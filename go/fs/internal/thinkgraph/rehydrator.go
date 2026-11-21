@@ -296,14 +296,15 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 				Summarizes []string `yaml:"summarizes"`
 				Tombstoned bool     `yaml:"tombstoned"`
 			}
-			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err == nil {
-				meta.IsSticky = fm.Sticky
-				meta.Tags = fm.Tags
-				meta.Tombstoned = fm.Tombstoned
-				for _, sID := range fm.Summarizes {
-					if parsedID, parseErr := uuid.Parse(sID); parseErr == nil {
-						meta.SummarizedEvents = append(meta.SummarizedEvents, parsedID)
-					}
+			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
+				return DigestMeta{}, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
+			}
+			meta.IsSticky = fm.Sticky
+			meta.Tags = fm.Tags
+			meta.Tombstoned = fm.Tombstoned
+			for _, sID := range fm.Summarizes {
+				if parsedID, parseErr := uuid.Parse(sID); parseErr == nil {
+					meta.SummarizedEvents = append(meta.SummarizedEvents, parsedID)
 				}
 			}
 			meta.Summary = strings.TrimSpace(body)
@@ -335,10 +336,11 @@ func (r *Rehydrator) parseSpaceContextMarkdown(filename, content string) (SpaceC
 				Tags       []string `yaml:"tags"`
 				Tombstoned bool     `yaml:"tombstoned"`
 			}
-			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err == nil {
-				sc.Tags = fm.Tags
-				sc.Tombstoned = fm.Tombstoned
+			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
+				return SpaceContext{}, fmt.Errorf("unmarshaling space context frontmatter in %q: %w", filename, err)
 			}
+			sc.Tags = fm.Tags
+			sc.Tombstoned = fm.Tombstoned
 			sc.Content = strings.TrimSpace(body)
 			return sc, nil
 		}

@@ -148,7 +148,8 @@ func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parent
 	return "", nil
 }
 
-// SyncGraphContext is completely decoupled from the API layer's topology maps.
+// SyncGraphContext reconciles the BadgerDB read index with the physical FileLedger on disk,
+// self-healing any partial dual-write failures recorded by the Dispatcher.
 func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAddress) error {
 	if chat == nil {
 		return fmt.Errorf("chat address is nil")
@@ -164,6 +165,21 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
+	}
+
+	rehydrator := thinkgraph.NewRehydrator(s.dispatcher.GraphStore(), s.workspaceRoot)
+
+	// If a prior SaveDigest, SaveSpaceContext, or SaveMutation failed on GraphStore,
+	// force a full chat rebuild even though event shard counts match.
+	if s.dispatcher.NeedsRebuild(chat) {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "Graph index marked dirty after partial write; rebuilding from ledger (JIT)", "chat_id", chat.ChatID)
+		}
+		if err := rehydrator.Rebuild(ctx, chat); err != nil {
+			return fmt.Errorf("rebuilding dirty graph index for chat %s: %w", chat.ChatID, err)
+		}
+		s.dispatcher.MarkRebuilt(chat)
+		return nil
 	}
 
 	var branchesToSync []string
@@ -190,8 +206,6 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 		}
 	}
 
-	rehydrator := thinkgraph.NewRehydrator(s.dispatcher.GraphStore(), s.workspaceRoot)
-
 	for _, branchName := range branchesToSync {
 		branchAddr := *chat
 		branchAddr.SubGraph.Name = branchName
@@ -208,6 +222,7 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 			if err := rehydrator.FastForward(ctx, &branchAddr, syncRes.GraphManifest, syncRes.DiskManifest); err != nil {
 				return fmt.Errorf("fast-forward failed for %s: %w", branchName, err)
 			}
+			s.dispatcher.MarkSubGraphSynced(&branchAddr)
 		} else if syncRes.Status == thinkgraph.SyncStatusMismatch {
 			if s.logger != nil {
 				s.logger.WarnContext(ctx, "History divergence detected; rebuilding graph index (JIT)", "subgraph", branchName)
@@ -215,6 +230,9 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 			if err := rehydrator.Rebuild(ctx, &branchAddr); err != nil {
 				return fmt.Errorf("rebuilding graph index for %s: %w", branchName, err)
 			}
+			s.dispatcher.MarkRebuilt(&branchAddr)
+		} else {
+			s.dispatcher.MarkSubGraphSynced(&branchAddr)
 		}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -144,6 +145,39 @@ func (m *mockLedgerArchiver) Commit(ctx context.Context, message string, workben
 	return "mock-ledger-sha", nil
 }
 
+type flakyGraphRepo struct {
+	thinkgraph.GraphRepository
+	failWrites bool
+}
+
+func (r *flakyGraphRepo) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress, node thinkgraph.Node) error {
+	if r.failWrites {
+		return errors.New("simulated badger append failure")
+	}
+	return r.GraphRepository.AppendNode(ctx, c, node)
+}
+
+func (r *flakyGraphRepo) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress, digest thinkgraph.DigestMeta) error {
+	if r.failWrites {
+		return errors.New("simulated badger digest failure")
+	}
+	return r.GraphRepository.SaveDigest(ctx, c, digest)
+}
+
+func (r *flakyGraphRepo) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAddress, sc thinkgraph.SpaceContext) error {
+	if r.failWrites {
+		return errors.New("simulated badger space context failure")
+	}
+	return r.GraphRepository.SaveSpaceContext(ctx, c, sc)
+}
+
+func (r *flakyGraphRepo) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, mut thinkgraph.Mutator) error {
+	if r.failWrites {
+		return errors.New("simulated badger mutation failure")
+	}
+	return r.GraphRepository.SaveMutation(ctx, c, mut)
+}
+
 func setupServiceTest(t *testing.T) (*workspace.Service, *mockChatEngine, string) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -216,6 +250,64 @@ func TestService_StartChatAndArchiveLedger(t *testing.T) {
 	}
 	if archiver.lastWorkbench != "mock-wb-head-sha" {
 		t.Errorf("expected workbench HEAD SHA 'mock-wb-head-sha', got %q", archiver.lastWorkbench)
+	}
+}
+
+func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	ctx := context.Background()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	baseGraphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = baseGraphDB.Close() })
+
+	flakyRepo := &flakyGraphRepo{GraphRepository: baseGraphDB}
+	graphStore := thinkgraph.NewGraphStore(flakyRepo, nil)
+	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+	svc := workspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
+
+	chat := &thinkgraph.ChatAddress{
+		ChatID:    "self-heal-chat",
+		ProjectID: "test-space",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, chat); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	// 1. Simulate GraphStore failure during AppendUserPrompt and AppendDigest
+	flakyRepo.failWrites = true
+	if err := svc.AppendUserPrompt(ctx, chat, "Prompt written only to disk"); err == nil {
+		t.Fatalf("expected AppendUserPrompt to surface GraphStore write failure")
+	}
+	if err := svc.AppendDigest(ctx, chat, "Digest written only to disk", []string{"arch"}, true, nil); err == nil {
+		t.Fatalf("expected AppendDigest to surface GraphStore write failure")
+	}
+
+	// Recover GraphStore and trigger SyncGraphContext; both the missed event and digest must reconcile
+	flakyRepo.failWrites = false
+	if err := svc.SyncGraphContext(ctx, chat); err != nil {
+		t.Fatalf("SyncGraphContext failed during self-heal: %v", err)
+	}
+
+	timeline, err := baseGraphDB.GetSubGraphTimeline(ctx, chat, chat.GraphID)
+	if err != nil || len(timeline) != 1 || timeline[0].Content != "Prompt written only to disk" {
+		t.Fatalf("expected SyncGraphContext to recover missing event, got %+v (err=%v)", timeline, err)
+	}
+	digests, err := baseGraphDB.GetDigests(ctx, chat)
+	if err != nil || len(digests) != 1 || digests[0].Summary != "Digest written only to disk" {
+		t.Fatalf("expected SyncGraphContext to recover missing digest, got %+v (err=%v)", digests, err)
+	}
+	if dispatcher.NeedsRebuild(chat) || dispatcher.NeedsSubGraphSync(chat) {
+		t.Errorf("expected dirty flags to be cleared after successful SyncGraphContext")
 	}
 }
 
