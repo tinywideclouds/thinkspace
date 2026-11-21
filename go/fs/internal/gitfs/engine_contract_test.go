@@ -42,11 +42,6 @@ func setupTestEnvironment(t *testing.T, factory EngineFactory, sharedCodebase bo
 		t.Fatalf("InitChat failed: %v", err)
 	}
 
-	chatsDir := filepath.Join(mainDir, "chats", threadID)
-	if err := os.MkdirAll(chatsDir, 0755); err != nil {
-		t.Fatalf("failed to create chats dir: %v", err)
-	}
-
 	return ctx, mainDir, engine, threadID, candidateID
 }
 
@@ -62,9 +57,8 @@ func TestChatEngines(t *testing.T) {
 			t.Run("ReadCandidateDiff_AfterResolution", func(t *testing.T) { testReadCandidateDiffAfterResolution(t, factory, false) })
 			t.Run("Lifecycle_Reject", func(t *testing.T) { testAgentSandboxLifecycleReject(t, factory, false) })
 			t.Run("Lifecycle_Accept", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, false) })
-			t.Run("PreviewCandidate_FloatsLedger", func(t *testing.T) { testPreviewCandidateFloatsLedger(t, factory, false) })
 			t.Run("Lifecycle_Accept_SharedCodebase", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, true) })
-			t.Run("Sandbox_PathTraversalRejected", func(t *testing.T) { testSandboxPathTraversalRejected(t, factory) })
+			t.Run("Sandbox_PathContainmentAndValidation", func(t *testing.T) { testSandboxPathContainmentAndValidation(t, factory) })
 			t.Run("Sandbox_ConcurrentSpawnAndTearDown", func(t *testing.T) { testConcurrentSpawnAndTearDown(t, factory) })
 		})
 	}
@@ -176,13 +170,6 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 
 func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, sharedCodebase bool) {
 	ctx, mainDir, engine, threadID, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
-	chatsDir := filepath.Join(mainDir, "chats", threadID)
-
-	ledgerPath := filepath.Join(chatsDir, "conversation.jsonl")
-	uncommittedText := "user: add authentication\n"
-	if err := os.WriteFile(ledgerPath, []byte(uncommittedText), 0644); err != nil {
-		t.Fatalf("failed writing ledger file: %v", err)
-	}
 
 	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
 	if err != nil {
@@ -211,17 +198,13 @@ func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, shared
 	if err := engine.Reject(ctx, threadID, candidateID, reason); err != nil {
 		t.Fatalf("Reject failed: %v", err)
 	}
+	// Verify Reject is idempotent when called a second time during scope finalization
+	if err := engine.Reject(ctx, threadID, candidateID, reason); err != nil {
+		t.Fatalf("Duplicate Reject failed: %v", err)
+	}
 
 	if expected := "chat/" + threadID; getGitBranch(t, mainDir) != expected {
 		t.Errorf("Expected branch %s, got %s", expected, getGitBranch(t, mainDir))
-	}
-
-	content, err := os.ReadFile(ledgerPath)
-	if err != nil {
-		t.Fatalf("failed reading ledger file: %v", err)
-	}
-	if string(content) != uncommittedText {
-		t.Errorf("Uncommitted ledger was lost!")
 	}
 
 	repo, err := git.PlainOpen(mainDir)
@@ -304,55 +287,7 @@ func testAgentSandboxLifecycleAccept(t *testing.T, factory EngineFactory, shared
 	}
 }
 
-func testPreviewCandidateFloatsLedger(t *testing.T, factory EngineFactory, sharedCodebase bool) {
-	ctx, mainDir, engine, threadID, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
-
-	ledgerPath := filepath.Join(mainDir, "chats", threadID, "conversation.jsonl")
-
-	if err := os.WriteFile(ledgerPath, []byte("initial baseline\n"), 0644); err != nil {
-		t.Fatalf("failed writing initial ledger: %v", err)
-	}
-	if _, err := engine.Snapshot(ctx, threadID, "chore: initial checkpoint"); err != nil {
-		t.Fatalf("Snapshot failed: %v", err)
-	}
-
-	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
-	if err != nil {
-		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
-	}
-	testPath := filepath.Join("chats", threadID, "docs", "test.go")
-	if err := sandbox.WriteFile(ctx, testPath, []byte("package test\n")); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-	if err := sandbox.ApplyDraft(ctx, "feat: candidate code"); err != nil {
-		t.Fatalf("ApplyDraft failed: %v", err)
-	}
-	if err := sandbox.DeliverForReview(ctx); err != nil {
-		t.Fatalf("DeliverForReview failed: %v", err)
-	}
-	if err := sandbox.TearDown(ctx); err != nil {
-		t.Fatalf("TearDown failed: %v", err)
-	}
-
-	modifiedText := "initial baseline\nuser: check this preview\n"
-	if err := os.WriteFile(ledgerPath, []byte(modifiedText), 0644); err != nil {
-		t.Fatalf("failed writing modified ledger: %v", err)
-	}
-
-	if err := engine.PreviewCandidate(ctx, threadID, candidateID); err != nil {
-		t.Fatalf("PreviewCandidate failed to float uncommitted ledger: %v", err)
-	}
-
-	content, err := os.ReadFile(ledgerPath)
-	if err != nil {
-		t.Fatalf("failed reading ledger file: %v", err)
-	}
-	if string(content) != modifiedText {
-		t.Errorf("Ledger content was overwritten! Expected %q, got %q", modifiedText, string(content))
-	}
-}
-
-func testSandboxPathTraversalRejected(t *testing.T, factory EngineFactory) {
+func testSandboxPathContainmentAndValidation(t *testing.T, factory EngineFactory) {
 	ctx, _, engine, threadID, candidateID := setupTestEnvironment(t, factory, true)
 
 	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
@@ -366,6 +301,12 @@ func testSandboxPathTraversalRejected(t *testing.T, factory EngineFactory) {
 	}
 	if _, err := sandbox.ReadFile(ctx, "../../outside.txt"); err == nil {
 		t.Errorf("expected ReadFile to reject path traversal")
+	}
+	if got := sandbox.ResolvePath("../../outside.txt"); got != "" {
+		t.Errorf("expected ResolvePath to return empty string for escaping path, got %q", got)
+	}
+	if err := sandbox.WriteFile(ctx, "src/dir/", []byte("data")); err == nil {
+		t.Errorf("expected WriteFile to reject directory path with trailing slash")
 	}
 }
 

@@ -5,9 +5,12 @@ type AppConfig struct {
 	SupportedDomains []string `json:"supported_domains"`
 }
 
-// SpaceState stores the persistent environmental configuration for a physical ThinkSpace.
+// SpaceState stores the persistent environmental configuration for a physical ThinkSpace,
+// including an optional reference to an external engineering Git repository mounted in workbench/.
 type SpaceState struct {
-	ThinkState string `json:"think_state"`
+	ThinkState    string `json:"think_state"`
+	RepoURL       string `json:"repo_url,omitempty"`
+	DefaultBranch string `json:"default_branch,omitempty"`
 }
 
 // ReviewPolicySettings controls the human-in-the-loop context review heuristic.

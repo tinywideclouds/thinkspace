@@ -116,7 +116,14 @@ func run(
 		return gitfs.NewGoGitEngine(repoRoot, rootMode)
 	}
 
-	serviceManager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB)
+	archiverFactory := func(chatsRoot string) workspace.LedgerArchiver {
+		if engineType == "exec" {
+			return gitfs.NewGoExecLedgerArchiver(chatsRoot)
+		}
+		return gitfs.NewGoGitLedgerArchiver(chatsRoot)
+	}
+
+	serviceManager := workspace.NewServiceManagerWithArchiver(logger, baseRoot, factory, archiverFactory, graphDB)
 
 	registry := config.NewRegistry()
 	if err := registry.LoadDirectory(configurationsDirectory); err != nil {

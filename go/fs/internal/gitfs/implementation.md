@@ -1,13 +1,13 @@
-### Architectural Note: The "Floating Ledger" and Engine Implementations
+### Architectural Note: Workbench VCS Isolation and Engine Implementations
 
-**The Domain Requirement**
-Our chat orchestration relies on a "floating ledger" pattern. Uncommitted or untracked state—specifically the `chats/<chat-id>/` ledger files—must survive branch transitions. When the engine switches between the thread branch (`chat/<id>`) and a candidate branch (`candidate/<id>`) during `PreviewCandidate`, `Accept`, or `Reject`, working tree files untouched by the candidate branch must carry over seamlessly while candidate changes materialize cleanly onto disk.
+**Physical Isolation of `workbench/` and `chats/`**
+ThinkSpace strictly separates conversational state (`<space>/chats/<chat-id>/ledger/`) from the version-controlled project artifact directory (`<space>/workbench/`). Because the conversation ledger and BadgerDB graph index live outside `workbench/`, `ChatVersioner` engines operate purely on project artifacts without needing to stash or float uncommitted ledger files across branch transitions.
 
 **Sandbox Path Normalization**
-To support both "Shared Codebase" and "Jailed" workflows without polluting the domain's `workspace.CandidateSandbox` interface, the concrete sandboxes normalize paths relative to either the sandbox root (`sharedCodebase: true`) or `chats/<chat-id>/` (`sharedCodebase: false`).
+To support both "Shared Codebase" (`sharedCodebase: true`, rooted at the sandbox root) and "Jailed" (`sharedCodebase: false`, rooted at `chats/<chat-id>/`) workflows without polluting the domain's `workspace.CandidateSandbox` interface, both engines normalize sandbox-relative paths and enforce root containment (`resolveSafePath`).
 
 **The Native Exec Implementation (`GoExecEngine`)**
-`GoExecEngine` delegates to the native OS Git CLI (`git switch`, `git worktree`, `git merge --ff-only`). Native Git implements two-tree merge checkout (`read-tree -m -u`), preserving unstaged and untracked files whose tree entries are identical between `HEAD` and the target branch.
+`GoExecEngine` shells out to the native OS-level Git CLI (`git switch`, `git worktree`, `git merge --ff-only`), using Git worktrees for low-overhead candidate sandbox provisioning.
 
 **The `go-git` Implementation (`GoGitEngine`)**
-`go-git`'s `Worktree.Checkout` does not implement two-tree merge checkout: `Force: false` rejects checkouts whenever any tracked file has unstaged modifications, `Force: true` overwrites modified tracked files back to target `HEAD`, and `Keep: true` skips materializing new files added by the candidate branch. `GoGitEngine.checkoutBranchPreservingUnchanged` bridges this gap by comparing the `HEAD` tree against the target branch tree and only preserving dirty/untracked files whose blob hash is unchanged between the two commits.
+`GoGitEngine` uses pure Go `github.com/go-git/go-git/v5` (`git.PlainCloneContext` for isolated candidate sandboxes and forced worktree checkouts on `PreviewCandidate`, `Accept`, and `Reject`) with zero external Git binary dependency.

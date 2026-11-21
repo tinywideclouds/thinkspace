@@ -359,6 +359,13 @@ func (e *ChatEngine) executeBackgroundDigestion(
 			e.logger.ErrorContext(bgCtx, "failed to flush digestion horizon metadata", "error", flushErr)
 		}
 		e.session.mu.Unlock()
+
+		if e.workspaceService != nil {
+			commitMsg := fmt.Sprintf("digest(background): compressed %d event(s) into %d digest(s)", len(targetWindow), count)
+			if _, archiveErr := e.workspaceService.ArchiveLedger(bgCtx, address, commitMsg); archiveErr != nil && e.logger != nil {
+				e.logger.WarnContext(bgCtx, "failed archiving background digest to chats git timeline", "error", archiveErr)
+			}
+		}
 	}
 }
 

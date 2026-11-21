@@ -448,6 +448,5 @@ func (s *ChatSession) RunTurn(ctx context.Context, promptText string, ui UserInt
 		}
 	}
 
-	_, err = s.workspaceService.Checkpoint(ctx, address, "End of session turn")
-	return err
+	return nil
 }

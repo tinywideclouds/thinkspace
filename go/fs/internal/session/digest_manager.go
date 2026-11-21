@@ -153,7 +153,20 @@ func (m *DigestManager) CreateManualDigest(
 		return fmt.Errorf("manual digest generation returned empty string")
 	}
 
-	return svc.AppendDigest(ctx, chatSession, summary, normalizeDigestTags(tags), isSticky, nil)
+	if err := svc.AppendDigest(ctx, chatSession, summary, normalizeDigestTags(tags), isSticky, nil); err != nil {
+		return err
+	}
+
+	topic := strings.TrimSpace(topicName)
+	if topic == "" {
+		topic = "manual"
+	}
+	commitMsg := fmt.Sprintf("digest(%s): %s", topic, strings.TrimSpace(instruction))
+	if _, archiveErr := svc.ArchiveLedger(ctx, chatSession, commitMsg); archiveErr != nil && m.logger != nil {
+		m.logger.WarnContext(ctx, "failed archiving manual digest to chats git timeline", "topic", topic, "error", archiveErr)
+	}
+
+	return nil
 }
 
 type generatedDigest struct {

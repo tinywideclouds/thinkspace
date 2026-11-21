@@ -2,12 +2,13 @@ package workspace
 
 import "context"
 
-// ChatVersioner manages the long-term, permanent history of conversational threads. This is not git - we use git as an implementation detail, but the interface abstracts away the underlying VCS. It is responsible for initializing new chats, managing candidate sandboxes, and handling the acceptance or rejection of proposed changes.
+// ChatVersioner manages the artifact repository inside workbench/. It abstracts away the underlying VCS
+// for initializing chat branches, managing candidate sandboxes, and accepting or rejecting proposals.
 type ChatVersioner interface {
 	// InitChat establishes the base state for a new conversational thread.
 	InitChat(ctx context.Context, chatID string) error
 
-	// Snapshot permanently saves the accepted state of the main thread.
+	// Snapshot permanently saves the accepted state of the workbench thread.
 	Snapshot(ctx context.Context, chatID string, message string) (string, error)
 
 	// SpawnCandidateSandbox creates a physically isolated environment for a sub-agent.
@@ -15,7 +16,7 @@ type ChatVersioner interface {
 
 	// --- Main Session / User Review ---
 
-	// PreviewCandidate temporarily moves the main working directory to view a submitted candidate.
+	// PreviewCandidate temporarily moves the workbench working directory to view a submitted candidate.
 	PreviewCandidate(ctx context.Context, chatID string, candidateID string) error
 
 	// ReadCandidateDiff fetches the exact additions and deletions made by the candidate.
@@ -26,6 +27,22 @@ type ChatVersioner interface {
 
 	// Reject cleans up the candidate branch from the active workspace, leaving an annotated tag with the reason.
 	Reject(ctx context.Context, chatID string, candidateID string, reason string) error
+}
+
+// HeadInspector is optionally implemented by a ChatVersioner to expose its current HEAD commit SHA
+// so the cognitive ledger timeline can record cross-repository causal anchors without mutating workbench/.
+type HeadInspector interface {
+	Head(ctx context.Context) (string, error)
+}
+
+// LedgerArchiver manages the independent Git timeline for conversational ledgers, digests,
+// mutations, space contexts, and chat metadata under <spaceID>/chats/.
+type LedgerArchiver interface {
+	// Init initializes the chats Git repository and .gitignore rules if not already present.
+	Init(ctx context.Context) error
+
+	// Commit stages ledger and chat metadata changes and records a commit anchored to workbenchHeadSHA.
+	Commit(ctx context.Context, message string, workbenchHeadSHA string) (string, error)
 }
 
 // FileReader provides read-only file access within a workspace or sandbox.

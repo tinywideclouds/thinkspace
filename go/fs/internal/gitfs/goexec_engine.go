@@ -56,6 +56,16 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+func (c *GoExecEngine) Head(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, err := runGit(ctx, c.workspaceRoot, "rev-parse", "--git-dir"); err != nil {
+		return "", nil
+	}
+	return runGit(ctx, c.workspaceRoot, "rev-parse", "HEAD")
+}
+
 func (c *GoExecEngine) InitChat(ctx context.Context, chatID string) error {
 	if err := validateRefSegment(chatID); err != nil {
 		return err

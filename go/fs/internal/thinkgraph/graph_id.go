@@ -65,6 +65,9 @@ func ParseGraphID(s string) (GraphID, error) {
 
 // String implements the fmt.Stringer interface (e.g., "s:018e6b...").
 func (g GraphID) String() string {
+	if g.IsZero() {
+		return ""
+	}
 	return fmt.Sprintf("%s:%s", g.Prefix, g.UUID.String())
 }
 
@@ -75,11 +78,15 @@ func (g GraphID) IsZero() bool {
 }
 
 func (g GraphID) MarshalText() ([]byte, error) {
+	if g.IsZero() {
+		return nil, nil
+	}
 	return []byte(g.String()), nil
 }
 
 func (g *GraphID) UnmarshalText(data []byte) error {
-	if len(data) == 0 {
+	if len(data) == 0 || string(data) == ":00000000-0000-0000-0000-000000000000" {
+		*g = GraphID{}
 		return nil
 	}
 	parsed, err := ParseGraphID(string(data))

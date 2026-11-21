@@ -34,87 +34,29 @@ func NewGoGitEngine(workspaceRoot string, sharedCodebase bool) *GoGitEngine {
 	}
 }
 
-// checkoutBranchPreservingUnchanged implements Git's two-tree merge checkout rule on top of
-// go-git: if the worktree is clean, it checks out directly; if uncommitted or untracked files
-// exist, only files whose blob hash is identical between HEAD and targetBranch (i.e., files not
-// touched by the candidate branch, such as the floating conversation ledger) are preserved.
-func (c *GoGitEngine) checkoutBranchPreservingUnchanged(repository *git.Repository, worktree *git.Worktree, targetBranch plumbing.ReferenceName) error {
-	status, err := worktree.Status()
+func (c *GoGitEngine) Head(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	repository, err := git.PlainOpen(c.workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("checking worktree status before checkout: %w", err)
-	}
-	if status.IsClean() {
-		return worktree.Checkout(&git.CheckoutOptions{
-			Branch: targetBranch,
-		})
+		if errors.Is(err, git.ErrRepositoryNotExists) {
+			return "", nil
+		}
+		return "", fmt.Errorf("opening repository: %w", err)
 	}
 
-	var currentTree, targetTree *object.Tree
-	if headRef, headErr := repository.Head(); headErr == nil {
-		if headCommit, commitErr := repository.CommitObject(headRef.Hash()); commitErr == nil {
-			currentTree, _ = headCommit.Tree()
+	headRef, err := repository.Head()
+	if err != nil {
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return "", nil
 		}
+		return "", fmt.Errorf("resolving HEAD: %w", err)
 	}
-	if targetRef, refErr := repository.Reference(targetBranch, true); refErr == nil {
-		if targetCommit, commitErr := repository.CommitObject(targetRef.Hash()); commitErr == nil {
-			targetTree, _ = targetCommit.Tree()
-		}
-	}
-
-	preserved := make(map[string][]byte)
-	for path, fileStatus := range status {
-		if fileStatus.Worktree != git.Modified && fileStatus.Worktree != git.Untracked {
-			continue
-		}
-
-		// Only carry over files not altered between current HEAD and targetBranch.
-		if currentTree != nil && targetTree != nil {
-			curEntry, curErr := currentTree.FindEntry(path)
-			tgtEntry, tgtErr := targetTree.FindEntry(path)
-			switch {
-			case curErr == nil && tgtErr == nil && curEntry.Hash != tgtEntry.Hash:
-				continue
-			case curErr != nil && tgtErr == nil:
-				continue
-			}
-		}
-
-		fullPath := filepath.Join(c.workspaceRoot, filepath.FromSlash(path))
-		info, statErr := os.Stat(fullPath)
-		if statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				continue
-			}
-			return fmt.Errorf("statting floating file %s: %w", path, statErr)
-		}
-		if info.IsDir() {
-			continue
-		}
-		data, readErr := os.ReadFile(fullPath)
-		if readErr != nil {
-			return fmt.Errorf("reading floating file %s: %w", path, readErr)
-		}
-		preserved[path] = data
-	}
-
-	if err := worktree.Checkout(&git.CheckoutOptions{
-		Branch: targetBranch,
-		Force:  true,
-	}); err != nil {
-		return err
-	}
-
-	for path, data := range preserved {
-		fullPath := filepath.Join(c.workspaceRoot, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return fmt.Errorf("creating directory for floating file %s: %w", path, err)
-		}
-		if err := os.WriteFile(fullPath, data, 0644); err != nil {
-			return fmt.Errorf("restoring floating file %s: %w", path, err)
-		}
-	}
-
-	return nil
+	return headRef.Hash().String(), nil
 }
 
 func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
@@ -326,7 +268,10 @@ func (c *GoGitEngine) PreviewCandidate(ctx context.Context, chatID string, candi
 	}
 
 	candidateBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("candidate/%s", candidateID))
-	return c.checkoutBranchPreservingUnchanged(repository, worktree, candidateBranch)
+	return worktree.Checkout(&git.CheckoutOptions{
+		Branch: candidateBranch,
+		Force:  true,
+	})
 }
 
 func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
@@ -503,7 +448,10 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("updating HEAD reference: %w", err)
 	}
 
-	if err := c.checkoutBranchPreservingUnchanged(repository, worktree, threadBranch); err != nil {
+	if err := worktree.Checkout(&git.CheckoutOptions{
+		Branch: threadBranch,
+		Force:  true,
+	}); err != nil {
 		return fmt.Errorf("syncing worktree after fast-forward: %w", err)
 	}
 
@@ -537,7 +485,10 @@ func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID str
 
 	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
 
-	if err := c.checkoutBranchPreservingUnchanged(repository, worktree, threadBranch); err != nil {
+	if err := worktree.Checkout(&git.CheckoutOptions{
+		Branch: threadBranch,
+		Force:  true,
+	}); err != nil {
 		return fmt.Errorf("returning to thread branch: %w", err)
 	}
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"time"
 
 	"uuid"
@@ -55,7 +54,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
 
-	chatDir := filepath.Join(e.workspaceService.WorkspaceRoot(), e.session.SpaceID, "chats", address.ChatID)
+	workbenchDir := e.workspaceService.WorkbenchDirectory(e.session.SpaceID)
 
 	e.session.mu.Lock()
 	hasInitialized := false
@@ -67,7 +66,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	}
 
 	if !hasInitialized {
-		if initErr := targetSpace.Initialize(ctx, chatDir); initErr != nil {
+		if initErr := targetSpace.Initialize(ctx, workbenchDir); initErr != nil {
 			e.session.mu.Unlock()
 			return nil, fmt.Errorf("failed to initialize domain %s: %w", targetThinkState, initErr)
 		}

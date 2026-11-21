@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"uuid"
@@ -19,10 +20,14 @@ import (
 )
 
 type Server struct {
+	ctx         context.Context
 	logger      *slog.Logger
 	registry    *config.Registry
 	manager     *workspace.ServiceManager
 	turnManager *session.Manager
+
+	brokersMu sync.Mutex
+	brokers   map[string]*ChatBroker
 }
 
 func NewServer(
@@ -35,11 +40,26 @@ func NewServer(
 		logger = slog.Default()
 	}
 	return &Server{
+		ctx:         context.Background(),
 		logger:      logger,
 		registry:    registry,
 		manager:     manager,
 		turnManager: turnManager,
+		brokers:     make(map[string]*ChatBroker),
 	}
+}
+
+func (server *Server) getOrCreateBroker(spaceID, chatID string) *ChatBroker {
+	key := spaceID + ":" + chatID
+	server.brokersMu.Lock()
+	defer server.brokersMu.Unlock()
+
+	if broker, ok := server.brokers[key]; ok {
+		return broker
+	}
+	broker := NewChatBroker(server.ctx, server.logger)
+	server.brokers[key] = broker
+	return broker
 }
 
 func (server *Server) RegisterHandlers(mux *http.ServeMux) {
@@ -89,13 +109,29 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer connection.Close(websocket.StatusInternalError, "closing connection")
 
-	ctx, cancel := context.WithCancel(r.Context())
+	connCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
 	chunkChan := make(chan workspace.NodeChunk, 100)
-	connectionManager := NewConnectionManager(ctx, connection, chunkChan, server.logger)
+	connectionManager := NewConnectionManager(connCtx, connection, chunkChan, server.logger)
 
-	spaceIDs, err := server.manager.ListSpaces(ctx)
+	var activeBroker *ChatBroker
+	bindBroker := func(spaceID, chatID string) *ChatBroker {
+		broker := server.getOrCreateBroker(spaceID, chatID)
+		if activeBroker != nil && activeBroker != broker {
+			activeBroker.Detach(connectionManager)
+		}
+		activeBroker = broker
+		broker.Attach(connectionManager)
+		return broker
+	}
+	defer func() {
+		if activeBroker != nil {
+			activeBroker.Detach(connectionManager)
+		}
+	}()
+
+	spaceIDs, err := server.manager.ListSpaces(connCtx)
 	if err != nil {
 		server.logger.Error("Failed to list spaces during handshake", "error", err)
 	}
@@ -131,7 +167,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		for {
 			select {
-			case <-ctx.Done():
+			case <-connCtx.Done():
 				return
 			case chunk := <-chunkChan:
 				streamBytes, err := MarshalChatStream(chunk)
@@ -145,7 +181,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	for {
-		_, msgBytes, err := connection.Read(ctx)
+		_, msgBytes, err := connection.Read(connCtx)
 		if err != nil {
 			server.logger.Info("WebSocket client disconnected or read failed", "error", err)
 			break
@@ -164,13 +200,21 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			emitter := NewConnectionEmitter(connectionManager)
-			ui := NewTurnUI(connectionManager)
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if !broker.TryStartTurn() {
+				server.logger.Warn("Ignored prompt submission while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
+				continue
+			}
 
-			go func(req SubmitPrompt) {
+			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
+
+			// Decouple turn execution from the transient WebSocket request context so
+			// in-flight turns survive browser refreshes or transient disconnects.
+			go func(req SubmitPrompt, b *ChatBroker) {
+				defer b.FinishTurn()
 				server.logger.Info("Starting RunTurn goroutine", "space_id", req.SpaceID, "chat_id", req.ChatID, "prompt", req.Text)
 
-				if err := server.turnManager.RunTurn(ctx, req.SpaceID, req.ChatID, req.Text, ui, emitter); err != nil {
+				if err := server.turnManager.RunTurn(server.ctx, req.SpaceID, req.ChatID, req.Text, b, emitter); err != nil {
 					server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
 					emitter.Emit("system", telemetry.Event{
 						ID:        uuid.NewV7(),
@@ -181,7 +225,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				} else {
 					server.logger.Info("Finished RunTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
 				}
-			}(*payload)
+			}(*payload, broker)
 
 		case "load_history":
 			payload := inbound.LoadHistory
@@ -195,7 +239,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
+			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for history", "error", err)
 				continue
@@ -206,7 +250,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
+			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during load_history", "error", err)
 			}
 
@@ -216,7 +260,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(ctx, chatAddress, payload.Cursor, limit)
+			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, payload.Cursor, limit)
 			if err != nil {
 				server.logger.Error("Failed to fetch timeline page", "error", err)
 				continue
@@ -226,7 +270,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var focus thinkgraph.AttentionFocus
 
 			if payload.Cursor == "" {
-				if graphData, err := chatSession.GetGraphData(ctx); err == nil {
+				if graphData, err := chatSession.GetGraphData(connCtx); err == nil {
 					digests = graphData.Digests
 					focus = graphData.Focus
 				} else {
@@ -242,6 +286,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			connectionManager.SendBytes(syncData)
 
+			// Re-attach after history sync so any pending interactive prompt renders on top of the hydrated timeline
+			bindBroker(payload.SpaceID, payload.ChatID)
+
 		case "load_sub_graph":
 			payload := inbound.LoadSubGraph
 			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.GraphID == "" {
@@ -253,6 +300,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				server.logger.Warn("Invalid space_id for load_sub_graph", "space_id", payload.SpaceID)
 				continue
 			}
+
+			bindBroker(payload.SpaceID, payload.ChatID)
 
 			var targetGraphID thinkgraph.GraphID
 			if thinkgraph.IsFlowSubGraph(payload.GraphID) {
@@ -274,12 +323,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				},
 			}
 
-			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
+			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during load_sub_graph", "error", err)
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, err := engine.GetFullTimeline(ctx, chatAddress)
+			events, err := engine.GetFullTimeline(connCtx, chatAddress)
 			if err != nil {
 				server.logger.Error("Failed to fetch subgraph timeline", "error", err)
 				continue
@@ -305,7 +354,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
+			bindBroker(payload.SpaceID, payload.ChatID)
+
+			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for fork", "error", err)
 				continue
@@ -338,16 +389,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.AppendBranchAnchor(ctx, chatAddress, parentBranch, targetID); err != nil {
+			if err := service.AppendBranchAnchor(connCtx, chatAddress, parentBranch, targetID); err != nil {
 				server.logger.Error("Failed writing branch anchor", "error", err)
 			}
 
-			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
+			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during fork_chat", "error", err)
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(ctx, chatAddress, "", 50)
+			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 50)
 			if err != nil {
 				server.logger.Error("Failed to get timeline after fork", "error", err)
 			} else {
@@ -372,7 +423,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
+			bindBroker(payload.SpaceID, payload.ChatID)
+
+			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for inline edit", "error", err)
 				continue
@@ -383,7 +436,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.AppendUserPrompt(ctx, chatAddress, payload.NewText); err != nil {
+			if err := service.AppendUserPrompt(connCtx, chatAddress, payload.NewText); err != nil {
 				server.logger.Error("Failed logging amended prompt", "error", err)
 			}
 
@@ -398,7 +451,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					},
 					Content: payload.NewText,
 				}
-				if err := service.SaveMutation(ctx, chatAddress, mut); err != nil {
+				if err := service.SaveMutation(connCtx, chatAddress, mut); err != nil {
 					server.logger.Error("Failed saving mutation for inline edit", "error", err)
 				}
 			}
@@ -415,7 +468,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
+			bindBroker(payload.SpaceID, payload.ChatID)
+
+			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for switch branch", "error", err)
 				continue
@@ -436,13 +491,13 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
+			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during switch_branch", "error", err)
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
 
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(ctx, chatAddress, "", 50)
+			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 50)
 			if err != nil {
 				server.logger.Error("Failed getting timeline on switch branch", "error", err)
 			} else {
@@ -457,12 +512,20 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "select_strategy":
 			if inbound.SelectStrategy != nil {
-				connectionManager.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept)
+				if activeBroker != nil {
+					activeBroker.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept)
+				} else {
+					connectionManager.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept)
+				}
 			}
 
 		case "review_decision":
 			if inbound.ReviewDecision != nil {
-				connectionManager.PushReviewDecision(inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+				if activeBroker != nil {
+					activeBroker.PushReviewDecision(inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+				} else {
+					connectionManager.PushReviewDecision(inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+				}
 			}
 
 		case "approve_context":
@@ -472,12 +535,20 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					RetainedFilePaths:      inbound.ApproveContext.RetainedFilePaths,
 					RetainedHistoryIndices: inbound.ApproveContext.RetainedHistoryIndices,
 				}
-				connectionManager.PushContextApproval(decision)
+				if activeBroker != nil {
+					activeBroker.PushContextApproval(decision)
+				} else {
+					connectionManager.PushContextApproval(decision)
+				}
 			}
 
 		case "transition_decision":
 			if inbound.TransitionDecision != nil {
-				connectionManager.PushTransitionDecision(inbound.TransitionDecision.Approved)
+				if activeBroker != nil {
+					activeBroker.PushTransitionDecision(inbound.TransitionDecision.Approved)
+				} else {
+					connectionManager.PushTransitionDecision(inbound.TransitionDecision.Approved)
+				}
 			}
 		}
 	}

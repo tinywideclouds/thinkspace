@@ -44,6 +44,16 @@ func (m *dmMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candid
 	return "+ mock diff", nil
 }
 
+type dmMockLedgerArchiver struct {
+	commits []string
+}
+
+func (a *dmMockLedgerArchiver) Init(ctx context.Context) error { return nil }
+func (a *dmMockLedgerArchiver) Commit(ctx context.Context, message string, workbenchHeadSHA string) (string, error) {
+	a.commits = append(a.commits, message)
+	return "mock-commit-sha", nil
+}
+
 type dmMockModelClient struct {
 	responses       []llm.StreamChunk
 	capturedPrompts []string
@@ -80,6 +90,8 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
 	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	archiver := &dmMockLedgerArchiver{}
+	svc.SetLedgerArchiver(archiver)
 
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
@@ -108,6 +120,10 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbench, mapbook, "test-model", "Persona")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(archiver.commits) != 1 || archiver.commits[0] != "digest(Topic A): Summarize this" {
+		t.Errorf("expected manual digest creation to trigger ledger archive commit, got %v", archiver.commits)
 	}
 
 	if len(client.capturedBundles) != 1 || len(client.capturedBundles[0].Workbench) != 1 || client.capturedBundles[0].Workbench[0].Path != "src/db.go" {

@@ -18,6 +18,7 @@ import (
 )
 
 type EngineFactory func(repoRoot string) ChatVersioner
+type ArchiverFactory func(chatsRoot string) LedgerArchiver
 
 type serviceEntry struct {
 	ready   chan struct{}
@@ -25,12 +26,13 @@ type serviceEntry struct {
 }
 
 type ServiceManager struct {
-	logger        *slog.Logger
-	baseRoot      string
-	engineFactory EngineFactory
-	graphRepo     thinkgraph.GraphRepository
-	services      map[string]*serviceEntry
-	mu            sync.RWMutex
+	logger          *slog.Logger
+	baseRoot        string
+	engineFactory   EngineFactory
+	archiverFactory ArchiverFactory
+	graphRepo       thinkgraph.GraphRepository
+	services        map[string]*serviceEntry
+	mu              sync.RWMutex
 }
 
 func NewServiceManager(
@@ -46,6 +48,24 @@ func NewServiceManager(
 		graphRepo:     graphRepo,
 		services:      make(map[string]*serviceEntry),
 	}
+}
+
+func NewServiceManagerWithArchiver(
+	logger *slog.Logger,
+	baseRoot string,
+	engineFactory EngineFactory,
+	archiverFactory ArchiverFactory,
+	graphRepo thinkgraph.GraphRepository,
+) *ServiceManager {
+	sm := NewServiceManager(logger, baseRoot, engineFactory, graphRepo)
+	sm.archiverFactory = archiverFactory
+	return sm
+}
+
+func (sm *ServiceManager) SetArchiverFactory(factory ArchiverFactory) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.archiverFactory = factory
 }
 
 func validateID(id string) error {
@@ -85,12 +105,14 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		<-entry.ready
 		return entry.service
 	}
+	archiverFactory := sm.archiverFactory
 	entry = &serviceEntry{ready: make(chan struct{})}
 	sm.services[spaceID] = entry
 	sm.mu.Unlock()
 
 	spaceRoot := filepath.Join(sm.baseRoot, spaceID)
 	workbenchDirectory := filepath.Join(spaceRoot, WorkbenchLocation)
+	chatsDirectory := filepath.Join(spaceRoot, "chats")
 	if err := os.MkdirAll(workbenchDirectory, 0755); err != nil && sm.logger != nil {
 		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
 	}
@@ -100,6 +122,11 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		engine = sm.engineFactory(workbenchDirectory)
 	}
 
+	var archiver LedgerArchiver
+	if archiverFactory != nil {
+		archiver = archiverFactory(chatsDirectory)
+	}
+
 	var dispatcher *thinkgraph.Dispatcher
 	if sm.graphRepo != nil {
 		graphStore := thinkgraph.NewGraphStore(sm.graphRepo, nil)
@@ -107,7 +134,9 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		dispatcher = thinkgraph.NewDispatcher(sm.logger, graphStore, ledger)
 	}
 
-	entry.service = NewService(sm.logger, engine, sm.baseRoot, dispatcher)
+	svc := NewService(sm.logger, engine, sm.baseRoot, dispatcher)
+	svc.SetLedgerArchiver(archiver)
+	entry.service = svc
 	close(entry.ready)
 	return entry.service
 }
@@ -266,7 +295,7 @@ func (sm *ServiceManager) listChatsLocked(ctx context.Context, spaceID string) (
 
 	var chats []ChatMeta
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
 

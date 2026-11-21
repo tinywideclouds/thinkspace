@@ -50,12 +50,10 @@ func resolveOrCreateChat(
 	chatName string,
 	thinkStateName string,
 ) (workspace.ChatMeta, bool, error) {
-	// 1. Direct lookup by directory ID (if the user passed a chat UUID)
 	if meta, err := serviceManager.GetChatMeta(spaceName, chatName); err == nil {
 		return meta, false, nil
 	}
 
-	// 2. Lookup by display Name among existing chats in the space
 	chats, err := serviceManager.ListChats(ctx, spaceName)
 	if err != nil {
 		return workspace.ChatMeta{}, false, fmt.Errorf("listing chats: %w", err)
@@ -66,7 +64,6 @@ func resolveOrCreateChat(
 		}
 	}
 
-	// 3. Create new chat if not found
 	meta, err := serviceManager.CreateChat(ctx, spaceName, chatName)
 	if err != nil {
 		return workspace.ChatMeta{}, false, fmt.Errorf("creating initial chat: %w", err)
@@ -143,7 +140,14 @@ func run(
 		return gitfs.NewGoGitEngine(repoRoot, true)
 	}
 
-	serviceManager := workspace.NewServiceManager(logger, baseRoot, engineFactory, graphDB)
+	archiverFactory := func(chatsRoot string) workspace.LedgerArchiver {
+		if engineType == "exec" {
+			return gitfs.NewGoExecLedgerArchiver(chatsRoot)
+		}
+		return gitfs.NewGoGitLedgerArchiver(chatsRoot)
+	}
+
+	serviceManager := workspace.NewServiceManagerWithArchiver(logger, baseRoot, engineFactory, archiverFactory, graphDB)
 
 	registry := config.NewRegistry()
 	if err := registry.LoadDirectory(configurationsDirectory); err != nil {

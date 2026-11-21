@@ -78,7 +78,15 @@ type mockChatEngine struct {
 	previewCalled bool
 	acceptCalled  bool
 	rejectCalled  bool
+	headSHA       string
 	lastSandbox   *mockSandbox
+}
+
+func (m *mockChatEngine) Head(ctx context.Context) (string, error) {
+	if m.headSHA != "" {
+		return m.headSHA, nil
+	}
+	return "mock-wb-head-sha", nil
 }
 
 func (m *mockChatEngine) InitChat(ctx context.Context, chatID string) error {
@@ -115,6 +123,27 @@ func (m *mockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidat
 	return "+ mock diff", nil
 }
 
+type mockLedgerArchiver struct {
+	initCalled     bool
+	lastMessage    string
+	lastWorkbench  string
+	returnedCommit string
+}
+
+func (m *mockLedgerArchiver) Init(ctx context.Context) error {
+	m.initCalled = true
+	return nil
+}
+
+func (m *mockLedgerArchiver) Commit(ctx context.Context, message string, workbenchHeadSHA string) (string, error) {
+	m.lastMessage = message
+	m.lastWorkbench = workbenchHeadSHA
+	if m.returnedCommit != "" {
+		return m.returnedCommit, nil
+	}
+	return "mock-ledger-sha", nil
+}
+
 func setupServiceTest(t *testing.T) (*workspace.Service, *mockChatEngine, string) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -149,15 +178,17 @@ func setupServiceTestWithGraph(t *testing.T) (*workspace.Service, *mockChatEngin
 	return svc, mockEngine, graphDB, workspaceRoot
 }
 
-func TestService_StartChat(t *testing.T) {
+func TestService_StartChatAndArchiveLedger(t *testing.T) {
 	svc, mockEngine, _ := setupServiceTest(t)
+	archiver := &mockLedgerArchiver{}
+	svc.SetLedgerArchiver(archiver)
 	ctx := context.Background()
 
 	chat := &thinkgraph.ChatAddress{
 		ChatID:    "test-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -169,6 +200,23 @@ func TestService_StartChat(t *testing.T) {
 	if !mockEngine.initCalled {
 		t.Errorf("Expected ChatEngine.InitChat to be called")
 	}
+	if !archiver.initCalled {
+		t.Errorf("Expected LedgerArchiver.Init to be called")
+	}
+
+	sha, err := svc.ArchiveLedger(ctx, chat, "digest(auth): Added login")
+	if err != nil {
+		t.Fatalf("ArchiveLedger failed: %v", err)
+	}
+	if sha != "mock-ledger-sha" {
+		t.Errorf("expected 'mock-ledger-sha', got %q", sha)
+	}
+	if archiver.lastMessage != "digest(auth): Added login" {
+		t.Errorf("unexpected commit message: %q", archiver.lastMessage)
+	}
+	if archiver.lastWorkbench != "mock-wb-head-sha" {
+		t.Errorf("expected workbench HEAD SHA 'mock-wb-head-sha', got %q", archiver.lastWorkbench)
+	}
 }
 
 func TestService_ResolveCandidate(t *testing.T) {
@@ -179,7 +227,7 @@ func TestService_ResolveCandidate(t *testing.T) {
 		ChatID:    "test-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -214,7 +262,7 @@ func TestService_LedgerTags(t *testing.T) {
 		ChatID:    "tag-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -287,7 +335,7 @@ func TestService_AppendDigest(t *testing.T) {
 		ChatID:    "digest-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -321,7 +369,7 @@ func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
 		ChatID:    "sync-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -343,7 +391,7 @@ func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
 		},
 	}
 	id := uuid.NewV7()
-	if err := svc.AppendBranchAnchor(ctx, branchAddr, "main", id); err != nil {
+	if err := svc.AppendBranchAnchor(ctx, branchAddr, thinkgraph.MainSubGraphName, id); err != nil {
 		t.Fatalf("AppendBranchAnchor failed: %v", err)
 	}
 	if err := svc.AppendUserPrompt(ctx, branchAddr, "Prompt on feature-branch"); err != nil {
@@ -384,7 +432,7 @@ func TestService_ContextPreviewSaveGetAndPrune(t *testing.T) {
 		ChatID:    "preview-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -442,7 +490,7 @@ func TestService_WorkbenchReader(t *testing.T) {
 		ChatID:    "reader-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}

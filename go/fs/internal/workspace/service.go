@@ -24,6 +24,7 @@ var ErrGraphMismatch = errors.New("physical ledger mismatch detected (Git histor
 type Service struct {
 	logger        *slog.Logger
 	engine        ChatVersioner
+	archiver      LedgerArchiver
 	workspaceRoot string
 	dispatcher    *thinkgraph.Dispatcher
 }
@@ -40,6 +41,10 @@ func NewService(
 		workspaceRoot: workspaceRoot,
 		dispatcher:    dispatcher,
 	}
+}
+
+func (s *Service) SetLedgerArchiver(archiver LedgerArchiver) {
+	s.archiver = archiver
 }
 
 func (s *Service) WorkspaceRoot() string {
@@ -232,11 +237,10 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 	}
 
 	if err := s.engine.InitChat(ctx, c.ChatID); err != nil {
-		return fmt.Errorf("initializing chat state: %w", err)
+		return fmt.Errorf("initializing workbench chat branch: %w", err)
 	}
 
 	for _, dir := range []string{
-		filepath.Join(chatDir, "docs"),
 		filepath.Join(ledgerPath, "logs"),
 		filepath.Join(ledgerPath, "digests"),
 		filepath.Join(ledgerPath, "mutations"),
@@ -247,12 +251,54 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		}
 	}
 
+	if s.archiver != nil {
+		if err := s.archiver.Init(ctx); err != nil {
+			return fmt.Errorf("initializing chat ledger repository: %w", err)
+		}
+	}
+
 	// At boot, sync the active moving head (no topology walk needed just for boot)
 	if err := s.SyncGraphContext(ctx, c); err != nil {
 		return fmt.Errorf("failed to sync main timeline graph at boot: %w", err)
 	}
 
 	return nil
+}
+
+// WorkbenchHead returns the current HEAD commit SHA of the workbench repository if supported.
+func (s *Service) WorkbenchHead(ctx context.Context) string {
+	if s == nil || s.engine == nil {
+		return ""
+	}
+	if inspector, ok := s.engine.(HeadInspector); ok {
+		sha, err := inspector.Head(ctx)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "failed inspecting workbench HEAD SHA", "error", err)
+			}
+			return ""
+		}
+		return sha
+	}
+	return ""
+}
+
+// ArchiveLedger commits the current cognitive ledger state and chat metadata onto the separate
+// chats/ Git timeline, recording the current workbench HEAD SHA as a causal cross-reference trailer.
+func (s *Service) ArchiveLedger(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("chat address is nil")
+	}
+	if s.archiver == nil {
+		return "", nil
+	}
+
+	wbHead := s.WorkbenchHead(ctx)
+	sha, err := s.archiver.Commit(ctx, reason, wbHead)
+	if err != nil {
+		return "", fmt.Errorf("archiving chat ledger: %w", err)
+	}
+	return sha, nil
 }
 
 func (s *Service) PreviewCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string) error {
@@ -311,13 +357,13 @@ func (s *Service) Checkpoint(ctx context.Context, c *thinkgraph.ChatAddress, rea
 		return "", fmt.Errorf("chat versioner is not initialized")
 	}
 	if s.logger != nil {
-		s.logger.DebugContext(ctx, "checkpointing chat state", slog.String("chat_id", c.ChatID))
+		s.logger.DebugContext(ctx, "checkpointing workbench state", slog.String("chat_id", c.ChatID))
 	}
 
-	msg := fmt.Sprintf("chore(ledger): %s", reason)
+	msg := fmt.Sprintf("chore(workbench): %s", reason)
 	sha, err := s.engine.Snapshot(ctx, c.ChatID, msg)
 	if err != nil {
-		return "", fmt.Errorf("snapshotting checkpoint: %w", err)
+		return "", fmt.Errorf("snapshotting workbench checkpoint: %w", err)
 	}
 
 	return sha, nil

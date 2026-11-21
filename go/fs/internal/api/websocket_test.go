@@ -39,7 +39,11 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		ui = api.NewTurnUI(connectionManager)
 		close(uiReady)
 
-		<-r.Context().Done()
+		for {
+			if _, _, readErr := conn.Read(r.Context()); readErr != nil {
+				break
+			}
+		}
 	})
 
 	httpServer := httptest.NewServer(handler)
@@ -276,5 +280,94 @@ func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 	case <-done:
 	case <-time.After(1 * time.Second):
 		t.Fatal("ConnectionManager blocked after context cancellation (goroutine leak)")
+	}
+}
+
+func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	broker := api.NewChatBroker(ctx, nil)
+	connCount := 0
+	attached := make(chan int, 2)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			t.Fatalf("failed to accept ws: %v", err)
+		}
+		connCount++
+		id := connCount
+		cm := api.NewConnectionManager(r.Context(), conn, nil, nil)
+		broker.Attach(cm)
+		defer broker.Detach(cm)
+		attached <- id
+
+		// Pump incoming frames so WebSocket close handshakes complete immediately on disconnect.
+		for {
+			if _, _, readErr := conn.Read(r.Context()); readErr != nil {
+				break
+			}
+		}
+	})
+
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+	wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http")
+
+	// 1. Connect client 1 and block on ReviewCandidate
+	conn1, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial conn1 failed: %v", err)
+	}
+	<-attached
+
+	type reviewOutcome struct {
+		accepted bool
+		reason   string
+	}
+	outcomeCh := make(chan reviewOutcome, 1)
+	go func() {
+		acc, rsn := broker.ReviewCandidate("candidate/cand-reconnect")
+		outcomeCh <- reviewOutcome{accepted: acc, reason: rsn}
+	}()
+
+	_, firstMsg, err := conn1.Read(ctx)
+	if err != nil {
+		t.Fatalf("conn1 read failed: %v", err)
+	}
+	if !strings.Contains(string(firstMsg), "candidate/cand-reconnect") {
+		t.Fatalf("expected conn1 to receive candidate review request, got: %s", string(firstMsg))
+	}
+
+	// 2. Simulate page refresh: close conn1 while broker is still waiting for user input
+	_ = conn1.Close(websocket.StatusNormalClosure, "refreshing")
+
+	// 3. Connect client 2 and verify pending review prompt is automatically replayed
+	conn2, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial conn2 failed: %v", err)
+	}
+	defer conn2.Close(websocket.StatusNormalClosure, "")
+	<-attached
+
+	_, replayedMsg, err := conn2.Read(ctx)
+	if err != nil {
+		t.Fatalf("conn2 read replayed prompt failed: %v", err)
+	}
+	if !strings.Contains(string(replayedMsg), "candidate/cand-reconnect") {
+		t.Fatalf("expected conn2 to receive replayed candidate review request, got: %s", string(replayedMsg))
+	}
+
+	// 4. Respond via broker and confirm blocked turn unblocks cleanly
+	broker.PushReviewDecision(true, "approved after refresh")
+
+	select {
+	case out := <-outcomeCh:
+		if !out.accepted || out.reason != "approved after refresh" {
+			t.Errorf("unexpected review outcome after reconnect: %+v", out)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for broker to unblock after reconnect")
 	}
 }
