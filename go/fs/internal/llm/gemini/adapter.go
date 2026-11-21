@@ -40,39 +40,10 @@ func (a *Adapter) GenerateContentStream(
 
 	var genaiTools []*genai.Tool
 	if registry != nil {
-		var transition *tools.TransitionThinkStateTool
-		var propose *tools.ProposeChangeTool
-		var query *tools.QueryLensTool
-		var digest *tools.CreateDigestTool
-
-		if t, ok := registry.Get(string(tools.TransitionThinkState)); ok {
-			var typeOK bool
-			transition, typeOK = t.(*tools.TransitionThinkStateTool)
-			if !typeOK {
-				slog.WarnContext(ctx, "registered tool did not match expected type", "tool", tools.TransitionThinkState, "actual_type", fmt.Sprintf("%T", t))
-			}
-		}
-		if p, ok := registry.Get(string(tools.ProposeChange)); ok {
-			var typeOK bool
-			propose, typeOK = p.(*tools.ProposeChangeTool)
-			if !typeOK {
-				slog.WarnContext(ctx, "registered tool did not match expected type", "tool", tools.ProposeChange, "actual_type", fmt.Sprintf("%T", p))
-			}
-		}
-		if q, ok := registry.Get(string(tools.QueryLens)); ok {
-			var typeOK bool
-			query, typeOK = q.(*tools.QueryLensTool)
-			if !typeOK {
-				slog.WarnContext(ctx, "registered tool did not match expected type", "tool", tools.QueryLens, "actual_type", fmt.Sprintf("%T", q))
-			}
-		}
-		if d, ok := registry.Get(string(tools.CreateDigest)); ok {
-			var typeOK bool
-			digest, typeOK = d.(*tools.CreateDigestTool)
-			if !typeOK {
-				slog.WarnContext(ctx, "registered tool did not match expected type", "tool", tools.CreateDigest, "actual_type", fmt.Sprintf("%T", d))
-			}
-		}
+		transition, _ := registry.GetTransitionThinkState()
+		propose, _ := registry.GetProposeChange()
+		query, _ := registry.GetQueryLens()
+		digest, _ := registry.GetCreateDigest()
 
 		genaiTools = geminitools.CompileCoreTools(transition, propose, query, digest, config)
 	}
@@ -184,8 +155,12 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 		})
 	}
 	for _, event := range bundle.Trajectory.WorkingMemory {
+		role := event.Role
+		if role != "model" {
+			role = "user"
+		}
 		history = append(history, &genai.Content{
-			Role:  event.Role,
+			Role:  role,
 			Parts: []*genai.Part{{Text: event.Content}},
 		})
 	}
@@ -199,7 +174,7 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 	}
 	catalyst.WriteString(bundle.Trajectory.Catalyst.Content)
 	catalystRole := bundle.Trajectory.Catalyst.Role
-	if catalystRole == "" {
+	if catalystRole != "model" {
 		catalystRole = "user"
 	}
 	history = append(history, &genai.Content{

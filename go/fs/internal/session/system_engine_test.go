@@ -108,7 +108,7 @@ func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSe
 	registry.RegisterThinkState("concept", &seMockThinkSpace{})
 	registry.RegisterThinkState("golang", &seMockThinkSpace{})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &seMockChatEngine{} }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &seMockChatEngine{} }, graphDB)
 
 	chatDir := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
 	if err := os.MkdirAll(chatDir, 0755); err != nil {

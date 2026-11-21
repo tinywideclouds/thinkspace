@@ -60,8 +60,14 @@ type inlineDigestCommitter struct {
 	workerPrompt string
 }
 
-func (c *inlineDigestCommitter) CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string) error {
-	return c.dm.CreateManualDigest(ctx, c.ws, address, topicName, tags, isSticky, instruction, contextData, c.workerModel, c.workerPrompt)
+func (c *inlineDigestCommitter) CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string, bundle *cognition.ThinkBundle) error {
+	var workbench []cognition.WorkbenchItem
+	var mapbook cognition.Mapbook
+	if bundle != nil {
+		workbench = bundle.Workbench
+		mapbook = bundle.Mapbook
+	}
+	return c.dm.CreateManualDigest(ctx, c.ws, address, topicName, tags, isSticky, instruction, contextData, workbench, mapbook, c.workerModel, c.workerPrompt)
 }
 
 func (e *ChatEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error) {

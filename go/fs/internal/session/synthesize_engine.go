@@ -149,6 +149,10 @@ func (e *SynthesizeEngine) Execute(
 	synthesizePrompt := strings.TrimSpace(fanoutCfg.SynthesizePrompt)
 	synthesisReviewPromptTmpl := strings.TrimSpace(fanoutCfg.SynthesisReviewPrompt)
 
+	if e.session == nil {
+		return nil, fmt.Errorf("chat session is nil")
+	}
+
 	scope := sig.Flow
 	if scope == nil {
 		var flowNodeID uuid.UUID
@@ -167,6 +171,9 @@ func (e *SynthesizeEngine) Execute(
 		if !handedOff {
 			if finalizeErr := scope.Finalize(ctx, "Superseded by synthesis"); finalizeErr != nil && e.logger != nil {
 				e.logger.ErrorContext(ctx, "failed to finalize flow scope after synthesis", "error", finalizeErr)
+			}
+			if e.session != nil && sig.FlowAddress != nil {
+				e.session.EvictSubGraph(sig.FlowAddress.SubGraph.Name)
 			}
 		}
 	}()
@@ -251,7 +258,7 @@ func (e *SynthesizeEngine) Execute(
 	if sig.FlowAddress != nil && sig.FlowAddress.SubGraph.Name != "" {
 		flowName = sig.FlowAddress.SubGraph.Name
 	} else {
-		flowName = fmt.Sprintf("flow-%s", uuid.NewV7().String())
+		flowName = thinkgraph.FlowSubGraphName(uuid.NewV7())
 	}
 
 	flowContext := flows.FlowContext{
@@ -280,7 +287,7 @@ func (e *SynthesizeEngine) Execute(
 	)
 
 	// Gate synthesis context BEFORE spawning the synthesis sandbox.
-	if ui != nil && e.session != nil && e.session.workspaceManager != nil {
+	if ui != nil && e.session.workspaceManager != nil {
 		if st, stErr := e.session.workspaceManager.GetSpaceSettings(chatSession.ProjectID); stErr == nil && st.WorkerReviewPolicy.Active {
 			policy := e.session.WorkerReviewPolicy()
 			reviewID := uuid.NewV7()

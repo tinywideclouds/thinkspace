@@ -33,7 +33,6 @@ func NewService(
 	engine ChatVersioner,
 	workspaceRoot string,
 	dispatcher *thinkgraph.Dispatcher,
-	emitter telemetry.Emitter,
 ) *Service {
 	return &Service{
 		logger:        logger,
@@ -47,7 +46,7 @@ func (s *Service) WorkspaceRoot() string {
 	return s.workspaceRoot
 }
 
-func (s *Service) WorkbenchDir(projectID string) string {
+func (s *Service) WorkbenchDirectory(projectID string) string {
 	return filepath.Join(s.workspaceRoot, projectID, WorkbenchLocation)
 }
 
@@ -58,9 +57,38 @@ func (s *Service) Graph() thinkgraph.GraphRepository {
 	return nil
 }
 
+// pruneOldMarkdownFiles unifies the deletion logic for preview/dump files.
+func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory string, maxKeep int) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return fmt.Errorf("reading directory for pruning: %w", err)
+	}
+
+	if len(entries) <= maxKeep {
+		return nil
+	}
+
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
+			files = append(files, entry.Name())
+		}
+	}
+	sort.Strings(files)
+
+	for i := 0; i < len(files)-maxKeep; i++ {
+		oldFile := filepath.Join(directory, files[i])
+		if rmErr := os.Remove(oldFile); rmErr != nil && logger != nil {
+			logger.WarnContext(ctx, "failed to prune old file", "path", oldFile, "error", rmErr)
+		}
+	}
+	return nil
+}
+
 // peekParentBranch natively reads the graph branch anchor from physical disk.
-func (s *Service) peekParentBranch(projectID, chatID, branchName string) (string, error) {
-	logsDir := filepath.Join(s.workspaceRoot, projectID, "chats", chatID, "ledger", "logs", branchName)
+func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parentBranch string, err error) {
+	dirName := thinkgraph.ResolveLogDirName(branchName)
+	logsDir := filepath.Join(s.workspaceRoot, projectID, "chats", chatID, "ledger", "logs", dirName)
 	entries, err := os.ReadDir(logsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -88,7 +116,11 @@ func (s *Service) peekParentBranch(projectID, chatID, branchName string) (string
 	if err != nil {
 		return "", fmt.Errorf("opening first shard %s: %w", firstShardPath, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("closing first shard %s: %w", firstShardPath, closeErr))
+		}
+	}()
 
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
@@ -132,7 +164,7 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 	var branchesToSync []string
 	current := chat.SubGraph.Name
 
-	if chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixFlow || strings.HasPrefix(current, "flow-") {
+	if chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixFlow || thinkgraph.IsFlowSubGraph(current) {
 		// DETACHABLE SUB-GRAPH: No topology walk required. Lazy-load isolated file.
 		branchesToSync = append(branchesToSync, current)
 	} else {
@@ -159,19 +191,19 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 		branchAddr := *chat
 		branchAddr.SubGraph.Name = branchName
 
-		status, diskManifest, graphManifest, err := rehydrator.CheckSync(ctx, &branchAddr)
+		syncRes, err := rehydrator.CheckSync(ctx, &branchAddr)
 		if err != nil {
 			return fmt.Errorf("sync check failed for %s: %w", branchName, err)
 		}
 
-		if status == thinkgraph.SyncStatusBehind {
+		if syncRes.Status == thinkgraph.SyncStatusBehind {
 			if s.logger != nil {
 				s.logger.InfoContext(ctx, "Fast-forwarding graph index (JIT)", "subgraph", branchName)
 			}
-			if err := rehydrator.FastForward(ctx, &branchAddr, graphManifest, diskManifest); err != nil {
+			if err := rehydrator.FastForward(ctx, &branchAddr, syncRes.GraphManifest, syncRes.DiskManifest); err != nil {
 				return fmt.Errorf("fast-forward failed for %s: %w", branchName, err)
 			}
-		} else if status == thinkgraph.SyncStatusMismatch {
+		} else if syncRes.Status == thinkgraph.SyncStatusMismatch {
 			if s.logger != nil {
 				s.logger.WarnContext(ctx, "History divergence detected; rebuilding graph index (JIT)", "subgraph", branchName)
 			}
@@ -184,19 +216,22 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 	return nil
 }
 
-func (s *Service) InitializeChat(ctx context.Context, chat *thinkgraph.ChatAddress) error {
+func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return fmt.Errorf("chat versioner is not initialized")
 	}
 
-	chatDir := filepath.Join(s.workspaceRoot, chat.ProjectID, "chats", chat.ChatID)
+	chatDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID)
 	ledgerPath := filepath.Join(chatDir, "ledger")
 
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "initializing chat", slog.String("id", chat.ChatID))
+		s.logger.InfoContext(ctx, "initializing chat", slog.String("id", c.ChatID))
 	}
 
-	if err := s.engine.InitChat(ctx, chat.ChatID); err != nil {
+	if err := s.engine.InitChat(ctx, c.ChatID); err != nil {
 		return fmt.Errorf("initializing chat state: %w", err)
 	}
 
@@ -213,7 +248,7 @@ func (s *Service) InitializeChat(ctx context.Context, chat *thinkgraph.ChatAddre
 	}
 
 	// At boot, sync the active moving head (no topology walk needed just for boot)
-	if err := s.SyncGraphContext(ctx, chat); err != nil {
+	if err := s.SyncGraphContext(ctx, c); err != nil {
 		return fmt.Errorf("failed to sync main timeline graph at boot: %w", err)
 	}
 
@@ -221,6 +256,9 @@ func (s *Service) InitializeChat(ctx context.Context, chat *thinkgraph.ChatAddre
 }
 
 func (s *Service) PreviewCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return fmt.Errorf("chat versioner is not initialized")
 	}
@@ -228,6 +266,9 @@ func (s *Service) PreviewCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accept bool, reason string) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return fmt.Errorf("chat versioner is not initialized")
 	}
@@ -249,9 +290,10 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 	return nil
 }
 
-// CleanupCandidate tags and deletes an unaccepted candidate branch in the VCS layer
-// without appending additional resolution events to the conversation graph.
 func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, reason string) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return fmt.Errorf("chat versioner is not initialized")
 	}
@@ -262,6 +304,9 @@ func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) Checkpoint(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return "", fmt.Errorf("chat versioner is not initialized")
 	}
@@ -279,6 +324,9 @@ func (s *Service) Checkpoint(ctx context.Context, c *thinkgraph.ChatAddress, rea
 }
 
 func (s *Service) AppendUserPrompt(ctx context.Context, c *thinkgraph.ChatAddress, content string) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -287,6 +335,9 @@ func (s *Service) AppendUserPrompt(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) AppendModelResponse(ctx context.Context, c *thinkgraph.ChatAddress, eventID uuid.UUID, content string, usage *telemetry.TokenUsage, parentID uuid.UUID) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -312,6 +363,9 @@ func (s *Service) AppendModelResponse(ctx context.Context, c *thinkgraph.ChatAdd
 }
 
 func (s *Service) AppendResolution(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accepted bool, reason string) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -336,7 +390,10 @@ func (s *Service) AppendResolution(ctx context.Context, c *thinkgraph.ChatAddres
 	return s.dispatcher.AppendEvent(ctx, c, event)
 }
 
-func (s *Service) AppendBranchAnchor(ctx context.Context, address *thinkgraph.ChatAddress, parentBranch string, forkPoint uuid.UUID) error {
+func (s *Service) AppendBranchAnchor(ctx context.Context, c *thinkgraph.ChatAddress, parentBranch string, forkPoint uuid.UUID) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -353,10 +410,13 @@ func (s *Service) AppendBranchAnchor(ctx context.Context, address *thinkgraph.Ch
 	}
 	anchorEvent.Data = dataBytes
 
-	return s.dispatcher.AppendEvent(ctx, address, anchorEvent)
+	return s.dispatcher.AppendEvent(ctx, c, anchorEvent)
 }
 
 func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("chat address is nil")
+	}
 	if s.engine == nil {
 		return "", fmt.Errorf("chat versioner is not initialized")
 	}
@@ -380,7 +440,11 @@ func (s *Service) SpawnSandbox(ctx context.Context, chatID, candidateID string) 
 }
 
 func (s *Service) SaveContextPreview(ctx context.Context, c *thinkgraph.ChatAddress, content string) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("chat address is nil")
+	}
 	id := uuid.NewV7()
+
 	previewID := id.String()
 	previewsDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID, "previews")
 
@@ -393,33 +457,17 @@ func (s *Service) SaveContextPreview(ctx context.Context, c *thinkgraph.ChatAddr
 		return "", fmt.Errorf("writing preview file: %w", err)
 	}
 
-	entries, err := os.ReadDir(previewsDir)
-	if err != nil {
-		return "", fmt.Errorf("reading previews directory for pruning: %w", err)
-	}
-
-	if len(entries) > 15 {
-		var files []string
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-				files = append(files, entry.Name())
-			}
-		}
-
-		sort.Strings(files)
-
-		for i := 0; i < len(files)-15; i++ {
-			oldPreview := filepath.Join(previewsDir, files[i])
-			if rmErr := os.Remove(oldPreview); rmErr != nil && s.logger != nil {
-				s.logger.WarnContext(ctx, "failed to prune old preview file", "path", oldPreview, "error", rmErr)
-			}
-		}
+	if err := pruneOldMarkdownFiles(ctx, s.logger, previewsDir, 15); err != nil {
+		return "", fmt.Errorf("pruning previews directory: %w", err)
 	}
 
 	return previewID, nil
 }
 
 func (s *Service) GetContextPreview(ctx context.Context, c *thinkgraph.ChatAddress, previewID string) ([]byte, error) {
+	if c == nil {
+		return nil, fmt.Errorf("chat address is nil")
+	}
 	if previewID == "" || filepath.Base(previewID) != previewID {
 		return nil, fmt.Errorf("invalid preview ID: %q", previewID)
 	}
@@ -428,11 +476,16 @@ func (s *Service) GetContextPreview(ctx context.Context, c *thinkgraph.ChatAddre
 }
 
 func (s *Service) AppendDigest(ctx context.Context, c *thinkgraph.ChatAddress, summary string, tags []string, isSticky bool, summarized []uuid.UUID) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
+	id := uuid.NewV7()
+
 	return s.dispatcher.SaveDigest(ctx, c, thinkgraph.DigestMeta{
-		ID:               uuid.NewV7(),
+		ID:               id,
 		Summary:          summary,
 		Tags:             tags,
 		IsSticky:         isSticky,
@@ -441,6 +494,9 @@ func (s *Service) AppendDigest(ctx context.Context, c *thinkgraph.ChatAddress, s
 }
 
 func (s *Service) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, mut thinkgraph.Mutator) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -448,6 +504,9 @@ func (s *Service) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, m
 }
 
 func (s *Service) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAddress, sc thinkgraph.SpaceContext) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
@@ -478,43 +537,28 @@ func (s *Service) SaveLLMContextDump(ctx context.Context, c *thinkgraph.ChatAddr
 		safeLabel = "turn"
 	}
 
-	filename := fmt.Sprintf("%s_%s.md", uuid.NewV7().String(), safeLabel)
+	id := uuid.NewV7()
+
+	filename := fmt.Sprintf("%s_%s.md", id.String(), safeLabel)
 	path := filepath.Join(debugDir, filename)
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		return "", fmt.Errorf("writing LLM context dump: %w", err)
 	}
 
-	entries, err := os.ReadDir(debugDir)
-	if err != nil {
-		return path, fmt.Errorf("reading debug_llm directory for pruning: %w", err)
-	}
-
-	if len(entries) > 50 {
-		var files []string
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-				files = append(files, entry.Name())
-			}
-		}
-		sort.Strings(files)
-		for i := 0; i < len(files)-50; i++ {
-			oldDump := filepath.Join(debugDir, files[i])
-			if rmErr := os.Remove(oldDump); rmErr != nil && s.logger != nil {
-				s.logger.WarnContext(ctx, "failed to prune old LLM context dump", "path", oldDump, "error", rmErr)
-			}
-		}
+	if err := pruneOldMarkdownFiles(ctx, s.logger, debugDir, 50); err != nil {
+		return path, fmt.Errorf("pruning LLM context dumps: %w", err)
 	}
 
 	return path, nil
 }
 
-// WorkspaceReader returns a contained FileReader backed by the pre-branched workspace on disk.
+// WorkbenchReader returns a contained FileReader backed by the pre-branched workspace on disk.
 func (s *Service) WorkbenchReader(c *thinkgraph.ChatAddress) FileReader {
-	if c == nil {
+	if c == nil || c.ProjectID == "" {
 		return &WorkbenchReader{}
 	}
 	return &WorkbenchReader{
-		projectDir: s.WorkbenchDir(c.ProjectID),
+		projectDir: s.WorkbenchDirectory(c.ProjectID),
 		chatID:     c.ChatID,
 	}
 }

@@ -33,14 +33,16 @@ type mockDigestCommitter struct {
 	lastIsSticky    bool
 	lastInstruction string
 	lastContext     string
+	lastBundle      *cognition.ThinkBundle
 }
 
-func (m *mockDigestCommitter) CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string) error {
+func (m *mockDigestCommitter) CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string, bundle *cognition.ThinkBundle) error {
 	m.lastTopic = topicName
 	m.lastTags = tags
 	m.lastIsSticky = isSticky
 	m.lastInstruction = instruction
 	m.lastContext = contextData
+	m.lastBundle = bundle
 	return nil
 }
 
@@ -60,6 +62,9 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 				{Role: "user", Content: "Let's use Postgres"},
 				{Role: "model", Content: "Good choice."},
 			},
+		},
+		Workbench: []cognition.WorkbenchItem{
+			{Path: "src/db.go", Content: "package db", TokenCount: 3},
 		},
 	}
 
@@ -93,6 +98,9 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 	}
 	if committer.lastContext == "" {
 		t.Errorf("expected context data to be built from working memory")
+	}
+	if committer.lastBundle != bundle {
+		t.Errorf("expected active ThinkBundle to be passed through to DigestCommitter")
 	}
 
 	// Explicit is_sticky: true pins the digest

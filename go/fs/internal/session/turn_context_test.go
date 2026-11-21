@@ -96,7 +96,7 @@ func TestBuildBundledWorkerThinkBundleAndFormatMarkdown(t *testing.T) {
 		{AgentID: "agent-1", Instruction: "Iterative approach"},
 		{AgentID: "agent-2", Instruction: "Recursive approach"},
 	}
-	bundles := []cognition.ThinkBundle{
+	bundles := []*cognition.ThinkBundle{
 		{
 			Rules: cognition.SystemRules{Persona: "Worker rules", FormattingConstraints: "JSON patch"},
 			Trajectory: cognition.Trajectory{

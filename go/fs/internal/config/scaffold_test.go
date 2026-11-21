@@ -50,7 +50,7 @@ func TestScaffoldDefaults_FreshInstallAndVersionUpgrade(t *testing.T) {
 
 func TestApplyDevSkeleton(t *testing.T) {
 	baseRoot := t.TempDir()
-	mgr := workspace.NewServiceManager(nil, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil, nil)
+	mgr := workspace.NewServiceManager(nil, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
 
 	config.ApplyDevSkeleton(nil, mgr)
 

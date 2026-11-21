@@ -91,6 +91,8 @@ func (m *DigestManager) CreateManualDigest(
 	isSticky bool,
 	instruction string,
 	contextData string,
+	workbench []cognition.WorkbenchItem,
+	mapbook cognition.Mapbook,
 	model string,
 	basePersona string,
 ) error {
@@ -126,12 +128,14 @@ func (m *DigestManager) CreateManualDigest(
 		Rules: cognition.SystemRules{
 			Persona: basePersona,
 		},
+		Mapbook: mapbook,
 		Trajectory: cognition.Trajectory{
 			Catalyst: cognition.TrajectoryEvent{
 				Role:    "user",
 				Content: promptBuf.String(),
 			},
 		},
+		Workbench: workbench,
 	}
 
 	stream := m.client.GenerateContentStream(ctx, model, bundle, nil, spaces.ThinkStateConfig{})

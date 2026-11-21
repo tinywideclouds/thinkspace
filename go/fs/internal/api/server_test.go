@@ -87,7 +87,7 @@ fanout:
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	factory := func(repoRoot string) workspace.ChatVersioner { return nil }
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
 
 	mockClient := &mockModelClient{}
 	dummyFlowInstance := &dummyFlow{}

@@ -8,11 +8,15 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 // ApplyDevSkeleton provisions the physical directory structure and metadata directly via the ServiceManager.
 func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
+	if manager == nil {
+		return
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -40,7 +44,7 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
 			Name:             skeleton.Chat,
 			CreatedAt:        time.Now().UTC(),
 			ActiveThinkState: skeleton.ThinkState,
-			ActiveBranch:     "main",
+			ActiveBranch:     thinkgraph.MainSubGraphName,
 		}
 
 		if metaBytes, err := json.MarshalIndent(meta, "", "  "); err == nil {

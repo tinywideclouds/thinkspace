@@ -7,14 +7,15 @@ import (
 
 // ThinkStateConfig represents the root YAML configuration for a domain space.
 type ThinkStateConfig struct {
-	Type         string          `yaml:"type"`
-	Name         string          `yaml:"name"`
-	SystemPrompt string          `yaml:"system_prompt"`
-	Timeouts     TimeoutsConfig  `yaml:"timeouts"`
-	Roles        RolesConfig     `yaml:"roles"`
-	Memory       MemoryConfig    `yaml:"memory"`
-	Options      map[string]any  `yaml:"options,omitempty"`
-	Toolchain    ToolchainConfig `yaml:"toolchain"`
+	Type                string          `yaml:"type"`
+	Name                string          `yaml:"name"`
+	SystemPrompt        string          `yaml:"system_prompt"`
+	ScaffoldDirectories []string        `yaml:"scaffold_directories,omitempty"`
+	Timeouts            TimeoutsConfig  `yaml:"timeouts"`
+	Roles               RolesConfig     `yaml:"roles"`
+	Memory              MemoryConfig    `yaml:"memory"`
+	Options             map[string]any  `yaml:"options,omitempty"`
+	Toolchain           ToolchainConfig `yaml:"toolchain"`
 }
 
 type ToolchainConfig struct {
@@ -105,6 +106,15 @@ func (c *ThinkStateConfig) ApplyDefaults() {
 	}
 	if c.Memory.FocusDepth <= 0 {
 		c.Memory.FocusDepth = 3
+	}
+	if len(c.ScaffoldDirectories) == 0 {
+		c.ScaffoldDirectories = []string{"docs"}
+	}
+	if c.Roles.Manager.Model == "" {
+		c.Roles.Manager.Model = "default-manager-model"
+	}
+	if c.Roles.Worker.Model == "" {
+		c.Roles.Worker.Model = "default-worker-model"
 	}
 }
 

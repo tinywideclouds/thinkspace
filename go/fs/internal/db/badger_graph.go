@@ -25,6 +25,10 @@ var chatCollections = []string{
 	nsEvent, nsTimeline, nsLens, nsDigest, nsSpaceContext, nsSyncState,
 }
 
+type tombstonable interface {
+	IsTombstoned() bool
+}
+
 type BadgerGraph struct {
 	db *badger.DB
 }
@@ -49,7 +53,7 @@ func syncStateKey(c *thinkgraph.ChatAddress) []byte {
 	return fmt.Appendf(nil, "%s:%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID, dirName)
 }
 
-func scanPrefix[T any](ctx context.Context, txn *badger.Txn, prefix []byte, filter func(T) bool) ([]T, error) {
+func scanPrefix[T tombstonable](ctx context.Context, txn *badger.Txn, prefix []byte, filter func(T) bool) ([]T, error) {
 	var results []T
 	it := txn.NewIterator(badger.DefaultIteratorOptions)
 	defer it.Close()
@@ -63,7 +67,7 @@ func scanPrefix[T any](ctx context.Context, txn *badger.Txn, prefix []byte, filt
 			if unmarshalErr := json.Unmarshal(val, &item); unmarshalErr != nil {
 				return fmt.Errorf("unmarshaling item at key %s: %w", string(it.Item().Key()), unmarshalErr)
 			}
-			if tombstonable, ok := any(item).(interface{ IsTombstoned() bool }); ok && tombstonable.IsTombstoned() {
+			if item.IsTombstoned() {
 				return nil
 			}
 			if filter == nil || filter(item) {
@@ -409,6 +413,9 @@ func (g *BadgerGraph) GetSubGraphTimeline(ctx context.Context, c *thinkgraph.Cha
 func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph.ChatAddress, graphID thinkgraph.GraphID, cursor string, limit int) ([]thinkgraph.Node, string, bool, error) {
 	if c == nil {
 		return nil, "", false, fmt.Errorf("chat address is nil")
+	}
+	if limit <= 0 {
+		return nil, "", false, nil
 	}
 
 	var nodes []thinkgraph.Node

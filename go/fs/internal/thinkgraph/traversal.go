@@ -23,7 +23,7 @@ func (t *TraversalEngine) ResolveSubGraphID(ctx context.Context, c *ChatAddress,
 	var targetGraphID GraphID
 
 	err := t.WalkTimelineReverse(ctx, c, func(n Node) bool {
-		if string(n.Type) == "flow_lifecycle" {
+		if n.Type == EventFlowLifecycle {
 			var config struct {
 				FlowID string `json:"flow_id"`
 			}
@@ -69,7 +69,7 @@ func (t *TraversalEngine) GetTimelinePage(
 	var finalNodes []Node
 	currentName := c.Name
 	if currentName == "" {
-		currentName = "main"
+		currentName = MainSubGraphName
 	}
 	currentGraphID := c.GraphID
 	currentCursor := cursor
@@ -78,6 +78,10 @@ func (t *TraversalEngine) GetTimelinePage(
 	var nextParentCursor string
 
 	for remainingLimit > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, "", false, err
+		}
+
 		var parentBranch string
 		var forkPoint uuid.UUID
 
@@ -139,12 +143,16 @@ func (t *TraversalEngine) WalkTimelineReverse(
 ) error {
 	currentName := c.Name
 	if currentName == "" {
-		currentName = "main"
+		currentName = MainSubGraphName
 	}
 	currentGraphID := c.GraphID
 	currentCursor := ""
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		continueWalk := true
 		var parentBranch string
 		var forkPoint uuid.UUID

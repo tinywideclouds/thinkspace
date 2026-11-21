@@ -56,17 +56,17 @@ func TestRehydrator_SyncScenarios(t *testing.T) {
 	graphStore := thinkgraph.NewGraphStore(graph, nil)
 	rehydrator := thinkgraph.NewRehydrator(graphStore, workspaceRoot)
 
-	status, diskManifest, graphManifest, err := rehydrator.CheckSync(context.Background(), chat)
+	syncRes, err := rehydrator.CheckSync(context.Background(), chat)
 	if err != nil {
 		t.Fatalf("CheckSync failed: %v", err)
 	}
-	if status != thinkgraph.SyncStatusMismatch {
-		t.Fatalf("Expected Mismatch on cold boot, got %s", status)
+	if syncRes.Status != thinkgraph.SyncStatusMismatch {
+		t.Fatalf("Expected Mismatch on cold boot, got %s", syncRes.Status)
 	}
-	if diskManifest.TotalEvents != 5 {
-		t.Errorf("Expected disk manifest to reflect 5 events, got %d", diskManifest.TotalEvents)
+	if syncRes.DiskManifest.TotalEvents != 5 {
+		t.Errorf("Expected disk manifest to reflect 5 events, got %d", syncRes.DiskManifest.TotalEvents)
 	}
-	if graphManifest != nil {
+	if syncRes.GraphManifest != nil {
 		t.Errorf("Expected nil graph manifest on cold boot")
 	}
 
@@ -75,12 +75,12 @@ func TestRehydrator_SyncScenarios(t *testing.T) {
 		t.Fatalf("Rebuild failed: %v", err)
 	}
 
-	status, _, graphManifest, _ = rehydrator.CheckSync(context.Background(), chat)
-	if status != thinkgraph.SyncStatusOK {
-		t.Fatalf("Expected OK after rebuild, got %s", status)
+	syncRes, _ = rehydrator.CheckSync(context.Background(), chat)
+	if syncRes.Status != thinkgraph.SyncStatusOK {
+		t.Fatalf("Expected OK after rebuild, got %s", syncRes.Status)
 	}
-	if graphManifest.TotalEvents != 5 {
-		t.Errorf("Expected badger to hold 5 events, got %d", graphManifest.TotalEvents)
+	if syncRes.GraphManifest.TotalEvents != 5 {
+		t.Errorf("Expected badger to hold 5 events, got %d", syncRes.GraphManifest.TotalEvents)
 	}
 
 	timeline, _ := graph.GetSubGraphTimeline(context.Background(), chat, graphID)
@@ -102,12 +102,12 @@ func TestRehydrator_SyncScenarios(t *testing.T) {
 		time.Sleep(1 * time.Millisecond)
 	}
 
-	status, diskManifest, graphManifest, _ = rehydrator.CheckSync(context.Background(), chat)
-	if status != thinkgraph.SyncStatusBehind {
-		t.Fatalf("Expected Behind status after disk advance, got %s", status)
+	syncRes, _ = rehydrator.CheckSync(context.Background(), chat)
+	if syncRes.Status != thinkgraph.SyncStatusBehind {
+		t.Fatalf("Expected Behind status after disk advance, got %s", syncRes.Status)
 	}
 
-	err = rehydrator.FastForward(context.Background(), chat, graphManifest, diskManifest)
+	err = rehydrator.FastForward(context.Background(), chat, syncRes.GraphManifest, syncRes.DiskManifest)
 	if err != nil {
 		t.Fatalf("FastForward failed: %v", err)
 	}
@@ -204,16 +204,15 @@ func TestRehydrator_PrefixRouting(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Initial CheckSync for cold database with disk events expects SyncStatusMismatch
-	status, diskMan, _, err := rehydrator.CheckSync(ctx, chatFlowAgent1)
+	syncRes, err := rehydrator.CheckSync(ctx, chatFlowAgent1)
 	if err != nil {
 		t.Fatalf("unexpected CheckSync error: %v", err)
 	}
-	if status != thinkgraph.SyncStatusMismatch {
-		t.Errorf("Expected Mismatch status on cold DB with disk events, got %v", status)
+	if syncRes.Status != thinkgraph.SyncStatusMismatch {
+		t.Errorf("Expected Mismatch status on cold DB with disk events, got %v", syncRes.Status)
 	}
-	if diskMan.TotalEvents != 2 {
-		t.Errorf("Expected physical disk manifest to reflect 2 total multiplexed events, got %d", diskMan.TotalEvents)
+	if syncRes.DiskManifest.TotalEvents != 2 {
+		t.Errorf("Expected physical disk manifest to reflect 2 total multiplexed events, got %d", syncRes.DiskManifest.TotalEvents)
 	}
 
 	err = rehydrator.Rebuild(ctx, chatFlowAgent1)

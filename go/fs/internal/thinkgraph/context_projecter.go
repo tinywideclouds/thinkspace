@@ -25,19 +25,19 @@ func NewContextProjecter() *ContextProjecter {
 }
 
 func (a *ContextProjecter) extractContent(node Node) string {
-	switch string(node.Type) {
-	case "flow_lifecycle":
+	switch node.Type {
+	case EventFlowLifecycle:
 		return fmt.Sprintf("[System: A sub-agent flow is executing or completed. Result: %s]", node.Content)
-	case "candidate_resolution":
+	case EventCandidateResolution:
 		return fmt.Sprintf("[System: The user resolved a proposal. Result: %s]", node.Content)
-	case string(EventPrompt):
+	case EventPrompt:
 		if len(node.Data) > 0 {
 			var p Prompt
 			if err := json.Unmarshal(node.Data, &p); err == nil && p.Content != "" {
 				return p.Content
 			}
 		}
-	case string(EventModel):
+	case EventModel:
 		if len(node.Data) > 0 {
 			var m ModelResponse
 			if err := json.Unmarshal(node.Data, &m); err == nil && m.Content != "" {

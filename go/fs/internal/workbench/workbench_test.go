@@ -34,10 +34,41 @@ func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
 		t.Errorf("expected 'package main\\n', got %q", string(data))
 	}
 
-	if err := wb.WriteFile(ctx, "../outside.txt", []byte("evil")); err == nil {
-		t.Errorf("expected WriteFile to reject path traversal")
-	}
-	if _, err := wb.ReadFile(ctx, "../outside.txt"); err == nil {
-		t.Errorf("expected ReadFile to reject path traversal")
-	}
+	// --- Edge Cases and Security Containment ---
+
+	t.Run("Rejects Path Traversal", func(t *testing.T) {
+		if err := wb.WriteFile(ctx, "../outside.txt", []byte("evil")); err == nil {
+			t.Errorf("expected WriteFile to reject path traversal")
+		}
+		if _, err := wb.ReadFile(ctx, "../outside.txt"); err == nil {
+			t.Errorf("expected ReadFile to reject path traversal")
+		}
+		if got := wb.ResolvePath("../outside.txt"); got != "" {
+			t.Errorf("expected ResolvePath to return empty string for trapped path, got %q", got)
+		}
+	})
+
+	t.Run("Rejects Absolute Paths", func(t *testing.T) {
+		if err := wb.WriteFile(ctx, "/etc/passwd", []byte("evil")); err == nil {
+			t.Errorf("expected WriteFile to reject absolute paths")
+		}
+		if _, err := wb.ReadFile(ctx, "/etc/passwd"); err == nil {
+			t.Errorf("expected ReadFile to reject absolute paths")
+		}
+	})
+
+	t.Run("Rejects Empty Paths", func(t *testing.T) {
+		if err := wb.WriteFile(ctx, "", []byte("empty")); err == nil {
+			t.Errorf("expected WriteFile to reject empty paths")
+		}
+		if _, err := wb.ReadFile(ctx, ""); err == nil {
+			t.Errorf("expected ReadFile to reject empty paths")
+		}
+	})
+
+	t.Run("Rejects Directory Targets for File Writes", func(t *testing.T) {
+		if err := wb.WriteFile(ctx, "src/docs/", []byte("content")); err == nil {
+			t.Errorf("expected WriteFile to reject paths with trailing slashes")
+		}
+	})
 }

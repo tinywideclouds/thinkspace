@@ -230,7 +230,7 @@ func TestSynthesizeEngine_SinglePassASTSynthesisAndMainReview(t *testing.T) {
 	defer graphDB.Close()
 
 	emitter := &seTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 	writeWorkbenchFile(t, service, "golang", "src/existing.go", "package main\nfunc existing() {}\n")
 
@@ -461,7 +461,7 @@ func TestSynthesizeEngine_FailedVerification_AlwaysPromptsUserAndAllowsAccept(t 
 	defer graphDB.Close()
 
 	emitter := &seTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{
@@ -581,7 +581,7 @@ func TestSynthesizeEngine_PatchFailureFallsBackToSurvivingWorkerCandidates(t *te
 	defer graphDB.Close()
 
 	emitter := &seTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{
@@ -676,7 +676,7 @@ func TestSynthesizeEngine_AutoAccept_SkipsManualReviewWhenVerified(t *testing.T)
 	defer graphDB.Close()
 
 	emitter := &seTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{

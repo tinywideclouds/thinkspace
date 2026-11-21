@@ -22,7 +22,7 @@ import (
 
 func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager) {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
 	factory := func(repoRoot string) workspace.ChatVersioner { return nil }
@@ -34,7 +34,7 @@ func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager
 	}
 	t.Cleanup(func() { _ = graphDB.Close() })
 
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB)
 
 	registry := config.NewRegistry()
 	appCfg := workspace.AppConfig{SupportedDomains: []string{"golang"}}
@@ -67,7 +67,7 @@ func TestManagementAPI_GetConfig(t *testing.T) {
 }
 
 func TestManagementAPI_GetSpaces(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 	configsDir := filepath.Join(t.TempDir(), "configs")
 	_ = os.MkdirAll(configsDir, 0755)
@@ -80,7 +80,7 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 	registry := config.NewRegistry()
 	_ = registry.LoadDirectory(configsDir)
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
 	appCfg := workspace.AppConfig{SupportedDomains: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
@@ -161,7 +161,7 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 		ChatID:    chatID,
 		ProjectID: spaceID,
 		SubGraph: thinkgraph.SubGraph{
-			Name: "main",
+			Name: thinkgraph.MainSubGraphName,
 		},
 	}
 
@@ -239,7 +239,7 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 		}
 		gID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
 		if err := manager.UpdateChatMeta(spaceID, meta.ID, func(m *workspace.ChatMeta) {
-			m.BranchGraphIDs = map[string]string{"main": gID.String()}
+			m.BranchGraphIDs = map[string]string{thinkgraph.MainSubGraphName: gID.String()}
 		}); err != nil {
 			t.Fatalf("UpdateChatMeta failed: %v", err)
 		}
@@ -247,7 +247,7 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 		scopedAddr := &thinkgraph.ChatAddress{
 			ChatID:    meta.ID,
 			ProjectID: spaceID,
-			SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: gID},
+			SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: gID},
 		}
 		ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Scoped GraphID prompt")
 		ev.GraphID = gID
@@ -309,7 +309,7 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 	}
 
 	// 3. Tombstone, Restore, and Update event mutations
-	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: "main"}}
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName}}
 	ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Original prompt")
 	if err := manager.GraphRepository().AppendNode(ctx, chat, thinkgraph.Node{Event: ev}); err != nil {
 		t.Fatalf("AppendNode failed: %v", err)

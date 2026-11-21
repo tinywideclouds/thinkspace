@@ -14,10 +14,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-type TerminalUI struct{}
+type TerminalUI struct {
+	reader *bufio.Reader
+}
 
 func NewTerminalUI() *TerminalUI {
-	return &TerminalUI{}
+	return &TerminalUI{
+		reader: bufio.NewReader(os.Stdin),
+	}
+}
+
+func (ui *TerminalUI) stdinReader() *bufio.Reader {
+	if ui.reader == nil {
+		ui.reader = bufio.NewReader(os.Stdin)
+	}
+	return ui.reader
 }
 
 func readLine(reader *bufio.Reader) (string, bool) {
@@ -42,8 +53,7 @@ func (ui *TerminalUI) ConfirmTransition(targetThinkState string, reasoning strin
 	fmt.Printf("💡 Reasoning: %s\n", reasoning)
 	fmt.Print("Allow transition? [Y/n]: ")
 
-	reader := bufio.NewReader(os.Stdin)
-	input, ok := readLine(reader)
+	input, ok := readLine(ui.stdinReader())
 	if !ok {
 		return false
 	}
@@ -65,7 +75,7 @@ func (ui *TerminalUI) ChooseNextStep() (flows.FlowStrategy, bool) {
 	fmt.Println("  4. Skip   (Discard all candidates and continue)")
 	fmt.Print("\nSelect strategy [1-4] (default 1): ")
 
-	reader := bufio.NewReader(os.Stdin)
+	reader := ui.stdinReader()
 	input, ok := readLine(reader)
 	if !ok {
 		return flows.StrategySkip, false
@@ -93,7 +103,7 @@ func (ui *TerminalUI) ReviewCandidate(branch string) (bool, string) {
 	fmt.Printf("\n🔍 [REVIEW] Candidate branch ready: %s\n", branch)
 	fmt.Print("Accept this candidate into the main timeline? [y/N]: ")
 
-	reader := bufio.NewReader(os.Stdin)
+	reader := ui.stdinReader()
 	input, ok := readLine(reader)
 	if !ok {
 		return false, ""

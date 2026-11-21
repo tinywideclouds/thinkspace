@@ -29,7 +29,7 @@ type Emitter interface {
 	Emit(channel string, event Event)
 }
 
-// MultiEmitter broadcasts a single event to multiple underlying emitters.
+// MultiEmitter broadcasts a single event to multiple underlying emitters sequentially.
 type MultiEmitter []Emitter
 
 func (m MultiEmitter) Emit(channel string, event Event) {
@@ -37,6 +37,47 @@ func (m MultiEmitter) Emit(channel string, event Event) {
 		if e != nil {
 			e.Emit(channel, event)
 		}
+	}
+}
+
+// AsyncEmitter wraps an underlying Emitter with a non-blocking channel to prevent
+// I/O log contention from stalling orchestrator routines.
+type AsyncEmitter struct {
+	target Emitter
+	ch     chan asyncPayload
+}
+
+type asyncPayload struct {
+	channel string
+	event   Event
+}
+
+func NewAsyncEmitter(target Emitter, bufferSize int) *AsyncEmitter {
+	if bufferSize <= 0 {
+		bufferSize = 1000
+	}
+	ae := &AsyncEmitter{
+		target: target,
+		ch:     make(chan asyncPayload, bufferSize),
+	}
+	go ae.worker()
+	return ae
+}
+
+func (a *AsyncEmitter) worker() {
+	for payload := range a.ch {
+		if a.target != nil {
+			a.target.Emit(payload.channel, payload.event)
+		}
+	}
+}
+
+func (a *AsyncEmitter) Emit(channel string, event Event) {
+	select {
+	case a.ch <- asyncPayload{channel: channel, event: event}:
+	default:
+		// If the buffer is completely full, we drop the telemetry event
+		// rather than locking up the agent's cognition cycle.
 	}
 }
 

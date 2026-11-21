@@ -14,7 +14,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
@@ -30,7 +29,6 @@ type ServiceManager struct {
 	baseRoot      string
 	engineFactory EngineFactory
 	graphRepo     thinkgraph.GraphRepository
-	emitter       telemetry.Emitter
 	services      map[string]*serviceEntry
 	mu            sync.RWMutex
 }
@@ -40,70 +38,82 @@ func NewServiceManager(
 	baseRoot string,
 	factory EngineFactory,
 	graphRepo thinkgraph.GraphRepository,
-	emitter telemetry.Emitter,
 ) *ServiceManager {
 	return &ServiceManager{
 		logger:        logger,
 		baseRoot:      baseRoot,
 		engineFactory: factory,
 		graphRepo:     graphRepo,
-		emitter:       emitter,
 		services:      make(map[string]*serviceEntry),
 	}
 }
 
-func (manager *ServiceManager) WorkspaceRoot() string {
-	return manager.baseRoot
+func validateID(id string) error {
+	if id == "" || strings.Contains(id, "/") || strings.Contains(id, "\\") || id == "." || id == ".." {
+		return fmt.Errorf("invalid identifier: %q", id)
+	}
+	return nil
 }
 
-func (manager *ServiceManager) GraphRepository() thinkgraph.GraphRepository {
-	return manager.graphRepo
+func (sm *ServiceManager) WorkspaceRoot() string {
+	return sm.baseRoot
 }
 
-func (manager *ServiceManager) GetService(spaceID string) *Service {
-	manager.mu.RLock()
-	entry, exists := manager.services[spaceID]
-	manager.mu.RUnlock()
+func (sm *ServiceManager) GraphRepository() thinkgraph.GraphRepository {
+	return sm.graphRepo
+}
+
+func (sm *ServiceManager) GetService(spaceID string) *Service {
+	if err := validateID(spaceID); err != nil {
+		if sm.logger != nil {
+			sm.logger.Error("invalid space ID requested", "space_id", spaceID, "error", err)
+		}
+		return nil
+	}
+
+	sm.mu.RLock()
+	entry, exists := sm.services[spaceID]
+	sm.mu.RUnlock()
 	if exists {
 		<-entry.ready
 		return entry.service
 	}
 
-	manager.mu.Lock()
-	if entry, exists = manager.services[spaceID]; exists {
-		manager.mu.Unlock()
+	sm.mu.Lock()
+	if entry, exists = sm.services[spaceID]; exists {
+		sm.mu.Unlock()
 		<-entry.ready
 		return entry.service
 	}
 	entry = &serviceEntry{ready: make(chan struct{})}
-	manager.services[spaceID] = entry
-	manager.mu.Unlock()
+	sm.services[spaceID] = entry
+	sm.mu.Unlock()
 
-	spaceRoot := filepath.Join(manager.baseRoot, spaceID)
-	workbenchDir := filepath.Join(spaceRoot, WorkbenchLocation)
-	if err := os.MkdirAll(workbenchDir, 0755); err != nil && manager.logger != nil {
-		manager.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
+	spaceRoot := filepath.Join(sm.baseRoot, spaceID)
+	workbenchDirectory := filepath.Join(spaceRoot, WorkbenchLocation)
+	if err := os.MkdirAll(workbenchDirectory, 0755); err != nil && sm.logger != nil {
+		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
 	}
 
 	var engine ChatVersioner
-	if manager.engineFactory != nil {
-		engine = manager.engineFactory(workbenchDir)
+	if sm.engineFactory != nil {
+		engine = sm.engineFactory(workbenchDirectory)
 	}
 
 	var dispatcher *thinkgraph.Dispatcher
-	if manager.graphRepo != nil {
-		graphStore := thinkgraph.NewGraphStore(manager.graphRepo, nil)
-		ledger := thinkgraph.NewFileLedger(1000, manager.baseRoot)
-		dispatcher = thinkgraph.NewDispatcher(graphStore, ledger)
+	if sm.graphRepo != nil {
+		graphStore := thinkgraph.NewGraphStore(sm.graphRepo, nil)
+		ledger := thinkgraph.NewFileLedger(1000, sm.baseRoot)
+		dispatcher = thinkgraph.NewDispatcher(sm.logger, graphStore, ledger)
 	}
 
-	entry.service = NewService(manager.logger, engine, manager.baseRoot, dispatcher, manager.emitter)
+	entry.service = NewService(sm.logger, engine, sm.baseRoot, dispatcher)
 	close(entry.ready)
 	return entry.service
 }
 
-func (manager *ServiceManager) ListSpaces(ctx context.Context) ([]string, error) {
-	entries, err := os.ReadDir(manager.baseRoot)
+func (sm *ServiceManager) ListSpaces(ctx context.Context) ([]string, error) {
+	entries, err := os.ReadDir(sm.baseRoot)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []string{}, nil
@@ -120,11 +130,14 @@ func (manager *ServiceManager) ListSpaces(ctx context.Context) ([]string, error)
 	return spaces, nil
 }
 
-func (manager *ServiceManager) getSpaceStateLocked(spaceID string) (SpaceState, error) {
+func (sm *ServiceManager) getSpaceStateLocked(spaceID string) (SpaceState, error) {
 	var state SpaceState
-	path := filepath.Join(manager.baseRoot, spaceID, "space.json")
+	path := filepath.Join(sm.baseRoot, spaceID, "space.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return state, nil
+		}
 		return state, err
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
@@ -133,24 +146,30 @@ func (manager *ServiceManager) getSpaceStateLocked(spaceID string) (SpaceState, 
 	return state, nil
 }
 
-func (manager *ServiceManager) GetSpaceState(spaceID string) (SpaceState, error) {
-	manager.mu.RLock()
-	defer manager.mu.RUnlock()
-	return manager.getSpaceStateLocked(spaceID)
+func (sm *ServiceManager) GetSpaceState(spaceID string) (SpaceState, error) {
+	if err := validateID(spaceID); err != nil {
+		return SpaceState{}, err
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.getSpaceStateLocked(spaceID)
 }
 
-func (manager *ServiceManager) UpdateSpaceState(spaceID string, updateFn func(*SpaceState)) error {
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
+func (sm *ServiceManager) UpdateSpaceState(spaceID string, updateFn func(*SpaceState)) error {
+	if err := validateID(spaceID); err != nil {
+		return err
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 
-	state, err := manager.getSpaceStateLocked(spaceID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	state, err := sm.getSpaceStateLocked(spaceID)
+	if err != nil {
 		return fmt.Errorf("reading existing space state: %w", err)
 	}
 
 	updateFn(&state)
 
-	path := filepath.Join(manager.baseRoot, spaceID, "space.json")
+	path := filepath.Join(sm.baseRoot, spaceID, "space.json")
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling space state: %w", err)
@@ -182,9 +201,9 @@ func defaultSpaceSettings() SpaceSettings {
 	}
 }
 
-func (manager *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings, error) {
+func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings, error) {
 	settings := defaultSpaceSettings()
-	path := filepath.Join(manager.baseRoot, spaceID, "settings.json")
+	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -198,24 +217,30 @@ func (manager *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSett
 	return settings, nil
 }
 
-func (manager *ServiceManager) GetSpaceSettings(spaceID string) (SpaceSettings, error) {
-	manager.mu.RLock()
-	defer manager.mu.RUnlock()
-	return manager.getSpaceSettingsLocked(spaceID)
+func (sm *ServiceManager) GetSpaceSettings(spaceID string) (SpaceSettings, error) {
+	if err := validateID(spaceID); err != nil {
+		return SpaceSettings{}, err
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.getSpaceSettingsLocked(spaceID)
 }
 
-func (manager *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*SpaceSettings)) error {
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
+func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*SpaceSettings)) error {
+	if err := validateID(spaceID); err != nil {
+		return err
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 
-	settings, err := manager.getSpaceSettingsLocked(spaceID)
+	settings, err := sm.getSpaceSettingsLocked(spaceID)
 	if err != nil {
 		return fmt.Errorf("reading existing space settings: %w", err)
 	}
 
 	updateFn(&settings)
 
-	path := filepath.Join(manager.baseRoot, spaceID, "settings.json")
+	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling space settings: %w", err)
@@ -228,8 +253,8 @@ func (manager *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func
 	return nil
 }
 
-func (manager *ServiceManager) listChatsLocked(ctx context.Context, spaceID string) ([]ChatMeta, error) {
-	chatsDir := filepath.Join(manager.baseRoot, spaceID, "chats")
+func (sm *ServiceManager) listChatsLocked(ctx context.Context, spaceID string) ([]ChatMeta, error) {
+	chatsDir := filepath.Join(sm.baseRoot, spaceID, "chats")
 
 	entries, err := os.ReadDir(chatsDir)
 	if err != nil {
@@ -255,12 +280,12 @@ func (manager *ServiceManager) listChatsLocked(ctx context.Context, spaceID stri
 		}
 
 		if data, readErr := os.ReadFile(metaPath); readErr == nil {
-			if unmarshalErr := json.Unmarshal(data, &meta); unmarshalErr != nil && manager.logger != nil {
-				manager.logger.WarnContext(ctx, "failed to parse meta.json", "chat_id", chatID, "error", unmarshalErr)
+			if unmarshalErr := json.Unmarshal(data, &meta); unmarshalErr != nil && sm.logger != nil {
+				sm.logger.WarnContext(ctx, "failed to parse meta.json", "chat_id", chatID, "error", unmarshalErr)
 			}
 		} else {
-			if !errors.Is(readErr, os.ErrNotExist) && manager.logger != nil {
-				manager.logger.WarnContext(ctx, "failed to read meta.json", "chat_id", chatID, "error", readErr)
+			if !errors.Is(readErr, os.ErrNotExist) && sm.logger != nil {
+				sm.logger.WarnContext(ctx, "failed to read meta.json", "chat_id", chatID, "error", readErr)
 			}
 			if info, infoErr := entry.Info(); infoErr == nil {
 				meta.CreatedAt = info.ModTime()
@@ -276,17 +301,23 @@ func (manager *ServiceManager) listChatsLocked(ctx context.Context, spaceID stri
 	return chats, nil
 }
 
-func (manager *ServiceManager) ListChats(ctx context.Context, spaceID string) ([]ChatMeta, error) {
-	manager.mu.RLock()
-	defer manager.mu.RUnlock()
-	return manager.listChatsLocked(ctx, spaceID)
+func (sm *ServiceManager) ListChats(ctx context.Context, spaceID string) ([]ChatMeta, error) {
+	if err := validateID(spaceID); err != nil {
+		return nil, err
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.listChatsLocked(ctx, spaceID)
 }
 
-func (manager *ServiceManager) CreateChat(ctx context.Context, spaceID string, requestedName string) (ChatMeta, error) {
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
+func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, requestedName string) (ChatMeta, error) {
+	if err := validateID(spaceID); err != nil {
+		return ChatMeta{}, err
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 
-	chats, err := manager.listChatsLocked(ctx, spaceID)
+	chats, err := sm.listChatsLocked(ctx, spaceID)
 	if err != nil {
 		return ChatMeta{}, err
 	}
@@ -312,16 +343,15 @@ func (manager *ServiceManager) CreateChat(ctx context.Context, spaceID string, r
 		}
 	}
 
-	id := uuid.NewV7()
-	idStr := id.String()
+	id := uuid.NewV7().String()
 	meta := ChatMeta{
-		ID:           idStr,
+		ID:           id,
 		Name:         name,
 		CreatedAt:    time.Now().UTC(),
-		ActiveBranch: "main",
+		ActiveBranch: thinkgraph.MainSubGraphName,
 	}
 
-	metaPath := filepath.Join(manager.baseRoot, spaceID, "chats", idStr, "meta.json")
+	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", id, "meta.json")
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return ChatMeta{}, fmt.Errorf("marshaling meta.json: %w", err)
@@ -334,8 +364,8 @@ func (manager *ServiceManager) CreateChat(ctx context.Context, spaceID string, r
 	return meta, nil
 }
 
-func (manager *ServiceManager) getChatMetaLocked(spaceID, chatID string) (ChatMeta, error) {
-	chatsDir := filepath.Join(manager.baseRoot, spaceID, "chats")
+func (sm *ServiceManager) getChatMetaLocked(spaceID, chatID string) (ChatMeta, error) {
+	chatsDir := filepath.Join(sm.baseRoot, spaceID, "chats")
 	metaPath := filepath.Join(chatsDir, chatID, "meta.json")
 
 	data, err := os.ReadFile(metaPath)
@@ -350,24 +380,36 @@ func (manager *ServiceManager) getChatMetaLocked(spaceID, chatID string) (ChatMe
 	return meta, nil
 }
 
-func (manager *ServiceManager) GetChatMeta(spaceID, chatID string) (ChatMeta, error) {
-	manager.mu.RLock()
-	defer manager.mu.RUnlock()
-	return manager.getChatMetaLocked(spaceID, chatID)
+func (sm *ServiceManager) GetChatMeta(spaceID, chatID string) (ChatMeta, error) {
+	if err := validateID(spaceID); err != nil {
+		return ChatMeta{}, err
+	}
+	if err := validateID(chatID); err != nil {
+		return ChatMeta{}, err
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.getChatMetaLocked(spaceID, chatID)
 }
 
-func (manager *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*ChatMeta)) error {
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
+func (sm *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*ChatMeta)) error {
+	if err := validateID(spaceID); err != nil {
+		return err
+	}
+	if err := validateID(chatID); err != nil {
+		return err
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 
-	meta, err := manager.getChatMetaLocked(spaceID, chatID)
+	meta, err := sm.getChatMetaLocked(spaceID, chatID)
 	if err != nil {
 		return err
 	}
 
 	updateFn(&meta)
 
-	metaPath := filepath.Join(manager.baseRoot, spaceID, "chats", chatID, "meta.json")
+	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", chatID, "meta.json")
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling meta.json: %w", err)
@@ -392,15 +434,15 @@ func writeFileAtomic(path string, data []byte) error {
 		_ = os.Remove(tmpName)
 	}
 
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
+	if _, writeErr := tmpFile.Write(data); writeErr != nil {
+		closeErr := tmpFile.Close()
 		cleanup()
-		return fmt.Errorf("writing temp file %s: %w", tmpName, err)
+		return errors.Join(fmt.Errorf("writing temp file %s: %w", tmpName, writeErr), closeErr)
 	}
 
-	if err := tmpFile.Close(); err != nil {
+	if closeErr := tmpFile.Close(); closeErr != nil {
 		cleanup()
-		return fmt.Errorf("closing temp file %s: %w", tmpName, err)
+		return fmt.Errorf("closing temp file %s: %w", tmpName, closeErr)
 	}
 
 	if err := os.Rename(tmpName, path); err != nil {

@@ -37,7 +37,7 @@ func TestBadgerGraph_AppendAndGetTimeline(t *testing.T) {
 		ChatID:    "chat-123",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}
@@ -77,7 +77,7 @@ func TestBadgerGraph_GetTimelinePage(t *testing.T) {
 		ChatID:    "chat-page",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}
@@ -145,7 +145,7 @@ func TestBadgerGraph_Mutations_TombstoneAndUpdate(t *testing.T) {
 		ChatID:    "chat-mutations",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}
@@ -220,6 +220,62 @@ func TestBadgerGraph_Mutations_TombstoneAndUpdate(t *testing.T) {
 	}
 }
 
+func TestBadgerGraph_TombstoneFiltersDigestsAndSpaceContexts(t *testing.T) {
+	graph := setupTestGraph(t)
+	ctx := context.Background()
+	chat := &thinkgraph.ChatAddress{
+		ChatID:    "chat-tombstone-artifacts",
+		ProjectID: "test-space",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+
+	digest := thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Obsolete digest",
+		Tags:     []string{"arch"},
+		IsSticky: true,
+	}
+	if err := graph.SaveDigest(ctx, chat, digest); err != nil {
+		t.Fatalf("SaveDigest failed: %v", err)
+	}
+
+	sc := thinkgraph.SpaceContext{
+		ID:      uuid.NewV7(),
+		Content: "Obsolete rule",
+		Tags:    []string{"arch"},
+	}
+	if err := graph.SaveSpaceContext(ctx, chat, sc); err != nil {
+		t.Fatalf("SaveSpaceContext failed: %v", err)
+	}
+
+	if err := graph.SaveMutation(ctx, chat, thinkgraph.TombstoneMutation{
+		BaseMutation: thinkgraph.BaseMutation{TargetID: digest.ID, Type: thinkgraph.MutationTombstone, Timestamp: time.Now()},
+	}); err != nil {
+		t.Fatalf("Tombstone digest failed: %v", err)
+	}
+	if err := graph.SaveMutation(ctx, chat, thinkgraph.TombstoneMutation{
+		BaseMutation: thinkgraph.BaseMutation{TargetID: sc.ID, Type: thinkgraph.MutationTombstone, Timestamp: time.Now()},
+	}); err != nil {
+		t.Fatalf("Tombstone space context failed: %v", err)
+	}
+
+	digests, err := graph.GetDigests(ctx, chat)
+	if err != nil || len(digests) != 0 {
+		t.Errorf("expected tombstoned digest to be excluded from GetDigests, got %+v (err=%v)", digests, err)
+	}
+	sticky, err := graph.GetStickyDigests(ctx, chat)
+	if err != nil || len(sticky) != 0 {
+		t.Errorf("expected tombstoned digest to be excluded from GetStickyDigests, got %+v (err=%v)", sticky, err)
+	}
+	contexts, err := graph.GetSpaceContexts(ctx, chat)
+	if err != nil || len(contexts) != 0 {
+		t.Errorf("expected tombstoned space context to be excluded from GetSpaceContexts, got %+v (err=%v)", contexts, err)
+	}
+}
+
 func TestBadgerGraph_Mutations_StateAndCombinedContentUpdate(t *testing.T) {
 	graph := setupTestGraph(t)
 	ctx := context.Background()
@@ -228,7 +284,7 @@ func TestBadgerGraph_Mutations_StateAndCombinedContentUpdate(t *testing.T) {
 		ChatID:    "chat-state-mutations",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}
@@ -297,14 +353,14 @@ func TestBadgerGraph_SyncStatePerSubGraphAndClear(t *testing.T) {
 	mainAddr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-sync-isolation",
 		ProjectID: "test-space",
-		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: mainID},
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainID},
 	}
 
 	flowID := thinkgraph.NewGraphID(thinkgraph.PrefixFlow)
 	flowAddr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-sync-isolation",
 		ProjectID: "test-space",
-		SubGraph:  thinkgraph.SubGraph{Name: "flow-" + flowID.UUID.String(), GraphID: flowID},
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.FlowSubGraphName(flowID.UUID), GraphID: flowID},
 	}
 
 	// Append 2 events to main and 1 event to flow subgraph; their sync states must remain isolated
@@ -357,7 +413,7 @@ func TestBadgerGraph_GetLenses(t *testing.T) {
 		ChatID:    "chat-lenses",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}
@@ -415,7 +471,7 @@ func TestBadgerGraph_Mutations_TagsAndLensReindex(t *testing.T) {
 		ChatID:    "chat-tag-mutations",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: graphID,
 		},
 	}

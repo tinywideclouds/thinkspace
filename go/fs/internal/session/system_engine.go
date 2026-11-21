@@ -49,7 +49,9 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	targetThinkState := sig.TargetThinkState
 	targetSpace, exists := e.registry.GetThinkState(targetThinkState)
 	if !exists {
-		ui.OnTextChunk(workspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
+		if ui != nil {
+			ui.OnTextChunk(workspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
+		}
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
 

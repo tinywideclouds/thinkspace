@@ -19,6 +19,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"gopkg.in/yaml.v3"
 )
 
 type dmMockChatEngine struct{}
@@ -36,7 +37,7 @@ func (m *dmMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, 
 func (m *dmMockChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
 	return nil
 }
-func (m *dmMockChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *dmMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
 }
 func (m *dmMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
@@ -46,6 +47,7 @@ func (m *dmMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candid
 type dmMockModelClient struct {
 	responses       []llm.StreamChunk
 	capturedPrompts []string
+	capturedBundles []cognition.ThinkBundle
 }
 
 func (c *dmMockModelClient) GenerateContentStream(
@@ -56,6 +58,7 @@ func (c *dmMockModelClient) GenerateContentStream(
 	config spaces.ThinkStateConfig,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
+	c.capturedBundles = append(c.capturedBundles, bundle)
 	return func(yield func(llm.StreamChunk, error) bool) {
 		for _, resp := range c.responses {
 			yield(resp, nil)
@@ -68,22 +71,21 @@ type dmTestEmitter struct{}
 func (emitter *dmTestEmitter) Emit(channel string, event telemetry.Event) {}
 
 func TestDigestManager_CreateManualDigest(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
 	spaceID := "test-space"
 	chatID := "test-digest-thread"
 
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(nil, ledger)
-	emitter := &dmTestEmitter{}
+	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
-	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher, emitter)
+	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
 
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
 		ProjectID: spaceID,
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -96,9 +98,23 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	cfg := session.DigestConfig{ManualPrompt: "Instruction: {{.Instruction}}\nContext: {{.Context}}"}
 	manager := session.NewDigestManager(logger, client, cfg)
 
-	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", "test-model", "Persona")
+	workbench := []cognition.WorkbenchItem{
+		{Path: "src/db.go", Content: "package db", TokenCount: 3},
+	}
+	mapbook := cognition.Mapbook{
+		Maps: map[string]string{"Structural": "src/db.go"},
+	}
+
+	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbench, mapbook, "test-model", "Persona")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(client.capturedBundles) != 1 || len(client.capturedBundles[0].Workbench) != 1 || client.capturedBundles[0].Workbench[0].Path != "src/db.go" {
+		t.Errorf("expected CreateManualDigest to pass active workbench files into LLM bundle")
+	}
+	if client.capturedBundles[0].Mapbook.Maps["Structural"] != "src/db.go" {
+		t.Errorf("expected CreateManualDigest to pass active mapbook layers into LLM bundle")
 	}
 
 	digestsDir := filepath.Join(workspaceRoot, spaceID, "chats", chatAddress.ChatID, "ledger", "digests")
@@ -122,7 +138,7 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 }
 
 func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
 	spaceID := "test-space"
 	chatID := "test-bg-digest-thread"
@@ -136,16 +152,15 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(graphStore, ledger)
-	emitter := &dmTestEmitter{}
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
-	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher, emitter)
+	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
 
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
 		ProjectID: spaceID,
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
+			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
@@ -205,11 +220,26 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 		contentStr := string(content)
 		if strings.Contains(contentStr, "Added login") {
 			foundAddedLogin = true
-			if !strings.Contains(contentStr, "summarizes: [") {
-				t.Errorf("expected summarizes array in frontmatter, got:\n%s", contentStr)
+
+			parts := strings.SplitN(strings.ReplaceAll(contentStr, "\r\n", "\n"), "\n---\n", 2)
+			if len(parts) != 2 {
+				t.Fatalf("expected valid YAML frontmatter delimiters, got:\n%s", contentStr)
 			}
-			if !strings.Contains(contentStr, `tags: ["security", "auth"]`) {
-				t.Errorf("expected normalized tags [\"security\", \"auth\"], got:\n%s", contentStr)
+
+			var fm struct {
+				Sticky     bool     `yaml:"sticky"`
+				Tags       []string `yaml:"tags"`
+				Summarizes []string `yaml:"summarizes"`
+			}
+			if unmarshalErr := yaml.Unmarshal([]byte(strings.TrimPrefix(parts[0], "---\n")), &fm); unmarshalErr != nil {
+				t.Fatalf("failed to unmarshal digest frontmatter: %v", unmarshalErr)
+			}
+
+			if len(fm.Summarizes) != 2 || fm.Summarizes[0] != ev1.ID.String() || fm.Summarizes[1] != ev2.ID.String() {
+				t.Errorf("expected summarizes [%s, %s], got %v", ev1.ID, ev2.ID, fm.Summarizes)
+			}
+			if len(fm.Tags) != 2 || fm.Tags[0] != "security" || fm.Tags[1] != "auth" {
+				t.Errorf("expected normalized tags [security auth], got %v", fm.Tags)
 			}
 		}
 	}

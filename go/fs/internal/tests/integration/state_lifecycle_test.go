@@ -183,7 +183,11 @@ func TestEndToEndStateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to init BadgerDB: %v", err)
 	}
-	defer graphDB.Close()
+	t.Cleanup(func() {
+		if closeErr := graphDB.Close(); closeErr != nil {
+			t.Errorf("Failed closing BadgerDB: %v", closeErr)
+		}
+	})
 
 	registry := config.NewRegistry()
 	if err := registry.LoadFS(fstest.MapFS{
@@ -224,7 +228,7 @@ digest:
 	registry.RegisterConfig("golang", mockSpace.Config())
 
 	versioner := &mockChatEngine{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(s string) workspace.ChatVersioner { return versioner }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(s string) workspace.ChatVersioner { return versioner }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("Failed creating space dir: %v", err)
 	}
@@ -245,7 +249,7 @@ digest:
 
 	svc := svcManager.GetService(spaceID)
 	chatAddress := &thinkgraph.ChatAddress{
-		ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: "main", GraphID: graphID},
+		ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: graphID},
 	}
 	if err := svc.InitializeChat(ctx, chatAddress); err != nil {
 		t.Fatalf("Failed to initialize chat: %v", err)

@@ -11,11 +11,19 @@ type DigestMeta struct {
 	Tombstoned       bool        `json:"tombstoned"`
 }
 
+func (d DigestMeta) IsTombstoned() bool {
+	return d.Tombstoned
+}
+
 type SpaceContext struct {
 	ID         uuid.UUID `json:"id"`
 	Content    string    `json:"content"`
 	Tags       []string  `json:"tags,omitempty"`
 	Tombstoned bool      `json:"tombstoned"`
+}
+
+func (s SpaceContext) IsTombstoned() bool {
+	return s.Tombstoned
 }
 
 type ChatManifest struct {

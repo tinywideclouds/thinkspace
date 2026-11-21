@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
@@ -39,12 +40,17 @@ type ExecutionContext struct {
 	RawArguments map[string]any
 }
 
+// EventPayload serializes a domain struct into JSON for storage in a thinkgraph.Event's Data field.
+type EventPayload interface {
+	GraphData() (json.RawMessage, error)
+}
+
 // ToolResponse explicitly separates the semantic graph payload
 // from the engine routing signal.
 type ToolResponse struct {
 	Signal  signals.EngineSignal
 	Content string
-	Payload thinkgraph.GraphPayload
+	Payload EventPayload
 }
 
 type Tool interface {

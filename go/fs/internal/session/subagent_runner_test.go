@@ -40,7 +40,7 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	defer graphDB.Close()
 
 	emitter := &weMockEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -182,7 +182,7 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -321,7 +321,7 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 
 	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner {
 		return &concurrentSafeChatEngine{}
-	}, graphDB, nil)
+	}, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{

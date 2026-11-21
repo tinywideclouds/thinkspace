@@ -42,6 +42,33 @@ func LoadOrRebuildManifest(ledgerDirectory string, subGraphName string) (*Ledger
 	return RebuildManifest(ledgerDirectory, dirName)
 }
 
+func countShardEvents(shardPath string) (int, error) {
+	file, err := os.Open(shardPath)
+	if err != nil {
+		return 0, fmt.Errorf("opening shard %s: %w", shardPath, err)
+	}
+
+	scanner := bufio.NewScanner(file)
+	// Reduced GC pressure via larger initial buffer for multi-megabyte payloads
+	scanner.Buffer(make([]byte, 1024*1024), maxLedgerLineBytes)
+	shardCount := 0
+	for scanner.Scan() {
+		if len(scanner.Bytes()) > 0 {
+			shardCount++
+		}
+	}
+
+	scanErr := scanner.Err()
+	closeErr := file.Close()
+	if scanErr != nil {
+		return 0, errors.Join(fmt.Errorf("scanning shard %s: %w", shardPath, scanErr), closeErr)
+	}
+	if closeErr != nil {
+		return 0, fmt.Errorf("closing shard %s: %w", shardPath, closeErr)
+	}
+	return shardCount, nil
+}
+
 func RebuildManifest(ledgerDirectory string, subGraphName string) (*LedgerManifest, error) {
 	dirName := ResolveLogDirName(subGraphName)
 	branchDir := filepath.Join(ledgerDirectory, "logs", dirName)
@@ -72,23 +99,9 @@ func RebuildManifest(ledgerDirectory string, subGraphName string) (*LedgerManife
 
 	for _, shard := range shards {
 		shardPath := filepath.Join(branchDir, shard)
-		file, openErr := os.Open(shardPath)
-		if openErr != nil {
-			return nil, fmt.Errorf("opening shard %s: %w", shardPath, openErr)
-		}
-
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 64*1024), maxLedgerLineBytes)
-		shardCount := 0
-		for scanner.Scan() {
-			if len(scanner.Bytes()) > 0 {
-				shardCount++
-			}
-		}
-		scanErr := scanner.Err()
-		_ = file.Close()
-		if scanErr != nil {
-			return nil, fmt.Errorf("scanning shard %s: %w", shardPath, scanErr)
+		shardCount, countErr := countShardEvents(shardPath)
+		if countErr != nil {
+			return nil, countErr
 		}
 
 		totalCount += shardCount
@@ -122,14 +135,14 @@ func (m *LedgerManifest) Save(ledgerDirectory string, subGraphName string) error
 	}
 	tmpName := tmpFile.Name()
 
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
+	if _, writeErr := tmpFile.Write(data); writeErr != nil {
+		closeErr := tmpFile.Close()
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("writing temp manifest: %w", err)
+		return errors.Join(fmt.Errorf("writing temp manifest: %w", writeErr), closeErr)
 	}
-	if err := tmpFile.Close(); err != nil {
+	if closeErr := tmpFile.Close(); closeErr != nil {
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("closing temp manifest: %w", err)
+		return fmt.Errorf("closing temp manifest: %w", closeErr)
 	}
 
 	destPath := filepath.Join(branchDir, "manifest.json")

@@ -174,8 +174,14 @@ func (s *FlowScope) updateFlowState(
 	updateContent bool,
 	streamer signals.GraphStreamer,
 ) error {
-	if s.broadcaster == nil || s.chatAddress == nil || s.flowNodeID == uuid.Nil() {
-		return nil
+	if s.broadcaster == nil {
+		return fmt.Errorf("flow scope broadcaster is nil")
+	}
+	if s.chatAddress == nil {
+		return fmt.Errorf("flow scope chat address is nil")
+	}
+	if s.flowNodeID == uuid.Nil() {
+		return fmt.Errorf("flow scope flow node ID is zero")
 	}
 
 	var currentState flows.FlowExecutionState

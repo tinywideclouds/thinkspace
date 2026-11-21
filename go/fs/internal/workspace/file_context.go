@@ -16,6 +16,11 @@ func ReadFileContext(ctx context.Context, reader FileReader, targetFiles []strin
 
 	items := make([]cognition.WorkbenchItem, 0, len(targetFiles))
 	for _, filePath := range targetFiles {
+		// Respect context cancellation across large file sets
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		content, err := reader.ReadFile(ctx, filePath)
 		if err != nil {
 			return nil, fmt.Errorf("fail-fast: requested target file '%s' does not exist or cannot be read: %w", filePath, err)

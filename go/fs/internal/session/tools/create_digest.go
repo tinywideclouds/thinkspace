@@ -9,6 +9,7 @@ import (
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -31,7 +32,7 @@ type CreateDigestRequest struct {
 }
 
 type DigestCommitter interface {
-	CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string) error
+	CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string, bundle *cognition.ThinkBundle) error
 }
 
 type CreateDigestTool struct {
@@ -87,6 +88,7 @@ func (t *CreateDigestTool) Execute(ctx context.Context, executionContext Executi
 		request.IsSticky,
 		request.Instruction,
 		sb.String(),
+		executionContext.Bundle,
 	)
 	if err != nil {
 		return ToolResponse{}, fmt.Errorf("manual digest creation failed: %w", err)

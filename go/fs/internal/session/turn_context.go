@@ -64,20 +64,27 @@ func ProjectTurnContext(spaceID, chatID string, responseID uuid.UUID, stage Cont
 
 // BuildBundledWorkerThinkBundle merges multiple parallel sub-agent ThinkBundles into a single
 // aggregate ThinkBundle for unified context review and token estimation.
-func BuildBundledWorkerThinkBundle(tasks []flows.SubAgentTask, bundles []cognition.ThinkBundle) cognition.ThinkBundle {
+func BuildBundledWorkerThinkBundle(tasks []flows.SubAgentTask, bundles []*cognition.ThinkBundle) cognition.ThinkBundle {
 	if len(bundles) == 0 {
 		return cognition.ThinkBundle{}
 	}
 
-	combined := cognition.ThinkBundle{
-		Rules:   bundles[0].Rules,
-		Mapbook: bundles[0].Mapbook,
+	var combined cognition.ThinkBundle
+	for _, b := range bundles {
+		if b != nil {
+			combined.Rules = b.Rules
+			combined.Mapbook = b.Mapbook
+			break
+		}
 	}
 
 	seenDigests := make(map[string]bool)
 	seenPaths := make(map[string]bool)
 
 	for i, b := range bundles {
+		if b == nil {
+			continue
+		}
 		for _, ltm := range b.Trajectory.LongTermMemory {
 			if ltm != "" && !seenDigests[ltm] {
 				seenDigests[ltm] = true

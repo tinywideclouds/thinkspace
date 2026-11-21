@@ -291,8 +291,8 @@ func (a *BundleAssembler) gatherTimeline(
 // and dormant tags for query_lens discovery:
 // - Sticky digests are always included regardless of active tags.
 // - Global digests (len(Tags) == 0) are always included.
-// - Non-sticky tagged digests are included if any tag matches primaryTags or relatedTags.
-// - If no focus tags are active yet, up to maxFallbackRecentDigests most recent digests are included.
+// - Up to maxFallbackRecentDigests most recent non-sticky digests are always retained as a short-term memory buffer.
+// - Older non-sticky tagged digests are included if any tag matches primaryTags or relatedTags.
 // - Tags belonging solely to unselected digests are returned as sorted dormant lenses.
 func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relatedTags map[string]bool) ([]thinkgraph.DigestMeta, []string) {
 	if len(allDigests) == 0 {
@@ -306,15 +306,14 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 
 	hasFocus := len(primaryTags) > 0 || len(relatedTags) > 0
 
-	// When no focus tags exist yet on the timeline, allow the most recent non-sticky digests as a baseline window.
-	recentFallbackIDs := make(map[uuid.UUID]bool)
-	if !hasFocus {
-		nonStickyCount := 0
-		for i := len(sorted) - 1; i >= 0 && nonStickyCount < maxFallbackRecentDigests; i-- {
-			if !sorted[i].IsSticky && len(sorted[i].Tags) > 0 {
-				recentFallbackIDs[sorted[i].ID] = true
-				nonStickyCount++
-			}
+	// Always retain the most recent non-sticky digests as a short-term memory buffer so
+	// matching an older historical tag augments rather than replaces immediate context.
+	recentBufferIDs := make(map[uuid.UUID]bool, maxFallbackRecentDigests)
+	nonStickyCount := 0
+	for i := len(sorted) - 1; i >= 0 && nonStickyCount < maxFallbackRecentDigests; i-- {
+		if !sorted[i].IsSticky && len(sorted[i].Tags) > 0 {
+			recentBufferIDs[sorted[i].ID] = true
+			nonStickyCount++
 		}
 	}
 
@@ -340,8 +339,8 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 			continue
 		}
 
-		isActive := false
-		if hasFocus {
+		isActive := recentBufferIDs[d.ID]
+		if !isActive && hasFocus {
 			for _, tag := range d.Tags {
 				norm := strings.ToLower(strings.TrimSpace(tag))
 				if primaryTags[norm] || relatedTags[norm] {
@@ -349,8 +348,6 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 					break
 				}
 			}
-		} else {
-			isActive = recentFallbackIDs[d.ID]
 		}
 
 		if isActive {

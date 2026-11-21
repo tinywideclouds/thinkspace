@@ -58,6 +58,10 @@ func (server *Server) handleGetPreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	service := server.manager.GetService(spaceID)
+	if service == nil {
+		http.Error(w, "Invalid space parameter", http.StatusBadRequest)
+		return
+	}
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
 		ProjectID: spaceID,
@@ -185,6 +189,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			service := server.manager.GetService(payload.SpaceID)
+			if service == nil {
+				server.logger.Warn("Invalid space_id for load_history", "space_id", payload.SpaceID)
+				continue
+			}
+
 			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for history", "error", err)
@@ -192,8 +202,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			chatAddress := chatSession.GetActiveAddress()
+			if chatAddress == nil {
+				continue
+			}
 
-			service := server.manager.GetService(payload.SpaceID)
 			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during load_history", "error", err)
 			}
@@ -236,9 +248,15 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			service := server.manager.GetService(payload.SpaceID)
+			if service == nil {
+				server.logger.Warn("Invalid space_id for load_sub_graph", "space_id", payload.SpaceID)
+				continue
+			}
+
 			var targetGraphID thinkgraph.GraphID
-			if strings.HasPrefix(payload.GraphID, "flow-") {
-				uuidStr := strings.TrimPrefix(payload.GraphID, "flow-")
+			if thinkgraph.IsFlowSubGraph(payload.GraphID) {
+				uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.FlowSubGraphPrefix)
 				if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
 					targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: parsedUUID}
 				} else {
@@ -256,7 +274,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				},
 			}
 
-			service := server.manager.GetService(payload.SpaceID)
 			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during load_sub_graph", "error", err)
 			}
@@ -282,6 +299,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			service := server.manager.GetService(payload.SpaceID)
+			if service == nil {
+				server.logger.Warn("Invalid space_id for fork_chat", "space_id", payload.SpaceID)
+				continue
+			}
+
 			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for fork", "error", err)
@@ -296,6 +319,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			chatSession.Mu().Lock()
 			parentBranch := chatSession.Meta.ActiveBranch
+			if parentBranch == "" {
+				parentBranch = thinkgraph.MainSubGraphName
+			}
 			id := uuid.NewV7()
 			newBranchID := "branch-" + id.String()[:8]
 			chatSession.Meta.ActiveBranch = newBranchID
@@ -308,8 +334,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			chatAddress := chatSession.GetActiveAddress()
+			if chatAddress == nil {
+				continue
+			}
 
-			service := server.manager.GetService(payload.SpaceID)
 			if err := service.AppendBranchAnchor(ctx, chatAddress, parentBranch, targetID); err != nil {
 				server.logger.Error("Failed writing branch anchor", "error", err)
 			}
@@ -338,6 +366,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			service := server.manager.GetService(payload.SpaceID)
+			if service == nil {
+				server.logger.Warn("Invalid space_id for inline_edit", "space_id", payload.SpaceID)
+				continue
+			}
+
 			chatSession, err := server.turnManager.GetSession(ctx, payload.SpaceID, payload.ChatID)
 			if err != nil {
 				server.logger.Error("Failed retrieving session for inline edit", "error", err)
@@ -345,8 +379,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			chatAddress := chatSession.GetActiveAddress()
+			if chatAddress == nil {
+				continue
+			}
 
-			if err := server.manager.GetService(payload.SpaceID).AppendUserPrompt(ctx, chatAddress, payload.NewText); err != nil {
+			if err := service.AppendUserPrompt(ctx, chatAddress, payload.NewText); err != nil {
 				server.logger.Error("Failed logging amended prompt", "error", err)
 			}
 
@@ -361,7 +398,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					},
 					Content: payload.NewText,
 				}
-				if err := server.manager.GetService(payload.SpaceID).SaveMutation(ctx, chatAddress, mut); err != nil {
+				if err := service.SaveMutation(ctx, chatAddress, mut); err != nil {
 					server.logger.Error("Failed saving mutation for inline edit", "error", err)
 				}
 			}
@@ -369,6 +406,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "switch_branch":
 			payload := inbound.SwitchBranch
 			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.TargetBranch == "" {
+				continue
+			}
+
+			service := server.manager.GetService(payload.SpaceID)
+			if service == nil {
+				server.logger.Warn("Invalid space_id for switch_branch", "space_id", payload.SpaceID)
 				continue
 			}
 
@@ -389,8 +432,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			chatAddress := chatSession.GetActiveAddress()
+			if chatAddress == nil {
+				continue
+			}
 
-			service := server.manager.GetService(payload.SpaceID)
 			if err := service.SyncGraphContext(ctx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during switch_branch", "error", err)
 			}

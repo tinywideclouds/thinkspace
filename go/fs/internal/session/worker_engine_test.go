@@ -186,7 +186,7 @@ func (u *weMockUI) GetChunkChannel() chan<- workspace.NodeChunk { return nil }
 
 func writeWorkbenchFile(t *testing.T, svc *workspace.Service, spaceID, relPath, content string) {
 	t.Helper()
-	full := filepath.Join(svc.WorkbenchDir(spaceID), filepath.FromSlash(relPath))
+	full := filepath.Join(svc.WorkbenchDirectory(spaceID), filepath.FromSlash(relPath))
 	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
@@ -210,10 +210,10 @@ func TestWorkerEngine_FanOutIntegration_TopologyAndEdges(t *testing.T) {
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(graphStore, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
 	emitter := &weMockEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 	writeWorkbenchFile(t, service, "golang", "src/main.go", "package main\n")
 
@@ -404,10 +404,10 @@ func TestWorkerEngine_SkipStrategy_CleansUpAllCandidateBranches(t *testing.T) {
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(graphStore, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
 	emitter := &weMockEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{
@@ -484,10 +484,10 @@ func TestWorkerEngine_FailedVerification_ReportsToMainAndAllowsAccept(t *testing
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(graphStore, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
 	emitter := &weMockEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{
@@ -583,9 +583,9 @@ func TestWorkerEngine_FailFast_HallucinatedFile_BeforeSandboxCreation(t *testing
 	workspaceRoot := t.TempDir()
 
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(nil, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 	emitter := &weMockEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, nil, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, nil)
 	service := svcManager.GetService("golang")
 
 	chatSession := &thinkgraph.ChatAddress{
@@ -689,7 +689,7 @@ func TestWorkerEngine_BundledWorkerContextReviewAndFilePruning(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 	writeWorkbenchFile(t, service, "golang", "src/keep.go", "package main\nfunc keep() {}\n")
 	writeWorkbenchFile(t, service, "golang", "src/drop.go", "package main\nfunc drop() {}\n")
@@ -788,7 +788,7 @@ func TestWorkerEngine_AbortContextReview_SpawnsZeroSandboxesAndNoFlowCard(t *tes
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 	writeWorkbenchFile(t, service, "golang", "src/main.go", "package main\n")
 

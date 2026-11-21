@@ -122,9 +122,9 @@ func setupServiceTest(t *testing.T) (*workspace.Service, *mockChatEngine, string
 	workspaceRoot := t.TempDir()
 
 	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(nil, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
-	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher, nil)
+	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
 	return svc, mockEngine, workspaceRoot
 }
 
@@ -143,9 +143,9 @@ func setupServiceTestWithGraph(t *testing.T) (*workspace.Service, *mockChatEngin
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(graphStore, ledger)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
-	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher, nil)
+	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
 	return svc, mockEngine, graphDB, workspaceRoot
 }
 
@@ -295,7 +295,8 @@ func TestService_AppendDigest(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	summarized := []uuid.UUID{uuid.NewV7()}
+	id := uuid.NewV7()
+	summarized := []uuid.UUID{id}
 	if err := svc.AppendDigest(ctx, chat, "HTTP server architecture", []string{"golang", "http"}, true, summarized); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
@@ -341,7 +342,8 @@ func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
-	if err := svc.AppendBranchAnchor(ctx, branchAddr, "main", uuid.NewV7()); err != nil {
+	id := uuid.NewV7()
+	if err := svc.AppendBranchAnchor(ctx, branchAddr, "main", id); err != nil {
 		t.Fatalf("AppendBranchAnchor failed: %v", err)
 	}
 	if err := svc.AppendUserPrompt(ctx, branchAddr, "Prompt on feature-branch"); err != nil {
@@ -417,7 +419,7 @@ func TestService_ContextPreviewSaveGetAndPrune(t *testing.T) {
 }
 
 func TestService_NilDependencyGuards(t *testing.T) {
-	svc := workspace.NewService(nil, nil, t.TempDir(), nil, nil)
+	svc := workspace.NewService(nil, nil, t.TempDir(), nil)
 	ctx := context.Background()
 	chat := &thinkgraph.ChatAddress{ChatID: "c", ProjectID: "p"}
 

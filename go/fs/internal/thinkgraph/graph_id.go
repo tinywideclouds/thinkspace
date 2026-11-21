@@ -15,7 +15,21 @@ const (
 	PrefixSystem  GraphPrefix = "s"
 )
 
-const SystemSubGraphName = "system"
+const (
+	MainSubGraphName   = "main"
+	SystemSubGraphName = "system"
+	FlowSubGraphPrefix = "flow-"
+)
+
+// IsFlowSubGraph reports whether a subgraph name belongs to an isolated flow execution.
+func IsFlowSubGraph(name string) bool {
+	return strings.HasPrefix(name, FlowSubGraphPrefix)
+}
+
+// FlowSubGraphName formats the canonical subgraph name for a flow UUID.
+func FlowSubGraphName(id uuid.UUID) string {
+	return FlowSubGraphPrefix + id.String()
+}
 
 // GraphID strongly types our DAG identities while retaining native UUID v7 sorting and operations.
 type GraphID struct {

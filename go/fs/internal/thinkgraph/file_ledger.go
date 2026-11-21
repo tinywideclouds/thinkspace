@@ -3,15 +3,18 @@ package thinkgraph
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"gopkg.in/yaml.v3"
 )
 
 type FileLedger struct {
-	mu                sync.Mutex
+	locks             [256]sync.Mutex
 	MaxEventsPerShard int
 	workspaceRoot     string
 }
@@ -23,11 +26,21 @@ func NewFileLedger(maxEvents int, workspaceRoot string) *FileLedger {
 	return &FileLedger{MaxEventsPerShard: maxEvents, workspaceRoot: workspaceRoot}
 }
 
+// getLock partitions contention using a striped mutex array bound to O(1) memory.
+func (l *FileLedger) getLock(chatID string) *sync.Mutex {
+	var hash uint32 = 2166136261
+	for i := 0; i < len(chatID); i++ {
+		hash ^= uint32(chatID[i])
+		hash *= 16777619
+	}
+	return &l.locks[hash%256]
+}
+
 func ResolveLogDirName(subgraphName string) string {
 	if subgraphName == "" {
-		return "main"
+		return MainSubGraphName
 	}
-	if strings.HasPrefix(subgraphName, "flow-") {
+	if IsFlowSubGraph(subgraphName) {
 		parts := strings.Split(subgraphName, "/")
 		return parts[0]
 	}
@@ -35,12 +48,13 @@ func ResolveLogDirName(subgraphName string) string {
 }
 
 func (l *FileLedger) AppendEvent(ctx context.Context, c *ChatAddress, event Event) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	mu := l.getLock(c.ChatID)
+	mu.Lock()
+	defer mu.Unlock()
 
 	name := c.Name
 	if name == "" {
-		name = "main"
+		name = MainSubGraphName
 	}
 
 	ledgerDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
@@ -80,13 +94,12 @@ func (l *FileLedger) AppendEvent(ctx context.Context, c *ChatAddress, event Even
 		return fmt.Errorf("opening ledger shard: %w", err)
 	}
 
-	if _, err := f.Write(append(b, '\n')); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("writing event: %w", err)
+	if _, writeErr := f.Write(append(b, '\n')); writeErr != nil {
+		return errors.Join(fmt.Errorf("writing event: %w", writeErr), f.Close())
 	}
 
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing ledger shard: %w", err)
+	if closeErr := f.Close(); closeErr != nil {
+		return fmt.Errorf("closing ledger shard: %w", closeErr)
 	}
 
 	manifest.EventCount++
@@ -95,72 +108,76 @@ func (l *FileLedger) AppendEvent(ctx context.Context, c *ChatAddress, event Even
 }
 
 func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest DigestMeta) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	mu := l.getLock(c.ChatID)
+	mu.Lock()
+	defer mu.Unlock()
 
 	digestsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "digests")
 	if err := os.MkdirAll(digestsDir, 0755); err != nil {
 		return fmt.Errorf("creating digests directory %s: %w", digestsDir, err)
 	}
 
-	isSticky := "false"
-	if digest.IsSticky {
-		isSticky = "true"
+	fm := struct {
+		ID         string   `yaml:"id"`
+		Sticky     bool     `yaml:"sticky"`
+		Tags       []string `yaml:"tags,omitempty"`
+		Summarizes []string `yaml:"summarizes,omitempty"`
+		Tombstoned bool     `yaml:"tombstoned"`
+	}{
+		ID:         digest.ID.String(),
+		Sticky:     digest.IsSticky,
+		Tags:       digest.Tags,
+		Tombstoned: digest.Tombstoned,
 	}
 
-	var sumStrs []string
 	for _, id := range digest.SummarizedEvents {
-		sumStrs = append(sumStrs, fmt.Sprintf(`"%s"`, id.String()))
-	}
-	summarizesStr := "[]"
-	if len(sumStrs) > 0 {
-		summarizesStr = "[" + strings.Join(sumStrs, ", ") + "]"
+		fm.Summarizes = append(fm.Summarizes, id.String())
 	}
 
-	var tagStrs []string
-	for _, tag := range digest.Tags {
-		tagStrs = append(tagStrs, fmt.Sprintf(`"%s"`, tag))
-	}
-	tagsStr := "[]"
-	if len(tagStrs) > 0 {
-		tagsStr = "[" + strings.Join(tagStrs, ", ") + "]"
+	fmBytes, err := yaml.Marshal(&fm)
+	if err != nil {
+		return fmt.Errorf("marshaling digest frontmatter: %w", err)
 	}
 
-	content := fmt.Sprintf("---\nid: \"%s\"\nsticky: %s\ntags: %s\nsummarizes: %s\ntombstoned: %v\n---\n%s\n",
-		digest.ID.String(), isSticky, tagsStr, summarizesStr, digest.Tombstoned, digest.Summary)
-
+	content := fmt.Sprintf("---\n%s---\n%s\n", string(fmBytes), digest.Summary)
 	filePath := filepath.Join(digestsDir, digest.ID.String()+".md")
 	return os.WriteFile(filePath, []byte(content), 0644)
 }
 
 func (l *FileLedger) SaveSpaceContext(ctx context.Context, c *ChatAddress, spaceCtx SpaceContext) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	mu := l.getLock(c.ChatID)
+	mu.Lock()
+	defer mu.Unlock()
 
 	contextsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "contexts")
 	if err := os.MkdirAll(contextsDir, 0755); err != nil {
 		return fmt.Errorf("creating contexts directory %s: %w", contextsDir, err)
 	}
 
-	var tagStrs []string
-	for _, tag := range spaceCtx.Tags {
-		tagStrs = append(tagStrs, fmt.Sprintf(`"%s"`, tag))
-	}
-	tagsStr := "[]"
-	if len(tagStrs) > 0 {
-		tagsStr = "[" + strings.Join(tagStrs, ", ") + "]"
+	fm := struct {
+		ID         string   `yaml:"id"`
+		Tags       []string `yaml:"tags,omitempty"`
+		Tombstoned bool     `yaml:"tombstoned"`
+	}{
+		ID:         spaceCtx.ID.String(),
+		Tags:       spaceCtx.Tags,
+		Tombstoned: spaceCtx.Tombstoned,
 	}
 
-	content := fmt.Sprintf("---\nid: \"%s\"\ntags: %s\ntombstoned: %v\n---\n%s\n",
-		spaceCtx.ID.String(), tagsStr, spaceCtx.Tombstoned, spaceCtx.Content)
+	fmBytes, err := yaml.Marshal(&fm)
+	if err != nil {
+		return fmt.Errorf("marshaling context frontmatter: %w", err)
+	}
 
+	content := fmt.Sprintf("---\n%s---\n%s\n", string(fmBytes), spaceCtx.Content)
 	filePath := filepath.Join(contextsDir, spaceCtx.ID.String()+".md")
 	return os.WriteFile(filePath, []byte(content), 0644)
 }
 
 func (l *FileLedger) SaveMutation(ctx context.Context, c *ChatAddress, mutation Mutator) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	mu := l.getLock(c.ChatID)
+	mu.Lock()
+	defer mu.Unlock()
 
 	mutationsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "mutations")
 	if err := os.MkdirAll(mutationsDir, 0755); err != nil {

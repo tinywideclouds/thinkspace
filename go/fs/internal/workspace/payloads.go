@@ -3,8 +3,8 @@ package workspace
 import "github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 
 const (
-	EventCandidateResolution thinkgraph.EventType = "candidate_resolution"
-	EventFileUpdate          thinkgraph.EventType = "file_update"
+	EventCandidateResolution = thinkgraph.EventCandidateResolution
+	EventFileUpdate          = thinkgraph.EventFileUpdate
 )
 
 type CandidateResolution struct {

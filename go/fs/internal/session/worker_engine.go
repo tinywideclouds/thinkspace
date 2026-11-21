@@ -107,7 +107,7 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 
 	flowID := uuid.NewV7()
 	flowContext := flows.FlowContext{
-		FlowID:         fmt.Sprintf("flow-%s", flowID.String()),
+		FlowID:         thinkgraph.FlowSubGraphName(flowID),
 		SpaceID:        chatSession.ProjectID,
 		BaseAgentRules: space.Config().WorkerSystemPrompt(),
 		FlowSummary:    flowSummary,
@@ -134,6 +134,9 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 		if !handedOff {
 			if finalizeErr := scope.Finalize(ctx, "Flow terminated"); finalizeErr != nil && engine.logger != nil {
 				engine.logger.ErrorContext(ctx, "failed to finalize flow scope", "error", finalizeErr)
+			}
+			if engine.session != nil {
+				engine.session.EvictSubGraph(flowAddress.SubGraph.Name)
 			}
 		}
 	}()
@@ -325,13 +328,13 @@ func (engine *WorkerEngine) prepareAndReviewWorkers(
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
 	ui UserInterface,
-) ([]cognition.ThinkBundle, error) {
+) ([]*cognition.ThinkBundle, error) {
 	if engine.service == nil {
 		return nil, fmt.Errorf("workspace service is nil")
 	}
 
 	reader := engine.service.WorkbenchReader(chatSession)
-	bundles := make([]cognition.ThinkBundle, 0, len(tasks))
+	bundles := make([]*cognition.ThinkBundle, 0, len(tasks))
 
 	for _, task := range tasks {
 		items, buildErr := workspace.ReadFileContext(ctx, reader, task.TargetFiles)
@@ -348,7 +351,7 @@ func (engine *WorkerEngine) prepareAndReviewWorkers(
 			task.Instruction,
 			items,
 		)
-		bundles = append(bundles, bundle)
+		bundles = append(bundles, &bundle)
 	}
 
 	if ui == nil || engine.session == nil || engine.session.workspaceManager == nil {
@@ -408,7 +411,7 @@ func (engine *WorkerEngine) spawnAgents(
 	space spaces.ThinkState,
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
-	preparedBundles []cognition.ThinkBundle,
+	preparedBundles []*cognition.ThinkBundle,
 	managerNodeID uuid.UUID,
 	ui UserInterface,
 	emitter telemetry.Emitter,
@@ -452,8 +455,8 @@ func (engine *WorkerEngine) spawnAgents(
 	results := make(chan SubAgentResult, len(tasks))
 
 	for i, task := range tasks {
-		bundleCopy := preparedBundles[i]
-		go func(agentIndex int, t flows.SubAgentTask, b cognition.ThinkBundle) {
+		bundlePtr := preparedBundles[i]
+		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle) {
 			results <- engine.runner.Run(ctx, SubAgentRunRequest{
 				ChatSession:       chatSession,
 				FlowAddress:       flowAddress,
@@ -463,12 +466,12 @@ func (engine *WorkerEngine) spawnAgents(
 				Task:              t,
 				AgentIndex:        agentIndex,
 				ParentNodeID:      managerNodeID,
-				PrebuiltBundle:    &b,
+				PrebuiltBundle:    b,
 				SkipContextReview: true,
 				UI:                ui,
 				Emitter:           emitter,
 			})
-		}(i+1, task, bundleCopy)
+		}(i+1, task, bundlePtr)
 	}
 
 	for i := 0; i < len(tasks); i++ {

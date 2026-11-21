@@ -217,6 +217,27 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		Tags:     []string{"internal/math", "routing"},
 		IsSticky: false,
 	}
+	time.Sleep(2 * time.Millisecond)
+	recent1 := thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Recent session milestone 1",
+		Tags:     []string{"milestone-1"},
+		IsSticky: false,
+	}
+	time.Sleep(2 * time.Millisecond)
+	recent2 := thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Recent session milestone 2",
+		Tags:     []string{"milestone-2"},
+		IsSticky: false,
+	}
+	time.Sleep(2 * time.Millisecond)
+	recent3 := thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Recent session milestone 3",
+		Tags:     []string{"milestone-3"},
+		IsSticky: false,
+	}
 
 	mockNodes := []thinkgraph.Node{
 		{Event: thinkgraph.Event{
@@ -230,7 +251,7 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 
 	repo := &baMockGraphRepo{
 		nodes:   mockNodes,
-		digests: []thinkgraph.DigestMeta{pinnedDigest, authDigest, mathDigest},
+		digests: []thinkgraph.DigestMeta{pinnedDigest, authDigest, mathDigest, recent1, recent2, recent3},
 	}
 
 	assembler := NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
@@ -241,20 +262,20 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		t.Fatalf("Assemble failed: %v", err)
 	}
 
-	// Active digests must include sticky pinnedDigest + focus-matched mathDigest, while excluding out-of-focus authDigest
-	if len(graphData.Digests) != 2 {
-		t.Fatalf("expected 2 active digests (pinned + math), got %d: %+v", len(graphData.Digests), graphData.Digests)
+	// Active digests must include sticky pinnedDigest + focus-matched older mathDigest + 3 most recent short-term buffer digests
+	if len(graphData.Digests) != 5 {
+		t.Fatalf("expected 5 active digests (pinned + math + 3 recent buffer), got %d: %+v", len(graphData.Digests), graphData.Digests)
 	}
 	if graphData.Digests[0].ID != pinnedDigest.ID || graphData.Digests[1].ID != mathDigest.ID {
-		t.Errorf("unexpected active digests selected: %+v", graphData.Digests)
+		t.Errorf("unexpected leading active digests selected: %+v", graphData.Digests)
 	}
 
-	// Unselected authDigest tags must appear in DormantLenses
+	// Unselected older authDigest tags must appear in DormantLenses
 	if !slices.Contains(graphData.Focus.DormantLenses, "auth") || !slices.Contains(graphData.Focus.DormantLenses, "middleware") {
 		t.Errorf("expected unselected digest tags [auth, middleware] in DormantLenses, got %v", graphData.Focus.DormantLenses)
 	}
 
-	// LongTermMemory must include metadata + pinnedDigest + mathDigest
+	// LongTermMemory must include metadata + pinnedDigest + mathDigest + recent digests, while excluding stale authDigest
 	joinedLTM := strings.Join(bundle.Trajectory.LongTermMemory, "\n")
 	if !strings.Contains(joinedLTM, "Pinned architecture invariant") {
 		t.Errorf("expected sticky digest in LongTermMemory")
@@ -262,8 +283,11 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 	if !strings.Contains(joinedLTM, "Internal math package handles arithmetic") {
 		t.Errorf("expected focus-matched non-sticky digest in LongTermMemory")
 	}
+	if !strings.Contains(joinedLTM, "Recent session milestone 3") {
+		t.Errorf("expected recent short-term buffer digest in LongTermMemory")
+	}
 	if strings.Contains(joinedLTM, "Bearer auth middleware implemented") {
-		t.Errorf("expected out-of-focus non-sticky digest to be excluded from LongTermMemory")
+		t.Errorf("expected out-of-focus older non-sticky digest to be excluded from LongTermMemory")
 	}
 }
 
@@ -272,22 +296,30 @@ func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
 	relatedTags := map[string]bool{"ui": true}
 
 	globalDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{}}
-	backendDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"backend", "performance"}}
-	uiDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"ui"}}
+	time.Sleep(2 * time.Millisecond)
 	unrelatedDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"marketing"}}
+	time.Sleep(2 * time.Millisecond)
+	backendDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"backend", "performance"}}
+	time.Sleep(2 * time.Millisecond)
+	uiDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"ui"}}
+	time.Sleep(2 * time.Millisecond)
+	recentMiscDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"ops"}}
+	time.Sleep(2 * time.Millisecond)
 	stickyUnrelated := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"policy"}, IsSticky: true}
 
-	allDigests := []thinkgraph.DigestMeta{globalDigest, backendDigest, uiDigest, unrelatedDigest, stickyUnrelated}
+	allDigests := []thinkgraph.DigestMeta{globalDigest, unrelatedDigest, backendDigest, uiDigest, recentMiscDigest, stickyUnrelated}
 
 	active, dormant := selectActiveDigests(allDigests, primaryTags, relatedTags)
 
-	if len(active) != 4 {
-		t.Fatalf("Expected exactly 4 active digests (global + backend + ui + sticky), got %d", len(active))
+	// Expect 5 active: globalDigest + backendDigest + uiDigest + recentMiscDigest (short-term buffer) + stickyUnrelated
+	if len(active) != 5 {
+		t.Fatalf("Expected exactly 5 active digests, got %d", len(active))
 	}
 
 	foundGlobal := false
 	foundUnrelated := false
 	foundSticky := false
+	foundRecentMisc := false
 	for _, d := range active {
 		if d.ID == globalDigest.ID {
 			foundGlobal = true
@@ -298,6 +330,9 @@ func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
 		if d.ID == stickyUnrelated.ID {
 			foundSticky = true
 		}
+		if d.ID == recentMiscDigest.ID {
+			foundRecentMisc = true
+		}
 	}
 
 	if !foundGlobal {
@@ -306,8 +341,11 @@ func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
 	if !foundSticky {
 		t.Errorf("Sticky digest should always be active regardless of tags")
 	}
+	if !foundRecentMisc {
+		t.Errorf("Most recent non-sticky digest should be retained in the short-term buffer")
+	}
 	if foundUnrelated {
-		t.Errorf("Unrelated non-sticky digest should have been filtered out")
+		t.Errorf("Older unrelated non-sticky digest outside recent buffer should have been filtered out")
 	}
 	if !slices.Contains(dormant, "marketing") {
 		t.Errorf("Expected 'marketing' to appear in dormant lenses, got %v", dormant)

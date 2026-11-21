@@ -55,7 +55,7 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		}
 	})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB)
 
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
@@ -106,12 +106,20 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		t.Errorf("Expected Mu() to return a valid RWMutex pointer")
 	}
 
+	// EvictSubGraph must ignore core branches ("main" and "system") while safely evicting ephemeral flow branches
+	originalGraphID := chatSession.GetActiveAddress().GraphID
+	chatSession.EvictSubGraph("main")
+	chatSession.EvictSubGraph(thinkgraph.SystemSubGraphName)
+	chatSession.EvictSubGraph("flow-ephemeral-123")
+	if chatSession.GetActiveAddress().GraphID != originalGraphID {
+		t.Errorf("EvictSubGraph must not evict active 'main' GraphID")
+	}
+
 	wsSvc := svcManager.GetService(spaceID)
 	if err := wsSvc.AppendUserPrompt(ctx, chatSession.GetActiveAddress(), "Initial hello"); err != nil {
 		t.Fatalf("Failed to append initial prompt: %v", err)
 	}
 
-	originalGraphID := chatSession.GetActiveAddress().GraphID
 	reloadedSession, err := session.NewChatSession(
 		ctx,
 		logger,
@@ -173,7 +181,7 @@ func TestChatSession_GetGraphData_MissingThinkState(t *testing.T) {
 		}
 	})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
 	}

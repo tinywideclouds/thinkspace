@@ -11,18 +11,15 @@ import (
 type EventType string
 
 const (
-	EventPrompt       EventType = "prompt"
-	EventModel        EventType = "model"
-	EventDigest       EventType = "digest"
-	EventBranchAnchor EventType = "branch_anchor"
-	EventSystem       EventType = "system"
+	EventPrompt              EventType = "prompt"
+	EventModel               EventType = "model"
+	EventDigest              EventType = "digest"
+	EventBranchAnchor        EventType = "branch_anchor"
+	EventSystem              EventType = "system"
+	EventFlowLifecycle       EventType = "flow_lifecycle"
+	EventCandidateResolution EventType = "candidate_resolution"
+	EventFileUpdate          EventType = "file_update"
 )
-
-// GraphPayload ensures that any domain struct attached to a node
-// explicitly implements its own JSON serialization for BadgerDB.
-type GraphPayload interface {
-	GraphData() (json.RawMessage, error)
-}
 
 // Event is the storage envelope for the append-only ledger.
 type Event struct {

@@ -1,24 +1,11 @@
 package api
 
 import (
-	"context"
-
-	"github.com/coder/websocket"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 )
 
 type WebSocketEmitter struct {
 	sendFn func([]byte)
-}
-
-func NewWebSocketEmitter(ctx context.Context, conn *websocket.Conn) *WebSocketEmitter {
-	return &WebSocketEmitter{
-		sendFn: func(data []byte) {
-			if conn != nil {
-				_ = conn.Write(ctx, websocket.MessageText, data)
-			}
-		},
-	}
 }
 
 func NewConnectionEmitter(cm *ConnectionManager) *WebSocketEmitter {

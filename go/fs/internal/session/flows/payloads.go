@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	EventFlowLifecycle thinkgraph.EventType = "flow_lifecycle"
+	EventFlowLifecycle = thinkgraph.EventFlowLifecycle
 )
 
 type FlowStatus int
@@ -34,7 +34,11 @@ type FileProposalPayload struct {
 }
 
 func (p FileProposalPayload) GraphData() (json.RawMessage, error) {
-	return json.Marshal(p)
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
 }
 
 // FlowExecutionState represents the mutable, materialized state of an active flow.

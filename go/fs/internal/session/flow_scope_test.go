@@ -75,7 +75,7 @@ func TestFlowScope_ConcurrentRegisterResolveAndIdempotentFinalize(t *testing.T) 
 	defer graphDB.Close()
 
 	engine := &fsMockChatEngine{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -192,7 +192,7 @@ func TestFlowScope_PropagatesErrors(t *testing.T) {
 	defer graphDB.Close()
 
 	engine := &fsMockChatEngine{rejectErr: errors.New("git lock error")}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB, nil)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -210,6 +210,12 @@ func TestFlowScope_PropagatesErrors(t *testing.T) {
 
 	if err := scope.Complete(ctx, "Summary", nil, nil); err == nil {
 		t.Errorf("expected Complete to return an error when target flow node is missing from graph")
+	}
+
+	// Uninitialized FlowScope must fail fast rather than silently swallowing state updates
+	uninitScope := session.NewFlowScope(logger, service, broadcaster, nil, nil, uuid.Nil())
+	if err := uninitScope.SetRunning(ctx, "Running", nil, nil); err == nil {
+		t.Errorf("expected uninitialized FlowScope.SetRunning to return an error")
 	}
 
 	scope.RegisterCandidate(flows.Candidate{ID: "cand-fail"})

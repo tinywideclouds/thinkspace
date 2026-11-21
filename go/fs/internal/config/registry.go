@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -56,16 +56,17 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 			continue
 		}
 
-		path := filepath.Join(dir, entry.Name())
-		data, err := fs.ReadFile(fsys, path)
+		// io/fs requires forward slashes on all platforms
+		filePath := path.Join(dir, entry.Name())
+		data, err := fs.ReadFile(fsys, filePath)
 		if err != nil {
-			loadErrs = append(loadErrs, fmt.Errorf("reading config file %s: %w", path, err))
+			loadErrs = append(loadErrs, fmt.Errorf("reading config file %s: %w", filePath, err))
 			continue
 		}
 
 		parsed, err := ParseConfigBytes(data)
 		if err != nil {
-			loadErrs = append(loadErrs, fmt.Errorf("parsing config file %s: %w", path, err))
+			loadErrs = append(loadErrs, fmt.Errorf("parsing config file %s: %w", filePath, err))
 			continue
 		}
 

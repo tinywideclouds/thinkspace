@@ -171,6 +171,20 @@ func (s *ChatSession) WorkerReviewPolicy() ContextReviewPolicy {
 	return s.workerReviewPolicy
 }
 
+// EvictSubGraph removes a completed ephemeral subgraph (such as a finished flow-<uuid>)
+// from the in-memory graphIDs cache to prevent unbounded map growth in long-lived sessions.
+// Core branches ("main" and "system") are protected from eviction.
+func (s *ChatSession) EvictSubGraph(branch string) {
+	trimmed := strings.TrimSpace(branch)
+	if trimmed == "" || trimmed == thinkgraph.MainSubGraphName || trimmed == thinkgraph.SystemSubGraphName {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.graphIDs, trimmed)
+}
+
 func (s *ChatSession) flushMetaLocked() error {
 	activeThinkState := s.Meta.ActiveThinkState
 	initializedThinkStates := s.Meta.InitializedThinkStates
@@ -188,6 +202,41 @@ func (s *ChatSession) flushMetaLocked() error {
 		m.EvaluationHorizon = evaluationHorizon
 		m.BranchGraphIDs = branchGraphIDs
 	})
+}
+
+func findGraphIDInShard(shardPath string) (graphID thinkgraph.GraphID, found bool, err error) {
+	file, err := os.Open(shardPath)
+	if err != nil {
+		return thinkgraph.GraphID{}, false, fmt.Errorf("opening shard %s: %w", shardPath, err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("closing shard %s: %w", shardPath, closeErr))
+		}
+	}()
+
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), maxSessionLedgerLineBytes)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var ev thinkgraph.Event
+		if unmarshalErr := json.Unmarshal(line, &ev); unmarshalErr != nil {
+			return thinkgraph.GraphID{}, false, fmt.Errorf("unmarshaling event in %s at line %d: %w", shardPath, lineNum, unmarshalErr)
+		}
+		if !ev.GraphID.IsZero() {
+			return ev.GraphID, true, nil
+		}
+	}
+
+	if scanErr := scanner.Err(); scanErr != nil {
+		return thinkgraph.GraphID{}, false, fmt.Errorf("scanning shard %s: %w", shardPath, scanErr)
+	}
+	return thinkgraph.GraphID{}, false, nil
 }
 
 func (s *ChatSession) resolvePersistedGraphID(branch string) (thinkgraph.GraphID, bool, error) {
@@ -218,34 +267,8 @@ func (s *ChatSession) resolvePersistedGraphID(branch string) (thinkgraph.GraphID
 
 	for _, shard := range shards {
 		shardPath := filepath.Join(logsDir, shard)
-		file, openErr := os.Open(shardPath)
-		if openErr != nil {
-			return thinkgraph.GraphID{}, false, fmt.Errorf("opening shard %s: %w", shardPath, openErr)
-		}
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 64*1024), maxSessionLedgerLineBytes)
-		lineNum := 0
-		for scanner.Scan() {
-			lineNum++
-			line := scanner.Bytes()
-			if len(line) == 0 {
-				continue
-			}
-			var ev thinkgraph.Event
-			if unmarshalErr := json.Unmarshal(line, &ev); unmarshalErr != nil {
-				_ = file.Close()
-				return thinkgraph.GraphID{}, false, fmt.Errorf("unmarshaling event in %s at line %d: %w", shardPath, lineNum, unmarshalErr)
-			}
-			if !ev.GraphID.IsZero() {
-				_ = file.Close()
-				return ev.GraphID, true, nil
-			}
-		}
-
-		scanErr := scanner.Err()
-		_ = file.Close()
-		if scanErr != nil {
-			return thinkgraph.GraphID{}, false, fmt.Errorf("scanning shard %s: %w", shardPath, scanErr)
+		if gID, ok, findErr := findGraphIDInShard(shardPath); findErr != nil || ok {
+			return gID, ok, findErr
 		}
 	}
 
@@ -258,7 +281,7 @@ func (s *ChatSession) resolveOrInitActiveAddress() (*thinkgraph.ChatAddress, err
 
 	activeBranch := s.Meta.ActiveBranch
 	if activeBranch == "" {
-		activeBranch = "main"
+		activeBranch = thinkgraph.MainSubGraphName
 	}
 
 	gID, exists := s.graphIDs[activeBranch]
@@ -293,32 +316,16 @@ func (s *ChatSession) resolveOrInitActiveAddress() (*thinkgraph.ChatAddress, err
 }
 
 // GetActiveAddress returns the canonical ChatAddress (including its resolved GraphID)
-// for the session's currently active branch.
+// for the session's currently active branch, or nil if resolution fails.
 func (s *ChatSession) GetActiveAddress() *thinkgraph.ChatAddress {
 	addr, err := s.resolveOrInitActiveAddress()
-	if err != nil && s.logger != nil {
-		s.logger.Error("failed resolving active chat address", "chat_id", s.ChatID, "error", err)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Error("failed resolving active chat address", "chat_id", s.ChatID, "error", err)
+		}
+		return nil
 	}
-	if addr != nil {
-		return addr
-	}
-
-	s.mu.RLock()
-	activeBranch := s.Meta.ActiveBranch
-	if activeBranch == "" {
-		activeBranch = "main"
-	}
-	gID := s.graphIDs[activeBranch]
-	s.mu.RUnlock()
-
-	return &thinkgraph.ChatAddress{
-		ChatID:    s.ChatID,
-		ProjectID: s.SpaceID,
-		SubGraph: thinkgraph.SubGraph{
-			Name:    activeBranch,
-			GraphID: gID,
-		},
-	}
+	return addr
 }
 
 func (s *ChatSession) GetSystemAddress() *thinkgraph.ChatAddress {
@@ -328,8 +335,11 @@ func (s *ChatSession) GetSystemAddress() *thinkgraph.ChatAddress {
 	gID, exists := s.graphIDs[thinkgraph.SystemSubGraphName]
 	if !exists {
 		persistedID, ok, err := s.resolvePersistedGraphID(thinkgraph.SystemSubGraphName)
-		if err != nil && s.logger != nil {
-			s.logger.Error("failed resolving persisted system graph ID", "chat_id", s.ChatID, "error", err)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Error("failed resolving persisted system graph ID", "chat_id", s.ChatID, "error", err)
+			}
+			return nil
 		}
 		if ok {
 			gID = persistedID

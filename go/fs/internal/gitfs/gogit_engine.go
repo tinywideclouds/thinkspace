@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -33,47 +34,83 @@ func NewGoGitEngine(workspaceRoot string, sharedCodebase bool) *GoGitEngine {
 	}
 }
 
-// withFloatingLedger stashes uncommitted/untracked files (such as the conversation ledger)
-// before forcing a clean branch checkout, then restores them to disk.
-func (c *GoGitEngine) withFloatingLedger(worktree *git.Worktree, action func() error) error {
+// checkoutBranchPreservingUnchanged implements Git's two-tree merge checkout rule on top of
+// go-git: if the worktree is clean, it checks out directly; if uncommitted or untracked files
+// exist, only files whose blob hash is identical between HEAD and targetBranch (i.e., files not
+// touched by the candidate branch, such as the floating conversation ledger) are preserved.
+func (c *GoGitEngine) checkoutBranchPreservingUnchanged(repository *git.Repository, worktree *git.Worktree, targetBranch plumbing.ReferenceName) error {
 	status, err := worktree.Status()
 	if err != nil {
 		return fmt.Errorf("checking worktree status before checkout: %w", err)
 	}
+	if status.IsClean() {
+		return worktree.Checkout(&git.CheckoutOptions{
+			Branch: targetBranch,
+		})
+	}
 
-	stash := make(map[string][]byte)
-	for path, fileStatus := range status {
-		if fileStatus.Worktree == git.Modified || fileStatus.Worktree == git.Untracked {
-			fullPath := filepath.Join(c.workspaceRoot, filepath.FromSlash(path))
-			info, statErr := os.Stat(fullPath)
-			if statErr != nil {
-				if errors.Is(statErr, os.ErrNotExist) {
-					continue
-				}
-				return fmt.Errorf("statting floating ledger file %s: %w", path, statErr)
-			}
-			if info.IsDir() {
-				continue
-			}
-			data, readErr := os.ReadFile(fullPath)
-			if readErr != nil {
-				return fmt.Errorf("reading floating ledger file %s: %w", path, readErr)
-			}
-			stash[path] = data
+	var currentTree, targetTree *object.Tree
+	if headRef, headErr := repository.Head(); headErr == nil {
+		if headCommit, commitErr := repository.CommitObject(headRef.Hash()); commitErr == nil {
+			currentTree, _ = headCommit.Tree()
+		}
+	}
+	if targetRef, refErr := repository.Reference(targetBranch, true); refErr == nil {
+		if targetCommit, commitErr := repository.CommitObject(targetRef.Hash()); commitErr == nil {
+			targetTree, _ = targetCommit.Tree()
 		}
 	}
 
-	if err := action(); err != nil {
+	preserved := make(map[string][]byte)
+	for path, fileStatus := range status {
+		if fileStatus.Worktree != git.Modified && fileStatus.Worktree != git.Untracked {
+			continue
+		}
+
+		// Only carry over files not altered between current HEAD and targetBranch.
+		if currentTree != nil && targetTree != nil {
+			curEntry, curErr := currentTree.FindEntry(path)
+			tgtEntry, tgtErr := targetTree.FindEntry(path)
+			switch {
+			case curErr == nil && tgtErr == nil && curEntry.Hash != tgtEntry.Hash:
+				continue
+			case curErr != nil && tgtErr == nil:
+				continue
+			}
+		}
+
+		fullPath := filepath.Join(c.workspaceRoot, filepath.FromSlash(path))
+		info, statErr := os.Stat(fullPath)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("statting floating file %s: %w", path, statErr)
+		}
+		if info.IsDir() {
+			continue
+		}
+		data, readErr := os.ReadFile(fullPath)
+		if readErr != nil {
+			return fmt.Errorf("reading floating file %s: %w", path, readErr)
+		}
+		preserved[path] = data
+	}
+
+	if err := worktree.Checkout(&git.CheckoutOptions{
+		Branch: targetBranch,
+		Force:  true,
+	}); err != nil {
 		return err
 	}
 
-	for path, data := range stash {
+	for path, data := range preserved {
 		fullPath := filepath.Join(c.workspaceRoot, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return fmt.Errorf("creating directory for floating ledger %s: %w", path, err)
+			return fmt.Errorf("creating directory for floating file %s: %w", path, err)
 		}
 		if err := os.WriteFile(fullPath, data, 0644); err != nil {
-			return fmt.Errorf("restoring floating ledger %s: %w", path, err)
+			return fmt.Errorf("restoring floating file %s: %w", path, err)
 		}
 	}
 
@@ -82,6 +119,9 @@ func (c *GoGitEngine) withFloatingLedger(worktree *git.Worktree, action func() e
 
 func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateRefSegment(chatID); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -93,7 +133,7 @@ func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
 	}
 
 	if err == nil {
-		headReference := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.ReferenceName("refs/heads/main"))
+		headReference := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName(thinkgraph.MainSubGraphName))
 		if err := repository.Storer.SetReference(headReference); err != nil {
 			return fmt.Errorf("setting main branch reference: %w", err)
 		}
@@ -158,6 +198,9 @@ func (c *GoGitEngine) Snapshot(ctx context.Context, chatID string, message strin
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if err := validateRefSegment(chatID); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -192,6 +235,12 @@ func (c *GoGitEngine) Snapshot(ctx context.Context, chatID string, message strin
 
 func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateRefSegment(chatID); err != nil {
+		return nil, err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -258,6 +307,12 @@ func (c *GoGitEngine) PreviewCandidate(ctx context.Context, chatID string, candi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -271,17 +326,17 @@ func (c *GoGitEngine) PreviewCandidate(ctx context.Context, chatID string, candi
 	}
 
 	candidateBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("candidate/%s", candidateID))
-
-	return c.withFloatingLedger(worktree, func() error {
-		return worktree.Checkout(&git.CheckoutOptions{
-			Branch: candidateBranch,
-			Force:  true,
-		})
-	})
+	return c.checkoutBranchPreservingUnchanged(repository, worktree, candidateBranch)
 }
 
 func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
 	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := validateRefSegment(chatID); err != nil {
+		return "", err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
@@ -408,6 +463,12 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -442,12 +503,7 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("updating HEAD reference: %w", err)
 	}
 
-	if err := c.withFloatingLedger(worktree, func() error {
-		return worktree.Checkout(&git.CheckoutOptions{
-			Branch: threadBranch,
-			Force:  true,
-		})
-	}); err != nil {
+	if err := c.checkoutBranchPreservingUnchanged(repository, worktree, threadBranch); err != nil {
 		return fmt.Errorf("syncing worktree after fast-forward: %w", err)
 	}
 
@@ -459,6 +515,12 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 
 func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -475,12 +537,7 @@ func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID str
 
 	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
 
-	if err := c.withFloatingLedger(worktree, func() error {
-		return worktree.Checkout(&git.CheckoutOptions{
-			Branch: threadBranch,
-			Force:  true,
-		})
-	}); err != nil {
+	if err := c.checkoutBranchPreservingUnchanged(repository, worktree, threadBranch); err != nil {
 		return fmt.Errorf("returning to thread branch: %w", err)
 	}
 
@@ -513,13 +570,17 @@ type goGitSandbox struct {
 }
 
 func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
+	if targetPath == "" {
+		return "", fmt.Errorf("target path cannot be empty")
+	}
+
 	baseDir := s.chatDirectory
 	if s.sharedCodebase {
 		baseDir = s.sandboxDirectory
 	}
 
 	cleaned := filepath.Clean(targetPath)
-	if filepath.IsAbs(cleaned) {
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
 		return "", fmt.Errorf("absolute path %q is not allowed in sandbox", targetPath)
 	}
 
@@ -545,10 +606,7 @@ func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
 func (s *goGitSandbox) ResolvePath(path string) string {
 	fullPath, err := s.resolveSafePath(path)
 	if err != nil {
-		if s.sharedCodebase {
-			return s.sandboxDirectory
-		}
-		return s.chatDirectory
+		return ""
 	}
 	return fullPath
 }
@@ -556,6 +614,9 @@ func (s *goGitSandbox) ResolvePath(path string) string {
 func (s *goGitSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot write file", path)
 	}
 	fullPath, err := s.resolveSafePath(path)
 	if err != nil {

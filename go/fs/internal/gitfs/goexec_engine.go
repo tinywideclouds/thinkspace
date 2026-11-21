@@ -27,6 +27,13 @@ func NewGoExecEngine(workspaceRoot string, sharedCodebase bool) *GoExecEngine {
 	}
 }
 
+func validateRefSegment(name string) error {
+	if name == "" || strings.ContainsAny(name, " \t\r\n~^:?*[\\") || strings.Contains(name, "..") || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid git ref segment %q", name)
+	}
+	return nil
+}
+
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
@@ -50,6 +57,9 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func (c *GoExecEngine) InitChat(ctx context.Context, chatID string) error {
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -84,6 +94,9 @@ func (c *GoExecEngine) InitChat(ctx context.Context, chatID string) error {
 }
 
 func (c *GoExecEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
+	if err := validateRefSegment(chatID); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -97,6 +110,12 @@ func (c *GoExecEngine) Snapshot(ctx context.Context, chatID string, message stri
 }
 
 func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+	if err := validateRefSegment(chatID); err != nil {
+		return nil, err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -124,6 +143,12 @@ func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, chatID string,
 }
 
 func (c *GoExecEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -133,6 +158,12 @@ func (c *GoExecEngine) PreviewCandidate(ctx context.Context, chatID string, cand
 }
 
 func (c *GoExecEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
+	if err := validateRefSegment(chatID); err != nil {
+		return "", err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return "", err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -160,6 +191,12 @@ func (c *GoExecEngine) ReadCandidateDiff(ctx context.Context, chatID string, can
 }
 
 func (c *GoExecEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -182,6 +219,12 @@ func (c *GoExecEngine) Accept(ctx context.Context, chatID string, candidateID st
 }
 
 func (c *GoExecEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+	if err := validateRefSegment(chatID); err != nil {
+		return err
+	}
+	if err := validateRefSegment(candidateID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -192,6 +235,9 @@ func (c *GoExecEngine) Reject(ctx context.Context, chatID string, candidateID st
 
 	if _, err := runGit(ctx, c.workspaceRoot, "switch", threadBranch); err != nil {
 		return err
+	}
+	if _, err := runGit(ctx, c.workspaceRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+candidateBranch); err != nil {
+		return nil
 	}
 	if _, err := runGit(ctx, c.workspaceRoot, "tag", "-a", tagName, "-m", tagMsg, candidateBranch); err != nil {
 		return err
@@ -210,13 +256,17 @@ type execSandbox struct {
 }
 
 func (s *execSandbox) resolveSafePath(targetPath string) (string, error) {
+	if targetPath == "" {
+		return "", fmt.Errorf("target path cannot be empty")
+	}
+
 	baseDir := s.chatDirectory
 	if s.sharedCodebase {
 		baseDir = s.sandboxDirectory
 	}
 
 	cleaned := filepath.Clean(targetPath)
-	if filepath.IsAbs(cleaned) {
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
 		return "", fmt.Errorf("absolute path %q is not allowed in sandbox", targetPath)
 	}
 
@@ -242,15 +292,18 @@ func (s *execSandbox) resolveSafePath(targetPath string) (string, error) {
 func (s *execSandbox) ResolvePath(path string) string {
 	fullPath, err := s.resolveSafePath(path)
 	if err != nil {
-		if s.sharedCodebase {
-			return s.sandboxDirectory
-		}
-		return s.chatDirectory
+		return ""
 	}
 	return fullPath
 }
 
 func (s *execSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot write file", path)
+	}
 	fullPath, err := s.resolveSafePath(path)
 	if err != nil {
 		return err
@@ -262,6 +315,9 @@ func (s *execSandbox) WriteFile(ctx context.Context, path string, data []byte) e
 }
 
 func (s *execSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	fullPath, err := s.resolveSafePath(path)
 	if err != nil {
 		return nil, err
@@ -304,6 +360,10 @@ func (s *execSandbox) TearDown(ctx context.Context) error {
 		s.repoMu.Lock()
 		defer s.repoMu.Unlock()
 	}
-	_, err := runGit(ctx, s.mainRepoDirectory, "worktree", "remove", "--force", s.sandboxDirectory)
-	return err
+	if _, err := runGit(ctx, s.mainRepoDirectory, "worktree", "remove", "--force", s.sandboxDirectory); err != nil {
+		_ = os.RemoveAll(s.sandboxDirectory)
+		_, _ = runGit(ctx, s.mainRepoDirectory, "worktree", "prune")
+		return err
+	}
+	return nil
 }

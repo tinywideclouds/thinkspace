@@ -166,8 +166,7 @@ func setupEngineTest(t *testing.T, chatID string) (*session.Manager, *session.Ch
 		}
 	})
 
-	emitter := &ceTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &ceTestChatEngine{} }, graphDB, emitter)
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &ceTestChatEngine{} }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
 	}

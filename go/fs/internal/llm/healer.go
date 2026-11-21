@@ -9,6 +9,7 @@ import (
 var (
 	jsonBoundaryAnchoredRegex = regexp.MustCompile(`(?s)\{\s*"(thought|patches|digests)"\s*:.*}`)
 	jsonEscapeTokenRegex      = regexp.MustCompile(`\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(.))`)
+	markdownBlockRegex        = regexp.MustCompile(`(?s)` + "```" + `(?:json)?\s*(.*?)\s*` + "```")
 )
 
 // ResponseHealer defines middleware to correct known model hallucination or syntax errors.
@@ -40,13 +41,9 @@ func (ch CompositeHealer) Heal(raw string) (string, bool) {
 type MarkdownBlockExtractor struct{}
 
 func (h *MarkdownBlockExtractor) Heal(raw string) (string, bool) {
-	start := strings.Index(raw, "```json")
-	if start != -1 {
-		start += 7
-		end := strings.Index(raw[start:], "```")
-		if end != -1 {
-			return strings.TrimSpace(raw[start : start+end]), true
-		}
+	match := markdownBlockRegex.FindStringSubmatch(raw)
+	if len(match) == 2 {
+		return strings.TrimSpace(match[1]), true
 	}
 	return raw, false
 }
@@ -66,9 +63,18 @@ func (h *JSONBoundaryExtractor) Heal(raw string) (string, bool) {
 	}
 
 	start := strings.Index(raw, "{")
-	end := strings.LastIndex(raw, "}")
-	if start != -1 && end != -1 && end > start {
-		return strings.TrimSpace(raw[start : end+1]), true
+	if start != -1 {
+		depth := 0
+		for i := start; i < len(raw); i++ {
+			if raw[i] == '{' {
+				depth++
+			} else if raw[i] == '}' {
+				depth--
+				if depth == 0 {
+					return strings.TrimSpace(raw[start : i+1]), true
+				}
+			}
+		}
 	}
 
 	return raw, false

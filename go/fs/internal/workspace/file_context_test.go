@@ -20,7 +20,7 @@ func (m *mockFileReader) ReadFile(ctx context.Context, path string) ([]byte, err
 	return nil, errors.New("file not found")
 }
 
-func TestReadFileContexts(t *testing.T) {
+func TestReadFileContext(t *testing.T) {
 	ctx := context.Background()
 
 	reader := &mockFileReader{

@@ -8,37 +8,43 @@ import (
 
 // Dispatcher routes write operations to both the append-only Ledger and the stateful GraphStore.
 type Dispatcher struct {
+	logger     *slog.Logger
 	graphStore *GraphStore
 	ledger     EventWriter
 }
 
-func NewDispatcher(graphStore *GraphStore, ledger EventWriter) *Dispatcher {
+func NewDispatcher(logger *slog.Logger, graphStore *GraphStore, ledger EventWriter) *Dispatcher {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	if graphStore == nil {
-		slog.Warn("Dispatcher initialized without a GraphStore sink. Graph projections will not be updated.")
+		logger.Warn("Dispatcher initialized without a GraphStore sink. Graph projections will not be updated.")
 	}
 	if ledger == nil {
-		slog.Warn("Dispatcher initialized without a Ledger sink. Persistent event log will not be updated.")
+		logger.Warn("Dispatcher initialized without a Ledger sink. Persistent event log will not be updated.")
 	}
 
 	return &Dispatcher{
+		logger:     logger,
 		graphStore: graphStore,
 		ledger:     ledger,
 	}
 }
 
 func (d *Dispatcher) AppendEvent(ctx context.Context, c *ChatAddress, event Event) error {
-	// Lock in the mathematical DAG identity before fanning out to sinks
-	if event.GraphID.IsZero() {
-		event.GraphID = c.GraphID
+	// Shadow the event locally to safely apply structural identities without mutating pass-by-value inputs
+	ev := event
+	if ev.GraphID.IsZero() {
+		ev.GraphID = c.GraphID
 	}
 
 	if d.ledger != nil {
-		if err := d.ledger.AppendEvent(ctx, c, event); err != nil {
+		if err := d.ledger.AppendEvent(ctx, c, ev); err != nil {
 			return fmt.Errorf("ledger append failed: %w", err)
 		}
 	}
 	if d.graphStore != nil {
-		if err := d.graphStore.AppendEvent(ctx, c, event); err != nil {
+		if err := d.graphStore.AppendEvent(ctx, c, ev); err != nil {
 			return fmt.Errorf("graph store append failed: %w", err)
 		}
 	}

@@ -118,7 +118,34 @@ func formatThinkBundleMarkdown(model string, bundle cognition.ThinkBundle) strin
 	return b.String()
 }
 
-func (c *LoggingModelClient) writeContextTempFile(model string, bundle cognition.ThinkBundle) (string, error) {
+func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory string, maxKeep int) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return fmt.Errorf("reading directory for pruning: %w", err)
+	}
+
+	if len(entries) <= maxKeep {
+		return nil
+	}
+
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
+			files = append(files, entry.Name())
+		}
+	}
+	sort.Strings(files)
+
+	for i := 0; i < len(files)-maxKeep; i++ {
+		oldFile := filepath.Join(directory, files[i])
+		if rmErr := os.Remove(oldFile); rmErr != nil && logger != nil {
+			logger.WarnContext(ctx, "failed to prune old LLM context file", "path", oldFile, "error", rmErr)
+		}
+	}
+	return nil
+}
+
+func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, model string, bundle cognition.ThinkBundle) (string, error) {
 	if err := os.MkdirAll(c.debugDir, 0755); err != nil {
 		return "", fmt.Errorf("creating llm debug temp directory %s: %w", c.debugDir, err)
 	}
@@ -141,6 +168,9 @@ func (c *LoggingModelClient) writeContextTempFile(model string, bundle cognition
 		return "", fmt.Errorf("closing llm debug temp file: %w", closeErr)
 	}
 
+	// Clean up old temporary debug files to prevent bounded disk leak
+	_ = pruneOldMarkdownFiles(ctx, c.logger, c.debugDir, 50)
+
 	return tmpPath, nil
 }
 
@@ -162,7 +192,7 @@ func (c *LoggingModelClient) GenerateContentStream(
 		logger = slog.Default()
 	}
 
-	filePath, err := c.writeContextTempFile(model, bundle)
+	filePath, err := c.writeContextTempFile(ctx, model, bundle)
 	if err != nil {
 		logger.WarnContext(ctx, "Failed recording LLM request context to temp file",
 			"model", model,

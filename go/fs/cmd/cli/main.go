@@ -29,51 +29,98 @@ import (
 )
 
 func main() {
-	chatName := flag.String("chat", "unit-circle-test", "The name of the initial exploration chat")
+	chatName := flag.String("chat", "unit-circle-test", "The name or ID of the exploration chat")
 	engineType := flag.String("engine", "gogit", "State engine backend to use ('gogit' or 'exec')")
 	spaceName := flag.String("space", "sandbox", "The think space to use")
 	thinkStateName := flag.String("thinkstate", "intake", "The ThinkState configuration to load")
 	debugLLM := flag.Bool("debug-llm", false, "DEV SHORTCUT: Record full compiled ThinkBundle context to temp Markdown files on every LLM call")
 	flag.Parse()
 
-	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := run(context.Background(), logger, *spaceName, *chatName, *engineType, *thinkStateName, *debugLLM); err != nil {
+		logger.Error("CLI execution failed", "error", err)
+		os.Exit(1)
+	}
+}
 
+func resolveOrCreateChat(
+	ctx context.Context,
+	serviceManager *workspace.ServiceManager,
+	spaceName string,
+	chatName string,
+	thinkStateName string,
+) (workspace.ChatMeta, bool, error) {
+	// 1. Direct lookup by directory ID (if the user passed a chat UUID)
+	if meta, err := serviceManager.GetChatMeta(spaceName, chatName); err == nil {
+		return meta, false, nil
+	}
+
+	// 2. Lookup by display Name among existing chats in the space
+	chats, err := serviceManager.ListChats(ctx, spaceName)
+	if err != nil {
+		return workspace.ChatMeta{}, false, fmt.Errorf("listing chats: %w", err)
+	}
+	for _, existing := range chats {
+		if existing.Name == chatName {
+			return existing, false, nil
+		}
+	}
+
+	// 3. Create new chat if not found
+	meta, err := serviceManager.CreateChat(ctx, spaceName, chatName)
+	if err != nil {
+		return workspace.ChatMeta{}, false, fmt.Errorf("creating initial chat: %w", err)
+	}
+
+	if err := serviceManager.UpdateChatMeta(spaceName, meta.ID, func(m *workspace.ChatMeta) {
+		m.ActiveThinkState = thinkStateName
+	}); err != nil {
+		return workspace.ChatMeta{}, false, fmt.Errorf("persisting initial chat think state: %w", err)
+	}
+	meta.ActiveThinkState = thinkStateName
+
+	return meta, true, nil
+}
+
+func run(
+	ctx context.Context,
+	logger *slog.Logger,
+	spaceName string,
+	chatName string,
+	engineType string,
+	thinkStateName string,
+	debugLLM bool,
+) error {
 	_ = godotenv.Load()
 
 	client, err := genai.NewClient(ctx, nil)
 	if err != nil {
-		logger.Error("Failed to initialize GenAI client", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initializing GenAI client: %w", err)
 	}
 	var modelClient llm.ModelClient = gemini.NewAdapter(client)
-	if *debugLLM {
+	if debugLLM {
 		logger.Info("🔍 LLM debug recording enabled: compiled ThinkBundle contexts will be saved to temp files")
 		modelClient = llm.NewLoggingModelClient(logger, "", modelClient)
 	}
 
 	homeDirectory, err := os.UserHomeDir()
 	if err != nil {
-		logger.Error("Failed to get user home directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("getting user home directory: %w", err)
 	}
 
 	baseRoot := filepath.Join(homeDirectory, "Documents", "thinkspace")
-	repositoryRoot := filepath.Join(baseRoot, *spaceName)
+	repositoryRoot := filepath.Join(baseRoot, spaceName)
 	configurationsDirectory := filepath.Join(baseRoot, "configs")
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 
 	if err := os.MkdirAll(repositoryRoot, 0755); err != nil {
-		logger.Error("Failed to create thinkspace directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating thinkspace directory: %w", err)
 	}
 	if err := os.MkdirAll(configurationsDirectory, 0755); err != nil {
-		logger.Error("Failed to create configurations directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating configurations directory: %w", err)
 	}
 	if err := os.MkdirAll(dbPath, 0755); err != nil {
-		logger.Error("Failed to create database directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating database directory: %w", err)
 	}
 
 	config.ScaffoldDefaults(logger, configurationsDirectory)
@@ -81,8 +128,7 @@ func main() {
 	opts := badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING)
 	graphDB, err := db.NewBadgerGraph(opts)
 	if err != nil {
-		logger.Error("Failed to initialize BadgerDB", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initializing BadgerDB: %w", err)
 	}
 	defer func() {
 		if closeErr := graphDB.Close(); closeErr != nil {
@@ -91,56 +137,40 @@ func main() {
 	}()
 
 	engineFactory := func(repoRoot string) workspace.ChatVersioner {
-		if *engineType == "exec" {
+		if engineType == "exec" {
 			return gitfs.NewGoExecEngine(repoRoot, true)
 		}
 		return gitfs.NewGoGitEngine(repoRoot, true)
 	}
 
-	emitter := telemetry.NewSlogEmitter(logger)
-	serviceManager := workspace.NewServiceManager(logger, baseRoot, engineFactory, graphDB, emitter)
+	serviceManager := workspace.NewServiceManager(logger, baseRoot, engineFactory, graphDB)
 
 	registry := config.NewRegistry()
 	if err := registry.LoadDirectory(configurationsDirectory); err != nil {
-		logger.Error("Failed to load configurations", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("loading configurations: %w", err)
 	}
 
-	if err := serviceManager.UpdateSpaceState(*spaceName, func(s *workspace.SpaceState) {
-		s.ThinkState = *thinkStateName
+	if err := serviceManager.UpdateSpaceState(spaceName, func(s *workspace.SpaceState) {
+		s.ThinkState = thinkStateName
 	}); err != nil {
-		logger.Error("Failed to update space state", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("updating space state: %w", err)
 	}
 
 	fmt.Printf("📂 Thinkspace root: %s\n", repositoryRoot)
-	if *engineType == "exec" {
+	if engineType == "exec" {
 		fmt.Println("⚙️  Engine: Git CLI (ExecEngine with Worktrees)")
 	} else {
 		fmt.Println("⚙️  Engine: go-git (GoGitEngine with Local Clones)")
 	}
 
-	isNewChat := false
-	meta, err := serviceManager.GetChatMeta(*spaceName, *chatName)
+	meta, isNewChat, err := resolveOrCreateChat(ctx, serviceManager, spaceName, chatName, thinkStateName)
 	if err != nil {
-		isNewChat = true
-		meta, err = serviceManager.CreateChat(ctx, *spaceName, *chatName)
-		if err != nil {
-			logger.Error("Failed to create initial chat", "error", err)
-			os.Exit(1)
-		}
-
-		if err := serviceManager.UpdateChatMeta(*spaceName, meta.ID, func(m *workspace.ChatMeta) {
-			m.ActiveThinkState = *thinkStateName
-		}); err != nil {
-			logger.Error("Failed to persist initial chat think state", "error", err)
-			os.Exit(1)
-		}
+		return err
 	}
 
 	var promptText string
 	if isNewChat {
-		fmt.Printf("🌱 Creating new exploration chat: %s (ThinkState: %s)\n", meta.ID, *thinkStateName)
+		fmt.Printf("🌱 Creating new exploration chat: %s (ThinkState: %s)\n", meta.ID, thinkStateName)
 		promptText = "Hello! Let's explore some concepts."
 		fmt.Printf("💬 Initial Prompt: %s\n", promptText)
 	} else {
@@ -150,14 +180,13 @@ func main() {
 		reader := bufio.NewReader(os.Stdin)
 		input, readErr := reader.ReadString('\n')
 		if readErr != nil && (!errors.Is(readErr, io.EOF) || input == "") {
-			logger.Error("Failed reading prompt from stdin", "error", readErr)
-			os.Exit(1)
+			return fmt.Errorf("reading prompt from stdin: %w", readErr)
 		}
 		promptText = strings.TrimSpace(input)
 
 		if promptText == "" {
 			fmt.Println("No input provided. Exiting.")
-			return
+			return nil
 		}
 	}
 
@@ -174,15 +203,15 @@ func main() {
 	digestManager := session.NewDigestManager(logger, modelClient, digestCfg)
 
 	turnManager := session.NewManager(logger, registry, serviceManager, modelClient, fanOutFlow, digestManager)
-
+	emitter := telemetry.NewSlogEmitter(logger)
 	userInterface := cli.NewTerminalUI()
 
 	fmt.Println("\n🤖 Main Session Thinking...")
 
-	if err := turnManager.RunTurn(ctx, *spaceName, meta.ID, promptText, userInterface, emitter); err != nil {
-		logger.Error("Execution turn failed", "error", err)
-		os.Exit(1)
+	if err := turnManager.RunTurn(ctx, spaceName, meta.ID, promptText, userInterface, emitter); err != nil {
+		return fmt.Errorf("execution turn failed: %w", err)
 	}
 
 	fmt.Println("\nDone.")
+	return nil
 }

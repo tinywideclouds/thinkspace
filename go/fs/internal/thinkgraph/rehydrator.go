@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
 	"uuid"
 )
 
@@ -23,6 +24,12 @@ const (
 	SyncStatusMismatch SyncStatus = "mismatch"
 )
 
+type SyncResult struct {
+	Status        SyncStatus
+	DiskManifest  *LedgerManifest
+	GraphManifest *LedgerManifest
+}
+
 type Rehydrator struct {
 	store         *GraphStore
 	workspaceRoot string
@@ -32,47 +39,107 @@ func NewRehydrator(store *GraphStore, workspaceRoot string) *Rehydrator {
 	return &Rehydrator{store: store, workspaceRoot: workspaceRoot}
 }
 
-func (r *Rehydrator) CheckSync(ctx context.Context, c *ChatAddress) (SyncStatus, *LedgerManifest, *LedgerManifest, error) {
+func (r *Rehydrator) CheckSync(ctx context.Context, c *ChatAddress) (SyncResult, error) {
 	subGraphName := c.Name
 	if subGraphName == "" {
-		subGraphName = "main"
+		subGraphName = MainSubGraphName
 	}
 	ledgerDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
 
 	diskManifest, err := LoadOrRebuildManifest(ledgerDir, subGraphName)
 	if err != nil {
-		return SyncStatusMismatch, nil, nil, fmt.Errorf("failed to load disk manifest: %w", err)
+		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("failed to load disk manifest: %w", err)
 	}
 
 	graphManifest, err := r.store.Repository().GetSyncState(ctx, c)
 	if err != nil {
-		return SyncStatusMismatch, nil, nil, fmt.Errorf("failed to get graph sync state: %w", err)
+		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("failed to get graph sync state: %w", err)
 	}
 
 	if graphManifest == nil {
 		if diskManifest.TotalEvents == 0 {
 			if setErr := r.store.Repository().SetSyncState(ctx, c, *diskManifest); setErr != nil {
-				return SyncStatusMismatch, nil, nil, fmt.Errorf("initializing graph sync state: %w", setErr)
+				return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("initializing graph sync state: %w", setErr)
 			}
-			return SyncStatusOK, diskManifest, diskManifest, nil
+			return SyncResult{Status: SyncStatusOK, DiskManifest: diskManifest, GraphManifest: diskManifest}, nil
 		}
 		slog.InfoContext(ctx, "CheckSync: graph state empty but disk has events", "disk_events", diskManifest.TotalEvents)
-		return SyncStatusMismatch, diskManifest, nil, nil
+		return SyncResult{Status: SyncStatusMismatch, DiskManifest: diskManifest}, nil
 	}
 
 	if graphManifest.TotalEvents == diskManifest.TotalEvents {
-		return SyncStatusOK, diskManifest, graphManifest, nil
+		return SyncResult{Status: SyncStatusOK, DiskManifest: diskManifest, GraphManifest: graphManifest}, nil
 	}
 
 	if graphManifest.TotalEvents < diskManifest.TotalEvents {
-		return SyncStatusBehind, diskManifest, graphManifest, nil
+		return SyncResult{Status: SyncStatusBehind, DiskManifest: diskManifest, GraphManifest: graphManifest}, nil
 	}
 
 	slog.WarnContext(ctx, "CheckSync: graph has more events than disk (ledger truncated or altered)",
 		"disk_events", diskManifest.TotalEvents,
 		"graph_events", graphManifest.TotalEvents,
 	)
-	return SyncStatusMismatch, diskManifest, graphManifest, nil
+	return SyncResult{Status: SyncStatusMismatch, DiskManifest: diskManifest, GraphManifest: graphManifest}, nil
+}
+
+func (r *Rehydrator) fastForwardShard(
+	ctx context.Context,
+	c *ChatAddress,
+	dirName string,
+	shardPath string,
+	graphManifest *LedgerManifest,
+	skipped *int,
+	targetSkip int,
+) (err error) {
+	file, err := os.Open(shardPath)
+	if err != nil {
+		return fmt.Errorf("opening shard %s: %w", shardPath, err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("closing shard %s: %w", shardPath, closeErr))
+		}
+	}()
+
+	scanner := bufio.NewScanner(file)
+	// Match the manifest builder's reduced GC buffering for big payloads
+	scanner.Buffer(make([]byte, 1024*1024), maxLedgerLineBytes)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		if len(scanner.Bytes()) == 0 {
+			continue
+		}
+
+		if *skipped < targetSkip {
+			*skipped++
+			continue
+		}
+
+		var event Event
+		if unmarshalErr := json.Unmarshal(scanner.Bytes(), &event); unmarshalErr != nil {
+			return fmt.Errorf("unmarshaling event in %s at line %d: %w", shardPath, lineNum, unmarshalErr)
+		}
+
+		saveAddr := *c
+		if IsFlowSubGraph(c.Name) {
+			saveAddr.SubGraph.Name = dirName
+		}
+		if !event.GraphID.IsZero() {
+			saveAddr.SubGraph.GraphID = event.GraphID
+		}
+
+		if appendErr := r.store.AppendEvent(ctx, &saveAddr, event); appendErr != nil {
+			return fmt.Errorf("appending event %s during fast-forward: %w", event.ID, appendErr)
+		}
+
+		graphManifest.TotalEvents++
+	}
+
+	if scanErr := scanner.Err(); scanErr != nil {
+		return fmt.Errorf("scanning shard %s: %w", shardPath, scanErr)
+	}
+	return nil
 }
 
 func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManifest, diskManifest *LedgerManifest) error {
@@ -95,51 +162,8 @@ func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManif
 	skipped := 0
 	for _, shard := range shards {
 		shardPath := filepath.Join(logsDir, shard)
-		file, openErr := os.Open(shardPath)
-		if openErr != nil {
-			return fmt.Errorf("opening shard %s: %w", shardPath, openErr)
-		}
-
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 64*1024), maxLedgerLineBytes)
-		lineNum := 0
-		for scanner.Scan() {
-			lineNum++
-			if len(scanner.Bytes()) == 0 {
-				continue
-			}
-
-			if skipped < targetSkip {
-				skipped++
-				continue
-			}
-
-			var event Event
-			if unmarshalErr := json.Unmarshal(scanner.Bytes(), &event); unmarshalErr != nil {
-				_ = file.Close()
-				return fmt.Errorf("unmarshaling event in %s at line %d: %w", shardPath, lineNum, unmarshalErr)
-			}
-
-			saveAddr := *c
-			if strings.HasPrefix(c.Name, "flow-") {
-				saveAddr.SubGraph.Name = dirName
-			}
-			if !event.GraphID.IsZero() {
-				saveAddr.SubGraph.GraphID = event.GraphID
-			}
-
-			if appendErr := r.store.AppendEvent(ctx, &saveAddr, event); appendErr != nil {
-				_ = file.Close()
-				return fmt.Errorf("appending event %s during fast-forward: %w", event.ID, appendErr)
-			}
-
-			graphManifest.TotalEvents++
-		}
-
-		scanErr := scanner.Err()
-		_ = file.Close()
-		if scanErr != nil {
-			return fmt.Errorf("scanning shard %s: %w", shardPath, scanErr)
+		if err := r.fastForwardShard(ctx, c, dirName, shardPath, graphManifest, &skipped, targetSkip); err != nil {
+			return err
 		}
 	}
 
@@ -259,41 +283,35 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 
 	meta := DigestMeta{ID: id}
 
-	if strings.HasPrefix(content, "---") {
-		parts := strings.SplitN(content, "---", 3)
-		if len(parts) >= 3 {
-			frontmatter := parts[1]
-			meta.Summary = strings.TrimSpace(parts[2])
+	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
+	if strings.HasPrefix(normalizedContent, "---\n") {
+		parts := strings.SplitN(normalizedContent, "\n---\n", 2)
+		if len(parts) == 2 {
+			frontmatter := strings.TrimPrefix(parts[0], "---\n")
+			body := parts[1]
 
-			if strings.Contains(frontmatter, "sticky: true") {
-				meta.IsSticky = true
+			var fm struct {
+				Sticky     bool     `yaml:"sticky"`
+				Tags       []string `yaml:"tags"`
+				Summarizes []string `yaml:"summarizes"`
+				Tombstoned bool     `yaml:"tombstoned"`
 			}
-			if strings.Contains(frontmatter, "tombstoned: true") {
-				meta.Tombstoned = true
-			}
-
-			meta.Tags = r.extractTags(frontmatter)
-
-			if strings.Contains(frontmatter, "summarizes: [") {
-				start := strings.Index(frontmatter, "summarizes: [") + 13
-				end := strings.Index(frontmatter[start:], "]")
-				if end != -1 {
-					arr := frontmatter[start : start+end]
-					if strings.TrimSpace(arr) != "" {
-						for _, p := range strings.Split(arr, ",") {
-							p = strings.Trim(strings.TrimSpace(p), `"`)
-							if evID, parseErr := uuid.Parse(p); parseErr == nil {
-								meta.SummarizedEvents = append(meta.SummarizedEvents, evID)
-							}
-						}
+			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err == nil {
+				meta.IsSticky = fm.Sticky
+				meta.Tags = fm.Tags
+				meta.Tombstoned = fm.Tombstoned
+				for _, sID := range fm.Summarizes {
+					if parsedID, parseErr := uuid.Parse(sID); parseErr == nil {
+						meta.SummarizedEvents = append(meta.SummarizedEvents, parsedID)
 					}
 				}
 			}
+			meta.Summary = strings.TrimSpace(body)
+			return meta, nil
 		}
-	} else {
-		meta.Summary = content
 	}
 
+	meta.Summary = content
 	return meta, nil
 }
 
@@ -306,38 +324,26 @@ func (r *Rehydrator) parseSpaceContextMarkdown(filename, content string) (SpaceC
 
 	sc := SpaceContext{ID: id}
 
-	if strings.HasPrefix(content, "---") {
-		parts := strings.SplitN(content, "---", 3)
-		if len(parts) >= 3 {
-			frontmatter := parts[1]
-			sc.Content = strings.TrimSpace(parts[2])
-			sc.Tags = r.extractTags(frontmatter)
+	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
+	if strings.HasPrefix(normalizedContent, "---\n") {
+		parts := strings.SplitN(normalizedContent, "\n---\n", 2)
+		if len(parts) == 2 {
+			frontmatter := strings.TrimPrefix(parts[0], "---\n")
+			body := parts[1]
 
-			if strings.Contains(frontmatter, "tombstoned: true") {
-				sc.Tombstoned = true
+			var fm struct {
+				Tags       []string `yaml:"tags"`
+				Tombstoned bool     `yaml:"tombstoned"`
 			}
+			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err == nil {
+				sc.Tags = fm.Tags
+				sc.Tombstoned = fm.Tombstoned
+			}
+			sc.Content = strings.TrimSpace(body)
+			return sc, nil
 		}
-	} else {
-		sc.Content = content
 	}
 
+	sc.Content = content
 	return sc, nil
-}
-
-func (r *Rehydrator) extractTags(frontmatter string) []string {
-	var tags []string
-	if strings.Contains(frontmatter, "tags: [") {
-		start := strings.Index(frontmatter, "tags: [") + 7
-		end := strings.Index(frontmatter[start:], "]")
-		if end != -1 {
-			arr := frontmatter[start : start+end]
-			if strings.TrimSpace(arr) != "" {
-				for _, p := range strings.Split(arr, ",") {
-					p = strings.Trim(strings.TrimSpace(p), `"`)
-					tags = append(tags, p)
-				}
-			}
-		}
-	}
-	return tags
 }

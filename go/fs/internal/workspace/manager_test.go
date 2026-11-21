@@ -36,7 +36,7 @@ func (m *mockFactoryEngine) Reject(ctx context.Context, chatID string, candidate
 }
 
 func TestServiceManager_LazyLoading(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
 	var capturedRoots []string
@@ -45,7 +45,7 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 		return &mockFactoryEngine{repoRoot: repoRoot}
 	}
 
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
 
 	golangService := manager.GetService("golang")
 	if golangService == nil {
@@ -69,10 +69,10 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 }
 
 func TestServiceManager_ChatManagement(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
 	ctx := context.Background()
 
 	spaceID := "golang"
@@ -121,10 +121,10 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 }
 
 func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
 	spaceID := "golang"
 
 	settings, err := manager.GetSpaceSettings(spaceID)
@@ -178,10 +178,10 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 }
 
 func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
 	spaceID := "golang"
 
 	if err := manager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) {
@@ -222,11 +222,11 @@ func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
 }
 
 func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 	ctx := context.Background()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil, nil)
+	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
 
 	const numConcurrent = 5
 	var wg sync.WaitGroup

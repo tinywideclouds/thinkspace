@@ -20,7 +20,6 @@ func New(rootDir string) *Workbench {
 func (w *Workbench) Root() string {
 	return w.rootDir
 }
-
 func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 	if w.rootDir == "" {
 		return "", fmt.Errorf("workbench root directory is not configured")
@@ -30,7 +29,9 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 	}
 
 	cleaned := filepath.Clean(targetPath)
-	if filepath.IsAbs(cleaned) {
+
+	// Catch native absolute paths (C:\) AND Unix-style roots hallucinated by LLMs on Windows
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
 		return "", fmt.Errorf("absolute path %q is not allowed in workbench", targetPath)
 	}
 
@@ -42,11 +43,12 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 
 	return fullPath, nil
 }
-
 func (w *Workbench) ResolvePath(targetPath string) string {
 	fullPath, err := w.resolveSafePath(targetPath)
 	if err != nil {
-		return w.rootDir
+		// Return an empty string rather than the root directory to prevent
+		// caller tools from accidentally operating on the workspace root.
+		return ""
 	}
 	return fullPath
 }
@@ -66,6 +68,12 @@ func (w *Workbench) WriteFile(ctx context.Context, targetPath string, data []byt
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
+	// Prevent writing file contents to a path explicitly formatted as a directory
+	if strings.HasSuffix(targetPath, "/") || strings.HasSuffix(targetPath, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot write file", targetPath)
+	}
+
 	fullPath, err := w.resolveSafePath(targetPath)
 	if err != nil {
 		return err

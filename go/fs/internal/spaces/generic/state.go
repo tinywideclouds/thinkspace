@@ -2,9 +2,6 @@ package generic
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
@@ -46,11 +43,7 @@ func (s *GenericThinkState) Patcher() workspace.Patcher {
 }
 
 func (s *GenericThinkState) Initialize(ctx context.Context, directory string) error {
-	docsDir := filepath.Join(directory, "docs")
-	if err := os.MkdirAll(docsDir, 0755); err != nil {
-		return fmt.Errorf("scaffolding docs directory: %w", err)
-	}
-	return nil
+	return spaces.ScaffoldDirectories(directory, s.config.ScaffoldDirectories)
 }
 
 func (s *GenericThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {

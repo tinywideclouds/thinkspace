@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
@@ -24,17 +23,57 @@ func (p *SearchReplacePatcher) SystemInstructions() string {
 	return p.instructions
 }
 
-func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
-	// Match blocks formatted as:
-	// ### src/file.go
-	// <<<< SEARCH
-	// ...
-	// ====
-	// ...
-	// >>>> REPLACE
-	blockRegex := regexp.MustCompile(`(?s)###\s*(.+?)\s*<<<< SEARCH\s*(.*?)\s*====\s*(.*?)\s*>>>> REPLACE`)
-	matches := blockRegex.FindAllStringSubmatch(llmOutput, -1)
+type parsedPatch struct {
+	FilePath string
+	Search   string
+	Replace  string
+}
 
+// parseLLMBlocks uses exact string indexing rather than regex to prevent non-greedy match failures
+// if the replacement block happens to contain string literals matching the delimiters.
+func parseLLMBlocks(output string) []parsedPatch {
+	var patches []parsedPatch
+	rem := output
+
+	for {
+		idxFile := strings.Index(rem, "### ")
+		if idxFile == -1 {
+			break
+		}
+		rem = rem[idxFile+4:]
+
+		idxSearch := strings.Index(rem, "\n<<<< SEARCH\n")
+		if idxSearch == -1 {
+			break
+		}
+		filePath := strings.TrimSpace(rem[:idxSearch])
+		rem = rem[idxSearch+13:]
+
+		idxDivider := strings.Index(rem, "\n====\n")
+		if idxDivider == -1 {
+			break
+		}
+		searchBlock := rem[:idxDivider]
+		rem = rem[idxDivider+6:]
+
+		idxReplace := strings.Index(rem, "\n>>>> REPLACE")
+		if idxReplace == -1 {
+			break
+		}
+		replaceBlock := rem[:idxReplace]
+		rem = rem[idxReplace+13:]
+
+		patches = append(patches, parsedPatch{
+			FilePath: filePath,
+			Search:   searchBlock,
+			Replace:  replaceBlock,
+		})
+	}
+	return patches
+}
+
+func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+	matches := parseLLMBlocks(llmOutput)
 	if len(matches) == 0 {
 		return fmt.Errorf("no valid SEARCH/REPLACE blocks found in output")
 	}
@@ -43,42 +82,34 @@ func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorks
 	var fileOrder []string
 
 	for _, match := range matches {
-		if len(match) != 4 {
-			continue
-		}
-
-		rawPath := strings.TrimSpace(match[1])
-		if rawPath == "" {
+		if match.FilePath == "" {
 			return fmt.Errorf("patch block is missing target file path")
 		}
 
-		filePath := filepath.ToSlash(filepath.Clean(rawPath))
-		if filepath.IsAbs(filePath) || filePath == "." || filePath == ".." || strings.HasPrefix(filePath, "../") {
-			return fmt.Errorf("invalid or escaping target file path: %q", rawPath)
+		cleanPath := filepath.ToSlash(filepath.Clean(match.FilePath))
+		if filepath.IsAbs(cleanPath) || cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
+			return fmt.Errorf("invalid or escaping target file path: %q", match.FilePath)
 		}
 
-		searchBlock := match[2]
-		replaceBlock := match[3]
-
-		if strings.TrimSpace(searchBlock) == "" {
-			return fmt.Errorf("empty SEARCH block is not allowed for %s", filePath)
+		if strings.TrimSpace(match.Search) == "" {
+			return fmt.Errorf("empty SEARCH block is not allowed for %s", cleanPath)
 		}
 
-		content, exists := fileModifications[filePath]
+		content, exists := fileModifications[cleanPath]
 		if !exists {
-			rawBytes, err := fs.ReadFile(ctx, filePath)
+			rawBytes, err := fs.ReadFile(ctx, cleanPath)
 			if err != nil {
-				return fmt.Errorf("cannot patch missing or unreadable file %s: %w", filePath, err)
+				return fmt.Errorf("cannot patch missing or unreadable file %s: %w", cleanPath, err)
 			}
 			content = string(rawBytes)
-			fileOrder = append(fileOrder, filePath)
+			fileOrder = append(fileOrder, cleanPath)
 		}
 
-		if !strings.Contains(content, searchBlock) {
-			return fmt.Errorf("search block not found in %s:\n%s", filePath, searchBlock)
+		if !strings.Contains(content, match.Search) {
+			return fmt.Errorf("search block not found in %s:\n%s", cleanPath, match.Search)
 		}
 
-		fileModifications[filePath] = strings.Replace(content, searchBlock, replaceBlock, 1)
+		fileModifications[cleanPath] = strings.Replace(content, match.Search, match.Replace, 1)
 	}
 
 	for _, filePath := range fileOrder {

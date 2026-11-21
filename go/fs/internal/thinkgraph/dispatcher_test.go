@@ -31,7 +31,7 @@ func TestDispatcher_NilSafety(t *testing.T) {
 	event := thinkgraph.NewEvent(thinkgraph.EventPrompt, "hello")
 
 	// Test with completely nil sinks (should warn but not panic)
-	dispatcher := thinkgraph.NewDispatcher(nil, nil)
+	dispatcher := thinkgraph.NewDispatcher(nil, nil, nil)
 
 	err := dispatcher.AppendEvent(ctx, chat, event)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestDispatcher_NilSafety(t *testing.T) {
 
 	// Test with only Ledger configured
 	ledger := &mockEventWriter{}
-	dispatcherWithLedger := thinkgraph.NewDispatcher(nil, ledger)
+	dispatcherWithLedger := thinkgraph.NewDispatcher(nil, nil, ledger)
 
 	_ = dispatcherWithLedger.AppendEvent(ctx, chat, event)
 	if ledger.appendCount != 1 {

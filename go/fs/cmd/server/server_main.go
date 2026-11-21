@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
+	"syscall"
+	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/joho/godotenv"
@@ -22,7 +26,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -36,35 +39,49 @@ func main() {
 	debugLLM := flag.Bool("debug-llm", false, "DEV SHORTCUT: Record full compiled ThinkBundle context to temp Markdown files on every LLM call")
 	flag.Parse()
 
-	rootMode := true
-	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
+	if err := run(ctx, logger, *port, *rootName, *engineType, *useSkeleton, *cleanDB, *debugLLM); err != nil {
+		logger.Error("Server terminated with error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(
+	ctx context.Context,
+	logger *slog.Logger,
+	port int,
+	rootName string,
+	engineType string,
+	useSkeleton bool,
+	cleanDB bool,
+	debugLLM bool,
+) error {
 	_ = godotenv.Load()
 
 	client, err := genai.NewClient(ctx, nil)
 	if err != nil {
-		logger.Error("Failed to initialize GenAI client", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initializing GenAI client: %w", err)
 	}
 
 	var modelClient llm.ModelClient = gemini.NewAdapter(client)
-	if *debugLLM {
+	if debugLLM {
 		logger.Info("🔍 LLM debug recording enabled: compiled ThinkBundle contexts will be saved to temp files")
 		modelClient = llm.NewLoggingModelClient(logger, "", modelClient)
 	}
 
 	homeDirectory, err := os.UserHomeDir()
 	if err != nil {
-		logger.Error("Failed to get home directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("getting home directory: %w", err)
 	}
 
-	baseRoot := filepath.Join(homeDirectory, "Documents", *rootName)
+	baseRoot := filepath.Join(homeDirectory, "Documents", rootName)
 	configurationsDirectory := filepath.Join(baseRoot, "configs")
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 
-	if *cleanDB {
+	if cleanDB {
 		logger.Info("🧹 Clean flag active: wiping BadgerDB graph index directory", "path", dbPath)
 		if err := os.RemoveAll(dbPath); err != nil {
 			logger.Warn("Failed removing existing database directory", "error", err)
@@ -72,12 +89,10 @@ func main() {
 	}
 
 	if err := os.MkdirAll(configurationsDirectory, 0755); err != nil {
-		logger.Error("Failed to create configurations directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating configurations directory: %w", err)
 	}
 	if err := os.MkdirAll(dbPath, 0755); err != nil {
-		logger.Error("Failed to create database directory", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating database directory: %w", err)
 	}
 
 	config.ScaffoldDefaults(logger, configurationsDirectory)
@@ -85,8 +100,7 @@ func main() {
 	opts := badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING)
 	graphDB, err := db.NewBadgerGraph(opts)
 	if err != nil {
-		logger.Error("Failed to initialize BadgerDB", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initializing BadgerDB: %w", err)
 	}
 	defer func() {
 		if closeErr := graphDB.Close(); closeErr != nil {
@@ -94,22 +108,22 @@ func main() {
 		}
 	}()
 
+	const rootMode = true
 	factory := func(repoRoot string) workspace.ChatVersioner {
-		if *engineType == "exec" {
+		if engineType == "exec" {
 			return gitfs.NewGoExecEngine(repoRoot, rootMode)
 		}
 		return gitfs.NewGoGitEngine(repoRoot, rootMode)
 	}
 
-	emitter := telemetry.NewSlogEmitter(logger)
-	serviceManager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB, emitter)
+	serviceManager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB)
 
 	registry := config.NewRegistry()
 	if err := registry.LoadDirectory(configurationsDirectory); err != nil {
 		logger.Error("Failed to load configurations", "error", err)
 	}
 
-	if *useSkeleton {
+	if useSkeleton {
 		config.ApplyDevSkeleton(logger, serviceManager)
 	}
 
@@ -145,10 +159,28 @@ func main() {
 	webSocketServer := api.NewServer(logger, registry, serviceManager, turnManager)
 	webSocketServer.RegisterHandlers(mux)
 
-	serverAddress := fmt.Sprintf(":%d", *port)
-	logger.Info("🚀 ThinkSpace Server listening", "addr", serverAddress)
+	httpServer := &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 
-	if err := http.ListenAndServe(serverAddress, mux); err != nil {
-		logger.Error("Server stopped", "error", err)
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("🚀 ThinkSpace Server listening", "addr", httpServer.Addr)
+		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
+		}
+		close(errCh)
+	}()
+
+	select {
+	case serveErr := <-errCh:
+		return serveErr
+	case <-ctx.Done():
+		logger.Info("Shutting down ThinkSpace Server gracefully...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return httpServer.Shutdown(shutdownCtx)
 	}
 }

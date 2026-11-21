@@ -162,7 +162,7 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	activeBranch := "main"
+	activeBranch := thinkgraph.MainSubGraphName
 	var activeGraphID thinkgraph.GraphID
 	meta, metaErr := api.manager.GetChatMeta(spaceID, chatID)
 	if metaErr == nil {
@@ -285,6 +285,10 @@ func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Req
 	}
 
 	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
 
 	sc := thinkgraph.SpaceContext{
@@ -351,6 +355,10 @@ func (api *ManagementAPI) handleTombstoneEvent(w http.ResponseWriter, r *http.Re
 	}
 
 	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
 
 	mut := thinkgraph.TombstoneMutation{
@@ -386,6 +394,10 @@ func (api *ManagementAPI) handleRestoreEvent(w http.ResponseWriter, r *http.Requ
 	}
 
 	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
 
 	mut := thinkgraph.RestoreMutation{
@@ -429,6 +441,10 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 	}
 
 	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
 
 	mut := thinkgraph.ContentMutation{
