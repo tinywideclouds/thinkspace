@@ -22,7 +22,7 @@ import (
 
 func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager) {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	baseRoot := t.TempDir()
 
 	factory := func(repoRoot string) workspace.ChatVersioner { return nil }
@@ -35,9 +35,12 @@ func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager
 	t.Cleanup(func() { _ = graphDB.Close() })
 
 	manager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB)
+	manager.SetRepoCloner(func(ctx context.Context, repoURL string, branch string, destDir string) error {
+		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
+	})
 
 	registry := config.NewRegistry()
-	appCfg := workspace.AppConfig{SupportedDomains: []string{"golang"}}
+	appCfg := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
 	mux := http.NewServeMux()
@@ -61,13 +64,13 @@ func TestManagementAPI_GetConfig(t *testing.T) {
 	if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if len(cfg.SupportedDomains) != 1 || cfg.SupportedDomains[0] != "golang" {
-		t.Errorf("expected supported domains ['golang'], got '%v'", cfg.SupportedDomains)
+	if len(cfg.SupportedThinkStates) != 1 || cfg.SupportedThinkStates[0] != "golang" {
+		t.Errorf("expected supported domains ['golang'], got '%v'", cfg.SupportedThinkStates)
 	}
 }
 
 func TestManagementAPI_GetSpaces(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	baseRoot := t.TempDir()
 	configsDir := filepath.Join(t.TempDir(), "configs")
 	_ = os.MkdirAll(configsDir, 0755)
@@ -81,7 +84,7 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 	_ = registry.LoadDirectory(configsDir)
 
 	manager := workspace.NewServiceManager(logger, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
-	appCfg := workspace.AppConfig{SupportedDomains: []string{"golang"}}
+	appCfg := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
 	mux := http.NewServeMux()
@@ -118,6 +121,36 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 		if s.ID == unconfigSpace && s.IsConfigured {
 			t.Errorf("expected missing state space to be unconfigured")
 		}
+	}
+}
+
+func TestManagementAPI_MountAndListRepos(t *testing.T) {
+	mux, _ := setupManagementAPI(t)
+	spaceID := "polyglot"
+
+	postBody := `{"name":"go-server","repo_url":"https://github.com/myorg/go-server.git","default_branch":"main","think_state":"golang"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/repos", bytes.NewBufferString(postBody))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d (%s)", rr.Code, rr.Body.String())
+	}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/repos", nil)
+	listRR := httptest.NewRecorder()
+	mux.ServeHTTP(listRR, listReq)
+
+	if listRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", listRR.Code)
+	}
+
+	var repos []workspace.RepoMount
+	if err := json.NewDecoder(listRR.Body).Decode(&repos); err != nil {
+		t.Fatalf("failed decoding repos: %v", err)
+	}
+	if len(repos) != 1 || repos[0].Name != "go-server" || repos[0].ThinkState != "golang" {
+		t.Errorf("unexpected mounted repos: %+v", repos)
 	}
 }
 

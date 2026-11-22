@@ -4,10 +4,10 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func CompileCreateDigest(tool *tools.CreateDigestTool, config spaces.ThinkStateConfig) *genai.FunctionDeclaration {
+func CompileCreateDigest(tool *tools.CreateDigestTool, config thinkstate.Config) *genai.FunctionDeclaration {
 	description := tool.DefaultDescription()
 	topicName := "Short descriptive name of the topic summarized."
 	instruction := "Guidance on critical constraints or facts that must be preserved."

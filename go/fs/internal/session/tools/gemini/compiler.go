@@ -4,7 +4,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func CompileCoreTools(
@@ -12,7 +12,7 @@ func CompileCoreTools(
 	propose *tools.ProposeChangeTool,
 	query *tools.QueryLensTool,
 	digest *tools.CreateDigestTool,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) []*genai.Tool {
 	var declarations []*genai.FunctionDeclaration
 

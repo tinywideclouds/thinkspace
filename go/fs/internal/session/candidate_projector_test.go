@@ -5,15 +5,15 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type stubGoSpace struct {
-	spaces.ThinkState
+	thinkstate.ThinkState
 }
 
-func (s *stubGoSpace) Config() spaces.ThinkStateConfig {
-	return spaces.ThinkStateConfig{Name: "golang"}
+func (s *stubGoSpace) Config() thinkstate.Config {
+	return thinkstate.Config{Name: "golang"}
 }
 
 func TestProjectCandidateForSpace_GoASTAndPlainFiles(t *testing.T) {

@@ -1,4 +1,4 @@
-package spaces
+package thinkstate
 
 import (
 	"fmt"

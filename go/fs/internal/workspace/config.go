@@ -2,15 +2,24 @@ package workspace
 
 // AppConfig defines the server's global capabilities and supported domain environments.
 type AppConfig struct {
-	SupportedDomains []string `json:"supported_domains"`
+	SupportedThinkStates []string `json:"supported_think_states"`
+}
+
+// RepoMount describes an external Git repository mounted under <spaceID>/workbench/<Name>/.
+type RepoMount struct {
+	Name          string `json:"name"`
+	RepoURL       string `json:"repo_url"`
+	DefaultBranch string `json:"default_branch,omitempty"`
+	ThinkState    string `json:"think_state,omitempty"`
 }
 
 // SpaceState stores the persistent environmental configuration for a physical ThinkSpace,
-// including an optional reference to an external engineering Git repository mounted in workbench/.
+// including optional references to one or more external Git repositories mounted in workbench/.
 type SpaceState struct {
-	ThinkState    string `json:"think_state"`
-	RepoURL       string `json:"repo_url,omitempty"`
-	DefaultBranch string `json:"default_branch,omitempty"`
+	ThinkState    string      `json:"think_state"`
+	RepoURL       string      `json:"repo_url,omitempty"`
+	DefaultBranch string      `json:"default_branch,omitempty"`
+	Repos         []RepoMount `json:"repos,omitempty"`
 }
 
 // ReviewPolicySettings controls the human-in-the-loop context review heuristic.

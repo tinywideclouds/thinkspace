@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 )
 
 type mockSandbox struct {
@@ -84,30 +84,30 @@ func (m *mockSandbox) ExecuteCommand(ctx context.Context, command string, args .
 	return "", fmt.Errorf("unknown command: %s", cmdStr)
 }
 
-func setupGoThinkState(t *testing.T, verifyTimeout int) *golang.GoThinkState {
+func setupGoThinkState(t *testing.T, verifyTimeout int) *golang.ThinkState {
 	t.Helper()
-	config := spaces.ThinkStateConfig{
+	config := thinkstate.Config{
 		Name: "golang",
 		Options: map[string]any{
 			"format_imports": true,
 		},
-		Toolchain: spaces.ToolchainConfig{
+		Toolchain: thinkstate.ToolchainConfig{
 			Verify: []string{"go build -C src ./...", "go test -C src ./..."},
 		},
-		Timeouts: spaces.TimeoutsConfig{
+		Timeouts: thinkstate.TimeoutsConfig{
 			VerifySeconds: verifyTimeout,
 		},
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{
-				Tools: spaces.ToolsConfig{
-					ProposeChange: spaces.ToolProposeChangeConfig{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{
+				Tools: thinkstate.ToolsConfig{
+					ProposeChange: thinkstate.ToolProposeChangeConfig{
 						Description:              "mock tool desc",
 						AgentCountDescription:    "mock count desc",
 						ContextDigestDescription: "mock digest desc",
 						InstructionDescription:   "mock instruction desc",
 						TargetFilesDescription:   "mock files desc",
 					},
-					QueryLens: spaces.ToolQueryLensConfig{
+					QueryLens: thinkstate.ToolQueryLensConfig{
 						Description:          "mock query lens desc",
 						TagDescription:       "mock lens tag",
 						ReasoningDescription: "mock lens reasoning",
@@ -117,7 +117,7 @@ func setupGoThinkState(t *testing.T, verifyTimeout int) *golang.GoThinkState {
 		},
 	}
 	config.ApplyDefaults()
-	return golang.NewGoThinkState(config)
+	return golang.New(config)
 }
 
 func TestCIVerifier_ASTError(t *testing.T) {
@@ -227,18 +227,18 @@ func TestGolangMapbook_GenerateLayers(t *testing.T) {
 		t.Fatalf("failed writing handler.go: %v", err)
 	}
 
-	book := golang.NewGolangMapbook()
+	book := golang.NewMapbook()
 	layers, err := book.GenerateLayers(ctx, workspaceRoot)
 	if err != nil {
 		t.Fatalf("GenerateLayers failed: %v", err)
 	}
 
-	conceptual, ok := layers[spaces.LayerConceptual]
+	conceptual, ok := layers[thinkstate.LayerConceptual]
 	if !ok || !strings.Contains(conceptual, "Standard Go project layout") {
 		t.Errorf("missing or invalid conceptual layer")
 	}
 
-	structural, ok := layers[spaces.LayerStructural]
+	structural, ok := layers[thinkstate.LayerStructural]
 	if !ok {
 		t.Fatalf("missing structural layer")
 	}
@@ -251,17 +251,65 @@ func TestGolangMapbook_GenerateLayers(t *testing.T) {
 	}
 }
 
+func TestGolangMapbook_MultiRepoAndMonorepoDiscovery(t *testing.T) {
+	ctx := context.Background()
+	workspaceRoot := t.TempDir()
+
+	for relPath, content := range map[string]string{
+		"go-server/src/go.mod":        "module myorg.com/go-server\n",
+		"go-server/src/cmd/main.go":   "package main\n",
+		"services/billing/go.mod":     "module myorg.com/billing\n",
+		"services/billing/invoice.go": "package billing\n",
+	} {
+		full := filepath.Join(workspaceRoot, filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatalf("MkdirAll failed: %v", err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatalf("WriteFile failed: %v", err)
+		}
+	}
+
+	book := golang.NewMapbook()
+	layers, err := book.GenerateLayers(ctx, workspaceRoot)
+	if err != nil {
+		t.Fatalf("GenerateLayers failed: %v", err)
+	}
+
+	structural := layers[thinkstate.LayerStructural]
+	if !strings.Contains(structural, "go-server/src/cmd/main.go") || !strings.Contains(structural, "services/billing/invoice.go") {
+		t.Errorf("expected structural tree to discover all go.mod roots, got:\n%s", structural)
+	}
+
+	ts := setupGoThinkState(t, 15)
+	if err := ts.Initialize(ctx, workspaceRoot); err != nil {
+		t.Fatalf("Initialize failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "src", "go.mod")); err == nil {
+		t.Errorf("expected Initialize not to create extra root src/go.mod when modules already exist")
+	}
+
+	bundle := &cognition.ThinkBundle{}
+	err = ts.EnrichBundle(ctx, bundle, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, workspaceRoot)
+	if err != nil {
+		t.Fatalf("EnrichBundle failed: %v", err)
+	}
+	if len(bundle.Workbench) != 2 {
+		t.Fatalf("expected both go.mod files to be loaded into bundle, got %+v", bundle.Workbench)
+	}
+}
+
 func TestGolangMapbook_GenerateLayers_NoSrcDirectory(t *testing.T) {
 	ctx := context.Background()
 	workspaceRoot := t.TempDir()
 
-	book := golang.NewGolangMapbook()
+	book := golang.NewMapbook()
 	layers, err := book.GenerateLayers(ctx, workspaceRoot)
 	if err != nil {
 		t.Fatalf("GenerateLayers should gracefully handle missing src directory, but got: %v", err)
 	}
 
-	structural, ok := layers[spaces.LayerStructural]
+	structural, ok := layers[thinkstate.LayerStructural]
 	if !ok {
 		t.Fatalf("missing structural layer")
 	}
@@ -271,7 +319,7 @@ func TestGolangMapbook_GenerateLayers_NoSrcDirectory(t *testing.T) {
 	}
 }
 
-func TestGoThinkState_InterfaceContractsAndOptions(t *testing.T) {
+func TestGoThinkState_InterfaceContractsOptionsAndModelPatcher(t *testing.T) {
 	space := setupGoThinkState(t, 15)
 
 	if space.Config().Name != "golang" {
@@ -287,7 +335,44 @@ func TestGoThinkState_InterfaceContractsAndOptions(t *testing.T) {
 		t.Errorf("expected FormatImports to be true")
 	}
 
-	disabledSpace := golang.NewGoThinkState(spaces.ThinkStateConfig{
+	// Verify CandidateProjector implementation on Go ThinkState
+	rawPatch := `{"thought":"Add greeting","patches":[{"file":"src/main.go","action":"full_replace","code":"package main\n\nfunc Greet(name string) string {\n\treturn name\n}\n"}]}`
+	proj, err := space.ProjectCandidate(context.Background(), rawPatch)
+	if err != nil {
+		t.Fatalf("ProjectCandidate failed: %v", err)
+	}
+	if !strings.Contains(proj, "Design Rationale: Add greeting") || !strings.Contains(proj, "func Greet(name string) string") {
+		t.Errorf("unexpected candidate projection:\n%s", proj)
+	}
+
+	// Verify model-specific patch format override still runs goimports post-processing
+	polyPatchSpace := golang.New(thinkstate.Config{
+		Name: "golang",
+		Options: map[string]any{
+			"format_imports": true,
+		},
+		Roles: thinkstate.RolesConfig{
+			Worker: thinkstate.WorkerConfig{
+				Model:       "gemini-4-hydrogen",
+				PatchFormat: "ast_json",
+				ModelPatchFormats: map[string]string{
+					"search-replace-model": "search_replace",
+				},
+			},
+		},
+	})
+
+	srPatcher := thinkstate.ResolvePatcher(polyPatchSpace, "search-replace-model")
+	sandbox := newMockSandbox()
+	srInput := "### src/main.go\n<<<< NEW FILE\npackage main\nfunc main(){fmt.Println(\"ok\")}\n>>>> END FILE"
+	if err := srPatcher.Apply(context.Background(), sandbox, srInput); err != nil {
+		t.Fatalf("model-overridden search_replace patcher failed: %v", err)
+	}
+	if !strings.Contains(string(sandbox.files["src/main.go"]), `import "fmt"`) {
+		t.Errorf("expected goimports post-processor to run on search_replace output, got:\n%s", string(sandbox.files["src/main.go"]))
+	}
+
+	disabledSpace := golang.New(thinkstate.Config{
 		Name: "golang",
 		Options: map[string]any{
 			"format_imports": false,
@@ -297,7 +382,7 @@ func TestGoThinkState_InterfaceContractsAndOptions(t *testing.T) {
 		t.Errorf("expected FormatImports to be false when disabled in Options")
 	}
 
-	sandbox := newMockSandbox()
+	sandbox2 := newMockSandbox()
 	rawCode := "package main\nfunc main(){fmt.Println(\"hello\")}"
 	payload, err := json.Marshal(map[string]any{
 		"patches": []map[string]string{
@@ -307,11 +392,11 @@ func TestGoThinkState_InterfaceContractsAndOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal failed: %v", err)
 	}
-	if err := disabledSpace.Patcher().Apply(context.Background(), sandbox, string(payload)); err != nil {
+	if err := disabledSpace.Patcher().Apply(context.Background(), sandbox2, string(payload)); err != nil {
 		t.Fatalf("patcher failed: %v", err)
 	}
-	if string(sandbox.files["src/main.go"]) != rawCode {
-		t.Errorf("expected raw code untouched when format_imports=false, got %q", string(sandbox.files["src/main.go"]))
+	if string(sandbox2.files["src/main.go"]) != rawCode {
+		t.Errorf("expected raw code untouched when format_imports=false, got %q", string(sandbox2.files["src/main.go"]))
 	}
 }
 

@@ -14,9 +14,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -99,7 +99,7 @@ func (e *TurnExecutor) Execute(
 	parentID uuid.UUID,
 	model string,
 	anticipateResponse bool,
-	thinkState spaces.ThinkState,
+	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	ui tools.UI,

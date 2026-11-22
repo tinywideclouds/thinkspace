@@ -12,7 +12,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // CandidateProjector can be optionally implemented by a spaces.ThinkState to customize
@@ -24,7 +24,7 @@ type CandidateProjector interface {
 // ProjectCandidateForSpace renders a candidate's changed files using the active ThinkState's
 // domain representation (Go AST blueprints for Go spaces, fenced files for prose/generic spaces,
 // or unified diff fallback when file snapshots are unavailable).
-func ProjectCandidateForSpace(space spaces.ThinkState, cand flows.Candidate) string {
+func ProjectCandidateForSpace(space thinkstate.ThinkState, cand flows.Candidate) string {
 	if custom, ok := space.(CandidateProjector); ok {
 		return custom.ProjectCandidate(cand)
 	}
@@ -60,7 +60,7 @@ func ProjectCandidateForSpace(space spaces.ThinkState, cand flows.Candidate) str
 	return out.String()
 }
 
-func isGoThinkState(space spaces.ThinkState, paths []string) bool {
+func isGoThinkState(space thinkstate.ThinkState, paths []string) bool {
 	if space != nil {
 		if strings.EqualFold(strings.TrimSpace(space.Config().Name), "golang") {
 			return true

@@ -12,28 +12,48 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/concept"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/generic"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/golang"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 )
+
+// ThinkStateFactory instantiates a concrete thinkstate.ThinkState from its parsed YAML Config.
+type ThinkStateFactory func(cfg thinkstate.Config) thinkstate.ThinkState
 
 type Registry struct {
 	mu                          sync.RWMutex
-	domains                     map[string]spaces.ThinkState
-	configs                     map[string]spaces.ThinkStateConfig
+	factories                   map[string]ThinkStateFactory
+	thinkStates                 map[string]thinkstate.ThinkState
+	configs                     map[string]thinkstate.Config
 	flows                       map[string]yaml.Node
 	core                        map[string]yaml.Node
 	availableThinkStatesSummary string
 }
 
 func NewRegistry() *Registry {
-	return &Registry{
-		domains: make(map[string]spaces.ThinkState),
-		configs: make(map[string]spaces.ThinkStateConfig),
-		flows:   make(map[string]yaml.Node),
-		core:    make(map[string]yaml.Node),
+	r := &Registry{
+		factories:   make(map[string]ThinkStateFactory),
+		thinkStates: make(map[string]thinkstate.ThinkState),
+		configs:     make(map[string]thinkstate.Config),
+		flows:       make(map[string]yaml.Node),
+		core:        make(map[string]yaml.Node),
 	}
+	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
+	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
+	return r
+}
+
+// RegisterThinkStateFactory registers a constructor for a ThinkState driver name (such as "golang"
+// or "concept") so custom YAML configs can declare `driver: <name>` without hardcoding switch cases.
+func (r *Registry) RegisterThinkStateFactory(driver string, factory ThinkStateFactory) {
+	key := strings.ToLower(strings.TrimSpace(driver))
+	if key == "" || factory == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.factories[key] = factory
 }
 
 func (r *Registry) LoadDirectory(dir string) error {
@@ -73,13 +93,15 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 		for k, v := range parsed.ThinkStates {
 			r.configs[k] = v
 
-			switch k {
-			case "golang":
-				r.domains[k] = golang.NewGoThinkState(v)
-			case "concept":
-				r.domains[k] = concept.NewConceptState(v)
-			default:
-				r.domains[k] = generic.NewGenericThinkState(v)
+			driver := strings.ToLower(strings.TrimSpace(v.Driver))
+			if driver == "" {
+				driver = strings.ToLower(strings.TrimSpace(k))
+			}
+
+			if factory, ok := r.factories[driver]; ok {
+				r.thinkStates[k] = factory(v)
+			} else {
+				r.thinkStates[k] = generic.New(v)
 			}
 		}
 		for k, v := range parsed.Flows {
@@ -131,14 +153,14 @@ func (r *Registry) AvailableThinkStatesSummary() string {
 	return r.availableThinkStatesSummary
 }
 
-func (r *Registry) GetThinkState(id string) (spaces.ThinkState, bool) {
+func (r *Registry) GetThinkState(id string) (thinkstate.ThinkState, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	thinkState, ok := r.domains[id]
+	thinkState, ok := r.thinkStates[id]
 	return thinkState, ok
 }
 
-func (r *Registry) GetConfig(id string) (spaces.ThinkStateConfig, bool) {
+func (r *Registry) GetConfig(id string) (thinkstate.Config, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	cfg, ok := r.configs[id]
@@ -176,24 +198,24 @@ func (r *Registry) DecodeCoreConfig(id string, dest any) error {
 	return node.Decode(dest)
 }
 
-func (r *Registry) GetAllConfigs() map[string]spaces.ThinkStateConfig {
+func (r *Registry) GetAllThinkStates() map[string]thinkstate.Config {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	res := make(map[string]spaces.ThinkStateConfig)
+	res := make(map[string]thinkstate.Config)
 	for k, v := range r.configs {
 		res[k] = v
 	}
 	return res
 }
 
-func (r *Registry) RegisterThinkState(id string, state spaces.ThinkState) {
+func (r *Registry) RegisterThinkState(id string, state thinkstate.ThinkState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.domains[id] = state
+	r.thinkStates[id] = state
 	r.thinkStatesSummaries()
 }
 
-func (r *Registry) RegisterConfig(id string, cfg spaces.ThinkStateConfig) {
+func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.configs[id] = cfg

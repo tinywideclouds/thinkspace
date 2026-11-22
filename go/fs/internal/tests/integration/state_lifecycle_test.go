@@ -13,8 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -24,9 +25,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -89,7 +90,7 @@ func (m *mockDeterministicLLM) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if m.callIndex < len(m.Responses) {
@@ -101,24 +102,24 @@ func (m *mockDeterministicLLM) GenerateContentStream(
 
 type mockThinkState struct{}
 
-func (m *mockThinkState) Config() spaces.ThinkStateConfig {
-	cfg := spaces.ThinkStateConfig{
-		Timeouts: spaces.TimeoutsConfig{TurnSeconds: 10},
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{Model: "mock-manager"},
-			Worker:  spaces.WorkerConfig{Model: "mock-worker"},
+func (m *mockThinkState) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
+		Timeouts: thinkstate.TimeoutsConfig{TurnSeconds: 10},
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "mock-manager"},
+			Worker:  thinkstate.WorkerConfig{Model: "mock-worker"},
 		},
 	}
 	cfg.ApplyDefaults()
 	return cfg
 }
-func (m *mockThinkState) Verifier() spaces.Verifier { return m }
+func (m *mockThinkState) Verifier() thinkstate.Verifier { return m }
 func (m *mockThinkState) Verify(ctx context.Context, runner workspace.CommandRunner) error {
 	return nil
 }
-func (m *mockThinkState) Mapbook() spaces.Mapbook { return m }
-func (m *mockThinkState) GenerateLayers(ctx context.Context, workspaceRoot string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (m *mockThinkState) Mapbook() thinkstate.Mapbook { return m }
+func (m *mockThinkState) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (m *mockThinkState) Patcher() workspace.Patcher                             { return nil }
 func (m *mockThinkState) Initialize(ctx context.Context, directory string) error { return nil }

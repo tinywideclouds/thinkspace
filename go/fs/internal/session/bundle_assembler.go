@@ -14,8 +14,8 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -57,7 +57,7 @@ func (a *BundleAssembler) Assemble(
 	digestionHorizon uuid.UUID,
 	catalystID uuid.UUID,
 	activeThinkState string,
-	thinkState spaces.ThinkState,
+	thinkState thinkstate.ThinkState,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
 	if a.graphRepo == nil {
 		if a.logger != nil {
@@ -184,11 +184,11 @@ func (a *BundleAssembler) Assemble(
 }
 
 // AssembleWorkerBundle builds an isolated ThinkBundle for a sub-agent execution,
-// including workspace Mapbook layers, patcher formatting rules, and materialized workbench files.
+// including workspace Mapbook layers, model-resolved patcher formatting rules, and materialized workbench files.
 func (a *BundleAssembler) AssembleWorkerBundle(
 	ctx context.Context,
 	projectID string,
-	space spaces.ThinkState,
+	space thinkstate.ThinkState,
 	baseAgentRules string,
 	contextDigest string,
 	instruction string,
@@ -211,8 +211,11 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	}
 
 	formattingConstraints := ""
-	if space != nil && space.Patcher() != nil {
-		formattingConstraints = space.Patcher().SystemInstructions()
+	if space != nil {
+		workerModel := strings.TrimSpace(space.Config().Roles.Worker.Model)
+		if patcher := thinkstate.ResolvePatcher(space, workerModel); patcher != nil {
+			formattingConstraints = patcher.SystemInstructions()
+		}
 	}
 
 	var longTermMemory []string

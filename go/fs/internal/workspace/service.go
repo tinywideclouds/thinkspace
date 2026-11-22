@@ -47,6 +47,18 @@ func (s *Service) SetLedgerArchiver(archiver LedgerArchiver) {
 	s.archiver = archiver
 }
 
+// RegisterRepoMount attaches an external repository mount to a multi-repo ChatVersioner.
+func (s *Service) RegisterRepoMount(ctx context.Context, mount RepoMount) error {
+	if s == nil || s.engine == nil {
+		return nil
+	}
+	mounter, ok := s.engine.(RepoMounter)
+	if !ok {
+		return fmt.Errorf("active ChatVersioner does not support multi-repo mounting")
+	}
+	return mounter.MountRepo(ctx, mount)
+}
+
 func (s *Service) WorkspaceRoot() string {
 	return s.workspaceRoot
 }
@@ -283,10 +295,41 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 	return nil
 }
 
-// WorkbenchHead returns the current HEAD commit SHA of the workbench repository if supported.
+// WorkbenchHead returns the current HEAD commit SHA(s) of the workbench repository or mounted repositories.
+// For a single unnamed root repository it returns "<sha>"; for multi-repo workspaces it returns
+// newline-delimited "<repoName>=<sha>" pairs sorted by repository name.
 func (s *Service) WorkbenchHead(ctx context.Context) string {
 	if s == nil || s.engine == nil {
 		return ""
+	}
+	if multi, ok := s.engine.(MultiHeadInspector); ok {
+		heads, err := multi.Heads(ctx)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "failed inspecting multi-repo workbench HEAD SHAs", "error", err)
+			}
+			return ""
+		}
+		if len(heads) == 0 {
+			return ""
+		}
+		names := make([]string, 0, len(heads))
+		for name := range heads {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		if len(names) == 1 && names[0] == WorkbenchLocation {
+			return heads[WorkbenchLocation]
+		}
+
+		entries := make([]string, 0, len(names))
+		for _, name := range names {
+			if sha := strings.TrimSpace(heads[name]); sha != "" {
+				entries = append(entries, fmt.Sprintf("%s=%s", name, sha))
+			}
+		}
+		return strings.Join(entries, "\n")
 	}
 	if inspector, ok := s.engine.(HeadInspector); ok {
 		sha, err := inspector.Head(ctx)
@@ -302,7 +345,7 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 }
 
 // ArchiveLedger commits the current cognitive ledger state and chat metadata onto the separate
-// chats/ Git timeline, recording the current workbench HEAD SHA as a causal cross-reference trailer.
+// chats/ Git timeline, recording the current workbench HEAD SHA(s) as causal cross-reference trailers.
 func (s *Service) ArchiveLedger(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("chat address is nil")

@@ -7,7 +7,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type MockModelClient struct {
@@ -20,7 +20,7 @@ func (m *MockModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if m.Err != nil {

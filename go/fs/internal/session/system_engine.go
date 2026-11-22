@@ -68,7 +68,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	if !hasInitialized {
 		if initErr := targetSpace.Initialize(ctx, workbenchDir); initErr != nil {
 			e.session.mu.Unlock()
-			return nil, fmt.Errorf("failed to initialize domain %s: %w", targetThinkState, initErr)
+			return nil, fmt.Errorf("failed to initialize thinkstate %s: %w", targetThinkState, initErr)
 		}
 		e.session.Meta.InitializedThinkStates = append(e.session.Meta.InitializedThinkStates, targetThinkState)
 	}
@@ -76,7 +76,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	e.session.Meta.ActiveThinkState = targetThinkState
 	if err := e.session.flushMetaLocked(); err != nil {
 		e.session.mu.Unlock()
-		return nil, fmt.Errorf("persisting domain transition in chat meta: %w", err)
+		return nil, fmt.Errorf("persisting thinkstate transition in chat meta: %w", err)
 	}
 	e.session.mu.Unlock()
 
@@ -85,7 +85,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 			ID:        uuid.NewV7(),
 			Type:      "thinkstate_transition",
 			Timestamp: time.Now(),
-			Message:   fmt.Sprintf("Workspace transitioned to %s domain.", targetThinkState),
+			Message:   fmt.Sprintf("Workspace transitioned to %s thinkstate.", targetThinkState),
 			Payload: flows.TransitionTelemetry{
 				TargetThinkState: targetThinkState,
 			},

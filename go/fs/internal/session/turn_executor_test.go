@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
@@ -18,11 +20,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
-	"uuid"
 )
 
 type teTestModelClient struct {
@@ -37,7 +38,7 @@ func (client *teTestModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	client.capturedModel = model
 	client.capturedBundle = bundle
@@ -76,21 +77,21 @@ func (engine *teTestChatEngine) ReadCandidateDiff(ctx context.Context, chatID, c
 
 type teTestThinkSpace struct{}
 
-func (space *teTestThinkSpace) Config() spaces.ThinkStateConfig {
-	cfg := spaces.ThinkStateConfig{
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{Model: "test-manager"},
-			Worker:  spaces.WorkerConfig{Model: "test-worker"},
+func (space *teTestThinkSpace) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "test-manager"},
+			Worker:  thinkstate.WorkerConfig{Model: "test-worker"},
 		},
-		Timeouts: spaces.TimeoutsConfig{TurnSeconds: 300},
+		Timeouts: thinkstate.TimeoutsConfig{TurnSeconds: 300},
 	}
 	cfg.ApplyDefaults()
 	return cfg
 }
-func (space *teTestThinkSpace) Verifier() spaces.Verifier { return nil }
-func (space *teTestThinkSpace) Mapbook() spaces.Mapbook   { return space }
-func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (space *teTestThinkSpace) Verifier() thinkstate.Verifier { return nil }
+func (space *teTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
+func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (space *teTestThinkSpace) Patcher() workspace.Patcher                             { return nil }
 func (space *teTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }

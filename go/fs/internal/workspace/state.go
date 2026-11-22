@@ -35,6 +35,21 @@ type HeadInspector interface {
 	Head(ctx context.Context) (string, error)
 }
 
+// MultiHeadInspector is optionally implemented by a multi-repo ChatVersioner to expose per-repository
+// HEAD commit SHAs (keyed by mount name) for cross-repo causal anchoring in the cognitive ledger.
+type MultiHeadInspector interface {
+	Heads(ctx context.Context) (map[string]string, error)
+}
+
+// RepoMounter is optionally implemented by a multi-repo ChatVersioner so newly mounted repositories
+// can be registered dynamically on an already-active workspace Service.
+type RepoMounter interface {
+	MountRepo(ctx context.Context, mount RepoMount) error
+}
+
+// RepoCloner clones an external Git repository into destDir.
+type RepoCloner func(ctx context.Context, repoURL string, branch string, destDir string) error
+
 // LedgerArchiver manages the independent Git timeline for conversational ledgers, digests,
 // mutations, space contexts, and chat metadata under <spaceID>/chats/.
 type LedgerArchiver interface {

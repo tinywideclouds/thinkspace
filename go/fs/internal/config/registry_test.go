@@ -8,19 +8,19 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 // mockRegistryThinkSpace is used to verify manual DI injection
 type mockRegistryThinkSpace struct {
-	cfg spaces.ThinkStateConfig
+	cfg thinkstate.Config
 }
 
-func (m *mockRegistryThinkSpace) Config() spaces.ThinkStateConfig                        { return m.cfg }
-func (m *mockRegistryThinkSpace) Verifier() spaces.Verifier                              { return nil }
-func (m *mockRegistryThinkSpace) Mapbook() spaces.Mapbook                                { return nil }
+func (m *mockRegistryThinkSpace) Config() thinkstate.Config                              { return m.cfg }
+func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier                          { return nil }
+func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook                            { return nil }
 func (m *mockRegistryThinkSpace) Patcher() workspace.Patcher                             { return nil }
 func (m *mockRegistryThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
@@ -140,7 +140,7 @@ intake:
 func TestRegistry_ManualRegistration(t *testing.T) {
 	registry := config.NewRegistry()
 
-	cfg := spaces.ThinkStateConfig{Name: "Mock Domain"}
+	cfg := thinkstate.Config{Name: "Mock Domain"}
 	mockSpace := &mockRegistryThinkSpace{cfg: cfg}
 
 	// Explicitly register the think state and config (used in tests)

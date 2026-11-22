@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -26,8 +26,8 @@ type Frontmatter struct {
 	Tags     []string `yaml:"tags"`
 }
 
-func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[spaces.MapbookLayer]string, error) {
-	layers := make(map[spaces.MapbookLayer]string)
+func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	layers := make(map[thinkstate.MapbookLayer]string)
 
 	var tocBuilder strings.Builder
 	tocBuilder.WriteString("Table of Contents:\n")
@@ -93,7 +93,7 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot strin
 		return nil, fmt.Errorf("walking workspace for concept mapbook: %w", err)
 	}
 
-	layers[spaces.LayerStructural] = tocBuilder.String()
+	layers[thinkstate.LayerStructural] = tocBuilder.String()
 
 	var indexBuilder strings.Builder
 	indexBuilder.WriteString("Conceptual Index (Tags to Files):\n")
@@ -109,7 +109,7 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot strin
 			indexBuilder.WriteString(fmt.Sprintf("#%s -> %s\n", tag, strings.Join(conceptIndex[tag], ", ")))
 		}
 	}
-	layers[spaces.LayerConceptual] = indexBuilder.String()
+	layers[thinkstate.LayerConceptual] = indexBuilder.String()
 
 	return layers, nil
 }

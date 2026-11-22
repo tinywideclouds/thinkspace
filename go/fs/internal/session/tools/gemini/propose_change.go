@@ -4,10 +4,10 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func CompileProposeChange(tool *tools.ProposeChangeTool, config spaces.ThinkStateConfig) *genai.FunctionDeclaration {
+func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Config) *genai.FunctionDeclaration {
 	description := tool.DefaultDescription()
 	intention := "Concise, user-facing explanation of why you are spawning sub-agents and what approaches they will explore."
 	assignedTags := "Semantic tags categorizing this work (reuse existing tags from active context whenever applicable)."

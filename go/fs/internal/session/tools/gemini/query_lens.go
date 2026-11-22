@@ -4,10 +4,10 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func CompileQueryLens(tool *tools.QueryLensTool, config spaces.ThinkStateConfig) *genai.FunctionDeclaration {
+func CompileQueryLens(tool *tools.QueryLensTool, config thinkstate.Config) *genai.FunctionDeclaration {
 	description := tool.DefaultDescription()
 	tag := "The tag to query from memory (e.g. 'architecture', 'auth')."
 	reasoning := "Why this context is needed for the current turn."

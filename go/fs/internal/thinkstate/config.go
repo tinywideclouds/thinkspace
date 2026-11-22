@@ -1,13 +1,14 @@
-package spaces
+package thinkstate
 
 import (
 	"strings"
 	"time"
 )
 
-// ThinkStateConfig represents the root YAML configuration for a domain space.
-type ThinkStateConfig struct {
+// Config represents the root YAML configuration for a ThinkState.
+type Config struct {
 	Type                string          `yaml:"type"`
+	Driver              string          `yaml:"driver,omitempty"`
 	Name                string          `yaml:"name"`
 	SystemPrompt        string          `yaml:"system_prompt"`
 	ScaffoldDirectories []string        `yaml:"scaffold_directories,omitempty"`
@@ -19,8 +20,9 @@ type ThinkStateConfig struct {
 }
 
 type ToolchainConfig struct {
-	PreVerify []string `yaml:"pre_verify"`
-	Verify    []string `yaml:"verify"`
+	MarkerFiles []string `yaml:"marker_files,omitempty"`
+	PreVerify   []string `yaml:"pre_verify"`
+	Verify      []string `yaml:"verify"`
 }
 
 type TimeoutsConfig struct {
@@ -41,11 +43,35 @@ type ManagerConfig struct {
 }
 
 type WorkerConfig struct {
-	Model               string `yaml:"model"`
-	MaxTokens           int    `yaml:"max_tokens"`
-	SystemPrompt        string `yaml:"system_prompt"`
-	PatcherInstructions string `yaml:"patcher_instructions"`
-	RetryPrompt         string `yaml:"retry_prompt"`
+	Model                    string            `yaml:"model"`
+	MaxTokens                int               `yaml:"max_tokens"`
+	SystemPrompt             string            `yaml:"system_prompt"`
+	PatchFormat              string            `yaml:"patch_format,omitempty"`
+	PatcherInstructions      string            `yaml:"patcher_instructions"`
+	ModelPatchFormats        map[string]string `yaml:"model_patch_formats,omitempty"`
+	ModelPatcherInstructions map[string]string `yaml:"model_patcher_instructions,omitempty"`
+	RetryPrompt              string            `yaml:"retry_prompt"`
+}
+
+// PatcherSpecForModel resolves the effective patch format and formatting instructions for workerModel,
+// applying any model-specific YAML overrides before falling back to the worker defaults.
+func (w WorkerConfig) PatcherSpecForModel(workerModel string, defaultFormat string) (format string, instructions string) {
+	format = strings.TrimSpace(w.PatchFormat)
+	if format == "" {
+		format = defaultFormat
+	}
+	instructions = w.PatcherInstructions
+
+	trimmedModel := strings.TrimSpace(workerModel)
+	if trimmedModel != "" {
+		if overrideFmt, ok := w.ModelPatchFormats[trimmedModel]; ok && strings.TrimSpace(overrideFmt) != "" {
+			format = strings.TrimSpace(overrideFmt)
+		}
+		if overrideInstr, ok := w.ModelPatcherInstructions[trimmedModel]; ok && strings.TrimSpace(overrideInstr) != "" {
+			instructions = overrideInstr
+		}
+	}
+	return format, instructions
 }
 
 type ToolsConfig struct {
@@ -85,7 +111,7 @@ type MemoryConfig struct {
 	FocusDepth       int `yaml:"focus_depth"` // Controls the semantic aperture
 }
 
-func (c *ThinkStateConfig) ApplyDefaults() {
+func (c *Config) ApplyDefaults() {
 	if c.Timeouts.TurnSeconds <= 0 {
 		c.Timeouts.TurnSeconds = 300
 	}
@@ -118,7 +144,7 @@ func (c *ThinkStateConfig) ApplyDefaults() {
 	}
 }
 
-func (c ThinkStateConfig) ManagerSystemPrompt() string {
+func (c Config) ManagerSystemPrompt() string {
 	var parts []string
 	if c.SystemPrompt != "" {
 		parts = append(parts, c.SystemPrompt)
@@ -129,7 +155,7 @@ func (c ThinkStateConfig) ManagerSystemPrompt() string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (c ThinkStateConfig) WorkerSystemPrompt() string {
+func (c Config) WorkerSystemPrompt() string {
 	var parts []string
 	if c.SystemPrompt != "" {
 		parts = append(parts, c.SystemPrompt)
@@ -140,14 +166,14 @@ func (c ThinkStateConfig) WorkerSystemPrompt() string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (c ThinkStateConfig) TurnTimeout() time.Duration {
+func (c Config) TurnTimeout() time.Duration {
 	return time.Duration(c.Timeouts.TurnSeconds) * time.Second
 }
 
-func (c ThinkStateConfig) AgentTimeout() time.Duration {
+func (c Config) AgentTimeout() time.Duration {
 	return time.Duration(c.Timeouts.AgentSeconds) * time.Second
 }
 
-func (c ThinkStateConfig) VerifyTimeout() time.Duration {
+func (c Config) VerifyTimeout() time.Duration {
 	return time.Duration(c.Timeouts.VerifySeconds) * time.Second
 }

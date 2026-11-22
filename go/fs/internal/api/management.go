@@ -34,6 +34,8 @@ func NewManagementAPI(registry *config.Registry, manager *workspace.ServiceManag
 func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", api.handleGetConfig)
 	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
+	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
+	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
 	mux.HandleFunc("POST /api/spaces/{space_id}/chats", api.handleCreateChat)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/events", api.handleGetEvents)
@@ -95,6 +97,50 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(json.RawMessage(responseBytes)); err != nil {
 		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if spaceID == "" {
+		http.Error(w, "Missing space_id", http.StatusBadRequest)
+		return
+	}
+
+	repos, err := api.manager.ListRepos(spaceID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(repos); err != nil {
+		http.Error(w, "Failed to encode repos", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if spaceID == "" {
+		http.Error(w, "Missing space_id", http.StatusBadRequest)
+		return
+	}
+
+	var mount workspace.RepoMount
+	if err := json.NewDecoder(r.Body).Decode(&mount); err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	if err := api.manager.MountRepo(r.Context(), spaceID, mount); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(mount); err != nil {
+		http.Error(w, "Failed to encode repo mount", http.StatusInternalServerError)
 	}
 }
 

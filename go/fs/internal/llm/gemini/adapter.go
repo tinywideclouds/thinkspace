@@ -14,7 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	geminitools "github.com/tinywideclouds.com/thinkspace/internal/session/tools/gemini"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type Adapter struct {
@@ -30,7 +30,7 @@ func (a *Adapter) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	if a == nil || a.client == nil {
 		return func(yield func(llm.StreamChunk, error) bool) {

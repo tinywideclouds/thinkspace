@@ -14,9 +14,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -131,7 +131,7 @@ func (e *ChatEngine) runStandard(ctx context.Context, address *thinkgraph.ChatAd
 
 	registry := tools.NewRegistry()
 
-	allConfigs := e.registry.GetAllConfigs()
+	allConfigs := e.registry.GetAllThinkStates()
 	validStates := make([]string, 0, len(allConfigs))
 	for k := range allConfigs {
 		validStates = append(validStates, k)
@@ -232,7 +232,7 @@ func (e *ChatEngine) contextReview(ctx context.Context, address *thinkgraph.Chat
 	return true
 }
 
-func (e *ChatEngine) evaluateAndTriggerDigestion(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig spaces.MemoryConfig) {
+func (e *ChatEngine) evaluateAndTriggerDigestion(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig) {
 	if e.workspaceManager == nil || e.digestManager == nil {
 		return
 	}

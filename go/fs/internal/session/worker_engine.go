@@ -15,9 +15,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -324,7 +324,7 @@ func (engine *WorkerEngine) prepareAndReviewWorkers(
 	ctx context.Context,
 	chatSession *thinkgraph.ChatAddress,
 	flowID uuid.UUID,
-	space spaces.ThinkState,
+	space thinkstate.ThinkState,
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
 	ui UserInterface,
@@ -408,7 +408,7 @@ func (engine *WorkerEngine) spawnAgents(
 	chatSession *thinkgraph.ChatAddress,
 	flowAddress *thinkgraph.ChatAddress,
 	scope *FlowScope,
-	space spaces.ThinkState,
+	space thinkstate.ThinkState,
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
 	preparedBundles []*cognition.ThinkBundle,

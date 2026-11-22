@@ -18,9 +18,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -30,7 +30,7 @@ type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
 	Scope                signals.FlowHandle
-	Space                spaces.ThinkState
+	Space                thinkstate.ThinkState
 	FlowContext          flows.FlowContext
 	Task                 flows.SubAgentTask
 	AgentIndex           int
@@ -395,11 +395,17 @@ func (r *SubAgentRunner) attemptLoop(
 	var genNodeID uuid.UUID
 	anyPatchApplied := false
 
-	workerModel := strings.TrimSpace(req.Space.Config().Roles.Worker.Model)
-	if workerModel == "" {
-		workerModel = req.Space.Config().Roles.Manager.Model
+	var workerModel string
+	var patchFormat string
+	if req.Space != nil {
+		workerModel = strings.TrimSpace(req.Space.Config().Roles.Worker.Model)
+		if workerModel == "" {
+			workerModel = req.Space.Config().Roles.Manager.Model
+		}
+		patchFormat, _ = req.Space.Config().Roles.Worker.PatcherSpecForModel(workerModel, "")
 	}
 	healer := llm.GetHealerForModel(workerModel)
+	patcher := thinkstate.ResolvePatcher(req.Space, workerModel)
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 && req.Task.RetryPrompt != "" {
@@ -462,6 +468,29 @@ func (r *SubAgentRunner) attemptLoop(
 		if err != nil {
 			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
 		}
+
+		lastPayload = mux.buffer.String()
+		trimmedPayload := strings.TrimSpace(lastPayload)
+		if trimmedPayload == "" {
+			finalTrace = "Patch Error: worker model returned empty response"
+			if req.Emitter != nil {
+				req.Emitter.Emit(req.Task.AgentID, telemetry.Event{
+					ID:        uuid.NewV7(),
+					Type:      "flow_error",
+					Timestamp: time.Now(),
+					Message:   "Worker returned empty response",
+					Payload: flows.AgentTelemetry{
+						FlowID:     req.FlowContext.FlowID,
+						AgentID:    req.Task.AgentID,
+						AgentIndex: req.AgentIndex,
+						Attempt:    attempt,
+						Trace:      finalTrace,
+					},
+				})
+			}
+			continue
+		}
+
 		genNodeID = taskResponseID
 
 		mut := thinkgraph.MetadataMutation{Metadata: map[string]string{"agent_id": req.Task.AgentID}}
@@ -472,11 +501,12 @@ func (r *SubAgentRunner) attemptLoop(
 			return anyPatchApplied, false, "", "", uuid.Nil(), fmt.Errorf("mutating agent metadata on response node: %w", err)
 		}
 
-		lastPayload = mux.buffer.String()
-
-		if patcher := req.Space.Patcher(); patcher != nil {
+		if patcher != nil {
 			healedPayload := lastPayload
-			if healer != nil {
+			isJSONPayload := patchFormat == thinkstate.PatchFormatASTJSON ||
+				strings.HasPrefix(trimmedPayload, "{") ||
+				strings.HasPrefix(trimmedPayload, "```json")
+			if healer != nil && isJSONPayload {
 				if healed, modified := healer.Heal(lastPayload); modified {
 					if r.logger != nil {
 						r.logger.InfoContext(ctx, "healed worker LLM response before patching", "agent_id", req.Task.AgentID, "model", workerModel, "attempt", attempt)
@@ -527,8 +557,8 @@ func (r *SubAgentRunner) attemptLoop(
 			})
 		}
 
-		if verifier := req.Space.Verifier(); verifier != nil {
-			err = verifier.Verify(ctx, sandbox)
+		if req.Space != nil && req.Space.Verifier() != nil {
+			err = req.Space.Verifier().Verify(ctx, sandbox)
 			if err == nil {
 				return true, true, "", lastPayload, genNodeID, nil
 			}

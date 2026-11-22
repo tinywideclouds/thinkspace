@@ -23,9 +23,19 @@ func formatLedgerCommitMessage(message string, workbenchHeadSHA string) string {
 	if msg == "" {
 		msg = "chore(ledger): archive cognitive state"
 	}
-	sha := strings.TrimSpace(workbenchHeadSHA)
-	if sha != "" && !strings.Contains(msg, "Workbench-Head:") {
-		msg += "\n\nWorkbench-Head: " + sha
+	raw := strings.TrimSpace(workbenchHeadSHA)
+	if raw == "" || strings.Contains(msg, "Workbench-Head:") {
+		return msg
+	}
+	lines := strings.Split(raw, "\n")
+	var trailers []string
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			trailers = append(trailers, "Workbench-Head: "+trimmed)
+		}
+	}
+	if len(trailers) > 0 {
+		msg += "\n\n" + strings.Join(trailers, "\n")
 	}
 	return msg
 }

@@ -12,7 +12,10 @@ import (
 )
 
 type mockFactoryEngine struct {
-	repoRoot string
+	repoRoot      string
+	mountedRepos  []workspace.RepoMount
+	headsByRepo   map[string]string
+	lastCommitted string
 }
 
 func (m *mockFactoryEngine) InitChat(ctx context.Context, chatID string) error { return nil }
@@ -33,6 +36,13 @@ func (m *mockFactoryEngine) Accept(ctx context.Context, chatID string, candidate
 }
 func (m *mockFactoryEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
 	return nil
+}
+func (m *mockFactoryEngine) MountRepo(ctx context.Context, mount workspace.RepoMount) error {
+	m.mountedRepos = append(m.mountedRepos, mount)
+	return nil
+}
+func (m *mockFactoryEngine) Heads(ctx context.Context) (map[string]string, error) {
+	return m.headsByRepo, nil
 }
 
 func TestServiceManager_LazyLoading(t *testing.T) {
@@ -65,6 +75,89 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 	pythonService := manager.GetService("python")
 	if pythonService == golangService {
 		t.Error("manager returned the same service pointer for different spaces")
+	}
+}
+
+func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	baseRoot := t.TempDir()
+	ctx := context.Background()
+
+	var createdEngine *mockFactoryEngine
+	factory := func(repoRoot string) workspace.ChatVersioner {
+		createdEngine = &mockFactoryEngine{
+			repoRoot: repoRoot,
+			headsByRepo: map[string]string{
+				"go-server":    "1111111111111111111111111111111111111111",
+				"angular-view": "2222222222222222222222222222222222222222",
+			},
+		}
+		return createdEngine
+	}
+
+	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
+	manager.SetRepoCloner(func(ctx context.Context, repoURL string, branch string, destDir string) error {
+		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
+	})
+
+	spaceID := "polyglot-space"
+	svc := manager.GetService(spaceID)
+	if svc == nil {
+		t.Fatal("expected valid service")
+	}
+
+	// Mount first repo (also defaults SpaceState.ThinkState when empty)
+	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+		Name:       "go-server",
+		RepoURL:    "https://github.com/myorg/go-server.git",
+		ThinkState: "golang",
+	}); err != nil {
+		t.Fatalf("MountRepo(go-server) failed: %v", err)
+	}
+
+	// Mount second repo onto the already-cached Service
+	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+		Name:          "angular-view",
+		RepoURL:       "https://github.com/myorg/angular-view.git",
+		DefaultBranch: "main",
+		ThinkState:    "angular",
+	}); err != nil {
+		t.Fatalf("MountRepo(angular-view) failed: %v", err)
+	}
+
+	// Duplicate mount name must fail
+	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+		Name:    "go-server",
+		RepoURL: "https://github.com/myorg/go-server.git",
+	}); err == nil {
+		t.Errorf("expected duplicate MountRepo to fail")
+	}
+
+	// Invalid / traversal mount name must fail
+	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+		Name:    "../escape",
+		RepoURL: "https://github.com/myorg/evil.git",
+	}); err == nil {
+		t.Errorf("expected path traversal MountRepo name to fail")
+	}
+
+	repos, err := manager.ListRepos(spaceID)
+	if err != nil || len(repos) != 2 {
+		t.Fatalf("expected 2 mounted repos, got %+v (err=%v)", repos, err)
+	}
+
+	state, err := manager.GetSpaceState(spaceID)
+	if err != nil || state.ThinkState != "golang" {
+		t.Errorf("expected SpaceState.ThinkState to default to 'golang', got %+v (err=%v)", state, err)
+	}
+
+	if createdEngine == nil || len(createdEngine.mountedRepos) != 2 {
+		t.Fatalf("expected active engine to receive both MountRepo registrations, got %+v", createdEngine)
+	}
+
+	expectedHead := "angular-view=2222222222222222222222222222222222222222\ngo-server=1111111111111111111111111111111111111111"
+	if gotHead := svc.WorkbenchHead(ctx); gotHead != expectedHead {
+		t.Errorf("expected sorted multi-repo WorkbenchHead:\n%s\ngot:\n%s", expectedHead, gotHead)
 	}
 }
 

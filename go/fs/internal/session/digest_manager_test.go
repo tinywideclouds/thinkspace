@@ -15,9 +15,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 	"gopkg.in/yaml.v3"
 )
@@ -65,7 +65,7 @@ func (c *dmMockModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
 	c.capturedBundles = append(c.capturedBundles, bundle)

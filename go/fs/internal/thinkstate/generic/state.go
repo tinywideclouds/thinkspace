@@ -1,0 +1,51 @@
+package generic
+
+import (
+	"context"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+type Mapbook struct{}
+
+func (m *Mapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	layers := make(map[thinkstate.MapbookLayer]string)
+	layers[thinkstate.LayerConceptual] = "Workspace Overview: Generic ThinkState."
+	return layers, nil
+}
+
+// ThinkState provides a baseline ThinkState implementation for non-code or lightweight environments.
+type ThinkState struct {
+	config thinkstate.Config
+}
+
+func New(cfg thinkstate.Config) *ThinkState {
+	return &ThinkState{config: cfg}
+}
+
+func (s *ThinkState) Config() thinkstate.Config {
+	return s.config
+}
+
+func (s *ThinkState) Verifier() thinkstate.Verifier {
+	return NewNoOpVerifier()
+}
+
+func (s *ThinkState) Mapbook() thinkstate.Mapbook {
+	return &Mapbook{}
+}
+
+func (s *ThinkState) Patcher() workspace.Patcher {
+	return NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
+}
+
+func (s *ThinkState) Initialize(ctx context.Context, directory string) error {
+	return thinkstate.ScaffoldDirectories(directory, s.config.ScaffoldDirectories)
+}
+
+func (s *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+	return nil
+}

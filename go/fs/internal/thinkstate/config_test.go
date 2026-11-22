@@ -1,15 +1,15 @@
-package spaces_test
+package thinkstate_test
 
 import (
 	"testing"
 	"time"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"gopkg.in/yaml.v3"
 )
 
 func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
-	configuration := spaces.ThinkStateConfig{}
+	configuration := thinkstate.Config{}
 
 	// Apply defaults to an empty configuration
 	configuration.ApplyDefaults()
@@ -26,8 +26,8 @@ func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 }
 
 func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
-	configuration := spaces.ThinkStateConfig{
-		Timeouts: spaces.TimeoutsConfig{
+	configuration := thinkstate.Config{
+		Timeouts: thinkstate.TimeoutsConfig{
 			TurnSeconds:   500,
 			AgentSeconds:  120,
 			VerifySeconds: 45,
@@ -49,13 +49,13 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 }
 
 func TestThinkSpaceConfig_SystemPrompts(t *testing.T) {
-	configuration := spaces.ThinkStateConfig{
+	configuration := thinkstate.Config{
 		SystemPrompt: "Base rules.",
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{
 				SystemPrompt: "You are the manager.",
 			},
-			Worker: spaces.WorkerConfig{
+			Worker: thinkstate.WorkerConfig{
 				SystemPrompt: "You are the worker.",
 			},
 		},
@@ -75,8 +75,8 @@ func TestThinkSpaceConfig_SystemPrompts(t *testing.T) {
 }
 
 func TestThinkSpaceConfig_Timeouts(t *testing.T) {
-	configuration := spaces.ThinkStateConfig{
-		Timeouts: spaces.TimeoutsConfig{
+	configuration := thinkstate.Config{
+		Timeouts: thinkstate.TimeoutsConfig{
 			TurnSeconds:   10,
 			AgentSeconds:  20,
 			VerifySeconds: 30,
@@ -107,7 +107,7 @@ roles:
         description: "Delegate prose drafting"
         intention_description: "Explain why drafting agents are being spawned"
 `
-	var cfg spaces.ThinkStateConfig
+	var cfg thinkstate.Config
 	if err := yaml.Unmarshal([]byte(rawYAML), &cfg); err != nil {
 		t.Fatalf("failed to unmarshal ThinkStateConfig: %v", err)
 	}

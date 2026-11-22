@@ -7,6 +7,8 @@ import (
 	"iter"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -19,10 +21,11 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	_ "github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -130,9 +133,10 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 }
 
 type modelCapturingClient struct {
-	capturedModels []string
-	responses      []llm.StreamChunk
-	idx            int
+	capturedModels  []string
+	capturedBundles []cognition.ThinkBundle
+	responses       []llm.StreamChunk
+	idx             int
 }
 
 func (c *modelCapturingClient) GenerateContentStream(
@@ -140,9 +144,10 @@ func (c *modelCapturingClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedModels = append(c.capturedModels, model)
+	c.capturedBundles = append(c.capturedBundles, bundle)
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if c.idx < len(c.responses) {
 			resp := c.responses[c.idx]
@@ -153,17 +158,17 @@ func (c *modelCapturingClient) GenerateContentStream(
 }
 
 type realPatchingSpace struct {
-	cfg     spaces.ThinkStateConfig
+	cfg     thinkstate.Config
 	patcher workspace.Patcher
 }
 
-func (s *realPatchingSpace) Config() spaces.ThinkStateConfig                        { return s.cfg }
-func (s *realPatchingSpace) Verifier() spaces.Verifier                              { return nil }
-func (s *realPatchingSpace) Mapbook() spaces.Mapbook                                { return s }
+func (s *realPatchingSpace) Config() thinkstate.Config                              { return s.cfg }
+func (s *realPatchingSpace) Verifier() thinkstate.Verifier                          { return nil }
+func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook                            { return s }
 func (s *realPatchingSpace) Patcher() workspace.Patcher                             { return s.patcher }
 func (s *realPatchingSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (s *realPatchingSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -207,11 +212,11 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 		},
 	}
 
-	cfg := spaces.ThinkStateConfig{
+	cfg := thinkstate.Config{
 		Name: "golang",
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{Model: "gemini-3.8-flash"},
-			Worker:  spaces.WorkerConfig{Model: "gemini-4-hydrogen"},
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
+			Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
 		},
 	}
 	cfg.ApplyDefaults()
@@ -260,6 +265,154 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	}
 }
 
+type recordingCandidateSandbox struct {
+	rootDir   string
+	files     map[string][]byte
+	delivered bool
+}
+
+func newRecordingCandidateSandbox(rootDir string) *recordingCandidateSandbox {
+	return &recordingCandidateSandbox{
+		rootDir: rootDir,
+		files:   make(map[string][]byte),
+	}
+}
+
+func (s *recordingCandidateSandbox) ResolvePath(path string) string {
+	return filepath.Join(s.rootDir, filepath.FromSlash(path))
+}
+func (s *recordingCandidateSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
+	s.files[path] = data
+	full := s.ResolvePath(path)
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(full, data, 0644)
+}
+func (s *recordingCandidateSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if data, ok := s.files[path]; ok {
+		return data, nil
+	}
+	return os.ReadFile(s.ResolvePath(path))
+}
+func (s *recordingCandidateSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	return "", nil
+}
+func (s *recordingCandidateSandbox) ApplyDraft(ctx context.Context, message string) error { return nil }
+func (s *recordingCandidateSandbox) DeliverForReview(ctx context.Context) error {
+	s.delivered = true
+	return nil
+}
+func (s *recordingCandidateSandbox) TearDown(ctx context.Context) error { return nil }
+
+func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	engine := &weMockChatEngine{}
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
+	service := svcManager.GetService("golang")
+
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-model-patcher",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := service.InitializeChat(ctx, chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-model-patcher",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "flow-" + flowID.String(),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	// Configure golang ThinkState with ast_json as default, overridden to search_replace for "custom-sr-worker"
+	cfg := thinkstate.Config{
+		Name: "golang",
+		Options: map[string]any{
+			"format_imports": true,
+		},
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
+			Worker: thinkstate.WorkerConfig{
+				Model:               "custom-sr-worker",
+				PatchFormat:         thinkstate.PatchFormatASTJSON,
+				PatcherInstructions: "Use AST JSON",
+				ModelPatchFormats: map[string]string{
+					"custom-sr-worker": thinkstate.PatchFormatSearchReplace,
+				},
+				ModelPatcherInstructions: map[string]string{
+					"custom-sr-worker": "Use SEARCH/REPLACE blocks",
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+	space := golang.New(cfg)
+
+	sandbox := newRecordingCandidateSandbox(t.TempDir())
+	if err := sandbox.WriteFile(ctx, "src/go.mod", []byte("module testapp\n\ngo 1.24\n")); err != nil {
+		t.Fatalf("WriteFile(go.mod) failed: %v", err)
+	}
+
+	client := &modelCapturingClient{
+		responses: []llm.StreamChunk{
+			{Text: "### src/main.go\n<<<< NEW FILE\npackage main\nfunc main(){fmt.Println(\"poly-patch\")}\n>>>> END FILE"},
+		},
+	}
+
+	turnExecutor := session.NewTurnExecutor(logger, client, service)
+	runner := session.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
+
+	res := runner.Run(ctx, session.SubAgentRunRequest{
+		ChatSession:     chatAddr,
+		FlowAddress:     flowAddr,
+		Space:           space,
+		PrebuiltSandbox: sandbox,
+		FlowContext: flows.FlowContext{
+			FlowID:  "flow-" + flowID.String(),
+			SpaceID: "golang",
+		},
+		Task: flows.SubAgentTask{
+			AgentID:     "agent-1",
+			Instruction: "Write main.go",
+		},
+		AgentIndex:   1,
+		ParentNodeID: uuid.NewV7(),
+	})
+
+	if res.Err != nil {
+		t.Fatalf("unexpected runner error: %v", res.Err)
+	}
+	if !res.PatchApplied || !res.Passed {
+		t.Fatalf("expected model-resolved search_replace patcher to apply and pass, got patchApplied=%v passed=%v trace=%q", res.PatchApplied, res.Passed, res.Trace)
+	}
+	if len(client.capturedBundles) != 1 || client.capturedBundles[0].Rules.FormattingConstraints != "Use SEARCH/REPLACE blocks" {
+		t.Errorf("expected worker bundle FormattingConstraints to use model override instructions, got %q", client.capturedBundles[0].Rules.FormattingConstraints)
+	}
+	written := string(sandbox.files["src/main.go"])
+	if !strings.Contains(written, `import "fmt"`) || !strings.Contains(written, `"poly-patch"`) {
+		t.Errorf("expected search_replace patcher + goimports hook to format src/main.go, got:\n%s", written)
+	}
+}
+
 type concurrentSafeModelClient struct{}
 
 func (c *concurrentSafeModelClient) GenerateContentStream(
@@ -267,7 +420,7 @@ func (c *concurrentSafeModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		yield(llm.StreamChunk{Text: "concurrent output"}, nil)

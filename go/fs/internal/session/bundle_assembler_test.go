@@ -12,8 +12,8 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -68,21 +68,21 @@ type baMockThinkSpace struct {
 	lastMapbookRoot string
 }
 
-func (s *baMockThinkSpace) Config() spaces.ThinkStateConfig {
-	cfg := spaces.ThinkStateConfig{
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{SystemPrompt: "test prompt"},
+func (s *baMockThinkSpace) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{SystemPrompt: "test prompt"},
 		},
 	}
 	cfg.ApplyDefaults()
 	return cfg
 }
-func (s *baMockThinkSpace) Verifier() spaces.Verifier { return nil }
-func (s *baMockThinkSpace) Mapbook() spaces.Mapbook   { return s }
-func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[spaces.MapbookLayer]string, error) {
+func (s *baMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
+func (s *baMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
+func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
 	s.lastMapbookRoot = root
-	return map[spaces.MapbookLayer]string{
-		spaces.LayerStructural: "├── src/go.mod",
+	return map[thinkstate.MapbookLayer]string{
+		thinkstate.LayerStructural: "├── src/go.mod",
 	}, nil
 }
 func (s *baMockThinkSpace) Patcher() workspace.Patcher                             { return nil }
@@ -115,7 +115,7 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 	if space.lastMapbookRoot != expectedWorkbenchDir {
 		t.Errorf("expected Assemble to generate Mapbook from %q, got %q", expectedWorkbenchDir, space.lastMapbookRoot)
 	}
-	if bundle.Mapbook.Maps[string(spaces.LayerStructural)] != "├── src/go.mod" {
+	if bundle.Mapbook.Maps[string(thinkstate.LayerStructural)] != "├── src/go.mod" {
 		t.Errorf("expected structural Mapbook layer to be populated, got %+v", bundle.Mapbook.Maps)
 	}
 
@@ -124,7 +124,7 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 	if space.lastMapbookRoot != expectedWorkbenchDir {
 		t.Errorf("expected AssembleWorkerBundle to generate Mapbook from %q, got %q", expectedWorkbenchDir, space.lastMapbookRoot)
 	}
-	if workerBundle.Mapbook.Maps[string(spaces.LayerStructural)] != "├── src/go.mod" {
+	if workerBundle.Mapbook.Maps[string(thinkstate.LayerStructural)] != "├── src/go.mod" {
 		t.Errorf("expected worker structural Mapbook layer to be populated, got %+v", workerBundle.Mapbook.Maps)
 	}
 }

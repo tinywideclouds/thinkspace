@@ -3,15 +3,18 @@ package generic_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
 )
 
 type genericMockWorkspace struct {
+	rootDir      string
 	files        map[string][]byte
 	executedCmds []string
 	failCmds     map[string]error
@@ -24,7 +27,12 @@ func newGenericMockWorkspace() *genericMockWorkspace {
 	}
 }
 
-func (m *genericMockWorkspace) ResolvePath(path string) string { return path }
+func (m *genericMockWorkspace) ResolvePath(path string) string {
+	if m.rootDir == "" {
+		return path
+	}
+	return filepath.Join(m.rootDir, filepath.FromSlash(path))
+}
 func (m *genericMockWorkspace) WriteFile(ctx context.Context, path string, data []byte) error {
 	m.files[path] = data
 	return nil
@@ -45,7 +53,7 @@ func (m *genericMockWorkspace) ExecuteCommand(ctx context.Context, command strin
 	return "ok", nil
 }
 
-func TestSearchReplacePatcher_ApplyAndValidation(t *testing.T) {
+func TestSearchReplacePatcher_CreateAndPatchFiles(t *testing.T) {
 	ctx := context.Background()
 	ws := newGenericMockWorkspace()
 	ws.files["docs/spec.md"] = []byte("# Title\nOld paragraph.\nFooter.")
@@ -56,6 +64,16 @@ func TestSearchReplacePatcher_ApplyAndValidation(t *testing.T) {
 	}
 
 	patchInput := `
+### docs/new-guide.md
+<<<< NEW FILE
+---
+title: New Guide
+overview: Created via NEW FILE block
+tags: [docs]
+---
+# New Guide
+>>>> END FILE
+
 ### docs/spec.md
 <<<< SEARCH
 Old paragraph.
@@ -65,6 +83,10 @@ New updated paragraph.
 `
 	if err := patcher.Apply(ctx, ws, patchInput); err != nil {
 		t.Fatalf("Apply failed: %v", err)
+	}
+
+	if !strings.Contains(string(ws.files["docs/new-guide.md"]), "title: New Guide") {
+		t.Errorf("expected NEW FILE block to create docs/new-guide.md, got %q", string(ws.files["docs/new-guide.md"]))
 	}
 
 	got := string(ws.files["docs/spec.md"])
@@ -90,7 +112,7 @@ func TestCIVerifier_PreVerifyNonStrictAndStrictVerify(t *testing.T) {
 	ws := newGenericMockWorkspace()
 	ws.failCmds["fmt-tool"] = errors.New("formatter warning")
 
-	verifier := generic.NewCIVerifier(spaces.ToolchainConfig{
+	verifier := generic.NewCIVerifier(thinkstate.ToolchainConfig{
 		PreVerify: []string{"fmt-tool"},
 		Verify:    []string{"check-tool"},
 	}, 5*time.Second)
@@ -101,5 +123,32 @@ func TestCIVerifier_PreVerifyNonStrictAndStrictVerify(t *testing.T) {
 	}
 	if len(ws.executedCmds) != 2 {
 		t.Errorf("expected both fmt-tool and check-tool to run, got %v", ws.executedCmds)
+	}
+}
+
+func TestCIVerifier_MarkerFilesScopedExecution(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+
+	for _, mod := range []string{"go-server/src", "services/worker"} {
+		dir := filepath.Join(root, filepath.FromSlash(mod))
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("MkdirAll failed: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module test\n"), 0644); err != nil {
+			t.Fatalf("WriteFile failed: %v", err)
+		}
+	}
+
+	ws := newGenericMockWorkspace()
+	ws.rootDir = root
+
+	verifier := generic.NewCIVerifier(thinkstate.ToolchainConfig{
+		MarkerFiles: []string{"go.mod"},
+		Verify:      []string{"go version"},
+	}, 5*time.Second)
+
+	if err := verifier.Verify(ctx, ws); err != nil {
+		t.Fatalf("expected marker-scoped verification to succeed across discovered modules, got: %v", err)
 	}
 }

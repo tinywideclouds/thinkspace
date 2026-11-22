@@ -24,9 +24,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -39,7 +39,7 @@ func (client *weMockModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		for _, resp := range client.responses {
@@ -123,9 +123,9 @@ type weMockThinkSpace struct {
 }
 
 func (m *weMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *weMockThinkSpace) Config() spaces.ThinkStateConfig                        { return spaces.ThinkStateConfig{} }
+func (m *weMockThinkSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
 func (m *weMockThinkSpace) Patcher() workspace.Patcher                             { return &weMockPatcher{} }
-func (m *weMockThinkSpace) Verifier() spaces.Verifier                              { return m }
+func (m *weMockThinkSpace) Verifier() thinkstate.Verifier                          { return m }
 func (m *weMockThinkSpace) Verify(ctx context.Context, runner workspace.CommandRunner) error {
 	if m.verifyCalls < len(m.errsToReturn) {
 		err := m.errsToReturn[m.verifyCalls]
@@ -135,9 +135,9 @@ func (m *weMockThinkSpace) Verify(ctx context.Context, runner workspace.CommandR
 	m.verifyCalls++
 	return nil
 }
-func (m *weMockThinkSpace) Mapbook() spaces.Mapbook { return m }
-func (m *weMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{spaces.LayerStructural: "Mock Tree"}, nil
+func (m *weMockThinkSpace) Mapbook() thinkstate.Mapbook { return m }
+func (m *weMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{thinkstate.LayerStructural: "Mock Tree"}, nil
 }
 func (m *weMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -666,7 +666,7 @@ func (c *bundleRecordingModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.mu.Lock()
 	c.capturedBundles = append(c.capturedBundles, bundle)

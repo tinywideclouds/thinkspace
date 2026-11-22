@@ -1,6 +1,7 @@
 golang:
   version: 1
   type: "thinkstate"
+  driver: "golang"
   name: "golang"
   system_prompt: |
     You are operating within an automated Go ThinkSpace.
@@ -13,10 +14,12 @@ golang:
     format_imports: true
 
   toolchain:
+    marker_files:
+      - "go.mod"
     verify:
-      - "go build -C src ./..."
-      - "go test -C src  ./..."
-      - "go clean -C src"
+      - "go build ./..."
+      - "go test ./..."
+      - "go clean"
 
   timeouts:
     turn_seconds: 300
@@ -58,11 +61,11 @@ golang:
     worker:
       model: "gemini-4-hydrogen"
       max_tokens: 12000
+      patch_format: "ast_json"
       system_prompt: |
         Directory Structure Rules:
-        - All Go source code and your `go.mod` file MUST be placed inside a `src/` directory (e.g., "src/go.mod", "src/math/circle.go").
-        - Go requires files in the same directory to have the same package name. If you create separate packages, you MUST place them in separate subdirectories under `src/`.
-        - You MUST always generate a valid `go.mod` file to define the module.
+        - Scope all Go source files to the discovered Go module root (e.g. `src/` for new projects, or `<repo>/src/` when working in a mounted repository).
+        - Go requires files in the same directory to have the same package name. If you create separate packages, you MUST place them in separate subdirectories.
         - Any markdown notes, explanations, or design documents MUST be placed in a `docs/` directory (e.g., "docs/architecture.md").
         
         You are an automated Go developer sub-agent.

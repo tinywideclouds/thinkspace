@@ -6,8 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
+
+func init() {
+	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatSearchReplace, func(instructions string) workspace.Patcher {
+		return NewSearchReplacePatcher(instructions)
+	})
+}
 
 type SearchReplacePatcher struct {
 	instructions string
@@ -25,12 +32,13 @@ func (p *SearchReplacePatcher) SystemInstructions() string {
 
 type parsedPatch struct {
 	FilePath string
+	IsNew    bool
 	Search   string
 	Replace  string
 }
 
-// parseLLMBlocks uses exact string indexing rather than regex to prevent non-greedy match failures
-// if the replacement block happens to contain string literals matching the delimiters.
+// parseLLMBlocks parses both in-place SEARCH/REPLACE blocks and NEW FILE creation blocks
+// using exact string indexing so literal delimiters inside replacement text never truncate matches.
 func parseLLMBlocks(output string) []parsedPatch {
 	var patches []parsedPatch
 	rem := output
@@ -42,10 +50,31 @@ func parseLLMBlocks(output string) []parsedPatch {
 		}
 		rem = rem[idxFile+4:]
 
+		idxNew := strings.Index(rem, "\n<<<< NEW FILE\n")
 		idxSearch := strings.Index(rem, "\n<<<< SEARCH\n")
-		if idxSearch == -1 {
+		if idxNew == -1 && idxSearch == -1 {
 			break
 		}
+
+		if idxNew != -1 && (idxSearch == -1 || idxNew < idxSearch) {
+			filePath := strings.TrimSpace(rem[:idxNew])
+			rem = rem[idxNew+15:]
+
+			idxEnd := strings.Index(rem, "\n>>>> END FILE")
+			if idxEnd == -1 {
+				break
+			}
+			content := rem[:idxEnd]
+			rem = rem[idxEnd+14:]
+
+			patches = append(patches, parsedPatch{
+				FilePath: filePath,
+				IsNew:    true,
+				Replace:  content,
+			})
+			continue
+		}
+
 		filePath := strings.TrimSpace(rem[:idxSearch])
 		rem = rem[idxSearch+13:]
 
@@ -75,7 +104,7 @@ func parseLLMBlocks(output string) []parsedPatch {
 func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
 	matches := parseLLMBlocks(llmOutput)
 	if len(matches) == 0 {
-		return fmt.Errorf("no valid SEARCH/REPLACE blocks found in output")
+		return fmt.Errorf("no valid SEARCH/REPLACE or NEW FILE blocks found in output")
 	}
 
 	fileModifications := make(map[string]string)
@@ -91,6 +120,14 @@ func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorks
 			return fmt.Errorf("invalid or escaping target file path: %q", match.FilePath)
 		}
 
+		if match.IsNew {
+			if _, exists := fileModifications[cleanPath]; !exists {
+				fileOrder = append(fileOrder, cleanPath)
+			}
+			fileModifications[cleanPath] = match.Replace
+			continue
+		}
+
 		if strings.TrimSpace(match.Search) == "" {
 			return fmt.Errorf("empty SEARCH block is not allowed for %s", cleanPath)
 		}
@@ -99,7 +136,7 @@ func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorks
 		if !exists {
 			rawBytes, err := fs.ReadFile(ctx, cleanPath)
 			if err != nil {
-				return fmt.Errorf("cannot patch missing or unreadable file %s: %w", cleanPath, err)
+				return fmt.Errorf("cannot patch missing or unreadable file %s (use NEW FILE to create files): %w", cleanPath, err)
 			}
 			content = string(rawBytes)
 			fileOrder = append(fileOrder, cleanPath)

@@ -13,7 +13,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
@@ -59,7 +59,7 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	}
 
 	var received []string
-	for chunk, err := range client.GenerateContentStream(context.Background(), "gemini-3.8-flash", bundle, tools.NewRegistry(), spaces.ThinkStateConfig{}) {
+	for chunk, err := range client.GenerateContentStream(context.Background(), "gemini-3.8-flash", bundle, tools.NewRegistry(), thinkstate.Config{}) {
 		if err != nil {
 			t.Fatalf("unexpected stream error: %v", err)
 		}
@@ -130,7 +130,7 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 	client := llm.NewLoggingModelClient(logger, "", inner)
 
 	var gotErr error
-	for _, err := range client.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, spaces.ThinkStateConfig{}) {
+	for _, err := range client.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
 		gotErr = err
 	}
 	if !errors.Is(gotErr, expectedErr) {
@@ -152,7 +152,7 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 
 	nilClient := llm.NewLoggingModelClient(nil, "", nil)
 	var nilErr error
-	for _, err := range nilClient.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, spaces.ThinkStateConfig{}) {
+	for _, err := range nilClient.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
 		nilErr = err
 	}
 	if nilErr == nil {

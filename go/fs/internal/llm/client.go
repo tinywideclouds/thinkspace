@@ -6,7 +6,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type UsageMetadata struct {
@@ -32,6 +32,6 @@ type ModelClient interface {
 		model string,
 		bundle cognition.ThinkBundle,
 		registry *tools.Registry,
-		config spaces.ThinkStateConfig,
+		config thinkstate.Config,
 	) iter.Seq2[StreamChunk, error]
 }

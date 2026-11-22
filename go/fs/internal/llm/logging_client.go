@@ -13,7 +13,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // LoggingModelClient is a transport-level ModelClient decorator that records the full
@@ -179,7 +179,7 @@ func (c *LoggingModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[StreamChunk, error] {
 	if c == nil || c.inner == nil {
 		return func(yield func(StreamChunk, error) bool) {

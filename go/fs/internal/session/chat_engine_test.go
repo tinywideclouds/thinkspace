@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -19,11 +21,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
-	"uuid"
 )
 
 type ceTestModelClient struct {
@@ -37,7 +38,7 @@ func (client *ceTestModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	client.lastRequest = bundle
 	return func(yield func(llm.StreamChunk, error) bool) {
@@ -73,21 +74,21 @@ func (engine *ceTestChatEngine) ReadCandidateDiff(ctx context.Context, chatID, c
 
 type ceTestThinkSpace struct{}
 
-func (space *ceTestThinkSpace) Config() spaces.ThinkStateConfig {
-	cfg := spaces.ThinkStateConfig{
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{Model: "test-manager"},
-			Worker:  spaces.WorkerConfig{Model: "test-worker"},
+func (space *ceTestThinkSpace) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "test-manager"},
+			Worker:  thinkstate.WorkerConfig{Model: "test-worker"},
 		},
-		Timeouts: spaces.TimeoutsConfig{TurnSeconds: 300},
+		Timeouts: thinkstate.TimeoutsConfig{TurnSeconds: 300},
 	}
 	cfg.ApplyDefaults()
 	return cfg
 }
-func (space *ceTestThinkSpace) Verifier() spaces.Verifier { return nil }
-func (space *ceTestThinkSpace) Mapbook() spaces.Mapbook   { return space }
-func (space *ceTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (space *ceTestThinkSpace) Verifier() thinkstate.Verifier { return nil }
+func (space *ceTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
+func (space *ceTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (space *ceTestThinkSpace) Patcher() workspace.Patcher                             { return nil }
 func (space *ceTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
@@ -183,10 +184,10 @@ func setupEngineTest(t *testing.T, chatID string) (*session.Manager, *session.Ch
 	registry.RegisterThinkState("concept", mockSpace)
 	registry.RegisterConfig("concept", mockSpace.Config())
 
-	intakeCfg := spaces.ThinkStateConfig{
+	intakeCfg := thinkstate.Config{
 		Name: "intake",
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{
 				Model:        "test-manager",
 				SystemPrompt: "Routing targets:\n\n{{.AvailableThinkStates}}",
 			},

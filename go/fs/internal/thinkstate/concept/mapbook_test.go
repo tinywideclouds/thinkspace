@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/concept"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
 )
 
 func TestConceptMapbook_GenerateLayers(t *testing.T) {
@@ -46,7 +46,7 @@ tags: [zeta, alpha]
 		t.Fatalf("GenerateLayers failed: %v", err)
 	}
 
-	structural := layers[spaces.LayerStructural]
+	structural := layers[thinkstate.LayerStructural]
 	if !strings.Contains(structural, "- docs/arch.md (System Architecture)") {
 		t.Errorf("expected frontmatter title in structural layer, got:\n%s", structural)
 	}
@@ -60,7 +60,7 @@ tags: [zeta, alpha]
 		t.Errorf("expected internal chats/ directory to be skipped, got:\n%s", structural)
 	}
 
-	conceptual := layers[spaces.LayerConceptual]
+	conceptual := layers[thinkstate.LayerConceptual]
 	alphaIdx := strings.Index(conceptual, "#alpha -> docs/arch.md")
 	zetaIdx := strings.Index(conceptual, "#zeta -> docs/arch.md")
 	if alphaIdx == -1 || zetaIdx == -1 || alphaIdx > zetaIdx {

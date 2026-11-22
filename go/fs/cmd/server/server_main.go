@@ -109,11 +109,15 @@ func run(
 	}()
 
 	const rootMode = true
-	factory := func(repoRoot string) workspace.ChatVersioner {
+	baseEngineFactory := func(repoRoot string) workspace.ChatVersioner {
 		if engineType == "exec" {
 			return gitfs.NewGoExecEngine(repoRoot, rootMode)
 		}
 		return gitfs.NewGoGitEngine(repoRoot, rootMode)
+	}
+
+	factory := func(workbenchRoot string) workspace.ChatVersioner {
+		return gitfs.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
 	}
 
 	archiverFactory := func(chatsRoot string) workspace.LedgerArchiver {
@@ -124,6 +128,7 @@ func run(
 	}
 
 	serviceManager := workspace.NewServiceManagerWithArchiver(logger, baseRoot, factory, archiverFactory, graphDB)
+	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
 	registry := config.NewRegistry()
 	if err := registry.LoadDirectory(configurationsDirectory); err != nil {
@@ -134,14 +139,14 @@ func run(
 		config.ApplyDevSkeleton(logger, serviceManager)
 	}
 
-	allConfigs := registry.GetAllConfigs()
-	supportedDomains := make([]string, 0, len(allConfigs))
-	for domain := range allConfigs {
-		supportedDomains = append(supportedDomains, domain)
+	allConfigs := registry.GetAllThinkStates()
+	supportedThinkStates := make([]string, 0, len(allConfigs))
+	for thinkState := range allConfigs {
+		supportedThinkStates = append(supportedThinkStates, thinkState)
 	}
-	sort.Strings(supportedDomains)
+	sort.Strings(supportedThinkStates)
 	appConfig := workspace.AppConfig{
-		SupportedDomains: supportedDomains,
+		SupportedThinkStates: supportedThinkStates,
 	}
 
 	var fanOutCfg flows.FanOutConfig

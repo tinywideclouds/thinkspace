@@ -30,6 +30,7 @@ type ServiceManager struct {
 	baseRoot        string
 	engineFactory   EngineFactory
 	archiverFactory ArchiverFactory
+	repoCloner      RepoCloner
 	graphRepo       thinkgraph.GraphRepository
 	services        map[string]*serviceEntry
 	mu              sync.RWMutex
@@ -68,9 +69,25 @@ func (sm *ServiceManager) SetArchiverFactory(factory ArchiverFactory) {
 	sm.archiverFactory = factory
 }
 
+func (sm *ServiceManager) SetRepoCloner(cloner RepoCloner) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.repoCloner = cloner
+}
+
 func validateID(id string) error {
 	if id == "" || strings.Contains(id, "/") || strings.Contains(id, "\\") || id == "." || id == ".." {
 		return fmt.Errorf("invalid identifier: %q", id)
+	}
+	return nil
+}
+
+func validateRepoMountName(name string) error {
+	if err := validateID(name); err != nil {
+		return err
+	}
+	if name == "chats" || strings.HasPrefix(name, ".") {
+		return fmt.Errorf("reserved repository mount name: %q", name)
 	}
 	return nil
 }
@@ -106,6 +123,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		return entry.service
 	}
 	archiverFactory := sm.archiverFactory
+	state, stateErr := sm.getSpaceStateLocked(spaceID)
 	entry = &serviceEntry{ready: make(chan struct{})}
 	sm.services[spaceID] = entry
 	sm.mu.Unlock()
@@ -136,9 +154,106 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 
 	svc := NewService(sm.logger, engine, sm.baseRoot, dispatcher)
 	svc.SetLedgerArchiver(archiver)
+
+	if stateErr == nil && len(state.Repos) > 0 {
+		for _, repo := range state.Repos {
+			if mountErr := svc.RegisterRepoMount(context.Background(), repo); mountErr != nil && sm.logger != nil {
+				sm.logger.Error("failed registering configured repo mount on service init", "space_id", spaceID, "repo", repo.Name, "error", mountErr)
+			}
+		}
+	}
+
 	entry.service = svc
 	close(entry.ready)
 	return entry.service
+}
+
+// MountRepo clones (if needed) and mounts an external Git repository under <spaceID>/workbench/<mount.Name>/,
+// persists the mount in space.json, and registers it with any active workspace Service.
+func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount RepoMount) error {
+	if err := validateID(spaceID); err != nil {
+		return err
+	}
+	mount.Name = strings.TrimSpace(mount.Name)
+	mount.RepoURL = strings.TrimSpace(mount.RepoURL)
+	mount.DefaultBranch = strings.TrimSpace(mount.DefaultBranch)
+	mount.ThinkState = strings.TrimSpace(mount.ThinkState)
+
+	if err := validateRepoMountName(mount.Name); err != nil {
+		return err
+	}
+	if mount.RepoURL == "" {
+		return fmt.Errorf("repo_url is required")
+	}
+
+	sm.mu.RLock()
+	state, err := sm.getSpaceStateLocked(spaceID)
+	cloner := sm.repoCloner
+	sm.mu.RUnlock()
+	if err != nil {
+		return fmt.Errorf("reading space state: %w", err)
+	}
+
+	for _, existing := range state.Repos {
+		if existing.Name == mount.Name {
+			return fmt.Errorf("repository %q is already mounted in space %q", mount.Name, spaceID)
+		}
+	}
+
+	workbenchDir := filepath.Join(sm.baseRoot, spaceID, WorkbenchLocation)
+	if err := os.MkdirAll(workbenchDir, 0755); err != nil {
+		return fmt.Errorf("creating workbench directory: %w", err)
+	}
+
+	destDir := filepath.Join(workbenchDir, mount.Name)
+	if _, statErr := os.Stat(filepath.Join(destDir, ".git")); errors.Is(statErr, os.ErrNotExist) {
+		if cloner == nil {
+			return fmt.Errorf("repository %q does not exist at %s and no repo cloner is configured", mount.Name, destDir)
+		}
+		if cloneErr := cloner(ctx, mount.RepoURL, mount.DefaultBranch, destDir); cloneErr != nil {
+			return fmt.Errorf("cloning repository %q from %s: %w", mount.Name, mount.RepoURL, cloneErr)
+		}
+	}
+
+	if err := sm.UpdateSpaceState(spaceID, func(s *SpaceState) {
+		for _, existing := range s.Repos {
+			if existing.Name == mount.Name {
+				return
+			}
+		}
+		s.Repos = append(s.Repos, mount)
+		if s.ThinkState == "" && mount.ThinkState != "" {
+			s.ThinkState = mount.ThinkState
+		}
+	}); err != nil {
+		return fmt.Errorf("persisting repo mount in space.json: %w", err)
+	}
+
+	sm.mu.RLock()
+	entry, exists := sm.services[spaceID]
+	sm.mu.RUnlock()
+	if exists {
+		<-entry.ready
+		if entry.service != nil {
+			if regErr := entry.service.RegisterRepoMount(ctx, mount); regErr != nil {
+				return fmt.Errorf("registering repo mount on active service: %w", regErr)
+			}
+		}
+	}
+
+	return nil
+}
+
+// ListRepos returns the configured repository mounts for a ThinkSpace.
+func (sm *ServiceManager) ListRepos(spaceID string) ([]RepoMount, error) {
+	state, err := sm.GetSpaceState(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	if state.Repos == nil {
+		return []RepoMount{}, nil
+	}
+	return state.Repos, nil
 }
 
 func (sm *ServiceManager) ListSpaces(ctx context.Context) ([]string, error) {

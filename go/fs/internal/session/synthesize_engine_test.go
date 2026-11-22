@@ -13,8 +13,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -24,9 +25,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -68,7 +69,7 @@ func (client *seTestModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	client.capturedModels = append(client.capturedModels, model)
 	client.capturedPrompts = append(client.capturedPrompts, bundle.Trajectory.Catalyst.Content)
@@ -149,25 +150,25 @@ type seTestThinkSpace struct {
 }
 
 func (m *seTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *seTestThinkSpace) Config() spaces.ThinkStateConfig {
-	cfg := spaces.ThinkStateConfig{
+func (m *seTestThinkSpace) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
 		Name: "golang",
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{Model: "gemini-3.8-flash"},
-			Worker:  spaces.WorkerConfig{Model: "gemini-4-hydrogen", RetryPrompt: "Retry: {{.ErrorTrace}}"},
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
+			Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", RetryPrompt: "Retry: {{.ErrorTrace}}"},
 		},
 	}
 	cfg.ApplyDefaults()
 	return cfg
 }
-func (m *seTestThinkSpace) Patcher() workspace.Patcher { return m.patcher }
-func (m *seTestThinkSpace) Verifier() spaces.Verifier  { return m }
+func (m *seTestThinkSpace) Patcher() workspace.Patcher    { return m.patcher }
+func (m *seTestThinkSpace) Verifier() thinkstate.Verifier { return m }
 func (m *seTestThinkSpace) Verify(ctx context.Context, runner workspace.CommandRunner) error {
 	return m.verifyErr
 }
-func (m *seTestThinkSpace) Mapbook() spaces.Mapbook { return m }
-func (m *seTestThinkSpace) GenerateLayers(ctx context.Context, root string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (m *seTestThinkSpace) Mapbook() thinkstate.Mapbook { return m }
+func (m *seTestThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (m *seTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil

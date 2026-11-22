@@ -8,25 +8,25 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools/gemini"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 	// Provide a config that aggressively attempts to override descriptions
-	cfg := spaces.ThinkStateConfig{
-		Roles: spaces.RolesConfig{
-			Manager: spaces.ManagerConfig{
-				Tools: spaces.ToolsConfig{
-					ProposeChange: spaces.ToolProposeChangeConfig{
+	cfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{
+				Tools: thinkstate.ToolsConfig{
+					ProposeChange: thinkstate.ToolProposeChangeConfig{
 						Description:             "Custom Propose",
 						IntentionDescription:    "Custom Intention",
 						AssignedTagsDescription: "Custom Tags",
 						InstructionDescription:  "Custom Instruction",
 					},
-					QueryLens: spaces.ToolQueryLensConfig{
+					QueryLens: thinkstate.ToolQueryLensConfig{
 						Description: "Custom Query",
 					},
-					CreateDigest: spaces.ToolCreateDigestConfig{
+					CreateDigest: thinkstate.ToolCreateDigestConfig{
 						Description: "Custom Digest",
 					},
 				},

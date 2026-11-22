@@ -13,9 +13,34 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 	"golang.org/x/tools/imports"
 )
+
+func init() {
+	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatASTJSON, func(instructions string) workspace.Patcher {
+		return NewGoASTPatcher(instructions, false)
+	})
+}
+
+// formatGoSourceHook runs goimports on .go files written to any FileWorkspace, falling back
+// gracefully to raw bytes on syntax errors so the compiler verifier reports exact diagnostics.
+func formatGoSourceHook(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) []byte {
+	if !strings.HasSuffix(cleanPath, ".go") {
+		return data
+	}
+	targetPath := cleanPath
+	if resolved := fs.ResolvePath(cleanPath); resolved != "" {
+		targetPath = resolved
+	}
+	formatted, err := imports.Process(targetPath, data, nil)
+	if err != nil {
+		slog.WarnContext(ctx, "goimports formatting skipped due to parse error; writing raw source", "file", cleanPath, "error", err)
+		return data
+	}
+	return formatted
+}
 
 type GoASTPatcher struct {
 	instructions  string
@@ -110,20 +135,9 @@ func (p *GoASTPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, ll
 
 func (p *GoASTPatcher) writeFile(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) error {
 	out := data
-	if p.formatImports && strings.HasSuffix(cleanPath, ".go") {
-		targetPath := cleanPath
-		if resolved := fs.ResolvePath(cleanPath); resolved != "" {
-			targetPath = resolved
-		}
-
-		formatted, err := imports.Process(targetPath, data, nil)
-		if err != nil {
-			slog.WarnContext(ctx, "goimports formatting skipped due to parse error; writing raw source", "file", cleanPath, "error", err)
-		} else {
-			out = formatted
-		}
+	if p.formatImports {
+		out = formatGoSourceHook(ctx, fs, cleanPath, data)
 	}
-
 	return fs.WriteFile(ctx, cleanPath, out)
 }
 

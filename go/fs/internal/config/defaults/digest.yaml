@@ -20,7 +20,7 @@ digest:
     
     Tagging Rules:
     - Reuse existing canonical tags from the list below whenever they fit the topic so related digests stay linked in the knowledge graph.
-    - Only introduce a new lowercase tag when a genuinely new component, package, or domain concept appears.
+    - Only introduce a new lowercase tag when a genuinely new idea or concept appears (or in code component, package etc).
     Existing Canonical Tags: {{.ExistingTags}}
 
     Use the "Active Buffer" (which represents the most recent, ongoing conversation) for context so you do not redundantly summarize things that are still actively being discussed.

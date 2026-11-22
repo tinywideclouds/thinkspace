@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -17,9 +18,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -47,11 +48,11 @@ func (e *seMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candid
 
 type seMockThinkSpace struct{}
 
-func (s *seMockThinkSpace) Config() spaces.ThinkStateConfig { return spaces.ThinkStateConfig{} }
-func (s *seMockThinkSpace) Verifier() spaces.Verifier       { return nil }
-func (s *seMockThinkSpace) Mapbook() spaces.Mapbook         { return s }
-func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[spaces.MapbookLayer]string, error) {
-	return map[spaces.MapbookLayer]string{}, nil
+func (s *seMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
+func (s *seMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
+func (s *seMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
+func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
 }
 func (s *seMockThinkSpace) Patcher() workspace.Patcher                             { return nil }
 func (s *seMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
 )
 
 func TestNoOpVerifier_Verify(t *testing.T) {

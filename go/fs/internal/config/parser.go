@@ -7,7 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type ConfigHeader struct {
@@ -57,7 +57,7 @@ func (c FanOutFlowConfig) Validate() error {
 }
 
 type ParsedConfig struct {
-	ThinkStates map[string]spaces.ThinkStateConfig
+	ThinkStates map[string]thinkstate.Config
 	Flows       map[string]yaml.Node
 	Core        map[string]yaml.Node
 }
@@ -69,7 +69,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 	}
 
 	result := &ParsedConfig{
-		ThinkStates: make(map[string]spaces.ThinkStateConfig),
+		ThinkStates: make(map[string]thinkstate.Config),
 		Flows:       make(map[string]yaml.Node),
 		Core:        make(map[string]yaml.Node),
 	}
@@ -97,7 +97,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 			result.Core[id] = node
 
 		case "thinkstate":
-			var cfg spaces.ThinkStateConfig
+			var cfg thinkstate.Config
 			if err := node.Decode(&cfg); err != nil {
 				return nil, fmt.Errorf("failed to parse space '%s': %w", id, err)
 			}

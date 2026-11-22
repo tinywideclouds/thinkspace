@@ -17,7 +17,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -28,7 +28,7 @@ func (m *mockModelClient) GenerateContentStream(
 	model string,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	config spaces.ThinkStateConfig,
+	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {}
 }
@@ -97,7 +97,7 @@ fanout:
 
 	mux := http.NewServeMux()
 
-	appConfig := workspace.AppConfig{SupportedDomains: []string{"golang"}}
+	appConfig := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 	mgmtAPI := api.NewManagementAPI(registry, manager, appConfig)
 	mgmtAPI.RegisterHandlers(mux)
 

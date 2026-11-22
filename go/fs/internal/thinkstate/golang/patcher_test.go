@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/spaces/golang"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 )
 
 type mockPatcherWorkspace struct {
