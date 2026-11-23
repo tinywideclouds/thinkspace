@@ -8,10 +8,17 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-// CandidateProjector optionally extracts a high-signal structural summary (e.g., AST signatures)
-// from a candidate's raw output for Manager review and synthesis.
+// CandidateSnapshot carries the materialized files, raw model payload, and diff of a candidate proposal.
+type CandidateSnapshot struct {
+	Files      map[string]string
+	RawPayload string
+	Diff       string
+}
+
+// CandidateProjector optionally extracts a high-signal structural summary (e.g., AST signatures
+// and clean file contents) from a candidate proposal for Manager review and synthesis.
 type CandidateProjector interface {
-	ProjectCandidate(ctx context.Context, rawOutput string) (string, error)
+	ProjectCandidate(ctx context.Context, candidate CandidateSnapshot) (string, error)
 }
 
 // ModelPatcherProvider is optionally implemented by a ThinkState to select a patch grammar

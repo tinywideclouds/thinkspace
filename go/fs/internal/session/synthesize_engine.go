@@ -201,8 +201,7 @@ func (e *SynthesizeEngine) Execute(
 		})
 	}
 
-	// Build domain-projected candidate blueprints (Go AST symbols & declarations for Go spaces,
-	// clean fenced files for prose/generic spaces) so the Synthesis Worker sees clean source.
+	// Build ThinkState-projected candidate blueprints so the Synthesis Worker sees clean source.
 	var digestBuilder strings.Builder
 	if strings.TrimSpace(sig.OriginalContext) != "" {
 		digestBuilder.WriteString(strings.TrimSpace(sig.OriginalContext))
@@ -230,7 +229,7 @@ func (e *SynthesizeEngine) Execute(
 			if !cand.Passed && strings.TrimSpace(cand.Trace) != "" {
 				fmt.Fprintf(&digestBuilder, "Verification Trace:\n```\n%s\n```\n", strings.TrimSpace(cand.Trace))
 			}
-			digestBuilder.WriteString(ProjectCandidateForSpace(space, cand))
+			digestBuilder.WriteString(ProjectCandidateForSpace(ctx, space, cand))
 			digestBuilder.WriteString("\n")
 		}
 	}

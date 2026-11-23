@@ -335,14 +335,26 @@ func TestGoThinkState_InterfaceContractsOptionsAndModelPatcher(t *testing.T) {
 		t.Errorf("expected FormatImports to be true")
 	}
 
-	// Verify CandidateProjector implementation on Go ThinkState
+	// Verify CandidateProjector implementation on Go ThinkState (both raw payload and materialized files)
 	rawPatch := `{"thought":"Add greeting","patches":[{"file":"src/main.go","action":"full_replace","code":"package main\n\nfunc Greet(name string) string {\n\treturn name\n}\n"}]}`
-	proj, err := space.ProjectCandidate(context.Background(), rawPatch)
+	proj, err := space.ProjectCandidate(context.Background(), thinkstate.CandidateSnapshot{RawPayload: rawPatch})
 	if err != nil {
-		t.Fatalf("ProjectCandidate failed: %v", err)
+		t.Fatalf("ProjectCandidate(RawPayload) failed: %v", err)
 	}
 	if !strings.Contains(proj, "Design Rationale: Add greeting") || !strings.Contains(proj, "func Greet(name string) string") {
-		t.Errorf("unexpected candidate projection:\n%s", proj)
+		t.Errorf("unexpected raw candidate projection:\n%s", proj)
+	}
+
+	fileProj, err := space.ProjectCandidate(context.Background(), thinkstate.CandidateSnapshot{
+		Files: map[string]string{
+			"src/server.go": "package server\n\ntype Server struct{}\n\nfunc NewServer() *Server { return &Server{} }\n",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProjectCandidate(Files) failed: %v", err)
+	}
+	if !strings.Contains(fileProj, "`struct Server`") || !strings.Contains(fileProj, "`func NewServer() *Server`") {
+		t.Errorf("unexpected materialized file candidate projection:\n%s", fileProj)
 	}
 
 	// Verify model-specific patch format override still runs goimports post-processing

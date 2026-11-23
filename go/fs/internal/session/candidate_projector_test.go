@@ -1,22 +1,18 @@
 package session
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 )
 
-type stubGoSpace struct {
-	thinkstate.ThinkState
-}
-
-func (s *stubGoSpace) Config() thinkstate.Config {
-	return thinkstate.Config{Name: "golang"}
-}
-
-func TestProjectCandidateForSpace_GoASTAndPlainFiles(t *testing.T) {
+func TestProjectCandidateForSpace_GoASTAndGenericFallback(t *testing.T) {
+	ctx := context.Background()
 	cand := flows.Candidate{
 		ID:      "chat-1-flow-1-agent-1",
 		AgentID: "agent-1",
@@ -51,7 +47,8 @@ func (s *Server) Routes() http.Handler {
 		},
 	}
 
-	projected := ProjectCandidateForSpace(&stubGoSpace{}, cand)
+	goSpace := golang.New(thinkstate.Config{Name: "golang"})
+	projected := ProjectCandidateForSpace(ctx, goSpace, cand)
 
 	for _, want := range []string{
 		"#### File `src/go.mod`",
@@ -70,6 +67,16 @@ func (s *Server) Routes() http.Handler {
 
 	if strings.Contains(projected, "+package server") {
 		t.Errorf("expected clean AST source blocks without unified diff '+' prefixes")
+	}
+
+	// Generic ThinkState uses the language-agnostic file snapshot fallback without Go AST headers
+	genericSpace := generic.New(thinkstate.Config{Name: "concept"})
+	genericProjected := ProjectCandidateForSpace(ctx, genericSpace, cand)
+	if strings.Contains(genericProjected, "Declared symbols:") {
+		t.Errorf("expected generic ThinkState projection not to emit Go AST symbol headers, got:\n%s", genericProjected)
+	}
+	if !strings.Contains(genericProjected, "#### File `src/go.mod`") {
+		t.Errorf("expected generic ThinkState projection to render file snapshots, got:\n%s", genericProjected)
 	}
 }
 

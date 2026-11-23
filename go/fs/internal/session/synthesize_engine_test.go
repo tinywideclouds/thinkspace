@@ -28,6 +28,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -172,6 +173,9 @@ func (m *seTestThinkSpace) GenerateLayers(ctx context.Context, root string) (map
 }
 func (m *seTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
+}
+func (m *seTestThinkSpace) ProjectCandidate(ctx context.Context, candidate thinkstate.CandidateSnapshot) (string, error) {
+	return golang.New(m.Config()).ProjectCandidate(ctx, candidate)
 }
 
 type seTestUI struct {
