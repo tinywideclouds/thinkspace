@@ -1,9 +1,8 @@
-package session
+package turn
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -16,8 +15,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -29,7 +28,6 @@ import (
 type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
-	Scope                signals.FlowHandle
 	Space                thinkstate.ThinkState
 	FlowContext          flows.FlowContext
 	Task                 flows.SubAgentTask
@@ -71,7 +69,7 @@ type SubAgentRunner struct {
 	service         *workspace.Service
 	turnExecutor    *TurnExecutor
 	bundleAssembler *BundleAssembler
-	broadcaster     *GraphBroadcaster
+	broadcaster     *topology.Broadcaster
 }
 
 func NewSubAgentRunner(
@@ -79,10 +77,10 @@ func NewSubAgentRunner(
 	service *workspace.Service,
 	turnExecutor *TurnExecutor,
 	bundleAssembler *BundleAssembler,
-	broadcaster *GraphBroadcaster,
+	broadcaster *topology.Broadcaster,
 ) *SubAgentRunner {
 	if broadcaster == nil {
-		broadcaster = NewGraphBroadcasterFromService(logger, service)
+		broadcaster = topology.NewBroadcasterFromService(logger, service)
 	}
 	if bundleAssembler == nil && service != nil {
 		bundleAssembler = NewBundleAssembler(logger, service.Graph(), thinkgraph.NewContextProjecter(), nil, service.WorkspaceRoot())
@@ -224,21 +222,10 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		}
 	}
 
-	taskEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, req.Task.Instruction)
-	taskEvent.Metadata["agent_id"] = req.Task.AgentID
-	if taskEvent.Edges == nil {
-		taskEvent.Edges = make(map[string]string)
-	}
-	taskEvent.Edges["parent_id"] = req.ParentNodeID.String()
-
-	dataBytes, marshalErr := json.Marshal(req.Task)
-	if marshalErr != nil {
-		return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("marshaling sub-agent task data: %w", marshalErr)}
-	}
-	taskEvent.Data = dataBytes
-
-	if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, taskEvent, req.Sink); appendErr != nil {
-		return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("appending agent task event: %w", appendErr)}
+	diamond := topology.NewDiamondObserver(r.logger, r.broadcaster, req.ChatSession, req.FlowAddress, uuid.Nil())
+	taskEventID, appendErr := diamond.RecordTask(ctx, req.ParentNodeID, req.Task, req.Sink)
+	if appendErr != nil {
+		return SubAgentResult{CandidateID: candidateID, Err: appendErr}
 	}
 
 	maxAttempts := req.MaxAttempts
@@ -246,7 +233,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		maxAttempts = 2
 	}
 
-	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(ctx, req, sandbox, bundle, taskEvent.ID, maxAttempts)
+	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(ctx, req, diamond, sandbox, bundle, taskEventID, maxAttempts)
 	if loopErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: loopErr}
 	}
@@ -297,36 +284,15 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 
 	leafNodeID := genNodeID
 	if leafNodeID == uuid.Nil() {
-		leafNodeID = taskEvent.ID
+		leafNodeID = taskEventID
 	}
 
 	if !req.DeferResolutionEvent {
-		statusStr := "REJECTED"
-		if passed {
-			statusStr = "ACCEPTED"
+		resID, resErr := diamond.RecordCandidateResolution(ctx, req.Task.AgentID, leafNodeID, candidateID, passed, finalTrace, req.Sink)
+		if resErr != nil {
+			return SubAgentResult{CandidateID: candidateID, Err: resErr}
 		}
-		resEvent := thinkgraph.NewEvent(workspace.EventCandidateResolution, fmt.Sprintf("Proposal %s. Reason: %s", statusStr, finalTrace))
-		resEvent.Metadata["agent_id"] = req.Task.AgentID
-		if resEvent.Edges == nil {
-			resEvent.Edges = make(map[string]string)
-		}
-		resEvent.Edges["parent_id"] = leafNodeID.String()
-
-		resPayload := workspace.CandidateResolution{
-			CandidateID: candidateID,
-			Accepted:    passed,
-			Reason:      finalTrace,
-		}
-		resBytes, marshalErr := json.Marshal(resPayload)
-		if marshalErr != nil {
-			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("marshaling resolution payload: %w", marshalErr)}
-		}
-		resEvent.Data = resBytes
-
-		if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, resEvent, req.Sink); appendErr != nil {
-			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("appending candidate resolution event: %w", appendErr)}
-		}
-		leafNodeID = resEvent.ID
+		leafNodeID = resID
 	}
 
 	cand := flows.Candidate{
@@ -339,10 +305,6 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		Files:       files,
 		RawPayload:  rawPayload,
 		Instruction: req.Task.Instruction,
-	}
-
-	if req.Scope != nil {
-		req.Scope.RegisterCandidate(cand)
 	}
 
 	return SubAgentResult{
@@ -362,6 +324,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 func (r *SubAgentRunner) attemptLoop(
 	ctx context.Context,
 	req SubAgentRunRequest,
+	diamond *topology.DiamondObserver,
 	sandbox workspace.CandidateSandbox,
 	bundle cognition.ThinkBundle,
 	taskEventID uuid.UUID,
@@ -403,22 +366,15 @@ func (r *SubAgentRunner) attemptLoop(
 				} else {
 					bundle.Trajectory.Catalyst.Content = buf.String()
 
-					retry := thinkgraph.NewEvent(thinkgraph.EventPrompt, buf.String())
-					retry.Metadata["agent_id"] = req.Task.AgentID
-					if retry.Edges == nil {
-						retry.Edges = make(map[string]string)
-					}
+					retryParent := taskEventID
 					if genNodeID != uuid.Nil() {
-						retry.Edges["parent_id"] = genNodeID.String()
-					} else {
-						retry.Edges["parent_id"] = taskEventID.String()
+						retryParent = genNodeID
 					}
-
-					if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, retry, req.Sink); appendErr != nil {
-						return false, false, "", "", uuid.Nil(), fmt.Errorf("appending retry prompt event: %w", appendErr)
+					retryID, appendErr := diamond.RecordRetryPrompt(ctx, req.Task.AgentID, retryParent, buf.String(), req.Sink)
+					if appendErr != nil {
+						return false, false, "", "", uuid.Nil(), appendErr
 					}
-
-					taskEventID = retry.ID
+					taskEventID = retryID
 				}
 			}
 		}

@@ -7,17 +7,20 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type ConfigHeader struct {
-	Type string `yaml:"type"` // "thinkstate", "flow", or "core"
+	Type   string `yaml:"type"` // "thinkstate", "flow", or "core"
+	Driver string `yaml:"driver,omitempty"`
 }
 
 // FanOutFlowConfig defines the typed configuration and prompt templates for the parallel fan-out flow.
 type FanOutFlowConfig struct {
 	Version               int    `yaml:"version"`
 	Type                  string `yaml:"type"`
+	Driver                string `yaml:"driver,omitempty"`
 	Name                  string `yaml:"name"`
 	Description           string `yaml:"description"`
 	RetryPrompt           string `yaml:"retry_prompt"`
@@ -82,13 +85,27 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 
 		switch header.Type {
 		case "flow":
-			if id == "fanout" {
+			driver := strings.ToLower(strings.TrimSpace(header.Driver))
+			if driver == "" {
+				driver = strings.ToLower(strings.TrimSpace(id))
+			}
+
+			switch driver {
+			case "fanout":
 				var fanoutCfg FanOutFlowConfig
 				if err := node.Decode(&fanoutCfg); err != nil {
 					return nil, fmt.Errorf("failed to parse flow '%s': %w", id, err)
 				}
 				if err := fanoutCfg.Validate(); err != nil {
 					return nil, err
+				}
+			case "pipeline":
+				var pipeCfg flows.PipelineConfig
+				if err := node.Decode(&pipeCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse pipeline flow '%s': %w", id, err)
+				}
+				if len(pipeCfg.Steps) == 0 {
+					return nil, fmt.Errorf("pipeline flow '%s' must define at least one step", id)
 				}
 			}
 			result.Flows[id] = node

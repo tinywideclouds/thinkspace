@@ -1,0 +1,334 @@
+package turn
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+// SandboxStep executes ActionSpawnAgents directives by reviewing bundled worker contexts,
+// spawning isolated candidate sandboxes via SubAgentRunner, registering branches in CandidateTracker,
+// and joining candidate leaf nodes in DiamondObserver.
+type SandboxStep struct {
+	logger          *slog.Logger
+	session         SessionState
+	registry        *config.Registry
+	service         *workspace.Service
+	bundleAssembler *BundleAssembler
+	runner          *SubAgentRunner
+	tracker         *CandidateTracker
+	diamond         *topology.DiamondObserver
+	sink            EventSink
+	gatekeeper      Gatekeeper
+}
+
+func NewSandboxStep(
+	logger *slog.Logger,
+	session SessionState,
+	registry *config.Registry,
+	service *workspace.Service,
+	bundleAssembler *BundleAssembler,
+	runner *SubAgentRunner,
+	tracker *CandidateTracker,
+	diamond *topology.DiamondObserver,
+	sink EventSink,
+	gatekeeper Gatekeeper,
+) *SandboxStep {
+	return &SandboxStep{
+		logger:          logger,
+		session:         session,
+		registry:        registry,
+		service:         service,
+		bundleAssembler: bundleAssembler,
+		runner:          runner,
+		tracker:         tracker,
+		diamond:         diamond,
+		sink:            sink,
+		gatekeeper:      gatekeeper,
+	}
+}
+
+func (s *SandboxStep) Action() flows.FlowAction {
+	return flows.ActionSpawnAgents
+}
+
+func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+	if len(directive.Tasks) == 0 {
+		return flows.StepOutcome{}, fmt.Errorf("spawnAgents called with empty task list")
+	}
+	if s.service == nil {
+		return flows.StepOutcome{}, fmt.Errorf("workspace service is nil")
+	}
+
+	var activeThinkState string
+	if s.session != nil {
+		activeThinkState = s.session.ActiveThinkState()
+	}
+	space, exists := s.registry.GetThinkState(activeThinkState)
+	if !exists {
+		return flows.StepOutcome{}, fmt.Errorf("think state configuration not found: %s", activeThinkState)
+	}
+
+	effectiveGatekeeper := s.gatekeeper
+	if s.session != nil {
+		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
+	}
+
+	flowContext := execCtx.FlowContext
+	if flowContext.BaseAgentRules == "" {
+		flowContext.BaseAgentRules = space.Config().WorkerSystemPrompt()
+	}
+	if flowContext.FlowID == "" && execCtx.FlowAddress != nil {
+		flowContext.FlowID = execCtx.FlowAddress.SubGraph.Name
+	}
+
+	var flowUUID uuid.UUID
+	if execCtx.FlowAddress != nil {
+		flowUUID = execCtx.FlowAddress.GraphID.UUID
+	}
+
+	preparedBundles, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
+	if err != nil {
+		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
+	}
+	if !approved {
+		return flows.StepOutcome{
+			StepID:  directive.StepID,
+			Aborted: true,
+		}, nil
+	}
+
+	if s.diamond != nil {
+		if err := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); err != nil {
+			return flows.StepOutcome{}, fmt.Errorf("failed to initialize flow anchor in graph: %w", err)
+		}
+	}
+
+	if execCtx.Emitter != nil {
+		execCtx.Emitter.Emit("manager", telemetry.Event{
+			ID:        uuid.NewV7(),
+			Type:      "flow_start",
+			Timestamp: time.Now(),
+			Message:   "Starting Flow Execution",
+			Summary:   flowContext.FlowSummary,
+			Payload: flows.FlowTelemetry{
+				FlowID:     flowContext.FlowID,
+				TaskID:     execCtx.ParentAddress.ChatID,
+				AgentCount: len(directive.Tasks),
+			},
+		})
+	}
+
+	var candidates []flows.Candidate
+	var records []flows.AgentRecord
+	var errMsgs []string
+	var joinEdges []string
+	var leafIDs []uuid.UUID
+
+	for _, task := range directive.Tasks {
+		records = append(records, flows.AgentRecord{
+			AgentID:     task.AgentID,
+			Instruction: task.Instruction,
+			Passed:      false,
+		})
+	}
+
+	if s.diamond != nil {
+		if err := s.diamond.LifecycleNode().SetRunning(ctx, "Agents initializing...", leanAgentRecords(records), s.sink); err != nil {
+			return flows.StepOutcome{}, err
+		}
+	}
+
+	results := make(chan SubAgentResult, len(directive.Tasks))
+	for i, task := range directive.Tasks {
+		bundlePtr := preparedBundles[i]
+		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle) {
+			results <- s.runner.Run(ctx, SubAgentRunRequest{
+				ChatSession:       execCtx.ParentAddress,
+				FlowAddress:       execCtx.FlowAddress,
+				Space:             space,
+				FlowContext:       flowContext,
+				Task:              t,
+				AgentIndex:        agentIndex,
+				ParentNodeID:      execCtx.TurnID,
+				PrebuiltBundle:    b,
+				SkipContextReview: true,
+				Sink:              s.sink,
+				Gatekeeper:        effectiveGatekeeper,
+				Emitter:           execCtx.Emitter,
+			})
+		}(i+1, task, bundlePtr)
+	}
+
+	for i := 0; i < len(directive.Tasks); i++ {
+		res := <-results
+		if res.Err != nil {
+			errMsgs = append(errMsgs, res.Err.Error())
+		} else {
+			if s.tracker != nil {
+				s.tracker.RegisterCandidate(res.Candidate)
+			}
+			candidates = append(candidates, res.Candidate)
+			for j := range records {
+				if records[j].AgentID == res.Record.AgentID {
+					records[j] = res.Record
+					break
+				}
+			}
+			for _, id := range res.LeafEventIDs {
+				joinEdges = append(joinEdges, id.String())
+				leafIDs = append(leafIDs, id)
+			}
+		}
+
+		if s.diamond != nil {
+			if err := s.diamond.LifecycleNode().SetRunning(ctx, "Agents executing...", leanAgentRecords(records), s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+	}
+
+	if len(errMsgs) > 0 {
+		combinedErr := strings.Join(errMsgs, " ; ")
+		if s.diamond != nil {
+			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Flow aborted due to system error.", combinedErr, records, s.sink); failErr != nil && s.logger != nil {
+				s.logger.ErrorContext(ctx, "failed recording flow abort state", "error", failErr)
+			}
+		}
+		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %s", combinedErr)
+	}
+
+	passedCount := 0
+	var failedTraces []string
+	for _, c := range candidates {
+		if c.Passed {
+			passedCount++
+		} else if strings.TrimSpace(c.Trace) != "" {
+			failedTraces = append(failedTraces, fmt.Sprintf("[%s]\n%s", c.BranchRef(), c.Trace))
+		}
+	}
+
+	var joinSummary string
+	var statePayload flows.FlowExecutionState
+
+	if passedCount == 0 {
+		joinSummary = fmt.Sprintf("Generated %d candidate branch(es), but verification failed. Candidate available for review.", len(candidates))
+		errSummary := strings.Join(failedTraces, "\n\n")
+		statePayload = flows.FlowExecutionState{
+			Status:  flows.FlowStatusFailed,
+			Summary: joinSummary,
+			Error:   errSummary,
+			Agents:  records,
+		}
+		if s.diamond != nil {
+			if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, records, s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+	} else {
+		joinSummary = fmt.Sprintf("Generated %d candidate branches (%d passed verification).", len(candidates), passedCount)
+		statePayload = flows.FlowExecutionState{
+			Status:  flows.FlowStatusCompleted,
+			Summary: joinSummary,
+			Agents:  records,
+		}
+		if s.diamond != nil {
+			if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, records, s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+	}
+
+	var joinID uuid.UUID
+	if s.diamond != nil {
+		var joinErr error
+		joinID, joinErr = s.diamond.JoinBranches(ctx, joinSummary, statePayload, joinEdges, s.sink)
+		if joinErr != nil {
+			return flows.StepOutcome{}, joinErr
+		}
+	}
+
+	return flows.StepOutcome{
+		StepID:       directive.StepID,
+		Candidates:   candidates,
+		AgentRecords: records,
+		LeafNodeIDs:  leafIDs,
+		JoinNodeID:   joinID,
+	}, nil
+}
+
+func (s *SandboxStep) prepareAndReviewWorkers(
+	ctx context.Context,
+	chatSession *thinkgraph.ChatAddress,
+	flowID uuid.UUID,
+	space thinkstate.ThinkState,
+	flowContext flows.FlowContext,
+	tasks []flows.SubAgentTask,
+	gatekeeper Gatekeeper,
+) ([]*cognition.ThinkBundle, bool, error) {
+	reader := s.service.WorkbenchReader(chatSession)
+	bundles := make([]*cognition.ThinkBundle, 0, len(tasks))
+
+	for _, task := range tasks {
+		items, buildErr := workspace.ReadFileContext(ctx, reader, task.TargetFiles)
+		if buildErr != nil {
+			return nil, false, buildErr
+		}
+
+		bundle := s.bundleAssembler.AssembleWorkerBundle(
+			ctx,
+			chatSession.ProjectID,
+			space,
+			flowContext.BaseAgentRules,
+			task.ContextDigest,
+			task.Instruction,
+			items,
+		)
+		bundles = append(bundles, &bundle)
+	}
+
+	if gatekeeper == nil {
+		return bundles, true, nil
+	}
+
+	combinedBundle := BuildBundledWorkerThinkBundle(tasks, bundles)
+	turnContext := ProjectTurnContext(chatSession.ProjectID, chatSession.ChatID, flowID, ContextStageWorker, &combinedBundle, thinkgraph.AttentionFocus{})
+	previewTitle := fmt.Sprintf("Sub-Agent Batch Context Preview (%d agent(s))", len(tasks))
+	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &combinedBundle)
+
+	decision := gatekeeper.ReviewContext(turnContext)
+	if !decision.Approved {
+		return nil, false, nil
+	}
+
+	if decision.RetainedFilePaths != nil {
+		retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
+		for _, p := range decision.RetainedFilePaths {
+			retainedPaths[p] = true
+		}
+		for i := range bundles {
+			var prunedWorkbench []cognition.WorkbenchItem
+			for _, item := range bundles[i].Workbench {
+				if retainedPaths[item.Path] {
+					prunedWorkbench = append(prunedWorkbench, item)
+				}
+			}
+			bundles[i].Workbench = prunedWorkbench
+		}
+	}
+
+	return bundles, true, nil
+}

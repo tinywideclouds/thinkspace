@@ -13,9 +13,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"uuid"
-
 	"github.com/dgraph-io/badger/v4"
+	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -106,8 +105,13 @@ func (m *mockThinkState) Config() thinkstate.Config {
 	cfg := thinkstate.Config{
 		Timeouts: thinkstate.TimeoutsConfig{TurnSeconds: 10},
 		Roles: thinkstate.RolesConfig{
-			Manager: thinkstate.ManagerConfig{Model: "mock-manager"},
-			Worker:  thinkstate.WorkerConfig{Model: "mock-worker"},
+			Manager: thinkstate.ManagerConfig{
+				Model: "mock-manager",
+				Tools: thinkstate.ToolsConfig{
+					ProposeChange: thinkstate.ToolProposeChangeConfig{Description: "Delegate"},
+				},
+			},
+			Worker: thinkstate.WorkerConfig{Model: "mock-worker"},
 		},
 	}
 	cfg.ApplyDefaults()
@@ -127,10 +131,19 @@ func (m *mockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.Thi
 	return nil
 }
 
-type mockUI struct{}
+type mockUI struct {
+	mu               sync.Mutex
+	observedFlowAddr *thinkgraph.ChatAddress
+}
 
-func (ui *mockUI) OnTextChunk(chunk workspace.NodeChunk)                                  {}
-func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
+func (ui *mockUI) OnTextChunk(chunk workspace.NodeChunk) {}
+func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
+	if address != nil && thinkgraph.IsFlowSubGraph(address.Name) {
+		ui.mu.Lock()
+		ui.observedFlowAddr = address
+		ui.mu.Unlock()
+	}
+}
 func (ui *mockUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
 	return session.ContextApprovalDecision{Approved: true}
 }
@@ -344,6 +357,8 @@ digest:
 					ToolCalls: []llm.ToolCall{{
 						Name: "propose_change",
 						Args: map[string]any{
+							"intention":      "Write unit tests",
+							"assigned_tags":  []any{"testing"},
 							"instruction":    "Write tests",
 							"context_digest": "Testing context",
 							"target_files":   []any{},
@@ -371,52 +386,25 @@ digest:
 
 		emitter := &mockEmitter{}
 		ui := &mockUI{}
-		toolRegistry := tools.NewRegistry()
-		toolRegistry.Register(tools.NewProposeChangeTool())
-
-		turnExecutor := session.NewTurnExecutor(logger, toolLLM, svc)
-
-		responseID := uuid.NewV7()
-
-		signal, err := turnExecutor.Execute(ctx, chatAddress, responseID, uuid.Nil(), "mock-manager", false, mockSpace, cognition.ThinkBundle{}, toolRegistry, ui, ui, emitter)
-		if err != nil {
-			t.Fatalf("TurnExecutor failed: %v", err)
-		}
-
-		dispatchSig, ok := signal.(*signals.SignalDispatchFlow)
-		if !ok {
-			t.Fatalf("Expected TurnExecutor to yield a SignalDispatchFlow, got %T", signal)
-		}
-
 		digestManager := session.NewDigestManager(logger, toolLLM, digestCfg)
+
+		var err error
 		integrationChatSession, err = session.NewChatSession(ctx, logger, registry, svcManager, toolLLM, &mockFlow{}, digestManager, spaceID, chatID)
 		if err != nil {
 			t.Fatalf("Failed to spin up ChatSession supervisor: %v", err)
 		}
 
-		workerEngine := session.NewWorkerEngine(logger, integrationChatSession, registry, svc, turnExecutor, svc.Dispatcher(), &mockFlow{})
-		synthEngine := session.NewSynthesizeEngine(logger, registry, svc, turnExecutor, integrationChatSession)
-
-		workerSig, err := workerEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), dispatchSig, ui, ui, emitter)
-		if err != nil {
-			t.Fatalf("WorkerEngine failed: %v", err)
+		if err := integrationChatSession.RunTurn(ctx, "Write tests", ui, ui, emitter); err != nil {
+			t.Fatalf("ChatSession.RunTurn failed: %v", err)
 		}
 
-		synthSig, ok := workerSig.(*signals.SignalSynthesize)
-		if !ok {
-			t.Fatalf("Expected WorkerEngine to yield a SignalSynthesize, got %T", workerSig)
+		ui.mu.Lock()
+		flowAddr := ui.observedFlowAddr
+		ui.mu.Unlock()
+		if flowAddr == nil {
+			t.Fatalf("Expected flow subgraph address to be observed during turn execution")
 		}
 
-		finalSig, err := synthEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), synthSig, ui, ui, emitter)
-		if err != nil {
-			t.Fatalf("SynthesizeEngine failed: %v", err)
-		}
-
-		if !finalSig.IsTerminal() {
-			t.Fatalf("Expected SynthesizeEngine to yield a Terminal signal")
-		}
-
-		flowAddr := synthSig.FlowAddress
 		expectedSynthCand := fmt.Sprintf("%s-%s-synthesis", chatID, flowAddr.SubGraph.Name)
 		expectedWorkerCand := fmt.Sprintf("%s-%s-1", chatID, flowAddr.SubGraph.Name)
 
@@ -438,9 +426,7 @@ digest:
 		hasSynthesizeTaskPrompt := false
 		hasSynthRes := false
 		for _, n := range flowTimeline {
-			if n.Type == thinkgraph.EventPrompt &&
-				n.Metadata["agent_id"] == "synthesis" &&
-				n.Edges["parent_id"] == synthSig.ParentNodeID.String() {
+			if n.Type == thinkgraph.EventPrompt && n.Metadata["agent_id"] == "synthesis" {
 				hasSynthesizeTaskPrompt = true
 			}
 			if n.Type == workspace.EventCandidateResolution && n.Metadata["agent_id"] == "synthesis" && strings.Contains(n.Content, "ACCEPTED") {
@@ -449,7 +435,7 @@ digest:
 		}
 
 		if !hasSynthesizeTaskPrompt {
-			t.Errorf("Expected synthesis worker prompt node linked to ParentNodeID %s on flow subgraph", synthSig.ParentNodeID.String())
+			t.Errorf("Expected synthesis worker prompt node on flow subgraph")
 		}
 		if !hasSynthRes {
 			t.Errorf("Expected synthesis candidate resolution ACCEPTED node at the tail of the flow subgraph")

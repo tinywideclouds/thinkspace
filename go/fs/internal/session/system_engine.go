@@ -11,6 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
@@ -21,7 +22,7 @@ type SystemEngine struct {
 	session          *ChatSession
 	registry         *config.Registry
 	workspaceService *workspace.Service
-	broadcaster      *GraphBroadcaster
+	broadcaster      *topology.Broadcaster
 }
 
 func NewSystemEngine(
@@ -35,7 +36,7 @@ func NewSystemEngine(
 		session:          session,
 		registry:         registry,
 		workspaceService: workspaceService,
-		broadcaster:      NewGraphBroadcasterFromService(logger, workspaceService),
+		broadcaster:      topology.NewBroadcasterFromService(logger, workspaceService),
 	}
 }
 

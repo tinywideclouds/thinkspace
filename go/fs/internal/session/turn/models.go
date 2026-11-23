@@ -1,0 +1,130 @@
+package turn
+
+import (
+	"context"
+	"strings"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+type ContextStage int
+
+const (
+	ContextStageUnspecified ContextStage = iota
+	ContextStageManager
+	ContextStageWorker
+)
+
+type TurnContext struct {
+	SpaceID             string
+	ChatID              string
+	ResponseID          uuid.UUID
+	PreviewID           string
+	PreviewMarkdown     string
+	Stage               ContextStage
+	ManagerSystemPrompt string
+	LongTermMemory      []string
+	RecentHistory       []string
+	FileContexts        []FileContext
+	Focus               thinkgraph.AttentionFocus
+}
+
+type FileContext struct {
+	Path       string
+	Level      string
+	TokenCount int
+}
+
+type ContextApprovalDecision struct {
+	Approved               bool
+	RetainedFilePaths      []string
+	RetainedHistoryIndices []int
+}
+
+// EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
+type EventSink interface {
+	OnTextChunk(chunk workspace.NodeChunk)
+	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
+	GetChunkChannel() chan<- workspace.NodeChunk
+}
+
+// Gatekeeper controls blocking human-in-the-loop or policy-driven checkpoints during turn execution.
+type Gatekeeper interface {
+	tools.TransitionGate
+	ReviewContext(turnContext TurnContext) ContextApprovalDecision
+	ChooseNextStep() (flows.FlowStrategy, bool)
+	ReviewCandidate(branch string) (accepted bool, reason string)
+}
+
+type ContextReviewPolicy interface {
+	ShouldReview(policy workspace.ReviewPolicySettings, turnContext TurnContext) bool
+}
+
+// SessionState exposes minimal read/eviction hooks on an active session without coupling steps to ChatSession.
+type SessionState interface {
+	ActiveThinkState() string
+	DigestionHorizon() uuid.UUID
+	ActiveBranch() string
+	WrapPolicyGatekeeper(gatekeeper Gatekeeper) Gatekeeper
+	EvictSubGraph(branch string)
+}
+
+// DigestionTrigger evaluates working memory growth after a manager turn and schedules background digestion.
+type DigestionTrigger interface {
+	EvaluateAndTrigger(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig)
+}
+
+// RunnerFactory constructs a FlowRunner scoped to a child flow subgraph.
+type RunnerFactory func(
+	parentAddress *thinkgraph.ChatAddress,
+	flowAddress *thinkgraph.ChatAddress,
+	tracker *CandidateTracker,
+	diamond *topology.DiamondObserver,
+) *flows.FlowRunner
+
+func leanAgentRecords(records []flows.AgentRecord) []flows.AgentRecord {
+	lean := make([]flows.AgentRecord, len(records))
+	for i, r := range records {
+		lean[i] = flows.AgentRecord{
+			AgentID:     r.AgentID,
+			Passed:      r.Passed,
+			Instruction: r.Instruction,
+		}
+	}
+	return lean
+}
+
+// streamMultiplexer buffers generated text for internal subgraph turns while forwarding
+// persisted graph nodes so subgraph views stay live without leaking raw patches into the chat stream.
+type streamMultiplexer struct {
+	buffer           strings.Builder
+	sink             EventSink
+	streamTextChunks bool
+}
+
+func (m *streamMultiplexer) OnTextChunk(chunk workspace.NodeChunk) {
+	m.buffer.WriteString(chunk.Text)
+	if m.streamTextChunks && m.sink != nil {
+		m.sink.OnTextChunk(chunk)
+	}
+}
+
+func (m *streamMultiplexer) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
+	if m.sink != nil {
+		m.sink.StreamGraphEvent(address, node)
+	}
+}
+
+func (m *streamMultiplexer) GetChunkChannel() chan<- workspace.NodeChunk {
+	if m.sink != nil {
+		return m.sink.GetChunkChannel()
+	}
+	return nil
+}

@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"context"
@@ -69,7 +69,6 @@ func (s *Server) Routes() http.Handler {
 		t.Errorf("expected clean AST source blocks without unified diff '+' prefixes")
 	}
 
-	// Generic ThinkState uses the language-agnostic file snapshot fallback without Go AST headers
 	genericSpace := generic.New(thinkstate.Config{Name: "concept"})
 	genericProjected := ProjectCandidateForSpace(ctx, genericSpace, cand)
 	if strings.Contains(genericProjected, "Declared symbols:") {

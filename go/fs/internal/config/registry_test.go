@@ -6,14 +6,16 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-// mockRegistryThinkSpace is used to verify manual DI injection
 type mockRegistryThinkSpace struct {
 	cfg thinkstate.Config
 }
@@ -34,6 +36,7 @@ func TestRegistry_Methods(t *testing.T) {
 golang:
   type: "thinkstate"
   name: "Golang Environment"
+  default_flow: "plan_and_build"
 concept:
   type: "thinkstate"
   name: "concept"
@@ -45,6 +48,22 @@ fanout:
   refine_prompt: "Refine"
   synthesize_prompt: "Synthesize"
   synthesis_review_prompt: "Summary"
+plan_and_build:
+  type: "flow"
+  driver: "pipeline"
+  name: "Plan and Build"
+  steps:
+    - id: "plan"
+      kind: "llm"
+      prompt: "Draft a plan"
+    - id: "approve"
+      kind: "gate"
+      gate_type: "approval"
+      prompt_from: "plan"
+    - id: "execute"
+      kind: "flow"
+      flow: "fanout"
+      when: "approve.approved"
 digest:
   type: "core"
   name: "Digest Manager"
@@ -57,7 +76,6 @@ digest:
 		t.Fatalf("LoadFS failed: %v", err)
 	}
 
-	// Test Config retrieval
 	spaceCfg, ok := registry.GetConfig("golang")
 	if !ok {
 		t.Fatalf("GetConfig: Expected to find 'golang'")
@@ -65,14 +83,15 @@ digest:
 	if spaceCfg.Name != "Golang Environment" {
 		t.Errorf("GetConfig: Expected Name 'Golang Environment', got %q", spaceCfg.Name)
 	}
+	if spaceCfg.DefaultFlow != "plan_and_build" {
+		t.Errorf("GetConfig: Expected DefaultFlow 'plan_and_build', got %q", spaceCfg.DefaultFlow)
+	}
 
-	// Test ThinkState instantiation mapping
 	_, ok = registry.GetThinkState("concept")
 	if !ok {
 		t.Errorf("GetThinkState: Expected to find 'concept' think state instantiated")
 	}
 
-	// Test Flow decoding
 	flowCfg, err := registry.GetFanOutConfig()
 	if err != nil {
 		t.Fatalf("GetFanOutConfig failed: %v", err)
@@ -81,7 +100,30 @@ digest:
 		t.Errorf("Expected flow name 'Parallel FanOut', got %q", flowCfg.Name)
 	}
 
-	// Test Core decoding
+	// Resolve built-in Go flow ("fanout") and YAML pipeline flow ("plan_and_build")
+	fanoutFlow, err := registry.ResolveFlow("fanout")
+	if err != nil || fanoutFlow.Name() != "FanOutFlow" {
+		t.Fatalf("expected ResolveFlow('fanout') to return FanOutFlow, got %v (err=%v)", fanoutFlow, err)
+	}
+
+	pipelineFlow, err := registry.ResolveFlow("plan_and_build")
+	if err != nil || pipelineFlow.Name() != "Plan and Build" {
+		t.Fatalf("expected ResolveFlow('plan_and_build') to return PipelineFlow 'Plan and Build', got %v (err=%v)", pipelineFlow, err)
+	}
+
+	// Verify PipelineFlow resolves its nested `flow: fanout` step via Registry.ResolveFlow
+	approved := true
+	subDir := pipelineFlow.Next(flows.FlowState{
+		CompletedSteps: map[string]bool{"plan": true, "approve": true},
+		PlanApproved:   &approved,
+		StepOutputs: map[string]flows.StepResult{
+			"approve": {Approved: true},
+		},
+	})
+	if subDir.Action != flows.ActionSubFlow || subDir.SubFlow == nil || subDir.SubFlow.Name() != "FanOutFlow" {
+		t.Errorf("expected PipelineFlow to resolve nested FanOutFlow via registry, got %+v", subDir)
+	}
+
 	type mockConfig struct {
 		Name string `yaml:"name"`
 	}
@@ -91,6 +133,55 @@ digest:
 	}
 	if coreCfg.Name != "Digest Manager" {
 		t.Errorf("Expected core name 'Digest Manager', got %q", coreCfg.Name)
+	}
+}
+
+type customDriverFlow struct {
+	label string
+}
+
+func (f *customDriverFlow) Name() string  { return f.label }
+func (f *customDriverFlow) MaxSteps() int { return 1 }
+func (f *customDriverFlow) Next(state flows.FlowState) flows.FlowDirective {
+	return flows.FlowDirective{Action: flows.ActionFinish}
+}
+
+func TestRegistry_RegisterFlowFactoryAndInstance(t *testing.T) {
+	registry := config.NewRegistry()
+	registry.RegisterFlowFactory("custom_driver", func(node yaml.Node, _ flows.FlowResolver) (flows.Flow, error) {
+		var raw struct {
+			Label string `yaml:"label"`
+		}
+		if err := node.Decode(&raw); err != nil {
+			return nil, err
+		}
+		return &customDriverFlow{label: raw.Label}, nil
+	})
+
+	err := registry.LoadFS(fstest.MapFS{
+		"custom.yaml": &fstest.MapFile{
+			Data: []byte(`
+my_custom_flow:
+  type: "flow"
+  driver: "custom_driver"
+  label: "Custom Driver Instance"
+`),
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("LoadFS failed: %v", err)
+	}
+
+	resolved, err := registry.ResolveFlow("my_custom_flow")
+	if err != nil || resolved.Name() != "Custom Driver Instance" {
+		t.Fatalf("expected custom flow factory output, got %v (err=%v)", resolved, err)
+	}
+
+	direct := &customDriverFlow{label: "Direct Flow"}
+	registry.RegisterFlow("direct_flow", direct)
+	resolvedDirect, err := registry.ResolveFlow("direct_flow")
+	if err != nil || resolvedDirect != direct {
+		t.Fatalf("expected directly registered flow, got %v (err=%v)", resolvedDirect, err)
 	}
 }
 
@@ -143,11 +234,9 @@ func TestRegistry_ManualRegistration(t *testing.T) {
 	cfg := thinkstate.Config{Name: "Mock Domain"}
 	mockSpace := &mockRegistryThinkSpace{cfg: cfg}
 
-	// Explicitly register the think state and config (used in tests)
 	registry.RegisterThinkState("mock-domain", mockSpace)
 	registry.RegisterConfig("mock-domain", cfg)
 
-	// Verify ThinkState Injection
 	retrievedSpace, ok := registry.GetThinkState("mock-domain")
 	if !ok {
 		t.Fatalf("Expected to find manually registered think state")
@@ -156,7 +245,6 @@ func TestRegistry_ManualRegistration(t *testing.T) {
 		t.Errorf("Expected think state name 'Mock Domain', got '%s'", retrievedSpace.Config().Name)
 	}
 
-	// Verify Config Injection
 	retrievedCfg, ok := registry.GetConfig("mock-domain")
 	if !ok {
 		t.Fatalf("Expected to find manually registered config")

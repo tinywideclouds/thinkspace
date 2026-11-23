@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
@@ -21,9 +23,14 @@ import (
 // ThinkStateFactory instantiates a concrete thinkstate.ThinkState from its parsed YAML Config.
 type ThinkStateFactory func(cfg thinkstate.Config) thinkstate.ThinkState
 
+// FlowFactory instantiates a concrete flows.Flow from its raw YAML node and a child flow resolver.
+type FlowFactory func(node yaml.Node, resolver flows.FlowResolver) (flows.Flow, error)
+
 type Registry struct {
 	mu                          sync.RWMutex
 	factories                   map[string]ThinkStateFactory
+	flowFactories               map[string]FlowFactory
+	flowInstances               map[string]flows.Flow
 	thinkStates                 map[string]thinkstate.ThinkState
 	configs                     map[string]thinkstate.Config
 	flows                       map[string]yaml.Node
@@ -33,14 +40,38 @@ type Registry struct {
 
 func NewRegistry() *Registry {
 	r := &Registry{
-		factories:   make(map[string]ThinkStateFactory),
-		thinkStates: make(map[string]thinkstate.ThinkState),
-		configs:     make(map[string]thinkstate.Config),
-		flows:       make(map[string]yaml.Node),
-		core:        make(map[string]yaml.Node),
+		factories:     make(map[string]ThinkStateFactory),
+		flowFactories: make(map[string]FlowFactory),
+		flowInstances: make(map[string]flows.Flow),
+		thinkStates:   make(map[string]thinkstate.ThinkState),
+		configs:       make(map[string]thinkstate.Config),
+		flows:         make(map[string]yaml.Node),
+		core:          make(map[string]yaml.Node),
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
 	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
+
+	r.flowFactories["fanout"] = func(node yaml.Node, _ flows.FlowResolver) (flows.Flow, error) {
+		var cfg flows.FanOutConfig
+		if err := node.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("decoding fanout flow config: %w", err)
+		}
+		return flows.NewFanOutFlow(slog.Default(), cfg), nil
+	}
+	r.flowFactories["research"] = func(node yaml.Node, _ flows.FlowResolver) (flows.Flow, error) {
+		var cfg flows.ResearchConfig
+		if err := node.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("decoding research flow config: %w", err)
+		}
+		return flows.NewResearchFlow(slog.Default(), cfg), nil
+	}
+	r.flowFactories["pipeline"] = func(node yaml.Node, resolver flows.FlowResolver) (flows.Flow, error) {
+		var cfg flows.PipelineConfig
+		if err := node.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("decoding pipeline flow config: %w", err)
+		}
+		return flows.NewPipelineFlow(slog.Default(), cfg, resolver), nil
+	}
 	return r
 }
 
@@ -54,6 +85,66 @@ func (r *Registry) RegisterThinkStateFactory(driver string, factory ThinkStateFa
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.factories[key] = factory
+}
+
+// RegisterFlowFactory registers a constructor for a Flow driver name (such as "fanout",
+// "research", or "pipeline") so YAML flow definitions can declare `driver: <name>`.
+func (r *Registry) RegisterFlowFactory(driver string, factory FlowFactory) {
+	key := strings.ToLower(strings.TrimSpace(driver))
+	if key == "" || factory == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flowFactories[key] = factory
+}
+
+// RegisterFlow registers a pre-built flows.Flow instance by name (useful for programmatic flows or tests).
+func (r *Registry) RegisterFlow(id string, flow flows.Flow) {
+	key := strings.TrimSpace(id)
+	if key == "" || flow == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flowInstances[key] = flow
+}
+
+// ResolveFlow resolves a flow by ID from either explicitly registered instances or loaded YAML
+// definitions instantiated via their registered FlowFactory driver.
+func (r *Registry) ResolveFlow(id string) (flows.Flow, error) {
+	key := strings.TrimSpace(id)
+	if key == "" {
+		return nil, fmt.Errorf("flow id cannot be empty")
+	}
+
+	r.mu.RLock()
+	if inst, ok := r.flowInstances[key]; ok {
+		r.mu.RUnlock()
+		return inst, nil
+	}
+	node, ok := r.flows[key]
+	if !ok {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf("flow configuration not found: %s", key)
+	}
+
+	var header ConfigHeader
+	if err := node.Decode(&header); err != nil {
+		r.mu.RUnlock()
+		return nil, fmt.Errorf("decoding flow header for %q: %w", key, err)
+	}
+	driver := strings.ToLower(strings.TrimSpace(header.Driver))
+	if driver == "" {
+		driver = strings.ToLower(key)
+	}
+	factory, hasFactory := r.flowFactories[driver]
+	r.mu.RUnlock()
+
+	if !hasFactory {
+		return nil, fmt.Errorf("no FlowFactory registered for driver %q (flow %q)", driver, key)
+	}
+	return factory(node, r.ResolveFlow)
 }
 
 func (r *Registry) LoadDirectory(dir string) error {
@@ -76,7 +167,6 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 			continue
 		}
 
-		// io/fs requires forward slashes on all platforms
 		filePath := path.Join(dir, entry.Name())
 		data, err := fs.ReadFile(fsys, filePath)
 		if err != nil {
@@ -117,19 +207,17 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 	return errors.Join(loadErrs...)
 }
 
-// thinkStatesSummaries builds the markdown summary string exactly once.
-// Caller MUST hold r.mu (Write Lock).
 func (r *Registry) thinkStatesSummaries() {
 	var keys []string
 	for k := range r.configs {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys) // Ensure deterministic output
+	sort.Strings(keys)
 
 	var summaryBuilder strings.Builder
 	for _, k := range keys {
 		if k == "intake" {
-			continue // Do not present intake as a transition target to itself
+			continue
 		}
 
 		cfg := r.configs[k]

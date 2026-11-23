@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -24,7 +25,7 @@ type TurnExecutor struct {
 	logger           *slog.Logger
 	modelClient      llm.ModelClient
 	workspaceService *workspace.Service
-	broadcaster      *GraphBroadcaster
+	broadcaster      *topology.Broadcaster
 }
 
 func NewTurnExecutor(
@@ -36,7 +37,7 @@ func NewTurnExecutor(
 		logger:           logger,
 		modelClient:      modelClient,
 		workspaceService: wsService,
-		broadcaster:      NewGraphBroadcasterFromService(logger, wsService),
+		broadcaster:      topology.NewBroadcasterFromService(logger, wsService),
 	}
 }
 

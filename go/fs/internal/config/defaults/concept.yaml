@@ -3,6 +3,7 @@ concept:
   type: "thinkstate"
   driver: "concept"
   name: "concept"
+  default_flow: "fanout"
   system_prompt: |
     You are operating within an automated Concept and Ideation ThinkSpace.
     - Focus: System architecture, creative drafting, and knowledge synthesis.

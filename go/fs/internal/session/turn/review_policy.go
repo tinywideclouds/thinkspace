@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
@@ -35,7 +35,6 @@ func (policy *TokenThresholdPolicy) estimateTokens(turnContext TurnContext, incl
 		totalCharacters += len(history)
 	}
 
-	// Heuristic approximation: 1 token ~= 4 characters for raw text
 	estimatedTextTokens := totalCharacters / 4
 
 	fileTokens := 0

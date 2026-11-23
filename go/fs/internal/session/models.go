@@ -1,72 +1,94 @@
 package session
 
 import (
-	"context"
+	"log/slog"
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-type ContextStage int
+type ContextStage = turn.ContextStage
 
 const (
-	ContextStageUnspecified ContextStage = iota
-	ContextStageManager
-	ContextStageWorker
+	ContextStageUnspecified = turn.ContextStageUnspecified
+	ContextStageManager     = turn.ContextStageManager
+	ContextStageWorker      = turn.ContextStageWorker
 )
 
-type TurnContext struct {
-	SpaceID             string
-	ChatID              string
-	ResponseID          uuid.UUID
-	PreviewID           string
-	PreviewMarkdown     string
-	Stage               ContextStage
-	ManagerSystemPrompt string
-	LongTermMemory      []string
-	RecentHistory       []string
-	FileContexts        []FileContext
-	Focus               thinkgraph.AttentionFocus
+type TurnContext = turn.TurnContext
+type FileContext = turn.FileContext
+type ContextApprovalDecision = turn.ContextApprovalDecision
+type EventSink = turn.EventSink
+type Gatekeeper = turn.Gatekeeper
+type ContextReviewPolicy = turn.ContextReviewPolicy
+type PolicyGatekeeper = turn.PolicyGatekeeper
+type TokenThresholdPolicy = turn.TokenThresholdPolicy
+type TurnExecutor = turn.TurnExecutor
+type BundleAssembler = turn.BundleAssembler
+type SubAgentRunner = turn.SubAgentRunner
+type SubAgentRunRequest = turn.SubAgentRunRequest
+type SubAgentResult = turn.SubAgentResult
+type CandidateTracker = turn.CandidateTracker
+
+func NewPolicyGatekeeper(
+	logger *slog.Logger,
+	workspaceManager *workspace.ServiceManager,
+	workspaceService *workspace.Service,
+	managerPolicy ContextReviewPolicy,
+	workerPolicy ContextReviewPolicy,
+	next Gatekeeper,
+) *PolicyGatekeeper {
+	return turn.NewPolicyGatekeeper(logger, workspaceManager, workspaceService, managerPolicy, workerPolicy, next)
 }
 
-type FileContext struct {
-	Path       string
-	Level      string
-	TokenCount int
+func NewTokenThresholdPolicy() *TokenThresholdPolicy {
+	return turn.NewTokenThresholdPolicy()
 }
 
-type ContextApprovalDecision struct {
-	Approved               bool
-	RetainedFilePaths      []string
-	RetainedHistoryIndices []int
+func NewTurnExecutor(logger *slog.Logger, modelClient llm.ModelClient, wsService *workspace.Service) *TurnExecutor {
+	return turn.NewTurnExecutor(logger, modelClient, wsService)
 }
 
-// EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
-type EventSink interface {
-	OnTextChunk(chunk workspace.NodeChunk)
-	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
-	GetChunkChannel() chan<- workspace.NodeChunk
+func NewBundleAssembler(
+	logger *slog.Logger,
+	graphRepo thinkgraph.GraphRepository,
+	projecter *thinkgraph.ContextProjecter,
+	registry *config.Registry,
+	workspaceRoot string,
+) *BundleAssembler {
+	return turn.NewBundleAssembler(logger, graphRepo, projecter, registry, workspaceRoot)
 }
 
-// Gatekeeper controls blocking human-in-the-loop or policy-driven checkpoints during turn execution.
-type Gatekeeper interface {
-	tools.TransitionGate
-	ReviewContext(turnContext TurnContext) ContextApprovalDecision
-	ChooseNextStep() (flows.FlowStrategy, bool)
-	ReviewCandidate(branch string) (accepted bool, reason string)
+func NewSubAgentRunner(
+	logger *slog.Logger,
+	service *workspace.Service,
+	turnExecutor *TurnExecutor,
+	bundleAssembler *BundleAssembler,
+	broadcaster *topology.Broadcaster,
+) *SubAgentRunner {
+	return turn.NewSubAgentRunner(logger, service, turnExecutor, bundleAssembler, broadcaster)
 }
 
-type ContextReviewPolicy interface {
-	ShouldReview(policy workspace.ReviewPolicySettings, turnContext TurnContext) bool
+func NewCandidateTracker(service *workspace.Service, chatAddress *thinkgraph.ChatAddress) *CandidateTracker {
+	return turn.NewCandidateTracker(service, chatAddress)
 }
 
-// TurnEngine represents a polymorphic execution block orchestrated by the ChatSession.
-type TurnEngine interface {
-	Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error)
+func ProjectTurnContext(spaceID, chatID string, responseID uuid.UUID, stage ContextStage, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus) TurnContext {
+	return turn.ProjectTurnContext(spaceID, chatID, responseID, stage, bundle, focus)
+}
+
+func BuildBundledWorkerThinkBundle(tasks []flows.SubAgentTask, bundles []*cognition.ThinkBundle) cognition.ThinkBundle {
+	return turn.BuildBundledWorkerThinkBundle(tasks, bundles)
+}
+
+func FormatBundlePreviewMarkdown(title string, bundle *cognition.ThinkBundle) string {
+	return turn.FormatBundlePreviewMarkdown(title, bundle)
 }

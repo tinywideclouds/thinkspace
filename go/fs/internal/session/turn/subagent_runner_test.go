@@ -1,4 +1,4 @@
-package session_test
+package turn_test
 
 import (
 	"context"
@@ -18,9 +18,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -29,10 +29,108 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
+type srMockModelClient struct {
+	responses []llm.StreamChunk
+}
+
+func (c *srMockModelClient) GenerateContentStream(
+	ctx context.Context,
+	model string,
+	bundle cognition.ThinkBundle,
+	registry *tools.Registry,
+	config thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	return func(yield func(llm.StreamChunk, error) bool) {
+		for _, resp := range c.responses {
+			if !yield(resp, nil) {
+				return
+			}
+		}
+	}
+}
+
+type srMockSandbox struct {
+	candidateID string
+	delivered   bool
+}
+
+func (m *srMockSandbox) ResolvePath(path string) string                                { return path }
+func (m *srMockSandbox) WriteFile(ctx context.Context, path string, data []byte) error { return nil }
+func (m *srMockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	return []byte("mock file content"), nil
+}
+func (m *srMockSandbox) ExecuteCommand(ctx context.Context, cmd string, args ...string) (string, error) {
+	return "", nil
+}
+func (m *srMockSandbox) ApplyDraft(ctx context.Context, message string) error { return nil }
+func (m *srMockSandbox) DeliverForReview(ctx context.Context) error           { m.delivered = true; return nil }
+func (m *srMockSandbox) TearDown(ctx context.Context) error                   { return nil }
+
+type srMockChatEngine struct {
+	mu      sync.Mutex
+	sandbox *srMockSandbox
+}
+
+func (m *srMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *srMockChatEngine) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
+	return "", nil
+}
+func (m *srMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
+	return nil
+}
+func (m *srMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
+	return "+ mock diff", nil
+}
+func (m *srMockChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
+	return nil
+}
+func (m *srMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
+	return nil
+}
+func (m *srMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sandbox = &srMockSandbox{candidateID: candidateID}
+	return m.sandbox, nil
+}
+
+type srMockPatcher struct{}
+
+func (p *srMockPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+	return nil
+}
+func (p *srMockPatcher) SystemInstructions() string { return "" }
+
+type srMockThinkSpace struct {
+	errsToReturn []error
+	verifyCalls  int
+}
+
+func (m *srMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
+func (m *srMockThinkSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
+func (m *srMockThinkSpace) Patcher() workspace.Patcher                             { return &srMockPatcher{} }
+func (m *srMockThinkSpace) Verifier() thinkstate.Verifier                          { return m }
+func (m *srMockThinkSpace) Verify(ctx context.Context, runner workspace.CommandRunner) error {
+	if m.verifyCalls < len(m.errsToReturn) {
+		err := m.errsToReturn[m.verifyCalls]
+		m.verifyCalls++
+		return err
+	}
+	m.verifyCalls++
+	return nil
+}
+func (m *srMockThinkSpace) Mapbook() thinkstate.Mapbook { return m }
+func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
+}
+func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+	return nil
+}
+
 func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	engine := &weMockChatEngine{}
+	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
@@ -42,7 +140,7 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	emitter := &weMockEmitter{}
+	emitter := &teTestEmitter{}
 	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
@@ -68,25 +166,23 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 		},
 	}
 
-	mockSpace := &weMockThinkSpace{
+	mockSpace := &srMockThinkSpace{
 		errsToReturn: []error{errors.New("syntax error on attempt 1")},
 	}
-	modelClient := &weMockModelClient{
+	modelClient := &srMockModelClient{
 		responses: []llm.StreamChunk{
 			{Text: "attempt 1 output"},
 			{Text: "attempt 2 output"},
 		},
 	}
 
-	turnExecutor := session.NewTurnExecutor(logger, modelClient, service)
-	runner := session.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
-	scope := session.NewFlowScope(logger, service, nil, chatAddr, flowAddr, flowID)
-	ui := &weMockUI{}
+	turnExecutor := turn.NewTurnExecutor(logger, modelClient, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
+	ui := &teTestUI{}
 
-	res := runner.Run(ctx, session.SubAgentRunRequest{
+	res := runner.Run(ctx, turn.SubAgentRunRequest{
 		ChatSession: chatAddr,
 		FlowAddress: flowAddr,
-		Scope:       scope,
 		Space:       mockSpace,
 		FlowContext: flows.FlowContext{
 			FlowID:         "flow-" + flowID.String(),
@@ -118,9 +214,6 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	}
 	if res.Candidate.BranchRef() != "candidate/"+expectedBareID {
 		t.Errorf("expected BranchRef %q, got %q", "candidate/"+expectedBareID, res.Candidate.BranchRef())
-	}
-	if len(scope.Candidates()) != 1 || scope.Candidates()[0].ID != expectedBareID {
-		t.Errorf("expected candidate to be registered in FlowScope")
 	}
 	if !engine.sandbox.delivered {
 		t.Errorf("expected candidate sandbox to be delivered for review")
@@ -178,7 +271,7 @@ func (s *realPatchingSpace) EnrichBundle(ctx context.Context, bundle *cognition.
 func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	engine := &weMockChatEngine{}
+	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
@@ -227,18 +320,17 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 		patcher: golang.NewGoASTPatcher("", false),
 	}
 
-	// Simulate gemini-4-hydrogen response with an invalid "\ " JSON escape
 	client := &modelCapturingClient{
 		responses: []llm.StreamChunk{
 			{Text: `{"thought":"Writing server","patches":[{"file":"src/main.go","action":"full_replace","code":"package main\n// comment\ with space\nfunc main() {}"}]}`},
 		},
 	}
 
-	turnExecutor := session.NewTurnExecutor(logger, client, service)
-	runner := session.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
-	ui := &weMockUI{}
+	turnExecutor := turn.NewTurnExecutor(logger, client, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
+	ui := &teTestUI{}
 
-	res := runner.Run(ctx, session.SubAgentRunRequest{
+	res := runner.Run(ctx, turn.SubAgentRunRequest{
 		ChatSession: chatAddr,
 		FlowAddress: flowAddr,
 		Space:       space,
@@ -310,7 +402,7 @@ func (s *recordingCandidateSandbox) TearDown(ctx context.Context) error { return
 func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	engine := &weMockChatEngine{}
+	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
@@ -345,7 +437,6 @@ func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 		},
 	}
 
-	// Configure golang ThinkState with ast_json as default, overridden to search_replace for "custom-sr-worker"
 	cfg := thinkstate.Config{
 		Name: "golang",
 		Options: map[string]any{
@@ -380,10 +471,10 @@ func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 		},
 	}
 
-	turnExecutor := session.NewTurnExecutor(logger, client, service)
-	runner := session.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
+	turnExecutor := turn.NewTurnExecutor(logger, client, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
 
-	res := runner.Run(ctx, session.SubAgentRunRequest{
+	res := runner.Run(ctx, turn.SubAgentRunRequest{
 		ChatSession:     chatAddr,
 		FlowAddress:     flowAddr,
 		Space:           space,
@@ -435,20 +526,20 @@ func (m *concurrentSafeChatEngine) InitChat(ctx context.Context, chatID string) 
 func (m *concurrentSafeChatEngine) Snapshot(ctx context.Context, chatID string, msg string) (string, error) {
 	return "", nil
 }
-func (m *concurrentSafeChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+func (m *concurrentSafeChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
 	return nil
 }
-func (m *concurrentSafeChatEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
+func (m *concurrentSafeChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
 	return "+ concurrent diff", nil
 }
-func (m *concurrentSafeChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *concurrentSafeChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
 }
-func (m *concurrentSafeChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *concurrentSafeChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
 }
-func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
-	return &weMockSandbox{candidateID: candidateID}, nil
+func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+	return &srMockSandbox{candidateID: candidateID}, nil
 }
 
 type threadSafeEmitter struct {
@@ -501,24 +592,22 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 		},
 	}
 
-	turnExecutor := session.NewTurnExecutor(logger, &concurrentSafeModelClient{}, service)
-	runner := session.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
-	scope := session.NewFlowScope(logger, service, nil, chatAddr, flowAddr, flowID)
+	turnExecutor := turn.NewTurnExecutor(logger, &concurrentSafeModelClient{}, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
 
 	const numAgents = 4
 	var wg sync.WaitGroup
-	results := make([]session.SubAgentResult, numAgents)
+	results := make([]turn.SubAgentResult, numAgents)
 
 	for i := 0; i < numAgents; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			agentEmitter := &threadSafeEmitter{}
-			results[idx] = runner.Run(ctx, session.SubAgentRunRequest{
+			results[idx] = runner.Run(ctx, turn.SubAgentRunRequest{
 				ChatSession: chatAddr,
 				FlowAddress: flowAddr,
-				Scope:       scope,
-				Space:       &weMockThinkSpace{},
+				Space:       &srMockThinkSpace{},
 				FlowContext: flows.FlowContext{
 					FlowID:         "flow-" + flowID.String(),
 					SpaceID:        "golang",
@@ -543,8 +632,9 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 		if !res.Passed {
 			t.Errorf("agent %d expected to pass", i+1)
 		}
-	}
-	if len(scope.Candidates()) != numAgents {
-		t.Errorf("expected all %d concurrent candidates registered in FlowScope, got %d", numAgents, len(scope.Candidates()))
+		wantID := fmt.Sprintf("chat-race-flow-%s-agent-%d", flowID.String(), i+1)
+		if res.CandidateID != wantID {
+			t.Errorf("agent %d expected CandidateID %q, got %q", i+1, wantID, res.CandidateID)
+		}
 	}
 }

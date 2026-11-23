@@ -1,0 +1,337 @@
+package flows
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"strings"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+)
+
+// ExecutionContext carries the graph coordinates, current FlowState snapshot, and observability hooks
+// for a FlowRunner execution without coupling flows to concrete storage or transport types.
+type ExecutionContext struct {
+	ParentAddress       *thinkgraph.ChatAddress
+	FlowAddress         *thinkgraph.ChatAddress
+	TurnID              uuid.UUID
+	CatalystID          uuid.UUID
+	FlowContext         FlowContext
+	State               FlowState
+	Emitter             telemetry.Emitter
+	EmitLifecycle       bool
+	DeferLifecycleStart bool
+}
+
+// StepExecutor executes a single primitive FlowDirective action.
+type StepExecutor interface {
+	Action() FlowAction
+	Execute(ctx context.Context, execCtx *ExecutionContext, directive FlowDirective) (StepOutcome, error)
+}
+
+// TopologyObserver receives graph-projection lifecycle callbacks as FlowRunner advances through steps.
+type TopologyObserver interface {
+	OnFlowStarted(ctx context.Context, execCtx *ExecutionContext) error
+	OnStepCompleted(ctx context.Context, execCtx *ExecutionContext, directive FlowDirective, outcome StepOutcome) error
+	OnFlowCompleted(ctx context.Context, execCtx *ExecutionContext, summary string) error
+	OnFlowFailed(ctx context.Context, execCtx *ExecutionContext, summary string, errTrace string) error
+}
+
+// NoOpTopologyObserver is a safe default TopologyObserver that performs no graph projection.
+type NoOpTopologyObserver struct{}
+
+func (NoOpTopologyObserver) OnFlowStarted(ctx context.Context, execCtx *ExecutionContext) error {
+	return nil
+}
+func (NoOpTopologyObserver) OnStepCompleted(ctx context.Context, execCtx *ExecutionContext, directive FlowDirective, outcome StepOutcome) error {
+	return nil
+}
+func (NoOpTopologyObserver) OnFlowCompleted(ctx context.Context, execCtx *ExecutionContext, summary string) error {
+	return nil
+}
+func (NoOpTopologyObserver) OnFlowFailed(ctx context.Context, execCtx *ExecutionContext, summary string, errTrace string) error {
+	return nil
+}
+
+// FlowRunResult summarizes the terminal outcome and final FlowState of a FlowRunner execution.
+type FlowRunResult struct {
+	State   FlowState
+	Summary string
+	Steps   int
+}
+
+// FlowRunner is a stateless reducer interpreter that drives any Flow (hardened Go state machine
+// or declarative YAML pipeline) by dispatching FlowDirectives to registered StepExecutors.
+type FlowRunner struct {
+	logger    *slog.Logger
+	executors map[FlowAction]StepExecutor
+	observer  TopologyObserver
+}
+
+func NewFlowRunner(logger *slog.Logger, observer TopologyObserver, executors ...StepExecutor) *FlowRunner {
+	if observer == nil {
+		observer = NoOpTopologyObserver{}
+	}
+	reg := make(map[FlowAction]StepExecutor, len(executors))
+	for _, ex := range executors {
+		if ex != nil {
+			reg[ex.Action()] = ex
+		}
+	}
+	return &FlowRunner{
+		logger:    logger,
+		executors: reg,
+		observer:  observer,
+	}
+}
+
+func (r *FlowRunner) RegisterExecutor(executor StepExecutor) {
+	if r == nil || executor == nil {
+		return
+	}
+	if r.executors == nil {
+		r.executors = make(map[FlowAction]StepExecutor)
+	}
+	r.executors[executor.Action()] = executor
+}
+
+func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionContext, initialState FlowState) (FlowRunResult, error) {
+	if flow == nil {
+		return FlowRunResult{State: initialState}, fmt.Errorf("flow is nil")
+	}
+	if execCtx == nil {
+		execCtx = &ExecutionContext{}
+	}
+
+	state := cloneFlowState(initialState)
+	maxSteps := flow.MaxSteps()
+	if maxSteps <= 0 {
+		maxSteps = 15
+	}
+
+	if execCtx.EmitLifecycle && !execCtx.DeferLifecycleStart {
+		if err := r.observer.OnFlowStarted(ctx, execCtx); err != nil {
+			return FlowRunResult{State: state}, fmt.Errorf("starting flow %q: %w", flow.Name(), err)
+		}
+	}
+
+	for step := 0; step < maxSteps; step++ {
+		if err := ctx.Err(); err != nil {
+			if execCtx.EmitLifecycle {
+				_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow cancelled.", err.Error())
+			}
+			return FlowRunResult{State: state, Steps: step}, err
+		}
+
+		directive := flow.Next(state)
+
+		switch directive.Action {
+		case ActionFinish:
+			summary := strings.TrimSpace(directive.Summary)
+			if summary == "" && state.LastStep != nil {
+				summary = state.LastStep.Text
+			}
+			if execCtx.EmitLifecycle && !state.Aborted {
+				if err := r.observer.OnFlowCompleted(ctx, execCtx, summary); err != nil {
+					return FlowRunResult{State: state, Summary: summary, Steps: step}, err
+				}
+			}
+			return FlowRunResult{
+				State:   state,
+				Summary: summary,
+				Steps:   step,
+			}, nil
+
+		case ActionError:
+			flowErr := directive.Error
+			if flowErr == nil {
+				flowErr = fmt.Errorf("flow %q yielded ActionError without an error value", flow.Name())
+			}
+			if execCtx.EmitLifecycle {
+				_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow terminated with error.", flowErr.Error())
+			}
+			return FlowRunResult{State: state, Steps: step}, flowErr
+
+		case ActionSubFlow:
+			if _, hasCustom := r.executors[ActionSubFlow]; !hasCustom {
+				if directive.SubFlow == nil {
+					err := fmt.Errorf("flow %q yielded ActionSubFlow with nil SubFlow", flow.Name())
+					if execCtx.EmitLifecycle {
+						_ = r.observer.OnFlowFailed(ctx, execCtx, "Sub-flow configuration error.", err.Error())
+					}
+					return FlowRunResult{State: state, Steps: step}, err
+				}
+
+				subState := state
+				if directive.SubFlowState != nil {
+					subState = *directive.SubFlowState
+				}
+				subExec := *execCtx
+				subExec.EmitLifecycle = false
+
+				subRes, err := r.Run(ctx, directive.SubFlow, &subExec, subState)
+				if err != nil {
+					if execCtx.EmitLifecycle {
+						_ = r.observer.OnFlowFailed(ctx, execCtx, "Sub-flow execution failed.", err.Error())
+					}
+					return FlowRunResult{State: state, Steps: step}, err
+				}
+
+				outcome := StepOutcome{
+					StepID:       directive.StepID,
+					Text:         subRes.Summary,
+					Candidates:   subRes.State.Candidates,
+					AgentRecords: subRes.State.AgentRecords,
+					JoinNodeID:   subRes.State.LastJoinNodeID,
+					OptionsID:    subRes.State.LastOptionsNodeID,
+					Strategy:     subRes.State.UserStrategy,
+					AutoAccept:   subRes.State.AutoAccept,
+					Approved:     subRes.State.PlanApproved,
+					Reason:       subRes.State.ApprovalReason,
+					Synthesized:  subRes.State.Synthesized,
+					Resolved:     subRes.State.ResolutionDone,
+					Aborted:      subRes.State.Aborted,
+				}
+				foldStepOutcome(&state, directive, outcome)
+				if err := r.observer.OnStepCompleted(ctx, execCtx, directive, outcome); err != nil {
+					return FlowRunResult{State: state, Steps: step + 1}, err
+				}
+				if outcome.Aborted {
+					return FlowRunResult{State: state, Summary: outcome.Text, Steps: step + 1}, nil
+				}
+				continue
+			}
+		}
+
+		executor, exists := r.executors[directive.Action]
+		if !exists {
+			err := fmt.Errorf("no StepExecutor registered for flow action %q", directive.Action)
+			if execCtx.EmitLifecycle {
+				_ = r.observer.OnFlowFailed(ctx, execCtx, "Missing step executor.", err.Error())
+			}
+			return FlowRunResult{State: state, Steps: step}, err
+		}
+
+		execCtx.State = state
+		outcome, err := executor.Execute(ctx, execCtx, directive)
+		if err != nil {
+			if execCtx.EmitLifecycle {
+				_ = r.observer.OnFlowFailed(ctx, execCtx, "Step execution failed.", err.Error())
+			}
+			return FlowRunResult{State: state, Steps: step}, err
+		}
+
+		foldStepOutcome(&state, directive, outcome)
+		if err := r.observer.OnStepCompleted(ctx, execCtx, directive, outcome); err != nil {
+			return FlowRunResult{State: state, Steps: step + 1}, err
+		}
+		if outcome.Aborted {
+			return FlowRunResult{State: state, Summary: outcome.Text, Steps: step + 1}, nil
+		}
+	}
+
+	limitErr := fmt.Errorf("flow %q exceeded its maximum execution limit of %d steps without resolving", flow.Name(), maxSteps)
+	if execCtx.EmitLifecycle {
+		_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow step limit exceeded.", limitErr.Error())
+	}
+	return FlowRunResult{State: state, Steps: maxSteps}, limitErr
+}
+
+func cloneFlowState(in FlowState) FlowState {
+	out := in
+	if in.StepOutputs != nil {
+		out.StepOutputs = maps.Clone(in.StepOutputs)
+	} else {
+		out.StepOutputs = make(map[string]StepResult)
+	}
+	if in.CompletedSteps != nil {
+		out.CompletedSteps = maps.Clone(in.CompletedSteps)
+	} else {
+		out.CompletedSteps = make(map[string]bool)
+	}
+	if in.InitialTasks != nil {
+		out.InitialTasks = append([]SubAgentTask(nil), in.InitialTasks...)
+	}
+	if in.Candidates != nil {
+		out.Candidates = append([]Candidate(nil), in.Candidates...)
+	}
+	if in.AgentRecords != nil {
+		out.AgentRecords = append([]AgentRecord(nil), in.AgentRecords...)
+	}
+	if in.StepHistory != nil {
+		out.StepHistory = append([]StepResult(nil), in.StepHistory...)
+	}
+	return out
+}
+
+func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
+	stepID := strings.TrimSpace(outcome.StepID)
+	if stepID == "" {
+		stepID = strings.TrimSpace(directive.StepID)
+	}
+
+	res := StepResult{
+		StepID:       stepID,
+		Action:       directive.Action,
+		Text:         outcome.Text,
+		NodeID:       outcome.NodeID,
+		ToolYielded:  outcome.ToolYielded,
+		YieldedKind:  outcome.YieldedKind,
+		YieldedData:  outcome.YieldedData,
+		Candidates:   outcome.Candidates,
+		AgentRecords: outcome.AgentRecords,
+		JoinNodeID:   outcome.JoinNodeID,
+		OptionsID:    outcome.OptionsID,
+		Reason:       outcome.Reason,
+		Strategy:     outcome.Strategy,
+		AutoAccept:   outcome.AutoAccept,
+		Aborted:      outcome.Aborted,
+	}
+	if outcome.Approved != nil {
+		res.Approved = *outcome.Approved
+	}
+
+	state.StepHistory = append(state.StepHistory, res)
+	state.LastStep = &res
+	if stepID != "" {
+		state.StepOutputs[stepID] = res
+		state.CompletedSteps[stepID] = true
+	}
+
+	if len(outcome.Candidates) > 0 {
+		state.Candidates = append([]Candidate(nil), outcome.Candidates...)
+	}
+	if len(outcome.AgentRecords) > 0 {
+		state.AgentRecords = append([]AgentRecord(nil), outcome.AgentRecords...)
+	}
+	if outcome.JoinNodeID != uuid.Nil() {
+		state.LastJoinNodeID = outcome.JoinNodeID
+	}
+	if outcome.OptionsID != uuid.Nil() {
+		state.LastOptionsNodeID = outcome.OptionsID
+	}
+	if outcome.Synthesized != nil {
+		candCopy := *outcome.Synthesized
+		state.Synthesized = &candCopy
+		state.SynthesisDone = true
+	}
+	if outcome.Strategy != "" {
+		state.UserStrategy = outcome.Strategy
+		state.AutoAccept = outcome.AutoAccept
+	}
+	if outcome.Approved != nil {
+		approvedCopy := *outcome.Approved
+		state.PlanApproved = &approvedCopy
+		state.ApprovalReason = outcome.Reason
+	}
+	if outcome.Resolved {
+		state.ResolutionDone = true
+	}
+	if outcome.Aborted {
+		state.Aborted = true
+	}
+}

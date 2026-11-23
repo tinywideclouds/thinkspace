@@ -1,0 +1,132 @@
+package turn_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+type ctMockVersioner struct {
+	mu        sync.Mutex
+	rejectErr error
+	accepted  []string
+	rejected  map[string]string
+}
+
+func (m *ctMockVersioner) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *ctMockVersioner) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
+	return "", nil
+}
+func (m *ctMockVersioner) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+	return nil, nil
+}
+func (m *ctMockVersioner) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
+	return nil
+}
+func (m *ctMockVersioner) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
+	return "", nil
+}
+func (m *ctMockVersioner) Accept(ctx context.Context, chatID, candidateID, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.accepted = append(m.accepted, candidateID)
+	return nil
+}
+func (m *ctMockVersioner) Reject(ctx context.Context, chatID, candidateID, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rejectErr != nil {
+		return m.rejectErr
+	}
+	if m.rejected == nil {
+		m.rejected = make(map[string]string)
+	}
+	m.rejected[candidateID] = reason
+	return nil
+}
+
+func TestCandidateTracker_ConcurrentRegisterResolveAndIdempotentFinalize(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	versioner := &ctMockVersioner{}
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, nil)
+	svc := svcManager.GetService("golang")
+	chatAddr := &thinkgraph.ChatAddress{ChatID: "chat-ct", ProjectID: "golang"}
+
+	tracker := turn.NewCandidateTracker(svc, chatAddr)
+
+	var wg sync.WaitGroup
+	ids := []string{"cand-1", "candidate/cand-2", "cand-synthesis"}
+	for i, id := range ids {
+		wg.Add(1)
+		go func(idx int, candID string) {
+			defer wg.Done()
+			tracker.RegisterCandidate(flows.Candidate{
+				ID:      candID,
+				AgentID: fmt.Sprintf("agent-%d", idx+1),
+				Passed:  true,
+			})
+		}(i, id)
+	}
+	wg.Wait()
+
+	if len(tracker.Candidates()) != 3 {
+		t.Fatalf("expected 3 registered candidates, got %d", len(tracker.Candidates()))
+	}
+
+	if err := tracker.ResolveCandidate(ctx, "cand-synthesis", true, "Merged winner"); err != nil {
+		t.Fatalf("ResolveCandidate accept failed: %v", err)
+	}
+	if err := tracker.ResolveCandidate(ctx, "cand-2", false, "Explicitly rejected"); err != nil {
+		t.Fatalf("ResolveCandidate reject failed: %v", err)
+	}
+
+	if err := tracker.Finalize(ctx, "Superseded by synthesis"); err != nil {
+		t.Fatalf("Finalize failed: %v", err)
+	}
+	if err := tracker.Finalize(ctx, "Duplicate finalize"); err != nil {
+		t.Fatalf("Duplicate Finalize failed: %v", err)
+	}
+
+	if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-synthesis" {
+		t.Errorf("expected only cand-synthesis to be accepted, got %v", versioner.accepted)
+	}
+	if len(versioner.rejected) != 2 {
+		t.Fatalf("expected 2 rejected candidates, got %+v", versioner.rejected)
+	}
+	if versioner.rejected["cand-2"] != "Explicitly rejected" {
+		t.Errorf("expected cand-2 reason 'Explicitly rejected', got %q", versioner.rejected["cand-2"])
+	}
+	if versioner.rejected["cand-1"] != "Superseded by synthesis" {
+		t.Errorf("expected cand-1 reason 'Superseded by synthesis', got %q", versioner.rejected["cand-1"])
+	}
+}
+
+func TestCandidateTracker_PropagatesFinalizeErrors(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	versioner := &ctMockVersioner{rejectErr: errors.New("git lock error")}
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, nil)
+	svc := svcManager.GetService("golang")
+	chatAddr := &thinkgraph.ChatAddress{ChatID: "chat-ct-err", ProjectID: "golang"}
+
+	tracker := turn.NewCandidateTracker(svc, chatAddr)
+	tracker.RegisterCandidate(flows.Candidate{ID: "cand-fail"})
+
+	if err := tracker.Finalize(ctx, "Cleanup"); err == nil {
+		t.Errorf("expected Finalize to return joined error when Reject fails")
+	}
+}

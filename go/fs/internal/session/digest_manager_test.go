@@ -10,7 +10,11 @@ import (
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
+	"gopkg.in/yaml.v3"
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
@@ -19,7 +23,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
-	"gopkg.in/yaml.v3"
 )
 
 type dmMockChatEngine struct{}
@@ -184,7 +187,6 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	// Seed an existing digest with canonical tags
 	if err := svc.AppendDigest(context.Background(), chatAddress, "Prior auth setup", []string{"auth", "http"}, false, nil); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
@@ -261,5 +263,98 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 	}
 	if !foundAddedLogin {
 		t.Errorf("expected new digest containing 'Added login'")
+	}
+}
+
+type stubHorizonStore struct {
+	thinkState  string
+	digestionID uuid.UUID
+	evalID      uuid.UUID
+}
+
+func (s *stubHorizonStore) ActiveThinkState() string     { return s.thinkState }
+func (s *stubHorizonStore) DigestionHorizon() uuid.UUID  { return s.digestionID }
+func (s *stubHorizonStore) EvaluationHorizon() uuid.UUID { return s.evalID }
+func (s *stubHorizonStore) SetEvaluationHorizon(ctx context.Context, id uuid.UUID) error {
+	s.evalID = id
+	return nil
+}
+func (s *stubHorizonStore) SetDigestionHorizon(ctx context.Context, id uuid.UUID) error {
+	s.digestionID = id
+	return nil
+}
+
+type dmMockThinkState struct{}
+
+func (dmMockThinkState) Config() thinkstate.Config                              { return thinkstate.Config{} }
+func (dmMockThinkState) Verifier() thinkstate.Verifier                          { return nil }
+func (dmMockThinkState) Mapbook() thinkstate.Mapbook                            { return nil }
+func (dmMockThinkState) Patcher() workspace.Patcher                             { return nil }
+func (dmMockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
+func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+	return nil
+}
+
+func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizons(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
+	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+
+	addr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-horizon",
+		ProjectID: "space-horizon",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, addr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	var eventIDs []uuid.UUID
+	for i := 0; i < 4; i++ {
+		ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Message")
+		ev.GraphID = addr.GraphID
+		if err := dispatcher.AppendEvent(ctx, addr, ev); err != nil {
+			t.Fatalf("AppendEvent failed: %v", err)
+		}
+		eventIDs = append(eventIDs, ev.ID)
+	}
+
+	jsonResponse := `{"thought":"Compress","digests":[{"topic_name":"Topic","tags":["core"],"summary":"Compressed summary"}]}`
+	client := &dmMockModelClient{responses: []llm.StreamChunk{{Text: jsonResponse}}}
+	dm := session.NewDigestManager(logger, client, session.DigestConfig{BackgroundPrompt: "{{.TargetWindow}}"})
+
+	registry := config.NewRegistry()
+	registry.RegisterThinkState("golang", dmMockThinkState{})
+	store := &stubHorizonStore{thinkState: "golang"}
+
+	digestor := dm.ForSession(store, registry, svc)
+	digestor.SetRunner(func(fn func()) { fn() }) // Run synchronously for deterministic test
+
+	digestor.EvaluateAndTrigger(ctx, addr, thinkstate.MemoryConfig{
+		TriggerThreshold: 4,
+		MaxVolatile:      10,
+		ActiveBuffer:     2,
+	})
+
+	if store.evalID != eventIDs[3] {
+		t.Errorf("expected EvaluationHorizon to advance to latest event %s, got %s", eventIDs[3], store.evalID)
+	}
+	if store.digestionID != eventIDs[1] {
+		t.Errorf("expected DigestionHorizon to advance to split boundary %s, got %s", eventIDs[1], store.digestionID)
 	}
 }

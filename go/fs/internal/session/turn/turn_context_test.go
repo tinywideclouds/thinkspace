@@ -1,4 +1,4 @@
-package session_test
+package turn_test
 
 import (
 	"strings"
@@ -7,8 +7,8 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
@@ -44,7 +44,7 @@ func TestProjectTurnContext(t *testing.T) {
 		},
 	}
 
-	turnContext := session.ProjectTurnContext(spaceID, chatID, responseID, session.ContextStageManager, bundle, focus)
+	turnContext := turn.ProjectTurnContext(spaceID, chatID, responseID, turn.ContextStageManager, bundle, focus)
 
 	if turnContext.SpaceID != spaceID {
 		t.Errorf("expected SpaceID %s, got %s", spaceID, turnContext.SpaceID)
@@ -55,7 +55,7 @@ func TestProjectTurnContext(t *testing.T) {
 	if turnContext.ResponseID != responseID {
 		t.Errorf("expected ResponseID %s, got %s", responseID, turnContext.ResponseID)
 	}
-	if turnContext.Stage != session.ContextStageManager {
+	if turnContext.Stage != turn.ContextStageManager {
 		t.Errorf("expected Stage ContextStageManager, got %v", turnContext.Stage)
 	}
 	if turnContext.ManagerSystemPrompt != "System instructions" {
@@ -120,7 +120,7 @@ func TestBuildBundledWorkerThinkBundleAndFormatMarkdown(t *testing.T) {
 		},
 	}
 
-	combined := session.BuildBundledWorkerThinkBundle(tasks, bundles)
+	combined := turn.BuildBundledWorkerThinkBundle(tasks, bundles)
 	if len(combined.Trajectory.LongTermMemory) != 1 {
 		t.Errorf("expected deduplicated LongTermMemory across bundled workers, got %d", len(combined.Trajectory.LongTermMemory))
 	}
@@ -134,7 +134,7 @@ func TestBuildBundledWorkerThinkBundleAndFormatMarkdown(t *testing.T) {
 		t.Errorf("expected agent-2 instruction as Catalyst, got %+v", combined.Trajectory.Catalyst)
 	}
 
-	md := session.FormatBundlePreviewMarkdown("Sub-Agent Bundle Preview", &combined)
+	md := turn.FormatBundlePreviewMarkdown("Sub-Agent Bundle Preview", &combined)
 	for _, want := range []string{"# Sub-Agent Bundle Preview", "Worker rules", "JSON patch", "Shared project digest", "src/main.go", "src/helper.go", "Recursive approach"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("expected preview markdown to contain %q, got:\n%s", want, md)

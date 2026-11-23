@@ -1,4 +1,4 @@
-package session_test
+package turn_test
 
 import (
 	"context"
@@ -16,10 +16,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -113,8 +113,8 @@ func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node think
 func (ui *teTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
 func (ui *teTestUI) ChooseNextStep() (flows.FlowStrategy, bool)                       { return flows.StrategyManual, false }
 func (ui *teTestUI) ReviewCandidate(branch string) (bool, string)                     { return true, "" }
-func (ui *teTestUI) ReviewContext(ctxData session.TurnContext) session.ContextApprovalDecision {
-	return session.ContextApprovalDecision{}
+func (ui *teTestUI) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
+	return turn.ContextApprovalDecision{}
 }
 func (ui *teTestUI) GetChunkChannel() chan<- workspace.NodeChunk { return nil }
 
@@ -122,15 +122,7 @@ type teTestEmitter struct{}
 
 func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {}
 
-type teMockSynthesisTool struct{}
-
-func (t *teMockSynthesisTool) Name() tools.ToolName       { return "mock_synth_tool" }
-func (t *teMockSynthesisTool) DefaultDescription() string { return "" }
-func (t *teMockSynthesisTool) Execute(ctx context.Context, ec tools.ExecutionContext) (tools.ToolResponse, error) {
-	return tools.ToolResponse{Signal: &signals.SignalSynthesize{OriginalInstruction: "Dossier output"}}, nil
-}
-
-func setupExecutorTest(t *testing.T, spaceID, chatID string) (*session.TurnExecutor, *workspace.Service, *teTestModelClient) {
+func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor, *workspace.Service, *teTestModelClient) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -154,7 +146,7 @@ func setupExecutorTest(t *testing.T, spaceID, chatID string) (*session.TurnExecu
 	client := &teTestModelClient{}
 	workspaceService := svcManager.GetService(spaceID)
 
-	executor := session.NewTurnExecutor(logger, client, workspaceService)
+	executor := turn.NewTurnExecutor(logger, client, workspaceService)
 
 	return executor, workspaceService, client
 }
@@ -315,53 +307,6 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	}
 }
 
-func TestTurnExecutor_Execute_SynthesisLoop(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	executor, _, client := setupExecutorTest(t, "golang", "test-thread")
-	responseID := uuid.NewV7()
-
-	address := &thinkgraph.ChatAddress{
-		ChatID:    "test-thread",
-		ProjectID: "golang",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
-		},
-	}
-
-	client.responses = []llm.StreamChunk{
-		{
-			ToolCalls: []llm.ToolCall{{Name: "mock_synth_tool"}},
-		},
-	}
-
-	registry := tools.NewRegistry()
-	registry.Register(&teMockSynthesisTool{})
-
-	initialBundle := cognition.ThinkBundle{
-		Trajectory: cognition.Trajectory{
-			WorkingMemory: []cognition.TrajectoryEvent{{Role: "user", Content: "Initial memory"}},
-		},
-	}
-
-	ui := &teTestUI{}
-	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, initialBundle, registry, ui, ui, nil)
-	if err != nil {
-		t.Fatalf("Execute failed: %v", err)
-	}
-
-	synthSig, ok := signal.(*signals.SignalSynthesize)
-	if !ok {
-		t.Fatalf("Expected SignalSynthesize, got %T", signal)
-	}
-
-	if synthSig.OriginalInstruction != "Dossier output" {
-		t.Errorf("Expected Dossier output, got %s", synthSig.OriginalInstruction)
-	}
-}
-
 func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -376,7 +321,6 @@ func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) 
 		},
 	}
 
-	// Iteration 0 calls a non-existent tool; iteration 1 sees the system error feedback and recovers
 	client.responses = []llm.StreamChunk{
 		{ToolCalls: []llm.ToolCall{{Name: "hallucinated_tool"}}},
 		{Text: "Recovered after tool error"},

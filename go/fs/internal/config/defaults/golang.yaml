@@ -3,6 +3,7 @@ golang:
   type: "thinkstate"
   driver: "golang"
   name: "golang"
+  default_flow: "fanout"
   system_prompt: |
     You are operating within an automated Go ThinkSpace.
     - Language: Go 1.27+

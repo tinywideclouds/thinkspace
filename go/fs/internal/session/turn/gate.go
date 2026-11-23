@@ -1,0 +1,170 @@
+package turn
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+)
+
+// GateStep executes blocking or policy-resolved checkpoints (strategy selection, manual review, plan approval).
+type GateStep struct {
+	action     flows.FlowAction
+	session    SessionState
+	tracker    *CandidateTracker
+	diamond    *topology.DiamondObserver
+	sink       EventSink
+	gatekeeper Gatekeeper
+}
+
+func NewGateStep(
+	action flows.FlowAction,
+	session SessionState,
+	tracker *CandidateTracker,
+	diamond *topology.DiamondObserver,
+	sink EventSink,
+	gatekeeper Gatekeeper,
+) *GateStep {
+	return &GateStep{
+		action:     action,
+		session:    session,
+		tracker:    tracker,
+		diamond:    diamond,
+		sink:       sink,
+		gatekeeper: gatekeeper,
+	}
+}
+
+func (s *GateStep) Action() flows.FlowAction {
+	return s.action
+}
+
+func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+	effectiveGatekeeper := s.gatekeeper
+	if s.session != nil {
+		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
+	}
+
+	kind := flows.GateKindStrategy
+	switch directive.Action {
+	case flows.ActionRequestStrategy:
+		kind = flows.GateKindStrategy
+	case flows.ActionManualReview:
+		kind = flows.GateKindCandidateReview
+	case flows.ActionGate:
+		if directive.Gate != nil && directive.Gate.Kind != "" {
+			kind = directive.Gate.Kind
+		}
+	}
+
+	switch kind {
+	case flows.GateKindStrategy:
+		var optionsID uuid.UUID
+		if s.diamond != nil {
+			var err error
+			optionsID, err = s.diamond.PromptStrategy(ctx, execCtx.State.LastJoinNodeID, s.sink)
+			if err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+
+		strategy := flows.StrategySkip
+		autoAccept := false
+		if effectiveGatekeeper != nil {
+			strategy, autoAccept = effectiveGatekeeper.ChooseNextStep()
+		}
+
+		if s.diamond != nil {
+			if err := s.diamond.RecordStrategyChoice(ctx, optionsID, strategy, autoAccept, s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+
+		return flows.StepOutcome{
+			StepID:     directive.StepID,
+			Strategy:   strategy,
+			AutoAccept: autoAccept,
+			OptionsID:  optionsID,
+		}, nil
+
+	case flows.GateKindCandidateReview:
+		if s.diamond != nil {
+			if err := s.diamond.PromptManualReview(ctx, execCtx.State.LastJoinNodeID, s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+
+		candidates := execCtx.State.Candidates
+		if len(candidates) == 0 && s.tracker != nil {
+			candidates = s.tracker.Candidates()
+		}
+
+		acceptedCount := 0
+		for _, cand := range candidates {
+			accepted := false
+			var userReason string
+			if effectiveGatekeeper != nil {
+				accepted, userReason = effectiveGatekeeper.ReviewCandidate(cand.BranchRef())
+			}
+			if accepted {
+				acceptedCount++
+			}
+			reason := strings.TrimSpace(userReason)
+			if reason == "" {
+				if accepted {
+					reason = "Accepted by user"
+				} else {
+					reason = "Rejected via manual review"
+				}
+			}
+			if s.tracker != nil {
+				if err := s.tracker.ResolveCandidate(ctx, cand.ID, accepted, reason); err != nil {
+					return flows.StepOutcome{}, fmt.Errorf("resolving candidate %s manually: %w", cand.ID, err)
+				}
+			}
+		}
+
+		if s.diamond != nil {
+			if acceptedCount > 0 {
+				if err := s.diamond.LifecycleNode().Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), execCtx.State.AgentRecords, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			} else {
+				if err := s.diamond.LifecycleNode().Fail(ctx, "All candidate branches were rejected during manual review.", "", execCtx.State.AgentRecords, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+		}
+
+		return flows.StepOutcome{
+			StepID:   directive.StepID,
+			Resolved: true,
+		}, nil
+
+	case flows.GateKindApproval:
+		approved := true
+		reason := "Approved"
+		if effectiveGatekeeper != nil {
+			promptText := ""
+			if directive.Gate != nil {
+				promptText = directive.Gate.Prompt
+			}
+			approved = effectiveGatekeeper.ConfirmTransition("plan_approval", promptText)
+			if !approved {
+				reason = "Rejected at approval gate"
+			}
+		}
+		return flows.StepOutcome{
+			StepID:   directive.StepID,
+			Approved: &approved,
+			Reason:   reason,
+		}, nil
+
+	default:
+		return flows.StepOutcome{}, fmt.Errorf("unsupported gate kind: %q", kind)
+	}
+}

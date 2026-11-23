@@ -252,7 +252,7 @@ func TestSystemEngine_Execute_InvalidSignalType(t *testing.T) {
 
 	address := &thinkgraph.ChatAddress{}
 
-	wrongSignal := &signals.SignalSynthesize{}
+	wrongSignal := &signals.SignalExecuteChat{}
 	ui := &seMockUI{}
 	_, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), wrongSignal, ui, ui, nil)
 

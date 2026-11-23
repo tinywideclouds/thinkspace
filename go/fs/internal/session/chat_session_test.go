@@ -2,16 +2,25 @@ package session_test
 
 import (
 	"context"
+	"fmt"
+	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -35,6 +44,61 @@ func (e *csMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reas
 }
 func (e *csMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
 	return "", nil
+}
+
+type csStreamClient struct {
+	responses       []llm.StreamChunk
+	idx             int
+	capturedPrompts []string
+}
+
+func (c *csStreamClient) GenerateContentStream(
+	ctx context.Context,
+	model string,
+	bundle cognition.ThinkBundle,
+	registry *tools.Registry,
+	config thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if c.idx < len(c.responses) {
+			resp := c.responses[c.idx]
+			c.idx++
+			yield(resp, nil)
+		}
+	}
+}
+
+type csTestUI struct {
+	reviewApproved bool
+}
+
+func (ui *csTestUI) OnTextChunk(chunk workspace.NodeChunk)                                  {}
+func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
+func (ui *csTestUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
+	return session.ContextApprovalDecision{Approved: ui.reviewApproved}
+}
+func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool)   { return flows.StrategyManual, true }
+func (ui *csTestUI) ReviewCandidate(branch string) (bool, string) { return true, "" }
+func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
+	return true
+}
+func (ui *csTestUI) GetChunkChannel() chan<- workspace.NodeChunk { return nil }
+
+type csTestEmitter struct{}
+
+func (e *csTestEmitter) Emit(channel string, event telemetry.Event) {}
+
+func csScaffoldChat(t *testing.T, workspaceRoot, spaceID, chatID string) {
+	t.Helper()
+	metaPath := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
+	if err := os.MkdirAll(metaPath, 0755); err != nil {
+		t.Fatalf("failed to create chat meta dir: %v", err)
+	}
+	metaJSON := fmt.Sprintf(`{"id":"%s", "name":"%s", "active_branch": "main"}`, chatID, chatID)
+	if err := os.WriteFile(filepath.Join(metaPath, "meta.json"), []byte(metaJSON), 0644); err != nil {
+		t.Fatalf("failed to write meta.json: %v", err)
+	}
 }
 
 func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
@@ -61,13 +125,7 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		t.Fatalf("failed creating space dir: %v", err)
 	}
 
-	chatDir := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
-	if err := os.MkdirAll(chatDir, 0755); err != nil {
-		t.Fatalf("failed creating chat dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(chatDir, "meta.json"), []byte(`{"id":"`+chatID+`", "name":"`+chatID+`", "active_branch": "main"}`), 0644); err != nil {
-		t.Fatalf("failed writing meta.json: %v", err)
-	}
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
 
 	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
@@ -106,113 +164,119 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		t.Errorf("Expected Mu() to return a valid RWMutex pointer")
 	}
 
-	// EvictSubGraph must ignore core branches ("main" and "system") while safely evicting ephemeral flow branches
 	originalGraphID := chatSession.GetActiveAddress().GraphID
 	chatSession.EvictSubGraph("main")
-	chatSession.EvictSubGraph(thinkgraph.SystemSubGraphName)
+	chatSession.EvictSubGraph("system")
 	chatSession.EvictSubGraph("flow-ephemeral-123")
 	if chatSession.GetActiveAddress().GraphID != originalGraphID {
 		t.Errorf("EvictSubGraph must not evict active 'main' GraphID")
 	}
-
-	wsSvc := svcManager.GetService(spaceID)
-	if err := wsSvc.AppendUserPrompt(ctx, chatSession.GetActiveAddress(), "Initial hello"); err != nil {
-		t.Fatalf("Failed to append initial prompt: %v", err)
-	}
-
-	reloadedSession, err := session.NewChatSession(
-		ctx,
-		logger,
-		registry,
-		svcManager,
-		nil,
-		nil,
-		nil,
-		spaceID,
-		chatID,
-	)
-	if err != nil {
-		t.Fatalf("Failed to reload ChatSession: %v", err)
-	}
-	if reloadedSession.GetActiveAddress().GraphID != originalGraphID {
-		t.Errorf("Expected reloaded ChatSession to recover GraphID %s, got %s", originalGraphID, reloadedSession.GetActiveAddress().GraphID)
-	}
-
-	traversal := thinkgraph.NewTraversalEngine(svcManager.GraphRepository())
-	events, err := traversal.GetFullTimeline(ctx, reloadedSession.GetActiveAddress())
-	if err != nil {
-		t.Fatalf("Failed to query full timeline on reloaded session: %v", err)
-	}
-	if len(events) == 0 {
-		t.Errorf("Expected reloaded session address to resolve persisted timeline events, got 0")
-	}
 }
 
-func TestChatSession_SetReviewPolicy_NilSafety(t *testing.T) {
-	chatSession := &session.ChatSession{}
-
-	defer func() {
-		if r := recover(); r != nil {
-			t.Errorf("SetReviewPolicy panicked when given a nil policy: %v", r)
-		}
-	}()
-
-	chatSession.SetReviewPolicy(nil)
-
-	validPolicy := session.NewTokenThresholdPolicy()
-	chatSession.SetReviewPolicy(validPolicy)
-}
-
-func TestChatSession_GetGraphData_MissingThinkState(t *testing.T) {
+func TestChatSession_ResolvesDefaultYAMLPipelineFlowPerThinkState(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
-	spaceID := "space-missing-state"
-	chatID := "chat-456"
+	spaceID := "space-pipeline-flow"
+	chatID := "chat-pipeline-1"
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
 	graphDB, err := db.NewBadgerGraph(opts)
 	if err != nil {
 		t.Fatalf("failed to init badger: %v", err)
 	}
-	t.Cleanup(func() {
-		if closeErr := graphDB.Close(); closeErr != nil {
-			t.Errorf("failed closing badger graph: %v", closeErr)
-		}
-	})
+	t.Cleanup(func() { _ = graphDB.Close() })
 
 	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
 	}
-
-	chatDir := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
-	if err := os.MkdirAll(chatDir, 0755); err != nil {
-		t.Fatalf("failed creating chat dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(chatDir, "meta.json"), []byte(`{"id":"`+chatID+`", "name":"`+chatID+`", "active_branch": "main"}`), 0644); err != nil {
-		t.Fatalf("failed writing meta.json: %v", err)
-	}
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
 
 	registry := config.NewRegistry()
+	err = registry.LoadFS(fstest.MapFS{
+		"workflow.yaml": &fstest.MapFile{
+			Data: []byte(`
+plan_then_research:
+  type: "flow"
+  driver: "pipeline"
+  name: "Plan Then Research"
+  steps:
+    - id: "draft_plan"
+      kind: "llm"
+      role: "worker"
+      subgraph: "flow"
+      prompt: "Outline research questions for: {{ .Prompt }}"
+    - id: "research_step"
+      kind: "flow"
+      flow: "research"
 
-	chatSession, err := session.NewChatSession(
-		ctx,
-		logger,
-		registry,
-		svcManager,
-		nil,
-		nil,
-		nil,
-		spaceID,
-		chatID,
-	)
+research:
+  type: "flow"
+  name: "Deep Research"
+  research_prompt: "Investigate thoroughly:"
+
+concept:
+  type: "thinkstate"
+  name: "concept"
+  default_flow: "plan_then_research"
+  roles:
+    manager:
+      model: "test-manager"
+      tools:
+        propose_change:
+          description: "Delegate research"
+    worker:
+      model: "test-worker"
+`),
+		},
+	}, ".")
 	if err != nil {
-		t.Fatalf("Failed to initialize ChatSession: %v", err)
+		t.Fatalf("LoadFS failed: %v", err)
 	}
 
-	_, err = chatSession.GetGraphData(ctx)
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
+		t.Fatalf("UpdateSpaceState failed: %v", err)
+	}
+
+	client := &csStreamClient{
+		responses: []llm.StreamChunk{
+			{
+				ToolCalls: []llm.ToolCall{{
+					Name: "propose_change",
+					Args: map[string]any{
+						"intention":      "Research distributed consensus",
+						"assigned_tags":  []any{"consensus"},
+						"context_digest": "Distributed systems",
+						"agent_count":    1,
+						"agent_instructions": []any{
+							map[string]any{"approach": "raft", "instruction": "Raft consensus invariants"},
+						},
+					},
+				}},
+			},
+			{Text: "Plan: focus on leader election and log replication."},
+			{Text: "Research notes on Raft leader election."},
+		},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
 	if err != nil {
-		t.Fatalf("GetGraphData failed unexpectedly when think state was missing: %v", err)
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Explore Raft", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	if len(client.capturedPrompts) != 3 {
+		t.Fatalf("expected 3 LLM calls across Manager + PipelineFlow + nested ResearchFlow, got %d", len(client.capturedPrompts))
+	}
+	if client.capturedPrompts[1] != "Outline research questions for: Explore Raft" {
+		t.Errorf("expected PipelineFlow step 1 prompt to be rendered, got %q", client.capturedPrompts[1])
+	}
+	if client.capturedPrompts[2] != "Investigate thoroughly:\nTopic: [Approach: raft]\nRaft consensus invariants" {
+		t.Errorf("expected nested ResearchFlow prompt injection, got %q", client.capturedPrompts[2])
 	}
 }

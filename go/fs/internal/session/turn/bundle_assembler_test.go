@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"context"
@@ -16,8 +16,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
-
-// --- Mocks for Assembly Testing ---
 
 type baMockGraphRepo struct {
 	thinkgraph.GraphRepository
@@ -91,8 +89,6 @@ func (s *baMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.T
 	return nil
 }
 
-// --- Tests ---
-
 func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 	ctx := context.Background()
 	baseRoot := t.TempDir()
@@ -132,7 +128,6 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 	ctx := context.Background()
 
-	// Create nodes to simulate a timeline
 	catalystID := uuid.NewV7()
 	oldPromptID := uuid.NewV7()
 
@@ -156,24 +151,20 @@ func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 			t.Fatalf("Assemble failed: %v", err)
 		}
 
-		// 1. Ensure the catalyst was explicitly assigned
 		if bundle.Trajectory.Catalyst.Content != "Active explicit catalyst" {
 			t.Errorf("Expected catalyst content 'Active explicit catalyst', got %q", bundle.Trajectory.Catalyst.Content)
 		}
 
-		// 2. Ensure working memory doesn't redundantly include the catalyst
 		for _, mem := range bundle.Trajectory.WorkingMemory {
 			if mem.Content == "Active explicit catalyst" {
 				t.Errorf("Catalyst node was not filtered out of working memory")
 			}
 		}
 
-		// 3. Ensure prior history remains intact
 		if len(bundle.Trajectory.WorkingMemory) != 2 {
 			t.Errorf("Expected 2 historical nodes in working memory, got %d", len(bundle.Trajectory.WorkingMemory))
 		}
 
-		// 4. Ensure graphData returned to the caller also excludes the catalyst
 		for _, n := range graphData.Timeline {
 			if n.ID == catalystID {
 				t.Errorf("Catalyst node leaked into graphData.Timeline")
@@ -187,7 +178,6 @@ func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 			t.Fatalf("Assemble failed: %v", err)
 		}
 
-		// Without an explicit ID, it should naturally peel the final node off the timeline (Catalyst fallback)
 		if bundle.Trajectory.Catalyst.Content != "Active explicit catalyst" {
 			t.Errorf("Expected fallback catalyst content 'Active explicit catalyst', got %q", bundle.Trajectory.Catalyst.Content)
 		}
@@ -262,7 +252,6 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		t.Fatalf("Assemble failed: %v", err)
 	}
 
-	// Active digests must include sticky pinnedDigest + focus-matched older mathDigest + 3 most recent short-term buffer digests
 	if len(graphData.Digests) != 5 {
 		t.Fatalf("expected 5 active digests (pinned + math + 3 recent buffer), got %d: %+v", len(graphData.Digests), graphData.Digests)
 	}
@@ -270,12 +259,10 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		t.Errorf("unexpected leading active digests selected: %+v", graphData.Digests)
 	}
 
-	// Unselected older authDigest tags must appear in DormantLenses
 	if !slices.Contains(graphData.Focus.DormantLenses, "auth") || !slices.Contains(graphData.Focus.DormantLenses, "middleware") {
 		t.Errorf("expected unselected digest tags [auth, middleware] in DormantLenses, got %v", graphData.Focus.DormantLenses)
 	}
 
-	// LongTermMemory must include metadata + pinnedDigest + mathDigest + recent digests, while excluding stale authDigest
 	joinedLTM := strings.Join(bundle.Trajectory.LongTermMemory, "\n")
 	if !strings.Contains(joinedLTM, "Pinned architecture invariant") {
 		t.Errorf("expected sticky digest in LongTermMemory")
@@ -311,7 +298,6 @@ func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
 
 	active, dormant := selectActiveDigests(allDigests, primaryTags, relatedTags)
 
-	// Expect 5 active: globalDigest + backendDigest + uiDigest + recentMiscDigest (short-term buffer) + stickyUnrelated
 	if len(active) != 5 {
 		t.Fatalf("Expected exactly 5 active digests, got %d", len(active))
 	}

@@ -1,4 +1,4 @@
-package session_test
+package turn_test
 
 import (
 	"strings"
@@ -7,13 +7,13 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
-	policy := session.NewTokenThresholdPolicy()
+	policy := turn.NewTokenThresholdPolicy()
 	focus := thinkgraph.AttentionFocus{}
 	responseID := uuid.NewV7()
 
@@ -89,7 +89,7 @@ func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			turnContext := session.ProjectTurnContext("space-1", "chat-1", responseID, session.ContextStageManager, tt.bundle, focus)
+			turnContext := turn.ProjectTurnContext("space-1", "chat-1", responseID, turn.ContextStageManager, tt.bundle, focus)
 			result := policy.ShouldReview(tt.policy, turnContext)
 			if result != tt.expected {
 				t.Errorf("expected ShouldReview to be %v, got %v", tt.expected, result)

@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
-// ProjectTurnContext projects a domain ThinkBundle and attention focus into a TurnContext.
+// ProjectTurnContext projects a ThinkBundle and attention focus into a TurnContext.
 func ProjectTurnContext(spaceID, chatID string, responseID uuid.UUID, stage ContextStage, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus) TurnContext {
 	var recentHistory []string
 	if bundle != nil {
@@ -177,7 +177,6 @@ func extractMapbookFileContexts(maps map[string]string, alreadySeen map[string]b
 	for k := range maps {
 		layers = append(layers, k)
 	}
-	// Prefer skeleton/ast classification before structural if a file appears in both
 	sort.Slice(layers, func(i, j int) bool {
 		li, lj := strings.ToLower(layers[i]), strings.ToLower(layers[j])
 		if li != lj {
@@ -229,7 +228,6 @@ func parseFilePathCandidate(line string) string {
 		return ""
 	}
 
-	// Strip common section headers (e.g., "// File: pkg/foo.go", "=== pkg/foo.go ===", "--- pkg/foo.go ---")
 	for _, prefix := range []string{"// File:", "// file:", "File:", "file:", "===", "---"} {
 		if strings.HasPrefix(trimmed, prefix) {
 			trimmed = strings.TrimPrefix(trimmed, prefix)
@@ -240,7 +238,6 @@ func parseFilePathCandidate(line string) string {
 		}
 	}
 
-	// Strip ASCII/Unicode tree connectors
 	trimmed = strings.TrimLeft(trimmed, "│├└─ \t")
 	trimmed = strings.TrimSpace(trimmed)
 

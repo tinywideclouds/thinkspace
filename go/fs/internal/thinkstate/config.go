@@ -10,6 +10,7 @@ type Config struct {
 	Type                string          `yaml:"type"`
 	Driver              string          `yaml:"driver,omitempty"`
 	Name                string          `yaml:"name"`
+	DefaultFlow         string          `yaml:"default_flow,omitempty"`
 	SystemPrompt        string          `yaml:"system_prompt"`
 	ScaffoldDirectories []string        `yaml:"scaffold_directories,omitempty"`
 	Timeouts            TimeoutsConfig  `yaml:"timeouts"`
@@ -108,7 +109,7 @@ type MemoryConfig struct {
 	TriggerThreshold int `yaml:"trigger_threshold"`
 	MaxVolatile      int `yaml:"max_volatile"`
 	ActiveBuffer     int `yaml:"active_buffer"`
-	FocusDepth       int `yaml:"focus_depth"` // Controls the semantic aperture
+	FocusDepth       int `yaml:"focus_depth"`
 }
 
 func (c *Config) ApplyDefaults() {

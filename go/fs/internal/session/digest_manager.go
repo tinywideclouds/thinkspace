@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strings"
 	"text/template"
+	"time"
 
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -22,6 +24,15 @@ import (
 type DigestConfig struct {
 	ManualPrompt     string `yaml:"manual_prompt"`
 	BackgroundPrompt string `yaml:"background_prompt"`
+}
+
+// HorizonStore abstracts persistent memory-compression watermarks on a chat session.
+type HorizonStore interface {
+	ActiveThinkState() string
+	DigestionHorizon() uuid.UUID
+	EvaluationHorizon() uuid.UUID
+	SetEvaluationHorizon(ctx context.Context, id uuid.UUID) error
+	SetDigestionHorizon(ctx context.Context, id uuid.UUID) error
 }
 
 type DigestManager struct {
@@ -35,6 +46,213 @@ func NewDigestManager(logger *slog.Logger, client llm.ModelClient, config Digest
 		logger: logger,
 		client: client,
 		config: config,
+	}
+}
+
+// ForSession binds a stateless DigestManager to a specific session's HorizonStore,
+// returning a SessionDigestor that implements turn.DigestCommitter and turn.DigestionTrigger.
+func (m *DigestManager) ForSession(store HorizonStore, registry *config.Registry, svc *workspace.Service) *SessionDigestor {
+	return &SessionDigestor{
+		manager:  m,
+		store:    store,
+		registry: registry,
+		service:  svc,
+		launchFn: func(fn func()) { go fn() },
+	}
+}
+
+// SessionDigestor coordinates manual digest commits and threshold-driven background
+// memory compression for a single chat session.
+type SessionDigestor struct {
+	manager  *DigestManager
+	store    HorizonStore
+	registry *config.Registry
+	service  *workspace.Service
+	launchFn func(func())
+}
+
+// SetRunner overrides the background goroutine launcher (useful for deterministic unit tests).
+func (d *SessionDigestor) SetRunner(launchFn func(func())) {
+	if launchFn != nil {
+		d.launchFn = launchFn
+	}
+}
+
+// CommitDigest implements turn.DigestCommitter.
+func (d *SessionDigestor) CommitDigest(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	topicName string,
+	tags []string,
+	isSticky bool,
+	instruction string,
+	contextData string,
+	bundle *cognition.ThinkBundle,
+) error {
+	if d == nil || d.manager == nil {
+		return fmt.Errorf("digest manager is nil")
+	}
+	if d.store == nil || d.registry == nil {
+		return fmt.Errorf("session digestor is not bound to a session store or registry")
+	}
+
+	activeState := d.store.ActiveThinkState()
+	thinkState, ok := d.registry.GetThinkState(activeState)
+	if !ok {
+		return fmt.Errorf("think state configuration not found: %s", activeState)
+	}
+
+	var workbench []cognition.WorkbenchItem
+	var mapbook cognition.Mapbook
+	if bundle != nil {
+		workbench = bundle.Workbench
+		mapbook = bundle.Mapbook
+	}
+
+	return d.manager.CreateManualDigest(
+		ctx,
+		d.service,
+		address,
+		topicName,
+		tags,
+		isSticky,
+		instruction,
+		contextData,
+		workbench,
+		mapbook,
+		thinkState.Config().Roles.Worker.Model,
+		thinkState.Config().WorkerSystemPrompt(),
+	)
+}
+
+// EvaluateAndTrigger implements turn.DigestionTrigger.
+func (d *SessionDigestor) EvaluateAndTrigger(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig) {
+	if d == nil || d.manager == nil || d.store == nil || d.service == nil {
+		return
+	}
+	graphRepository := d.service.Graph()
+	if graphRepository == nil {
+		return
+	}
+
+	traversalEngine := thinkgraph.NewTraversalEngine(graphRepository)
+	timeline, err := traversalEngine.GetFullTimeline(ctx, address)
+	if err != nil {
+		if d.manager.logger != nil {
+			d.manager.logger.WarnContext(ctx, "failed to load timeline for digestion evaluation", "error", err)
+		}
+		return
+	}
+	if len(timeline) == 0 {
+		return
+	}
+
+	digestionHorizon := d.store.DigestionHorizon()
+	evaluationHorizon := d.store.EvaluationHorizon()
+
+	var volatileEvents []thinkgraph.Event
+	horizonIndex, evalIndex := -1, -1
+
+	for i, ev := range timeline {
+		if ev.ID == digestionHorizon {
+			horizonIndex = i
+		}
+		if ev.ID == evaluationHorizon {
+			evalIndex = i
+		}
+	}
+
+	if horizonIndex >= 0 && horizonIndex+1 < len(timeline) {
+		for _, n := range timeline[horizonIndex+1:] {
+			volatileEvents = append(volatileEvents, n.Event)
+		}
+	} else if horizonIndex == -1 {
+		for _, n := range timeline {
+			volatileEvents = append(volatileEvents, n.Event)
+		}
+	}
+
+	if len(volatileEvents) == 0 {
+		return
+	}
+
+	forceDigest := false
+	if len(volatileEvents) >= memoryConfig.MaxVolatile {
+		forceDigest = true
+	} else if len(volatileEvents) >= memoryConfig.TriggerThreshold {
+		evalDistance := len(timeline) - 1 - evalIndex
+		if evalIndex != -1 && evalDistance < 4 {
+			return
+		}
+	} else {
+		return
+	}
+
+	splitIndex := len(volatileEvents) - memoryConfig.ActiveBuffer
+	if splitIndex <= 0 {
+		return
+	}
+
+	targetWindow := volatileEvents[:splitIndex]
+	activeBuffer := volatileEvents[splitIndex:]
+	newEvalHorizonEvent := timeline[len(timeline)-1]
+	targetWindowHorizonEvent := targetWindow[len(targetWindow)-1]
+
+	if err := d.store.SetEvaluationHorizon(ctx, newEvalHorizonEvent.ID); err != nil && d.manager.logger != nil {
+		d.manager.logger.ErrorContext(ctx, "failed to flush evaluation horizon metadata", "error", err)
+	}
+
+	d.launchFn(func() {
+		d.executeBackgroundDigestion(address, targetWindow, activeBuffer, forceDigest, targetWindowHorizonEvent.ID)
+	})
+}
+
+func (d *SessionDigestor) executeBackgroundDigestion(
+	address *thinkgraph.ChatAddress,
+	targetWindow []thinkgraph.Event,
+	activeBuffer []thinkgraph.Event,
+	forceDigest bool,
+	targetWindowHorizonEventID uuid.UUID,
+) {
+	bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	if d.registry == nil {
+		return
+	}
+
+	activeThinkState := d.store.ActiveThinkState()
+	thinkState, ok := d.registry.GetThinkState(activeThinkState)
+	if !ok {
+		return
+	}
+
+	count, digestErr := d.manager.CreateBackgroundDigest(
+		bgCtx,
+		d.service,
+		address,
+		targetWindow,
+		activeBuffer,
+		forceDigest,
+		thinkState.Config().Roles.Worker.Model,
+		thinkState.Config().WorkerSystemPrompt(),
+	)
+	if digestErr != nil {
+		if d.manager.logger != nil {
+			d.manager.logger.ErrorContext(bgCtx, "background digestion failed", "error", digestErr)
+		}
+		return
+	}
+
+	if count > 0 {
+		if flushErr := d.store.SetDigestionHorizon(bgCtx, targetWindowHorizonEventID); flushErr != nil && d.manager.logger != nil {
+			d.manager.logger.ErrorContext(bgCtx, "failed to flush digestion horizon metadata", "error", flushErr)
+		}
+
+		commitMsg := fmt.Sprintf("digest(background): compressed %d event(s) into %d digest(s)", len(targetWindow), count)
+		if _, archiveErr := d.service.ArchiveLedger(bgCtx, address, commitMsg); archiveErr != nil && d.manager.logger != nil {
+			d.manager.logger.WarnContext(bgCtx, "failed archiving background digest to chats git timeline", "error", archiveErr)
+		}
 	}
 }
 

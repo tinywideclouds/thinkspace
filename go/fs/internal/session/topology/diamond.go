@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"uuid"
 
@@ -13,16 +14,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
+var _ flows.TopologyObserver = (*DiamondObserver)(nil)
+
 // DiamondObserver encapsulates the Diamond DAG graph topology across a parent SubGraph (e.g., main)
 // and an isolated flow SubGraph (flow-<uuid>), owning all cross-subgraph parent_id / parent_0..N edges
 // and EventFlowLifecycle node state updates.
 type DiamondObserver struct {
+	mu            sync.Mutex
+	started       bool
 	logger        *slog.Logger
 	broadcaster   *Broadcaster
 	parentAddress *thinkgraph.ChatAddress
 	flowAddress   *thinkgraph.ChatAddress
 	flowID        uuid.UUID
 	lifecycleNode *FlowNode
+	streamer      GraphStreamer
 }
 
 func NewDiamondObserver(
@@ -42,11 +48,67 @@ func NewDiamondObserver(
 	}
 }
 
+func (d *DiamondObserver) SetStreamer(streamer GraphStreamer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.streamer = streamer
+}
+
+func (d *DiamondObserver) defaultStreamer(override GraphStreamer) GraphStreamer {
+	if override != nil {
+		return override
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.streamer
+}
+
+func (d *DiamondObserver) IsStarted() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.started
+}
+
 func (d *DiamondObserver) LifecycleNode() *FlowNode {
 	return d.lifecycleNode
 }
 
-// StartFlow anchors the EventFlowLifecycle node on the parent SubGraph linked to turnID.
+// OnFlowStarted implements flows.TopologyObserver.
+func (d *DiamondObserver) OnFlowStarted(ctx context.Context, execCtx *flows.ExecutionContext) error {
+	if execCtx == nil {
+		return nil
+	}
+	return d.StartFlow(ctx, execCtx.TurnID, execCtx.FlowContext, d.defaultStreamer(nil))
+}
+
+// OnStepCompleted implements flows.TopologyObserver.
+func (d *DiamondObserver) OnStepCompleted(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective, outcome flows.StepOutcome) error {
+	return nil
+}
+
+// OnFlowCompleted implements flows.TopologyObserver.
+func (d *DiamondObserver) OnFlowCompleted(ctx context.Context, execCtx *flows.ExecutionContext, summary string) error {
+	if !d.IsStarted() {
+		return nil
+	}
+	if summary == "" {
+		summary = "Flow completed."
+	}
+	return d.lifecycleNode.Complete(ctx, summary, nil, d.defaultStreamer(nil))
+}
+
+// OnFlowFailed implements flows.TopologyObserver.
+func (d *DiamondObserver) OnFlowFailed(ctx context.Context, execCtx *flows.ExecutionContext, summary string, errTrace string) error {
+	if !d.IsStarted() {
+		return nil
+	}
+	if summary == "" {
+		summary = "Flow terminated with error."
+	}
+	return d.lifecycleNode.Fail(ctx, summary, errTrace, nil, d.defaultStreamer(nil))
+}
+
+// StartFlow idempotently anchors the EventFlowLifecycle node on the parent SubGraph linked to turnID.
 func (d *DiamondObserver) StartFlow(
 	ctx context.Context,
 	turnID uuid.UUID,
@@ -56,6 +118,14 @@ func (d *DiamondObserver) StartFlow(
 	if d.parentAddress == nil {
 		return fmt.Errorf("parent subgraph address is nil")
 	}
+
+	d.mu.Lock()
+	if d.started {
+		d.mu.Unlock()
+		return nil
+	}
+	d.started = true
+	d.mu.Unlock()
 
 	ev := thinkgraph.NewEvent(flows.EventFlowLifecycle, flowContext.FlowSummary)
 	ev.ID = d.flowID
@@ -72,7 +142,7 @@ func (d *DiamondObserver) StartFlow(
 	}
 	ev.Data = dataBytes
 
-	return d.broadcaster.AppendAndStream(ctx, d.parentAddress, ev, streamer)
+	return d.broadcaster.AppendAndStream(ctx, d.parentAddress, ev, d.defaultStreamer(streamer))
 }
 
 // RecordTask appends an agent EventPrompt node onto the flow SubGraph linked to parentNodeID.
@@ -95,7 +165,7 @@ func (d *DiamondObserver) RecordTask(
 	}
 	taskEvent.Data = dataBytes
 
-	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, taskEvent, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, taskEvent, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending agent task event: %w", err)
 	}
 	return taskEvent.ID, nil
@@ -116,7 +186,7 @@ func (d *DiamondObserver) RecordRetryPrompt(
 	}
 	retry.Edges["parent_id"] = parentNodeID.String()
 
-	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, retry, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, retry, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending retry prompt event: %w", err)
 	}
 	return retry.ID, nil
@@ -144,7 +214,7 @@ func (d *DiamondObserver) JoinBranches(
 		return uuid.Nil(), fmt.Errorf("marshaling join state payload: %w", err)
 	}
 
-	if err := d.broadcaster.AppendWithStateAndStream(ctx, d.flowAddress, joinEvent, stateBytes, streamer); err != nil {
+	if err := d.broadcaster.AppendWithStateAndStream(ctx, d.flowAddress, joinEvent, stateBytes, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending flow join event: %w", err)
 	}
 	return joinEvent.ID, nil
@@ -158,7 +228,7 @@ func (d *DiamondObserver) PromptStrategy(
 ) (uuid.UUID, error) {
 	yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting delegation strategy selection...")
 	yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
-	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending strategy request event: %w", err)
 	}
 	return yieldEv.ID, nil
@@ -174,7 +244,7 @@ func (d *DiamondObserver) RecordStrategyChoice(
 ) error {
 	stratEv := thinkgraph.NewEvent(thinkgraph.EventSystem, fmt.Sprintf("Strategy selected: %s (auto_accept=%v)", strategy, autoAccept))
 	stratEv.Edges = map[string]string{"parent_id": optionsNodeID.String()}
-	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, stratEv, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, stratEv, d.defaultStreamer(streamer)); err != nil {
 		return fmt.Errorf("appending strategy choice event: %w", err)
 	}
 	return nil
@@ -188,7 +258,7 @@ func (d *DiamondObserver) PromptManualReview(
 ) error {
 	yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting manual review of candidate branches...")
 	yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
-	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, d.defaultStreamer(streamer)); err != nil {
 		return fmt.Errorf("appending manual review request event: %w", err)
 	}
 	return nil
@@ -230,7 +300,7 @@ func (d *DiamondObserver) RecordCandidateResolution(
 	}
 	resEvent.Data = resBytes
 
-	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, resEvent, streamer); err != nil {
+	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, resEvent, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending candidate resolution event: %w", err)
 	}
 	return resEvent.ID, nil

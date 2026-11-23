@@ -1,4 +1,4 @@
-package session
+package turn
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ import (
 
 const maxFallbackRecentDigests = 3
 
-// BundleAssembler handles the compilation of the active trajectory, knowledge graph digests,
+// BundleAssembler compiles the active trajectory, knowledge graph digests,
 // and physical mapbook into a single ThinkBundle for the LLM.
 type BundleAssembler struct {
 	logger        *slog.Logger
@@ -50,7 +50,6 @@ func NewBundleAssembler(
 	}
 }
 
-// Assemble executes the graph traversal, tag-sensitive digest selection, and persona template injection.
 func (a *BundleAssembler) Assemble(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -117,7 +116,6 @@ func (a *BundleAssembler) Assemble(
 		catalystNode = &last
 	}
 
-	// Filter catalyst out of working memory events to prevent duplication
 	var filteredTimeline []thinkgraph.Node
 	for _, ev := range volatileEvents {
 		if catalystNode == nil || ev.ID != catalystNode.ID {
@@ -183,8 +181,6 @@ func (a *BundleAssembler) Assemble(
 	return bundle, graphData, nil
 }
 
-// AssembleWorkerBundle builds an isolated ThinkBundle for a sub-agent execution,
-// including workspace Mapbook layers, model-resolved patcher formatting rules, and materialized workbench files.
 func (a *BundleAssembler) AssembleWorkerBundle(
 	ctx context.Context,
 	projectID string,
@@ -282,7 +278,6 @@ func (a *BundleAssembler) gatherTimeline(
 		return nil, nil, nil, err
 	}
 
-	// Reverse to chronological order
 	for i, j := 0, len(volatileEvents)-1; i < j; i, j = i+1, j-1 {
 		volatileEvents[i], volatileEvents[j] = volatileEvents[j], volatileEvents[i]
 	}
@@ -290,13 +285,6 @@ func (a *BundleAssembler) gatherTimeline(
 	return volatileEvents, primaryTags, relatedTags, nil
 }
 
-// selectActiveDigests partitions all chat digests into active digests for the current turn
-// and dormant tags for query_lens discovery:
-// - Sticky digests are always included regardless of active tags.
-// - Global digests (len(Tags) == 0) are always included.
-// - Up to maxFallbackRecentDigests most recent non-sticky digests are always retained as a short-term memory buffer.
-// - Older non-sticky tagged digests are included if any tag matches primaryTags or relatedTags.
-// - Tags belonging solely to unselected digests are returned as sorted dormant lenses.
 func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relatedTags map[string]bool) ([]thinkgraph.DigestMeta, []string) {
 	if len(allDigests) == 0 {
 		return nil, nil
@@ -309,8 +297,6 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 
 	hasFocus := len(primaryTags) > 0 || len(relatedTags) > 0
 
-	// Always retain the most recent non-sticky digests as a short-term memory buffer so
-	// matching an older historical tag augments rather than replaces immediate context.
 	recentBufferIDs := make(map[uuid.UUID]bool, maxFallbackRecentDigests)
 	nonStickyCount := 0
 	for i := len(sorted) - 1; i >= 0 && nonStickyCount < maxFallbackRecentDigests; i-- {
