@@ -1,0 +1,226 @@
+package topology_test
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+func setupDiamondTest(t *testing.T) (*topology.DiamondObserver, *thinkgraph.ChatAddress, *thinkgraph.ChatAddress, uuid.UUID, *topology.Broadcaster) {
+	t.Helper()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	broadcaster, _, parentAddr := setupBroadcasterTest(t)
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    parentAddr.ChatID,
+		ProjectID: parentAddr.ProjectID,
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.FlowSubGraphName(flowID),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
+	return diamond, parentAddr, flowAddr, flowID, broadcaster
+}
+
+func TestDiamondObserver_StartFlowAndNilGuard(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	diamond, parentAddr, flowAddr, flowID, broadcaster := setupDiamondTest(t)
+
+	if diamond.LifecycleNode() == nil {
+		t.Fatalf("expected non-nil LifecycleNode()")
+	}
+
+	nilParentDiamond := topology.NewDiamondObserver(logger, broadcaster, nil, flowAddr, flowID)
+	if err := nilParentDiamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{}, nil); err == nil {
+		t.Errorf("expected StartFlow to error when parentAddress is nil")
+	}
+
+	turnID := uuid.NewV7()
+	streamer := &mockGraphStreamer{}
+	flowCtx := flows.FlowContext{
+		FlowID:      flowAddr.SubGraph.Name,
+		SpaceID:     parentAddr.ProjectID,
+		FlowSummary: "Refactor session topology",
+	}
+
+	if err := diamond.StartFlow(ctx, turnID, flowCtx, streamer); err != nil {
+		t.Fatalf("StartFlow failed: %v", err)
+	}
+
+	nodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("expected 1 flow lifecycle node in parent subgraph, got %d (err=%v)", len(nodes), err)
+	}
+
+	n := nodes[0]
+	if n.ID != flowID || n.Type != flows.EventFlowLifecycle || n.Content != "Refactor session topology" {
+		t.Errorf("unexpected lifecycle node fields: %+v", n)
+	}
+	if n.Edges["parent_id"] != turnID.String() {
+		t.Errorf("expected parent_id edge %s, got %v", turnID, n.Edges)
+	}
+
+	var payload flows.FlowData
+	if err := json.Unmarshal(n.Data, &payload); err != nil {
+		t.Fatalf("unmarshal FlowData failed: %v", err)
+	}
+	if payload.FlowID != flowCtx.FlowID || payload.TaskID != parentAddr.ChatID || payload.TaskPrompt != flowCtx.FlowSummary {
+		t.Errorf("unexpected FlowData payload: %+v", payload)
+	}
+}
+
+func TestDiamondObserver_TaskAndRetryPromptsOnFlowSubGraph(t *testing.T) {
+	ctx := context.Background()
+	diamond, _, flowAddr, _, broadcaster := setupDiamondTest(t)
+	streamer := &mockGraphStreamer{}
+
+	turnID := uuid.NewV7()
+	task := flows.SubAgentTask{
+		AgentID:       "agent-2",
+		ContextDigest: "Context summary",
+		Instruction:   "Implement handler",
+		TargetFiles:   []string{"src/handler.go"},
+	}
+
+	taskID, err := diamond.RecordTask(ctx, turnID, task, streamer)
+	if err != nil {
+		t.Fatalf("RecordTask failed: %v", err)
+	}
+
+	retryID, err := diamond.RecordRetryPrompt(ctx, "agent-2", taskID, "Fix missing return", streamer)
+	if err != nil {
+		t.Fatalf("RecordRetryPrompt failed: %v", err)
+	}
+
+	subNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil || len(subNodes) != 2 {
+		t.Fatalf("expected 2 nodes in flow subgraph, got %d (err=%v)", len(subNodes), err)
+	}
+
+	if subNodes[0].ID != taskID || subNodes[0].Metadata["agent_id"] != "agent-2" || subNodes[0].Edges["parent_id"] != turnID.String() {
+		t.Errorf("unexpected task node: %+v", subNodes[0])
+	}
+	var decodedTask flows.SubAgentTask
+	if err := json.Unmarshal(subNodes[0].Data, &decodedTask); err != nil || decodedTask.Instruction != "Implement handler" {
+		t.Errorf("unexpected decoded task payload: %+v (err=%v)", decodedTask, err)
+	}
+
+	if subNodes[1].ID != retryID || subNodes[1].Metadata["agent_id"] != "agent-2" || subNodes[1].Edges["parent_id"] != taskID.String() {
+		t.Errorf("unexpected retry prompt node: %+v", subNodes[1])
+	}
+	if subNodes[1].Content != "Fix missing return" {
+		t.Errorf("expected retry prompt content 'Fix missing return', got %q", subNodes[1].Content)
+	}
+}
+
+func TestDiamondObserver_JoinAndParentGateNodes(t *testing.T) {
+	ctx := context.Background()
+	diamond, parentAddr, flowAddr, _, broadcaster := setupDiamondTest(t)
+	streamer := &mockGraphStreamer{}
+
+	leaf1 := uuid.NewV7()
+	leaf2 := uuid.NewV7()
+
+	joinState := flows.FlowExecutionState{
+		Status:  flows.FlowStatusCompleted,
+		Summary: "2 candidates ready",
+	}
+	joinID, err := diamond.JoinBranches(ctx, "2 candidates ready", joinState, []string{leaf1.String(), leaf2.String()}, streamer)
+	if err != nil {
+		t.Fatalf("JoinBranches failed: %v", err)
+	}
+
+	subNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil || len(subNodes) != 1 {
+		t.Fatalf("expected 1 join node in flow subgraph, got %d (err=%v)", len(subNodes), err)
+	}
+	if subNodes[0].ID != joinID || subNodes[0].Edges["parent_0"] != leaf1.String() || subNodes[0].Edges["parent_1"] != leaf2.String() {
+		t.Errorf("unexpected join edges: %+v", subNodes[0].Edges)
+	}
+
+	optionsID, err := diamond.PromptStrategy(ctx, joinID, streamer)
+	if err != nil {
+		t.Fatalf("PromptStrategy failed: %v", err)
+	}
+	if err := diamond.RecordStrategyChoice(ctx, optionsID, flows.StrategyRefine, true, streamer); err != nil {
+		t.Fatalf("RecordStrategyChoice failed: %v", err)
+	}
+	if err := diamond.PromptManualReview(ctx, joinID, streamer); err != nil {
+		t.Fatalf("PromptManualReview failed: %v", err)
+	}
+
+	parentNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+	if err != nil || len(parentNodes) != 3 {
+		t.Fatalf("expected 3 gate nodes in parent subgraph, got %d (err=%v)", len(parentNodes), err)
+	}
+
+	if parentNodes[0].ID != optionsID || parentNodes[0].Edges["parent_id"] != joinID.String() {
+		t.Errorf("expected PromptStrategy to link cross-subgraph to joinID, got %+v", parentNodes[0])
+	}
+	if parentNodes[1].Edges["parent_id"] != optionsID.String() || !strings.Contains(parentNodes[1].Content, "refine") {
+		t.Errorf("expected RecordStrategyChoice to link to optionsID, got %+v", parentNodes[1])
+	}
+	if parentNodes[2].Edges["parent_id"] != joinID.String() || !strings.Contains(parentNodes[2].Content, "manual review") {
+		t.Errorf("expected PromptManualReview to link to joinID, got %+v", parentNodes[2])
+	}
+}
+
+func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
+	ctx := context.Background()
+	diamond, _, flowAddr, _, broadcaster := setupDiamondTest(t)
+	streamer := &mockGraphStreamer{}
+
+	genID := uuid.NewV7()
+	acceptedID, err := diamond.RecordCandidateResolution(ctx, "agent-1", genID, "cand-1", true, "all tests passed", streamer)
+	if err != nil {
+		t.Fatalf("RecordCandidateResolution(accepted) failed: %v", err)
+	}
+
+	rejectedID, err := diamond.RecordCandidateResolution(ctx, "", uuid.Nil(), "cand-2", false, "compile error", streamer)
+	if err != nil {
+		t.Fatalf("RecordCandidateResolution(rejected) failed: %v", err)
+	}
+
+	subNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil || len(subNodes) != 2 {
+		t.Fatalf("expected 2 resolution nodes in flow subgraph, got %d (err=%v)", len(subNodes), err)
+	}
+
+	n1 := subNodes[0]
+	if n1.ID != acceptedID || n1.Metadata["agent_id"] != "agent-1" || n1.Edges["parent_id"] != genID.String() {
+		t.Errorf("unexpected accepted resolution node: %+v", n1)
+	}
+	if !strings.Contains(n1.Content, "ACCEPTED") {
+		t.Errorf("expected ACCEPTED in content, got %q", n1.Content)
+	}
+	var res1 workspace.CandidateResolution
+	if err := json.Unmarshal(n1.Data, &res1); err != nil || !res1.Accepted || res1.CandidateID != "cand-1" {
+		t.Errorf("unexpected accepted CandidateResolution payload: %+v (err=%v)", res1, err)
+	}
+
+	n2 := subNodes[1]
+	if n2.ID != rejectedID || n2.Metadata["agent_id"] != "" || len(n2.Edges) != 0 {
+		t.Errorf("expected empty agent_id and no parent_id edge when omitted, got %+v", n2)
+	}
+	if !strings.Contains(n2.Content, "REJECTED") {
+		t.Errorf("expected REJECTED in content, got %q", n2.Content)
+	}
+	var res2 workspace.CandidateResolution
+	if err := json.Unmarshal(n2.Data, &res2); err != nil || res2.Accepted || res2.CandidateID != "cand-2" || res2.Reason != "compile error" {
+		t.Errorf("unexpected rejected CandidateResolution payload: %+v (err=%v)", res2, err)
+	}
+}

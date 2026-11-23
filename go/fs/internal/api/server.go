@@ -214,7 +214,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				defer b.FinishTurn()
 				server.logger.Info("Starting RunTurn goroutine", "space_id", req.SpaceID, "chat_id", req.ChatID, "prompt", req.Text)
 
-				if err := server.turnManager.RunTurn(server.ctx, req.SpaceID, req.ChatID, req.Text, b, emitter); err != nil {
+				if err := server.turnManager.RunTurn(server.ctx, req.SpaceID, req.ChatID, req.Text, b, b, emitter); err != nil {
 					server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
 					emitter.Emit("system", telemetry.Event{
 						ID:        uuid.NewV7(),

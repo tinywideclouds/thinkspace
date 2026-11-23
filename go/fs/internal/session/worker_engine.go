@@ -85,7 +85,7 @@ func leanAgentRecords(records []flows.AgentRecord) []flows.AgentRecord {
 	return lean
 }
 
-func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	sig, ok := signal.(*signals.SignalDispatchFlow)
 	if !ok {
 		return nil, fmt.Errorf("WorkerEngine expected SignalDispatchFlow, got %T", signal)
@@ -99,6 +99,8 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 	if !exists {
 		return nil, fmt.Errorf("think state configuration not found: %s", activeThinkState)
 	}
+
+	effectiveGatekeeper := engine.session.wrapPolicyGatekeeper(gatekeeper)
 
 	flowSummary := strings.TrimSpace(sig.Intention)
 	if flowSummary == "" {
@@ -154,7 +156,7 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 				return nil, fmt.Errorf("spawnAgents called with empty task list")
 			}
 
-			preparedBundles, prepErr := engine.prepareAndReviewWorkers(ctx, chatSession, flowID, space, flowContext, directive.Tasks, ui)
+			preparedBundles, prepErr := engine.prepareAndReviewWorkers(ctx, chatSession, flowID, space, flowContext, directive.Tasks, effectiveGatekeeper)
 			if prepErr != nil {
 				if errors.Is(prepErr, errSubAgentReviewAborted) {
 					return &signals.SignalTerminal{}, nil
@@ -177,11 +179,11 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 			}
 			ev.Data = dataBytes
 
-			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, ev, ui); err != nil {
+			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, ev, sink); err != nil {
 				return nil, fmt.Errorf("failed to initialize flow anchor in graph: %w", err)
 			}
 
-			candidates, returnedJoinID, records, err := engine.spawnAgents(ctx, chatSession, flowAddress, scope, space, flowContext, directive.Tasks, preparedBundles, turnID, ui, emitter)
+			candidates, returnedJoinID, records, err := engine.spawnAgents(ctx, chatSession, flowAddress, scope, space, flowContext, directive.Tasks, preparedBundles, turnID, sink, effectiveGatekeeper, emitter)
 			if err != nil {
 				return nil, err
 			}
@@ -192,22 +194,22 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 		case flows.ActionRequestStrategy:
 			yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting delegation strategy selection...")
 			yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
-			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, yieldEv, ui); err != nil {
+			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, yieldEv, sink); err != nil {
 				return nil, fmt.Errorf("appending strategy request event: %w", err)
 			}
 
 			optionsNodeID = yieldEv.ID
 			strategy := flows.StrategySkip
 			autoAccept := false
-			if ui != nil {
-				strategy, autoAccept = ui.ChooseNextStep()
+			if effectiveGatekeeper != nil {
+				strategy, autoAccept = effectiveGatekeeper.ChooseNextStep()
 			}
 			state.UserStrategy = strategy
 			state.AutoAccept = autoAccept
 
 			stratEv := thinkgraph.NewEvent(thinkgraph.EventSystem, fmt.Sprintf("Strategy selected: %s (auto_accept=%v)", strategy, autoAccept))
 			stratEv.Edges = map[string]string{"parent_id": optionsNodeID.String()}
-			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, stratEv, ui); err != nil {
+			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, stratEv, sink); err != nil {
 				return nil, fmt.Errorf("appending strategy choice event: %w", err)
 			}
 
@@ -256,7 +258,7 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 		case flows.ActionManualReview:
 			yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting manual review of candidate branches...")
 			yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
-			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, yieldEv, ui); err != nil {
+			if err := engine.broadcaster.AppendAndStream(ctx, chatSession, yieldEv, sink); err != nil {
 				return nil, fmt.Errorf("appending manual review request event: %w", err)
 			}
 
@@ -264,8 +266,8 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 			for _, cand := range state.Candidates {
 				accepted := false
 				var userReason string
-				if ui != nil {
-					accepted, userReason = ui.ReviewCandidate(cand.BranchRef())
+				if effectiveGatekeeper != nil {
+					accepted, userReason = effectiveGatekeeper.ReviewCandidate(cand.BranchRef())
 				}
 				if accepted {
 					acceptedCount++
@@ -284,11 +286,11 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 			}
 
 			if acceptedCount > 0 {
-				if err := scope.Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), latestRecords, ui); err != nil {
+				if err := scope.Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), latestRecords, sink); err != nil {
 					return nil, err
 				}
 			} else {
-				if err := scope.Fail(ctx, "All candidate branches were rejected during manual review.", "", latestRecords, ui); err != nil {
+				if err := scope.Fail(ctx, "All candidate branches were rejected during manual review.", "", latestRecords, sink); err != nil {
 					return nil, err
 				}
 			}
@@ -299,14 +301,14 @@ func (engine *WorkerEngine) Execute(ctx context.Context, chatSession *thinkgraph
 			if err := scope.Finalize(ctx, "Skipped by user"); err != nil {
 				return nil, fmt.Errorf("finalizing skipped flow candidates: %w", err)
 			}
-			if err := scope.Complete(ctx, "Flow skipped by user.", latestRecords, ui); err != nil {
+			if err := scope.Complete(ctx, "Flow skipped by user.", latestRecords, sink); err != nil {
 				return nil, err
 			}
 			return &signals.SignalTerminal{}, nil
 
 		case flows.ActionError:
 			if directive.Error != nil {
-				if failErr := scope.Fail(ctx, "Flow terminated with error.", directive.Error.Error(), latestRecords, ui); failErr != nil && engine.logger != nil {
+				if failErr := scope.Fail(ctx, "Flow terminated with error.", directive.Error.Error(), latestRecords, sink); failErr != nil && engine.logger != nil {
 					engine.logger.ErrorContext(ctx, "failed recording flow error state", "error", failErr)
 				}
 			}
@@ -327,7 +329,7 @@ func (engine *WorkerEngine) prepareAndReviewWorkers(
 	space thinkstate.ThinkState,
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
-	ui UserInterface,
+	gatekeeper Gatekeeper,
 ) ([]*cognition.ThinkBundle, error) {
 	if engine.service == nil {
 		return nil, fmt.Errorf("workspace service is nil")
@@ -354,49 +356,33 @@ func (engine *WorkerEngine) prepareAndReviewWorkers(
 		bundles = append(bundles, &bundle)
 	}
 
-	if ui == nil || engine.session == nil || engine.session.workspaceManager == nil {
+	if gatekeeper == nil {
 		return bundles, nil
 	}
 
-	settings, err := engine.session.workspaceManager.GetSpaceSettings(chatSession.ProjectID)
-	if err != nil {
-		return nil, fmt.Errorf("loading space settings for worker context review: %w", err)
-	}
-
-	policy := engine.session.WorkerReviewPolicy()
 	combinedBundle := BuildBundledWorkerThinkBundle(tasks, bundles)
 	turnContext := ProjectTurnContext(chatSession.ProjectID, chatSession.ChatID, flowID, ContextStageWorker, &combinedBundle, thinkgraph.AttentionFocus{})
+	previewTitle := fmt.Sprintf("Sub-Agent Batch Context Preview (%d agent(s))", len(tasks))
+	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &combinedBundle)
 
-	if policy.ShouldReview(settings.WorkerReviewPolicy, turnContext) {
-		previewTitle := fmt.Sprintf("Sub-Agent Batch Context Preview (%d agent(s))", len(tasks))
-		previewMarkdown := FormatBundlePreviewMarkdown(previewTitle, &combinedBundle)
-		if previewID, saveErr := engine.service.SaveContextPreview(ctx, chatSession, previewMarkdown); saveErr != nil {
-			if engine.logger != nil {
-				engine.logger.WarnContext(ctx, "failed saving bundled worker context preview", "error", saveErr)
-			}
-		} else {
-			turnContext.PreviewID = previewID
+	decision := gatekeeper.ReviewContext(turnContext)
+	if !decision.Approved {
+		return nil, errSubAgentReviewAborted
+	}
+
+	if decision.RetainedFilePaths != nil {
+		retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
+		for _, p := range decision.RetainedFilePaths {
+			retainedPaths[p] = true
 		}
-
-		decision := ui.ReviewContext(turnContext)
-		if !decision.Approved {
-			return nil, errSubAgentReviewAborted
-		}
-
-		if decision.RetainedFilePaths != nil {
-			retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
-			for _, p := range decision.RetainedFilePaths {
-				retainedPaths[p] = true
-			}
-			for i := range bundles {
-				var prunedWorkbench []cognition.WorkbenchItem
-				for _, item := range bundles[i].Workbench {
-					if retainedPaths[item.Path] {
-						prunedWorkbench = append(prunedWorkbench, item)
-					}
+		for i := range bundles {
+			var prunedWorkbench []cognition.WorkbenchItem
+			for _, item := range bundles[i].Workbench {
+				if retainedPaths[item.Path] {
+					prunedWorkbench = append(prunedWorkbench, item)
 				}
-				bundles[i].Workbench = prunedWorkbench
 			}
+			bundles[i].Workbench = prunedWorkbench
 		}
 	}
 
@@ -413,7 +399,8 @@ func (engine *WorkerEngine) spawnAgents(
 	tasks []flows.SubAgentTask,
 	preparedBundles []*cognition.ThinkBundle,
 	managerNodeID uuid.UUID,
-	ui UserInterface,
+	sink EventSink,
+	gatekeeper Gatekeeper,
 	emitter telemetry.Emitter,
 ) ([]flows.Candidate, uuid.UUID, []flows.AgentRecord, error) {
 	if engine.logger != nil {
@@ -448,7 +435,7 @@ func (engine *WorkerEngine) spawnAgents(
 		})
 	}
 
-	if err := scope.SetRunning(ctx, "Agents initializing...", leanAgentRecords(records), ui); err != nil {
+	if err := scope.SetRunning(ctx, "Agents initializing...", leanAgentRecords(records), sink); err != nil {
 		return nil, uuid.Nil(), records, err
 	}
 
@@ -468,7 +455,8 @@ func (engine *WorkerEngine) spawnAgents(
 				ParentNodeID:      managerNodeID,
 				PrebuiltBundle:    b,
 				SkipContextReview: true,
-				UI:                ui,
+				Sink:              sink,
+				Gatekeeper:        gatekeeper,
 				Emitter:           emitter,
 			})
 		}(i+1, task, bundlePtr)
@@ -491,14 +479,14 @@ func (engine *WorkerEngine) spawnAgents(
 			}
 		}
 
-		if err := scope.SetRunning(ctx, "Agents executing...", leanAgentRecords(records), ui); err != nil {
+		if err := scope.SetRunning(ctx, "Agents executing...", leanAgentRecords(records), sink); err != nil {
 			return nil, uuid.Nil(), records, err
 		}
 	}
 
 	if len(errMsgs) > 0 {
 		combinedErr := strings.Join(errMsgs, " ; ")
-		if failErr := scope.Fail(ctx, "Flow aborted due to system error.", combinedErr, records, ui); failErr != nil && engine.logger != nil {
+		if failErr := scope.Fail(ctx, "Flow aborted due to system error.", combinedErr, records, sink); failErr != nil && engine.logger != nil {
 			engine.logger.ErrorContext(ctx, "failed recording flow abort state", "error", failErr)
 		}
 		return nil, uuid.Nil(), records, fmt.Errorf("fatal system errors aborted execution: %s", combinedErr)
@@ -526,7 +514,7 @@ func (engine *WorkerEngine) spawnAgents(
 			Error:   errSummary,
 			Agents:  records,
 		}
-		if err := scope.Fail(ctx, joinSummary, errSummary, records, ui); err != nil {
+		if err := scope.Fail(ctx, joinSummary, errSummary, records, sink); err != nil {
 			return nil, uuid.Nil(), records, err
 		}
 	} else {
@@ -536,7 +524,7 @@ func (engine *WorkerEngine) spawnAgents(
 			Summary: joinSummary,
 			Agents:  records,
 		}
-		if err := scope.SetRunning(ctx, joinSummary, records, ui); err != nil {
+		if err := scope.SetRunning(ctx, joinSummary, records, sink); err != nil {
 			return nil, uuid.Nil(), records, err
 		}
 	}
@@ -560,8 +548,8 @@ func (engine *WorkerEngine) spawnAgents(
 			return nil, uuid.Nil(), records, fmt.Errorf("appending flow join event: %w", err)
 		}
 	}
-	if ui != nil {
-		ui.StreamGraphEvent(flowAddress, thinkgraph.Node{Event: joinEvent, MaterializedState: stateBytes})
+	if sink != nil {
+		sink.StreamGraphEvent(flowAddress, thinkgraph.Node{Event: joinEvent, MaterializedState: stateBytes})
 	}
 
 	return candidates, joinEvent.ID, records, nil

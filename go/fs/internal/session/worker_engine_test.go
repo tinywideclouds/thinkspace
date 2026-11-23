@@ -197,7 +197,7 @@ func writeWorkbenchFile(t *testing.T, svc *workspace.Service, spaceID, relPath, 
 
 func TestWorkerEngine_FanOutIntegration_TopologyAndEdges(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -273,7 +273,7 @@ func TestWorkerEngine_FanOutIntegration_TopologyAndEdges(t *testing.T) {
 	turnID := uuid.NewV7()
 	catalystID := uuid.NewV7()
 
-	signal, err := workerEngine.Execute(ctx, chatSession, turnID, catalystID, dispatchSignal, ui, emitter)
+	signal, err := workerEngine.Execute(ctx, chatSession, turnID, catalystID, dispatchSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestWorkerEngine_FanOutIntegration_TopologyAndEdges(t *testing.T) {
 
 func TestWorkerEngine_SkipStrategy_CleansUpAllCandidateBranches(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -453,7 +453,7 @@ func TestWorkerEngine_SkipStrategy_CleansUpAllCandidateBranches(t *testing.T) {
 		},
 	}
 
-	finalSig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, emitter)
+	finalSig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error on StrategySkip: %v", err)
 	}
@@ -471,7 +471,7 @@ func TestWorkerEngine_SkipStrategy_CleansUpAllCandidateBranches(t *testing.T) {
 
 func TestWorkerEngine_FailedVerification_ReportsToMainAndAllowsAccept(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -548,7 +548,7 @@ func TestWorkerEngine_FailedVerification_ReportsToMainAndAllowsAccept(t *testing
 		},
 	}
 
-	finalSig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, emitter)
+	finalSig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("expected failed verification flow to allow manual review/accept without returning fatal error, got: %v", err)
 	}
@@ -578,7 +578,7 @@ func TestWorkerEngine_FailedVerification_ReportsToMainAndAllowsAccept(t *testing
 
 func TestWorkerEngine_FailFast_HallucinatedFile_BeforeSandboxCreation(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -629,7 +629,8 @@ func TestWorkerEngine_FailFast_HallucinatedFile_BeforeSandboxCreation(t *testing
 	}
 	dispatchSignal := &signals.SignalDispatchFlow{Tasks: tasks}
 
-	_, err = workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, &weMockUI{}, emitter)
+	ui := &weMockUI{}
+	_, err = workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, ui, emitter)
 
 	if err == nil {
 		t.Fatalf("expected flow to fail-fast on missing file, but it succeeded")
@@ -678,7 +679,7 @@ func (c *bundleRecordingModelClient) GenerateContentStream(
 
 func TestWorkerEngine_BundledWorkerContextReviewAndFilePruning(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -748,7 +749,7 @@ func TestWorkerEngine_BundledWorkerContextReviewAndFilePruning(t *testing.T) {
 		},
 	}
 
-	if _, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, nil); err != nil {
+	if _, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, ui, nil); err != nil {
 		t.Fatalf("WorkerEngine.Execute failed: %v", err)
 	}
 
@@ -777,7 +778,7 @@ func TestWorkerEngine_BundledWorkerContextReviewAndFilePruning(t *testing.T) {
 
 func TestWorkerEngine_AbortContextReview_SpawnsZeroSandboxesAndNoFlowCard(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &weMockChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -841,7 +842,7 @@ func TestWorkerEngine_AbortContextReview_SpawnsZeroSandboxesAndNoFlowCard(t *tes
 		},
 	}
 
-	sig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, nil)
+	sig, err := workerEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), dispatchSignal, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("expected clean terminal signal on user abort, got error: %v", err)
 	}

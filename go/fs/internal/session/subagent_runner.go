@@ -42,7 +42,8 @@ type SubAgentRunRequest struct {
 	SkipContextReview    bool
 	WorkerReviewPolicy   ContextReviewPolicy
 	WorkerPolicySettings workspace.ReviewPolicySettings
-	UI                   UserInterface
+	Sink                 EventSink
+	Gatekeeper           Gatekeeper
 	Emitter              telemetry.Emitter
 }
 
@@ -208,42 +209,18 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		)
 	}
 
-	if !req.SkipContextReview && req.WorkerPolicySettings.Active && req.UI != nil {
-		policy := req.WorkerReviewPolicy
-		if policy == nil {
-			policy = NewTokenThresholdPolicy()
+	if !req.SkipContextReview && req.WorkerPolicySettings.Active && req.Gatekeeper != nil {
+		gk := req.Gatekeeper
+		if _, alreadyWrapped := gk.(*PolicyGatekeeper); !alreadyWrapped {
+			gk = NewStaticPolicyGatekeeper(r.logger, r.service, req.WorkerReviewPolicy, req.WorkerPolicySettings, gk)
 		}
 		reviewID := uuid.NewV7()
 		turnContext := ProjectTurnContext(req.ChatSession.ProjectID, req.ChatSession.ChatID, reviewID, ContextStageWorker, &bundle, thinkgraph.AttentionFocus{})
-		if policy.ShouldReview(req.WorkerPolicySettings, turnContext) {
-			previewTitle := fmt.Sprintf("Sub-Agent Context Preview (%s)", req.Task.AgentID)
-			previewMarkdown := FormatBundlePreviewMarkdown(previewTitle, &bundle)
-			if previewID, err := r.service.SaveContextPreview(ctx, req.ChatSession, previewMarkdown); err != nil {
-				if r.logger != nil {
-					r.logger.WarnContext(ctx, "failed saving sub-agent context preview", "agent_id", req.Task.AgentID, "error", err)
-				}
-			} else {
-				turnContext.PreviewID = previewID
-			}
+		previewTitle := fmt.Sprintf("Sub-Agent Context Preview (%s)", req.Task.AgentID)
+		turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &bundle)
 
-			decision := req.UI.ReviewContext(turnContext)
-			if !decision.Approved {
-				return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("sub-agent %s execution aborted by user during context review", req.Task.AgentID)}
-			}
-
-			if decision.RetainedFilePaths != nil {
-				retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
-				for _, p := range decision.RetainedFilePaths {
-					retainedPaths[p] = true
-				}
-				var prunedWorkbench []cognition.WorkbenchItem
-				for _, item := range bundle.Workbench {
-					if retainedPaths[item.Path] {
-						prunedWorkbench = append(prunedWorkbench, item)
-					}
-				}
-				bundle.Workbench = prunedWorkbench
-			}
+		if !applyContextGate(gk, turnContext, &bundle) {
+			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("sub-agent %s execution aborted by user during context review", req.Task.AgentID)}
 		}
 	}
 
@@ -260,7 +237,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	}
 	taskEvent.Data = dataBytes
 
-	if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, taskEvent, req.UI); appendErr != nil {
+	if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, taskEvent, req.Sink); appendErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("appending agent task event: %w", appendErr)}
 	}
 
@@ -346,7 +323,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		}
 		resEvent.Data = resBytes
 
-		if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, resEvent, req.UI); appendErr != nil {
+		if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, resEvent, req.Sink); appendErr != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("appending candidate resolution event: %w", appendErr)}
 		}
 		leafNodeID = resEvent.ID
@@ -437,7 +414,7 @@ func (r *SubAgentRunner) attemptLoop(
 						retry.Edges["parent_id"] = taskEventID.String()
 					}
 
-					if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, retry, req.UI); appendErr != nil {
+					if appendErr := r.broadcaster.AppendAndStream(ctx, req.FlowAddress, retry, req.Sink); appendErr != nil {
 						return false, false, "", "", uuid.Nil(), fmt.Errorf("appending retry prompt event: %w", appendErr)
 					}
 
@@ -461,10 +438,10 @@ func (r *SubAgentRunner) attemptLoop(
 			})
 		}
 
-		mux := &streamMultiplexer{ui: req.UI, streamTextChunks: false}
+		mux := &streamMultiplexer{sink: req.Sink, streamTextChunks: false}
 		taskResponseID := uuid.NewV7()
 
-		_, err := r.turnExecutor.Execute(ctx, req.FlowAddress, taskResponseID, taskEventID, workerModel, false, req.Space, bundle, tools.NewRegistry(), mux, req.Emitter)
+		_, err := r.turnExecutor.Execute(ctx, req.FlowAddress, taskResponseID, taskEventID, workerModel, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
 		if err != nil {
 			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
 		}
@@ -497,7 +474,7 @@ func (r *SubAgentRunner) attemptLoop(
 		mut.TargetID = taskResponseID
 		mut.Type = thinkgraph.MutationMetadata
 		mut.Timestamp = time.Now().UTC()
-		if err := r.broadcaster.MutateAndStream(ctx, req.FlowAddress, mut, taskResponseID, req.UI); err != nil {
+		if err := r.broadcaster.MutateAndStream(ctx, req.FlowAddress, mut, taskResponseID, req.Sink); err != nil {
 			return anyPatchApplied, false, "", "", uuid.Nil(), fmt.Errorf("mutating agent metadata on response node: %w", err)
 		}
 

@@ -10,15 +10,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 )
 
-type mockTransitionUI struct {
-	mockUI
-	confirmResult bool
-}
-
-func (m *mockTransitionUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	return m.confirmResult
-}
-
 func TestTransitionThinkStateTool_Execute_Approved(t *testing.T) {
 	tool := tools.NewTransitionThinkStateTool([]string{"golang", "concept"})
 
@@ -29,7 +20,7 @@ func TestTransitionThinkStateTool_Execute_Approved(t *testing.T) {
 
 	ec := tools.ExecutionContext{
 		RawArguments: rawArgs,
-		UI:           &mockTransitionUI{confirmResult: true},
+		Gate:         &mockTransitionGate{confirmResult: true},
 	}
 
 	result, err := tool.Execute(context.Background(), ec)
@@ -62,7 +53,7 @@ func TestTransitionThinkStateTool_Execute_Denied(t *testing.T) {
 
 	ec := tools.ExecutionContext{
 		RawArguments: rawArgs,
-		UI:           &mockTransitionUI{confirmResult: false},
+		Gate:         &mockTransitionGate{confirmResult: false},
 		Bundle:       bundle,
 		Emitter:      emitter,
 	}
@@ -109,7 +100,7 @@ func TestTransitionThinkStateTool_InvalidStateInterceptsForSelfCorrection(t *tes
 			tools.TargetThinkState: "rust",
 			tools.Reasoning:        "Write Rust",
 		},
-		UI:      &mockTransitionUI{confirmResult: true},
+		Gate:    &mockTransitionGate{confirmResult: true},
 		Bundle:  bundle,
 		Emitter: emitter,
 	})

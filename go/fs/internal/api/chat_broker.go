@@ -11,10 +11,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-// ChatBroker decouples an active chat session's turn execution and human-in-the-loop
-// interaction channels from individual WebSocket connection lifetimes. If a browser
-// refreshes or reconnects mid-turn, the new ConnectionManager attaches to the broker
-// and immediately receives any pending interactive prompt.
+// ChatBroker implements session.EventSink and session.Gatekeeper for a chat session,
+// decoupling active turn execution and human-in-the-loop checkpoints from transient WebSocket
+// connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
+// to the broker and immediately receives any pending interactive checkpoint prompt.
 type ChatBroker struct {
 	ctx            context.Context
 	logger         *slog.Logger

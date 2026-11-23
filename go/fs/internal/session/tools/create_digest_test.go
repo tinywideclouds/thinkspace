@@ -9,15 +9,15 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
-type mockUI struct {
-	tools.UI
+type mockTransitionGate struct {
+	confirmResult bool
 }
 
-func (m *mockUI) OnTextChunk(chunk workspace.NodeChunk)                            {}
-func (m *mockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
+func (m *mockTransitionGate) ConfirmTransition(targetThinkState string, reasoning string) bool {
+	return m.confirmResult
+}
 
 type mockToolEmitter struct {
 	events []telemetry.Event
@@ -72,7 +72,7 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 		Address:      &thinkgraph.ChatAddress{ChatID: "chat-1", ProjectID: "space-1"},
 		RawArguments: rawArgs,
 		Bundle:       bundle,
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 	}
 
 	result, err := tool.Execute(context.Background(), ec)
@@ -110,7 +110,7 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 		tools.Tags:              []any{"rules"},
 		tools.IsSticky:          true,
 	}
-	if _, err := tool.Execute(context.Background(), tools.ExecutionContext{RawArguments: stickyArgs, UI: &mockUI{}}); err != nil {
+	if _, err := tool.Execute(context.Background(), tools.ExecutionContext{RawArguments: stickyArgs, Gate: &mockTransitionGate{confirmResult: true}}); err != nil {
 		t.Fatalf("sticky Execute failed: %v", err)
 	}
 	if !committer.lastIsSticky {
@@ -129,7 +129,7 @@ func TestCreateDigestTool_InvalidSchema(t *testing.T) {
 
 	ec := tools.ExecutionContext{
 		RawArguments: rawArgs,
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
 	}
 

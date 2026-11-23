@@ -223,7 +223,7 @@ func seedFlowNodeOnMain(t *testing.T, service *workspace.Service, chatSession *t
 
 func TestSynthesizeEngine_SinglePassASTSynthesisAndMainReview(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &seTestChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -357,7 +357,7 @@ func TestSynthesizeEngine_SinglePassASTSynthesisAndMainReview(t *testing.T) {
 	}
 
 	turnID := uuid.NewV7()
-	signal, err := synthEngine.Execute(ctx, chatSession, turnID, uuid.NewV7(), synthSignal, ui, emitter)
+	signal, err := synthEngine.Execute(ctx, chatSession, turnID, uuid.NewV7(), synthSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -439,11 +439,12 @@ func TestSynthesizeEngine_SinglePassASTSynthesisAndMainReview(t *testing.T) {
 
 func TestSynthesizeEngine_MissingSynthesizePromptConfigFails(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	registry := config.NewRegistry()
 
 	synthEngine := session.NewSynthesizeEngine(logger, registry, nil, nil, nil)
-	_, err := synthEngine.Execute(ctx, &thinkgraph.ChatAddress{}, uuid.NewV7(), uuid.NewV7(), &signals.SignalSynthesize{}, &seTestUI{}, &seTestEmitter{})
+	ui := &seTestUI{}
+	_, err := synthEngine.Execute(ctx, &thinkgraph.ChatAddress{}, uuid.NewV7(), uuid.NewV7(), &signals.SignalSynthesize{}, ui, ui, &seTestEmitter{})
 	if err == nil {
 		t.Fatalf("expected SynthesizeEngine.Execute to fail when fanout config is missing from registry")
 	}
@@ -454,7 +455,7 @@ func TestSynthesizeEngine_MissingSynthesizePromptConfigFails(t *testing.T) {
 
 func TestSynthesizeEngine_FailedVerification_AlwaysPromptsUserAndAllowsAccept(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &seTestChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -534,7 +535,7 @@ func TestSynthesizeEngine_FailedVerification_AlwaysPromptsUserAndAllowsAccept(t 
 		AutoAccept:          true,
 	}
 
-	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, emitter)
+	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -574,7 +575,7 @@ func (p *alwaysFailPatcher) SystemInstructions() string { return "" }
 
 func TestSynthesizeEngine_PatchFailureFallsBackToSurvivingWorkerCandidates(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &seTestChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -654,7 +655,7 @@ func TestSynthesizeEngine_PatchFailureFallsBackToSurvivingWorkerCandidates(t *te
 		AutoAccept:          true,
 	}
 
-	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, emitter)
+	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -669,7 +670,7 @@ func TestSynthesizeEngine_PatchFailureFallsBackToSurvivingWorkerCandidates(t *te
 
 func TestSynthesizeEngine_AutoAccept_SkipsManualReviewWhenVerified(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	engine := &seTestChatEngine{}
 	workspaceRoot := t.TempDir()
 
@@ -743,7 +744,7 @@ func TestSynthesizeEngine_AutoAccept_SkipsManualReviewWhenVerified(t *testing.T)
 		AutoAccept:          true,
 	}
 
-	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, emitter)
+	_, err = synthEngine.Execute(ctx, chatSession, uuid.NewV7(), uuid.NewV7(), synthSignal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

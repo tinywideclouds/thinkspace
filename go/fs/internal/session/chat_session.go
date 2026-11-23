@@ -171,6 +171,20 @@ func (s *ChatSession) WorkerReviewPolicy() ContextReviewPolicy {
 	return s.workerReviewPolicy
 }
 
+func (s *ChatSession) wrapPolicyGatekeeper(gatekeeper Gatekeeper) Gatekeeper {
+	if gatekeeper == nil {
+		return nil
+	}
+	if _, alreadyWrapped := gatekeeper.(*PolicyGatekeeper); alreadyWrapped {
+		return gatekeeper
+	}
+	s.mu.RLock()
+	managerPolicy := s.reviewPolicy
+	workerPolicy := s.workerReviewPolicy
+	s.mu.RUnlock()
+	return NewPolicyGatekeeper(s.logger, s.workspaceManager, s.workspaceService, managerPolicy, workerPolicy, gatekeeper)
+}
+
 // EvictSubGraph removes a completed ephemeral subgraph (such as a finished flow-<uuid>)
 // from the in-memory graphIDs cache to prevent unbounded map growth in long-lived sessions.
 // Core branches ("main" and "system") are protected from eviction.
@@ -386,7 +400,7 @@ func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, 
 	return graphData, err
 }
 
-func (s *ChatSession) RunTurn(ctx context.Context, promptText string, ui UserInterface, emitter telemetry.Emitter) error {
+func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) error {
 	address, err := s.resolveOrInitActiveAddress()
 	if err != nil {
 		return fmt.Errorf("resolving active address for turn: %w", err)
@@ -408,10 +422,12 @@ func (s *ChatSession) RunTurn(ctx context.Context, promptText string, ui UserInt
 		return fmt.Errorf("catalyst prompt not found on graph timeline after append")
 	}
 
-	if ui != nil {
-		ui.StreamGraphEvent(address, timeline[0])
+	if sink != nil {
+		sink.StreamGraphEvent(address, timeline[0])
 	}
 	catalystID := timeline[0].ID
+
+	effectiveGatekeeper := s.wrapPolicyGatekeeper(gatekeeper)
 
 	turnID := uuid.NewV7()
 	var currentSignal signals.EngineSignal = &signals.SignalExecuteChat{}
@@ -442,7 +458,7 @@ func (s *ChatSession) RunTurn(ctx context.Context, promptText string, ui UserInt
 			return fmt.Errorf("supervisor encountered unknown engine signal: %T", currentSignal)
 		}
 
-		currentSignal, err = engine.Execute(ctx, address, turnID, catalystID, currentSignal, ui, emitter)
+		currentSignal, err = engine.Execute(ctx, address, turnID, catalystID, currentSignal, sink, effectiveGatekeeper, emitter)
 		if err != nil {
 			return err
 		}

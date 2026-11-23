@@ -160,7 +160,7 @@ func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 		TargetThinkState: "golang",
 	}
 
-	resultSig, err := systemEngine.Execute(ctx, address, turnID, catalystID, signal, ui, emitter)
+	resultSig, err := systemEngine.Execute(ctx, address, turnID, catalystID, signal, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("SystemEngine.Execute failed: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestSystemEngine_Execute_InvalidTarget(t *testing.T) {
 		TargetThinkState: "non-existent-domain",
 	}
 
-	resultSig, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), signal, ui, nil)
+	resultSig, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), signal, ui, ui, nil)
 
 	if err == nil {
 		t.Fatalf("Expected error for non-existent think state transition")
@@ -253,7 +253,8 @@ func TestSystemEngine_Execute_InvalidSignalType(t *testing.T) {
 	address := &thinkgraph.ChatAddress{}
 
 	wrongSignal := &signals.SignalSynthesize{}
-	_, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), wrongSignal, &seMockUI{}, nil)
+	ui := &seMockUI{}
+	_, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), wrongSignal, ui, ui, nil)
 
 	if err == nil || !strings.Contains(err.Error(), "expected SignalTransition") {
 		t.Errorf("Expected specific type error, got %v", err)

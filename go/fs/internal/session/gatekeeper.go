@@ -1,0 +1,207 @@
+package session
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+)
+
+// PolicyGatekeeper wraps an interactive Gatekeeper (such as WebSocket ChatBroker or CLI TerminalUI)
+// and resolves context-review checkpoints automatically when space policies allow proceeding without
+// human interruption, persisting preview markdown only when interactive review is triggered.
+type PolicyGatekeeper struct {
+	next                 Gatekeeper
+	logger               *slog.Logger
+	workspaceManager     *workspace.ServiceManager
+	workspaceService     *workspace.Service
+	managerContextPolicy ContextReviewPolicy
+	workerContextPolicy  ContextReviewPolicy
+	staticWorkerSettings *workspace.ReviewPolicySettings
+}
+
+func NewPolicyGatekeeper(
+	logger *slog.Logger,
+	workspaceManager *workspace.ServiceManager,
+	workspaceService *workspace.Service,
+	managerPolicy ContextReviewPolicy,
+	workerPolicy ContextReviewPolicy,
+	next Gatekeeper,
+) *PolicyGatekeeper {
+	if managerPolicy == nil {
+		managerPolicy = NewTokenThresholdPolicy()
+	}
+	if workerPolicy == nil {
+		workerPolicy = NewTokenThresholdPolicy()
+	}
+	return &PolicyGatekeeper{
+		next:                 next,
+		logger:               logger,
+		workspaceManager:     workspaceManager,
+		workspaceService:     workspaceService,
+		managerContextPolicy: managerPolicy,
+		workerContextPolicy:  workerPolicy,
+	}
+}
+
+// NewStaticPolicyGatekeeper constructs a PolicyGatekeeper using explicit worker review policy
+// settings when a full ServiceManager is not present.
+func NewStaticPolicyGatekeeper(
+	logger *slog.Logger,
+	workspaceService *workspace.Service,
+	workerPolicy ContextReviewPolicy,
+	workerSettings workspace.ReviewPolicySettings,
+	next Gatekeeper,
+) *PolicyGatekeeper {
+	if workerPolicy == nil {
+		workerPolicy = NewTokenThresholdPolicy()
+	}
+	settingsCopy := workerSettings
+	return &PolicyGatekeeper{
+		next:                 next,
+		logger:               logger,
+		workspaceService:     workspaceService,
+		managerContextPolicy: NewTokenThresholdPolicy(),
+		workerContextPolicy:  workerPolicy,
+		staticWorkerSettings: &settingsCopy,
+	}
+}
+
+func (p *PolicyGatekeeper) ReviewContext(turnContext TurnContext) ContextApprovalDecision {
+	var policySettings workspace.ReviewPolicySettings
+	var policy ContextReviewPolicy
+	hasPolicy := false
+
+	if p.workspaceManager != nil && turnContext.SpaceID != "" {
+		settings, err := p.workspaceManager.GetSpaceSettings(turnContext.SpaceID)
+		if err != nil {
+			if p.logger != nil {
+				p.logger.Error("failed loading space settings for context gate", "space_id", turnContext.SpaceID, "error", err)
+			}
+			return ContextApprovalDecision{Approved: false}
+		}
+		hasPolicy = true
+		if turnContext.Stage == ContextStageWorker {
+			policySettings = settings.WorkerReviewPolicy
+			policy = p.workerContextPolicy
+		} else {
+			policySettings = settings.ReviewPolicy
+			policy = p.managerContextPolicy
+		}
+	} else if p.staticWorkerSettings != nil && turnContext.Stage == ContextStageWorker {
+		hasPolicy = true
+		policySettings = *p.staticWorkerSettings
+		policy = p.workerContextPolicy
+	}
+
+	if hasPolicy {
+		if policy == nil {
+			policy = NewTokenThresholdPolicy()
+		}
+		if !policy.ShouldReview(policySettings, turnContext) {
+			return ContextApprovalDecision{Approved: true}
+		}
+	}
+
+	if p.next == nil {
+		return ContextApprovalDecision{Approved: false}
+	}
+
+	if p.workspaceService != nil && turnContext.PreviewMarkdown != "" && turnContext.PreviewID == "" && turnContext.SpaceID != "" && turnContext.ChatID != "" {
+		addr := &thinkgraph.ChatAddress{
+			ProjectID: turnContext.SpaceID,
+			ChatID:    turnContext.ChatID,
+		}
+		if previewID, err := p.workspaceService.SaveContextPreview(context.Background(), addr, turnContext.PreviewMarkdown); err != nil {
+			if p.logger != nil {
+				p.logger.Warn("failed saving context preview before gate review", "error", err)
+			}
+		} else {
+			turnContext.PreviewID = previewID
+		}
+	}
+
+	return p.next.ReviewContext(turnContext)
+}
+
+func (p *PolicyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
+	if p.next == nil {
+		return flows.StrategySkip, false
+	}
+	return p.next.ChooseNextStep()
+}
+
+func (p *PolicyGatekeeper) ReviewCandidate(branch string) (bool, string) {
+	if p.next == nil {
+		return false, ""
+	}
+	return p.next.ReviewCandidate(branch)
+}
+
+func (p *PolicyGatekeeper) ConfirmTransition(targetThinkState string, reasoning string) bool {
+	if p.next == nil {
+		return false
+	}
+	return p.next.ConfirmTransition(targetThinkState, reasoning)
+}
+
+// applyContextGate evaluates a context checkpoint through gatekeeper and prunes bundle workbench
+// files and working memory indices according to the returned ContextApprovalDecision.
+func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *cognition.ThinkBundle) bool {
+	if gatekeeper == nil {
+		return true
+	}
+
+	decision := gatekeeper.ReviewContext(turnContext)
+	if !decision.Approved {
+		return false
+	}
+
+	if bundle == nil {
+		return true
+	}
+
+	if decision.RetainedFilePaths != nil {
+		retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
+		for _, p := range decision.RetainedFilePaths {
+			retainedPaths[p] = true
+		}
+		var prunedWorkbench []cognition.WorkbenchItem
+		for _, item := range bundle.Workbench {
+			if retainedPaths[item.Path] {
+				prunedWorkbench = append(prunedWorkbench, item)
+			}
+		}
+		bundle.Workbench = prunedWorkbench
+	}
+
+	if decision.RetainedHistoryIndices != nil {
+		retainedIndices := make(map[int]bool, len(decision.RetainedHistoryIndices))
+		retainedCatalyst := false
+		catalystIndex := len(bundle.Trajectory.WorkingMemory)
+
+		for _, idx := range decision.RetainedHistoryIndices {
+			retainedIndices[idx] = true
+			if idx == catalystIndex {
+				retainedCatalyst = true
+			}
+		}
+
+		if bundle.Trajectory.Catalyst.Content != "" && !retainedCatalyst {
+			return false
+		}
+
+		var prunedMemory []cognition.TrajectoryEvent
+		for i, item := range bundle.Trajectory.WorkingMemory {
+			if retainedIndices[i] {
+				prunedMemory = append(prunedMemory, item)
+			}
+		}
+		bundle.Trajectory.WorkingMemory = prunedMemory
+	}
+
+	return true
+}

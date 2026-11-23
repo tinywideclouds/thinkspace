@@ -8,7 +8,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 const (
@@ -22,8 +21,8 @@ func (n ToolName) String() string {
 	return string(n)
 }
 
-type UI interface {
-	OnTextChunk(chunk workspace.NodeChunk)
+// TransitionGate approves or rejects a ThinkState transition requested by a tool.
+type TransitionGate interface {
 	ConfirmTransition(targetThinkState string, reasoning string) bool
 }
 
@@ -35,7 +34,7 @@ type Workspace interface {
 type ExecutionContext struct {
 	Address      *thinkgraph.ChatAddress
 	Bundle       *cognition.ThinkBundle
-	UI           UI
+	Gate         TransitionGate
 	Emitter      telemetry.Emitter
 	RawArguments map[string]any
 }

@@ -378,7 +378,7 @@ digest:
 
 		responseID := uuid.NewV7()
 
-		signal, err := turnExecutor.Execute(ctx, chatAddress, responseID, uuid.Nil(), "mock-manager", false, mockSpace, cognition.ThinkBundle{}, toolRegistry, ui, emitter)
+		signal, err := turnExecutor.Execute(ctx, chatAddress, responseID, uuid.Nil(), "mock-manager", false, mockSpace, cognition.ThinkBundle{}, toolRegistry, ui, ui, emitter)
 		if err != nil {
 			t.Fatalf("TurnExecutor failed: %v", err)
 		}
@@ -397,7 +397,7 @@ digest:
 		workerEngine := session.NewWorkerEngine(logger, integrationChatSession, registry, svc, turnExecutor, svc.Dispatcher(), &mockFlow{})
 		synthEngine := session.NewSynthesizeEngine(logger, registry, svc, turnExecutor, integrationChatSession)
 
-		workerSig, err := workerEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), dispatchSig, ui, emitter)
+		workerSig, err := workerEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), dispatchSig, ui, ui, emitter)
 		if err != nil {
 			t.Fatalf("WorkerEngine failed: %v", err)
 		}
@@ -407,7 +407,7 @@ digest:
 			t.Fatalf("Expected WorkerEngine to yield a SignalSynthesize, got %T", workerSig)
 		}
 
-		finalSig, err := synthEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), synthSig, ui, emitter)
+		finalSig, err := synthEngine.Execute(ctx, chatAddress, responseID, uuid.NewV7(), synthSig, ui, ui, emitter)
 		if err != nil {
 			t.Fatalf("SynthesizeEngine failed: %v", err)
 		}
@@ -504,7 +504,8 @@ digest:
 		}
 
 		turnID := uuid.NewV7()
-		nextSignal, err := systemEngine.Execute(ctx, chatAddress, turnID, catalystEvent.ID, transitionSig, &mockUI{}, &mockEmitter{})
+		ui := &mockUI{}
+		nextSignal, err := systemEngine.Execute(ctx, chatAddress, turnID, catalystEvent.ID, transitionSig, ui, ui, &mockEmitter{})
 		if err != nil {
 			t.Fatalf("SystemEngine failed: %v", err)
 		}

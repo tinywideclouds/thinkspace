@@ -81,7 +81,7 @@ func inspectBundleContext(bundle cognition.ThinkBundle) (workbenchFiles []string
 	return workbenchFiles, mapbookLayers, mapbookLayerBytes, hasGolangAST
 }
 
-func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.ChatAddress, nodeID uuid.UUID, tags []string, ui any) error {
+func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.ChatAddress, nodeID uuid.UUID, tags []string, sink EventSink) error {
 	if nodeID == uuid.Nil() || len(tags) == 0 {
 		return nil
 	}
@@ -89,7 +89,7 @@ func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.Ch
 	mut.TargetID = nodeID
 	mut.Type = thinkgraph.MutationTags
 	mut.Timestamp = time.Now().UTC()
-	return e.broadcaster.MutateAndStream(ctx, address, mut, nodeID, ui)
+	return e.broadcaster.MutateAndStream(ctx, address, mut, nodeID, sink)
 }
 
 func (e *TurnExecutor) Execute(
@@ -102,7 +102,8 @@ func (e *TurnExecutor) Execute(
 	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	ui tools.UI,
+	sink EventSink,
+	gatekeeper Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, thinkState.Config().TurnTimeout())
@@ -114,7 +115,6 @@ func (e *TurnExecutor) Execute(
 	}
 
 	maxIterations := 3
-	streamer := asGraphStreamer(ui)
 
 	for iteration := 0; iteration < maxIterations; iteration++ {
 		if emitter != nil {
@@ -136,8 +136,8 @@ func (e *TurnExecutor) Execute(
 				shellEvent.Edges = map[string]string{"parent_id": parentID.String()}
 			}
 
-			if streamer != nil {
-				streamer.StreamGraphEvent(address, thinkgraph.Node{Event: shellEvent})
+			if sink != nil {
+				sink.StreamGraphEvent(address, thinkgraph.Node{Event: shellEvent})
 			}
 		}
 
@@ -173,8 +173,8 @@ func (e *TurnExecutor) Execute(
 				return nil, fmt.Errorf("generation stream failed: %w", err)
 			}
 			if chunk.Text != "" {
-				if ui != nil {
-					ui.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
+				if sink != nil {
+					sink.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
 				}
 				fullModelResponse.WriteString(chunk.Text)
 			}
@@ -215,7 +215,7 @@ func (e *TurnExecutor) Execute(
 				Content: fullModelResponse.String(),
 			})
 
-			e.broadcaster.StreamNode(ctx, address, responseID, streamer)
+			e.broadcaster.StreamNode(ctx, address, responseID, sink)
 		}
 
 		if len(interceptedTools) == 0 {
@@ -249,7 +249,7 @@ func (e *TurnExecutor) Execute(
 			ec := tools.ExecutionContext{
 				Address:      address,
 				Bundle:       &bundle,
-				UI:           ui,
+				Gate:         gatekeeper,
 				Emitter:      emitter,
 				RawArguments: call.Args,
 			}
@@ -322,11 +322,11 @@ func (e *TurnExecutor) Execute(
 					ev.Edges = map[string]string{"parent_id": parentID.String()}
 				}
 
-				if ui != nil && fullModelResponse.Len() == 0 && tr.Content != "" {
-					ui.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: tr.Content})
+				if sink != nil && fullModelResponse.Len() == 0 && tr.Content != "" {
+					sink.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: tr.Content})
 				}
 
-				if err := e.broadcaster.AppendAndStream(ctx, address, ev, streamer); err != nil {
+				if err := e.broadcaster.AppendAndStream(ctx, address, ev, sink); err != nil {
 					return nil, fmt.Errorf("persisting tool response node: %w", err)
 				}
 			}
@@ -334,7 +334,7 @@ func (e *TurnExecutor) Execute(
 
 		if yieldedSignal != nil {
 			if mergedDispatch != nil && len(mergedDispatch.Tags) > 0 && anticipateResponse && parentID != uuid.Nil() {
-				if tagErr := e.applyNodeTags(ctx, address, parentID, mergedDispatch.Tags, streamer); tagErr != nil && e.logger != nil {
+				if tagErr := e.applyNodeTags(ctx, address, parentID, mergedDispatch.Tags, sink); tagErr != nil && e.logger != nil {
 					e.logger.WarnContext(ctx, "failed applying assigned tags to catalyst prompt", "error", tagErr)
 				}
 			}

@@ -76,10 +76,10 @@ func (m *Manager) GetSession(ctx context.Context, spaceID, chatID string) (*Chat
 }
 
 // RunTurn executes a single conversational loop for the requested session.
-func (m *Manager) RunTurn(ctx context.Context, spaceID, chatID, prompt string, ui UserInterface, emitter telemetry.Emitter) error {
+func (m *Manager) RunTurn(ctx context.Context, spaceID, chatID, prompt string, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) error {
 	session, err := m.GetSession(ctx, spaceID, chatID)
 	if err != nil {
 		return err
 	}
-	return session.RunTurn(ctx, prompt, ui, emitter)
+	return session.RunTurn(ctx, prompt, sink, gatekeeper, emitter)
 }

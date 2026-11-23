@@ -36,7 +36,7 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructions(t *testing.T) {
 		Address:      nil,
 		RawArguments: rawArgs,
 		Bundle:       &cognition.ThinkBundle{},
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
 	}
 
@@ -113,7 +113,7 @@ func TestProposeChangeTool_Execute_AgentInstructionsAuthoritative(t *testing.T) 
 		Address:      nil,
 		RawArguments: rawArgs,
 		Bundle:       &cognition.ThinkBundle{},
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
 	}
 
@@ -146,7 +146,7 @@ func TestProposeChangeTool_EmptyInstruction(t *testing.T) {
 
 	ec := tools.ExecutionContext{
 		RawArguments: rawArgs,
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
 	}
 

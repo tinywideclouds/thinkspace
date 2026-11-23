@@ -26,6 +26,7 @@ type TurnContext struct {
 	ChatID              string
 	ResponseID          uuid.UUID
 	PreviewID           string
+	PreviewMarkdown     string
 	Stage               ContextStage
 	ManagerSystemPrompt string
 	LongTermMemory      []string
@@ -46,16 +47,19 @@ type ContextApprovalDecision struct {
 	RetainedHistoryIndices []int
 }
 
-// UserInterface is the pure contract required by the cognitive engines.
-type UserInterface interface {
-	tools.UI
+// EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
+type EventSink interface {
+	OnTextChunk(chunk workspace.NodeChunk)
+	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
+	GetChunkChannel() chan<- workspace.NodeChunk
+}
+
+// Gatekeeper controls blocking human-in-the-loop or policy-driven checkpoints during turn execution.
+type Gatekeeper interface {
+	tools.TransitionGate
 	ReviewContext(turnContext TurnContext) ContextApprovalDecision
 	ChooseNextStep() (flows.FlowStrategy, bool)
 	ReviewCandidate(branch string) (accepted bool, reason string)
-
-	GetChunkChannel() chan<- workspace.NodeChunk
-
-	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
 }
 
 type ContextReviewPolicy interface {
@@ -64,5 +68,5 @@ type ContextReviewPolicy interface {
 
 // TurnEngine represents a polymorphic execution block orchestrated by the ChatSession.
 type TurnEngine interface {
-	Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error)
+	Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error)
 }

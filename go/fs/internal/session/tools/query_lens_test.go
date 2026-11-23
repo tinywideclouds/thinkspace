@@ -61,7 +61,7 @@ func TestQueryLensTool_Execute(t *testing.T) {
 	ec := tools.ExecutionContext{
 		RawArguments: rawArgs,
 		Bundle:       bundle,
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
 	}
 
@@ -100,7 +100,7 @@ func TestQueryLensTool_Execute(t *testing.T) {
 	_, err = tool.Execute(context.Background(), tools.ExecutionContext{
 		RawArguments: map[string]any{tools.Tag: "digest-only"},
 		Bundle:       digestBundle,
-		UI:           &mockUI{},
+		Gate:         &mockTransitionGate{confirmResult: true},
 	})
 	if err != nil {
 		t.Fatalf("digest-only query_lens failed: %v", err)

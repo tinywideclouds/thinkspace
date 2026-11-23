@@ -96,7 +96,7 @@ func (e *SynthesizeEngine) appendSubgraphResolution(
 	candidateID string,
 	accepted bool,
 	reason string,
-	ui UserInterface,
+	sink EventSink,
 ) error {
 	statusStr := "REJECTED"
 	if accepted {
@@ -122,7 +122,7 @@ func (e *SynthesizeEngine) appendSubgraphResolution(
 	}
 	resEvent.Data = resBytes
 
-	if err := e.broadcaster.AppendAndStream(ctx, flowAddress, resEvent, ui); err != nil {
+	if err := e.broadcaster.AppendAndStream(ctx, flowAddress, resEvent, sink); err != nil {
 		return fmt.Errorf("appending synthesis candidate resolution event: %w", err)
 	}
 	return nil
@@ -134,7 +134,8 @@ func (e *SynthesizeEngine) Execute(
 	turnID uuid.UUID,
 	catalystID uuid.UUID,
 	signal signals.EngineSignal,
-	ui UserInterface,
+	sink EventSink,
+	gatekeeper Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
 	sig, ok := signal.(*signals.SignalSynthesize)
@@ -152,6 +153,8 @@ func (e *SynthesizeEngine) Execute(
 	if e.session == nil {
 		return nil, fmt.Errorf("chat session is nil")
 	}
+
+	effectiveGatekeeper := e.session.wrapPolicyGatekeeper(gatekeeper)
 
 	scope := sig.Flow
 	if scope == nil {
@@ -286,43 +289,15 @@ func (e *SynthesizeEngine) Execute(
 	)
 
 	// Gate synthesis context BEFORE spawning the synthesis sandbox.
-	if ui != nil && e.session.workspaceManager != nil {
-		if st, stErr := e.session.workspaceManager.GetSpaceSettings(chatSession.ProjectID); stErr == nil && st.WorkerReviewPolicy.Active {
-			policy := e.session.WorkerReviewPolicy()
-			reviewID := uuid.NewV7()
-			turnContext := ProjectTurnContext(chatSession.ProjectID, chatSession.ChatID, reviewID, ContextStageWorker, &synthBundle, thinkgraph.AttentionFocus{})
-			if policy.ShouldReview(st.WorkerReviewPolicy, turnContext) {
-				previewMarkdown := FormatBundlePreviewMarkdown("Sub-Agent Context Preview (synthesis)", &synthBundle)
-				if previewID, saveErr := e.service.SaveContextPreview(ctx, chatSession, previewMarkdown); saveErr != nil {
-					if e.logger != nil {
-						e.logger.WarnContext(ctx, "failed saving synthesis context preview", "error", saveErr)
-					}
-				} else {
-					turnContext.PreviewID = previewID
-				}
-
-				decision := ui.ReviewContext(turnContext)
-				if !decision.Approved {
-					if failErr := scope.Fail(ctx, "Synthesis aborted by user during context review.", "", nil, ui); failErr != nil && e.logger != nil {
-						e.logger.ErrorContext(ctx, "failed recording synthesis abort state", "error", failErr)
-					}
-					return &signals.SignalTerminal{}, nil
-				}
-
-				if decision.RetainedFilePaths != nil {
-					retainedPaths := make(map[string]bool, len(decision.RetainedFilePaths))
-					for _, p := range decision.RetainedFilePaths {
-						retainedPaths[p] = true
-					}
-					var prunedWorkbench []cognition.WorkbenchItem
-					for _, item := range synthBundle.Workbench {
-						if retainedPaths[item.Path] {
-							prunedWorkbench = append(prunedWorkbench, item)
-						}
-					}
-					synthBundle.Workbench = prunedWorkbench
-				}
+	if effectiveGatekeeper != nil {
+		reviewID := uuid.NewV7()
+		turnContext := ProjectTurnContext(chatSession.ProjectID, chatSession.ChatID, reviewID, ContextStageWorker, &synthBundle, thinkgraph.AttentionFocus{})
+		turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown("Sub-Agent Context Preview (synthesis)", &synthBundle)
+		if !applyContextGate(effectiveGatekeeper, turnContext, &synthBundle) {
+			if failErr := scope.Fail(ctx, "Synthesis aborted by user during context review.", "", nil, sink); failErr != nil && e.logger != nil {
+				e.logger.ErrorContext(ctx, "failed recording synthesis abort state", "error", failErr)
 			}
+			return &signals.SignalTerminal{}, nil
 		}
 	}
 
@@ -339,7 +314,8 @@ func (e *SynthesizeEngine) Execute(
 		DeferResolutionEvent: true,
 		PrebuiltBundle:       &synthBundle,
 		SkipContextReview:    true,
-		UI:                   ui,
+		Sink:                 sink,
+		Gatekeeper:           effectiveGatekeeper,
 		Emitter:              emitter,
 	})
 
@@ -352,16 +328,16 @@ func (e *SynthesizeEngine) Execute(
 		}
 
 		if synthResult.GenNodeID != uuid.Nil() {
-			if resErr := e.appendSubgraphResolution(ctx, sig.FlowAddress, synthResult.GenNodeID, synthResult.CandidateID, false, errMsg, ui); resErr != nil {
+			if resErr := e.appendSubgraphResolution(ctx, sig.FlowAddress, synthResult.GenNodeID, synthResult.CandidateID, false, errMsg, sink); resErr != nil {
 				return nil, resErr
 			}
 		}
 
 		// Never abandon the user: if surviving worker candidates exist, allow manual review on them
-		if len(candidates) > 0 && ui != nil {
+		if len(candidates) > 0 && effectiveGatekeeper != nil {
 			acceptedCount := 0
 			for _, cand := range candidates {
-				accepted, userReason := ui.ReviewCandidate(cand.BranchRef())
+				accepted, userReason := effectiveGatekeeper.ReviewCandidate(cand.BranchRef())
 				if accepted {
 					acceptedCount++
 				}
@@ -379,18 +355,18 @@ func (e *SynthesizeEngine) Execute(
 			}
 
 			if acceptedCount > 0 {
-				if err := scope.Complete(ctx, fmt.Sprintf("Synthesis failed (%s); accepted %d surviving candidate(s).", errMsg, acceptedCount), nil, ui); err != nil {
+				if err := scope.Complete(ctx, fmt.Sprintf("Synthesis failed (%s); accepted %d surviving candidate(s).", errMsg, acceptedCount), nil, sink); err != nil {
 					return nil, err
 				}
 			} else {
-				if err := scope.Fail(ctx, "Synthesis failed and all surviving candidates were rejected.", errMsg, nil, ui); err != nil {
+				if err := scope.Fail(ctx, "Synthesis failed and all surviving candidates were rejected.", errMsg, nil, sink); err != nil {
 					return nil, err
 				}
 			}
 			return &signals.SignalTerminal{}, nil
 		}
 
-		if failErr := scope.Fail(ctx, "Synthesis failed: "+errMsg, errMsg, nil, ui); failErr != nil && e.logger != nil {
+		if failErr := scope.Fail(ctx, "Synthesis failed: "+errMsg, errMsg, nil, sink); failErr != nil && e.logger != nil {
 			e.logger.ErrorContext(ctx, "failed recording synthesis failure state", "error", failErr)
 		}
 		if synthResult.Err != nil {
@@ -433,7 +409,7 @@ func (e *SynthesizeEngine) Execute(
 
 	managerModel := space.Config().Roles.Manager.Model
 	reviewNodeID := uuid.NewV7()
-	if _, reviewErr := e.turnExecutor.Execute(ctx, chatSession, reviewNodeID, sig.ParentNodeID, managerModel, true, space, reviewBundle, tools.NewRegistry(), ui, emitter); reviewErr != nil {
+	if _, reviewErr := e.turnExecutor.Execute(ctx, chatSession, reviewNodeID, sig.ParentNodeID, managerModel, true, space, reviewBundle, tools.NewRegistry(), sink, effectiveGatekeeper, emitter); reviewErr != nil {
 		return nil, fmt.Errorf("executing main timeline synthesis review: %w", reviewErr)
 	}
 
@@ -455,9 +431,9 @@ func (e *SynthesizeEngine) Execute(
 		if err := scope.ResolveCandidate(ctx, candidateID, true, resolutionReason); err != nil {
 			return nil, fmt.Errorf("auto-accepting synthesized candidate: %w", err)
 		}
-	} else if ui != nil {
+	} else if effectiveGatekeeper != nil {
 		var userReason string
-		accepted, userReason = ui.ReviewCandidate(synthResult.Candidate.BranchRef())
+		accepted, userReason = effectiveGatekeeper.ReviewCandidate(synthResult.Candidate.BranchRef())
 		trimmedReason := strings.TrimSpace(userReason)
 
 		if accepted {
@@ -479,7 +455,7 @@ func (e *SynthesizeEngine) Execute(
 		}
 	}
 
-	if err := e.appendSubgraphResolution(ctx, sig.FlowAddress, synthResult.GenNodeID, candidateID, accepted, resolutionReason, ui); err != nil {
+	if err := e.appendSubgraphResolution(ctx, sig.FlowAddress, synthResult.GenNodeID, candidateID, accepted, resolutionReason, sink); err != nil {
 		return nil, err
 	}
 
@@ -487,7 +463,7 @@ func (e *SynthesizeEngine) Execute(
 		decisionEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, userDecisionNodeContent)
 		decisionEvent.Edges = map[string]string{"parent_id": reviewNodeID.String()}
 
-		if err := e.broadcaster.AppendAndStream(ctx, chatSession, decisionEvent, ui); err != nil {
+		if err := e.broadcaster.AppendAndStream(ctx, chatSession, decisionEvent, sink); err != nil {
 			return nil, fmt.Errorf("appending user decision node to main timeline: %w", err)
 		}
 	}
@@ -497,17 +473,17 @@ func (e *SynthesizeEngine) Execute(
 		if !verified {
 			flowSummary = "Refined solution accepted despite verification failure."
 		}
-		if err := scope.Complete(ctx, flowSummary, nil, ui); err != nil {
+		if err := scope.Complete(ctx, flowSummary, nil, sink); err != nil {
 			return nil, err
 		}
 	} else if !verified {
 		flowSummary = "Synthesis verification failed and candidate was rejected."
-		if err := scope.Fail(ctx, flowSummary, verifyTrace, nil, ui); err != nil {
+		if err := scope.Fail(ctx, flowSummary, verifyTrace, nil, sink); err != nil {
 			return nil, err
 		}
 	} else {
 		flowSummary = "Refined solution rejected: " + resolutionReason
-		if err := scope.Complete(ctx, flowSummary, nil, ui); err != nil {
+		if err := scope.Complete(ctx, flowSummary, nil, sink); err != nil {
 			return nil, err
 		}
 	}

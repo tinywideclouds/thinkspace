@@ -213,11 +213,11 @@ func run(
 
 	turnManager := session.NewManager(logger, registry, serviceManager, modelClient, fanOutFlow, digestManager)
 	emitter := telemetry.NewSlogEmitter(logger)
-	userInterface := cli.NewTerminalUI()
+	terminal := cli.NewTerminalUI()
 
 	fmt.Println("\n🤖 Main Session Thinking...")
 
-	if err := turnManager.RunTurn(ctx, spaceName, meta.ID, promptText, userInterface, emitter); err != nil {
+	if err := turnManager.RunTurn(ctx, spaceName, meta.ID, promptText, terminal, terminal, emitter); err != nil {
 		return fmt.Errorf("execution turn failed: %w", err)
 	}
 

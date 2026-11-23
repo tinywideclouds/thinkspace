@@ -111,8 +111,8 @@ func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node think
 	ui.streamedNodes = append(ui.streamedNodes, node)
 }
 func (ui *teTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *teTestUI) ChooseNextStep() flows.FlowStrategy                               { return flows.StrategyManual }
-func (ui *teTestUI) ReviewCandidate(branch string) bool                               { return true }
+func (ui *teTestUI) ChooseNextStep() (flows.FlowStrategy, bool)                       { return flows.StrategyManual, false }
+func (ui *teTestUI) ReviewCandidate(branch string) (bool, string)                     { return true, "" }
 func (ui *teTestUI) ReviewContext(ctxData session.TurnContext) session.ContextApprovalDecision {
 	return session.ContextApprovalDecision{}
 }
@@ -175,7 +175,8 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModel(t *testing.T) {
 
 	client.responses = []llm.StreamChunk{{Text: "Worker output"}}
 
-	_, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "gemini-4-hydrogen", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), &teTestUI{}, &teTestEmitter{})
+	ui := &teTestUI{}
+	_, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "gemini-4-hydrogen", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, &teTestEmitter{})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestTurnExecutor_Execute_StandardResponse_OpenNodeHandshake(t *testing.T) {
 	registry := tools.NewRegistry()
 	ui := &teTestUI{}
 
-	signal, err := executor.Execute(ctx, address, responseID, parentID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, &teTestEmitter{})
+	signal, err := executor.Execute(ctx, address, responseID, parentID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, &teTestEmitter{})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -291,7 +292,8 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewTransitionThinkStateTool([]string{"concept"}))
 
-	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, &teTestUI{}, nil)
+	ui := &teTestUI{}
+	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Expected nil error, got %v", err)
 	}
@@ -344,7 +346,8 @@ func TestTurnExecutor_Execute_SynthesisLoop(t *testing.T) {
 		},
 	}
 
-	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, initialBundle, registry, &teTestUI{}, nil)
+	ui := &teTestUI{}
+	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, initialBundle, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -379,7 +382,8 @@ func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) 
 		{Text: "Recovered after tool error"},
 	}
 
-	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), &teTestUI{}, nil)
+	ui := &teTestUI{}
+	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, nil)
 	if err != nil {
 		t.Fatalf("expected recovery after unknown tool feedback, got error: %v", err)
 	}
@@ -441,7 +445,8 @@ func TestTurnExecutor_StampsAssignedTagsOnPromptAndModelNodes(t *testing.T) {
 	registry.Register(tools.NewProposeChangeTool())
 
 	responseID := uuid.NewV7()
-	sig, err := executor.Execute(ctx, address, responseID, promptEv.ID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, &teTestUI{}, nil)
+	ui := &teTestUI{}
+	sig, err := executor.Execute(ctx, address, responseID, promptEv.ID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}

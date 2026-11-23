@@ -39,7 +39,7 @@ func NewSystemEngine(
 	}
 }
 
-func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	sig, ok := signal.(*signals.SignalTransition)
 	if !ok {
 		return nil, fmt.Errorf("SystemEngine expected SignalTransition, got %T", signal)
@@ -48,8 +48,8 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	targetThinkState := sig.TargetThinkState
 	targetSpace, exists := e.registry.GetThinkState(targetThinkState)
 	if !exists {
-		if ui != nil {
-			ui.OnTextChunk(workspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
+		if sink != nil {
+			sink.OnTextChunk(workspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
 		}
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
@@ -106,7 +106,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 		mut.Type = thinkgraph.MutationMetadata
 		mut.Timestamp = time.Now().UTC()
 
-		if err := e.broadcaster.MutateAndStream(ctx, address, mut, catalystID, ui); err != nil {
+		if err := e.broadcaster.MutateAndStream(ctx, address, mut, catalystID, sink); err != nil {
 			return nil, fmt.Errorf("mutating catalyst transition metadata: %w", err)
 		}
 	}

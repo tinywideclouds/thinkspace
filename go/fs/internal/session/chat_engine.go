@@ -70,16 +70,16 @@ func (c *inlineDigestCommitter) CommitDigest(ctx context.Context, address *think
 	return c.dm.CreateManualDigest(ctx, c.ws, address, topicName, tags, isSticky, instruction, contextData, workbench, mapbook, c.workerModel, c.workerPrompt)
 }
 
-func (e *ChatEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (e *ChatEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	switch signal.(type) {
 	case *signals.SignalExecuteChat:
-		return e.runStandard(ctx, address, turnID, catalystID, ui, emitter)
+		return e.runStandard(ctx, address, turnID, catalystID, sink, gatekeeper, emitter)
 	default:
 		return nil, fmt.Errorf("ChatEngine received unexpected signal type: %T", signal)
 	}
 }
 
-func (e *ChatEngine) runStandard(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, ui UserInterface, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (e *ChatEngine) runStandard(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	if emitter != nil {
 		emitter.Emit("manager", telemetry.Event{
 			ID:        uuid.NewV7(),
@@ -111,21 +111,11 @@ func (e *ChatEngine) runStandard(ctx context.Context, address *thinkgraph.ChatAd
 		return nil, fmt.Errorf("assembling bundle: %w", err)
 	}
 
-	settings, err := e.workspaceManager.GetSpaceSettings(e.session.SpaceID)
-	if err != nil {
-		return nil, fmt.Errorf("loading space settings: %w", err)
-	}
-
-	e.session.mu.RLock()
-	policy := e.session.reviewPolicy
-	e.session.mu.RUnlock()
-	if policy == nil {
-		policy = NewTokenThresholdPolicy()
-	}
-
+	effectiveGatekeeper := e.session.wrapPolicyGatekeeper(gatekeeper)
 	turnContext := ProjectTurnContext(e.session.SpaceID, e.session.ChatID, turnID, ContextStageManager, &bundle, graphData.Focus)
-	shouldReview := policy.ShouldReview(settings.ReviewPolicy, turnContext)
-	if !e.contextReview(ctx, address, shouldReview, turnContext, &bundle, ui) {
+	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown("Manager Turn Context Preview", &bundle)
+
+	if !applyContextGate(effectiveGatekeeper, turnContext, &bundle) {
 		return &signals.SignalTerminal{}, nil
 	}
 
@@ -158,78 +148,12 @@ func (e *ChatEngine) runStandard(ctx context.Context, address *thinkgraph.ChatAd
 	}
 
 	managerModel := thinkState.Config().Roles.Manager.Model
-	signal, err := e.turnExecutor.Execute(ctx, address, turnID, catalystID, managerModel, true, thinkState, bundle, registry, ui, emitter)
+	signal, err := e.turnExecutor.Execute(ctx, address, turnID, catalystID, managerModel, true, thinkState, bundle, registry, sink, effectiveGatekeeper, emitter)
 	if err == nil {
 		e.evaluateAndTriggerDigestion(ctx, address, thinkState.Config().Memory)
 	}
 
 	return signal, err
-}
-
-func (e *ChatEngine) contextReview(ctx context.Context, address *thinkgraph.ChatAddress, shouldReview bool, turnContext TurnContext, bundle *cognition.ThinkBundle, ui UserInterface) bool {
-	if !shouldReview {
-		return true
-	}
-	if ui == nil {
-		return false
-	}
-
-	if e.workspaceService != nil && address != nil {
-		previewMarkdown := FormatBundlePreviewMarkdown("Manager Turn Context Preview", bundle)
-		if previewID, err := e.workspaceService.SaveContextPreview(ctx, address, previewMarkdown); err != nil {
-			if e.logger != nil {
-				e.logger.WarnContext(ctx, "failed saving manager context preview", "error", err)
-			}
-		} else {
-			turnContext.PreviewID = previewID
-		}
-	}
-
-	decision := ui.ReviewContext(turnContext)
-	if !decision.Approved {
-		return false
-	}
-
-	if decision.RetainedFilePaths != nil {
-		retainedPaths := make(map[string]bool)
-		for _, p := range decision.RetainedFilePaths {
-			retainedPaths[p] = true
-		}
-		var prunedWorkbench []cognition.WorkbenchItem
-		for _, item := range bundle.Workbench {
-			if retainedPaths[item.Path] {
-				prunedWorkbench = append(prunedWorkbench, item)
-			}
-		}
-		bundle.Workbench = prunedWorkbench
-	}
-
-	if decision.RetainedHistoryIndices != nil {
-		retainedIndices := make(map[int]bool)
-		retainedCatalyst := false
-		catalystIndex := len(bundle.Trajectory.WorkingMemory)
-
-		for _, idx := range decision.RetainedHistoryIndices {
-			retainedIndices[idx] = true
-			if idx == catalystIndex {
-				retainedCatalyst = true
-			}
-		}
-
-		if bundle.Trajectory.Catalyst.Content != "" && !retainedCatalyst {
-			return false
-		}
-
-		var prunedMemory []cognition.TrajectoryEvent
-		for i, item := range bundle.Trajectory.WorkingMemory {
-			if retainedIndices[i] {
-				prunedMemory = append(prunedMemory, item)
-			}
-		}
-		bundle.Trajectory.WorkingMemory = prunedMemory
-	}
-
-	return true
 }
 
 func (e *ChatEngine) evaluateAndTriggerDigestion(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig) {
@@ -369,28 +293,31 @@ func (e *ChatEngine) executeBackgroundDigestion(
 	}
 }
 
-// streamMultiplexer buffers generated text for internal subgraph turns while forwarding
-// persisted graph nodes to the UI so subgraph views stay live without leaking raw JSON
+// streamMultiplexer implements EventSink to buffer generated text for internal subgraph turns
+// while forwarding persisted graph nodes so subgraph views stay live without leaking raw patches
 // into the main chat text stream.
 type streamMultiplexer struct {
 	buffer           strings.Builder
-	ui               tools.UI
+	sink             EventSink
 	streamTextChunks bool
 }
 
 func (m *streamMultiplexer) OnTextChunk(chunk workspace.NodeChunk) {
 	m.buffer.WriteString(chunk.Text)
-	if m.streamTextChunks && m.ui != nil {
-		m.ui.OnTextChunk(chunk)
+	if m.streamTextChunks && m.sink != nil {
+		m.sink.OnTextChunk(chunk)
 	}
-}
-
-func (m *streamMultiplexer) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	return false
 }
 
 func (m *streamMultiplexer) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
-	if streamer := asGraphStreamer(m.ui); streamer != nil {
-		streamer.StreamGraphEvent(address, node)
+	if m.sink != nil {
+		m.sink.StreamGraphEvent(address, node)
 	}
+}
+
+func (m *streamMultiplexer) GetChunkChannel() chan<- workspace.NodeChunk {
+	if m.sink != nil {
+		return m.sink.GetChunkChannel()
+	}
+	return nil
 }

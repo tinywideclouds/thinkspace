@@ -101,7 +101,8 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 		},
 		AgentIndex:   1,
 		ParentNodeID: uuid.NewV7(),
-		UI:           ui,
+		Sink:         ui,
+		Gatekeeper:   ui,
 		Emitter:      emitter,
 	})
 
@@ -251,7 +252,8 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 		},
 		AgentIndex:   1,
 		ParentNodeID: uuid.NewV7(),
-		UI:           ui,
+		Sink:         ui,
+		Gatekeeper:   ui,
 	})
 
 	if res.Err != nil {

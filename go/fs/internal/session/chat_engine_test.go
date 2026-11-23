@@ -228,7 +228,7 @@ func TestChatEngine_Run_Sequencing(t *testing.T) {
 	ui := &ceTestUI{reviewApproved: true}
 	emitter := &ceTestEmitter{}
 
-	err := chatSession.RunTurn(ctx, "Hello agent", ui, emitter)
+	err := chatSession.RunTurn(ctx, "Hello agent", ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
@@ -265,14 +265,14 @@ func TestChatEngine_Run_Transition(t *testing.T) {
 			},
 		},
 		{
-			Text: "Now executing in concept domain.",
+			Text: "Now executing in concept thinkstate.",
 		},
 	}
 
 	ui := &ceTestUI{reviewApproved: true, transitionApproved: true}
 	emitter := &ceTestEmitter{}
 
-	err := chatSession.RunTurn(ctx, "Let's plan", ui, emitter)
+	err := chatSession.RunTurn(ctx, "Let's plan", ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestChatEngine_SpaceContextAssembly(t *testing.T) {
 	emitter := &ceTestEmitter{}
 
 	client.responses = []llm.StreamChunk{{Text: "Initialized"}}
-	if err := chatSession.RunTurn(ctx, "initialize", ui, emitter); err != nil {
+	if err := chatSession.RunTurn(ctx, "initialize", ui, ui, emitter); err != nil {
 		t.Fatalf("initial RunTurn failed: %v", err)
 	}
 
@@ -393,7 +393,7 @@ func TestChatEngine_SpaceContextAssembly(t *testing.T) {
 
 	client.responses = []llm.StreamChunk{{Text: "Ok"}}
 
-	if err := chatSession.RunTurn(ctx, "Build database", ui, emitter); err != nil {
+	if err := chatSession.RunTurn(ctx, "Build database", ui, ui, emitter); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
@@ -426,13 +426,13 @@ func TestChatEngine_Run_BypassesReviewOnLowTokenThreshold(t *testing.T) {
 	ui := &ceTestUI{reviewApproved: false}
 	emitter := &ceTestEmitter{}
 
-	err := chatSession.RunTurn(ctx, "hi", ui, emitter)
+	err := chatSession.RunTurn(ctx, "hi", ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
 	if ui.reviewContextCalled {
-		t.Errorf("expected ui.ReviewContext to be bypassed when below token threshold, but it was called")
+		t.Errorf("expected Gatekeeper.ReviewContext to be bypassed when below token threshold, but it was called")
 	}
 }
 
@@ -452,13 +452,13 @@ func TestChatEngine_Run_BypassesReviewWhenDisabledGlobally(t *testing.T) {
 	ui := &ceTestUI{reviewApproved: false}
 	emitter := &ceTestEmitter{}
 
-	err := chatSession.RunTurn(ctx, "process everything", ui, emitter)
+	err := chatSession.RunTurn(ctx, "process everything", ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
 	if ui.reviewContextCalled {
-		t.Errorf("expected ui.ReviewContext to be bypassed when ContextReviewEnabled is false, but it was called")
+		t.Errorf("expected Gatekeeper.ReviewContext to be bypassed when ContextReviewEnabled is false, but it was called")
 	}
 }
 
@@ -491,7 +491,7 @@ func TestChatEngine_IntakeBootAndContextInjection(t *testing.T) {
 	ui := &ceTestUI{reviewApproved: true}
 	emitter := &ceTestEmitter{}
 
-	if err := chatSession.RunTurn(ctx, "hi", ui, emitter); err != nil {
+	if err := chatSession.RunTurn(ctx, "hi", ui, ui, emitter); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
@@ -528,7 +528,7 @@ func TestChatEngine_ContextReview_Retentions(t *testing.T) {
 
 	uiSetup := &ceTestUI{reviewApproved: true}
 	emitter := &ceTestEmitter{}
-	if err := chatSession.RunTurn(ctx, "Initial context", uiSetup, emitter); err != nil {
+	if err := chatSession.RunTurn(ctx, "Initial context", uiSetup, uiSetup, emitter); err != nil {
 		t.Fatalf("Initial turn failed: %v", err)
 	}
 
@@ -537,7 +537,7 @@ func TestChatEngine_ContextReview_Retentions(t *testing.T) {
 		retainedHistoryIndices: []int{0, 2},
 	}
 
-	if err := chatSession.RunTurn(ctx, "New task", ui, emitter); err != nil {
+	if err := chatSession.RunTurn(ctx, "New task", ui, ui, emitter); err != nil {
 		t.Fatalf("Second turn failed: %v", err)
 	}
 
@@ -572,7 +572,7 @@ func TestChatEngine_ContextReview_AbortOnMissingCatalyst(t *testing.T) {
 	}
 	emitter := &ceTestEmitter{}
 
-	err := chatSession.RunTurn(ctx, "Ignored task", ui, emitter)
+	err := chatSession.RunTurn(ctx, "Ignored task", ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("RunTurn failed unexpectedly: %v", err)
 	}

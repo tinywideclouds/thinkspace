@@ -79,7 +79,7 @@ func (t *TransitionThinkStateTool) Execute(ctx context.Context, executionContext
 		TargetThinkState: request.TargetThinkState,
 	}
 
-	if executionContext.UI != nil && executionContext.UI.ConfirmTransition(request.TargetThinkState, request.Reasoning) {
+	if executionContext.Gate != nil && executionContext.Gate.ConfirmTransition(request.TargetThinkState, request.Reasoning) {
 		return ToolResponse{
 			Signal:  &sig,
 			Content: "", // Left entirely blank. Do not pollute the main timeline with a node!
