@@ -35,6 +35,7 @@ type Registry struct {
 	configs                     map[string]thinkstate.Config
 	flows                       map[string]yaml.Node
 	core                        map[string]yaml.Node
+	models                      ModelsConfig
 	availableThinkStatesSummary string
 }
 
@@ -161,6 +162,7 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 	}
 
 	var loadErrs []error
+	pendingThinkStates := make(map[string]thinkstate.Config)
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
@@ -180,25 +182,37 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 			continue
 		}
 
-		for k, v := range parsed.ThinkStates {
-			r.configs[k] = v
-
-			driver := strings.ToLower(strings.TrimSpace(v.Driver))
-			if driver == "" {
-				driver = strings.ToLower(strings.TrimSpace(k))
-			}
-
-			if factory, ok := r.factories[driver]; ok {
-				r.thinkStates[k] = factory(v)
-			} else {
-				r.thinkStates[k] = generic.New(v)
+		for k, v := range parsed.Core {
+			r.core[k] = v
+			if k == "models" {
+				if decodeErr := v.Decode(&r.models); decodeErr != nil {
+					loadErrs = append(loadErrs, fmt.Errorf("decoding models config: %w", decodeErr))
+				}
 			}
 		}
 		for k, v := range parsed.Flows {
 			r.flows[k] = v
 		}
-		for k, v := range parsed.Core {
-			r.core[k] = v
+		for k, v := range parsed.ThinkStates {
+			pendingThinkStates[k] = v
+		}
+	}
+
+	// Resolve model intentions after all core configs (including models.yaml) are loaded.
+	for k, v := range pendingThinkStates {
+		v.Roles.Manager.Model = r.models.Resolve(v.Roles.Manager.Model)
+		v.Roles.Worker.Model = r.models.Resolve(v.Roles.Worker.Model)
+		r.configs[k] = v
+
+		driver := strings.ToLower(strings.TrimSpace(v.Driver))
+		if driver == "" {
+			driver = strings.ToLower(strings.TrimSpace(k))
+		}
+
+		if factory, ok := r.factories[driver]; ok {
+			r.thinkStates[k] = factory(v)
+		} else {
+			r.thinkStates[k] = generic.New(v)
 		}
 	}
 
@@ -306,6 +320,8 @@ func (r *Registry) RegisterThinkState(id string, state thinkstate.ThinkState) {
 func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
+	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
 	r.configs[id] = cfg
 	r.thinkStatesSummaries()
 }

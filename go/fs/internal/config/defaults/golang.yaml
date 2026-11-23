@@ -32,7 +32,7 @@ golang:
 
   roles:
     manager:
-      model: "gemini-3.8-flash"
+      model: "simple_chat"
       system_prompt: |
         You are the Lead Software Architect.
         You do NOT write code directly. Your job is to understand the user's requirements, architect a solution, and delegate the implementation to sub-agents.
@@ -60,7 +60,7 @@ golang:
           reasoning_description: "A brief sentence explaining why this historical context is needed before proposing code changes."
 
     worker:
-      model: "gemini-4-hydrogen"
+      model: "code_generation"
       max_tokens: 12000
       patch_format: "ast_json"
       system_prompt: |

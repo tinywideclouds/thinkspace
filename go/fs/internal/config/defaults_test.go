@@ -41,7 +41,7 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		t.Errorf("expected default fanout.yaml version >= 3, got %d", fanoutCfg.Version)
 	}
 
-	for _, requiredState := range []string{"intake", "golang"} {
+	for _, requiredState := range []string{"intake", "golang", "concept"} {
 		ts, ok := registry.GetThinkState(requiredState)
 		if !ok || ts == nil {
 			t.Errorf("expected default ThinkState %q to be loaded from defaults/", requiredState)
@@ -58,6 +58,14 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		if strings.TrimSpace(cfg.SystemPrompt) == "" {
 			t.Errorf("default ThinkState %q is missing 'system_prompt'", requiredState)
 		}
+		if cfg.Roles.Manager.Model != "gemini-3.8-flash" {
+			t.Errorf("expected %q manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", requiredState, cfg.Roles.Manager.Model)
+		}
+	}
+
+	goCfg, _ := registry.GetConfig("golang")
+	if goCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
+		t.Errorf("expected golang worker intention 'code_generation' to resolve to 'gemini-4-hydrogen', got %q", goCfg.Roles.Worker.Model)
 	}
 
 	var digestCfg struct {

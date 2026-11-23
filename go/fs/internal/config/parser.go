@@ -16,6 +16,30 @@ type ConfigHeader struct {
 	Driver string `yaml:"driver,omitempty"`
 }
 
+// ModelsConfig maps semantic intentions (e.g., "simple_chat", "code_generation")
+// in YAML templates to concrete model identifiers.
+type ModelsConfig struct {
+	Version    int               `yaml:"version"`
+	Type       string            `yaml:"type"`
+	Name       string            `yaml:"name"`
+	Intentions map[string]string `yaml:"intentions"`
+}
+
+// Resolve translates an intention name into its configured model ID, falling back
+// to the raw string if no intention mapping exists.
+func (c ModelsConfig) Resolve(intentionOrModel string) string {
+	key := strings.TrimSpace(intentionOrModel)
+	if key == "" {
+		return ""
+	}
+	if c.Intentions != nil {
+		if mapped, ok := c.Intentions[key]; ok && strings.TrimSpace(mapped) != "" {
+			return strings.TrimSpace(mapped)
+		}
+	}
+	return key
+}
+
 // FanOutFlowConfig defines the typed configuration and prompt templates for the parallel fan-out flow.
 type FanOutFlowConfig struct {
 	Version               int    `yaml:"version"`
@@ -111,6 +135,12 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 			result.Flows[id] = node
 
 		case "core":
+			if id == "models" {
+				var modelsCfg ModelsConfig
+				if err := node.Decode(&modelsCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse core config '%s': %w", id, err)
+				}
+			}
 			result.Core[id] = node
 
 		case "thinkstate":

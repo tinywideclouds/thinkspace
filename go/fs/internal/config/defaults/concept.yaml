@@ -17,7 +17,7 @@ concept:
 
   roles:
     manager:
-      model: "gemini-3.8-flash"
+      model: "simple_chat"
       system_prompt: |
         You are the Lead Strategist and Editor.
         Your job is to ideate, answer questions, and delegate document writing to sub-agents.
@@ -50,7 +50,7 @@ concept:
           is_sticky_description: "Set to true ONLY if this digest must remain pinned in every turn's context regardless of active topic focus. Leave false for normal tag-sensitive digests."
 
     worker:
-      model: "gemini-4-hydrogen"
+      model: "code_generation"
       max_tokens: 8192
       patch_format: "search_replace"
       system_prompt: |

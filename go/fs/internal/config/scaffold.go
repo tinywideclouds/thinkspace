@@ -21,7 +21,7 @@ type DevSkeleton struct {
 	ThinkState string `yaml:"think_state"`
 }
 
-// ConfigVersion is used to quickly peek at a block's version for migration
+// ConfigVersion is used to quickly peek at a block's version for migration.
 type ConfigVersion struct {
 	Version int `yaml:"version"`
 }
@@ -38,7 +38,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		return
 	}
 
-	filesToScaffold := []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "digest.yaml"}
+	filesToScaffold := []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "digest.yaml", "models.yaml"}
 
 	for _, filename := range filesToScaffold {
 		targetPath := filepath.Join(configurationsDirectory, filename)
@@ -61,7 +61,6 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 			continue
 		}
 
-		// VERSION CHECKING: Peek inside the root keys to check versions
 		diskContent, err := os.ReadFile(targetPath)
 		if err != nil {
 			logger.Error("Failed to read existing configuration file", "file", filename, "error", err)
@@ -94,7 +93,6 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 			}
 		}
 
-		// If embedded version is strictly greater, backup and overwrite
 		if embedVersion > diskVersion {
 			logger.Info("Upgrading configuration file", "file", filename, "old_version", diskVersion, "new_version", embedVersion)
 

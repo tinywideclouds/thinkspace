@@ -29,17 +29,26 @@ func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cogni
 	return nil
 }
 
-func TestRegistry_Methods(t *testing.T) {
+func TestRegistry_MethodsAndModelIntentionResolution(t *testing.T) {
+	// Intentionally name alpha.yaml so it loads alphabetically BEFORE models.yaml
 	mockFS := fstest.MapFS{
-		"config.yaml": &fstest.MapFile{
+		"alpha.yaml": &fstest.MapFile{
 			Data: []byte(`
 golang:
   type: "thinkstate"
   name: "Golang Environment"
   default_flow: "plan_and_build"
+  roles:
+    manager:
+      model: "simple_chat"
+    worker:
+      model: "code_generation"
 concept:
   type: "thinkstate"
   name: "concept"
+  roles:
+    manager:
+      model: "gemini-custom-explicit"
 fanout:
   type: "flow"
   name: "Parallel FanOut"
@@ -69,6 +78,17 @@ digest:
   name: "Digest Manager"
 `),
 		},
+		"models.yaml": &fstest.MapFile{
+			Data: []byte(`
+models:
+  version: 1
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    simple_chat: "gemini-3.8-flash"
+    code_generation: "gemini-4-hydrogen"
+`),
+		},
 	}
 
 	registry := config.NewRegistry()
@@ -86,10 +106,16 @@ digest:
 	if spaceCfg.DefaultFlow != "plan_and_build" {
 		t.Errorf("GetConfig: Expected DefaultFlow 'plan_and_build', got %q", spaceCfg.DefaultFlow)
 	}
+	if spaceCfg.Roles.Manager.Model != "gemini-3.8-flash" {
+		t.Errorf("expected manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", spaceCfg.Roles.Manager.Model)
+	}
+	if spaceCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
+		t.Errorf("expected worker intention 'code_generation' to resolve to 'gemini-4-hydrogen', got %q", spaceCfg.Roles.Worker.Model)
+	}
 
-	_, ok = registry.GetThinkState("concept")
-	if !ok {
-		t.Errorf("GetThinkState: Expected to find 'concept' think state instantiated")
+	conceptCfg, ok := registry.GetConfig("concept")
+	if !ok || conceptCfg.Roles.Manager.Model != "gemini-custom-explicit" {
+		t.Errorf("expected unmapped explicit model ID to pass through unchanged, got %q", conceptCfg.Roles.Manager.Model)
 	}
 
 	flowCfg, err := registry.GetFanOutConfig()
@@ -100,7 +126,6 @@ digest:
 		t.Errorf("Expected flow name 'Parallel FanOut', got %q", flowCfg.Name)
 	}
 
-	// Resolve built-in Go flow ("fanout") and YAML pipeline flow ("plan_and_build")
 	fanoutFlow, err := registry.ResolveFlow("fanout")
 	if err != nil || fanoutFlow.Name() != "FanOutFlow" {
 		t.Fatalf("expected ResolveFlow('fanout') to return FanOutFlow, got %v (err=%v)", fanoutFlow, err)
@@ -111,7 +136,6 @@ digest:
 		t.Fatalf("expected ResolveFlow('plan_and_build') to return PipelineFlow 'Plan and Build', got %v (err=%v)", pipelineFlow, err)
 	}
 
-	// Verify PipelineFlow resolves its nested `flow: fanout` step via Registry.ResolveFlow
 	approved := true
 	subDir := pipelineFlow.Next(flows.FlowState{
 		CompletedSteps: map[string]bool{"plan": true, "approve": true},
