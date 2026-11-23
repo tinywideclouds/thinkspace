@@ -49,6 +49,13 @@ concept:
           instruction_description: "Instructions for the background summarization agent detailing exactly what facts, decisions, and context to preserve in the digest."
           is_sticky_description: "Set to true ONLY if this digest must remain pinned in every turn's context regardless of active topic focus. Leave false for normal tag-sensitive digests."
 
+    planner:
+      model: "code_planning"
+      system_prompt: |
+        You are the Lead Editorial Architect.
+        Decompose multi-document specifications or design epics into a dependency-ordered DAG of discrete Markdown deliverables.
+        Ensure foundational glossary, taxonomy, and architecture overview documents precede downstream component specifications, and keep concurrent deliverables disjoint across target files.
+
     worker:
       model: "code_generation"
       max_tokens: 8192

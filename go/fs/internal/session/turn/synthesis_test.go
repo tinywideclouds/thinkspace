@@ -70,17 +70,22 @@ func TestSynthesisStep_PatchFailureFallsBackToSurvivingCandidates(t *testing.T) 
 	svc := svcManager.GetService("golang")
 
 	registry := config.NewRegistry()
-	_ = registry.LoadFS(fstest.MapFS{
+	if loadErr := registry.LoadFS(fstest.MapFS{
 		"fanout.yaml": &fstest.MapFile{
 			Data: []byte(`
 fanout:
   type: "flow"
   name: "FanOut"
+  retry_prompt: "Retry: {{.ErrorTrace}}"
+  review_prompt: "Review: {{ range .Branches }}{{.CandidateID}}{{ end }}"
+  refine_prompt: "Refine: {{ range .Branches }}{{.CandidateID}}{{ end }}"
   synthesize_prompt: "Merge candidates"
   synthesis_review_prompt: "Review {{.CandidateID}}"
 `),
 		},
-	}, ".")
+	}, "."); loadErr != nil {
+		t.Fatalf("LoadFS failed: %v", loadErr)
+	}
 	space := &failingPatchSpace{}
 	registry.RegisterThinkState("golang", space)
 	registry.RegisterConfig("golang", space.Config())
@@ -93,6 +98,10 @@ fanout:
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
 	flowID := uuid.NewV7()
 	flowAddr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-synth-fb",
@@ -120,7 +129,11 @@ fanout:
 	surviving := flows.Candidate{ID: "cand-worker-1", AgentID: "agent-1", Passed: true}
 	tracker.RegisterCandidate(surviving)
 
-	spy := &spyGatekeeper{candidateAccept: true, candidateReason: "Picking surviving worker branch"}
+	spy := &spyGatekeeper{
+		reviewDecision:  turn.ContextApprovalDecision{Approved: true},
+		candidateAccept: true,
+		candidateReason: "Picking surviving worker branch",
+	}
 	sess := &stubSessionState{thinkState: "golang", branch: "main"}
 
 	step := turn.NewSynthesisStep(logger, registry, svc, turnExecutor, sess, assembler, broadcaster, runner, tracker, diamond, nil, spy)

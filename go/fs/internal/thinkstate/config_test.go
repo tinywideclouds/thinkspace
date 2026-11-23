@@ -10,8 +10,6 @@ import (
 
 func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 	configuration := thinkstate.Config{}
-
-	// Apply defaults to an empty configuration
 	configuration.ApplyDefaults()
 
 	if configuration.Timeouts.TurnSeconds != 300 {
@@ -34,7 +32,6 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 		},
 	}
 
-	// Apply defaults should not overwrite existing values
 	configuration.ApplyDefaults()
 
 	if configuration.Timeouts.TurnSeconds != 500 {
@@ -48,29 +45,44 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 	}
 }
 
-func TestThinkSpaceConfig_SystemPrompts(t *testing.T) {
-	configuration := thinkstate.Config{
-		SystemPrompt: "Base rules.",
-		Roles: thinkstate.RolesConfig{
-			Manager: thinkstate.ManagerConfig{
-				SystemPrompt: "You are the manager.",
-			},
-			Worker: thinkstate.WorkerConfig{
-				SystemPrompt: "You are the worker.",
-			},
-		},
+func TestThinkSpaceConfig_SystemPromptsAndNamedRoles(t *testing.T) {
+	rawYAML := `
+name: golang
+system_prompt: "Base rules."
+roles:
+  manager:
+    model: "gemini-3.8-flash"
+    system_prompt: "You are the manager."
+  worker:
+    model: "gemini-4-hydrogen"
+    system_prompt: "You are the worker."
+  planner:
+    model: "gemini-4-hydrogen"
+    system_prompt: "You decompose epics into dependency waves."
+  critic:
+    system_prompt: "You audit cross-wave interfaces."
+`
+	var cfg thinkstate.Config
+	if err := yaml.Unmarshal([]byte(rawYAML), &cfg); err != nil {
+		t.Fatalf("failed to unmarshal ThinkStateConfig: %v", err)
 	}
+	cfg.ApplyDefaults()
 
-	managerPrompt := configuration.ManagerSystemPrompt()
-	expectedManager := "Base rules.\n\nYou are the manager."
-	if managerPrompt != expectedManager {
-		t.Errorf("Expected manager prompt %q, got %q", expectedManager, managerPrompt)
+	if got := cfg.RoleSystemPrompt("manager"); got != "Base rules.\n\nYou are the manager." {
+		t.Errorf("unexpected manager prompt: %q", got)
 	}
-
-	workerPrompt := configuration.WorkerSystemPrompt()
-	expectedWorker := "Base rules.\n\nYou are the worker."
-	if workerPrompt != expectedWorker {
-		t.Errorf("Expected worker prompt %q, got %q", expectedWorker, workerPrompt)
+	if got := cfg.RoleSystemPrompt("worker"); got != "Base rules.\n\nYou are the worker." {
+		t.Errorf("unexpected worker prompt: %q", got)
+	}
+	if got := cfg.RoleSystemPrompt("planner"); got != "Base rules.\n\nYou decompose epics into dependency waves." {
+		t.Errorf("unexpected planner prompt: %q", got)
+	}
+	if got := cfg.RoleModel("planner"); got != "gemini-4-hydrogen" {
+		t.Errorf("expected planner model 'gemini-4-hydrogen', got %q", got)
+	}
+	// critic omitted explicit model so ApplyDefaults inherits Roles.Manager.Model
+	if got := cfg.RoleModel("critic"); got != "gemini-3.8-flash" {
+		t.Errorf("expected critic to inherit manager model 'gemini-3.8-flash', got %q", got)
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dgraph-io/badger/v4"
+	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -54,15 +56,37 @@ func (m *ctMockVersioner) Reject(ctx context.Context, chatID, candidateID, reaso
 	return nil
 }
 
-func TestCandidateTracker_ConcurrentRegisterResolveAndIdempotentFinalize(t *testing.T) {
-	ctx := context.Background()
+func newTestWorkspaceService(t *testing.T, versioner workspace.ChatVersioner, spaceID string) *workspace.Service {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
 
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, graphDB)
+	return svcManager.GetService(spaceID)
+}
+
+func TestCandidateTracker_ConcurrentRegisterResolveAndIdempotentFinalize(t *testing.T) {
+	ctx := context.Background()
 	versioner := &ctMockVersioner{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, nil)
-	svc := svcManager.GetService("golang")
-	chatAddr := &thinkgraph.ChatAddress{ChatID: "chat-ct", ProjectID: "golang"}
+	svc := newTestWorkspaceService(t, versioner, "golang")
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-ct",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
 
 	tracker := turn.NewCandidateTracker(svc, chatAddr)
 
@@ -115,13 +139,19 @@ func TestCandidateTracker_ConcurrentRegisterResolveAndIdempotentFinalize(t *test
 
 func TestCandidateTracker_PropagatesFinalizeErrors(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	workspaceRoot := t.TempDir()
-
 	versioner := &ctMockVersioner{rejectErr: errors.New("git lock error")}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, nil)
-	svc := svcManager.GetService("golang")
-	chatAddr := &thinkgraph.ChatAddress{ChatID: "chat-ct-err", ProjectID: "golang"}
+	svc := newTestWorkspaceService(t, versioner, "golang")
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-ct-err",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
 
 	tracker := turn.NewCandidateTracker(svc, chatAddr)
 	tracker.RegisterCandidate(flows.Candidate{ID: "cand-fail"})

@@ -21,22 +21,23 @@ const (
 
 // PipelineStep defines a single declarative step in a YAML-authored workflow.
 type PipelineStep struct {
-	ID           string           `yaml:"id"`
-	Kind         PipelineStepKind `yaml:"kind"`
-	Role         string           `yaml:"role"`
-	SubGraph     string           `yaml:"subgraph"`
-	Prompt       string           `yaml:"prompt"`
-	ContextFrom  string           `yaml:"context_from"`
-	TargetFiles  []string         `yaml:"target_files"`
-	AllowTools   bool             `yaml:"allow_tools"`
-	GateType     GateKind         `yaml:"gate_type"`
-	PromptFrom   string           `yaml:"prompt_from"`
-	RetryPrompt  string           `yaml:"retry_prompt"`
-	Accept       bool             `yaml:"accept"`
-	Reason       string           `yaml:"reason"`
-	FinalizeRest bool             `yaml:"finalize_rest"`
-	FlowName     string           `yaml:"flow"`
-	When         string           `yaml:"when"`
+	ID                   string           `yaml:"id"`
+	Kind                 PipelineStepKind `yaml:"kind"`
+	Role                 string           `yaml:"role"`
+	SubGraph             string           `yaml:"subgraph"`
+	Prompt               string           `yaml:"prompt"`
+	ContextFrom          string           `yaml:"context_from"`
+	TargetFiles          []string         `yaml:"target_files"`
+	AllowTools           bool             `yaml:"allow_tools"`
+	IncludeParentContext bool             `yaml:"include_parent_context"`
+	GateType             GateKind         `yaml:"gate_type"`
+	PromptFrom           string           `yaml:"prompt_from"`
+	RetryPrompt          string           `yaml:"retry_prompt"`
+	Accept               bool             `yaml:"accept"`
+	Reason               string           `yaml:"reason"`
+	FinalizeRest         bool             `yaml:"finalize_rest"`
+	FlowName             string           `yaml:"flow"`
+	When                 string           `yaml:"when"`
 }
 
 // PipelineConfig defines a YAML-authored multi-step workflow executed by PipelineFlow.
@@ -155,13 +156,14 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 			StepID: stepID,
 			Action: ActionRunLLM,
 			Cognition: &CognitionSpec{
-				Role:               role,
-				Prompt:             prompt,
-				ContextDigest:      contextDigest,
-				TargetFiles:        step.TargetFiles,
-				TargetSubGraph:     subGraph,
-				AnticipateResponse: subGraph != "flow",
-				AllowTools:         step.AllowTools,
+				Role:                 role,
+				Prompt:               prompt,
+				ContextDigest:        contextDigest,
+				TargetFiles:          step.TargetFiles,
+				TargetSubGraph:       subGraph,
+				AnticipateResponse:   subGraph != "flow",
+				AllowTools:           step.AllowTools,
+				IncludeParentContext: step.IncludeParentContext,
 			},
 		}
 

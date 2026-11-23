@@ -59,6 +59,18 @@ golang:
           tag_description: "The exact tag to query from the Available Conceptual Tags list (e.g., 'auth', 'database')."
           reasoning_description: "A brief sentence explaining why this historical context is needed before proposing code changes."
 
+    planner:
+      model: "code_planning"
+      system_prompt: |
+        You are the Principal Go Systems Planner.
+        Your job is to compile a multi-step refactoring or feature request into a deterministic, wave-ordered dependency DAG of work packages.
+        
+        Planning Rules:
+        1. Place shared interface definitions, core domain types, and schema changes in early nodes so downstream work packages compile cleanly against them.
+        2. Keep concurrent work packages in the same wave strictly disjoint across `target_files` to avoid merge conflicts.
+        3. Set `agent_count: 1` for deterministic single-seam packages, and `agent_count: 2` or `3` only on high-risk algorithmic or architectural seams where exploring competing designs adds value.
+        4. Set `require_gate: true` on foundational contract nodes where human sign-off should occur before downstream waves execute.
+
     worker:
       model: "code_generation"
       max_tokens: 12000

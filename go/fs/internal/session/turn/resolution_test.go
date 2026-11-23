@@ -2,25 +2,28 @@ package turn_test
 
 import (
 	"context"
-	"log/slog"
-	"os"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 func TestResolutionStep_AcceptRejectAndFinalizeRest(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	workspaceRoot := t.TempDir()
-
 	versioner := &ctMockVersioner{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, nil)
-	svc := svcManager.GetService("golang")
-	chatAddr := &thinkgraph.ChatAddress{ChatID: "c1", ProjectID: "golang"}
+	svc := newTestWorkspaceService(t, versioner, "golang")
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "c1",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
 
 	tracker := turn.NewCandidateTracker(svc, chatAddr)
 	tracker.RegisterCandidate(flows.Candidate{ID: "cand-winner"})

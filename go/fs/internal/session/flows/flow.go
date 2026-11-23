@@ -60,14 +60,15 @@ const (
 
 // CognitionSpec configures a single LLM execution step within a flow.
 type CognitionSpec struct {
-	Role               string   // "manager" or "worker"
-	Prompt             string   // Catalyst prompt instruction for this step
-	ContextDigest      string   // Optional grounding digest injected into LongTermMemory
-	TargetFiles        []string // Optional workbench paths to materialize
-	TargetSubGraph     string   // "parent" or "flow" (defaults to "parent")
-	ParentNodeID       uuid.UUID
-	AnticipateResponse bool
-	AllowTools         bool
+	Role                 string   // Role name in ThinkState RolesConfig (e.g., "manager", "worker", "planner", "critic")
+	Prompt               string   // Catalyst prompt instruction for this step
+	ContextDigest        string   // Optional grounding digest injected into LongTermMemory
+	TargetFiles          []string // Optional workbench paths to materialize
+	TargetSubGraph       string   // "parent" or "flow" (defaults to "parent")
+	ParentNodeID         uuid.UUID
+	AnticipateResponse   bool
+	AllowTools           bool
+	IncludeParentContext bool // When true on non-parent subgraphs, loads trajectory & digests from ParentAddress
 }
 
 // GateSpec configures a checkpoint step within a flow.
@@ -106,7 +107,7 @@ type StepResult struct {
 	Aborted      bool
 }
 
-// StepOutcome is returned by a StepHandler after executing a single FlowDirective.
+// StepOutcome is returned by a StepExecutor after executing a single FlowDirective.
 type StepOutcome struct {
 	StepID       string
 	Text         string
@@ -174,7 +175,7 @@ type SubAgentTask struct {
 	RetryPrompt   string
 }
 
-// FlowContext provides stable execution metadata to FlowRunner and StepHandlers.
+// FlowContext provides stable execution metadata to FlowRunner and StepExecutors.
 type FlowContext struct {
 	FlowID         string
 	SpaceID        string

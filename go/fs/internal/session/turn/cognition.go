@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"uuid"
@@ -80,6 +81,11 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		spec = *directive.Cognition
 	}
 
+	role := strings.ToLower(strings.TrimSpace(spec.Role))
+	if role == "" {
+		role = "manager"
+	}
+
 	var activeThinkState string
 	var digestionHorizon uuid.UUID
 	var activeBranch string
@@ -99,8 +105,8 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
 	}
 
-	// Specialist / isolated step (e.g., flow subgraph turn or explicit worker role)
-	if spec.TargetSubGraph == "flow" || spec.Role == "worker" {
+	// Specialist / isolated step (non-parent subgraph or non-manager role such as "worker", "planner", "critic")
+	if spec.TargetSubGraph == "flow" || role != "manager" {
 		targetAddr := execCtx.ParentAddress
 		if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
 			targetAddr = execCtx.FlowAddress
@@ -127,23 +133,43 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 
-		persona := thinkState.Config().WorkerSystemPrompt()
-		model := thinkState.Config().Roles.Worker.Model
-		if spec.Role == "manager" {
-			persona = thinkState.Config().ManagerSystemPrompt()
-			model = thinkState.Config().Roles.Manager.Model
+		tsCfg := thinkState.Config()
+		persona := tsCfg.RoleSystemPrompt(role)
+		model := tsCfg.RoleModel(role)
+
+		var bundle cognition.ThinkBundle
+		if spec.IncludeParentContext && execCtx.ParentAddress != nil {
+			assembled, _, err := s.bundleAssembler.Assemble(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState)
+			if err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("assembling parent context for role %q: %w", role, err)
+			}
+			bundle = assembled
+			bundle.Rules.Persona = persona
+			if spec.ContextDigest != "" {
+				bundle.Trajectory.LongTermMemory = append([]string{spec.ContextDigest}, bundle.Trajectory.LongTermMemory...)
+			}
+			if spec.Prompt != "" {
+				bundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
+					Role:    "user",
+					Content: spec.Prompt,
+				}
+			}
+			if len(workbenchItems) > 0 {
+				bundle.Workbench = append(bundle.Workbench, workbenchItems...)
+			}
+		} else {
+			bundle = s.bundleAssembler.AssembleWorkerBundle(
+				ctx,
+				targetAddr.ProjectID,
+				thinkState,
+				persona,
+				spec.ContextDigest,
+				spec.Prompt,
+				workbenchItems,
+			)
 		}
 
-		bundle := s.bundleAssembler.AssembleWorkerBundle(
-			ctx,
-			targetAddr.ProjectID,
-			thinkState,
-			persona,
-			spec.ContextDigest,
-			spec.Prompt,
-			workbenchItems,
-		)
-		if spec.Role == "manager" {
+		if role != "worker" {
 			bundle.Rules.FormattingConstraints = ""
 		}
 

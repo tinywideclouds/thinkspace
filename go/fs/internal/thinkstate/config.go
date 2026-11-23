@@ -32,9 +32,17 @@ type TimeoutsConfig struct {
 	VerifySeconds int `yaml:"verify_seconds"`
 }
 
+// RoleConfig defines the model and persona for a specialized named role (such as "planner" or "critic").
+type RoleConfig struct {
+	Model        string `yaml:"model"`
+	MaxTokens    int    `yaml:"max_tokens,omitempty"`
+	SystemPrompt string `yaml:"system_prompt"`
+}
+
 type RolesConfig struct {
-	Manager ManagerConfig `yaml:"manager"`
-	Worker  WorkerConfig  `yaml:"worker"`
+	Manager ManagerConfig         `yaml:"manager"`
+	Worker  WorkerConfig          `yaml:"worker"`
+	Extra   map[string]RoleConfig `yaml:",inline"`
 }
 
 type ManagerConfig struct {
@@ -143,6 +151,12 @@ func (c *Config) ApplyDefaults() {
 	if c.Roles.Worker.Model == "" {
 		c.Roles.Worker.Model = "default-worker-model"
 	}
+	for name, roleCfg := range c.Roles.Extra {
+		if strings.TrimSpace(roleCfg.Model) == "" {
+			roleCfg.Model = c.Roles.Manager.Model
+			c.Roles.Extra[name] = roleCfg
+		}
+	}
 }
 
 func (c Config) ManagerSystemPrompt() string {
@@ -165,6 +179,47 @@ func (c Config) WorkerSystemPrompt() string {
 		parts = append(parts, c.Roles.Worker.SystemPrompt)
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// RoleSystemPrompt returns the combined root + role system prompt for any named role
+// ("manager", "worker", or custom roles such as "planner" or "critic").
+func (c Config) RoleSystemPrompt(role string) string {
+	key := strings.ToLower(strings.TrimSpace(role))
+	switch key {
+	case "", "manager":
+		return c.ManagerSystemPrompt()
+	case "worker":
+		return c.WorkerSystemPrompt()
+	default:
+		if extra, ok := c.Roles.Extra[key]; ok {
+			var parts []string
+			if c.SystemPrompt != "" {
+				parts = append(parts, c.SystemPrompt)
+			}
+			if extra.SystemPrompt != "" {
+				parts = append(parts, extra.SystemPrompt)
+			}
+			return strings.Join(parts, "\n\n")
+		}
+		return c.WorkerSystemPrompt()
+	}
+}
+
+// RoleModel returns the configured model identifier for any named role, falling back
+// to Roles.Manager.Model for non-worker roles without an explicit model.
+func (c Config) RoleModel(role string) string {
+	key := strings.ToLower(strings.TrimSpace(role))
+	switch key {
+	case "", "manager":
+		return c.Roles.Manager.Model
+	case "worker":
+		return c.Roles.Worker.Model
+	default:
+		if extra, ok := c.Roles.Extra[key]; ok && strings.TrimSpace(extra.Model) != "" {
+			return extra.Model
+		}
+		return c.Roles.Manager.Model
+	}
 }
 
 func (c Config) TurnTimeout() time.Duration {

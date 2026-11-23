@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
@@ -16,6 +17,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
@@ -105,7 +108,10 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		executor := turn.NewTurnExecutor(logger, client, svc)
 		assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
 		sess := &stubSessionState{thinkState: "golang", branch: "main"}
-		gk := &spyGatekeeper{transitionAccept: true}
+		gk := &spyGatekeeper{
+			reviewDecision:   turn.ContextApprovalDecision{Approved: true},
+			transitionAccept: true,
+		}
 
 		step := turn.NewCognitionStep(logger, sess, registry, svc, assembler, nil, nil, executor, nil, gk)
 		out, err := step.Execute(ctx, &flows.ExecutionContext{
@@ -121,6 +127,78 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 		if _, ok := out.YieldedData.(*signals.SignalTransition); !ok {
 			t.Errorf("expected *signals.SignalTransition, got %T", out.YieldedData)
+		}
+	})
+
+	t.Run("Executes Named Planner Role With Parent Trajectory On Flow SubGraph", func(t *testing.T) {
+		cfg := thinkstate.Config{
+			Name:         "golang",
+			SystemPrompt: "Base Go rules.",
+			Roles: thinkstate.RolesConfig{
+				Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
+				Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", PatcherInstructions: "JSON patches"},
+				Extra: map[string]thinkstate.RoleConfig{
+					"planner": {
+						Model:        "gemini-4-hydrogen",
+						SystemPrompt: "You compile epic DAGs.",
+					},
+				},
+			},
+		}
+		cfg.ApplyDefaults()
+		goSpace := golang.New(cfg)
+		registry.RegisterThinkState("golang", goSpace)
+		registry.RegisterConfig("golang", cfg)
+
+		flowID := uuid.NewV7()
+		flowAddr := &thinkgraph.ChatAddress{
+			ChatID:    "chat-cog",
+			ProjectID: "golang",
+			SubGraph: thinkgraph.SubGraph{
+				Name:    thinkgraph.FlowSubGraphName(flowID),
+				GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+			},
+		}
+
+		client := &teTestModelClient{
+			responses: []llm.StreamChunk{{Text: `{"nodes":[]}`}},
+		}
+		executor := turn.NewTurnExecutor(logger, client, svc)
+		assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+		sess := &stubSessionState{thinkState: "golang", branch: "main"}
+
+		step := turn.NewCognitionStep(logger, sess, registry, svc, assembler, nil, nil, executor, nil, nil)
+		out, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			FlowAddress:   flowAddr,
+			TurnID:        uuid.NewV7(),
+		}, flows.FlowDirective{
+			StepID: "plan_epic",
+			Action: flows.ActionRunLLM,
+			Cognition: &flows.CognitionSpec{
+				Role:                 "planner",
+				Prompt:               "Generate epic DAG",
+				TargetSubGraph:       "flow",
+				IncludeParentContext: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CognitionStep(planner) failed: %v", err)
+		}
+		if out.Text != `{"nodes":[]}` {
+			t.Errorf("unexpected planner output: %q", out.Text)
+		}
+		if client.capturedModel != "gemini-4-hydrogen" {
+			t.Errorf("expected planner role model 'gemini-4-hydrogen', got %q", client.capturedModel)
+		}
+		if !strings.Contains(client.capturedBundle.Rules.Persona, "You compile epic DAGs.") {
+			t.Errorf("expected planner system prompt in bundle persona, got %q", client.capturedBundle.Rules.Persona)
+		}
+		if client.capturedBundle.Rules.FormattingConstraints != "" {
+			t.Errorf("expected non-worker role to omit worker patcher formatting constraints")
+		}
+		if len(client.capturedBundle.Trajectory.WorkingMemory) == 0 {
+			t.Errorf("expected IncludeParentContext to include prior main conversation history")
 		}
 	})
 }

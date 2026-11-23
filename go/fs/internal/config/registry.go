@@ -76,8 +76,15 @@ func NewRegistry() *Registry {
 	return r
 }
 
-// RegisterThinkStateFactory registers a constructor for a ThinkState driver name (such as "golang"
-// or "concept") so custom YAML configs can declare `driver: <name>` without hardcoding switch cases.
+func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
+	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
+	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
+	for roleName, roleCfg := range cfg.Roles.Extra {
+		roleCfg.Model = r.models.Resolve(roleCfg.Model)
+		cfg.Roles.Extra[roleName] = roleCfg
+	}
+}
+
 func (r *Registry) RegisterThinkStateFactory(driver string, factory ThinkStateFactory) {
 	key := strings.ToLower(strings.TrimSpace(driver))
 	if key == "" || factory == nil {
@@ -88,8 +95,6 @@ func (r *Registry) RegisterThinkStateFactory(driver string, factory ThinkStateFa
 	r.factories[key] = factory
 }
 
-// RegisterFlowFactory registers a constructor for a Flow driver name (such as "fanout",
-// "research", or "pipeline") so YAML flow definitions can declare `driver: <name>`.
 func (r *Registry) RegisterFlowFactory(driver string, factory FlowFactory) {
 	key := strings.ToLower(strings.TrimSpace(driver))
 	if key == "" || factory == nil {
@@ -100,7 +105,6 @@ func (r *Registry) RegisterFlowFactory(driver string, factory FlowFactory) {
 	r.flowFactories[key] = factory
 }
 
-// RegisterFlow registers a pre-built flows.Flow instance by name (useful for programmatic flows or tests).
 func (r *Registry) RegisterFlow(id string, flow flows.Flow) {
 	key := strings.TrimSpace(id)
 	if key == "" || flow == nil {
@@ -111,8 +115,6 @@ func (r *Registry) RegisterFlow(id string, flow flows.Flow) {
 	r.flowInstances[key] = flow
 }
 
-// ResolveFlow resolves a flow by ID from either explicitly registered instances or loaded YAML
-// definitions instantiated via their registered FlowFactory driver.
 func (r *Registry) ResolveFlow(id string) (flows.Flow, error) {
 	key := strings.TrimSpace(id)
 	if key == "" {
@@ -198,10 +200,8 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 		}
 	}
 
-	// Resolve model intentions after all core configs (including models.yaml) are loaded.
 	for k, v := range pendingThinkStates {
-		v.Roles.Manager.Model = r.models.Resolve(v.Roles.Manager.Model)
-		v.Roles.Worker.Model = r.models.Resolve(v.Roles.Worker.Model)
+		r.resolveConfigModels(&v)
 		r.configs[k] = v
 
 		driver := strings.ToLower(strings.TrimSpace(v.Driver))
@@ -320,8 +320,7 @@ func (r *Registry) RegisterThinkState(id string, state thinkstate.ThinkState) {
 func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
-	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
+	r.resolveConfigModels(&cfg)
 	r.configs[id] = cfg
 	r.thinkStatesSummaries()
 }
