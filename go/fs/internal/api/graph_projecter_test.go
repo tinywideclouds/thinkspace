@@ -10,7 +10,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestProjectGraph(t *testing.T) {
@@ -31,7 +31,7 @@ func TestProjectGraph(t *testing.T) {
 			Event: thinkgraph.Event{
 				ID:        ev2,
 				Timestamp: time.Now(),
-				Type:      workspace.EventCandidateResolution,
+				Type:      thinkspace.EventCandidateResolution,
 				Data:      []byte(`{"candidate_id":"c-123","accepted":true,"reason":"looks good"}`),
 			},
 		},

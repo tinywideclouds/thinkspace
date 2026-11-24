@@ -19,8 +19,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // SubAgentRunRequest encapsulates all inputs needed to execute a single sub-agent
@@ -35,11 +36,11 @@ type SubAgentRunRequest struct {
 	ParentNodeID         uuid.UUID
 	MaxAttempts          int
 	DeferResolutionEvent bool
-	PrebuiltSandbox      workspace.CandidateSandbox
+	PrebuiltSandbox      workbench.CandidateSandbox
 	PrebuiltBundle       *cognition.ThinkBundle
 	SkipContextReview    bool
 	WorkerReviewPolicy   ContextReviewPolicy
-	WorkerPolicySettings workspace.ReviewPolicySettings
+	WorkerPolicySettings thinkspace.ReviewPolicySettings
 	Sink                 EventSink
 	Gatekeeper           Gatekeeper
 	Emitter              telemetry.Emitter
@@ -66,7 +67,7 @@ type SubAgentResult struct {
 // subgraph node streaming, and candidate delivery.
 type SubAgentRunner struct {
 	logger          *slog.Logger
-	service         *workspace.Service
+	service         *thinkspace.Service
 	turnExecutor    *TurnExecutor
 	bundleAssembler *BundleAssembler
 	broadcaster     *topology.Broadcaster
@@ -74,7 +75,7 @@ type SubAgentRunner struct {
 
 func NewSubAgentRunner(
 	logger *slog.Logger,
-	service *workspace.Service,
+	service *thinkspace.Service,
 	turnExecutor *TurnExecutor,
 	bundleAssembler *BundleAssembler,
 	broadcaster *topology.Broadcaster,
@@ -122,7 +123,7 @@ func extractChangedFilesFromDiff(diff string) []string {
 	return paths
 }
 
-func (r *SubAgentRunner) captureCandidateFiles(ctx context.Context, sandbox workspace.FileReader, diff string, fallbackTargets []string) map[string]string {
+func (r *SubAgentRunner) captureCandidateFiles(ctx context.Context, sandbox workbench.FileReader, diff string, fallbackTargets []string) map[string]string {
 	if sandbox == nil {
 		return nil
 	}
@@ -191,7 +192,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	if req.PrebuiltBundle != nil {
 		bundle = *req.PrebuiltBundle
 	} else {
-		workbenchItems, err := workspace.ReadFileContext(ctx, sandbox, req.Task.TargetFiles)
+		workbenchItems, err := ReadFileContexts(ctx, sandbox, req.Task.TargetFiles)
 		if err != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: err}
 		}
@@ -325,7 +326,7 @@ func (r *SubAgentRunner) attemptLoop(
 	ctx context.Context,
 	req SubAgentRunRequest,
 	diamond *topology.DiamondObserver,
-	sandbox workspace.CandidateSandbox,
+	sandbox workbench.CandidateSandbox,
 	bundle cognition.ThinkBundle,
 	taskEventID uuid.UUID,
 	maxAttempts int,

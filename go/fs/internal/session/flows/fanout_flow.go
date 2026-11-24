@@ -36,6 +36,17 @@ func (f *FanOutFlow) MaxSteps() int {
 }
 
 func (f *FanOutFlow) Next(state FlowState) FlowDirective {
+	if state.ResolutionDone || state.SynthesisDone || state.Aborted {
+		summary := ""
+		if state.LastStep != nil {
+			summary = state.LastStep.Text
+		}
+		return FlowDirective{
+			Action:  ActionFinish,
+			Summary: summary,
+		}
+	}
+
 	if len(state.Candidates) == 0 && state.UserStrategy == "" {
 		if len(state.InitialTasks) == 0 {
 			return FlowDirective{

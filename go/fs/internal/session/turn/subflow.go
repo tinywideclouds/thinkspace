@@ -11,16 +11,16 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// SubFlowStep executes ActionSubFlow directives by spinning up an isolated flow-<uuid> SubGraph,
+// SubFlowStep executes ActionSubFlow directives by spinning up an isolated flow-<uuid> or epic-<uuid> SubGraph,
 // CandidateTracker, and DiamondObserver, running the child Flow through FlowRunner, and guaranteeing
 // final cleanup of any unresolved candidate branches.
 type SubFlowStep struct {
 	logger        *slog.Logger
 	session       SessionState
-	service       *workspace.Service
+	service       *thinkspace.Service
 	sink          EventSink
 	runnerFactory RunnerFactory
 }
@@ -28,7 +28,7 @@ type SubFlowStep struct {
 func NewSubFlowStep(
 	logger *slog.Logger,
 	session SessionState,
-	service *workspace.Service,
+	service *thinkspace.Service,
 	sink EventSink,
 	runnerFactory RunnerFactory,
 ) *SubFlowStep {
@@ -55,12 +55,21 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	parentAddr := execCtx.ParentAddress
 	flowID := uuid.NewV7()
+
+	prefix := directive.SubGraphPrefix
+	if prefix == "" {
+		prefix = thinkgraph.PrefixFlow
+	}
 	flowName := thinkgraph.FlowSubGraphName(flowID)
+	if prefix == thinkgraph.PrefixEpic {
+		flowName = thinkgraph.EpicSubGraphName(flowID)
+	}
+
 	flowAddress := &thinkgraph.ChatAddress{
 		ProjectID: parentAddr.ProjectID,
 		ChatID:    parentAddr.ChatID,
 		SubGraph: thinkgraph.SubGraph{
-			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+			GraphID: thinkgraph.GraphID{Prefix: prefix, UUID: flowID},
 			Name:    flowName,
 		},
 	}
@@ -95,6 +104,10 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	turnID := execCtx.TurnID
 	if mgrStep, ok := execCtx.State.StepOutputs["manager"]; ok && mgrStep.NodeID != uuid.Nil() {
 		turnID = mgrStep.NodeID
+	} else if directive.SubFlowState != nil && len(directive.SubFlowState.InitialTasks) > 0 && len(directive.SubFlowState.InitialTasks[0].ParentNodeIDs) > 0 {
+		if predID := directive.SubFlowState.InitialTasks[0].ParentNodeIDs[0]; predID != uuid.Nil() {
+			turnID = predID
+		}
 	}
 
 	subExec := &flows.ExecutionContext{

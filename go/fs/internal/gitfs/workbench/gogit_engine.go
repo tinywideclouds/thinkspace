@@ -1,4 +1,4 @@
-package gitfs
+package workbench
 
 import (
 	"bytes"
@@ -10,26 +10,25 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// GoGitEngine implements the workspace.ChatVersioner interface using the go-git library.
+// GoGitEngine implements thinkspace.WorkbenchVersioner using the pure Go go-git library.
 type GoGitEngine struct {
 	mu             sync.Mutex
-	workspaceRoot  string
+	workbenchRoot  string
 	sharedCodebase bool
 }
 
-func NewGoGitEngine(workspaceRoot string, sharedCodebase bool) *GoGitEngine {
+func NewGoGitEngine(workbenchRoot string, sharedCodebase bool) *GoGitEngine {
 	return &GoGitEngine{
-		workspaceRoot:  workspaceRoot,
+		workbenchRoot:  workbenchRoot,
 		sharedCodebase: sharedCodebase,
 	}
 }
@@ -41,7 +40,7 @@ func (c *GoGitEngine) Head(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		if errors.Is(err, git.ErrRepositoryNotExists) {
 			return "", nil
@@ -59,25 +58,28 @@ func (c *GoGitEngine) Head(ctx context.Context) (string, error) {
 	return headRef.Hash().String(), nil
 }
 
-func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
+func (c *GoGitEngine) InitWorkbench(ctx context.Context, baseBranch string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainInit(c.workspaceRoot, false)
+	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
+
+	repository, err := git.PlainInit(c.workbenchRoot, false)
 	if err != nil && !errors.Is(err, git.ErrRepositoryAlreadyExists) {
 		return fmt.Errorf("initializing native git repository: %w", err)
 	}
 
 	if err == nil {
-		headReference := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName(thinkgraph.MainSubGraphName))
+		headReference := plumbing.NewSymbolicReference(plumbing.HEAD, targetBranch)
 		if err := repository.Storer.SetReference(headReference); err != nil {
-			return fmt.Errorf("setting main branch reference: %w", err)
+			return fmt.Errorf("setting %s branch reference: %w", baseBranch, err)
 		}
 
 		worktree, err := repository.Worktree()
@@ -85,31 +87,27 @@ func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
 			return fmt.Errorf("getting worktree for initial commit: %w", err)
 		}
 
-		_, err = worktree.Commit("chore: initialize workspace", &git.CommitOptions{
-			Author: &object.Signature{
-				Name:  "Workspace Engine",
-				Email: "engine@local.workspace",
-				When:  time.Now().UTC(),
-			},
+		_, err = worktree.Commit("chore: initialize workbench", &git.CommitOptions{
+			Author:            gitfs.DefaultSignature("Workbench Engine", "engine@local.thinkspace"),
 			AllowEmptyCommits: true,
 		})
 		if err != nil {
 			return fmt.Errorf("creating initial commit: %w", err)
 		}
-	} else {
-		repository, err = git.PlainOpen(c.workspaceRoot)
-		if err != nil {
-			return fmt.Errorf("opening repository: %w", err)
-		}
+		return nil
 	}
 
-	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
+	repository, err = git.PlainOpen(c.workbenchRoot)
+	if err != nil {
+		return fmt.Errorf("opening repository: %w", err)
+	}
+
 	headReference, err := repository.Head()
 	if err != nil {
 		return fmt.Errorf("resolving HEAD: %w", err)
 	}
 
-	if headReference.Name() == threadBranch {
+	if headReference.Name() == targetBranch {
 		return nil
 	}
 
@@ -120,33 +118,34 @@ func (c *GoGitEngine) InitChat(ctx context.Context, chatID string) error {
 
 	err = worktree.Checkout(&git.CheckoutOptions{
 		Hash:   headReference.Hash(),
-		Branch: threadBranch,
+		Branch: targetBranch,
 		Create: true,
 		Keep:   true,
 	})
 	if err != nil {
 		if checkoutErr := worktree.Checkout(&git.CheckoutOptions{
-			Branch: threadBranch,
+			Branch: targetBranch,
 			Keep:   true,
 		}); checkoutErr != nil {
-			return fmt.Errorf("checking out thread branch: %w", checkoutErr)
+			return fmt.Errorf("checking out workbench branch %s: %w", baseBranch, checkoutErr)
 		}
 	}
 
 	return nil
 }
 
-func (c *GoGitEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
+func (c *GoGitEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		return "", fmt.Errorf("opening repository: %w", err)
 	}
@@ -161,11 +160,7 @@ func (c *GoGitEngine) Snapshot(ctx context.Context, chatID string, message strin
 	}
 
 	commitHash, err := worktree.Commit(message, &git.CommitOptions{
-		Author: &object.Signature{
-			Name:  "Workspace Engine",
-			Email: "engine@local.workspace",
-			When:  time.Now().UTC(),
-		},
+		Author:            gitfs.DefaultSignature("Workbench Engine", "engine@local.thinkspace"),
 		AllowEmptyCommits: true,
 	})
 	if err != nil {
@@ -175,14 +170,15 @@ func (c *GoGitEngine) Snapshot(ctx context.Context, chatID string, message strin
 	return commitHash.String(), nil
 }
 
-func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return nil, err
 	}
-	if err := validateRefSegment(candidateID); err != nil {
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -198,7 +194,7 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, 
 	}
 
 	repository, err := git.PlainCloneContext(ctx, sandboxDirectory, false, &git.CloneOptions{
-		URL: c.workspaceRoot,
+		URL: c.workbenchRoot,
 	})
 	if err != nil {
 		cleanupOnErr()
@@ -211,12 +207,12 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, 
 		return nil, fmt.Errorf("getting sandbox worktree: %w", err)
 	}
 
-	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
+	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
 	if err := worktree.Checkout(&git.CheckoutOptions{
-		Branch: threadBranch,
+		Branch: targetBranch,
 	}); err != nil {
 		cleanupOnErr()
-		return nil, fmt.Errorf("checking out thread branch in sandbox: %w", err)
+		return nil, fmt.Errorf("checking out base branch %s in sandbox: %w", baseBranch, err)
 	}
 
 	headReference, err := repository.Head()
@@ -237,28 +233,30 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, 
 
 	return &goGitSandbox{
 		repoMu:           &c.mu,
-		workspaceRoot:    c.workspaceRoot,
+		workbenchRoot:    c.workbenchRoot,
 		sandboxDirectory: sandboxDirectory,
-		chatDirectory:    filepath.Join(sandboxDirectory, "chats", chatID),
+		scopedDirectory:  filepath.Join(sandboxDirectory, baseBranch),
+		baseBranch:       baseBranch,
 		candidateID:      candidateID,
 		sharedCodebase:   c.sharedCodebase,
 	}, nil
 }
 
-func (c *GoGitEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+func (c *GoGitEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return err
 	}
-	if err := validateRefSegment(candidateID); err != nil {
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		return fmt.Errorf("opening repository: %w", err)
 	}
@@ -274,37 +272,38 @@ func (c *GoGitEngine) PreviewCandidate(ctx context.Context, chatID string, candi
 	})
 }
 
-func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
+func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return "", err
 	}
-	if err := validateRefSegment(candidateID); err != nil {
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		return "", fmt.Errorf("opening repository: %w", err)
 	}
 
-	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
+	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
 	candidateBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("candidate/%s", candidateID))
 
 	candidateReference, err := repository.Reference(candidateBranch, true)
 	if err == nil {
-		threadReference, threadErr := repository.Reference(threadBranch, true)
-		if threadErr != nil {
-			return "", fmt.Errorf("resolving thread branch: %w", threadErr)
+		baseReference, baseErr := repository.Reference(targetBranch, true)
+		if baseErr != nil {
+			return "", fmt.Errorf("resolving base branch %s: %w", baseBranch, baseErr)
 		}
 
-		threadCommit, commitErr := repository.CommitObject(threadReference.Hash())
+		baseCommit, commitErr := repository.CommitObject(baseReference.Hash())
 		if commitErr != nil {
-			return "", fmt.Errorf("getting thread commit: %w", commitErr)
+			return "", fmt.Errorf("getting base commit: %w", commitErr)
 		}
 
 		candidateCommit, candCommitErr := repository.CommitObject(candidateReference.Hash())
@@ -312,9 +311,9 @@ func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, chatID string, cand
 			return "", fmt.Errorf("getting candidate commit: %w", candCommitErr)
 		}
 
-		threadTree, treeErr := threadCommit.Tree()
+		baseTree, treeErr := baseCommit.Tree()
 		if treeErr != nil {
-			return "", fmt.Errorf("getting thread tree: %w", treeErr)
+			return "", fmt.Errorf("getting base tree: %w", treeErr)
 		}
 
 		candidateTree, candTreeErr := candidateCommit.Tree()
@@ -322,7 +321,7 @@ func (c *GoGitEngine) ReadCandidateDiff(ctx context.Context, chatID string, cand
 			return "", fmt.Errorf("getting candidate tree: %w", candTreeErr)
 		}
 
-		patch, patchErr := threadTree.Patch(candidateTree)
+		patch, patchErr := baseTree.Patch(candidateTree)
 		if patchErr != nil {
 			return "", fmt.Errorf("generating patch: %w", patchErr)
 		}
@@ -381,11 +380,7 @@ func (c *GoGitEngine) createAnnotatedTag(repository *git.Repository, targetHash 
 		Message:    reason,
 		TargetType: plumbing.CommitObject,
 		Target:     targetHash,
-		Tagger: object.Signature{
-			Name:  "Main Session",
-			Email: "session@local.workspace",
-			When:  time.Now().UTC(),
-		},
+		Tagger:     *gitfs.DefaultSignature("Workbench Engine", "engine@local.thinkspace"),
 	}
 
 	obj := repository.Storer.NewEncodedObject()
@@ -404,20 +399,21 @@ func (c *GoGitEngine) createAnnotatedTag(repository *git.Repository, targetHash 
 	return repository.Storer.SetReference(reference)
 }
 
-func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (c *GoGitEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return err
 	}
-	if err := validateRefSegment(candidateID); err != nil {
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		return fmt.Errorf("opening repository: %w", err)
 	}
@@ -426,7 +422,7 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("getting worktree: %w", err)
 	}
 
-	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
+	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
 	candidateBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("candidate/%s", candidateID))
 
 	candidateReference, err := repository.Reference(candidateBranch, true)
@@ -434,7 +430,7 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("resolving candidate branch: %w", err)
 	}
 
-	fastForwardReference := plumbing.NewHashReference(threadBranch, candidateReference.Hash())
+	fastForwardReference := plumbing.NewHashReference(targetBranch, candidateReference.Hash())
 	if err := repository.Storer.SetReference(fastForwardReference); err != nil {
 		return fmt.Errorf("fast-forwarding branch reference: %w", err)
 	}
@@ -443,13 +439,13 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("creating accepted tag: %w", err)
 	}
 
-	headReference := plumbing.NewSymbolicReference(plumbing.HEAD, threadBranch)
+	headReference := plumbing.NewSymbolicReference(plumbing.HEAD, targetBranch)
 	if err := repository.Storer.SetReference(headReference); err != nil {
 		return fmt.Errorf("updating HEAD reference: %w", err)
 	}
 
 	if err := worktree.Checkout(&git.CheckoutOptions{
-		Branch: threadBranch,
+		Branch: targetBranch,
 		Force:  true,
 	}); err != nil {
 		return fmt.Errorf("syncing worktree after fast-forward: %w", err)
@@ -461,20 +457,21 @@ func (c *GoGitEngine) Accept(ctx context.Context, chatID string, candidateID str
 	return nil
 }
 
-func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (c *GoGitEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateRefSegment(chatID); err != nil {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
 		return err
 	}
-	if err := validateRefSegment(candidateID); err != nil {
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	repository, err := git.PlainOpen(c.workspaceRoot)
+	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
 		return fmt.Errorf("opening repository: %w", err)
 	}
@@ -483,13 +480,13 @@ func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID str
 		return fmt.Errorf("getting worktree: %w", err)
 	}
 
-	threadBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("chat/%s", chatID))
+	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
 
 	if err := worktree.Checkout(&git.CheckoutOptions{
-		Branch: threadBranch,
+		Branch: targetBranch,
 		Force:  true,
 	}); err != nil {
-		return fmt.Errorf("returning to thread branch: %w", err)
+		return fmt.Errorf("returning to base branch %s: %w", baseBranch, err)
 	}
 
 	candidateBranch := plumbing.NewBranchReferenceName(fmt.Sprintf("candidate/%s", candidateID))
@@ -513,9 +510,10 @@ func (c *GoGitEngine) Reject(ctx context.Context, chatID string, candidateID str
 
 type goGitSandbox struct {
 	repoMu           *sync.Mutex
-	workspaceRoot    string
+	workbenchRoot    string
 	sandboxDirectory string
-	chatDirectory    string
+	scopedDirectory  string
+	baseBranch       string
 	candidateID      string
 	sharedCodebase   bool
 }
@@ -525,7 +523,7 @@ func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
 		return "", fmt.Errorf("target path cannot be empty")
 	}
 
-	baseDir := s.chatDirectory
+	baseDir := s.scopedDirectory
 	if s.sharedCodebase {
 		baseDir = s.sandboxDirectory
 	}
@@ -536,13 +534,10 @@ func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
 	}
 
 	slashPath := filepath.ToSlash(cleaned)
-	chatID := filepath.Base(s.chatDirectory)
-	slashPrefix := fmt.Sprintf("chats/%s", chatID)
-
-	if slashPath == slashPrefix {
+	if slashPath == s.baseBranch {
 		slashPath = "."
-	} else if strings.HasPrefix(slashPath, slashPrefix+"/") {
-		slashPath = strings.TrimPrefix(slashPath, slashPrefix+"/")
+	} else if strings.HasPrefix(slashPath, s.baseBranch+"/") {
+		slashPath = strings.TrimPrefix(slashPath, s.baseBranch+"/")
 	}
 
 	fullPath := filepath.Join(baseDir, filepath.FromSlash(slashPath))
@@ -595,7 +590,7 @@ func (s *goGitSandbox) ExecuteCommand(ctx context.Context, command string, args 
 	if s.sharedCodebase {
 		cmd.Dir = s.sandboxDirectory
 	} else {
-		cmd.Dir = s.chatDirectory
+		cmd.Dir = s.scopedDirectory
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -627,11 +622,7 @@ func (s *goGitSandbox) ApplyDraft(ctx context.Context, message string) error {
 	}
 
 	_, err = worktree.Commit(message, &git.CommitOptions{
-		Author: &object.Signature{
-			Name:  "Agent Workspace",
-			Email: "agent@local.workspace",
-			When:  time.Now().UTC(),
-		},
+		Author: gitfs.DefaultSignature("Agent Workbench", "agent@local.thinkspace"),
 	})
 	if err != nil {
 		return fmt.Errorf("committing sandbox changes: %w", err)

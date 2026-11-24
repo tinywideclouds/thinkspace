@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func TestScaffoldDefaults_FreshInstallAndVersionUpgrade(t *testing.T) {
@@ -50,7 +51,7 @@ func TestScaffoldDefaults_FreshInstallAndVersionUpgrade(t *testing.T) {
 
 func TestApplyDevSkeleton(t *testing.T) {
 	baseRoot := t.TempDir()
-	mgr := workspace.NewServiceManager(nil, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
+	mgr := thinkspace.NewServiceManager(nil, baseRoot, func(string) workbench.Versioner { return nil }, nil)
 
 	config.ApplyDevSkeleton(nil, mgr)
 

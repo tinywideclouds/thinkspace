@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"gopkg.in/yaml.v3"
-	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -21,17 +22,18 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type dmMockChatEngine struct{}
 
-func (m *dmMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *dmMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (m *dmMockChatEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
 	return "mock-sha", nil
 }
-func (m *dmMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *dmMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (m *dmMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
@@ -92,7 +94,7 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
-	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
 	archiver := &dmMockLedgerArchiver{}
 	svc.SetLedgerArchiver(archiver)
 
@@ -113,14 +115,14 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	cfg := session.DigestConfig{ManualPrompt: "Instruction: {{.Instruction}}\nContext: {{.Context}}"}
 	manager := session.NewDigestManager(logger, client, cfg)
 
-	workbench := []cognition.WorkbenchItem{
+	workbenchItems := []cognition.WorkbenchItem{
 		{Path: "src/db.go", Content: "package db", TokenCount: 3},
 	}
 	mapbook := cognition.Mapbook{
 		Maps: map[string]string{"Structural": "src/db.go"},
 	}
 
-	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbench, mapbook, "test-model", "Persona")
+	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbenchItems, mapbook, "test-model", "Persona")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -173,7 +175,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
-	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
 
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
@@ -289,7 +291,7 @@ type dmMockThinkState struct{}
 func (dmMockThinkState) Config() thinkstate.Config                              { return thinkstate.Config{} }
 func (dmMockThinkState) Verifier() thinkstate.Verifier                          { return nil }
 func (dmMockThinkState) Mapbook() thinkstate.Mapbook                            { return nil }
-func (dmMockThinkState) Patcher() workspace.Patcher                             { return nil }
+func (dmMockThinkState) Patcher() workbench.Patcher                             { return nil }
 func (dmMockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
 func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -310,7 +312,7 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizons(t *testing.T) {
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-	svc := workspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
 
 	addr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-horizon",

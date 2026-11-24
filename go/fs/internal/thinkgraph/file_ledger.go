@@ -40,7 +40,7 @@ func ResolveLogDirName(subgraphName string) string {
 	if subgraphName == "" {
 		return MainSubGraphName
 	}
-	if IsFlowSubGraph(subgraphName) {
+	if IsFlowSubGraph(subgraphName) || IsEpicSubGraph(subgraphName) {
 		parts := strings.Split(subgraphName, "/")
 		return parts[0]
 	}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // CIVerifier executes a YAML-defined list of commands inside the candidate workspace.
@@ -54,12 +54,12 @@ func (r *dirCommandRunner) ExecuteCommand(ctx context.Context, command string, a
 
 type scopedRunner struct {
 	label  string
-	runner workspace.CommandRunner
+	runner workbench.CommandRunner
 }
 
-func (v *CIVerifier) resolveRunners(runner workspace.CommandRunner) []scopedRunner {
+func (v *CIVerifier) resolveRunners(runner workbench.CommandRunner) []scopedRunner {
 	if len(v.toolchain.MarkerFiles) > 0 {
-		if fw, ok := runner.(workspace.FileWorkspace); ok {
+		if fw, ok := runner.(workbench.FileWorkspace); ok {
 			rootDir := fw.ResolvePath(".")
 			if rootDir != "" {
 				if info, err := os.Stat(rootDir); err == nil && info.IsDir() {
@@ -81,7 +81,7 @@ func (v *CIVerifier) resolveRunners(runner workspace.CommandRunner) []scopedRunn
 	return []scopedRunner{{runner: runner}}
 }
 
-func (v *CIVerifier) Verify(ctx context.Context, runner workspace.CommandRunner) error {
+func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	verifyCtx, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
 

@@ -23,10 +23,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	_ "github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type srMockModelClient struct {
@@ -71,7 +71,7 @@ type srMockChatEngine struct {
 	sandbox *srMockSandbox
 }
 
-func (m *srMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *srMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (m *srMockChatEngine) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
 	return "", nil
 }
@@ -87,7 +87,7 @@ func (m *srMockChatEngine) Accept(ctx context.Context, chatID, candidateID, reas
 func (m *srMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
 }
-func (m *srMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *srMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sandbox = &srMockSandbox{candidateID: candidateID}
@@ -96,7 +96,7 @@ func (m *srMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, ca
 
 type srMockPatcher struct{}
 
-func (p *srMockPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *srMockPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	return nil
 }
 func (p *srMockPatcher) SystemInstructions() string { return "" }
@@ -108,9 +108,9 @@ type srMockThinkSpace struct {
 
 func (m *srMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (m *srMockThinkSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
-func (m *srMockThinkSpace) Patcher() workspace.Patcher                             { return &srMockPatcher{} }
+func (m *srMockThinkSpace) Patcher() workbench.Patcher                             { return &srMockPatcher{} }
 func (m *srMockThinkSpace) Verifier() thinkstate.Verifier                          { return m }
-func (m *srMockThinkSpace) Verify(ctx context.Context, runner workspace.CommandRunner) error {
+func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	if m.verifyCalls < len(m.errsToReturn) {
 		err := m.errsToReturn[m.verifyCalls]
 		m.verifyCalls++
@@ -141,7 +141,7 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	defer graphDB.Close()
 
 	emitter := &teTestEmitter{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -253,13 +253,13 @@ func (c *modelCapturingClient) GenerateContentStream(
 
 type realPatchingSpace struct {
 	cfg     thinkstate.Config
-	patcher workspace.Patcher
+	patcher workbench.Patcher
 }
 
 func (s *realPatchingSpace) Config() thinkstate.Config                              { return s.cfg }
 func (s *realPatchingSpace) Verifier() thinkstate.Verifier                          { return nil }
 func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook                            { return s }
-func (s *realPatchingSpace) Patcher() workspace.Patcher                             { return s.patcher }
+func (s *realPatchingSpace) Patcher() workbench.Patcher                             { return s.patcher }
 func (s *realPatchingSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
@@ -281,7 +281,7 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -412,7 +412,7 @@ func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return engine }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -522,7 +522,9 @@ func (c *concurrentSafeModelClient) GenerateContentStream(
 
 type concurrentSafeChatEngine struct{}
 
-func (m *concurrentSafeChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *concurrentSafeChatEngine) InitWorkbench(ctx context.Context, chatID string) error {
+	return nil
+}
 func (m *concurrentSafeChatEngine) Snapshot(ctx context.Context, chatID string, msg string) (string, error) {
 	return "", nil
 }
@@ -538,7 +540,7 @@ func (m *concurrentSafeChatEngine) Accept(ctx context.Context, chatID, candidate
 func (m *concurrentSafeChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
 }
-func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return &srMockSandbox{candidateID: candidateID}, nil
 }
 
@@ -565,7 +567,7 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner {
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
 		return &concurrentSafeChatEngine{}
 	}, graphDB)
 	service := svcManager.GetService("golang")

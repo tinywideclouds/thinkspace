@@ -85,6 +85,7 @@ func (w WorkerConfig) PatcherSpecForModel(workerModel string, defaultFormat stri
 
 type ToolsConfig struct {
 	ProposeChange ToolProposeChangeConfig `yaml:"propose_change"`
+	ProposeEpic   ToolProposeEpicConfig   `yaml:"propose_epic"`
 	QueryLens     ToolQueryLensConfig     `yaml:"query_lens"`
 	CreateDigest  ToolCreateDigestConfig  `yaml:"create_digest"`
 }
@@ -105,6 +106,14 @@ type ToolProposeChangeConfig struct {
 	ContextDigestDescription string `yaml:"context_digest_description"`
 	InstructionDescription   string `yaml:"instruction_description"`
 	TargetFilesDescription   string `yaml:"target_files_description"`
+}
+
+type ToolProposeEpicConfig struct {
+	Description             string `yaml:"description"`
+	GoalDescription         string `yaml:"goal_description"`
+	AssignedTagsDescription string `yaml:"assigned_tags_description"`
+	InvariantsDescription   string `yaml:"invariants_description"`
+	ScopeFilesDescription   string `yaml:"scope_files_description"`
 }
 
 type ToolQueryLensConfig struct {

@@ -42,6 +42,17 @@ func TestResearchFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("Stage 3 -> Manual Review Completed Finishes Flow", func(t *testing.T) {
+		state := FlowState{
+			Candidates:     []Candidate{{ID: "cand-1", Passed: true}},
+			ResolutionDone: true,
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionFinish {
+			t.Errorf("Expected ActionFinish after manual review resolution, got %s", directive.Action)
+		}
+	})
+
 	t.Run("All Agents Failed -> Error", func(t *testing.T) {
 		state := FlowState{
 			Candidates: []Candidate{

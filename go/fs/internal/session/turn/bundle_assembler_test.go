@@ -13,8 +13,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type baMockGraphRepo struct {
@@ -83,7 +84,7 @@ func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map
 		thinkstate.LayerStructural: "├── src/go.mod",
 	}, nil
 }
-func (s *baMockThinkSpace) Patcher() workspace.Patcher                             { return nil }
+func (s *baMockThinkSpace) Patcher() workbench.Patcher                             { return nil }
 func (s *baMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (s *baMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -102,7 +103,7 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-1", ProjectID: "space-1"}
 	space := &baMockThinkSpace{}
 
-	expectedWorkbenchDir := filepath.Join(baseRoot, "space-1", workspace.WorkbenchLocation)
+	expectedWorkbenchDir := filepath.Join(baseRoot, "space-1", thinkspace.WorkbenchLocation)
 
 	bundle, _, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "golang", space)
 	if err != nil {

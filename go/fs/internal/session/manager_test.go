@@ -11,16 +11,17 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mMockChatEngine struct{}
 
-func (m *mMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *mMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (m *mMockChatEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
 	return "", nil
 }
-func (m *mMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *mMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (m *mMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
@@ -48,7 +49,7 @@ func TestManager_GetSessionCaching(t *testing.T) {
 	graphDB, _ := db.NewBadgerGraph(opts)
 	t.Cleanup(func() { graphDB.Close() })
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &mMockChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &mMockChatEngine{} }, graphDB)
 	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
 
 	metaPath := filepath.Join(workspaceRoot, spaceID, "chats", chatID)

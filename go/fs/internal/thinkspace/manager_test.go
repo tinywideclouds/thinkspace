@@ -1,4 +1,4 @@
-package workspace_test
+package thinkspace_test
 
 import (
 	"context"
@@ -8,36 +8,36 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockFactoryEngine struct {
-	repoRoot      string
-	mountedRepos  []workspace.RepoMount
-	headsByRepo   map[string]string
-	lastCommitted string
+	repoRoot     string
+	mountedRepos []workbench.RepoMount
+	headsByRepo  map[string]string
 }
 
-func (m *mockFactoryEngine) InitChat(ctx context.Context, chatID string) error { return nil }
-func (m *mockFactoryEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
+func (m *mockFactoryEngine) InitWorkbench(ctx context.Context, baseBranch string) error { return nil }
+func (m *mockFactoryEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
 	return "", nil
 }
-func (m *mockFactoryEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *mockFactoryEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
-func (m *mockFactoryEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+func (m *mockFactoryEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
 	return nil
 }
-func (m *mockFactoryEngine) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
+func (m *mockFactoryEngine) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
 	return "", nil
 }
-func (m *mockFactoryEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *mockFactoryEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	return nil
 }
-func (m *mockFactoryEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *mockFactoryEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	return nil
 }
-func (m *mockFactoryEngine) MountRepo(ctx context.Context, mount workspace.RepoMount) error {
+func (m *mockFactoryEngine) MountRepo(ctx context.Context, mount workbench.RepoMount) error {
 	m.mountedRepos = append(m.mountedRepos, mount)
 	return nil
 }
@@ -50,19 +50,19 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 	baseRoot := t.TempDir()
 
 	var capturedRoots []string
-	factory := func(repoRoot string) workspace.ChatVersioner {
+	factory := func(repoRoot string) workbench.Versioner {
 		capturedRoots = append(capturedRoots, repoRoot)
 		return &mockFactoryEngine{repoRoot: repoRoot}
 	}
 
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, nil)
 
 	golangService := manager.GetService("golang")
 	if golangService == nil {
 		t.Fatal("expected a valid service for 'golang'")
 	}
 
-	expectedRoot := filepath.Join(baseRoot, "golang", workspace.WorkbenchLocation)
+	expectedRoot := filepath.Join(baseRoot, "golang", thinkspace.WorkbenchLocation)
 	if len(capturedRoots) != 1 || capturedRoots[0] != expectedRoot {
 		t.Errorf("factory did not receive correct repo root. Expected %s, got %v", expectedRoot, capturedRoots)
 	}
@@ -84,7 +84,7 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 	ctx := context.Background()
 
 	var createdEngine *mockFactoryEngine
-	factory := func(repoRoot string) workspace.ChatVersioner {
+	factory := func(repoRoot string) workbench.Versioner {
 		createdEngine = &mockFactoryEngine{
 			repoRoot: repoRoot,
 			headsByRepo: map[string]string{
@@ -95,7 +95,7 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		return createdEngine
 	}
 
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, nil)
 	manager.SetRepoCloner(func(ctx context.Context, repoURL string, branch string, destDir string) error {
 		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
 	})
@@ -106,8 +106,7 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		t.Fatal("expected valid service")
 	}
 
-	// Mount first repo (also defaults SpaceState.ThinkState when empty)
-	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
 		Name:       "go-server",
 		RepoURL:    "https://github.com/myorg/go-server.git",
 		ThinkState: "golang",
@@ -115,8 +114,7 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		t.Fatalf("MountRepo(go-server) failed: %v", err)
 	}
 
-	// Mount second repo onto the already-cached Service
-	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
 		Name:          "angular-view",
 		RepoURL:       "https://github.com/myorg/angular-view.git",
 		DefaultBranch: "main",
@@ -125,16 +123,14 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		t.Fatalf("MountRepo(angular-view) failed: %v", err)
 	}
 
-	// Duplicate mount name must fail
-	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
 		Name:    "go-server",
 		RepoURL: "https://github.com/myorg/go-server.git",
 	}); err == nil {
 		t.Errorf("expected duplicate MountRepo to fail")
 	}
 
-	// Invalid / traversal mount name must fail
-	if err := manager.MountRepo(ctx, spaceID, workspace.RepoMount{
+	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
 		Name:    "../escape",
 		RepoURL: "https://github.com/myorg/evil.git",
 	}); err == nil {
@@ -165,7 +161,7 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
 	ctx := context.Background()
 
 	spaceID := "golang"
@@ -217,7 +213,7 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
 	spaceID := "golang"
 
 	settings, err := manager.GetSpaceSettings(spaceID)
@@ -240,7 +236,7 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 		t.Errorf("Expected default WorkerReviewPolicy.MinTokens to be 200, got %d", settings.WorkerReviewPolicy.MinTokens)
 	}
 
-	err = manager.UpdateSpaceSettings(spaceID, func(s *workspace.SpaceSettings) {
+	err = manager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ReviewPolicy.Active = false
 		s.ReviewPolicy.MinTokens = 500
 		s.ReviewPolicy.IncludePersona = true
@@ -274,10 +270,10 @@ func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
 	spaceID := "golang"
 
-	if err := manager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) {
+	if err := manager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
 		s.ThinkState = "golang"
 	}); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
@@ -291,23 +287,21 @@ func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
 		t.Errorf("expected ThinkState 'golang', got %q", state.ThinkState)
 	}
 
-	// Corrupt space.json and verify UpdateSpaceState surfaces the error instead of overwriting it
 	spaceJSONPath := filepath.Join(baseRoot, spaceID, "space.json")
 	if err := os.WriteFile(spaceJSONPath, []byte("{corrupt json"), 0644); err != nil {
 		t.Fatalf("failed writing corrupt space.json: %v", err)
 	}
-	if err := manager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) {
+	if err := manager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
 		s.ThinkState = "concept"
 	}); err == nil {
 		t.Errorf("expected UpdateSpaceState to fail on corrupt space.json rather than silently overwriting")
 	}
 
-	// Corrupt settings.json and verify UpdateSpaceSettings surfaces the error
 	settingsJSONPath := filepath.Join(baseRoot, spaceID, "settings.json")
 	if err := os.WriteFile(settingsJSONPath, []byte("{corrupt settings"), 0644); err != nil {
 		t.Fatalf("failed writing corrupt settings.json: %v", err)
 	}
-	if err := manager.UpdateSpaceSettings(spaceID, func(s *workspace.SpaceSettings) {
+	if err := manager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ReviewPolicy.Active = false
 	}); err == nil {
 		t.Errorf("expected UpdateSpaceSettings to fail on corrupt settings.json rather than silently overwriting")
@@ -319,7 +313,7 @@ func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T
 	baseRoot := t.TempDir()
 	ctx := context.Background()
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(r string) workspace.ChatVersioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
 
 	const numConcurrent = 5
 	var wg sync.WaitGroup
@@ -355,7 +349,7 @@ func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T
 	}
 
 	targetChat := chats[0]
-	if err := manager.UpdateChatMeta("golang", targetChat.ID, func(m *workspace.ChatMeta) {
+	if err := manager.UpdateChatMeta("golang", targetChat.ID, func(m *thinkspace.ChatMeta) {
 		m.Name = "Renamed Chat"
 		m.ActiveThinkState = "concept"
 	}); err != nil {
@@ -370,7 +364,6 @@ func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T
 		t.Errorf("unexpected updated ChatMeta: %+v", loaded)
 	}
 
-	// Hidden directories (like .graphdb) must be excluded by ListSpaces
 	if err := os.MkdirAll(filepath.Join(baseRoot, ".graphdb"), 0755); err != nil {
 		t.Fatalf("failed creating .graphdb: %v", err)
 	}

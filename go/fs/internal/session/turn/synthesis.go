@@ -18,7 +18,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // SynthesisStep executes ActionSynthesize directives, merging candidate proposals via SubAgentRunner,
@@ -26,7 +26,7 @@ import (
 type SynthesisStep struct {
 	logger          *slog.Logger
 	registry        *config.Registry
-	service         *workspace.Service
+	service         *thinkspace.Service
 	turnExecutor    *TurnExecutor
 	session         SessionState
 	bundleAssembler *BundleAssembler
@@ -41,7 +41,7 @@ type SynthesisStep struct {
 func NewSynthesisStep(
 	logger *slog.Logger,
 	registry *config.Registry,
-	service *workspace.Service,
+	service *thinkspace.Service,
 	turnExecutor *TurnExecutor,
 	session SessionState,
 	bundleAssembler *BundleAssembler,
@@ -181,7 +181,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 		if len(existingBaseFiles) > 0 {
-			items, readErr := workspace.ReadFileContext(ctx, reader, existingBaseFiles)
+			items, readErr := ReadFileContexts(ctx, reader, existingBaseFiles)
 			if readErr != nil {
 				return flows.StepOutcome{}, readErr
 			}

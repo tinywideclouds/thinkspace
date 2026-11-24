@@ -14,6 +14,17 @@ func CompileCoreTools(
 	digest *tools.CreateDigestTool,
 	config thinkstate.Config,
 ) []*genai.Tool {
+	return CompileCoreToolsWithEpic(transition, propose, nil, query, digest, config)
+}
+
+func CompileCoreToolsWithEpic(
+	transition *tools.TransitionThinkStateTool,
+	propose *tools.ProposeChangeTool,
+	proposeEpic *tools.ProposeEpicTool,
+	query *tools.QueryLensTool,
+	digest *tools.CreateDigestTool,
+	config thinkstate.Config,
+) []*genai.Tool {
 	var declarations []*genai.FunctionDeclaration
 
 	if transition != nil {
@@ -21,6 +32,9 @@ func CompileCoreTools(
 	}
 	if propose != nil {
 		declarations = append(declarations, CompileProposeChange(propose, config))
+	}
+	if proposeEpic != nil {
+		declarations = append(declarations, CompileProposeEpic(proposeEpic, config))
 	}
 	if query != nil {
 		declarations = append(declarations, CompileQueryLens(query, config))

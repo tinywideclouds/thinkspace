@@ -18,19 +18,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type csMockChatEngine struct{}
 
-func (e *csMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (e *csMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (e *csMockChatEngine) Snapshot(ctx context.Context, chatID, message string) (string, error) {
 	return "", nil
 }
-func (e *csMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (e *csMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (e *csMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
@@ -47,9 +49,10 @@ func (e *csMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candid
 }
 
 type csStreamClient struct {
-	responses       []llm.StreamChunk
-	idx             int
-	capturedPrompts []string
+	responses         []llm.StreamChunk
+	idx               int
+	capturedPrompts   []string
+	capturedToolNames [][]string
 }
 
 func (c *csStreamClient) GenerateContentStream(
@@ -60,6 +63,16 @@ func (c *csStreamClient) GenerateContentStream(
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
+	var names []string
+	if registry != nil {
+		if _, ok := registry.GetProposeEpic(); ok {
+			names = append(names, "propose_epic")
+		}
+		if _, ok := registry.GetProposeChange(); ok {
+			names = append(names, "propose_change")
+		}
+	}
+	c.capturedToolNames = append(c.capturedToolNames, names)
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if c.idx < len(c.responses) {
 			resp := c.responses[c.idx]
@@ -73,17 +86,17 @@ type csTestUI struct {
 	reviewApproved bool
 }
 
-func (ui *csTestUI) OnTextChunk(chunk workspace.NodeChunk)                                  {}
+func (ui *csTestUI) OnTextChunk(chunk thinkspace.NodeChunk)                                 {}
 func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
-func (ui *csTestUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
-	return session.ContextApprovalDecision{Approved: ui.reviewApproved}
+func (ui *csTestUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
+	return turn.ContextApprovalDecision{Approved: ui.reviewApproved}
 }
 func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool)   { return flows.StrategyManual, true }
 func (ui *csTestUI) ReviewCandidate(branch string) (bool, string) { return true, "" }
 func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
 	return true
 }
-func (ui *csTestUI) GetChunkChannel() chan<- workspace.NodeChunk { return nil }
+func (ui *csTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
 type csTestEmitter struct{}
 
@@ -119,7 +132,7 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		}
 	})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
 
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
@@ -127,7 +140,7 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 
 	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
 
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
 	}
 
@@ -187,7 +200,7 @@ func TestChatSession_ResolvesDefaultYAMLPipelineFlowPerThinkState(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = graphDB.Close() })
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &csMockChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
 	}
@@ -235,7 +248,7 @@ concept:
 		t.Fatalf("LoadFS failed: %v", err)
 	}
 
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
 	}
 
@@ -279,4 +292,105 @@ concept:
 	if client.capturedPrompts[2] != "Investigate thoroughly:\nTopic: [Approach: raft]\nRaft consensus invariants" {
 		t.Errorf("expected nested ResearchFlow prompt injection, got %q", client.capturedPrompts[2])
 	}
+}
+
+func TestChatSession_AllowAgentEpicSettingAndSlashEpicOverride(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	spaceID := "space-epic-gate"
+	chatID := "chat-epic-1"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
+	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
+		t.Fatalf("failed creating space dir: %v", err)
+	}
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+
+	registry := config.NewRegistry()
+	err = registry.LoadFS(fstest.MapFS{
+		"golang.yaml": &fstest.MapFile{
+			Data: []byte(`
+golang:
+  type: "thinkstate"
+  name: "golang"
+  roles:
+    manager:
+      model: "test-manager"
+      tools:
+        propose_change:
+          description: "Propose change"
+        propose_epic:
+          description: "Propose epic"
+    worker:
+      model: "test-worker"
+`),
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("LoadFS failed: %v", err)
+	}
+
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
+		t.Fatalf("UpdateSpaceState failed: %v", err)
+	}
+	if err := svcManager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) { s.AllowAgentEpic = false }); err != nil {
+		t.Fatalf("UpdateSpaceSettings failed: %v", err)
+	}
+
+	var epicReceivedPrompt string
+	registry.RegisterFlow("epic", &csRecordingFlow{
+		name: "EpicFlow",
+		onNext: func(state flows.FlowState) flows.FlowDirective {
+			epicReceivedPrompt = state.Prompt
+			return flows.FlowDirective{Action: flows.ActionFinish, Summary: "Epic finished"}
+		},
+	})
+
+	client := &csStreamClient{
+		responses: []llm.StreamChunk{{Text: "Normal response"}},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Hello", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if len(client.capturedToolNames) != 1 {
+		t.Fatalf("expected 1 manager LLM call, got %d", len(client.capturedToolNames))
+	}
+	for _, toolName := range client.capturedToolNames[0] {
+		if toolName == "propose_epic" {
+			t.Errorf("expected propose_epic to be withheld when SpaceSettings.AllowAgentEpic is false")
+		}
+	}
+
+	if err := chatSession.RunTurn(ctx, "/epic Build multi-wave orchestrator", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunTurn(/epic) failed: %v", err)
+	}
+	if epicReceivedPrompt != "Build multi-wave orchestrator" {
+		t.Errorf("expected /epic command to invoke EpicFlow with stripped goal, got %q", epicReceivedPrompt)
+	}
+}
+
+type csRecordingFlow struct {
+	name   string
+	onNext func(state flows.FlowState) flows.FlowDirective
+}
+
+func (f *csRecordingFlow) Name() string  { return f.name }
+func (f *csRecordingFlow) MaxSteps() int { return 5 }
+func (f *csRecordingFlow) Next(state flows.FlowState) flows.FlowDirective {
+	return f.onNext(state)
 }

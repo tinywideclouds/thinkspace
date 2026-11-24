@@ -1,7 +1,7 @@
 package turn
 
 import (
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // TokenThresholdPolicy is the default heuristic for context review.
@@ -11,7 +11,7 @@ func NewTokenThresholdPolicy() *TokenThresholdPolicy {
 	return &TokenThresholdPolicy{}
 }
 
-func (policy *TokenThresholdPolicy) ShouldReview(reviewPolicy workspace.ReviewPolicySettings, turnContext TurnContext) bool {
+func (policy *TokenThresholdPolicy) ShouldReview(reviewPolicy thinkspace.ReviewPolicySettings, turnContext TurnContext) bool {
 	if !reviewPolicy.Active {
 		return false
 	}

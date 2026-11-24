@@ -15,8 +15,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 // SandboxStep executes ActionSpawnAgents directives by reviewing bundled worker contexts,
@@ -26,7 +26,7 @@ type SandboxStep struct {
 	logger          *slog.Logger
 	session         SessionState
 	registry        *config.Registry
-	service         *workspace.Service
+	service         *thinkspace.Service
 	bundleAssembler *BundleAssembler
 	runner          *SubAgentRunner
 	tracker         *CandidateTracker
@@ -39,7 +39,7 @@ func NewSandboxStep(
 	logger *slog.Logger,
 	session SessionState,
 	registry *config.Registry,
-	service *workspace.Service,
+	service *thinkspace.Service,
 	bundleAssembler *BundleAssembler,
 	runner *SubAgentRunner,
 	tracker *CandidateTracker,
@@ -223,6 +223,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	var joinSummary string
 	var statePayload flows.FlowExecutionState
+	isEpic := execCtx.State.EpicPlan != nil
 
 	if passedCount == 0 {
 		joinSummary = fmt.Sprintf("Generated %d candidate branch(es), but verification failed. Candidate available for review.", len(candidates))
@@ -234,8 +235,14 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			Agents:  records,
 		}
 		if s.diamond != nil {
-			if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, records, s.sink); err != nil {
-				return flows.StepOutcome{}, err
+			if isEpic {
+				if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, records, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			} else {
+				if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, records, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
 			}
 		}
 	} else {
@@ -283,7 +290,7 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	bundles := make([]*cognition.ThinkBundle, 0, len(tasks))
 
 	for _, task := range tasks {
-		items, buildErr := workspace.ReadFileContext(ctx, reader, task.TargetFiles)
+		items, buildErr := ReadFileContexts(ctx, reader, task.TargetFiles)
 		if buildErr != nil {
 			return nil, false, buildErr
 		}

@@ -13,8 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -24,10 +25,12 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockSandbox struct{}
@@ -50,11 +53,11 @@ type mockChatEngine struct {
 	rejected map[string]string
 }
 
-func (engine *mockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (engine *mockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (engine *mockChatEngine) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
 	return "mock-sha", nil
 }
-func (engine *mockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (engine *mockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return &mockSandbox{}, nil
 }
 func (engine *mockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
@@ -118,14 +121,14 @@ func (m *mockThinkState) Config() thinkstate.Config {
 	return cfg
 }
 func (m *mockThinkState) Verifier() thinkstate.Verifier { return m }
-func (m *mockThinkState) Verify(ctx context.Context, runner workspace.CommandRunner) error {
+func (m *mockThinkState) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	return nil
 }
 func (m *mockThinkState) Mapbook() thinkstate.Mapbook { return m }
 func (m *mockThinkState) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (m *mockThinkState) Patcher() workspace.Patcher                             { return nil }
+func (m *mockThinkState) Patcher() workbench.Patcher                             { return nil }
 func (m *mockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
 func (m *mockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -136,7 +139,7 @@ type mockUI struct {
 	observedFlowAddr *thinkgraph.ChatAddress
 }
 
-func (ui *mockUI) OnTextChunk(chunk workspace.NodeChunk) {}
+func (ui *mockUI) OnTextChunk(chunk thinkspace.NodeChunk) {}
 func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
 	if address != nil && thinkgraph.IsFlowSubGraph(address.Name) {
 		ui.mu.Lock()
@@ -144,15 +147,15 @@ func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgr
 		ui.mu.Unlock()
 	}
 }
-func (ui *mockUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
-	return session.ContextApprovalDecision{Approved: true}
+func (ui *mockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
+	return turn.ContextApprovalDecision{Approved: true}
 }
 func (ui *mockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, false }
 func (ui *mockUI) ReviewCandidate(branch string) (bool, string) {
 	return true, "verified and accepted"
 }
 func (ui *mockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *mockUI) GetChunkChannel() chan<- workspace.NodeChunk                      { return nil }
+func (ui *mockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }
 
 type mockFlow struct{ step int }
 
@@ -242,11 +245,11 @@ digest:
 	registry.RegisterConfig("golang", mockSpace.Config())
 
 	versioner := &mockChatEngine{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(s string) workspace.ChatVersioner { return versioner }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(s string) workbench.Versioner { return versioner }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("Failed creating space dir: %v", err)
 	}
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
 		t.Fatalf("Failed updating space state: %v", err)
 	}
 
@@ -429,7 +432,7 @@ digest:
 			if n.Type == thinkgraph.EventPrompt && n.Metadata["agent_id"] == "synthesis" {
 				hasSynthesizeTaskPrompt = true
 			}
-			if n.Type == workspace.EventCandidateResolution && n.Metadata["agent_id"] == "synthesis" && strings.Contains(n.Content, "ACCEPTED") {
+			if n.Type == thinkspace.EventCandidateResolution && n.Metadata["agent_id"] == "synthesis" && strings.Contains(n.Content, "ACCEPTED") {
 				hasSynthRes = true
 			}
 		}
@@ -452,7 +455,7 @@ digest:
 			if n.Type == thinkgraph.EventModel && n.Content == "Final synthesized test suite summary on main timeline." {
 				managerReviewID = n.ID
 			}
-			if n.Type == workspace.EventCandidateResolution {
+			if n.Type == thinkspace.EventCandidateResolution {
 				hasResolution = true
 			}
 			if n.Type == thinkgraph.EventPrompt && strings.Contains(n.Content, "accepted flow: verified and accepted") {

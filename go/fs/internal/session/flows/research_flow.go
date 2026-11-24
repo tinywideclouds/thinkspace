@@ -34,6 +34,17 @@ func (f *ResearchFlow) MaxSteps() int {
 }
 
 func (f *ResearchFlow) Next(state FlowState) FlowDirective {
+	if state.ResolutionDone || state.Aborted {
+		summary := ""
+		if state.LastStep != nil {
+			summary = state.LastStep.Text
+		}
+		return FlowDirective{
+			Action:  ActionFinish,
+			Summary: summary,
+		}
+	}
+
 	if len(state.Candidates) == 0 {
 		if len(state.InitialTasks) == 0 {
 			return FlowDirective{

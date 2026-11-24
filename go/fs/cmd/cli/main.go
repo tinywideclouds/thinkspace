@@ -20,12 +20,15 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
+	gitchat "github.com/tinywideclouds.com/thinkspace/internal/gitfs/chat"
+	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func main() {
@@ -45,18 +48,18 @@ func main() {
 
 func resolveOrCreateChat(
 	ctx context.Context,
-	serviceManager *workspace.ServiceManager,
+	serviceManager *thinkspace.ServiceManager,
 	spaceName string,
 	chatName string,
 	thinkStateName string,
-) (workspace.ChatMeta, bool, error) {
+) (thinkspace.ChatMeta, bool, error) {
 	if meta, err := serviceManager.GetChatMeta(spaceName, chatName); err == nil {
 		return meta, false, nil
 	}
 
 	chats, err := serviceManager.ListChats(ctx, spaceName)
 	if err != nil {
-		return workspace.ChatMeta{}, false, fmt.Errorf("listing chats: %w", err)
+		return thinkspace.ChatMeta{}, false, fmt.Errorf("listing chats: %w", err)
 	}
 	for _, existing := range chats {
 		if existing.Name == chatName {
@@ -66,13 +69,13 @@ func resolveOrCreateChat(
 
 	meta, err := serviceManager.CreateChat(ctx, spaceName, chatName)
 	if err != nil {
-		return workspace.ChatMeta{}, false, fmt.Errorf("creating initial chat: %w", err)
+		return thinkspace.ChatMeta{}, false, fmt.Errorf("creating initial chat: %w", err)
 	}
 
-	if err := serviceManager.UpdateChatMeta(spaceName, meta.ID, func(m *workspace.ChatMeta) {
+	if err := serviceManager.UpdateChatMeta(spaceName, meta.ID, func(m *thinkspace.ChatMeta) {
 		m.ActiveThinkState = thinkStateName
 	}); err != nil {
-		return workspace.ChatMeta{}, false, fmt.Errorf("persisting initial chat think state: %w", err)
+		return thinkspace.ChatMeta{}, false, fmt.Errorf("persisting initial chat think state: %w", err)
 	}
 	meta.ActiveThinkState = thinkStateName
 
@@ -133,25 +136,25 @@ func run(
 		}
 	}()
 
-	baseEngineFactory := func(repoRoot string) workspace.ChatVersioner {
+	baseEngineFactory := func(repoRoot string) workbench.Versioner {
 		if engineType == "exec" {
-			return gitfs.NewGoExecEngine(repoRoot, true)
+			return gitwb.NewGoExecEngine(repoRoot, true)
 		}
-		return gitfs.NewGoGitEngine(repoRoot, true)
+		return gitwb.NewGoGitEngine(repoRoot, true)
 	}
 
-	engineFactory := func(workbenchRoot string) workspace.ChatVersioner {
-		return gitfs.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
+	engineFactory := func(workbenchRoot string) workbench.Versioner {
+		return gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
 	}
 
-	archiverFactory := func(chatsRoot string) workspace.LedgerArchiver {
+	archiverFactory := func(chatsRoot string) thinkspace.LedgerArchiver {
 		if engineType == "exec" {
-			return gitfs.NewGoExecLedgerArchiver(chatsRoot)
+			return gitchat.NewGoExecLedgerArchiver(chatsRoot)
 		}
-		return gitfs.NewGoGitLedgerArchiver(chatsRoot)
+		return gitchat.NewGoGitLedgerArchiver(chatsRoot)
 	}
 
-	serviceManager := workspace.NewServiceManagerWithArchiver(logger, baseRoot, engineFactory, archiverFactory, graphDB)
+	serviceManager := thinkspace.NewServiceManagerWithArchiver(logger, baseRoot, engineFactory, archiverFactory, graphDB)
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
 	registry := config.NewRegistry()
@@ -159,7 +162,7 @@ func run(
 		return fmt.Errorf("loading configurations: %w", err)
 	}
 
-	if err := serviceManager.UpdateSpaceState(spaceName, func(s *workspace.SpaceState) {
+	if err := serviceManager.UpdateSpaceState(spaceName, func(s *thinkspace.SpaceState) {
 		s.ThinkState = thinkStateName
 	}); err != nil {
 		return fmt.Errorf("updating space state: %w", err)

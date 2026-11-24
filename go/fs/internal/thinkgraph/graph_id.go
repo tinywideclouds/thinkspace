@@ -11,6 +11,7 @@ type GraphPrefix string
 const (
 	PrefixChat    GraphPrefix = "c"
 	PrefixFlow    GraphPrefix = "f"
+	PrefixEpic    GraphPrefix = "e"
 	PrefixFeature GraphPrefix = "ft"
 	PrefixSystem  GraphPrefix = "s"
 )
@@ -19,6 +20,7 @@ const (
 	MainSubGraphName   = "main"
 	SystemSubGraphName = "system"
 	FlowSubGraphPrefix = "flow-"
+	EpicSubGraphPrefix = "epic-"
 )
 
 // IsFlowSubGraph reports whether a subgraph name belongs to an isolated flow execution.
@@ -29,6 +31,16 @@ func IsFlowSubGraph(name string) bool {
 // FlowSubGraphName formats the canonical subgraph name for a flow UUID.
 func FlowSubGraphName(id uuid.UUID) string {
 	return FlowSubGraphPrefix + id.String()
+}
+
+// IsEpicSubGraph reports whether a subgraph name belongs to an isolated epic execution.
+func IsEpicSubGraph(name string) bool {
+	return strings.HasPrefix(name, EpicSubGraphPrefix)
+}
+
+// EpicSubGraphName formats the canonical subgraph name for an epic UUID.
+func EpicSubGraphName(id uuid.UUID) string {
+	return EpicSubGraphPrefix + id.String()
 }
 
 // GraphID strongly types our DAG identities while retaining native UUID v7 sorting and operations.

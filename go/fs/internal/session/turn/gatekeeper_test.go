@@ -9,7 +9,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type spyGatekeeper struct {
@@ -44,10 +45,10 @@ func (s *spyGatekeeper) ConfirmTransition(targetThinkState string, reasoning str
 func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
-	mgr := workspace.NewServiceManager(logger, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
+	mgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, nil)
 	svc := mgr.GetService("space-gk")
 
-	if err := mgr.UpdateSpaceSettings("space-gk", func(s *workspace.SpaceSettings) {
+	if err := mgr.UpdateSpaceSettings("space-gk", func(s *thinkspace.SpaceSettings) {
 		s.ReviewPolicy.Active = true
 		s.ReviewPolicy.MinTokens = 5000
 	}); err != nil {
@@ -78,7 +79,7 @@ func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 		t.Errorf("expected inner Gatekeeper not to be called when below threshold")
 	}
 
-	if err := mgr.UpdateSpaceSettings("space-gk", func(s *workspace.SpaceSettings) {
+	if err := mgr.UpdateSpaceSettings("space-gk", func(s *thinkspace.SpaceSettings) {
 		s.ReviewPolicy.MinTokens = 1
 	}); err != nil {
 		t.Fatalf("UpdateSpaceSettings failed: %v", err)

@@ -1,4 +1,4 @@
-package gitfs_test
+package workbench_test
 
 import (
 	"context"
@@ -12,7 +12,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
+	wb "github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func seedExternalGitRepo(t *testing.T, files map[string]string) string {
@@ -84,20 +85,20 @@ func TestCompositeVersioner_MultiRepoLifecycleAndSelectiveBranching(t *testing.T
 		t.Fatalf("CloneRepository(angular-view) failed: %v", err)
 	}
 
-	composite := gitfs.NewCompositeVersioner(workbenchRoot, func(repoRoot string) workspace.ChatVersioner {
-		return gitfs.NewGoGitEngine(repoRoot, true)
+	composite := workbench.NewCompositeVersioner(workbenchRoot, func(repoRoot string) wb.Versioner {
+		return workbench.NewGoGitEngine(repoRoot, true)
 	})
 
-	if err := composite.MountRepo(ctx, workspace.RepoMount{Name: "go-server", RepoURL: goOrigin, ThinkState: "golang"}); err != nil {
+	if err := composite.MountRepo(ctx, wb.RepoMount{Name: "go-server", RepoURL: goOrigin, ThinkState: "golang"}); err != nil {
 		t.Fatalf("MountRepo(go-server) failed: %v", err)
 	}
-	if err := composite.MountRepo(ctx, workspace.RepoMount{Name: "angular-view", RepoURL: ngOrigin, ThinkState: "angular"}); err != nil {
+	if err := composite.MountRepo(ctx, wb.RepoMount{Name: "angular-view", RepoURL: ngOrigin, ThinkState: "angular"}); err != nil {
 		t.Fatalf("MountRepo(angular-view) failed: %v", err)
 	}
 
-	chatID := "chat-polyglot"
-	if err := composite.InitChat(ctx, chatID); err != nil {
-		t.Fatalf("InitChat failed: %v", err)
+	baseBranch := "main"
+	if err := composite.InitWorkbench(ctx, baseBranch); err != nil {
+		t.Fatalf("InitWorkbench failed: %v", err)
 	}
 
 	heads, err := composite.Heads(ctx)
@@ -107,7 +108,7 @@ func TestCompositeVersioner_MultiRepoLifecycleAndSelectiveBranching(t *testing.T
 
 	// Candidate 1 modifies ONLY go-server; angular-view must remain untouched without candidate branches
 	candID := "cand-backend-only"
-	sb, err := composite.SpawnCandidateSandbox(ctx, chatID, candID)
+	sb, err := composite.SpawnCandidateSandbox(ctx, baseBranch, candID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
@@ -140,7 +141,7 @@ func TestCompositeVersioner_MultiRepoLifecycleAndSelectiveBranching(t *testing.T
 		t.Fatalf("TearDown failed: %v", err)
 	}
 
-	diff, err := composite.ReadCandidateDiff(ctx, chatID, candID)
+	diff, err := composite.ReadCandidateDiff(ctx, baseBranch, candID)
 	if err != nil {
 		t.Fatalf("ReadCandidateDiff failed: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestCompositeVersioner_MultiRepoLifecycleAndSelectiveBranching(t *testing.T
 		t.Errorf("expected untouched angular-view repo to be omitted from candidate diff, got:\n%s", diff)
 	}
 
-	if err := composite.Accept(ctx, chatID, candID, "ship backend update"); err != nil {
+	if err := composite.Accept(ctx, baseBranch, candID, "ship backend update"); err != nil {
 		t.Fatalf("Accept failed: %v", err)
 	}
 

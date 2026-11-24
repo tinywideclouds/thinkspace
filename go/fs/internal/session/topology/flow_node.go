@@ -36,15 +36,23 @@ func NewFlowNode(
 }
 
 func (n *FlowNode) SetRunning(ctx context.Context, summary string, agents []flows.AgentRecord, streamer GraphStreamer) error {
-	return n.updateState(ctx, flows.FlowStatusRunning, summary, "", agents, false, streamer)
+	return n.updateState(ctx, flows.FlowStatusRunning, summary, "", agents, nil, false, streamer)
 }
 
 func (n *FlowNode) Complete(ctx context.Context, summary string, agents []flows.AgentRecord, streamer GraphStreamer) error {
-	return n.updateState(ctx, flows.FlowStatusCompleted, summary, "", agents, true, streamer)
+	return n.updateState(ctx, flows.FlowStatusCompleted, summary, "", agents, nil, true, streamer)
 }
 
 func (n *FlowNode) Fail(ctx context.Context, summary string, errTrace string, agents []flows.AgentRecord, streamer GraphStreamer) error {
-	return n.updateState(ctx, flows.FlowStatusFailed, summary, errTrace, agents, true, streamer)
+	return n.updateState(ctx, flows.FlowStatusFailed, summary, errTrace, agents, nil, true, streamer)
+}
+
+// SyncEpicPlan mirrors the latest ticked-off EpicGraphPlan checklist onto EventFlowLifecycle.MaterializedState.
+func (n *FlowNode) SyncEpicPlan(ctx context.Context, plan *flows.EpicGraphPlan, streamer GraphStreamer) error {
+	if plan == nil {
+		return nil
+	}
+	return n.updateState(ctx, flows.FlowStatusRunning, plan.Goal, "", nil, plan.Clone(), false, streamer)
 }
 
 func (n *FlowNode) updateState(
@@ -53,6 +61,7 @@ func (n *FlowNode) updateState(
 	summary string,
 	errTrace string,
 	agents []flows.AgentRecord,
+	epicPlan *flows.EpicGraphPlan,
 	updateContent bool,
 	streamer GraphStreamer,
 ) error {
@@ -84,6 +93,9 @@ func (n *FlowNode) updateState(
 	currentState.Error = errTrace
 	if agents != nil {
 		currentState.Agents = agents
+	}
+	if epicPlan != nil {
+		currentState.EpicPlan = epicPlan
 	}
 
 	stateBytes, err := json.Marshal(currentState)

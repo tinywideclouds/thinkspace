@@ -1,4 +1,4 @@
-package workspace
+package thinkspace
 
 import "github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 

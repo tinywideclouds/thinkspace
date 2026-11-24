@@ -41,6 +41,11 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		t.Errorf("expected default fanout.yaml version >= 3, got %d", fanoutCfg.Version)
 	}
 
+	epicFlow, err := registry.ResolveFlow("epic")
+	if err != nil || epicFlow == nil || epicFlow.Name() != "EpicFlow" {
+		t.Fatalf("expected default epic.yaml to resolve to EpicFlow, got %v (err=%v)", epicFlow, err)
+	}
+
 	for _, requiredState := range []string{"intake", "golang", "concept"} {
 		ts, ok := registry.GetThinkState(requiredState)
 		if !ok || ts == nil {

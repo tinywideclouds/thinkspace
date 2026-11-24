@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // ApplyDevSkeleton provisions the physical directory structure and metadata directly via the ServiceManager.
-func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
+func ApplyDevSkeleton(logger *slog.Logger, manager *thinkspace.ServiceManager) {
 	if manager == nil {
 		return
 	}
@@ -39,7 +39,7 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
 
 	metaPath := filepath.Join(chatDir, "meta.json")
 	if _, statErr := os.Stat(metaPath); errors.Is(statErr, os.ErrNotExist) {
-		meta := workspace.ChatMeta{
+		meta := thinkspace.ChatMeta{
 			ID:               skeleton.Chat,
 			Name:             skeleton.Chat,
 			CreatedAt:        time.Now().UTC(),
@@ -60,12 +60,12 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
 
 	settingsPath := filepath.Join(spaceDir, "settings.json")
 	if _, statErr := os.Stat(settingsPath); errors.Is(statErr, os.ErrNotExist) {
-		settings := workspace.SpaceSettings{
-			ReviewPolicy: workspace.ReviewPolicySettings{
+		settings := thinkspace.SpaceSettings{
+			ReviewPolicy: thinkspace.ReviewPolicySettings{
 				Active:    true,
 				MinTokens: 200,
 			},
-			WorkerReviewPolicy: workspace.ReviewPolicySettings{
+			WorkerReviewPolicy: thinkspace.ReviewPolicySettings{
 				Active:    true,
 				MinTokens: 200,
 			},
@@ -82,7 +82,7 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *workspace.ServiceManager) {
 		logger.Error("Failed checking skeleton settings.json", "error", statErr)
 	}
 
-	if err := manager.UpdateSpaceState(skeleton.Space, func(state *workspace.SpaceState) {
+	if err := manager.UpdateSpaceState(skeleton.Space, func(state *thinkspace.SpaceState) {
 		state.ThinkState = skeleton.ThinkState
 	}); err != nil {
 		logger.Error("Failed to set skeleton state", "error", err)

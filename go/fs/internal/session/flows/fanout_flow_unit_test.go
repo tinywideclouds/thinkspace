@@ -71,6 +71,18 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("Manual Review Completed -> Finish", func(t *testing.T) {
+		state := FlowState{
+			Candidates:     []Candidate{{ID: "cand-1", Passed: true}},
+			UserStrategy:   StrategyManual,
+			ResolutionDone: true,
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionFinish {
+			t.Errorf("Expected ActionFinish after manual review resolution, got %s", directive.Action)
+		}
+	})
+
 	t.Run("User Chose Skip Strategy -> Finish", func(t *testing.T) {
 		state := FlowState{
 			Candidates: []Candidate{
@@ -97,6 +109,23 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 		if len(directive.Tasks) != 1 || directive.Tasks[0].Instruction != "Synthesize this" {
 			t.Errorf("Expected RefinePrompt in task instruction")
+		}
+	})
+
+	t.Run("Synthesis Completed -> Finish Without Re-Refining", func(t *testing.T) {
+		state := FlowState{
+			Candidates:     []Candidate{{ID: "cand-1", Passed: true}},
+			UserStrategy:   StrategyRefine,
+			SynthesisDone:  true,
+			ResolutionDone: true,
+			LastStep:       &StepResult{Text: "Refined solution synthesized and accepted."},
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionFinish {
+			t.Fatalf("Expected ActionFinish after synthesis resolution, got %s", directive.Action)
+		}
+		if directive.Summary != "Refined solution synthesized and accepted." {
+			t.Errorf("Expected summary from LastStep, got %q", directive.Summary)
 		}
 	})
 }

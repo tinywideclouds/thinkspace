@@ -14,19 +14,19 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 	"golang.org/x/tools/imports"
 )
 
 func init() {
-	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatASTJSON, func(instructions string) workspace.Patcher {
+	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatASTJSON, func(instructions string) workbench.Patcher {
 		return NewGoASTPatcher(instructions, false)
 	})
 }
 
 // formatGoSourceHook runs goimports on .go files written to any FileWorkspace, falling back
 // gracefully to raw bytes on syntax errors so the compiler verifier reports exact diagnostics.
-func formatGoSourceHook(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) []byte {
+func formatGoSourceHook(ctx context.Context, fs workbench.FileWorkspace, cleanPath string, data []byte) []byte {
 	if !strings.HasSuffix(cleanPath, ".go") {
 		return data
 	}
@@ -65,7 +65,7 @@ type PatchRequest struct {
 	Code   string `json:"code"`
 }
 
-func (p *GoASTPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *GoASTPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	cleanedOutput := llmOutput
 	if healed, modified := llm.DefaultJSONHealer().Heal(llmOutput); modified {
 		cleanedOutput = healed
@@ -133,7 +133,7 @@ func (p *GoASTPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, ll
 	return nil
 }
 
-func (p *GoASTPatcher) writeFile(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) error {
+func (p *GoASTPatcher) writeFile(ctx context.Context, fs workbench.FileWorkspace, cleanPath string, data []byte) error {
 	out := data
 	if p.formatImports {
 		out = formatGoSourceHook(ctx, fs, cleanPath, data)

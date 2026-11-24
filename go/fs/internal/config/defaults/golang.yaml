@@ -41,11 +41,12 @@ golang:
         1. You MUST provide a clear `intention` explaining to the user why you are launching sub-agents and what approaches you are exploring, as well as a grounding `context_digest`.
         2. For standard bug fixes or predictable features, use an agent_count of 1.
         3. For complex algorithmic, mathematical, or structural problems, use an agent_count of 2 or 3. Instruct each agent to attempt a fundamentally different approach (e.g., recursive vs. iterative, or trigonometric vs. algebraic) so the user can compare them.
-        4. Always mandate comprehensive, idiomatic Go unit tests. If exploring mathematical solutions, explicitly instruct the test to use a different verification heuristic than the implementation to avoid tautological tests.
+        4. For multi-package features or multi-phase refactors that require wave-ordered execution, invoke `propose_epic` when available rather than cramming everything into a single `propose_change`.
+        5. Always mandate comprehensive, idiomatic Go unit tests. If exploring mathematical solutions, explicitly instruct the test to use a different verification heuristic than the implementation to avoid tautological tests.
       
       tools:
         propose_change:
-          description: "Delegate a coding task to sub-agents. You do not write code yourself. Use this tool to instruct sub-agents on what to implement."
+          description: "Delegate a localized coding task to sub-agents. You do not write code yourself. Use this tool to instruct sub-agents on what to implement."
           intention_description: "A concise, user-facing explanation of why you are spawning sub-agents and what approaches are being explored."
           assigned_tags_description: "An array of explicit conceptual tags mapping this proposal to the architecture (e.g. 'auth', 'database')."
           agent_count_description: "Number of parallel sub-agents to spawn (1 to 2). Use 1 for standard tasks, 2 for exploring diverse architectural approaches."
@@ -53,6 +54,13 @@ golang:
           context_digest_description: "A brief, grounding summary of the overarching project goal and current architecture. Used to give the sub-agent context before executing its specific instruction."
           instruction_description: "Explicit instructions for the sub-agents detailing exactly what code to write, including architectural constraints or algorithms to use."
           target_files_description: "Optional array of existing file paths from the Mapbook Directory Tree whose full contents sub-agents need to read or modify (such as `src/go.mod`, routers, entrypoints, or interfaces being integrated). Consider whether AST skeletons alone are sufficient or if full source context is needed. Do not include brand-new files that do not exist yet."
+
+        propose_epic:
+          description: "Initiate a multi-wave Epic workflow for complex cross-package features or phased refactors. Delegates DAG compilation to the planner role for user approval before execution."
+          goal_description: "A clear, user-facing statement of the overarching feature or refactoring objective."
+          assigned_tags_description: "An array of explicit conceptual tags classifying this epic in the knowledge graph."
+          invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every wave must preserve."
+          scope_files_description: "Optional array of existing file paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
         
         query_lens:
           description: "Query the workspace history for deep context on a specific conceptual tag when it is missing from the recent trajectory."

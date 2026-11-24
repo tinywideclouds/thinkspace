@@ -1,4 +1,4 @@
-package workspace_test
+package thinkspace_test
 
 import (
 	"bufio"
@@ -19,7 +19,8 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockSandbox struct {
@@ -75,6 +76,7 @@ func (m *mockSandbox) TearDown(ctx context.Context) error {
 
 type mockChatEngine struct {
 	initCalled    bool
+	lastInitRef   string
 	spawnCalled   bool
 	previewCalled bool
 	acceptCalled  bool
@@ -90,37 +92,38 @@ func (m *mockChatEngine) Head(ctx context.Context) (string, error) {
 	return "mock-wb-head-sha", nil
 }
 
-func (m *mockChatEngine) InitChat(ctx context.Context, chatID string) error {
+func (m *mockChatEngine) InitWorkbench(ctx context.Context, baseBranch string) error {
 	m.initCalled = true
+	m.lastInitRef = baseBranch
 	return nil
 }
 
-func (m *mockChatEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
+func (m *mockChatEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
 	return "mock-sha", nil
 }
 
-func (m *mockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *mockChatEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
 	m.spawnCalled = true
 	m.lastSandbox = newMockSandbox()
 	return m.lastSandbox, nil
 }
 
-func (m *mockChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+func (m *mockChatEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
 	m.previewCalled = true
 	return nil
 }
 
-func (m *mockChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *mockChatEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	m.acceptCalled = true
 	return nil
 }
 
-func (m *mockChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (m *mockChatEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
 	m.rejectCalled = true
 	return nil
 }
 
-func (m *mockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
+func (m *mockChatEngine) ReadCandidateDiff(ctx context.Context, baseBranch, candidateID string) (string, error) {
 	return "+ mock diff", nil
 }
 
@@ -178,7 +181,7 @@ func (r *flakyGraphRepo) SaveMutation(ctx context.Context, c *thinkgraph.ChatAdd
 	return r.GraphRepository.SaveMutation(ctx, c, mut)
 }
 
-func setupServiceTest(t *testing.T) (*workspace.Service, *mockChatEngine, string) {
+func setupServiceTest(t *testing.T) (*thinkspace.Service, *mockChatEngine, string) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	mockEngine := &mockChatEngine{}
@@ -187,11 +190,11 @@ func setupServiceTest(t *testing.T) (*workspace.Service, *mockChatEngine, string
 	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
-	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
 	return svc, mockEngine, workspaceRoot
 }
 
-func setupServiceTestWithGraph(t *testing.T) (*workspace.Service, *mockChatEngine, *db.BadgerGraph, string) {
+func setupServiceTestWithGraph(t *testing.T) (*thinkspace.Service, *mockChatEngine, *db.BadgerGraph, string) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	mockEngine := &mockChatEngine{}
@@ -208,7 +211,7 @@ func setupServiceTestWithGraph(t *testing.T) (*workspace.Service, *mockChatEngin
 	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
 
-	svc := workspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
 	return svc, mockEngine, graphDB, workspaceRoot
 }
 
@@ -231,8 +234,8 @@ func TestService_StartChatAndArchiveLedger(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	if !mockEngine.initCalled {
-		t.Errorf("Expected ChatEngine.InitChat to be called")
+	if !mockEngine.initCalled || mockEngine.lastInitRef != "main" {
+		t.Errorf("Expected workbench.Versioner.InitWorkbench('main') to be called, got called=%v ref=%q", mockEngine.initCalled, mockEngine.lastInitRef)
 	}
 	if !archiver.initCalled {
 		t.Errorf("Expected LedgerArchiver.Init to be called")
@@ -253,6 +256,35 @@ func TestService_StartChatAndArchiveLedger(t *testing.T) {
 	}
 }
 
+func TestService_ExplorerAndBranchSwitching(t *testing.T) {
+	svc, mockEngine, _ := setupServiceTest(t)
+	ctx := context.Background()
+
+	if err := svc.SwitchWorkbenchBranch(ctx, "feature/new-api"); err != nil {
+		t.Fatalf("SwitchWorkbenchBranch failed: %v", err)
+	}
+	if svc.DefaultBranch() != "feature/new-api" || mockEngine.lastInitRef != "feature/new-api" {
+		t.Errorf("expected DefaultBranch='feature/new-api', got %q (initRef=%q)", svc.DefaultBranch(), mockEngine.lastInitRef)
+	}
+
+	mockEngine.initCalled = false
+	if err := svc.ExitWorkbenchPreview(ctx); err != nil {
+		t.Fatalf("ExitWorkbenchPreview failed: %v", err)
+	}
+	if !mockEngine.initCalled || mockEngine.lastInitRef != "feature/new-api" {
+		t.Errorf("expected ExitWorkbenchPreview to restore 'feature/new-api', got called=%v ref=%q", mockEngine.initCalled, mockEngine.lastInitRef)
+	}
+
+	explorer := svc.Explorer("test-space")
+	st, err := explorer.Status(ctx, svc.DefaultBranch())
+	if err != nil {
+		t.Fatalf("Explorer.Status failed: %v", err)
+	}
+	if st.BaseBranch != "feature/new-api" || st.Heads["workbench"] != "mock-wb-head-sha" {
+		t.Errorf("unexpected Explorer.Status: %+v", st)
+	}
+}
+
 func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -269,7 +301,7 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 	graphStore := thinkgraph.NewGraphStore(flakyRepo, nil)
 	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-	svc := workspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
 
 	chat := &thinkgraph.ChatAddress{
 		ChatID:    "self-heal-chat",
@@ -283,7 +315,6 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	// 1. Simulate GraphStore failure during AppendUserPrompt and AppendDigest
 	flakyRepo.failWrites = true
 	if err := svc.AppendUserPrompt(ctx, chat, "Prompt written only to disk"); err == nil {
 		t.Fatalf("expected AppendUserPrompt to surface GraphStore write failure")
@@ -292,7 +323,6 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 		t.Fatalf("expected AppendDigest to surface GraphStore write failure")
 	}
 
-	// Recover GraphStore and trigger SyncGraphContext; both the missed event and digest must reconcile
 	flakyRepo.failWrites = false
 	if err := svc.SyncGraphContext(ctx, chat); err != nil {
 		t.Fatalf("SyncGraphContext failed during self-heal: %v", err)
@@ -333,7 +363,7 @@ func TestService_ResolveCandidate(t *testing.T) {
 	}
 
 	if !mockEngine.acceptCalled {
-		t.Errorf("Expected ChatEngine.Accept to be called")
+		t.Errorf("Expected workbench.Versioner.Accept to be called")
 	}
 
 	err = svc.ResolveCandidate(ctx, chat, "cand-123", false, "Needs work")
@@ -342,7 +372,7 @@ func TestService_ResolveCandidate(t *testing.T) {
 	}
 
 	if !mockEngine.rejectCalled {
-		t.Errorf("Expected ChatEngine.Reject to be called")
+		t.Errorf("Expected workbench.Versioner.Reject to be called")
 	}
 }
 
@@ -473,7 +503,6 @@ func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
 		t.Fatalf("AppendUserPrompt failed: %v", err)
 	}
 
-	// Create a child branch anchored to main
 	branchAddr := &thinkgraph.ChatAddress{
 		ChatID:    "sync-chat",
 		ProjectID: "test-space",
@@ -490,7 +519,6 @@ func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
 		t.Fatalf("AppendUserPrompt(branch) failed: %v", err)
 	}
 
-	// Wipe BadgerDB and verify SyncGraphContext on the child branch rehydrates both main and feature-branch
 	if err := graphDB.ClearChatGraph(ctx, branchAddr); err != nil {
 		t.Fatalf("ClearChatGraph failed: %v", err)
 	}
@@ -538,7 +566,6 @@ func TestService_ContextPreviewSaveGetAndPrune(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	// Latest preview must be readable
 	latestContent, err := svc.GetContextPreview(ctx, chat, ids[len(ids)-1])
 	if err != nil {
 		t.Fatalf("GetContextPreview failed: %v", err)
@@ -547,19 +574,17 @@ func TestService_ContextPreviewSaveGetAndPrune(t *testing.T) {
 		t.Errorf("expected 'preview-16', got %q", string(latestContent))
 	}
 
-	// Oldest pruned preview must no longer exist
 	if _, err := svc.GetContextPreview(ctx, chat, ids[0]); err == nil {
 		t.Errorf("expected oldest preview %s to be pruned", ids[0])
 	}
 
-	// Path traversal must be rejected
 	if _, err := svc.GetContextPreview(ctx, chat, "../meta.json"); err == nil {
 		t.Errorf("expected path traversal preview ID to be rejected")
 	}
 }
 
 func TestService_NilDependencyGuards(t *testing.T) {
-	svc := workspace.NewService(nil, nil, t.TempDir(), nil)
+	svc := thinkspace.NewService(nil, nil, t.TempDir(), nil)
 	ctx := context.Background()
 	chat := &thinkgraph.ChatAddress{ChatID: "c", ProjectID: "p"}
 
@@ -603,18 +628,36 @@ func TestService_WorkbenchReader(t *testing.T) {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
-	items, err := workspace.ReadFileContext(ctx, svc.WorkbenchReader(chat), []string{"src/main.go", "docs/spec.md"})
-	if err != nil {
-		t.Fatalf("ReadFileContexts with WorkbenchReader failed: %v", err)
+	gitHead := filepath.Join(workspaceRoot, chat.ProjectID, "workbench", ".git", "HEAD")
+	if err := os.MkdirAll(filepath.Dir(gitHead), 0755); err != nil {
+		t.Fatalf("MkdirAll(.git) failed: %v", err)
 	}
-	if len(items) != 2 {
-		t.Fatalf("expected 2 workbench items, got %d", len(items))
-	}
-	if items[0].Content != "package main\n" || items[1].Content != "# Spec\n" {
-		t.Errorf("unexpected file contents: %+v", items)
+	if err := os.WriteFile(gitHead, []byte("ref: refs/heads/main\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(.git/HEAD) failed: %v", err)
 	}
 
-	if _, err := workspace.ReadFileContext(ctx, svc.WorkbenchReader(chat), []string{"../meta.json"}); err == nil {
+	reader := svc.WorkbenchReader(chat)
+
+	mainBytes, err := reader.ReadFile(ctx, "src/main.go")
+	if err != nil || string(mainBytes) != "package main\n" {
+		t.Fatalf("expected shared workbench file content, got %q (err=%v)", string(mainBytes), err)
+	}
+
+	specBytes, err := reader.ReadFile(ctx, "docs/spec.md")
+	if err != nil || string(specBytes) != "# Spec\n" {
+		t.Fatalf("expected jailed chat workbench file content, got %q (err=%v)", string(specBytes), err)
+	}
+
+	explicitJailedBytes, err := reader.ReadFile(ctx, fmt.Sprintf("chats/%s/docs/spec.md", chat.ChatID))
+	if err != nil || string(explicitJailedBytes) != "# Spec\n" {
+		t.Fatalf("expected explicit chats/<chatID>/ jailed file content, got %q (err=%v)", string(explicitJailedBytes), err)
+	}
+
+	if _, err := reader.ReadFile(ctx, "../meta.json"); err == nil {
 		t.Errorf("expected path traversal to be rejected")
+	}
+
+	if _, err := reader.ReadFile(ctx, ".git/HEAD"); err == nil {
+		t.Errorf("expected .git metadata access to be rejected")
 	}
 }

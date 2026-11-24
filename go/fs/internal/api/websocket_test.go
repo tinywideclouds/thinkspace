@@ -14,10 +14,10 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
@@ -27,7 +27,7 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 	var ui *api.TurnUI
 	var connectionManager *api.ConnectionManager
 	uiReady := make(chan struct{})
-	chunkChan := make(chan workspace.NodeChunk, 10)
+	chunkChan := make(chan thinkspace.NodeChunk, 10)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -59,10 +59,9 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 
 	<-uiReady
 
-	// Test 1: OnTextChunk routing pushes to chunkChan via embedded struct
 	nodeID := uuid.NewV7()
 	go func() {
-		ui.OnTextChunk(workspace.NodeChunk{NodeID: nodeID, Text: "hello world"})
+		ui.OnTextChunk(thinkspace.NodeChunk{NodeID: nodeID, Text: "hello world"})
 	}()
 
 	select {
@@ -77,7 +76,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for chunkChan push")
 	}
 
-	// Test 2: StreamGraphEvent routing via TurnUI with domain address
 	graphNodeID := uuid.NewV7()
 	node := thinkgraph.Node{
 		Event: thinkgraph.Event{
@@ -126,7 +124,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Errorf("expected node ID %s, got: %v", graphNodeID.String(), graphEvent["id"])
 	}
 
-	// Test 3: ChooseNextStep Blocking and Channel Push via embedded struct
 	type stratRes struct {
 		strategy   flows.FlowStrategy
 		autoAccept bool
@@ -169,7 +166,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for strategy channel to unblock")
 	}
 
-	// Test 4: ConfirmTransition Blocking and Channel Push via embedded struct
 	transitionChosen := make(chan bool)
 	go func() {
 		transitionChosen <- ui.ConfirmTransition("golang", "need code")
@@ -205,7 +201,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for transition channel to unblock")
 	}
 
-	// Test 5: ReviewCandidate Blocking and Channel Push
 	type revRes struct {
 		accepted bool
 		reason   string
@@ -231,17 +226,16 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for review channel to unblock")
 	}
 
-	// Test 6: ReviewContext Blocking and Channel Push
-	ctxDone := make(chan session.ContextApprovalDecision)
+	ctxDone := make(chan turn.ContextApprovalDecision)
 	go func() {
-		ctxDone <- ui.ReviewContext(session.TurnContext{SpaceID: "space-1", ChatID: "chat-1"})
+		ctxDone <- ui.ReviewContext(turn.TurnContext{SpaceID: "space-1", ChatID: "chat-1"})
 	}()
 
 	_, data, err = conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("failed to read preview context request: %v", err)
 	}
-	connectionManager.PushContextApproval(session.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/main.go"}})
+	connectionManager.PushContextApproval(turn.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/main.go"}})
 
 	select {
 	case dec := <-ctxDone:
@@ -268,7 +262,7 @@ func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 		if acc, _ := cm.ReviewCandidate("candidate/x"); acc {
 			t.Errorf("expected false on cancelled ReviewCandidate")
 		}
-		if dec := cm.ReviewContext(session.TurnContext{}); dec.Approved {
+		if dec := cm.ReviewContext(turn.TurnContext{}); dec.Approved {
 			t.Errorf("expected false on cancelled ReviewContext")
 		}
 		close(done)
@@ -303,7 +297,6 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 		defer broker.Detach(cm)
 		attached <- id
 
-		// Pump incoming frames so WebSocket close handshakes complete immediately on disconnect.
 		for {
 			if _, _, readErr := conn.Read(r.Context()); readErr != nil {
 				break
@@ -315,7 +308,6 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 	defer httpServer.Close()
 	wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http")
 
-	// 1. Connect client 1 and block on ReviewCandidate
 	conn1, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial conn1 failed: %v", err)
@@ -340,10 +332,8 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 		t.Fatalf("expected conn1 to receive candidate review request, got: %s", string(firstMsg))
 	}
 
-	// 2. Simulate page refresh: close conn1 while broker is still waiting for user input
 	_ = conn1.Close(websocket.StatusNormalClosure, "refreshing")
 
-	// 3. Connect client 2 and verify pending review prompt is automatically replayed
 	conn2, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial conn2 failed: %v", err)
@@ -359,7 +349,6 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 		t.Fatalf("expected conn2 to receive replayed candidate review request, got: %s", string(replayedMsg))
 	}
 
-	// 4. Respond via broker and confirm blocked turn unblocks cleanly
 	broker.PushReviewDecision(true, "approved after refresh")
 
 	select {

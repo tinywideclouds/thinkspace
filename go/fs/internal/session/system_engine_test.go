@@ -18,19 +18,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type seMockChatEngine struct{}
 
-func (e *seMockChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (e *seMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (e *seMockChatEngine) Snapshot(ctx context.Context, chatID, message string) (string, error) {
 	return "mock-sha", nil
 }
-func (e *seMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (e *seMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (e *seMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
@@ -54,7 +56,7 @@ func (s *seMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
 func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *seMockThinkSpace) Patcher() workspace.Patcher                             { return nil }
+func (s *seMockThinkSpace) Patcher() workbench.Patcher                             { return nil }
 func (s *seMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (s *seMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -64,19 +66,19 @@ type seMockUI struct {
 	textChunks []string
 }
 
-func (ui *seMockUI) OnTextChunk(chunk workspace.NodeChunk) {
+func (ui *seMockUI) OnTextChunk(chunk thinkspace.NodeChunk) {
 	ui.textChunks = append(ui.textChunks, chunk.Text)
 }
 func (ui *seMockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
-func (ui *seMockUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
-	return session.ContextApprovalDecision{Approved: true}
+func (ui *seMockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
+	return turn.ContextApprovalDecision{Approved: true}
 }
 func (u *seMockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, true }
 func (u *seMockUI) ReviewCandidate(branch string) (bool, string) {
 	return false, ""
 }
 func (ui *seMockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *seMockUI) GetChunkChannel() chan<- workspace.NodeChunk                      { return nil }
+func (ui *seMockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }
 
 type seMockEmitter struct {
 	events []telemetry.Event
@@ -86,7 +88,7 @@ func (e *seMockEmitter) Emit(channel string, event telemetry.Event) {
 	e.events = append(e.events, event)
 }
 
-func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSession, *workspace.Service, *config.Registry, string, string) {
+func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSession, *thinkspace.Service, *config.Registry, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -109,7 +111,7 @@ func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSe
 	registry.RegisterThinkState("concept", &seMockThinkSpace{})
 	registry.RegisterThinkState("golang", &seMockThinkSpace{})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &seMockChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &seMockChatEngine{} }, graphDB)
 
 	chatDir := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
 	if err := os.MkdirAll(chatDir, 0755); err != nil {
@@ -118,7 +120,7 @@ func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSe
 	if err := os.WriteFile(filepath.Join(chatDir, "meta.json"), []byte(`{"id":"`+chatID+`", "name":"Sys Chat", "active_branch": "main"}`), 0644); err != nil {
 		t.Fatalf("failed writing meta.json: %v", err)
 	}
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *workspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
 	}
 

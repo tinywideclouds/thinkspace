@@ -7,7 +7,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type ThinkState struct {
@@ -30,7 +30,7 @@ func (s *ThinkState) Mapbook() thinkstate.Mapbook {
 	return NewConceptMapbook()
 }
 
-func (s *ThinkState) Patcher() workspace.Patcher {
+func (s *ThinkState) Patcher() workbench.Patcher {
 	return generic.NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
 }
 

@@ -1,4 +1,4 @@
-package gitfs
+package chat
 
 import (
 	"context"
@@ -8,11 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
@@ -56,7 +55,7 @@ func ensureChatsGitIgnore(chatsRoot string) error {
 	return nil
 }
 
-// GoGitLedgerArchiver implements workspace.LedgerArchiver using go-git on <spaceID>/chats/.
+// GoGitLedgerArchiver implements thinkspace.LedgerArchiver using go-git on <spaceID>/chats/.
 type GoGitLedgerArchiver struct {
 	mu        sync.Mutex
 	chatsRoot string
@@ -90,11 +89,7 @@ func (a *GoGitLedgerArchiver) initLocked(ctx context.Context) (*git.Repository, 
 		}
 
 		_, commitErr := worktree.Commit("chore(chats): initialize cognitive ledger", &git.CommitOptions{
-			Author: &object.Signature{
-				Name:  "ThinkSpace Ledger",
-				Email: "ledger@local.workspace",
-				When:  time.Now().UTC(),
-			},
+			Author:            gitfs.DefaultSignature("ThinkSpace Ledger", "ledger@local.thinkspace"),
 			AllowEmptyCommits: true,
 		})
 		if commitErr != nil {
@@ -153,11 +148,7 @@ func (a *GoGitLedgerArchiver) Commit(ctx context.Context, message string, workbe
 
 	commitMsg := formatLedgerCommitMessage(message, workbenchHeadSHA)
 	hash, err := worktree.Commit(commitMsg, &git.CommitOptions{
-		Author: &object.Signature{
-			Name:  "ThinkSpace Ledger",
-			Email: "ledger@local.workspace",
-			When:  time.Now().UTC(),
-		},
+		Author: gitfs.DefaultSignature("ThinkSpace Ledger", "ledger@local.thinkspace"),
 	})
 	if err != nil {
 		return "", fmt.Errorf("committing chat ledger snapshot: %w", err)
@@ -166,7 +157,7 @@ func (a *GoGitLedgerArchiver) Commit(ctx context.Context, message string, workbe
 	return hash.String(), nil
 }
 
-// GoExecLedgerArchiver implements workspace.LedgerArchiver using the native Git CLI on <spaceID>/chats/.
+// GoExecLedgerArchiver implements thinkspace.LedgerArchiver using the native Git CLI on <spaceID>/chats/.
 type GoExecLedgerArchiver struct {
 	mu        sync.Mutex
 	chatsRoot string
@@ -184,19 +175,19 @@ func (a *GoExecLedgerArchiver) initLocked(ctx context.Context) error {
 		return err
 	}
 
-	if _, err := runGit(ctx, a.chatsRoot, "rev-parse", "--git-dir"); err != nil {
-		if _, initErr := runGit(ctx, a.chatsRoot, "init", "-b", thinkgraph.MainSubGraphName); initErr != nil {
-			if _, fallbackErr := runGit(ctx, a.chatsRoot, "init"); fallbackErr != nil {
+	if _, err := gitfs.RunGit(ctx, a.chatsRoot, "rev-parse", "--git-dir"); err != nil {
+		if _, initErr := gitfs.RunGit(ctx, a.chatsRoot, "init", "-b", thinkgraph.MainSubGraphName); initErr != nil {
+			if _, fallbackErr := gitfs.RunGit(ctx, a.chatsRoot, "init"); fallbackErr != nil {
 				return fallbackErr
 			}
-			if _, branchErr := runGit(ctx, a.chatsRoot, "branch", "-M", thinkgraph.MainSubGraphName); branchErr != nil {
+			if _, branchErr := gitfs.RunGit(ctx, a.chatsRoot, "branch", "-M", thinkgraph.MainSubGraphName); branchErr != nil {
 				return branchErr
 			}
 		}
-		if _, addErr := runGit(ctx, a.chatsRoot, "add", "--all"); addErr != nil {
+		if _, addErr := gitfs.RunGit(ctx, a.chatsRoot, "add", "--all"); addErr != nil {
 			return addErr
 		}
-		if _, commitErr := runGit(ctx, a.chatsRoot, "commit", "--allow-empty", "-m", "chore(chats): initialize cognitive ledger"); commitErr != nil {
+		if _, commitErr := gitfs.RunGit(ctx, a.chatsRoot, "commit", "--allow-empty", "-m", "chore(chats): initialize cognitive ledger"); commitErr != nil {
 			return commitErr
 		}
 	}
@@ -217,21 +208,21 @@ func (a *GoExecLedgerArchiver) Commit(ctx context.Context, message string, workb
 		return "", err
 	}
 
-	if _, err := runGit(ctx, a.chatsRoot, "add", "--all"); err != nil {
+	if _, err := gitfs.RunGit(ctx, a.chatsRoot, "add", "--all"); err != nil {
 		return "", err
 	}
 
-	status, err := runGit(ctx, a.chatsRoot, "status", "--porcelain")
+	status, err := gitfs.RunGit(ctx, a.chatsRoot, "status", "--porcelain")
 	if err != nil {
 		return "", err
 	}
 	if status == "" {
-		return runGit(ctx, a.chatsRoot, "rev-parse", "HEAD")
+		return gitfs.RunGit(ctx, a.chatsRoot, "rev-parse", "HEAD")
 	}
 
 	commitMsg := formatLedgerCommitMessage(message, workbenchHeadSHA)
-	if _, err := runGit(ctx, a.chatsRoot, "commit", "-m", commitMsg); err != nil {
+	if _, err := gitfs.RunGit(ctx, a.chatsRoot, "commit", "-m", commitMsg); err != nil {
 		return "", err
 	}
-	return runGit(ctx, a.chatsRoot, "rev-parse", "HEAD")
+	return gitfs.RunGit(ctx, a.chatsRoot, "rev-parse", "HEAD")
 }

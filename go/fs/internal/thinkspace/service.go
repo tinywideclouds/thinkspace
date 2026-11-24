@@ -1,4 +1,4 @@
-package workspace
+package thinkspace
 
 import (
 	"bufio"
@@ -17,29 +17,44 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 var ErrGraphMismatch = errors.New("physical ledger mismatch detected (Git history was altered). The fast-graph index must be rebuilt")
 
 type Service struct {
 	logger        *slog.Logger
-	engine        ChatVersioner
+	engine        workbench.Versioner
+	inspector     workbench.Inspector
 	archiver      LedgerArchiver
 	workspaceRoot string
 	dispatcher    *thinkgraph.Dispatcher
+	defaultBranch string
 }
 
 func NewService(
 	logger *slog.Logger,
-	engine ChatVersioner,
+	engine workbench.Versioner,
 	workspaceRoot string,
 	dispatcher *thinkgraph.Dispatcher,
 ) *Service {
+	var insp workbench.Inspector
+	if engineInsp, ok := engine.(workbench.Inspector); ok {
+		insp = engineInsp
+	}
 	return &Service{
 		logger:        logger,
 		engine:        engine,
+		inspector:     insp,
 		workspaceRoot: workspaceRoot,
 		dispatcher:    dispatcher,
+		defaultBranch: workbench.DefaultBaseBranch,
+	}
+}
+
+func (s *Service) SetWorkbenchInspector(inspector workbench.Inspector) {
+	if s != nil {
+		s.inspector = inspector
 	}
 }
 
@@ -47,14 +62,26 @@ func (s *Service) SetLedgerArchiver(archiver LedgerArchiver) {
 	s.archiver = archiver
 }
 
-// RegisterRepoMount attaches an external repository mount to a multi-repo ChatVersioner.
-func (s *Service) RegisterRepoMount(ctx context.Context, mount RepoMount) error {
+func (s *Service) SetDefaultBranch(branch string) {
+	if trimmed := strings.TrimSpace(branch); trimmed != "" {
+		s.defaultBranch = trimmed
+	}
+}
+
+func (s *Service) DefaultBranch() string {
+	if s == nil || strings.TrimSpace(s.defaultBranch) == "" {
+		return workbench.DefaultBaseBranch
+	}
+	return strings.TrimSpace(s.defaultBranch)
+}
+
+func (s *Service) RegisterRepoMount(ctx context.Context, mount workbench.RepoMount) error {
 	if s == nil || s.engine == nil {
 		return nil
 	}
-	mounter, ok := s.engine.(RepoMounter)
+	mounter, ok := s.engine.(workbench.RepoMounter)
 	if !ok {
-		return fmt.Errorf("active ChatVersioner does not support multi-repo mounting")
+		return fmt.Errorf("active workbench.Versioner does not support multi-repo mounting")
 	}
 	return mounter.MountRepo(ctx, mount)
 }
@@ -67,6 +94,20 @@ func (s *Service) WorkbenchDirectory(projectID string) string {
 	return filepath.Join(s.workspaceRoot, projectID, WorkbenchLocation)
 }
 
+func (s *Service) Workbench(projectID string) *workbench.Workbench {
+	if s == nil || projectID == "" {
+		return workbench.New("")
+	}
+	return workbench.New(s.WorkbenchDirectory(projectID))
+}
+
+func (s *Service) Explorer(projectID string) *workbench.Explorer {
+	if s == nil {
+		return workbench.NewExplorer(nil, nil, nil)
+	}
+	return workbench.NewExplorer(s.Workbench(projectID), s.inspector, s.engine)
+}
+
 func (s *Service) Graph() thinkgraph.GraphRepository {
 	if s.dispatcher != nil && s.dispatcher.GraphStore() != nil {
 		return s.dispatcher.GraphStore().Repository()
@@ -74,7 +115,6 @@ func (s *Service) Graph() thinkgraph.GraphRepository {
 	return nil
 }
 
-// pruneOldMarkdownFiles unifies the deletion logic for preview/dump files.
 func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory string, maxKeep int) error {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
@@ -102,7 +142,6 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 	return nil
 }
 
-// peekParentBranch natively reads the graph branch anchor from physical disk.
 func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parentBranch string, err error) {
 	dirName := thinkgraph.ResolveLogDirName(branchName)
 	logsDir := filepath.Join(s.workspaceRoot, projectID, "chats", chatID, "ledger", "logs", dirName)
@@ -160,8 +199,6 @@ func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parent
 	return "", nil
 }
 
-// SyncGraphContext reconciles the BadgerDB read index with the physical FileLedger on disk,
-// self-healing any partial dual-write failures recorded by the Dispatcher.
 func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAddress) error {
 	if chat == nil {
 		return fmt.Errorf("chat address is nil")
@@ -181,8 +218,6 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 
 	rehydrator := thinkgraph.NewRehydrator(s.dispatcher.GraphStore(), s.workspaceRoot)
 
-	// If a prior SaveDigest, SaveSpaceContext, or SaveMutation failed on GraphStore,
-	// force a full chat rebuild even though event shard counts match.
 	if s.dispatcher.NeedsRebuild(chat) {
 		if s.logger != nil {
 			s.logger.WarnContext(ctx, "Graph index marked dirty after partial write; rebuilding from ledger (JIT)", "chat_id", chat.ChatID)
@@ -197,11 +232,12 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 	var branchesToSync []string
 	current := chat.SubGraph.Name
 
-	if chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixFlow || thinkgraph.IsFlowSubGraph(current) {
-		// DETACHABLE SUB-GRAPH: No topology walk required. Lazy-load isolated file.
+	if chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixFlow ||
+		chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixEpic ||
+		thinkgraph.IsFlowSubGraph(current) ||
+		thinkgraph.IsEpicSubGraph(current) {
 		branchesToSync = append(branchesToSync, current)
 	} else {
-		// Graph-Native Ancestry Walk
 		visited := make(map[string]bool)
 		for current != "" {
 			if visited[current] {
@@ -256,7 +292,7 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		return fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return fmt.Errorf("chat versioner is not initialized")
+		return fmt.Errorf("workbench versioner is not initialized")
 	}
 
 	chatDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID)
@@ -266,8 +302,8 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		s.logger.InfoContext(ctx, "initializing chat", slog.String("id", c.ChatID))
 	}
 
-	if err := s.engine.InitChat(ctx, c.ChatID); err != nil {
-		return fmt.Errorf("initializing workbench chat branch: %w", err)
+	if err := s.engine.InitWorkbench(ctx, s.DefaultBranch()); err != nil {
+		return fmt.Errorf("initializing workbench branch: %w", err)
 	}
 
 	for _, dir := range []string{
@@ -287,7 +323,6 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		}
 	}
 
-	// At boot, sync the active moving head (no topology walk needed just for boot)
 	if err := s.SyncGraphContext(ctx, c); err != nil {
 		return fmt.Errorf("failed to sync main timeline graph at boot: %w", err)
 	}
@@ -295,14 +330,11 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 	return nil
 }
 
-// WorkbenchHead returns the current HEAD commit SHA(s) of the workbench repository or mounted repositories.
-// For a single unnamed root repository it returns "<sha>"; for multi-repo workspaces it returns
-// newline-delimited "<repoName>=<sha>" pairs sorted by repository name.
 func (s *Service) WorkbenchHead(ctx context.Context) string {
 	if s == nil || s.engine == nil {
 		return ""
 	}
-	if multi, ok := s.engine.(MultiHeadInspector); ok {
+	if multi, ok := s.engine.(workbench.MultiHeadInspector); ok {
 		heads, err := multi.Heads(ctx)
 		if err != nil {
 			if s.logger != nil {
@@ -331,7 +363,7 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 		}
 		return strings.Join(entries, "\n")
 	}
-	if inspector, ok := s.engine.(HeadInspector); ok {
+	if inspector, ok := s.engine.(workbench.HeadInspector); ok {
 		sha, err := inspector.Head(ctx)
 		if err != nil {
 			if s.logger != nil {
@@ -344,8 +376,6 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 	return ""
 }
 
-// ArchiveLedger commits the current cognitive ledger state and chat metadata onto the separate
-// chats/ Git timeline, recording the current workbench HEAD SHA(s) as causal cross-reference trailers.
 func (s *Service) ArchiveLedger(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("chat address is nil")
@@ -367,9 +397,35 @@ func (s *Service) PreviewCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return fmt.Errorf("chat versioner is not initialized")
+		return fmt.Errorf("workbench versioner is not initialized")
 	}
-	return s.engine.PreviewCandidate(ctx, c.ChatID, candidateID)
+	trimmed := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	if trimmed == "" {
+		return fmt.Errorf("candidate ID cannot be empty")
+	}
+	return s.engine.PreviewCandidate(ctx, s.DefaultBranch(), trimmed)
+}
+
+func (s *Service) ExitWorkbenchPreview(ctx context.Context) error {
+	if s == nil || s.engine == nil {
+		return fmt.Errorf("workbench versioner is not initialized")
+	}
+	return s.engine.InitWorkbench(ctx, s.DefaultBranch())
+}
+
+func (s *Service) SwitchWorkbenchBranch(ctx context.Context, branch string) error {
+	if s == nil || s.engine == nil {
+		return fmt.Errorf("workbench versioner is not initialized")
+	}
+	target := strings.TrimSpace(branch)
+	if target == "" {
+		return fmt.Errorf("branch name cannot be empty")
+	}
+	if err := s.engine.InitWorkbench(ctx, target); err != nil {
+		return err
+	}
+	s.SetDefaultBranch(target)
+	return nil
 }
 
 func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accept bool, reason string) error {
@@ -377,15 +433,16 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return fmt.Errorf("chat versioner is not initialized")
+		return fmt.Errorf("workbench versioner is not initialized")
 	}
 
+	branch := s.DefaultBranch()
 	if accept {
-		if err := s.engine.Accept(ctx, c.ChatID, candidateID, reason); err != nil {
+		if err := s.engine.Accept(ctx, branch, candidateID, reason); err != nil {
 			return fmt.Errorf("accepting candidate: %w", err)
 		}
 	} else {
-		if err := s.engine.Reject(ctx, c.ChatID, candidateID, reason); err != nil {
+		if err := s.engine.Reject(ctx, branch, candidateID, reason); err != nil {
 			return fmt.Errorf("rejecting candidate: %w", err)
 		}
 	}
@@ -402,9 +459,9 @@ func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return fmt.Errorf("chat versioner is not initialized")
+		return fmt.Errorf("workbench versioner is not initialized")
 	}
-	if err := s.engine.Reject(ctx, c.ChatID, candidateID, reason); err != nil {
+	if err := s.engine.Reject(ctx, s.DefaultBranch(), candidateID, reason); err != nil {
 		return fmt.Errorf("cleaning up candidate %s: %w", candidateID, err)
 	}
 	return nil
@@ -415,14 +472,14 @@ func (s *Service) Checkpoint(ctx context.Context, c *thinkgraph.ChatAddress, rea
 		return "", fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return "", fmt.Errorf("chat versioner is not initialized")
+		return "", fmt.Errorf("workbench versioner is not initialized")
 	}
 	if s.logger != nil {
-		s.logger.DebugContext(ctx, "checkpointing workbench state", slog.String("chat_id", c.ChatID))
+		s.logger.DebugContext(ctx, "checkpointing workbench state", slog.String("branch", s.DefaultBranch()))
 	}
 
 	msg := fmt.Sprintf("chore(workbench): %s", reason)
-	sha, err := s.engine.Snapshot(ctx, c.ChatID, msg)
+	sha, err := s.engine.Snapshot(ctx, s.DefaultBranch(), msg)
 	if err != nil {
 		return "", fmt.Errorf("snapshotting workbench checkpoint: %w", err)
 	}
@@ -525,13 +582,13 @@ func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, 
 		return "", fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
-		return "", fmt.Errorf("chat versioner is not initialized")
+		return "", fmt.Errorf("workbench versioner is not initialized")
 	}
 	if s.logger != nil {
 		s.logger.DebugContext(ctx, "reading candidate contents", slog.String("candidate_id", candidateID))
 	}
 
-	diff, err := s.engine.ReadCandidateDiff(ctx, c.ChatID, candidateID)
+	diff, err := s.engine.ReadCandidateDiff(ctx, s.DefaultBranch(), candidateID)
 	if err != nil {
 		return "", fmt.Errorf("reading candidate diff: %w", err)
 	}
@@ -539,11 +596,11 @@ func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, 
 	return diff, nil
 }
 
-func (s *Service) SpawnSandbox(ctx context.Context, chatID, candidateID string) (CandidateSandbox, error) {
+func (s *Service) SpawnSandbox(ctx context.Context, _ string, candidateID string) (workbench.CandidateSandbox, error) {
 	if s.engine == nil {
-		return nil, fmt.Errorf("chat versioner is not initialized")
+		return nil, fmt.Errorf("workbench versioner is not initialized")
 	}
-	return s.engine.SpawnCandidateSandbox(ctx, chatID, candidateID)
+	return s.engine.SpawnCandidateSandbox(ctx, s.DefaultBranch(), candidateID)
 }
 
 func (s *Service) SaveContextPreview(ctx context.Context, c *thinkgraph.ChatAddress, content string) (string, error) {
@@ -659,8 +716,7 @@ func (s *Service) SaveLLMContextDump(ctx context.Context, c *thinkgraph.ChatAddr
 	return path, nil
 }
 
-// WorkbenchReader returns a contained FileReader backed by the pre-branched workspace on disk.
-func (s *Service) WorkbenchReader(c *thinkgraph.ChatAddress) FileReader {
+func (s *Service) WorkbenchReader(c *thinkgraph.ChatAddress) workbench.FileReader {
 	if c == nil || c.ProjectID == "" {
 		return &WorkbenchReader{}
 	}

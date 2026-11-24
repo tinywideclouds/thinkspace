@@ -17,7 +17,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // DigestCommitter persists a manual context digest produced during a CognitionStep.
@@ -30,7 +30,7 @@ type CognitionStep struct {
 	logger           *slog.Logger
 	session          SessionState
 	registry         *config.Registry
-	workspaceService *workspace.Service
+	workspaceService *thinkspace.Service
 	bundleAssembler  *BundleAssembler
 	digestCommitter  DigestCommitter
 	digestion        DigestionTrigger
@@ -43,7 +43,7 @@ func NewCognitionStep(
 	logger *slog.Logger,
 	session SessionState,
 	registry *config.Registry,
-	workspaceService *workspace.Service,
+	workspaceService *thinkspace.Service,
 	bundleAssembler *BundleAssembler,
 	digestCommitter DigestCommitter,
 	digestion DigestionTrigger,
@@ -89,10 +89,12 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	var activeThinkState string
 	var digestionHorizon uuid.UUID
 	var activeBranch string
+	allowAgentEpic := true
 	if s.session != nil {
 		activeThinkState = s.session.ActiveThinkState()
 		digestionHorizon = s.session.DigestionHorizon()
 		activeBranch = s.session.ActiveBranch()
+		allowAgentEpic = s.session.AllowAgentEpic()
 	}
 
 	thinkState, ok := s.registry.GetThinkState(activeThinkState)
@@ -125,7 +127,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 				}
 			}
 			if len(existing) > 0 {
-				items, err := workspace.ReadFileContext(ctx, reader, existing)
+				items, err := ReadFileContexts(ctx, reader, existing)
 				if err != nil {
 					return flows.StepOutcome{}, err
 				}
@@ -254,6 +256,10 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 		if thinkState.Config().Roles.Manager.Tools.ProposeChange.Description != "" {
 			toolRegistry.Register(tools.NewProposeChangeTool())
+		}
+
+		if allowAgentEpic && thinkState.Config().Roles.Manager.Tools.ProposeEpic.Description != "" {
+			toolRegistry.Register(tools.NewProposeEpicTool())
 		}
 
 		if thinkState.Config().Roles.Manager.Tools.CreateDigest.Description != "" && s.digestCommitter != nil {

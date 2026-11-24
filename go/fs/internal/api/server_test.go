@@ -17,8 +17,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockModelClient struct{}
@@ -41,7 +42,7 @@ func (f *dummyFlow) Next(state flows.FlowState) flows.FlowDirective {
 	return flows.FlowDirective{Action: flows.ActionFinish}
 }
 
-func setupTestServer(t *testing.T) (*http.ServeMux, string, *workspace.ServiceManager) {
+func setupTestServer(t *testing.T) (*http.ServeMux, string, *thinkspace.ServiceManager) {
 	tempDir := t.TempDir()
 	configsDir := filepath.Join(tempDir, "configs")
 	baseRoot := filepath.Join(tempDir, "workspace")
@@ -86,8 +87,8 @@ fanout:
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	factory := func(repoRoot string) workspace.ChatVersioner { return nil }
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, nil)
+	factory := func(repoRoot string) workbench.Versioner { return nil }
+	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, nil)
 
 	mockClient := &mockModelClient{}
 	dummyFlowInstance := &dummyFlow{}
@@ -97,7 +98,7 @@ fanout:
 
 	mux := http.NewServeMux()
 
-	appConfig := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
+	appConfig := thinkspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 	mgmtAPI := api.NewManagementAPI(registry, manager, appConfig)
 	mgmtAPI.RegisterHandlers(mux)
 

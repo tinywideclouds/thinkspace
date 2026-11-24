@@ -22,8 +22,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type teTestModelClient struct {
@@ -55,11 +56,11 @@ func (client *teTestModelClient) GenerateContentStream(
 
 type teTestChatEngine struct{}
 
-func (engine *teTestChatEngine) InitChat(ctx context.Context, chatID string) error { return nil }
+func (engine *teTestChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (engine *teTestChatEngine) Snapshot(ctx context.Context, chatID, message string) (string, error) {
 	return "mock-sha", nil
 }
-func (engine *teTestChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (engine *teTestChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (engine *teTestChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
@@ -93,7 +94,7 @@ func (space *teTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
 func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (space *teTestThinkSpace) Patcher() workspace.Patcher                             { return nil }
+func (space *teTestThinkSpace) Patcher() workbench.Patcher                             { return nil }
 func (space *teTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
@@ -101,10 +102,10 @@ func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cogniti
 
 type teTestUI struct {
 	streamedNodes []thinkgraph.Node
-	chunks        []workspace.NodeChunk
+	chunks        []thinkspace.NodeChunk
 }
 
-func (ui *teTestUI) OnTextChunk(chunk workspace.NodeChunk) {
+func (ui *teTestUI) OnTextChunk(chunk thinkspace.NodeChunk) {
 	ui.chunks = append(ui.chunks, chunk)
 }
 func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
@@ -116,13 +117,13 @@ func (ui *teTestUI) ReviewCandidate(branch string) (bool, string)               
 func (ui *teTestUI) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
 	return turn.ContextApprovalDecision{}
 }
-func (ui *teTestUI) GetChunkChannel() chan<- workspace.NodeChunk { return nil }
+func (ui *teTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
 type teTestEmitter struct{}
 
 func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {}
 
-func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor, *workspace.Service, *teTestModelClient) {
+func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor, *thinkspace.Service, *teTestModelClient) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -138,7 +139,7 @@ func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor
 		}
 	})
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &teTestChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &teTestChatEngine{} }, graphDB)
 	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
 		t.Fatalf("failed creating space dir: %v", err)
 	}

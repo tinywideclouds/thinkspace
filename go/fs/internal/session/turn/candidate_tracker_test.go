@@ -14,7 +14,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type ctMockVersioner struct {
@@ -24,11 +25,11 @@ type ctMockVersioner struct {
 	rejected  map[string]string
 }
 
-func (m *ctMockVersioner) InitChat(ctx context.Context, chatID string) error { return nil }
+func (m *ctMockVersioner) InitWorkbench(ctx context.Context, chatID string) error { return nil }
 func (m *ctMockVersioner) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
 	return "", nil
 }
-func (m *ctMockVersioner) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (m *ctMockVersioner) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
 func (m *ctMockVersioner) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
@@ -56,7 +57,7 @@ func (m *ctMockVersioner) Reject(ctx context.Context, chatID, candidateID, reaso
 	return nil
 }
 
-func newTestWorkspaceService(t *testing.T, versioner workspace.ChatVersioner, spaceID string) *workspace.Service {
+func newTestWorkspaceService(t *testing.T, versioner workbench.Versioner, spaceID string) *thinkspace.Service {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -68,7 +69,7 @@ func newTestWorkspaceService(t *testing.T, versioner workspace.ChatVersioner, sp
 	}
 	t.Cleanup(func() { _ = graphDB.Close() })
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return versioner }, graphDB)
 	return svcManager.GetService(spaceID)
 }
 

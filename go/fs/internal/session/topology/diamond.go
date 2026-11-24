@@ -11,14 +11,14 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 var _ flows.TopologyObserver = (*DiamondObserver)(nil)
 
 // DiamondObserver encapsulates the Diamond DAG graph topology across a parent SubGraph (e.g., main)
-// and an isolated flow SubGraph (flow-<uuid>), owning all cross-subgraph parent_id / parent_0..N edges
-// and EventFlowLifecycle node state updates.
+// and an isolated flow or epic SubGraph (flow-<uuid> / epic-<uuid>), owning all cross-subgraph
+// parent_id / parent_0..N edges and EventFlowLifecycle node state updates.
 type DiamondObserver struct {
 	mu            sync.Mutex
 	started       bool
@@ -81,9 +81,13 @@ func (d *DiamondObserver) OnFlowStarted(ctx context.Context, execCtx *flows.Exec
 	return d.StartFlow(ctx, execCtx.TurnID, execCtx.FlowContext, d.defaultStreamer(nil))
 }
 
-// OnStepCompleted implements flows.TopologyObserver.
+// OnStepCompleted implements flows.TopologyObserver, syncing the live EpicGraphPlan checklist
+// onto EventFlowLifecycle.MaterializedState as waves execute.
 func (d *DiamondObserver) OnStepCompleted(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective, outcome flows.StepOutcome) error {
-	return nil
+	if execCtx == nil || execCtx.State.EpicPlan == nil || !d.IsStarted() {
+		return nil
+	}
+	return d.lifecycleNode.SyncEpicPlan(ctx, execCtx.State.EpicPlan, d.defaultStreamer(nil))
 }
 
 // OnFlowCompleted implements flows.TopologyObserver.
@@ -145,7 +149,7 @@ func (d *DiamondObserver) StartFlow(
 	return d.broadcaster.AppendAndStream(ctx, d.parentAddress, ev, d.defaultStreamer(streamer))
 }
 
-// RecordTask appends an agent EventPrompt node onto the flow SubGraph linked to parentNodeID.
+// RecordTask appends an agent EventPrompt node onto the flow/epic SubGraph linked to its causal parent(s).
 func (d *DiamondObserver) RecordTask(
 	ctx context.Context,
 	parentNodeID uuid.UUID,
@@ -157,7 +161,18 @@ func (d *DiamondObserver) RecordTask(
 	if taskEvent.Edges == nil {
 		taskEvent.Edges = make(map[string]string)
 	}
-	taskEvent.Edges["parent_id"] = parentNodeID.String()
+
+	if len(task.ParentNodeIDs) == 1 && task.ParentNodeIDs[0] != uuid.Nil() {
+		taskEvent.Edges["parent_id"] = task.ParentNodeIDs[0].String()
+	} else if len(task.ParentNodeIDs) > 1 {
+		for idx, pID := range task.ParentNodeIDs {
+			if pID != uuid.Nil() {
+				taskEvent.Edges[fmt.Sprintf("parent_%d", idx)] = pID.String()
+			}
+		}
+	} else if parentNodeID != uuid.Nil() {
+		taskEvent.Edges["parent_id"] = parentNodeID.String()
+	}
 
 	dataBytes, err := json.Marshal(task)
 	if err != nil {
@@ -278,7 +293,7 @@ func (d *DiamondObserver) RecordCandidateResolution(
 	if accepted {
 		statusStr = "ACCEPTED"
 	}
-	resEvent := thinkgraph.NewEvent(workspace.EventCandidateResolution, fmt.Sprintf("Proposal %s. Reason: %s", statusStr, reason))
+	resEvent := thinkgraph.NewEvent(thinkspace.EventCandidateResolution, fmt.Sprintf("Proposal %s. Reason: %s", statusStr, reason))
 	if agentID != "" {
 		resEvent.Metadata["agent_id"] = agentID
 	}
@@ -289,7 +304,7 @@ func (d *DiamondObserver) RecordCandidateResolution(
 		resEvent.Edges["parent_id"] = parentNodeID.String()
 	}
 
-	resPayload := workspace.CandidateResolution{
+	resPayload := thinkspace.CandidateResolution{
 		CandidateID: candidateID,
 		Accepted:    accepted,
 		Reason:      reason,

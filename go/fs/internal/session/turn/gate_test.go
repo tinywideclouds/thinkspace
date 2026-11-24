@@ -6,18 +6,38 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-func TestGateStep_StrategyApprovalAndCandidateReview(t *testing.T) {
+type epicSpyGatekeeper struct {
+	*spyGatekeeper
+	tunedAgentCount  int
+	recoveryDecision flows.NodeRecoveryDecision
+}
+
+func (g *epicSpyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
+	cp := plan.Clone()
+	if cp != nil && len(cp.Packages) > 0 && g.tunedAgentCount > 0 {
+		cp.Packages[0].AgentCount = g.tunedAgentCount
+	}
+	return g.transitionAccept, cp, "Tuned plan"
+}
+
+func (g *epicSpyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision {
+	return g.recoveryDecision
+}
+
+func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -30,7 +50,7 @@ func TestGateStep_StrategyApprovalAndCandidateReview(t *testing.T) {
 	defer graphDB.Close()
 
 	versioner := &ctMockVersioner{}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return versioner }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return versioner }, graphDB)
 	svc := svcManager.GetService("golang")
 
 	parentAddr := &thinkgraph.ChatAddress{
@@ -115,6 +135,61 @@ func TestGateStep_StrategyApprovalAndCandidateReview(t *testing.T) {
 		}
 		if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-manual-1" {
 			t.Errorf("expected cand-manual-1 to be accepted, got %v", versioner.accepted)
+		}
+	})
+
+	t.Run("Epic Plan Review Gate Tunes WorkPackage AgentCount", func(t *testing.T) {
+		epicSpy := &epicSpyGatekeeper{
+			spyGatekeeper:   &spyGatekeeper{transitionAccept: true},
+			tunedAgentCount: 3,
+		}
+		gk := turn.NewPolicyGatekeeper(logger, svcManager, svc, nil, nil, epicSpy)
+		step := turn.NewGateStep(flows.ActionGate, nil, nil, diamond, nil, gk)
+
+		plan := &flows.EpicGraphPlan{
+			Goal: "Refactor store",
+			Packages: []flows.WorkPackage{
+				{ID: "wp-1", Title: "Core", Instruction: "Write interfaces", AgentCount: 1},
+			},
+		}
+
+		out, err := step.Execute(ctx, &flows.ExecutionContext{}, flows.FlowDirective{
+			StepID: "approve_plan",
+			Action: flows.ActionGate,
+			Gate:   &flows.GateSpec{Kind: flows.GateKindPlanReview, Plan: plan},
+		})
+		if err != nil {
+			t.Fatalf("GateStep(PlanReview) failed: %v", err)
+		}
+		if out.Approved == nil || !*out.Approved || out.TunedPlan == nil || out.TunedPlan.Packages[0].AgentCount != 3 {
+			t.Errorf("expected tuned AgentCount=3, got %+v", out)
+		}
+	})
+
+	t.Run("Epic Node Recovery Gate Returns User Recovery Decision", func(t *testing.T) {
+		epicSpy := &epicSpyGatekeeper{
+			spyGatekeeper: &spyGatekeeper{},
+			recoveryDecision: flows.NodeRecoveryDecision{
+				Action:   flows.RecoveryRetry,
+				Guidance: "Handle nil pointer on empty slice",
+			},
+		}
+		gk := turn.NewPolicyGatekeeper(logger, svcManager, svc, nil, nil, epicSpy)
+		step := turn.NewGateStep(flows.ActionGate, nil, nil, diamond, nil, gk)
+
+		out, err := step.Execute(ctx, &flows.ExecutionContext{}, flows.FlowDirective{
+			StepID: "recover",
+			Action: flows.ActionGate,
+			Gate: &flows.GateSpec{
+				Kind:           flows.GateKindNodeRecovery,
+				FailedPackages: []flows.WorkPackage{{ID: "wp-auth", Status: flows.WorkPackageFailed}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("GateStep(NodeRecovery) failed: %v", err)
+		}
+		if out.Recovery == nil || out.Recovery.Action != flows.RecoveryRetry || out.Recovery.Guidance != "Handle nil pointer on empty slice" {
+			t.Errorf("unexpected NodeRecoveryDecision: %+v", out.Recovery)
 		}
 	})
 }

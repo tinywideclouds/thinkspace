@@ -1,4 +1,4 @@
-package workspace
+package thinkspace
 
 import (
 	"context"
@@ -15,9 +15,11 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type EngineFactory func(repoRoot string) ChatVersioner
+type EngineFactory func(repoRoot string) workbench.Versioner
+type InspectorFactory func(repoRoot string) workbench.Inspector
 type ArchiverFactory func(chatsRoot string) LedgerArchiver
 
 type serviceEntry struct {
@@ -26,14 +28,15 @@ type serviceEntry struct {
 }
 
 type ServiceManager struct {
-	logger          *slog.Logger
-	baseRoot        string
-	engineFactory   EngineFactory
-	archiverFactory ArchiverFactory
-	repoCloner      RepoCloner
-	graphRepo       thinkgraph.GraphRepository
-	services        map[string]*serviceEntry
-	mu              sync.RWMutex
+	logger           *slog.Logger
+	baseRoot         string
+	engineFactory    EngineFactory
+	inspectorFactory InspectorFactory
+	archiverFactory  ArchiverFactory
+	repoCloner       workbench.RepoCloner
+	graphRepo        thinkgraph.GraphRepository
+	services         map[string]*serviceEntry
+	mu               sync.RWMutex
 }
 
 func NewServiceManager(
@@ -63,13 +66,19 @@ func NewServiceManagerWithArchiver(
 	return sm
 }
 
+func (sm *ServiceManager) SetInspectorFactory(factory InspectorFactory) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.inspectorFactory = factory
+}
+
 func (sm *ServiceManager) SetArchiverFactory(factory ArchiverFactory) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.archiverFactory = factory
 }
 
-func (sm *ServiceManager) SetRepoCloner(cloner RepoCloner) {
+func (sm *ServiceManager) SetRepoCloner(cloner workbench.RepoCloner) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.repoCloner = cloner
@@ -100,6 +109,14 @@ func (sm *ServiceManager) GraphRepository() thinkgraph.GraphRepository {
 	return sm.graphRepo
 }
 
+func (sm *ServiceManager) WorkbenchExplorer(spaceID string) *workbench.Explorer {
+	svc := sm.GetService(spaceID)
+	if svc == nil {
+		return nil
+	}
+	return svc.Explorer(spaceID)
+}
+
 func (sm *ServiceManager) GetService(spaceID string) *Service {
 	if err := validateID(spaceID); err != nil {
 		if sm.logger != nil {
@@ -122,6 +139,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		<-entry.ready
 		return entry.service
 	}
+	inspectorFactory := sm.inspectorFactory
 	archiverFactory := sm.archiverFactory
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
 	entry = &serviceEntry{ready: make(chan struct{})}
@@ -135,9 +153,14 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
 	}
 
-	var engine ChatVersioner
+	var engine workbench.Versioner
 	if sm.engineFactory != nil {
 		engine = sm.engineFactory(workbenchDirectory)
+	}
+
+	var inspector workbench.Inspector
+	if inspectorFactory != nil {
+		inspector = inspectorFactory(workbenchDirectory)
 	}
 
 	var archiver LedgerArchiver
@@ -153,7 +176,13 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	}
 
 	svc := NewService(sm.logger, engine, sm.baseRoot, dispatcher)
+	if inspector != nil {
+		svc.SetWorkbenchInspector(inspector)
+	}
 	svc.SetLedgerArchiver(archiver)
+	if stateErr == nil && state.DefaultBranch != "" {
+		svc.SetDefaultBranch(state.DefaultBranch)
+	}
 
 	if stateErr == nil && len(state.Repos) > 0 {
 		for _, repo := range state.Repos {
@@ -170,7 +199,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 
 // MountRepo clones (if needed) and mounts an external Git repository under <spaceID>/workbench/<mount.Name>/,
 // persists the mount in space.json, and registers it with any active workspace Service.
-func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount RepoMount) error {
+func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount workbench.RepoMount) error {
 	if err := validateID(spaceID); err != nil {
 		return err
 	}
@@ -245,13 +274,13 @@ func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount R
 }
 
 // ListRepos returns the configured repository mounts for a ThinkSpace.
-func (sm *ServiceManager) ListRepos(spaceID string) ([]RepoMount, error) {
+func (sm *ServiceManager) ListRepos(spaceID string) ([]workbench.RepoMount, error) {
 	state, err := sm.GetSpaceState(spaceID)
 	if err != nil {
 		return nil, err
 	}
 	if state.Repos == nil {
-		return []RepoMount{}, nil
+		return []workbench.RepoMount{}, nil
 	}
 	return state.Repos, nil
 }
@@ -342,6 +371,7 @@ func defaultSpaceSettings() SpaceSettings {
 			MaxWorkingMemoryEvents: 50,
 			IncludeMapbookOnBoot:   true,
 		},
+		AllowAgentEpic: true,
 	}
 }
 

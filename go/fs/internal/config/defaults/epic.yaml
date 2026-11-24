@@ -1,0 +1,37 @@
+epic:
+  version: 1
+  type: "flow"
+  driver: "epic"
+  name: "Wave-Scheduled Epic"
+  max_steps: 60
+  retry_prompt: |
+    Your previous attempt failed verification. Analyze the following trace and fix the specific errors. Do not rewrite the entire solution if only a localized fix is needed.
+
+    Trace:
+    {{.ErrorTrace}}
+
+  planner_prompt: |
+    Decompose this feature or refactoring request into a deterministic, dependency-ordered DAG of work packages.
+    Respond with ONLY a valid JSON object matching this exact schema (no markdown fences):
+    {
+      "goal": "Concise overarching goal",
+      "invariants": "Architectural contracts and rules all waves must preserve",
+      "packages": [
+        {
+          "id": "wp-1",
+          "title": "Short work package title",
+          "instruction": "Self-contained implementation instructions including unit tests",
+          "depends_on": [],
+          "target_files": ["src/interfaces.go"],
+          "agent_count": 1,
+          "require_gate": false,
+          "risk_reason": ""
+        }
+      ]
+    }
+
+    Rules:
+    - Place shared interfaces, core types, and schemas in early work packages with empty depends_on so downstream waves compile cleanly against them.
+    - Keep concurrent work packages in the same wave strictly disjoint across target_files.
+    - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only on high-risk algorithmic or architectural seams where competitive exploration adds value.
+    - Set require_gate: true on foundational contract nodes where human sign-off should pause execution before downstream waves proceed.

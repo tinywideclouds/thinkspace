@@ -17,8 +17,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 type DigestConfig struct {
@@ -51,7 +51,7 @@ func NewDigestManager(logger *slog.Logger, client llm.ModelClient, config Digest
 
 // ForSession binds a stateless DigestManager to a specific session's HorizonStore,
 // returning a SessionDigestor that implements turn.DigestCommitter and turn.DigestionTrigger.
-func (m *DigestManager) ForSession(store HorizonStore, registry *config.Registry, svc *workspace.Service) *SessionDigestor {
+func (m *DigestManager) ForSession(store HorizonStore, registry *config.Registry, svc *thinkspace.Service) *SessionDigestor {
 	return &SessionDigestor{
 		manager:  m,
 		store:    store,
@@ -67,7 +67,7 @@ type SessionDigestor struct {
 	manager  *DigestManager
 	store    HorizonStore
 	registry *config.Registry
-	service  *workspace.Service
+	service  *thinkspace.Service
 	launchFn func(func())
 }
 
@@ -274,7 +274,7 @@ func normalizeDigestTags(raw []string) []string {
 	return out
 }
 
-func (m *DigestManager) existingCanonicalTags(ctx context.Context, svc *workspace.Service, chatSession *thinkgraph.ChatAddress) []string {
+func (m *DigestManager) existingCanonicalTags(ctx context.Context, svc *thinkspace.Service, chatSession *thinkgraph.ChatAddress) []string {
 	if svc == nil || svc.Graph() == nil || chatSession == nil {
 		return nil
 	}
@@ -302,7 +302,7 @@ func (m *DigestManager) existingCanonicalTags(ctx context.Context, svc *workspac
 
 func (m *DigestManager) CreateManualDigest(
 	ctx context.Context,
-	svc *workspace.Service,
+	svc *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
 	topicName string,
 	tags []string,
@@ -400,7 +400,7 @@ type backgroundDigestResponse struct {
 
 func (m *DigestManager) CreateBackgroundDigest(
 	ctx context.Context,
-	svc *workspace.Service,
+	svc *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
 	targetWindow []thinkgraph.Event,
 	activeBuffer []thinkgraph.Event,

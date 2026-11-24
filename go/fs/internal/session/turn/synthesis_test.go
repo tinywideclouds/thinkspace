@@ -8,8 +8,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
@@ -18,12 +19,13 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type failingPatcher struct{}
 
-func (p *failingPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *failingPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	return errors.New("invalid patch syntax")
 }
 func (p *failingPatcher) SystemInstructions() string { return "" }
@@ -32,14 +34,14 @@ type failingPatchSpace struct {
 	srMockThinkSpace
 }
 
-func (s *failingPatchSpace) Patcher() workspace.Patcher { return &failingPatcher{} }
+func (s *failingPatchSpace) Patcher() workbench.Patcher { return &failingPatcher{} }
 
 type synthMockVersioner struct {
 	*ctMockVersioner
 	sandboxEngine *srMockChatEngine
 }
 
-func (v *synthMockVersioner) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workspace.CandidateSandbox, error) {
+func (v *synthMockVersioner) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
 	return v.sandboxEngine.SpawnCandidateSandbox(ctx, chatID, candidateID)
 }
 
@@ -64,7 +66,7 @@ func TestSynthesisStep_PatchFailureFallsBackToSurvivingCandidates(t *testing.T) 
 		ctMockVersioner: versioner,
 		sandboxEngine:   &srMockChatEngine{},
 	}
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner {
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
 		return combinedVersioner
 	}, graphDB)
 	svc := svcManager.GetService("golang")

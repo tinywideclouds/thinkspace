@@ -128,6 +128,7 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 		}
 
 		directive := flow.Next(state)
+		applyDirectiveState(&state, directive)
 
 		switch directive.Action {
 		case ActionFinish:
@@ -197,6 +198,7 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 					Aborted:      subRes.State.Aborted,
 				}
 				foldStepOutcome(&state, directive, outcome)
+				execCtx.State = state
 				if err := r.observer.OnStepCompleted(ctx, execCtx, directive, outcome); err != nil {
 					return FlowRunResult{State: state, Steps: step + 1}, err
 				}
@@ -226,6 +228,7 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 		}
 
 		foldStepOutcome(&state, directive, outcome)
+		execCtx.State = state
 		if err := r.observer.OnStepCompleted(ctx, execCtx, directive, outcome); err != nil {
 			return FlowRunResult{State: state, Steps: step + 1}, err
 		}
@@ -239,6 +242,26 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 		_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow step limit exceeded.", limitErr.Error())
 	}
 	return FlowRunResult{State: state, Steps: maxSteps}, limitErr
+}
+
+func applyDirectiveState(state *FlowState, directive FlowDirective) {
+	if directive.Plan != nil {
+		state.EpicPlan = directive.Plan.Clone()
+		if state.PlanNodeID == uuid.Nil() && state.LastStep != nil && state.LastStep.NodeID != uuid.Nil() {
+			state.PlanNodeID = state.LastStep.NodeID
+		}
+	}
+	if len(directive.TargetPackageIDs) > 0 {
+		state.ActivePackageIDs = append([]string(nil), directive.TargetPackageIDs...)
+		state.RecoveryDecision = nil
+		if state.EpicPlan != nil {
+			for _, id := range directive.TargetPackageIDs {
+				if wp, ok := state.EpicPlan.FindPackage(id); ok {
+					wp.Status = WorkPackageRunning
+				}
+			}
+		}
+	}
 }
 
 func cloneFlowState(in FlowState) FlowState {
@@ -264,6 +287,22 @@ func cloneFlowState(in FlowState) FlowState {
 	}
 	if in.StepHistory != nil {
 		out.StepHistory = append([]StepResult(nil), in.StepHistory...)
+	}
+	if in.EpicPlan != nil {
+		out.EpicPlan = in.EpicPlan.Clone()
+	}
+	if in.ActivePackageIDs != nil {
+		out.ActivePackageIDs = append([]string(nil), in.ActivePackageIDs...)
+	}
+	if in.PendingWaveAcceptIDs != nil {
+		out.PendingWaveAcceptIDs = append([]string(nil), in.PendingWaveAcceptIDs...)
+	}
+	if in.RecoveryDecision != nil {
+		recCopy := *in.RecoveryDecision
+		if recCopy.TargetPackageIDs != nil {
+			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
+		}
+		out.RecoveryDecision = &recCopy
 	}
 	return out
 }
@@ -300,6 +339,9 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	if stepID != "" {
 		state.StepOutputs[stepID] = res
 		state.CompletedSteps[stepID] = true
+		if stepID == "plan" || stepID == "plan_retry" {
+			state.PlanParseAttempts++
+		}
 	}
 
 	if len(outcome.Candidates) > 0 {
@@ -323,6 +365,16 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		state.UserStrategy = outcome.Strategy
 		state.AutoAccept = outcome.AutoAccept
 	}
+	if outcome.TunedPlan != nil {
+		state.EpicPlan = outcome.TunedPlan.Clone()
+	}
+	if outcome.Recovery != nil {
+		recCopy := *outcome.Recovery
+		if recCopy.TargetPackageIDs != nil {
+			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
+		}
+		state.RecoveryDecision = &recCopy
+	}
 	if outcome.Approved != nil {
 		approvedCopy := *outcome.Approved
 		state.PlanApproved = &approvedCopy
@@ -333,5 +385,137 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	}
 	if outcome.Aborted {
 		state.Aborted = true
+	}
+
+	if state.EpicPlan != nil {
+		foldEpicWaveOutcome(state, directive, outcome)
+	}
+}
+
+func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
+	if state.PendingGatePackageID != "" && directive.StepID == "node_gate_"+state.PendingGatePackageID && outcome.Approved != nil {
+		pkgID := state.PendingGatePackageID
+		state.PendingGatePackageID = ""
+		if !*outcome.Approved {
+			if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
+				wp.Status = WorkPackageFailed
+				wp.FailureTrace = strings.TrimSpace(outcome.Reason)
+				if wp.FailureTrace == "" {
+					wp.FailureTrace = "Rejected at node gate"
+				}
+			}
+			state.EpicPlan.PropagateBlocks()
+		}
+		return
+	}
+
+	if directive.Action == ActionResolve {
+		state.RecoveryDecision = nil
+		if len(state.PendingWaveAcceptIDs) > 0 {
+			state.PendingWaveAcceptIDs = nil
+			state.WaveIndex++
+		}
+		return
+	}
+
+	if directive.Action == ActionSpawnAgents && len(state.ActivePackageIDs) > 0 {
+		candByAgent := make(map[string]Candidate, len(outcome.Candidates))
+		for _, c := range outcome.Candidates {
+			candByAgent[c.AgentID] = c
+		}
+
+		var acceptIDs []string
+		for _, pkgID := range state.ActivePackageIDs {
+			wp, ok := state.EpicPlan.FindPackage(pkgID)
+			if !ok {
+				continue
+			}
+			wp.Attempt++
+			cand, hasCand := candByAgent[pkgID]
+			if hasCand && cand.Passed {
+				wp.Status = WorkPackageCompleted
+				wp.CandidateID = cand.ID
+				wp.LeafNodeID = cand.LeafNodeID
+				wp.FailureTrace = ""
+				acceptIDs = append(acceptIDs, cand.ID)
+				if wp.RequireGate && state.PendingGatePackageID == "" {
+					state.PendingGatePackageID = wp.ID
+				}
+			} else {
+				wp.Status = WorkPackageFailed
+				if hasCand {
+					wp.CandidateID = cand.ID
+					wp.LeafNodeID = cand.LeafNodeID
+					wp.FailureTrace = cand.Trace
+				} else {
+					wp.FailureTrace = "No candidate produced for work package"
+				}
+			}
+		}
+
+		state.ActivePackageIDs = nil
+		state.EpicPlan.PropagateBlocks()
+		if len(acceptIDs) > 0 {
+			state.PendingWaveAcceptIDs = acceptIDs
+		} else {
+			state.WaveIndex++
+		}
+		return
+	}
+
+	if directive.Action == ActionSubFlow && len(state.ActivePackageIDs) == 1 {
+		pkgID := state.ActivePackageIDs[0]
+		state.ActivePackageIDs = nil
+
+		wp, ok := state.EpicPlan.FindPackage(pkgID)
+		if !ok {
+			return
+		}
+		wp.Attempt++
+
+		var winner *Candidate
+		if outcome.Synthesized != nil && outcome.Synthesized.Passed {
+			winner = outcome.Synthesized
+		} else {
+			for i := range outcome.Candidates {
+				if outcome.Candidates[i].Passed {
+					winner = &outcome.Candidates[i]
+					break
+				}
+			}
+		}
+
+		if !outcome.Aborted && winner != nil {
+			wp.Status = WorkPackageCompleted
+			wp.CandidateID = winner.ID
+			wp.LeafNodeID = winner.LeafNodeID
+			wp.FailureTrace = ""
+			if wp.RequireGate && state.PendingGatePackageID == "" {
+				state.PendingGatePackageID = wp.ID
+			}
+		} else {
+			wp.Status = WorkPackageFailed
+			if winner != nil {
+				wp.CandidateID = winner.ID
+				wp.LeafNodeID = winner.LeafNodeID
+			}
+			wp.FailureTrace = strings.TrimSpace(outcome.Text)
+			if wp.FailureTrace == "" {
+				wp.FailureTrace = "Competitive sub-flow failed to produce a verified candidate"
+			}
+		}
+
+		state.EpicPlan.PropagateBlocks()
+		state.WaveIndex++
+		return
+	}
+
+	if directive.StepID == "final_epic_review" && outcome.Approved != nil {
+		if *outcome.Approved {
+			state.FinalSignOffDone = true
+		} else {
+			state.Aborted = true
+			state.ApprovalReason = outcome.Reason
+		}
 	}
 }

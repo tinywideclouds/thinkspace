@@ -1,4 +1,4 @@
-package gitfs
+package workbench
 
 import (
 	"bytes"
@@ -12,41 +12,44 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
+	wb "github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// CompositeVersioner implements workspace.ChatVersioner across one or more external Git
-// repositories mounted under <spaceID>/workbench/<repoName>/.
+type EngineFactory func(repoRoot string) wb.Versioner
+
+// CompositeVersioner implements workbench.Versioner across one or more external Git
+// repositories mounted under <spaceID>/workbench/<repoName>/[cite: 5].
 // When no repositories are explicitly mounted, it delegates seamlessly to defaultEngine
-// rooted at <spaceID>/workbench/ for single-repository backwards compatibility.
+// rooted at <spaceID>/workbench/ for single-repository backwards compatibility[cite: 5].
 type CompositeVersioner struct {
-	mu               sync.Mutex
-	workbenchRoot    string
-	engineFactory    workspace.EngineFactory
-	defaultEngine    workspace.ChatVersioner
-	repos            map[string]workspace.ChatVersioner
-	initializedChats map[string]bool
+	mu                  sync.Mutex
+	workbenchRoot       string
+	engineFactory       EngineFactory
+	defaultEngine       wb.Versioner
+	repos               map[string]wb.Versioner
+	initializedBranches map[string]bool
 }
 
-func NewCompositeVersioner(workbenchRoot string, engineFactory workspace.EngineFactory) *CompositeVersioner {
-	var defaultEngine workspace.ChatVersioner
+func NewCompositeVersioner(workbenchRoot string, engineFactory EngineFactory) *CompositeVersioner {
+	var defaultEngine wb.Versioner
 	if engineFactory != nil {
 		defaultEngine = engineFactory(workbenchRoot)
 	}
 	return &CompositeVersioner{
-		workbenchRoot:    workbenchRoot,
-		engineFactory:    engineFactory,
-		defaultEngine:    defaultEngine,
-		repos:            make(map[string]workspace.ChatVersioner),
-		initializedChats: make(map[string]bool),
+		workbenchRoot:       workbenchRoot,
+		engineFactory:       engineFactory,
+		defaultEngine:       defaultEngine,
+		repos:               make(map[string]wb.Versioner),
+		initializedBranches: make(map[string]bool),
 	}
 }
 
 // MountRepo registers an external repository mounted at <workbenchRoot>/<mount.Name>/
-// and initializes any already-active chat branches on it.
-func (c *CompositeVersioner) MountRepo(ctx context.Context, mount workspace.RepoMount) error {
+// and initializes any already-active workbench branches on it[cite: 5].
+func (c *CompositeVersioner) MountRepo(ctx context.Context, mount wb.RepoMount) error {
 	name := strings.TrimSpace(mount.Name)
-	if err := validateRefSegment(name); err != nil {
+	if err := gitfs.ValidateRefSegment(name); err != nil {
 		return err
 	}
 
@@ -64,22 +67,22 @@ func (c *CompositeVersioner) MountRepo(ctx context.Context, mount workspace.Repo
 	engine := c.engineFactory(repoDir)
 	c.repos[name] = engine
 
-	chatIDs := make([]string, 0, len(c.initializedChats))
-	for chatID := range c.initializedChats {
-		chatIDs = append(chatIDs, chatID)
+	branches := make([]string, 0, len(c.initializedBranches))
+	for b := range c.initializedBranches {
+		branches = append(branches, b)
 	}
-	sort.Strings(chatIDs)
+	sort.Strings(branches)
 	c.mu.Unlock()
 
-	for _, chatID := range chatIDs {
-		if err := engine.InitChat(ctx, chatID); err != nil {
-			return fmt.Errorf("initializing chat %s on newly mounted repo %s: %w", chatID, name, err)
+	for _, b := range branches {
+		if err := engine.InitWorkbench(ctx, b); err != nil {
+			return fmt.Errorf("initializing branch %s on newly mounted repo %s: %w", b, name, err)
 		}
 	}
 	return nil
 }
 
-func (c *CompositeVersioner) snapshotRepos() ([]string, map[string]workspace.ChatVersioner) {
+func (c *CompositeVersioner) snapshotRepos() ([]string, map[string]wb.Versioner) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -87,7 +90,7 @@ func (c *CompositeVersioner) snapshotRepos() ([]string, map[string]workspace.Cha
 		return nil, nil
 	}
 	names := make([]string, 0, len(c.repos))
-	copied := make(map[string]workspace.ChatVersioner, len(c.repos))
+	copied := make(map[string]wb.Versioner, len(c.repos))
 	for name, eng := range c.repos {
 		names = append(names, name)
 		copied[name] = eng
@@ -99,13 +102,13 @@ func (c *CompositeVersioner) snapshotRepos() ([]string, map[string]workspace.Cha
 func (c *CompositeVersioner) Heads(ctx context.Context) (map[string]string, error) {
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
-		if inspector, ok := c.defaultEngine.(workspace.HeadInspector); ok {
+		if inspector, ok := c.defaultEngine.(wb.HeadInspector); ok {
 			sha, err := inspector.Head(ctx)
 			if err != nil {
 				return nil, err
 			}
 			if sha != "" {
-				return map[string]string{workspace.WorkbenchLocation: sha}, nil
+				return map[string]string{"workbench": sha}, nil
 			}
 		}
 		return nil, nil
@@ -113,7 +116,7 @@ func (c *CompositeVersioner) Heads(ctx context.Context) (map[string]string, erro
 
 	heads := make(map[string]string, len(names))
 	for _, name := range names {
-		if inspector, ok := repos[name].(workspace.HeadInspector); ok {
+		if inspector, ok := repos[name].(wb.HeadInspector); ok {
 			sha, err := inspector.Head(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading HEAD for repo %s: %w", name, err)
@@ -132,7 +135,7 @@ func (c *CompositeVersioner) Head(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(heads) == 1 {
-		if sha, ok := heads[workspace.WorkbenchLocation]; ok {
+		if sha, ok := heads["workbench"]; ok {
 			return sha, nil
 		}
 	}
@@ -148,39 +151,41 @@ func (c *CompositeVersioner) Head(ctx context.Context) (string, error) {
 	return strings.Join(pairs, "\n"), nil
 }
 
-func (c *CompositeVersioner) InitChat(ctx context.Context, chatID string) error {
+func (c *CompositeVersioner) InitWorkbench(ctx context.Context, baseBranch string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	c.mu.Lock()
-	c.initializedChats[chatID] = true
+	c.initializedBranches[baseBranch] = true
 	c.mu.Unlock()
 
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return fmt.Errorf("default chat versioner is nil")
+			return fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.InitChat(ctx, chatID)
+		return c.defaultEngine.InitWorkbench(ctx, baseBranch)
 	}
 
 	for _, name := range names {
-		if err := repos[name].InitChat(ctx, chatID); err != nil {
-			return fmt.Errorf("initializing chat %s in repo %s: %w", chatID, name, err)
+		if err := repos[name].InitWorkbench(ctx, baseBranch); err != nil {
+			return fmt.Errorf("initializing branch %s in repo %s: %w", baseBranch, name, err)
 		}
 	}
 	return nil
 }
 
-func (c *CompositeVersioner) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
+func (c *CompositeVersioner) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return "", fmt.Errorf("default chat versioner is nil")
+			return "", fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.Snapshot(ctx, chatID, message)
+		return c.defaultEngine.Snapshot(ctx, baseBranch, message)
 	}
 
 	var results []string
 	for _, name := range names {
-		sha, err := repos[name].Snapshot(ctx, chatID, message)
+		sha, err := repos[name].Snapshot(ctx, baseBranch, message)
 		if err != nil {
 			return "", fmt.Errorf("snapshotting repo %s: %w", name, err)
 		}
@@ -189,13 +194,14 @@ func (c *CompositeVersioner) Snapshot(ctx context.Context, chatID string, messag
 	return strings.Join(results, ", "), nil
 }
 
-func (c *CompositeVersioner) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workspace.CandidateSandbox, error) {
+func (c *CompositeVersioner) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (wb.CandidateSandbox, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return nil, fmt.Errorf("default chat versioner is nil")
+			return nil, fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.SpawnCandidateSandbox(ctx, chatID, candidateID)
+		return c.defaultEngine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	}
 
 	stagingDir, err := os.MkdirTemp("", fmt.Sprintf("composite-sandbox-%s-*", candidateID))
@@ -206,33 +212,34 @@ func (c *CompositeVersioner) SpawnCandidateSandbox(ctx context.Context, chatID s
 	return &compositeSandbox{
 		workbenchRoot: c.workbenchRoot,
 		stagingDir:    stagingDir,
-		chatID:        chatID,
+		baseBranch:    baseBranch,
 		candidateID:   candidateID,
 		repoNames:     names,
 		repos:         repos,
-		subSandboxes:  make(map[string]workspace.CandidateSandbox),
+		subSandboxes:  make(map[string]wb.CandidateSandbox),
 	}, nil
 }
 
-func (c *CompositeVersioner) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
+func (c *CompositeVersioner) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return fmt.Errorf("default chat versioner is nil")
+			return fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.PreviewCandidate(ctx, chatID, candidateID)
+		return c.defaultEngine.PreviewCandidate(ctx, baseBranch, candidateID)
 	}
 
 	touchedCount := 0
 	for _, name := range names {
-		if _, diffErr := repos[name].ReadCandidateDiff(ctx, chatID, candidateID); diffErr == nil {
+		if _, diffErr := repos[name].ReadCandidateDiff(ctx, baseBranch, candidateID); diffErr == nil {
 			touchedCount++
-			if err := repos[name].PreviewCandidate(ctx, chatID, candidateID); err != nil {
+			if err := repos[name].PreviewCandidate(ctx, baseBranch, candidateID); err != nil {
 				return fmt.Errorf("previewing candidate %s in repo %s: %w", candidateID, name, err)
 			}
 		} else {
-			if err := repos[name].InitChat(ctx, chatID); err != nil {
-				return fmt.Errorf("resetting untouched repo %s to chat %s: %w", name, chatID, err)
+			if err := repos[name].InitWorkbench(ctx, baseBranch); err != nil {
+				return fmt.Errorf("resetting untouched repo %s to branch %s: %w", name, baseBranch, err)
 			}
 		}
 	}
@@ -242,18 +249,19 @@ func (c *CompositeVersioner) PreviewCandidate(ctx context.Context, chatID string
 	return nil
 }
 
-func (c *CompositeVersioner) ReadCandidateDiff(ctx context.Context, chatID string, candidateID string) (string, error) {
+func (c *CompositeVersioner) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return "", fmt.Errorf("default chat versioner is nil")
+			return "", fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.ReadCandidateDiff(ctx, chatID, candidateID)
+		return c.defaultEngine.ReadCandidateDiff(ctx, baseBranch, candidateID)
 	}
 
 	var sections []string
 	for _, name := range names {
-		diff, err := repos[name].ReadCandidateDiff(ctx, chatID, candidateID)
+		diff, err := repos[name].ReadCandidateDiff(ctx, baseBranch, candidateID)
 		if err != nil {
 			continue
 		}
@@ -271,22 +279,23 @@ func (c *CompositeVersioner) ReadCandidateDiff(ctx context.Context, chatID strin
 	return strings.Join(sections, "\n\n"), nil
 }
 
-func (c *CompositeVersioner) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (c *CompositeVersioner) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return fmt.Errorf("default chat versioner is nil")
+			return fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.Accept(ctx, chatID, candidateID, reason)
+		return c.defaultEngine.Accept(ctx, baseBranch, candidateID, reason)
 	}
 
 	acceptedAny := false
 	for _, name := range names {
-		if _, diffErr := repos[name].ReadCandidateDiff(ctx, chatID, candidateID); diffErr != nil {
+		if _, diffErr := repos[name].ReadCandidateDiff(ctx, baseBranch, candidateID); diffErr != nil {
 			continue
 		}
 		acceptedAny = true
-		if err := repos[name].Accept(ctx, chatID, candidateID, reason); err != nil {
+		if err := repos[name].Accept(ctx, baseBranch, candidateID, reason); err != nil {
 			return fmt.Errorf("accepting candidate %s in repo %s: %w", candidateID, name, err)
 		}
 	}
@@ -296,18 +305,19 @@ func (c *CompositeVersioner) Accept(ctx context.Context, chatID string, candidat
 	return nil
 }
 
-func (c *CompositeVersioner) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
+func (c *CompositeVersioner) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
 	names, repos := c.snapshotRepos()
 	if len(names) == 0 {
 		if c.defaultEngine == nil {
-			return fmt.Errorf("default chat versioner is nil")
+			return fmt.Errorf("default workbench versioner is nil")
 		}
-		return c.defaultEngine.Reject(ctx, chatID, candidateID, reason)
+		return c.defaultEngine.Reject(ctx, baseBranch, candidateID, reason)
 	}
 
 	var errs []error
 	for _, name := range names {
-		if err := repos[name].Reject(ctx, chatID, candidateID, reason); err != nil {
+		if err := repos[name].Reject(ctx, baseBranch, candidateID, reason); err != nil {
 			errs = append(errs, fmt.Errorf("rejecting candidate %s in repo %s: %w", candidateID, name, err))
 		}
 	}
@@ -318,15 +328,15 @@ type compositeSandbox struct {
 	mu            sync.Mutex
 	workbenchRoot string
 	stagingDir    string
-	chatID        string
+	baseBranch    string
 	candidateID   string
 	repoNames     []string
-	repos         map[string]workspace.ChatVersioner
-	subSandboxes  map[string]workspace.CandidateSandbox
+	repos         map[string]wb.Versioner
+	subSandboxes  map[string]wb.CandidateSandbox
 }
 
-// routeRepoPath splits a workspace-relative path such as "go-server/src/main.go" into
-// the mounted repository name ("go-server") and the repo-relative path ("src/main.go").
+// routeRepoPath splits a workbench-relative path such as "go-server/src/main.go" into
+// the mounted repository name ("go-server") and the repo-relative path ("src/main.go")[cite: 5].
 func (s *compositeSandbox) routeRepoPath(targetPath string) (repoName string, relPath string, err error) {
 	if targetPath == "" {
 		return "", "", fmt.Errorf("target path cannot be empty")
@@ -350,7 +360,7 @@ func (s *compositeSandbox) routeRepoPath(targetPath string) (repoName string, re
 	return candidateRepo, parts[1], nil
 }
 
-func (s *compositeSandbox) getOrSpawnSubSandbox(ctx context.Context, repoName string) (workspace.CandidateSandbox, error) {
+func (s *compositeSandbox) getOrSpawnSubSandbox(ctx context.Context, repoName string) (wb.CandidateSandbox, error) {
 	s.mu.Lock()
 	if sb, ok := s.subSandboxes[repoName]; ok {
 		s.mu.Unlock()
@@ -359,7 +369,7 @@ func (s *compositeSandbox) getOrSpawnSubSandbox(ctx context.Context, repoName st
 	engine := s.repos[repoName]
 	s.mu.Unlock()
 
-	sb, err := engine.SpawnCandidateSandbox(ctx, s.chatID, s.candidateID)
+	sb, err := engine.SpawnCandidateSandbox(ctx, s.baseBranch, s.candidateID)
 	if err != nil {
 		return nil, fmt.Errorf("spawning sandbox for repo %s: %w", repoName, err)
 	}
@@ -390,13 +400,7 @@ func (s *compositeSandbox) ResolvePath(targetPath string) string {
 		return sb.ResolvePath(relPath)
 	}
 
-	repoBase := filepath.Join(s.workbenchRoot, repoName)
-	fullPath := filepath.Join(repoBase, filepath.FromSlash(relPath))
-	rel, relErr := filepath.Rel(repoBase, fullPath)
-	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
-	}
-	return fullPath
+	return wb.New(filepath.Join(s.workbenchRoot, repoName)).ResolvePath(relPath)
 }
 
 func (s *compositeSandbox) WriteFile(ctx context.Context, targetPath string, data []byte) error {
@@ -440,19 +444,13 @@ func (s *compositeSandbox) ReadFile(ctx context.Context, targetPath string) ([]b
 		return sb.ReadFile(ctx, relPath)
 	}
 
-	repoBase := filepath.Join(s.workbenchRoot, repoName)
-	fullPath := filepath.Join(repoBase, filepath.FromSlash(relPath))
-	rel, relErr := filepath.Rel(repoBase, fullPath)
-	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("path %q escapes repository %s", targetPath, repoName)
-	}
-	return os.ReadFile(fullPath)
+	return wb.New(filepath.Join(s.workbenchRoot, repoName)).ReadFile(ctx, relPath)
 }
 
 func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
 	s.mu.Lock()
 	touched := make([]string, 0, len(s.subSandboxes))
-	sandboxes := make(map[string]workspace.CandidateSandbox, len(s.subSandboxes))
+	sandboxes := make(map[string]wb.CandidateSandbox, len(s.subSandboxes))
 	for name, sb := range s.subSandboxes {
 		touched = append(touched, name)
 		sandboxes[name] = sb
@@ -497,7 +495,7 @@ func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, a
 func (s *compositeSandbox) ApplyDraft(ctx context.Context, message string) error {
 	s.mu.Lock()
 	touched := make([]string, 0, len(s.subSandboxes))
-	sandboxes := make(map[string]workspace.CandidateSandbox, len(s.subSandboxes))
+	sandboxes := make(map[string]wb.CandidateSandbox, len(s.subSandboxes))
 	for name, sb := range s.subSandboxes {
 		touched = append(touched, name)
 		sandboxes[name] = sb
@@ -516,7 +514,7 @@ func (s *compositeSandbox) ApplyDraft(ctx context.Context, message string) error
 func (s *compositeSandbox) DeliverForReview(ctx context.Context) error {
 	s.mu.Lock()
 	touched := make([]string, 0, len(s.subSandboxes))
-	sandboxes := make(map[string]workspace.CandidateSandbox, len(s.subSandboxes))
+	sandboxes := make(map[string]wb.CandidateSandbox, len(s.subSandboxes))
 	for name, sb := range s.subSandboxes {
 		touched = append(touched, name)
 		sandboxes[name] = sb
@@ -535,7 +533,7 @@ func (s *compositeSandbox) DeliverForReview(ctx context.Context) error {
 func (s *compositeSandbox) TearDown(ctx context.Context) error {
 	s.mu.Lock()
 	touched := make([]string, 0, len(s.subSandboxes))
-	sandboxes := make(map[string]workspace.CandidateSandbox, len(s.subSandboxes))
+	sandboxes := make(map[string]wb.CandidateSandbox, len(s.subSandboxes))
 	for name, sb := range s.subSandboxes {
 		touched = append(touched, name)
 		sandboxes[name] = sb

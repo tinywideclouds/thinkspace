@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dgraph-io/badger/v4"
 	"uuid"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
@@ -17,22 +18,25 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type stubSessionState struct {
-	thinkState string
-	horizon    uuid.UUID
-	branch     string
-	gk         turn.Gatekeeper
-	evicted    []string
+	thinkState     string
+	horizon        uuid.UUID
+	branch         string
+	allowAgentEpic bool
+	gk             turn.Gatekeeper
+	evicted        []string
 }
 
 func (s *stubSessionState) ActiveThinkState() string    { return s.thinkState }
 func (s *stubSessionState) DigestionHorizon() uuid.UUID { return s.horizon }
 func (s *stubSessionState) ActiveBranch() string        { return s.branch }
+func (s *stubSessionState) AllowAgentEpic() bool        { return s.allowAgentEpic }
 func (s *stubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeeper {
 	if s.gk != nil {
 		return s.gk
@@ -55,7 +59,7 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 	}
 	defer graphDB.Close()
 
-	svcManager := workspace.NewServiceManager(logger, workspaceRoot, func(string) workspace.ChatVersioner { return &teTestChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &teTestChatEngine{} }, graphDB)
 	svc := svcManager.GetService("golang")
 
 	registry := config.NewRegistry()

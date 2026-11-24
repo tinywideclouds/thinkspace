@@ -7,9 +7,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type strategySelection struct {
@@ -30,12 +30,12 @@ type ConnectionManager struct {
 	logger         *slog.Logger
 	strategyChan   chan strategySelection
 	reviewChan     chan reviewSelection
-	approveChan    chan session.ContextApprovalDecision
+	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
-	chunkChan      chan<- workspace.NodeChunk
+	chunkChan      chan<- thinkspace.NodeChunk
 }
 
-func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan chan<- workspace.NodeChunk, logger *slog.Logger) *ConnectionManager {
+func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan chan<- thinkspace.NodeChunk, logger *slog.Logger) *ConnectionManager {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -45,7 +45,7 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan c
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
 		reviewChan:     make(chan reviewSelection, 1),
-		approveChan:    make(chan session.ContextApprovalDecision, 1),
+		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 		chunkChan:      chunkChan,
 	}
@@ -62,7 +62,7 @@ func (cm *ConnectionManager) SendBytes(data []byte) {
 	}
 }
 
-func (cm *ConnectionManager) OnTextChunk(chunk workspace.NodeChunk) {
+func (cm *ConnectionManager) OnTextChunk(chunk thinkspace.NodeChunk) {
 	if cm.chunkChan == nil {
 		return
 	}
@@ -72,7 +72,7 @@ func (cm *ConnectionManager) OnTextChunk(chunk workspace.NodeChunk) {
 	}
 }
 
-func (cm *ConnectionManager) GetChunkChannel() chan<- workspace.NodeChunk {
+func (cm *ConnectionManager) GetChunkChannel() chan<- thinkspace.NodeChunk {
 	return cm.chunkChan
 }
 
@@ -96,11 +96,11 @@ func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasonin
 	}
 }
 
-func (cm *ConnectionManager) ReviewContext(ctxData session.TurnContext) session.ContextApprovalDecision {
+func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
 	data, err := MarshalPreviewContext(ctxData)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling preview context for review", "error", err)
-		return session.ContextApprovalDecision{Approved: false}
+		return turn.ContextApprovalDecision{Approved: false}
 	}
 	select {
 	case <-cm.approveChan:
@@ -112,7 +112,7 @@ func (cm *ConnectionManager) ReviewContext(ctxData session.TurnContext) session.
 	case decision := <-cm.approveChan:
 		return decision
 	case <-cm.ctx.Done():
-		return session.ContextApprovalDecision{Approved: false}
+		return turn.ContextApprovalDecision{Approved: false}
 	}
 }
 
@@ -174,7 +174,7 @@ func (cm *ConnectionManager) PushReviewDecision(accepted bool, reason string) {
 	}
 }
 
-func (cm *ConnectionManager) PushContextApproval(decision session.ContextApprovalDecision) {
+func (cm *ConnectionManager) PushContextApproval(decision turn.ContextApprovalDecision) {
 	select {
 	case cm.approveChan <- decision:
 	case <-cm.ctx.Done():

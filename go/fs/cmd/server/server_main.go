@@ -22,11 +22,14 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
+	gitchat "github.com/tinywideclouds.com/thinkspace/internal/gitfs/chat"
+	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func main() {
@@ -109,25 +112,28 @@ func run(
 	}()
 
 	const rootMode = true
-	baseEngineFactory := func(repoRoot string) workspace.ChatVersioner {
+	baseEngineFactory := func(repoRoot string) workbench.Versioner {
 		if engineType == "exec" {
-			return gitfs.NewGoExecEngine(repoRoot, rootMode)
+			return gitwb.NewGoExecEngine(repoRoot, rootMode)
 		}
-		return gitfs.NewGoGitEngine(repoRoot, rootMode)
+		return gitwb.NewGoGitEngine(repoRoot, rootMode)
 	}
 
-	factory := func(workbenchRoot string) workspace.ChatVersioner {
-		return gitfs.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
+	factory := func(workbenchRoot string) workbench.Versioner {
+		return gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
 	}
 
-	archiverFactory := func(chatsRoot string) workspace.LedgerArchiver {
+	archiverFactory := func(chatsRoot string) thinkspace.LedgerArchiver {
 		if engineType == "exec" {
-			return gitfs.NewGoExecLedgerArchiver(chatsRoot)
+			return gitchat.NewGoExecLedgerArchiver(chatsRoot)
 		}
-		return gitfs.NewGoGitLedgerArchiver(chatsRoot)
+		return gitchat.NewGoGitLedgerArchiver(chatsRoot)
 	}
 
-	serviceManager := workspace.NewServiceManagerWithArchiver(logger, baseRoot, factory, archiverFactory, graphDB)
+	serviceManager := thinkspace.NewServiceManagerWithArchiver(logger, baseRoot, factory, archiverFactory, graphDB)
+	serviceManager.SetInspectorFactory(func(repoRoot string) workbench.Inspector {
+		return gitwb.NewGoGitInspector(repoRoot)
+	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
 	registry := config.NewRegistry()
@@ -145,7 +151,7 @@ func run(
 		supportedThinkStates = append(supportedThinkStates, thinkState)
 	}
 	sort.Strings(supportedThinkStates)
-	appConfig := workspace.AppConfig{
+	appConfig := thinkspace.AppConfig{
 		SupportedThinkStates: supportedThinkStates,
 	}
 

@@ -8,10 +8,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type TerminalUI struct {
@@ -39,13 +39,11 @@ func readLine(reader *bufio.Reader) (string, bool) {
 	return strings.TrimSpace(input), true
 }
 
-func (ui *TerminalUI) OnTextChunk(chunk workspace.NodeChunk) {
+func (ui *TerminalUI) OnTextChunk(chunk thinkspace.NodeChunk) {
 	fmt.Print(chunk.Text)
 }
 
 func (ui *TerminalUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
-	// The standard CLI relies on raw text streams for output
-	// and does not explicitly render structural graph nodes.
 }
 
 func (ui *TerminalUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
@@ -61,8 +59,8 @@ func (ui *TerminalUI) ConfirmTransition(targetThinkState string, reasoning strin
 	return lower == "" || lower == "y" || lower == "yes"
 }
 
-func (ui *TerminalUI) ReviewContext(turnContext session.TurnContext) session.ContextApprovalDecision {
-	return session.ContextApprovalDecision{
+func (ui *TerminalUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
+	return turn.ContextApprovalDecision{
 		Approved: true,
 	}
 }
@@ -117,6 +115,6 @@ func (ui *TerminalUI) ReviewCandidate(branch string) (bool, string) {
 	return accepted, reason
 }
 
-func (ui *TerminalUI) GetChunkChannel() chan<- workspace.NodeChunk {
+func (ui *TerminalUI) GetChunkChannel() chan<- thinkspace.NodeChunk {
 	return nil
 }

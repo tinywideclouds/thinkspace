@@ -12,16 +12,17 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type SystemEngine struct {
 	logger           *slog.Logger
 	session          *ChatSession
 	registry         *config.Registry
-	workspaceService *workspace.Service
+	workspaceService *thinkspace.Service
 	broadcaster      *topology.Broadcaster
 }
 
@@ -29,7 +30,7 @@ func NewSystemEngine(
 	logger *slog.Logger,
 	session *ChatSession,
 	registry *config.Registry,
-	workspaceService *workspace.Service,
+	workspaceService *thinkspace.Service,
 ) *SystemEngine {
 	return &SystemEngine{
 		logger:           logger,
@@ -40,7 +41,7 @@ func NewSystemEngine(
 	}
 }
 
-func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	sig, ok := signal.(*signals.SignalTransition)
 	if !ok {
 		return nil, fmt.Errorf("SystemEngine expected SignalTransition, got %T", signal)
@@ -50,7 +51,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	targetSpace, exists := e.registry.GetThinkState(targetThinkState)
 	if !exists {
 		if sink != nil {
-			sink.OnTextChunk(workspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
+			sink.OnTextChunk(thinkspace.NodeChunk{NodeID: turnID, Text: fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState)})
 		}
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}

@@ -10,8 +10,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 type ContextStage int
@@ -50,9 +50,9 @@ type ContextApprovalDecision struct {
 
 // EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
 type EventSink interface {
-	OnTextChunk(chunk workspace.NodeChunk)
+	OnTextChunk(chunk thinkspace.NodeChunk)
 	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
-	GetChunkChannel() chan<- workspace.NodeChunk
+	GetChunkChannel() chan<- thinkspace.NodeChunk
 }
 
 // Gatekeeper controls blocking human-in-the-loop or policy-driven checkpoints during turn execution.
@@ -63,8 +63,20 @@ type Gatekeeper interface {
 	ReviewCandidate(branch string) (accepted bool, reason string)
 }
 
+// PlanReviewGatekeeper is optionally implemented by a Gatekeeper to support interactive
+// tuning of an EpicGraphPlan (adjusting agent counts, pinned gates, or instructions).
+type PlanReviewGatekeeper interface {
+	ReviewEpicPlan(plan *flows.EpicGraphPlan) (approved bool, tunedPlan *flows.EpicGraphPlan, reason string)
+}
+
+// NodeRecoveryGatekeeper is optionally implemented by a Gatekeeper to resolve stalled or
+// failed work packages in an EpicFlow without invalidating completed waves.
+type NodeRecoveryGatekeeper interface {
+	RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision
+}
+
 type ContextReviewPolicy interface {
-	ShouldReview(policy workspace.ReviewPolicySettings, turnContext TurnContext) bool
+	ShouldReview(policy thinkspace.ReviewPolicySettings, turnContext TurnContext) bool
 }
 
 // SessionState exposes minimal read/eviction hooks on an active session without coupling steps to ChatSession.
@@ -72,6 +84,7 @@ type SessionState interface {
 	ActiveThinkState() string
 	DigestionHorizon() uuid.UUID
 	ActiveBranch() string
+	AllowAgentEpic() bool
 	WrapPolicyGatekeeper(gatekeeper Gatekeeper) Gatekeeper
 	EvictSubGraph(branch string)
 }
@@ -109,7 +122,7 @@ type streamMultiplexer struct {
 	streamTextChunks bool
 }
 
-func (m *streamMultiplexer) OnTextChunk(chunk workspace.NodeChunk) {
+func (m *streamMultiplexer) OnTextChunk(chunk thinkspace.NodeChunk) {
 	m.buffer.WriteString(chunk.Text)
 	if m.streamTextChunks && m.sink != nil {
 		m.sink.OnTextChunk(chunk)
@@ -122,7 +135,7 @@ func (m *streamMultiplexer) StreamGraphEvent(address *thinkgraph.ChatAddress, no
 	}
 }
 
-func (m *streamMultiplexer) GetChunkChannel() chan<- workspace.NodeChunk {
+func (m *streamMultiplexer) GetChunkChannel() chan<- thinkspace.NodeChunk {
 	if m.sink != nil {
 		return m.sink.GetChunkChannel()
 	}

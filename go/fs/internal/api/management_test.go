@@ -17,15 +17,16 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager) {
+func setupManagementAPI(t *testing.T) (*http.ServeMux, *thinkspace.ServiceManager) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	baseRoot := t.TempDir()
 
-	factory := func(repoRoot string) workspace.ChatVersioner { return nil }
+	factory := func(repoRoot string) workbench.Versioner { return nil }
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
 	graphDB, err := db.NewBadgerGraph(opts)
@@ -34,13 +35,13 @@ func setupManagementAPI(t *testing.T) (*http.ServeMux, *workspace.ServiceManager
 	}
 	t.Cleanup(func() { _ = graphDB.Close() })
 
-	manager := workspace.NewServiceManager(logger, baseRoot, factory, graphDB)
+	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, graphDB)
 	manager.SetRepoCloner(func(ctx context.Context, repoURL string, branch string, destDir string) error {
 		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
 	})
 
 	registry := config.NewRegistry()
-	appCfg := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
+	appCfg := thinkspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
 	mux := http.NewServeMux()
@@ -60,7 +61,7 @@ func TestManagementAPI_GetConfig(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rr.Code)
 	}
 
-	var cfg workspace.AppConfig
+	var cfg thinkspace.AppConfig
 	if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
@@ -83,8 +84,8 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 	registry := config.NewRegistry()
 	_ = registry.LoadDirectory(configsDir)
 
-	manager := workspace.NewServiceManager(logger, baseRoot, func(string) workspace.ChatVersioner { return nil }, nil)
-	appCfg := workspace.AppConfig{SupportedThinkStates: []string{"golang"}}
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, nil)
+	appCfg := thinkspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
 	mux := http.NewServeMux()
@@ -92,7 +93,7 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 
 	opSpace := "sandbox-operational"
 	_ = os.MkdirAll(filepath.Join(baseRoot, opSpace), 0755)
-	_ = manager.UpdateSpaceState(opSpace, func(s *workspace.SpaceState) { s.ThinkState = "golang" })
+	_ = manager.UpdateSpaceState(opSpace, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
 
 	unconfigSpace := "sandbox-unconfigured"
 	_ = os.MkdirAll(filepath.Join(baseRoot, unconfigSpace), 0755)
@@ -145,7 +146,7 @@ func TestManagementAPI_MountAndListRepos(t *testing.T) {
 		t.Fatalf("expected 200 OK, got %d", listRR.Code)
 	}
 
-	var repos []workspace.RepoMount
+	var repos []workbench.RepoMount
 	if err := json.NewDecoder(listRR.Body).Decode(&repos); err != nil {
 		t.Fatalf("failed decoding repos: %v", err)
 	}
@@ -168,7 +169,6 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 		t.Fatalf("expected 201 Created, got %d", rr.Code)
 	}
 
-	// Empty-body POST creates a default-named chat cleanly
 	emptyReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/chats", nil)
 	emptyRR := httptest.NewRecorder()
 	mux.ServeHTTP(emptyRR, emptyReq)
@@ -271,7 +271,7 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 			t.Fatalf("CreateChat failed: %v", err)
 		}
 		gID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
-		if err := manager.UpdateChatMeta(spaceID, meta.ID, func(m *workspace.ChatMeta) {
+		if err := manager.UpdateChatMeta(spaceID, meta.ID, func(m *thinkspace.ChatMeta) {
 			m.BranchGraphIDs = map[string]string{thinkgraph.MainSubGraphName: gID.String()}
 		}); err != nil {
 			t.Fatalf("UpdateChatMeta failed: %v", err)
@@ -311,7 +311,6 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 	spaceID := "sandbox"
 	chatID := "chat-mut"
 
-	// 1. Create and list SpaceContext
 	ctxReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/chats/"+chatID+"/contexts", bytes.NewBufferString(`{"content":"Use Go 1.24","tags":["go"]}`))
 	ctxRR := httptest.NewRecorder()
 	mux.ServeHTTP(ctxRR, ctxReq)
@@ -326,7 +325,6 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 		t.Fatalf("expected 200 OK for GET contexts, got %d", getCtxRR.Code)
 	}
 
-	// 2. Query Lenses by tag
 	lensReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/lenses/go", nil)
 	lensRR := httptest.NewRecorder()
 	mux.ServeHTTP(lensRR, lensReq)
@@ -341,7 +339,6 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 		t.Errorf("unexpected lens result: %+v", lensResult)
 	}
 
-	// 3. Tombstone, Restore, and Update event mutations
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName}}
 	ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Original prompt")
 	if err := manager.GraphRepository().AppendNode(ctx, chat, thinkgraph.Node{Event: ev}); err != nil {

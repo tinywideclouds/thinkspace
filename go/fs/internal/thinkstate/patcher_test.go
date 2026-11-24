@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type stubFileWorkspace struct {
@@ -27,7 +27,7 @@ type stubPatcher struct {
 }
 
 func (p *stubPatcher) SystemInstructions() string { return p.instructions }
-func (p *stubPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *stubPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	return fs.WriteFile(ctx, "src/main.go", []byte(llmOutput))
 }
 
@@ -56,7 +56,7 @@ func TestWorkerConfig_PatcherSpecForModel(t *testing.T) {
 
 func TestPatcherRegistryAndPostProcessHook(t *testing.T) {
 	reg := thinkstate.NewPatcherRegistry()
-	reg.Register("stub_fmt", func(instructions string) workspace.Patcher {
+	reg.Register("stub_fmt", func(instructions string) workbench.Patcher {
 		return &stubPatcher{instructions: instructions}
 	})
 
@@ -65,7 +65,7 @@ func TestPatcherRegistryAndPostProcessHook(t *testing.T) {
 		t.Fatalf("expected PatcherRegistry to build registered format")
 	}
 
-	wrapped := thinkstate.WrapPatcherWithHook(base, func(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) []byte {
+	wrapped := thinkstate.WrapPatcherWithHook(base, func(ctx context.Context, fs workbench.FileWorkspace, cleanPath string, data []byte) []byte {
 		if strings.HasSuffix(cleanPath, ".go") {
 			return append([]byte("// formatted\n"), data...)
 		}

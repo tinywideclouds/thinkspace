@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 const (
@@ -14,8 +14,8 @@ const (
 	PatchFormatSearchReplace = "search_replace"
 )
 
-// PatcherFactory constructs a workspace.Patcher from formatting instructions.
-type PatcherFactory func(instructions string) workspace.Patcher
+// PatcherFactory constructs a workbench.Patcher from formatting instructions.
+type PatcherFactory func(instructions string) workbench.Patcher
 
 // PatcherRegistry stores pluggable LLM edit grammars (e.g. ast_json, search_replace, unified_diff)
 // so new patch formats can be swapped in without modifying session orchestration.
@@ -40,7 +40,7 @@ func (r *PatcherRegistry) Register(format string, factory PatcherFactory) {
 	r.factories[key] = factory
 }
 
-func (r *PatcherRegistry) Build(format string, instructions string) (workspace.Patcher, bool) {
+func (r *PatcherRegistry) Build(format string, instructions string) (workbench.Patcher, bool) {
 	key := strings.ToLower(strings.TrimSpace(format))
 	r.mu.RLock()
 	factory, ok := r.factories[key]
@@ -59,16 +59,16 @@ func DefaultPatcherRegistry() *PatcherRegistry {
 }
 
 // PostProcessHook transforms file bytes immediately before they are written to a FileWorkspace.
-type PostProcessHook func(ctx context.Context, fs workspace.FileWorkspace, cleanPath string, data []byte) []byte
+type PostProcessHook func(ctx context.Context, fs workbench.FileWorkspace, cleanPath string, data []byte) []byte
 
-// PostProcessedPatcher wraps any underlying workspace.Patcher with a domain-specific file
+// PostProcessedPatcher wraps any underlying workbench.Patcher with a domain-specific file
 // post-processor (such as goimports formatting) regardless of the LLM edit grammar used.
 type PostProcessedPatcher struct {
-	inner workspace.Patcher
+	inner workbench.Patcher
 	hook  PostProcessHook
 }
 
-func WrapPatcherWithHook(inner workspace.Patcher, hook PostProcessHook) workspace.Patcher {
+func WrapPatcherWithHook(inner workbench.Patcher, hook PostProcessHook) workbench.Patcher {
 	if inner == nil || hook == nil {
 		return inner
 	}
@@ -79,7 +79,7 @@ func (p *PostProcessedPatcher) SystemInstructions() string {
 	return p.inner.SystemInstructions()
 }
 
-func (p *PostProcessedPatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *PostProcessedPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	wrappedFS := &hookedFileWorkspace{
 		FileWorkspace: fs,
 		hook:          p.hook,
@@ -88,7 +88,7 @@ func (p *PostProcessedPatcher) Apply(ctx context.Context, fs workspace.FileWorks
 }
 
 type hookedFileWorkspace struct {
-	workspace.FileWorkspace
+	workbench.FileWorkspace
 	hook PostProcessHook
 }
 

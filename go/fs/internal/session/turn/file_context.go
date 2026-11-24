@@ -1,22 +1,25 @@
-package workspace
+package turn
 
 import (
 	"context"
 	"fmt"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// ReadFileContext reads requested target files from a FileReader and estimates token counts.
-// It fails fast and returns an error if any requested file path does not exist or cannot be read.
-func ReadFileContext(ctx context.Context, reader FileReader, targetFiles []string) ([]cognition.WorkbenchItem, error) {
+// ReadFileContexts reads requested target files from a workbench.FileReader and estimates token counts.
+// It fails fast and returns an error if any requested file path does not exist, escapes the workbench, or cannot be read.
+func ReadFileContexts(ctx context.Context, reader workbench.FileReader, targetFiles []string) ([]cognition.WorkbenchItem, error) {
 	if len(targetFiles) == 0 {
 		return nil, nil
+	}
+	if reader == nil {
+		return nil, fmt.Errorf("workbench file reader is nil")
 	}
 
 	items := make([]cognition.WorkbenchItem, 0, len(targetFiles))
 	for _, filePath := range targetFiles {
-		// Respect context cancellation across large file sets
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

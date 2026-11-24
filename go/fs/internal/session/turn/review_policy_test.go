@@ -9,7 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
@@ -19,13 +19,13 @@ func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		policy   workspace.ReviewPolicySettings
+		policy   thinkspace.ReviewPolicySettings
 		bundle   *cognition.ThinkBundle
 		expected bool
 	}{
 		{
 			name: "Review active, large persona excluded -> below threshold bypasses",
-			policy: workspace.ReviewPolicySettings{
+			policy: thinkspace.ReviewPolicySettings{
 				Active:         true,
 				MinTokens:      200,
 				IncludePersona: false,
@@ -42,7 +42,7 @@ func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
 		},
 		{
 			name: "Review active, large persona included -> exceeds threshold triggers review",
-			policy: workspace.ReviewPolicySettings{
+			policy: thinkspace.ReviewPolicySettings{
 				Active:         true,
 				MinTokens:      200,
 				IncludePersona: true,
@@ -59,7 +59,7 @@ func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
 		},
 		{
 			name: "Disabled globally overrides high dynamic token count",
-			policy: workspace.ReviewPolicySettings{
+			policy: thinkspace.ReviewPolicySettings{
 				Active:         false,
 				MinTokens:      10,
 				IncludePersona: false,
@@ -73,7 +73,7 @@ func TestTokenThresholdPolicy_ShouldReview(t *testing.T) {
 		},
 		{
 			name: "Review active, persona excluded, file tokens push over threshold",
-			policy: workspace.ReviewPolicySettings{
+			policy: thinkspace.ReviewPolicySettings{
 				Active:         true,
 				MinTokens:      150,
 				IncludePersona: false,

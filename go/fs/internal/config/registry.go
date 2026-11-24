@@ -73,6 +73,18 @@ func NewRegistry() *Registry {
 		}
 		return flows.NewPipelineFlow(slog.Default(), cfg, resolver), nil
 	}
+	r.flowFactories["epic"] = func(node yaml.Node, resolver flows.FlowResolver) (flows.Flow, error) {
+		var cfg flows.EpicConfig
+		if err := node.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("decoding epic flow config: %w", err)
+		}
+		if resolver != nil {
+			if subFlow, err := resolver("fanout"); err == nil && subFlow != nil {
+				cfg.SubFlow = subFlow
+			}
+		}
+		return flows.NewEpicFlow(slog.Default(), cfg), nil
+	}
 	return r
 }
 

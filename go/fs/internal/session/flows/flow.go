@@ -1,6 +1,10 @@
 package flows
 
-import "uuid"
+import (
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+)
 
 // FlowStrategy defines how candidate branches are processed after worker execution.
 type FlowStrategy string
@@ -56,7 +60,27 @@ const (
 	GateKindStrategy        GateKind = "strategy"
 	GateKindApproval        GateKind = "approval"
 	GateKindCandidateReview GateKind = "candidate_review"
+	GateKindPlanReview      GateKind = "plan_review"
+	GateKindNodeRecovery    GateKind = "node_recovery"
 )
+
+// RecoveryAction identifies how the user resolves stalled/failed nodes in an EpicFlow.
+type RecoveryAction string
+
+const (
+	RecoveryRetry       RecoveryAction = "retry"
+	RecoveryForceAccept RecoveryAction = "force_accept"
+	RecoveryReplan      RecoveryAction = "replan"
+	RecoverySkip        RecoveryAction = "skip"
+)
+
+// NodeRecoveryDecision captures the user's recovery choice at a GateKindNodeRecovery checkpoint.
+type NodeRecoveryDecision struct {
+	Action           RecoveryAction `json:"action"`
+	TargetPackageIDs []string       `json:"target_package_ids,omitempty"`
+	Guidance         string         `json:"guidance,omitempty"`
+	AgentCount       int            `json:"agent_count,omitempty"`
+}
 
 // CognitionSpec configures a single LLM execution step within a flow.
 type CognitionSpec struct {
@@ -73,10 +97,12 @@ type CognitionSpec struct {
 
 // GateSpec configures a checkpoint step within a flow.
 type GateSpec struct {
-	Kind         GateKind
-	Prompt       string
-	CandidateRef string
-	ParentNodeID uuid.UUID
+	Kind           GateKind
+	Prompt         string
+	CandidateRef   string
+	ParentNodeID   uuid.UUID
+	Plan           *EpicGraphPlan
+	FailedPackages []WorkPackage
 }
 
 // ResolutionSpec configures how candidate branches are accepted or rejected.
@@ -124,6 +150,8 @@ type StepOutcome struct {
 	AutoAccept   bool
 	Approved     *bool
 	Reason       string
+	TunedPlan    *EpicGraphPlan
+	Recovery     *NodeRecoveryDecision
 	Synthesized  *Candidate
 	Resolved     bool
 	Aborted      bool
@@ -131,39 +159,52 @@ type StepOutcome struct {
 
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
 type FlowState struct {
-	Prompt            string
-	InitialTasks      []SubAgentTask
-	Candidates        []Candidate
-	AgentRecords      []AgentRecord
-	UserStrategy      FlowStrategy
-	AutoAccept        bool
-	LastJoinNodeID    uuid.UUID
-	LastOptionsNodeID uuid.UUID
-	StepHistory       []StepResult
-	StepOutputs       map[string]StepResult
-	LastStep          *StepResult
-	PlanApproved      *bool
-	ApprovalReason    string
-	Synthesized       *Candidate
-	SynthesisDone     bool
-	ResolutionDone    bool
-	Aborted           bool
-	CompletedSteps    map[string]bool
+	Prompt               string
+	FlowOverride         string // Optional explicit flow name (e.g. "epic") bypassing Manager tool selection
+	InitialTasks         []SubAgentTask
+	Candidates           []Candidate
+	AgentRecords         []AgentRecord
+	UserStrategy         FlowStrategy
+	AutoAccept           bool
+	LastJoinNodeID       uuid.UUID
+	LastOptionsNodeID    uuid.UUID
+	StepHistory          []StepResult
+	StepOutputs          map[string]StepResult
+	LastStep             *StepResult
+	PlanApproved         *bool
+	ApprovalReason       string
+	Synthesized          *Candidate
+	SynthesisDone        bool
+	ResolutionDone       bool
+	Aborted              bool
+	CompletedSteps       map[string]bool
+	EpicPlan             *EpicGraphPlan
+	PlanNodeID           uuid.UUID
+	PlanParseAttempts    int
+	WaveIndex            int
+	ActivePackageIDs     []string
+	PendingWaveAcceptIDs []string
+	PendingGatePackageID string
+	RecoveryDecision     *NodeRecoveryDecision
+	FinalSignOffDone     bool
 }
 
 // FlowDirective is the command a Flow returns to direct FlowRunner.
 type FlowDirective struct {
-	StepID       string
-	Action       FlowAction
-	Summary      string
-	Tasks        []SubAgentTask
-	AutoAccept   bool
-	Cognition    *CognitionSpec
-	Gate         *GateSpec
-	Resolution   *ResolutionSpec
-	SubFlow      Flow
-	SubFlowState *FlowState
-	Error        error
+	StepID           string
+	Action           FlowAction
+	Summary          string
+	Tasks            []SubAgentTask
+	AutoAccept       bool
+	Cognition        *CognitionSpec
+	Gate             *GateSpec
+	Resolution       *ResolutionSpec
+	SubFlow          Flow
+	SubFlowState     *FlowState
+	SubGraphPrefix   thinkgraph.GraphPrefix // Optional subgraph prefix override (e.g., PrefixEpic -> epic-<uuid>)
+	Plan             *EpicGraphPlan         // Optional compiled or updated EpicGraphPlan to persist in FlowState
+	TargetPackageIDs []string               // Work package IDs dispatched in this directive
+	Error            error
 }
 
 // SubAgentTask defines a single isolated work unit for a sub-agent.
@@ -173,6 +214,7 @@ type SubAgentTask struct {
 	Instruction   string
 	TargetFiles   []string
 	RetryPrompt   string
+	ParentNodeIDs []uuid.UUID // Optional causal parent node IDs in the target subgraph
 }
 
 // FlowContext provides stable execution metadata to FlowRunner and StepExecutors.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 
 	"uuid"
@@ -17,19 +18,24 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
+
+// TurnOptions configures explicit turn-level orchestration overrides (such as /epic)[cite: 3].
+type TurnOptions struct {
+	FlowOverride string
+}
 
 type ChatSession struct {
 	mu      sync.RWMutex
 	SpaceID string
 	ChatID  string
-	Meta    workspace.ChatMeta
+	Meta    thinkspace.ChatMeta
 
 	logger             *slog.Logger
 	registry           *config.Registry
-	workspaceManager   *workspace.ServiceManager
-	workspaceService   *workspace.Service
+	workspaceManager   *thinkspace.ServiceManager
+	workspaceService   *thinkspace.Service
 	bundleAssembler    *turn.BundleAssembler
 	subGraphs          *SubGraphResolver
 	turnFactory        *TurnRunnerFactory
@@ -42,7 +48,7 @@ func NewChatSession(
 	ctx context.Context,
 	logger *slog.Logger,
 	registry *config.Registry,
-	workspaceManager *workspace.ServiceManager,
+	workspaceManager *thinkspace.ServiceManager,
 	modelClient llm.ModelClient,
 	fanOutFlow flows.Flow,
 	digestManager *DigestManager,
@@ -64,7 +70,7 @@ func NewChatSession(
 		} else {
 			meta.ActiveThinkState = "intake"
 		}
-		if err := workspaceManager.UpdateChatMeta(spaceID, chatID, func(m *workspace.ChatMeta) {
+		if err := workspaceManager.UpdateChatMeta(spaceID, chatID, func(m *thinkspace.ChatMeta) {
 			m.ActiveThinkState = meta.ActiveThinkState
 		}); err != nil {
 			return nil, fmt.Errorf("persisting initial chat think state: %w", err)
@@ -187,6 +193,21 @@ func (s *ChatSession) ActiveBranch() string {
 	return s.Meta.ActiveBranch
 }
 
+// AllowAgentEpic implements turn.SessionState, checking SpaceSettings.AllowAgentEpic[cite: 3].
+func (s *ChatSession) AllowAgentEpic() bool {
+	if s.workspaceManager == nil || s.SpaceID == "" {
+		return true
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("failed loading space settings for AllowAgentEpic; defaulting true", "space_id", s.SpaceID, "error", err)
+		}
+		return true
+	}
+	return settings.AllowAgentEpic
+}
+
 func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper turn.Gatekeeper) turn.Gatekeeper {
 	if gatekeeper == nil {
 		return nil
@@ -201,7 +222,7 @@ func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper turn.Gatekeeper) turn.Gate
 	return turn.NewPolicyGatekeeper(s.logger, s.workspaceManager, s.workspaceService, managerPolicy, workerPolicy, gatekeeper)
 }
 
-func (s *ChatSession) SetReviewPolicy(policy ContextReviewPolicy) {
+func (s *ChatSession) SetReviewPolicy(policy turn.ContextReviewPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if policy == nil {
@@ -210,7 +231,7 @@ func (s *ChatSession) SetReviewPolicy(policy ContextReviewPolicy) {
 	s.reviewPolicy = policy
 }
 
-func (s *ChatSession) SetWorkerReviewPolicy(policy ContextReviewPolicy) {
+func (s *ChatSession) SetWorkerReviewPolicy(policy turn.ContextReviewPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if policy == nil {
@@ -219,7 +240,7 @@ func (s *ChatSession) SetWorkerReviewPolicy(policy ContextReviewPolicy) {
 	s.workerReviewPolicy = policy
 }
 
-func (s *ChatSession) WorkerReviewPolicy() ContextReviewPolicy {
+func (s *ChatSession) WorkerReviewPolicy() turn.ContextReviewPolicy {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.workerReviewPolicy == nil {
@@ -276,13 +297,40 @@ func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, 
 	return graphData, err
 }
 
-func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink EventSink, gatekeeper Gatekeeper, emitter telemetry.Emitter) error {
+func parseSlashCommandOverride(promptText string, opts TurnOptions) (cleanPrompt string, effectiveOpts TurnOptions) {
+	effectiveOpts = opts
+	trimmed := strings.TrimSpace(promptText)
+	if effectiveOpts.FlowOverride == "" {
+		if trimmed == "/epic" {
+			effectiveOpts.FlowOverride = "epic"
+			return "", effectiveOpts
+		}
+		if strings.HasPrefix(trimmed, "/epic ") {
+			effectiveOpts.FlowOverride = "epic"
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/epic ")), effectiveOpts
+		}
+	}
+	return promptText, effectiveOpts
+}
+
+func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) error {
+	return s.RunTurnWithOptions(ctx, promptText, TurnOptions{}, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string, opts TurnOptions, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) error {
 	address, err := s.subGraphs.ResolveBranch(s.ActiveBranch())
 	if err != nil {
 		return fmt.Errorf("resolving active address for turn: %w", err)
 	}
 
-	if err := s.workspaceService.AppendUserPrompt(ctx, address, promptText); err != nil {
+	cleanPrompt, effectiveOpts := parseSlashCommandOverride(promptText, opts)
+
+	persistedPrompt := promptText
+	if strings.TrimSpace(persistedPrompt) == "" && effectiveOpts.FlowOverride != "" {
+		persistedPrompt = "/" + effectiveOpts.FlowOverride
+	}
+
+	if err := s.workspaceService.AppendUserPrompt(ctx, address, persistedPrompt); err != nil {
 		if s.logger != nil {
 			s.logger.ErrorContext(ctx, "failed appending user prompt to ledger", "chat_id", s.ChatID, "error", err)
 		}
@@ -306,23 +354,35 @@ func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink Event
 	effectiveGatekeeper := s.WrapPolicyGatekeeper(gatekeeper)
 	turnID := uuid.NewV7()
 
+	var flowResolver flows.FlowResolver
+	if s.registry != nil {
+		flowResolver = s.registry.ResolveFlow
+	}
+
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
-		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow())
+		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow(), flowResolver)
 		runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
+		summary := cleanPrompt
+		if summary == "" {
+			summary = persistedPrompt
+		}
 		execCtx := &flows.ExecutionContext{
 			ParentAddress: address,
 			TurnID:        turnID,
 			CatalystID:    catalystID,
 			FlowContext: flows.FlowContext{
 				SpaceID:     s.SpaceID,
-				FlowSummary: promptText,
+				FlowSummary: summary,
 			},
 			Emitter:       emitter,
 			EmitLifecycle: false,
 		}
 
-		res, runErr := runner.Run(ctx, convFlow, execCtx, flows.FlowState{Prompt: promptText})
+		res, runErr := runner.Run(ctx, convFlow, execCtx, flows.FlowState{
+			Prompt:       cleanPrompt,
+			FlowOverride: effectiveOpts.FlowOverride,
+		})
 		if runErr != nil {
 			return runErr
 		}
@@ -354,7 +414,7 @@ func (s *ChatSession) flushMetaLocked() error {
 		branchGraphIDs[k] = v
 	}
 
-	return s.workspaceManager.UpdateChatMeta(s.SpaceID, s.ChatID, func(m *workspace.ChatMeta) {
+	return s.workspaceManager.UpdateChatMeta(s.SpaceID, s.ChatID, func(m *thinkspace.ChatMeta) {
 		m.ActiveThinkState = activeThinkState
 		m.InitializedThinkStates = initializedThinkStates
 		m.DigestionHorizon = digestionHorizon

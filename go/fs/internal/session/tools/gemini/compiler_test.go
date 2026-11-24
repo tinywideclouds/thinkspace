@@ -12,7 +12,6 @@ import (
 )
 
 func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
-	// Provide a config that aggressively attempts to override descriptions
 	cfg := thinkstate.Config{
 		Roles: thinkstate.RolesConfig{
 			Manager: thinkstate.ManagerConfig{
@@ -22,6 +21,9 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 						IntentionDescription:    "Custom Intention",
 						AssignedTagsDescription: "Custom Tags",
 						InstructionDescription:  "Custom Instruction",
+					},
+					ProposeEpic: thinkstate.ToolProposeEpicConfig{
+						Description: "Custom Epic",
 					},
 					QueryLens: thinkstate.ToolQueryLensConfig{
 						Description: "Custom Query",
@@ -36,21 +38,21 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 
 	transitionTool := tools.NewTransitionThinkStateTool([]string{"golang", "concept"})
 	proposeTool := tools.NewProposeChangeTool()
+	epicTool := tools.NewProposeEpicTool()
 	queryTool := tools.NewQueryLensTool(nil)
 	digestTool := tools.NewCreateDigestTool(nil)
 
-	genaiTools := gemini.CompileCoreTools(transitionTool, proposeTool, queryTool, digestTool, cfg)
+	genaiTools := gemini.CompileCoreToolsWithEpic(transitionTool, proposeTool, epicTool, queryTool, digestTool, cfg)
 
 	if len(genaiTools) != 1 {
 		t.Fatalf("Expected 1 GenAI Tool object, got %d", len(genaiTools))
 	}
 
 	decls := genaiTools[0].FunctionDeclarations
-	if len(decls) != 4 {
-		t.Fatalf("Expected 4 function declarations, got %d", len(decls))
+	if len(decls) != 5 {
+		t.Fatalf("Expected 5 function declarations, got %d", len(decls))
 	}
 
-	// 1. Check Transition
 	transitionDecl := decls[0]
 	if transitionDecl.Name != "transition_workspace" {
 		t.Errorf("Expected 'transition_workspace', got %s", transitionDecl.Name)
@@ -63,7 +65,6 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 		t.Errorf("Enum injection failed for transition tool")
 	}
 
-	// 2. Check ProposeChange
 	proposeDecl := decls[1]
 	if proposeDecl.Description != "Custom Propose" {
 		t.Errorf("YAML config failed to override ProposeChange description")
@@ -93,14 +94,17 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 		t.Errorf("Schema lock failed: expected string type for instruction")
 	}
 
-	// 3. Check QueryLens
-	queryDecl := decls[2]
+	epicDecl := decls[2]
+	if epicDecl.Name != "propose_epic" || epicDecl.Description != "Custom Epic" {
+		t.Errorf("unexpected ProposeEpic declaration: name=%q desc=%q", epicDecl.Name, epicDecl.Description)
+	}
+
+	queryDecl := decls[3]
 	if queryDecl.Description != "Custom Query" {
 		t.Errorf("YAML config failed to override QueryLens description")
 	}
 
-	// 4. Check CreateDigest
-	digestDecl := decls[3]
+	digestDecl := decls[4]
 	if digestDecl.Description != "Custom Digest" {
 		t.Errorf("YAML config failed to override CreateDigest description")
 	}

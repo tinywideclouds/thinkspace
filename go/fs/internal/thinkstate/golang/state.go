@@ -12,7 +12,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // Options holds Go-specific settings extracted from thinkstate.Config.Options.
@@ -62,11 +62,11 @@ func (s *ThinkState) Mapbook() thinkstate.Mapbook {
 	return NewMapbook()
 }
 
-func (s *ThinkState) Patcher() workspace.Patcher {
+func (s *ThinkState) Patcher() workbench.Patcher {
 	return s.PatcherForModel(s.config.Roles.Worker.Model)
 }
 
-func (s *ThinkState) PatcherForModel(workerModel string) workspace.Patcher {
+func (s *ThinkState) PatcherForModel(workerModel string) workbench.Patcher {
 	format, instructions := s.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatASTJSON)
 	base, ok := thinkstate.DefaultPatcherRegistry().Build(format, instructions)
 	if !ok {

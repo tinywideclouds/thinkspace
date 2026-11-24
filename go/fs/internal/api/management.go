@@ -14,16 +14,17 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type ManagementAPI struct {
 	registry *config.Registry
-	manager  *workspace.ServiceManager
-	appCfg   workspace.AppConfig
+	manager  *thinkspace.ServiceManager
+	appCfg   thinkspace.AppConfig
 }
 
-func NewManagementAPI(registry *config.Registry, manager *workspace.ServiceManager, appCfg workspace.AppConfig) *ManagementAPI {
+func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceManager, appCfg thinkspace.AppConfig) *ManagementAPI {
 	return &ManagementAPI{
 		registry: registry,
 		manager:  manager,
@@ -126,7 +127,7 @@ func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var mount workspace.RepoMount
+	var mount workbench.RepoMount
 	if err := json.NewDecoder(r.Body).Decode(&mount); err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return

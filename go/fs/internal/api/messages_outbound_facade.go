@@ -6,11 +6,11 @@ import (
 	"time"
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func MarshalSyncHistory(recentEvents []thinkgraph.Node, digests []thinkgraph.DigestMeta, focus thinkgraph.AttentionFocus, nextCursor string, hasMore bool, address ProjectionCoordinate) ([]byte, error) {
@@ -115,7 +115,7 @@ func MarshalAvailableSpaces(spaces []SpaceState) ([]byte, error) {
 	return protoMarshaler.Marshal(event)
 }
 
-func MarshalChatStream(chunk workspace.NodeChunk) ([]byte, error) {
+func MarshalChatStream(chunk thinkspace.NodeChunk) ([]byte, error) {
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_ChatStream{
 			ChatStream: &pb.ChatStream{
@@ -176,18 +176,18 @@ func MarshalRequestTransition(targetThinkState string, reasoning string) ([]byte
 	return protoMarshaler.Marshal(event)
 }
 
-func marshalContextStage(stage session.ContextStage) pb.ContextStage {
+func marshalContextStage(stage turn.ContextStage) pb.ContextStage {
 	switch stage {
-	case session.ContextStageManager:
+	case turn.ContextStageManager:
 		return pb.ContextStage_CONTEXT_STAGE_MANAGER
-	case session.ContextStageWorker:
+	case turn.ContextStageWorker:
 		return pb.ContextStage_CONTEXT_STAGE_WORKER
 	default:
 		return pb.ContextStage_CONTEXT_STAGE_UNSPECIFIED
 	}
 }
 
-func MarshalPreviewContext(ctxData session.TurnContext) ([]byte, error) {
+func MarshalPreviewContext(ctxData turn.TurnContext) ([]byte, error) {
 	var fileContexts []*pb.FileContextMetaData
 	for _, fc := range ctxData.FileContexts {
 		fileContexts = append(fileContexts, &pb.FileContextMetaData{

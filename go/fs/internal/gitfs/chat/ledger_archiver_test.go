@@ -1,4 +1,4 @@
-package gitfs_test
+package chat_test
 
 import (
 	"context"
@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs/chat"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-type ArchiverFactory func(chatsRoot string) workspace.LedgerArchiver
+type ArchiverFactory func(chatsRoot string) thinkspace.LedgerArchiver
 
 func TestLedgerArchivers(t *testing.T) {
 	archivers := map[string]ArchiverFactory{
-		"GoGitLedgerArchiver":  func(dir string) workspace.LedgerArchiver { return gitfs.NewGoGitLedgerArchiver(dir) },
-		"GoExecLedgerArchiver": func(dir string) workspace.LedgerArchiver { return gitfs.NewGoExecLedgerArchiver(dir) },
+		"GoGitLedgerArchiver":  func(dir string) thinkspace.LedgerArchiver { return chat.NewGoGitLedgerArchiver(dir) },
+		"GoExecLedgerArchiver": func(dir string) thinkspace.LedgerArchiver { return chat.NewGoExecLedgerArchiver(dir) },
 	}
 
 	for name, factory := range archivers {

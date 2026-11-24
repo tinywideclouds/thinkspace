@@ -9,7 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // TurnRunnerFactory resolves the active ThinkState's delegation flow and constructs
@@ -18,7 +18,7 @@ type TurnRunnerFactory struct {
 	logger           *slog.Logger
 	session          turn.SessionState
 	registry         *config.Registry
-	workspaceService *workspace.Service
+	workspaceService *thinkspace.Service
 	bundleAssembler  *turn.BundleAssembler
 	turnExecutor     *turn.TurnExecutor
 	digestCommitter  turn.DigestCommitter
@@ -30,7 +30,7 @@ func NewTurnRunnerFactory(
 	logger *slog.Logger,
 	session turn.SessionState,
 	registry *config.Registry,
-	workspaceService *workspace.Service,
+	workspaceService *thinkspace.Service,
 	bundleAssembler *turn.BundleAssembler,
 	turnExecutor *turn.TurnExecutor,
 	digestCommitter turn.DigestCommitter,
@@ -118,7 +118,7 @@ func (f *TurnRunnerFactory) NewRunner(
 	gateStep := turn.NewGateStep(flows.ActionGate, f.session, tracker, diamond, sink, gatekeeper)
 	strategyGateStep := turn.NewGateStep(flows.ActionRequestStrategy, f.session, tracker, diamond, sink, gatekeeper)
 	manualReviewGateStep := turn.NewGateStep(flows.ActionManualReview, f.session, tracker, diamond, sink, gatekeeper)
-	resolutionStep := turn.NewResolutionStep(tracker)
+	resolutionStep := turn.NewResolutionStepWithService(tracker, f.workspaceService)
 	synthesisStep := turn.NewSynthesisStep(
 		f.logger,
 		f.registry,

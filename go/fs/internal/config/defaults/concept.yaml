@@ -36,6 +36,13 @@ concept:
           context_digest_description: "A grounding summary of the overarching topic."
           instruction_description: "Explicit instructions for the sub-agents detailing exactly what to write."
           target_files_description: "Optional array of existing file paths from the Mapbook Directory Tree whose full contents sub-agents need to read or update. Consider whether existing documents provide necessary context or conventions. Do not include brand-new files that do not exist yet."
+
+        propose_epic:
+          description: "Initiate a multi-wave Epic workflow for multi-document specifications or design suites. Delegates DAG compilation to the planner role for user approval before execution."
+          goal_description: "A clear, user-facing statement of the overarching documentation or architecture objective."
+          assigned_tags_description: "An array of explicit conceptual tags classifying this epic in the knowledge graph."
+          invariants_description: "Structural rules, taxonomy conventions, and cross-document invariants that every wave must preserve."
+          scope_files_description: "Optional array of existing markdown paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
         
         query_lens:
           description: "Query the workspace history for deep context on a specific conceptual tag."

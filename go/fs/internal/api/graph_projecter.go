@@ -8,7 +8,7 @@ import (
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func mapFlowStatus(domainStatus flows.FlowStatus) pb.FlowStatus {
@@ -54,8 +54,8 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 					Text: n.Content,
 				},
 			}
-		case workspace.EventCandidateResolution:
-			var payload workspace.CandidateResolution
+		case thinkspace.EventCandidateResolution:
+			var payload thinkspace.CandidateResolution
 			if err := json.Unmarshal(n.Data, &payload); err != nil {
 				slog.Warn("skipping candidate_resolution node with invalid payload", "node_id", n.ID, "error", err)
 				continue

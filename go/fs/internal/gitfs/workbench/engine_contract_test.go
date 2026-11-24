@@ -1,4 +1,4 @@
-package gitfs_test
+package workbench_test
 
 import (
 	"context"
@@ -12,11 +12,11 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
+	wb "github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type EngineFactory func(dir string, sharedCodebase bool) workspace.ChatVersioner
+type EngineFactory func(dir string, sharedCodebase bool) wb.Versioner
 
 func getGitBranch(t *testing.T, dir string) string {
 	t.Helper()
@@ -29,35 +29,42 @@ func getGitBranch(t *testing.T, dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func setupTestEnvironment(t *testing.T, factory EngineFactory, sharedCodebase bool) (context.Context, string, workspace.ChatVersioner, string, string) {
+func setupTestEnvironment(t *testing.T, factory EngineFactory, sharedCodebase bool) (context.Context, string, wb.Versioner, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	mainDir := t.TempDir()
 	engine := factory(mainDir, sharedCodebase)
 
-	threadID := "test-thread"
+	baseBranch := "main"
 	candidateID := "test-candidate"
 
-	if err := engine.InitChat(ctx, threadID); err != nil {
-		t.Fatalf("InitChat failed: %v", err)
+	if err := engine.InitWorkbench(ctx, baseBranch); err != nil {
+		t.Fatalf("InitWorkbench failed: %v", err)
+	}
+	if gotBranch := getGitBranch(t, mainDir); gotBranch != baseBranch {
+		t.Fatalf("expected initial workbench branch %q, got %q", baseBranch, gotBranch)
 	}
 
-	return ctx, mainDir, engine, threadID, candidateID
+	return ctx, mainDir, engine, baseBranch, candidateID
 }
 
-func TestChatEngines(t *testing.T) {
+func TestWorkbenchEngines(t *testing.T) {
 	engines := map[string]EngineFactory{
-		"GoGitEngine":  func(dir string, shared bool) workspace.ChatVersioner { return gitfs.NewGoGitEngine(dir, shared) },
-		"GoExecEngine": func(dir string, shared bool) workspace.ChatVersioner { return gitfs.NewGoExecEngine(dir, shared) },
+		"GoGitEngine": func(dir string, shared bool) wb.Versioner {
+			return workbench.NewGoGitEngine(dir, shared)
+		},
+		"GoExecEngine": func(dir string, shared bool) wb.Versioner {
+			return workbench.NewGoExecEngine(dir, shared)
+		},
 	}
 
 	for name, factory := range engines {
 		t.Run(name, func(t *testing.T) {
-			t.Run("ReadCandidateDiff", func(t *testing.T) { testReadCandidateDiff(t, factory, false) })
-			t.Run("ReadCandidateDiff_AfterResolution", func(t *testing.T) { testReadCandidateDiffAfterResolution(t, factory, false) })
-			t.Run("Lifecycle_Reject", func(t *testing.T) { testAgentSandboxLifecycleReject(t, factory, false) })
-			t.Run("Lifecycle_Accept", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, false) })
+			t.Run("ReadCandidateDiff", func(t *testing.T) { testReadCandidateDiff(t, factory, true) })
+			t.Run("ReadCandidateDiff_AfterResolution", func(t *testing.T) { testReadCandidateDiffAfterResolution(t, factory, true) })
+			t.Run("Lifecycle_Reject", func(t *testing.T) { testAgentSandboxLifecycleReject(t, factory, true) })
 			t.Run("Lifecycle_Accept_SharedCodebase", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, true) })
+			t.Run("Lifecycle_Accept_ScopedBranch", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, false) })
 			t.Run("Sandbox_PathContainmentAndValidation", func(t *testing.T) { testSandboxPathContainmentAndValidation(t, factory) })
 			t.Run("Sandbox_ConcurrentSpawnAndTearDown", func(t *testing.T) { testConcurrentSpawnAndTearDown(t, factory) })
 		})
@@ -65,9 +72,9 @@ func TestChatEngines(t *testing.T) {
 }
 
 func testReadCandidateDiff(t *testing.T, factory EngineFactory, sharedCodebase bool) {
-	ctx, _, engine, threadID, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
+	ctx, _, engine, baseBranch, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
 
-	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
+	sandbox, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
@@ -77,8 +84,7 @@ func testReadCandidateDiff(t *testing.T, factory EngineFactory, sharedCodebase b
 		}
 	}()
 
-	testFilePath := filepath.Join("chats", threadID, "docs", "feature.go")
-	if err := sandbox.WriteFile(ctx, testFilePath, []byte("package feature\n\nfunc Run() {}\n")); err != nil {
+	if err := sandbox.WriteFile(ctx, "docs/feature.go", []byte("package feature\n\nfunc Run() {}\n")); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
@@ -90,7 +96,7 @@ func testReadCandidateDiff(t *testing.T, factory EngineFactory, sharedCodebase b
 		t.Fatalf("DeliverForReview failed: %v", err)
 	}
 
-	diffStr, err := engine.ReadCandidateDiff(ctx, threadID, candidateID)
+	diffStr, err := engine.ReadCandidateDiff(ctx, baseBranch, candidateID)
 	if err != nil {
 		t.Fatalf("ReadCandidateDiff failed: %v", err)
 	}
@@ -99,20 +105,20 @@ func testReadCandidateDiff(t *testing.T, factory EngineFactory, sharedCodebase b
 		t.Errorf("Diff did not contain expected added text. Got:\n%s", diffStr)
 	}
 
-	if _, missingErr := engine.ReadCandidateDiff(ctx, threadID, "non-existent-candidate"); missingErr == nil {
+	if _, missingErr := engine.ReadCandidateDiff(ctx, baseBranch, "non-existent-candidate"); missingErr == nil {
 		t.Errorf("expected error when reading diff for non-existent candidate")
 	}
 }
 
 func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, sharedCodebase bool) {
-	ctx, _, engine, threadID, _ := setupTestEnvironment(t, factory, sharedCodebase)
+	ctx, _, engine, baseBranch, _ := setupTestEnvironment(t, factory, sharedCodebase)
 
 	rejectedID := "cand-rejected-diff"
-	sb1, err := engine.SpawnCandidateSandbox(ctx, threadID, rejectedID)
+	sb1, err := engine.SpawnCandidateSandbox(ctx, baseBranch, rejectedID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
-	if err := sb1.WriteFile(ctx, filepath.Join("chats", threadID, "docs", "rejected.go"), []byte("package rejected\n\nfunc RejectedFn() {}\n")); err != nil {
+	if err := sb1.WriteFile(ctx, "docs/rejected.go", []byte("package rejected\n\nfunc RejectedFn() {}\n")); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 	if err := sb1.ApplyDraft(ctx, "feat: rejected"); err != nil {
@@ -125,11 +131,11 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 		t.Fatalf("TearDown failed: %v", err)
 	}
 
-	if err := engine.Reject(ctx, threadID, rejectedID, "superseded"); err != nil {
+	if err := engine.Reject(ctx, baseBranch, rejectedID, "superseded"); err != nil {
 		t.Fatalf("Reject failed: %v", err)
 	}
 
-	rejectedDiff, err := engine.ReadCandidateDiff(ctx, threadID, rejectedID)
+	rejectedDiff, err := engine.ReadCandidateDiff(ctx, baseBranch, rejectedID)
 	if err != nil {
 		t.Fatalf("ReadCandidateDiff after Reject failed: %v", err)
 	}
@@ -138,11 +144,11 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 	}
 
 	acceptedID := "cand-accepted-diff"
-	sb2, err := engine.SpawnCandidateSandbox(ctx, threadID, acceptedID)
+	sb2, err := engine.SpawnCandidateSandbox(ctx, baseBranch, acceptedID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
-	if err := sb2.WriteFile(ctx, filepath.Join("chats", threadID, "docs", "accepted.go"), []byte("package accepted\n\nfunc AcceptedFn() {}\n")); err != nil {
+	if err := sb2.WriteFile(ctx, "docs/accepted.go", []byte("package accepted\n\nfunc AcceptedFn() {}\n")); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 	if err := sb2.ApplyDraft(ctx, "feat: accepted"); err != nil {
@@ -155,11 +161,11 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 		t.Fatalf("TearDown failed: %v", err)
 	}
 
-	if err := engine.Accept(ctx, threadID, acceptedID, "ship it"); err != nil {
+	if err := engine.Accept(ctx, baseBranch, acceptedID, "ship it"); err != nil {
 		t.Fatalf("Accept failed: %v", err)
 	}
 
-	acceptedDiff, err := engine.ReadCandidateDiff(ctx, threadID, acceptedID)
+	acceptedDiff, err := engine.ReadCandidateDiff(ctx, baseBranch, acceptedID)
 	if err != nil {
 		t.Fatalf("ReadCandidateDiff after Accept failed: %v", err)
 	}
@@ -169,15 +175,14 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 }
 
 func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, sharedCodebase bool) {
-	ctx, mainDir, engine, threadID, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
+	ctx, mainDir, engine, baseBranch, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
 
-	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
+	sandbox, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
 
-	authPath := filepath.Join("chats", threadID, "docs", "auth.go")
-	if err := sandbox.WriteFile(ctx, authPath, []byte("package auth\n")); err != nil {
+	if err := sandbox.WriteFile(ctx, "docs/auth.go", []byte("package auth\n")); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 	if err := sandbox.ApplyDraft(ctx, "feat: implement auth"); err != nil {
@@ -190,21 +195,21 @@ func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, shared
 		t.Fatalf("TearDown failed: %v", err)
 	}
 
-	if err := engine.PreviewCandidate(ctx, threadID, candidateID); err != nil {
+	if err := engine.PreviewCandidate(ctx, baseBranch, candidateID); err != nil {
 		t.Fatalf("PreviewCandidate failed: %v", err)
 	}
 
 	reason := "CLI manual rejection due to security flaw"
-	if err := engine.Reject(ctx, threadID, candidateID, reason); err != nil {
+	if err := engine.Reject(ctx, baseBranch, candidateID, reason); err != nil {
 		t.Fatalf("Reject failed: %v", err)
 	}
 	// Verify Reject is idempotent when called a second time during scope finalization
-	if err := engine.Reject(ctx, threadID, candidateID, reason); err != nil {
+	if err := engine.Reject(ctx, baseBranch, candidateID, reason); err != nil {
 		t.Fatalf("Duplicate Reject failed: %v", err)
 	}
 
-	if expected := "chat/" + threadID; getGitBranch(t, mainDir) != expected {
-		t.Errorf("Expected branch %s, got %s", expected, getGitBranch(t, mainDir))
+	if getGitBranch(t, mainDir) != baseBranch {
+		t.Errorf("Expected branch %s, got %s", baseBranch, getGitBranch(t, mainDir))
 	}
 
 	repo, err := git.PlainOpen(mainDir)
@@ -227,15 +232,14 @@ func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, shared
 }
 
 func testAgentSandboxLifecycleAccept(t *testing.T, factory EngineFactory, sharedCodebase bool) {
-	ctx, mainDir, engine, threadID, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
+	ctx, mainDir, engine, baseBranch, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
 
-	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
+	sandbox, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
 
-	apiPath := filepath.Join("chats", threadID, "docs", "api.go")
-	if err := sandbox.WriteFile(ctx, apiPath, []byte("package api\n")); err != nil {
+	if err := sandbox.WriteFile(ctx, "docs/api.go", []byte("package api\n")); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 	if err := sandbox.ApplyDraft(ctx, "feat: basic api"); err != nil {
@@ -248,12 +252,12 @@ func testAgentSandboxLifecycleAccept(t *testing.T, factory EngineFactory, shared
 		t.Fatalf("TearDown failed: %v", err)
 	}
 
-	if err := engine.PreviewCandidate(ctx, threadID, candidateID); err != nil {
+	if err := engine.PreviewCandidate(ctx, baseBranch, candidateID); err != nil {
 		t.Fatalf("PreviewCandidate failed: %v", err)
 	}
 
 	reason := "Looks perfect"
-	if err := engine.Accept(ctx, threadID, candidateID, reason); err != nil {
+	if err := engine.Accept(ctx, baseBranch, candidateID, reason); err != nil {
 		t.Fatalf("Accept failed: %v", err)
 	}
 
@@ -279,7 +283,7 @@ func testAgentSandboxLifecycleAccept(t *testing.T, factory EngineFactory, shared
 	if sharedCodebase {
 		apiCheck = filepath.Join(mainDir, "docs", "api.go")
 	} else {
-		apiCheck = filepath.Join(mainDir, "chats", threadID, "docs", "api.go")
+		apiCheck = filepath.Join(mainDir, baseBranch, "docs", "api.go")
 	}
 
 	if _, err := os.Stat(apiCheck); os.IsNotExist(err) {
@@ -288,9 +292,9 @@ func testAgentSandboxLifecycleAccept(t *testing.T, factory EngineFactory, shared
 }
 
 func testSandboxPathContainmentAndValidation(t *testing.T, factory EngineFactory) {
-	ctx, _, engine, threadID, candidateID := setupTestEnvironment(t, factory, true)
+	ctx, _, engine, baseBranch, candidateID := setupTestEnvironment(t, factory, true)
 
-	sandbox, err := engine.SpawnCandidateSandbox(ctx, threadID, candidateID)
+	sandbox, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
 	}
@@ -311,7 +315,7 @@ func testSandboxPathContainmentAndValidation(t *testing.T, factory EngineFactory
 }
 
 func testConcurrentSpawnAndTearDown(t *testing.T, factory EngineFactory) {
-	ctx, _, engine, threadID, _ := setupTestEnvironment(t, factory, true)
+	ctx, _, engine, baseBranch, _ := setupTestEnvironment(t, factory, true)
 
 	const numAgents = 4
 	var wg sync.WaitGroup
@@ -322,7 +326,7 @@ func testConcurrentSpawnAndTearDown(t *testing.T, factory EngineFactory) {
 		go func(idx int) {
 			defer wg.Done()
 			candID := fmt.Sprintf("concurrent-cand-%d", idx)
-			sb, err := engine.SpawnCandidateSandbox(ctx, threadID, candID)
+			sb, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candID)
 			if err != nil {
 				errs <- fmt.Errorf("spawn %s: %w", candID, err)
 				return

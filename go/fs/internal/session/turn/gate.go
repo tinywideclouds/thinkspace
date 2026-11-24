@@ -11,7 +11,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 )
 
-// GateStep executes blocking or policy-resolved checkpoints (strategy selection, manual review, plan approval).
+// GateStep executes blocking or policy-resolved checkpoints (strategy selection, manual review,
+// plan approval/tuning, and epic node recovery).
 type GateStep struct {
 	action     flows.FlowAction
 	session    SessionState
@@ -162,6 +163,56 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			StepID:   directive.StepID,
 			Approved: &approved,
 			Reason:   reason,
+		}, nil
+
+	case flows.GateKindPlanReview:
+		var plan *flows.EpicGraphPlan
+		promptText := ""
+		if directive.Gate != nil {
+			plan = directive.Gate.Plan
+			promptText = directive.Gate.Prompt
+		}
+		approved := true
+		tunedPlan := plan
+		reason := "Approved"
+		if effectiveGatekeeper != nil {
+			if prg, ok := effectiveGatekeeper.(PlanReviewGatekeeper); ok {
+				approved, tunedPlan, reason = prg.ReviewEpicPlan(plan)
+			} else {
+				approved = effectiveGatekeeper.ConfirmTransition("epic_plan_approval", promptText)
+				if !approved {
+					reason = "Rejected at epic plan review"
+				}
+			}
+		}
+		if tunedPlan != nil {
+			if err := tunedPlan.ValidateAndNormalize(); err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("invalid tuned epic plan: %w", err)
+			}
+		}
+		return flows.StepOutcome{
+			StepID:    directive.StepID,
+			Approved:  &approved,
+			TunedPlan: tunedPlan,
+			Reason:    reason,
+		}, nil
+
+	case flows.GateKindNodeRecovery:
+		var failed []flows.WorkPackage
+		promptText := ""
+		if directive.Gate != nil {
+			failed = directive.Gate.FailedPackages
+			promptText = directive.Gate.Prompt
+		}
+		decision := flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
+		if effectiveGatekeeper != nil {
+			if nrg, ok := effectiveGatekeeper.(NodeRecoveryGatekeeper); ok {
+				decision = nrg.RecoverEpicNodes(failed, promptText)
+			}
+		}
+		return flows.StepOutcome{
+			StepID:   directive.StepID,
+			Recovery: &decision,
 		}, nil
 
 	default:

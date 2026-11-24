@@ -7,11 +7,11 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func init() {
-	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatSearchReplace, func(instructions string) workspace.Patcher {
+	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatSearchReplace, func(instructions string) workbench.Patcher {
 		return NewSearchReplacePatcher(instructions)
 	})
 }
@@ -101,7 +101,7 @@ func parseLLMBlocks(output string) []parsedPatch {
 	return patches
 }
 
-func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workspace.FileWorkspace, llmOutput string) error {
+func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
 	matches := parseLLMBlocks(llmOutput)
 	if len(matches) == 0 {
 		return fmt.Errorf("no valid SEARCH/REPLACE or NEW FILE blocks found in output")

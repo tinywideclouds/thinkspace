@@ -3,10 +3,10 @@ package thinkstate
 import (
 	"context"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // Verifier defines the contract for evaluating a candidate workspace's code.
 type Verifier interface {
-	Verify(ctx context.Context, runner workspace.CommandRunner) error
+	Verify(ctx context.Context, runner workbench.CommandRunner) error
 }

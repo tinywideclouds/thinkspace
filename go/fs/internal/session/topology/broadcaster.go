@@ -8,7 +8,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // GraphStreamer is the minimal non-blocking sink capability needed to push graph node updates.
@@ -34,7 +34,7 @@ func NewBroadcaster(
 	}
 }
 
-func NewBroadcasterFromService(logger *slog.Logger, svc *workspace.Service) *Broadcaster {
+func NewBroadcasterFromService(logger *slog.Logger, svc *thinkspace.Service) *Broadcaster {
 	if svc == nil {
 		return &Broadcaster{logger: logger}
 	}

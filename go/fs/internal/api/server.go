@@ -14,16 +14,17 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type Server struct {
 	ctx         context.Context
 	logger      *slog.Logger
 	registry    *config.Registry
-	manager     *workspace.ServiceManager
+	manager     *thinkspace.ServiceManager
 	turnManager *session.Manager
 
 	brokersMu sync.Mutex
@@ -33,7 +34,7 @@ type Server struct {
 func NewServer(
 	logger *slog.Logger,
 	registry *config.Registry,
-	manager *workspace.ServiceManager,
+	manager *thinkspace.ServiceManager,
 	turnManager *session.Manager,
 ) *Server {
 	if logger == nil {
@@ -112,7 +113,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	connCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	chunkChan := make(chan workspace.NodeChunk, 100)
+	chunkChan := make(chan thinkspace.NodeChunk, 100)
 	connectionManager := NewConnectionManager(connCtx, connection, chunkChan, server.logger)
 
 	var activeBroker *ChatBroker
@@ -208,8 +209,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 
-			// Decouple turn execution from the transient WebSocket request context so
-			// in-flight turns survive browser refreshes or transient disconnects.
 			go func(req SubmitPrompt, b *ChatBroker) {
 				defer b.FinishTurn()
 				server.logger.Info("Starting RunTurn goroutine", "space_id", req.SpaceID, "chat_id", req.ChatID, "prompt", req.Text)
@@ -286,7 +285,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			connectionManager.SendBytes(syncData)
 
-			// Re-attach after history sync so any pending interactive prompt renders on top of the hydrated timeline
 			bindBroker(payload.SpaceID, payload.ChatID)
 
 		case "load_sub_graph":
@@ -378,7 +376,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			chatSession.Meta.ActiveBranch = newBranchID
 			chatSession.Mu().Unlock()
 
-			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *workspace.ChatMeta) {
+			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *thinkspace.ChatMeta) {
 				m.ActiveBranch = newBranchID
 			}); err != nil {
 				server.logger.Error("Failed to update chat meta on fork", "error", err)
@@ -480,7 +478,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			chatSession.Meta.ActiveBranch = payload.TargetBranch
 			chatSession.Mu().Unlock()
 
-			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *workspace.ChatMeta) {
+			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *thinkspace.ChatMeta) {
 				m.ActiveBranch = payload.TargetBranch
 			}); err != nil {
 				server.logger.Error("Failed updating meta on switch branch", "error", err)
@@ -530,7 +528,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "approve_context":
 			if inbound.ApproveContext != nil {
-				decision := session.ContextApprovalDecision{
+				decision := turn.ContextApprovalDecision{
 					Approved:               inbound.ApproveContext.Approved,
 					RetainedFilePaths:      inbound.ApproveContext.RetainedFilePaths,
 					RetainedHistoryIndices: inbound.ApproveContext.RetainedHistoryIndices,

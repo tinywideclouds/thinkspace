@@ -4,19 +4,41 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
 type stubTaskSignal struct {
-	tasks []flows.SubAgentTask
+	flowName string
+	tasks    []flows.SubAgentTask
 }
 
 func (s stubTaskSignal) SubAgentTasks() []flows.SubAgentTask {
 	return s.tasks
 }
 
+func (s stubTaskSignal) TargetFlowName() string {
+	return s.flowName
+}
+
+type stubNamedFlow struct {
+	name string
+}
+
+func (f stubNamedFlow) Name() string  { return f.name }
+func (f stubNamedFlow) MaxSteps() int { return 5 }
+func (f stubNamedFlow) Next(state flows.FlowState) flows.FlowDirective {
+	return flows.FlowDirective{Action: flows.ActionFinish}
+}
+
 func TestConversationalFlow_Transitions(t *testing.T) {
 	delegate := flows.NewFanOutFlow(nil, flows.FanOutConfig{})
-	flow := flows.NewConversationalFlow(delegate)
+	epicFlow := stubNamedFlow{name: "EpicFlow"}
+	flow := flows.NewConversationalFlow(delegate, func(name string) (flows.Flow, error) {
+		if name == "epic" {
+			return epicFlow, nil
+		}
+		return delegate, nil
+	})
 
 	t.Run("Initial Step Runs Manager Cognition", func(t *testing.T) {
 		dir := flow.Next(flows.FlowState{Prompt: "Build HTTP server"})
@@ -73,6 +95,9 @@ func TestConversationalFlow_Transitions(t *testing.T) {
 		if dir.Action != flows.ActionSubFlow || dir.SubFlow != delegate {
 			t.Fatalf("expected ActionSubFlow delegating to FanOutFlow, got %+v", dir)
 		}
+		if dir.SubGraphPrefix != thinkgraph.PrefixFlow {
+			t.Errorf("expected PrefixFlow for standard fanout, got %q", dir.SubGraphPrefix)
+		}
 		if dir.SubFlowState == nil || len(dir.SubFlowState.InitialTasks) != 1 {
 			t.Fatalf("expected SubFlowState to carry initial tasks, got %+v", dir.SubFlowState)
 		}
@@ -82,6 +107,42 @@ func TestConversationalFlow_Transitions(t *testing.T) {
 		finalDir := flow.Next(state)
 		if finalDir.Action != flows.ActionFinish || finalDir.Summary != "Merged solution" {
 			t.Fatalf("expected ActionFinish after sub-flow completes, got %+v", finalDir)
+		}
+	})
+
+	t.Run("Agent ProposeEpic Routes To EpicFlow With PrefixEpic", func(t *testing.T) {
+		state := flows.FlowState{
+			Prompt:         "Build epic",
+			CompletedSteps: map[string]bool{"manager": true},
+			StepOutputs: map[string]flows.StepResult{
+				"manager": {
+					StepID:      "manager",
+					Text:        "Build epic",
+					ToolYielded: true,
+					YieldedKind: "dispatch_flow",
+					YieldedData: stubTaskSignal{flowName: "epic"},
+				},
+			},
+		}
+		dir := flow.Next(state)
+		if dir.Action != flows.ActionSubFlow || dir.SubFlow != epicFlow {
+			t.Fatalf("expected ActionSubFlow delegating to EpicFlow, got %+v", dir)
+		}
+		if dir.SubGraphPrefix != thinkgraph.PrefixEpic {
+			t.Errorf("expected PrefixEpic for epic sub-flow, got %q", dir.SubGraphPrefix)
+		}
+	})
+
+	t.Run("User FlowOverride Bypasses Manager And Launches Epic Directly", func(t *testing.T) {
+		dir := flow.Next(flows.FlowState{
+			Prompt:       "Refactor architecture",
+			FlowOverride: "epic",
+		})
+		if dir.Action != flows.ActionSubFlow || dir.StepID != "delegate" || dir.SubFlow != epicFlow {
+			t.Fatalf("expected immediate ActionSubFlow to EpicFlow on FlowOverride, got %+v", dir)
+		}
+		if dir.SubGraphPrefix != thinkgraph.PrefixEpic {
+			t.Errorf("expected PrefixEpic, got %q", dir.SubGraphPrefix)
 		}
 	})
 }

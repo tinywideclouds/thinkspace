@@ -13,7 +13,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockRegistryThinkSpace struct {
@@ -23,7 +23,7 @@ type mockRegistryThinkSpace struct {
 func (m *mockRegistryThinkSpace) Config() thinkstate.Config                              { return m.cfg }
 func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier                          { return nil }
 func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook                            { return nil }
-func (m *mockRegistryThinkSpace) Patcher() workspace.Patcher                             { return nil }
+func (m *mockRegistryThinkSpace) Patcher() workbench.Patcher                             { return nil }
 func (m *mockRegistryThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
 func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil

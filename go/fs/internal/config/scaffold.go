@@ -38,7 +38,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		return
 	}
 
-	filesToScaffold := []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "digest.yaml", "models.yaml"}
+	filesToScaffold := []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "epic.yaml", "digest.yaml", "models.yaml"}
 
 	for _, filename := range filesToScaffold {
 		targetPath := filepath.Join(configurationsDirectory, filename)

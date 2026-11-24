@@ -41,13 +41,14 @@ func (p FileProposalPayload) GraphData() (json.RawMessage, error) {
 	return json.RawMessage(b), nil
 }
 
-// FlowExecutionState represents the mutable, materialized state of an active flow.
+// FlowExecutionState represents the mutable, materialized state of an active flow or epic.
 // This is serialized into the Node.MaterializedState field via in-place Graph mutations.
 type FlowExecutionState struct {
-	Status  FlowStatus    `json:"status"`
-	Summary string        `json:"summary,omitempty"`
-	Error   string        `json:"error,omitempty"`
-	Agents  []AgentRecord `json:"agents,omitempty"`
+	Status   FlowStatus     `json:"status"`
+	Summary  string         `json:"summary,omitempty"`
+	Error    string         `json:"error,omitempty"`
+	Agents   []AgentRecord  `json:"agents,omitempty"`
+	EpicPlan *EpicGraphPlan `json:"epic_plan,omitempty"`
 }
 
 type AgentRecord struct {

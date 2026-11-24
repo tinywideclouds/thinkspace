@@ -13,7 +13,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func setupDiamondTest(t *testing.T) (*topology.DiamondObserver, *thinkgraph.ChatAddress, *thinkgraph.ChatAddress, uuid.UUID, *topology.Broadcaster) {
@@ -106,9 +106,22 @@ func TestDiamondObserver_TaskAndRetryPromptsOnFlowSubGraph(t *testing.T) {
 		t.Fatalf("RecordRetryPrompt failed: %v", err)
 	}
 
+	// Multi-predecessor causal edges (e.g., Epic Wave 2 depending on two Wave 1 nodes)
+	predA := uuid.NewV7()
+	predB := uuid.NewV7()
+	multiPredTask := flows.SubAgentTask{
+		AgentID:       "wp-join",
+		Instruction:   "Wire auth and metrics",
+		ParentNodeIDs: []uuid.UUID{predA, predB},
+	}
+	multiID, err := diamond.RecordTask(ctx, turnID, multiPredTask, streamer)
+	if err != nil {
+		t.Fatalf("RecordTask(multiPred) failed: %v", err)
+	}
+
 	subNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
-	if err != nil || len(subNodes) != 2 {
-		t.Fatalf("expected 2 nodes in flow subgraph, got %d (err=%v)", len(subNodes), err)
+	if err != nil || len(subNodes) != 3 {
+		t.Fatalf("expected 3 nodes in flow subgraph, got %d (err=%v)", len(subNodes), err)
 	}
 
 	if subNodes[0].ID != taskID || subNodes[0].Metadata["agent_id"] != "agent-2" || subNodes[0].Edges["parent_id"] != turnID.String() {
@@ -124,6 +137,49 @@ func TestDiamondObserver_TaskAndRetryPromptsOnFlowSubGraph(t *testing.T) {
 	}
 	if subNodes[1].Content != "Fix missing return" {
 		t.Errorf("expected retry prompt content 'Fix missing return', got %q", subNodes[1].Content)
+	}
+
+	if subNodes[2].ID != multiID || subNodes[2].Edges["parent_0"] != predA.String() || subNodes[2].Edges["parent_1"] != predB.String() {
+		t.Errorf("expected multi-predecessor edges parent_0/parent_1, got %+v", subNodes[2].Edges)
+	}
+}
+
+func TestDiamondObserver_OnStepCompletedSyncsEpicPlan(t *testing.T) {
+	ctx := context.Background()
+	diamond, parentAddr, flowAddr, flowID, broadcaster := setupDiamondTest(t)
+
+	if err := diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{
+		FlowID:      flowAddr.SubGraph.Name,
+		FlowSummary: "Epic test",
+	}, nil); err != nil {
+		t.Fatalf("StartFlow failed: %v", err)
+	}
+
+	plan := &flows.EpicGraphPlan{
+		Goal: "Build Epic",
+		Packages: []flows.WorkPackage{
+			{ID: "wp-1", Title: "Core", Instruction: "Do core", Status: flows.WorkPackageCompleted},
+		},
+	}
+
+	err := diamond.OnStepCompleted(ctx, &flows.ExecutionContext{
+		State: flows.FlowState{EpicPlan: plan},
+	}, flows.FlowDirective{StepID: "wave_0"}, flows.StepOutcome{})
+	if err != nil {
+		t.Fatalf("OnStepCompleted failed: %v", err)
+	}
+
+	nodes, err := broadcaster.Graph().GetNodes(ctx, parentAddr, []string{flowID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+
+	var execState flows.FlowExecutionState
+	if err := json.Unmarshal(nodes[0].MaterializedState, &execState); err != nil {
+		t.Fatalf("unmarshal MaterializedState failed: %v", err)
+	}
+	if execState.EpicPlan == nil || len(execState.EpicPlan.Packages) != 1 || execState.EpicPlan.Packages[0].Status != flows.WorkPackageCompleted {
+		t.Errorf("expected synced EpicPlan in EventFlowLifecycle.MaterializedState, got %+v", execState.EpicPlan)
 	}
 }
 
@@ -207,7 +263,7 @@ func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	if !strings.Contains(n1.Content, "ACCEPTED") {
 		t.Errorf("expected ACCEPTED in content, got %q", n1.Content)
 	}
-	var res1 workspace.CandidateResolution
+	var res1 thinkspace.CandidateResolution
 	if err := json.Unmarshal(n1.Data, &res1); err != nil || !res1.Accepted || res1.CandidateID != "cand-1" {
 		t.Errorf("unexpected accepted CandidateResolution payload: %+v (err=%v)", res1, err)
 	}
@@ -219,7 +275,7 @@ func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	if !strings.Contains(n2.Content, "REJECTED") {
 		t.Errorf("expected REJECTED in content, got %q", n2.Content)
 	}
-	var res2 workspace.CandidateResolution
+	var res2 thinkspace.CandidateResolution
 	if err := json.Unmarshal(n2.Data, &res2); err != nil || res2.Accepted || res2.CandidateID != "cand-2" || res2.Reason != "compile error" {
 		t.Errorf("unexpected rejected CandidateResolution payload: %+v (err=%v)", res2, err)
 	}

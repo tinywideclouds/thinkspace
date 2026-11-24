@@ -1,0 +1,138 @@
+package workbench
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// Explorer provides unified read-only inspection across the live working directory
+// and historical/in-flight VCS refs without mutating disk.
+type Explorer struct {
+	fs        *Workbench
+	inspector Inspector
+	versioner Versioner
+}
+
+func NewExplorer(fs *Workbench, inspector Inspector, versioner Versioner) *Explorer {
+	return &Explorer{
+		fs:        fs,
+		inspector: inspector,
+		versioner: versioner,
+	}
+}
+
+func normalizeBranch(branch string) string {
+	if trimmed := strings.TrimSpace(branch); trimmed != "" {
+		return trimmed
+	}
+	return DefaultBaseBranch
+}
+
+func (e *Explorer) Status(ctx context.Context, baseBranch string) (Status, error) {
+	base := normalizeBranch(baseBranch)
+	status := Status{
+		BaseBranch:       base,
+		CurrentRef:       base,
+		Branches:         []string{},
+		ActiveCandidates: []string{},
+		Proposals:        []ProposalRecord{},
+	}
+
+	if e == nil {
+		return status, nil
+	}
+
+	if e.inspector != nil {
+		inspected, err := e.inspector.InspectWorkbench(ctx, base)
+		if err != nil {
+			return Status{}, err
+		}
+		if inspected.Branches == nil {
+			inspected.Branches = []string{}
+		}
+		if inspected.ActiveCandidates == nil {
+			inspected.ActiveCandidates = []string{}
+		}
+		if inspected.Proposals == nil {
+			inspected.Proposals = []ProposalRecord{}
+		}
+		status = inspected
+	}
+
+	if multi, ok := e.versioner.(MultiHeadInspector); ok {
+		if heads, err := multi.Heads(ctx); err == nil && len(heads) > 0 {
+			status.Heads = heads
+		}
+	} else if headInsp, ok := e.versioner.(HeadInspector); ok {
+		if sha, err := headInsp.Head(ctx); err == nil && sha != "" {
+			status.Heads = map[string]string{"workbench": sha}
+		}
+	}
+
+	return status, nil
+}
+
+func (e *Explorer) ListTree(ctx context.Context, baseBranch string, ref string) ([]TreeEntry, error) {
+	if e == nil {
+		return []TreeEntry{}, nil
+	}
+
+	trimmedRef := strings.TrimSpace(ref)
+	if trimmedRef != "" {
+		if e.inspector == nil {
+			return nil, fmt.Errorf("workbench inspector is not configured")
+		}
+		entries, err := e.inspector.ListTreeAtRef(ctx, normalizeBranch(baseBranch), trimmedRef)
+		if err != nil {
+			return nil, err
+		}
+		if entries == nil {
+			return []TreeEntry{}, nil
+		}
+		return entries, nil
+	}
+
+	if e.fs == nil {
+		return []TreeEntry{}, nil
+	}
+	return e.fs.ListTree(ctx)
+}
+
+func (e *Explorer) InspectFile(ctx context.Context, baseBranch string, ref string, targetPath string) (FilePreview, error) {
+	if e == nil {
+		return FilePreview{}, fmt.Errorf("workbench explorer is not initialized")
+	}
+
+	trimmedRef := strings.TrimSpace(ref)
+	if trimmedRef == "" {
+		if e.fs == nil {
+			return FilePreview{}, fmt.Errorf("workbench filesystem is not initialized")
+		}
+		raw, err := e.fs.ReadFile(ctx, targetPath)
+		if err != nil {
+			return FilePreview{}, err
+		}
+		activeRef := normalizeBranch(baseBranch)
+		if st, stErr := e.Status(ctx, activeRef); stErr == nil && st.CurrentRef != "" {
+			activeRef = st.CurrentRef
+		}
+		cleanSlash := filepath.ToSlash(filepath.Clean(targetPath))
+		return BuildFilePreview(cleanSlash, activeRef, raw), nil
+	}
+
+	cleanSlash, err := SanitizeRelativePath(targetPath)
+	if err != nil {
+		return FilePreview{}, err
+	}
+	if e.inspector == nil {
+		return FilePreview{}, fmt.Errorf("workbench inspector is not configured")
+	}
+
+	raw, err := e.inspector.ReadFileAtRef(ctx, normalizeBranch(baseBranch), trimmedRef, cleanSlash)
+	if err != nil {
+		return FilePreview{}, err
+	}
+	return BuildFilePreview(cleanSlash, trimmedRef, raw), nil
+}

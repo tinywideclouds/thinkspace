@@ -15,8 +15,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 const maxFallbackRecentDigests = 3
@@ -134,7 +134,7 @@ func (a *BundleAssembler) Assemble(
 		return cognition.ThinkBundle{}, graphData, nil
 	}
 
-	workbench := filepath.Join(a.workspaceRoot, chat.ProjectID, workspace.WorkbenchLocation)
+	workbench := filepath.Join(a.workspaceRoot, chat.ProjectID, thinkspace.WorkbenchLocation)
 	stringMaps := make(map[string]string)
 	if thinkState.Mapbook() != nil {
 		rawMapbook, mbErr := thinkState.Mapbook().GenerateLayers(ctx, workbench)
@@ -190,7 +190,7 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	instruction string,
 	workbenchItems []cognition.WorkbenchItem,
 ) cognition.ThinkBundle {
-	workbench := filepath.Join(a.workspaceRoot, projectID, workspace.WorkbenchLocation)
+	workbench := filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation)
 	stringMaps := make(map[string]string)
 
 	if space != nil && space.Mapbook() != nil {

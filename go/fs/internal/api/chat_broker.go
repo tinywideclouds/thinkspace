@@ -5,16 +5,16 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// ChatBroker implements session.EventSink and session.Gatekeeper for a chat session,
+// ChatBroker implements turn.EventSink and turn.Gatekeeper for a chat session,
 // decoupling active turn execution and human-in-the-loop checkpoints from transient WebSocket
 // connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
-// to the broker and immediately receives any pending interactive checkpoint prompt.
+// to the broker and immediately receives any pending interactive checkpoint prompt[cite: 8].
 type ChatBroker struct {
 	ctx            context.Context
 	logger         *slog.Logger
@@ -24,7 +24,7 @@ type ChatBroker struct {
 	activeTurn     bool
 	strategyChan   chan strategySelection
 	reviewChan     chan reviewSelection
-	approveChan    chan session.ContextApprovalDecision
+	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
 }
 
@@ -40,13 +40,11 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
 		reviewChan:     make(chan reviewSelection, 1),
-		approveChan:    make(chan session.ContextApprovalDecision, 1),
+		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 	}
 }
 
-// Attach binds a live WebSocket ConnectionManager to this chat broker and immediately
-// replays any pending human-in-the-loop prompt (e.g., after a page refresh).
 func (b *ChatBroker) Attach(cm *ConnectionManager) {
 	if b == nil || cm == nil {
 		return
@@ -61,7 +59,6 @@ func (b *ChatBroker) Attach(cm *ConnectionManager) {
 	}
 }
 
-// Detach unbinds a closed WebSocket ConnectionManager without cancelling in-flight turns.
 func (b *ChatBroker) Detach(cm *ConnectionManager) {
 	if b == nil || cm == nil {
 		return
@@ -73,7 +70,6 @@ func (b *ChatBroker) Detach(cm *ConnectionManager) {
 	}
 }
 
-// TryStartTurn marks a turn as active if none is currently running for this chat.
 func (b *ChatBroker) TryStartTurn() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -84,7 +80,6 @@ func (b *ChatBroker) TryStartTurn() bool {
 	return true
 }
 
-// FinishTurn clears the active turn flag and any unconsumed prompt state.
 func (b *ChatBroker) FinishTurn() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -121,13 +116,13 @@ func (b *ChatBroker) Emit(channel string, eventData []byte) {
 	}
 }
 
-func (b *ChatBroker) OnTextChunk(chunk workspace.NodeChunk) {
+func (b *ChatBroker) OnTextChunk(chunk thinkspace.NodeChunk) {
 	if cm := b.getActiveConn(); cm != nil {
 		cm.OnTextChunk(chunk)
 	}
 }
 
-func (b *ChatBroker) GetChunkChannel() chan<- workspace.NodeChunk {
+func (b *ChatBroker) GetChunkChannel() chan<- thinkspace.NodeChunk {
 	if cm := b.getActiveConn(); cm != nil {
 		return cm.GetChunkChannel()
 	}
@@ -178,11 +173,11 @@ func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string
 	}
 }
 
-func (b *ChatBroker) ReviewContext(ctxData session.TurnContext) session.ContextApprovalDecision {
+func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
 	data, err := MarshalPreviewContext(ctxData)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling preview context for review", "error", err)
-		return session.ContextApprovalDecision{Approved: false}
+		return turn.ContextApprovalDecision{Approved: false}
 	}
 	select {
 	case <-b.approveChan:
@@ -195,7 +190,7 @@ func (b *ChatBroker) ReviewContext(ctxData session.TurnContext) session.ContextA
 	case decision := <-b.approveChan:
 		return decision
 	case <-b.ctx.Done():
-		return session.ContextApprovalDecision{Approved: false}
+		return turn.ContextApprovalDecision{Approved: false}
 	}
 }
 
@@ -259,7 +254,7 @@ func (b *ChatBroker) PushReviewDecision(accepted bool, reason string) {
 	}
 }
 
-func (b *ChatBroker) PushContextApproval(decision session.ContextApprovalDecision) {
+func (b *ChatBroker) PushContextApproval(decision turn.ContextApprovalDecision) {
 	select {
 	case b.approveChan <- decision:
 	case <-b.ctx.Done():

@@ -102,7 +102,6 @@ func (r *Rehydrator) fastForwardShard(
 	}()
 
 	scanner := bufio.NewScanner(file)
-	// Match the manifest builder's reduced GC buffering for big payloads
 	scanner.Buffer(make([]byte, 1024*1024), maxLedgerLineBytes)
 	lineNum := 0
 	for scanner.Scan() {
@@ -122,7 +121,7 @@ func (r *Rehydrator) fastForwardShard(
 		}
 
 		saveAddr := *c
-		if IsFlowSubGraph(c.Name) {
+		if IsFlowSubGraph(c.Name) || IsEpicSubGraph(c.Name) {
 			saveAddr.SubGraph.Name = dirName
 		}
 		if !event.GraphID.IsZero() {

@@ -17,8 +17,8 @@ func NewTraversalEngine(graph GraphRepository) *TraversalEngine {
 	return &TraversalEngine{graph: graph}
 }
 
-// ResolveSubGraphID dynamically resolves a short flow alias (e.g. "flow-1234") into its strictly
-// mathematically indexed UUID location on the graph, avoiding abstraction leaks in the API transport layer.
+// ResolveSubGraphID dynamically resolves a short flow or epic alias (e.g. "flow-1234", "epic-1234")
+// into its strictly mathematically indexed UUID location on the graph.
 func (t *TraversalEngine) ResolveSubGraphID(ctx context.Context, c *ChatAddress, alias string) (GraphID, error) {
 	var targetGraphID GraphID
 
@@ -28,7 +28,11 @@ func (t *TraversalEngine) ResolveSubGraphID(ctx context.Context, c *ChatAddress,
 				FlowID string `json:"flow_id"`
 			}
 			if json.Unmarshal(n.Data, &config) == nil && config.FlowID == alias {
-				targetGraphID = GraphID{Prefix: PrefixFlow, UUID: n.ID}
+				prefix := PrefixFlow
+				if IsEpicSubGraph(alias) {
+					prefix = PrefixEpic
+				}
+				targetGraphID = GraphID{Prefix: prefix, UUID: n.ID}
 				return false
 			}
 		}

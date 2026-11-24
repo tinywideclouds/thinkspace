@@ -7,7 +7,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // PolicyGatekeeper wraps an interactive Gatekeeper (such as WebSocket ChatBroker or CLI TerminalUI)
@@ -16,17 +16,17 @@ import (
 type PolicyGatekeeper struct {
 	next                 Gatekeeper
 	logger               *slog.Logger
-	workspaceManager     *workspace.ServiceManager
-	workspaceService     *workspace.Service
+	workspaceManager     *thinkspace.ServiceManager
+	workspaceService     *thinkspace.Service
 	managerContextPolicy ContextReviewPolicy
 	workerContextPolicy  ContextReviewPolicy
-	staticWorkerSettings *workspace.ReviewPolicySettings
+	staticWorkerSettings *thinkspace.ReviewPolicySettings
 }
 
 func NewPolicyGatekeeper(
 	logger *slog.Logger,
-	workspaceManager *workspace.ServiceManager,
-	workspaceService *workspace.Service,
+	workspaceManager *thinkspace.ServiceManager,
+	workspaceService *thinkspace.Service,
 	managerPolicy ContextReviewPolicy,
 	workerPolicy ContextReviewPolicy,
 	next Gatekeeper,
@@ -51,9 +51,9 @@ func NewPolicyGatekeeper(
 // settings when a full ServiceManager is not present.
 func NewStaticPolicyGatekeeper(
 	logger *slog.Logger,
-	workspaceService *workspace.Service,
+	workspaceService *thinkspace.Service,
 	workerPolicy ContextReviewPolicy,
-	workerSettings workspace.ReviewPolicySettings,
+	workerSettings thinkspace.ReviewPolicySettings,
 	next Gatekeeper,
 ) *PolicyGatekeeper {
 	if workerPolicy == nil {
@@ -71,7 +71,7 @@ func NewStaticPolicyGatekeeper(
 }
 
 func (p *PolicyGatekeeper) ReviewContext(turnContext TurnContext) ContextApprovalDecision {
-	var policySettings workspace.ReviewPolicySettings
+	var policySettings thinkspace.ReviewPolicySettings
 	var policy ContextReviewPolicy
 	hasPolicy := false
 
@@ -146,6 +146,33 @@ func (p *PolicyGatekeeper) ConfirmTransition(targetThinkState string, reasoning 
 		return false
 	}
 	return p.next.ConfirmTransition(targetThinkState, reasoning)
+}
+
+func (p *PolicyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
+	if p.next == nil {
+		return false, nil, "No gatekeeper configured"
+	}
+	if prg, ok := p.next.(PlanReviewGatekeeper); ok {
+		return prg.ReviewEpicPlan(plan)
+	}
+	summary := ""
+	if plan != nil {
+		summary = plan.SummaryMarkdown()
+	}
+	approved := p.next.ConfirmTransition("epic_plan_approval", summary)
+	if approved {
+		return true, plan, "Approved"
+	}
+	return false, nil, "Rejected at epic plan review"
+}
+
+func (p *PolicyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision {
+	if p.next != nil {
+		if nrg, ok := p.next.(NodeRecoveryGatekeeper); ok {
+			return nrg.RecoverEpicNodes(failedPackages, prompt)
+		}
+	}
+	return flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
 }
 
 // applyContextGate evaluates a context checkpoint through gatekeeper and prunes bundle workbench

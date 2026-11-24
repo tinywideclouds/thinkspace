@@ -5,7 +5,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // CandidateSnapshot carries the materialized files, raw model payload, and diff of a candidate proposal.
@@ -24,21 +24,21 @@ type CandidateProjector interface {
 // ModelPatcherProvider is optionally implemented by a ThinkState to select a patch grammar
 // tailored to a specific worker model while preserving domain post-processing hooks.
 type ModelPatcherProvider interface {
-	PatcherForModel(workerModel string) workspace.Patcher
+	PatcherForModel(workerModel string) workbench.Patcher
 }
 
 type ThinkState interface {
 	Config() Config
 	Verifier() Verifier
 	Mapbook() Mapbook
-	Patcher() workspace.Patcher
+	Patcher() workbench.Patcher
 
 	Initialize(ctx context.Context, directory string) error
 	EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error
 }
 
 // ResolvePatcher returns a model-specific patcher if supported by ts, falling back to ts.Patcher().
-func ResolvePatcher(ts ThinkState, workerModel string) workspace.Patcher {
+func ResolvePatcher(ts ThinkState, workerModel string) workbench.Patcher {
 	if ts == nil {
 		return nil
 	}

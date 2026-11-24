@@ -1,0 +1,357 @@
+package workbench
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
+
+// GoExecEngine implements thinkspace.WorkbenchVersioner using the native Git CLI.
+type GoExecEngine struct {
+	mu             sync.Mutex
+	workbenchRoot  string
+	sharedCodebase bool
+}
+
+func NewGoExecEngine(workbenchRoot string, sharedCodebase bool) *GoExecEngine {
+	return &GoExecEngine{
+		workbenchRoot:  workbenchRoot,
+		sharedCodebase: sharedCodebase,
+	}
+}
+
+func (c *GoExecEngine) Head(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "--git-dir"); err != nil {
+		return "", nil
+	}
+	return gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "HEAD")
+}
+
+func (c *GoExecEngine) InitWorkbench(ctx context.Context, baseBranch string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "--git-dir"); err != nil {
+		if _, initErr := gitfs.RunGit(ctx, c.workbenchRoot, "init", "-b", baseBranch); initErr != nil {
+			if _, fallbackErr := gitfs.RunGit(ctx, c.workbenchRoot, "init"); fallbackErr != nil {
+				return fallbackErr
+			}
+			if _, branchErr := gitfs.RunGit(ctx, c.workbenchRoot, "branch", "-M", baseBranch); branchErr != nil {
+				return branchErr
+			}
+		}
+		if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "commit", "--allow-empty", "-m", "chore: initialize workbench"); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+baseBranch); err != nil {
+		if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "switch", "-c", baseBranch); err != nil {
+			return err
+		}
+	} else {
+		currentBranch, branchErr := gitfs.RunGit(ctx, c.workbenchRoot, "branch", "--show-current")
+		if branchErr != nil {
+			return branchErr
+		}
+		if currentBranch != baseBranch {
+			if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "switch", baseBranch); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (c *GoExecEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "add", "--all"); err != nil {
+		return "", err
+	}
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "commit", "--allow-empty", "-m", message); err != nil {
+		return "", err
+	}
+	return gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "HEAD")
+}
+
+func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return nil, err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	sandboxDirectory, err := os.MkdirTemp("", fmt.Sprintf("sandbox-%s-*", candidateID))
+	if err != nil {
+		return nil, fmt.Errorf("creating temp sandbox dir: %w", err)
+	}
+
+	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "worktree", "add", "-b", candidateBranch, sandboxDirectory, baseBranch); err != nil {
+		_ = os.RemoveAll(sandboxDirectory)
+		return nil, err
+	}
+
+	return &execSandbox{
+		repoMu:            &c.mu,
+		mainRepoDirectory: c.workbenchRoot,
+		sandboxDirectory:  sandboxDirectory,
+		scopedDirectory:   filepath.Join(sandboxDirectory, baseBranch),
+		baseBranch:        baseBranch,
+		candidateID:       candidateID,
+		sharedCodebase:    c.sharedCodebase,
+	}, nil
+}
+
+func (c *GoExecEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
+	_, err := gitfs.RunGit(ctx, c.workbenchRoot, "switch", candidateBranch)
+	return err
+}
+
+func (c *GoExecEngine) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return "", err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+candidateBranch); err == nil {
+		diff, err := gitfs.RunGit(ctx, c.workbenchRoot, "diff", baseBranch+"..."+candidateBranch)
+		if err != nil {
+			return "", fmt.Errorf("generating git diff: %w", err)
+		}
+		return diff, nil
+	}
+
+	tagName := fmt.Sprintf("proposal-%s", candidateID)
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "show-ref", "--verify", "--quiet", "refs/tags/"+tagName); err == nil {
+		diff, err := gitfs.RunGit(ctx, c.workbenchRoot, "diff", tagName+"^1.."+tagName)
+		if err != nil {
+			return "", fmt.Errorf("generating git diff from proposal tag %s: %w", tagName, err)
+		}
+		return diff, nil
+	}
+
+	return "", fmt.Errorf("candidate %s not found as active branch or proposal tag", candidateID)
+}
+
+func (c *GoExecEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
+	tagName := fmt.Sprintf("proposal-%s", candidateID)
+	tagMsg := fmt.Sprintf("ACCEPTED: %s", reason)
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "switch", baseBranch); err != nil {
+		return err
+	}
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "merge", "--ff-only", candidateBranch); err != nil {
+		return err
+	}
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "tag", "-a", tagName, "-m", tagMsg, candidateBranch); err != nil {
+		return err
+	}
+	_, err := gitfs.RunGit(ctx, c.workbenchRoot, "branch", "-d", candidateBranch)
+	return err
+}
+
+func (c *GoExecEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
+	tagName := fmt.Sprintf("proposal-%s", candidateID)
+	tagMsg := fmt.Sprintf("REJECTED: %s", reason)
+
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "switch", baseBranch); err != nil {
+		return err
+	}
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+candidateBranch); err != nil {
+		return nil
+	}
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "tag", "-a", tagName, "-m", tagMsg, candidateBranch); err != nil {
+		return err
+	}
+	_, err := gitfs.RunGit(ctx, c.workbenchRoot, "branch", "-D", candidateBranch)
+	return err
+}
+
+type execSandbox struct {
+	repoMu            *sync.Mutex
+	mainRepoDirectory string
+	sandboxDirectory  string
+	scopedDirectory   string
+	baseBranch        string
+	candidateID       string
+	sharedCodebase    bool
+}
+
+func (s *execSandbox) resolveSafePath(targetPath string) (string, error) {
+	if targetPath == "" {
+		return "", fmt.Errorf("target path cannot be empty")
+	}
+
+	baseDir := s.scopedDirectory
+	if s.sharedCodebase {
+		baseDir = s.sandboxDirectory
+	}
+
+	cleaned := filepath.Clean(targetPath)
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
+		return "", fmt.Errorf("absolute path %q is not allowed in sandbox", targetPath)
+	}
+
+	slashPath := filepath.ToSlash(cleaned)
+	if slashPath == s.baseBranch {
+		slashPath = "."
+	} else if strings.HasPrefix(slashPath, s.baseBranch+"/") {
+		slashPath = strings.TrimPrefix(slashPath, s.baseBranch+"/")
+	}
+
+	fullPath := filepath.Join(baseDir, filepath.FromSlash(slashPath))
+	rel, err := filepath.Rel(baseDir, fullPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes sandbox root", targetPath)
+	}
+
+	return fullPath, nil
+}
+
+func (s *execSandbox) ResolvePath(path string) string {
+	fullPath, err := s.resolveSafePath(path)
+	if err != nil {
+		return ""
+	}
+	return fullPath
+}
+
+func (s *execSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot write file", path)
+	}
+	fullPath, err := s.resolveSafePath(path)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(fullPath, data, 0644)
+}
+
+func (s *execSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fullPath, err := s.resolveSafePath(path)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(fullPath)
+}
+
+func (s *execSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, command, args...)
+	if s.sharedCodebase {
+		cmd.Dir = s.sandboxDirectory
+	} else {
+		cmd.Dir = s.scopedDirectory
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, stderr.String())
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+func (s *execSandbox) ApplyDraft(ctx context.Context, message string) error {
+	if _, err := gitfs.RunGit(ctx, s.sandboxDirectory, "add", "--all"); err != nil {
+		return err
+	}
+	_, err := gitfs.RunGit(ctx, s.sandboxDirectory, "commit", "--allow-empty", "-m", message)
+	return err
+}
+
+func (s *execSandbox) DeliverForReview(ctx context.Context) error {
+	return nil
+}
+
+func (s *execSandbox) TearDown(ctx context.Context) error {
+	if s.repoMu != nil {
+		s.repoMu.Lock()
+		defer s.repoMu.Unlock()
+	}
+	if _, err := gitfs.RunGit(ctx, s.mainRepoDirectory, "worktree", "remove", "--force", s.sandboxDirectory); err != nil {
+		_ = os.RemoveAll(s.sandboxDirectory)
+		_, _ = gitfs.RunGit(ctx, s.mainRepoDirectory, "worktree", "prune")
+		return err
+	}
+	return nil
+}

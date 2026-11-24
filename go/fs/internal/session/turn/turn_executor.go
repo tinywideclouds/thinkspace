@@ -17,21 +17,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
 )
 
 type TurnExecutor struct {
 	logger           *slog.Logger
 	modelClient      llm.ModelClient
-	workspaceService *workspace.Service
+	workspaceService *thinkspace.Service
 	broadcaster      *topology.Broadcaster
 }
 
 func NewTurnExecutor(
 	logger *slog.Logger,
 	modelClient llm.ModelClient,
-	wsService *workspace.Service,
+	wsService *thinkspace.Service,
 ) *TurnExecutor {
 	return &TurnExecutor{
 		logger:           logger,
@@ -175,7 +175,7 @@ func (e *TurnExecutor) Execute(
 			}
 			if chunk.Text != "" {
 				if sink != nil {
-					sink.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
+					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
 				}
 				fullModelResponse.WriteString(chunk.Text)
 			}
@@ -324,7 +324,7 @@ func (e *TurnExecutor) Execute(
 				}
 
 				if sink != nil && fullModelResponse.Len() == 0 && tr.Content != "" {
-					sink.OnTextChunk(workspace.NodeChunk{NodeID: responseID, Text: tr.Content})
+					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: tr.Content})
 				}
 
 				if err := e.broadcaster.AppendAndStream(ctx, address, ev, sink); err != nil {

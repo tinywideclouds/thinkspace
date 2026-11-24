@@ -8,7 +8,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type trackedCandidate struct {
@@ -21,14 +21,14 @@ type trackedCandidate struct {
 // candidate branch is rejected on Finalize.
 type CandidateTracker struct {
 	mu          sync.Mutex
-	service     *workspace.Service
+	service     *thinkspace.Service
 	chatAddress *thinkgraph.ChatAddress
 
 	order      []string
 	candidates map[string]*trackedCandidate
 }
 
-func NewCandidateTracker(service *workspace.Service, chatAddress *thinkgraph.ChatAddress) *CandidateTracker {
+func NewCandidateTracker(service *thinkspace.Service, chatAddress *thinkgraph.ChatAddress) *CandidateTracker {
 	return &CandidateTracker{
 		service:     service,
 		chatAddress: chatAddress,

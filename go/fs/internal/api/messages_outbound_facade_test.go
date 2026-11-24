@@ -8,15 +8,15 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
-	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/workspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestMarshalChatStream(t *testing.T) {
-	chunk := workspace.NodeChunk{
+	chunk := thinkspace.NodeChunk{
 		NodeID: uuid.NewV7(),
 		Text:   "chunk test",
 	}
@@ -88,15 +88,15 @@ func TestMarshalStreamedGraphEvent(t *testing.T) {
 }
 
 func TestMarshalPreviewContext(t *testing.T) {
-	ctxData := session.TurnContext{
+	ctxData := turn.TurnContext{
 		SpaceID:             "golang",
 		ChatID:              "chat-123",
 		PreviewID:           "uuid-v7",
-		Stage:               session.ContextStageWorker,
+		Stage:               turn.ContextStageWorker,
 		ManagerSystemPrompt: "Test rules",
 		LongTermMemory:      []string{"Context digest"},
 		RecentHistory:       []string{"[prompt] Test"},
-		FileContexts: []session.FileContext{
+		FileContexts: []turn.FileContext{
 			{Path: "src/main.go", Level: "structural", TokenCount: 100},
 		},
 	}
@@ -179,7 +179,6 @@ func TestMarshalTelemetryEvent_AgentPayload(t *testing.T) {
 	if eventRaw["type"] != "flow_error" {
 		t.Errorf("expected type 'flow_error', got %v", eventRaw["type"])
 	}
-	// Verify behavioral Summary() fallback populated the event summary automatically
 	if eventRaw["summary"] != "Agent agent-1 [attempt 2]" {
 		t.Errorf("expected derived summary 'Agent agent-1 [attempt 2]', got %v", eventRaw["summary"])
 	}

@@ -2,13 +2,16 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
-// Workbench manages file operations within a space's project artifact directory (<spaceID>/workbench).
+// Workbench manages contained filesystem operations within a project artifact or sandbox directory.
 type Workbench struct {
 	rootDir string
 }
@@ -18,10 +21,14 @@ func New(rootDir string) *Workbench {
 }
 
 func (w *Workbench) Root() string {
+	if w == nil {
+		return ""
+	}
 	return w.rootDir
 }
+
 func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
-	if w.rootDir == "" {
+	if w == nil || w.rootDir == "" {
 		return "", fmt.Errorf("workbench root directory is not configured")
 	}
 	if targetPath == "" {
@@ -29,10 +36,14 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 	}
 
 	cleaned := filepath.Clean(targetPath)
+	slash := filepath.ToSlash(cleaned)
 
 	// Catch native absolute paths (C:\) AND Unix-style roots hallucinated by LLMs on Windows
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(slash, "/") {
 		return "", fmt.Errorf("absolute path %q is not allowed in workbench", targetPath)
+	}
+	if slash == ".git" || strings.HasPrefix(slash, ".git/") || strings.Contains(slash, "/.git/") || strings.HasSuffix(slash, "/.git") {
+		return "", fmt.Errorf("access to .git metadata is not allowed in workbench")
 	}
 
 	fullPath := filepath.Join(w.rootDir, cleaned)
@@ -43,11 +54,10 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 
 	return fullPath, nil
 }
+
 func (w *Workbench) ResolvePath(targetPath string) string {
 	fullPath, err := w.resolveSafePath(targetPath)
 	if err != nil {
-		// Return an empty string rather than the root directory to prevent
-		// caller tools from accidentally operating on the workspace root.
 		return ""
 	}
 	return fullPath
@@ -68,8 +78,6 @@ func (w *Workbench) WriteFile(ctx context.Context, targetPath string, data []byt
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	// Prevent writing file contents to a path explicitly formatted as a directory
 	if strings.HasSuffix(targetPath, "/") || strings.HasSuffix(targetPath, string(filepath.Separator)) {
 		return fmt.Errorf("target path %q appears to be a directory, cannot write file", targetPath)
 	}
@@ -82,4 +90,70 @@ func (w *Workbench) WriteFile(ctx context.Context, targetPath string, data []byt
 		return err
 	}
 	return os.WriteFile(fullPath, data, 0644)
+}
+
+// ListTree walks the live working directory on disk, skipping .git and temporary staging files.
+func (w *Workbench) ListTree(ctx context.Context) ([]TreeEntry, error) {
+	if w == nil || w.rootDir == "" {
+		return []TreeEntry{}, nil
+	}
+	if _, err := os.Stat(w.rootDir); errors.Is(err, os.ErrNotExist) {
+		return []TreeEntry{}, nil
+	}
+
+	var entries []TreeEntry
+	err := filepath.WalkDir(w.rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if p == w.rootDir {
+			return nil
+		}
+
+		name := d.Name()
+		if d.IsDir() && name == ".git" {
+			return filepath.SkipDir
+		}
+		if strings.HasPrefix(name, ".tmp-") {
+			return nil
+		}
+
+		rel, err := filepath.Rel(w.rootDir, p)
+		if err != nil {
+			return err
+		}
+		slashRel := filepath.ToSlash(rel)
+		if d.IsDir() && slashRel == "chats" {
+			return filepath.SkipDir
+		}
+
+		var size int64
+		if !d.IsDir() {
+			if info, infoErr := d.Info(); infoErr == nil {
+				size = info.Size()
+			}
+		}
+
+		entries = append(entries, TreeEntry{
+			Path:      slashRel,
+			Name:      name,
+			IsDir:     d.IsDir(),
+			SizeBytes: size,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walking workbench directory: %w", err)
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Path < entries[j].Path
+	})
+	if entries == nil {
+		return []TreeEntry{}, nil
+	}
+	return entries, nil
 }

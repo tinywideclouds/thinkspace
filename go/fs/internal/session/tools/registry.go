@@ -43,6 +43,15 @@ func (r *Registry) GetProposeChange() (*ProposeChangeTool, bool) {
 	return typed, ok
 }
 
+func (r *Registry) GetProposeEpic() (*ProposeEpicTool, bool) {
+	t, ok := r.Get(string(ProposeEpic))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*ProposeEpicTool)
+	return typed, ok
+}
+
 func (r *Registry) GetQueryLens() (*QueryLensTool, bool) {
 	t, ok := r.Get(string(QueryLens))
 	if !ok {

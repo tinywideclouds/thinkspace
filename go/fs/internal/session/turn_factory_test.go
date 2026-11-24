@@ -19,6 +19,7 @@ type tfStubSessionState struct {
 func (s tfStubSessionState) ActiveThinkState() string                               { return s.activeState }
 func (s tfStubSessionState) DigestionHorizon() uuid.UUID                            { return uuid.Nil() }
 func (s tfStubSessionState) ActiveBranch() string                                   { return "main" }
+func (s tfStubSessionState) AllowAgentEpic() bool                                   { return true }
 func (s tfStubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeeper { return g }
 func (s tfStubSessionState) EvictSubGraph(branch string)                            {}
 
@@ -67,19 +68,16 @@ intake:
 
 	fallback := tfNamedFlow{name: "FallbackFlow"}
 
-	// 1. Active ThinkState's default_flow ("custom_pipe") takes precedence over fallbackFlow
 	goFactory := session.NewTurnRunnerFactory(nil, tfStubSessionState{activeState: "golang"}, registry, nil, nil, nil, nil, nil, fallback)
 	if got := goFactory.ResolveDelegateFlow(); got == nil || got.Name() != "Custom Pipeline" {
 		t.Errorf("expected 'Custom Pipeline' from golang default_flow, got %v", got)
 	}
 
-	// 2. ThinkState without default_flow falls back to explicit fallbackFlow
 	intakeFactory := session.NewTurnRunnerFactory(nil, tfStubSessionState{activeState: "intake"}, registry, nil, nil, nil, nil, nil, fallback)
 	if got := intakeFactory.ResolveDelegateFlow(); got != fallback {
 		t.Errorf("expected explicit fallbackFlow when default_flow is unset, got %v", got)
 	}
 
-	// 3. When fallbackFlow is also nil, falls back to registry's "fanout" flow
 	noFallbackFactory := session.NewTurnRunnerFactory(nil, tfStubSessionState{activeState: "intake"}, registry, nil, nil, nil, nil, nil, nil)
 	if got := noFallbackFactory.ResolveDelegateFlow(); got == nil || got.Name() != "FanOutFlow" {
 		t.Errorf("expected registry 'fanout' fallback, got %v", got)
