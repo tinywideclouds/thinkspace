@@ -4,7 +4,7 @@
   "sourceRoot": "libs/core/logger/src",
   "prefix": "lib",
   "projectType": "library",
-  "tags": ["core", "logger"],
+  "tags": ["scope:core", "logger"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

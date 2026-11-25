@@ -9,3 +9,6 @@ nx g @nx/workspace:move --project=llm-ui-graph --destination=libs/llm/ui/graph
 
 npx nx g @nx/angular:library --name=llm-ui-graph --directory=libs/llm/ui/graph
 
+
+npx nx g @nx/angular:library --name=core-file-utils --directory=libs/core/file-utils
+

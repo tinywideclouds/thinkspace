@@ -74,6 +74,7 @@ message AgentRecord {
   string raw_payload = 4;
   string verification_trace = 5;
   string state_delta = 6;
+  string candidate_id = 7;
 }
 
 message FileDelta {
@@ -111,6 +112,57 @@ message AttentionFocus {
   repeated string primary_focus = 1;
   repeated string related_context = 2;
   repeated string dormant_lenses = 3;
+}
+
+message RepoMount {
+  string name = 1;
+  string repo_url = 2;
+  string default_branch = 3;
+  string think_state = 4;
+}
+
+message RepoMountList {
+  repeated RepoMount repos = 1;
+}
+
+message ProposalRecord {
+  string candidate_id = 1;
+  string status = 2;
+  string commit_sha = 3;
+  string message = 4;
+}
+
+message WorkbenchStatus {
+  string base_branch = 1;
+  string current_ref = 2;
+  bool is_preview = 3;
+  string preview_candidate_id = 4;
+  repeated string branches = 5;
+  repeated string active_candidates = 6;
+  repeated ProposalRecord proposals = 7;
+  map<string, string> heads = 8;
+}
+
+message TreeEntry {
+  string path = 1;
+  string name = 2;
+  bool is_dir = 3;
+  int64 size_bytes = 4;
+}
+
+message WorkbenchTree {
+  string ref = 1;
+  repeated TreeEntry entries = 2;
+}
+
+message FilePreview {
+  string path = 1;
+  string ref = 2;
+  string content = 3;
+  int64 size_bytes = 4;
+  bool truncated = 5;
+  bool is_binary = 6;
+  string language = 7;
 }
 
 // --- Outbound Data (Server -> Client) ---
@@ -368,5 +420,4 @@ message WSEvent {
     InlineEdit inline_edit = 25;
     SwitchBranch switch_branch = 26;
   }
-
 }

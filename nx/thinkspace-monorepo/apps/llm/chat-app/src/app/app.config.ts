@@ -9,7 +9,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { TransportService } from '@org/llm-core-transport';
 import { MockTransportService } from './mocks/mock-transport.service';
 
-import { WorkspaceStateService, ThinkspaceStateService } from '@org/llm-state-chat';
+import { WorkbenchService, ThinkspaceStateService } from '@org/llm-state-chat';
 import { MockWorkspaceStateService } from './mocks/mock-workspace-state.service';
 import { MockThinkspaceStateService } from './mocks/mock-thinkspace-state.service';
 
@@ -25,8 +25,8 @@ export const appConfig: ApplicationConfig = {
       useClass: useMock ? MockTransportService : TransportService,
     },
     {
-      provide: WorkspaceStateService,
-      useClass: useMock ? MockWorkspaceStateService : WorkspaceStateService,
+      provide: WorkbenchService,
+      useClass: useMock ? MockWorkspaceStateService : WorkbenchService,
     },
     {
       provide: ThinkspaceStateService,

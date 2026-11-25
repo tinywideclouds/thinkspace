@@ -10,7 +10,7 @@ import type { Message as Message$1 } from "@bufbuild/protobuf";
  * Describes the file src/thinkspace/api/v1/events.proto.
  */
 export const file_src_thinkspace_api_v1_events: GenFile = /*@__PURE__*/
-  fileDesc("CiJzcmMvdGhpbmtzcGFjZS9hcGkvdjEvZXZlbnRzLnByb3RvEhF0aGlua3NwYWNlLmFwaS52MSI8CglTcGFjZUluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIVCg1pc19jb25maWd1cmVkGAMgASgIIkUKB01lc3NhZ2USLAoEdHlwZRgBIAEoDjIeLnRoaW5rc3BhY2UuYXBpLnYxLk1lc3NhZ2VUeXBlEgwKBHRleHQYAiABKAkiYwoRQ2FuZGlkYXRlUHJvcG9zYWwSFAoMY2FuZGlkYXRlX2lkGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg0KBWZpbGVzGAMgAygJEhQKDGRpZmZfc25pcHBldBgEIAEoCSJNChNDYW5kaWRhdGVSZXNvbHV0aW9uEhQKDGNhbmRpZGF0ZV9pZBgBIAEoCRIQCghhY2NlcHRlZBgCIAEoCBIOCgZyZWFzb24YAyABKAkivgEKDUZsb3dFeGVjdXRpb24SDwoHZmxvd19pZBgBIAEoCRIPCgd0YXNrX2lkGAIgASgJEgwKBHRhc2sYAyABKAkSLQoGc3RhdHVzGAQgASgOMh0udGhpbmtzcGFjZS5hcGkudjEuRmxvd1N0YXR1cxIPCgdzdW1tYXJ5GAUgASgJEg0KBWVycm9yGAYgASgJEi4KBmFnZW50cxgHIAMoCzIeLnRoaW5rc3BhY2UuYXBpLnYxLkFnZW50UmVjb3JkIooBCgtBZ2VudFJlY29yZBIQCghhZ2VudF9pZBgBIAEoCRIOCgZwYXNzZWQYAiABKAgSEwoLaW5zdHJ1Y3Rpb24YAyABKAkSEwoLcmF3X3BheWxvYWQYBCABKAkSGgoSdmVyaWZpY2F0aW9uX3RyYWNlGAUgASgJEhMKC3N0YXRlX2RlbHRhGAYgASgJImgKCUZpbGVEZWx0YRIPCgdzdW1tYXJ5GAEgASgJEgwKBHBhdGgYAiABKAkSFwoPcHJldmlld19zbmlwcGV0GAMgASgJEhAKCGZpbGVfcmVmGAQgASgJEhEKCXBhcmVudF9pZBgFIAEoCSLaBAoKR3JhcGhFdmVudBIKCgJpZBgBIAEoCRIRCgl0aW1lc3RhbXAYAiABKAkSDAoEdGFncxgDIAMoCRISCgp0b21ic3RvbmVkGAQgASgIEjcKBWVkZ2VzGAYgAygLMigudGhpbmtzcGFjZS5hcGkudjEuR3JhcGhFdmVudC5FZGdlc0VudHJ5Ej0KCG1ldGFkYXRhGAcgAygLMisudGhpbmtzcGFjZS5hcGkudjEuR3JhcGhFdmVudC5NZXRhZGF0YUVudHJ5Ei0KB21lc3NhZ2UYCCABKAsyGi50aGlua3NwYWNlLmFwaS52MS5NZXNzYWdlSAASQgoSY2FuZGlkYXRlX3Byb3Bvc2FsGAkgASgLMiQudGhpbmtzcGFjZS5hcGkudjEuQ2FuZGlkYXRlUHJvcG9zYWxIABJGChRjYW5kaWRhdGVfcmVzb2x1dGlvbhgKIAEoCzImLnRoaW5rc3BhY2UuYXBpLnYxLkNhbmRpZGF0ZVJlc29sdXRpb25IABI6Cg5mbG93X2V4ZWN1dGlvbhgLIAEoCzIgLnRoaW5rc3BhY2UuYXBpLnYxLkZsb3dFeGVjdXRpb25IABIyCgpmaWxlX2RlbHRhGAwgASgLMhwudGhpbmtzcGFjZS5hcGkudjEuRmlsZURlbHRhSAAaLAoKRWRnZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBGi8KDU1ldGFkYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUIJCgdwYXlsb2FkIjwKCkRpZ2VzdE1ldGESCgoCaWQYASABKAkSDwoHc3VtbWFyeRgCIAEoCRIRCglpc19zdGlja3kYAyABKAgiWAoOQXR0ZW50aW9uRm9jdXMSFQoNcHJpbWFyeV9mb2N1cxgBIAMoCRIXCg9yZWxhdGVkX2NvbnRleHQYAiADKAkSFgoOZG9ybWFudF9sZW5zZXMYAyADKAkiKwoKQ2hhdFN0cmVhbRIPCgdub2RlX2lkGAEgASgJEgwKBHRleHQYAiABKAkifAoSU3RyZWFtZWRHcmFwaEV2ZW50EiwKBWV2ZW50GAEgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuR3JhcGhFdmVudBIQCghzcGFjZV9pZBgCIAEoCRIPCgdjaGF0X2lkGAMgASgJEhUKDXByb2plY3Rpb25faWQYBCABKAki4wIKC1N5bmNIaXN0b3J5EjQKDXJlY2VudF9ldmVudHMYASADKAsyHS50aGlua3NwYWNlLmFwaS52MS5HcmFwaEV2ZW50EjwKB2RpZ2VzdHMYAiADKAsyKy50aGlua3NwYWNlLmFwaS52MS5TeW5jSGlzdG9yeS5EaWdlc3RzRW50cnkSMAoFZm9jdXMYAyABKAsyIS50aGlua3NwYWNlLmFwaS52MS5BdHRlbnRpb25Gb2N1cxITCgtuZXh0X2N1cnNvchgEIAEoCRIQCghoYXNfbW9yZRgFIAEoCBIQCghzcGFjZV9pZBgGIAEoCRIPCgdjaGF0X2lkGAcgASgJEhUKDXByb2plY3Rpb25faWQYCCABKAkaTQoMRGlnZXN0c0VudHJ5EgsKA2tleRgBIAEoCRIsCgV2YWx1ZRgCIAEoCzIdLnRoaW5rc3BhY2UuYXBpLnYxLkRpZ2VzdE1ldGE6AjgBIncKDFN5bmNTdWJHcmFwaBItCgZldmVudHMYASADKAsyHS50aGlua3NwYWNlLmFwaS52MS5HcmFwaEV2ZW50EhAKCHNwYWNlX2lkGAIgASgJEg8KB2NoYXRfaWQYAyABKAkSFQoNcHJvamVjdGlvbl9pZBgEIAEoCSJPCgtMb2FkSGlzdG9yeRIQCghzcGFjZV9pZBgBIAEoCRIPCgdjaGF0X2lkGAIgASgJEg4KBmN1cnNvchgDIAEoCRINCgVsaW1pdBgEIAEoBSJDCgxMb2FkU3ViR3JhcGgSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRIQCghncmFwaF9pZBgDIAEoCSIhCg9SZXF1ZXN0U3RyYXRlZ3kSDgoGYWN0aXZlGAEgASgIIh8KDVJlcXVlc3RSZXZpZXcSDgoGYnJhbmNoGAEgASgJIkIKEVJlcXVlc3RUcmFuc2l0aW9uEhoKEnRhcmdldF90aGlua19zdGF0ZRgBIAEoCRIRCglyZWFzb25pbmcYAiABKAkiPwoPQXZhaWxhYmxlU3BhY2VzEiwKBnNwYWNlcxgBIAMoCzIcLnRoaW5rc3BhY2UuYXBpLnYxLlNwYWNlSW5mbyK5AgoOUHJldmlld0NvbnRleHQSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRISCgpwcmV2aWV3X2lkGAMgASgJEh0KFW1hbmFnZXJfc3lzdGVtX3Byb21wdBgEIAEoCRIYChBsb25nX3Rlcm1fbWVtb3J5GAUgAygJEhYKDnJlY2VudF9oaXN0b3J5GAYgAygJEj0KDWZpbGVfY29udGV4dHMYByADKAsyJi50aGlua3NwYWNlLmFwaS52MS5GaWxlQ29udGV4dE1ldGFEYXRhEjAKBWZvY3VzGAggASgLMiEudGhpbmtzcGFjZS5hcGkudjEuQXR0ZW50aW9uRm9jdXMSLgoFc3RhZ2UYCSABKA4yHy50aGlua3NwYWNlLmFwaS52MS5Db250ZXh0U3RhZ2UiRwoTRmlsZUNvbnRleHRNZXRhRGF0YRIMCgRwYXRoGAEgASgJEg0KBWxldmVsGAIgASgJEhMKC3Rva2VuX2NvdW50GAMgASgFIk0KFEZsb3dUZWxlbWV0cnlQYXlsb2FkEg8KB2Zsb3dfaWQYASABKAkSDwoHdGFza19pZBgCIAEoCRITCgthZ2VudF9jb3VudBgDIAEoBSKqAQoVQWdlbnRUZWxlbWV0cnlQYXlsb2FkEg8KB2Zsb3dfaWQYASABKAkSEAoIYWdlbnRfaWQYAiABKAkSEwoLYWdlbnRfaW5kZXgYAyABKAUSEwoLaW5zdHJ1Y3Rpb24YBCABKAkSDwoHYXR0ZW1wdBgFIAEoBRINCgV0cmFjZRgGIAEoCRIUCgxjYW5kaWRhdGVfaWQYByABKAkSDgoGcGFzc2VkGAggASgIIjgKGlRyYW5zaXRpb25UZWxlbWV0cnlQYXlsb2FkEhoKEnRhcmdldF90aGlua19zdGF0ZRgBIAEoCSK6AgoNVGVsZW1ldHJ5RGF0YRIKCgJpZBgBIAEoCRIMCgR0eXBlGAIgASgJEhEKCXRpbWVzdGFtcBgDIAEoCRIPCgdtZXNzYWdlGAQgASgJEg8KB3N1bW1hcnkYBSABKAkSPwoMZmxvd19wYXlsb2FkGAYgASgLMicudGhpbmtzcGFjZS5hcGkudjEuRmxvd1RlbGVtZXRyeVBheWxvYWRIABJBCg1hZ2VudF9wYXlsb2FkGAcgASgLMigudGhpbmtzcGFjZS5hcGkudjEuQWdlbnRUZWxlbWV0cnlQYXlsb2FkSAASSwoSdHJhbnNpdGlvbl9wYXlsb2FkGAggASgLMi0udGhpbmtzcGFjZS5hcGkudjEuVHJhbnNpdGlvblRlbGVtZXRyeVBheWxvYWRIAEIJCgdwYXlsb2FkIlIKDlRlbGVtZXRyeUV2ZW50Eg8KB2NoYW5uZWwYASABKAkSLwoFZXZlbnQYAiABKAsyIC50aGlua3NwYWNlLmFwaS52MS5UZWxlbWV0cnlEYXRhIq8BCgZGYW5PdXQSDwoHZmxvd19pZBgBIAEoCRIPCgd0YXNrX2lkGAIgASgJEhMKC2FnZW50X2NvdW50GAMgASgFEhMKC2FnZW50X2luZGV4GAQgASgFEhMKC2luc3RydWN0aW9uGAUgASgJEg8KB2F0dGVtcHQYBiABKAUSDQoFdHJhY2UYByABKAkSFAoMY2FuZGlkYXRlX2lkGAggASgJEg4KBnBhc3NlZBgJIAEoCCIrCgdNYW5hZ2VyEg4KBmJyYW5jaBgBIAEoCRIQCghzdHJhdGVneRgCIAEoCSI/CgxTdWJtaXRQcm9tcHQSDAoEdGV4dBgBIAEoCRIQCghzcGFjZV9pZBgCIAEoCRIPCgdjaGF0X2lkGAMgASgJImEKDlNlbGVjdFN0cmF0ZWd5EjoKC3N0cmF0ZWd5X2lkGAEgASgOMiUudGhpbmtzcGFjZS5hcGkudjEuRGVsZWdhdGlvblN0cmF0ZWd5EhMKC2F1dG9fYWNjZXB0GAIgASgIIkIKDlJldmlld0RlY2lzaW9uEg4KBmJyYW5jaBgBIAEoCRIQCghhY2NlcHRlZBgCIAEoCBIOCgZyZWFzb24YAyABKAkiYQoOQXBwcm92ZUNvbnRleHQSEAoIYXBwcm92ZWQYASABKAgSGwoTcmV0YWluZWRfZmlsZV9wYXRocxgCIAMoCRIgChhyZXRhaW5lZF9oaXN0b3J5X2luZGljZXMYAyADKAUiJgoSVHJhbnNpdGlvbkRlY2lzaW9uEhAKCGFwcHJvdmVkGAEgASgIIkYKCEZvcmtDaGF0EhAKCHNwYWNlX2lkGAEgASgJEg8KB2NoYXRfaWQYAiABKAkSFwoPdGFyZ2V0X2V2ZW50X2lkGAMgASgJIloKCklubGluZUVkaXQSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRIXCg90YXJnZXRfZXZlbnRfaWQYAyABKAkSEAoIbmV3X3RleHQYBCABKAkiSAoMU3dpdGNoQnJhbmNoEhAKCHNwYWNlX2lkGAEgASgJEg8KB2NoYXRfaWQYAiABKAkSFQoNdGFyZ2V0X2JyYW5jaBgDIAEoCSI+CgtTeXN0ZW1SdWxlcxIPCgdwZXJzb25hGAEgASgJEh4KFmZvcm1hdHRpbmdfY29uc3RyYWludHMYAiABKAkiagoHTWFwYm9vaxIyCgRtYXBzGAEgAygLMiQudGhpbmtzcGFjZS5hcGkudjEuTWFwYm9vay5NYXBzRW50cnkaKwoJTWFwc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiMAoPVHJhamVjdG9yeUV2ZW50EgwKBHJvbGUYASABKAkSDwoHY29udGVudBgCIAEoCSKYAQoKVHJhamVjdG9yeRIYChBsb25nX3Rlcm1fbWVtb3J5GAEgAygJEjoKDndvcmtpbmdfbWVtb3J5GAIgAygLMiIudGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeUV2ZW50EjQKCGNhdGFseXN0GAMgASgLMiIudGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeUV2ZW50IkMKDVdvcmtiZW5jaEl0ZW0SDAoEcGF0aBgBIAEoCRIPCgdjb250ZW50GAIgASgJEhMKC3Rva2VuX2NvdW50GAMgASgFIogCCgtUaGlua0J1bmRsZRIQCghzcGFjZV9pZBgBIAEoCRIPCgdjaGF0X2lkGAIgASgJEhIKCnByZXZpZXdfaWQYAyABKAkSLQoFcnVsZXMYBCABKAsyHi50aGlua3NwYWNlLmFwaS52MS5TeXN0ZW1SdWxlcxIrCgdtYXBib29rGAUgASgLMhoudGhpbmtzcGFjZS5hcGkudjEuTWFwYm9vaxIxCgp0cmFqZWN0b3J5GAYgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeRIzCgl3b3JrYmVuY2gYByADKAsyIC50aGlua3NwYWNlLmFwaS52MS5Xb3JrYmVuY2hJdGVtIocKCgdXU0V2ZW50EjQKC2NoYXRfc3RyZWFtGAEgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuQ2hhdFN0cmVhbUgAEjwKD3RlbGVtZXRyeV9ldmVudBgCIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLlRlbGVtZXRyeUV2ZW50SAASRQoUc3RyZWFtZWRfZ3JhcGhfZXZlbnQYFyABKAsyJS50aGlua3NwYWNlLmFwaS52MS5TdHJlYW1lZEdyYXBoRXZlbnRIABI+ChByZXF1ZXN0X3N0cmF0ZWd5GAggASgLMiIudGhpbmtzcGFjZS5hcGkudjEuUmVxdWVzdFN0cmF0ZWd5SAASOgoOcmVxdWVzdF9yZXZpZXcYCSABKAsyIC50aGlua3NwYWNlLmFwaS52MS5SZXF1ZXN0UmV2aWV3SAASQgoScmVxdWVzdF90cmFuc2l0aW9uGBQgASgLMiQudGhpbmtzcGFjZS5hcGkudjEuUmVxdWVzdFRyYW5zaXRpb25IABI+ChBhdmFpbGFibGVfc3BhY2VzGAogASgLMiIudGhpbmtzcGFjZS5hcGkudjEuQXZhaWxhYmxlU3BhY2VzSAASNgoMc3luY19oaXN0b3J5GA8gASgLMh4udGhpbmtzcGFjZS5hcGkudjEuU3luY0hpc3RvcnlIABI5Cg5zeW5jX3N1Yl9ncmFwaBgbIAEoCzIfLnRoaW5rc3BhY2UuYXBpLnYxLlN5bmNTdWJHcmFwaEgAEjwKD3ByZXZpZXdfY29udGV4dBgSIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLlByZXZpZXdDb250ZXh0SAASNgoMdGhpbmtfYnVuZGxlGBAgASgLMh4udGhpbmtzcGFjZS5hcGkudjEuVGhpbmtCdW5kbGVIABI4Cg1zdWJtaXRfcHJvbXB0GAsgASgLMh8udGhpbmtzcGFjZS5hcGkudjEuU3VibWl0UHJvbXB0SAASPAoPc2VsZWN0X3N0cmF0ZWd5GAwgASgLMiEudGhpbmtzcGFjZS5hcGkudjEuU2VsZWN0U3RyYXRlZ3lIABI8Cg9yZXZpZXdfZGVjaXNpb24YDSABKAsyIS50aGlua3NwYWNlLmFwaS52MS5SZXZpZXdEZWNpc2lvbkgAEjwKD2FwcHJvdmVfY29udGV4dBgRIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLkFwcHJvdmVDb250ZXh0SAASRAoTdHJhbnNpdGlvbl9kZWNpc2lvbhgVIAEoCzIlLnRoaW5rc3BhY2UuYXBpLnYxLlRyYW5zaXRpb25EZWNpc2lvbkgAEjYKDGxvYWRfaGlzdG9yeRgWIAEoCzIeLnRoaW5rc3BhY2UuYXBpLnYxLkxvYWRIaXN0b3J5SAASOQoObG9hZF9zdWJfZ3JhcGgYHCABKAsyHy50aGlua3NwYWNlLmFwaS52MS5Mb2FkU3ViR3JhcGhIABIwCglmb3JrX2NoYXQYGCABKAsyGy50aGlua3NwYWNlLmFwaS52MS5Gb3JrQ2hhdEgAEjQKC2lubGluZV9lZGl0GBkgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuSW5saW5lRWRpdEgAEjgKDXN3aXRjaF9icmFuY2gYGiABKAsyHy50aGlua3NwYWNlLmFwaS52MS5Td2l0Y2hCcmFuY2hIAEIJCgdwYXlsb2FkKrcBChJEZWxlZ2F0aW9uU3RyYXRlZ3kSIwofREVMRUdBVElPTl9TVFJBVEVHWV9VTlNQRUNJRklFRBAAEhwKGERFTEVHQVRJT05fU1RSQVRFR1lfU0tJUBABEh4KGkRFTEVHQVRJT05fU1RSQVRFR1lfTUFOVUFMEAISHgoaREVMRUdBVElPTl9TVFJBVEVHWV9SRVZJRVcQAxIeChpERUxFR0FUSU9OX1NUUkFURUdZX1JFRklORRAEKkEKC01lc3NhZ2VUeXBlEg8KC1VOU1BFQ0lGSUVEEAASCgoGUFJPTVBUEAESCQoFTU9ERUwQAhIKCgZTWVNURU0QAyp1CgpGbG93U3RhdHVzEhsKF0ZMT1dfU1RBVFVTX1VOU1BFQ0lGSUVEEAASFwoTRkxPV19TVEFUVVNfUlVOTklORxABEhkKFUZMT1dfU1RBVFVTX0NPTVBMRVRFRBACEhYKEkZMT1dfU1RBVFVTX0ZBSUxFRBADKmIKDENvbnRleHRTdGFnZRIdChlDT05URVhUX1NUQUdFX1VOU1BFQ0lGSUVEEAASGQoVQ09OVEVYVF9TVEFHRV9NQU5BR0VSEAESGAoUQ09OVEVYVF9TVEFHRV9XT1JLRVIQAkI0WjJnaXRodWIuY29tL3Rpbnl3aWRlY2xvdWRzL3RoaW5rc3BhY2UvYXBpL3YxO2FwaV92MWIGcHJvdG8z");
+  fileDesc("CiJzcmMvdGhpbmtzcGFjZS9hcGkvdjEvZXZlbnRzLnByb3RvEhF0aGlua3NwYWNlLmFwaS52MSI8CglTcGFjZUluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIVCg1pc19jb25maWd1cmVkGAMgASgIIkUKB01lc3NhZ2USLAoEdHlwZRgBIAEoDjIeLnRoaW5rc3BhY2UuYXBpLnYxLk1lc3NhZ2VUeXBlEgwKBHRleHQYAiABKAkiYwoRQ2FuZGlkYXRlUHJvcG9zYWwSFAoMY2FuZGlkYXRlX2lkGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg0KBWZpbGVzGAMgAygJEhQKDGRpZmZfc25pcHBldBgEIAEoCSJNChNDYW5kaWRhdGVSZXNvbHV0aW9uEhQKDGNhbmRpZGF0ZV9pZBgBIAEoCRIQCghhY2NlcHRlZBgCIAEoCBIOCgZyZWFzb24YAyABKAkivgEKDUZsb3dFeGVjdXRpb24SDwoHZmxvd19pZBgBIAEoCRIPCgd0YXNrX2lkGAIgASgJEgwKBHRhc2sYAyABKAkSLQoGc3RhdHVzGAQgASgOMh0udGhpbmtzcGFjZS5hcGkudjEuRmxvd1N0YXR1cxIPCgdzdW1tYXJ5GAUgASgJEg0KBWVycm9yGAYgASgJEi4KBmFnZW50cxgHIAMoCzIeLnRoaW5rc3BhY2UuYXBpLnYxLkFnZW50UmVjb3JkIqABCgtBZ2VudFJlY29yZBIQCghhZ2VudF9pZBgBIAEoCRIOCgZwYXNzZWQYAiABKAgSEwoLaW5zdHJ1Y3Rpb24YAyABKAkSEwoLcmF3X3BheWxvYWQYBCABKAkSGgoSdmVyaWZpY2F0aW9uX3RyYWNlGAUgASgJEhMKC3N0YXRlX2RlbHRhGAYgASgJEhQKDGNhbmRpZGF0ZV9pZBgHIAEoCSJoCglGaWxlRGVsdGESDwoHc3VtbWFyeRgBIAEoCRIMCgRwYXRoGAIgASgJEhcKD3ByZXZpZXdfc25pcHBldBgDIAEoCRIQCghmaWxlX3JlZhgEIAEoCRIRCglwYXJlbnRfaWQYBSABKAki2gQKCkdyYXBoRXZlbnQSCgoCaWQYASABKAkSEQoJdGltZXN0YW1wGAIgASgJEgwKBHRhZ3MYAyADKAkSEgoKdG9tYnN0b25lZBgEIAEoCBI3CgVlZGdlcxgGIAMoCzIoLnRoaW5rc3BhY2UuYXBpLnYxLkdyYXBoRXZlbnQuRWRnZXNFbnRyeRI9CghtZXRhZGF0YRgHIAMoCzIrLnRoaW5rc3BhY2UuYXBpLnYxLkdyYXBoRXZlbnQuTWV0YWRhdGFFbnRyeRItCgdtZXNzYWdlGAggASgLMhoudGhpbmtzcGFjZS5hcGkudjEuTWVzc2FnZUgAEkIKEmNhbmRpZGF0ZV9wcm9wb3NhbBgJIAEoCzIkLnRoaW5rc3BhY2UuYXBpLnYxLkNhbmRpZGF0ZVByb3Bvc2FsSAASRgoUY2FuZGlkYXRlX3Jlc29sdXRpb24YCiABKAsyJi50aGlua3NwYWNlLmFwaS52MS5DYW5kaWRhdGVSZXNvbHV0aW9uSAASOgoOZmxvd19leGVjdXRpb24YCyABKAsyIC50aGlua3NwYWNlLmFwaS52MS5GbG93RXhlY3V0aW9uSAASMgoKZmlsZV9kZWx0YRgMIAEoCzIcLnRoaW5rc3BhY2UuYXBpLnYxLkZpbGVEZWx0YUgAGiwKCkVkZ2VzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ARovCg1NZXRhZGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFCCQoHcGF5bG9hZCI8CgpEaWdlc3RNZXRhEgoKAmlkGAEgASgJEg8KB3N1bW1hcnkYAiABKAkSEQoJaXNfc3RpY2t5GAMgASgIIlgKDkF0dGVudGlvbkZvY3VzEhUKDXByaW1hcnlfZm9jdXMYASADKAkSFwoPcmVsYXRlZF9jb250ZXh0GAIgAygJEhYKDmRvcm1hbnRfbGVuc2VzGAMgAygJIlgKCVJlcG9Nb3VudBIMCgRuYW1lGAEgASgJEhAKCHJlcG9fdXJsGAIgASgJEhYKDmRlZmF1bHRfYnJhbmNoGAMgASgJEhMKC3RoaW5rX3N0YXRlGAQgASgJIjwKDVJlcG9Nb3VudExpc3QSKwoFcmVwb3MYASADKAsyHC50aGlua3NwYWNlLmFwaS52MS5SZXBvTW91bnQiWwoOUHJvcG9zYWxSZWNvcmQSFAoMY2FuZGlkYXRlX2lkGAEgASgJEg4KBnN0YXR1cxgCIAEoCRISCgpjb21taXRfc2hhGAMgASgJEg8KB21lc3NhZ2UYBCABKAkivAIKD1dvcmtiZW5jaFN0YXR1cxITCgtiYXNlX2JyYW5jaBgBIAEoCRITCgtjdXJyZW50X3JlZhgCIAEoCRISCgppc19wcmV2aWV3GAMgASgIEhwKFHByZXZpZXdfY2FuZGlkYXRlX2lkGAQgASgJEhAKCGJyYW5jaGVzGAUgAygJEhkKEWFjdGl2ZV9jYW5kaWRhdGVzGAYgAygJEjQKCXByb3Bvc2FscxgHIAMoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLlByb3Bvc2FsUmVjb3JkEjwKBWhlYWRzGAggAygLMi0udGhpbmtzcGFjZS5hcGkudjEuV29ya2JlbmNoU3RhdHVzLkhlYWRzRW50cnkaLAoKSGVhZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIksKCVRyZWVFbnRyeRIMCgRwYXRoGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGaXNfZGlyGAMgASgIEhIKCnNpemVfYnl0ZXMYBCABKAMiSwoNV29ya2JlbmNoVHJlZRILCgNyZWYYASABKAkSLQoHZW50cmllcxgCIAMoCzIcLnRoaW5rc3BhY2UuYXBpLnYxLlRyZWVFbnRyeSKFAQoLRmlsZVByZXZpZXcSDAoEcGF0aBgBIAEoCRILCgNyZWYYAiABKAkSDwoHY29udGVudBgDIAEoCRISCgpzaXplX2J5dGVzGAQgASgDEhEKCXRydW5jYXRlZBgFIAEoCBIRCglpc19iaW5hcnkYBiABKAgSEAoIbGFuZ3VhZ2UYByABKAkiKwoKQ2hhdFN0cmVhbRIPCgdub2RlX2lkGAEgASgJEgwKBHRleHQYAiABKAkifAoSU3RyZWFtZWRHcmFwaEV2ZW50EiwKBWV2ZW50GAEgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuR3JhcGhFdmVudBIQCghzcGFjZV9pZBgCIAEoCRIPCgdjaGF0X2lkGAMgASgJEhUKDXByb2plY3Rpb25faWQYBCABKAki4wIKC1N5bmNIaXN0b3J5EjQKDXJlY2VudF9ldmVudHMYASADKAsyHS50aGlua3NwYWNlLmFwaS52MS5HcmFwaEV2ZW50EjwKB2RpZ2VzdHMYAiADKAsyKy50aGlua3NwYWNlLmFwaS52MS5TeW5jSGlzdG9yeS5EaWdlc3RzRW50cnkSMAoFZm9jdXMYAyABKAsyIS50aGlua3NwYWNlLmFwaS52MS5BdHRlbnRpb25Gb2N1cxITCgtuZXh0X2N1cnNvchgEIAEoCRIQCghoYXNfbW9yZRgFIAEoCBIQCghzcGFjZV9pZBgGIAEoCRIPCgdjaGF0X2lkGAcgASgJEhUKDXByb2plY3Rpb25faWQYCCABKAkaTQoMRGlnZXN0c0VudHJ5EgsKA2tleRgBIAEoCRIsCgV2YWx1ZRgCIAEoCzIdLnRoaW5rc3BhY2UuYXBpLnYxLkRpZ2VzdE1ldGE6AjgBIncKDFN5bmNTdWJHcmFwaBItCgZldmVudHMYASADKAsyHS50aGlua3NwYWNlLmFwaS52MS5HcmFwaEV2ZW50EhAKCHNwYWNlX2lkGAIgASgJEg8KB2NoYXRfaWQYAyABKAkSFQoNcHJvamVjdGlvbl9pZBgEIAEoCSJPCgtMb2FkSGlzdG9yeRIQCghzcGFjZV9pZBgBIAEoCRIPCgdjaGF0X2lkGAIgASgJEg4KBmN1cnNvchgDIAEoCRINCgVsaW1pdBgEIAEoBSJDCgxMb2FkU3ViR3JhcGgSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRIQCghncmFwaF9pZBgDIAEoCSIhCg9SZXF1ZXN0U3RyYXRlZ3kSDgoGYWN0aXZlGAEgASgIIh8KDVJlcXVlc3RSZXZpZXcSDgoGYnJhbmNoGAEgASgJIkIKEVJlcXVlc3RUcmFuc2l0aW9uEhoKEnRhcmdldF90aGlua19zdGF0ZRgBIAEoCRIRCglyZWFzb25pbmcYAiABKAkiPwoPQXZhaWxhYmxlU3BhY2VzEiwKBnNwYWNlcxgBIAMoCzIcLnRoaW5rc3BhY2UuYXBpLnYxLlNwYWNlSW5mbyK5AgoOUHJldmlld0NvbnRleHQSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRISCgpwcmV2aWV3X2lkGAMgASgJEh0KFW1hbmFnZXJfc3lzdGVtX3Byb21wdBgEIAEoCRIYChBsb25nX3Rlcm1fbWVtb3J5GAUgAygJEhYKDnJlY2VudF9oaXN0b3J5GAYgAygJEj0KDWZpbGVfY29udGV4dHMYByADKAsyJi50aGlua3NwYWNlLmFwaS52MS5GaWxlQ29udGV4dE1ldGFEYXRhEjAKBWZvY3VzGAggASgLMiEudGhpbmtzcGFjZS5hcGkudjEuQXR0ZW50aW9uRm9jdXMSLgoFc3RhZ2UYCSABKA4yHy50aGlua3NwYWNlLmFwaS52MS5Db250ZXh0U3RhZ2UiRwoTRmlsZUNvbnRleHRNZXRhRGF0YRIMCgRwYXRoGAEgASgJEg0KBWxldmVsGAIgASgJEhMKC3Rva2VuX2NvdW50GAMgASgFIk0KFEZsb3dUZWxlbWV0cnlQYXlsb2FkEg8KB2Zsb3dfaWQYASABKAkSDwoHdGFza19pZBgCIAEoCRITCgthZ2VudF9jb3VudBgDIAEoBSKqAQoVQWdlbnRUZWxlbWV0cnlQYXlsb2FkEg8KB2Zsb3dfaWQYASABKAkSEAoIYWdlbnRfaWQYAiABKAkSEwoLYWdlbnRfaW5kZXgYAyABKAUSEwoLaW5zdHJ1Y3Rpb24YBCABKAkSDwoHYXR0ZW1wdBgFIAEoBRINCgV0cmFjZRgGIAEoCRIUCgxjYW5kaWRhdGVfaWQYByABKAkSDgoGcGFzc2VkGAggASgIIjgKGlRyYW5zaXRpb25UZWxlbWV0cnlQYXlsb2FkEhoKEnRhcmdldF90aGlua19zdGF0ZRgBIAEoCSK6AgoNVGVsZW1ldHJ5RGF0YRIKCgJpZBgBIAEoCRIMCgR0eXBlGAIgASgJEhEKCXRpbWVzdGFtcBgDIAEoCRIPCgdtZXNzYWdlGAQgASgJEg8KB3N1bW1hcnkYBSABKAkSPwoMZmxvd19wYXlsb2FkGAYgASgLMicudGhpbmtzcGFjZS5hcGkudjEuRmxvd1RlbGVtZXRyeVBheWxvYWRIABJBCg1hZ2VudF9wYXlsb2FkGAcgASgLMigudGhpbmtzcGFjZS5hcGkudjEuQWdlbnRUZWxlbWV0cnlQYXlsb2FkSAASSwoSdHJhbnNpdGlvbl9wYXlsb2FkGAggASgLMi0udGhpbmtzcGFjZS5hcGkudjEuVHJhbnNpdGlvblRlbGVtZXRyeVBheWxvYWRIAEIJCgdwYXlsb2FkIlIKDlRlbGVtZXRyeUV2ZW50Eg8KB2NoYW5uZWwYASABKAkSLwoFZXZlbnQYAiABKAsyIC50aGlua3NwYWNlLmFwaS52MS5UZWxlbWV0cnlEYXRhIq8BCgZGYW5PdXQSDwoHZmxvd19pZBgBIAEoCRIPCgd0YXNrX2lkGAIgASgJEhMKC2FnZW50X2NvdW50GAMgASgFEhMKC2FnZW50X2luZGV4GAQgASgFEhMKC2luc3RydWN0aW9uGAUgASgJEg8KB2F0dGVtcHQYBiABKAUSDQoFdHJhY2UYByABKAkSFAoMY2FuZGlkYXRlX2lkGAggASgJEg4KBnBhc3NlZBgJIAEoCCIrCgdNYW5hZ2VyEg4KBmJyYW5jaBgBIAEoCRIQCghzdHJhdGVneRgCIAEoCSI/CgxTdWJtaXRQcm9tcHQSDAoEdGV4dBgBIAEoCRIQCghzcGFjZV9pZBgCIAEoCRIPCgdjaGF0X2lkGAMgASgJImEKDlNlbGVjdFN0cmF0ZWd5EjoKC3N0cmF0ZWd5X2lkGAEgASgOMiUudGhpbmtzcGFjZS5hcGkudjEuRGVsZWdhdGlvblN0cmF0ZWd5EhMKC2F1dG9fYWNjZXB0GAIgASgIIkIKDlJldmlld0RlY2lzaW9uEg4KBmJyYW5jaBgBIAEoCRIQCghhY2NlcHRlZBgCIAEoCBIOCgZyZWFzb24YAyABKAkiYQoOQXBwcm92ZUNvbnRleHQSEAoIYXBwcm92ZWQYASABKAgSGwoTcmV0YWluZWRfZmlsZV9wYXRocxgCIAMoCRIgChhyZXRhaW5lZF9oaXN0b3J5X2luZGljZXMYAyADKAUiJgoSVHJhbnNpdGlvbkRlY2lzaW9uEhAKCGFwcHJvdmVkGAEgASgIIkYKCEZvcmtDaGF0EhAKCHNwYWNlX2lkGAEgASgJEg8KB2NoYXRfaWQYAiABKAkSFwoPdGFyZ2V0X2V2ZW50X2lkGAMgASgJIloKCklubGluZUVkaXQSEAoIc3BhY2VfaWQYASABKAkSDwoHY2hhdF9pZBgCIAEoCRIXCg90YXJnZXRfZXZlbnRfaWQYAyABKAkSEAoIbmV3X3RleHQYBCABKAkiSAoMU3dpdGNoQnJhbmNoEhAKCHNwYWNlX2lkGAEgASgJEg8KB2NoYXRfaWQYAiABKAkSFQoNdGFyZ2V0X2JyYW5jaBgDIAEoCSI+CgtTeXN0ZW1SdWxlcxIPCgdwZXJzb25hGAEgASgJEh4KFmZvcm1hdHRpbmdfY29uc3RyYWludHMYAiABKAkiagoHTWFwYm9vaxIyCgRtYXBzGAEgAygLMiQudGhpbmtzcGFjZS5hcGkudjEuTWFwYm9vay5NYXBzRW50cnkaKwoJTWFwc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiMAoPVHJhamVjdG9yeUV2ZW50EgwKBHJvbGUYASABKAkSDwoHY29udGVudBgCIAEoCSKYAQoKVHJhamVjdG9yeRIYChBsb25nX3Rlcm1fbWVtb3J5GAEgAygJEjoKDndvcmtpbmdfbWVtb3J5GAIgAygLMiIudGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeUV2ZW50EjQKCGNhdGFseXN0GAMgASgLMiIudGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeUV2ZW50IkMKDVdvcmtiZW5jaEl0ZW0SDAoEcGF0aBgBIAEoCRIPCgdjb250ZW50GAIgASgJEhMKC3Rva2VuX2NvdW50GAMgASgFIogCCgtUaGlua0J1bmRsZRIQCghzcGFjZV9pZBgBIAEoCRIPCgdjaGF0X2lkGAIgASgJEhIKCnByZXZpZXdfaWQYAyABKAkSLQoFcnVsZXMYBCABKAsyHi50aGlua3NwYWNlLmFwaS52MS5TeXN0ZW1SdWxlcxIrCgdtYXBib29rGAUgASgLMhoudGhpbmtzcGFjZS5hcGkudjEuTWFwYm9vaxIxCgp0cmFqZWN0b3J5GAYgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuVHJhamVjdG9yeRIzCgl3b3JrYmVuY2gYByADKAsyIC50aGlua3NwYWNlLmFwaS52MS5Xb3JrYmVuY2hJdGVtIocKCgdXU0V2ZW50EjQKC2NoYXRfc3RyZWFtGAEgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuQ2hhdFN0cmVhbUgAEjwKD3RlbGVtZXRyeV9ldmVudBgCIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLlRlbGVtZXRyeUV2ZW50SAASRQoUc3RyZWFtZWRfZ3JhcGhfZXZlbnQYFyABKAsyJS50aGlua3NwYWNlLmFwaS52MS5TdHJlYW1lZEdyYXBoRXZlbnRIABI+ChByZXF1ZXN0X3N0cmF0ZWd5GAggASgLMiIudGhpbmtzcGFjZS5hcGkudjEuUmVxdWVzdFN0cmF0ZWd5SAASOgoOcmVxdWVzdF9yZXZpZXcYCSABKAsyIC50aGlua3NwYWNlLmFwaS52MS5SZXF1ZXN0UmV2aWV3SAASQgoScmVxdWVzdF90cmFuc2l0aW9uGBQgASgLMiQudGhpbmtzcGFjZS5hcGkudjEuUmVxdWVzdFRyYW5zaXRpb25IABI+ChBhdmFpbGFibGVfc3BhY2VzGAogASgLMiIudGhpbmtzcGFjZS5hcGkudjEuQXZhaWxhYmxlU3BhY2VzSAASNgoMc3luY19oaXN0b3J5GA8gASgLMh4udGhpbmtzcGFjZS5hcGkudjEuU3luY0hpc3RvcnlIABI5Cg5zeW5jX3N1Yl9ncmFwaBgbIAEoCzIfLnRoaW5rc3BhY2UuYXBpLnYxLlN5bmNTdWJHcmFwaEgAEjwKD3ByZXZpZXdfY29udGV4dBgSIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLlByZXZpZXdDb250ZXh0SAASNgoMdGhpbmtfYnVuZGxlGBAgASgLMh4udGhpbmtzcGFjZS5hcGkudjEuVGhpbmtCdW5kbGVIABI4Cg1zdWJtaXRfcHJvbXB0GAsgASgLMh8udGhpbmtzcGFjZS5hcGkudjEuU3VibWl0UHJvbXB0SAASPAoPc2VsZWN0X3N0cmF0ZWd5GAwgASgLMiEudGhpbmtzcGFjZS5hcGkudjEuU2VsZWN0U3RyYXRlZ3lIABI8Cg9yZXZpZXdfZGVjaXNpb24YDSABKAsyIS50aGlua3NwYWNlLmFwaS52MS5SZXZpZXdEZWNpc2lvbkgAEjwKD2FwcHJvdmVfY29udGV4dBgRIAEoCzIhLnRoaW5rc3BhY2UuYXBpLnYxLkFwcHJvdmVDb250ZXh0SAASRAoTdHJhbnNpdGlvbl9kZWNpc2lvbhgVIAEoCzIlLnRoaW5rc3BhY2UuYXBpLnYxLlRyYW5zaXRpb25EZWNpc2lvbkgAEjYKDGxvYWRfaGlzdG9yeRgWIAEoCzIeLnRoaW5rc3BhY2UuYXBpLnYxLkxvYWRIaXN0b3J5SAASOQoObG9hZF9zdWJfZ3JhcGgYHCABKAsyHy50aGlua3NwYWNlLmFwaS52MS5Mb2FkU3ViR3JhcGhIABIwCglmb3JrX2NoYXQYGCABKAsyGy50aGlua3NwYWNlLmFwaS52MS5Gb3JrQ2hhdEgAEjQKC2lubGluZV9lZGl0GBkgASgLMh0udGhpbmtzcGFjZS5hcGkudjEuSW5saW5lRWRpdEgAEjgKDXN3aXRjaF9icmFuY2gYGiABKAsyHy50aGlua3NwYWNlLmFwaS52MS5Td2l0Y2hCcmFuY2hIAEIJCgdwYXlsb2FkKrcBChJEZWxlZ2F0aW9uU3RyYXRlZ3kSIwofREVMRUdBVElPTl9TVFJBVEVHWV9VTlNQRUNJRklFRBAAEhwKGERFTEVHQVRJT05fU1RSQVRFR1lfU0tJUBABEh4KGkRFTEVHQVRJT05fU1RSQVRFR1lfTUFOVUFMEAISHgoaREVMRUdBVElPTl9TVFJBVEVHWV9SRVZJRVcQAxIeChpERUxFR0FUSU9OX1NUUkFURUdZX1JFRklORRAEKkEKC01lc3NhZ2VUeXBlEg8KC1VOU1BFQ0lGSUVEEAASCgoGUFJPTVBUEAESCQoFTU9ERUwQAhIKCgZTWVNURU0QAyp1CgpGbG93U3RhdHVzEhsKF0ZMT1dfU1RBVFVTX1VOU1BFQ0lGSUVEEAASFwoTRkxPV19TVEFUVVNfUlVOTklORxABEhkKFUZMT1dfU1RBVFVTX0NPTVBMRVRFRBACEhYKEkZMT1dfU1RBVFVTX0ZBSUxFRBADKmIKDENvbnRleHRTdGFnZRIdChlDT05URVhUX1NUQUdFX1VOU1BFQ0lGSUVEEAASGQoVQ09OVEVYVF9TVEFHRV9NQU5BR0VSEAESGAoUQ09OVEVYVF9TVEFHRV9XT1JLRVIQAkI0WjJnaXRodWIuY29tL3Rpbnl3aWRlY2xvdWRzL3RoaW5rc3BhY2UvYXBpL3YxO2FwaV92MWIGcHJvdG8z");
 
 /**
  * --- Shared Types ---
@@ -202,6 +202,11 @@ export type AgentRecord = Message$1<"thinkspace.api.v1.AgentRecord"> & {
    * @generated from field: string state_delta = 6;
    */
   stateDelta: string;
+
+  /**
+   * @generated from field: string candidate_id = 7;
+   */
+  candidateId: string;
 };
 
 /**
@@ -380,6 +385,240 @@ export const AttentionFocusSchema: GenMessage<AttentionFocus> = /*@__PURE__*/
   messageDesc(file_src_thinkspace_api_v1_events, 9);
 
 /**
+ * @generated from message thinkspace.api.v1.RepoMount
+ */
+export type RepoMount = Message$1<"thinkspace.api.v1.RepoMount"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string repo_url = 2;
+   */
+  repoUrl: string;
+
+  /**
+   * @generated from field: string default_branch = 3;
+   */
+  defaultBranch: string;
+
+  /**
+   * @generated from field: string think_state = 4;
+   */
+  thinkState: string;
+};
+
+/**
+ * Describes the message thinkspace.api.v1.RepoMount.
+ * Use `create(RepoMountSchema)` to create a new message.
+ */
+export const RepoMountSchema: GenMessage<RepoMount> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 10);
+
+/**
+ * @generated from message thinkspace.api.v1.RepoMountList
+ */
+export type RepoMountList = Message$1<"thinkspace.api.v1.RepoMountList"> & {
+  /**
+   * @generated from field: repeated thinkspace.api.v1.RepoMount repos = 1;
+   */
+  repos: RepoMount[];
+};
+
+/**
+ * Describes the message thinkspace.api.v1.RepoMountList.
+ * Use `create(RepoMountListSchema)` to create a new message.
+ */
+export const RepoMountListSchema: GenMessage<RepoMountList> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 11);
+
+/**
+ * @generated from message thinkspace.api.v1.ProposalRecord
+ */
+export type ProposalRecord = Message$1<"thinkspace.api.v1.ProposalRecord"> & {
+  /**
+   * @generated from field: string candidate_id = 1;
+   */
+  candidateId: string;
+
+  /**
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * @generated from field: string commit_sha = 3;
+   */
+  commitSha: string;
+
+  /**
+   * @generated from field: string message = 4;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message thinkspace.api.v1.ProposalRecord.
+ * Use `create(ProposalRecordSchema)` to create a new message.
+ */
+export const ProposalRecordSchema: GenMessage<ProposalRecord> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 12);
+
+/**
+ * @generated from message thinkspace.api.v1.WorkbenchStatus
+ */
+export type WorkbenchStatus = Message$1<"thinkspace.api.v1.WorkbenchStatus"> & {
+  /**
+   * @generated from field: string base_branch = 1;
+   */
+  baseBranch: string;
+
+  /**
+   * @generated from field: string current_ref = 2;
+   */
+  currentRef: string;
+
+  /**
+   * @generated from field: bool is_preview = 3;
+   */
+  isPreview: boolean;
+
+  /**
+   * @generated from field: string preview_candidate_id = 4;
+   */
+  previewCandidateId: string;
+
+  /**
+   * @generated from field: repeated string branches = 5;
+   */
+  branches: string[];
+
+  /**
+   * @generated from field: repeated string active_candidates = 6;
+   */
+  activeCandidates: string[];
+
+  /**
+   * @generated from field: repeated thinkspace.api.v1.ProposalRecord proposals = 7;
+   */
+  proposals: ProposalRecord[];
+
+  /**
+   * @generated from field: map<string, string> heads = 8;
+   */
+  heads: { [key: string]: string };
+};
+
+/**
+ * Describes the message thinkspace.api.v1.WorkbenchStatus.
+ * Use `create(WorkbenchStatusSchema)` to create a new message.
+ */
+export const WorkbenchStatusSchema: GenMessage<WorkbenchStatus> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 13);
+
+/**
+ * @generated from message thinkspace.api.v1.TreeEntry
+ */
+export type TreeEntry = Message$1<"thinkspace.api.v1.TreeEntry"> & {
+  /**
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: bool is_dir = 3;
+   */
+  isDir: boolean;
+
+  /**
+   * @generated from field: int64 size_bytes = 4;
+   */
+  sizeBytes: bigint;
+};
+
+/**
+ * Describes the message thinkspace.api.v1.TreeEntry.
+ * Use `create(TreeEntrySchema)` to create a new message.
+ */
+export const TreeEntrySchema: GenMessage<TreeEntry> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 14);
+
+/**
+ * @generated from message thinkspace.api.v1.WorkbenchTree
+ */
+export type WorkbenchTree = Message$1<"thinkspace.api.v1.WorkbenchTree"> & {
+  /**
+   * @generated from field: string ref = 1;
+   */
+  ref: string;
+
+  /**
+   * @generated from field: repeated thinkspace.api.v1.TreeEntry entries = 2;
+   */
+  entries: TreeEntry[];
+};
+
+/**
+ * Describes the message thinkspace.api.v1.WorkbenchTree.
+ * Use `create(WorkbenchTreeSchema)` to create a new message.
+ */
+export const WorkbenchTreeSchema: GenMessage<WorkbenchTree> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 15);
+
+/**
+ * @generated from message thinkspace.api.v1.FilePreview
+ */
+export type FilePreview = Message$1<"thinkspace.api.v1.FilePreview"> & {
+  /**
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * @generated from field: string ref = 2;
+   */
+  ref: string;
+
+  /**
+   * @generated from field: string content = 3;
+   */
+  content: string;
+
+  /**
+   * @generated from field: int64 size_bytes = 4;
+   */
+  sizeBytes: bigint;
+
+  /**
+   * @generated from field: bool truncated = 5;
+   */
+  truncated: boolean;
+
+  /**
+   * @generated from field: bool is_binary = 6;
+   */
+  isBinary: boolean;
+
+  /**
+   * @generated from field: string language = 7;
+   */
+  language: string;
+};
+
+/**
+ * Describes the message thinkspace.api.v1.FilePreview.
+ * Use `create(FilePreviewSchema)` to create a new message.
+ */
+export const FilePreviewSchema: GenMessage<FilePreview> = /*@__PURE__*/
+  messageDesc(file_src_thinkspace_api_v1_events, 16);
+
+/**
  * @generated from message thinkspace.api.v1.ChatStream
  */
 export type ChatStream = Message$1<"thinkspace.api.v1.ChatStream"> & {
@@ -399,7 +638,7 @@ export type ChatStream = Message$1<"thinkspace.api.v1.ChatStream"> & {
  * Use `create(ChatStreamSchema)` to create a new message.
  */
 export const ChatStreamSchema: GenMessage<ChatStream> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 10);
+  messageDesc(file_src_thinkspace_api_v1_events, 17);
 
 /**
  * @generated from message thinkspace.api.v1.StreamedGraphEvent
@@ -431,7 +670,7 @@ export type StreamedGraphEvent = Message$1<"thinkspace.api.v1.StreamedGraphEvent
  * Use `create(StreamedGraphEventSchema)` to create a new message.
  */
 export const StreamedGraphEventSchema: GenMessage<StreamedGraphEvent> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 11);
+  messageDesc(file_src_thinkspace_api_v1_events, 18);
 
 /**
  * @generated from message thinkspace.api.v1.SyncHistory
@@ -483,7 +722,7 @@ export type SyncHistory = Message$1<"thinkspace.api.v1.SyncHistory"> & {
  * Use `create(SyncHistorySchema)` to create a new message.
  */
 export const SyncHistorySchema: GenMessage<SyncHistory> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 12);
+  messageDesc(file_src_thinkspace_api_v1_events, 19);
 
 /**
  * @generated from message thinkspace.api.v1.SyncSubGraph
@@ -515,7 +754,7 @@ export type SyncSubGraph = Message$1<"thinkspace.api.v1.SyncSubGraph"> & {
  * Use `create(SyncSubGraphSchema)` to create a new message.
  */
 export const SyncSubGraphSchema: GenMessage<SyncSubGraph> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 13);
+  messageDesc(file_src_thinkspace_api_v1_events, 20);
 
 /**
  * @generated from message thinkspace.api.v1.LoadHistory
@@ -547,7 +786,7 @@ export type LoadHistory = Message$1<"thinkspace.api.v1.LoadHistory"> & {
  * Use `create(LoadHistorySchema)` to create a new message.
  */
 export const LoadHistorySchema: GenMessage<LoadHistory> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 14);
+  messageDesc(file_src_thinkspace_api_v1_events, 21);
 
 /**
  * @generated from message thinkspace.api.v1.LoadSubGraph
@@ -574,7 +813,7 @@ export type LoadSubGraph = Message$1<"thinkspace.api.v1.LoadSubGraph"> & {
  * Use `create(LoadSubGraphSchema)` to create a new message.
  */
 export const LoadSubGraphSchema: GenMessage<LoadSubGraph> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 15);
+  messageDesc(file_src_thinkspace_api_v1_events, 22);
 
 /**
  * @generated from message thinkspace.api.v1.RequestStrategy
@@ -591,7 +830,7 @@ export type RequestStrategy = Message$1<"thinkspace.api.v1.RequestStrategy"> & {
  * Use `create(RequestStrategySchema)` to create a new message.
  */
 export const RequestStrategySchema: GenMessage<RequestStrategy> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 16);
+  messageDesc(file_src_thinkspace_api_v1_events, 23);
 
 /**
  * @generated from message thinkspace.api.v1.RequestReview
@@ -608,7 +847,7 @@ export type RequestReview = Message$1<"thinkspace.api.v1.RequestReview"> & {
  * Use `create(RequestReviewSchema)` to create a new message.
  */
 export const RequestReviewSchema: GenMessage<RequestReview> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 17);
+  messageDesc(file_src_thinkspace_api_v1_events, 24);
 
 /**
  * @generated from message thinkspace.api.v1.RequestTransition
@@ -630,7 +869,7 @@ export type RequestTransition = Message$1<"thinkspace.api.v1.RequestTransition">
  * Use `create(RequestTransitionSchema)` to create a new message.
  */
 export const RequestTransitionSchema: GenMessage<RequestTransition> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 18);
+  messageDesc(file_src_thinkspace_api_v1_events, 25);
 
 /**
  * @generated from message thinkspace.api.v1.AvailableSpaces
@@ -647,7 +886,7 @@ export type AvailableSpaces = Message$1<"thinkspace.api.v1.AvailableSpaces"> & {
  * Use `create(AvailableSpacesSchema)` to create a new message.
  */
 export const AvailableSpacesSchema: GenMessage<AvailableSpaces> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 19);
+  messageDesc(file_src_thinkspace_api_v1_events, 26);
 
 /**
  * @generated from message thinkspace.api.v1.PreviewContext
@@ -704,7 +943,7 @@ export type PreviewContext = Message$1<"thinkspace.api.v1.PreviewContext"> & {
  * Use `create(PreviewContextSchema)` to create a new message.
  */
 export const PreviewContextSchema: GenMessage<PreviewContext> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 20);
+  messageDesc(file_src_thinkspace_api_v1_events, 27);
 
 /**
  * @generated from message thinkspace.api.v1.FileContextMetaData
@@ -731,7 +970,7 @@ export type FileContextMetaData = Message$1<"thinkspace.api.v1.FileContextMetaDa
  * Use `create(FileContextMetaDataSchema)` to create a new message.
  */
 export const FileContextMetaDataSchema: GenMessage<FileContextMetaData> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 21);
+  messageDesc(file_src_thinkspace_api_v1_events, 28);
 
 /**
  * @generated from message thinkspace.api.v1.FlowTelemetryPayload
@@ -758,7 +997,7 @@ export type FlowTelemetryPayload = Message$1<"thinkspace.api.v1.FlowTelemetryPay
  * Use `create(FlowTelemetryPayloadSchema)` to create a new message.
  */
 export const FlowTelemetryPayloadSchema: GenMessage<FlowTelemetryPayload> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 22);
+  messageDesc(file_src_thinkspace_api_v1_events, 29);
 
 /**
  * @generated from message thinkspace.api.v1.AgentTelemetryPayload
@@ -810,7 +1049,7 @@ export type AgentTelemetryPayload = Message$1<"thinkspace.api.v1.AgentTelemetryP
  * Use `create(AgentTelemetryPayloadSchema)` to create a new message.
  */
 export const AgentTelemetryPayloadSchema: GenMessage<AgentTelemetryPayload> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 23);
+  messageDesc(file_src_thinkspace_api_v1_events, 30);
 
 /**
  * @generated from message thinkspace.api.v1.TransitionTelemetryPayload
@@ -827,7 +1066,7 @@ export type TransitionTelemetryPayload = Message$1<"thinkspace.api.v1.Transition
  * Use `create(TransitionTelemetryPayloadSchema)` to create a new message.
  */
 export const TransitionTelemetryPayloadSchema: GenMessage<TransitionTelemetryPayload> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 24);
+  messageDesc(file_src_thinkspace_api_v1_events, 31);
 
 /**
  * @generated from message thinkspace.api.v1.TelemetryData
@@ -887,7 +1126,7 @@ export type TelemetryData = Message$1<"thinkspace.api.v1.TelemetryData"> & {
  * Use `create(TelemetryDataSchema)` to create a new message.
  */
 export const TelemetryDataSchema: GenMessage<TelemetryData> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 25);
+  messageDesc(file_src_thinkspace_api_v1_events, 32);
 
 /**
  * @generated from message thinkspace.api.v1.TelemetryEvent
@@ -909,7 +1148,7 @@ export type TelemetryEvent = Message$1<"thinkspace.api.v1.TelemetryEvent"> & {
  * Use `create(TelemetryEventSchema)` to create a new message.
  */
 export const TelemetryEventSchema: GenMessage<TelemetryEvent> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 26);
+  messageDesc(file_src_thinkspace_api_v1_events, 33);
 
 /**
  * --- Schema Registry for UI ---
@@ -968,7 +1207,7 @@ export type FanOut = Message$1<"thinkspace.api.v1.FanOut"> & {
  * Use `create(FanOutSchema)` to create a new message.
  */
 export const FanOutSchema: GenMessage<FanOut> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 27);
+  messageDesc(file_src_thinkspace_api_v1_events, 34);
 
 /**
  * @generated from message thinkspace.api.v1.Manager
@@ -990,7 +1229,7 @@ export type Manager = Message$1<"thinkspace.api.v1.Manager"> & {
  * Use `create(ManagerSchema)` to create a new message.
  */
 export const ManagerSchema: GenMessage<Manager> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 28);
+  messageDesc(file_src_thinkspace_api_v1_events, 35);
 
 /**
  * --- Inbound Commands (Client -> Server) ---
@@ -1019,7 +1258,7 @@ export type SubmitPrompt = Message$1<"thinkspace.api.v1.SubmitPrompt"> & {
  * Use `create(SubmitPromptSchema)` to create a new message.
  */
 export const SubmitPromptSchema: GenMessage<SubmitPrompt> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 29);
+  messageDesc(file_src_thinkspace_api_v1_events, 36);
 
 /**
  * @generated from message thinkspace.api.v1.SelectStrategy
@@ -1041,7 +1280,7 @@ export type SelectStrategy = Message$1<"thinkspace.api.v1.SelectStrategy"> & {
  * Use `create(SelectStrategySchema)` to create a new message.
  */
 export const SelectStrategySchema: GenMessage<SelectStrategy> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 30);
+  messageDesc(file_src_thinkspace_api_v1_events, 37);
 
 /**
  * @generated from message thinkspace.api.v1.ReviewDecision
@@ -1068,7 +1307,7 @@ export type ReviewDecision = Message$1<"thinkspace.api.v1.ReviewDecision"> & {
  * Use `create(ReviewDecisionSchema)` to create a new message.
  */
 export const ReviewDecisionSchema: GenMessage<ReviewDecision> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 31);
+  messageDesc(file_src_thinkspace_api_v1_events, 38);
 
 /**
  * @generated from message thinkspace.api.v1.ApproveContext
@@ -1095,7 +1334,7 @@ export type ApproveContext = Message$1<"thinkspace.api.v1.ApproveContext"> & {
  * Use `create(ApproveContextSchema)` to create a new message.
  */
 export const ApproveContextSchema: GenMessage<ApproveContext> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 32);
+  messageDesc(file_src_thinkspace_api_v1_events, 39);
 
 /**
  * @generated from message thinkspace.api.v1.TransitionDecision
@@ -1112,7 +1351,7 @@ export type TransitionDecision = Message$1<"thinkspace.api.v1.TransitionDecision
  * Use `create(TransitionDecisionSchema)` to create a new message.
  */
 export const TransitionDecisionSchema: GenMessage<TransitionDecision> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 33);
+  messageDesc(file_src_thinkspace_api_v1_events, 40);
 
 /**
  * @generated from message thinkspace.api.v1.ForkChat
@@ -1139,7 +1378,7 @@ export type ForkChat = Message$1<"thinkspace.api.v1.ForkChat"> & {
  * Use `create(ForkChatSchema)` to create a new message.
  */
 export const ForkChatSchema: GenMessage<ForkChat> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 34);
+  messageDesc(file_src_thinkspace_api_v1_events, 41);
 
 /**
  * @generated from message thinkspace.api.v1.InlineEdit
@@ -1171,7 +1410,7 @@ export type InlineEdit = Message$1<"thinkspace.api.v1.InlineEdit"> & {
  * Use `create(InlineEditSchema)` to create a new message.
  */
 export const InlineEditSchema: GenMessage<InlineEdit> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 35);
+  messageDesc(file_src_thinkspace_api_v1_events, 42);
 
 /**
  * @generated from message thinkspace.api.v1.SwitchBranch
@@ -1198,7 +1437,7 @@ export type SwitchBranch = Message$1<"thinkspace.api.v1.SwitchBranch"> & {
  * Use `create(SwitchBranchSchema)` to create a new message.
  */
 export const SwitchBranchSchema: GenMessage<SwitchBranch> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 36);
+  messageDesc(file_src_thinkspace_api_v1_events, 43);
 
 /**
  * --- Internal Debug / Core Logic (Optional) ---
@@ -1222,7 +1461,7 @@ export type SystemRules = Message$1<"thinkspace.api.v1.SystemRules"> & {
  * Use `create(SystemRulesSchema)` to create a new message.
  */
 export const SystemRulesSchema: GenMessage<SystemRules> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 37);
+  messageDesc(file_src_thinkspace_api_v1_events, 44);
 
 /**
  * @generated from message thinkspace.api.v1.Mapbook
@@ -1239,7 +1478,7 @@ export type Mapbook = Message$1<"thinkspace.api.v1.Mapbook"> & {
  * Use `create(MapbookSchema)` to create a new message.
  */
 export const MapbookSchema: GenMessage<Mapbook> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 38);
+  messageDesc(file_src_thinkspace_api_v1_events, 45);
 
 /**
  * @generated from message thinkspace.api.v1.TrajectoryEvent
@@ -1261,7 +1500,7 @@ export type TrajectoryEvent = Message$1<"thinkspace.api.v1.TrajectoryEvent"> & {
  * Use `create(TrajectoryEventSchema)` to create a new message.
  */
 export const TrajectoryEventSchema: GenMessage<TrajectoryEvent> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 39);
+  messageDesc(file_src_thinkspace_api_v1_events, 46);
 
 /**
  * @generated from message thinkspace.api.v1.Trajectory
@@ -1288,7 +1527,7 @@ export type Trajectory = Message$1<"thinkspace.api.v1.Trajectory"> & {
  * Use `create(TrajectorySchema)` to create a new message.
  */
 export const TrajectorySchema: GenMessage<Trajectory> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 40);
+  messageDesc(file_src_thinkspace_api_v1_events, 47);
 
 /**
  * @generated from message thinkspace.api.v1.WorkbenchItem
@@ -1315,7 +1554,7 @@ export type WorkbenchItem = Message$1<"thinkspace.api.v1.WorkbenchItem"> & {
  * Use `create(WorkbenchItemSchema)` to create a new message.
  */
 export const WorkbenchItemSchema: GenMessage<WorkbenchItem> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 41);
+  messageDesc(file_src_thinkspace_api_v1_events, 48);
 
 /**
  * @generated from message thinkspace.api.v1.ThinkBundle
@@ -1362,7 +1601,7 @@ export type ThinkBundle = Message$1<"thinkspace.api.v1.ThinkBundle"> & {
  * Use `create(ThinkBundleSchema)` to create a new message.
  */
 export const ThinkBundleSchema: GenMessage<ThinkBundle> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 42);
+  messageDesc(file_src_thinkspace_api_v1_events, 49);
 
 /**
  * --- The Master Envelope ---
@@ -1507,7 +1746,7 @@ export type WSEvent = Message$1<"thinkspace.api.v1.WSEvent"> & {
  * Use `create(WSEventSchema)` to create a new message.
  */
 export const WSEventSchema: GenMessage<WSEvent> = /*@__PURE__*/
-  messageDesc(file_src_thinkspace_api_v1_events, 43);
+  messageDesc(file_src_thinkspace_api_v1_events, 50);
 
 /**
  * --- Enums ---

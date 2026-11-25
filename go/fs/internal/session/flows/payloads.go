@@ -58,4 +58,5 @@ type AgentRecord struct {
 	RawPayload        string `json:"raw_payload"`
 	VerificationTrace string `json:"verification_trace"`
 	StateDelta        string `json:"state_delta"`
+	CandidateID       string `json:"candidate_id,omitempty"`
 }

@@ -8,17 +8,24 @@ import { CognitiveStore } from './cognitive.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { UiSettingsService } from './ui-settings.service';
 import { Subject } from 'rxjs';
-import { AppEvent, ContextStage, PreviewContext, AttentionFocus, DigestMeta, FileContextMetaData } from '@org/llm-core-facade';
-import { WSEvent, WSEventSchema } from '@org/llm-core-protos';
-import { fromJson, JsonValue } from '@bufbuild/protobuf';
+import {
+  AppEvent,
+  ContextStage,
+  DelegationStrategy,
+  LlmFacade,
+  PreviewContext,
+  AttentionFocus,
+  DigestMeta,
+  FileContextMetaData,
+} from '@org/llm-core-facade';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 import { signal, computed, Signal, WritableSignal } from '@angular/core';
 import { ChatItem } from './chat.models';
 
 interface MockTransportService {
-  connect: Mock<(url: string) => Subject<WSEvent>>;
+  connect: Mock<(url: string) => Subject<unknown>>;
   disconnect: Mock<() => void>;
-  send: Mock<(msg: WSEvent) => void>;
+  send: Mock<(msg: unknown) => void>;
 }
 
 interface MockTimelineStore {
@@ -28,7 +35,7 @@ interface MockTimelineStore {
   hasMore: WritableSignal<boolean>;
   coreChat: Signal<ChatItem[]>;
   setHistoryMetadata: Mock<(cursor: string, more: boolean, branch: string) => void>;
-  isActiveView: Mock<(c: any) => boolean>;
+  isActiveView: Mock<(c: unknown) => boolean>;
 }
 
 interface MockThinkspaceStateService {
@@ -65,20 +72,20 @@ describe('ChatConnectionService', () => {
   let flowMock: MockFlowStore;
   let cognitiveMock: MockCognitiveStore;
   let graphStore: GraphStore;
-  let wsSubject: Subject<WSEvent>;
+  let wsSubject: Subject<unknown>;
 
   beforeEach(() => {
     vi.stubGlobal('Temporal', {
       Now: { instant: () => ({ toString: () => '2026-10-23T12:00:00Z' }) },
-      Instant: { from: (s: string) => ({ toString: () => s }) }
+      Instant: { from: (s: string) => ({ toString: () => s }) },
     });
 
-    wsSubject = new Subject<WSEvent>();
+    wsSubject = new Subject<unknown>();
 
     transportMock = {
       connect: vi.fn(() => wsSubject),
       disconnect: vi.fn(),
-      send: vi.fn()
+      send: vi.fn(),
     };
 
     timelineMock = {
@@ -88,12 +95,12 @@ describe('ChatConnectionService', () => {
       hasMore: signal(false),
       coreChat: computed(() => []),
       setHistoryMetadata: vi.fn(),
-      isActiveView: vi.fn(() => true)
+      isActiveView: vi.fn(() => true),
     };
 
     workspaceMock = {
       activeSpaceId: signal('space-1'),
-      activeChatId: signal('chat-1')
+      activeChatId: signal('chat-1'),
     };
 
     flowMock = {
@@ -101,7 +108,7 @@ describe('ChatConnectionService', () => {
       clearSession: vi.fn(),
       appendSystemLog: vi.fn(),
       processTelemetry: vi.fn(),
-      manualClearLogs: vi.fn()
+      manualClearLogs: vi.fn(),
     };
 
     cognitiveMock = {
@@ -114,8 +121,23 @@ describe('ChatConnectionService', () => {
       activeFocus: signal(null),
       activeDigests: signal({}),
       activeWorkbench: signal([]),
-      autoApproveContext: signal(false)
+      autoApproveContext: signal(false),
     };
+
+    vi.spyOn(LlmFacade, 'toDomain').mockImplementation((ev: unknown) => ev as AppEvent);
+    vi.spyOn(LlmFacade, 'createLoadHistory').mockImplementation((spaceId, chatId, cursor, limit) =>
+      ({ kind: 'load_history', spaceId, chatId, cursor, limit }) as never
+    );
+    vi.spyOn(LlmFacade, 'createSwitchBranch').mockImplementation((spaceId, chatId, targetBranch) =>
+      ({ kind: 'switch_branch', spaceId, chatId, targetBranch }) as never
+    );
+    vi.spyOn(LlmFacade, 'createApproveContext').mockImplementation((approved, retainedFilePaths, retainedHistoryIndices) =>
+      ({ kind: 'approve_context', approved, retainedFilePaths, retainedHistoryIndices }) as never
+    );
+    vi.spyOn(LlmFacade, 'createSelectStrategy').mockImplementation(
+      (strategyId: DelegationStrategy, autoAccept?: boolean) =>
+        ({ kind: 'select_strategy', strategyId, autoAccept: Boolean(autoAccept) }) as never
+    );
 
     TestBed.configureTestingModule({
       providers: [
@@ -126,15 +148,16 @@ describe('ChatConnectionService', () => {
         { provide: ThinkspaceStateService, useValue: workspaceMock },
         { provide: FlowStore, useValue: flowMock },
         { provide: CognitiveStore, useValue: cognitiveMock },
-        { provide: UiSettingsService, useValue: { pagination: signal({ size: 50 }) } }
-      ]
+        { provide: UiSettingsService, useValue: { pagination: signal({ size: 50 }) } },
+      ],
     });
-    
+
     service = TestBed.inject(ChatConnectionService);
     graphStore = TestBed.inject(GraphStore);
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -143,14 +166,13 @@ describe('ChatConnectionService', () => {
     TestBed.flushEffects();
 
     expect(transportMock.send).toHaveBeenCalledTimes(1);
-    const sentEvent = transportMock.send.mock.calls[0][0];
-    expect(sentEvent.payload.case).toBe('loadHistory');
-    if (sentEvent.payload.case === 'loadHistory') {
-      expect(sentEvent.payload.value.spaceId).toBe('space-1');
-      expect(sentEvent.payload.value.chatId).toBe('chat-1');
-      expect(sentEvent.payload.value.cursor).toBe('');
-      expect(sentEvent.payload.value.limit).toBe(50);
-    }
+    expect(transportMock.send.mock.calls[0][0]).toEqual({
+      kind: 'load_history',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      cursor: '',
+      limit: 50,
+    });
   });
 
   it('should re-trigger loadHistory when activeChatId changes', () => {
@@ -162,32 +184,42 @@ describe('ChatConnectionService', () => {
     TestBed.flushEffects();
 
     expect(transportMock.send).toHaveBeenCalledTimes(1);
-    const sentEvent = transportMock.send.mock.calls[0][0];
-    expect(sentEvent.payload.case).toBe('loadHistory');
-    if (sentEvent.payload.case === 'loadHistory') {
-      expect(sentEvent.payload.value.chatId).toBe('chat-2');
-    }
+    expect(transportMock.send.mock.calls[0][0]).toEqual({
+      kind: 'load_history',
+      spaceId: 'space-1',
+      chatId: 'chat-2',
+      cursor: '',
+      limit: 50,
+    });
   });
 
   it('should route sync_history into GraphStore projection logic and reset digests when empty', () => {
     const spyUpsert = vi.spyOn(graphStore, 'upsert');
     const spyReset = vi.spyOn(graphStore, 'resetProjection');
     cognitiveMock.activeDigests.set({ 'stale-1': { id: 'stale-1', summary: 'Old', isSticky: true } });
-    
+
     service.connect('ws://localhost:8080/ws');
 
-    const event = fromJson(WSEventSchema, {
-      syncHistory: {
-        spaceId: 'space-1',
-        chatId: 'chat-1',
-        projectionId: 'feature-A',
-        recentEvents: [{ id: '1', timestamp: '2026-10-23T12:00:00Z', message: { type: 'PROMPT', text: 'test' } }],
-        nextCursor: 'cursor-123',
-        hasMore: true,
-        digests: {},
-        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] }
-      }
-    } as JsonValue);
+    const event: AppEvent = {
+      type: 'sync_history',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' },
+      recentEvents: [
+        {
+          id: '1',
+          type: 'prompt',
+          timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'test',
+        },
+      ],
+      nextCursor: 'cursor-123',
+      hasMore: true,
+      digests: {},
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    };
 
     wsSubject.next(event);
 
@@ -201,25 +233,26 @@ describe('ChatConnectionService', () => {
     const existingFocus: AttentionFocus = {
       primaryFocus: ['auth', 'middleware'],
       relatedContext: [],
-      dormantLenses: []
+      dormantLenses: [],
     };
     cognitiveMock.activeFocus.set(existingFocus);
 
     service.connect('ws://localhost:8080/ws');
 
-    const workerPreview = fromJson(WSEventSchema, {
-      previewContext: {
+    const workerPreview: AppEvent = {
+      type: 'preview_context',
+      context: {
         spaceId: 'space-1',
         chatId: 'chat-1',
         previewId: 'prev-worker',
-        stage: 'CONTEXT_STAGE_WORKER',
+        stage: ContextStage.WORKER,
         managerSystemPrompt: 'Worker rules',
         longTermMemory: ['Context digest'],
         recentHistory: ['[catalyst] Build auth'],
         fileContexts: [{ path: 'src/auth.go', level: 'injected', tokenCount: 120 }],
-        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] }
-      }
-    } as JsonValue);
+        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+      },
+    };
 
     wsSubject.next(workerPreview);
 
@@ -233,9 +266,9 @@ describe('ChatConnectionService', () => {
 
   it('should format switchBranch correctly and clear the GraphStore', () => {
     const spyGraphClear = vi.spyOn(graphStore, 'clear');
-    
+
     service.switchBranch('feature-v2');
-    
+
     expect(spyGraphClear).toHaveBeenCalled();
     expect(timelineMock.isLoadingHistory()).toBe(true);
     expect(transportMock.send).toHaveBeenCalled();
@@ -244,31 +277,38 @@ describe('ChatConnectionService', () => {
   it('should handle request_transition mapping to targetThinkState', () => {
     service.connect('ws://localhost:8080/ws');
 
-    const event = fromJson(WSEventSchema, {
-      requestTransition: {
-        targetThinkState: 'golang',
-        reasoning: 'test'
-      }
-    } as JsonValue);
+    const event: AppEvent = {
+      type: 'request_transition',
+      targetThinkState: 'golang',
+      reasoning: 'test',
+    };
 
     wsSubject.next(event);
-    
+
     expect(cognitiveMock.pendingTransition()).toEqual({ targetThinkState: 'golang', reasoning: 'test' });
   });
 
   it('should route sync_subgraph directly to the GraphStore using the coordinate', () => {
     const spyReset = vi.spyOn(graphStore, 'resetProjection');
-    
+
     service.connect('ws://localhost:8080/ws');
 
-    const event = fromJson(WSEventSchema, {
-      syncSubGraph: {
-        spaceId: 'space-1',
-        chatId: 'chat-1',
-        projectionId: 'flow-xyz',
-        events: [{ id: 'sub-node', timestamp: '2026-10-23T12:00:00Z', message: { type: 'MODEL', text: 'data' } }]
-      }
-    } as JsonValue);
+    const event: AppEvent = {
+      type: 'sync_subgraph',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' },
+      events: [
+        {
+          id: 'sub-node',
+          type: 'model',
+          timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'data',
+        },
+      ],
+    };
 
     wsSubject.next(event);
 
@@ -277,17 +317,23 @@ describe('ChatConnectionService', () => {
 
   it('should append streamed_graph_event to the current projection list', () => {
     const spyAppend = vi.spyOn(graphStore, 'appendToProjection');
-    
+
     service.connect('ws://localhost:8080/ws');
 
-    const event = fromJson(WSEventSchema, {
-      streamedGraphEvent: {
-        spaceId: 'space-1',
-        chatId: 'chat-1',
-        projectionId: 'main',
-        event: { id: 'stream-1', timestamp: '2026-10-23T12:00:00Z', message: { type: 'PROMPT', text: 'live' } }
-      }
-    } as JsonValue);
+    const event: AppEvent = {
+      type: 'streamed_graph_event',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      event: {
+        id: 'stream-1',
+        type: 'prompt',
+        timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+        tags: [],
+        tombstoned: false,
+        metadata: {},
+        edges: {},
+        content: 'live',
+      },
+    };
 
     wsSubject.next(event);
 

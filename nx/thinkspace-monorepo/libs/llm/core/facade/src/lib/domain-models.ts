@@ -1,6 +1,7 @@
 export interface SpaceInfo {
   id: string;
   name: string;
+  isConfigured?: boolean;
 }
 
 export type GraphEventType =
@@ -9,6 +10,7 @@ export type GraphEventType =
   | 'system'
   | 'file_delta'
   | 'flow_execution'
+  | 'candidate_proposal'
   | 'candidate_resolution';
 
 export interface BaseGraphEvent {
@@ -34,6 +36,15 @@ export interface FileDeltaGraphEvent extends BaseGraphEvent {
   parentId?: string;
 }
 
+export interface CandidateProposalGraphEvent extends BaseGraphEvent {
+  type: 'candidate_proposal';
+  content: string;
+  candidateId: string;
+  description: string;
+  files: string[];
+  diffSnippet: string;
+}
+
 export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   type: 'candidate_resolution';
   content: string;
@@ -44,6 +55,7 @@ export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
 
 export interface AgentRecord {
   agentId: string;
+  candidateId?: string;
   passed: boolean;
   instruction: string;
   rawPayload: string;
@@ -65,6 +77,7 @@ export interface FlowExecutionGraphEvent extends BaseGraphEvent {
 export type GraphEvent =
   | MessageGraphEvent
   | FileDeltaGraphEvent
+  | CandidateProposalGraphEvent
   | CandidateResolutionGraphEvent
   | FlowExecutionGraphEvent;
 

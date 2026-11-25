@@ -33,6 +33,20 @@ files:
   - libs/llm/core/transport/src/test-setup.ts
   - libs/llm/core/transport/src/lib/transport.service.spec.ts
   - libs/llm/core/transport/src/lib/transport.service.ts
-  - libs/llm/core/facade/src/lib/trace-parser.spec.ts
-  - libs/llm/core/facade/src/lib/trace-parser.ts
+  - libs/core/file-utils/eslint.config.mjs
+  - libs/core/file-utils/project.json
+  - libs/core/file-utils/README.md
+  - libs/core/file-utils/tsconfig.json
+  - libs/core/file-utils/tsconfig.lib.json
+  - libs/core/file-utils/tsconfig.spec.json
+  - libs/core/file-utils/vite.config.mts
+  - libs/core/file-utils/src/index.ts
+  - libs/core/file-utils/src/test-setup.ts
+  - libs/core/file-utils/src/lib/change-block.model.ts
+  - libs/core/file-utils/src/lib/change-ranges.spec.ts
+  - libs/core/file-utils/src/lib/change-ranges.ts
+  - libs/core/file-utils/src/lib/diff-blocks.spec.ts
+  - libs/core/file-utils/src/lib/diff-blocks.ts
+  - libs/core/file-utils/src/lib/trace-summary.spec.ts
+  - libs/core/file-utils/src/lib/trace-summary.ts
 last_context: llm_core_20.md

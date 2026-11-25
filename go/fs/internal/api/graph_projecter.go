@@ -25,7 +25,7 @@ func mapFlowStatus(domainStatus flows.FlowStatus) pb.FlowStatus {
 }
 
 // ProjectEvents iterates over raw generic graph nodes, extracts the strongly typed domain payloads,
-// and maps them natively into Protobuf envelopes. It applies to both Main Timelines and SubGraphs.
+// and maps them natively into Protobuf envelopes. It applies to both Main Timelines and SubGraphs[cite: 3, 4].
 func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	var pbEvents []*pb.GraphEvent
 
@@ -67,6 +67,25 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 					Reason:      payload.Reason,
 				},
 			}
+		case thinkspace.EventFileUpdate:
+			var update thinkspace.FileUpdate
+			if len(n.Data) > 0 {
+				if err := json.Unmarshal(n.Data, &update); err != nil {
+					slog.Warn("skipping file_update node with invalid payload", "node_id", n.ID, "error", err)
+					continue
+				}
+			}
+			summary := n.Content
+			if summary == "" && update.Action != "" {
+				summary = update.Action
+			}
+			ev.Payload = &pb.GraphEvent_FileDelta{
+				FileDelta: &pb.FileDelta{
+					Summary:  summary,
+					Path:     update.Path,
+					ParentId: n.Edges["parent_id"],
+				},
+			}
 		case flows.EventFlowLifecycle:
 			var config flows.FlowData
 			if err := json.Unmarshal(n.Data, &config); err != nil {
@@ -90,6 +109,7 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 					RawPayload:        a.RawPayload,
 					VerificationTrace: a.VerificationTrace,
 					StateDelta:        a.StateDelta,
+					CandidateId:       a.CandidateID,
 				})
 			}
 

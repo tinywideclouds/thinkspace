@@ -1,4 +1,4 @@
-import { AgentRecord } from '@org/llm-core-facade';
+import { AgentRecord } from "@org/llm-core-facade";
 
 export type ChatItemType =
   | 'prompt'
@@ -6,6 +6,7 @@ export type ChatItemType =
   | 'system'
   | 'file_delta'
   | 'flow_execution'
+  | 'candidate_proposal'
   | 'candidate_resolution';
 
 export interface BaseChatItem {
@@ -43,6 +44,15 @@ export interface FileDeltaChatItem extends BaseChatItem {
   parentId?: string;
 }
 
+export interface CandidateProposalChatItem extends BaseChatItem {
+  type: 'candidate_proposal';
+  content: string;
+  candidateId: string;
+  description: string;
+  files: string[];
+  diffSnippet: string;
+}
+
 export interface CandidateResolutionChatItem extends BaseChatItem {
   type: 'candidate_resolution';
   content: string;
@@ -55,6 +65,7 @@ export type ChatItem =
   | MessageChatItem
   | FlowExecutionChatItem
   | FileDeltaChatItem
+  | CandidateProposalChatItem
   | CandidateResolutionChatItem;
 
 export interface LogItem {

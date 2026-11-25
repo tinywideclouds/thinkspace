@@ -53,4 +53,16 @@ describe('GraphStore', () => {
     const pointers = store.projections().get('golang:chat-1:main');
     expect(pointers).toEqual(['node-1', 'node-2']);
   });
+
+  it('should resolve ordered non-tombstoned items via getProjectionItems', () => {
+    const coord: ProjectionCoordinate = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-1' };
+    const nodeA = { id: '1', type: 'prompt', content: 'A', timestamp: mockTimestamp, tombstoned: false } as unknown as ChatItem;
+    const nodeB = { id: '2', type: 'model', content: 'B', timestamp: mockTimestamp, tombstoned: true } as unknown as ChatItem;
+
+    store.upsert([nodeA, nodeB]);
+    store.resetProjection(coord, ['1', '2', 'missing']);
+
+    const items = store.getProjectionItems(coord);
+    expect(items).toEqual([nodeA]);
+  });
 });

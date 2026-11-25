@@ -13,6 +13,15 @@ export class GraphStore {
     return `${c.spaceId}:${c.chatId}:${c.projectionId}`;
   }
 
+  public getProjectionItems(coordinate: ProjectionCoordinate): ChatItem[] {
+    const key = GraphStore.makeKey(coordinate);
+    const pointers = this.projections().get(key) || [];
+    const cache = this.nodes();
+    return pointers
+      .map(id => cache.get(id))
+      .filter((node): node is ChatItem => node !== undefined && !node.tombstoned);
+  }
+
   public upsert(events: ChatItem[]): void {
     this.nodes.update(map => {
       const next = new Map(map);

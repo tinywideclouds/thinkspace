@@ -17,6 +17,8 @@ func TestProjectGraph(t *testing.T) {
 	ev1 := uuid.NewV7()
 	ev2 := uuid.NewV7()
 	ev3 := uuid.NewV7()
+	ev4 := uuid.NewV7()
+	parentID := uuid.NewV7()
 
 	nodes := []thinkgraph.Node{
 		{
@@ -42,14 +44,24 @@ func TestProjectGraph(t *testing.T) {
 				Type:      flows.EventFlowLifecycle,
 				Data:      []byte(`{"flow_id":"` + ev3.String() + `","task_id":"task-123","task_prompt":"Architect backend"}`),
 			},
-			MaterializedState: []byte(`{"status":1,"agents":[{"agent_id":"ag-1","instruction":"Write tests"}]}`),
+			MaterializedState: []byte(`{"status":1,"agents":[{"agent_id":"ag-1","candidate_id":"c-123","instruction":"Write tests"}]}`),
+		},
+		{
+			Event: thinkgraph.Event{
+				ID:        ev4,
+				Timestamp: time.Now(),
+				Type:      thinkspace.EventFileUpdate,
+				Content:   "Updated auth handler",
+				Edges:     map[string]string{"parent_id": parentID.String()},
+				Data:      []byte(`{"path":"internal/auth/handler.go","action":"modify"}`),
+			},
 		},
 	}
 
 	pbEvents := api.ProjectEvents(nodes)
 
-	if len(pbEvents) != 3 {
-		t.Fatalf("expected 3 projected events, got %d", len(pbEvents))
+	if len(pbEvents) != 4 {
+		t.Fatalf("expected 4 projected events, got %d", len(pbEvents))
 	}
 
 	msgPayload, ok := pbEvents[0].Payload.(*pb.GraphEvent_Message)
@@ -80,6 +92,103 @@ func TestProjectGraph(t *testing.T) {
 	}
 	if len(flowPayload.FlowExecution.Agents) != 1 {
 		t.Fatalf("expected 1 agent, got %d", len(flowPayload.FlowExecution.Agents))
+	}
+	if flowPayload.FlowExecution.Agents[0].CandidateId != "c-123" {
+		t.Errorf("expected agent candidate_id 'c-123', got %q", flowPayload.FlowExecution.Agents[0].CandidateId)
+	}
+
+	deltaPayload, ok := pbEvents[3].Payload.(*pb.GraphEvent_FileDelta)
+	if !ok {
+		t.Fatalf("expected fourth event to map to FileDelta payload")
+	}
+	if deltaPayload.FileDelta.Path != "internal/auth/handler.go" || deltaPayload.FileDelta.Summary != "Updated auth handler" || deltaPayload.FileDelta.ParentId != parentID.String() {
+		t.Errorf("unexpected FileDelta payload: %+v", deltaPayload.FileDelta)
+	}
+}
+
+func TestProjectGraph_CompletedSubGraphPreservesAgentAndResolutionState(t *testing.T) {
+	flowID := uuid.NewV7()
+	taskID := uuid.NewV7()
+	resID := uuid.NewV7()
+
+	state := flows.FlowExecutionState{
+		Status:  flows.FlowStatusCompleted,
+		Summary: "Completed auth implementation",
+		Agents: []flows.AgentRecord{
+			{
+				AgentID:           "agent-1",
+				CandidateID:       "cand-auth-1",
+				Passed:            true,
+				Instruction:       "Add bearer auth middleware",
+				VerificationTrace: "go test ./...",
+				StateDelta:        "diff --git a/auth.go b/auth.go",
+			},
+		},
+	}
+	stateBytes, err := json.Marshal(state)
+	if err != nil {
+		t.Fatalf("marshal state failed: %v", err)
+	}
+
+	subGraphNodes := []thinkgraph.Node{
+		{
+			Event: thinkgraph.Event{
+				ID:        taskID,
+				Timestamp: time.Now().UTC(),
+				Type:      thinkgraph.EventPrompt,
+				Content:   "Add bearer auth middleware",
+				Metadata:  map[string]string{"agent_id": "agent-1"},
+			},
+		},
+		{
+			Event: thinkgraph.Event{
+				ID:        flowID,
+				Timestamp: time.Now().UTC(),
+				Type:      flows.EventFlowLifecycle,
+				Content:   "Completed auth implementation",
+				Data:      []byte(`{"flow_id":"flow-` + flowID.String() + `","task_id":"chat-1","task_prompt":"Add bearer auth middleware"}`),
+			},
+			MaterializedState: stateBytes,
+		},
+		{
+			Event: thinkgraph.Event{
+				ID:        resID,
+				Timestamp: time.Now().UTC(),
+				Type:      thinkspace.EventCandidateResolution,
+				Content:   "Proposal ACCEPTED. Reason: merged",
+				Metadata:  map[string]string{"agent_id": "agent-1"},
+				Edges:     map[string]string{"parent_id": taskID.String()},
+				Data:      []byte(`{"candidate_id":"cand-auth-1","accepted":true,"reason":"merged"}`),
+			},
+		},
+	}
+
+	projected := api.ProjectEvents(subGraphNodes)
+	if len(projected) != 3 {
+		t.Fatalf("expected 3 projected subgraph events, got %d", len(projected))
+	}
+
+	flowEv, ok := projected[1].Payload.(*pb.GraphEvent_FlowExecution)
+	if !ok {
+		t.Fatalf("expected FlowExecution payload on lifecycle node")
+	}
+	if flowEv.FlowExecution.Status != pb.FlowStatus_FLOW_STATUS_COMPLETED {
+		t.Errorf("expected FLOW_STATUS_COMPLETED, got %v", flowEv.FlowExecution.Status)
+	}
+	if len(flowEv.FlowExecution.Agents) != 1 {
+		t.Fatalf("expected 1 agent record, got %d", len(flowEv.FlowExecution.Agents))
+	}
+	agent := flowEv.FlowExecution.Agents[0]
+	if agent.CandidateId != "cand-auth-1" || !agent.Passed || agent.StateDelta == "" || agent.VerificationTrace != "go test ./..." {
+		t.Errorf("expected full completed agent record preserved, got %+v", agent)
+	}
+
+	resEv, ok := projected[2].Payload.(*pb.GraphEvent_CandidateResolution)
+	if !ok {
+		t.Fatalf("expected CandidateResolution payload on resolution node")
+	}
+	if resEv.CandidateResolution.CandidateId != "cand-auth-1" || !resEv.CandidateResolution.Accepted {
+		t.Errorf("unexpected resolution payload: %+v", resEv.CandidateResolution)
 	}
 }
 

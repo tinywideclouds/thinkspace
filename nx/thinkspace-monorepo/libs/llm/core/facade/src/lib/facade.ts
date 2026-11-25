@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
-import { 
-  WSEvent, 
+import {
+  WSEvent,
   WSEventSchema,
   MessageType,
   FlowStatus,
@@ -8,17 +8,17 @@ import {
   DelegationStrategy as ProtoDelegationStrategy,
   GraphEvent as ProtoGraphEvent
 } from '@org/llm-core-protos';
-import { 
-  AppEvent, 
+import {
+  AppEvent,
   ContextStage,
-  DelegationStrategy, 
-  DigestMeta, 
+  DelegationStrategy,
+  DigestMeta,
   GraphEvent,
   TelemetryPayload
 } from './domain-models';
 
 export class LlmFacade {
-  
+
   private static mapFlowStatus(status: FlowStatus): 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' {
     switch (status) {
       case FlowStatus.RUNNING: return 'RUNNING';
@@ -54,21 +54,21 @@ export class LlmFacade {
     switch (protoEvent.payload.case) {
       case 'message': {
         const msgType = protoEvent.payload.value.type;
-        let domainType: 'prompt' | 'model' | 'system' = 'prompt'; 
-        
+        let domainType: 'prompt' | 'model' | 'system' = 'prompt';
+
         if (msgType === MessageType.MODEL) {
           domainType = 'model';
         } else if (msgType === MessageType.SYSTEM) {
           domainType = 'system';
         }
-        
+
         return {
           ...base,
           type: domainType,
           content: protoEvent.payload.value.text
         };
       }
-      
+
       case 'fileDelta':
         return {
           ...base,
@@ -78,6 +78,17 @@ export class LlmFacade {
           previewSnippet: protoEvent.payload.value.previewSnippet,
           fileRef: protoEvent.payload.value.fileRef,
           parentId: protoEvent.payload.value.parentId || undefined
+        };
+
+      case 'candidateProposal':
+        return {
+          ...base,
+          type: 'candidate_proposal',
+          content: protoEvent.payload.value.description,
+          candidateId: protoEvent.payload.value.candidateId,
+          description: protoEvent.payload.value.description,
+          files: protoEvent.payload.value.files || [],
+          diffSnippet: protoEvent.payload.value.diffSnippet || '',
         };
 
       case 'candidateResolution': {
@@ -96,7 +107,7 @@ export class LlmFacade {
           reason
         };
       }
-      
+
       case 'flowExecution':
         return {
           ...base,
@@ -109,6 +120,7 @@ export class LlmFacade {
           error: protoEvent.payload.value.error,
           agents: protoEvent.payload.value.agents.map(a => ({
             agentId: a.agentId,
+            candidateId: (a as { candidateId?: string }).candidateId || undefined,
             passed: a.passed,
             instruction: a.instruction,
             rawPayload: a.rawPayload,
@@ -130,28 +142,35 @@ export class LlmFacade {
 
     switch (protocolBufferEvent.payload.case) {
       case 'chatStream':
-        return { 
-          type: 'chat_stream', 
-          nodeId: protocolBufferEvent.payload.value.nodeId, 
-          text: protocolBufferEvent.payload.value.text 
+        return {
+          type: 'chat_stream',
+          nodeId: protocolBufferEvent.payload.value.nodeId,
+          text: protocolBufferEvent.payload.value.text
         };
-        
+
       case 'requestStrategy':
         return { type: 'request_strategy', active: protocolBufferEvent.payload.value.active };
-      
+
       case 'requestReview':
         return { type: 'request_review', branch: protocolBufferEvent.payload.value.branch };
 
       case 'requestTransition':
-        return { 
-          type: 'request_transition', 
-          targetThinkState: protocolBufferEvent.payload.value.targetThinkState, 
-          reasoning: protocolBufferEvent.payload.value.reasoning 
+        return {
+          type: 'request_transition',
+          targetThinkState: protocolBufferEvent.payload.value.targetThinkState,
+          reasoning: protocolBufferEvent.payload.value.reasoning
         };
-      
+
       case 'availableSpaces':
-        return { type: 'available_spaces', spaces: protocolBufferEvent.payload.value.spaces.map(space => ({ id: space.id, name: space.name })) };
-      
+        return {
+          type: 'available_spaces',
+          spaces: protocolBufferEvent.payload.value.spaces.map(space => ({
+            id: space.id,
+            name: space.name,
+            isConfigured: space.isConfigured
+          }))
+        };
+
       case 'syncHistory': {
         const validEvents = protocolBufferEvent.payload.value.recentEvents
           .map(e => this.mapGraphEvent(e))
@@ -221,7 +240,7 @@ export class LlmFacade {
 
       case 'telemetryEvent': {
         const telemetry = protocolBufferEvent.payload.value;
-        
+
         let domainPayload: TelemetryPayload | undefined = undefined;
         if (telemetry.event?.payload) {
           switch (telemetry.event.payload.case) {
@@ -270,7 +289,7 @@ export class LlmFacade {
       case 'streamedGraphEvent': {
         const protoGraphEvent = protocolBufferEvent.payload.value.event;
         if (!protoGraphEvent) return null;
-        
+
         const mappedDomainEvent = this.mapGraphEvent(protoGraphEvent);
         if (!mappedDomainEvent) return null;
 
@@ -284,7 +303,7 @@ export class LlmFacade {
           }
         };
       }
-      
+
       default:
         console.warn(`[LlmFacade] Unhandled inbound protocol buffer case: ${protocolBufferEvent.payload.case}`);
         return null;
