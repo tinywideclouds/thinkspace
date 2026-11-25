@@ -3,9 +3,8 @@ import {
   FileChangeRecord,
   createFileChangeRecord,
   diffTextToChangeBlocks,
-  summarizeTraceOrInstruction,
 } from '@org/core-file-utils';
-import { TelemetryEvent } from '@org/llm-core-facade';
+import { TelemetryEvent, summarizeTraceOrInstruction } from '@org/llm-core-facade';
 import {
   ChatItem,
   FlowAgentState,

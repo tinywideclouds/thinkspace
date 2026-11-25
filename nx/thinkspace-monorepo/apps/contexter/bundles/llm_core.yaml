@@ -33,6 +33,8 @@ files:
   - libs/llm/core/transport/src/test-setup.ts
   - libs/llm/core/transport/src/lib/transport.service.spec.ts
   - libs/llm/core/transport/src/lib/transport.service.ts
+  - libs/llm/core/facade/src/lib/trace.spec.ts
+  - libs/llm/core/facade/src/lib/trace.ts
   - libs/core/file-utils/eslint.config.mjs
   - libs/core/file-utils/project.json
   - libs/core/file-utils/README.md
@@ -47,6 +49,4 @@ files:
   - libs/core/file-utils/src/lib/change-ranges.ts
   - libs/core/file-utils/src/lib/diff-blocks.spec.ts
   - libs/core/file-utils/src/lib/diff-blocks.ts
-  - libs/core/file-utils/src/lib/trace-summary.spec.ts
-  - libs/core/file-utils/src/lib/trace-summary.ts
 last_context: llm_core_20.md

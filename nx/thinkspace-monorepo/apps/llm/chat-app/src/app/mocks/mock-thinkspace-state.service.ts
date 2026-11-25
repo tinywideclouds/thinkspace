@@ -7,20 +7,30 @@ export class MockThinkspaceStateService {
 
   public spaces = signal([
     { id: 'project-alpha', name: 'Alpha Project (Mock)', isConfigured: true },
-    { id: 'project-beta', name: 'Beta Project (Mock)', isConfigured: false }
-  ]);
-  
-  public chats = signal([
-    { id: 'chat-1', name: 'Refactoring Timeline', createdAt: new Date().toISOString() },
-    { id: 'chat-2', name: 'Database Migration', createdAt: new Date().toISOString() }
+    { id: 'project-beta', name: 'Beta Project (Mock)', isConfigured: false },
   ]);
 
-  // Stub out any initialization methods that might trigger HTTP calls
+  public chats = signal([
+    { id: 'chat-1', name: 'Refactoring Timeline', createdAt: new Date().toISOString() },
+    { id: 'chat-2', name: 'Database Migration', createdAt: new Date().toISOString() },
+  ]);
+
   public loadSpaces(): void {
     console.log('[MockThinkspaceStateService] Intercepted loadSpaces()');
   }
 
   public loadChats(spaceId: string): void {
+    this.activeSpaceId.set(spaceId);
     console.log(`[MockThinkspaceStateService] Intercepted loadChats(${spaceId})`);
+  }
+
+  public async createChat(name: string): Promise<void> {
+    const newChat = {
+      id: `chat-${Date.now()}`,
+      name: name.trim() || 'New Mock Chat',
+      createdAt: new Date().toISOString(),
+    };
+    this.chats.update((current) => [newChat, ...current]);
+    this.activeChatId.set(newChat.id);
   }
 }

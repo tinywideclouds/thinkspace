@@ -10,14 +10,14 @@ import { TransportService } from '@org/llm-core-transport';
 import { MockTransportService } from './mocks/mock-transport.service';
 
 import { WorkbenchService, ThinkspaceStateService } from '@org/llm-state-chat';
-import { MockWorkspaceStateService } from './mocks/mock-workspace-state.service';
+import { MockWorkbenchService } from './mocks/mock-workbench.service';
 import { MockThinkspaceStateService } from './mocks/mock-thinkspace-state.service';
 
 const useMock = import.meta.env.VITE_USE_MOCK === 'true';
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    provideBrowserGlobalErrorListeners(), 
+    provideBrowserGlobalErrorListeners(),
     provideRouter(appRoutes),
     provideHttpClient(),
     {
@@ -26,11 +26,11 @@ export const appConfig: ApplicationConfig = {
     },
     {
       provide: WorkbenchService,
-      useClass: useMock ? MockWorkspaceStateService : WorkbenchService,
+      useClass: useMock ? MockWorkbenchService : WorkbenchService,
     },
     {
       provide: ThinkspaceStateService,
       useClass: useMock ? MockThinkspaceStateService : ThinkspaceStateService,
-    }
+    },
   ],
 };

@@ -22,7 +22,7 @@ import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
-import { FlowGraphComponent } from '@org/llm-ui-flow-graph';
+import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
 @Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
@@ -45,8 +45,8 @@ class MockDeskComponent {
   fileSelected = output<any>();
 }
 
-@Component({ selector: 'llm-flow-graph', standalone: true, template: '' })
-class MockFlowGraphComponent {
+@Component({ selector: 'llm-flow-graph-manager', standalone: true, template: '' })
+class MockFlowGraphManagerComponent {
   flowId = input<any>();
 }
 
@@ -160,8 +160,8 @@ describe('ChatContainerComponent', () => {
       ]
     })
     .overrideComponent(ChatContainerComponent, {
-      remove: { imports: [LinearFeedComponent, CognitiveGraphComponent, FocusHudComponent, DeskComponent, FlowGraphComponent] },
-      add: { imports: [MockLinearFeedComponent, MockCognitiveGraphComponent, MockFocusHudComponent, MockDeskComponent, MockFlowGraphComponent] }
+      remove: { imports: [LinearFeedComponent, CognitiveGraphComponent, FocusHudComponent, DeskComponent, FlowGraphManagerComponent] },
+      add: { imports: [MockLinearFeedComponent, MockCognitiveGraphComponent, MockFocusHudComponent, MockDeskComponent, MockFlowGraphManagerComponent] }
     })
     .compileComponents();
 
@@ -178,6 +178,15 @@ describe('ChatContainerComponent', () => {
     component.onChatSelected('chat-2');
     expect(mockWorkspace.activeChatId()).toBe('chat-2');
     expect(mockConnection.clearSession).toHaveBeenCalled();
+  });
+
+  it('should mount FlowGraphManagerComponent when inspectedGraphId is set', () => {
+    mockFlow.inspectedGraphId.set('flow-abc');
+    fixture.detectChanges();
+
+    const managerDebug = fixture.debugElement.query(By.directive(MockFlowGraphManagerComponent));
+    expect(managerDebug).toBeTruthy();
+    expect((managerDebug.componentInstance as MockFlowGraphManagerComponent).flowId()).toBe('flow-abc');
   });
 
   it('should mount ContextInspector modal when pendingContextReview is set and forward approval/abort decisions', () => {

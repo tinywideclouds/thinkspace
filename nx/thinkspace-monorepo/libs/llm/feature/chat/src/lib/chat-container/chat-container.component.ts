@@ -17,7 +17,7 @@ import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
-import { FlowGraphComponent } from '@org/llm-ui-flow-graph';
+import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 
 @Component({
   selector: 'llm-chat-container',
@@ -33,7 +33,7 @@ import { FlowGraphComponent } from '@org/llm-ui-flow-graph';
     CognitiveGraphComponent,
     FocusHudComponent,
     DeskComponent,
-    FlowGraphComponent,
+    FlowGraphManagerComponent,
   ],
   templateUrl: './chat-container.component.html',
   styleUrl: './chat-container.component.scss',

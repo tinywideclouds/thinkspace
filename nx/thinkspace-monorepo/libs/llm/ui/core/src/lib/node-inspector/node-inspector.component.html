@@ -1,0 +1,209 @@
+@if (node(); as selected) {
+  <aside
+    class="node-inspector-panel w-full h-full bg-white border-l border-gray-200 flex flex-col font-sans overflow-hidden">
+
+    <!-- Header -->
+    <div class="px-4 py-3 border-b border-gray-200 bg-gray-50 flex justify-between items-start gap-3 shrink-0">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 mb-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+            {{ selected.type }}
+          </span>
+          <span class="text-xs font-mono text-gray-500 truncate">{{ selected.id }}</span>
+        </div>
+        <h2 class="text-sm font-bold text-gray-900 m-0 truncate">
+          {{ nodeTitle() }}
+        </h2>
+        @if (selected.content) {
+          <p class="text-xs text-gray-600 mt-1 mb-0 line-clamp-2">{{ selected.content }}</p>
+        }
+      </div>
+
+      <button
+        type="button"
+        (click)="inspectorClosed.emit()"
+        aria-label="Close inspector"
+        class="text-gray-400 hover:text-gray-700 text-xl leading-none bg-transparent border-0 cursor-pointer px-1 shrink-0">
+        ×
+      </button>
+    </div>
+
+    <!-- Agent Selector (when flow_execution node has agents) -->
+    @if (flowAgents().length > 0) {
+      <div class="flex gap-1.5 px-4 py-2 border-b border-gray-200 bg-white overflow-x-auto shrink-0">
+        @for (agent of flowAgents(); track agent.agentId) {
+          <button
+            type="button"
+            (click)="selectedAgentId.set(agent.agentId)"
+            class="px-2.5 py-1 rounded text-xs font-bold border cursor-pointer flex items-center gap-1 whitespace-nowrap"
+            [ngClass]="activeAgent()?.agentId === agent.agentId
+              ? 'bg-blue-50 border-blue-400 text-blue-700'
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+            <span>{{ agent.passed ? '✅' : '❌' }}</span>
+            <span>{{ agent.agentId }}</span>
+            @if (agent.candidateId) {
+              <span class="font-mono text-[10px] text-gray-500">({{ agent.candidateId }})</span>
+            }
+          </button>
+        }
+      </div>
+    }
+
+    <!-- Multifunction Body -->
+    <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4 bg-gray-50/50">
+
+      <!-- File Changes & Structured Blocks Section -->
+      @if (fileChanges().length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-3 flex-wrap">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
+              Connected Files & Changes ({{ fileChanges().length }})
+            </h3>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                (click)="splitView.set(false)"
+                class="px-2 py-1 text-[11px] font-bold rounded border cursor-pointer"
+                [ngClass]="!splitView() ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300'">
+                New State
+              </button>
+              <button
+                type="button"
+                (click)="splitView.set(true)"
+                class="px-2 py-1 text-[11px] font-bold rounded border cursor-pointer"
+                [ngClass]="splitView() ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300'">
+                Old ↔ New
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-3">
+            @for (change of fileChanges(); track change.path + ($index)) {
+              <div class="border border-gray-200 rounded-md overflow-hidden">
+                <div class="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-2 min-w-0 flex-wrap">
+                    <span class="font-mono text-xs font-bold text-gray-800 truncate">{{ change.path }}</span>
+                    <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-200 text-gray-700">
+                      {{ change.status }}
+                    </span>
+                    @if (change.candidateId) {
+                      <span class="text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                        {{ change.candidateId }}
+                      </span>
+                    }
+                  </div>
+                  <div class="flex items-center gap-2 text-[11px] font-mono shrink-0">
+                    <span class="text-green-700">+{{ change.additions }}</span>
+                    <span class="text-red-700">-{{ change.deletions }}</span>
+                    @if (resolveRefForChange(change); as targetRef) {
+                      <button
+                        type="button"
+                        (click)="requestFileInspect.emit({ path: change.path, ref: targetRef })"
+                        class="px-2 py-0.5 text-[11px] font-sans font-bold bg-white border border-gray-300 rounded text-gray-700 hover:border-blue-400 hover:text-blue-700 cursor-pointer">
+                        Open @ {{ targetRef }}
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                @if (change.traceSummary) {
+                  <div class="px-3 py-1.5 text-xs text-gray-600 bg-white border-b border-gray-100">
+                    {{ change.traceSummary }}
+                  </div>
+                }
+
+                @if (change.blocks.length > 0) {
+                  <div class="p-3 bg-gray-900 text-gray-100 font-mono text-[11px] flex flex-col gap-2 overflow-x-auto">
+                    @for (block of change.blocks; track $index) {
+                      <div class="border border-gray-700 rounded p-2">
+                        <div class="text-[10px] text-gray-400 mb-1">
+                          {{ block.kind }} · old {{ block.oldStart }}:{{ block.oldCount }} → new {{ block.newStart }}:{{ block.newCount }}
+                        </div>
+                        @if (!splitView()) {
+                          @if (block.newLines?.length) {
+                            @for (line of block.newLines; track $index) {
+                              <div class="text-green-300 whitespace-pre">+ {{ line }}</div>
+                            }
+                          }
+                        } @else {
+                          @if (block.oldLines?.length) {
+                            @for (line of block.oldLines; track $index) {
+                              <div class="text-red-300 whitespace-pre">- {{ line }}</div>
+                            }
+                          }
+                          @if (block.newLines?.length) {
+                            @for (line of block.newLines; track $index) {
+                              <div class="text-green-300 whitespace-pre">+ {{ line }}</div>
+                            }
+                          }
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Agent / Node Details Section -->
+      @if (activeAgent(); as agent) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">Instruction</h3>
+            <div class="bg-gray-50 p-2.5 rounded border border-gray-200 text-xs text-gray-800 whitespace-pre-wrap">
+              {{ agent.instruction }}
+            </div>
+          </div>
+
+          @if (agent.verificationTrace) {
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">Verification Trace</h3>
+              @if (traceSummary(); as summary) {
+                <div class="text-xs text-gray-700 font-medium mb-1.5">{{ summary }}</div>
+              }
+              <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-xs overflow-x-auto whitespace-pre-wrap">{{ agent.verificationTrace }}</pre>
+            </div>
+          }
+
+          @if (agent.rawPayload) {
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">Raw Payload</h3>
+              <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-xs overflow-x-auto">{{ agent.rawPayload }}</pre>
+            </div>
+          }
+        </section>
+      } @else {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">Node Details</h3>
+          @if (selected.type === 'candidate_resolution') {
+            <div class="text-xs text-gray-800 flex flex-col gap-1">
+              <div><span class="font-bold">Candidate:</span> <span class="font-mono">{{ selected.candidateId }}</span></div>
+              <div><span class="font-bold">Status:</span> {{ selected.accepted ? 'ACCEPTED' : 'REJECTED' }}</div>
+              @if (selected.reason) {
+                <div><span class="font-bold">Reason:</span> {{ selected.reason }}</div>
+              }
+            </div>
+          }
+          @if (selected.type === 'candidate_proposal') {
+            <div class="text-xs text-gray-800 flex flex-col gap-1">
+              <div><span class="font-bold">Candidate:</span> <span class="font-mono">{{ selected.candidateId }}</span></div>
+              <div><span class="font-bold">Description:</span> {{ selected.description }}</div>
+            </div>
+          }
+          @if (selected.edges && (selected.edges | keyvalue).length > 0) {
+            <div>
+              <div class="text-[11px] font-bold uppercase text-gray-500 mb-1">Edges</div>
+              <div class="flex flex-col gap-1 font-mono text-xs text-gray-700">
+                @for (edge of selected.edges | keyvalue; track edge.key) {
+                  <div>{{ edge.key }} → {{ edge.value }}</div>
+                }
+              </div>
+            </div>
+          }
+        </section>
+      }
+    </div>
+  </aside>
+}

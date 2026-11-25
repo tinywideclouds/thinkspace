@@ -1,0 +1,65 @@
+<div class="w-full h-full flex overflow-hidden bg-gray-50">
+  <!-- Navigator Graph Pane (squashes smoothly when inspector opens) -->
+  <div #viewportContainer class="flex-1 min-w-0 h-full relative overflow-hidden bg-gray-50">
+    <!-- Viewport Follow Controls -->
+    <div class="absolute top-3 left-3 z-20 flex items-center gap-2 bg-white/95 backdrop-blur border border-gray-200 rounded-lg px-3 py-1.5 shadow-sm text-xs">
+      <span class="font-bold uppercase tracking-wider text-[10px] text-gray-500">Follow</span>
+      <button
+        type="button"
+        (click)="setFollowMode(followMode() === 'auto' ? 'manual' : 'auto')"
+        class="px-2 py-0.5 rounded font-bold border cursor-pointer"
+        [ngClass]="followMode() === 'auto'
+          ? 'bg-blue-50 text-blue-700 border-blue-200'
+          : 'bg-amber-50 text-amber-800 border-amber-200'">
+        {{ followMode() === 'auto' ? 'Auto' : 'Manual' }}
+      </button>
+
+      <div class="w-px h-4 bg-gray-200"></div>
+
+      <button
+        type="button"
+        (click)="followBehavior.set('pan')"
+        class="px-2 py-0.5 rounded font-semibold border cursor-pointer"
+        [ngClass]="followBehavior() === 'pan' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'">
+        Pan
+      </button>
+      <button
+        type="button"
+        (click)="followBehavior.set('zoom-to-show')"
+        class="px-2 py-0.5 rounded font-semibold border cursor-pointer"
+        [ngClass]="followBehavior() === 'zoom-to-show' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'">
+        Zoom to Show
+      </button>
+    </div>
+
+    <!-- New Nodes Indicator when User Panned/Zoomed Manually -->
+    @if (followMode() === 'manual' && hasUnseenNewNodes()) {
+      <button
+        type="button"
+        (click)="jumpToLatestNodes()"
+        class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold tracking-wider uppercase shadow-lg border border-blue-700 cursor-pointer">
+        New Nodes Available ({{ unseenCount() }}) ↓
+      </button>
+    }
+
+    <llm-flow-graph
+      #graphView
+      [flowId]="flowId()"
+      [selectedNodeId]="selectedNodeId()"
+      (layoutChanged)="onLayoutChanged($event)"
+      (nodeClicked)="onNodeSelected($event)"
+      (userViewportMoved)="onUserViewportMoved()">
+    </llm-flow-graph>
+  </div>
+
+  <!-- Right-Hand Side-by-Side Inspector (~1/3 width with min-width) -->
+  @if (selectedNode()) {
+    <llm-node-inspector
+      class="w-1/3 min-w-[360px] max-w-[560px] h-full shrink-0"
+      [node]="selectedNode()"
+      [contextItems]="subgraphNodes()"
+      (inspectorClosed)="selectedNodeId.set(null)"
+      (requestFileInspect)="onInspectFile($event)">
+    </llm-node-inspector>
+  }
+</div>

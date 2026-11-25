@@ -1,4 +1,4 @@
-import { Component, input, computed, inject, effect } from '@angular/core';
+import { Component, input, output, computed, inject, effect, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { GraphStore, ChatConnectionService, ThinkspaceStateService, ChatItem } from '@org/llm-state-chat';
 import { GraphCanvasComponent } from '@org/llm-ui-graph';
@@ -15,6 +15,14 @@ export interface LayoutEdge {
   pathData: string;
 }
 
+export interface GraphLayoutResult {
+  nodes: LayoutNode[];
+  edges: LayoutEdge[];
+}
+
+export const FLOW_NODE_WIDTH = 280;
+export const FLOW_NODE_HEIGHT = 100;
+
 @Component({
   selector: 'llm-flow-graph',
   standalone: true,
@@ -30,7 +38,17 @@ export class FlowGraphComponent {
   private connection = inject(ChatConnectionService);
   private workspace = inject(ThinkspaceStateService);
 
+  public canvasRef = viewChild(GraphCanvasComponent);
+
   public flowId = input.required<string>();
+  public selectedNodeId = input<string | null>(null);
+
+  public nodeClicked = output<ChatItem>();
+  public layoutChanged = output<GraphLayoutResult>();
+  public userViewportMoved = output<void>();
+
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private dragged = false;
 
   constructor() {
     effect(() => {
@@ -39,9 +57,40 @@ export class FlowGraphComponent {
         this.connection.loadSubGraph(id);
       }
     });
+
+    effect(() => {
+      const currentLayout = this.layout();
+      this.layoutChanged.emit(currentLayout);
+    });
   }
 
-  public layout = computed(() => {
+  public onNodePointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    this.dragged = false;
+  }
+
+  public onNodePointerMove(event: PointerEvent): void {
+    if (!this.pointerDownPos) return;
+    const dx = event.clientX - this.pointerDownPos.x;
+    const dy = event.clientY - this.pointerDownPos.y;
+    if (Math.hypot(dx, dy) > 5) {
+      this.dragged = true;
+    }
+  }
+
+  public onNodeClick(event: MouseEvent, nodeData: ChatItem): void {
+    event.stopPropagation();
+    if (this.dragged) {
+      this.dragged = false;
+      this.pointerDownPos = null;
+      return;
+    }
+    this.pointerDownPos = null;
+    this.nodeClicked.emit(nodeData);
+  }
+
+  public layout = computed<GraphLayoutResult>(() => {
     const targetFlowId = this.flowId();
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -54,7 +103,6 @@ export class FlowGraphComponent {
     const pointers = this.graphStore.projections().get(key) || [];
     const cache = this.graphStore.nodes();
 
-    // 1. Initial mapping of local subgraph nodes[cite: 5]
     const localNodes = pointers
       .map(id => cache.get(id))
       .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
@@ -65,12 +113,10 @@ export class FlowGraphComponent {
 
     const flowNodesMap = new Map<string, ChatItem>(localNodes.map(n => [n.id, n]));
 
-    // 2. Cross-Boundary Resolution: Pull immediate cross-boundary parents and children from global cache[cite: 5]
     let added = true;
     while (added) {
       added = false;
 
-      // Resolve parents referenced by nodes already in the graph (e.g., Manager Node or Flow Options Node)[cite: 5]
       for (const node of Array.from(flowNodesMap.values())) {
         const edges = node.edges || {};
         for (const k of Object.keys(edges)) {
@@ -87,7 +133,6 @@ export class FlowGraphComponent {
         }
       }
 
-      // Resolve bridge children pointing into local subgraph nodes (e.g., Flow Options Node pointing to Join Node)[cite: 5]
       for (const node of cache.values()) {
         if (node.tombstoned || flowNodesMap.has(node.id)) continue;
         const edges = node.edges || {};
@@ -103,7 +148,6 @@ export class FlowGraphComponent {
 
     const flowNodes = Array.from(flowNodesMap.values());
 
-    // 3. Build Adjacency & Parent Maps[cite: 5]
     const childrenMap = new Map<string, string[]>();
     const parentsMap = new Map<string, string[]>();
 
@@ -116,18 +160,19 @@ export class FlowGraphComponent {
 
       parentsMap.set(node.id, validParents);
       for (const pid of validParents) {
-        if (!childrenMap.has(pid)) childrenMap.set(pid, []);
-        childrenMap.get(pid)?.push(node.id);
+        const existingChildren = childrenMap.get(pid) ?? [];
+        existingChildren.push(node.id);
+        childrenMap.set(pid, existingChildren);
       }
     }
 
-    // 4. Compute Longest-Path Depth (ensures diamond join nodes always render below their deepest branch)[cite: 5]
     const depthMap = new Map<string, number>();
     const computing = new Set<string>();
 
     const getDepth = (nodeId: string): number => {
-      if (depthMap.has(nodeId)) return depthMap.get(nodeId)!;
-      if (computing.has(nodeId)) return 0; // Cycle guard[cite: 5]
+      const cachedDepth = depthMap.get(nodeId);
+      if (cachedDepth !== undefined) return cachedDepth;
+      if (computing.has(nodeId)) return 0;
 
       computing.add(nodeId);
       const parents = parentsMap.get(nodeId) || [];
@@ -144,25 +189,22 @@ export class FlowGraphComponent {
       getDepth(node.id);
     }
 
-    // 5. Assign X Coordinates via Depth-Layered DAG Layout
-    const NODE_WIDTH = 280;
-    const NODE_HEIGHT = 100;
     const GAP_X = 50;
     const GAP_Y = 80;
-    const STEP_X = NODE_WIDTH + GAP_X;
+    const STEP_X = FLOW_NODE_WIDTH + GAP_X;
 
     const layers = new Map<number, ChatItem[]>();
     let maxDepth = 0;
     for (const node of flowNodes) {
       const d = depthMap.get(node.id) ?? 0;
       if (d > maxDepth) maxDepth = d;
-      if (!layers.has(d)) layers.set(d, []);
-      layers.get(d)!.push(node);
+      const layer = layers.get(d) ?? [];
+      layer.push(node);
+      layers.set(d, layer);
     }
 
     const xMap = new Map<string, number>();
 
-    // Pass A (Top-Down): Position nodes using parent barycenter, resolving horizontal collisions per layer
     for (let d = 0; d <= maxDepth; d++) {
       const layerNodes = layers.get(d) || [];
 
@@ -180,7 +222,6 @@ export class FlowGraphComponent {
         return { node, targetX, agentTag, index };
       });
 
-      // Preserve deterministic branch ordering (agent-1 left, agent-2 right, etc.)
       desired.sort((a, b) => {
         if (Math.abs(a.targetX - b.targetX) > 1) {
           return a.targetX - b.targetX;
@@ -191,7 +232,6 @@ export class FlowGraphComponent {
         return a.index - b.index;
       });
 
-      // Spread siblings cleanly without overlap, then center the group around their average desired X
       const positioned: { id: string; x: number }[] = [];
       let nextMinX = -Infinity;
       for (const item of desired) {
@@ -210,7 +250,6 @@ export class FlowGraphComponent {
       }
     }
 
-    // Pass B (Bottom-Up): Center fork parents (with multiple children) over their spread children
     for (let d = maxDepth - 1; d >= 0; d--) {
       const layerNodes = layers.get(d) || [];
       if (layerNodes.length === 1) {
@@ -230,29 +269,27 @@ export class FlowGraphComponent {
       }
     }
 
-    // Normalize X coordinates so the leftmost node starts at x = 0
     const allXs = Array.from(xMap.values());
     const minCanvasX = allXs.length > 0 ? Math.min(...allXs) : 0;
 
     const layoutNodes: LayoutNode[] = flowNodes.map(node => ({
       id: node.id,
       x: (xMap.get(node.id) ?? 0) - minCanvasX,
-      y: (depthMap.get(node.id) ?? 0) * (NODE_HEIGHT + GAP_Y),
+      y: (depthMap.get(node.id) ?? 0) * (FLOW_NODE_HEIGHT + GAP_Y),
       data: node
     }));
 
     const layoutNodeMap = new Map<string, LayoutNode>(layoutNodes.map(n => [n.id, n]));
 
-    // 6. Generate Bezier Edge Paths[cite: 5]
     const layoutEdges: LayoutEdge[] = [];
     for (const node of layoutNodes) {
       const parents = parentsMap.get(node.id) || [];
       for (const parentId of parents) {
         const parentNode = layoutNodeMap.get(parentId);
         if (parentNode) {
-          const startX = parentNode.x + NODE_WIDTH / 2;
-          const startY = parentNode.y + NODE_HEIGHT;
-          const endX = node.x + NODE_WIDTH / 2;
+          const startX = parentNode.x + FLOW_NODE_WIDTH / 2;
+          const startY = parentNode.y + FLOW_NODE_HEIGHT;
+          const endX = node.x + FLOW_NODE_WIDTH / 2;
           const endY = node.y;
 
           const controlY = startY + (endY - startY) / 2;

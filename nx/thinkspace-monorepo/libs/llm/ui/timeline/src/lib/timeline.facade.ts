@@ -1,5 +1,14 @@
 import { Injectable, computed, inject, signal, effect } from '@angular/core';
-import { TimelineStore, FlowStore, CognitiveStore, ChatItem, WorkspaceStateService, UiSettingsService, FlowExecutionChatItem } from '@org/llm-state-chat';
+import {
+  TimelineStore,
+  FlowStore,
+  CognitiveStore,
+  ChatItem,
+  ThinkspaceStateService,
+  WorkbenchService,
+  UiSettingsService,
+  FlowExecutionChatItem,
+} from '@org/llm-state-chat';
 
 export type TimelineViewMode = 'linear' | 'cognitive';
 
@@ -17,25 +26,29 @@ export class TimelineFacade {
   private domainTimeline = inject(TimelineStore);
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
-  private workspace = inject(WorkspaceStateService);
+  private thinkspaceState = inject(ThinkspaceStateService);
+  private workbench = inject(WorkbenchService);
   public uiSettings = inject(UiSettingsService);
+
+  public activeSpaceId = this.thinkspaceState.activeSpaceId;
+  public activeChatId = this.thinkspaceState.activeChatId;
 
   public viewMode = signal<TimelineViewMode>('linear');
   public isDebugMode = signal<boolean>(true);
   public isEditMode = signal<boolean>(false);
-  
+
   public hoveredTag = signal<string | null>(null);
   public selectedTag = signal<string | null>(null);
-  
+
   public selectedTurnIds = signal<Set<string>>(new Set());
   public activeTagFilters = signal<Set<string>>(new Set());
 
   public flowStates = this.flow.flowStates;
   // Point directly to the coreChat computed array projection
-  public rawFeed = this.domainTimeline.coreChat; 
+  public rawFeed = this.domainTimeline.coreChat;
   public activeDigests = this.cognitive.activeDigests;
   public activeFocus = this.cognitive.activeFocus;
-  
+
   public isLoadingHistory = this.domainTimeline.isLoadingHistory;
   public paginationSettings = this.uiSettings.pagination;
 
@@ -50,11 +63,11 @@ export class TimelineFacade {
     effect(() => {
       const raw = this.rawFeed();
       const visible = this.visibleFeed();
-      
+
       console.log(`[TimelineFacade DEBUG] Projection Updated:`);
       console.log(`  -> Raw Graph Nodes (main branch): ${raw.length}`);
       console.log(`  -> Visible Turns Grouped: ${visible.length}`);
-      
+
       if (raw.length > 0) {
         const lastNode = raw[raw.length - 1];
         console.log(`  -> Last Node ID: ${lastNode.id}, Type: ${lastNode.type}, Content Length: ${lastNode.content?.length || 0}`);
@@ -83,9 +96,9 @@ export class TimelineFacade {
       const item = feed[i];
       if (getParentId(item)) continue;
 
-      const enrichedItem: EnrichedChatItem = { 
-        ...item, 
-        attachments: attachmentMap.get(item.id) || [] 
+      const enrichedItem: EnrichedChatItem = {
+        ...item,
+        attachments: attachmentMap.get(item.id) || []
       };
 
       if (enrichedItem.type === 'prompt') {
@@ -94,7 +107,7 @@ export class TimelineFacade {
           enrichedItem.tags = Array.from(new Set([...(enrichedItem.tags || []), ...nextItem.tags]));
         }
       }
-      
+
       bundledFeed.push(enrichedItem);
     }
 
@@ -105,7 +118,7 @@ export class TimelineFacade {
     const feed = this.enhancedFeed();
     const filters = this.activeTagFilters();
     const filterMode = this.uiSettings.tagFilterMode();
-    
+
     const turns: Turn[] = [];
     let currentTurn: Turn | null = null;
 
@@ -210,20 +223,20 @@ export class TimelineFacade {
   public isItemDimmed(item: ChatItem): boolean {
     const activeTag = this.hoveredTag() || this.selectedTag();
     if (!activeTag) return false;
-    
+
     if (!item.tags || item.tags.length === 0) return true;
     return !item.tags.includes(activeTag);
   }
-  
+
   public isItemCollapsed(item: ChatItem): boolean {
     const selected = this.selectedTag();
-    if (!selected) return false; 
-    
+    if (!selected) return false;
+
     if (!item.tags || item.tags.length === 0) return true;
     return !item.tags.includes(selected);
   }
 
   public getFileContent(path: string, ref: string): Promise<string> {
-    return this.workspace.getFileContent(path, ref);
+    return this.workbench.selectFile(path, ref);
   }
 }
