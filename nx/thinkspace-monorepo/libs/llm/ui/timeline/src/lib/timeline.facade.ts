@@ -4,11 +4,13 @@ import {
   FlowStore,
   CognitiveStore,
   ChatItem,
+  ContextRecipeComparison,
   ThinkspaceStateService,
   WorkbenchService,
   UiSettingsService,
   FlowExecutionChatItem,
 } from '@org/llm-state-chat';
+import { ContextInspectionMode } from '@org/llm-ui-core';
 
 export type TimelineViewMode = 'linear' | 'cognitive';
 
@@ -43,8 +45,10 @@ export class TimelineFacade {
   public selectedTurnIds = signal<Set<string>>(new Set());
   public activeTagFilters = signal<Set<string>>(new Set());
 
+  public modalRecipeInspection = signal<ContextRecipeComparison | null>(null);
+  public modalRecipeMode = signal<ContextInspectionMode>('compare');
+
   public flowStates = this.flow.flowStates;
-  // Point directly to the coreChat computed array projection
   public rawFeed = this.domainTimeline.coreChat;
   public activeDigests = this.cognitive.activeDigests;
   public activeFocus = this.cognitive.activeFocus;
@@ -70,7 +74,9 @@ export class TimelineFacade {
 
       if (raw.length > 0) {
         const lastNode = raw[raw.length - 1];
-        console.log(`  -> Last Node ID: ${lastNode.id}, Type: ${lastNode.type}, Content Length: ${lastNode.content?.length || 0}`);
+        console.log(
+          `  -> Last Node ID: ${lastNode.id}, Type: ${lastNode.type}, Content Length: ${lastNode.content?.length || 0}`
+        );
       }
     });
   }
@@ -98,7 +104,7 @@ export class TimelineFacade {
 
       const enrichedItem: EnrichedChatItem = {
         ...item,
-        attachments: attachmentMap.get(item.id) || []
+        attachments: attachmentMap.get(item.id) || [],
       };
 
       if (enrichedItem.type === 'prompt') {
@@ -129,7 +135,7 @@ export class TimelineFacade {
           id: item.id,
           leader: item,
           blocks: [],
-          tags: item.tags || []
+          tags: item.tags || [],
         };
         if (item.type !== 'prompt') {
           currentTurn.blocks.push(item);
@@ -144,22 +150,22 @@ export class TimelineFacade {
     if (currentTurn) turns.push(currentTurn);
 
     if (filterMode === 'visual' && filters.size > 0) {
-      return turns.filter(turn => turn.tags.some(tag => filters.has(tag)));
+      return turns.filter((turn) => turn.tags.some((tag) => filters.has(tag)));
     }
 
     return turns;
   });
 
   public toggleViewMode(): void {
-    this.viewMode.update(m => m === 'linear' ? 'cognitive' : 'linear');
+    this.viewMode.update((m) => (m === 'linear' ? 'cognitive' : 'linear'));
   }
 
   public toggleDebugMode(): void {
-    this.isDebugMode.update(m => !m);
+    this.isDebugMode.update((m) => !m);
   }
 
   public toggleEditMode(): void {
-    this.isEditMode.update(m => !m);
+    this.isEditMode.update((m) => !m);
     if (!this.isEditMode()) {
       this.selectedTurnIds.set(new Set());
     }
@@ -186,11 +192,11 @@ export class TimelineFacade {
   }
 
   public toggleSelectedTag(tag: string): void {
-    this.selectedTag.update(current => current === tag ? null : tag);
+    this.selectedTag.update((current) => (current === tag ? null : tag));
   }
 
   public toggleTurnSelection(turnId: string): void {
-    this.selectedTurnIds.update(set => {
+    this.selectedTurnIds.update((set) => {
       const newSet = new Set(set);
       if (newSet.has(turnId)) newSet.delete(turnId);
       else newSet.add(turnId);
@@ -199,7 +205,7 @@ export class TimelineFacade {
   }
 
   public toggleTagFilter(tag: string): void {
-    this.activeTagFilters.update(set => {
+    this.activeTagFilters.update((set) => {
       const newSet = new Set(set);
       if (newSet.has(tag)) newSet.delete(tag);
       else newSet.add(tag);
@@ -213,10 +219,10 @@ export class TimelineFacade {
 
   public dispatchContextFocus(): void {
     const tags = Array.from(this.activeTagFilters());
-    this.cognitive.activeFocus.update(focus => ({
+    this.cognitive.activeFocus.update((focus) => ({
       primaryFocus: tags,
       relatedContext: focus?.relatedContext || [],
-      dormantLenses: focus?.dormantLenses || []
+      dormantLenses: focus?.dormantLenses || [],
     }));
   }
 
@@ -238,5 +244,36 @@ export class TimelineFacade {
 
   public getFileContent(path: string, ref: string): Promise<string> {
     return this.workbench.selectFile(path, ref);
+  }
+
+  public getCachedContextRecipe(
+    recipeId: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): ContextRecipeComparison | null {
+    return this.workbench.getCachedContextRecipe
+      ? this.workbench.getCachedContextRecipe(recipeId, this.activeChatId() || undefined, mode)
+      : null;
+  }
+
+  public inspectContextRecipe(
+    recipeId: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): Promise<ContextRecipeComparison> {
+    return this.workbench.inspectContextRecipe(recipeId, {
+      chatId: this.activeChatId() || undefined,
+      mode,
+    });
+  }
+
+  public openRecipeModal(
+    inspection: ContextRecipeComparison,
+    mode: ContextInspectionMode = 'compare'
+  ): void {
+    this.modalRecipeMode.set(mode);
+    this.modalRecipeInspection.set(inspection);
+  }
+
+  public closeRecipeModal(): void {
+    this.modalRecipeInspection.set(null);
   }
 }

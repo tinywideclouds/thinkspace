@@ -15,6 +15,7 @@ import { ChangeBlock } from '@org/core-file-utils';
 import {
   CandidateDiffLookup,
   ChatItem,
+  ContextRecipeComparison,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchFilePreview,
@@ -23,6 +24,8 @@ import {
   normalizeCandidateId,
 } from '@org/llm-state-chat';
 import {
+  ContextInspectionMode,
+  ContextInspectorComponent,
   FileViewerComponent,
   NodeInspectorComponent,
   NodeInspectorFileRequest,
@@ -43,7 +46,7 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
 @Component({
   selector: 'llm-flow-graph-manager',
   standalone: true,
-  imports: [CommonModule, FlowGraphComponent, NodeInspectorComponent, FileViewerComponent],
+  imports: [CommonModule, FlowGraphComponent, NodeInspectorComponent, FileViewerComponent, ContextInspectorComponent],
   templateUrl: './flow-graph-manager.component.html',
   styleUrl: './flow-graph-manager.component.scss',
   host: {
@@ -68,6 +71,11 @@ export class FlowGraphManagerComponent {
   public openedFileRequest = signal<NodeInspectorFileRequest | null>(null);
   public isLoadingOpenedFile = signal<boolean>(false);
   public openedFileError = signal<string | null>(null);
+
+  public openedRecipeId = signal<string | null>(null);
+  public recipeInspection = signal<ContextRecipeComparison | null>(null);
+  public isLoadingRecipe = signal<boolean>(false);
+  public recipeError = signal<string | null>(null);
 
   private knownNodeIds = new Set<string>();
   private lastAddedNodeIds: string[] = [];
@@ -153,6 +161,9 @@ export class FlowGraphManagerComponent {
         this.selectedNodeId.set(null);
         this.openedFileRequest.set(null);
         this.openedFileError.set(null);
+        this.openedRecipeId.set(null);
+        this.recipeInspection.set(null);
+        this.recipeError.set(null);
         this.followMode.set('auto');
         this.knownNodeIds.clear();
         this.lastAddedNodeIds = [];
@@ -242,12 +253,18 @@ export class FlowGraphManagerComponent {
 
   public onNodeSelected(node: ChatItem): void {
     this.selectedNodeId.set(node.id);
+    this.openedRecipeId.set(null);
+    this.recipeInspection.set(null);
+    this.recipeError.set(null);
   }
 
   public closeInspector(): void {
     this.selectedNodeId.set(null);
     this.openedFileRequest.set(null);
     this.openedFileError.set(null);
+    this.openedRecipeId.set(null);
+    this.recipeInspection.set(null);
+    this.recipeError.set(null);
   }
 
   public closeFileViewer(): void {
@@ -255,9 +272,53 @@ export class FlowGraphManagerComponent {
     this.openedFileError.set(null);
   }
 
+  public closeRecipeViewer(): void {
+    this.openedRecipeId.set(null);
+    this.recipeInspection.set(null);
+    this.recipeError.set(null);
+  }
+
+  public async onInspectRecipe(
+    recipeId: string,
+    mode: ContextInspectionMode = 'compare'
+  ): Promise<void> {
+    if (!recipeId) return;
+    this.openedFileRequest.set(null);
+    this.openedRecipeId.set(recipeId);
+    this.recipeError.set(null);
+
+    if (typeof this.workbench.inspectContextRecipe !== 'function') {
+      this.recipeError.set('Context recipe inspection is unavailable.');
+      return;
+    }
+
+    const fetchMode: 'compare' | 'sent' = mode === 'sent' ? 'sent' : 'compare';
+    const cached = this.workbench.getCachedContextRecipe?.(recipeId, undefined, fetchMode);
+    if (cached) {
+      this.recipeInspection.set(cached);
+    }
+
+    this.isLoadingRecipe.set(!cached);
+    try {
+      const result = await this.workbench.inspectContextRecipe(recipeId, { mode: fetchMode });
+      if (this.openedRecipeId() === recipeId) {
+        this.recipeInspection.set(result);
+      }
+    } catch {
+      if (this.openedRecipeId() === recipeId && !this.recipeInspection()) {
+        this.recipeError.set(`Failed to load context recipe ${recipeId}`);
+      }
+    } finally {
+      if (this.openedRecipeId() === recipeId) {
+        this.isLoadingRecipe.set(false);
+      }
+    }
+  }
+
   public async onInspectFile(req: NodeInspectorFileRequest): Promise<void> {
     if (!req.path || !req.ref) return;
-
+    this.openedRecipeId.set(null);
+    this.recipeInspection.set(null);
     this.openedFileRequest.set(req);
     this.openedFileError.set(null);
     this.isLoadingOpenedFile.set(true);

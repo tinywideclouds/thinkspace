@@ -60,7 +60,7 @@ describe('ContextInspectorComponent', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const detailsEls = Array.from(compiled.querySelectorAll('details'));
     const mapbookDetails = detailsEls.find((d) =>
-      d.textContent?.includes('Workspace Mapbook Files (2)'),
+      d.textContent?.includes('Workspace Mapbook (2)')
     );
     expect(mapbookDetails).toBeTruthy();
     expect(mapbookDetails?.open).toBe(false);
@@ -81,8 +81,9 @@ describe('ContextInspectorComponent', () => {
     component.toggleHistory(1);
     fixture.detectChanges();
 
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    buttons[2].click(); // Approve & Send button
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    const approveBtn = buttons.find((b) => b.textContent?.includes('Approve & Send'));
+    approveBtn?.click();
 
     expect(emitSpy).toHaveBeenCalledWith({
       retainedFilePaths: ['src/main.go', 'src/utils.go'],
@@ -92,15 +93,17 @@ describe('ContextInspectorComponent', () => {
 
   it('should emit reviewCancelled when Cancel Prompt is clicked', () => {
     const emitSpy = vi.spyOn(component.reviewCancelled, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    buttons[1].click(); // Cancel Prompt button
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    const cancelBtn = buttons.find((b) => b.textContent?.includes('Cancel Prompt'));
+    cancelBtn?.click();
     expect(emitSpy).toHaveBeenCalled();
   });
 
   it('should emit copyFull with the previewId when Copy button is clicked', () => {
     const emitSpy = vi.spyOn(component.copyFull, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    buttons[0].click(); // Copy Full Payload button
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    const copyBtn = buttons.find((b) => b.textContent?.includes('Copy Full Payload'));
+    copyBtn?.click();
     expect(emitSpy).toHaveBeenCalledWith('prev-123');
   });
 
@@ -130,15 +133,116 @@ describe('ContextInspectorComponent', () => {
     expect(compiled.textContent).toContain('Iterative implementation');
     expect(compiled.textContent).toContain('Recursive implementation');
     expect(compiled.textContent).toContain('Abort Sub-Agents');
-    expect(compiled.textContent).not.toContain('Recent Trajectory');
 
     const emitSpy = vi.spyOn(component.approve, 'emit');
-    const buttons = compiled.querySelectorAll('button');
-    buttons[2].click(); // Approve & Run button
+    const buttons = Array.from(compiled.querySelectorAll('button')) as HTMLButtonElement[];
+    const runBtn = buttons.find((b) => b.textContent?.includes('Approve & Run'));
+    runBtn?.click();
 
     expect(emitSpy).toHaveBeenCalledWith({
       retainedFilePaths: ['src/main.go'],
       retainedHistoryIndices: [0, 1],
     });
+  });
+
+  it('supports recipe inspection mode with As Sent, Simulate Now, Sent <-> Now delta, and expandToOverlay', () => {
+    const expandSpy = vi.spyOn(component.expandToOverlay, 'emit');
+    const closeSpy = vi.spyOn(component.closed, 'emit');
+
+    componentRef.setInput('context', null);
+    componentRef.setInput('allowExpandOverlay', true);
+    componentRef.setInput('showCloseButton', true);
+    componentRef.setInput('inspection', {
+      mode: 'compare',
+      recipe: {
+        id: 'rec-1',
+        targetNodeId: 'node-1',
+        subGraphName: 'main',
+        role: 'manager',
+        model: 'gemini-3.8-flash',
+        thinkState: 'golang',
+        configScope: 'space',
+        iteration: 0,
+        createdAt: '2026-10-23T12:00:00Z',
+        workbenchHeads: {},
+        primaryFocus: ['golang'],
+        relatedContext: [],
+        dormantLenses: [],
+        droppedNodeIds: [],
+        droppedFilePaths: [],
+        tokenSummary: {
+          rulesTokens: 100,
+          mapbookTokens: 20,
+          longTermTokens: 30,
+          workingMemTokens: 40,
+          catalystTokens: 10,
+          workbenchTokens: 50,
+          totalTokens: 250,
+        },
+      },
+      asSent: {
+        persona: 'Sent persona',
+        formattingConstraints: '',
+        mapbookLayers: [],
+        longTermMemory: [],
+        workingMemory: [],
+        catalyst: { role: 'user', content: 'Sent catalyst' },
+        workbench: [],
+        activeTags: ['golang'],
+      },
+      asNow: {
+        persona: 'Now persona',
+        formattingConstraints: '',
+        mapbookLayers: [],
+        longTermMemory: ['New digest'],
+        workingMemory: [],
+        catalyst: { role: 'user', content: 'Now catalyst' },
+        workbench: [],
+        activeTags: ['golang'],
+      },
+      currentConfigScope: 'chat',
+      delta: {
+        identical: false,
+        configChanged: true,
+        oldConfigScope: 'space',
+        newConfigScope: 'chat',
+        personaChanged: true,
+        formattingChanged: false,
+        changedMapbookLayers: [],
+        addedLongTermCount: 1,
+        removedLongTermCount: 0,
+        workingMemoryOldCount: 0,
+        workingMemoryNewCount: 0,
+        workingMemoryChanged: false,
+        catalystChanged: true,
+        fileDeltas: [],
+        tokenDelta: 35,
+      },
+    });
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('What Changed Since Dispatch (Sent ↔ Now)');
+    expect(text).toContain('+35 Δ');
+
+    component.selectMode('sent');
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sent catalyst');
+
+    component.selectMode('now');
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Now catalyst');
+
+    const expandBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
+      b.textContent.includes('Expand')
+    ) as HTMLButtonElement;
+    expandBtn.click();
+    expect(expandSpy).toHaveBeenCalledWith('now');
+
+    const closeBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Close context inspector"]'
+    ) as HTMLButtonElement;
+    closeBtn.click();
+    expect(closeSpy).toHaveBeenCalled();
   });
 });

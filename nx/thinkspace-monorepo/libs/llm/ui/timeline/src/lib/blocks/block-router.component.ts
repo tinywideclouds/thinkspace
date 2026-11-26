@@ -1,10 +1,10 @@
 import { Component, input, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { 
-  ChatItem, 
-  FlowExecutionChatItem, 
-  FileDeltaChatItem, 
-  MessageChatItem 
+import {
+  ChatItem,
+  FlowExecutionChatItem,
+  FileDeltaChatItem,
+  MessageChatItem,
 } from '@org/llm-state-chat';
 import { TimelineFacade, EnrichedChatItem } from '../timeline.facade';
 import { UserMessageBlockComponent } from './user-message-block.component';
@@ -17,25 +17,25 @@ import { ChatFlowCardComponent } from '@org/llm-ui-core';
   selector: 'llm-block-router',
   standalone: true,
   imports: [
-    CommonModule, 
-    UserMessageBlockComponent, 
-    ModelMessageBlockComponent, 
+    CommonModule,
+    UserMessageBlockComponent,
+    ModelMessageBlockComponent,
     SystemWhisperBlockComponent,
     FileDeltaBlockComponent,
-    ChatFlowCardComponent
+    ChatFlowCardComponent,
   ],
   host: { class: 'block w-full' },
   template: `
     <div class="w-full transition-all duration-300">
       @switch (chatItem().type) {
-        
+
         @case ('flow_execution') {
           @let item = asFlowExecution(chatItem());
           <div [class.opacity-30]="facade.isItemDimmed(item)" [class.h-2]="facade.isItemCollapsed(item)" class="transition-all duration-300 overflow-hidden">
             @if (!facade.isItemCollapsed(item)) {
-              <llm-chat-flow-card 
+              <llm-chat-flow-card
                 [item]="item"
-                [liveFlow]="facade.flowStates().get(item.flowId)" 
+                [liveFlow]="facade.flowStates().get(item.flowId)"
                 (inspect)="facade.inspectFlow($event)"
                 (viewGraph)="facade.viewGraph($event)">
               </llm-chat-flow-card>
@@ -45,11 +45,12 @@ import { ChatFlowCardComponent } from '@org/llm-ui-core';
 
         @case ('model') {
           @let item = asEnrichedModel(chatItem());
-          <llm-model-message-block 
-            [source]="item.type" 
+          <llm-model-message-block
+            [source]="item.type"
             [content]="item.content"
             [tags]="item.tags || []"
             [attachments]="item.attachments || []"
+            [metadata]="item.metadata || {}"
             [isDimmed]="facade.isItemDimmed(item)"
             [isCollapsed]="facade.isItemCollapsed(item)"
             [activeTag]="facade.hoveredTag() || facade.selectedTag()"
@@ -62,7 +63,7 @@ import { ChatFlowCardComponent } from '@org/llm-ui-core';
           @let item = asEnrichedModel(chatItem());
           <div [class.opacity-30]="facade.isItemDimmed(item)" [class.h-2]="facade.isItemCollapsed(item)" class="transition-all duration-300 overflow-hidden">
             @if (!facade.isItemCollapsed(item)) {
-              <llm-system-whisper-block 
+              <llm-system-whisper-block
                 [content]="item.content">
               </llm-system-whisper-block>
             }
@@ -91,7 +92,7 @@ import { ChatFlowCardComponent } from '@org/llm-ui-core';
               'h-2 opacity-40 py-0 mb-2 bg-blue-100 border-transparent overflow-hidden': facade.isItemCollapsed(item)
             }">
             @if (!facade.isItemCollapsed(item)) {
-              <llm-user-message-block 
+              <llm-user-message-block
                 [id]="item.id"
                 [content]="item.content"
                 [metadata]="item.metadata || {}">
@@ -102,7 +103,7 @@ import { ChatFlowCardComponent } from '@org/llm-ui-core';
         }
       }
     </div>
-  `
+  `,
 })
 export class BlockRouterComponent {
   public chatItem = input.required<ChatItem>();

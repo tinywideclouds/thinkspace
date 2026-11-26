@@ -49,14 +49,108 @@ export interface WorkbenchCandidateDiffResponse {
   base_branch?: string;
   baseBranch?: string;
   diff: string;
-  files?: Array<{
+  files?: {
     path: string;
     old_path?: string;
     oldPath?: string;
     status: string;
     additions: number;
     deletions: number;
-  }>;
+  }[];
+}
+
+export interface RecipeTrajectoryEvent {
+  id?: string;
+  role: string;
+  content: string;
+}
+
+export interface RecipeWorkbenchItem {
+  path: string;
+  content: string;
+  tokenCount: number;
+}
+
+export interface RecipeMapbookLayer {
+  layer: string;
+  content: string;
+}
+
+export interface CompiledThinkBundle {
+  persona: string;
+  formattingConstraints: string;
+  mapbookLayers: RecipeMapbookLayer[];
+  longTermMemory: string[];
+  workingMemory: RecipeTrajectoryEvent[];
+  catalyst: RecipeTrajectoryEvent;
+  workbench: RecipeWorkbenchItem[];
+  activeTags: string[];
+}
+
+export interface RecipeTokenSummary {
+  rulesTokens: number;
+  mapbookTokens: number;
+  longTermTokens: number;
+  workingMemTokens: number;
+  catalystTokens: number;
+  workbenchTokens: number;
+  totalTokens: number;
+}
+
+export interface ContextRecipeMeta {
+  id: string;
+  targetNodeId: string;
+  catalystNodeId?: string;
+  subGraphName: string;
+  role: string;
+  model: string;
+  thinkState: string;
+  configScope?: string;
+  configBlobSha?: string;
+  iteration: number;
+  createdAt: string;
+  workbenchHeads: Record<string, string>;
+  primaryFocus: string[];
+  relatedContext: string[];
+  dormantLenses: string[];
+  droppedNodeIds: string[];
+  droppedFilePaths: string[];
+  tokenSummary: RecipeTokenSummary;
+}
+
+export interface FileContextDelta {
+  path: string;
+  status: 'added' | 'removed' | 'modified' | string;
+  oldTokens: number;
+  newTokens: number;
+}
+
+export interface ContextRecipeDelta {
+  identical: boolean;
+  configChanged: boolean;
+  oldConfigScope?: string;
+  newConfigScope?: string;
+  personaChanged: boolean;
+  formattingChanged: boolean;
+  changedMapbookLayers: string[];
+  addedLongTermCount: number;
+  removedLongTermCount: number;
+  workingMemoryOldCount: number;
+  workingMemoryNewCount: number;
+  workingMemoryChanged: boolean;
+  catalystChanged: boolean;
+  fileDeltas: FileContextDelta[];
+  tokenDelta: number;
+}
+
+export interface ContextRecipeComparison {
+  mode: 'compare' | 'sent' | string;
+  recipe: ContextRecipeMeta;
+  asSent: CompiledThinkBundle;
+  asNow?: CompiledThinkBundle;
+  currentConfigScope?: string;
+  currentConfigSha?: string;
+  delta?: ContextRecipeDelta;
 }
 
 export interface CachedCandidateDiff {
@@ -70,6 +164,16 @@ export interface CachedFilePreview {
   preview: WorkbenchFilePreview;
   expiresAt: number;
 }
+
+export interface CachedContextRecipe {
+  comparison: ContextRecipeComparison;
+  expiresAt: number;
+}
+
+export type CandidateDiffCacheMap = Map<string, CachedCandidateDiff>;
+export type FilePreviewCacheMap = Map<string, CachedFilePreview>;
+export type ContextRecipeCacheMap = Map<string, CachedContextRecipe>;
+export type CandidateLoadingSet = Set<string>;
 
 export function normalizeCandidateId(raw: string): string {
   let trimmed = raw.trim();
@@ -89,6 +193,7 @@ export class WorkbenchService {
   private maxCachedDiffs = MAX_CACHED_CANDIDATE_DIFFS;
   private inFlightDiffs = new Map<string, Promise<FileChangeRecord[]>>();
   private inFlightFiles = new Map<string, Promise<WorkbenchFilePreview>>();
+  private inFlightRecipes = new Map<string, Promise<ContextRecipeComparison>>();
 
   public activeBranch = signal<string>('main');
   public branches = signal<string[]>(['main']);
@@ -105,9 +210,10 @@ export class WorkbenchService {
   public isLoadingFile = signal<boolean>(false);
   public fileError = signal<string | null>(null);
 
-  public materializedDiffs = signal<Map<string, CachedCandidateDiff>>(new Map());
-  public materializedFiles = signal(new Map<string, CachedFilePreview>());
-  public loadingCandidateDiffs = signal<Set<string>>(new Set());
+  public materializedDiffs = signal<CandidateDiffCacheMap>(new Map());
+  public materializedFiles = signal<FilePreviewCacheMap>(new Map());
+  public materializedRecipes = signal<ContextRecipeCacheMap>(new Map());
+  public loadingCandidateDiffs = signal<CandidateLoadingSet>(new Set());
 
   public effectiveRef = computed<string>(
     () => this.selectedRef() || this.previewCandidateId() || this.activeBranch() || 'main'
@@ -144,8 +250,10 @@ export class WorkbenchService {
     this.fileError.set(null);
     this.inFlightDiffs.clear();
     this.inFlightFiles.clear();
+    this.inFlightRecipes.clear();
     this.materializedDiffs.set(new Map());
     this.materializedFiles.set(new Map());
+    this.materializedRecipes.set(new Map());
     this.loadingCandidateDiffs.set(new Set());
   }
 
@@ -186,6 +294,10 @@ export class WorkbenchService {
     return `${branch}:${normRef}:${path}`;
   }
 
+  private makeRecipeCacheKey(chatId: string, recipeId: string, mode: string): string {
+    return `${chatId.trim()}:${recipeId.trim()}:${mode}`;
+  }
+
   public isCandidateDiffLoading(candidateIdOrRef: string, baseBranch?: string): boolean {
     const key = this.makeDiffCacheKey(candidateIdOrRef, baseBranch);
     return this.loadingCandidateDiffs().has(key);
@@ -219,10 +331,25 @@ export class WorkbenchService {
     return entry.preview;
   }
 
+  public getCachedContextRecipe(
+    recipeId: string,
+    chatId?: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): ContextRecipeComparison | null {
+    const activeChat = chatId || this.thinkspace.activeChatId() || '';
+    if (!activeChat || !recipeId) return null;
+    const key = this.makeRecipeCacheKey(activeChat, recipeId, mode);
+    const entry = this.materializedRecipes().get(key);
+    if (!entry || Date.now() >= entry.expiresAt) {
+      return null;
+    }
+    return entry.comparison;
+  }
+
   public evictExpiredDiffs(now = Date.now()): void {
     const currentDiffs = this.materializedDiffs();
     let diffsMutated = false;
-    const nextDiffs = new Map<string, CachedCandidateDiff>();
+    const nextDiffs: CandidateDiffCacheMap = new Map();
     for (const [k, v] of currentDiffs.entries()) {
       if (now < v.expiresAt) {
         nextDiffs.set(k, v);
@@ -236,7 +363,7 @@ export class WorkbenchService {
 
     const currentFiles = this.materializedFiles();
     let filesMutated = false;
-    const nextFiles = new Map<string, CachedFilePreview>();
+    const nextFiles: FilePreviewCacheMap = new Map();
     for (const [k, v] of currentFiles.entries()) {
       if (now < v.expiresAt) {
         nextFiles.set(k, v);
@@ -246,6 +373,20 @@ export class WorkbenchService {
     }
     if (filesMutated) {
       this.materializedFiles.set(nextFiles);
+    }
+
+    const currentRecipes = this.materializedRecipes();
+    let recipesMutated = false;
+    const nextRecipes: ContextRecipeCacheMap = new Map();
+    for (const [k, v] of currentRecipes.entries()) {
+      if (now < v.expiresAt) {
+        nextRecipes.set(k, v);
+      } else {
+        recipesMutated = true;
+      }
+    }
+    if (recipesMutated) {
+      this.materializedRecipes.set(nextRecipes);
     }
   }
 
@@ -272,7 +413,7 @@ export class WorkbenchService {
     const existing = this.materializedDiffs().get(cacheKey);
     if (existing && now < existing.expiresAt) {
       this.materializedDiffs.update((map) => {
-        const next = new Map(map);
+        const next: CandidateDiffCacheMap = new Map(map);
         next.delete(cacheKey);
         next.set(cacheKey, {
           ...existing,
@@ -289,7 +430,7 @@ export class WorkbenchService {
     }
 
     this.loadingCandidateDiffs.update((set) => {
-      const next = new Set(set);
+      const next: CandidateLoadingSet = new Set(set);
       next.add(cacheKey);
       return next;
     });
@@ -308,7 +449,7 @@ export class WorkbenchService {
         const completedAt = Date.now();
 
         this.materializedDiffs.update((map) => {
-          const next = new Map(map);
+          const next: CandidateDiffCacheMap = new Map(map);
           next.delete(cacheKey);
           next.set(cacheKey, {
             candidateId: candId,
@@ -328,7 +469,7 @@ export class WorkbenchService {
       } finally {
         this.inFlightDiffs.delete(cacheKey);
         this.loadingCandidateDiffs.update((set) => {
-          const next = new Set(set);
+          const next: CandidateLoadingSet = new Set(set);
           next.delete(cacheKey);
           return next;
         });
@@ -337,6 +478,79 @@ export class WorkbenchService {
 
     this.inFlightDiffs.set(cacheKey, requestPromise);
     return requestPromise;
+  }
+
+  public async inspectContextRecipe(
+    recipeId: string,
+    options?: { chatId?: string; mode?: 'compare' | 'sent'; forceRefresh?: boolean }
+  ): Promise<ContextRecipeComparison> {
+    const spaceId = this.thinkspace.activeSpaceId();
+    const chatId = options?.chatId || this.thinkspace.activeChatId();
+    if (!spaceId || !chatId) {
+      throw new Error('No active space or chat selected.');
+    }
+
+    const mode = options?.mode ?? 'compare';
+    const cacheKey = this.makeRecipeCacheKey(chatId, recipeId, mode);
+    const now = Date.now();
+    this.evictExpiredDiffs(now);
+
+    if (!options?.forceRefresh) {
+      const existing = this.materializedRecipes().get(cacheKey);
+      if (existing && now < existing.expiresAt) {
+        return existing.comparison;
+      }
+    }
+
+    const inFlight = this.inFlightRecipes.get(cacheKey);
+    if (inFlight && !options?.forceRefresh) {
+      return inFlight;
+    }
+
+    const params = new HttpParams().set('mode', mode);
+    const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+      chatId
+    )}/recipes/${encodeURIComponent(recipeId)}`;
+
+    const requestPromise = (async () => {
+      try {
+        const comparison = await firstValueFrom(
+          this.httpClient.get<ContextRecipeComparison>(url, { params })
+        );
+        this.materializedRecipes.update((map) => {
+          const next: ContextRecipeCacheMap = new Map(map);
+          next.delete(cacheKey);
+          next.set(cacheKey, {
+            comparison,
+            expiresAt: Date.now() + this.diffTtlMs,
+          });
+          while (next.size > this.maxCachedDiffs) {
+            const oldestKey = next.keys().next().value;
+            if (oldestKey === undefined) break;
+            next.delete(oldestKey);
+          }
+          return next;
+        });
+        return comparison;
+      } finally {
+        this.inFlightRecipes.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightRecipes.set(cacheKey, requestPromise);
+    return requestPromise;
+  }
+
+  public async listNodeRecipes(nodeId: string, chatId?: string): Promise<ContextRecipeMeta[]> {
+    const spaceId = this.thinkspace.activeSpaceId();
+    const targetChatId = chatId || this.thinkspace.activeChatId();
+    if (!spaceId || !targetChatId || !nodeId) {
+      return [];
+    }
+    const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+      targetChatId
+    )}/nodes/${encodeURIComponent(nodeId)}/recipes`;
+    return firstValueFrom(this.httpClient.get<ContextRecipeMeta[]>(url));
   }
 
   public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {
@@ -428,7 +642,7 @@ export class WorkbenchService {
     const existing = this.materializedFiles().get(cacheKey);
     if (existing && now < existing.expiresAt) {
       this.materializedFiles.update((map) => {
-        const next = new Map(map);
+        const next: FilePreviewCacheMap = new Map(map);
         next.delete(cacheKey);
         next.set(cacheKey, { ...existing, expiresAt: now + this.diffTtlMs });
         return next;
@@ -454,7 +668,7 @@ export class WorkbenchService {
         );
         const maxFiles = this.maxCachedDiffs * 4;
         this.materializedFiles.update((map) => {
-          const next = new Map(map);
+          const next: FilePreviewCacheMap = new Map(map);
           next.delete(cacheKey);
           next.set(cacheKey, {
             preview,

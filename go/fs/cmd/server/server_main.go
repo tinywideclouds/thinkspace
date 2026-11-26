@@ -175,6 +175,9 @@ func run(
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
 	workbenchAPI.RegisterHandlers(mux)
 
+	recipeAPI := api.NewRecipeAPI(logger, registry, serviceManager)
+	recipeAPI.RegisterHandlers(mux)
+
 	webSocketServer := api.NewServer(logger, registry, serviceManager, turnManager)
 	webSocketServer.RegisterHandlers(mux)
 

@@ -48,7 +48,12 @@ function tryParseWorkerModelJson(raw: string): ParsedWorkerProposal | null {
     const patches = (rawPatches ?? [])
       .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
       .map((p) => ({
-        file: typeof p['file'] === 'string' ? p['file'] : typeof p['path'] === 'string' ? p['path'] : 'unknown',
+        file:
+          typeof p['file'] === 'string'
+            ? p['file']
+            : typeof p['path'] === 'string'
+              ? p['path']
+              : 'unknown',
         action: typeof p['action'] === 'string' ? p['action'] : 'modify',
       }));
     return { thought, patches };
@@ -74,6 +79,7 @@ export class NodeInspectorComponent {
 
   public inspectorClosed = output<void>();
   public requestFileInspect = output<NodeInspectorFileRequest>();
+  public requestContextInspect = output<string>();
 
   public selectedAgentId = signal<string | null>(null);
 
@@ -92,6 +98,11 @@ export class NodeInspectorComponent {
       }
     });
   }
+
+  public recipeId = computed<string | null>(() => {
+    const id = this.node()?.metadata?.['context_recipe_id']?.trim();
+    return id ? id : null;
+  });
 
   public nodeTypeLabel = computed<string>(() => {
     const current = this.node();
@@ -174,7 +185,9 @@ export class NodeInspectorComponent {
   public metadataEntries = computed<{ key: string; value: string }[]>(() => {
     const meta = this.node()?.metadata;
     if (!meta) return [];
-    return Object.entries(meta).map(([key, value]) => ({ key, value }));
+    return Object.entries(meta)
+      .filter(([key]) => key !== 'context_recipe_id')
+      .map(([key, value]) => ({ key, value }));
   });
 
   public fileChanges = computed<InspectedFileChange[]>(() => {
