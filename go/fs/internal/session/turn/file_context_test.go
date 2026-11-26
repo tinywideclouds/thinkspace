@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -90,6 +91,39 @@ func TestReadFileContexts_WithWorkbench(t *testing.T) {
 			t.Errorf("expected canceled context error")
 		}
 	})
+}
+
+func TestResolveExistingTargetFiles_ExtensionFallbackAndMissingSkip(t *testing.T) {
+	ctx := context.Background()
+	wb := workbench.New(t.TempDir())
+
+	if err := wb.WriteFile(ctx, "src/internal/handler/handler.go", []byte("package handler\n")); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if err := wb.WriteFile(ctx, "src/internal/handler/handler_test.go", []byte("package handler\n")); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	got, err := turn.ResolveExistingTargetFiles(ctx, nil, wb, []string{
+		"src/internal/handler/handler.go",
+		"src/internal/handler/handler_test", // Missing .go extension from LLM tool call
+		"src/internal/math/math.go",         // Brand-new file not created yet
+	})
+	if err != nil {
+		t.Fatalf("ResolveExistingTargetFiles failed: %v", err)
+	}
+
+	want := []string{
+		"src/internal/handler/handler.go",
+		"src/internal/handler/handler_test.go",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("expected resolved files %v, got %v", want, got)
+	}
+
+	if _, err := turn.ResolveExistingTargetFiles(ctx, nil, wb, []string{"../escape.go"}); err == nil {
+		t.Errorf("expected escaping path to return an error")
+	}
 }
 
 func TestReadFileContexts_WithThinkSpaceWorkbenchReader(t *testing.T) {

@@ -107,8 +107,14 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		flowUUID = execCtx.FlowAddress.GraphID.UUID
 	}
 
-	preparedBundles, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
+	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
 	if err != nil {
+		// Record a durable failed FlowExecution card so a setup error is never stranded on reload
+		if s.diamond != nil {
+			if startErr := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); startErr == nil {
+				_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), nil, s.sink)
+			}
+		}
 		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
 	}
 	if !approved {
@@ -134,7 +140,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			Payload: flows.FlowTelemetry{
 				FlowID:     flowContext.FlowID,
 				TaskID:     execCtx.ParentAddress.ChatID,
-				AgentCount: len(directive.Tasks),
+				AgentCount: len(resolvedTasks),
 			},
 		})
 	}
@@ -145,7 +151,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	var joinEdges []string
 	var leafIDs []uuid.UUID
 
-	for _, task := range directive.Tasks {
+	for _, task := range resolvedTasks {
 		records = append(records, flows.AgentRecord{
 			AgentID:     task.AgentID,
 			Instruction: task.Instruction,
@@ -159,8 +165,8 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}
 	}
 
-	results := make(chan SubAgentResult, len(directive.Tasks))
-	for i, task := range directive.Tasks {
+	results := make(chan SubAgentResult, len(resolvedTasks))
+	for i, task := range resolvedTasks {
 		bundlePtr := preparedBundles[i]
 		droppedPaths := droppedByWorker[i]
 		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle, dropped []string) {
@@ -188,7 +194,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}(i+1, task, bundlePtr, droppedPaths)
 	}
 
-	for i := 0; i < len(directive.Tasks); i++ {
+	for i := 0; i < len(resolvedTasks); i++ {
 		res := <-results
 		if res.Err != nil {
 			errMsgs = append(errMsgs, res.Err.Error())
@@ -302,15 +308,23 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
 	gatekeeper Gatekeeper,
-) ([]*cognition.ThinkBundle, [][]string, bool, error) {
+) ([]*cognition.ThinkBundle, []flows.SubAgentTask, [][]string, bool, error) {
 	reader := s.service.WorkbenchReader(chatSession)
 	bundles := make([]*cognition.ThinkBundle, 0, len(tasks))
+	resolvedTasks := make([]flows.SubAgentTask, len(tasks))
 	droppedByWorker := make([][]string, len(tasks))
 
-	for _, task := range tasks {
-		items, buildErr := ReadFileContexts(ctx, reader, task.TargetFiles)
+	for i, task := range tasks {
+		existingFiles, resolveErr := ResolveExistingTargetFiles(ctx, s.logger, reader, task.TargetFiles)
+		if resolveErr != nil {
+			return nil, nil, nil, false, resolveErr
+		}
+		task.TargetFiles = existingFiles
+		resolvedTasks[i] = task
+
+		items, buildErr := ReadFileContexts(ctx, reader, existingFiles)
 		if buildErr != nil {
-			return nil, nil, false, buildErr
+			return nil, nil, nil, false, buildErr
 		}
 
 		bundle := s.bundleAssembler.AssembleWorkerBundle(
@@ -326,17 +340,17 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	}
 
 	if gatekeeper == nil {
-		return bundles, droppedByWorker, true, nil
+		return bundles, resolvedTasks, droppedByWorker, true, nil
 	}
 
-	combinedBundle := BuildBundledWorkerThinkBundle(tasks, bundles)
+	combinedBundle := BuildBundledWorkerThinkBundle(resolvedTasks, bundles)
 	turnContext := ProjectTurnContext(chatSession.ProjectID, chatSession.ChatID, flowID, ContextStageWorker, &combinedBundle, thinkgraph.AttentionFocus{})
-	previewTitle := fmt.Sprintf("Sub-Agent Batch Context Preview (%d agent(s))", len(tasks))
+	previewTitle := fmt.Sprintf("Sub-Agent Batch Context Preview (%d agent(s))", len(resolvedTasks))
 	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &combinedBundle)
 
 	decision := gatekeeper.ReviewContext(turnContext)
 	if !decision.Approved {
-		return nil, nil, false, nil
+		return nil, nil, nil, false, nil
 	}
 
 	if decision.RetainedFilePaths != nil {
@@ -359,5 +373,5 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 		}
 	}
 
-	return bundles, droppedByWorker, true, nil
+	return bundles, resolvedTasks, droppedByWorker, true, nil
 }

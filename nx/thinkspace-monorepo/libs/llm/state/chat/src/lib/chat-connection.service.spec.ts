@@ -193,7 +193,7 @@ describe('ChatConnectionService', () => {
     });
   });
 
-  it('should route sync_history into GraphStore projection logic and reset digests when empty', () => {
+  it('should route initial sync_history into GraphStore resetProjection and update digests/focus', () => {
     const spyUpsert = vi.spyOn(graphStore, 'upsert');
     const spyReset = vi.spyOn(graphStore, 'resetProjection');
     cognitiveMock.activeDigests.set({ 'stale-1': { id: 'stale-1', summary: 'Old', isSticky: true } });
@@ -227,6 +227,86 @@ describe('ChatConnectionService', () => {
     expect(spyReset).toHaveBeenCalledWith({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' }, ['1']);
     expect(timelineMock.setHistoryMetadata).toHaveBeenCalledWith('cursor-123', true, 'feature-A');
     expect(cognitiveMock.activeDigests()).toEqual({});
+  });
+
+  it('should prepend paginated sync_history pages without wiping subsequent entries or clearing focus/digests', () => {
+    service.connect('ws://localhost:8080/ws');
+    const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
+
+    // 1. Hydrate initial tail page (nodes 2 and 3)
+    const initialFocus: AttentionFocus = {
+      primaryFocus: ['routing'],
+      relatedContext: [],
+      dormantLenses: [],
+    };
+    const initialDigests: Record<string, DigestMeta> = {
+      'd-1': { id: 'd-1', summary: 'Routing digest', isSticky: true },
+    };
+
+    wsSubject.next({
+      type: 'sync_history',
+      coordinate: coord,
+      recentEvents: [
+        {
+          id: 'node-2',
+          type: 'prompt',
+          timestamp: Temporal.Instant.from('2026-10-23T12:01:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Second message',
+        },
+        {
+          id: 'node-3',
+          type: 'model',
+          timestamp: Temporal.Instant.from('2026-10-23T12:02:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Third message',
+        },
+      ],
+      nextCursor: 'node-1',
+      hasMore: true,
+      digests: initialDigests,
+      focus: initialFocus,
+    } satisfies AppEvent);
+
+    timelineMock.hasMore.set(true);
+    timelineMock.nextCursor.set('node-1');
+
+    // 2. Scroll to top triggers loadHistoryPage()
+    service.loadHistoryPage();
+
+    // 3. Server responds with older page (node-1) and empty digests/focus
+    wsSubject.next({
+      type: 'sync_history',
+      coordinate: coord,
+      recentEvents: [
+        {
+          id: 'node-1',
+          type: 'prompt',
+          timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'First message',
+        },
+      ],
+      nextCursor: '',
+      hasMore: false,
+      digests: {},
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    } satisfies AppEvent);
+
+    // Projection must retain all 3 entries in chronological order AND preserve focus/digests
+    const projected = graphStore.getProjectionItems(coord);
+    expect(projected.map((n) => n.id)).toEqual(['node-1', 'node-2', 'node-3']);
+    expect(cognitiveMock.activeFocus()).toEqual(initialFocus);
+    expect(cognitiveMock.activeDigests()).toEqual(initialDigests);
   });
 
   it('should preserve activeFocus during worker preview_context and not clear flow logs on approval', () => {

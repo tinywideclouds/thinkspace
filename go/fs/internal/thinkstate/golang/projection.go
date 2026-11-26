@@ -7,10 +7,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
@@ -29,7 +29,7 @@ func (s *ThinkState) ProjectCandidate(ctx context.Context, candidate thinkstate.
 		for _, p := range paths {
 			content := candidate.Files[p]
 			if !strings.HasSuffix(p, ".go") {
-				fmt.Fprintf(&sb, "#### File `%s`\n```%s\n%s\n```\n\n", p, fenceLangForPath(p), strings.TrimRight(content, "\n"))
+				fmt.Fprintf(&sb, "#### File `%s`\n```%s\n%s\n```\n\n", p, fileutils.FenceLanguageForPath(p), strings.TrimRight(content, "\n"))
 				continue
 			}
 
@@ -58,16 +58,6 @@ func (s *ThinkState) ProjectCandidate(ctx context.Context, candidate thinkstate.
 	}
 
 	return "", nil
-}
-
-func fenceLangForPath(path string) string {
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	switch ext {
-	case "go", "mod", "sum", "md", "yaml", "yml", "json", "sh", "sql", "ts", "js", "html", "css":
-		return ext
-	default:
-		return ""
-	}
 }
 
 func inspectGoFileAST(filename string, src string) (pkgName string, symbols []string) {

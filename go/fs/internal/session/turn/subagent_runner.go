@@ -179,7 +179,13 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	if req.PrebuiltBundle != nil {
 		bundle = *req.PrebuiltBundle
 	} else {
-		workbenchItems, err := ReadFileContexts(ctx, sandbox, req.Task.TargetFiles)
+		existingFiles, resolveErr := ResolveExistingTargetFiles(ctx, r.logger, sandbox, req.Task.TargetFiles)
+		if resolveErr != nil {
+			return SubAgentResult{CandidateID: candidateID, Err: resolveErr}
+		}
+		req.Task.TargetFiles = existingFiles
+
+		workbenchItems, err := ReadFileContexts(ctx, sandbox, existingFiles)
 		if err != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: err}
 		}
@@ -224,7 +230,6 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		maxAttempts = 2
 	}
 
-	runCtx := ctx
 	existingMeta, hasMeta := recipeMetaFromContext(ctx)
 	if !hasMeta {
 		existingMeta = cognition.RecipeTurnMeta{Role: "worker"}
@@ -238,7 +243,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	if len(droppedFiles) > 0 && len(existingMeta.DroppedFilePaths) == 0 {
 		existingMeta.DroppedFilePaths = droppedFiles
 	}
-	runCtx = WithRecipeMeta(ctx, existingMeta)
+	runCtx := WithRecipeMeta(ctx, existingMeta)
 
 	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, diamond, sandbox, bundle, taskEventID, maxAttempts)
 	if loopErr != nil {

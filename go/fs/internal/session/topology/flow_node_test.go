@@ -33,7 +33,6 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		{AgentID: "agent-1", Instruction: "Draft solution", Passed: true},
 	}
 
-	// 1. SetRunning updates status/summary/agents without overwriting the node's primary Content
 	if err := flowNode.SetRunning(ctx, "Agents executing...", agents, streamer); err != nil {
 		t.Fatalf("SetRunning failed: %v", err)
 	}
@@ -54,7 +53,6 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		t.Errorf("unexpected running state: %+v", state)
 	}
 
-	// 2. Complete updates status, replaces Content with final summary, and preserves existing Agents when nil is passed
 	if err := flowNode.Complete(ctx, "Flow completed cleanly.", nil, streamer); err != nil {
 		t.Fatalf("Complete failed: %v", err)
 	}
@@ -73,7 +71,20 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		t.Errorf("expected Complete with nil agents to retain existing agent records, got %+v", state)
 	}
 
-	// 3. Fail records error trace and FlowStatusFailed
+	if err := flowNode.CompleteWithWarning(ctx, "Accepted with failed synthesis.", "Patch Error: syntax", nil, streamer); err != nil {
+		t.Fatalf("CompleteWithWarning failed: %v", err)
+	}
+	nodes, err = graphDB.GetNodes(ctx, parentAddr, []string{flowNodeID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+	if err := json.Unmarshal(nodes[0].MaterializedState, &state); err != nil {
+		t.Fatalf("unmarshal state failed: %v", err)
+	}
+	if state.Status != flows.FlowStatusCompleted || state.Error != "Patch Error: syntax" {
+		t.Errorf("expected CompleteWithWarning to preserve warning trace on COMPLETED state, got %+v", state)
+	}
+
 	if err := flowNode.Fail(ctx, "Verification failed.", "exit status 1", nil, streamer); err != nil {
 		t.Fatalf("Fail failed: %v", err)
 	}
@@ -92,8 +103,8 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		t.Errorf("expected failed state with error trace, got %+v", state)
 	}
 
-	if len(streamer.records) != 3 {
-		t.Errorf("expected 3 streamed updates across SetRunning/Complete/Fail, got %d", len(streamer.records))
+	if len(streamer.records) != 4 {
+		t.Errorf("expected 4 streamed updates, got %d", len(streamer.records))
 	}
 }
 

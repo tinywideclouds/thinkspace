@@ -1,7 +1,13 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-import { FileChangeRecord, parseUnifiedDiffFiles } from '@org/core-file-utils';
+import {
+  ChangeBlock,
+  ChangeKind,
+  FileChangeRecord,
+  createFileChangeRecord,
+  parseUnifiedDiffFiles,
+} from '@org/core-file-utils';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 
 export const DEFAULT_CANDIDATE_DIFF_TTL_MS = 10 * 60 * 1000;
@@ -43,20 +49,23 @@ export interface WorkbenchFilePreview {
   language: string;
 }
 
+export interface WorkbenchCandidateDiffFileDTO {
+  path: string;
+  old_path?: string;
+  oldPath?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  blocks?: ChangeBlock[];
+}
+
 export interface WorkbenchCandidateDiffResponse {
   candidate_id?: string;
   candidateId?: string;
   base_branch?: string;
   baseBranch?: string;
   diff: string;
-  files?: {
-    path: string;
-    old_path?: string;
-    oldPath?: string;
-    status: string;
-    additions: number;
-    deletions: number;
-  }[];
+  files?: WorkbenchCandidateDiffFileDTO[];
 }
 
 export interface RecipeTrajectoryEvent {
@@ -157,17 +166,17 @@ export interface CachedCandidateDiff {
   candidateId: string;
   baseBranch: string;
   files: FileChangeRecord[];
-  expiresAt: number;
+  expiresAt: Temporal.Instant;
 }
 
 export interface CachedFilePreview {
   preview: WorkbenchFilePreview;
-  expiresAt: number;
+  expiresAt: Temporal.Instant;
 }
 
 export interface CachedContextRecipe {
   comparison: ContextRecipeComparison;
-  expiresAt: number;
+  expiresAt: Temporal.Instant;
 }
 
 export type CandidateDiffCacheMap = Map<string, CachedCandidateDiff>;
@@ -182,6 +191,34 @@ export function normalizeCandidateId(raw: string): string {
   if (trimmed.startsWith('candidate/')) trimmed = trimmed.slice('candidate/'.length);
   if (trimmed.startsWith('proposal-')) trimmed = trimmed.slice('proposal-'.length);
   return trimmed.trim();
+}
+
+function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boolean {
+  return Temporal.Instant.compare(now, expiresAt) < 0;
+}
+
+function hydrateCandidateDiffRecords(
+  resp: WorkbenchCandidateDiffResponse | null | undefined
+): FileChangeRecord[] {
+  const parsedFromDiff = parseUnifiedDiffFiles(resp?.diff || '');
+  const byPath = new Map<string, FileChangeRecord>(parsedFromDiff.map((r) => [r.path, r]));
+
+  if (resp?.files && resp.files.length > 0) {
+    return resp.files.map((f) => {
+      const fallback = byPath.get(f.path);
+      const blocks = f.blocks && f.blocks.length > 0 ? f.blocks : fallback?.blocks ?? [];
+      return createFileChangeRecord({
+        path: f.path,
+        oldPath: f.oldPath || f.old_path || fallback?.oldPath,
+        status: (f.status as ChangeKind) || fallback?.status || 'modified',
+        blocks,
+        additions: f.additions ?? fallback?.additions,
+        deletions: f.deletions ?? fallback?.deletions,
+      });
+    });
+  }
+
+  return parsedFromDiff;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -282,6 +319,10 @@ export class WorkbenchService {
     this.entries.set(entries);
   }
 
+  private nextExpiry(fromInstant: Temporal.Instant = Temporal.Now.instant()): Temporal.Instant {
+    return fromInstant.add({ milliseconds: this.diffTtlMs });
+  }
+
   private makeDiffCacheKey(candidateIdOrRef: string, baseBranch?: string): string {
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const candId = normalizeCandidateId(candidateIdOrRef);
@@ -311,7 +352,7 @@ export class WorkbenchService {
     if (!candId) return null;
     const key = this.makeDiffCacheKey(candId, baseBranch);
     const entry = this.materializedDiffs().get(key);
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.files;
@@ -325,7 +366,7 @@ export class WorkbenchService {
     if (!path || !ref) return null;
     const key = this.makeFileCacheKey(path, ref, baseBranch);
     const entry = this.materializedFiles().get(key);
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.preview;
@@ -340,18 +381,18 @@ export class WorkbenchService {
     if (!activeChat || !recipeId) return null;
     const key = this.makeRecipeCacheKey(activeChat, recipeId, mode);
     const entry = this.materializedRecipes().get(key);
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.comparison;
   }
 
-  public evictExpiredDiffs(now = Date.now()): void {
+  public evictExpiredDiffs(now: Temporal.Instant = Temporal.Now.instant()): void {
     const currentDiffs = this.materializedDiffs();
     let diffsMutated = false;
     const nextDiffs: CandidateDiffCacheMap = new Map();
     for (const [k, v] of currentDiffs.entries()) {
-      if (now < v.expiresAt) {
+      if (isBeforeExpiry(now, v.expiresAt)) {
         nextDiffs.set(k, v);
       } else {
         diffsMutated = true;
@@ -365,7 +406,7 @@ export class WorkbenchService {
     let filesMutated = false;
     const nextFiles: FilePreviewCacheMap = new Map();
     for (const [k, v] of currentFiles.entries()) {
-      if (now < v.expiresAt) {
+      if (isBeforeExpiry(now, v.expiresAt)) {
         nextFiles.set(k, v);
       } else {
         filesMutated = true;
@@ -379,7 +420,7 @@ export class WorkbenchService {
     let recipesMutated = false;
     const nextRecipes: ContextRecipeCacheMap = new Map();
     for (const [k, v] of currentRecipes.entries()) {
-      if (now < v.expiresAt) {
+      if (isBeforeExpiry(now, v.expiresAt)) {
         nextRecipes.set(k, v);
       } else {
         recipesMutated = true;
@@ -406,18 +447,18 @@ export class WorkbenchService {
 
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const cacheKey = this.makeDiffCacheKey(candId, branch);
-    const now = Date.now();
+    const now = Temporal.Now.instant();
 
     this.evictExpiredDiffs(now);
 
     const existing = this.materializedDiffs().get(cacheKey);
-    if (existing && now < existing.expiresAt) {
+    if (existing && isBeforeExpiry(now, existing.expiresAt)) {
       this.materializedDiffs.update((map) => {
         const next: CandidateDiffCacheMap = new Map(map);
         next.delete(cacheKey);
         next.set(cacheKey, {
           ...existing,
-          expiresAt: now + this.diffTtlMs,
+          expiresAt: this.nextExpiry(now),
         });
         return next;
       });
@@ -445,8 +486,7 @@ export class WorkbenchService {
         const resp = await firstValueFrom(
           this.httpClient.get<WorkbenchCandidateDiffResponse>(url, { params })
         );
-        const parsedFiles = parseUnifiedDiffFiles(resp?.diff || '');
-        const completedAt = Date.now();
+        const parsedFiles = hydrateCandidateDiffRecords(resp);
 
         this.materializedDiffs.update((map) => {
           const next: CandidateDiffCacheMap = new Map(map);
@@ -455,7 +495,7 @@ export class WorkbenchService {
             candidateId: candId,
             baseBranch: branch,
             files: parsedFiles,
-            expiresAt: completedAt + this.diffTtlMs,
+            expiresAt: this.nextExpiry(),
           });
           while (next.size > this.maxCachedDiffs) {
             const oldestKey = next.keys().next().value;
@@ -492,12 +532,12 @@ export class WorkbenchService {
 
     const mode = options?.mode ?? 'compare';
     const cacheKey = this.makeRecipeCacheKey(chatId, recipeId, mode);
-    const now = Date.now();
+    const now = Temporal.Now.instant();
     this.evictExpiredDiffs(now);
 
     if (!options?.forceRefresh) {
       const existing = this.materializedRecipes().get(cacheKey);
-      if (existing && now < existing.expiresAt) {
+      if (existing && isBeforeExpiry(now, existing.expiresAt)) {
         return existing.comparison;
       }
     }
@@ -522,7 +562,7 @@ export class WorkbenchService {
           next.delete(cacheKey);
           next.set(cacheKey, {
             comparison,
-            expiresAt: Date.now() + this.diffTtlMs,
+            expiresAt: this.nextExpiry(),
           });
           while (next.size > this.maxCachedDiffs) {
             const oldestKey = next.keys().next().value;
@@ -636,15 +676,15 @@ export class WorkbenchService {
 
     const branch = (baseBranch ?? this.baseRef() ?? 'main').trim();
     const cacheKey = this.makeFileCacheKey(path, ref, branch);
-    const now = Date.now();
+    const now = Temporal.Now.instant();
     this.evictExpiredDiffs(now);
 
     const existing = this.materializedFiles().get(cacheKey);
-    if (existing && now < existing.expiresAt) {
+    if (existing && isBeforeExpiry(now, existing.expiresAt)) {
       this.materializedFiles.update((map) => {
         const next: FilePreviewCacheMap = new Map(map);
         next.delete(cacheKey);
-        next.set(cacheKey, { ...existing, expiresAt: now + this.diffTtlMs });
+        next.set(cacheKey, { ...existing, expiresAt: this.nextExpiry(now) });
         return next;
       });
       return existing.preview;
@@ -672,7 +712,7 @@ export class WorkbenchService {
           next.delete(cacheKey);
           next.set(cacheKey, {
             preview,
-            expiresAt: Date.now() + this.diffTtlMs,
+            expiresAt: this.nextExpiry(),
           });
           while (next.size > maxFiles) {
             const oldestKey = next.keys().next().value;

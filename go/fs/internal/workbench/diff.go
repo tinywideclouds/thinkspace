@@ -3,16 +3,19 @@ package workbench
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
 // FileChangeRef is a lightweight pointer summary for a single file modified by a candidate,
 // safe to persist in graph ledger events without storing raw diff text.
 type FileChangeRef struct {
-	Path      string `json:"path"`
-	OldPath   string `json:"old_path,omitempty"`
-	Status    string `json:"status"` // "added", "modified", "deleted", "renamed"
-	Additions int    `json:"additions"`
-	Deletions int    `json:"deletions"`
+	Path      string                  `json:"path"`
+	OldPath   string                  `json:"old_path,omitempty"`
+	Status    string                  `json:"status"` // "added", "modified", "deleted", "renamed"
+	Additions int                     `json:"additions"`
+	Deletions int                     `json:"deletions"`
+	Blocks    []fileutils.ChangeBlock `json:"blocks,omitempty"`
 }
 
 const (

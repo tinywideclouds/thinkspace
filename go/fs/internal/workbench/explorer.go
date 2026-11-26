@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
 // Explorer provides unified read-only inspection across the live working directory
@@ -157,4 +159,57 @@ func (e *Explorer) ReadCandidateDiff(ctx context.Context, baseBranch string, can
 		return "", fmt.Errorf("candidate ID cannot be empty")
 	}
 	return e.versioner.ReadCandidateDiff(ctx, normalizeBranch(baseBranch), candID)
+}
+
+// InspectCandidateChanges resolves the unified diff for candidateIDOrRef and enriches each
+// changed file with exact 1-based fileutils.ChangeBlocks computed between the candidate commit
+// and its pre-change parent commit (<ref>~1) when an Inspector is available.
+func (e *Explorer) InspectCandidateChanges(ctx context.Context, baseBranch string, candidateIDOrRef string) (string, []FileChangeRef, error) {
+	normBase := normalizeBranch(baseBranch)
+	diffText, err := e.ReadCandidateDiff(ctx, normBase, candidateIDOrRef)
+	if err != nil {
+		return "", nil, err
+	}
+
+	files := SummarizeUnifiedDiff(diffText)
+	if len(files) == 0 {
+		return diffText, []FileChangeRef{}, nil
+	}
+
+	if e.inspector == nil {
+		return diffText, files, nil
+	}
+
+	candID := normalizeCandidateIDOrRef(candidateIDOrRef)
+	targetRef := "candidate/" + candID
+	parentRef := targetRef + "~1"
+
+	for i := range files {
+		entry := &files[i]
+		var newText, oldText string
+
+		if entry.Status != "deleted" {
+			if rawNew, newErr := e.inspector.ReadFileAtRef(ctx, normBase, targetRef, entry.Path); newErr == nil && !IsBinaryPayload(rawNew) {
+				newText = string(rawNew)
+			}
+		}
+
+		if entry.Status != "added" {
+			basePath := entry.Path
+			if entry.OldPath != "" {
+				basePath = entry.OldPath
+			}
+			if rawOld, oldErr := e.inspector.ReadFileAtRef(ctx, normBase, parentRef, basePath); oldErr == nil && !IsBinaryPayload(rawOld) {
+				oldText = string(rawOld)
+			} else if rawBase, baseErr := e.inspector.ReadFileAtRef(ctx, normBase, normBase, basePath); baseErr == nil && !IsBinaryPayload(rawBase) && string(rawBase) != newText {
+				oldText = string(rawBase)
+			}
+		}
+
+		if oldText != "" || newText != "" {
+			entry.Blocks = fileutils.ComputeLineChanges(oldText, newText)
+		}
+	}
+
+	return diffText, files, nil
 }

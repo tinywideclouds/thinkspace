@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -39,7 +39,7 @@ func ProjectCandidateForSpace(ctx context.Context, space thinkstate.ThinkState, 
 		var sb strings.Builder
 		for _, p := range paths {
 			content := cand.Files[p]
-			fmt.Fprintf(&sb, "#### File `%s`\n```%s\n%s\n```\n\n", p, fenceLanguageForPath(p), strings.TrimRight(content, "\n"))
+			fmt.Fprintf(&sb, "#### File `%s`\n```%s\n%s\n```\n\n", p, fileutils.FenceLanguageForPath(p), strings.TrimRight(content, "\n"))
 		}
 		return strings.TrimSpace(sb.String())
 	}
@@ -53,16 +53,6 @@ func ProjectCandidateForSpace(ctx context.Context, space thinkstate.ThinkState, 
 	}
 
 	return "_(No file changes recorded)_"
-}
-
-func fenceLanguageForPath(path string) string {
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	switch ext {
-	case "go", "mod", "sum", "md", "yaml", "yml", "json", "sh", "sql", "ts", "js", "html", "css":
-		return ext
-	default:
-		return ""
-	}
 }
 
 // extractSynthesisReasoning extracts the synthesis worker's architectural merge rationale

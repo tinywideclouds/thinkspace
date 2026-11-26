@@ -1,25 +1,43 @@
-import { Component, inject, computed, signal, viewChild, viewChildren, ElementRef, effect } from '@angular/core';
+import {
+  Component,
+  inject,
+  computed,
+  signal,
+  viewChild,
+  viewChildren,
+  ElementRef,
+  effect,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
-import { TimelineFacade } from '../timeline.facade';
+import { TimelineFacade, Turn } from '../timeline.facade';
 import { BlockRouterComponent } from '../blocks/block-router.component';
 import { SkeletonBlockComponent } from '../blocks/skeleton-block.component';
 import { TurnGroupComponent } from './turn-group.component';
 import { ActionBarComponent } from '../action-bar.component';
-import { 
-  ChatStrategyPromptComponent, 
-  ChatReviewPromptComponent, 
+import {
+  ChatStrategyPromptComponent,
+  ChatReviewPromptComponent,
   ChatTransitionPromptComponent,
-  FlowInspectorComponent
+  FlowInspectorComponent,
 } from '@org/llm-ui-core';
+
+function resolveTailItemId(turns: Turn[]): string | null {
+  if (turns.length === 0) return null;
+  const lastTurn = turns[turns.length - 1];
+  if (lastTurn.blocks.length > 0) {
+    return lastTurn.blocks[lastTurn.blocks.length - 1].id;
+  }
+  return lastTurn.leader.id;
+}
 
 @Component({
   selector: 'llm-linear-feed',
   standalone: true,
   imports: [
-    CommonModule, 
-    ScrollViewportComponent, 
+    CommonModule,
+    ScrollViewportComponent,
     BlockRouterComponent,
     SkeletonBlockComponent,
     TurnGroupComponent,
@@ -27,10 +45,10 @@ import {
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
     ChatTransitionPromptComponent,
-    FlowInspectorComponent
+    FlowInspectorComponent,
   ],
   host: { class: 'block h-full w-full' },
-  templateUrl: './linear-feed.component.html'
+  templateUrl: './linear-feed.component.html',
 })
 export class LinearFeedComponent {
   public facade = inject(TimelineFacade);
@@ -55,7 +73,7 @@ export class LinearFeedComponent {
   });
 
   public hasNewMessages = signal<boolean>(false);
-  private lastSeenMessageCount = 0;
+  private lastSeenTailItemId: string | null = null;
   private lastSeenTurnId: string | null = null;
   private activeAnchorTurnId: string | null = null;
 
@@ -87,16 +105,20 @@ export class LinearFeedComponent {
     });
 
     effect(() => {
-      const feedLength = this.facade.visibleFeed().reduce((acc, turn) => acc + 1 + turn.blocks.length, 0);
+      const turns = this.facade.visibleFeed();
+      const tailId = resolveTailItemId(turns);
       const vp = this.viewport();
-      
+
       if (!vp) return;
 
       if (vp.scrollState() === 'auto') {
-        this.lastSeenMessageCount = feedLength;
+        this.lastSeenTailItemId = tailId;
         this.hasNewMessages.set(false);
-      } else if (feedLength > this.lastSeenMessageCount) {
-        this.hasNewMessages.set(true);
+      } else if (tailId !== null && tailId !== this.lastSeenTailItemId) {
+        if (this.lastSeenTailItemId !== null) {
+          this.hasNewMessages.set(true);
+        }
+        this.lastSeenTailItemId = tailId;
       }
     });
   }
@@ -123,8 +145,9 @@ export class LinearFeedComponent {
   }
 
   public handleBulkAction(action: 'tag' | 'tombstone' | 'fork'): void {
-    console.log(`[LinearFeed] Bulk action requested: ${action} on ${this.facade.selectedTurnIds().size} turns.`);
-    // TODO: Wire up to dialogs/commands once API facade endpoints for bulk operations exist
-    this.facade.toggleEditMode(); // Exit mode on execution
+    console.log(
+      `[LinearFeed] Bulk action requested: ${action} on ${this.facade.selectedTurnIds().size} turns.`
+    );
+    this.facade.toggleEditMode();
   }
 }

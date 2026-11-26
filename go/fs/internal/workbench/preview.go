@@ -2,10 +2,9 @@ package workbench
 
 import (
 	"bytes"
-	"fmt"
-	"path/filepath"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
 const MaxPreviewBytes = 1 << 20 // 1 MiB read-only preview cap
@@ -29,24 +28,19 @@ type FilePreview struct {
 	Content   string `json:"content"`
 }
 
+// SanitizeRelativePath delegates relative path containment validation to fileutils.SanitizeRelativePath.
 func SanitizeRelativePath(targetPath string) (string, error) {
-	if strings.TrimSpace(targetPath) == "" {
-		return "", fmt.Errorf("target path cannot be empty")
-	}
-	cleaned := filepath.Clean(targetPath)
-	slash := filepath.ToSlash(cleaned)
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(slash, "/") || slash == "." || slash == ".." || strings.HasPrefix(slash, "../") {
-		return "", fmt.Errorf("invalid workbench path %q", targetPath)
-	}
-	if slash == ".git" || strings.HasPrefix(slash, ".git/") || strings.Contains(slash, "/.git/") || strings.HasSuffix(slash, "/.git") {
-		return "", fmt.Errorf("access to .git metadata is forbidden")
-	}
-	return slash, nil
+	return fileutils.SanitizeRelativePath(targetPath)
+}
+
+// LanguageFromPath delegates file-extension language detection to fileutils.LanguageFromPath.
+func LanguageFromPath(slashPath string) string {
+	return fileutils.LanguageFromPath(slashPath)
 }
 
 func BuildFilePreview(slashPath string, ref string, raw []byte) FilePreview {
 	size := int64(len(raw))
-	lang := LanguageFromPath(slashPath)
+	lang := fileutils.LanguageFromPath(slashPath)
 
 	if IsBinaryPayload(raw) {
 		return FilePreview{
@@ -88,40 +82,4 @@ func IsBinaryPayload(data []byte) bool {
 		return true
 	}
 	return !utf8.Valid(sample)
-}
-
-func LanguageFromPath(slashPath string) string {
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(slashPath)), ".")
-	switch ext {
-	case "go":
-		return "go"
-	case "ts", "tsx":
-		return "typescript"
-	case "js", "jsx", "mjs", "cjs":
-		return "javascript"
-	case "html", "htm":
-		return "html"
-	case "css", "scss":
-		return "css"
-	case "json":
-		return "json"
-	case "yaml", "yml":
-		return "yaml"
-	case "md", "markdown":
-		return "markdown"
-	case "sh", "bash":
-		return "shell"
-	case "sql":
-		return "sql"
-	case "proto":
-		return "protobuf"
-	case "mod", "sum":
-		return "gomod"
-	case "py":
-		return "python"
-	case "rs":
-		return "rust"
-	default:
-		return ext
-	}
 }

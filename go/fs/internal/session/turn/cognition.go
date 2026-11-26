@@ -145,11 +145,9 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		var workbenchItems []cognition.WorkbenchItem
 		if s.workspaceService != nil && len(spec.TargetFiles) > 0 {
 			reader := s.workspaceService.WorkbenchReader(targetAddr)
-			var existing []string
-			for _, f := range spec.TargetFiles {
-				if _, err := reader.ReadFile(ctx, f); err == nil {
-					existing = append(existing, f)
-				}
+			existing, resolveErr := ResolveExistingTargetFiles(ctx, s.logger, reader, spec.TargetFiles)
+			if resolveErr != nil {
+				return flows.StepOutcome{}, resolveErr
 			}
 			if len(existing) > 0 {
 				items, err := ReadFileContexts(ctx, reader, existing)
@@ -386,7 +384,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			NodeID:      turnID,
 			ToolYielded: true,
 			YieldedKind: fmt.Sprintf("%T", sig),
-			YieldedData: yielded,
+			YieldedData: sig,
 		}, nil
 	}
 }

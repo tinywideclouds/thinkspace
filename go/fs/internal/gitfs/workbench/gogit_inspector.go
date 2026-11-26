@@ -165,8 +165,11 @@ func (g *GoGitInspector) ReadFileAtRef(ctx context.Context, baseBranch string, r
 
 	data, readErr := readRepoFileAtRef(repoDir, ref, relPath)
 	if readErr != nil && ref != baseBranch {
-		// Fall back to baseBranch when a candidate/proposal only modified a sibling repository.
-		return readRepoFileAtRef(repoDir, baseBranch, relPath)
+		baseRef, isFirstParent := splitFirstParentSuffix(ref)
+		if !isFirstParent || !repoHasRef(repoDir, baseRef) {
+			// Fall back to baseBranch when a candidate/proposal only modified a sibling repository.
+			return readRepoFileAtRef(repoDir, baseBranch, relPath)
+		}
 	}
 	return data, readErr
 }
@@ -293,25 +296,44 @@ func inspectSingleRepo(repoDir string, baseBranch string) (wb.Status, error) {
 	return status, nil
 }
 
+func splitFirstParentSuffix(raw string) (baseRef string, firstParent bool) {
+	trimmed := strings.TrimSpace(raw)
+	for _, suffix := range []string{"~1", "^1", "^", "~"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			return strings.TrimSuffix(trimmed, suffix), true
+		}
+	}
+	return trimmed, false
+}
+
+func repoHasRef(repoDir string, ref string) bool {
+	repository, err := git.PlainOpen(repoDir)
+	if err != nil {
+		return false
+	}
+	_, err = resolveRepoCommit(repository, ref)
+	return err == nil
+}
+
 func resolveRepoCommit(repository *git.Repository, ref string) (*object.Commit, error) {
-	trimmed := strings.TrimSpace(ref)
-	if trimmed == "" {
+	baseRef, wantFirstParent := splitFirstParentSuffix(ref)
+	if baseRef == "" {
 		return nil, fmt.Errorf("ref cannot be empty")
 	}
 
 	var candidates []plumbing.ReferenceName
-	if strings.HasPrefix(trimmed, "candidate/") {
-		candID := strings.TrimPrefix(trimmed, "candidate/")
+	if strings.HasPrefix(baseRef, "candidate/") {
+		candID := strings.TrimPrefix(baseRef, "candidate/")
 		candidates = append(candidates,
 			plumbing.NewBranchReferenceName("candidate/"+candID),
 			plumbing.ReferenceName("refs/tags/proposal-"+candID),
 		)
 	} else {
 		candidates = append(candidates,
-			plumbing.NewBranchReferenceName(trimmed),
-			plumbing.NewBranchReferenceName("candidate/"+trimmed),
-			plumbing.ReferenceName("refs/tags/"+trimmed),
-			plumbing.ReferenceName("refs/tags/proposal-"+trimmed),
+			plumbing.NewBranchReferenceName(baseRef),
+			plumbing.NewBranchReferenceName("candidate/"+baseRef),
+			plumbing.ReferenceName("refs/tags/"+baseRef),
+			plumbing.ReferenceName("refs/tags/proposal-"+baseRef),
 		)
 	}
 
@@ -324,7 +346,7 @@ func resolveRepoCommit(repository *git.Repository, ref string) (*object.Commit, 
 	}
 
 	if resolvedHash.IsZero() {
-		revHash, err := repository.ResolveRevision(plumbing.Revision(trimmed))
+		revHash, err := repository.ResolveRevision(plumbing.Revision(baseRef))
 		if err != nil {
 			return nil, fmt.Errorf("ref %q not found: %w", ref, err)
 		}
@@ -335,7 +357,19 @@ func resolveRepoCommit(repository *git.Repository, ref string) (*object.Commit, 
 		resolvedHash = tagObj.Target
 	}
 
-	return repository.CommitObject(resolvedHash)
+	commit, err := repository.CommitObject(resolvedHash)
+	if err != nil {
+		return nil, err
+	}
+
+	if wantFirstParent {
+		if commit.NumParents() == 0 {
+			return nil, fmt.Errorf("commit for ref %q has no parent commit", baseRef)
+		}
+		return commit.Parent(0)
+	}
+
+	return commit, nil
 }
 
 func readRepoFileAtRef(repoDir string, ref string, slashPath string) ([]byte, error) {

@@ -18,12 +18,12 @@ export class GraphStore {
     const pointers = this.projections().get(key) || [];
     const cache = this.nodes();
     return pointers
-      .map(id => cache.get(id))
+      .map((id) => cache.get(id))
       .filter((node): node is ChatItem => node !== undefined && !node.tombstoned);
   }
 
   public upsert(events: ChatItem[]): void {
-    this.nodes.update(map => {
+    this.nodes.update((map) => {
       const next = new Map(map);
       for (const ev of events) {
         next.set(ev.id, ev);
@@ -32,8 +32,20 @@ export class GraphStore {
     });
   }
 
+  public prependToProjection(coordinate: ProjectionCoordinate, olderNodeIds: string[]): void {
+    this.projections.update((map) => {
+      const next = new Map(map);
+      const key = GraphStore.makeKey(coordinate);
+      const current = next.get(key) || [];
+      const currentSet = new Set(current);
+      const uniqueOlder = olderNodeIds.filter((id) => !currentSet.has(id));
+      next.set(key, [...uniqueOlder, ...current]);
+      return next;
+    });
+  }
+
   public appendToProjection(coordinate: ProjectionCoordinate, nodeIds: string[]): void {
-    this.projections.update(map => {
+    this.projections.update((map) => {
       const next = new Map(map);
       const key = GraphStore.makeKey(coordinate);
       const current = next.get(key) || [];
@@ -43,7 +55,7 @@ export class GraphStore {
   }
 
   public resetProjection(coordinate: ProjectionCoordinate, nodeIds: string[]): void {
-    this.projections.update(map => {
+    this.projections.update((map) => {
       const next = new Map(map);
       const key = GraphStore.makeKey(coordinate);
       next.set(key, nodeIds);

@@ -176,12 +176,11 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	var baseWorkbenchItems []cognition.WorkbenchItem
 	if s.service != nil && len(allTargets) > 0 {
 		reader := s.service.WorkbenchReader(chatSession)
-		var existingBaseFiles []string
-		for _, target := range allTargets {
-			if _, readErr := reader.ReadFile(ctx, target); readErr == nil {
-				existingBaseFiles = append(existingBaseFiles, target)
-			}
+		existingBaseFiles, resolveErr := ResolveExistingTargetFiles(ctx, s.logger, reader, allTargets)
+		if resolveErr != nil {
+			return flows.StepOutcome{}, resolveErr
 		}
+		allTargets = existingBaseFiles
 		if len(existingBaseFiles) > 0 {
 			items, readErr := ReadFileContexts(ctx, reader, existingBaseFiles)
 			if readErr != nil {
@@ -285,10 +284,28 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			errMsg = synthResult.Trace
 		}
 
-		if synthResult.GenNodeID != uuid.Nil() && s.diamond != nil {
+		failedSynthRecord := synthResult.Record
+		if failedSynthRecord.AgentID == "" {
+			failedSynthRecord = flows.AgentRecord{
+				AgentID:           "synthesis",
+				CandidateID:       synthResult.CandidateID,
+				Passed:            false,
+				Instruction:       synthTask.Instruction,
+				VerificationTrace: errMsg,
+				BaseRef:           baseRef,
+			}
+		} else if strings.TrimSpace(failedSynthRecord.VerificationTrace) == "" {
+			failedSynthRecord.VerificationTrace = errMsg
+		}
+
+		outcomeParent := synthResult.GenNodeID
+		if outcomeParent == uuid.Nil() {
+			outcomeParent = parentNodeID
+		}
+		if outcomeParent != uuid.Nil() && s.diamond != nil {
 			if _, outErr := s.diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
 				AgentID:      "synthesis",
-				ParentNodeID: synthResult.GenNodeID,
+				ParentNodeID: outcomeParent,
 				CandidateID:  synthResult.CandidateID,
 				PatchApplied: false,
 				Passed:       false,
@@ -299,7 +316,8 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 
-		leanExisting := leanAgentRecords(execCtx.State.AgentRecords)
+		recordsWithSynth := append(append([]flows.AgentRecord(nil), execCtx.State.AgentRecords...), failedSynthRecord)
+		leanWithSynth := leanAgentRecords(recordsWithSynth)
 
 		if len(candidates) > 0 && effectiveGatekeeper != nil {
 			acceptedCount := 0
@@ -325,27 +343,41 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 			if s.diamond != nil {
 				if acceptedCount > 0 {
-					if err := s.diamond.LifecycleNode().Complete(ctx, fmt.Sprintf("Synthesis failed (%s); accepted %d surviving candidate(s).", errMsg, acceptedCount), leanExisting, s.sink); err != nil {
+					if err := s.diamond.LifecycleNode().CompleteWithWarning(
+						ctx,
+						fmt.Sprintf("Synthesis failed; accepted %d surviving candidate(s).", acceptedCount),
+						errMsg,
+						leanWithSynth,
+						s.sink,
+					); err != nil {
 						return flows.StepOutcome{}, err
 					}
 				} else {
-					if err := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed and all surviving candidates were rejected.", errMsg, leanExisting, s.sink); err != nil {
+					if err := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed and all surviving candidates were rejected.", errMsg, leanWithSynth, s.sink); err != nil {
 						return flows.StepOutcome{}, err
 					}
 				}
 			}
-			return flows.StepOutcome{StepID: directive.StepID, Resolved: true}, nil
+			return flows.StepOutcome{
+				StepID:       directive.StepID,
+				AgentRecords: recordsWithSynth,
+				Resolved:     true,
+			}, nil
 		}
 
 		if s.diamond != nil {
-			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed: "+errMsg, errMsg, leanExisting, s.sink); failErr != nil && s.logger != nil {
+			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed: "+errMsg, errMsg, leanWithSynth, s.sink); failErr != nil && s.logger != nil {
 				s.logger.ErrorContext(ctx, "failed recording synthesis failure state", "error", failErr)
 			}
 		}
 		if synthResult.Err != nil {
 			return flows.StepOutcome{}, fmt.Errorf("synthesis execution failed: %w", synthResult.Err)
 		}
-		return flows.StepOutcome{StepID: directive.StepID, Resolved: true}, nil
+		return flows.StepOutcome{
+			StepID:       directive.StepID,
+			AgentRecords: recordsWithSynth,
+			Resolved:     true,
+		}, nil
 	}
 
 	outcomeNodeID := synthResult.GenNodeID
@@ -461,8 +493,13 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
+	recordedResolutionReason := resolutionReason
+	if !verified && strings.TrimSpace(verifyTrace) != "" && !strings.Contains(recordedResolutionReason, verifyTrace) {
+		recordedResolutionReason = fmt.Sprintf("%s\n\n%s", resolutionReason, verifyTrace)
+	}
+
 	if s.diamond != nil {
-		resNodeID, err := s.diamond.RecordCandidateResolution(ctx, "synthesis", outcomeNodeID, candidateID, accepted, resolutionReason, s.sink)
+		resNodeID, err := s.diamond.RecordCandidateResolution(ctx, "synthesis", outcomeNodeID, candidateID, accepted, recordedResolutionReason, s.sink)
 		if err != nil {
 			return flows.StepOutcome{}, err
 		}
@@ -485,8 +522,12 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	if accepted {
 		if !verified {
 			flowSummary = "Refined solution accepted despite verification failure."
-		}
-		if s.diamond != nil {
+			if s.diamond != nil {
+				if err := s.diamond.LifecycleNode().CompleteWithWarning(ctx, flowSummary, verifyTrace, leanCombined, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+		} else if s.diamond != nil {
 			if err := s.diamond.LifecycleNode().Complete(ctx, flowSummary, leanCombined, s.sink); err != nil {
 				return flows.StepOutcome{}, err
 			}

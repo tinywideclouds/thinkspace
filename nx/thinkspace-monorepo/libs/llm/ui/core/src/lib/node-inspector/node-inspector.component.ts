@@ -14,6 +14,7 @@ import {
   ChatItem,
   InspectedFileChange,
   extractNodeFileChanges,
+  normalizeCandidateId,
 } from '@org/llm-state-chat';
 import { MarkdownComponent } from '../markdown/markdown.component';
 
@@ -166,18 +167,92 @@ export class NodeInspectorComponent {
     return tryParseWorkerModelJson(current.content);
   });
 
+  /**
+   * Resolves diagnostic or failure traces from either the selected node itself OR connected
+   * sibling/parent outcome nodes (e.g., when inspecting an accepted Proposal Resolution node
+   * whose parent Candidate Outcome failed verification, or a Worker Model node followed by a retry/outcome).
+   */
+  public linkedFailureTrace = computed<string | null>(() => {
+    const current = this.node();
+    if (!current) return null;
+    const items = this.contextItems();
+
+    if (current.type === 'candidate_resolution') {
+      if (current.reason?.trim()) {
+        const targetCand = normalizeCandidateId(current.candidateId || '');
+        // If this is a final resolution node with only a short user reason ("Accepted by user"),
+        // check if an earlier Candidate Outcome for the same candidate had a verification failure trace.
+        if (current.resolutionStatus !== 'pending' && targetCand) {
+          const failedOutcome = items.find(
+            (i): i is CandidateResolutionChatItem =>
+              i.id !== current.id &&
+              i.type === 'candidate_resolution' &&
+              normalizeCandidateId(i.candidateId || '') === targetCand &&
+              (i.verificationStatus === 'verify_failed' || i.passed === false) &&
+              Boolean(i.reason?.trim())
+          );
+          if (failedOutcome?.reason && !current.reason.includes(failedOutcome.reason)) {
+            return `${current.reason}\n\n${failedOutcome.reason}`;
+          }
+        }
+        return current.reason;
+      }
+
+      const targetCand = normalizeCandidateId(current.candidateId || '');
+      if (targetCand) {
+        const sibling = items.find(
+          (i): i is CandidateResolutionChatItem =>
+            i.id !== current.id &&
+            i.type === 'candidate_resolution' &&
+            normalizeCandidateId(i.candidateId || '') === targetCand &&
+            Boolean(i.reason?.trim())
+        );
+        if (sibling?.reason) return sibling.reason;
+      }
+      return null;
+    }
+
+    if (current.type === 'model') {
+      // Check direct child Candidate Outcome or Retry Prompt referencing this model node as parent_id
+      const childOutcome = items.find(
+        (i): i is CandidateResolutionChatItem =>
+          i.type === 'candidate_resolution' &&
+          i.edges?.['parent_id'] === current.id &&
+          (i.verificationStatus === 'verify_failed' || i.passed === false) &&
+          Boolean(i.reason?.trim())
+      );
+      if (childOutcome?.reason) {
+        return childOutcome.reason;
+      }
+
+      const agentId = current.metadata?.['agent_id'];
+      if (agentId) {
+        const flowNode = items.find((i) => i.type === 'flow_execution');
+        const agentRec =
+          flowNode?.type === 'flow_execution'
+            ? flowNode.agents.find((a) => a.agentId === agentId && !a.passed && a.verificationTrace)
+            : undefined;
+        if (agentRec?.verificationTrace) {
+          return agentRec.verificationTrace;
+        }
+      }
+    }
+
+    if (current.type === 'flow_execution' && current.error?.trim()) {
+      return current.error;
+    }
+
+    return null;
+  });
+
   public structuredTraceSteps = computed<TraceStep[]>(() => {
     const agent = this.activeAgent();
     if (agent?.verificationTrace && hasStructuredTrace(agent.verificationTrace)) {
       return parseVerificationTrace(agent.verificationTrace);
     }
-    const current = this.node();
-    if (
-      current?.type === 'candidate_resolution' &&
-      current.reason &&
-      hasStructuredTrace(current.reason)
-    ) {
-      return parseVerificationTrace(current.reason);
+    const trace = this.linkedFailureTrace();
+    if (trace && hasStructuredTrace(trace)) {
+      return parseVerificationTrace(trace);
     }
     return [];
   });

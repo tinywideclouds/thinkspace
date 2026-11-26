@@ -27,6 +27,7 @@ export class ChatConnectionService {
 
   public connected = signal<boolean>(false);
   private lastHydratedCoordinate = '';
+  private pendingPaginationChatKey: string | null = null;
 
   constructor() {
     effect(() => {
@@ -80,6 +81,7 @@ export class ChatConnectionService {
   }
 
   public clearSession(): void {
+    this.pendingPaginationChatKey = null;
     this.graphStore.clear();
     this.flow.manualClearLogs();
     this.cognitive.clearSession();
@@ -102,6 +104,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    this.pendingPaginationChatKey = null;
     this.timeline.isLoadingHistory.set(true);
     this.transport.send(
       LlmFacade.createLoadHistory(spaceId, chatId, '', this.uiSettings.pagination().size)
@@ -110,16 +113,20 @@ export class ChatConnectionService {
 
   public loadHistoryPage(): void {
     if (this.timeline.isLoadingHistory() || !this.timeline.hasMore()) return;
+    const cursor = this.timeline.nextCursor();
+    if (!cursor) return;
+
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    this.pendingPaginationChatKey = `${spaceId}:${chatId}`;
     this.timeline.isLoadingHistory.set(true);
     this.transport.send(
       LlmFacade.createLoadHistory(
         spaceId,
         chatId,
-        this.timeline.nextCursor(),
+        cursor,
         this.uiSettings.pagination().size
       )
     );
@@ -168,6 +175,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    this.pendingPaginationChatKey = null;
     this.transport.send(LlmFacade.createForkChat(spaceId, chatId, targetEventId));
   }
 
@@ -184,6 +192,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    this.pendingPaginationChatKey = null;
     this.graphStore.clear();
     this.timeline.isLoadingHistory.set(true);
 
@@ -265,12 +274,20 @@ export class ChatConnectionService {
 
   private routeIncomingEvent(event: AppEvent): void {
     switch (event.type) {
-      case 'sync_history':
+      case 'sync_history': {
         this.graphStore.upsert(event.recentEvents.map((e) => this.mapGraphEventToChatItem(e)));
 
         if (event.coordinate) {
           const historyIds = event.recentEvents.map((e) => e.id);
-          this.graphStore.resetProjection(event.coordinate, historyIds);
+          const chatKey = `${event.coordinate.spaceId}:${event.coordinate.chatId}`;
+          const isPaginatedAppend = this.pendingPaginationChatKey === chatKey;
+          this.pendingPaginationChatKey = null;
+
+          if (isPaginatedAppend) {
+            this.graphStore.prependToProjection(event.coordinate, historyIds);
+          } else {
+            this.graphStore.resetProjection(event.coordinate, historyIds);
+          }
 
           if (this.timeline.isActiveView(event.coordinate)) {
             this.timeline.setHistoryMetadata(
@@ -278,12 +295,15 @@ export class ChatConnectionService {
               event.hasMore,
               event.coordinate.projectionId
             );
-            this.cognitive.activeFocus.set(event.focus);
-            this.cognitive.activeDigests.set(event.digests);
+            if (!isPaginatedAppend) {
+              this.cognitive.activeFocus.set(event.focus);
+              this.cognitive.activeDigests.set(event.digests);
+            }
           }
         }
         this.timeline.isLoadingHistory.set(false);
         break;
+      }
 
       case 'sync_subgraph':
         this.graphStore.upsert(event.events.map((e) => this.mapGraphEventToChatItem(e)));

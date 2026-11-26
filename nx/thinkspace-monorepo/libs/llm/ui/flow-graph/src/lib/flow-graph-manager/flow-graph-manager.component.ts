@@ -43,6 +43,18 @@ export type GraphFollowBehavior = 'pan' | 'zoom-to-show';
 
 type HtmlContainerRef = ElementRef<HTMLElement>;
 
+function resolveParentBaselineRef(req: NodeInspectorFileRequest, fallbackBranch: string): string {
+  const trimmedRef = req.ref.trim();
+  if (
+    req.candidateId ||
+    trimmedRef.startsWith('candidate/') ||
+    trimmedRef.startsWith('proposal-')
+  ) {
+    return `${trimmedRef}~1`;
+  }
+  return req.baseRef || fallbackBranch || 'main';
+}
+
 @Component({
   selector: 'llm-flow-graph-manager',
   standalone: true,
@@ -129,9 +141,10 @@ export class FlowGraphManagerComponent {
     if (!req || req.status === 'added') return null;
     this.workbench.materializedFiles?.();
     const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+    const parentRef = resolveParentBaselineRef(req, baseBranch);
     const basePath = req.oldPath || req.path;
     const preview = this.workbench.getCachedFilePreview
-      ? this.workbench.getCachedFilePreview(basePath, baseBranch, baseBranch)
+      ? this.workbench.getCachedFilePreview(basePath, parentRef, baseBranch)
       : null;
     return preview ? preview.content : null;
   });
@@ -324,6 +337,7 @@ export class FlowGraphManagerComponent {
     this.isLoadingOpenedFile.set(true);
 
     const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+    const parentRef = resolveParentBaselineRef(req, baseBranch);
 
     try {
       const tasks: Promise<unknown>[] = [];
@@ -341,7 +355,7 @@ export class FlowGraphManagerComponent {
       if (req.status !== 'added' && typeof this.workbench.inspectFile === 'function') {
         const basePath = req.oldPath || req.path;
         tasks.push(
-          this.workbench.inspectFile(basePath, baseBranch, baseBranch).catch(() => null)
+          this.workbench.inspectFile(basePath, parentRef, baseBranch).catch(() => null)
         );
       }
 

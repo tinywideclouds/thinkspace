@@ -51,7 +51,7 @@ func (v *synthMockVersioner) ReadCandidateDiff(ctx context.Context, chatID, cand
 	return v.sandboxEngine.ReadCandidateDiff(ctx, chatID, candidateID)
 }
 
-func TestSynthesisStep_PatchFailureFallsBackToSurvivingCandidates(t *testing.T) {
+func TestSynthesisStep_PatchFailureFallsBackToSurvivingCandidatesAndPreservesTrace(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -145,7 +145,12 @@ fanout:
 		ParentAddress: parentAddr,
 		FlowAddress:   flowAddr,
 		TurnID:        uuid.NewV7(),
-		State:         flows.FlowState{Candidates: []flows.Candidate{surviving}},
+		State: flows.FlowState{
+			Candidates: []flows.Candidate{surviving},
+			AgentRecords: []flows.AgentRecord{
+				{AgentID: "agent-1", CandidateID: "cand-worker-1", Passed: true},
+			},
+		},
 	}, flows.FlowDirective{
 		StepID: "synth",
 		Action: flows.ActionSynthesize,
@@ -158,6 +163,28 @@ fanout:
 	}
 	if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-worker-1" {
 		t.Errorf("expected surviving worker candidate 'cand-worker-1' to be accepted, got %v", versioner.accepted)
+	}
+
+	// Verify FlowNode retained BOTH the synthesis failure trace in Error AND the synthesis AgentRecord
+	parentNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
+	if err != nil || len(parentNodes) != 1 {
+		t.Fatalf("GetNodes(flowID) failed: %v", err)
+	}
+	var state flows.FlowExecutionState
+	if err := json.Unmarshal(parentNodes[0].MaterializedState, &state); err != nil {
+		t.Fatalf("unmarshal MaterializedState failed: %v", err)
+	}
+	if !strings.Contains(state.Error, "invalid patch syntax") {
+		t.Errorf("expected persisted FlowExecutionState.Error to retain synthesis patch failure reason, got %q", state.Error)
+	}
+	foundSynthAgent := false
+	for _, ag := range state.Agents {
+		if ag.AgentID == "synthesis" && strings.Contains(ag.VerificationTrace, "invalid patch syntax") {
+			foundSynthAgent = true
+		}
+	}
+	if !foundSynthAgent {
+		t.Errorf("expected persisted FlowExecutionState.Agents to include failed synthesis AgentRecord with trace, got %+v", state.Agents)
 	}
 }
 
@@ -283,7 +310,6 @@ fanout:
 		t.Fatalf("expected resolved synthesized candidate, got %+v", out)
 	}
 
-	// Flow subgraph must contain both the pending verification outcome (with file pointers) AND the accepted resolution node
 	subNodes, err := graphDB.GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
 	if err != nil {
 		t.Fatalf("GetSubGraphTimeline failed: %v", err)
@@ -310,7 +336,6 @@ fanout:
 		t.Errorf("expected second node to be accepted proposal resolution, got %+v", outcomes[1])
 	}
 
-	// Lifecycle node MaterializedState must strip raw diffs
 	parentNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
 	if err != nil || len(parentNodes) != 1 {
 		t.Fatalf("GetNodes(flowID) failed: %v", err)

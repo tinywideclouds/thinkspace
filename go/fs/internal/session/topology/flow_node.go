@@ -43,6 +43,12 @@ func (n *FlowNode) Complete(ctx context.Context, summary string, agents []flows.
 	return n.updateState(ctx, flows.FlowStatusCompleted, summary, "", agents, nil, true, streamer)
 }
 
+// CompleteWithWarning marks the flow as completed while retaining diagnostic/verification failure
+// details in Error so the UI can inspect why a stage or synthesis attempt failed even after fallback/acceptance.
+func (n *FlowNode) CompleteWithWarning(ctx context.Context, summary string, warningTrace string, agents []flows.AgentRecord, streamer GraphStreamer) error {
+	return n.updateState(ctx, flows.FlowStatusCompleted, summary, warningTrace, agents, nil, true, streamer)
+}
+
 func (n *FlowNode) Fail(ctx context.Context, summary string, errTrace string, agents []flows.AgentRecord, streamer GraphStreamer) error {
 	return n.updateState(ctx, flows.FlowStatusFailed, summary, errTrace, agents, nil, true, streamer)
 }

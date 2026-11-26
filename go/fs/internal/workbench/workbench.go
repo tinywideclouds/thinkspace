@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
 // Workbench manages contained filesystem operations within a project artifact or sandbox directory.
@@ -31,22 +33,12 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 	if w == nil || w.rootDir == "" {
 		return "", fmt.Errorf("workbench root directory is not configured")
 	}
-	if targetPath == "" {
-		return "", fmt.Errorf("target path cannot be empty")
+	cleanSlash, err := fileutils.SanitizeRelativePath(targetPath)
+	if err != nil {
+		return "", err
 	}
 
-	cleaned := filepath.Clean(targetPath)
-	slash := filepath.ToSlash(cleaned)
-
-	// Catch native absolute paths (C:\) AND Unix-style roots hallucinated by LLMs on Windows
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(slash, "/") {
-		return "", fmt.Errorf("absolute path %q is not allowed in workbench", targetPath)
-	}
-	if slash == ".git" || strings.HasPrefix(slash, ".git/") || strings.Contains(slash, "/.git/") || strings.HasSuffix(slash, "/.git") {
-		return "", fmt.Errorf("access to .git metadata is not allowed in workbench")
-	}
-
-	fullPath := filepath.Join(w.rootDir, cleaned)
+	fullPath := filepath.Join(w.rootDir, filepath.FromSlash(cleanSlash))
 	rel, err := filepath.Rel(w.rootDir, fullPath)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q escapes workbench root", targetPath)

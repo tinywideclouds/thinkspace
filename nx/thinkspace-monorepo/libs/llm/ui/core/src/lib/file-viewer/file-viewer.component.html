@@ -86,11 +86,11 @@
 
   <!-- Body -->
   <div #scrollContainer class="flex-1 overflow-auto relative">
-    @if (isLoading() && !content()) {
+    @if (isLoading() && !content() && !baselineContent()) {
       <div class="w-full h-full flex items-center justify-center text-xs font-mono text-blue-400 animate-pulse p-8">
         Loading file snapshot...
       </div>
-    } @else if (error() && !content()) {
+    } @else if (error() && !content() && !baselineContent()) {
       <div class="w-full h-full flex items-center justify-center text-xs font-mono text-red-400 p-8">
         {{ error() }}
       </div>
@@ -131,11 +131,15 @@
         <!-- Left Column: Baseline (Old) -->
         <div class="min-w-0 overflow-x-auto">
           <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-gray-400">
-            Baseline (Old)
+            Baseline (Before)
           </div>
           @if (isAddedFile()) {
             <div class="p-6 text-xs font-mono text-gray-500 italic">
-              New file — did not exist in baseline branch.
+              New file — did not exist prior to this candidate.
+            </div>
+          } @else if (!hasBaselineSnapshot()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              {{ isLoading() ? 'Loading baseline snapshot...' : 'Baseline snapshot unavailable for this revision.' }}
             </div>
           } @else {
             <table class="w-full border-collapse font-mono text-xs leading-5">
@@ -167,7 +171,7 @@
         <!-- Right Column: Updated (New) -->
         <div class="min-w-0 overflow-x-auto">
           <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-            Updated (New)
+            Updated (After)
           </div>
           @if (isDeletedFile()) {
             <div class="p-6 text-xs font-mono text-gray-500 italic">

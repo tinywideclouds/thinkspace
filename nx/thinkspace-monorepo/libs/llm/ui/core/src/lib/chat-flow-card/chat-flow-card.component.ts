@@ -60,11 +60,16 @@ export interface DisplayAgent {
         </strong>
       </div>
 
-      <!-- Detailed Semantic Error (Final State Only) -->
+      <!-- Detailed Semantic Error or Stage Warning (Final State) -->
       @if (item().status === 'FAILED' && item().error) {
         <div style="margin-top: 12px; padding: 8px 12px; background: #fff5f5; border: 1px solid #ffc9c9; border-radius: 4px; border-left: 4px solid #fa5252;">
           <strong style="display: block; font-size: 11px; color: #e03131; text-transform: uppercase; margin-bottom: 4px;">Root Cause Analysis</strong>
-          <span style="font-size: 13px; color: #c92a2a;">{{ item().error }}</span>
+          <span style="font-size: 13px; color: #c92a2a; white-space: pre-wrap;">{{ item().error }}</span>
+        </div>
+      } @else if (item().status === 'COMPLETED' && item().error) {
+        <div style="margin-top: 12px; padding: 8px 12px; background: #fff9db; border: 1px solid #ffe066; border-radius: 4px; border-left: 4px solid #f59f00;">
+          <strong style="display: block; font-size: 11px; color: #b45309; text-transform: uppercase; margin-bottom: 4px;">Stage / Synthesis Diagnostics</strong>
+          <span style="font-size: 12px; color: #92400e; font-family: monospace; white-space: pre-wrap;">{{ item().error }}</span>
         </div>
       }
     </div>

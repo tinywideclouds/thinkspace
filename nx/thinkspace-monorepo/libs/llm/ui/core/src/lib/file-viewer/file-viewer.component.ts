@@ -123,6 +123,16 @@ export class FileViewerComponent {
     });
   });
 
+  public hasBaselineSnapshot = computed<boolean>(() => {
+    if (this.isAddedFile()) {
+      return true;
+    }
+    if (this.baselineContent() !== null && this.baselineContent() !== undefined) {
+      return true;
+    }
+    return this.blocks().length > 0 && Boolean(this.content() || this.isDeletedFile());
+  });
+
   public oldLines = computed<NumberedCodeLine[]>(() => {
     if (this.isAddedFile()) {
       return [];
@@ -134,10 +144,11 @@ export class FileViewerComponent {
     let lines: string[] = [];
     if (explicitBaseline !== null && explicitBaseline !== undefined) {
       lines = splitCodeLines(explicitBaseline);
-    } else if (rawNew && currentBlocks.length > 0) {
+    } else if (currentBlocks.length > 0 && (rawNew || this.isDeletedFile())) {
       lines = reconstructOldLines(rawNew, currentBlocks);
-    } else if (rawNew) {
-      lines = splitCodeLines(rawNew);
+    } else {
+      // Never copy rawNew into the Old pane when baseline and diff blocks are unavailable
+      return [];
     }
 
     const ranges = this.oldRanges();

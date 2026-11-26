@@ -70,9 +70,25 @@ describe('ChatFlowCardComponent', () => {
     );
   });
 
-  it('should not display the error block if status is not FAILED', () => {
+  it('should display Stage / Synthesis Diagnostics when status is COMPLETED with warning error', () => {
+    const completedWithWarning: FlowExecutionChatItem = {
+      ...mockItem,
+      status: 'COMPLETED',
+      content: 'Synthesis failed; accepted 1 surviving candidate(s).',
+      error: 'Patch Error: invalid patch syntax',
+    };
+    componentRef.setInput('item', completedWithWarning);
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('Stage / Synthesis Diagnostics');
+    expect(compiled.textContent).toContain('Patch Error: invalid patch syntax');
+  });
+
+  it('should not display diagnostics blocks when error is empty', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).not.toContain('Root Cause Analysis');
+    expect(compiled.textContent).not.toContain('Stage / Synthesis Diagnostics');
   });
 
   it('should emit inspect event with the full flow item on click of Inspect Details', () => {

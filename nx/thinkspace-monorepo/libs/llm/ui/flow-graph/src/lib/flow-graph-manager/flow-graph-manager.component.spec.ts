@@ -114,7 +114,7 @@ describe('FlowGraphManagerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('opens left-docked inspector on node click and launches the stateful file viewer overlay only when a file is clicked', async () => {
+  it('opens left-docked inspector on node click and fetches candidate parent (~1) for Old <-> New baseline', async () => {
     const outcomeNode: ChatItem = {
       id: 'outcome-node-1',
       type: 'candidate_resolution',
@@ -142,13 +142,12 @@ describe('FlowGraphManagerComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    // Left inspector opens and pre-hydrates diff line ranges, without opening the file overlay yet
     expect(fixture.nativeElement.querySelector('llm-node-inspector')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeNull();
     expect(materializeDiffSpy).toHaveBeenCalledWith('cand-1', 'main');
     expect(inspectFileSpy).not.toHaveBeenCalled();
 
-    // Clicking a file in the left sidebar opens the FileViewer overlay over the graph
+    // Clicking a modified candidate file fetches both target ref AND pre-candidate parent ref (~1)
     await component.onInspectFile({
       path: 'src/server.go',
       status: 'modified',
@@ -162,9 +161,9 @@ describe('FlowGraphManagerComponent', () => {
 
     expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeTruthy();
     expect(inspectFileSpy).toHaveBeenCalledWith('src/server.go', 'candidate/cand-1', 'main');
-    expect(inspectFileSpy).toHaveBeenCalledWith('src/server.go', 'main', 'main');
+    expect(inspectFileSpy).toHaveBeenCalledWith('src/server.go', 'candidate/cand-1~1', 'main');
+    expect(component.openedBaselineContent()).toContain('candidate/cand-1~1');
 
-    // Closing the file viewer keeps the left node inspector open
     component.closeFileViewer();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeNull();

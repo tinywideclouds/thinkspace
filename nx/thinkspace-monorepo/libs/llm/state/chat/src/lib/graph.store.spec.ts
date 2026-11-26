@@ -7,11 +7,11 @@ import { describe, beforeEach, it, expect } from 'vitest';
 describe('GraphStore', () => {
   let store: GraphStore;
 
-  const mockTimestamp = { toString: () => '2026-10-23T12:00:00Z' } as any;
+  const mockTimestamp = { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [GraphStore]
+      providers: [GraphStore],
     });
     store = TestBed.inject(GraphStore);
   });
@@ -43,6 +43,15 @@ describe('GraphStore', () => {
 
     const pointers = store.projections().get('golang:chat-1:main');
     expect(pointers).toEqual(['node-1', 'node-2']);
+  });
+
+  it('should prepend older page pointers ahead of existing pointers without duplicates', () => {
+    const coord: ProjectionCoordinate = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'main' };
+    store.resetProjection(coord, ['node-3', 'node-4']);
+    store.prependToProjection(coord, ['node-1', 'node-2', 'node-3']);
+
+    const pointers = store.projections().get('golang:chat-1:main');
+    expect(pointers).toEqual(['node-1', 'node-2', 'node-3', 'node-4']);
   });
 
   it('should append to projection pointers and deduplicate', () => {

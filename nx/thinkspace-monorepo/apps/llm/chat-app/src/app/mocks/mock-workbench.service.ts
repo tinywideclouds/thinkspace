@@ -5,7 +5,6 @@ import {
   createFileChangeRecord,
 } from '@org/core-file-utils';
 import {
-  CachedCandidateDiff,
   CachedContextRecipe,
   CachedFilePreview,
   CandidateDiffCacheMap,
@@ -28,6 +27,10 @@ interface MockGraphWithFiles {
 }
 
 const mockGraphData = rawMockGraph as unknown as MockGraphWithFiles;
+
+function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boolean {
+  return Temporal.Instant.compare(now, expiresAt) < 0;
+}
 
 function splitNormalizedLines(content: string): string[] {
   const normalized = content.replace(/\r\n/g, '\n');
@@ -180,6 +183,10 @@ export class MockWorkbenchService {
     this.entries.set(entries);
   }
 
+  private nextExpiry(fromInstant: Temporal.Instant = Temporal.Now.instant()): Temporal.Instant {
+    return fromInstant.add({ milliseconds: this.diffTtlMs });
+  }
+
   private makeDiffCacheKey(candidateIdOrRef: string, baseBranch?: string): string {
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const candId = normalizeCandidateId(candidateIdOrRef);
@@ -203,7 +210,7 @@ export class MockWorkbenchService {
     const candId = normalizeCandidateId(candidateIdOrRef);
     if (!candId) return null;
     const entry = this.materializedDiffs().get(this.makeDiffCacheKey(candId, baseBranch));
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.files;
@@ -215,7 +222,7 @@ export class MockWorkbenchService {
     baseBranch?: string
   ): WorkbenchFilePreview | null {
     const entry = this.materializedFiles().get(this.makeFileCacheKey(path, ref, baseBranch));
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.preview;
@@ -227,18 +234,18 @@ export class MockWorkbenchService {
     mode: 'compare' | 'sent' = 'compare'
   ): ContextRecipeComparison | null {
     const entry = this.materializedRecipes().get(`${chatId}:${recipeId}:${mode}`);
-    if (!entry || Date.now() >= entry.expiresAt) {
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
     return entry.comparison;
   }
 
-  public evictExpiredDiffs(now = Date.now()): void {
+  public evictExpiredDiffs(now: Temporal.Instant = Temporal.Now.instant()): void {
     const current = this.materializedDiffs();
     const next: CandidateDiffCacheMap = new Map();
     let mutated = false;
     for (const [k, v] of current.entries()) {
-      if (now < v.expiresAt) {
+      if (isBeforeExpiry(now, v.expiresAt)) {
         next.set(k, v);
       } else {
         mutated = true;
@@ -296,7 +303,7 @@ export class MockWorkbenchService {
           candidateId: candId,
           baseBranch: branch,
           files: records,
-          expiresAt: Date.now() + this.diffTtlMs,
+          expiresAt: this.nextExpiry(),
         });
         while (next.size > this.maxCachedDiffs) {
           const oldest = next.keys().next().value;
@@ -416,7 +423,7 @@ export class MockWorkbenchService {
 
     const entry: CachedContextRecipe = {
       comparison,
-      expiresAt: Date.now() + this.diffTtlMs,
+      expiresAt: this.nextExpiry(),
     };
 
     this.materializedRecipes.update((map) => {
@@ -497,13 +504,18 @@ export class MockWorkbenchService {
 
     const files = mockGraphData.files ?? {};
     const branch = (baseBranch || this.baseRef() || 'main').trim();
-    const normRef = normalizeCandidateId(ref) || ref.trim() || branch;
-    const content =
-      files[ref] ??
-      files[`${normRef}:${path}`] ??
-      files[`${branch}:${path}`] ??
-      files[normRef] ??
-      files[path];
+    const rawRefTrimmed = ref.trim();
+    const isParentLookup = rawRefTrimmed.endsWith('~1') || rawRefTrimmed.endsWith('^1');
+    const strippedRef = isParentLookup ? rawRefTrimmed.slice(0, -2) : rawRefTrimmed;
+    const normRef = normalizeCandidateId(strippedRef) || strippedRef || branch;
+
+    const content = isParentLookup
+      ? (files[`${branch}:${path}`] ?? files[path])
+      : (files[ref] ??
+        files[`${normRef}:${path}`] ??
+        files[`${branch}:${path}`] ??
+        files[normRef] ??
+        files[path]);
 
     if (content === undefined) {
       throw new Error(
@@ -523,7 +535,7 @@ export class MockWorkbenchService {
 
     const entry: CachedFilePreview = {
       preview,
-      expiresAt: Date.now() + this.diffTtlMs,
+      expiresAt: this.nextExpiry(),
     };
 
     this.materializedFiles.update((map) => {

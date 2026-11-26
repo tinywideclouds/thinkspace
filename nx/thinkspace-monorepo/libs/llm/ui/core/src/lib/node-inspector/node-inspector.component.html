@@ -125,6 +125,15 @@
       }
 
       @if (selected.type === 'model') {
+        @if (linkedFailureTrace(); as modelFailTrace) {
+          <section class="bg-amber-50/70 border border-amber-200 rounded-lg p-3 shadow-sm flex flex-col gap-1.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800 m-0">
+              Patch / Verification Diagnostics
+            </h3>
+            <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ modelFailTrace }}</pre>
+          </section>
+        }
+
         @if (parsedModelProposal(); as proposal) {
           <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
             @if (proposal.thought) {
@@ -168,6 +177,15 @@
       <!-- Flow Agent Details Section -->
       @if (activeAgent(); as agent) {
         <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+          @if (selected.type === 'flow_execution' && selected.error) {
+            <div>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800 mb-1.5 mt-0">
+                Flow Diagnostics
+              </h3>
+              <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ selected.error }}</pre>
+            </div>
+          }
+
           <div>
             <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">Instruction</h3>
             <div class="bg-gray-50 p-2.5 rounded border border-gray-200 text-xs text-gray-800 whitespace-pre-wrap">
@@ -248,10 +266,10 @@
                     </div>
                   }
                 </div>
-              } @else if (selected.reason) {
+              } @else if (linkedFailureTrace(); as resolvedTrace) {
                 <div>
                   <span class="font-bold text-gray-600">Trace / Reason</span>
-                  <pre class="mt-1 mb-0 p-2 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ selected.reason }}</pre>
+                  <pre class="mt-1 mb-0 p-2 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ resolvedTrace }}</pre>
                 </div>
               }
             </div>

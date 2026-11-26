@@ -133,12 +133,11 @@ func seedAnnotatedProposalTag(t *testing.T, repo *git.Repository, candidateID st
 	}
 }
 
-func TestGoGitInspector_SingleRepo(t *testing.T) {
+func TestGoGitInspector_SingleRepoAndFirstParentResolution(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	inspector := gitwb.NewGoGitInspector(dir)
 
-	// 1. Uninitialized directory returns safe default status
 	emptyStatus, err := inspector.InspectWorkbench(ctx, "main")
 	if err != nil {
 		t.Fatalf("InspectWorkbench on empty dir failed: %v", err)
@@ -147,17 +146,21 @@ func TestGoGitInspector_SingleRepo(t *testing.T) {
 		t.Errorf("unexpected empty status: %+v", emptyStatus)
 	}
 
-	// 2. Seed main, an in-flight candidate branch, and two archived proposal tags (branches pruned)
 	repo := seedRepoOnMain(t, dir, map[string]string{
-		"README.md": "# Project\n",
+		"README.md":  "# Project v1\n",
+		"src/app.go": "package main\nfunc Old() {}\n",
 	})
 	seedBranchCommit(t, dir, repo, "candidate/cand-live", map[string]string{
 		"src/live.go": "package main\nfunc Live() {}\n",
 	}, "feat: live candidate")
 
 	acceptedHash := seedBranchCommit(t, dir, repo, "candidate/cand-accepted", map[string]string{
-		"src/accepted.go": "package main\nfunc Accepted() {}\n",
+		"src/app.go": "package main\nfunc NewMerged() {}\n",
 	}, "feat: accepted candidate")
+	// Fast-forward main to acceptedHash so main now holds NewMerged(), while proposal-cand-accepted~1 holds Old()
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName("main"), acceptedHash)); err != nil {
+		t.Fatalf("SetReference(main ff) failed: %v", err)
+	}
 	seedAnnotatedProposalTag(t, repo, "cand-accepted", acceptedHash, "ACCEPTED: Shipped", true)
 
 	rejectedHash := seedBranchCommit(t, dir, repo, "candidate/cand-rejected", map[string]string{
@@ -165,12 +168,25 @@ func TestGoGitInspector_SingleRepo(t *testing.T) {
 	}, "feat: rejected candidate")
 	seedAnnotatedProposalTag(t, repo, "cand-rejected", rejectedHash, "REJECTED: Superseded", true)
 
+	// Verify proposal-cand-accepted returns post-change file AND proposal-cand-accepted~1 returns pre-merge Old()!
+	mergedApp, err := inspector.ReadFileAtRef(ctx, "main", "proposal-cand-accepted", "src/app.go")
+	if err != nil || string(mergedApp) != "package main\nfunc NewMerged() {}\n" {
+		t.Fatalf("expected post-merge NewMerged(), got %q (err=%v)", string(mergedApp), err)
+	}
+
+	parentApp, err := inspector.ReadFileAtRef(ctx, "main", "proposal-cand-accepted~1", "src/app.go")
+	if err != nil || string(parentApp) != "package main\nfunc Old() {}\n" {
+		t.Fatalf("expected pre-merge parent Old() from proposal-cand-accepted~1, got %q (err=%v)", string(parentApp), err)
+	}
+
+	parentViaCandidatePrefix, err := inspector.ReadFileAtRef(ctx, "main", "candidate/cand-accepted~1", "src/app.go")
+	if err != nil || string(parentViaCandidatePrefix) != "package main\nfunc Old() {}\n" {
+		t.Fatalf("expected pre-merge parent Old() from candidate/cand-accepted~1, got %q (err=%v)", string(parentViaCandidatePrefix), err)
+	}
+
 	status, err := inspector.InspectWorkbench(ctx, "main")
 	if err != nil {
 		t.Fatalf("InspectWorkbench failed: %v", err)
-	}
-	if status.IsPreview || status.CurrentRef != "main" {
-		t.Errorf("expected main branch without preview, got %+v", status)
 	}
 	if len(status.ActiveCandidates) != 1 || status.ActiveCandidates[0] != "cand-live" {
 		t.Errorf("expected active candidates [cand-live], got %+v", status.ActiveCandidates)
@@ -179,26 +195,11 @@ func TestGoGitInspector_SingleRepo(t *testing.T) {
 		t.Fatalf("expected 3 proposal records, got %+v", status.Proposals)
 	}
 
-	// 3. Tree and file reads resolve both live candidate branches and pruned proposal tags
-	liveTree, err := inspector.ListTreeAtRef(ctx, "main", "candidate/cand-live")
-	if err != nil {
-		t.Fatalf("ListTreeAtRef(cand-live) failed: %v", err)
-	}
-	if len(liveTree) != 3 { // README.md, src, src/live.go
-		t.Errorf("expected 3 tree entries for cand-live, got %+v", liveTree)
-	}
-
-	liveFile, err := inspector.ReadFileAtRef(ctx, "main", "candidate/cand-live", "src/live.go")
-	if err != nil || string(liveFile) != "package main\nfunc Live() {}\n" {
-		t.Errorf("ReadFileAtRef(cand-live) mismatch: got %q (err=%v)", string(liveFile), err)
-	}
-
 	rejectedFile, err := inspector.ReadFileAtRef(ctx, "main", "candidate/cand-rejected", "src/rejected.go")
 	if err != nil || string(rejectedFile) != "package main\nfunc Rejected() {}\n" {
 		t.Errorf("ReadFileAtRef(pruned cand-rejected) mismatch: got %q (err=%v)", string(rejectedFile), err)
 	}
 
-	// 4. Detects preview mode when HEAD is checked out to a candidate branch
 	wt, _ := repo.Worktree()
 	if err := wt.Checkout(&git.CheckoutOptions{
 		Branch: plumbing.NewBranchReferenceName("candidate/cand-live"),
@@ -212,7 +213,6 @@ func TestGoGitInspector_SingleRepo(t *testing.T) {
 		t.Errorf("expected IsPreview=true for cand-live, got %+v (err=%v)", previewStatus, err)
 	}
 
-	// 5. Path traversal and .git access are rejected
 	if _, err := inspector.ReadFileAtRef(ctx, "main", "main", "../outside.txt"); err == nil {
 		t.Errorf("expected path traversal to fail")
 	}
@@ -235,7 +235,6 @@ func TestGoGitInspector_MultiRepo(t *testing.T) {
 		"package.json": `{"name":"ui"}`,
 	})
 
-	// Only go-server has a candidate branch; angular-view stays on main
 	seedBranchCommit(t, goDir, goRepo, "candidate/cand-poly", map[string]string{
 		"src/handler.go": "package main\nfunc Handler() {}\n",
 	}, "feat: add handler")

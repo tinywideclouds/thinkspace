@@ -35,7 +35,7 @@ describe('WorkbenchService', () => {
 
   afterEach(() => {
     httpTestingController.verify();
-    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('should fetch status and sync branch and preview state', async () => {
@@ -149,9 +149,10 @@ describe('WorkbenchService', () => {
     expect(service.isLoadingFile()).toBe(false);
   });
 
-  it('should lazily materialize candidate diffs, deduplicate concurrent requests, and expire after TTL', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-25T12:00:00Z'));
+  it('should lazily materialize candidate diffs, deduplicate concurrent requests, and expire after Temporal TTL', async () => {
+    let fakeNow = Temporal.Instant.fromEpochMilliseconds(1_764_072_000_000);
+    vi.spyOn(Temporal.Now, 'instant').mockImplementation(() => fakeNow);
+
     service.configureDiffCache({ ttlMs: 5_000, maxEntries: 2 });
 
     // Concurrent calls for `candidate/cand-42` and `proposal-cand-42` share one normalized HTTP request
@@ -192,8 +193,8 @@ describe('WorkbenchService', () => {
     expect(cachedHit).toEqual(res1);
     httpTestingController.expectNone('/api/spaces/golang/workbench/diff');
 
-    // Advance past 5s TTL -> getCachedCandidateDiff returns null and next materialize re-fetches
-    vi.advanceTimersByTime(6_000);
+    // Advance Temporal clock past 5s TTL -> getCachedCandidateDiff returns null and next materialize re-fetches
+    fakeNow = fakeNow.add({ milliseconds: 6_000 });
     expect(service.getCachedCandidateDiff('cand-42')).toBeNull();
 
     const pRefetch = service.materializeCandidateDiff('cand-42');
@@ -221,12 +222,10 @@ describe('WorkbenchService', () => {
       await p;
     }
 
-    // maxEntries=2 -> cand-1 was evicted, cand-2 and cand-3 remain
     expect(service.getCachedCandidateDiff('cand-1')).toBeNull();
     expect(service.getCachedCandidateDiff('cand-2')).toHaveLength(1);
     expect(service.getCachedCandidateDiff('cand-3')).toHaveLength(1);
 
-    // Switching chat triggers reset() and clears materialized diffs
     mockThinkspace.activeChatId.set('chat-2');
     TestBed.flushEffects();
     expect(service.getCachedCandidateDiff('cand-2')).toBeNull();

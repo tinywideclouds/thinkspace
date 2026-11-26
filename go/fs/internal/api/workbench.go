@@ -10,7 +10,7 @@ import (
 )
 
 // CandidateDiffResponse is returned by the lazy-loading diff endpoint when the UI
-// materializes unified diff hunks and file summaries for a selected candidate node.
+// materializes structured ChangeBlocks and file summaries for a selected candidate node.
 type CandidateDiffResponse struct {
 	CandidateID string                    `json:"candidate_id"`
 	BaseBranch  string                    `json:"base_branch"`
@@ -150,13 +150,12 @@ func (wb *WorkbenchAPI) handleGetCandidateDiff(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	diffText, err := mgr.WorkbenchExplorer(spaceID).ReadCandidateDiff(r.Context(), baseBranch, candidateID)
+	diffText, files, err := mgr.WorkbenchExplorer(spaceID).InspectCandidateChanges(r.Context(), baseBranch, candidateID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	files := workbench.SummarizeUnifiedDiff(diffText)
 	if files == nil {
 		files = []workbench.FileChangeRef{}
 	}
