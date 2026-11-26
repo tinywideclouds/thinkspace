@@ -1,5 +1,19 @@
 <div class="w-full h-full flex overflow-hidden bg-gray-50">
-  <!-- Navigator Graph Pane (squashes smoothly when inspector opens) -->
+  <!-- Left-Docked Node Inspector (~1/3 width, stays visible while switching files) -->
+  @if (selectedNode()) {
+    <llm-node-inspector
+      class="w-1/3 min-w-[340px] max-w-[460px] h-full shrink-0 z-30"
+      [node]="selectedNode()"
+      [contextItems]="subgraphNodes()"
+      [diffLookup]="diffLookup()"
+      [activeFilePath]="openedFileRequest()?.path ?? null"
+      [isLoadingFiles]="isHydratingSelectedNode()"
+      (inspectorClosed)="closeInspector()"
+      (requestFileInspect)="onInspectFile($event)">
+    </llm-node-inspector>
+  }
+
+  <!-- Navigator Graph Pane (Right) -->
   <div #viewportContainer class="flex-1 min-w-0 h-full relative overflow-hidden bg-gray-50">
     <!-- Viewport Follow Controls -->
     <div class="absolute top-3 left-3 z-20 flex items-center gap-2 bg-white/95 backdrop-blur border border-gray-200 rounded-lg px-3 py-1.5 shadow-sm text-xs">
@@ -50,16 +64,27 @@
       (nodeClicked)="onNodeSelected($event)"
       (userViewportMoved)="onUserViewportMoved()">
     </llm-flow-graph>
-  </div>
 
-  <!-- Right-Hand Side-by-Side Inspector (~1/3 width with min-width) -->
-  @if (selectedNode()) {
-    <llm-node-inspector
-      class="w-1/3 min-w-[360px] max-w-[560px] h-full shrink-0"
-      [node]="selectedNode()"
-      [contextItems]="subgraphNodes()"
-      (inspectorClosed)="selectedNodeId.set(null)"
-      (requestFileInspect)="onInspectFile($event)">
-    </llm-node-inspector>
-  }
+    <!-- Stateful File Viewer Dialog Overlaid Over the Graph Pane -->
+    @if (openedFileRequest(); as activeReq) {
+      <div class="absolute inset-0 z-40 bg-slate-900/25 backdrop-blur-[1px] p-4 flex items-center justify-center">
+        <llm-file-viewer
+          class="w-full h-full max-w-5xl"
+          [path]="activeReq.path"
+          [oldPath]="activeReq.oldPath"
+          [status]="activeReq.status || 'modified'"
+          [content]="openedFilePreview()?.content || ''"
+          [baselineContent]="openedBaselineContent()"
+          [refLabel]="activeReq.ref"
+          [language]="openedFilePreview()?.language || ''"
+          [additions]="activeReq.additions ?? 0"
+          [deletions]="activeReq.deletions ?? 0"
+          [blocks]="openedFileBlocks()"
+          [isLoading]="isLoadingOpenedFile()"
+          [error]="openedFileError()"
+          (closed)="closeFileViewer()">
+        </llm-file-viewer>
+      </div>
+    }
+  </div>
 </div>

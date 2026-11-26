@@ -69,6 +69,25 @@ func (s *CognitionStep) Action() flows.FlowAction {
 	return flows.ActionRunLLM
 }
 
+func extractGraphDataPointers(gd *thinkgraph.GraphData) (digestIDs []uuid.UUID, workingIDs []uuid.UUID) {
+	if gd == nil {
+		return nil, nil
+	}
+	if len(gd.Digests) > 0 {
+		digestIDs = make([]uuid.UUID, 0, len(gd.Digests))
+		for _, d := range gd.Digests {
+			digestIDs = append(digestIDs, d.ID)
+		}
+	}
+	if len(gd.Timeline) > 0 {
+		workingIDs = make([]uuid.UUID, 0, len(gd.Timeline))
+		for _, n := range gd.Timeline {
+			workingIDs = append(workingIDs, n.ID)
+		}
+	}
+	return digestIDs, workingIDs
+}
+
 func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	spec := flows.CognitionSpec{
 		Role:               "manager",
@@ -97,10 +116,16 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		allowAgentEpic = s.session.AllowAgentEpic()
 	}
 
-	thinkState, ok := s.registry.GetThinkState(activeThinkState)
+	effectiveRegistry := resolveEffectiveRegistry(s.registry, s.workspaceService, execCtx.ParentAddress)
+	if effectiveRegistry == nil {
+		return flows.StepOutcome{}, fmt.Errorf("configuration registry is nil")
+	}
+
+	thinkState, ok := effectiveRegistry.GetThinkState(activeThinkState)
 	if !ok {
 		return flows.StepOutcome{}, fmt.Errorf("think state configuration not found: %s", activeThinkState)
 	}
+	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
 
 	effectiveGatekeeper := s.gatekeeper
 	if s.session != nil {
@@ -140,12 +165,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		model := tsCfg.RoleModel(role)
 
 		var bundle cognition.ThinkBundle
+		var graphData *thinkgraph.GraphData
 		if spec.IncludeParentContext && execCtx.ParentAddress != nil {
-			assembled, _, err := s.bundleAssembler.Assemble(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState)
+			assembled, gd, err := s.bundleAssembler.AssembleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState, effectiveRegistry)
 			if err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("assembling parent context for role %q: %w", role, err)
 			}
 			bundle = assembled
+			graphData = gd
 			bundle.Rules.Persona = persona
 			if spec.ContextDigest != "" {
 				bundle.Trajectory.LongTermMemory = append([]string{spec.ContextDigest}, bundle.Trajectory.LongTermMemory...)
@@ -182,7 +209,29 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		nodeID := uuid.NewV7()
 		mux := &streamMultiplexer{sink: s.sink, streamTextChunks: spec.AnticipateResponse}
 
-		_, err := s.turnExecutor.Execute(ctx, targetAddr, nodeID, parentID, model, spec.AnticipateResponse, thinkState, bundle, tools.NewRegistry(), mux, effectiveGatekeeper, execCtx.Emitter)
+		digestIDs, workingIDs := extractGraphDataPointers(graphData)
+		var focus thinkgraph.AttentionFocus
+		if graphData != nil {
+			focus = graphData.Focus
+		}
+		recipeCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+			TargetNodeID:     nodeID,
+			CatalystNodeID:   execCtx.CatalystID,
+			SubGraphName:     targetAddr.SubGraph.Name,
+			Role:             role,
+			Model:            model,
+			ThinkState:       activeThinkState,
+			ConfigScope:      string(prov.Scope),
+			ConfigRawYAML:    prov.RawYAML,
+			DigestionHorizon: digestionHorizon,
+			PrimaryFocus:     focus.PrimaryFocus,
+			RelatedContext:   focus.RelatedContext,
+			DormantLenses:    focus.DormantLenses,
+			DigestIDs:        digestIDs,
+			WorkingNodeIDs:   workingIDs,
+		})
+
+		_, err := s.turnExecutor.Execute(recipeCtx, targetAddr, nodeID, parentID, model, spec.AnticipateResponse, thinkState, bundle, tools.NewRegistry(), mux, effectiveGatekeeper, execCtx.Emitter)
 		if err != nil {
 			return flows.StepOutcome{}, err
 		}
@@ -205,7 +254,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	if s.logger != nil {
 		s.logger.InfoContext(ctx, "assembling context bundle", "think_state", activeThinkState, "branch", activeBranch)
 	}
-	bundle, graphData, err := s.bundleAssembler.Assemble(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState)
+	bundle, graphData, err := s.bundleAssembler.AssembleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState, effectiveRegistry)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.ErrorContext(ctx, "failed assembling bundle", "error", err)
@@ -233,7 +282,8 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	turnContext := ProjectTurnContext(spaceID, chatID, turnID, ContextStageManager, &bundle, graphData.Focus)
 	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown("Manager Turn Context Preview", &bundle)
 
-	if !applyContextGate(effectiveGatekeeper, turnContext, &bundle) {
+	approved, droppedNodes, droppedFiles := applyContextGateTracked(effectiveGatekeeper, turnContext, &bundle)
+	if !approved {
 		return flows.StepOutcome{
 			StepID:  directive.StepID,
 			Aborted: true,
@@ -242,7 +292,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	toolRegistry := tools.NewRegistry()
 	if spec.AllowTools {
-		allConfigs := s.registry.GetAllThinkStates()
+		allConfigs := effectiveRegistry.GetAllThinkStates()
 		validStates := make([]string, 0, len(allConfigs))
 		for k := range allConfigs {
 			validStates = append(validStates, k)
@@ -272,9 +322,29 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		parentID = execCtx.CatalystID
 	}
 
-	mux := &streamMultiplexer{sink: s.sink, streamTextChunks: true}
+	digestIDs, workingIDs := extractGraphDataPointers(graphData)
 	managerModel := thinkState.Config().Roles.Manager.Model
-	sig, err := s.turnExecutor.Execute(ctx, execCtx.ParentAddress, turnID, parentID, managerModel, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
+	recipeCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+		TargetNodeID:     turnID,
+		CatalystNodeID:   bundle.Trajectory.Catalyst.ID,
+		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
+		Role:             "manager",
+		Model:            managerModel,
+		ThinkState:       activeThinkState,
+		ConfigScope:      string(prov.Scope),
+		ConfigRawYAML:    prov.RawYAML,
+		DigestionHorizon: digestionHorizon,
+		PrimaryFocus:     graphData.Focus.PrimaryFocus,
+		RelatedContext:   graphData.Focus.RelatedContext,
+		DormantLenses:    graphData.Focus.DormantLenses,
+		DigestIDs:        digestIDs,
+		WorkingNodeIDs:   workingIDs,
+		DroppedNodeIDs:   droppedNodes,
+		DroppedFilePaths: droppedFiles,
+	})
+
+	mux := &streamMultiplexer{sink: s.sink, streamTextChunks: true}
+	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, managerModel, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
 	if err != nil {
 		return flows.StepOutcome{}, err
 	}
@@ -316,7 +386,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			NodeID:      turnID,
 			ToolYielded: true,
 			YieldedKind: fmt.Sprintf("%T", sig),
-			YieldedData: sig,
+			YieldedData: yielded,
 		}, nil
 	}
 }

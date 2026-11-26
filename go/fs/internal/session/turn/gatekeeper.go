@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -175,20 +177,29 @@ func (p *PolicyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, 
 	return flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
 }
 
-// applyContextGate evaluates a context checkpoint through gatekeeper and prunes bundle workbench
-// files and working memory indices according to the returned ContextApprovalDecision.
 func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *cognition.ThinkBundle) bool {
+	approved, _, _ := applyContextGateTracked(gatekeeper, turnContext, bundle)
+	return approved
+}
+
+// applyContextGateTracked evaluates a context checkpoint through gatekeeper, prunes bundle workbench
+// files and working memory indices according to ContextApprovalDecision, and returns any dropped IDs/paths.
+func applyContextGateTracked(
+	gatekeeper Gatekeeper,
+	turnContext TurnContext,
+	bundle *cognition.ThinkBundle,
+) (approved bool, droppedNodeIDs []uuid.UUID, droppedFilePaths []string) {
 	if gatekeeper == nil {
-		return true
+		return true, nil, nil
 	}
 
 	decision := gatekeeper.ReviewContext(turnContext)
 	if !decision.Approved {
-		return false
+		return false, nil, nil
 	}
 
 	if bundle == nil {
-		return true
+		return true, nil, nil
 	}
 
 	if decision.RetainedFilePaths != nil {
@@ -200,6 +211,8 @@ func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *co
 		for _, item := range bundle.Workbench {
 			if retainedPaths[item.Path] {
 				prunedWorkbench = append(prunedWorkbench, item)
+			} else {
+				droppedFilePaths = append(droppedFilePaths, item.Path)
 			}
 		}
 		bundle.Workbench = prunedWorkbench
@@ -218,17 +231,19 @@ func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *co
 		}
 
 		if bundle.Trajectory.Catalyst.Content != "" && !retainedCatalyst {
-			return false
+			return false, nil, nil
 		}
 
 		var prunedMemory []cognition.TrajectoryEvent
 		for i, item := range bundle.Trajectory.WorkingMemory {
 			if retainedIndices[i] {
 				prunedMemory = append(prunedMemory, item)
+			} else if item.ID != uuid.Nil() {
+				droppedNodeIDs = append(droppedNodeIDs, item.ID)
 			}
 		}
 		bundle.Trajectory.WorkingMemory = prunedMemory
 	}
 
-	return true
+	return true, droppedNodeIDs, droppedFilePaths
 }

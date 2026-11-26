@@ -5,32 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 )
 
 func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
-	entries, err := os.ReadDir("defaults")
+	registry, err := config.NewDefaultRegistry()
 	if err != nil {
-		t.Fatalf("failed to read defaults directory: %v", err)
-	}
-
-	configFS := fstest.MapFS{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") || entry.Name() == "skeleton.yaml" {
-			continue
-		}
-		data, readErr := os.ReadFile(filepath.Join("defaults", entry.Name()))
-		if readErr != nil {
-			t.Fatalf("failed to read defaults/%s: %v", entry.Name(), readErr)
-		}
-		configFS[entry.Name()] = &fstest.MapFile{Data: data}
-	}
-
-	registry := config.NewRegistry()
-	if err := registry.LoadFS(configFS, "."); err != nil {
-		t.Fatalf("failed to load and validate default YAML configs in internal/config/defaults: %v", err)
+		t.Fatalf("NewDefaultRegistry failed to load and validate embedded YAML configs: %v", err)
 	}
 
 	fanoutCfg, err := registry.GetFanOutConfig()
@@ -66,6 +48,11 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		if cfg.Roles.Manager.Model != "gemini-3.8-flash" {
 			t.Errorf("expected %q manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", requiredState, cfg.Roles.Manager.Model)
 		}
+
+		prov, hasProv := registry.GetProvenance(requiredState)
+		if !hasProv || prov.Scope != config.ConfigScopeEmbedded || prov.RawYAML == "" {
+			t.Errorf("expected embedded provenance with non-empty RawYAML for %q, got %+v", requiredState, prov)
+		}
 	}
 
 	goCfg, _ := registry.GetConfig("golang")
@@ -78,5 +65,84 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 	}
 	if err := registry.DecodeCoreConfig("digest", &digestCfg); err != nil {
 		t.Errorf("expected default digest core config to decode cleanly: %v", err)
+	}
+}
+
+func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
+	base, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	workspaceRoot := t.TempDir()
+	spaceID := "space-alpha"
+	spaceCfgDir := filepath.Join(workspaceRoot, spaceID, "chats", "configs")
+	config.ScaffoldDefaults(nil, spaceCfgDir)
+
+	// Power user edits <space>/chats/configs/golang.yaml
+	spaceGolangOverride := `golang:
+  version: 1
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  system_prompt: "Space-level Go rules."
+  roles:
+    manager:
+      model: "simple_chat"
+    worker:
+      model: "code_generation"
+`
+	if err := os.WriteFile(filepath.Join(spaceCfgDir, "golang.yaml"), []byte(spaceGolangOverride), 0644); err != nil {
+		t.Fatalf("WriteFile(space golang.yaml) failed: %v", err)
+	}
+
+	// Super user overrides ONLY golang.yaml inside chat-special/configs/, leaving chat-normal untouched
+	chatOverrideDir := filepath.Join(workspaceRoot, spaceID, "chats", "chat-special", "configs")
+	if err := os.MkdirAll(chatOverrideDir, 0755); err != nil {
+		t.Fatalf("MkdirAll(chatOverrideDir) failed: %v", err)
+	}
+	chatGolangOverride := `golang:
+  version: 1
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  system_prompt: "Chat-specific strict CGO-free Go rules."
+  roles:
+    manager:
+      model: "simple_chat"
+    worker:
+      model: "code_generation"
+`
+	if err := os.WriteFile(filepath.Join(chatOverrideDir, "golang.yaml"), []byte(chatGolangOverride), 0644); err != nil {
+		t.Fatalf("WriteFile(chat golang.yaml) failed: %v", err)
+	}
+
+	normalReg, err := base.ResolveForChat(workspaceRoot, spaceID, "chat-normal")
+	if err != nil {
+		t.Fatalf("ResolveForChat(chat-normal) failed: %v", err)
+	}
+	normalCfg, _ := normalReg.GetConfig("golang")
+	normalProv, _ := normalReg.GetProvenance("golang")
+	if normalCfg.SystemPrompt != "Space-level Go rules." || normalProv.Scope != config.ConfigScopeSpace {
+		t.Errorf("expected space-level golang config for chat-normal, got prompt=%q scope=%q", normalCfg.SystemPrompt, normalProv.Scope)
+	}
+
+	specialReg, err := base.ResolveForChat(workspaceRoot, spaceID, "chat-special")
+	if err != nil {
+		t.Fatalf("ResolveForChat(chat-special) failed: %v", err)
+	}
+	specialCfg, _ := specialReg.GetConfig("golang")
+	specialProv, _ := specialReg.GetProvenance("golang")
+	if specialCfg.SystemPrompt != "Chat-specific strict CGO-free Go rules." || specialProv.Scope != config.ConfigScopeChat {
+		t.Errorf("expected chat-level golang override for chat-special, got prompt=%q scope=%q", specialCfg.SystemPrompt, specialProv.Scope)
+	}
+	// Model intention from space-tier models.yaml must still resolve cleanly on chat override
+	if specialCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
+		t.Errorf("expected inherited models.yaml intention resolution on chat override, got %q", specialCfg.Roles.Worker.Model)
+	}
+	// Non-overridden concept.yaml in chat-special must remain space-scoped
+	conceptProv, _ := specialReg.GetProvenance("concept")
+	if conceptProv.Scope != config.ConfigScopeSpace {
+		t.Errorf("expected non-overridden concept config to retain space scope, got %q", conceptProv.Scope)
 	}
 }

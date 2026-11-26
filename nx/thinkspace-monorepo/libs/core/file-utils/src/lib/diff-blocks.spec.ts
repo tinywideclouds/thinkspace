@@ -3,6 +3,7 @@ import {
   diffTextToChangeBlocks,
   countBlockStats,
   createFileChangeRecord,
+  parseUnifiedDiffFiles,
 } from './diff-blocks';
 
 describe('diff-blocks', () => {
@@ -39,7 +40,13 @@ describe('diff-blocks', () => {
   it('handles pure additions, pure deletions, and empty diffs', () => {
     expect(diffTextToChangeBlocks('')).toEqual([]);
 
-    const addedOnly = ['@@ -1,0 +2,2 @@', '+export interface RefState {', '+  active: string;', '+export interface RefState {', '+  active: string;'].join('\n');
+    const addedOnly = [
+      '@@ -1,0 +2,4 @@',
+      '+export interface RefState {',
+      '+  active: string;',
+      '+  base: string;',
+      '+}',
+    ].join('\n');
     const blocks = diffTextToChangeBlocks(addedOnly);
     expect(blocks).toHaveLength(1);
     expect(blocks[0].kind).toBe('added');
@@ -47,7 +54,7 @@ describe('diff-blocks', () => {
     expect(blocks[0].newCount).toBe(4);
   });
 
-  it('derives status, additions, deletions, and candidate metadata in FileChangeRecord', () => {
+  it('derives status, additions, deletions, and supports pointer-manifest overrides in createFileChangeRecord', () => {
     const blocks = [
       {
         kind: 'added' as const,
@@ -60,27 +67,86 @@ describe('diff-blocks', () => {
     ];
 
     const addedRecord = createFileChangeRecord({
-      path: 'libs/llm/file-changes/src/index.ts',
+      path: 'libs/core/file-utils/src/index.ts',
       blocks,
-      candidateId: 'cand-1',
-      agentId: 'agent-1',
-      passed: true,
-      accepted: true,
-      traceSummary: 'Export change helpers',
     });
 
-    expect(addedRecord.status).toBe('added');
-    expect(addedRecord.additions).toBe(3);
-    expect(addedRecord.deletions).toBe(0);
+    expect(addedRecord).toEqual({
+      path: 'libs/core/file-utils/src/index.ts',
+      oldPath: undefined,
+      status: 'added',
+      blocks,
+      additions: 3,
+      deletions: 0,
+    });
     expect(countBlockStats(blocks)).toEqual({ additions: 3, deletions: 0 });
 
+    const pointerOnlyRecord = createFileChangeRecord({
+      path: 'src/server.go',
+      status: 'modified',
+      blocks: [],
+      additions: 12,
+      deletions: 4,
+    });
+    expect(pointerOnlyRecord.status).toBe('modified');
+    expect(pointerOnlyRecord.additions).toBe(12);
+    expect(pointerOnlyRecord.deletions).toBe(4);
+
     const renamedRecord = createFileChangeRecord({
-      path: 'libs/llm/file-changes/src/lib/diff-blocks.ts',
-      oldPath: 'libs/llm/file-changes/src/lib/old-diff.ts',
+      path: 'libs/core/file-utils/src/lib/diff-blocks.ts',
+      oldPath: 'libs/core/file-utils/src/lib/old-diff.ts',
       blocks,
     });
-
     expect(renamedRecord.status).toBe('renamed');
-    expect(renamedRecord.oldPath).toBe('libs/llm/file-changes/src/lib/old-diff.ts');
+    expect(renamedRecord.oldPath).toBe('libs/core/file-utils/src/lib/old-diff.ts');
+  });
+
+  it('splits multi-file and multi-repo unified diffs via parseUnifiedDiffFiles', () => {
+    expect(parseUnifiedDiffFiles('   ')).toEqual([]);
+
+    const multiRepoDiff = [
+      '=== Repository: angular-view (no file diff) ===',
+      '',
+      '=== Repository: go-server ===',
+      'diff --git a/src/new.go b/src/new.go',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/new.go',
+      '@@ -0,0 +1,2 @@',
+      '+package main',
+      '+func New() {}',
+      'diff --git a/src/main.go b/src/main.go',
+      '--- a/src/main.go',
+      '+++ b/src/main.go',
+      '@@ -1,2 +1,3 @@',
+      ' package main',
+      '-func oldCall() {}',
+      '+func newCall() {}',
+      '+func extraCall() {}',
+      'diff --git a/src/old_name.go b/src/new_name.go',
+      'similarity index 100%',
+      'rename from src/old_name.go',
+      'rename to src/new_name.go',
+    ].join('\n');
+
+    const files = parseUnifiedDiffFiles(multiRepoDiff);
+    expect(files).toHaveLength(3);
+
+    expect(files[0].path).toBe('go-server/src/new.go');
+    expect(files[0].status).toBe('added');
+    expect(files[0].additions).toBe(2);
+    expect(files[0].deletions).toBe(0);
+
+    expect(files[1].path).toBe('go-server/src/main.go');
+    expect(files[1].status).toBe('modified');
+    expect(files[1].additions).toBe(2);
+    expect(files[1].deletions).toBe(1);
+    expect(files[1].blocks).toHaveLength(1);
+    expect(files[1].blocks[0].kind).toBe('replaced');
+
+    expect(files[2].path).toBe('go-server/src/new_name.go');
+    expect(files[2].oldPath).toBe('go-server/src/old_name.go');
+    expect(files[2].status).toBe('renamed');
+    expect(files[2].blocks).toEqual([]);
   });
 });

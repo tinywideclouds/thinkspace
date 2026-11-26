@@ -1,27 +1,21 @@
 import { ChangeBlock, LineHighlightRange } from './change-block.model';
 
-export interface ChangeLineMeta {
-  candidateId?: string;
-  agentId?: string;
-  accepted?: boolean;
-}
-
 /**
  * Maps structured ChangeBlocks onto inclusive 1-based line ranges for the target (new) view.
  * Zero-line insertions/deletions anchor to at least a single line so UI gutters have a target.
  */
-export function blocksToNewLineRanges(
+export function blocksToNewLineRanges<TMeta extends object = Record<string, never>>(
   blocks: ChangeBlock[],
-  meta?: ChangeLineMeta
-): LineHighlightRange[] {
+  meta?: TMeta
+): Array<LineHighlightRange & TMeta> {
   return blocks.map((block) => {
     const startLine = Math.max(1, block.newStart);
     const span = Math.max(1, block.newCount);
     return {
+      ...(meta ?? ({} as TMeta)),
       startLine,
       endLine: startLine + span - 1,
       kind: block.kind,
-      ...meta,
     };
   });
 }
@@ -29,18 +23,18 @@ export function blocksToNewLineRanges(
 /**
  * Maps structured ChangeBlocks onto inclusive 1-based line ranges for the baseline (old) view.
  */
-export function blocksToOldLineRanges(
+export function blocksToOldLineRanges<TMeta extends object = Record<string, never>>(
   blocks: ChangeBlock[],
-  meta?: ChangeLineMeta
-): LineHighlightRange[] {
+  meta?: TMeta
+): Array<LineHighlightRange & TMeta> {
   return blocks.map((block) => {
     const startLine = Math.max(1, block.oldStart);
     const span = Math.max(1, block.oldCount);
     return {
+      ...(meta ?? ({} as TMeta)),
       startLine,
       endLine: startLine + span - 1,
       kind: block.kind,
-      ...meta,
     };
   });
 }

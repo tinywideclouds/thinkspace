@@ -6,10 +6,20 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+// CandidateDiffResponse is returned by the lazy-loading diff endpoint when the UI
+// materializes unified diff hunks and file summaries for a selected candidate node.
+type CandidateDiffResponse struct {
+	CandidateID string                    `json:"candidate_id"`
+	BaseBranch  string                    `json:"base_branch"`
+	Diff        string                    `json:"diff"`
+	Files       []workbench.FileChangeRef `json:"files"`
+}
+
 // WorkbenchAPI provides read-only inspection endpoints for workbench status,
-// directory trees, and file snapshots at a target ref.
+// directory trees, file snapshots, and on-demand candidate diffs.
 type WorkbenchAPI struct {
 	manager *thinkspace.ServiceManager
 }
@@ -24,6 +34,7 @@ func (wb *WorkbenchAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/status", wb.handleGetStatus)
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/tree", wb.handleGetTree)
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/file", wb.handleGetFile)
+	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/diff", wb.handleGetCandidateDiff)
 }
 
 func (wb *WorkbenchAPI) resolveExplorerAndBaseBranch(w http.ResponseWriter, r *http.Request) (*thinkspace.ServiceManager, string, string, bool) {
@@ -121,5 +132,44 @@ func (wb *WorkbenchAPI) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(preview); err != nil {
 		http.Error(w, "Failed to encode file preview", http.StatusInternalServerError)
+	}
+}
+
+func (wb *WorkbenchAPI) handleGetCandidateDiff(w http.ResponseWriter, r *http.Request) {
+	candidateID := strings.TrimSpace(r.URL.Query().Get("candidate_id"))
+	if candidateID == "" {
+		candidateID = strings.TrimSpace(r.URL.Query().Get("ref"))
+	}
+	if candidateID == "" {
+		http.Error(w, "Missing candidate_id query parameter", http.StatusBadRequest)
+		return
+	}
+
+	mgr, spaceID, baseBranch, ok := wb.resolveExplorerAndBaseBranch(w, r)
+	if !ok {
+		return
+	}
+
+	diffText, err := mgr.WorkbenchExplorer(spaceID).ReadCandidateDiff(r.Context(), baseBranch, candidateID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	files := workbench.SummarizeUnifiedDiff(diffText)
+	if files == nil {
+		files = []workbench.FileChangeRef{}
+	}
+
+	resp := CandidateDiffResponse{
+		CandidateID: candidateID,
+		BaseBranch:  baseBranch,
+		Diff:        diffText,
+		Files:       files,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, "Failed to encode candidate diff", http.StatusInternalServerError)
 	}
 }

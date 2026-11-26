@@ -34,9 +34,13 @@
           "id": "tel-e1",
           "type": "flow_start",
           "timestamp": "2026-10-23T12:05:00Z",
-          "message": "",
+          "message": "Starting Flow Execution",
           "summary": "Starting DB pool refactor",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"task_id\": \"task-err-1\", \"agent_count\": 2}"
+          "flowPayload": {
+            "flowId": "flow-err-1",
+            "taskId": "task-err-1",
+            "agentCount": 2
+          }
         }
       }
     }
@@ -45,68 +49,104 @@
     "offsetMs": 1000,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "db-config",
         "event": {
           "id": "tel-e2",
           "type": "agent_status",
           "timestamp": "2026-10-23T12:05:01Z",
           "message": "Updating connection config...",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"agent_id\": \"db-config\", \"agent_index\": 0, \"instruction\": \"Update connection limits\", \"status\": \"running\"}"
+          "agentPayload": {
+            "flowId": "flow-err-1",
+            "agentId": "db-config",
+            "agentIndex": 1,
+            "instruction": "Update connection limits",
+            "attempt": 1,
+            "trace": "",
+            "candidateId": "cand-db-1",
+            "passed": false
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 2500,
+    "offsetMs": 1500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "db-config",
         "event": {
           "id": "tel-e3",
           "type": "agent_complete",
           "timestamp": "2026-10-23T12:05:03Z",
           "message": "Config updated",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"agent_id\": \"db-config\", \"passed\": true, \"trace\": \"[SYSTEM] db_config.go updated.\"}"
+          "agentPayload": {
+            "flowId": "flow-err-1",
+            "agentId": "db-config",
+            "agentIndex": 1,
+            "instruction": "Update connection limits",
+            "attempt": 1,
+            "trace": "[VERIFY] go test ./...: OK",
+            "candidateId": "cand-db-1",
+            "passed": true
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 3000,
+    "offsetMs": 500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "pool-manager",
         "event": {
           "id": "tel-e4",
           "type": "agent_status",
           "timestamp": "2026-10-23T12:05:03Z",
           "message": "Applying connection limits...",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"agent_id\": \"pool-manager\", \"agent_index\": 1, \"instruction\": \"Apply config to pgxpool\", \"status\": \"running\"}"
+          "agentPayload": {
+            "flowId": "flow-err-1",
+            "agentId": "pool-manager",
+            "agentIndex": 2,
+            "instruction": "Apply config to pgxpool",
+            "attempt": 1,
+            "trace": "",
+            "candidateId": "cand-pool-2",
+            "passed": false
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 4500,
+    "offsetMs": 1500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "pool-manager",
         "event": {
           "id": "tel-e5",
           "type": "agent_error",
           "timestamp": "2026-10-23T12:05:04Z",
           "message": "Verification failed",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"agent_id\": \"pool-manager\", \"passed\": false, \"trace\": \"[VERIFY] go build ./...: FAILED\\nsrc/db/pool.go:42: undefined: env.DB_MAX_IDLE\"}"
+          "agentPayload": {
+            "flowId": "flow-err-1",
+            "agentId": "pool-manager",
+            "agentIndex": 2,
+            "instruction": "Apply config to pgxpool",
+            "attempt": 2,
+            "trace": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/db/pool.go:42: undefined: env.DB_MAX_IDLE",
+            "candidateId": "cand-pool-2",
+            "passed": false
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 5000,
+    "offsetMs": 500,
     "payload": {
       "streamedGraphEvent": {
         "spaceId": "project-alpha",
@@ -123,11 +163,33 @@
             "taskId": "task-err-1",
             "task": "I am assigning 2 agents to safely refactor the database connection pool limits to handle increased load.",
             "status": 3,
-            "error": "The verification step failed because the new database connection pool configuration references an undefined environment variable 'DB_MAX_IDLE' in `pool.go`.",
-            "summary": "Database refactor failed during connection logic updates. The workspace has been rolled back to its previous safe state.",
+            "error": "[VERIFY] go build ./...: FAILED\nsrc/db/pool.go:42: undefined: env.DB_MAX_IDLE",
+            "summary": "Generated 2 candidate branches (1 passed verification, 1 failed verification).",
             "agents": [
-              { "agentId": "db-config", "passed": true, "instruction": "Update connection limits", "verificationTrace": "[SYSTEM] db_config.go updated." },
-              { "agentId": "pool-manager", "passed": false, "instruction": "Apply config to pgxpool", "verificationTrace": "[VERIFY] go build ./...: FAILED\nsrc/db/pool.go:42: undefined: env.DB_MAX_IDLE" }
+              {
+                "agentId": "db-config",
+                "candidateId": "cand-db-1",
+                "passed": true,
+                "instruction": "Update connection limits",
+                "verificationTrace": "[VERIFY] go test ./...: OK",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-db-1",
+                "files": [
+                  { "path": "src/db/config.go", "status": "modified", "additions": 4, "deletions": 1 }
+                ]
+              },
+              {
+                "agentId": "pool-manager",
+                "candidateId": "cand-pool-2",
+                "passed": false,
+                "instruction": "Apply config to pgxpool",
+                "verificationTrace": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/db/pool.go:42: undefined: env.DB_MAX_IDLE",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-pool-2",
+                "files": [
+                  { "path": "src/db/pool.go", "status": "modified", "additions": 3, "deletions": 1 }
+                ]
+              }
             ]
           }
         }
@@ -135,7 +197,7 @@
     }
   },
   {
-    "offsetMs": 5100,
+    "offsetMs": 100,
     "payload": {
       "telemetryEvent": {
         "channel": "manager",
@@ -143,9 +205,13 @@
           "id": "tel-e6",
           "type": "flow_complete",
           "timestamp": "2026-10-23T12:05:05Z",
-          "message": "",
+          "message": "Flow completed with errors",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-err-1\", \"passed\": false}"
+          "flowPayload": {
+            "flowId": "flow-err-1",
+            "taskId": "task-err-1",
+            "agentCount": 2
+          }
         }
       }
     }

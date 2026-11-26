@@ -1,6 +1,12 @@
 import { Component, input, output, computed, inject, effect, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { GraphStore, ChatConnectionService, ThinkspaceStateService, ChatItem } from '@org/llm-state-chat';
+import {
+  GraphStore,
+  ChatConnectionService,
+  ThinkspaceStateService,
+  ChatItem,
+  CandidateResolutionChatItem,
+} from '@org/llm-state-chat';
 import { GraphCanvasComponent } from '@org/llm-ui-graph';
 
 export interface LayoutNode {
@@ -20,8 +26,18 @@ export interface GraphLayoutResult {
   edges: LayoutEdge[];
 }
 
+export interface CandidateNodeBadgeView {
+  verificationLabel: string;
+  verificationClass: string;
+  resolutionLabel: string;
+  resolutionClass: string;
+  fileCount: number;
+  additions: number;
+  deletions: number;
+}
+
 export const FLOW_NODE_WIDTH = 280;
-export const FLOW_NODE_HEIGHT = 100;
+export const FLOW_NODE_HEIGHT = 116;
 
 @Component({
   selector: 'llm-flow-graph',
@@ -30,8 +46,8 @@ export const FLOW_NODE_HEIGHT = 100;
   templateUrl: './flow-graph.component.html',
   styleUrl: './flow-graph.component.scss',
   host: {
-    class: 'block w-full h-full'
-  }
+    class: 'block w-full h-full',
+  },
 })
 export class FlowGraphComponent {
   private graphStore = inject(GraphStore);
@@ -66,6 +82,7 @@ export class FlowGraphComponent {
 
   public onNodePointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
+    event.stopPropagation();
     this.pointerDownPos = { x: event.clientX, y: event.clientY };
     this.dragged = false;
   }
@@ -90,6 +107,76 @@ export class FlowGraphComponent {
     this.nodeClicked.emit(nodeData);
   }
 
+  public getNodeHeaderLabel(item: ChatItem): string {
+    if (item.type === 'candidate_resolution') {
+      const isPending =
+        item.resolutionStatus === 'pending' ||
+        (!item.resolutionStatus && Boolean(item.verificationStatus));
+      return isPending ? 'Candidate Outcome' : 'Proposal Resolution';
+    }
+    if (item.type === 'flow_execution') return 'Flow Execution';
+    if (item.type === 'candidate_proposal') return 'Candidate Proposal';
+    if (item.type === 'file_delta') return 'File Update';
+    return item.type;
+  }
+
+  public getAgentBadge(item: ChatItem): string | null {
+    return item.metadata?.['agent_id'] || null;
+  }
+
+  public getCandidateBadges(item: ChatItem): CandidateNodeBadgeView | null {
+    if (item.type !== 'candidate_resolution') {
+      return null;
+    }
+    const res = item as CandidateResolutionChatItem;
+    const files = res.files ?? [];
+    const additions = files.reduce((sum, f) => sum + (f.additions || 0), 0);
+    const deletions = files.reduce((sum, f) => sum + (f.deletions || 0), 0);
+
+    let verificationLabel = '';
+    let verificationClass = '';
+    if (res.verificationStatus === 'no_changes') {
+      verificationLabel = 'NO CHANGES';
+      verificationClass = 'bg-gray-100 text-gray-700 border-gray-200';
+    } else if (
+      res.verificationStatus === 'verified' ||
+      (res.verificationStatus !== 'verify_failed' && res.passed)
+    ) {
+      verificationLabel = 'VERIFIED';
+      verificationClass = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    } else if (res.verificationStatus === 'verify_failed' || res.passed === false) {
+      verificationLabel = 'VERIFY FAILED';
+      verificationClass = 'bg-amber-50 text-amber-800 border-amber-200';
+    }
+
+    const resStatus =
+      res.resolutionStatus ||
+      (res.verificationStatus ? 'pending' : res.accepted ? 'accepted' : 'rejected');
+
+    let resolutionLabel = 'PENDING REVIEW';
+    let resolutionClass = 'bg-slate-100 text-slate-700 border-slate-200';
+    if (resStatus === 'accepted' || res.accepted) {
+      resolutionLabel = 'MERGED';
+      resolutionClass = 'bg-blue-50 text-blue-800 border-blue-200';
+    } else if (resStatus === 'rejected') {
+      resolutionLabel = 'REJECTED';
+      resolutionClass = 'bg-red-50 text-red-700 border-red-200';
+    } else if (resStatus === 'superseded') {
+      resolutionLabel = 'SUPERSEDED';
+      resolutionClass = 'bg-gray-100 text-gray-600 border-gray-200';
+    }
+
+    return {
+      verificationLabel,
+      verificationClass,
+      resolutionLabel,
+      resolutionClass,
+      fileCount: files.length,
+      additions,
+      deletions,
+    };
+  }
+
   public layout = computed<GraphLayoutResult>(() => {
     const targetFlowId = this.flowId();
     const spaceId = this.workspace.activeSpaceId();
@@ -104,14 +191,14 @@ export class FlowGraphComponent {
     const cache = this.graphStore.nodes();
 
     const localNodes = pointers
-      .map(id => cache.get(id))
+      .map((id) => cache.get(id))
       .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
 
     if (localNodes.length === 0) {
       return { nodes: [], edges: [] };
     }
 
-    const flowNodesMap = new Map<string, ChatItem>(localNodes.map(n => [n.id, n]));
+    const flowNodesMap = new Map<string, ChatItem>(localNodes.map((n) => [n.id, n]));
 
     let added = true;
     while (added) {
@@ -137,7 +224,7 @@ export class FlowGraphComponent {
         if (node.tombstoned || flowNodesMap.has(node.id)) continue;
         const edges = node.edges || {};
         const pointsToLocal = Object.keys(edges).some(
-          k => k.startsWith('parent') && localNodes.some(ln => ln.id === edges[k])
+          (k) => k.startsWith('parent') && localNodes.some((ln) => ln.id === edges[k])
         );
         if (pointsToLocal) {
           flowNodesMap.set(node.id, node);
@@ -154,9 +241,9 @@ export class FlowGraphComponent {
     for (const node of flowNodes) {
       const edges = node.edges || {};
       const validParents = Object.keys(edges)
-        .filter(k => k.startsWith('parent'))
-        .map(k => edges[k])
-        .filter(pid => flowNodesMap.has(pid));
+        .filter((k) => k.startsWith('parent'))
+        .map((k) => edges[k])
+        .filter((pid) => flowNodesMap.has(pid));
 
       parentsMap.set(node.id, validParents);
       for (const pid of validParents) {
@@ -178,7 +265,7 @@ export class FlowGraphComponent {
       const parents = parentsMap.get(nodeId) || [];
       let depth = 0;
       if (parents.length > 0) {
-        depth = Math.max(...parents.map(pid => getDepth(pid))) + 1;
+        depth = Math.max(...parents.map((pid) => getDepth(pid))) + 1;
       }
       computing.delete(nodeId);
       depthMap.set(nodeId, depth);
@@ -211,12 +298,13 @@ export class FlowGraphComponent {
       const desired = layerNodes.map((node, index) => {
         const parents = parentsMap.get(node.id) || [];
         const parentXs = parents
-          .map(pid => xMap.get(pid))
+          .map((pid) => xMap.get(pid))
           .filter((x): x is number => x !== undefined);
 
-        const targetX = parentXs.length > 0
-          ? parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length
-          : index * STEP_X;
+        const targetX =
+          parentXs.length > 0
+            ? parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length
+            : index * STEP_X;
 
         const agentTag = node.metadata?.['agent_id'] || '';
         return { node, targetX, agentTag, index };
@@ -257,7 +345,7 @@ export class FlowGraphComponent {
         const children = childrenMap.get(onlyNode.id) || [];
         if (children.length > 1) {
           const childXs = children
-            .map(cid => xMap.get(cid))
+            .map((cid) => xMap.get(cid))
             .filter((x): x is number => x !== undefined);
 
           if (childXs.length > 1) {
@@ -272,14 +360,14 @@ export class FlowGraphComponent {
     const allXs = Array.from(xMap.values());
     const minCanvasX = allXs.length > 0 ? Math.min(...allXs) : 0;
 
-    const layoutNodes: LayoutNode[] = flowNodes.map(node => ({
+    const layoutNodes: LayoutNode[] = flowNodes.map((node) => ({
       id: node.id,
       x: (xMap.get(node.id) ?? 0) - minCanvasX,
       y: (depthMap.get(node.id) ?? 0) * (FLOW_NODE_HEIGHT + GAP_Y),
-      data: node
+      data: node,
     }));
 
-    const layoutNodeMap = new Map<string, LayoutNode>(layoutNodes.map(n => [n.id, n]));
+    const layoutNodeMap = new Map<string, LayoutNode>(layoutNodes.map((n) => [n.id, n]));
 
     const layoutEdges: LayoutEdge[] = [];
     for (const node of layoutNodes) {

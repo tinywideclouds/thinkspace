@@ -1,35 +1,110 @@
 [
   {
-    "id": "subnode-1",
+    "id": "subnode-task-1",
     "timestamp": "2026-10-23T12:00:01Z",
-    "branchId": "mock-subgraph-completed",
+    "metadata": { "agent_id": "agent-1" },
+    "message": {
+      "type": "PROMPT",
+      "text": "Extract pure projection layer into src/projection.go with unit tests."
+    }
+  },
+  {
+    "id": "subnode-model-1",
+    "timestamp": "2026-10-23T12:00:02Z",
+    "metadata": { "agent_id": "agent-1" },
+    "edges": { "parent_id": "subnode-task-1" },
+    "message": {
+      "type": "MODEL",
+      "text": "{\"thought\":\"Isolated ProjectionEngine from canvas state\",\"patches\":[{\"file\":\"src/projection.go\",\"action\":\"full_replace\"}]}"
+    }
+  },
+  {
+    "id": "subnode-outcome-1",
+    "timestamp": "2026-10-23T12:00:03Z",
+    "metadata": { "agent_id": "agent-1" },
+    "edges": { "parent_id": "subnode-model-1" },
+    "candidateResolution": {
+      "candidateId": "cand-proj-1",
+      "accepted": false,
+      "passed": true,
+      "verificationStatus": "verified",
+      "resolutionStatus": "pending",
+      "baseRef": "main",
+      "targetRef": "candidate/cand-proj-1",
+      "reason": "[VERIFY] go test ./...: OK",
+      "files": [
+        { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
+        { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+      ]
+    }
+  },
+  {
+    "id": "subnode-task-2",
+    "timestamp": "2026-10-23T12:00:01Z",
+    "metadata": { "agent_id": "agent-2" },
+    "message": {
+      "type": "PROMPT",
+      "text": "Explore generic reflection-based projection adapter."
+    }
+  },
+  {
+    "id": "subnode-model-2",
+    "timestamp": "2026-10-23T12:00:02Z",
+    "metadata": { "agent_id": "agent-2" },
+    "edges": { "parent_id": "subnode-task-2" },
+    "message": {
+      "type": "MODEL",
+      "text": "{\"thought\":\"Attempted reflection adapter\",\"patches\":[{\"file\":\"src/reflect_proj.go\",\"action\":\"full_replace\"}]}"
+    }
+  },
+  {
+    "id": "subnode-outcome-2",
+    "timestamp": "2026-10-23T12:00:04Z",
+    "metadata": { "agent_id": "agent-2" },
+    "edges": { "parent_id": "subnode-model-2" },
+    "candidateResolution": {
+      "candidateId": "cand-proj-2",
+      "accepted": false,
+      "passed": false,
+      "verificationStatus": "verify_failed",
+      "resolutionStatus": "pending",
+      "baseRef": "main",
+      "targetRef": "candidate/cand-proj-2",
+      "reason": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
+      "files": [
+        { "path": "src/reflect_proj.go", "status": "added", "additions": 5, "deletions": 0 }
+      ]
+    }
+  },
+  {
+    "id": "subnode-join",
+    "timestamp": "2026-10-23T12:00:05Z",
+    "edges": {
+      "parent_0": "subnode-outcome-1",
+      "parent_1": "subnode-outcome-2"
+    },
     "message": {
       "type": "SYSTEM",
-      "text": "Initializing architectural review..."
+      "text": "Generated 2 candidate branches (1 passed verification)."
     }
   },
   {
-    "id": "subnode-2",
-    "timestamp": "2026-10-23T12:00:02Z",
-    "branchId": "mock-subgraph-completed",
-    "edges": {
-      "parent_id": "subnode-1"
-    },
-    "message": {
-      "type": "MODEL",
-      "text": "Analyzed projection layer requirements. Generating layout."
-    }
-  },
-  {
-    "id": "subnode-3",
-    "timestamp": "2026-10-23T12:00:05Z",
-    "branchId": "mock-subgraph-completed",
-    "edges": {
-      "parent_id": "subnode-2"
-    },
-    "message": {
-      "type": "MODEL",
-      "text": "Layout applied. Canvas separated from data source."
+    "id": "subnode-res-final",
+    "timestamp": "2026-10-23T12:00:06Z",
+    "metadata": { "agent_id": "agent-1" },
+    "edges": { "parent_id": "subnode-join" },
+    "candidateResolution": {
+      "candidateId": "cand-proj-1",
+      "accepted": true,
+      "passed": true,
+      "resolutionStatus": "accepted",
+      "baseRef": "main",
+      "targetRef": "proposal-cand-proj-1",
+      "reason": "Clean separation of projection engine",
+      "files": [
+        { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
+        { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+      ]
     }
   }
 ]

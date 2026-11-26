@@ -110,20 +110,14 @@ func run(
 
 	baseRoot := filepath.Join(homeDirectory, "Documents", "thinkspace")
 	repositoryRoot := filepath.Join(baseRoot, spaceName)
-	configurationsDirectory := filepath.Join(baseRoot, "configs")
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 
 	if err := os.MkdirAll(repositoryRoot, 0755); err != nil {
 		return fmt.Errorf("creating thinkspace directory: %w", err)
 	}
-	if err := os.MkdirAll(configurationsDirectory, 0755); err != nil {
-		return fmt.Errorf("creating configurations directory: %w", err)
-	}
 	if err := os.MkdirAll(dbPath, 0755); err != nil {
 		return fmt.Errorf("creating database directory: %w", err)
 	}
-
-	config.ScaffoldDefaults(logger, configurationsDirectory)
 
 	opts := badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING)
 	graphDB, err := db.NewBadgerGraph(opts)
@@ -155,11 +149,17 @@ func run(
 	}
 
 	serviceManager := thinkspace.NewServiceManagerWithArchiver(logger, baseRoot, engineFactory, archiverFactory, graphDB)
+	serviceManager.SetInspectorFactory(func(repoRoot string) workbench.Inspector {
+		return gitwb.NewGoGitInspector(repoRoot)
+	})
+	serviceManager.SetConfigScaffolder(func(configsDir string) {
+		config.ScaffoldDefaults(logger, configsDir)
+	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
-	registry := config.NewRegistry()
-	if err := registry.LoadDirectory(configurationsDirectory); err != nil {
-		return fmt.Errorf("loading configurations: %w", err)
+	baseRegistry, err := config.NewDefaultRegistry()
+	if err != nil {
+		return fmt.Errorf("loading embedded default configurations: %w", err)
 	}
 
 	if err := serviceManager.UpdateSpaceState(spaceName, func(s *thinkspace.SpaceState) {
@@ -178,6 +178,12 @@ func run(
 	meta, isNewChat, err := resolveOrCreateChat(ctx, serviceManager, spaceName, chatName, thinkStateName)
 	if err != nil {
 		return err
+	}
+
+	registry, err := baseRegistry.ResolveForChat(baseRoot, spaceName, meta.ID)
+	if err != nil {
+		logger.Warn("Failed loading space/chat config overrides, falling back to defaults", "error", err)
+		registry = baseRegistry
 	}
 
 	var promptText string

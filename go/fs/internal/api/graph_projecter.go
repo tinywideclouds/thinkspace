@@ -9,6 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func mapFlowStatus(domainStatus flows.FlowStatus) pb.FlowStatus {
@@ -24,8 +25,25 @@ func mapFlowStatus(domainStatus flows.FlowStatus) pb.FlowStatus {
 	}
 }
 
+func mapFileChangeSummaries(refs []workbench.FileChangeRef) []*pb.FileChangeSummary {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]*pb.FileChangeSummary, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, &pb.FileChangeSummary{
+			Path:      ref.Path,
+			OldPath:   ref.OldPath,
+			Status:    ref.Status,
+			Additions: int32(ref.Additions),
+			Deletions: int32(ref.Deletions),
+		})
+	}
+	return out
+}
+
 // ProjectEvents iterates over raw generic graph nodes, extracts the strongly typed domain payloads,
-// and maps them natively into Protobuf envelopes. It applies to both Main Timelines and SubGraphs[cite: 3, 4].
+// and maps them natively into Protobuf envelopes. It applies to both Main Timelines and SubGraphs.
 func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	var pbEvents []*pb.GraphEvent
 
@@ -62,9 +80,15 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 			}
 			ev.Payload = &pb.GraphEvent_CandidateResolution{
 				CandidateResolution: &pb.CandidateResolution{
-					CandidateId: payload.CandidateID,
-					Accepted:    payload.Accepted,
-					Reason:      payload.Reason,
+					CandidateId:        payload.CandidateID,
+					Accepted:           payload.Accepted,
+					Reason:             payload.Reason,
+					Passed:             payload.Passed,
+					VerificationStatus: payload.VerificationStatus,
+					ResolutionStatus:   payload.ResolutionStatus,
+					BaseRef:            payload.BaseRef,
+					TargetRef:          payload.TargetRef,
+					Files:              mapFileChangeSummaries(payload.Files),
 				},
 			}
 		case thinkspace.EventFileUpdate:
@@ -106,10 +130,11 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 					AgentId:           a.AgentID,
 					Passed:            a.Passed,
 					Instruction:       a.Instruction,
-					RawPayload:        a.RawPayload,
 					VerificationTrace: a.VerificationTrace,
-					StateDelta:        a.StateDelta,
 					CandidateId:       a.CandidateID,
+					BaseRef:           a.BaseRef,
+					TargetRef:         a.TargetRef,
+					Files:             mapFileChangeSummaries(a.Files),
 				})
 			}
 

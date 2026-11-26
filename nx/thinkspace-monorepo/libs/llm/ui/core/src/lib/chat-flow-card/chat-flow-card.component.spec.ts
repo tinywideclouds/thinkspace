@@ -13,6 +13,7 @@ describe('ChatFlowCardComponent', () => {
     id: '1',
     type: 'flow_execution',
     timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
+    tombstoned: false,
     flowId: 'flow-123',
     taskId: 'task-123',
     task: 'I am assigning 2 agents to explore adding JWT authentication.',
@@ -20,8 +21,16 @@ describe('ChatFlowCardComponent', () => {
     error: '',
     content: 'Successfully implemented JWT authentication.',
     agents: [
-      { agentId: 'agent-1', passed: true, instruction: 'Do A', rawPayload: '', verificationTrace: '', stateDelta: '' }
-    ]
+      {
+        agentId: 'agent-1',
+        passed: true,
+        instruction: 'Do A',
+        rawPayload: '',
+        verificationTrace: '',
+        stateDelta: '',
+        files: [],
+      },
+    ],
   };
 
   beforeEach(async () => {
@@ -39,22 +48,26 @@ describe('ChatFlowCardComponent', () => {
 
   it('should display the fixed task header and durable summary', () => {
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.textContent).toContain('Task: I am assigning 2 agents to explore adding JWT authentication.');
+    expect(compiled.textContent).toContain(
+      'Task: I am assigning 2 agents to explore adding JWT authentication.'
+    );
     expect(compiled.textContent).toContain('Successfully implemented JWT authentication.');
   });
 
   it('should display the error root cause when status is FAILED and error is present', () => {
-    const errorItem = { 
-      ...mockItem, 
-      status: 'FAILED', 
-      error: 'The verification step failed because DB_MAX_IDLE is undefined.' 
+    const errorItem: FlowExecutionChatItem = {
+      ...mockItem,
+      status: 'FAILED',
+      error: 'The verification step failed because DB_MAX_IDLE is undefined.',
     };
     componentRef.setInput('item', errorItem);
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Root Cause Analysis');
-    expect(compiled.textContent).toContain('The verification step failed because DB_MAX_IDLE is undefined.');
+    expect(compiled.textContent).toContain(
+      'The verification step failed because DB_MAX_IDLE is undefined.'
+    );
   });
 
   it('should not display the error block if status is not FAILED', () => {
@@ -64,20 +77,24 @@ describe('ChatFlowCardComponent', () => {
 
   it('should emit inspect event with the full flow item on click of Inspect Details', () => {
     const emitSpy = vi.spyOn(component.inspect, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    const inspectButton = Array.from(buttons).find((b: any) => b.textContent.includes('Inspect Details')) as HTMLButtonElement;
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    const inspectButton = buttons.find((b) => b.textContent?.includes('Inspect Details'));
 
-    inspectButton.click();
+    inspectButton?.click();
 
     expect(emitSpy).toHaveBeenCalledWith(mockItem);
   });
 
   it('should emit viewGraph event with the flowId on click of View Graph', () => {
     const emitSpy = vi.spyOn(component.viewGraph, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    const viewGraphButton = Array.from(buttons).find((b: any) => b.textContent.includes('View Graph')) as HTMLButtonElement;
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    const viewGraphButton = buttons.find((b) => b.textContent?.includes('View Graph'));
 
-    viewGraphButton.click();
+    viewGraphButton?.click();
 
     expect(emitSpy).toHaveBeenCalledWith('flow-123');
   });

@@ -34,9 +34,13 @@
           "id": "tel-s1",
           "type": "flow_start",
           "timestamp": "2026-10-23T12:00:00Z",
-          "message": "",
+          "message": "Starting Flow Execution",
           "summary": "Starting JWT refactor",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"task_id\": \"task-succ-1\", \"agent_count\": 2}"
+          "flowPayload": {
+            "flowId": "flow-succ-1",
+            "taskId": "task-succ-1",
+            "agentCount": 2
+          }
         }
       }
     }
@@ -45,68 +49,104 @@
     "offsetMs": 1000,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "jwt-writer",
         "event": {
           "id": "tel-s2",
           "type": "agent_status",
           "timestamp": "2026-10-23T12:00:01Z",
           "message": "Writing token generation logic...",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"agent_id\": \"jwt-writer\", \"agent_index\": 0, \"instruction\": \"Write JWT logic\", \"status\": \"running\"}"
+          "agentPayload": {
+            "flowId": "flow-succ-1",
+            "agentId": "jwt-writer",
+            "agentIndex": 1,
+            "instruction": "Write JWT logic",
+            "attempt": 1,
+            "trace": "",
+            "candidateId": "cand-jwt-1",
+            "passed": false
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 2500,
+    "offsetMs": 1500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "jwt-writer",
         "event": {
           "id": "tel-s3",
           "type": "agent_complete",
           "timestamp": "2026-10-23T12:00:02Z",
           "message": "Token logic complete",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"agent_id\": \"jwt-writer\", \"passed\": true, \"trace\": \"[SYSTEM] Generated auth.go successfully.\"}"
+          "agentPayload": {
+            "flowId": "flow-succ-1",
+            "agentId": "jwt-writer",
+            "agentIndex": 1,
+            "instruction": "Write JWT logic",
+            "attempt": 1,
+            "trace": "[VERIFY] go test ./...: OK",
+            "candidateId": "cand-jwt-1",
+            "passed": true
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 3000,
+    "offsetMs": 500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "middleware-writer",
         "event": {
           "id": "tel-s4",
           "type": "agent_status",
           "timestamp": "2026-10-23T12:00:03Z",
           "message": "Integrating middleware...",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"agent_id\": \"middleware-writer\", \"agent_index\": 1, \"instruction\": \"Protect /api routes\", \"status\": \"running\"}"
+          "agentPayload": {
+            "flowId": "flow-succ-1",
+            "agentId": "middleware-writer",
+            "agentIndex": 2,
+            "instruction": "Protect /api routes",
+            "attempt": 1,
+            "trace": "",
+            "candidateId": "cand-mw-1",
+            "passed": false
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 4500,
+    "offsetMs": 1500,
     "payload": {
       "telemetryEvent": {
-        "channel": "agent",
+        "channel": "middleware-writer",
         "event": {
           "id": "tel-s5",
           "type": "agent_complete",
           "timestamp": "2026-10-23T12:00:04Z",
           "message": "Middleware integrated",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"agent_id\": \"middleware-writer\", \"passed\": true, \"trace\": \"[SYSTEM] Routes protected.\"}"
+          "agentPayload": {
+            "flowId": "flow-succ-1",
+            "agentId": "middleware-writer",
+            "agentIndex": 2,
+            "instruction": "Protect /api routes",
+            "attempt": 1,
+            "trace": "[VERIFY] go test ./...: OK",
+            "candidateId": "cand-mw-1",
+            "passed": true
+          }
         }
       }
     }
   },
   {
-    "offsetMs": 5000,
+    "offsetMs": 500,
     "payload": {
       "streamedGraphEvent": {
         "spaceId": "project-alpha",
@@ -124,10 +164,32 @@
             "task": "I am assigning 2 agents to explore adding JWT authentication to our existing golang service.",
             "status": 2,
             "error": "",
-            "summary": "Successfully implemented JWT authentication. The token generation logic was isolated in `auth.go`, and the middleware was seamlessly integrated into the Gin router to protect all `/api/v1` routes.",
+            "summary": "Generated 2 candidate branches (2 passed verification).",
             "agents": [
-              { "agentId": "jwt-writer", "passed": true, "instruction": "Write JWT logic", "verificationTrace": "[SYSTEM] Generated auth.go successfully." },
-              { "agentId": "middleware-writer", "passed": true, "instruction": "Protect /api routes", "verificationTrace": "[SYSTEM] Routes protected." }
+              {
+                "agentId": "jwt-writer",
+                "candidateId": "cand-jwt-1",
+                "passed": true,
+                "instruction": "Write JWT logic",
+                "verificationTrace": "[VERIFY] go test ./...: OK",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-jwt-1",
+                "files": [
+                  { "path": "src/auth.go", "status": "added", "additions": 8, "deletions": 0 }
+                ]
+              },
+              {
+                "agentId": "middleware-writer",
+                "candidateId": "cand-mw-1",
+                "passed": true,
+                "instruction": "Protect /api routes",
+                "verificationTrace": "[VERIFY] go test ./...: OK",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-mw-1",
+                "files": [
+                  { "path": "src/main.go", "status": "modified", "additions": 3, "deletions": 1 }
+                ]
+              }
             ]
           }
         }
@@ -135,7 +197,7 @@
     }
   },
   {
-    "offsetMs": 5100,
+    "offsetMs": 100,
     "payload": {
       "telemetryEvent": {
         "channel": "manager",
@@ -143,9 +205,13 @@
           "id": "tel-s6",
           "type": "flow_complete",
           "timestamp": "2026-10-23T12:00:05Z",
-          "message": "",
+          "message": "Flow completed",
           "summary": "",
-          "payloadJson": "{\"flow_id\": \"flow-succ-1\", \"passed\": true}"
+          "flowPayload": {
+            "flowId": "flow-succ-1",
+            "taskId": "task-succ-1",
+            "agentCount": 2
+          }
         }
       }
     }
@@ -157,27 +223,6 @@
         "spaceId": "project-alpha",
         "chatId": "chat-1",
         "projectionId": "main",
-        "event": {
-          "id": "yield-succ-1",
-          "timestamp": "2026-10-23T12:00:06Z",
-          "tags": [],
-          "tombstoned": false,
-          "metadata": {},
-          "message": {
-            "type": "SYSTEM",
-            "text": "Awaiting delegation strategy selection..."
-          }
-        }
-      }
-    }
-  },
-  {
-    "offsetMs": 0,
-    "payload": {
-      "streamedGraphEvent": {
-        "spaceId": "project-alpha",
-        "chatId": "chat-1",
-        "projectionId": "flow-succ-1",
         "event": {
           "id": "yield-succ-1",
           "timestamp": "2026-10-23T12:00:06Z",

@@ -58,6 +58,47 @@ func (a *BundleAssembler) Assemble(
 	activeThinkState string,
 	thinkState thinkstate.ThinkState,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.AssembleWithRegistry(ctx, chat, digestionHorizon, catalystID, activeThinkState, thinkState, a.registry)
+}
+
+func (a *BundleAssembler) AssembleWithRegistry(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", activeThinkState, thinkState, effectiveRegistry)
+}
+
+// AssembleAsNowAtCatalyst re-evaluates a historical catalyst against current live graph mutations,
+// digests, ThinkState YAML, and workbench state while bounding the timeline walk at startCursor
+// so turns generated after the catalyst are not injected ahead of it.
+func (a *BundleAssembler) AssembleAsNowAtCatalyst(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	startCursor string,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, activeThinkState, thinkState, effectiveRegistry)
+}
+
+func (a *BundleAssembler) assembleInternal(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	startCursor string,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
 	if a.graphRepo == nil {
 		if a.logger != nil {
 			a.logger.ErrorContext(ctx, "cannot assemble bundle: graph repository is nil")
@@ -70,7 +111,7 @@ func (a *BundleAssembler) Assemble(
 		focusDepth = thinkState.Config().Memory.FocusDepth
 	}
 
-	volatileEvents, primaryTags, relatedTags, err := a.gatherTimeline(ctx, chat, digestionHorizon, focusDepth)
+	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(ctx, chat, digestionHorizon, focusDepth, startCursor)
 	if err != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("gathering timeline: %w", err)
 	}
@@ -134,10 +175,10 @@ func (a *BundleAssembler) Assemble(
 		return cognition.ThinkBundle{}, graphData, nil
 	}
 
-	workbench := filepath.Join(a.workspaceRoot, chat.ProjectID, thinkspace.WorkbenchLocation)
+	wbDir := filepath.Join(a.workspaceRoot, chat.ProjectID, thinkspace.WorkbenchLocation)
 	stringMaps := make(map[string]string)
 	if thinkState.Mapbook() != nil {
-		rawMapbook, mbErr := thinkState.Mapbook().GenerateLayers(ctx, workbench)
+		rawMapbook, mbErr := thinkState.Mapbook().GenerateLayers(ctx, wbDir)
 		if mbErr != nil {
 			return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
 		}
@@ -160,8 +201,12 @@ func (a *BundleAssembler) Assemble(
 
 	rawSystemPrompt := thinkState.Config().ManagerSystemPrompt()
 	var availableSummary string
-	if a.registry != nil {
-		availableSummary = a.registry.AvailableThinkStatesSummary()
+	reg := effectiveRegistry
+	if reg == nil {
+		reg = a.registry
+	}
+	if reg != nil {
+		availableSummary = reg.AvailableThinkStatesSummary()
 	}
 
 	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState)
@@ -174,7 +219,7 @@ func (a *BundleAssembler) Assemble(
 		ActiveTags: focus.PrimaryFocus,
 	}
 
-	if err := thinkState.EnrichBundle(ctx, &bundle, focus, workbench); err != nil {
+	if err := thinkState.EnrichBundle(ctx, &bundle, focus, wbDir); err != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
 	}
 
@@ -190,11 +235,11 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	instruction string,
 	workbenchItems []cognition.WorkbenchItem,
 ) cognition.ThinkBundle {
-	workbench := filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation)
+	wbDir := filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation)
 	stringMaps := make(map[string]string)
 
 	if space != nil && space.Mapbook() != nil {
-		rawMapbook, err := space.Mapbook().GenerateLayers(ctx, workbench)
+		rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wbDir)
 		if err != nil {
 			if a.logger != nil {
 				a.logger.WarnContext(ctx, "failed to generate mapbook layers", "error", err)
@@ -236,18 +281,19 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	}
 }
 
-func (a *BundleAssembler) gatherTimeline(
+func (a *BundleAssembler) gatherTimelineFrom(
 	ctx context.Context,
 	chatObj *thinkgraph.ChatAddress,
 	digestionHorizon uuid.UUID,
 	focusDepth int,
+	startCursor string,
 ) ([]thinkgraph.Node, map[string]bool, map[string]bool, error) {
 	traversalEngine := thinkgraph.NewTraversalEngine(a.graphRepo)
 	var volatileEvents []thinkgraph.Node
 	primaryTags := make(map[string]bool)
 	relatedTags := make(map[string]bool)
 
-	err := traversalEngine.WalkTimelineReverse(ctx, chatObj, func(node thinkgraph.Node) bool {
+	err := traversalEngine.WalkTimelineReverseFrom(ctx, chatObj, startCursor, func(node thinkgraph.Node) bool {
 		if node.ID == digestionHorizon {
 			return false
 		}

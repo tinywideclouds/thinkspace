@@ -6,8 +6,8 @@ import {
   reconstructOldLines,
 } from './change-ranges';
 
-describe('change-ranges realistic workbench scenarios', () => {
-  it('highlights changed sections in the new file view while preserving candidate metadata', () => {
+describe('change-ranges workbench scenarios', () => {
+  it('highlights changed sections in the new file view and forwards optional caller metadata', () => {
     const blocks: ChangeBlock[] = [
       {
         kind: 'replaced',
@@ -30,9 +30,8 @@ describe('change-ranges realistic workbench scenarios', () => {
     ];
 
     const newViewRanges = blocksToNewLineRanges(blocks, {
-      candidateId: 'cand-graph-19',
-      agentId: 'agent-state-refactor',
-      accepted: true,
+      label: 'rev-19',
+      sourceRef: 'feature/split-view',
     });
 
     expect(newViewRanges).toEqual([
@@ -40,17 +39,15 @@ describe('change-ranges realistic workbench scenarios', () => {
         startLine: 12,
         endLine: 14,
         kind: 'replaced',
-        candidateId: 'cand-graph-19',
-        agentId: 'agent-state-refactor',
-        accepted: true,
+        label: 'rev-19',
+        sourceRef: 'feature/split-view',
       },
       {
         startLine: 18,
         endLine: 21,
         kind: 'added',
-        candidateId: 'cand-graph-19',
-        agentId: 'agent-state-refactor',
-        accepted: true,
+        label: 'rev-19',
+        sourceRef: 'feature/split-view',
       },
     ]);
   });
@@ -94,9 +91,9 @@ describe('change-ranges realistic workbench scenarios', () => {
       '}',
     ]);
 
-    expect(blocksToOldLineRanges(blocks, { candidateId: 'cand-rejected', accepted: false })).toEqual([
-      { startLine: 2, endLine: 2, kind: 'replaced', candidateId: 'cand-rejected', accepted: false },
-      { startLine: 4, endLine: 4, kind: 'added', candidateId: 'cand-rejected', accepted: false },
+    expect(blocksToOldLineRanges(blocks)).toEqual([
+      { startLine: 2, endLine: 2, kind: 'replaced' },
+      { startLine: 4, endLine: 4, kind: 'added' },
     ]);
   });
 });

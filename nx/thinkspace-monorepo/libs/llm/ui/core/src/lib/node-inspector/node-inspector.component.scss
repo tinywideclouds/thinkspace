@@ -1,10 +1,10 @@
 .node-inspector-panel {
-  animation: nodeInspectorSlideIn 0.2s ease-out;
+  animation: nodeInspectorSlideInLeft 0.18s ease-out;
 }
 
-@keyframes nodeInspectorSlideIn {
+@keyframes nodeInspectorSlideInLeft {
   from {
-    transform: translateX(100%);
+    transform: translateX(-100%);
   }
   to {
     transform: translateX(0);

@@ -1,22 +1,26 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { FlowStore } from './flow.store';
 import { GraphStore } from './graph.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
+import { WorkbenchService } from './workbench.service';
 import { ChatItem } from './chat.models';
-import { describe, beforeEach, it, expect } from 'vitest';
+import { describe, beforeEach, afterEach, it, expect } from 'vitest';
 
 describe('FlowStore', () => {
   let store: FlowStore;
   let graphStore: GraphStore;
+  let workbench: WorkbenchService;
+  let httpMock: HttpTestingController;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
         FlowStore,
         GraphStore,
+        WorkbenchService,
         provideHttpClient(),
         provideHttpClientTesting(),
         {
@@ -30,6 +34,12 @@ describe('FlowStore', () => {
     });
     store = TestBed.inject(FlowStore);
     graphStore = TestBed.inject(GraphStore);
+    workbench = TestBed.inject(WorkbenchService);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
   });
 
   it('should process telemetry events and update flow and agent states across channels', () => {
@@ -69,7 +79,9 @@ describe('FlowStore', () => {
     });
 
     expect(store.flowStates().get('f1')?.agents.has('agent-1')).toBe(true);
-    expect(store.flowStates().get('f1')?.agents.get('agent-1')?.status).toBe('Executing instructions...');
+    expect(store.flowStates().get('f1')?.agents.get('agent-1')?.status).toBe(
+      'Executing instructions...'
+    );
 
     store.processTelemetry({
       type: 'telemetry_event',
@@ -110,70 +122,87 @@ describe('FlowStore', () => {
     expect(store.flowStates().get('f1')?.status).toBe('completed');
   });
 
-  it('should compute inspectedSubGraphItems and inspectedFileChanges for the active subgraph', () => {
+  it('should project lean pointer manifests first and reactively upgrade blocks once WorkbenchService materializes the diff', async () => {
     const coord = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-abc' };
-    const flowItem = {
-      id: 'exec-1',
-      type: 'flow_execution',
-      timestamp: Temporal.Now.instant(),
-      tombstoned: false,
-      content: 'Flow',
-      flowId: 'flow-abc',
-      taskId: 't1',
-      task: 'Refactor auth',
-      status: 'COMPLETED',
-      error: '',
-      agents: [
-        {
-          agentId: 'agent-1',
-          candidateId: 'cand-1',
-          passed: true,
-          instruction: 'Refactor',
-          rawPayload: '',
-          verificationTrace: 'Verified auth tests',
-          stateDelta: '--- a/src/auth.go\n+++ b/src/auth.go\n@@ -1 +1,2 @@\n package auth\n+func Verify() {}',
-        },
-      ],
-    } as ChatItem;
-    const resItem = {
-      id: 'res-1',
+    const outcomeItem: ChatItem = {
+      id: 'out-1',
       type: 'candidate_resolution',
       timestamp: Temporal.Now.instant(),
       tombstoned: false,
-      content: 'ACCEPTED',
+      metadata: { agent_id: 'agent-1' },
+      content: 'Candidate verified (1 file changed)',
       candidateId: 'cand-1',
-      accepted: true,
-      reason: 'LGTM',
-    } as ChatItem;
+      accepted: false,
+      passed: true,
+      verificationStatus: 'verified',
+      resolutionStatus: 'pending',
+      baseRef: 'main',
+      targetRef: 'candidate/cand-1',
+      reason: 'Verified auth tests',
+      files: [{ path: 'src/auth.go', status: 'added', additions: 2, deletions: 0 }],
+    };
 
-    graphStore.upsert([flowItem, resItem]);
-    graphStore.resetProjection(coord, ['exec-1', 'res-1']);
-
+    graphStore.upsert([outcomeItem]);
+    graphStore.resetProjection(coord, ['out-1']);
     store.inspectedGraphId.set('flow-abc');
-    expect(store.inspectedSubGraphItems()).toEqual([flowItem, resItem]);
+
+    // Before lazy diff fetch: pointer manifest renders immediately with empty blocks and hydrated=false
     expect(store.inspectedFileChanges()).toEqual([
       {
         path: 'src/auth.go',
         oldPath: undefined,
         status: 'added',
-        additions: 1,
+        additions: 2,
         deletions: 0,
+        blocks: [],
         candidateId: 'cand-1',
         agentId: 'agent-1',
         passed: true,
-        accepted: true,
+        verificationStatus: 'verified',
+        resolutionStatus: 'pending',
+        accepted: false,
+        baseRef: 'main',
+        targetRef: 'candidate/cand-1',
         traceSummary: 'Verified auth tests',
-        blocks: [
-          {
-            kind: 'added',
-            oldStart: 2,
-            oldCount: 0,
-            newStart: 2,
-            newCount: 1,
-            oldLines: undefined,
-            newLines: ['func Verify() {}'],
-          },
-        ],
+        hydrated: false,
+      },
+    ]);
+
+    // Trigger lazy diff materialization via WorkbenchService
+    const diffPromise = workbench.materializeCandidateDiff('cand-1', 'main');
+    const req = httpMock.expectOne(
+      (r) =>
+        r.url === '/api/spaces/golang/workbench/diff' &&
+        r.params.get('candidate_id') === 'cand-1'
+    );
+    req.flush({
+      candidate_id: 'cand-1',
+      base_branch: 'main',
+      diff: [
+        'diff --git a/src/auth.go b/src/auth.go',
+        'new file mode 100644',
+        '--- /dev/null',
+        '+++ b/src/auth.go',
+        '@@ -0,0 +1,2 @@',
+        '+package auth',
+        '+func Verify() {}',
+      ].join('\n'),
+    });
+    await diffPromise;
+
+    // Signal automatically upgrades to hydrated=true with parsed ChangeBlocks
+    const hydratedChanges = store.inspectedFileChanges();
+    expect(hydratedChanges).toHaveLength(1);
+    expect(hydratedChanges[0].hydrated).toBe(true);
+    expect(hydratedChanges[0].blocks).toEqual([
+      {
+        kind: 'added',
+        oldStart: 1,
+        oldCount: 0,
+        newStart: 1,
+        newCount: 2,
+        oldLines: undefined,
+        newLines: ['package auth', 'func Verify() {}'],
       },
     ]);
 

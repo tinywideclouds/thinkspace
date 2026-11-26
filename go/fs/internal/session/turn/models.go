@@ -6,12 +6,14 @@ import (
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type ContextStage int
@@ -102,13 +104,40 @@ type RunnerFactory func(
 	diamond *topology.DiamondObserver,
 ) *flows.FlowRunner
 
+// resolveEffectiveRegistry overlays <spaceID>/chats/configs/ and optional <spaceID>/chats/<chatID>/configs/
+// onto base so mid-chat YAML edits take effect immediately without restarting the process.
+func resolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, addr *thinkgraph.ChatAddress) *config.Registry {
+	if base == nil || svc == nil || addr == nil {
+		return base
+	}
+	resolved, err := base.ResolveForChat(svc.WorkspaceRoot(), addr.ProjectID, addr.ChatID)
+	if err != nil || resolved == nil {
+		return base
+	}
+	return resolved
+}
+
+// leanAgentRecords strips heavy transient payloads (StateDelta and RawPayload) before persisting
+// AgentRecord manifests onto graph nodes or ledger mutations while retaining VCS pointer metadata.
 func leanAgentRecords(records []flows.AgentRecord) []flows.AgentRecord {
+	if records == nil {
+		return nil
+	}
 	lean := make([]flows.AgentRecord, len(records))
 	for i, r := range records {
+		var filesCopy []workbench.FileChangeRef
+		if len(r.Files) > 0 {
+			filesCopy = append([]workbench.FileChangeRef(nil), r.Files...)
+		}
 		lean[i] = flows.AgentRecord{
-			AgentID:     r.AgentID,
-			Passed:      r.Passed,
-			Instruction: r.Instruction,
+			AgentID:           r.AgentID,
+			CandidateID:       r.CandidateID,
+			Passed:            r.Passed,
+			Instruction:       r.Instruction,
+			VerificationTrace: r.VerificationTrace,
+			BaseRef:           r.BaseRef,
+			TargetRef:         r.TargetRef,
+			Files:             filesCopy,
 		}
 	}
 	return lean

@@ -3,12 +3,14 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
@@ -44,6 +46,33 @@ func (i *wbTestInspector) ReadFileAtRef(ctx context.Context, baseBranch string, 
 		}
 	}
 	return nil, os.ErrNotExist
+}
+
+type wbTestVersioner struct {
+	diffsByCand map[string]string
+}
+
+func (v *wbTestVersioner) InitWorkbench(ctx context.Context, baseBranch string) error { return nil }
+func (v *wbTestVersioner) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
+	return "snap-sha", nil
+}
+func (v *wbTestVersioner) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
+	return nil, nil
+}
+func (v *wbTestVersioner) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
+	return nil
+}
+func (v *wbTestVersioner) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
+	if d, ok := v.diffsByCand[candidateID]; ok {
+		return d, nil
+	}
+	return "", errors.New("candidate not found")
+}
+func (v *wbTestVersioner) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	return nil
+}
+func (v *wbTestVersioner) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
+	return nil
 }
 
 func setupWorkbenchAPI(t *testing.T) (*http.ServeMux, string) {
@@ -89,7 +118,20 @@ func setupWorkbenchAPI(t *testing.T) (*http.ServeMux, string) {
 		},
 	}
 
-	manager := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, nil)
+	ver := &wbTestVersioner{
+		diffsByCand: map[string]string{
+			"cand-10": strings.Join([]string{
+				"diff --git a/src/app.go b/src/app.go",
+				"--- a/src/app.go",
+				"+++ b/src/app.go",
+				"@@ -1,1 +1,2 @@",
+				" package main",
+				"+// candidate 10",
+			}, "\n"),
+		},
+	}
+
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return ver }, nil)
 	manager.SetInspectorFactory(func(string) workbench.Inspector { return insp })
 
 	wbAPI := api.NewWorkbenchAPI(manager)
@@ -99,7 +141,7 @@ func setupWorkbenchAPI(t *testing.T) (*http.ServeMux, string) {
 	return mux, spaceID
 }
 
-func TestWorkbenchAPI_StatusTreeAndFile(t *testing.T) {
+func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	mux, spaceID := setupWorkbenchAPI(t)
 
 	statusReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/workbench/status", nil)
@@ -149,7 +191,32 @@ func TestWorkbenchAPI_StatusTreeAndFile(t *testing.T) {
 		t.Fatalf("unexpected file preview: %+v", preview)
 	}
 
-	// Archived proposal tag remains inspectable after branch cleanup
+	diffURL := "/api/spaces/" + spaceID + "/workbench/diff?candidate_id=" + url.QueryEscape("candidate/cand-10")
+	diffReq := httptest.NewRequest(http.MethodGet, diffURL, nil)
+	diffRR := httptest.NewRecorder()
+	mux.ServeHTTP(diffRR, diffReq)
+	if diffRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 for diff, got %d (%s)", diffRR.Code, diffRR.Body.String())
+	}
+
+	var diffResp api.CandidateDiffResponse
+	if err := json.NewDecoder(diffRR.Body).Decode(&diffResp); err != nil {
+		t.Fatalf("decode diff response failed: %v", err)
+	}
+	if diffResp.BaseBranch != "main" || !strings.Contains(diffResp.Diff, "+// candidate 10") {
+		t.Fatalf("unexpected diff response: %+v", diffResp)
+	}
+	if len(diffResp.Files) != 1 || diffResp.Files[0].Path != "src/app.go" || diffResp.Files[0].Additions != 1 {
+		t.Fatalf("unexpected diff files summary: %+v", diffResp.Files)
+	}
+
+	missingDiffReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/workbench/diff", nil)
+	missingDiffRR := httptest.NewRecorder()
+	mux.ServeHTTP(missingDiffRR, missingDiffReq)
+	if missingDiffRR.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when candidate_id is missing, got %d", missingDiffRR.Code)
+	}
+
 	archivedURL := "/api/spaces/" + spaceID + "/workbench/file?ref=" + url.QueryEscape("proposal-cand-archived") + "&path=" + url.QueryEscape("src/archived.go")
 	archivedReq := httptest.NewRequest(http.MethodGet, archivedURL, nil)
 	archivedRR := httptest.NewRecorder()

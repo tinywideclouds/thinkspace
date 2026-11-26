@@ -69,7 +69,7 @@ export class ChatConnectionService {
       complete: () => {
         this.flow.appendSystemLog('INFO', 'Connection closed.');
         this.connected.set(false);
-      }
+      },
     });
     this.connected.set(true);
   }
@@ -104,12 +104,7 @@ export class ChatConnectionService {
 
     this.timeline.isLoadingHistory.set(true);
     this.transport.send(
-      LlmFacade.createLoadHistory(
-        spaceId,
-        chatId,
-        '',
-        this.uiSettings.pagination().size
-      )
+      LlmFacade.createLoadHistory(spaceId, chatId, '', this.uiSettings.pagination().size)
     );
   }
 
@@ -120,12 +115,14 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     this.timeline.isLoadingHistory.set(true);
-    this.transport.send(LlmFacade.createLoadHistory(
-      spaceId,
-      chatId,
-      this.timeline.nextCursor(),
-      this.uiSettings.pagination().size
-    ));
+    this.transport.send(
+      LlmFacade.createLoadHistory(
+        spaceId,
+        chatId,
+        this.timeline.nextCursor(),
+        this.uiSettings.pagination().size
+      )
+    );
   }
 
   public loadSubGraph(graphId: string): void {
@@ -243,6 +240,12 @@ export class ChatConnectionService {
           candidateId: ev.candidateId,
           accepted: ev.accepted,
           reason: ev.reason,
+          passed: ev.passed,
+          verificationStatus: ev.verificationStatus,
+          resolutionStatus: ev.resolutionStatus,
+          baseRef: ev.baseRef,
+          targetRef: ev.targetRef,
+          files: ev.files,
         };
 
       case 'flow_execution':
@@ -263,14 +266,18 @@ export class ChatConnectionService {
   private routeIncomingEvent(event: AppEvent): void {
     switch (event.type) {
       case 'sync_history':
-        this.graphStore.upsert(event.recentEvents.map(e => this.mapGraphEventToChatItem(e)));
+        this.graphStore.upsert(event.recentEvents.map((e) => this.mapGraphEventToChatItem(e)));
 
         if (event.coordinate) {
-          const historyIds = event.recentEvents.map(e => e.id);
+          const historyIds = event.recentEvents.map((e) => e.id);
           this.graphStore.resetProjection(event.coordinate, historyIds);
 
           if (this.timeline.isActiveView(event.coordinate)) {
-            this.timeline.setHistoryMetadata(event.nextCursor, event.hasMore, event.coordinate.projectionId);
+            this.timeline.setHistoryMetadata(
+              event.nextCursor,
+              event.hasMore,
+              event.coordinate.projectionId
+            );
             this.cognitive.activeFocus.set(event.focus);
             this.cognitive.activeDigests.set(event.digests);
           }
@@ -279,10 +286,10 @@ export class ChatConnectionService {
         break;
 
       case 'sync_subgraph':
-        this.graphStore.upsert(event.events.map(e => this.mapGraphEventToChatItem(e)));
+        this.graphStore.upsert(event.events.map((e) => this.mapGraphEventToChatItem(e)));
 
         if (event.coordinate) {
-          const subGraphIds = event.events.map(e => e.id);
+          const subGraphIds = event.events.map((e) => e.id);
           this.graphStore.resetProjection(event.coordinate, subGraphIds);
         }
         break;
@@ -306,8 +313,8 @@ export class ChatConnectionService {
         this.cognitive.activeWorkbench.set(event.context.fileContexts);
         if (this.cognitive.autoApproveContext()) {
           const filePaths = event.context.fileContexts
-            .filter(f => f.level === 'injected')
-            .map(f => f.path);
+            .filter((f) => f.level === 'injected')
+            .map((f) => f.path);
           const historyIndices = event.context.recentHistory.map((_, i) => i);
           this.submitContextApproval(true, filePaths, historyIndices);
         } else {
@@ -317,14 +324,14 @@ export class ChatConnectionService {
       }
 
       case 'chat_stream':
-        this.graphStore.nodes.update(map => {
+        this.graphStore.nodes.update((map) => {
           const next = new Map(map);
           const node = next.get(event.nodeId);
 
           if (node) {
             next.set(event.nodeId, {
               ...node,
-              content: (node.content || '') + event.text
+              content: (node.content || '') + event.text,
             });
           }
           return next;
@@ -344,7 +351,7 @@ export class ChatConnectionService {
       case 'request_transition':
         this.cognitive.pendingTransition.set({
           targetThinkState: event.targetThinkState,
-          reasoning: event.reasoning
+          reasoning: event.reasoning,
         });
         break;
     }

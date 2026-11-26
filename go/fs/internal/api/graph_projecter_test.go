@@ -11,6 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func TestProjectGraph(t *testing.T) {
@@ -34,7 +35,7 @@ func TestProjectGraph(t *testing.T) {
 				ID:        ev2,
 				Timestamp: time.Now(),
 				Type:      thinkspace.EventCandidateResolution,
-				Data:      []byte(`{"candidate_id":"c-123","accepted":true,"reason":"looks good"}`),
+				Data:      []byte(`{"candidate_id":"c-123","passed":true,"verification_status":"verified","resolution_status":"pending","accepted":false,"base_ref":"main","target_ref":"candidate/c-123","files":[{"path":"src/auth.go","status":"added","additions":14,"deletions":0}],"reason":"all tests passed"}`),
 			},
 		},
 		{
@@ -44,7 +45,7 @@ func TestProjectGraph(t *testing.T) {
 				Type:      flows.EventFlowLifecycle,
 				Data:      []byte(`{"flow_id":"` + ev3.String() + `","task_id":"task-123","task_prompt":"Architect backend"}`),
 			},
-			MaterializedState: []byte(`{"status":1,"agents":[{"agent_id":"ag-1","candidate_id":"c-123","instruction":"Write tests"}]}`),
+			MaterializedState: []byte(`{"status":1,"agents":[{"agent_id":"ag-1","candidate_id":"c-123","instruction":"Write tests","base_ref":"main","target_ref":"candidate/c-123","files":[{"path":"src/auth.go","status":"added","additions":14,"deletions":0}]}]}`),
 		},
 		{
 			Event: thinkgraph.Event{
@@ -76,8 +77,18 @@ func TestProjectGraph(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected second event to map to CandidateResolution payload")
 	}
-	if resPayload.CandidateResolution.CandidateId != "c-123" {
-		t.Errorf("expected candidate_id 'c-123', got %s", resPayload.CandidateResolution.CandidateId)
+	cr := resPayload.CandidateResolution
+	if cr.CandidateId != "c-123" ||
+		!cr.Passed ||
+		cr.VerificationStatus != "verified" ||
+		cr.ResolutionStatus != "pending" ||
+		cr.Accepted ||
+		cr.BaseRef != "main" ||
+		cr.TargetRef != "candidate/c-123" ||
+		len(cr.Files) != 1 ||
+		cr.Files[0].Path != "src/auth.go" ||
+		cr.Files[0].Additions != 14 {
+		t.Errorf("unexpected CandidateResolution pointer manifest: %+v", cr)
 	}
 
 	flowPayload, ok := pbEvents[2].Payload.(*pb.GraphEvent_FlowExecution)
@@ -93,8 +104,9 @@ func TestProjectGraph(t *testing.T) {
 	if len(flowPayload.FlowExecution.Agents) != 1 {
 		t.Fatalf("expected 1 agent, got %d", len(flowPayload.FlowExecution.Agents))
 	}
-	if flowPayload.FlowExecution.Agents[0].CandidateId != "c-123" {
-		t.Errorf("expected agent candidate_id 'c-123', got %q", flowPayload.FlowExecution.Agents[0].CandidateId)
+	ag := flowPayload.FlowExecution.Agents[0]
+	if ag.CandidateId != "c-123" || ag.BaseRef != "main" || ag.TargetRef != "candidate/c-123" || len(ag.Files) != 1 {
+		t.Errorf("expected agent pointer manifest preserved, got %+v", ag)
 	}
 
 	deltaPayload, ok := pbEvents[3].Payload.(*pb.GraphEvent_FileDelta)
@@ -106,7 +118,7 @@ func TestProjectGraph(t *testing.T) {
 	}
 }
 
-func TestProjectGraph_CompletedSubGraphPreservesAgentAndResolutionState(t *testing.T) {
+func TestProjectGraph_CompletedSubGraphPreservesAgentPointerManifestAndOmitsRawDiff(t *testing.T) {
 	flowID := uuid.NewV7()
 	taskID := uuid.NewV7()
 	resID := uuid.NewV7()
@@ -121,7 +133,12 @@ func TestProjectGraph_CompletedSubGraphPreservesAgentAndResolutionState(t *testi
 				Passed:            true,
 				Instruction:       "Add bearer auth middleware",
 				VerificationTrace: "go test ./...",
-				StateDelta:        "diff --git a/auth.go b/auth.go",
+				StateDelta:        "diff --git a/auth.go b/auth.go\n+secret raw diff",
+				BaseRef:           "main",
+				TargetRef:         "candidate/cand-auth-1",
+				Files: []workbench.FileChangeRef{
+					{Path: "auth.go", Status: "modified", Additions: 12, Deletions: 2},
+				},
 			},
 		},
 	}
@@ -158,7 +175,7 @@ func TestProjectGraph_CompletedSubGraphPreservesAgentAndResolutionState(t *testi
 				Content:   "Proposal ACCEPTED. Reason: merged",
 				Metadata:  map[string]string{"agent_id": "agent-1"},
 				Edges:     map[string]string{"parent_id": taskID.String()},
-				Data:      []byte(`{"candidate_id":"cand-auth-1","accepted":true,"reason":"merged"}`),
+				Data:      []byte(`{"candidate_id":"cand-auth-1","resolution_status":"accepted","accepted":true,"base_ref":"main","target_ref":"proposal-cand-auth-1","reason":"merged"}`),
 			},
 		},
 	}
@@ -179,15 +196,21 @@ func TestProjectGraph_CompletedSubGraphPreservesAgentAndResolutionState(t *testi
 		t.Fatalf("expected 1 agent record, got %d", len(flowEv.FlowExecution.Agents))
 	}
 	agent := flowEv.FlowExecution.Agents[0]
-	if agent.CandidateId != "cand-auth-1" || !agent.Passed || agent.StateDelta == "" || agent.VerificationTrace != "go test ./..." {
-		t.Errorf("expected full completed agent record preserved, got %+v", agent)
+	if agent.CandidateId != "cand-auth-1" || !agent.Passed || agent.VerificationTrace != "go test ./..." {
+		t.Errorf("expected completed agent metadata preserved, got %+v", agent)
+	}
+	if agent.StateDelta != "" {
+		t.Errorf("expected outbound projection not to emit raw StateDelta, got %q", agent.StateDelta)
+	}
+	if len(agent.Files) != 1 || agent.Files[0].Path != "auth.go" || agent.Files[0].Additions != 12 {
+		t.Errorf("expected agent Files pointer manifest on projected record, got %+v", agent.Files)
 	}
 
 	resEv, ok := projected[2].Payload.(*pb.GraphEvent_CandidateResolution)
 	if !ok {
 		t.Fatalf("expected CandidateResolution payload on resolution node")
 	}
-	if resEv.CandidateResolution.CandidateId != "cand-auth-1" || !resEv.CandidateResolution.Accepted {
+	if resEv.CandidateResolution.CandidateId != "cand-auth-1" || !resEv.CandidateResolution.Accepted || resEv.CandidateResolution.ResolutionStatus != "accepted" {
 		t.Errorf("unexpected resolution payload: %+v", resEv.CandidateResolution)
 	}
 }

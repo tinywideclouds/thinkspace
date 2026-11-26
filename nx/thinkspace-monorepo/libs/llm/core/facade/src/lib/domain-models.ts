@@ -45,12 +45,41 @@ export interface CandidateProposalGraphEvent extends BaseGraphEvent {
   diffSnippet: string;
 }
 
+export type CandidateVerificationStatus =
+  | ''
+  | 'verified'
+  | 'verify_failed'
+  | 'no_changes'
+  | string;
+
+export type CandidateResolutionStatus =
+  | ''
+  | 'pending'
+  | 'accepted'
+  | 'rejected'
+  | 'superseded'
+  | string;
+
+export interface FileChangeSummary {
+  path: string;
+  oldPath?: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | string;
+  additions: number;
+  deletions: number;
+}
+
 export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   type: 'candidate_resolution';
   content: string;
   candidateId: string;
   accepted: boolean;
   reason: string;
+  passed: boolean;
+  verificationStatus: CandidateVerificationStatus;
+  resolutionStatus: CandidateResolutionStatus;
+  baseRef?: string;
+  targetRef?: string;
+  files: FileChangeSummary[];
 }
 
 export interface AgentRecord {
@@ -61,6 +90,9 @@ export interface AgentRecord {
   rawPayload: string;
   verificationTrace: string;
   stateDelta: string;
+  baseRef?: string;
+  targetRef?: string;
+  files: FileChangeSummary[];
 }
 
 export interface FlowExecutionGraphEvent extends BaseGraphEvent {

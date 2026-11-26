@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"uuid"
@@ -15,6 +16,20 @@ import (
 )
 
 var _ flows.TopologyObserver = (*DiamondObserver)(nil)
+
+// CandidateOutcomeParams describes the verification outcome and lightweight VCS file pointers
+// for a candidate branch produced by a worker or synthesis sub-agent.
+type CandidateOutcomeParams struct {
+	AgentID      string
+	ParentNodeID uuid.UUID
+	CandidateID  string
+	PatchApplied bool
+	Passed       bool
+	BaseRef      string
+	TargetRef    string
+	Files        []thinkspace.FileChangeRef
+	Reason       string
+}
 
 // DiamondObserver encapsulates the Diamond DAG graph topology across a parent SubGraph (e.g., main)
 // and an isolated flow or epic SubGraph (flow-<uuid> / epic-<uuid>), owning all cross-subgraph
@@ -279,7 +294,104 @@ func (d *DiamondObserver) PromptManualReview(
 	return nil
 }
 
-// RecordCandidateResolution appends an EventCandidateResolution node onto the flow SubGraph.
+func firstSummaryLine(raw string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			if len(trimmed) > 140 {
+				return trimmed[:140] + "..."
+			}
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// RecordCandidateOutcome appends an EventCandidateResolution node representing a sub-agent's
+// verification outcome (verified, verify_failed, or no_changes) with lightweight VCS file pointers,
+// leaving ResolutionStatus as "pending" and Accepted as false until user/flow resolution.
+func (d *DiamondObserver) RecordCandidateOutcome(
+	ctx context.Context,
+	params CandidateOutcomeParams,
+	streamer GraphStreamer,
+) (uuid.UUID, error) {
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(params.CandidateID), "candidate/")
+	baseRef := strings.TrimSpace(params.BaseRef)
+	if baseRef == "" {
+		baseRef = "main"
+	}
+
+	targetRef := strings.TrimSpace(params.TargetRef)
+	hasChanges := params.PatchApplied || len(params.Files) > 0
+	if targetRef == "" && hasChanges && trimmedID != "" {
+		targetRef = "candidate/" + trimmedID
+	}
+
+	var verStatus string
+	var headline string
+	switch {
+	case !hasChanges && params.Passed:
+		verStatus = thinkspace.VerificationNoChanges
+		headline = "Candidate completed (no file changes)"
+	case !hasChanges && !params.Passed:
+		verStatus = thinkspace.VerificationFailed
+		headline = "Candidate failed before modifying files"
+	case params.Passed:
+		verStatus = thinkspace.VerificationVerified
+		if len(params.Files) > 0 {
+			headline = fmt.Sprintf("Candidate verified (%d file(s) changed)", len(params.Files))
+		} else {
+			headline = "Candidate verified"
+		}
+	default:
+		verStatus = thinkspace.VerificationFailed
+		if len(params.Files) > 0 {
+			headline = fmt.Sprintf("Candidate verification failed (%d file(s) changed)", len(params.Files))
+		} else {
+			headline = "Candidate verification failed"
+		}
+	}
+
+	content := headline
+	if summaryLine := firstSummaryLine(params.Reason); summaryLine != "" && !params.Passed {
+		content = fmt.Sprintf("%s: %s", headline, summaryLine)
+	}
+
+	resEvent := thinkgraph.NewEvent(thinkspace.EventCandidateResolution, content)
+	if params.AgentID != "" {
+		resEvent.Metadata["agent_id"] = params.AgentID
+	}
+	if resEvent.Edges == nil {
+		resEvent.Edges = make(map[string]string)
+	}
+	if params.ParentNodeID != uuid.Nil() {
+		resEvent.Edges["parent_id"] = params.ParentNodeID.String()
+	}
+
+	resPayload := thinkspace.CandidateResolution{
+		CandidateID:        trimmedID,
+		Passed:             params.Passed,
+		VerificationStatus: verStatus,
+		ResolutionStatus:   thinkspace.ResolutionPending,
+		Accepted:           false,
+		BaseRef:            baseRef,
+		TargetRef:          targetRef,
+		Files:              params.Files,
+		Reason:             params.Reason,
+	}
+	resBytes, err := json.Marshal(resPayload)
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("marshaling candidate outcome payload: %w", err)
+	}
+	resEvent.Data = resBytes
+
+	if err := d.broadcaster.AppendAndStream(ctx, d.flowAddress, resEvent, d.defaultStreamer(streamer)); err != nil {
+		return uuid.Nil(), fmt.Errorf("appending candidate outcome event: %w", err)
+	}
+	return resEvent.ID, nil
+}
+
+// RecordCandidateResolution appends an EventCandidateResolution node onto the flow SubGraph
+// when a candidate proposal is explicitly accepted or rejected.
 func (d *DiamondObserver) RecordCandidateResolution(
 	ctx context.Context,
 	agentID string,
@@ -289,11 +401,20 @@ func (d *DiamondObserver) RecordCandidateResolution(
 	reason string,
 	streamer GraphStreamer,
 ) (uuid.UUID, error) {
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
 	statusStr := "REJECTED"
+	resStatus := thinkspace.ResolutionRejected
 	if accepted {
 		statusStr = "ACCEPTED"
+		resStatus = thinkspace.ResolutionAccepted
 	}
-	resEvent := thinkgraph.NewEvent(thinkspace.EventCandidateResolution, fmt.Sprintf("Proposal %s. Reason: %s", statusStr, reason))
+
+	content := fmt.Sprintf("Proposal %s.", statusStr)
+	if trimmedReason := strings.TrimSpace(reason); trimmedReason != "" {
+		content = fmt.Sprintf("Proposal %s. Reason: %s", statusStr, trimmedReason)
+	}
+
+	resEvent := thinkgraph.NewEvent(thinkspace.EventCandidateResolution, content)
 	if agentID != "" {
 		resEvent.Metadata["agent_id"] = agentID
 	}
@@ -304,10 +425,17 @@ func (d *DiamondObserver) RecordCandidateResolution(
 		resEvent.Edges["parent_id"] = parentNodeID.String()
 	}
 
+	targetRef := ""
+	if trimmedID != "" {
+		targetRef = "proposal-" + trimmedID
+	}
+
 	resPayload := thinkspace.CandidateResolution{
-		CandidateID: candidateID,
-		Accepted:    accepted,
-		Reason:      reason,
+		CandidateID:      trimmedID,
+		ResolutionStatus: resStatus,
+		Accepted:         accepted,
+		TargetRef:        targetRef,
+		Reason:           reason,
 	}
 	resBytes, err := json.Marshal(resPayload)
 	if err != nil {

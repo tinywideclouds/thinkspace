@@ -51,10 +51,24 @@ message CandidateProposal {
   string diff_snippet = 4;
 }
 
+message FileChangeSummary {
+  string path = 1;
+  string old_path = 2;
+  string status = 3;
+  int32 additions = 4;
+  int32 deletions = 5;
+}
+
 message CandidateResolution {
   string candidate_id = 1;
   bool accepted = 2;
   string reason = 3;
+  bool passed = 4;
+  string verification_status = 5;
+  string resolution_status = 6;
+  string base_ref = 7;
+  string target_ref = 8;
+  repeated FileChangeSummary files = 9;
 }
 
 message FlowExecution {
@@ -75,6 +89,9 @@ message AgentRecord {
   string verification_trace = 5;
   string state_delta = 6;
   string candidate_id = 7;
+  string base_ref = 8;
+  string target_ref = 9;
+  repeated FileChangeSummary files = 10;
 }
 
 message FileDelta {
@@ -90,7 +107,7 @@ message GraphEvent {
   string timestamp = 2;
   repeated string tags = 3;
   bool tombstoned = 4;
-  map<string, string> edges = 6; 
+  map<string, string> edges = 6;
   map<string, string> metadata = 7;
 
   oneof payload {
@@ -98,7 +115,7 @@ message GraphEvent {
     CandidateProposal candidate_proposal = 9;
     CandidateResolution candidate_resolution = 10;
     FlowExecution flow_execution = 11;
-    FileDelta file_delta = 12; 
+    FileDelta file_delta = 12;
   }
 }
 
@@ -183,10 +200,10 @@ message SyncHistory {
   repeated GraphEvent recent_events = 1;
   map<string, DigestMeta> digests = 2;
   AttentionFocus focus = 3;
-  
+
   string next_cursor = 4;
   bool has_more = 5;
-  
+
   string space_id = 6;
   string chat_id = 7;
   string projection_id = 8;
@@ -194,7 +211,7 @@ message SyncHistory {
 
 message SyncSubGraph {
   repeated GraphEvent events = 1;
-  
+
   string space_id = 2;
   string chat_id = 3;
   string projection_id = 4;
@@ -203,8 +220,8 @@ message SyncSubGraph {
 message LoadHistory {
   string space_id = 1;
   string chat_id = 2;
-  string cursor = 3;  
-  int32 limit = 4;    
+  string cursor = 3;
+  int32 limit = 4;
 }
 
 message LoadSubGraph {
@@ -233,7 +250,7 @@ message AvailableSpaces {
 message PreviewContext {
   string space_id = 1;
   string chat_id = 2;
-  string preview_id = 3; 
+  string preview_id = 3;
   string manager_system_prompt = 4;
   repeated string long_term_memory = 5;
   repeated string recent_history = 6;
@@ -244,7 +261,7 @@ message PreviewContext {
 
 message FileContextMetaData {
   string path = 1;
-  string level = 2; 
+  string level = 2;
   int32 token_count = 3;
 }
 
@@ -270,12 +287,12 @@ message TransitionTelemetryPayload {
 }
 
 message TelemetryData {
-  string id = 1;            
-  string type = 2;          
-  string timestamp = 3;     
-  string message = 4;       
-  string summary = 5;       
-  
+  string id = 1;
+  string type = 2;
+  string timestamp = 3;
+  string message = 4;
+  string summary = 5;
+
   oneof payload {
     FlowTelemetryPayload flow_payload = 6;
     AgentTelemetryPayload agent_payload = 7;
@@ -284,7 +301,7 @@ message TelemetryData {
 }
 
 message TelemetryEvent {
-  string channel = 1;       
+  string channel = 1;
   TelemetryData event = 2;
 }
 
@@ -404,8 +421,8 @@ message WSEvent {
     AvailableSpaces available_spaces = 10;
     SyncHistory sync_history = 15;
     SyncSubGraph sync_sub_graph = 27;
-    PreviewContext preview_context = 18; 
-    
+    PreviewContext preview_context = 18;
+
     ThinkBundle think_bundle = 16;
 
     SubmitPrompt submit_prompt = 11;
@@ -414,7 +431,7 @@ message WSEvent {
     ApproveContext approve_context = 17;
     TransitionDecision transition_decision = 21;
     LoadHistory load_history = 22;
-    LoadSubGraph load_sub_graph = 28; 
+    LoadSubGraph load_sub_graph = 28;
 
     ForkChat fork_chat = 24;
     InlineEdit inline_edit = 25;

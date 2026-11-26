@@ -88,7 +88,6 @@ func TestBroadcaster_NilSafety(t *testing.T) {
 		t.Errorf("expected MutateAndStream with nil dispatcher/streamer to succeed, got %v", err)
 	}
 
-	// StreamNode should no-op cleanly when streamer, graph, or nodeID is missing
 	fromNilSvc.StreamNode(ctx, addr, uuid.NewV7(), &mockGraphStreamer{})
 	fromNilSvc.StreamNode(ctx, addr, uuid.Nil(), &mockGraphStreamer{})
 }
@@ -120,9 +119,9 @@ func TestBroadcaster_AppendAndStream_InjectsGraphID(t *testing.T) {
 	}
 }
 
-func TestBroadcaster_AppendWithStateAndStream(t *testing.T) {
+func TestBroadcaster_AppendWithStateAndStream_PersistsMaterializedState(t *testing.T) {
 	ctx := context.Background()
-	broadcaster, _, addr := setupBroadcasterTest(t)
+	broadcaster, graphDB, addr := setupBroadcasterTest(t)
 	streamer := &mockGraphStreamer{}
 
 	ev := thinkgraph.NewEvent(thinkgraph.EventSystem, "Joined branches")
@@ -136,7 +135,15 @@ func TestBroadcaster_AppendWithStateAndStream(t *testing.T) {
 		t.Fatalf("expected 1 streamed record, got %d", len(streamer.records))
 	}
 	if string(streamer.records[0].node.MaterializedState) != string(stateBytes) {
-		t.Errorf("expected MaterializedState %q, got %q", string(stateBytes), string(streamer.records[0].node.MaterializedState))
+		t.Errorf("expected streamed MaterializedState %q, got %q", string(stateBytes), string(streamer.records[0].node.MaterializedState))
+	}
+
+	nodes, err := graphDB.GetNodes(ctx, addr, []string{ev.ID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v (len=%d)", err, len(nodes))
+	}
+	if string(nodes[0].MaterializedState) != string(stateBytes) {
+		t.Errorf("expected persisted MaterializedState %q in BadgerGraph, got %q", string(stateBytes), string(nodes[0].MaterializedState))
 	}
 }
 
@@ -166,7 +173,6 @@ func TestBroadcaster_MutateAndStream_MaterializesAndPropagatesErrors(t *testing.
 		t.Fatalf("expected streamer to receive materialized content 'Revised text', got %+v", streamer.records)
 	}
 
-	// Mutating a missing node must return an error and NOT emit a stream event
 	missingID := uuid.NewV7()
 	badMut := thinkgraph.ContentMutation{
 		BaseMutation: thinkgraph.BaseMutation{

@@ -145,12 +145,23 @@ func (t *TraversalEngine) WalkTimelineReverse(
 	c *ChatAddress,
 	fn func(Node) bool,
 ) error {
+	return t.WalkTimelineReverseFrom(ctx, c, "", fn)
+}
+
+// WalkTimelineReverseFrom walks the stitched branch timeline backward starting inclusively
+// at startCursor (or from the latest tail when startCursor is empty).
+func (t *TraversalEngine) WalkTimelineReverseFrom(
+	ctx context.Context,
+	c *ChatAddress,
+	startCursor string,
+	fn func(Node) bool,
+) error {
 	currentName := c.Name
 	if currentName == "" {
 		currentName = MainSubGraphName
 	}
 	currentGraphID := c.GraphID
-	currentCursor := ""
+	currentCursor := startCursor
 
 	for {
 		if err := ctx.Err(); err != nil {

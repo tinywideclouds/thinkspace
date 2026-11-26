@@ -77,10 +77,17 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	if s.session != nil {
 		activeThinkState = s.session.ActiveThinkState()
 	}
-	space, exists := s.registry.GetThinkState(activeThinkState)
+
+	effectiveRegistry := resolveEffectiveRegistry(s.registry, s.service, execCtx.ParentAddress)
+	if effectiveRegistry == nil {
+		return flows.StepOutcome{}, fmt.Errorf("configuration registry is nil")
+	}
+
+	space, exists := effectiveRegistry.GetThinkState(activeThinkState)
 	if !exists {
 		return flows.StepOutcome{}, fmt.Errorf("think state configuration not found: %s", activeThinkState)
 	}
+	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
 
 	effectiveGatekeeper := s.gatekeeper
 	if s.session != nil {
@@ -100,7 +107,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		flowUUID = execCtx.FlowAddress.GraphID.UUID
 	}
 
-	preparedBundles, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
+	preparedBundles, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
 	if err != nil {
 		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
 	}
@@ -155,8 +162,16 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	results := make(chan SubAgentResult, len(directive.Tasks))
 	for i, task := range directive.Tasks {
 		bundlePtr := preparedBundles[i]
-		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle) {
-			results <- s.runner.Run(ctx, SubAgentRunRequest{
+		droppedPaths := droppedByWorker[i]
+		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle, dropped []string) {
+			workerCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+				Role:             "worker",
+				ThinkState:       activeThinkState,
+				ConfigScope:      string(prov.Scope),
+				ConfigRawYAML:    prov.RawYAML,
+				DroppedFilePaths: dropped,
+			})
+			results <- s.runner.Run(workerCtx, SubAgentRunRequest{
 				ChatSession:       execCtx.ParentAddress,
 				FlowAddress:       execCtx.FlowAddress,
 				Space:             space,
@@ -170,7 +185,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 				Gatekeeper:        effectiveGatekeeper,
 				Emitter:           execCtx.Emitter,
 			})
-		}(i+1, task, bundlePtr)
+		}(i+1, task, bundlePtr, droppedPaths)
 	}
 
 	for i := 0; i < len(directive.Tasks); i++ {
@@ -201,10 +216,12 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}
 	}
 
+	leanRecords := leanAgentRecords(records)
+
 	if len(errMsgs) > 0 {
 		combinedErr := strings.Join(errMsgs, " ; ")
 		if s.diamond != nil {
-			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Flow aborted due to system error.", combinedErr, records, s.sink); failErr != nil && s.logger != nil {
+			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Flow aborted due to system error.", combinedErr, leanRecords, s.sink); failErr != nil && s.logger != nil {
 				s.logger.ErrorContext(ctx, "failed recording flow abort state", "error", failErr)
 			}
 		}
@@ -232,15 +249,15 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			Status:  flows.FlowStatusFailed,
 			Summary: joinSummary,
 			Error:   errSummary,
-			Agents:  records,
+			Agents:  leanRecords,
 		}
 		if s.diamond != nil {
 			if isEpic {
-				if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, records, s.sink); err != nil {
+				if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			} else {
-				if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, records, s.sink); err != nil {
+				if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			}
@@ -250,10 +267,10 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		statePayload = flows.FlowExecutionState{
 			Status:  flows.FlowStatusCompleted,
 			Summary: joinSummary,
-			Agents:  records,
+			Agents:  leanRecords,
 		}
 		if s.diamond != nil {
-			if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, records, s.sink); err != nil {
+			if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, leanRecords, s.sink); err != nil {
 				return flows.StepOutcome{}, err
 			}
 		}
@@ -285,14 +302,15 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	flowContext flows.FlowContext,
 	tasks []flows.SubAgentTask,
 	gatekeeper Gatekeeper,
-) ([]*cognition.ThinkBundle, bool, error) {
+) ([]*cognition.ThinkBundle, [][]string, bool, error) {
 	reader := s.service.WorkbenchReader(chatSession)
 	bundles := make([]*cognition.ThinkBundle, 0, len(tasks))
+	droppedByWorker := make([][]string, len(tasks))
 
 	for _, task := range tasks {
 		items, buildErr := ReadFileContexts(ctx, reader, task.TargetFiles)
 		if buildErr != nil {
-			return nil, false, buildErr
+			return nil, nil, false, buildErr
 		}
 
 		bundle := s.bundleAssembler.AssembleWorkerBundle(
@@ -308,7 +326,7 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	}
 
 	if gatekeeper == nil {
-		return bundles, true, nil
+		return bundles, droppedByWorker, true, nil
 	}
 
 	combinedBundle := BuildBundledWorkerThinkBundle(tasks, bundles)
@@ -318,7 +336,7 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 
 	decision := gatekeeper.ReviewContext(turnContext)
 	if !decision.Approved {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 
 	if decision.RetainedFilePaths != nil {
@@ -328,14 +346,18 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 		}
 		for i := range bundles {
 			var prunedWorkbench []cognition.WorkbenchItem
+			var dropped []string
 			for _, item := range bundles[i].Workbench {
 				if retainedPaths[item.Path] {
 					prunedWorkbench = append(prunedWorkbench, item)
+				} else {
+					dropped = append(dropped, item.Path)
 				}
 			}
 			bundles[i].Workbench = prunedWorkbench
+			droppedByWorker[i] = dropped
 		}
 	}
 
-	return bundles, true, nil
+	return bundles, droppedByWorker, true, nil
 }

@@ -1,0 +1,205 @@
+<div
+  class="file-viewer-dialog w-full h-full flex flex-col rounded-xl bg-gray-950 text-gray-100 border border-gray-800 shadow-2xl overflow-hidden font-sans"
+  role="dialog"
+  [attr.aria-label]="'File viewer for ' + path()">
+
+  <!-- Top Toolbar -->
+  <header class="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+    <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
+      <span class="font-mono text-xs font-bold text-white truncate" [title]="path()">
+        {{ path() }}
+      </span>
+
+      @if (oldPath() && oldPath() !== path()) {
+        <span class="text-[11px] font-mono text-gray-400 truncate">
+          ← {{ oldPath() }}
+        </span>
+      }
+
+      <span
+        class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border"
+        [ngClass]="statusBadgeClass()">
+        {{ status() }}
+      </span>
+
+      <span class="text-xs font-mono flex items-center gap-1.5">
+        <span class="text-emerald-400">+{{ additions() }}</span>
+        <span class="text-red-400">-{{ deletions() }}</span>
+      </span>
+
+      @if (language()) {
+        <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-700">
+          {{ language() }}
+        </span>
+      }
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <!-- Stateful View Selector -->
+      <div class="inline-flex rounded-md bg-gray-950 p-0.5 border border-gray-800">
+        <button
+          type="button"
+          (click)="viewMode.set('new')"
+          class="px-2.5 py-1 text-[11px] font-bold rounded cursor-pointer transition-colors"
+          [ngClass]="viewMode() === 'new'
+            ? 'bg-blue-600 text-white'
+            : 'text-gray-400 hover:text-gray-200'">
+          Updated File
+        </button>
+        <button
+          type="button"
+          (click)="viewMode.set('split')"
+          class="px-2.5 py-1 text-[11px] font-bold rounded cursor-pointer transition-colors"
+          [ngClass]="viewMode() === 'split'
+            ? 'bg-blue-600 text-white'
+            : 'text-gray-400 hover:text-gray-200'">
+          Old ↔ New
+        </button>
+      </div>
+
+      <!-- Copy Button -->
+      <button
+        type="button"
+        (click)="copyToClipboard()"
+        [disabled]="!content()"
+        class="px-2.5 py-1 text-[11px] font-bold rounded border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors">
+        {{ copied() ? '✓ Copied' : 'Copy' }}
+      </button>
+
+      <!-- Close [x] Button -->
+      <button
+        type="button"
+        (click)="closed.emit()"
+        aria-label="Close file viewer"
+        class="w-7 h-7 flex items-center justify-center rounded-md text-gray-400 hover:text-white hover:bg-gray-800 text-lg leading-none cursor-pointer transition-colors">
+        ×
+      </button>
+    </div>
+  </header>
+
+  @if (refLabel()) {
+    <div class="px-4 py-1 bg-gray-900/60 border-b border-gray-800/80 text-[11px] font-mono text-gray-400 flex items-center justify-between gap-2 shrink-0">
+      <span class="truncate">Ref: {{ refLabel() }}</span>
+      <span>{{ newLines().length }} lines</span>
+    </div>
+  }
+
+  <!-- Body -->
+  <div #scrollContainer class="flex-1 overflow-auto relative">
+    @if (isLoading() && !content()) {
+      <div class="w-full h-full flex items-center justify-center text-xs font-mono text-blue-400 animate-pulse p-8">
+        Loading file snapshot...
+      </div>
+    } @else if (error() && !content()) {
+      <div class="w-full h-full flex items-center justify-center text-xs font-mono text-red-400 p-8">
+        {{ error() }}
+      </div>
+    } @else if (viewMode() === 'new') {
+      <!-- Single-Pane Full Updated File -->
+      @if (isDeletedFile()) {
+        <div class="p-8 text-center text-xs font-mono text-gray-400">
+          This file was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
+        </div>
+      } @else {
+        <table class="w-full border-collapse font-mono text-xs leading-5">
+          <tbody>
+            @for (line of newLines(); track line.lineNumber) {
+              <tr
+                [class.bg-emerald-950/35]="line.highlightKind === 'added' && !isAddedFile()"
+                [class.bg-blue-950/35]="line.highlightKind === 'replaced'">
+                <td
+                  class="px-3 py-0.5 text-right select-none w-14 border-r border-gray-800 text-gray-500 shrink-0"
+                  [class.border-l-2]="line.highlightKind !== null"
+                  [class.border-l-emerald-500]="line.highlightKind === 'added'"
+                  [class.border-l-blue-400]="line.highlightKind === 'replaced'">
+                  {{ line.lineNumber }}
+                </td>
+                <td
+                  class="px-4 py-0.5 whitespace-pre text-gray-100"
+                  [class.text-emerald-200]="line.highlightKind === 'added' && !isAddedFile()"
+                  [class.text-blue-200]="line.highlightKind === 'replaced'">
+                  {{ line.text || ' ' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    } @else {
+      <!-- Side-by-Side Old <-> New Full-File Comparison -->
+      <div class="grid grid-cols-2 min-h-full divide-x divide-gray-800">
+        <!-- Left Column: Baseline (Old) -->
+        <div class="min-w-0 overflow-x-auto">
+          <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+            Baseline (Old)
+          </div>
+          @if (isAddedFile()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              New file — did not exist in baseline branch.
+            </div>
+          } @else {
+            <table class="w-full border-collapse font-mono text-xs leading-5">
+              <tbody>
+                @for (line of oldLines(); track line.lineNumber) {
+                  <tr
+                    [class.bg-red-950/40]="line.highlightKind === 'removed'"
+                    [class.bg-amber-950/35]="line.highlightKind === 'replaced'">
+                    <td
+                      class="px-2.5 py-0.5 text-right select-none w-12 border-r border-gray-800 text-gray-500"
+                      [class.border-l-2]="line.highlightKind !== null"
+                      [class.border-l-red-500]="line.highlightKind === 'removed'"
+                      [class.border-l-amber-400]="line.highlightKind === 'replaced'">
+                      {{ line.lineNumber }}
+                    </td>
+                    <td
+                      class="px-3 py-0.5 whitespace-pre text-gray-300"
+                      [class.text-red-200]="line.highlightKind === 'removed'"
+                      [class.text-amber-200]="line.highlightKind === 'replaced'">
+                      {{ line.text || ' ' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+
+        <!-- Right Column: Updated (New) -->
+        <div class="min-w-0 overflow-x-auto">
+          <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+            Updated (New)
+          </div>
+          @if (isDeletedFile()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              File deleted in this candidate.
+            </div>
+          } @else {
+            <table class="w-full border-collapse font-mono text-xs leading-5">
+              <tbody>
+                @for (line of newLines(); track line.lineNumber) {
+                  <tr
+                    [class.bg-emerald-950/35]="line.highlightKind === 'added' && !isAddedFile()"
+                    [class.bg-blue-950/35]="line.highlightKind === 'replaced'">
+                    <td
+                      class="px-2.5 py-0.5 text-right select-none w-12 border-r border-gray-800 text-gray-500"
+                      [class.border-l-2]="line.highlightKind !== null"
+                      [class.border-l-emerald-500]="line.highlightKind === 'added'"
+                      [class.border-l-blue-400]="line.highlightKind === 'replaced'">
+                      {{ line.lineNumber }}
+                    </td>
+                    <td
+                      class="px-3 py-0.5 whitespace-pre text-gray-100"
+                      [class.text-emerald-200]="line.highlightKind === 'added' && !isAddedFile()"
+                      [class.text-blue-200]="line.highlightKind === 'replaced'">
+                      {{ line.text || ' ' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</div>

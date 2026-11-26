@@ -87,6 +87,18 @@ type ParsedConfig struct {
 	ThinkStates map[string]thinkstate.Config
 	Flows       map[string]yaml.Node
 	Core        map[string]yaml.Node
+	RawBlocks   map[string]string
+}
+
+func extractBlockYAML(rawFile []byte, totalBlocks int, id string, node yaml.Node) string {
+	if totalBlocks == 1 {
+		return string(rawFile)
+	}
+	wrapped := map[string]*yaml.Node{id: &node}
+	if out, err := yaml.Marshal(wrapped); err == nil {
+		return string(out)
+	}
+	return string(rawFile)
 }
 
 func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
@@ -99,7 +111,10 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 		ThinkStates: make(map[string]thinkstate.Config),
 		Flows:       make(map[string]yaml.Node),
 		Core:        make(map[string]yaml.Node),
+		RawBlocks:   make(map[string]string, len(rawMap)),
 	}
+
+	totalBlocks := len(rawMap)
 
 	for id, node := range rawMap {
 		var header ConfigHeader
@@ -133,6 +148,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				}
 			}
 			result.Flows[id] = node
+			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
 
 		case "core":
 			if id == "models" {
@@ -142,6 +158,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				}
 			}
 			result.Core[id] = node
+			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
 
 		case "thinkstate":
 			var cfg thinkstate.Config
@@ -150,6 +167,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 			}
 			cfg.ApplyDefaults()
 			result.ThinkStates[id] = cfg
+			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
 
 		default:
 			return nil, fmt.Errorf("unknown config type '%s' for '%s'", header.Type, id)

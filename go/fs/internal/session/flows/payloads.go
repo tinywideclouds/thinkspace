@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 const (
@@ -52,11 +53,14 @@ type FlowExecutionState struct {
 }
 
 type AgentRecord struct {
-	AgentID           string `json:"agent_id"`
-	Passed            bool   `json:"passed"`
-	Instruction       string `json:"instruction"`
-	RawPayload        string `json:"raw_payload"`
-	VerificationTrace string `json:"verification_trace"`
-	StateDelta        string `json:"state_delta"`
-	CandidateID       string `json:"candidate_id,omitempty"`
+	AgentID           string                    `json:"agent_id"`
+	Passed            bool                      `json:"passed"`
+	Instruction       string                    `json:"instruction"`
+	RawPayload        string                    `json:"raw_payload,omitempty"`
+	VerificationTrace string                    `json:"verification_trace,omitempty"`
+	StateDelta        string                    `json:"state_delta,omitempty"`
+	CandidateID       string                    `json:"candidate_id,omitempty"`
+	BaseRef           string                    `json:"base_ref,omitempty"`
+	TargetRef         string                    `json:"target_ref,omitempty"`
+	Files             []workbench.FileChangeRef `json:"files,omitempty"`
 }

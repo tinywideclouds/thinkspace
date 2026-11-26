@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +22,22 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 )
 
+// ConfigScope identifies which configuration tier supplied a resolved config block.
+type ConfigScope string
+
+const (
+	ConfigScopeMemory   ConfigScope = "memory"
+	ConfigScopeEmbedded ConfigScope = "embedded"
+	ConfigScopeSpace    ConfigScope = "space"
+	ConfigScopeChat     ConfigScope = "chat"
+)
+
+// ConfigProvenance captures the tier and raw YAML definition of a resolved config block.
+type ConfigProvenance struct {
+	Scope   ConfigScope
+	RawYAML string
+}
+
 // ThinkStateFactory instantiates a concrete thinkstate.ThinkState from its parsed YAML Config.
 type ThinkStateFactory func(cfg thinkstate.Config) thinkstate.ThinkState
 
@@ -32,9 +50,11 @@ type Registry struct {
 	flowFactories               map[string]FlowFactory
 	flowInstances               map[string]flows.Flow
 	thinkStates                 map[string]thinkstate.ThinkState
+	rawConfigs                  map[string]thinkstate.Config
 	configs                     map[string]thinkstate.Config
 	flows                       map[string]yaml.Node
 	core                        map[string]yaml.Node
+	provenance                  map[string]ConfigProvenance
 	models                      ModelsConfig
 	availableThinkStatesSummary string
 }
@@ -45,9 +65,11 @@ func NewRegistry() *Registry {
 		flowFactories: make(map[string]FlowFactory),
 		flowInstances: make(map[string]flows.Flow),
 		thinkStates:   make(map[string]thinkstate.ThinkState),
+		rawConfigs:    make(map[string]thinkstate.Config),
 		configs:       make(map[string]thinkstate.Config),
 		flows:         make(map[string]yaml.Node),
 		core:          make(map[string]yaml.Node),
+		provenance:    make(map[string]ConfigProvenance),
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
 	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
@@ -88,6 +110,102 @@ func NewRegistry() *Registry {
 	return r
 }
 
+// NewDefaultRegistry constructs a Registry preloaded with the embedded defaults/*.yaml templates.
+func NewDefaultRegistry() (*Registry, error) {
+	r := NewRegistry()
+	sub, err := DefaultConfigsFS()
+	if err != nil {
+		return nil, fmt.Errorf("loading embedded defaults FS: %w", err)
+	}
+	if err := r.loadFSWithScope(sub, ".", ConfigScopeEmbedded); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Clone returns an isolated copy of the Registry suitable for overlaying space or chat configs.
+func (r *Registry) Clone() *Registry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	clonedModels := r.models
+	if r.models.Intentions != nil {
+		clonedModels.Intentions = maps.Clone(r.models.Intentions)
+	}
+
+	return &Registry{
+		factories:                   maps.Clone(r.factories),
+		flowFactories:               maps.Clone(r.flowFactories),
+		flowInstances:               maps.Clone(r.flowInstances),
+		thinkStates:                 maps.Clone(r.thinkStates),
+		rawConfigs:                  maps.Clone(r.rawConfigs),
+		configs:                     maps.Clone(r.configs),
+		flows:                       maps.Clone(r.flows),
+		core:                        maps.Clone(r.core),
+		provenance:                  maps.Clone(r.provenance),
+		models:                      clonedModels,
+		availableThinkStatesSummary: r.availableThinkStatesSummary,
+	}
+}
+
+// ResolveForChat returns an effective Registry by overlaying <spaceID>/chats/configs/ (space tier)
+// followed by <spaceID>/chats/<chatID>/configs/ (optional chat tier) on top of the receiver.
+func (r *Registry) ResolveForChat(workspaceRoot, spaceID, chatID string) (*Registry, error) {
+	if r == nil {
+		return NewDefaultRegistry()
+	}
+	if workspaceRoot == "" || spaceID == "" {
+		return r, nil
+	}
+
+	spaceCfgDir := filepath.Join(workspaceRoot, spaceID, "chats", "configs")
+	var chatCfgDir string
+	if chatID != "" {
+		chatCfgDir = filepath.Join(workspaceRoot, spaceID, "chats", chatID, "configs")
+	}
+
+	spaceInfo, spaceStatErr := os.Stat(spaceCfgDir)
+	hasSpaceDir := spaceStatErr == nil && spaceInfo.IsDir()
+
+	hasChatDir := false
+	if chatCfgDir != "" {
+		if chatInfo, chatStatErr := os.Stat(chatCfgDir); chatStatErr == nil && chatInfo.IsDir() {
+			hasChatDir = true
+		}
+	}
+
+	if !hasSpaceDir && !hasChatDir {
+		return r, nil
+	}
+
+	effective := r.Clone()
+	var errs []error
+
+	if hasSpaceDir {
+		if err := effective.loadFSWithScope(os.DirFS(spaceCfgDir), ".", ConfigScopeSpace); err != nil {
+			errs = append(errs, fmt.Errorf("loading space configs (%s): %w", spaceID, err))
+		}
+	}
+	if hasChatDir {
+		if err := effective.loadFSWithScope(os.DirFS(chatCfgDir), ".", ConfigScopeChat); err != nil {
+			errs = append(errs, fmt.Errorf("loading chat override configs (%s/%s): %w", spaceID, chatID, err))
+		}
+	}
+
+	return effective, errors.Join(errs...)
+}
+
+func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
+	out := cfg
+	if cfg.Roles.Extra != nil {
+		out.Roles.Extra = maps.Clone(cfg.Roles.Extra)
+	}
+	if cfg.Options != nil {
+		out.Options = maps.Clone(cfg.Options)
+	}
+	return out
+}
+
 func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
 	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
@@ -95,6 +213,17 @@ func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 		roleCfg.Model = r.models.Resolve(roleCfg.Model)
 		cfg.Roles.Extra[roleName] = roleCfg
 	}
+}
+
+func (r *Registry) buildThinkStateLocked(id string, resolvedCfg thinkstate.Config) thinkstate.ThinkState {
+	driver := strings.ToLower(strings.TrimSpace(resolvedCfg.Driver))
+	if driver == "" {
+		driver = strings.ToLower(strings.TrimSpace(id))
+	}
+	if factory, ok := r.factories[driver]; ok {
+		return factory(resolvedCfg)
+	}
+	return generic.New(resolvedCfg)
 }
 
 func (r *Registry) RegisterThinkStateFactory(driver string, factory ThinkStateFactory) {
@@ -163,10 +292,14 @@ func (r *Registry) ResolveFlow(id string) (flows.Flow, error) {
 }
 
 func (r *Registry) LoadDirectory(dir string) error {
-	return r.LoadFS(os.DirFS(dir), ".")
+	return r.loadFSWithScope(os.DirFS(dir), ".", ConfigScopeSpace)
 }
 
 func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
+	return r.loadFSWithScope(fsys, dir, ConfigScopeSpace)
+}
+
+func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -177,6 +310,7 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 
 	var loadErrs []error
 	pendingThinkStates := make(map[string]thinkstate.Config)
+	modelsUpdated := false
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
@@ -198,34 +332,40 @@ func (r *Registry) LoadFS(fsys fs.FS, dir string) error {
 
 		for k, v := range parsed.Core {
 			r.core[k] = v
+			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
 			if k == "models" {
 				if decodeErr := v.Decode(&r.models); decodeErr != nil {
 					loadErrs = append(loadErrs, fmt.Errorf("decoding models config: %w", decodeErr))
+				} else {
+					modelsUpdated = true
 				}
 			}
 		}
 		for k, v := range parsed.Flows {
 			r.flows[k] = v
+			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
 		}
 		for k, v := range parsed.ThinkStates {
 			pendingThinkStates[k] = v
+			r.rawConfigs[k] = cloneThinkStateConfig(v)
+			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
+		}
+	}
+
+	// If models.yaml was overridden in this tier, re-resolve model intentions across inherited YAML ThinkStates too
+	if modelsUpdated {
+		for k, rawCfg := range r.rawConfigs {
+			if _, inPending := pendingThinkStates[k]; !inPending {
+				pendingThinkStates[k] = cloneThinkStateConfig(rawCfg)
+			}
 		}
 	}
 
 	for k, v := range pendingThinkStates {
-		r.resolveConfigModels(&v)
-		r.configs[k] = v
-
-		driver := strings.ToLower(strings.TrimSpace(v.Driver))
-		if driver == "" {
-			driver = strings.ToLower(strings.TrimSpace(k))
-		}
-
-		if factory, ok := r.factories[driver]; ok {
-			r.thinkStates[k] = factory(v)
-		} else {
-			r.thinkStates[k] = generic.New(v)
-		}
+		resolved := cloneThinkStateConfig(v)
+		r.resolveConfigModels(&resolved)
+		r.configs[k] = resolved
+		r.thinkStates[k] = r.buildThinkStateLocked(k, resolved)
 	}
 
 	r.thinkStatesSummaries()
@@ -267,11 +407,18 @@ func (r *Registry) AvailableThinkStatesSummary() string {
 	return r.availableThinkStatesSummary
 }
 
+func (r *Registry) GetProvenance(id string) (ConfigProvenance, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	prov, ok := r.provenance[id]
+	return prov, ok
+}
+
 func (r *Registry) GetThinkState(id string) (thinkstate.ThinkState, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	thinkState, ok := r.thinkStates[id]
-	return thinkState, ok
+	ts, ok := r.thinkStates[id]
+	return ts, ok
 }
 
 func (r *Registry) GetConfig(id string) (thinkstate.Config, bool) {
@@ -315,7 +462,7 @@ func (r *Registry) DecodeCoreConfig(id string, dest any) error {
 func (r *Registry) GetAllThinkStates() map[string]thinkstate.Config {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	res := make(map[string]thinkstate.Config)
+	res := make(map[string]thinkstate.Config, len(r.configs))
 	for k, v := range r.configs {
 		res[k] = v
 	}
@@ -326,13 +473,19 @@ func (r *Registry) RegisterThinkState(id string, state thinkstate.ThinkState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.thinkStates[id] = state
+	if _, exists := r.provenance[id]; !exists {
+		r.provenance[id] = ConfigProvenance{Scope: ConfigScopeMemory}
+	}
 	r.thinkStatesSummaries()
 }
 
 func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.rawConfigs[id] = cloneThinkStateConfig(cfg)
 	r.resolveConfigModels(&cfg)
 	r.configs[id] = cfg
+	rawBytes, _ := yaml.Marshal(map[string]thinkstate.Config{id: cfg})
+	r.provenance[id] = ConfigProvenance{Scope: ConfigScopeMemory, RawYAML: string(rawBytes)}
 	r.thinkStatesSummaries()
 }

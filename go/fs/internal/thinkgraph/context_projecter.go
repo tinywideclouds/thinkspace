@@ -29,6 +29,15 @@ func (a *ContextProjecter) extractContent(node Node) string {
 	case EventFlowLifecycle:
 		return fmt.Sprintf("[System: A sub-agent flow is executing or completed. Result: %s]", node.Content)
 	case EventCandidateResolution:
+		if len(node.Data) > 0 {
+			var resMeta struct {
+				ResolutionStatus   string `json:"resolution_status"`
+				VerificationStatus string `json:"verification_status"`
+			}
+			if json.Unmarshal(node.Data, &resMeta) == nil && resMeta.ResolutionStatus == "pending" {
+				return fmt.Sprintf("[System: A sub-agent candidate completed verification (%s). Result: %s]", resMeta.VerificationStatus, node.Content)
+			}
+		}
 		return fmt.Sprintf("[System: The user resolved a proposal. Result: %s]", node.Content)
 	case EventPrompt:
 		if len(node.Data) > 0 {

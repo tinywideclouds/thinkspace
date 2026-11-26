@@ -18,9 +18,7 @@ export interface LineHighlightRange {
   startLine: number; // 1-based
   endLine: number;   // inclusive 1-based
   kind: 'added' | 'removed' | 'replaced';
-  candidateId?: string;
-  agentId?: string;
-  accepted?: boolean;
+  label?: string;
 }
 
 export interface FileChangeRecord {
@@ -30,9 +28,4 @@ export interface FileChangeRecord {
   blocks: ChangeBlock[];
   additions: number;
   deletions: number;
-  candidateId?: string;
-  agentId?: string;
-  passed?: boolean;
-  accepted?: boolean;
-  traceSummary?: string;
 }

@@ -1,4 +1,10 @@
-import { AgentRecord } from "@org/llm-core-facade";
+import { FileChangeRecord } from '@org/core-file-utils';
+import {
+  AgentRecord,
+  CandidateResolutionStatus,
+  CandidateVerificationStatus,
+  FileChangeSummary,
+} from '@org/llm-core-facade';
 
 export type ChatItemType =
   | 'prompt'
@@ -59,6 +65,12 @@ export interface CandidateResolutionChatItem extends BaseChatItem {
   candidateId: string;
   accepted: boolean;
   reason: string;
+  passed?: boolean;
+  verificationStatus?: CandidateVerificationStatus;
+  resolutionStatus?: CandidateResolutionStatus;
+  baseRef?: string;
+  targetRef?: string;
+  files?: FileChangeSummary[];
 }
 
 export type ChatItem =
@@ -67,6 +79,23 @@ export type ChatItem =
   | FileDeltaChatItem
   | CandidateProposalChatItem
   | CandidateResolutionChatItem;
+
+/**
+ * Enriches a generic FileChangeRecord with LLM candidate/agent attribution
+ * and lazy-hydration status for flow graphs and NodeInspectorComponent.
+ */
+export interface InspectedFileChange extends FileChangeRecord {
+  candidateId?: string;
+  agentId?: string;
+  passed?: boolean;
+  verificationStatus?: CandidateVerificationStatus;
+  resolutionStatus?: CandidateResolutionStatus;
+  accepted?: boolean;
+  baseRef?: string;
+  targetRef?: string;
+  traceSummary?: string;
+  hydrated?: boolean;
+}
 
 export interface LogItem {
   id: string;

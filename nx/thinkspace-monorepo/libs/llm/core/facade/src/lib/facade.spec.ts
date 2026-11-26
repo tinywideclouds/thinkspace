@@ -5,7 +5,7 @@ import {
   DelegationStrategy as ProtoDelegationStrategy,
   MessageType,
   FlowStatus,
-  ContextStage as ProtoContextStage
+  ContextStage as ProtoContextStage,
 } from '@org/llm-core-protos';
 import { LlmFacade } from './facade';
 import { ContextStage, DelegationStrategy } from './domain-models';
@@ -16,11 +16,15 @@ describe('LlmFacade', () => {
       const protocolBufferEvent = create(WSEventSchema, {
         payload: {
           case: 'chatStream',
-          value: { nodeId: 'node-1', text: 'Hello from model' }
-        }
+          value: { nodeId: 'node-1', text: 'Hello from model' },
+        },
       });
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
-      expect(domainEvent).toEqual({ type: 'chat_stream', nodeId: 'node-1', text: 'Hello from model' });
+      expect(domainEvent).toEqual({
+        type: 'chat_stream',
+        nodeId: 'node-1',
+        text: 'Hello from model',
+      });
     });
 
     it('should map a streamed graph event (File Delta) correctly using the strict payload', () => {
@@ -44,12 +48,12 @@ describe('LlmFacade', () => {
                   path: 'src/main.ts',
                   previewSnippet: 'patch_data',
                   fileRef: 'ref-123',
-                  parentId: 'model-1'
-                }
-              }
-            }
-          }
-        }
+                  parentId: 'model-1',
+                },
+              },
+            },
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -68,8 +72,8 @@ describe('LlmFacade', () => {
           parentId: 'model-1',
           tombstoned: false,
           metadata: { custom_info: 'test' },
-          edges: { amended_by: 'event-2' }
-        }
+          edges: { amended_by: 'event-2' },
+        },
       });
     });
 
@@ -90,12 +94,12 @@ describe('LlmFacade', () => {
                   candidateId: 'cand-prop-1',
                   description: 'Add auth middleware',
                   files: ['src/auth.go'],
-                  diffSnippet: '--- a/src/auth.go\n+++ b/src/auth.go'
-                }
-              }
-            }
-          }
-        }
+                  diffSnippet: '--- a/src/auth.go\n+++ b/src/auth.go',
+                },
+              },
+            },
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -114,12 +118,12 @@ describe('LlmFacade', () => {
           candidateId: 'cand-prop-1',
           description: 'Add auth middleware',
           files: ['src/auth.go'],
-          diffSnippet: '--- a/src/auth.go\n+++ b/src/auth.go'
-        }
+          diffSnippet: '--- a/src/auth.go\n+++ b/src/auth.go',
+        },
       });
     });
 
-    it('should map a streamed graph event (Flow Execution) correctly', () => {
+    it('should map a streamed graph event (Flow Execution) with agent pointer manifests', () => {
       const protocolBufferEvent = create(WSEventSchema, {
         payload: {
           case: 'streamedGraphEvent',
@@ -142,18 +146,29 @@ describe('LlmFacade', () => {
                   agents: [
                     {
                       agentId: 'agent-1',
-                      passed: false,
+                      candidateId: 'cand-123',
+                      passed: true,
                       instruction: 'do work',
-                      rawPayload: '{}',
+                      rawPayload: '',
                       verificationTrace: '',
-                      stateDelta: ''
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        }
+                      stateDelta: '',
+                      baseRef: 'main',
+                      targetRef: 'candidate/cand-123',
+                      files: [
+                        {
+                          path: 'src/server.go',
+                          status: 'modified',
+                          additions: 8,
+                          deletions: 2,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -174,18 +189,29 @@ describe('LlmFacade', () => {
           agents: [
             {
               agentId: 'agent-1',
-              candidateId: undefined,
-              passed: false,
+              candidateId: 'cand-123',
+              passed: true,
               instruction: 'do work',
-              rawPayload: '{}',
+              rawPayload: '',
               verificationTrace: '',
-              stateDelta: ''
-            }
+              stateDelta: '',
+              baseRef: 'main',
+              targetRef: 'candidate/cand-123',
+              files: [
+                {
+                  path: 'src/server.go',
+                  oldPath: undefined,
+                  status: 'modified',
+                  additions: 8,
+                  deletions: 2,
+                },
+              ],
+            },
           ],
           tombstoned: false,
           metadata: {},
           edges: {},
-        }
+        },
       });
     });
 
@@ -204,12 +230,12 @@ describe('LlmFacade', () => {
                 case: 'message',
                 value: {
                   type: MessageType.MODEL,
-                  text: 'Here is the response'
-                }
-              }
-            }
-          }
-        }
+                  text: 'Here is the response',
+                },
+              },
+            },
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -225,7 +251,7 @@ describe('LlmFacade', () => {
           tombstoned: false,
           metadata: {},
           edges: {},
-        }
+        },
       });
     });
 
@@ -236,10 +262,10 @@ describe('LlmFacade', () => {
           value: {
             spaces: [
               { id: 'golang', name: 'Go Developer', isConfigured: true },
-              { id: 'angular', name: 'Angular Expert', isConfigured: false }
-            ]
-          }
-        }
+              { id: 'angular', name: 'Angular Expert', isConfigured: false },
+            ],
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -247,8 +273,8 @@ describe('LlmFacade', () => {
         type: 'available_spaces',
         spaces: [
           { id: 'golang', name: 'Go Developer', isConfigured: true },
-          { id: 'angular', name: 'Angular Expert', isConfigured: false }
-        ]
+          { id: 'angular', name: 'Angular Expert', isConfigured: false },
+        ],
       });
     });
 
@@ -272,21 +298,21 @@ describe('LlmFacade', () => {
                   case: 'message',
                   value: {
                     type: MessageType.PROMPT,
-                    text: 'Valid prompt'
-                  }
-                }
-              }
+                    text: 'Valid prompt',
+                  },
+                },
+              },
             ],
             digests: {},
             focus: {
               primaryFocus: ['architecture'],
               relatedContext: ['auth'],
-              dormantLenses: ['database']
+              dormantLenses: ['database'],
             },
             nextCursor: 'cursor-123',
-            hasMore: true
-          }
-        }
+            hasMore: true,
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -303,20 +329,20 @@ describe('LlmFacade', () => {
             tombstoned: false,
             metadata: {},
             edges: {},
-          }
+          },
         ],
         digests: {},
         focus: {
           primaryFocus: ['architecture'],
           relatedContext: ['auth'],
-          dormantLenses: ['database']
+          dormantLenses: ['database'],
         },
         nextCursor: 'cursor-123',
-        hasMore: true
+        hasMore: true,
       });
     });
 
-    it('should map a sync subgraph event with candidateResolution nodes intact', () => {
+    it('should map syncSubGraph candidateResolution nodes distinguishing pending verification outcomes from accepted proposals', () => {
       const protocolBufferEvent = create(WSEventSchema, {
         payload: {
           case: 'syncSubGraph',
@@ -326,7 +352,7 @@ describe('LlmFacade', () => {
             projectionId: 'flow-y',
             events: [
               {
-                id: 'res-1',
+                id: 'out-pass',
                 timestamp: '2026-10-23T12:07:00Z',
                 edges: { parent_id: 'model-1' },
                 metadata: { agent_id: 'agent-1' },
@@ -334,14 +360,58 @@ describe('LlmFacade', () => {
                   case: 'candidateResolution',
                   value: {
                     candidateId: 'cand-1',
+                    accepted: false,
+                    passed: true,
+                    verificationStatus: 'verified',
+                    resolutionStatus: 'pending',
+                    baseRef: 'main',
+                    targetRef: 'candidate/cand-1',
+                    files: [
+                      { path: 'src/auth.go', status: 'added', additions: 14, deletions: 0 },
+                    ],
+                  },
+                },
+              },
+              {
+                id: 'out-fail',
+                timestamp: '2026-10-23T12:07:05Z',
+                edges: { parent_id: 'model-2' },
+                metadata: { agent_id: 'agent-2' },
+                payload: {
+                  case: 'candidateResolution',
+                  value: {
+                    candidateId: 'cand-2',
+                    accepted: false,
+                    passed: false,
+                    verificationStatus: 'verify_failed',
+                    resolutionStatus: 'pending',
+                    baseRef: 'main',
+                    targetRef: 'candidate/cand-2',
+                    reason: 'verification failed:\n[VERIFY] go test ./...: FAILED',
+                    files: [
+                      { path: 'src/broken.go', status: 'modified', additions: 4, deletions: 1 },
+                    ],
+                  },
+                },
+              },
+              {
+                id: 'res-accepted',
+                timestamp: '2026-10-23T12:08:00Z',
+                payload: {
+                  case: 'candidateResolution',
+                  value: {
+                    candidateId: 'cand-1',
                     accepted: true,
-                    reason: 'All tests passed'
-                  }
-                }
-              }
-            ]
-          }
-        }
+                    resolutionStatus: 'accepted',
+                    baseRef: 'main',
+                    targetRef: 'proposal-cand-1',
+                    reason: 'Merged by user',
+                  },
+                },
+              },
+            ],
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -350,19 +420,79 @@ describe('LlmFacade', () => {
         coordinate: { spaceId: 'golang', chatId: 'chat-3', projectionId: 'flow-y' },
         events: [
           {
-            id: 'res-1',
+            id: 'out-pass',
             type: 'candidate_resolution',
             timestamp: expect.anything(),
             tags: [],
             tombstoned: false,
             metadata: { agent_id: 'agent-1' },
             edges: { parent_id: 'model-1' },
-            content: 'Proposal ACCEPTED: All tests passed',
+            content: 'Candidate verified (1 file changed)',
+            candidateId: 'cand-1',
+            accepted: false,
+            reason: '',
+            passed: true,
+            verificationStatus: 'verified',
+            resolutionStatus: 'pending',
+            baseRef: 'main',
+            targetRef: 'candidate/cand-1',
+            files: [
+              {
+                path: 'src/auth.go',
+                oldPath: undefined,
+                status: 'added',
+                additions: 14,
+                deletions: 0,
+              },
+            ],
+          },
+          {
+            id: 'out-fail',
+            type: 'candidate_resolution',
+            timestamp: expect.anything(),
+            tags: [],
+            tombstoned: false,
+            metadata: { agent_id: 'agent-2' },
+            edges: { parent_id: 'model-2' },
+            content: 'Candidate verification failed (1 file changed): [VERIFY] go test ./...: FAILED',
+            candidateId: 'cand-2',
+            accepted: false,
+            reason: 'verification failed:\n[VERIFY] go test ./...: FAILED',
+            passed: false,
+            verificationStatus: 'verify_failed',
+            resolutionStatus: 'pending',
+            baseRef: 'main',
+            targetRef: 'candidate/cand-2',
+            files: [
+              {
+                path: 'src/broken.go',
+                oldPath: undefined,
+                status: 'modified',
+                additions: 4,
+                deletions: 1,
+              },
+            ],
+          },
+          {
+            id: 'res-accepted',
+            type: 'candidate_resolution',
+            timestamp: expect.anything(),
+            tags: [],
+            tombstoned: false,
+            metadata: {},
+            edges: {},
+            content: 'Proposal ACCEPTED: Merged by user',
             candidateId: 'cand-1',
             accepted: true,
-            reason: 'All tests passed'
-          }
-        ]
+            reason: 'Merged by user',
+            passed: false,
+            verificationStatus: '',
+            resolutionStatus: 'accepted',
+            baseRef: 'main',
+            targetRef: 'proposal-cand-1',
+            files: [],
+          },
+        ],
       });
     });
 
@@ -377,16 +507,14 @@ describe('LlmFacade', () => {
             stage: ProtoContextStage.MANAGER,
             managerSystemPrompt: 'Test rules',
             longTermMemory: ['Active memory'],
-            fileContexts: [
-              { path: 'src/main.go', level: 'structural', tokenCount: 100 }
-            ],
+            fileContexts: [{ path: 'src/main.go', level: 'structural', tokenCount: 100 }],
             focus: {
               primaryFocus: ['golang'],
               relatedContext: [],
-              dormantLenses: []
-            }
-          }
-        }
+              dormantLenses: [],
+            },
+          },
+        },
       });
 
       expect(LlmFacade.toDomain(managerEvent)).toEqual({
@@ -399,15 +527,13 @@ describe('LlmFacade', () => {
           managerSystemPrompt: 'Test rules',
           longTermMemory: ['Active memory'],
           recentHistory: [],
-          fileContexts: [
-            { path: 'src/main.go', level: 'structural', tokenCount: 100 }
-          ],
+          fileContexts: [{ path: 'src/main.go', level: 'structural', tokenCount: 100 }],
           focus: {
             primaryFocus: ['golang'],
             relatedContext: [],
-            dormantLenses: []
-          }
-        }
+            dormantLenses: [],
+          },
+        },
       });
 
       const workerEvent = create(WSEventSchema, {
@@ -421,11 +547,9 @@ describe('LlmFacade', () => {
             managerSystemPrompt: 'Worker rules',
             longTermMemory: ['Context digest'],
             recentHistory: ['[agent-1] Implement handler'],
-            fileContexts: [
-              { path: 'src/handler.go', level: 'injected', tokenCount: 250 }
-            ]
-          }
-        }
+            fileContexts: [{ path: 'src/handler.go', level: 'injected', tokenCount: 250 }],
+          },
+        },
       });
 
       const mappedWorker = LlmFacade.toDomain(workerEvent);
@@ -442,16 +566,16 @@ describe('LlmFacade', () => {
           case: 'requestTransition',
           value: {
             targetThinkState: 'golang',
-            reasoning: 'Need to compile things'
-          }
-        }
+            reasoning: 'Need to compile things',
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
       expect(domainEvent).toEqual({
         type: 'request_transition',
         targetThinkState: 'golang',
-        reasoning: 'Need to compile things'
+        reasoning: 'Need to compile things',
       });
     });
 
@@ -477,12 +601,12 @@ describe('LlmFacade', () => {
                   attempt: 2,
                   trace: '',
                   candidateId: '',
-                  passed: true
-                }
-              }
-            }
-          }
-        }
+                  passed: true,
+                },
+              },
+            },
+          },
+        },
       });
 
       const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
@@ -503,8 +627,8 @@ describe('LlmFacade', () => {
           attempt: 2,
           trace: '',
           candidateId: '',
-          passed: true
-        }
+          passed: true,
+        },
       });
     });
 

@@ -1,70 +1,66 @@
 import { Component, computed, effect, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ChangeKind } from '@org/core-file-utils';
 import {
-  FileChangeRecord,
-  blocksToNewLineRanges,
-  blocksToOldLineRanges,
-  createFileChangeRecord,
-  diffTextToChangeBlocks,
-  reconstructOldLines,
-} from '@org/core-file-utils';
-import { AgentRecord, summarizeTraceOrInstruction } from '@org/llm-core-facade';
-import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
+  AgentRecord,
+  TraceStep,
+  hasStructuredTrace,
+  parseVerificationTrace,
+  summarizeTraceOrInstruction,
+} from '@org/llm-core-facade';
+import {
+  CandidateDiffLookup,
+  CandidateResolutionChatItem,
+  ChatItem,
+  InspectedFileChange,
+  extractNodeFileChanges,
+} from '@org/llm-state-chat';
+import { MarkdownComponent } from '../markdown/markdown.component';
 
 export interface NodeInspectorFileRequest {
   path: string;
+  oldPath?: string;
+  status?: ChangeKind | string;
+  additions?: number;
+  deletions?: number;
   ref: string;
+  baseRef?: string;
+  candidateId?: string;
 }
 
-function extractDiffPaths(diffText: string): string[] {
-  if (!diffText) return [];
-  const paths = new Set<string>();
-  const regex = /^(?:\+\+\+ b\/|--- a\/|diff --git a\/.+? b\/)(.+)$/gm;
-  let match: RegExpExecArray | null = regex.exec(diffText);
-  while (match) {
-    const candidatePath = match[1].trim();
-    if (candidatePath && candidatePath !== '/dev/null') {
-      paths.add(candidatePath);
+export interface ParsedWorkerProposal {
+  thought: string;
+  patches: { file: string; action: string }[];
+}
+
+function tryParseWorkerModelJson(raw: string): ParsedWorkerProposal | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || !trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const thought = typeof parsed['thought'] === 'string' ? parsed['thought'].trim() : '';
+    const rawPatches = Array.isArray(parsed['patches']) ? parsed['patches'] : null;
+    if (!thought && !rawPatches) {
+      return null;
     }
-    match = regex.exec(diffText);
+    const patches = (rawPatches ?? [])
+      .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
+      .map((p) => ({
+        file: typeof p['file'] === 'string' ? p['file'] : typeof p['path'] === 'string' ? p['path'] : 'unknown',
+        action: typeof p['action'] === 'string' ? p['action'] : 'modify',
+      }));
+    return { thought, patches };
+  } catch {
+    return null;
   }
-  return Array.from(paths);
-}
-
-function isConnectedToFlow(item: ChatItem, flowNode: FlowExecutionChatItem, flowNodeIds: Set<string>): boolean {
-  if (item.id === flowNode.id) return true;
-  if (item.type === 'flow_execution' && item.flowId === flowNode.flowId) return true;
-  if (item.metadata?.['flow_id'] && flowNode.flowId && item.metadata['flow_id'] === flowNode.flowId) {
-    return true;
-  }
-  if (item.type === 'file_delta' && item.parentId && flowNodeIds.has(item.parentId)) {
-    return true;
-  }
-
-  const flowCandidateIds = new Set(
-    flowNode.agents.map((a) => a.candidateId).filter((id): id is string => Boolean(id))
-  );
-  if ('candidateId' in item && item.candidateId && flowCandidateIds.has(item.candidateId)) {
-    return true;
-  }
-
-  const edgeValues = Object.values(item.edges || {});
-  if (edgeValues.some((targetId) => flowNodeIds.has(targetId))) {
-    return true;
-  }
-
-  const flowEdgeValues = Object.values(flowNode.edges || {});
-  if (flowEdgeValues.includes(item.id)) {
-    return true;
-  }
-
-  return false;
 }
 
 @Component({
   selector: 'llm-node-inspector',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, MarkdownComponent],
   templateUrl: './node-inspector.component.html',
   styleUrl: './node-inspector.component.scss',
   host: { class: 'block' },
@@ -72,11 +68,14 @@ function isConnectedToFlow(item: ChatItem, flowNode: FlowExecutionChatItem, flow
 export class NodeInspectorComponent {
   public node = input<ChatItem | null>(null);
   public contextItems = input<ChatItem[]>([]);
+  public diffLookup = input<CandidateDiffLookup | null>(null);
+  public activeFilePath = input<string | null>(null);
+  public isLoadingFiles = input<boolean>(false);
+
   public inspectorClosed = output<void>();
   public requestFileInspect = output<NodeInspectorFileRequest>();
 
   public selectedAgentId = signal<string | null>(null);
-  public splitView = signal<boolean>(false);
 
   constructor() {
     effect(() => {
@@ -85,20 +84,51 @@ export class NodeInspectorComponent {
         this.selectedAgentId.set(null);
         return;
       }
-      if (current.agents.length > 0 && !current.agents.some((a) => a.agentId === this.selectedAgentId())) {
+      if (
+        current.agents.length > 0 &&
+        !current.agents.some((a) => a.agentId === this.selectedAgentId())
+      ) {
         this.selectedAgentId.set(current.agents[0].agentId);
       }
     });
   }
+
+  public nodeTypeLabel = computed<string>(() => {
+    const current = this.node();
+    if (!current) return '';
+    if (current.type === 'candidate_resolution') {
+      const isPending =
+        current.resolutionStatus === 'pending' ||
+        (!current.resolutionStatus && Boolean(current.verificationStatus));
+      return isPending ? 'Candidate Outcome' : 'Proposal Resolution';
+    }
+    if (current.type === 'flow_execution') return 'Flow Execution';
+    if (current.type === 'candidate_proposal') return 'Candidate Proposal';
+    if (current.type === 'file_delta') return 'File Update';
+    if (current.type === 'prompt') return 'Catalyst Prompt';
+    if (current.type === 'model') return 'Model Output';
+    return current.type;
+  });
 
   public nodeTitle = computed<string>(() => {
     const current = this.node();
     if (!current) return '';
     if (current.type === 'flow_execution') return current.task || current.flowId || 'Flow Execution';
     if (current.type === 'file_delta') return current.path || 'File Update';
-    if (current.type === 'candidate_resolution') return `Candidate ${current.candidateId}`;
-    if (current.type === 'candidate_proposal') return `Proposal ${current.candidateId}`;
-    return current.type;
+    if (current.type === 'candidate_resolution') {
+      const agentId = current.metadata?.['agent_id'];
+      return agentId ? `Agent ${agentId} Outcome` : current.content || 'Candidate Outcome';
+    }
+    if (current.type === 'candidate_proposal') return current.description || 'Candidate Proposal';
+    if (current.type === 'prompt') {
+      const agentId = current.metadata?.['agent_id'];
+      return agentId ? `Worker Task (${agentId})` : 'Prompt / Catalyst';
+    }
+    if (current.type === 'model') {
+      const agentId = current.metadata?.['agent_id'];
+      return agentId ? `Worker Response (${agentId})` : 'Model Response';
+    }
+    return 'System Event';
   });
 
   public flowAgents = computed<AgentRecord[]>(() => {
@@ -119,223 +149,106 @@ export class NodeInspectorComponent {
     return summarizeTraceOrInstruction(agent.verificationTrace, agent.instruction);
   });
 
-  public fileChanges = computed<FileChangeRecord[]>(() => {
+  public parsedModelProposal = computed<ParsedWorkerProposal | null>(() => {
     const current = this.node();
-    if (!current) return [];
+    if (!current || current.type !== 'model') return null;
+    return tryParseWorkerModelJson(current.content);
+  });
 
-    const allContext = this.contextItems();
-    const acceptedByCandidate = new Map<string, boolean>();
-    for (const item of allContext) {
-      if (item.type === 'candidate_resolution' && item.candidateId) {
-        acceptedByCandidate.set(item.candidateId, item.accepted);
-      }
+  public structuredTraceSteps = computed<TraceStep[]>(() => {
+    const agent = this.activeAgent();
+    if (agent?.verificationTrace && hasStructuredTrace(agent.verificationTrace)) {
+      return parseVerificationTrace(agent.verificationTrace);
     }
-
-    if (current.type === 'file_delta') {
-      const blocks = current.previewSnippet ? diffTextToChangeBlocks(current.previewSnippet) : [];
-      const filePath = current.path || extractDiffPaths(current.previewSnippet || '')[0] || `node/${current.id}`;
-      return [
-        createFileChangeRecord({
-          path: filePath,
-          blocks,
-          traceSummary: summarizeTraceOrInstruction(current.content),
-        }),
-      ];
+    const current = this.node();
+    if (
+      current?.type === 'candidate_resolution' &&
+      current.reason &&
+      hasStructuredTrace(current.reason)
+    ) {
+      return parseVerificationTrace(current.reason);
     }
-
-    if (current.type === 'flow_execution') {
-      const records: FileChangeRecord[] = [];
-      const seenKeys = new Set<string>();
-
-      const pushUnique = (record: FileChangeRecord) => {
-        const key = `${record.path}::${record.candidateId ?? ''}::${record.agentId ?? ''}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          records.push(record);
-        }
-      };
-
-      const targetAgents = this.activeAgent() ? [this.activeAgent()!] : current.agents;
-      for (const agent of targetAgents) {
-        if (!agent.stateDelta) continue;
-        const parsedPaths = extractDiffPaths(agent.stateDelta);
-        const blocks = diffTextToChangeBlocks(agent.stateDelta);
-        const accepted = agent.candidateId ? acceptedByCandidate.get(agent.candidateId) : undefined;
-        const summary = summarizeTraceOrInstruction(agent.verificationTrace, agent.instruction);
-
-        if (parsedPaths.length > 0) {
-          for (const filePath of parsedPaths) {
-            pushUnique(
-              createFileChangeRecord({
-                path: filePath,
-                blocks,
-                candidateId: agent.candidateId || undefined,
-                agentId: agent.agentId,
-                passed: agent.passed,
-                accepted,
-                traceSummary: summary,
-              })
-            );
-          }
-        } else {
-          pushUnique(
-            createFileChangeRecord({
-              path: agent.candidateId ? `candidate/${agent.candidateId}` : `${agent.agentId}/delta`,
-              blocks,
-              candidateId: agent.candidateId || undefined,
-              agentId: agent.agentId,
-              passed: agent.passed,
-              accepted,
-              traceSummary: summary,
-            })
-          );
-        }
-      }
-
-      const flowNodeIds = new Set<string>([current.id]);
-      for (const item of allContext) {
-        const edges = item.edges || {};
-        if (Object.values(edges).includes(current.id)) {
-          flowNodeIds.add(item.id);
-        }
-      }
-
-      const connectedItems = allContext.filter((item) => isConnectedToFlow(item, current, flowNodeIds));
-
-      for (const item of connectedItems) {
-        if (item.type === 'file_delta') {
-          const blocks = item.previewSnippet ? diffTextToChangeBlocks(item.previewSnippet) : [];
-          const filePath = item.path || extractDiffPaths(item.previewSnippet || '')[0];
-          if (filePath) {
-            pushUnique(
-              createFileChangeRecord({
-                path: filePath,
-                blocks,
-                agentId: item.metadata?.['agent_id'] || undefined,
-                traceSummary: summarizeTraceOrInstruction(item.content),
-              })
-            );
-          }
-        } else if (item.type === 'candidate_proposal') {
-          const blocks = item.diffSnippet ? diffTextToChangeBlocks(item.diffSnippet) : [];
-          const paths =
-            item.files && item.files.length > 0
-              ? item.files
-              : extractDiffPaths(item.diffSnippet || '');
-          const accepted = item.candidateId ? acceptedByCandidate.get(item.candidateId) : undefined;
-          const summary = summarizeTraceOrInstruction(item.description || item.content);
-
-          for (const filePath of paths) {
-            pushUnique(
-              createFileChangeRecord({
-                path: filePath,
-                blocks,
-                candidateId: item.candidateId,
-                accepted,
-                traceSummary: summary,
-              })
-            );
-          }
-        }
-      }
-
-      return records;
-    }
-
-    if (current.type === 'candidate_proposal') {
-      const blocks = current.diffSnippet ? diffTextToChangeBlocks(current.diffSnippet) : [];
-      const paths =
-        current.files && current.files.length > 0
-          ? current.files
-          : extractDiffPaths(current.diffSnippet || '');
-      const accepted = current.candidateId ? acceptedByCandidate.get(current.candidateId) : undefined;
-      return paths.map((filePath) =>
-        createFileChangeRecord({
-          path: filePath,
-          blocks,
-          candidateId: current.candidateId,
-          accepted,
-          traceSummary: summarizeTraceOrInstruction(current.description || current.content),
-        })
-      );
-    }
-
-    if (current.type === 'candidate_resolution') {
-      const records: FileChangeRecord[] = [];
-      for (const item of allContext) {
-        if (item.type === 'flow_execution') {
-          for (const agent of item.agents) {
-            if (agent.candidateId === current.candidateId && agent.stateDelta) {
-              const paths = extractDiffPaths(agent.stateDelta);
-              const blocks = diffTextToChangeBlocks(agent.stateDelta);
-              for (const filePath of paths.length > 0 ? paths : [`${agent.agentId}/delta`]) {
-                records.push(
-                  createFileChangeRecord({
-                    path: filePath,
-                    blocks,
-                    candidateId: agent.candidateId,
-                    agentId: agent.agentId,
-                    passed: agent.passed,
-                    accepted: current.accepted,
-                    traceSummary: summarizeTraceOrInstruction(agent.verificationTrace, agent.instruction),
-                  })
-                );
-              }
-            }
-          }
-        } else if (item.type === 'candidate_proposal' && item.candidateId === current.candidateId) {
-          const blocks = item.diffSnippet ? diffTextToChangeBlocks(item.diffSnippet) : [];
-          const paths =
-            item.files && item.files.length > 0
-              ? item.files
-              : extractDiffPaths(item.diffSnippet || '');
-          for (const filePath of paths) {
-            records.push(
-              createFileChangeRecord({
-                path: filePath,
-                blocks,
-                candidateId: current.candidateId,
-                accepted: current.accepted,
-                traceSummary: summarizeTraceOrInstruction(item.description || item.content),
-              })
-            );
-          }
-        }
-      }
-      return records;
-    }
-
     return [];
   });
 
-  public resolveRefForChange(change: FileChangeRecord): string {
+  public metadataEntries = computed<{ key: string; value: string }[]>(() => {
+    const meta = this.node()?.metadata;
+    if (!meta) return [];
+    return Object.entries(meta).map(([key, value]) => ({ key, value }));
+  });
+
+  public fileChanges = computed<InspectedFileChange[]>(() => {
+    const current = this.node();
+    if (!current) return [];
+    const lookup = this.diffLookup() ?? undefined;
+    const agentFilter = this.activeAgent()?.agentId ?? null;
+    return extractNodeFileChanges(current, this.contextItems(), lookup, agentFilter);
+  });
+
+  public getCandidateStatusSummary(item: CandidateResolutionChatItem): string {
+    const ver =
+      item.verificationStatus === 'verified'
+        ? 'VERIFIED'
+        : item.verificationStatus === 'verify_failed'
+          ? 'VERIFY FAILED'
+          : item.verificationStatus === 'no_changes'
+            ? 'NO CHANGES'
+            : '';
+    const resStatus =
+      item.resolutionStatus ||
+      (item.verificationStatus ? 'pending' : item.accepted ? 'accepted' : 'rejected');
+    const resLabel =
+      resStatus === 'accepted' || item.accepted
+        ? 'MERGED'
+        : resStatus === 'rejected'
+          ? 'REJECTED'
+          : resStatus === 'superseded'
+            ? 'SUPERSEDED'
+            : 'PENDING REVIEW';
+    return ver ? `${ver} · ${resLabel}` : resLabel;
+  }
+
+  public getFileStatusBadgeClass(status: string): string {
+    switch (status) {
+      case 'added':
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      case 'deleted':
+        return 'bg-red-50 text-red-700 border-red-200';
+      case 'renamed':
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+      default:
+        return 'bg-blue-50 text-blue-700 border-blue-200';
+    }
+  }
+
+  public resolveRefForChange(change: InspectedFileChange): string {
+    if (change.targetRef) {
+      return change.targetRef;
+    }
     const current = this.node();
     if (current?.type === 'file_delta' && current.fileRef) {
       return current.fileRef;
     }
     if (change.candidateId) {
-      return change.accepted === false ? `proposal-${change.candidateId}` : `candidate/${change.candidateId}`;
+      return change.accepted === false && change.resolutionStatus === 'rejected'
+        ? `proposal-${change.candidateId}`
+        : `candidate/${change.candidateId}`;
     }
     return '';
   }
 
-  public getNewRanges(change: FileChangeRecord) {
-    return blocksToNewLineRanges(change.blocks, {
+  public openFile(change: InspectedFileChange): void {
+    const ref = this.resolveRefForChange(change);
+    if (!change.path || !ref) return;
+    this.requestFileInspect.emit({
+      path: change.path,
+      oldPath: change.oldPath,
+      status: change.status,
+      additions: change.additions,
+      deletions: change.deletions,
+      ref,
+      baseRef: change.baseRef,
       candidateId: change.candidateId,
-      agentId: change.agentId,
-      accepted: change.accepted,
     });
-  }
-
-  public getOldRanges(change: FileChangeRecord) {
-    return blocksToOldLineRanges(change.blocks, {
-      candidateId: change.candidateId,
-      agentId: change.agentId,
-      accepted: change.accepted,
-    });
-  }
-
-  public getReconstructedOldLines(change: FileChangeRecord, newContent: string): string[] {
-    return reconstructOldLines(newContent, change.blocks);
   }
 }

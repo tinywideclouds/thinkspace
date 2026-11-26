@@ -18,6 +18,7 @@ import (
 	"github.com/joho/godotenv"
 	"google.golang.org/genai"
 
+	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
@@ -81,7 +82,6 @@ func run(
 	}
 
 	baseRoot := filepath.Join(homeDirectory, "Documents", rootName)
-	configurationsDirectory := filepath.Join(baseRoot, "configs")
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 
 	if cleanDB {
@@ -91,14 +91,9 @@ func run(
 		}
 	}
 
-	if err := os.MkdirAll(configurationsDirectory, 0755); err != nil {
-		return fmt.Errorf("creating configurations directory: %w", err)
-	}
 	if err := os.MkdirAll(dbPath, 0755); err != nil {
 		return fmt.Errorf("creating database directory: %w", err)
 	}
-
-	config.ScaffoldDefaults(logger, configurationsDirectory)
 
 	opts := badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING)
 	graphDB, err := db.NewBadgerGraph(opts)
@@ -134,15 +129,18 @@ func run(
 	serviceManager.SetInspectorFactory(func(repoRoot string) workbench.Inspector {
 		return gitwb.NewGoGitInspector(repoRoot)
 	})
+	serviceManager.SetConfigScaffolder(func(configsDir string) {
+		config.ScaffoldDefaults(logger, configsDir)
+	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
-	registry := config.NewRegistry()
-	if err := registry.LoadDirectory(configurationsDirectory); err != nil {
-		logger.Error("Failed to load configurations", "error", err)
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		return fmt.Errorf("loading default embedded configurations: %w", err)
 	}
 
 	if useSkeleton {
-		config.ApplyDevSkeleton(logger, serviceManager)
+		cmdconfig.ApplyDevSkeleton(logger, serviceManager)
 	}
 
 	allConfigs := registry.GetAllThinkStates()
@@ -173,6 +171,9 @@ func run(
 
 	managementAPI := api.NewManagementAPI(registry, serviceManager, appConfig)
 	managementAPI.RegisterHandlers(mux)
+
+	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
+	workbenchAPI.RegisterHandlers(mux)
 
 	webSocketServer := api.NewServer(logger, registry, serviceManager, turnManager)
 	webSocketServer.RegisterHandlers(mux)

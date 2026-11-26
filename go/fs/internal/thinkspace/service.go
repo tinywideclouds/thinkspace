@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +16,7 @@ import (
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -23,13 +25,14 @@ import (
 var ErrGraphMismatch = errors.New("physical ledger mismatch detected (Git history was altered). The fast-graph index must be rebuilt")
 
 type Service struct {
-	logger        *slog.Logger
-	engine        workbench.Versioner
-	inspector     workbench.Inspector
-	archiver      LedgerArchiver
-	workspaceRoot string
-	dispatcher    *thinkgraph.Dispatcher
-	defaultBranch string
+	logger           *slog.Logger
+	engine           workbench.Versioner
+	inspector        workbench.Inspector
+	archiver         LedgerArchiver
+	configScaffolder ConfigScaffolder
+	workspaceRoot    string
+	dispatcher       *thinkgraph.Dispatcher
+	defaultBranch    string
 }
 
 func NewService(
@@ -59,7 +62,15 @@ func (s *Service) SetWorkbenchInspector(inspector workbench.Inspector) {
 }
 
 func (s *Service) SetLedgerArchiver(archiver LedgerArchiver) {
-	s.archiver = archiver
+	if s != nil {
+		s.archiver = archiver
+	}
+}
+
+func (s *Service) SetConfigScaffolder(scaffolder ConfigScaffolder) {
+	if s != nil {
+		s.configScaffolder = scaffolder
+	}
 }
 
 func (s *Service) SetDefaultBranch(branch string) {
@@ -106,6 +117,14 @@ func (s *Service) Explorer(projectID string) *workbench.Explorer {
 		return workbench.NewExplorer(nil, nil, nil)
 	}
 	return workbench.NewExplorer(s.Workbench(projectID), s.inspector, s.engine)
+}
+
+func (s *Service) RecipeStore(c *thinkgraph.ChatAddress) *cognition.FileRecipeStore {
+	if s == nil || c == nil || c.ProjectID == "" || c.ChatID == "" || s.workspaceRoot == "" {
+		return nil
+	}
+	ledgerDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
+	return cognition.NewFileRecipeStore(ledgerDir)
 }
 
 func (s *Service) Graph() thinkgraph.GraphRepository {
@@ -295,7 +314,8 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
 
-	chatDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID)
+	chatsDir := filepath.Join(s.workspaceRoot, c.ProjectID, "chats")
+	chatDir := filepath.Join(chatsDir, c.ChatID)
 	ledgerPath := filepath.Join(chatDir, "ledger")
 
 	if s.logger != nil {
@@ -306,11 +326,17 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 		return fmt.Errorf("initializing workbench branch: %w", err)
 	}
 
+	if s.configScaffolder != nil {
+		s.configScaffolder(filepath.Join(chatsDir, ConfigsLocation))
+	}
+
 	for _, dir := range []string{
 		filepath.Join(ledgerPath, "logs"),
 		filepath.Join(ledgerPath, "digests"),
 		filepath.Join(ledgerPath, "mutations"),
 		filepath.Join(ledgerPath, "contexts"),
+		filepath.Join(ledgerPath, "recipes"),
+		filepath.Join(ledgerPath, "blobs"),
 	} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return fmt.Errorf("creating chat directory %s: %w", dir, err)
@@ -330,9 +356,9 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 	return nil
 }
 
-func (s *Service) WorkbenchHead(ctx context.Context) string {
+func (s *Service) WorkbenchHeadsMap(ctx context.Context) map[string]string {
 	if s == nil || s.engine == nil {
-		return ""
+		return nil
 	}
 	if multi, ok := s.engine.(workbench.MultiHeadInspector); ok {
 		heads, err := multi.Heads(ctx)
@@ -340,28 +366,21 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 			if s.logger != nil {
 				s.logger.WarnContext(ctx, "failed inspecting multi-repo workbench HEAD SHAs", "error", err)
 			}
-			return ""
+			return nil
 		}
 		if len(heads) == 0 {
-			return ""
+			return nil
 		}
-		names := make([]string, 0, len(heads))
-		for name := range heads {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-
-		if len(names) == 1 && names[0] == WorkbenchLocation {
-			return heads[WorkbenchLocation]
-		}
-
-		entries := make([]string, 0, len(names))
-		for _, name := range names {
-			if sha := strings.TrimSpace(heads[name]); sha != "" {
-				entries = append(entries, fmt.Sprintf("%s=%s", name, sha))
+		out := make(map[string]string, len(heads))
+		for name, sha := range heads {
+			if trimmed := strings.TrimSpace(sha); trimmed != "" {
+				out[name] = trimmed
 			}
 		}
-		return strings.Join(entries, "\n")
+		if len(out) == 0 {
+			return nil
+		}
+		return out
 	}
 	if inspector, ok := s.engine.(workbench.HeadInspector); ok {
 		sha, err := inspector.Head(ctx)
@@ -369,11 +388,36 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 			if s.logger != nil {
 				s.logger.WarnContext(ctx, "failed inspecting workbench HEAD SHA", "error", err)
 			}
-			return ""
+			return nil
 		}
-		return sha
+		if trimmed := strings.TrimSpace(sha); trimmed != "" {
+			return map[string]string{WorkbenchLocation: trimmed}
+		}
 	}
-	return ""
+	return nil
+}
+
+func (s *Service) WorkbenchHead(ctx context.Context) string {
+	heads := s.WorkbenchHeadsMap(ctx)
+	if len(heads) == 0 {
+		return ""
+	}
+	if len(heads) == 1 {
+		if sha, ok := heads[WorkbenchLocation]; ok {
+			return sha
+		}
+	}
+	names := make([]string, 0, len(heads))
+	for name := range heads {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	entries := make([]string, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, fmt.Sprintf("%s=%s", name, heads[name]))
+	}
+	return strings.Join(entries, "\n")
 }
 
 func (s *Service) ArchiveLedger(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
@@ -436,18 +480,25 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
 
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
 	branch := s.DefaultBranch()
+
+	var files []FileChangeRef
+	if rawDiff, diffErr := s.engine.ReadCandidateDiff(ctx, branch, trimmedID); diffErr == nil && strings.TrimSpace(rawDiff) != "" {
+		files = workbench.SummarizeUnifiedDiff(rawDiff)
+	}
+
 	if accept {
-		if err := s.engine.Accept(ctx, branch, candidateID, reason); err != nil {
+		if err := s.engine.Accept(ctx, branch, trimmedID, reason); err != nil {
 			return fmt.Errorf("accepting candidate: %w", err)
 		}
 	} else {
-		if err := s.engine.Reject(ctx, branch, candidateID, reason); err != nil {
+		if err := s.engine.Reject(ctx, branch, trimmedID, reason); err != nil {
 			return fmt.Errorf("rejecting candidate: %w", err)
 		}
 	}
 
-	if err := s.AppendResolution(ctx, c, candidateID, accept, reason); err != nil {
+	if err := s.AppendResolutionWithFiles(ctx, c, trimmedID, accept, reason, files); err != nil {
 		return fmt.Errorf("appending candidate resolution: %w", err)
 	}
 
@@ -461,8 +512,9 @@ func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 	if s.engine == nil {
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
-	if err := s.engine.Reject(ctx, s.DefaultBranch(), candidateID, reason); err != nil {
-		return fmt.Errorf("cleaning up candidate %s: %w", candidateID, err)
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	if err := s.engine.Reject(ctx, s.DefaultBranch(), trimmedID, reason); err != nil {
+		return fmt.Errorf("cleaning up candidate %s: %w", trimmedID, err)
 	}
 	return nil
 }
@@ -499,6 +551,10 @@ func (s *Service) AppendUserPrompt(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) AppendModelResponse(ctx context.Context, c *thinkgraph.ChatAddress, eventID uuid.UUID, content string, usage *telemetry.TokenUsage, parentID uuid.UUID) error {
+	return s.AppendModelResponseWithMeta(ctx, c, eventID, content, usage, parentID, nil)
+}
+
+func (s *Service) AppendModelResponseWithMeta(ctx context.Context, c *thinkgraph.ChatAddress, eventID uuid.UUID, content string, usage *telemetry.TokenUsage, parentID uuid.UUID, extraMeta map[string]string) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -515,35 +571,54 @@ func (s *Service) AppendModelResponse(ctx context.Context, c *thinkgraph.ChatAdd
 		event.Edges["parent_id"] = parentID.String()
 	}
 
+	if extraMeta != nil {
+		maps.Copy(event.Metadata, extraMeta)
+	}
+
 	if usage != nil && usage.TotalTokens > 0 {
-		event.Metadata = map[string]string{
-			"prompt_tokens":    strconv.Itoa(usage.PromptTokens),
-			"candidate_tokens": strconv.Itoa(usage.CandidateTokens),
-			"total_tokens":     strconv.Itoa(usage.TotalTokens),
-		}
+		event.Metadata["prompt_tokens"] = strconv.Itoa(usage.PromptTokens)
+		event.Metadata["candidate_tokens"] = strconv.Itoa(usage.CandidateTokens)
+		event.Metadata["total_tokens"] = strconv.Itoa(usage.TotalTokens)
 	}
 
 	return s.dispatcher.AppendEvent(ctx, c, event)
 }
 
 func (s *Service) AppendResolution(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accepted bool, reason string) error {
+	return s.AppendResolutionWithFiles(ctx, c, candidateID, accepted, reason, nil)
+}
+
+func (s *Service) AppendResolutionWithFiles(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accepted bool, reason string, files []FileChangeRef) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
 	if s.dispatcher == nil {
 		return fmt.Errorf("dispatcher is not initialized")
 	}
-	status := "REJECTED"
+
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	statusLabel := "REJECTED"
+	resStatus := ResolutionRejected
 	if accepted {
-		status = "ACCEPTED"
+		statusLabel = "ACCEPTED"
+		resStatus = ResolutionAccepted
 	}
 
-	event := thinkgraph.NewEvent(EventCandidateResolution, fmt.Sprintf("Proposal %s %s. Reason: %s", candidateID, status, reason))
+	content := fmt.Sprintf("Proposal %s %s.", trimmedID, statusLabel)
+	if trimmedReason := strings.TrimSpace(reason); trimmedReason != "" {
+		content = fmt.Sprintf("Proposal %s %s. Reason: %s", trimmedID, statusLabel, trimmedReason)
+	}
+
+	event := thinkgraph.NewEvent(EventCandidateResolution, content)
 
 	payload := CandidateResolution{
-		CandidateID: candidateID,
-		Accepted:    accepted,
-		Reason:      reason,
+		CandidateID:      trimmedID,
+		ResolutionStatus: resStatus,
+		Accepted:         accepted,
+		BaseRef:          s.DefaultBranch(),
+		TargetRef:        "proposal-" + trimmedID,
+		Files:            files,
+		Reason:           reason,
 	}
 	dataBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -632,7 +707,7 @@ func (s *Service) GetContextPreview(ctx context.Context, c *thinkgraph.ChatAddre
 	if c == nil {
 		return nil, fmt.Errorf("chat address is nil")
 	}
-	if previewID == "" || filepath.Base(previewID) != previewID {
+	if previewID == "" || filepath.Base(previewID) != previewID || strings.Contains(previewID, "..") {
 		return nil, fmt.Errorf("invalid preview ID: %q", previewID)
 	}
 	path := filepath.Join(s.workspaceRoot, c.ProjectID, "chats", c.ChatID, "previews", fmt.Sprintf("%s.md", previewID))

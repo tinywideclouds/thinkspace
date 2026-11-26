@@ -3,6 +3,7 @@ package config
 import (
 	"embed"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -14,20 +15,18 @@ import (
 //go:embed defaults/*.yaml
 var defaultConfigs embed.FS
 
-// DevSkeleton defines the local developer environment seeding parameters.
-type DevSkeleton struct {
-	Space      string `yaml:"space"`
-	Chat       string `yaml:"chat"`
-	ThinkState string `yaml:"think_state"`
-}
-
 // ConfigVersion is used to quickly peek at a block's version for migration.
 type ConfigVersion struct {
 	Version int `yaml:"version"`
 }
 
-// ScaffoldDefaults writes default configuration files to the disk if they do not already exist.
-// It also checks the version of existing files and upgrades them if the embedded version is newer.
+// DefaultConfigsFS returns the embedded default YAML filesystem rooted at defaults/.
+func DefaultConfigsFS() (fs.FS, error) {
+	return fs.Sub(defaultConfigs, "defaults")
+}
+
+// ScaffoldDefaults writes default configuration files to configurationsDirectory (such as
+// <spaceID>/chats/configs/) if they do not already exist, upgrading outdated versions safely with a .bak backup.
 func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 	if logger == nil {
 		logger = slog.Default()
@@ -38,7 +37,15 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		return
 	}
 
-	filesToScaffold := []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "epic.yaml", "digest.yaml", "models.yaml"}
+	filesToScaffold := []string{
+		"golang.yaml",
+		"concept.yaml",
+		"intake.yaml",
+		"fanout.yaml",
+		"epic.yaml",
+		"digest.yaml",
+		"models.yaml",
+	}
 
 	for _, filename := range filesToScaffold {
 		targetPath := filepath.Join(configurationsDirectory, filename)
@@ -51,7 +58,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		}
 
 		if _, statErr := os.Stat(targetPath); errors.Is(statErr, os.ErrNotExist) {
-			logger.Info("Scaffolding default configuration file", "file", filename)
+			logger.Info("Scaffolding default configuration file", "file", filename, "dir", configurationsDirectory)
 			if writeErr := os.WriteFile(targetPath, embeddedContent, 0644); writeErr != nil {
 				logger.Error("Failed to write default configuration", "file", filename, "error", writeErr)
 			}
@@ -107,15 +114,4 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 			}
 		}
 	}
-}
-
-// GetEmbeddedSkeleton returns the embedded skeleton configuration for dev bootstrapping.
-func GetEmbeddedSkeleton() (DevSkeleton, error) {
-	var skeleton DevSkeleton
-	content, err := defaultConfigs.ReadFile("defaults/skeleton.yaml")
-	if err != nil {
-		return skeleton, err
-	}
-	err = yaml.Unmarshal(content, &skeleton)
-	return skeleton, err
 }

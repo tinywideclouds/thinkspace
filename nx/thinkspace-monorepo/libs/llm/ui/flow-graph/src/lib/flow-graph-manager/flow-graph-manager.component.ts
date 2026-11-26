@@ -1,6 +1,7 @@
 import {
   Component,
   ElementRef,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -10,27 +11,39 @@ import {
   viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ChangeBlock } from '@org/core-file-utils';
 import {
+  CandidateDiffLookup,
+  ChatItem,
   GraphStore,
   ThinkspaceStateService,
+  WorkbenchFilePreview,
   WorkbenchService,
-  ChatItem,
+  extractNodeFileChanges,
+  normalizeCandidateId,
 } from '@org/llm-state-chat';
-import { NodeInspectorComponent, NodeInspectorFileRequest } from '@org/llm-ui-core';
+import {
+  FileViewerComponent,
+  NodeInspectorComponent,
+  NodeInspectorFileRequest,
+} from '@org/llm-ui-core';
 import {
   FLOW_NODE_HEIGHT,
   FLOW_NODE_WIDTH,
   FlowGraphComponent,
   GraphLayoutResult,
+  LayoutNode,
 } from '../flow-graph/flow-graph.component';
 
 export type GraphFollowMode = 'auto' | 'manual';
 export type GraphFollowBehavior = 'pan' | 'zoom-to-show';
 
+type HtmlContainerRef = ElementRef<HTMLElement>;
+
 @Component({
   selector: 'llm-flow-graph-manager',
   standalone: true,
-  imports: [CommonModule, FlowGraphComponent, NodeInspectorComponent],
+  imports: [CommonModule, FlowGraphComponent, NodeInspectorComponent, FileViewerComponent],
   templateUrl: './flow-graph-manager.component.html',
   styleUrl: './flow-graph-manager.component.scss',
   host: {
@@ -44,15 +57,21 @@ export class FlowGraphManagerComponent {
 
   public flowId = input.required<string>();
 
-  public viewportContainer = viewChild<ElementRef<HTMLElement>>('viewportContainer');
+  public viewportContainer = viewChild<HtmlContainerRef>('viewportContainer');
   public graphView = viewChild<FlowGraphComponent>('graphView');
 
   public selectedNodeId = signal<string | null>(null);
   public followMode = signal<GraphFollowMode>('auto');
   public followBehavior = signal<GraphFollowBehavior>('pan');
+  public isHydratingSelectedNode = signal<boolean>(false);
+
+  public openedFileRequest = signal<NodeInspectorFileRequest | null>(null);
+  public isLoadingOpenedFile = signal<boolean>(false);
+  public openedFileError = signal<string | null>(null);
 
   private knownNodeIds = new Set<string>();
-  private unseenNodeIds = signal<Set<string>>(new Set());
+  private lastAddedNodeIds: string[] = [];
+  private unseenNodeIds = signal(new Set<string>());
   private latestLayout = signal<GraphLayoutResult>({ nodes: [], edges: [] });
 
   public hasUnseenNewNodes = computed<boolean>(() => this.unseenNodeIds().size > 0);
@@ -63,15 +82,68 @@ export class FlowGraphManagerComponent {
     const chatId = this.workspace.activeChatId();
     const id = this.flowId();
     if (!spaceId || !chatId || !id) return [];
-    return this.graphStore.getProjectionItems({ spaceId, chatId, projectionId: id });
+    const local = this.graphStore.getProjectionItems({ spaceId, chatId, projectionId: id });
+    const layoutNodes = this.latestLayout().nodes.map((n) => n.data);
+    const merged = new Map<string, ChatItem>();
+    for (const item of [...layoutNodes, ...local]) {
+      merged.set(item.id, item);
+    }
+    return Array.from(merged.values());
   });
 
   public selectedNode = computed<ChatItem | null>(() => {
     const targetId = this.selectedNodeId();
     if (!targetId) return null;
-    const fromLayout = this.latestLayout().nodes.find(n => n.id === targetId)?.data;
+    const fromLayout = this.latestLayout().nodes.find((n) => n.id === targetId)?.data;
     if (fromLayout) return fromLayout;
     return this.graphStore.nodes().get(targetId) ?? null;
+  });
+
+  public diffLookup = computed<CandidateDiffLookup>(() => {
+    this.workbench.materializedDiffs?.();
+    return (candId: string, baseBranch?: string) =>
+      this.workbench.getCachedCandidateDiff
+        ? this.workbench.getCachedCandidateDiff(candId, baseBranch)
+        : null;
+  });
+
+  public openedFilePreview = computed<WorkbenchFilePreview | null>(() => {
+    const req = this.openedFileRequest();
+    if (!req) return null;
+    this.workbench.materializedFiles?.();
+    return this.workbench.getCachedFilePreview
+      ? this.workbench.getCachedFilePreview(req.path, req.ref, req.baseRef)
+      : null;
+  });
+
+  public openedBaselineContent = computed<string | null>(() => {
+    const req = this.openedFileRequest();
+    if (!req || req.status === 'added') return null;
+    this.workbench.materializedFiles?.();
+    const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+    const basePath = req.oldPath || req.path;
+    const preview = this.workbench.getCachedFilePreview
+      ? this.workbench.getCachedFilePreview(basePath, baseBranch, baseBranch)
+      : null;
+    return preview ? preview.content : null;
+  });
+
+  public openedFileBlocks = computed<ChangeBlock[]>(() => {
+    const req = this.openedFileRequest();
+    if (!req) return [];
+    const lookup = this.diffLookup();
+    if (req.candidateId) {
+      const records = lookup(req.candidateId, req.baseRef);
+      const hit = records?.find((r) => r.path === req.path);
+      if (hit) return hit.blocks;
+    }
+    const node = this.selectedNode();
+    if (node) {
+      const nodeChanges = extractNodeFileChanges(node, this.subgraphNodes(), lookup);
+      const match = nodeChanges.find((c) => c.path === req.path);
+      if (match) return match.blocks;
+    }
+    return [];
   });
 
   constructor() {
@@ -79,17 +151,75 @@ export class FlowGraphManagerComponent {
       this.flowId();
       untracked(() => {
         this.selectedNodeId.set(null);
+        this.openedFileRequest.set(null);
+        this.openedFileError.set(null);
         this.followMode.set('auto');
         this.knownNodeIds.clear();
-        this.unseenNodeIds.set(new Set());
+        this.lastAddedNodeIds = [];
+        this.unseenNodeIds.set(new Set<string>());
       });
     });
+
+    effect(() => {
+      const behavior = this.followBehavior();
+      const mode = this.followMode();
+      if (mode === 'auto' && behavior) {
+        untracked(() => this.focusLatestNodes());
+      }
+    });
+
+    effect(() => {
+      const node = this.selectedNode();
+      const context = this.subgraphNodes();
+      if (!node) return;
+      untracked(() => {
+        void this.hydrateNodeDiffRanges(node, context);
+      });
+    });
+
+    afterNextRender(() => {
+      if (this.followMode() === 'auto' && this.latestLayout().nodes.length > 0) {
+        this.focusLatestNodes();
+      }
+    });
+  }
+
+  private async hydrateNodeDiffRanges(node: ChatItem, context: ChatItem[]): Promise<void> {
+    if (typeof this.workbench.materializeCandidateDiff !== 'function') {
+      return;
+    }
+    const changes = extractNodeFileChanges(node, context);
+    if (changes.length === 0) return;
+
+    const candidatePairs = new Map<string, string | undefined>();
+    for (const change of changes) {
+      if (change.candidateId) {
+        const normId = normalizeCandidateId(change.candidateId);
+        if (normId && !candidatePairs.has(normId)) {
+          candidatePairs.set(normId, change.baseRef);
+        }
+      }
+    }
+    if (candidatePairs.size === 0) return;
+
+    this.isHydratingSelectedNode.set(true);
+    try {
+      await Promise.all(
+        Array.from(candidatePairs.entries()).map(([candId, baseRef]) =>
+          this.workbench.materializeCandidateDiff(candId, baseRef).catch(() => [])
+        )
+      );
+    } finally {
+      if (this.selectedNode()?.id === node.id) {
+        this.isHydratingSelectedNode.set(false);
+      }
+    }
   }
 
   public setFollowMode(mode: GraphFollowMode): void {
     this.followMode.set(mode);
     if (mode === 'auto') {
-      this.unseenNodeIds.set(new Set());
+      this.unseenNodeIds.set(new Set<string>());
       this.focusLatestNodes();
     }
   }
@@ -101,8 +231,12 @@ export class FlowGraphManagerComponent {
   }
 
   public jumpToLatestNodes(): void {
+    const unseen = Array.from(this.unseenNodeIds());
+    if (unseen.length > 0) {
+      this.lastAddedNodeIds = unseen;
+    }
     this.followMode.set('auto');
-    this.unseenNodeIds.set(new Set());
+    this.unseenNodeIds.set(new Set<string>());
     this.focusLatestNodes();
   }
 
@@ -110,12 +244,55 @@ export class FlowGraphManagerComponent {
     this.selectedNodeId.set(node.id);
   }
 
+  public closeInspector(): void {
+    this.selectedNodeId.set(null);
+    this.openedFileRequest.set(null);
+    this.openedFileError.set(null);
+  }
+
+  public closeFileViewer(): void {
+    this.openedFileRequest.set(null);
+    this.openedFileError.set(null);
+  }
+
   public async onInspectFile(req: NodeInspectorFileRequest): Promise<void> {
     if (!req.path || !req.ref) return;
+
+    this.openedFileRequest.set(req);
+    this.openedFileError.set(null);
+    this.isLoadingOpenedFile.set(true);
+
+    const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+
     try {
-      await this.workbench.selectFile(req.path, req.ref);
+      const tasks: Promise<unknown>[] = [];
+
+      if (req.candidateId && typeof this.workbench.materializeCandidateDiff === 'function') {
+        tasks.push(
+          this.workbench.materializeCandidateDiff(req.candidateId, baseBranch).catch(() => [])
+        );
+      }
+
+      if (req.status !== 'deleted' && typeof this.workbench.inspectFile === 'function') {
+        tasks.push(this.workbench.inspectFile(req.path, req.ref, baseBranch));
+      }
+
+      if (req.status !== 'added' && typeof this.workbench.inspectFile === 'function') {
+        const basePath = req.oldPath || req.path;
+        tasks.push(
+          this.workbench.inspectFile(basePath, baseBranch, baseBranch).catch(() => null)
+        );
+      }
+
+      await Promise.all(tasks);
     } catch {
-      // WorkbenchService records fileError signal on failure
+      if (this.openedFileRequest()?.path === req.path) {
+        this.openedFileError.set(`Failed to load ${req.path} at ${req.ref}`);
+      }
+    } finally {
+      if (this.openedFileRequest()?.path === req.path) {
+        this.isLoadingOpenedFile.set(false);
+      }
     }
   }
 
@@ -132,8 +309,10 @@ export class FlowGraphManagerComponent {
 
     if (addedIds.length === 0) return;
 
+    this.lastAddedNodeIds = addedIds;
+
     if (this.followMode() === 'manual') {
-      this.unseenNodeIds.update(prev => {
+      this.unseenNodeIds.update((prev) => {
         const next = new Set(prev);
         for (const id of addedIds) {
           next.add(id);
@@ -143,24 +322,39 @@ export class FlowGraphManagerComponent {
       return;
     }
 
-    this.focusLatestNodes();
+    this.focusLatestNodes(addedIds);
   }
 
-  private focusLatestNodes(): void {
+  private resolveTargetNodes(nodes: LayoutNode[], candidateIds?: string[]): LayoutNode[] {
+    const ids = candidateIds && candidateIds.length > 0 ? candidateIds : this.lastAddedNodeIds;
+    if (ids.length > 0) {
+      const idSet = new Set(ids);
+      const matched = nodes.filter((n) => idSet.has(n.id));
+      if (matched.length > 0) {
+        const maxAddedY = Math.max(...matched.map((n) => n.y));
+        return matched.filter((n) => n.y === maxAddedY);
+      }
+    }
+
+    const maxY = Math.max(...nodes.map((n) => n.y));
+    return nodes.filter((n) => n.y === maxY);
+  }
+
+  public focusLatestNodes(addedIds?: string[]): void {
     const nodes = this.latestLayout().nodes;
     const canvas = this.graphView()?.canvasRef();
     const containerEl = this.viewportContainer()?.nativeElement;
     if (!nodes.length || !canvas || !containerEl) return;
 
-    const latest = nodes[nodes.length - 1];
-    const width = containerEl.clientWidth || 800;
-    const height = containerEl.clientHeight || 600;
+    const rect = containerEl.getBoundingClientRect?.();
+    const width = containerEl.clientWidth || rect?.width || 800;
+    const height = containerEl.clientHeight || rect?.height || 600;
 
     if (this.followBehavior() === 'zoom-to-show') {
-      const minX = Math.min(...nodes.map(n => n.x));
-      const maxX = Math.max(...nodes.map(n => n.x + FLOW_NODE_WIDTH));
-      const minY = Math.min(...nodes.map(n => n.y));
-      const maxY = Math.max(...nodes.map(n => n.y + FLOW_NODE_HEIGHT));
+      const minX = Math.min(...nodes.map((n) => n.x));
+      const maxX = Math.max(...nodes.map((n) => n.x + FLOW_NODE_WIDTH));
+      const minY = Math.min(...nodes.map((n) => n.y));
+      const maxY = Math.max(...nodes.map((n) => n.y + FLOW_NODE_HEIGHT));
 
       const spanX = Math.max(FLOW_NODE_WIDTH, maxX - minX + 120);
       const spanY = Math.max(FLOW_NODE_HEIGHT, maxY - minY + 140);
@@ -175,9 +369,15 @@ export class FlowGraphManagerComponent {
       return;
     }
 
+    const targets = this.resolveTargetNodes(nodes, addedIds);
+    const minTargetX = Math.min(...targets.map((n) => n.x));
+    const maxTargetX = Math.max(...targets.map((n) => n.x + FLOW_NODE_WIDTH));
+    const minTargetY = Math.min(...targets.map((n) => n.y));
+    const maxTargetY = Math.max(...targets.map((n) => n.y + FLOW_NODE_HEIGHT));
+
     const zoom = canvas.zoom();
-    const centerX = latest.x + FLOW_NODE_WIDTH / 2;
-    const centerY = latest.y + FLOW_NODE_HEIGHT / 2;
+    const centerX = (minTargetX + maxTargetX) / 2;
+    const centerY = (minTargetY + maxTargetY) / 2;
     canvas.panX.set(width / 2 - centerX * zoom);
     canvas.panY.set(height / 2 - centerY * zoom);
   }

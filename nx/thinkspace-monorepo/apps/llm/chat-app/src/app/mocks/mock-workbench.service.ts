@@ -1,5 +1,18 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { WorkbenchEntry, WorkbenchFilePreview, WorkbenchStatus } from '@org/llm-state-chat';
+import {
+  ChangeBlock,
+  FileChangeRecord,
+  createFileChangeRecord,
+} from '@org/core-file-utils';
+import {
+  CachedCandidateDiff,
+  DEFAULT_CANDIDATE_DIFF_TTL_MS,
+  MAX_CACHED_CANDIDATE_DIFFS,
+  WorkbenchEntry,
+  WorkbenchFilePreview,
+  WorkbenchStatus,
+  normalizeCandidateId,
+} from '@org/llm-state-chat';
 import rawMockGraph from './mock-graph.json';
 
 interface MockGraphWithFiles {
@@ -8,8 +21,77 @@ interface MockGraphWithFiles {
 
 const mockGraphData = rawMockGraph as unknown as MockGraphWithFiles;
 
+function splitNormalizedLines(content: string): string[] {
+  const normalized = content.replace(/\r\n/g, '\n');
+  if (!normalized) return [];
+  const lines = normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
+function computeBlocksFromSnapshots(oldContent: string | undefined, newContent: string): ChangeBlock[] {
+  const newLines = splitNormalizedLines(newContent);
+  if (oldContent === undefined) {
+    return newLines.length > 0
+      ? [
+          {
+            kind: 'added',
+            oldStart: 1,
+            oldCount: 0,
+            newStart: 1,
+            newCount: newLines.length,
+            newLines,
+          },
+        ]
+      : [];
+  }
+
+  const oldLines = splitNormalizedLines(oldContent);
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix++;
+  }
+
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] === newLines[newEnd]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const removedSlice = oldLines.slice(prefix, oldEnd + 1);
+  const addedSlice = newLines.slice(prefix, newEnd + 1);
+  if (removedSlice.length === 0 && addedSlice.length === 0) {
+    return [];
+  }
+
+  const kind: ChangeBlock['kind'] =
+    removedSlice.length === 0 ? 'added' : addedSlice.length === 0 ? 'removed' : 'replaced';
+
+  return [
+    {
+      kind,
+      oldStart: prefix + 1,
+      oldCount: removedSlice.length,
+      newStart: prefix + 1,
+      newCount: addedSlice.length,
+      oldLines: removedSlice.length > 0 ? removedSlice : undefined,
+      newLines: addedSlice.length > 0 ? addedSlice : undefined,
+    },
+  ];
+}
+
 @Injectable({ providedIn: 'root' })
 export class MockWorkbenchService {
+  private diffTtlMs = DEFAULT_CANDIDATE_DIFF_TTL_MS;
+  private maxCachedDiffs = MAX_CACHED_CANDIDATE_DIFFS;
+
   public activeBranch = signal<string>('main');
   public branches = signal<string[]>(['main', 'feature/auth']);
   public baseRef = signal<string>('main');
@@ -29,11 +111,24 @@ export class MockWorkbenchService {
   public isLoadingFile = signal<boolean>(false);
   public fileError = signal<string | null>(null);
 
+  public materializedDiffs = signal<Map<string, CachedCandidateDiff>>(new Map());
+  public materializedFiles = signal<Map<string, WorkbenchFilePreview>>(new Map());
+  public loadingCandidateDiffs = signal<Set<string>>(new Set());
+
   public effectiveRef = computed<string>(
     () => this.selectedRef() || this.previewCandidateId() || this.activeBranch() || 'main'
   );
 
   public isPreviewing = computed<boolean>(() => this.previewCandidateId() !== null);
+
+  public configureDiffCache(options: { ttlMs?: number; maxEntries?: number }): void {
+    if (options.ttlMs !== undefined && options.ttlMs > 0) {
+      this.diffTtlMs = options.ttlMs;
+    }
+    if (options.maxEntries !== undefined && options.maxEntries > 0) {
+      this.maxCachedDiffs = options.maxEntries;
+    }
+  }
 
   public reset(): void {
     this.baseRef.set('main');
@@ -45,6 +140,9 @@ export class MockWorkbenchService {
     this.fileContent.set('');
     this.filePreview.set(null);
     this.fileError.set(null);
+    this.materializedDiffs.set(new Map());
+    this.materializedFiles.set(new Map());
+    this.loadingCandidateDiffs.set(new Set());
   }
 
   public setBranch(branch: string): void {
@@ -70,6 +168,111 @@ export class MockWorkbenchService {
   public setDirectoryEntries(directory: string, entries: WorkbenchEntry[]): void {
     this.currentDirectory.set(directory);
     this.entries.set(entries);
+  }
+
+  private makeDiffCacheKey(candidateIdOrRef: string, baseBranch?: string): string {
+    const branch = (baseBranch || this.baseRef() || 'main').trim();
+    const candId = normalizeCandidateId(candidateIdOrRef);
+    return `${branch}:${candId}`;
+  }
+
+  public isCandidateDiffLoading(candidateIdOrRef: string, baseBranch?: string): boolean {
+    return this.loadingCandidateDiffs().has(this.makeDiffCacheKey(candidateIdOrRef, baseBranch));
+  }
+
+  public getCachedCandidateDiff(
+    candidateIdOrRef: string,
+    baseBranch?: string
+  ): FileChangeRecord[] | null {
+    const candId = normalizeCandidateId(candidateIdOrRef);
+    if (!candId) return null;
+    const entry = this.materializedDiffs().get(this.makeDiffCacheKey(candId, baseBranch));
+    if (!entry || Date.now() >= entry.expiresAt) {
+      return null;
+    }
+    return entry.files;
+  }
+
+  public getCachedFilePreview(path: string, ref: string): WorkbenchFilePreview | null {
+    const normRef = normalizeCandidateId(ref) || ref.trim();
+    return this.materializedFiles().get(`${normRef}:${path}`) ?? null;
+  }
+
+  public evictExpiredDiffs(now = Date.now()): void {
+    const current = this.materializedDiffs();
+    const next = new Map<string, CachedCandidateDiff>();
+    let mutated = false;
+    for (const [k, v] of current.entries()) {
+      if (now < v.expiresAt) {
+        next.set(k, v);
+      } else {
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      this.materializedDiffs.set(next);
+    }
+  }
+
+  public async materializeCandidateDiff(
+    candidateIdOrRef: string,
+    baseBranch?: string
+  ): Promise<FileChangeRecord[]> {
+    const candId = normalizeCandidateId(candidateIdOrRef);
+    if (!candId) return [];
+
+    const branch = (baseBranch || this.baseRef() || 'main').trim();
+    const cacheKey = this.makeDiffCacheKey(candId, branch);
+    const cached = this.getCachedCandidateDiff(candId, branch);
+    if (cached) {
+      return cached;
+    }
+
+    this.loadingCandidateDiffs.update((s) => new Set(s).add(cacheKey));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      const allFiles = mockGraphData.files ?? {};
+      const prefix = `${candId}:`;
+      const records: FileChangeRecord[] = [];
+
+      for (const [key, newContent] of Object.entries(allFiles)) {
+        if (!key.startsWith(prefix)) continue;
+        const filePath = key.slice(prefix.length);
+        const oldContent = allFiles[`${branch}:${filePath}`];
+        const blocks = computeBlocksFromSnapshots(oldContent, newContent);
+        records.push(
+          createFileChangeRecord({
+            path: filePath,
+            status: oldContent === undefined ? 'added' : 'modified',
+            blocks,
+          })
+        );
+      }
+
+      this.materializedDiffs.update((map) => {
+        const next = new Map(map);
+        next.delete(cacheKey);
+        next.set(cacheKey, {
+          candidateId: candId,
+          baseBranch: branch,
+          files: records,
+          expiresAt: Date.now() + this.diffTtlMs,
+        });
+        while (next.size > this.maxCachedDiffs) {
+          const oldest = next.keys().next().value;
+          if (oldest === undefined) break;
+          next.delete(oldest);
+        }
+        return next;
+      });
+      return records;
+    } finally {
+      this.loadingCandidateDiffs.update((s) => {
+        const next = new Set(s);
+        next.delete(cacheKey);
+        return next;
+      });
+    }
   }
 
   public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {
@@ -122,17 +325,36 @@ export class MockWorkbenchService {
     return this.selectFile(path, candidateId);
   }
 
-  public async inspectFile(path: string, ref: string, _baseBranch?: string): Promise<WorkbenchFilePreview> {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-
-    const files = mockGraphData.files ?? {};
-    const content = files[ref];
-
-    if (content === undefined) {
-      throw new Error(`[Mock] File ref "${ref}" not found in mock-graph.json 'files' directory.`);
+  public async inspectFile(
+    path: string,
+    ref: string,
+    baseBranch?: string
+  ): Promise<WorkbenchFilePreview> {
+    const normRef = normalizeCandidateId(ref) || ref.trim();
+    const cacheKey = `${normRef}:${path}`;
+    const cached = this.materializedFiles().get(cacheKey);
+    if (cached) {
+      return cached;
     }
 
-    return {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const files = mockGraphData.files ?? {};
+    const branch = (baseBranch || this.baseRef() || 'main').trim();
+    const content =
+      files[ref] ??
+      files[`${normRef}:${path}`] ??
+      files[`${branch}:${path}`] ??
+      files[normRef] ??
+      files[path];
+
+    if (content === undefined) {
+      throw new Error(
+        `[Mock] File "${path}" at ref "${ref}" not found in mock-graph.json 'files' directory.`
+      );
+    }
+
+    const preview: WorkbenchFilePreview = {
       path,
       ref,
       content,
@@ -141,6 +363,14 @@ export class MockWorkbenchService {
       isBinary: false,
       language: path.endsWith('.go') ? 'go' : path.endsWith('.ts') ? 'typescript' : 'text',
     };
+
+    this.materializedFiles.update((map) => {
+      const next = new Map(map);
+      next.set(cacheKey, preview);
+      return next;
+    });
+
+    return preview;
   }
 
   public async getFileContent(path: string, ref: string): Promise<string> {

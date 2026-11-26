@@ -62,6 +62,7 @@ func TestWorkbenchEngines(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Run("ReadCandidateDiff", func(t *testing.T) { testReadCandidateDiff(t, factory, true) })
 			t.Run("ReadCandidateDiff_AfterResolution", func(t *testing.T) { testReadCandidateDiffAfterResolution(t, factory, true) })
+			t.Run("ReadCandidateDiff_MultiAttemptAfterResolution", func(t *testing.T) { testReadCandidateDiffMultiAttemptAfterResolution(t, factory, true) })
 			t.Run("Lifecycle_Reject", func(t *testing.T) { testAgentSandboxLifecycleReject(t, factory, true) })
 			t.Run("Lifecycle_Accept_SharedCodebase", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, true) })
 			t.Run("Lifecycle_Accept_ScopedBranch", func(t *testing.T) { testAgentSandboxLifecycleAccept(t, factory, false) })
@@ -174,6 +175,57 @@ func testReadCandidateDiffAfterResolution(t *testing.T, factory EngineFactory, s
 	}
 }
 
+func testReadCandidateDiffMultiAttemptAfterResolution(t *testing.T, factory EngineFactory, sharedCodebase bool) {
+	ctx, _, engine, baseBranch, _ := setupTestEnvironment(t, factory, sharedCodebase)
+
+	candID := "cand-multi-attempt"
+	sb, err := engine.SpawnCandidateSandbox(ctx, baseBranch, candID)
+	if err != nil {
+		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
+	}
+
+	// Attempt 1 writes two files (one broken)
+	if err := sb.WriteFile(ctx, "src/model.go", []byte("package app\n\ntype User struct{ ID string }\n")); err != nil {
+		t.Fatalf("WriteFile(model.go) failed: %v", err)
+	}
+	if err := sb.WriteFile(ctx, "src/service.go", []byte("package app\n\nfunc Broken(\n")); err != nil {
+		t.Fatalf("WriteFile(service.go attempt 1) failed: %v", err)
+	}
+	if err := sb.ApplyDraft(ctx, "attempt 1"); err != nil {
+		t.Fatalf("ApplyDraft(attempt 1) failed: %v", err)
+	}
+
+	// Attempt 2 fixes service.go while leaving model.go untouched
+	if err := sb.WriteFile(ctx, "src/service.go", []byte("package app\n\nfunc Fixed() User { return User{ID: \"1\"} }\n")); err != nil {
+		t.Fatalf("WriteFile(service.go attempt 2) failed: %v", err)
+	}
+	if err := sb.ApplyDraft(ctx, "attempt 2"); err != nil {
+		t.Fatalf("ApplyDraft(attempt 2) failed: %v", err)
+	}
+	if err := sb.DeliverForReview(ctx); err != nil {
+		t.Fatalf("DeliverForReview failed: %v", err)
+	}
+	if err := sb.TearDown(ctx); err != nil {
+		t.Fatalf("TearDown failed: %v", err)
+	}
+
+	// Archive via Reject -> proposal-cand-multi-attempt tag must still diff BOTH files against baseBranch
+	if err := engine.Reject(ctx, baseBranch, candID, "superseded by synthesis"); err != nil {
+		t.Fatalf("Reject failed: %v", err)
+	}
+
+	archivedDiff, err := engine.ReadCandidateDiff(ctx, baseBranch, candID)
+	if err != nil {
+		t.Fatalf("ReadCandidateDiff after multi-attempt Reject failed: %v", err)
+	}
+	if !strings.Contains(archivedDiff, "type User struct") {
+		t.Errorf("expected archived proposal diff to retain Attempt 1 file (src/model.go), got:\n%s", archivedDiff)
+	}
+	if !strings.Contains(archivedDiff, "func Fixed() User") {
+		t.Errorf("expected archived proposal diff to include Attempt 2 fix (src/service.go), got:\n%s", archivedDiff)
+	}
+}
+
 func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, sharedCodebase bool) {
 	ctx, mainDir, engine, baseBranch, candidateID := setupTestEnvironment(t, factory, sharedCodebase)
 
@@ -203,7 +255,6 @@ func testAgentSandboxLifecycleReject(t *testing.T, factory EngineFactory, shared
 	if err := engine.Reject(ctx, baseBranch, candidateID, reason); err != nil {
 		t.Fatalf("Reject failed: %v", err)
 	}
-	// Verify Reject is idempotent when called a second time during scope finalization
 	if err := engine.Reject(ctx, baseBranch, candidateID, reason); err != nil {
 		t.Fatalf("Duplicate Reject failed: %v", err)
 	}

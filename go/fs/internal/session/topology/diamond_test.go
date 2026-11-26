@@ -106,7 +106,6 @@ func TestDiamondObserver_TaskAndRetryPromptsOnFlowSubGraph(t *testing.T) {
 		t.Fatalf("RecordRetryPrompt failed: %v", err)
 	}
 
-	// Multi-predecessor causal edges (e.g., Epic Wave 2 depending on two Wave 1 nodes)
 	predA := uuid.NewV7()
 	predB := uuid.NewV7()
 	multiPredTask := flows.SubAgentTask{
@@ -235,18 +234,97 @@ func TestDiamondObserver_JoinAndParentGateNodes(t *testing.T) {
 	}
 }
 
+func TestDiamondObserver_RecordCandidateOutcome_VerifiedAndFailedWithPointers(t *testing.T) {
+	ctx := context.Background()
+	diamond, _, flowAddr, _, broadcaster := setupDiamondTest(t)
+	streamer := &mockGraphStreamer{}
+
+	gen1 := uuid.NewV7()
+	verifiedID, err := diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
+		AgentID:      "agent-1",
+		ParentNodeID: gen1,
+		CandidateID:  "cand-verified",
+		PatchApplied: true,
+		Passed:       true,
+		BaseRef:      "main",
+		Files: []thinkspace.FileChangeRef{
+			{Path: "src/server.go", Status: "modified", Additions: 12, Deletions: 3},
+		},
+	}, streamer)
+	if err != nil {
+		t.Fatalf("RecordCandidateOutcome(verified) failed: %v", err)
+	}
+
+	gen2 := uuid.NewV7()
+	failedID, err := diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
+		AgentID:      "agent-2",
+		ParentNodeID: gen2,
+		CandidateID:  "cand-broken",
+		PatchApplied: true,
+		Passed:       false,
+		BaseRef:      "main",
+		Files: []thinkspace.FileChangeRef{
+			{Path: "src/broken.go", Status: "added", Additions: 18, Deletions: 0},
+		},
+		Reason: "[VERIFY] go build ./...: FAILED\nsrc/broken.go:9: undefined: missingVar",
+	}, streamer)
+	if err != nil {
+		t.Fatalf("RecordCandidateOutcome(failed) failed: %v", err)
+	}
+
+	subNodes, err := broadcaster.Graph().GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil || len(subNodes) != 2 {
+		t.Fatalf("expected 2 outcome nodes in flow subgraph, got %d (err=%v)", len(subNodes), err)
+	}
+
+	n1 := subNodes[0]
+	if n1.ID != verifiedID || strings.Contains(n1.Content, "ACCEPTED") || !strings.Contains(n1.Content, "Candidate verified (1 file(s) changed)") {
+		t.Errorf("expected non-misleading verified headline without 'ACCEPTED', got %q", n1.Content)
+	}
+	var out1 thinkspace.CandidateResolution
+	if err := json.Unmarshal(n1.Data, &out1); err != nil {
+		t.Fatalf("unmarshal verified outcome failed: %v", err)
+	}
+	if !out1.Passed ||
+		out1.Accepted ||
+		out1.VerificationStatus != thinkspace.VerificationVerified ||
+		out1.ResolutionStatus != thinkspace.ResolutionPending ||
+		out1.TargetRef != "candidate/cand-verified" ||
+		len(out1.Files) != 1 {
+		t.Errorf("unexpected verified outcome payload: %+v", out1)
+	}
+
+	n2 := subNodes[1]
+	if n2.ID != failedID || !strings.Contains(n2.Content, "Candidate verification failed (1 file(s) changed)") {
+		t.Errorf("expected verification failed headline with file count, got %q", n2.Content)
+	}
+	var out2 thinkspace.CandidateResolution
+	if err := json.Unmarshal(n2.Data, &out2); err != nil {
+		t.Fatalf("unmarshal failed outcome failed: %v", err)
+	}
+	if out2.Passed ||
+		out2.Accepted ||
+		out2.VerificationStatus != thinkspace.VerificationFailed ||
+		out2.ResolutionStatus != thinkspace.ResolutionPending ||
+		out2.TargetRef != "candidate/cand-broken" ||
+		len(out2.Files) != 1 ||
+		out2.Files[0].Path != "src/broken.go" {
+		t.Errorf("expected failed candidate outcome to retain TargetRef and Files pointers for inspection, got %+v", out2)
+	}
+}
+
 func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	ctx := context.Background()
 	diamond, _, flowAddr, _, broadcaster := setupDiamondTest(t)
 	streamer := &mockGraphStreamer{}
 
 	genID := uuid.NewV7()
-	acceptedID, err := diamond.RecordCandidateResolution(ctx, "agent-1", genID, "cand-1", true, "all tests passed", streamer)
+	acceptedID, err := diamond.RecordCandidateResolution(ctx, "agent-1", genID, "cand-1", true, "merged by user", streamer)
 	if err != nil {
 		t.Fatalf("RecordCandidateResolution(accepted) failed: %v", err)
 	}
 
-	rejectedID, err := diamond.RecordCandidateResolution(ctx, "", uuid.Nil(), "cand-2", false, "compile error", streamer)
+	rejectedID, err := diamond.RecordCandidateResolution(ctx, "", uuid.Nil(), "cand-2", false, "superseded", streamer)
 	if err != nil {
 		t.Fatalf("RecordCandidateResolution(rejected) failed: %v", err)
 	}
@@ -260,11 +338,8 @@ func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	if n1.ID != acceptedID || n1.Metadata["agent_id"] != "agent-1" || n1.Edges["parent_id"] != genID.String() {
 		t.Errorf("unexpected accepted resolution node: %+v", n1)
 	}
-	if !strings.Contains(n1.Content, "ACCEPTED") {
-		t.Errorf("expected ACCEPTED in content, got %q", n1.Content)
-	}
 	var res1 thinkspace.CandidateResolution
-	if err := json.Unmarshal(n1.Data, &res1); err != nil || !res1.Accepted || res1.CandidateID != "cand-1" {
+	if err := json.Unmarshal(n1.Data, &res1); err != nil || !res1.Accepted || res1.ResolutionStatus != thinkspace.ResolutionAccepted || res1.TargetRef != "proposal-cand-1" {
 		t.Errorf("unexpected accepted CandidateResolution payload: %+v (err=%v)", res1, err)
 	}
 
@@ -272,11 +347,8 @@ func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	if n2.ID != rejectedID || n2.Metadata["agent_id"] != "" || len(n2.Edges) != 0 {
 		t.Errorf("expected empty agent_id and no parent_id edge when omitted, got %+v", n2)
 	}
-	if !strings.Contains(n2.Content, "REJECTED") {
-		t.Errorf("expected REJECTED in content, got %q", n2.Content)
-	}
 	var res2 thinkspace.CandidateResolution
-	if err := json.Unmarshal(n2.Data, &res2); err != nil || res2.Accepted || res2.CandidateID != "cand-2" || res2.Reason != "compile error" {
+	if err := json.Unmarshal(n2.Data, &res2); err != nil || res2.Accepted || res2.ResolutionStatus != thinkspace.ResolutionRejected || res2.TargetRef != "proposal-cand-2" {
 		t.Errorf("unexpected rejected CandidateResolution payload: %+v (err=%v)", res2, err)
 	}
 }

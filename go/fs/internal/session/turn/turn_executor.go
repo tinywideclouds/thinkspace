@@ -21,6 +21,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
+type recipeMetaKey struct{}
+
+// WithRecipeMeta attaches turn-level ContextRecipe provenance onto ctx for TurnExecutor.Execute.
+func WithRecipeMeta(ctx context.Context, meta cognition.RecipeTurnMeta) context.Context {
+	return context.WithValue(ctx, recipeMetaKey{}, meta)
+}
+
+func recipeMetaFromContext(ctx context.Context) (cognition.RecipeTurnMeta, bool) {
+	if ctx == nil {
+		return cognition.RecipeTurnMeta{}, false
+	}
+	meta, ok := ctx.Value(recipeMetaKey{}).(cognition.RecipeTurnMeta)
+	return meta, ok
+}
+
 type TurnExecutor struct {
 	logger           *slog.Logger
 	modelClient      llm.ModelClient
@@ -80,6 +95,72 @@ func inspectBundleContext(bundle cognition.ThinkBundle) (workbenchFiles []string
 	}
 	sort.Strings(mapbookLayers)
 	return workbenchFiles, mapbookLayers, mapbookLayerBytes, hasGolangAST
+}
+
+func (e *TurnExecutor) recordIterationRecipe(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	targetNodeID uuid.UUID,
+	parentID uuid.UUID,
+	model string,
+	iteration int,
+	thinkState thinkstate.ThinkState,
+	bundle cognition.ThinkBundle,
+) string {
+	if e.workspaceService == nil || address == nil {
+		return ""
+	}
+	store := e.workspaceService.RecipeStore(address)
+	if store == nil {
+		return ""
+	}
+
+	meta, _ := recipeMetaFromContext(ctx)
+	meta.TargetNodeID = targetNodeID
+	meta.Iteration = iteration
+	meta.Model = model
+	if meta.SubGraphName == "" {
+		meta.SubGraphName = address.SubGraph.Name
+		if meta.SubGraphName == "" {
+			meta.SubGraphName = thinkgraph.MainSubGraphName
+		}
+	}
+	if meta.CatalystNodeID == uuid.Nil() {
+		if bundle.Trajectory.Catalyst.ID != uuid.Nil() {
+			meta.CatalystNodeID = bundle.Trajectory.Catalyst.ID
+		} else {
+			meta.CatalystNodeID = parentID
+		}
+	}
+	if meta.Role == "" {
+		if thinkgraph.IsFlowSubGraph(meta.SubGraphName) || thinkgraph.IsEpicSubGraph(meta.SubGraphName) {
+			meta.Role = "worker"
+		} else {
+			meta.Role = "manager"
+		}
+	}
+	if meta.ThinkState == "" && thinkState != nil {
+		meta.ThinkState = thinkState.Config().Name
+	}
+	if len(meta.WorkbenchHeads) == 0 {
+		meta.WorkbenchHeads = e.workspaceService.WorkbenchHeadsMap(ctx)
+	}
+	meta.AsOfUnixNano = time.Now().UTC().UnixNano()
+
+	recipe, err := cognition.BuildRecipeFromBundle(store, meta, bundle)
+	if err != nil {
+		if e.logger != nil {
+			e.logger.WarnContext(ctx, "failed building context recipe", "error", err)
+		}
+		return ""
+	}
+	if err := store.SaveRecipe(recipe); err != nil {
+		if e.logger != nil {
+			e.logger.WarnContext(ctx, "failed saving context recipe", "recipe_id", recipe.ID, "error", err)
+		}
+		return ""
+	}
+	return recipe.ID.String()
 }
 
 func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.ChatAddress, nodeID uuid.UUID, tags []string, sink EventSink) error {
@@ -142,11 +223,14 @@ func (e *TurnExecutor) Execute(
 			}
 		}
 
+		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, targetModel, iteration, thinkState, bundle)
+
 		if e.logger != nil {
 			wbFiles, mbLayers, mbBytes, hasGoAST := inspectBundleContext(bundle)
 			e.logger.InfoContext(ctx, "TurnExecutor dispatching LLM context bundle",
 				"model", targetModel,
 				"iteration", iteration,
+				"context_recipe_id", recipeID,
 				"workbench_file_count", len(wbFiles),
 				"workbench_files", wbFiles,
 				"mapbook_layers", mbLayers,
@@ -201,7 +285,12 @@ func (e *TurnExecutor) Execute(
 				}
 			}
 
-			if err := e.workspaceService.AppendModelResponse(timeoutCtx, address, responseID, fullModelResponse.String(), usage, parentID); err != nil {
+			var extraMeta map[string]string
+			if recipeID != "" {
+				extraMeta = map[string]string{"context_recipe_id": recipeID}
+			}
+
+			if err := e.workspaceService.AppendModelResponseWithMeta(timeoutCtx, address, responseID, fullModelResponse.String(), usage, parentID, extraMeta); err != nil {
 				return nil, fmt.Errorf("persisting model response: %w", err)
 			}
 
@@ -212,6 +301,7 @@ func (e *TurnExecutor) Execute(
 			}
 
 			bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
+				ID:      responseID,
 				Role:    "model",
 				Content: fullModelResponse.String(),
 			})
@@ -303,6 +393,9 @@ func (e *TurnExecutor) Execute(
 
 				ev := thinkgraph.NewEvent(thinkgraph.EventModel, tr.Content)
 				ev.ID = toolNodeID
+				if recipeID != "" {
+					ev.Metadata["context_recipe_id"] = recipeID
+				}
 				if len(dispatchTags) > 0 {
 					ev.Tags = dispatchTags
 				} else if anticipateResponse && len(bundle.ActiveTags) > 0 {

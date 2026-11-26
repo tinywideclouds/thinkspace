@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
@@ -95,40 +94,28 @@ func NewSubAgentRunner(
 	}
 }
 
-func extractChangedFilesFromDiff(diff string) []string {
-	if strings.TrimSpace(diff) == "" {
+func extractChangedFilesFromRefs(fileRefs []workbench.FileChangeRef) []string {
+	if len(fileRefs) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(fileRefs))
 	var paths []string
-
-	for _, line := range strings.Split(diff, "\n") {
-		if !strings.HasPrefix(line, "+++ ") {
+	for _, ref := range fileRefs {
+		if ref.Status == "deleted" || ref.Path == "" || seen[ref.Path] {
 			continue
 		}
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
-		if raw == "" || raw == "/dev/null" {
-			continue
-		}
-		raw = strings.TrimPrefix(raw, "b/")
-		clean := filepath.ToSlash(filepath.Clean(raw))
-		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-			continue
-		}
-		if !seen[clean] {
-			seen[clean] = true
-			paths = append(paths, clean)
-		}
+		seen[ref.Path] = true
+		paths = append(paths, ref.Path)
 	}
 	return paths
 }
 
-func (r *SubAgentRunner) captureCandidateFiles(ctx context.Context, sandbox workbench.FileReader, diff string, fallbackTargets []string) map[string]string {
+func (r *SubAgentRunner) captureCandidateFiles(ctx context.Context, sandbox workbench.FileReader, fileRefs []workbench.FileChangeRef, fallbackTargets []string) map[string]string {
 	if sandbox == nil {
 		return nil
 	}
 
-	paths := extractChangedFilesFromDiff(diff)
+	paths := extractChangedFilesFromRefs(fileRefs)
 	if len(paths) == 0 {
 		paths = fallbackTargets
 	}
@@ -208,6 +195,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		)
 	}
 
+	var droppedFiles []string
 	if !req.SkipContextReview && req.WorkerPolicySettings.Active && req.Gatekeeper != nil {
 		gk := req.Gatekeeper
 		if _, alreadyWrapped := gk.(*PolicyGatekeeper); !alreadyWrapped {
@@ -218,7 +206,9 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		previewTitle := fmt.Sprintf("Sub-Agent Context Preview (%s)", req.Task.AgentID)
 		turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &bundle)
 
-		if !applyContextGate(gk, turnContext, &bundle) {
+		var approved bool
+		approved, _, droppedFiles = applyContextGateTracked(gk, turnContext, &bundle)
+		if !approved {
 			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("sub-agent %s execution aborted by user during context review", req.Task.AgentID)}
 		}
 	}
@@ -234,25 +224,47 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		maxAttempts = 2
 	}
 
-	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(ctx, req, diamond, sandbox, bundle, taskEventID, maxAttempts)
+	runCtx := ctx
+	existingMeta, hasMeta := recipeMetaFromContext(ctx)
+	if !hasMeta {
+		existingMeta = cognition.RecipeTurnMeta{Role: "worker"}
+	}
+	if existingMeta.Role == "" {
+		existingMeta.Role = "worker"
+	}
+	if existingMeta.ThinkState == "" && req.Space != nil {
+		existingMeta.ThinkState = req.Space.Config().Name
+	}
+	if len(droppedFiles) > 0 && len(existingMeta.DroppedFilePaths) == 0 {
+		existingMeta.DroppedFilePaths = droppedFiles
+	}
+	runCtx = WithRecipeMeta(ctx, existingMeta)
+
+	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, diamond, sandbox, bundle, taskEventID, maxAttempts)
 	if loopErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: loopErr}
 	}
 
+	baseRef := r.service.DefaultBranch()
 	record := flows.AgentRecord{
 		AgentID:           req.Task.AgentID,
+		CandidateID:       candidateID,
 		Passed:            passed,
 		Instruction:       req.Task.Instruction,
 		RawPayload:        rawPayload,
 		VerificationTrace: finalTrace,
+		BaseRef:           baseRef,
 	}
 
 	var diff string
+	var fileRefs []workbench.FileChangeRef
 	var files map[string]string
 	if patchApplied {
 		if err := sandbox.DeliverForReview(ctx); err != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: err}
 		}
+
+		record.TargetRef = "candidate/" + candidateID
 
 		readDiff, readErr := r.service.ReadCandidate(ctx, req.ChatSession, candidateID)
 		if readErr != nil {
@@ -262,9 +274,11 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		} else {
 			diff = readDiff
 			record.StateDelta = diff
+			fileRefs = workbench.SummarizeUnifiedDiff(diff)
+			record.Files = fileRefs
 		}
 
-		files = r.captureCandidateFiles(ctx, sandbox, diff, req.Task.TargetFiles)
+		files = r.captureCandidateFiles(ctx, sandbox, fileRefs, req.Task.TargetFiles)
 	}
 
 	if req.Emitter != nil {
@@ -289,7 +303,17 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	}
 
 	if !req.DeferResolutionEvent {
-		resID, resErr := diamond.RecordCandidateResolution(ctx, req.Task.AgentID, leafNodeID, candidateID, passed, finalTrace, req.Sink)
+		resID, resErr := diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
+			AgentID:      req.Task.AgentID,
+			ParentNodeID: leafNodeID,
+			CandidateID:  candidateID,
+			PatchApplied: patchApplied,
+			Passed:       passed,
+			BaseRef:      baseRef,
+			TargetRef:    record.TargetRef,
+			Files:        fileRefs,
+			Reason:       finalTrace,
+		}, req.Sink)
 		if resErr != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: resErr}
 		}
@@ -348,6 +372,8 @@ func (r *SubAgentRunner) attemptLoop(
 	healer := llm.GetHealerForModel(workerModel)
 	patcher := thinkstate.ResolvePatcher(req.Space, workerModel)
 
+	bundle.Trajectory.Catalyst.ID = taskEventID
+
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 && req.Task.RetryPrompt != "" {
 			tmpl, err := template.New("retry").Parse(req.Task.RetryPrompt)
@@ -376,6 +402,7 @@ func (r *SubAgentRunner) attemptLoop(
 						return false, false, "", "", uuid.Nil(), appendErr
 					}
 					taskEventID = retryID
+					bundle.Trajectory.Catalyst.ID = retryID
 				}
 			}
 		}
@@ -398,7 +425,11 @@ func (r *SubAgentRunner) attemptLoop(
 		mux := &streamMultiplexer{sink: req.Sink, streamTextChunks: false}
 		taskResponseID := uuid.NewV7()
 
-		_, err := r.turnExecutor.Execute(ctx, req.FlowAddress, taskResponseID, taskEventID, workerModel, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
+		baseMeta, _ := recipeMetaFromContext(ctx)
+		baseMeta.CatalystNodeID = taskEventID
+		attemptCtx := WithRecipeMeta(ctx, baseMeta)
+
+		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerModel, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
 		if err != nil {
 			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
 		}

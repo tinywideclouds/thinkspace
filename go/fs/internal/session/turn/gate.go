@@ -129,13 +129,14 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			}
 		}
 
+		leanRecords := leanAgentRecords(execCtx.State.AgentRecords)
 		if s.diamond != nil {
 			if acceptedCount > 0 {
-				if err := s.diamond.LifecycleNode().Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), execCtx.State.AgentRecords, s.sink); err != nil {
+				if err := s.diamond.LifecycleNode().Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			} else {
-				if err := s.diamond.LifecycleNode().Fail(ctx, "All candidate branches were rejected during manual review.", "", execCtx.State.AgentRecords, s.sink); err != nil {
+				if err := s.diamond.LifecycleNode().Fail(ctx, "All candidate branches were rejected during manual review.", "", leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			}

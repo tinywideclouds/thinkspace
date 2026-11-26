@@ -82,6 +82,7 @@ type mockChatEngine struct {
 	acceptCalled  bool
 	rejectCalled  bool
 	headSHA       string
+	diffOutput    string
 	lastSandbox   *mockSandbox
 }
 
@@ -124,6 +125,9 @@ func (m *mockChatEngine) Reject(ctx context.Context, baseBranch string, candidat
 }
 
 func (m *mockChatEngine) ReadCandidateDiff(ctx context.Context, baseBranch, candidateID string) (string, error) {
+	if m.diffOutput != "" {
+		return m.diffOutput, nil
+	}
 	return "+ mock diff", nil
 }
 
@@ -341,9 +345,19 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 	}
 }
 
-func TestService_ResolveCandidate(t *testing.T) {
-	svc, mockEngine, _ := setupServiceTest(t)
+func TestService_ResolveCandidate_PersistsPointerManifestWithoutRawDiff(t *testing.T) {
+	svc, mockEngine, graphDB, _ := setupServiceTestWithGraph(t)
 	ctx := context.Background()
+
+	mockEngine.diffOutput = strings.Join([]string{
+		"diff --git a/src/auth.go b/src/auth.go",
+		"new file mode 100644",
+		"--- /dev/null",
+		"+++ b/src/auth.go",
+		"@@ -0,0 +1,2 @@",
+		"+package auth",
+		"+func SecretImplLine() {}",
+	}, "\n")
 
 	chat := &thinkgraph.ChatAddress{
 		ChatID:    "test-chat",
@@ -357,22 +371,54 @@ func TestService_ResolveCandidate(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	err := svc.ResolveCandidate(ctx, chat, "cand-123", true, "Looks good")
-	if err != nil {
-		t.Fatalf("ResolveCandidate failed: %v", err)
+	if err := svc.ResolveCandidate(ctx, chat, "candidate/cand-123", true, "Looks good"); err != nil {
+		t.Fatalf("ResolveCandidate(accept) failed: %v", err)
 	}
-
 	if !mockEngine.acceptCalled {
 		t.Errorf("Expected workbench.Versioner.Accept to be called")
 	}
 
-	err = svc.ResolveCandidate(ctx, chat, "cand-123", false, "Needs work")
-	if err != nil {
-		t.Fatalf("ResolveCandidate failed: %v", err)
+	if err := svc.ResolveCandidate(ctx, chat, "cand-456", false, "Needs work"); err != nil {
+		t.Fatalf("ResolveCandidate(reject) failed: %v", err)
 	}
-
 	if !mockEngine.rejectCalled {
 		t.Errorf("Expected workbench.Versioner.Reject to be called")
+	}
+
+	nodes, err := graphDB.GetSubGraphTimeline(ctx, chat, chat.GraphID)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("expected 2 resolution nodes on timeline, got %d (err=%v)", len(nodes), err)
+	}
+
+	if strings.Contains(string(nodes[0].Data), "SecretImplLine") {
+		t.Errorf("expected raw diff body to be excluded from persisted ledger Data, got %s", string(nodes[0].Data))
+	}
+
+	var acceptedRes thinkspace.CandidateResolution
+	if err := json.Unmarshal(nodes[0].Data, &acceptedRes); err != nil {
+		t.Fatalf("unmarshal accepted resolution failed: %v", err)
+	}
+	if acceptedRes.CandidateID != "cand-123" ||
+		!acceptedRes.Accepted ||
+		acceptedRes.ResolutionStatus != thinkspace.ResolutionAccepted ||
+		acceptedRes.BaseRef != "main" ||
+		acceptedRes.TargetRef != "proposal-cand-123" {
+		t.Errorf("unexpected accepted resolution payload: %+v", acceptedRes)
+	}
+	if len(acceptedRes.Files) != 1 || acceptedRes.Files[0].Path != "src/auth.go" || acceptedRes.Files[0].Status != "added" || acceptedRes.Files[0].Additions != 2 {
+		t.Errorf("expected summarized file pointer manifest on resolution, got %+v", acceptedRes.Files)
+	}
+
+	var rejectedRes thinkspace.CandidateResolution
+	if err := json.Unmarshal(nodes[1].Data, &rejectedRes); err != nil {
+		t.Fatalf("unmarshal rejected resolution failed: %v", err)
+	}
+	if rejectedRes.CandidateID != "cand-456" ||
+		rejectedRes.Accepted ||
+		rejectedRes.ResolutionStatus != thinkspace.ResolutionRejected ||
+		rejectedRes.TargetRef != "proposal-cand-456" ||
+		rejectedRes.Reason != "Needs work" {
+		t.Errorf("unexpected rejected resolution payload: %+v", rejectedRes)
 	}
 }
 

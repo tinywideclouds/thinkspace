@@ -30,6 +30,15 @@ func normalizeBranch(branch string) string {
 	return DefaultBaseBranch
 }
 
+func normalizeCandidateIDOrRef(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(trimmed, "refs/heads/")
+	trimmed = strings.TrimPrefix(trimmed, "refs/tags/")
+	trimmed = strings.TrimPrefix(trimmed, "candidate/")
+	trimmed = strings.TrimPrefix(trimmed, "proposal-")
+	return strings.TrimSpace(trimmed)
+}
+
 func (e *Explorer) Status(ctx context.Context, baseBranch string) (Status, error) {
 	base := normalizeBranch(baseBranch)
 	status := Status{
@@ -135,4 +144,17 @@ func (e *Explorer) InspectFile(ctx context.Context, baseBranch string, ref strin
 		return FilePreview{}, err
 	}
 	return BuildFilePreview(cleanSlash, trimmedRef, raw), nil
+}
+
+// ReadCandidateDiff resolves the unified diff for an active candidate/<id> branch
+// or archived proposal-<id> tag without mutating the working directory.
+func (e *Explorer) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateIDOrRef string) (string, error) {
+	if e == nil || e.versioner == nil {
+		return "", fmt.Errorf("workbench versioner is not configured")
+	}
+	candID := normalizeCandidateIDOrRef(candidateIDOrRef)
+	if candID == "" {
+		return "", fmt.Errorf("candidate ID cannot be empty")
+	}
+	return e.versioner.ReadCandidateDiff(ctx, normalizeBranch(baseBranch), candID)
 }

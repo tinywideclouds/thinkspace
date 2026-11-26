@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"uuid"
 
@@ -62,7 +63,8 @@ func (b *Broadcaster) AppendAndStream(
 	return b.AppendWithStateAndStream(ctx, address, ev, nil, streamer)
 }
 
-// AppendWithStateAndStream persists an event and streams it with optional initial MaterializedState.
+// AppendWithStateAndStream persists an event, applies any initial MaterializedState mutation
+// to the read graph and ledger, and streams the hydrated node.
 func (b *Broadcaster) AppendWithStateAndStream(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -77,6 +79,19 @@ func (b *Broadcaster) AppendWithStateAndStream(
 	if b != nil && b.dispatcher != nil {
 		if err := b.dispatcher.AppendEvent(ctx, address, ev); err != nil {
 			return err
+		}
+		if len(stateBytes) > 0 {
+			stateMut := thinkgraph.StateMutation{
+				BaseMutation: thinkgraph.BaseMutation{
+					TargetID:  ev.ID,
+					Type:      thinkgraph.MutationState,
+					Timestamp: time.Now().UTC(),
+				},
+				State: stateBytes,
+			}
+			if err := b.dispatcher.SaveMutation(ctx, address, stateMut); err != nil {
+				return err
+			}
 		}
 	}
 

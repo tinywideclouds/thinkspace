@@ -1,6 +1,7 @@
 package config
 
 import (
+	"embed"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -8,11 +9,36 @@ import (
 	"path/filepath"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
+	internalcfg "github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// ApplyDevSkeleton provisions the physical directory structure and metadata directly via the ServiceManager.
+//go:embed skeleton.yaml
+var skeletonFS embed.FS
+
+// DevSkeleton defines the local developer environment seeding parameters.
+type DevSkeleton struct {
+	Space      string `yaml:"space"`
+	Chat       string `yaml:"chat"`
+	ThinkState string `yaml:"think_state"`
+}
+
+// GetEmbeddedSkeleton returns the embedded skeleton configuration for dev bootstrapping.
+func GetEmbeddedSkeleton() (DevSkeleton, error) {
+	var skeleton DevSkeleton
+	content, err := skeletonFS.ReadFile("skeleton.yaml")
+	if err != nil {
+		return skeleton, err
+	}
+	err = yaml.Unmarshal(content, &skeleton)
+	return skeleton, err
+}
+
+// ApplyDevSkeleton provisions the physical directory structure, space-scoped Git configs,
+// and initial chat metadata directly via the ServiceManager.
 func ApplyDevSkeleton(logger *slog.Logger, manager *thinkspace.ServiceManager) {
 	if manager == nil {
 		return
@@ -30,12 +56,15 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *thinkspace.ServiceManager) {
 	logger.Info("🌱 Seeding developer skeleton", "space", skeleton.Space, "chat", skeleton.Chat, "think_state", skeleton.ThinkState)
 
 	spaceDir := filepath.Join(manager.WorkspaceRoot(), skeleton.Space)
-	chatDir := filepath.Join(spaceDir, "chats", skeleton.Chat)
+	chatsDir := filepath.Join(spaceDir, "chats")
+	chatDir := filepath.Join(chatsDir, skeleton.Chat)
 
 	if err := os.MkdirAll(chatDir, 0755); err != nil {
 		logger.Error("Failed to seed skeleton directories", "error", err)
 		return
 	}
+
+	internalcfg.ScaffoldDefaults(logger, filepath.Join(chatsDir, thinkspace.ConfigsLocation))
 
 	metaPath := filepath.Join(chatDir, "meta.json")
 	if _, statErr := os.Stat(metaPath); errors.Is(statErr, os.ErrNotExist) {
@@ -47,12 +76,12 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *thinkspace.ServiceManager) {
 			ActiveBranch:     thinkgraph.MainSubGraphName,
 		}
 
-		if metaBytes, err := json.MarshalIndent(meta, "", "  "); err == nil {
+		if metaBytes, marshalErr := json.MarshalIndent(meta, "", "  "); marshalErr == nil {
 			if writeErr := os.WriteFile(metaPath, metaBytes, 0644); writeErr != nil {
 				logger.Error("Failed to write skeleton meta.json", "error", writeErr)
 			}
 		} else {
-			logger.Error("Failed to marshal skeleton meta.json", "error", err)
+			logger.Error("Failed to marshal skeleton meta.json", "error", marshalErr)
 		}
 	} else if statErr != nil {
 		logger.Error("Failed checking skeleton meta.json", "error", statErr)
@@ -71,12 +100,12 @@ func ApplyDevSkeleton(logger *slog.Logger, manager *thinkspace.ServiceManager) {
 			},
 		}
 
-		if settingsBytes, err := json.MarshalIndent(settings, "", "  "); err == nil {
+		if settingsBytes, marshalErr := json.MarshalIndent(settings, "", "  "); marshalErr == nil {
 			if writeErr := os.WriteFile(settingsPath, settingsBytes, 0644); writeErr != nil {
 				logger.Error("Failed to write skeleton settings.json", "error", writeErr)
 			}
 		} else {
-			logger.Error("Failed to marshal skeleton settings.json", "error", err)
+			logger.Error("Failed to marshal skeleton settings.json", "error", marshalErr)
 		}
 	} else if statErr != nil {
 		logger.Error("Failed checking skeleton settings.json", "error", statErr)

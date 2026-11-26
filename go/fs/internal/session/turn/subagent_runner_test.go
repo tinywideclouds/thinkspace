@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -67,8 +68,9 @@ func (m *srMockSandbox) DeliverForReview(ctx context.Context) error           { 
 func (m *srMockSandbox) TearDown(ctx context.Context) error                   { return nil }
 
 type srMockChatEngine struct {
-	mu      sync.Mutex
-	sandbox *srMockSandbox
+	mu         sync.Mutex
+	sandbox    *srMockSandbox
+	diffOutput string
 }
 
 func (m *srMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
@@ -79,7 +81,20 @@ func (m *srMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candida
 	return nil
 }
 func (m *srMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	return "+ mock diff", nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.diffOutput != "" {
+		return m.diffOutput, nil
+	}
+	return strings.Join([]string{
+		"diff --git a/src/feature.go b/src/feature.go",
+		"new file mode 100644",
+		"--- /dev/null",
+		"+++ b/src/feature.go",
+		"@@ -0,0 +1,2 @@",
+		"+package feature",
+		"+func SecretBodyLine() {}",
+	}, "\n"), nil
 }
 func (m *srMockChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
 	return nil
@@ -218,11 +233,134 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	if !engine.sandbox.delivered {
 		t.Errorf("expected candidate sandbox to be delivered for review")
 	}
-	if res.Record.StateDelta != "+ mock diff" {
-		t.Errorf("expected candidate diff to be populated on record, got %q", res.Record.StateDelta)
+	if res.Record.BaseRef != "main" || res.Record.TargetRef != "candidate/"+expectedBareID || len(res.Record.Files) != 1 || res.Record.Files[0].Path != "src/feature.go" {
+		t.Errorf("expected pointer manifest on AgentRecord, got %+v", res.Record)
 	}
 	if len(res.LeafEventIDs) != 1 {
-		t.Errorf("expected 1 resolution leaf node ID, got %d", len(res.LeafEventIDs))
+		t.Fatalf("expected 1 outcome leaf node ID, got %d", len(res.LeafEventIDs))
+	}
+
+	leafNodes, err := graphDB.GetNodes(ctx, flowAddr, []string{res.LeafEventIDs[0].String()})
+	if err != nil || len(leafNodes) != 1 {
+		t.Fatalf("GetNodes(leaf) failed: %v", err)
+	}
+	if strings.Contains(leafNodes[0].Content, "ACCEPTED") {
+		t.Errorf("expected outcome node content not to claim Proposal ACCEPTED, got %q", leafNodes[0].Content)
+	}
+	if strings.Contains(string(leafNodes[0].Data), "SecretBodyLine") {
+		t.Errorf("expected raw diff body to be excluded from outcome node Data, got %s", string(leafNodes[0].Data))
+	}
+
+	var outcome thinkspace.CandidateResolution
+	if err := json.Unmarshal(leafNodes[0].Data, &outcome); err != nil {
+		t.Fatalf("unmarshal outcome payload failed: %v", err)
+	}
+	if !outcome.Passed ||
+		outcome.Accepted ||
+		outcome.VerificationStatus != thinkspace.VerificationVerified ||
+		outcome.ResolutionStatus != thinkspace.ResolutionPending ||
+		outcome.TargetRef != "candidate/"+expectedBareID ||
+		len(outcome.Files) != 1 ||
+		outcome.Files[0].Additions != 2 {
+		t.Errorf("unexpected persisted outcome payload: %+v", outcome)
+	}
+}
+
+func TestSubAgentRunner_VerificationFailureStillDeliversAndRecordsFilePointers(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	engine := &srMockChatEngine{}
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
+	service := svcManager.GetService("golang")
+
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-fail-ptr",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := service.InitializeChat(ctx, chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-fail-ptr",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "flow-" + flowID.String(),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	mockSpace := &srMockThinkSpace{
+		errsToReturn: []error{
+			errors.New("attempt 1 compile error"),
+			errors.New("attempt 2 test failure"),
+		},
+	}
+	modelClient := &srMockModelClient{
+		responses: []llm.StreamChunk{
+			{Text: "attempt 1"},
+			{Text: "attempt 2"},
+		},
+	}
+
+	turnExecutor := turn.NewTurnExecutor(logger, modelClient, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExecutor, nil, nil)
+
+	res := runner.Run(ctx, turn.SubAgentRunRequest{
+		ChatSession: chatAddr,
+		FlowAddress: flowAddr,
+		Space:       mockSpace,
+		FlowContext: flows.FlowContext{
+			FlowID:  "flow-" + flowID.String(),
+			SpaceID: "golang",
+		},
+		Task: flows.SubAgentTask{
+			AgentID:     "agent-1",
+			Instruction: "Write broken code",
+			RetryPrompt: "Retry: {{.ErrorTrace}}",
+		},
+		AgentIndex:   1,
+		ParentNodeID: uuid.NewV7(),
+	})
+
+	if res.Err != nil {
+		t.Fatalf("unexpected system error: %v", res.Err)
+	}
+	if !res.PatchApplied || res.Passed {
+		t.Fatalf("expected patchApplied=true and passed=false, got patchApplied=%v passed=%v", res.PatchApplied, res.Passed)
+	}
+	if !engine.sandbox.delivered {
+		t.Errorf("expected failed candidate sandbox to still be delivered to Git for inspection")
+	}
+
+	leafNodes, err := graphDB.GetNodes(ctx, flowAddr, []string{res.LeafEventIDs[0].String()})
+	if err != nil || len(leafNodes) != 1 {
+		t.Fatalf("GetNodes(leaf) failed: %v", err)
+	}
+	var outcome thinkspace.CandidateResolution
+	if err := json.Unmarshal(leafNodes[0].Data, &outcome); err != nil {
+		t.Fatalf("unmarshal outcome payload failed: %v", err)
+	}
+	if outcome.VerificationStatus != thinkspace.VerificationFailed ||
+		outcome.ResolutionStatus != thinkspace.ResolutionPending ||
+		outcome.TargetRef == "" ||
+		len(outcome.Files) != 1 ||
+		outcome.Files[0].Path != "src/feature.go" {
+		t.Errorf("expected verify_failed outcome with TargetRef and Files pointers, got %+v", outcome)
 	}
 }
 

@@ -1,9 +1,13 @@
 import { Component, input, output, computed } from '@angular/core';
 import { FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
-import { AgentRecord } from '@org/llm-core-facade';
+import { FileChangeSummary } from '@org/llm-core-facade';
 
-export interface DisplayAgent extends AgentRecord {
+export interface DisplayAgent {
+  agentId: string;
+  passed: boolean;
   status?: string;
+  candidateId?: string;
+  files?: FileChangeSummary[];
 }
 
 @Component({
@@ -69,7 +73,7 @@ export interface DisplayAgent extends AgentRecord {
 export class ChatFlowCardComponent {
   public item = input.required<FlowExecutionChatItem>();
   public liveFlow = input<FlowState | undefined>();
-  
+
   public inspect = output<FlowExecutionChatItem>();
   public viewGraph = output<string>();
 
@@ -85,17 +89,13 @@ export class ChatFlowCardComponent {
   public displayAgents = computed<DisplayAgent[]>(() => {
     const live = this.liveFlow();
     if (this.isLive() && live) {
-      return Array.from(live.agents.values()).sort(
-        (a, b) => a.agentIndex - b.agentIndex
-      ).map(a => ({
-        agentId: a.agentId,
-        passed: a.passed,
-        instruction: a.instruction,
-        rawPayload: '',
-        verificationTrace: a.trace,
-        stateDelta: '',
-        status: a.status
-      }));
+      return Array.from(live.agents.values())
+        .sort((a, b) => a.agentIndex - b.agentIndex)
+        .map((a) => ({
+          agentId: a.agentId,
+          passed: a.passed,
+          status: a.status,
+        }));
     }
     return this.item().agents;
   });

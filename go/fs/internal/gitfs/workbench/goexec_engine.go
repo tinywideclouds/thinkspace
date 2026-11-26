@@ -108,6 +108,11 @@ func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch str
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	baseCommitSHA, err := gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "refs/heads/"+baseBranch)
+	if err != nil {
+		return nil, fmt.Errorf("resolving base branch %s SHA: %w", baseBranch, err)
+	}
+
 	sandboxDirectory, err := os.MkdirTemp("", fmt.Sprintf("sandbox-%s-*", candidateID))
 	if err != nil {
 		return nil, fmt.Errorf("creating temp sandbox dir: %w", err)
@@ -126,6 +131,7 @@ func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch str
 		sandboxDirectory:  sandboxDirectory,
 		scopedDirectory:   filepath.Join(sandboxDirectory, baseBranch),
 		baseBranch:        baseBranch,
+		baseCommitSHA:     baseCommitSHA,
 		candidateID:       candidateID,
 		sharedCodebase:    c.sharedCodebase,
 	}, nil
@@ -242,6 +248,7 @@ type execSandbox struct {
 	sandboxDirectory  string
 	scopedDirectory   string
 	baseBranch        string
+	baseCommitSHA     string
 	candidateID       string
 	sharedCodebase    bool
 }
@@ -331,11 +338,18 @@ func (s *execSandbox) ExecuteCommand(ctx context.Context, command string, args .
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+// ApplyDraft commits staged changes onto the candidate branch as a single squashed commit
+// parented directly at baseCommitSHA so archived proposal-<id>^1..proposal-<id> diffs retain all retry attempts.
 func (s *execSandbox) ApplyDraft(ctx context.Context, message string) error {
 	if _, err := gitfs.RunGit(ctx, s.sandboxDirectory, "add", "--all"); err != nil {
 		return err
 	}
-	_, err := gitfs.RunGit(ctx, s.sandboxDirectory, "commit", "--allow-empty", "-m", message)
+	headSHA, err := gitfs.RunGit(ctx, s.sandboxDirectory, "rev-parse", "HEAD")
+	if err == nil && s.baseCommitSHA != "" && headSHA != s.baseCommitSHA {
+		_, err = gitfs.RunGit(ctx, s.sandboxDirectory, "commit", "--amend", "--allow-empty", "-m", message)
+		return err
+	}
+	_, err = gitfs.RunGit(ctx, s.sandboxDirectory, "commit", "--allow-empty", "-m", message)
 	return err
 }
 

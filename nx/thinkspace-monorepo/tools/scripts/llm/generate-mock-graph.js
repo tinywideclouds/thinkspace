@@ -2,28 +2,33 @@ const fs = require('fs');
 const path = require('path');
 
 const DATA_DIR = path.join(__dirname, 'data');
-const OUTPUT_FILE = path.join(__dirname, '../../../apps/llm/chat-app/src/app/mocks/mock-graph.json');
+const OUTPUT_FILE = path.join(
+  __dirname,
+  '../../../apps/llm/chat-app/src/app/mocks/mock-graph.json'
+);
 
-const graph = { 
-  events: [], 
-  digests: {}, 
+const graph = {
+  events: [],
+  digests: {},
   focus: { primaryFocus: ['ui'], relatedContext: ['angular'], dormantLenses: [] },
   scenarios: {},
   files: {},
-  subgraphs: {}
+  subgraphs: {},
 };
 
 // 1. Parse JSONL Shards
 const logsDir = path.join(DATA_DIR, 'logs');
 if (fs.existsSync(logsDir)) {
-  const shards = fs.readdirSync(logsDir).filter(f => f.endsWith('.jsonl')).sort();
+  const shards = fs
+    .readdirSync(logsDir)
+    .filter((f) => f.endsWith('.jsonl'))
+    .sort();
   for (const shard of shards) {
     const lines = fs.readFileSync(path.join(logsDir, shard), 'utf8').split('\n');
     for (const line of lines) {
       if (line.trim()) {
         const ev = JSON.parse(line);
-        // Stripped branchId from the mock node structure entirely
-        if (ev.branchId) delete ev.branchId; 
+        if (ev.branchId) delete ev.branchId;
         if (!ev.tombstoned) graph.events.push(ev);
       }
     }
@@ -33,21 +38,23 @@ if (fs.existsSync(logsDir)) {
 // 2. Parse Digests
 const digestsDir = path.join(DATA_DIR, 'digests');
 if (fs.existsSync(digestsDir)) {
-  const mdFiles = fs.readdirSync(digestsDir).filter(f => f.endsWith('.md'));
+  const mdFiles = fs.readdirSync(digestsDir).filter((f) => f.endsWith('.md'));
   for (const file of mdFiles) {
     const content = fs.readFileSync(path.join(digestsDir, file), 'utf8');
     const lines = content.split('\n');
-    
+
     let isSticky = false;
     let summary = content;
-    
-    if (lines[0] === '---') {
-      const endIdx = lines.indexOf('---', 1);
-      const frontmatter = lines.slice(1, endIdx).join('\n');
-      isSticky = frontmatter.includes('sticky: true');
-      summary = lines.slice(endIdx + 1).join('\n').trim();
+
+    if (lines[0].trim() === '---') {
+      const endIdx = lines.findIndex((l, idx) => idx > 0 && l.trim() === '---');
+      if (endIdx !== -1) {
+        const frontmatter = lines.slice(1, endIdx).join('\n');
+        isSticky = frontmatter.includes('sticky: true');
+        summary = lines.slice(endIdx + 1).join('\n').trim();
+      }
     }
-    
+
     const id = file.replace('.md', '');
     graph.digests[id] = { id, summary, isSticky };
   }
@@ -56,12 +63,14 @@ if (fs.existsSync(digestsDir)) {
 // 3. Parse Scenarios
 const scenariosDir = path.join(DATA_DIR, 'scenarios');
 if (fs.existsSync(scenariosDir)) {
-  const scenarioFiles = fs.readdirSync(scenariosDir).filter(f => f.endsWith('.json'));
+  const scenarioFiles = fs
+    .readdirSync(scenariosDir)
+    .filter((f) => f.endsWith('.json'))
+    .sort();
   for (const file of scenarioFiles) {
     const scenarioName = file.replace('.json', '');
     try {
       const scenarioData = JSON.parse(fs.readFileSync(path.join(scenariosDir, file), 'utf8'));
-      // Remove branchId from hardcoded scenario objects
       for (const step of scenarioData) {
         if (step.payload?.streamedGraphEvent?.event?.branchId) {
           delete step.payload.streamedGraphEvent.event.branchId;
@@ -74,24 +83,46 @@ if (fs.existsSync(scenariosDir)) {
   }
 }
 
-// 4. Parse Mock Files
-const filesDir = path.join(DATA_DIR, 'files');
-if (fs.existsSync(filesDir)) {
-  const fileRefs = fs.readdirSync(filesDir);
-  for (const fileRef of fileRefs) {
-    try {
-      const content = fs.readFileSync(path.join(filesDir, fileRef), 'utf8');
-      graph.files[fileRef] = content;
-    } catch (e) {
-      console.error(`Error parsing file ${fileRef}:`, e);
+// 4. Parse Full Mock Files (top-level flat refs + <ref>/<path> subdirectories)
+function collectMockFiles(baseDir, relPrefix = '') {
+  const entries = fs.readdirSync(baseDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  for (const entry of entries) {
+    const fullPath = path.join(baseDir, entry.name);
+    const slashRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      collectMockFiles(fullPath, slashRel);
+    } else {
+      try {
+        const content = fs.readFileSync(fullPath, 'utf8');
+        if (!relPrefix) {
+          graph.files[entry.name] = content;
+        } else {
+          const slashIdx = slashRel.indexOf('/');
+          const refName = slashRel.slice(0, slashIdx);
+          const filePath = slashRel.slice(slashIdx + 1);
+          graph.files[`${refName}:${filePath}`] = content;
+        }
+      } catch (e) {
+        console.error(`Error parsing file ${slashRel}:`, e);
+      }
     }
   }
+}
+
+const filesDir = path.join(DATA_DIR, 'files');
+if (fs.existsSync(filesDir)) {
+  collectMockFiles(filesDir);
 }
 
 // 5. Parse Subgraphs
 const subgraphsDir = path.join(DATA_DIR, 'subgraphs');
 if (fs.existsSync(subgraphsDir)) {
-  const subgraphFiles = fs.readdirSync(subgraphsDir).filter(f => f.endsWith('.json'));
+  const subgraphFiles = fs
+    .readdirSync(subgraphsDir)
+    .filter((f) => f.endsWith('.json'))
+    .sort();
   for (const file of subgraphFiles) {
     const graphId = file.replace('.json', '');
     try {
@@ -109,4 +140,6 @@ if (fs.existsSync(subgraphsDir)) {
 fs.mkdirSync(path.dirname(OUTPUT_FILE), { recursive: true });
 fs.writeFileSync(OUTPUT_FILE, JSON.stringify(graph, null, 2));
 
-console.log(`✅ Generated mock graph with ${graph.events.length} events, ${Object.keys(graph.digests).length} digests, ${Object.keys(graph.scenarios).length} scenarios, ${Object.keys(graph.files).length} files, and ${Object.keys(graph.subgraphs).length} subgraphs.`);
+console.log(
+  `✅ Generated mock graph with ${graph.events.length} events, ${Object.keys(graph.digests).length} digests, ${Object.keys(graph.scenarios).length} scenarios, ${Object.keys(graph.files).length} full files, and ${Object.keys(graph.subgraphs).length} subgraphs.`
+);

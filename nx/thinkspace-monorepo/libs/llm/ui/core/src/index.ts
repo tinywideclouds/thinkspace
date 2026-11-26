@@ -9,3 +9,4 @@ export * from './lib/context-inspector/context-inspector.component';
 export * from './lib/node-inspector/node-inspector.component';
 export * from './lib/markdown/markdown.component';
 export * from './lib/chat-header/chat-header.component';
+export * from './lib/file-viewer/file-viewer.component';

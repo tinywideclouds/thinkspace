@@ -6,34 +6,96 @@ import {
   FlowStatus,
   ContextStage as ProtoContextStage,
   DelegationStrategy as ProtoDelegationStrategy,
-  GraphEvent as ProtoGraphEvent
+  GraphEvent as ProtoGraphEvent,
+  FileChangeSummary as ProtoFileChangeSummary,
 } from '@org/llm-core-protos';
 import {
   AppEvent,
   ContextStage,
   DelegationStrategy,
   DigestMeta,
+  FileChangeSummary,
   GraphEvent,
-  TelemetryPayload
+  TelemetryPayload,
 } from './domain-models';
+import { summarizeTraceOrInstruction } from './trace';
 
 export class LlmFacade {
-
   private static mapFlowStatus(status: FlowStatus): 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' {
     switch (status) {
-      case FlowStatus.RUNNING: return 'RUNNING';
-      case FlowStatus.COMPLETED: return 'COMPLETED';
-      case FlowStatus.FAILED: return 'FAILED';
-      default: return 'UNSPECIFIED';
+      case FlowStatus.RUNNING:
+        return 'RUNNING';
+      case FlowStatus.COMPLETED:
+        return 'COMPLETED';
+      case FlowStatus.FAILED:
+        return 'FAILED';
+      default:
+        return 'UNSPECIFIED';
     }
   }
 
   private static mapContextStage(stage: ProtoContextStage): ContextStage {
     switch (stage) {
-      case ProtoContextStage.MANAGER: return ContextStage.MANAGER;
-      case ProtoContextStage.WORKER: return ContextStage.WORKER;
-      default: return ContextStage.UNSPECIFIED;
+      case ProtoContextStage.MANAGER:
+        return ContextStage.MANAGER;
+      case ProtoContextStage.WORKER:
+        return ContextStage.WORKER;
+      default:
+        return ContextStage.UNSPECIFIED;
     }
+  }
+
+  private static mapFileChangeSummaries(files: ProtoFileChangeSummary[] | undefined): FileChangeSummary[] {
+    if (!files || files.length === 0) {
+      return [];
+    }
+    return files.map((f) => ({
+      path: f.path,
+      oldPath: f.oldPath || undefined,
+      status: f.status || 'modified',
+      additions: f.additions ?? 0,
+      deletions: f.deletions ?? 0,
+    }));
+  }
+
+  private static formatCandidateResolutionContent(params: {
+    accepted: boolean;
+    passed: boolean;
+    verificationStatus: string;
+    resolutionStatus: string;
+    filesCount: number;
+    reason: string;
+  }): string {
+    const fileLabel = params.filesCount === 1 ? '1 file' : `${params.filesCount} files`;
+    const isPendingOutcome =
+      params.resolutionStatus === 'pending' ||
+      (params.resolutionStatus === '' && params.verificationStatus !== '');
+
+    if (isPendingOutcome) {
+      if (params.verificationStatus === 'no_changes') {
+        return 'Candidate completed (no file changes)';
+      }
+      const isVerified = params.verificationStatus === 'verified' || params.passed;
+      if (isVerified) {
+        return params.filesCount > 0
+          ? `Candidate verified (${fileLabel} changed)`
+          : 'Candidate verified';
+      }
+      const headline =
+        params.filesCount > 0
+          ? `Candidate verification failed (${fileLabel} changed)`
+          : 'Candidate verification failed';
+      const reasonSummary = summarizeTraceOrInstruction(params.reason);
+      return reasonSummary ? `${headline}: ${reasonSummary}` : headline;
+    }
+
+    const statusLabel =
+      params.resolutionStatus === 'superseded'
+        ? 'SUPERSEDED'
+        : params.accepted || params.resolutionStatus === 'accepted'
+          ? 'ACCEPTED'
+          : 'REJECTED';
+    return params.reason ? `Proposal ${statusLabel}: ${params.reason}` : `Proposal ${statusLabel}`;
   }
 
   private static mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
@@ -65,7 +127,7 @@ export class LlmFacade {
         return {
           ...base,
           type: domainType,
-          content: protoEvent.payload.value.text
+          content: protoEvent.payload.value.text,
         };
       }
 
@@ -77,7 +139,7 @@ export class LlmFacade {
           path: protoEvent.payload.value.path,
           previewSnippet: protoEvent.payload.value.previewSnippet,
           fileRef: protoEvent.payload.value.fileRef,
-          parentId: protoEvent.payload.value.parentId || undefined
+          parentId: protoEvent.payload.value.parentId || undefined,
         };
 
       case 'candidateProposal':
@@ -92,19 +154,37 @@ export class LlmFacade {
         };
 
       case 'candidateResolution': {
-        const statusLabel = protoEvent.payload.value.accepted ? 'ACCEPTED' : 'REJECTED';
-        const reason = protoEvent.payload.value.reason || '';
-        const summary = reason
-          ? `Proposal ${statusLabel}: ${reason}`
-          : `Proposal ${statusLabel}`;
+        const val = protoEvent.payload.value;
+        const reason = val.reason || '';
+        const verificationStatus = val.verificationStatus || '';
+        const resolutionStatus =
+          val.resolutionStatus ||
+          (verificationStatus ? 'pending' : val.accepted ? 'accepted' : 'rejected');
+        const files = this.mapFileChangeSummaries(val.files);
+        const passed = val.passed || verificationStatus === 'verified';
+
+        const summary = this.formatCandidateResolutionContent({
+          accepted: val.accepted,
+          passed,
+          verificationStatus,
+          resolutionStatus,
+          filesCount: files.length,
+          reason,
+        });
 
         return {
           ...base,
           type: 'candidate_resolution',
           content: summary,
-          candidateId: protoEvent.payload.value.candidateId,
-          accepted: protoEvent.payload.value.accepted,
-          reason
+          candidateId: val.candidateId,
+          accepted: val.accepted,
+          reason,
+          passed,
+          verificationStatus,
+          resolutionStatus,
+          baseRef: val.baseRef || undefined,
+          targetRef: val.targetRef || undefined,
+          files,
         };
       }
 
@@ -118,15 +198,18 @@ export class LlmFacade {
           task: protoEvent.payload.value.task,
           status: this.mapFlowStatus(protoEvent.payload.value.status),
           error: protoEvent.payload.value.error,
-          agents: protoEvent.payload.value.agents.map(a => ({
+          agents: protoEvent.payload.value.agents.map((a) => ({
             agentId: a.agentId,
-            candidateId: (a as { candidateId?: string }).candidateId || undefined,
+            candidateId: a.candidateId || undefined,
             passed: a.passed,
             instruction: a.instruction,
             rawPayload: a.rawPayload,
             verificationTrace: a.verificationTrace,
-            stateDelta: a.stateDelta
-          }))
+            stateDelta: a.stateDelta,
+            baseRef: a.baseRef || undefined,
+            targetRef: a.targetRef || undefined,
+            files: this.mapFileChangeSummaries(a.files),
+          })),
         };
 
       default:
@@ -145,7 +228,7 @@ export class LlmFacade {
         return {
           type: 'chat_stream',
           nodeId: protocolBufferEvent.payload.value.nodeId,
-          text: protocolBufferEvent.payload.value.text
+          text: protocolBufferEvent.payload.value.text,
         };
 
       case 'requestStrategy':
@@ -158,49 +241,56 @@ export class LlmFacade {
         return {
           type: 'request_transition',
           targetThinkState: protocolBufferEvent.payload.value.targetThinkState,
-          reasoning: protocolBufferEvent.payload.value.reasoning
+          reasoning: protocolBufferEvent.payload.value.reasoning,
         };
 
       case 'availableSpaces':
         return {
           type: 'available_spaces',
-          spaces: protocolBufferEvent.payload.value.spaces.map(space => ({
+          spaces: protocolBufferEvent.payload.value.spaces.map((space) => ({
             id: space.id,
             name: space.name,
-            isConfigured: space.isConfigured
-          }))
+            isConfigured: space.isConfigured,
+          })),
         };
 
       case 'syncHistory': {
         const validEvents = protocolBufferEvent.payload.value.recentEvents
-          .map(e => this.mapGraphEvent(e))
+          .map((e) => this.mapGraphEvent(e))
           .filter((e): e is GraphEvent => e !== null);
 
         return {
           type: 'sync_history',
           recentEvents: validEvents,
-          digests: Object.entries(protocolBufferEvent.payload.value.digests).reduce((accumulator, [key, digest]) => {
-            accumulator[key] = { id: digest.id, summary: digest.summary, isSticky: digest.isSticky };
-            return accumulator;
-          }, {} as Record<string, DigestMeta>),
+          digests: Object.entries(protocolBufferEvent.payload.value.digests).reduce(
+            (accumulator, [key, digest]) => {
+              accumulator[key] = {
+                id: digest.id,
+                summary: digest.summary,
+                isSticky: digest.isSticky,
+              };
+              return accumulator;
+            },
+            {} as Record<string, DigestMeta>
+          ),
           focus: {
             primaryFocus: protocolBufferEvent.payload.value.focus?.primaryFocus || [],
             relatedContext: protocolBufferEvent.payload.value.focus?.relatedContext || [],
-            dormantLenses: protocolBufferEvent.payload.value.focus?.dormantLenses || []
+            dormantLenses: protocolBufferEvent.payload.value.focus?.dormantLenses || [],
           },
           nextCursor: protocolBufferEvent.payload.value.nextCursor,
           hasMore: protocolBufferEvent.payload.value.hasMore,
           coordinate: {
             spaceId: protocolBufferEvent.payload.value.spaceId,
             chatId: protocolBufferEvent.payload.value.chatId,
-            projectionId: protocolBufferEvent.payload.value.projectionId
-          }
+            projectionId: protocolBufferEvent.payload.value.projectionId,
+          },
         };
       }
 
       case 'syncSubGraph': {
         const validEvents = protocolBufferEvent.payload.value.events
-          .map(e => this.mapGraphEvent(e))
+          .map((e) => this.mapGraphEvent(e))
           .filter((e): e is GraphEvent => e !== null);
 
         return {
@@ -209,8 +299,8 @@ export class LlmFacade {
           coordinate: {
             spaceId: protocolBufferEvent.payload.value.spaceId,
             chatId: protocolBufferEvent.payload.value.chatId,
-            projectionId: protocolBufferEvent.payload.value.projectionId
-          }
+            projectionId: protocolBufferEvent.payload.value.projectionId,
+          },
         };
       }
 
@@ -225,17 +315,17 @@ export class LlmFacade {
             managerSystemPrompt: protocolBufferEvent.payload.value.managerSystemPrompt || '',
             longTermMemory: protocolBufferEvent.payload.value.longTermMemory || [],
             recentHistory: protocolBufferEvent.payload.value.recentHistory || [],
-            fileContexts: (protocolBufferEvent.payload.value.fileContexts || []).map(context => ({
+            fileContexts: (protocolBufferEvent.payload.value.fileContexts || []).map((context) => ({
               path: context.path,
               level: context.level,
-              tokenCount: context.tokenCount
+              tokenCount: context.tokenCount,
             })),
             focus: {
               primaryFocus: protocolBufferEvent.payload.value.focus?.primaryFocus || [],
               relatedContext: protocolBufferEvent.payload.value.focus?.relatedContext || [],
-              dormantLenses: protocolBufferEvent.payload.value.focus?.dormantLenses || []
-            }
-          }
+              dormantLenses: protocolBufferEvent.payload.value.focus?.dormantLenses || [],
+            },
+          },
         };
 
       case 'telemetryEvent': {
@@ -249,7 +339,7 @@ export class LlmFacade {
                 type: 'flow',
                 flowId: telemetry.event.payload.value.flowId,
                 taskId: telemetry.event.payload.value.taskId,
-                agentCount: telemetry.event.payload.value.agentCount
+                agentCount: telemetry.event.payload.value.agentCount,
               };
               break;
             case 'agentPayload':
@@ -262,13 +352,13 @@ export class LlmFacade {
                 attempt: telemetry.event.payload.value.attempt,
                 trace: telemetry.event.payload.value.trace,
                 candidateId: telemetry.event.payload.value.candidateId,
-                passed: telemetry.event.payload.value.passed
+                passed: telemetry.event.payload.value.passed,
               };
               break;
             case 'transitionPayload':
               domainPayload = {
                 type: 'transition',
-                targetThinkState: telemetry.event.payload.value.targetThinkState
+                targetThinkState: telemetry.event.payload.value.targetThinkState,
               };
               break;
           }
@@ -279,10 +369,12 @@ export class LlmFacade {
           channel: telemetry.channel,
           id: telemetry.event?.id || '',
           eventType: telemetry.event?.type || '',
-          timestamp: telemetry.event?.timestamp ? Temporal.Instant.from(telemetry.event.timestamp) : Temporal.Now.instant(),
+          timestamp: telemetry.event?.timestamp
+            ? Temporal.Instant.from(telemetry.event.timestamp)
+            : Temporal.Now.instant(),
           message: telemetry.event?.message || '',
           summary: telemetry.event?.summary || '',
-          payload: domainPayload
+          payload: domainPayload,
         };
       }
 
@@ -299,32 +391,41 @@ export class LlmFacade {
           coordinate: {
             spaceId: protocolBufferEvent.payload.value.spaceId,
             chatId: protocolBufferEvent.payload.value.chatId,
-            projectionId: protocolBufferEvent.payload.value.projectionId
-          }
+            projectionId: protocolBufferEvent.payload.value.projectionId,
+          },
         };
       }
 
       default:
-        console.warn(`[LlmFacade] Unhandled inbound protocol buffer case: ${protocolBufferEvent.payload.case}`);
+        console.warn(
+          `[LlmFacade] Unhandled inbound protocol buffer case: ${protocolBufferEvent.payload.case}`
+        );
         return null;
     }
   }
 
   static createSubmitPrompt(text: string, spaceId: string, chatId: string): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'submitPrompt', value: { text, spaceId, chatId } }
+      payload: { case: 'submitPrompt', value: { text, spaceId, chatId } },
     });
   }
 
   static createLoadHistory(spaceId: string, chatId: string, cursor: string, limit: number): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'loadHistory', value: { spaceId, chatId, cursor, limit } }
+      payload: { case: 'loadHistory', value: { spaceId, chatId, cursor, limit } },
     });
   }
 
-  static createApproveContext(approved: boolean, retainedFilePaths: string[] = [], retainedHistoryIndices: number[] = []): WSEvent {
+  static createApproveContext(
+    approved: boolean,
+    retainedFilePaths: string[] = [],
+    retainedHistoryIndices: number[] = []
+  ): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'approveContext', value: { approved, retainedFilePaths, retainedHistoryIndices } }
+      payload: {
+        case: 'approveContext',
+        value: { approved, retainedFilePaths, retainedHistoryIndices },
+      },
     });
   }
 
@@ -334,9 +435,9 @@ export class LlmFacade {
         case: 'selectStrategy',
         value: {
           strategyId: strategy as unknown as ProtoDelegationStrategy,
-          autoAccept
-        }
-      }
+          autoAccept,
+        },
+      },
     });
   }
 
@@ -347,39 +448,44 @@ export class LlmFacade {
         value: {
           branch,
           accepted,
-          reason
-        }
-      }
+          reason,
+        },
+      },
     });
   }
 
   static createLoadSubGraph(spaceId: string, chatId: string, graphId: string): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'loadSubGraph', value: { spaceId, chatId, graphId } }
+      payload: { case: 'loadSubGraph', value: { spaceId, chatId, graphId } },
     });
   }
 
   static createTransitionDecision(approved: boolean): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'transitionDecision', value: { approved } }
+      payload: { case: 'transitionDecision', value: { approved } },
     });
   }
 
   static createForkChat(spaceId: string, chatId: string, targetEventId: string): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'forkChat', value: { spaceId, chatId, targetEventId } }
+      payload: { case: 'forkChat', value: { spaceId, chatId, targetEventId } },
     });
   }
 
-  static createInlineEdit(spaceId: string, chatId: string, targetEventId: string, newText: string): WSEvent {
+  static createInlineEdit(
+    spaceId: string,
+    chatId: string,
+    targetEventId: string,
+    newText: string
+  ): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'inlineEdit', value: { spaceId, chatId, targetEventId, newText } }
+      payload: { case: 'inlineEdit', value: { spaceId, chatId, targetEventId, newText } },
     });
   }
 
   static createSwitchBranch(spaceId: string, chatId: string, targetBranch: string): WSEvent {
     return create(WSEventSchema, {
-      payload: { case: 'switchBranch', value: { spaceId, chatId, targetBranch } }
+      payload: { case: 'switchBranch', value: { spaceId, chatId, targetBranch } },
     });
   }
 }

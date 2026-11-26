@@ -37,11 +37,19 @@ func (s *stubInspector) ListTreeAtRef(ctx context.Context, baseBranch string, re
 
 type singleHeadVersioner struct {
 	workbench.Versioner
-	sha string
+	sha         string
+	diffsByCand map[string]string
 }
 
 func (v *singleHeadVersioner) Head(ctx context.Context) (string, error) {
 	return v.sha, nil
+}
+
+func (v *singleHeadVersioner) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
+	if d, ok := v.diffsByCand[baseBranch+":"+candidateID]; ok {
+		return d, nil
+	}
+	return "", errors.New("candidate diff not found")
 }
 
 type multiHeadVersioner struct {
@@ -68,16 +76,32 @@ func TestExplorer_StatusAndHeadResolution(t *testing.T) {
 		if _, err := nilExp.InspectFile(ctx, "main", "", "main.go"); err == nil {
 			t.Errorf("expected InspectFile on nil Explorer to fail")
 		}
+		if _, err := nilExp.ReadCandidateDiff(ctx, "main", "cand-1"); err == nil {
+			t.Errorf("expected ReadCandidateDiff on nil Explorer to fail")
+		}
 	})
 
-	t.Run("SingleHeadVersioner", func(t *testing.T) {
-		exp := workbench.NewExplorer(nil, nil, &singleHeadVersioner{sha: "abc1234"})
+	t.Run("SingleHeadVersionerAndDiffNormalization", func(t *testing.T) {
+		ver := &singleHeadVersioner{
+			sha: "abc1234",
+			diffsByCand: map[string]string{
+				"develop:cand-99": "diff --git a/src/a.go b/src/a.go",
+			},
+		}
+		exp := workbench.NewExplorer(nil, nil, ver)
 		st, err := exp.Status(ctx, "develop")
 		if err != nil {
 			t.Fatalf("Status failed: %v", err)
 		}
 		if st.BaseBranch != "develop" || st.Heads["workbench"] != "abc1234" {
 			t.Errorf("unexpected single-head status: %+v", st)
+		}
+
+		for _, rawRef := range []string{"cand-99", "candidate/cand-99", "proposal-cand-99"} {
+			diff, diffErr := exp.ReadCandidateDiff(ctx, "develop", rawRef)
+			if diffErr != nil || diff != "diff --git a/src/a.go b/src/a.go" {
+				t.Errorf("ReadCandidateDiff(%q) = (%q, %v)", rawRef, diff, diffErr)
+			}
 		}
 	})
 
@@ -139,7 +163,6 @@ func TestExplorer_LiveAndRefInspection(t *testing.T) {
 
 	exp := workbench.NewExplorer(fs, insp, nil)
 
-	// 1. Live working-tree listing & file inspection picks up active preview ref
 	liveTree, err := exp.ListTree(ctx, "main", "")
 	if err != nil || len(liveTree) != 2 || liveTree[1].Path != "src/live.go" {
 		t.Fatalf("unexpected live tree: %+v (err=%v)", liveTree, err)
@@ -153,7 +176,6 @@ func TestExplorer_LiveAndRefInspection(t *testing.T) {
 		t.Errorf("unexpected live FilePreview: %+v", liveFile)
 	}
 
-	// 2. Ref-scoped listing & file inspection delegates to Inspector without touching disk
 	refTree, err := exp.ListTree(ctx, "main", "proposal-cand-0")
 	if err != nil || len(refTree) != 2 || refTree[1].Path != "src/old.go" {
 		t.Fatalf("unexpected ref tree: %+v (err=%v)", refTree, err)
@@ -161,10 +183,9 @@ func TestExplorer_LiveAndRefInspection(t *testing.T) {
 
 	refFile, err := exp.InspectFile(ctx, "main", "proposal-cand-0", "src/old.go")
 	if err != nil || refFile.Ref != "proposal-cand-0" || refFile.Content != "package main\n// v0\n" {
-		t.Fatalf("unexpected ref FilePreview: %+v (err=%v)", refFile, err)
+		t.Fatalf("unexpected ref FilePreview: %+v", refFile, err)
 	}
 
-	// 3. Path traversal and .git access are rejected even on ref-scoped lookups
 	if _, err := exp.InspectFile(ctx, "main", "proposal-cand-0", "../escape.txt"); err == nil {
 		t.Errorf("expected path traversal to fail on ref-scoped InspectFile")
 	}
@@ -172,7 +193,6 @@ func TestExplorer_LiveAndRefInspection(t *testing.T) {
 		t.Errorf("expected .git access to fail on ref-scoped InspectFile")
 	}
 
-	// 4. Ref-scoped calls without an Inspector return a clear error
 	fsOnlyExp := workbench.NewExplorer(fs, nil, nil)
 	if _, err := fsOnlyExp.ListTree(ctx, "main", "main"); err == nil {
 		t.Errorf("expected ListTree with ref and nil Inspector to fail")

@@ -3,9 +3,11 @@
     "offsetMs": 200,
     "payload": {
       "streamedGraphEvent": {
+        "spaceId": "project-alpha",
+        "chatId": "chat-1",
+        "projectionId": "main",
         "event": {
           "id": "anchor-completed-123",
-          "branchId": "main",
           "timestamp": "2026-10-23T12:00:00Z",
           "tags": ["backend"],
           "tombstoned": false,
@@ -17,7 +19,33 @@
             "status": 2,
             "error": "",
             "summary": "Data projection layer extracted successfully.",
-            "agents": []
+            "agents": [
+              {
+                "agentId": "agent-1",
+                "candidateId": "cand-proj-1",
+                "passed": true,
+                "instruction": "Extract pure projection layer into src/projection.go with unit tests.",
+                "verificationTrace": "[VERIFY] go test ./...: OK",
+                "baseRef": "main",
+                "targetRef": "proposal-cand-proj-1",
+                "files": [
+                  { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
+                  { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+                ]
+              },
+              {
+                "agentId": "agent-2",
+                "candidateId": "cand-proj-2",
+                "passed": false,
+                "instruction": "Explore generic reflection-based projection adapter.",
+                "verificationTrace": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-proj-2",
+                "files": [
+                  { "path": "src/reflect_proj.go", "status": "added", "additions": 5, "deletions": 0 }
+                ]
+              }
+            ]
           }
         }
       }

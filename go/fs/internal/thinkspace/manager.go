@@ -18,9 +18,12 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+const ConfigsLocation = "configs"
+
 type EngineFactory func(repoRoot string) workbench.Versioner
 type InspectorFactory func(repoRoot string) workbench.Inspector
 type ArchiverFactory func(chatsRoot string) LedgerArchiver
+type ConfigScaffolder func(configsDir string)
 
 type serviceEntry struct {
 	ready   chan struct{}
@@ -33,6 +36,7 @@ type ServiceManager struct {
 	engineFactory    EngineFactory
 	inspectorFactory InspectorFactory
 	archiverFactory  ArchiverFactory
+	configScaffolder ConfigScaffolder
 	repoCloner       workbench.RepoCloner
 	graphRepo        thinkgraph.GraphRepository
 	services         map[string]*serviceEntry
@@ -78,6 +82,12 @@ func (sm *ServiceManager) SetArchiverFactory(factory ArchiverFactory) {
 	sm.archiverFactory = factory
 }
 
+func (sm *ServiceManager) SetConfigScaffolder(scaffolder ConfigScaffolder) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.configScaffolder = scaffolder
+}
+
 func (sm *ServiceManager) SetRepoCloner(cloner workbench.RepoCloner) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -87,6 +97,16 @@ func (sm *ServiceManager) SetRepoCloner(cloner workbench.RepoCloner) {
 func validateID(id string) error {
 	if id == "" || strings.Contains(id, "/") || strings.Contains(id, "\\") || id == "." || id == ".." {
 		return fmt.Errorf("invalid identifier: %q", id)
+	}
+	return nil
+}
+
+func validateChatID(id string) error {
+	if err := validateID(id); err != nil {
+		return err
+	}
+	if id == ConfigsLocation || strings.HasPrefix(id, ".") {
+		return fmt.Errorf("reserved chat identifier: %q", id)
 	}
 	return nil
 }
@@ -141,6 +161,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	}
 	inspectorFactory := sm.inspectorFactory
 	archiverFactory := sm.archiverFactory
+	configScaffolder := sm.configScaffolder
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
 	entry = &serviceEntry{ready: make(chan struct{})}
 	sm.services[spaceID] = entry
@@ -151,6 +172,10 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	chatsDirectory := filepath.Join(spaceRoot, "chats")
 	if err := os.MkdirAll(workbenchDirectory, 0755); err != nil && sm.logger != nil {
 		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
+	}
+
+	if configScaffolder != nil {
+		configScaffolder(filepath.Join(chatsDirectory, ConfigsLocation))
 	}
 
 	var engine workbench.Versioner
@@ -180,6 +205,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		svc.SetWorkbenchInspector(inspector)
 	}
 	svc.SetLedgerArchiver(archiver)
+	svc.SetConfigScaffolder(configScaffolder)
 	if stateErr == nil && state.DefaultBranch != "" {
 		svc.SetDefaultBranch(state.DefaultBranch)
 	}
@@ -440,7 +466,7 @@ func (sm *ServiceManager) listChatsLocked(ctx context.Context, spaceID string) (
 
 	var chats []ChatMeta
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == ConfigsLocation {
 			continue
 		}
 
@@ -489,10 +515,10 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 		return ChatMeta{}, err
 	}
 	sm.mu.Lock()
-	defer sm.mu.Unlock()
-
+	scaffolder := sm.configScaffolder
 	chats, err := sm.listChatsLocked(ctx, spaceID)
 	if err != nil {
+		sm.mu.Unlock()
 		return ChatMeta{}, err
 	}
 
@@ -528,11 +554,18 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", id, "meta.json")
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
+		sm.mu.Unlock()
 		return ChatMeta{}, fmt.Errorf("marshaling meta.json: %w", err)
 	}
 
 	if err := writeFileAtomic(metaPath, metaBytes); err != nil {
+		sm.mu.Unlock()
 		return ChatMeta{}, fmt.Errorf("writing meta.json: %w", err)
+	}
+	sm.mu.Unlock()
+
+	if scaffolder != nil {
+		scaffolder(filepath.Join(sm.baseRoot, spaceID, "chats", ConfigsLocation))
 	}
 
 	return meta, nil
@@ -558,7 +591,7 @@ func (sm *ServiceManager) GetChatMeta(spaceID, chatID string) (ChatMeta, error) 
 	if err := validateID(spaceID); err != nil {
 		return ChatMeta{}, err
 	}
-	if err := validateID(chatID); err != nil {
+	if err := validateChatID(chatID); err != nil {
 		return ChatMeta{}, err
 	}
 	sm.mu.RLock()
@@ -570,7 +603,7 @@ func (sm *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*
 	if err := validateID(spaceID); err != nil {
 		return err
 	}
-	if err := validateID(chatID); err != nil {
+	if err := validateChatID(chatID); err != nil {
 		return err
 	}
 	sm.mu.Lock()

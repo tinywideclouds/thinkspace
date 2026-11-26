@@ -17,7 +17,7 @@
     @for (node of layout().nodes; track node.id) {
       <button
         type="button"
-        class="absolute w-[280px] min-h-[100px] bg-white rounded-lg shadow-sm p-4 text-left cursor-pointer transition-all focus:outline-none"
+        class="absolute w-[280px] min-h-[116px] bg-white rounded-lg shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2"
         [ngClass]="selectedNodeId() === node.id
           ? 'border-2 border-blue-500 ring-2 ring-blue-300 shadow-md'
           : 'border border-gray-200 hover:border-blue-300 hover:shadow-md'"
@@ -26,12 +26,46 @@
         (pointermove)="onNodePointerMove($event)"
         (click)="onNodeClick($event, node.data)">
 
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-bold text-gray-500 uppercase">{{ node.data.type }}</span>
-          <span class="text-xs font-mono text-gray-400 truncate" [title]="node.id">{{ node.id | slice:0:8 }}</span>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate">
+              {{ getNodeHeaderLabel(node.data) }}
+            </span>
+            @if (getAgentBadge(node.data); as agentId) {
+              <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                {{ agentId }}
+              </span>
+            }
+          </div>
+          <span class="text-[10px] font-mono text-gray-400 shrink-0" [title]="node.id">
+            {{ node.id | slice:0:8 }}
+          </span>
         </div>
 
-        <p class="text-sm text-gray-800 line-clamp-3 m-0">
+        @if (getCandidateBadges(node.data); as badges) {
+          <div class="flex flex-wrap items-center gap-1.5">
+            @if (badges.verificationLabel) {
+              <span
+                class="text-[10px] font-bold px-1.5 py-0.5 rounded border"
+                [ngClass]="badges.verificationClass">
+                {{ badges.verificationLabel }}
+              </span>
+            }
+            <span
+              class="text-[10px] font-bold px-1.5 py-0.5 rounded border"
+              [ngClass]="badges.resolutionClass">
+              {{ badges.resolutionLabel }}
+            </span>
+            @if (badges.fileCount > 0) {
+              <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
+                {{ badges.fileCount }} {{ badges.fileCount === 1 ? 'file' : 'files' }}
+                <span class="text-emerald-700">+{{ badges.additions }}</span>/<span class="text-red-700">-{{ badges.deletions }}</span>
+              </span>
+            }
+          </div>
+        }
+
+        <p class="text-xs text-gray-800 line-clamp-2 m-0 leading-snug">
           {{ node.data.content }}
         </p>
       </button>

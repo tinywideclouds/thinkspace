@@ -310,6 +310,14 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					server.logger.Warn("Invalid UUID in flow projection ID", "graph_id", payload.GraphID, "error", err)
 					continue
 				}
+			} else if thinkgraph.IsEpicSubGraph(payload.GraphID) {
+				uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.EpicSubGraphPrefix)
+				if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
+					targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixEpic, UUID: parsedUUID}
+				} else {
+					server.logger.Warn("Invalid UUID in epic projection ID", "graph_id", payload.GraphID, "error", err)
+					continue
+				}
 			}
 
 			chatAddress := &thinkgraph.ChatAddress{

@@ -2,9 +2,11 @@ package turn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -156,5 +158,165 @@ fanout:
 	}
 	if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-worker-1" {
 		t.Errorf("expected surviving worker candidate 'cand-worker-1' to be accepted, got %v", versioner.accepted)
+	}
+}
+
+func TestSynthesisStep_AutoAcceptRecordsOutcomePointersAndStripsDiffsFromLifecycleNode(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	versioner := &ctMockVersioner{}
+	sbEngine := &srMockChatEngine{
+		diffOutput: strings.Join([]string{
+			"diff --git a/src/merged.go b/src/merged.go",
+			"new file mode 100644",
+			"--- /dev/null",
+			"+++ b/src/merged.go",
+			"@@ -0,0 +1,2 @@",
+			"+package merged",
+			"+funcSynthSecretDiffLine() {}",
+		}, "\n"),
+	}
+	combinedVersioner := &synthMockVersioner{
+		ctMockVersioner: versioner,
+		sandboxEngine:   sbEngine,
+	}
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return combinedVersioner
+	}, graphDB)
+	svc := svcManager.GetService("golang")
+
+	registry := config.NewRegistry()
+	if loadErr := registry.LoadFS(fstest.MapFS{
+		"fanout.yaml": &fstest.MapFile{
+			Data: []byte(`
+fanout:
+  type: "flow"
+  name: "FanOut"
+  retry_prompt: "Retry: {{.ErrorTrace}}"
+  review_prompt: "Review: {{ range .Branches }}{{.CandidateID}}{{ end }}"
+  refine_prompt: "Refine: {{ range .Branches }}{{.CandidateID}}{{ end }}"
+  synthesize_prompt: "Merge candidates"
+  synthesis_review_prompt: "Review {{.CandidateID}}"
+`),
+		},
+	}, "."); loadErr != nil {
+		t.Fatalf("LoadFS failed: %v", loadErr)
+	}
+	space := &srMockThinkSpace{}
+	registry.RegisterThinkState("golang", space)
+	registry.RegisterConfig("golang", space.Config())
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-ok",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-ok",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.FlowSubGraphName(flowID),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	client := &modelCapturingClient{
+		responses: []llm.StreamChunk{
+			{Text: `{"thought":"Merged best parts","patches":[]}`},
+			{Text: "Synthesis summary for user."},
+		},
+	}
+	turnExecutor := turn.NewTurnExecutor(logger, client, svc)
+	assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+	runner := turn.NewSubAgentRunner(logger, svc, turnExecutor, assembler, broadcaster)
+	tracker := turn.NewCandidateTracker(svc, parentAddr)
+	diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
+	_ = diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{FlowID: flowAddr.SubGraph.Name, FlowSummary: "Synth ok"}, nil)
+
+	cand1 := flows.Candidate{ID: "cand-w1", AgentID: "agent-1", Passed: true}
+	tracker.RegisterCandidate(cand1)
+
+	spy := &spyGatekeeper{
+		reviewDecision: turn.ContextApprovalDecision{Approved: true},
+	}
+	sess := &stubSessionState{thinkState: "golang", branch: "main"}
+
+	step := turn.NewSynthesisStep(logger, registry, svc, turnExecutor, sess, assembler, broadcaster, runner, tracker, diamond, nil, spy)
+	out, err := step.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		FlowAddress:   flowAddr,
+		TurnID:        uuid.NewV7(),
+		State: flows.FlowState{
+			Candidates: []flows.Candidate{cand1},
+			AgentRecords: []flows.AgentRecord{
+				{AgentID: "agent-1", CandidateID: "cand-w1", Passed: true, StateDelta: "worker raw diff"},
+			},
+			AutoAccept: true,
+		},
+	}, flows.FlowDirective{
+		StepID:     "synth",
+		Action:     flows.ActionSynthesize,
+		AutoAccept: true,
+	})
+	if err != nil {
+		t.Fatalf("SynthesisStep(AutoAccept) failed: %v", err)
+	}
+	if !out.Resolved || out.Synthesized == nil {
+		t.Fatalf("expected resolved synthesized candidate, got %+v", out)
+	}
+
+	// Flow subgraph must contain both the pending verification outcome (with file pointers) AND the accepted resolution node
+	subNodes, err := graphDB.GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil {
+		t.Fatalf("GetSubGraphTimeline failed: %v", err)
+	}
+	var outcomes []thinkspace.CandidateResolution
+	for _, n := range subNodes {
+		if n.Type == thinkspace.EventCandidateResolution {
+			var cr thinkspace.CandidateResolution
+			if err := json.Unmarshal(n.Data, &cr); err == nil {
+				outcomes = append(outcomes, cr)
+			}
+		}
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("expected 2 EventCandidateResolution nodes (outcome + resolution), got %+v", outcomes)
+	}
+	if outcomes[0].VerificationStatus != thinkspace.VerificationVerified ||
+		outcomes[0].ResolutionStatus != thinkspace.ResolutionPending ||
+		len(outcomes[0].Files) != 1 ||
+		outcomes[0].Files[0].Path != "src/merged.go" {
+		t.Errorf("expected first node to be verified outcome with file pointers, got %+v", outcomes[0])
+	}
+	if !outcomes[1].Accepted || outcomes[1].ResolutionStatus != thinkspace.ResolutionAccepted {
+		t.Errorf("expected second node to be accepted proposal resolution, got %+v", outcomes[1])
+	}
+
+	// Lifecycle node MaterializedState must strip raw diffs
+	parentNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
+	if err != nil || len(parentNodes) != 1 {
+		t.Fatalf("GetNodes(flowID) failed: %v", err)
+	}
+	rawMat := string(parentNodes[0].MaterializedState)
+	if strings.Contains(rawMat, "funcSynthSecretDiffLine") || strings.Contains(rawMat, "worker raw diff") {
+		t.Errorf("expected raw diffs stripped from synthesis LifecycleNode MaterializedState, got: %s", rawMat)
 	}
 }

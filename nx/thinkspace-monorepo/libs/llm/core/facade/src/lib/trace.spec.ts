@@ -7,24 +7,38 @@ import {
 } from './trace';
 
 describe('trace utilities', () => {
-  it('detects structured verification steps and extracts attempt prefixes', () => {
-    const raw = '[Attempt 2] [VERIFY: go test ./...] FAILED\n--- FAIL: TestAuth (0.01s)';
-    expect(extractAttemptPrefix(raw)).toBe('[Attempt 2] ');
-    expect(hasStructuredTrace(raw)).toBe(true);
+  it('detects structured verification steps across both bracket formats and extracts attempt prefixes', () => {
+    const inlineColon = '[Attempt 2] [VERIFY: go test ./...] FAILED\n--- FAIL: TestAuth (0.01s)';
+    expect(extractAttemptPrefix(inlineColon)).toBe('[Attempt 2] ');
+    expect(hasStructuredTrace(inlineColon)).toBe(true);
+
+    const ciVerifierFmt = 'verification failed:\n[VERIFY] (src) go build ./...: FAILED\nsrc/main.go:4: syntax error';
+    expect(hasStructuredTrace(ciVerifierFmt)).toBe(true);
+
     expect(hasStructuredTrace('Plain single-line message')).toBe(false);
     expect(extractAttemptPrefix('No attempt prefix')).toBe('');
   });
 
-  it('parses structured trace steps including best-effort flags and fallback system lines', () => {
+  it('parses structured trace steps, multi-line command output, best-effort flags, and leading system errors', () => {
     const trace = [
-      '[VERIFY: go build ./...] SUCCESS',
+      'Patch warning before verification',
+      '[Attempt 2] [VERIFY: go build ./...] SUCCESS',
       'build ok',
       '[LINT BEST_EFFORT: golangci-lint run] FAILED',
       'unused var x',
-      'Trailing unprefixed error',
+      'line 14: deadcode',
+      '[PRE-VERIFY] go vet ./...: FAILED',
+      'vet warning',
     ].join('\n');
 
     expect(parseVerificationTrace(trace)).toEqual([
+      {
+        type: 'SYSTEM',
+        command: 'trace',
+        status: 'FAILED',
+        output: 'Patch warning before verification',
+        isBestEffort: false,
+      },
       {
         type: 'VERIFY',
         command: 'go build ./...',
@@ -36,15 +50,15 @@ describe('trace utilities', () => {
         type: 'LINT',
         command: 'golangci-lint run',
         status: 'FAILED',
-        output: 'unused var x',
+        output: 'unused var x\nline 14: deadcode',
         isBestEffort: true,
       },
       {
-        type: 'SYSTEM',
-        command: 'trace',
+        type: 'PRE-VERIFY',
+        command: 'go vet ./...',
         status: 'FAILED',
-        output: 'Trailing unprefixed error',
-        isBestEffort: false,
+        output: 'vet warning',
+        isBestEffort: true,
       },
     ]);
     expect(parseVerificationTrace('   ')).toEqual([]);

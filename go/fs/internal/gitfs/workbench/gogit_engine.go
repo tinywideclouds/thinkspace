@@ -237,6 +237,7 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch stri
 		sandboxDirectory: sandboxDirectory,
 		scopedDirectory:  filepath.Join(sandboxDirectory, baseBranch),
 		baseBranch:       baseBranch,
+		baseHash:         headReference.Hash(),
 		candidateID:      candidateID,
 		sharedCodebase:   c.sharedCodebase,
 	}, nil
@@ -514,6 +515,7 @@ type goGitSandbox struct {
 	sandboxDirectory string
 	scopedDirectory  string
 	baseBranch       string
+	baseHash         plumbing.Hash
 	candidateID      string
 	sharedCodebase   bool
 }
@@ -603,6 +605,8 @@ func (s *goGitSandbox) ExecuteCommand(ctx context.Context, command string, args 
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+// ApplyDraft commits the sandbox worktree directly atop baseHash so multi-attempt retries
+// produce a single squashed commit whose parent is always the fork point on baseBranch.
 func (s *goGitSandbox) ApplyDraft(ctx context.Context, message string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -621,9 +625,15 @@ func (s *goGitSandbox) ApplyDraft(ctx context.Context, message string) error {
 		return fmt.Errorf("staging files in sandbox: %w", err)
 	}
 
-	_, err = worktree.Commit(message, &git.CommitOptions{
-		Author: gitfs.DefaultSignature("Agent Workbench", "agent@local.thinkspace"),
-	})
+	opts := &git.CommitOptions{
+		Author:            gitfs.DefaultSignature("Agent Workbench", "agent@local.thinkspace"),
+		AllowEmptyCommits: true,
+	}
+	if !s.baseHash.IsZero() {
+		opts.Parents = []plumbing.Hash{s.baseHash}
+	}
+
+	_, err = worktree.Commit(message, opts)
 	if err != nil {
 		return fmt.Errorf("committing sandbox changes: %w", err)
 	}
@@ -650,10 +660,10 @@ func (s *goGitSandbox) DeliverForReview(ctx context.Context) error {
 	err = repository.Push(&git.PushOptions{
 		RemoteName: "origin",
 		RefSpecs: []config.RefSpec{
-			config.RefSpec(fmt.Sprintf("%s:%s", referenceName, referenceName)),
+			config.RefSpec(fmt.Sprintf("+%s:%s", referenceName, referenceName)),
 		},
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("pushing sandbox to main directory: %w", err)
 	}
 

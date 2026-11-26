@@ -109,11 +109,11 @@ func TestContextProjecter_RoleCollapsingAndFiltering(t *testing.T) {
 		Manifest: thinkgraph.NewChatManifest(),
 		RecentEvents: []thinkgraph.Node{
 			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "First user prompt")},
-			{Event: thinkgraph.NewEvent(thinkgraph.EventSystem, "System noise")},       // Should be ignored
-			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Second user prompt")}, // Should collapse
-			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "")},                    // Empty shell, should be ignored
+			{Event: thinkgraph.NewEvent(thinkgraph.EventSystem, "System noise")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Second user prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "")},
 			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Model reply 1")},
-			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Model reply 2")}, // Should collapse
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Model reply 2")},
 		},
 		Catalyst: &thinkgraph.Node{
 			Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Final catalyst prompt"),
@@ -152,7 +152,7 @@ func TestContextProjecter_DefensiveIntegrityError(t *testing.T) {
 			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "User prompt")},
 			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Model reply")},
 		},
-		Catalyst: nil, // Missing catalyst implies the turn is handing off, but the history ends in Model
+		Catalyst: nil,
 	}
 
 	projecter := thinkgraph.NewContextProjecter()
@@ -166,10 +166,14 @@ func TestContextProjecter_DefensiveIntegrityError(t *testing.T) {
 }
 
 func TestContextProjecter_NilManifestAndSystemNodeAnnotations(t *testing.T) {
+	pendingCandEv := thinkgraph.NewEvent("candidate_resolution", "Candidate verified (2 files changed)")
+	pendingCandEv.Data = []byte(`{"candidate_id":"c-1","verification_status":"verified","resolution_status":"pending"}`)
+
 	req := thinkgraph.ContextRequest{
 		Manifest: nil,
 		RecentEvents: []thinkgraph.Node{
 			{Event: thinkgraph.NewEvent("flow_lifecycle", "Flow completed")},
+			{Event: pendingCandEv},
 			{Event: thinkgraph.NewEvent("candidate_resolution", "Proposal accepted")},
 		},
 		Catalyst: &thinkgraph.Node{
@@ -185,6 +189,9 @@ func TestContextProjecter_NilManifestAndSystemNodeAnnotations(t *testing.T) {
 
 	if !strings.Contains(trajectory.Catalyst.Content, "[System: A sub-agent flow is executing or completed. Result: Flow completed]") {
 		t.Errorf("expected flow_lifecycle annotation in collapsed catalyst, got: %q", trajectory.Catalyst.Content)
+	}
+	if !strings.Contains(trajectory.Catalyst.Content, "[System: A sub-agent candidate completed verification (verified). Result: Candidate verified (2 files changed)]") {
+		t.Errorf("expected pending candidate verification annotation, got: %q", trajectory.Catalyst.Content)
 	}
 	if !strings.Contains(trajectory.Catalyst.Content, "[System: The user resolved a proposal. Result: Proposal accepted]") {
 		t.Errorf("expected candidate_resolution annotation in collapsed catalyst, got: %q", trajectory.Catalyst.Content)
