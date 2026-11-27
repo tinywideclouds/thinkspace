@@ -12,6 +12,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -35,6 +36,9 @@ func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceMana
 func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", api.handleGetConfig)
 	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
+	mux.HandleFunc("GET /api/spaces/{space_id}/settings", api.handleGetSpaceSettings)
+	mux.HandleFunc("PUT /api/spaces/{space_id}/settings", api.handleUpdateSpaceSettings)
+	mux.HandleFunc("GET /api/spaces/{space_id}/shortcuts", api.handleGetSpaceShortcuts)
 	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
 	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
@@ -64,7 +68,7 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var states []SpaceState
+	var states []facade.SpaceState
 	for _, id := range spaceIDs {
 		if id == "configs" {
 			continue
@@ -82,14 +86,14 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 			}
 		}
 
-		states = append(states, SpaceState{
+		states = append(states, facade.SpaceState{
 			ID:           id,
 			Name:         id,
 			IsConfigured: isConfigured,
 		})
 	}
 
-	responseBytes, err := MarshalRESTSpaces(states)
+	responseBytes, err := facade.MarshalRESTSpaces(states)
 	if err != nil {
 		http.Error(w, "Failed to marshal spaces", http.StatusInternalServerError)
 		return

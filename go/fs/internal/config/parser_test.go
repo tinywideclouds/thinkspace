@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
 
 func TestParseConfigBytes(t *testing.T) {
@@ -98,6 +99,32 @@ fanout:
 				}
 			},
 		},
+		{
+			name: "Guided Epic Flow Config",
+			yaml: `
+guided_epic:
+  type: "flow"
+  driver: "guided_epic"
+  name: "Timeline-Paced Guided Epic"
+  retry_prompt: "Retry: {{.ErrorTrace}}"
+  planner_prompt: "Compile dependency DAG JSON:"
+  milestone_prompt: "Phase {{ .PhaseIndex }} complete ({{ .CompletedCount }}/{{ .TotalCount }})."
+`,
+			validate: func(t *testing.T, parsed *config.ParsedConfig) {
+				node, ok := parsed.Flows["guided_epic"]
+				if !ok {
+					t.Fatalf("missing guided_epic flow")
+				}
+
+				var cfg flows.GuidedEpicConfig
+				if err := node.Decode(&cfg); err != nil {
+					t.Fatalf("failed to decode guided_epic node: %v", err)
+				}
+				if cfg.Name != "Timeline-Paced Guided Epic" {
+					t.Errorf("expected 'Timeline-Paced Guided Epic', got %q", cfg.Name)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -169,6 +196,31 @@ fanout:
   synthesis_review_prompt: "Summary"
 `,
 			expectedErr: "refine_prompt",
+		},
+		{
+			name: "Guided Epic missing milestone_prompt",
+			yaml: `
+guided_epic:
+  type: "flow"
+  driver: "guided_epic"
+  name: "Guided Epic"
+  retry_prompt: "Retry"
+  planner_prompt: "Plan"
+`,
+			expectedErr: "milestone_prompt",
+		},
+		{
+			name: "Guided Epic malformed milestone_prompt",
+			yaml: `
+guided_epic:
+  type: "flow"
+  driver: "guided_epic"
+  name: "Guided Epic"
+  retry_prompt: "Retry"
+  planner_prompt: "Plan"
+  milestone_prompt: "Broken {{ .PhaseIndex "
+`,
+			expectedErr: "milestone_prompt",
 		},
 	}
 

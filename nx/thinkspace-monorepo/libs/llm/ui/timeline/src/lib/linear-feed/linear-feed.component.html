@@ -81,6 +81,14 @@
         (reviewDecided)="connection.submitReview($event)">
       </llm-chat-review-prompt>
     }
+
+    @if (facade.pendingPhaseGate(); as phaseGate) {
+      <llm-chat-phase-gate-prompt
+        [gate]="phaseGate"
+        (decision)="connection.submitPhaseGateDecision($event)"
+        (pauseToggled)="connection.setPhaseGatePaused($event)">
+      </llm-chat-phase-gate-prompt>
+    }
   </llm-scroll-viewport>
 
   @if (viewport.scrollState() === 'manual') {

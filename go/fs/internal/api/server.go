@@ -12,8 +12,10 @@ import (
 	"uuid"
 
 	"github.com/coder/websocket"
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -137,7 +139,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		server.logger.Error("Failed to list spaces during handshake", "error", err)
 	}
 
-	var availableSpaces []SpaceState
+	var availableSpaces []facade.SpaceState
 	for _, id := range spaceIDs {
 		if id == "configs" {
 			continue
@@ -151,14 +153,14 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		availableSpaces = append(availableSpaces, SpaceState{
+		availableSpaces = append(availableSpaces, facade.SpaceState{
 			ID:           id,
 			Name:         id,
 			IsConfigured: isConfigured,
 		})
 	}
 
-	handshakeBytes, err := MarshalAvailableSpaces(availableSpaces)
+	handshakeBytes, err := facade.MarshalAvailableSpaces(availableSpaces)
 	if err != nil {
 		server.logger.Error("Failed to marshal available spaces", "error", err)
 	} else {
@@ -171,7 +173,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			case <-connCtx.Done():
 				return
 			case chunk := <-chunkChan:
-				streamBytes, err := MarshalChatStream(chunk)
+				streamBytes, err := facade.MarshalChatStream(chunk)
 				if err != nil {
 					server.logger.Error("Failed marshaling chat stream", "error", err)
 					continue
@@ -188,7 +190,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		inbound, err := UnmarshalInbound(msgBytes)
+		inbound, err := facade.UnmarshalInbound(msgBytes)
 		if err != nil {
 			server.logger.Warn("invalid websocket message", "error", err)
 			continue
@@ -197,11 +199,28 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		switch inbound.Type {
 		case "submit_prompt":
 			payload := inbound.SubmitPrompt
-			if payload == nil || payload.Text == "" || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || (payload.Text == "" && payload.AdditionalContext == "" && payload.FlowOverride == "") || payload.SpaceID == "" || payload.ChatID == "" {
 				continue
 			}
 
 			broker := bindBroker(payload.SpaceID, payload.ChatID)
+
+			steerText := strings.TrimSpace(payload.Text)
+			if extra := strings.TrimSpace(payload.AdditionalContext); extra != "" {
+				if steerText != "" {
+					steerText = steerText + "\n\n" + extra
+				} else {
+					steerText = extra
+				}
+			}
+			if broker.SteerPhaseGateIfActive(steerText) {
+				server.logger.Info("Routed inbound prompt as steering guidance on active phase gate",
+					"space_id", payload.SpaceID,
+					"chat_id", payload.ChatID,
+				)
+				continue
+			}
+
 			if !broker.TryStartTurn() {
 				server.logger.Warn("Ignored prompt submission while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
 				continue
@@ -209,11 +228,21 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 
-			go func(req SubmitPrompt, b *ChatBroker) {
+			go func(req facade.SubmitPrompt, b *ChatBroker) {
 				defer b.FinishTurn()
-				server.logger.Info("Starting RunTurn goroutine", "space_id", req.SpaceID, "chat_id", req.ChatID, "prompt", req.Text)
+				server.logger.Info("Starting RunTurn goroutine",
+					"space_id", req.SpaceID,
+					"chat_id", req.ChatID,
+					"role_override", req.RoleOverride,
+					"flow_override", req.FlowOverride,
+				)
 
-				if err := server.turnManager.RunTurn(server.ctx, req.SpaceID, req.ChatID, req.Text, b, b, emitter); err != nil {
+				turnOpts := session.TurnOptions{
+					FlowOverride:      req.FlowOverride.TargetFlowName(),
+					RoleOverride:      req.RoleOverride,
+					AdditionalContext: req.AdditionalContext,
+				}
+				if err := server.turnManager.RunTurnWithOptions(server.ctx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter); err != nil {
 					server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
 					emitter.Emit("system", telemetry.Event{
 						ID:        uuid.NewV7(),
@@ -277,8 +306,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
-			coordinate := ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: chatAddress.Name}
-			syncData, err := MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
+			coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: chatAddress.Name}
+			syncData, err := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
 			if err != nil {
 				server.logger.Error("Failed to marshal history sync payload", "error", err)
 				continue
@@ -340,8 +369,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			coordinate := ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.GraphID}
-			syncData, err := MarshalSyncSubGraph(events, coordinate)
+			coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.GraphID}
+			syncData, err := facade.MarshalSyncSubGraph(events, coordinate)
 			if err != nil {
 				server.logger.Error("Failed to marshal sync subgraph payload", "error", err)
 				continue
@@ -408,8 +437,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				server.logger.Error("Failed to get timeline after fork", "error", err)
 			} else {
-				coordinate := ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: newBranchID}
-				syncData, marshalErr := MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
+				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: newBranchID}
+				syncData, marshalErr := facade.MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
 				if marshalErr != nil {
 					server.logger.Error("Failed to marshal fork sync history", "error", marshalErr)
 				} else {
@@ -507,8 +536,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				server.logger.Error("Failed getting timeline on switch branch", "error", err)
 			} else {
-				coordinate := ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.TargetBranch}
-				syncData, marshalErr := MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
+				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.TargetBranch}
+				syncData, marshalErr := facade.MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
 				if marshalErr != nil {
 					server.logger.Error("Failed to marshal switch branch sync history", "error", marshalErr)
 				} else {
@@ -555,6 +584,19 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				} else {
 					connectionManager.PushTransitionDecision(inbound.TransitionDecision.Approved)
 				}
+			}
+
+		case "phase_gate_decision":
+			if inbound.PhaseGateDecision != nil && activeBroker != nil {
+				activeBroker.PushPhaseGateDecision(flows.PhaseGateDecision{
+					Action:   inbound.PhaseGateDecision.Action,
+					Guidance: inbound.PhaseGateDecision.Guidance,
+				})
+			}
+
+		case "pause_phase_gate":
+			if inbound.PausePhaseGate != nil && activeBroker != nil {
+				activeBroker.SetPhaseGatePaused(inbound.PausePhaseGate.Paused)
 			}
 		}
 	}

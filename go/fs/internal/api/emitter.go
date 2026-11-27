@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 )
 
@@ -22,7 +23,7 @@ func (w *WebSocketEmitter) Emit(channel string, event telemetry.Event) {
 	if w == nil || w.sendFn == nil {
 		return
 	}
-	bytes, err := MarshalTelemetryEvent(channel, event)
+	bytes, err := facade.MarshalTelemetryEvent(channel, event)
 	if err == nil {
 		w.sendFn(bytes)
 	}

@@ -28,6 +28,11 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		t.Fatalf("expected default epic.yaml to resolve to EpicFlow, got %v (err=%v)", epicFlow, err)
 	}
 
+	guidedEpicFlow, err := registry.ResolveFlow("guided_epic")
+	if err != nil || guidedEpicFlow == nil || guidedEpicFlow.Name() != "GuidedEpicFlow" {
+		t.Fatalf("expected default guided_epic.yaml to resolve to GuidedEpicFlow, got %v (err=%v)", guidedEpicFlow, err)
+	}
+
 	for _, requiredState := range []string{"intake", "golang", "concept"} {
 		ts, ok := registry.GetThinkState(requiredState)
 		if !ok || ts == nil {

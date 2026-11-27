@@ -95,6 +95,12 @@ type NodeRecoveryGatekeeper interface {
 	RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision
 }
 
+// PhaseGatekeeper is optionally implemented by a Gatekeeper (such as ChatBroker with a server-side
+// countdown timer) to pause on the main timeline after each Guided Epic wave.
+type PhaseGatekeeper interface {
+	AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeconds int) flows.PhaseGateDecision
+}
+
 type ContextReviewPolicy interface {
 	ShouldReview(policy thinkspace.ReviewPolicySettings, turnContext TurnContext) bool
 }

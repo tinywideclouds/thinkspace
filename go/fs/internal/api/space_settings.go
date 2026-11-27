@@ -1,0 +1,122 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+)
+
+// SpaceShortcutsResponse exposes the active ThinkState's role configuration and UI composer shortcuts.
+type SpaceShortcutsResponse struct {
+	ThinkState  string                      `json:"thinkState"`
+	HasChatRole bool                        `json:"hasChatRole"`
+	Shortcuts   []thinkstate.ShortcutConfig `json:"shortcuts"`
+}
+
+func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if spaceID == "" {
+		http.Error(w, "Missing space_id", http.StatusBadRequest)
+		return
+	}
+
+	settings, err := api.manager.GetSpaceSettings(spaceID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(settings); err != nil {
+		http.Error(w, "Failed to encode space settings", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if spaceID == "" {
+		http.Error(w, "Missing space_id", http.StatusBadRequest)
+		return
+	}
+
+	var incoming thinkspace.SpaceSettings
+	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+		http.Error(w, "Invalid settings payload", http.StatusBadRequest)
+		return
+	}
+
+	if err := api.manager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
+		*s = incoming
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	updated, err := api.manager.GetSpaceSettings(spaceID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(updated); err != nil {
+		http.Error(w, "Failed to encode updated space settings", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+
+	chatID := strings.TrimSpace(r.URL.Query().Get("chat_id"))
+	if chatID != "" && !isValidPathSegment(chatID) {
+		http.Error(w, "Invalid chat_id", http.StatusBadRequest)
+		return
+	}
+
+	targetThinkState := strings.TrimSpace(r.URL.Query().Get("think_state"))
+	if targetThinkState == "" && chatID != "" {
+		if meta, err := api.manager.GetChatMeta(spaceID, chatID); err == nil && meta.ActiveThinkState != "" {
+			targetThinkState = meta.ActiveThinkState
+		}
+	}
+	if targetThinkState == "" {
+		if state, err := api.manager.GetSpaceState(spaceID); err == nil && state.ThinkState != "" {
+			targetThinkState = state.ThinkState
+		}
+	}
+	if targetThinkState == "" {
+		targetThinkState = "intake"
+	}
+
+	effectiveRegistry := api.registry
+	if effectiveRegistry != nil && api.manager != nil {
+		if resolved, err := effectiveRegistry.ResolveForChat(api.manager.WorkspaceRoot(), spaceID, chatID); err == nil && resolved != nil {
+			effectiveRegistry = resolved
+		}
+	}
+
+	resp := SpaceShortcutsResponse{
+		ThinkState: targetThinkState,
+		Shortcuts:  []thinkstate.ShortcutConfig{},
+	}
+	if effectiveRegistry != nil {
+		if cfg, ok := effectiveRegistry.GetConfig(targetThinkState); ok {
+			resp.HasChatRole = cfg.HasChatRole()
+			if len(cfg.Shortcuts) > 0 {
+				resp.Shortcuts = append([]thinkstate.ShortcutConfig(nil), cfg.Shortcuts...)
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, "Failed to encode space shortcuts", http.StatusInternalServerError)
+	}
+}

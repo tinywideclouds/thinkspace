@@ -63,6 +63,7 @@ export class TimelineFacade {
   public pendingReview = this.cognitive.pendingReview;
   public pendingReviewBranch = this.cognitive.pendingReviewBranch;
   public pendingTransition = this.cognitive.pendingTransition;
+  public pendingPhaseGate = this.cognitive.pendingPhaseGate;
 
   constructor() {
     effect(() => {

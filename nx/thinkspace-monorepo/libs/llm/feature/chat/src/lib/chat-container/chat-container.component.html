@@ -54,6 +54,15 @@
           </div>
         </div>
 
+        <!-- Space Workflow Settings Button -->
+        <button
+          type="button"
+          (click)="openSettings()"
+          class="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg border bg-white text-gray-600 border-gray-300 hover:bg-gray-50 transition-colors shadow-sm cursor-pointer"
+          title="Configure Guided Epic timer and workflow settings">
+          <span>⚙️ Settings</span>
+        </button>
+
         <!-- Global Edit Toggle -->
         <button
           (click)="timelineFacade.toggleEditMode()"
@@ -101,6 +110,10 @@
       <div class="p-4 bg-white border-t border-gray-200 shrink-0 z-20">
         <div class="max-w-4xl mx-auto w-full">
           <llm-chat-input
+            [shortcuts]="workspaceState.shortcuts()"
+            [hasChatRole]="workspaceState.hasChatRole()"
+            [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
+            (userActivity)="connection.pausePhaseGateOnActivity()"
             (sendPrompt)="connection.submitPrompt($event)">
           </llm-chat-input>
         </div>
@@ -125,6 +138,16 @@
     </aside>
 
   </div>
+
+  <!-- Space Workflow Settings Modal -->
+  @if (isSettingsOpen()) {
+    <llm-space-settings-modal
+      [spaceName]="workspaceState.activeSpaceId() || ''"
+      [settings]="workspaceState.spaceSettings()"
+      (saved)="onSettingsSaved($event)"
+      (closed)="isSettingsOpen.set(false)">
+    </llm-space-settings-modal>
+  }
 
   <!-- Pre-flight JIT Context Review Modal Gate (Shell-scoped so it renders across both Linear & Graph views) -->
   @if (cognitive.pendingContextReview(); as contextReview) {

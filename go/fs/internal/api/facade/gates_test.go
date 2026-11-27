@@ -1,0 +1,114 @@
+package facade_test
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+)
+
+func TestGates_InboundAndOutboundCodecs(t *testing.T) {
+	// 1. Strategy enum mappings
+	for _, tc := range []struct {
+		val  int
+		want flows.FlowStrategy
+	}{
+		{0, flows.StrategyManual},
+		{1, flows.StrategySkip},
+		{2, flows.StrategyManual},
+		{3, flows.StrategyReview},
+		{4, flows.StrategyRefine},
+		{99, flows.StrategyManual},
+	} {
+		inb, err := facade.UnmarshalInbound([]byte(`{"selectStrategy":{"strategyId":` + strconv.Itoa(tc.val) + `,"autoAccept":true}}`))
+		if err != nil || inb.SelectStrategy == nil || inb.SelectStrategy.StrategyID != tc.want || !inb.SelectStrategy.AutoAccept {
+			t.Errorf("selectStrategy(%d) = %+v (err=%v), want %q", tc.val, inb, err, tc.want)
+		}
+	}
+
+	stratBytes, err := facade.MarshalRequestStrategy()
+	if err != nil || !strings.Contains(string(stratBytes), "requestStrategy") {
+		t.Errorf("MarshalRequestStrategy failed: %s (err=%v)", string(stratBytes), err)
+	}
+
+	// 2. Candidate Review Roster
+	revBytes, err := facade.MarshalRequestReview("Pick winner", []facade.CandidateReviewOption{
+		{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
+	})
+	if err != nil || !strings.Contains(string(revBytes), "candidate/cand-1") {
+		t.Errorf("MarshalRequestReview failed: %s (err=%v)", string(revBytes), err)
+	}
+
+	revIn, err := facade.UnmarshalInbound([]byte(`{"reviewDecision":{"branch":"candidate/cand-1","accepted":true,"reason":"clean"}}`))
+	if err != nil || revIn.ReviewDecision == nil || !revIn.ReviewDecision.Accepted || revIn.ReviewDecision.Reason != "clean" {
+		t.Errorf("unexpected ReviewDecision: %+v (err=%v)", revIn, err)
+	}
+
+	// 3. Context Preview & Approval
+	prevBytes, err := facade.MarshalPreviewContext(turn.TurnContext{
+		SpaceID:             "golang",
+		ChatID:              "chat-1",
+		PreviewID:           "prev-1",
+		Stage:               turn.ContextStageWorker,
+		ManagerSystemPrompt: "Rules",
+		LongTermMemory:      []string{"Digest"},
+	})
+	if err != nil || !strings.Contains(string(prevBytes), "CONTEXT_STAGE_WORKER") {
+		t.Errorf("MarshalPreviewContext failed: %s (err=%v)", string(prevBytes), err)
+	}
+
+	appIn, err := facade.UnmarshalInbound([]byte(`{"approveContext":{"approved":true,"retainedFilePaths":["src/a.go"],"retainedHistoryIndices":[0,2]}}`))
+	if err != nil || appIn.ApproveContext == nil || !appIn.ApproveContext.Approved || len(appIn.ApproveContext.RetainedHistoryIndices) != 2 {
+		t.Errorf("unexpected ApproveContext: %+v (err=%v)", appIn, err)
+	}
+
+	// 4. Transition Gate
+	transBytes, err := facade.MarshalRequestTransition("golang", "code task")
+	if err != nil || !strings.Contains(string(transBytes), "golang") {
+		t.Errorf("MarshalRequestTransition failed: %s (err=%v)", string(transBytes), err)
+	}
+	transIn, err := facade.UnmarshalInbound([]byte(`{"transitionDecision":{"approved":true}}`))
+	if err != nil || transIn.TransitionDecision == nil || !transIn.TransitionDecision.Approved {
+		t.Errorf("unexpected TransitionDecision: %+v (err=%v)", transIn, err)
+	}
+
+	// 5. Guided Epic Timed Phase Gate
+	summaryID := uuid.NewV7()
+	pgBytes, err := facade.MarshalRequestPhaseGate(facade.PhaseGateState{
+		Request: flows.PhaseGateRequest{
+			PhaseIndex:          1,
+			TotalPackages:       3,
+			CompletedPackages:   1,
+			CompletedPackageIDs: []string{"wp-1"},
+			NextPackageIDs:      []string{"wp-2"},
+			Prompt:              "Phase 1 complete.",
+			SummaryNodeID:       summaryID,
+		},
+		AutoContinueAt:   "2026-11-27T18:25:00Z",
+		RemainingSeconds: 300,
+		Paused:           false,
+	})
+	if err != nil {
+		t.Fatalf("MarshalRequestPhaseGate failed: %v", err)
+	}
+	var pgMap map[string]map[string]any
+	_ = json.Unmarshal(pgBytes, &pgMap)
+	if pgMap["requestPhaseGate"]["summaryNodeId"] != summaryID.String() || pgMap["requestPhaseGate"]["autoContinueAt"] != "2026-11-27T18:25:00Z" {
+		t.Errorf("unexpected requestPhaseGate JSON: %+v", pgMap)
+	}
+
+	steerIn, err := facade.UnmarshalInbound([]byte(`{"phaseGateDecision":{"action":2,"guidance":"Add helper tests"}}`))
+	if err != nil || steerIn.PhaseGateDecision.Action != flows.PhaseGateSteer || steerIn.PhaseGateDecision.Guidance != "Add helper tests" {
+		t.Errorf("unexpected PhaseGateDecision: %+v (err=%v)", steerIn, err)
+	}
+
+	pauseIn, err := facade.UnmarshalInbound([]byte(`{"pausePhaseGate":{"paused":true}}`))
+	if err != nil || !pauseIn.PausePhaseGate.Paused {
+		t.Errorf("unexpected PausePhaseGate: %+v (err=%v)", pauseIn, err)
+	}
+}

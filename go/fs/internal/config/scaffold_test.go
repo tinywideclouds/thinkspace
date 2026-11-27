@@ -14,7 +14,7 @@ func TestScaffoldDefaults_FreshInstallAndVersionUpgrade(t *testing.T) {
 
 	config.ScaffoldDefaults(nil, cfgDir)
 
-	for _, name := range []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "epic.yaml", "digest.yaml", "models.yaml"} {
+	for _, name := range []string{"golang.yaml", "concept.yaml", "intake.yaml", "fanout.yaml", "guided_epic.yaml", "epic.yaml", "digest.yaml", "models.yaml"} {
 		if _, err := os.Stat(filepath.Join(cfgDir, name)); err != nil {
 			t.Fatalf("expected %s to be scaffolded: %v", name, err)
 		}

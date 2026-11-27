@@ -1,294 +1,204 @@
 import { describe, it, expect } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import {
-  WSEventSchema,
-  DelegationStrategy as ProtoDelegationStrategy,
-  MessageType,
-  FlowStatus,
   ContextStage as ProtoContextStage,
+  DelegationStrategy as ProtoDelegationStrategy,
+  EscalationFlow as ProtoEscalationFlow,
+  MessageType,
+  PhaseGateAction as ProtoPhaseGateAction,
+  WSEventSchema,
 } from '@org/llm-core-protos';
-import { LlmFacade } from './facade';
-import { ContextStage, DelegationStrategy } from './domain-models';
+import {
+  DelegationStrategy,
+  EscalationFlow,
+  LlmFacade,
+  PhaseGateAction,
+} from '../index';
 
-describe('LlmFacade', () => {
-  describe('toDomain (Inbound)', () => {
-    it('should map a chat stream event correctly', () => {
-      const protocolBufferEvent = create(WSEventSchema, {
-        payload: {
-          case: 'chatStream',
-          value: { nodeId: 'node-1', text: 'Hello from model' },
-        },
-      });
-      const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
-      expect(domainEvent).toEqual({
-        type: 'chat_stream',
-        nodeId: 'node-1',
-        text: 'Hello from model',
-      });
+describe('LlmFacade (WSEvent Router)', () => {
+  describe('toDomain', () => {
+    it('should return null when WSEvent payload is unset', () => {
+      expect(LlmFacade.toDomain(create(WSEventSchema))).toBeNull();
     });
 
-    it('should map requestReview with a full candidate roster and support single-branch fallback', () => {
-      const rosterEvent = create(WSEventSchema, {
-        payload: {
-          case: 'requestReview',
-          value: {
-            branch: 'candidate/cand-synth',
-            prompt: 'Synthesis failed verification. Select a branch or reject all.',
-            candidates: [
-              {
-                candidateId: 'cand-synth',
-                branchRef: 'candidate/cand-synth',
-                agentId: 'synthesis',
-                passed: false,
-                isSynthesis: true,
-                verificationTrace: 'go test failed',
-                files: [{ path: 'src/merged.go', status: 'modified', additions: 10, deletions: 2 }],
-              },
-              {
-                candidateId: 'cand-w1',
-                branchRef: 'candidate/cand-w1',
-                agentId: 'agent-1',
-                passed: true,
-                isSynthesis: false,
-                verificationTrace: '',
-                files: [{ path: 'src/w1.go', status: 'added', additions: 8, deletions: 0 }],
-              },
-            ],
-          },
-        },
-      });
+    it('should route chatStream, availableSpaces, and telemetryEvent payloads', () => {
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: { case: 'chatStream', value: { nodeId: 'n-1', text: 'chunk' } },
+          })
+        )
+      ).toEqual({ type: 'chat_stream', nodeId: 'n-1', text: 'chunk' });
 
-      expect(LlmFacade.toDomain(rosterEvent)).toEqual({
-        type: 'request_review',
-        branch: 'candidate/cand-synth',
-        prompt: 'Synthesis failed verification. Select a branch or reject all.',
-        candidates: [
-          {
-            candidateId: 'cand-synth',
-            branchRef: 'candidate/cand-synth',
-            agentId: 'synthesis',
-            passed: false,
-            isSynthesis: true,
-            verificationTrace: 'go test failed',
-            files: [
-              {
-                path: 'src/merged.go',
-                oldPath: undefined,
-                status: 'modified',
-                additions: 10,
-                deletions: 2,
-              },
-            ],
+      const spacesEv = LlmFacade.toDomain(
+        create(WSEventSchema, {
+          payload: {
+            case: 'availableSpaces',
+            value: { spaces: [{ id: 'golang', name: 'Go', isConfigured: true }] },
           },
-          {
-            candidateId: 'cand-w1',
-            branchRef: 'candidate/cand-w1',
-            agentId: 'agent-1',
-            passed: true,
-            isSynthesis: false,
-            verificationTrace: '',
-            files: [
-              {
-                path: 'src/w1.go',
-                oldPath: undefined,
-                status: 'added',
-                additions: 8,
-                deletions: 0,
-              },
-            ],
-          },
-        ],
-      });
+        })
+      );
+      expect(spacesEv?.type).toBe('available_spaces');
 
-      const legacyEvent = create(WSEventSchema, {
-        payload: {
-          case: 'requestReview',
-          value: {
-            branch: 'candidate/cand-legacy',
-          },
-        },
-      });
-      const mappedLegacy = LlmFacade.toDomain(legacyEvent);
-      expect(mappedLegacy?.type).toBe('request_review');
-      if (mappedLegacy?.type === 'request_review') {
-        expect(mappedLegacy.candidates).toHaveLength(1);
-        expect(mappedLegacy.candidates[0].branchRef).toBe('candidate/cand-legacy');
-      }
-    });
-
-    it('should map a streamed graph event (File Delta) correctly using the strict payload', () => {
-      const protocolBufferEvent = create(WSEventSchema, {
-        payload: {
-          case: 'streamedGraphEvent',
-          value: {
-            spaceId: 'golang',
-            chatId: 'chat-1',
-            projectionId: 'main',
-            event: {
-              id: 'event-1',
-              timestamp: '2026-10-23T12:00:00Z',
-              edges: { amended_by: 'event-2' },
-              tags: ['ui'],
-              metadata: { custom_info: 'test' },
-              payload: {
-                case: 'fileDelta',
-                value: {
-                  summary: 'test content',
-                  path: 'src/main.ts',
-                  previewSnippet: 'patch_data',
-                  fileRef: 'ref-123',
-                  parentId: 'model-1',
+      const telEv = LlmFacade.toDomain(
+        create(WSEventSchema, {
+          payload: {
+            case: 'telemetryEvent',
+            value: {
+              channel: 'manager',
+              event: {
+                id: 'tel-1',
+                type: 'role_escalation',
+                payload: {
+                  case: 'escalationPayload',
+                  value: {
+                    objective: 'Plan refactor',
+                    contextBrief: 'Brief',
+                    recommendedFlow: ProtoEscalationFlow.GUIDED_EPIC,
+                  },
                 },
               },
             },
           },
-        },
-      });
-
-      const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
-      expect(domainEvent).toEqual({
-        type: 'streamed_graph_event',
-        coordinate: { spaceId: 'golang', chatId: 'chat-1', projectionId: 'main' },
-        event: {
-          id: 'event-1',
-          type: 'file_delta',
-          timestamp: expect.anything(),
-          tags: ['ui'],
-          content: 'test content',
-          path: 'src/main.ts',
-          previewSnippet: 'patch_data',
-          fileRef: 'ref-123',
-          parentId: 'model-1',
-          tombstoned: false,
-          metadata: { custom_info: 'test' },
-          edges: { amended_by: 'event-2' },
-        },
-      });
+        })
+      );
+      expect(telEv?.type).toBe('telemetry_event');
     });
 
-    it('should map a streamed graph event (Flow Execution) with agent pointer manifests', () => {
-      const protocolBufferEvent = create(WSEventSchema, {
-        payload: {
-          case: 'streamedGraphEvent',
-          value: {
-            spaceId: 'golang',
-            chatId: 'chat-1',
-            projectionId: 'main',
-            event: {
-              id: 'event-3',
-              timestamp: '2026-10-23T12:00:00Z',
-              payload: {
-                case: 'flowExecution',
-                value: {
-                  summary: 'Flow running',
-                  flowId: 'flow-123',
-                  taskId: 'task-123',
-                  task: 'Build the thing',
-                  status: FlowStatus.RUNNING,
-                  error: '',
-                  agents: [
-                    {
-                      agentId: 'agent-1',
-                      candidateId: 'cand-123',
-                      passed: true,
-                      instruction: 'do work',
-                      rawPayload: '',
-                      verificationTrace: '',
-                      stateDelta: '',
-                      baseRef: 'main',
-                      targetRef: 'candidate/cand-123',
-                      files: [
-                        {
-                          path: 'src/server.go',
-                          status: 'modified',
-                          additions: 8,
-                          deletions: 2,
-                        },
-                      ],
-                    },
-                  ],
-                },
+    it('should route gate payloads (strategy, review, transition, phaseGate, previewContext)', () => {
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: { case: 'requestStrategy', value: { active: true } },
+          })
+        )
+      ).toEqual({ type: 'request_strategy', active: true });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'requestReview',
+              value: { branch: 'candidate/1', prompt: 'Pick' },
+            },
+          })
+        )?.type
+      ).toBe('request_review');
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'requestTransition',
+              value: { targetThinkState: 'golang', reasoning: 'Code' },
+            },
+          })
+        )
+      ).toEqual({
+        type: 'request_transition',
+        targetThinkState: 'golang',
+        reasoning: 'Code',
+      });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'requestPhaseGate',
+              value: { phaseIndex: 1, prompt: 'Phase 1 done', paused: true },
+            },
+          })
+        )?.type
+      ).toBe('request_phase_gate');
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'previewContext',
+              value: { spaceId: 'golang', chatId: 'c1', stage: ProtoContextStage.MANAGER },
+            },
+          })
+        )?.type
+      ).toBe('preview_context');
+    });
+
+    it('should route syncHistory, syncSubGraph, and streamedGraphEvent payloads', () => {
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'syncHistory',
+              value: { spaceId: 'golang', chatId: 'c1', projectionId: 'main' },
+            },
+          })
+        )?.type
+      ).toBe('sync_history');
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'syncSubGraph',
+              value: { spaceId: 'golang', chatId: 'c1', projectionId: 'flow-1' },
+            },
+          })
+        )?.type
+      ).toBe('sync_subgraph');
+
+      const streamed = LlmFacade.toDomain(
+        create(WSEventSchema, {
+          payload: {
+            case: 'streamedGraphEvent',
+            value: {
+              spaceId: 'golang',
+              chatId: 'c1',
+              projectionId: 'main',
+              event: {
+                id: 'ev-1',
+                timestamp: '2026-10-23T12:00:00Z',
+                payload: { case: 'message', value: { type: MessageType.PROMPT, text: 'Hi' } },
               },
             },
           },
-        },
-      });
-
-      const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
-      expect(domainEvent?.type).toBe('streamed_graph_event');
-    });
-
-    it('should map a preview context event correctly including previewId, longTermMemory, and typed ContextStage', () => {
-      const managerEvent = create(WSEventSchema, {
-        payload: {
-          case: 'previewContext',
-          value: {
-            spaceId: 'golang',
-            chatId: 'chat-1',
-            previewId: 'prev-123',
-            stage: ProtoContextStage.MANAGER,
-            managerSystemPrompt: 'Test rules',
-            longTermMemory: ['Active memory'],
-            fileContexts: [{ path: 'src/main.go', level: 'structural', tokenCount: 100 }],
-            focus: {
-              primaryFocus: ['golang'],
-              relatedContext: [],
-              dormantLenses: [],
-            },
-          },
-        },
-      });
-
-      expect(LlmFacade.toDomain(managerEvent)).toEqual({
-        type: 'preview_context',
-        context: {
-          spaceId: 'golang',
-          chatId: 'chat-1',
-          previewId: 'prev-123',
-          stage: ContextStage.MANAGER,
-          managerSystemPrompt: 'Test rules',
-          longTermMemory: ['Active memory'],
-          recentHistory: [],
-          fileContexts: [{ path: 'src/main.go', level: 'structural', tokenCount: 100 }],
-          focus: {
-            primaryFocus: ['golang'],
-            relatedContext: [],
-            dormantLenses: [],
-          },
-        },
-      });
-    });
-
-    it('should return null for undefined payload or case', () => {
-      const emptyProtocolBufferEvent = create(WSEventSchema);
-      expect(LlmFacade.toDomain(emptyProtocolBufferEvent)).toBeNull();
+        })
+      );
+      expect(streamed?.type).toBe('streamed_graph_event');
     });
   });
 
-  describe('Outbound Builders', () => {
-    it('should create a valid SubmitPrompt WSEvent', () => {
-      const protocolBufferEvent = LlmFacade.createSubmitPrompt('Write a test', 'golang', 'test-chat');
-      expect(protocolBufferEvent.payload.case).toBe('submitPrompt');
-    });
-
-    it('should create a valid SelectStrategy WSEvent with autoAccept', () => {
-      const protocolBufferEvent = LlmFacade.createSelectStrategy(DelegationStrategy.REFINE, true);
-      expect(protocolBufferEvent.payload.case).toBe('selectStrategy');
-      if (protocolBufferEvent.payload.case === 'selectStrategy') {
-        expect(protocolBufferEvent.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
-        expect(protocolBufferEvent.payload.value.autoAccept).toBe(true);
+  describe('outbound builders', () => {
+    it('should delegate outbound WSEvent construction to slice mappers', () => {
+      const submit = LlmFacade.createSubmitPrompt('Hi', 'golang', 'c1', {
+        flowOverride: EscalationFlow.GUIDED_EPIC,
+        roleOverride: 'manager',
+      });
+      expect(submit.payload.case).toBe('submitPrompt');
+      if (submit.payload.case === 'submitPrompt') {
+        expect(submit.payload.value.flowOverride).toBe(ProtoEscalationFlow.GUIDED_EPIC);
       }
-    });
 
-    it('should create a valid ReviewDecision WSEvent with selected branch and reason', () => {
-      const protocolBufferEvent = LlmFacade.createReviewDecision('candidate/123', true, 'looks clean');
-
-      expect(protocolBufferEvent.payload.case).toBe('reviewDecision');
-      if (protocolBufferEvent.payload.case === 'reviewDecision') {
-        expect(protocolBufferEvent.payload.value.branch).toBe('candidate/123');
-        expect(protocolBufferEvent.payload.value.accepted).toBe(true);
-        expect(protocolBufferEvent.payload.value.reason).toBe('looks clean');
+      const strat = LlmFacade.createSelectStrategy(DelegationStrategy.REFINE, true);
+      expect(strat.payload.case).toBe('selectStrategy');
+      if (strat.payload.case === 'selectStrategy') {
+        expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
       }
+
+      const pg = LlmFacade.createPhaseGateDecision(PhaseGateAction.STOP);
+      expect(pg.payload.case).toBe('phaseGateDecision');
+      if (pg.payload.case === 'phaseGateDecision') {
+        expect(pg.payload.value.action).toBe(ProtoPhaseGateAction.STOP);
+      }
+
+      expect(LlmFacade.createPausePhaseGate(true).payload.case).toBe('pausePhaseGate');
+      expect(LlmFacade.createReviewDecision('candidate/1', true).payload.case).toBe('reviewDecision');
+      expect(LlmFacade.createApproveContext(true).payload.case).toBe('approveContext');
+      expect(LlmFacade.createTransitionDecision(true).payload.case).toBe('transitionDecision');
+      expect(LlmFacade.createLoadHistory('s', 'c', '', 50).payload.case).toBe('loadHistory');
+      expect(LlmFacade.createLoadSubGraph('s', 'c', 'flow-1').payload.case).toBe('loadSubGraph');
+      expect(LlmFacade.createForkChat('s', 'c', 'e1').payload.case).toBe('forkChat');
+      expect(LlmFacade.createInlineEdit('s', 'c', 'e1', 'txt').payload.case).toBe('inlineEdit');
+      expect(LlmFacade.createSwitchBranch('s', 'c', 'b2').payload.case).toBe('switchBranch');
     });
   });
 });

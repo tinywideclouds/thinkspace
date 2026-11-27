@@ -1,0 +1,315 @@
+import { create } from '@bufbuild/protobuf';
+import {
+  FileChangeSummary as ProtoFileChangeSummary,
+  FlowStatus,
+  GraphEvent as ProtoGraphEvent,
+  MessageType,
+  SyncHistory,
+  SyncSubGraph,
+  WSEvent,
+  WSEventSchema,
+} from '@org/llm-core-protos';
+import { summarizeTraceOrInstruction } from '../trace';
+import {
+  AttentionFocus,
+  DigestMeta,
+  FileChangeSummary,
+  GraphEvent,
+  ProjectionCoordinate,
+} from './graph.models';
+
+export function mapFileChangeSummaries(
+  files: ProtoFileChangeSummary[] | undefined
+): FileChangeSummary[] {
+  if (!files || files.length === 0) {
+    return [];
+  }
+  return files.map((f) => ({
+    path: f.path,
+    oldPath: f.oldPath || undefined,
+    status: f.status || 'modified',
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+  }));
+}
+
+function mapFlowStatus(status: FlowStatus): 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' {
+  switch (status) {
+    case FlowStatus.RUNNING:
+      return 'RUNNING';
+    case FlowStatus.COMPLETED:
+      return 'COMPLETED';
+    case FlowStatus.FAILED:
+      return 'FAILED';
+    default:
+      return 'UNSPECIFIED';
+  }
+}
+
+function formatCandidateResolutionContent(params: {
+  accepted: boolean;
+  passed: boolean;
+  verificationStatus: string;
+  resolutionStatus: string;
+  filesCount: number;
+  reason: string;
+}): string {
+  const fileLabel = params.filesCount === 1 ? '1 file' : `${params.filesCount} files`;
+  const isPendingOutcome =
+    params.resolutionStatus === 'pending' ||
+    (params.resolutionStatus === '' && params.verificationStatus !== '');
+
+  if (isPendingOutcome) {
+    if (params.verificationStatus === 'no_changes') {
+      return 'Candidate completed (no file changes)';
+    }
+    const isVerified = params.verificationStatus === 'verified' || params.passed;
+    if (isVerified) {
+      return params.filesCount > 0
+        ? `Candidate verified (${fileLabel} changed)`
+        : 'Candidate verified';
+    }
+    const headline =
+      params.filesCount > 0
+        ? `Candidate verification failed (${fileLabel} changed)`
+        : 'Candidate verification failed';
+    const reasonSummary = summarizeTraceOrInstruction(params.reason);
+    return reasonSummary ? `${headline}: ${reasonSummary}` : headline;
+  }
+
+  const statusLabel =
+    params.resolutionStatus === 'superseded'
+      ? 'SUPERSEDED'
+      : params.accepted || params.resolutionStatus === 'accepted'
+        ? 'ACCEPTED'
+        : 'REJECTED';
+  return params.reason ? `Proposal ${statusLabel}: ${params.reason}` : `Proposal ${statusLabel}`;
+}
+
+export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
+  if (!protoEvent.payload || protoEvent.payload.case === undefined) {
+    console.warn(`[LlmFacade] GraphEvent ${protoEvent.id} has no valid payload.`);
+    return null;
+  }
+
+  const base = {
+    id: protoEvent.id,
+    timestamp: Temporal.Instant.from(protoEvent.timestamp),
+    tags: protoEvent.tags || [],
+    tombstoned: protoEvent.tombstoned,
+    metadata: protoEvent.metadata || {},
+    edges: protoEvent.edges || {},
+  };
+
+  switch (protoEvent.payload.case) {
+    case 'message': {
+      const msgType = protoEvent.payload.value.type;
+      let domainType: 'prompt' | 'model' | 'system' = 'prompt';
+
+      if (msgType === MessageType.MODEL) {
+        domainType = 'model';
+      } else if (msgType === MessageType.SYSTEM) {
+        domainType = 'system';
+      }
+
+      return {
+        ...base,
+        type: domainType,
+        content: protoEvent.payload.value.text,
+      };
+    }
+
+    case 'fileDelta':
+      return {
+        ...base,
+        type: 'file_delta',
+        content: protoEvent.payload.value.summary,
+        path: protoEvent.payload.value.path,
+        previewSnippet: protoEvent.payload.value.previewSnippet,
+        fileRef: protoEvent.payload.value.fileRef,
+        parentId: protoEvent.payload.value.parentId || undefined,
+      };
+
+    case 'candidateProposal':
+      return {
+        ...base,
+        type: 'candidate_proposal',
+        content: protoEvent.payload.value.description,
+        candidateId: protoEvent.payload.value.candidateId,
+        description: protoEvent.payload.value.description,
+        files: protoEvent.payload.value.files || [],
+        diffSnippet: protoEvent.payload.value.diffSnippet || '',
+      };
+
+    case 'candidateResolution': {
+      const val = protoEvent.payload.value;
+      const reason = val.reason || '';
+      const verificationStatus = val.verificationStatus || '';
+      const resolutionStatus =
+        val.resolutionStatus ||
+        (verificationStatus ? 'pending' : val.accepted ? 'accepted' : 'rejected');
+      const files = mapFileChangeSummaries(val.files);
+      const passed = val.passed || verificationStatus === 'verified';
+
+      return {
+        ...base,
+        type: 'candidate_resolution',
+        content: formatCandidateResolutionContent({
+          accepted: val.accepted,
+          passed,
+          verificationStatus,
+          resolutionStatus,
+          filesCount: files.length,
+          reason,
+        }),
+        candidateId: val.candidateId,
+        accepted: val.accepted,
+        reason,
+        passed,
+        verificationStatus,
+        resolutionStatus,
+        baseRef: val.baseRef || undefined,
+        targetRef: val.targetRef || undefined,
+        files,
+      };
+    }
+
+    case 'flowExecution':
+      return {
+        ...base,
+        type: 'flow_execution',
+        content: protoEvent.payload.value.summary,
+        flowId: protoEvent.payload.value.flowId,
+        taskId: protoEvent.payload.value.taskId,
+        task: protoEvent.payload.value.task,
+        status: mapFlowStatus(protoEvent.payload.value.status),
+        error: protoEvent.payload.value.error,
+        agents: protoEvent.payload.value.agents.map((a) => ({
+          agentId: a.agentId,
+          candidateId: a.candidateId || undefined,
+          passed: a.passed,
+          instruction: a.instruction,
+          rawPayload: a.rawPayload,
+          verificationTrace: a.verificationTrace,
+          stateDelta: a.stateDelta,
+          baseRef: a.baseRef || undefined,
+          targetRef: a.targetRef || undefined,
+          files: mapFileChangeSummaries(a.files),
+        })),
+      };
+
+    default:
+      console.warn(`[LlmFacade] Unknown GraphEvent payload: ${protoEvent.payload}`);
+      return null;
+  }
+}
+
+export function mapSyncHistory(payload: SyncHistory): {
+  recentEvents: GraphEvent[];
+  digests: Record<string, DigestMeta>;
+  focus: AttentionFocus;
+  nextCursor: string;
+  hasMore: boolean;
+  coordinate: ProjectionCoordinate;
+} {
+  const validEvents = payload.recentEvents
+    .map((e) => mapGraphEvent(e))
+    .filter((e): e is GraphEvent => e !== null);
+
+  return {
+    recentEvents: validEvents,
+    digests: Object.entries(payload.digests).reduce(
+      (accumulator, [key, digest]) => {
+        accumulator[key] = {
+          id: digest.id,
+          summary: digest.summary,
+          isSticky: digest.isSticky,
+        };
+        return accumulator;
+      },
+      {} as Record<string, DigestMeta>
+    ),
+    focus: {
+      primaryFocus: payload.focus?.primaryFocus || [],
+      relatedContext: payload.focus?.relatedContext || [],
+      dormantLenses: payload.focus?.dormantLenses || [],
+    },
+    nextCursor: payload.nextCursor,
+    hasMore: payload.hasMore,
+    coordinate: {
+      spaceId: payload.spaceId,
+      chatId: payload.chatId,
+      projectionId: payload.projectionId,
+    },
+  };
+}
+
+export function mapSyncSubGraph(payload: SyncSubGraph): {
+  events: GraphEvent[];
+  coordinate: ProjectionCoordinate;
+} {
+  const validEvents = payload.events
+    .map((e) => mapGraphEvent(e))
+    .filter((e): e is GraphEvent => e !== null);
+
+  return {
+    events: validEvents,
+    coordinate: {
+      spaceId: payload.spaceId,
+      chatId: payload.chatId,
+      projectionId: payload.projectionId,
+    },
+  };
+}
+
+export function buildLoadHistoryEvent(
+  spaceId: string,
+  chatId: string,
+  cursor: string,
+  limit: number
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'loadHistory', value: { spaceId, chatId, cursor, limit } },
+  });
+}
+
+export function buildLoadSubGraphEvent(
+  spaceId: string,
+  chatId: string,
+  graphId: string
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'loadSubGraph', value: { spaceId, chatId, graphId } },
+  });
+}
+
+export function buildForkChatEvent(
+  spaceId: string,
+  chatId: string,
+  targetEventId: string
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'forkChat', value: { spaceId, chatId, targetEventId } },
+  });
+}
+
+export function buildInlineEditEvent(
+  spaceId: string,
+  chatId: string,
+  targetEventId: string,
+  newText: string
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'inlineEdit', value: { spaceId, chatId, targetEventId, newText } },
+  });
+}
+
+export function buildSwitchBranchEvent(
+  spaceId: string,
+  chatId: string,
+  targetBranch: string
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'switchBranch', value: { spaceId, chatId, targetBranch } },
+  });
+}

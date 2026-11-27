@@ -20,6 +20,13 @@ enum EscalationFlow {
   ESCALATION_FLOW_EPIC = 4;
 }
 
+enum PhaseGateAction {
+  PHASE_GATE_ACTION_UNSPECIFIED = 0;
+  PHASE_GATE_ACTION_CONTINUE = 1;
+  PHASE_GATE_ACTION_STEER = 2;
+  PHASE_GATE_ACTION_STOP = 3;
+}
+
 enum MessageType {
   UNSPECIFIED = 0;
   PROMPT = 1;
@@ -263,6 +270,19 @@ message RequestTransition {
   string reasoning = 2;
 }
 
+message RequestPhaseGate {
+  int32 phase_index = 1;
+  int32 total_packages = 2;
+  int32 completed_packages = 3;
+  repeated string completed_package_ids = 4;
+  repeated string next_package_ids = 5;
+  string prompt = 6;
+  string summary_node_id = 7;
+  string auto_continue_at = 8;
+  int32 remaining_seconds = 9;
+  bool paused = 10;
+}
+
 message AvailableSpaces {
   repeated SpaceInfo spaces = 1;
 }
@@ -381,6 +401,15 @@ message TransitionDecision {
   bool approved = 1;
 }
 
+message PhaseGateDecision {
+  PhaseGateAction action = 1;
+  string guidance = 2;
+}
+
+message PausePhaseGate {
+  bool paused = 1;
+}
+
 message ForkChat {
   string space_id = 1;
   string chat_id = 2;
@@ -447,6 +476,7 @@ message WSEvent {
     RequestStrategy request_strategy = 8;
     RequestReview request_review = 9;
     RequestTransition request_transition = 20;
+    RequestPhaseGate request_phase_gate = 29;
 
     AvailableSpaces available_spaces = 10;
     SyncHistory sync_history = 15;
@@ -460,6 +490,8 @@ message WSEvent {
     ReviewDecision review_decision = 13;
     ApproveContext approve_context = 17;
     TransitionDecision transition_decision = 21;
+    PhaseGateDecision phase_gate_decision = 30;
+    PausePhaseGate pause_phase_gate = 31;
     LoadHistory load_history = 22;
     LoadSubGraph load_sub_graph = 28;
 

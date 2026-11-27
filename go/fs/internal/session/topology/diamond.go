@@ -63,6 +63,13 @@ func NewDiamondObserver(
 	}
 }
 
+func (d *DiamondObserver) Broadcaster() *Broadcaster {
+	if d == nil {
+		return nil
+	}
+	return d.broadcaster
+}
+
 func (d *DiamondObserver) SetStreamer(streamer GraphStreamer) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

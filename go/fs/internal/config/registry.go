@@ -108,6 +108,21 @@ func NewRegistry() *Registry {
 		}
 		return flows.NewEpicFlow(slog.Default(), cfg), nil
 	}
+	r.flowFactories["guided_epic"] = func(node yaml.Node, resolver flows.FlowResolver) (flows.Flow, error) {
+		var cfg flows.GuidedEpicConfig
+		if err := node.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("decoding guided_epic flow config: %w", err)
+		}
+		if err := cfg.Validate(); err != nil {
+			return nil, err
+		}
+		if resolver != nil {
+			if subFlow, err := resolver("fanout"); err == nil && subFlow != nil {
+				cfg.SubFlow = subFlow
+			}
+		}
+		return flows.NewGuidedEpicFlow(slog.Default(), cfg), nil
+	}
 	return r
 }
 

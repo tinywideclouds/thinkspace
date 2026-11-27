@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ThinkspaceStateService } from './thinkspace-state.service';
+import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
 import { describe, beforeEach, afterEach, it, expect } from 'vitest';
 
 describe('ThinkspaceStateService', () => {
@@ -13,10 +13,10 @@ describe('ThinkspaceStateService', () => {
       providers: [
         ThinkspaceStateService,
         provideHttpClient(),
-        provideHttpClientTesting()
-      ]
+        provideHttpClientTesting(),
+      ],
     });
-    
+
     service = TestBed.inject(ThinkspaceStateService);
     httpTestingController = TestBed.inject(HttpTestingController);
   });
@@ -26,25 +26,19 @@ describe('ThinkspaceStateService', () => {
   });
 
   it('should load spaces and automatically select the first one on instantiation', async () => {
-    // 1. Intercept the constructor's initial automatic request
     const spacesRequest = httpTestingController.expectOne('/api/spaces');
     expect(spacesRequest.request.method).toBe('GET');
     spacesRequest.flush([
       { id: 'golang', name: 'Go Developer', isConfigured: true },
-      { id: 'python', name: 'Python Developer', isConfigured: false }
+      { id: 'python', name: 'Python Developer', isConfigured: false },
     ]);
 
-    // Yield to the microtask queue so `await loadSpaces()` can proceed to trigger `loadChats()`
     await Promise.resolve();
 
-    // 2. Intercept the subsequent loadChats request
     const chatsRequest = httpTestingController.expectOne('/api/spaces/golang/chats');
     expect(chatsRequest.request.method).toBe('GET');
-    chatsRequest.flush([
-      { id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z' }
-    ]);
+    chatsRequest.flush([{ id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z' }]);
 
-    // Yield again for the final state updates to apply
     await Promise.resolve();
 
     expect(service.spaces().length).toBe(2);
@@ -54,17 +48,14 @@ describe('ThinkspaceStateService', () => {
   });
 
   it('should load chats for a specific space manually', async () => {
-    // Clear out the constructor's initial automatic request first
     httpTestingController.expectOne('/api/spaces').flush([]);
     await Promise.resolve();
 
     const loadPromise = service.loadChats('angular');
-    
+
     const request = httpTestingController.expectOne('/api/spaces/angular/chats');
     expect(request.request.method).toBe('GET');
-    request.flush([
-      { id: 'chat-2', name: 'Angular Chat', createdAt: '2026-09-07T00:00:00Z' }
-    ]);
+    request.flush([{ id: 'chat-2', name: 'Angular Chat', createdAt: '2026-09-07T00:00:00Z' }]);
 
     await loadPromise;
 
@@ -74,12 +65,11 @@ describe('ThinkspaceStateService', () => {
   });
 
   it('should clear active chat if space has no chats', async () => {
-    // Clear out the constructor's initial automatic request first
     httpTestingController.expectOne('/api/spaces').flush([]);
     await Promise.resolve();
 
     const loadPromise = service.loadChats('empty-space');
-    
+
     const request = httpTestingController.expectOne('/api/spaces/empty-space/chats');
     request.flush([]);
 
@@ -90,7 +80,6 @@ describe('ThinkspaceStateService', () => {
   });
 
   it('should create a chat and set it as active', async () => {
-    // Clear out the constructor's initial automatic request first
     httpTestingController.expectOne('/api/spaces').flush([]);
     await Promise.resolve();
 
@@ -98,11 +87,11 @@ describe('ThinkspaceStateService', () => {
     service.chats.set([{ id: 'chat-1', name: 'Old Chat', createdAt: '2026-09-06T00:00:00Z' }]);
 
     const createPromise = service.createChat('New Discussion');
-    
+
     const request = httpTestingController.expectOne('/api/spaces/golang/chats');
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({ name: 'New Discussion' });
-    
+
     request.flush({ id: 'chat-2', name: 'New Discussion', createdAt: '2026-09-07T00:00:00Z' });
 
     await createPromise;
@@ -111,5 +100,67 @@ describe('ThinkspaceStateService', () => {
     expect(currentChats.length).toBe(2);
     expect(currentChats[0].id).toBe('chat-2');
     expect(service.activeChatId()).toBe('chat-2');
+  });
+
+  it('should load and update SpaceSettings and load ThinkState shortcuts', async () => {
+    httpTestingController.expectOne('/api/spaces').flush([]);
+    await Promise.resolve();
+
+    service.activeSpaceId.set('golang');
+    service.activeChatId.set('chat-1');
+
+    const loadSettingsPromise = service.loadSpaceSettings();
+    const getReq = httpTestingController.expectOne('/api/spaces/golang/settings');
+    expect(getReq.request.method).toBe('GET');
+    getReq.flush({
+      review_policy: { active: true, min_tokens: 200, include_persona: false },
+      worker_review_policy: { active: true, min_tokens: 200, include_persona: false },
+      allow_guided_epic: true,
+      allow_agentic_epic: false,
+      guided_auto_continue_seconds: 300,
+    });
+    const loadedSettings = await loadSettingsPromise;
+    expect(loadedSettings.allowGuidedEpic).toBe(true);
+    expect(loadedSettings.allowAgenticEpic).toBe(false);
+    expect(loadedSettings.guidedAutoContinueSeconds).toBe(300);
+
+    const updatePromise = service.updateSpaceSettings({
+      ...DEFAULT_SPACE_SETTINGS,
+      allowAgenticEpic: true,
+      guidedAutoContinueSeconds: 120,
+    });
+    const putReq = httpTestingController.expectOne('/api/spaces/golang/settings');
+    expect(putReq.request.method).toBe('PUT');
+    expect(putReq.request.body).toMatchObject({
+      allow_guided_epic: true,
+      allow_agentic_epic: true,
+      guided_auto_continue_seconds: 120,
+    });
+    putReq.flush(putReq.request.body);
+    await updatePromise;
+    expect(service.spaceSettings().guidedAutoContinueSeconds).toBe(120);
+    expect(service.spaceSettings().allowAgenticEpic).toBe(true);
+
+    const shortcutsPromise = service.loadShortcuts();
+    const scReq = httpTestingController.expectOne(
+      (r) => r.url === '/api/spaces/golang/shortcuts' && r.params.get('chat_id') === 'chat-1'
+    );
+    scReq.flush({
+      thinkState: 'golang',
+      hasChatRole: true,
+      shortcuts: [
+        {
+          id: 'review_tests',
+          label: 'Review Tests',
+          role: 'manager',
+          flow: 'guided_epic',
+          prompt: 'Audit and expand unit tests.',
+        },
+      ],
+    });
+    const shortcuts = await shortcutsPromise;
+    expect(shortcuts).toHaveLength(1);
+    expect(service.activeThinkState()).toBe('golang');
+    expect(service.hasChatRole()).toBe(true);
   });
 });

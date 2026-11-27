@@ -138,6 +138,39 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
 	}
 
+	// Shared Main-Timeline Milestone Summary (used by GuidedEpicFlow after each verified phase)
+	if role == "milestone_summary" && spec.TargetSubGraph != "flow" {
+		parentID := spec.ParentNodeID
+		if parentID == uuid.Nil() {
+			parentID = execCtx.TurnID
+		}
+		if parentID == uuid.Nil() {
+			parentID = execCtx.CatalystID
+		}
+		nodeID, summaryText, err := ExecuteParentMilestoneSummary(ctx, s.bundleAssembler, s.turnExecutor, ParentMilestoneSummaryRequest{
+			ParentAddress:  execCtx.ParentAddress,
+			ParentNodeID:   parentID,
+			CatalystNodeID: execCtx.CatalystID,
+			RecipeRole:     "milestone_summary",
+			ThinkStateName: activeThinkState,
+			Space:          thinkState,
+			Provenance:     prov,
+			ContextDigest:  spec.ContextDigest,
+			Prompt:         spec.Prompt,
+			Sink:           s.sink,
+			Gatekeeper:     effectiveGatekeeper,
+			Emitter:        execCtx.Emitter,
+		})
+		if err != nil {
+			return flows.StepOutcome{}, err
+		}
+		return flows.StepOutcome{
+			StepID: directive.StepID,
+			Text:   summaryText,
+			NodeID: nodeID,
+		}, nil
+	}
+
 	// Specialist / isolated step (non-parent subgraph or non-conversational role such as "worker", "planner", "critic")
 	if spec.TargetSubGraph == "flow" || !isParentConversationalRole(role) {
 		targetAddr := execCtx.ParentAddress
@@ -318,7 +351,6 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 
 		if role == "chat" {
-			// Strict capability isolation: "chat" can ONLY escalate to the Architect, never spawn sub-agents
 			toolRegistry.Register(tools.NewEscalateToArchitectTool())
 		} else {
 			if tsCfg.Roles.Manager.Tools.ProposeChange.Description != "" {

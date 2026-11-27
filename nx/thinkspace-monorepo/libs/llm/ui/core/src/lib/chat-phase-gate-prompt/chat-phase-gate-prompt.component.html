@@ -1,0 +1,78 @@
+<div class="my-4 p-4 rounded-xl border-2 border-indigo-200 bg-indigo-50/70 shadow-sm">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <div class="flex items-center gap-2">
+      <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-indigo-600 text-white">
+        Phase {{ gate().phaseIndex }} Complete
+      </span>
+      @if (gate().totalPackages > 0) {
+        <span class="text-xs font-mono font-semibold text-indigo-800">
+          {{ gate().completedPackages }}/{{ gate().totalPackages }} packages merged
+        </span>
+      }
+    </div>
+
+    @if (hasTimer()) {
+      @if (gate().paused) {
+        <span class="px-2.5 py-0.5 text-[11px] font-mono font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+          ⏸ Paused ({{ formattedCountdown() }} left)
+        </span>
+      } @else {
+        <span class="px-2.5 py-0.5 text-[11px] font-mono font-bold rounded-full bg-white text-indigo-700 border border-indigo-200">
+          ⏱ Auto-continuing in {{ formattedCountdown() }}
+        </span>
+      }
+    } @else {
+      <span class="px-2.5 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-white text-gray-600 border border-gray-200">
+        Manual Continue
+      </span>
+    }
+  </div>
+
+  @if (gate().prompt) {
+    <p class="text-sm text-indigo-950 mb-3 leading-relaxed">
+      {{ gate().prompt }}
+    </p>
+  }
+
+  @if (gate().nextPackageIds.length > 0) {
+    <div class="flex flex-wrap items-center gap-1.5 mb-3">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 mr-1">Next Phase:</span>
+      @for (pkgId of gate().nextPackageIds; track pkgId) {
+        <span class="px-2 py-0.5 text-[11px] font-mono rounded bg-white text-indigo-800 border border-indigo-200">
+          {{ pkgId }}
+        </span>
+      }
+    </div>
+  }
+
+  <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-indigo-200/70">
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        (click)="onContinue()"
+        class="px-3.5 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md shadow-sm cursor-pointer transition-colors">
+        Continue Now
+      </button>
+
+      @if (hasTimer()) {
+        <button
+          type="button"
+          (click)="onTogglePause()"
+          class="px-3 py-1.5 text-xs font-bold text-indigo-700 bg-white hover:bg-indigo-100 border border-indigo-300 rounded-md cursor-pointer transition-colors">
+          {{ gate().paused ? 'Resume Timer' : 'Pause Timer' }}
+        </button>
+      }
+
+      <button
+        type="button"
+        (click)="onStop()"
+        class="px-3 py-1.5 text-xs font-bold text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-md cursor-pointer transition-colors">
+        Stop Epic
+      </button>
+    </div>
+
+    <span class="text-[11px] text-indigo-700/80 italic">
+      Or type in the chat box below to steer the next phase
+    </span>
+  </div>
+</div>

@@ -1,12 +1,11 @@
-package api
+package facade
 
 import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// ProjectionCoordinate is the strict 3-tier routing address required by
-// the frontend's async WebSocket cache. It maps directly to ProjectionKey.
+// ProjectionCoordinate is the 3-tier routing address required by the frontend's async WebSocket cache.
 type ProjectionCoordinate struct {
 	SpaceID      string
 	ChatID       string
@@ -29,6 +28,15 @@ type CandidateReviewOption struct {
 	Files             []workbench.FileChangeRef `json:"files,omitempty"`
 }
 
+// PhaseGateState describes the outbound server-authoritative state of a Guided Epic phase gate,
+// including its live countdown deadline or paused remaining lease.
+type PhaseGateState struct {
+	Request          flows.PhaseGateRequest
+	AutoContinueAt   string
+	RemainingSeconds int
+	Paused           bool
+}
+
 type InboundEvent struct {
 	Type               string
 	SubmitPrompt       *SubmitPrompt
@@ -36,6 +44,8 @@ type InboundEvent struct {
 	ReviewDecision     *ReviewDecision
 	ApproveContext     *ApproveContext
 	TransitionDecision *TransitionDecision
+	PhaseGateDecision  *PhaseGateDecision
+	PausePhaseGate     *PausePhaseGate
 	LoadHistory        *LoadHistory
 	LoadSubGraph       *LoadSubGraph
 	ForkChat           *ForkChat
@@ -71,6 +81,15 @@ type ApproveContext struct {
 
 type TransitionDecision struct {
 	Approved bool
+}
+
+type PhaseGateDecision struct {
+	Action   flows.PhaseGateAction
+	Guidance string
+}
+
+type PausePhaseGate struct {
+	Paused bool
 }
 
 type LoadHistory struct {

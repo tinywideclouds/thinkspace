@@ -1,6 +1,7 @@
 import { Injectable, signal, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { SpaceSettings, ThinkStateShortcut } from '@org/llm-core-facade';
 
 export interface Space {
   id: string;
@@ -14,6 +15,89 @@ export interface ChatMeta {
   createdAt: string;
 }
 
+interface ReviewPolicySettingsDTO {
+  active: boolean;
+  min_tokens: number;
+  include_persona: boolean;
+}
+
+interface BundleSettingsDTO {
+  max_working_memory_events?: number;
+  include_mapbook_on_boot: boolean;
+}
+
+interface SpaceSettingsDTO {
+  review_policy: ReviewPolicySettingsDTO;
+  worker_review_policy: ReviewPolicySettingsDTO;
+  bundle?: BundleSettingsDTO;
+  allow_guided_epic: boolean;
+  allow_agentic_epic: boolean;
+  guided_auto_continue_seconds: number;
+}
+
+export interface SpaceShortcutsDTO {
+  thinkState: string;
+  hasChatRole: boolean;
+  shortcuts: ThinkStateShortcut[];
+}
+
+export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
+  reviewPolicy: { active: true, minTokens: 200, includePersona: false },
+  workerReviewPolicy: { active: true, minTokens: 200, includePersona: false },
+  bundle: { maxWorkingMemoryEvents: 50, includeMapbookOnBoot: true },
+  allowGuidedEpic: true,
+  allowAgenticEpic: false,
+  guidedAutoContinueSeconds: 300,
+};
+
+function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
+  return {
+    reviewPolicy: {
+      active: Boolean(dto.review_policy?.active),
+      minTokens: dto.review_policy?.min_tokens ?? 200,
+      includePersona: Boolean(dto.review_policy?.include_persona),
+    },
+    workerReviewPolicy: {
+      active: Boolean(dto.worker_review_policy?.active),
+      minTokens: dto.worker_review_policy?.min_tokens ?? 200,
+      includePersona: Boolean(dto.worker_review_policy?.include_persona),
+    },
+    bundle: dto.bundle
+      ? {
+          maxWorkingMemoryEvents: dto.bundle.max_working_memory_events,
+          includeMapbookOnBoot: Boolean(dto.bundle.include_mapbook_on_boot),
+        }
+      : undefined,
+    allowGuidedEpic: dto.allow_guided_epic ?? true,
+    allowAgenticEpic: Boolean(dto.allow_agentic_epic),
+    guidedAutoContinueSeconds: Math.max(0, dto.guided_auto_continue_seconds ?? 300),
+  };
+}
+
+function toSpaceSettingsDTO(settings: SpaceSettings): SpaceSettingsDTO {
+  return {
+    review_policy: {
+      active: settings.reviewPolicy.active,
+      min_tokens: settings.reviewPolicy.minTokens,
+      include_persona: settings.reviewPolicy.includePersona,
+    },
+    worker_review_policy: {
+      active: settings.workerReviewPolicy.active,
+      min_tokens: settings.workerReviewPolicy.minTokens,
+      include_persona: settings.workerReviewPolicy.includePersona,
+    },
+    bundle: settings.bundle
+      ? {
+          max_working_memory_events: settings.bundle.maxWorkingMemoryEvents,
+          include_mapbook_on_boot: settings.bundle.includeMapbookOnBoot,
+        }
+      : undefined,
+    allow_guided_epic: settings.allowGuidedEpic,
+    allow_agentic_epic: settings.allowAgenticEpic,
+    guided_auto_continue_seconds: Math.max(0, Math.round(settings.guidedAutoContinueSeconds)),
+  };
+}
+
 @Injectable({ providedIn: 'root' })
 export class ThinkspaceStateService {
   private httpClient = inject(HttpClient);
@@ -24,15 +108,20 @@ export class ThinkspaceStateService {
   public chats = signal<ChatMeta[]>([]);
   public activeChatId = signal<string | null>(null);
 
+  public spaceSettings = signal<SpaceSettings>(DEFAULT_SPACE_SETTINGS);
+  public activeThinkState = signal<string>('intake');
+  public hasChatRole = signal<boolean>(false);
+  public shortcuts = signal<ThinkStateShortcut[]>([]);
+
   constructor() {
-    this.loadSpaces();
+    void this.loadSpaces();
   }
 
   public async loadSpaces(): Promise<void> {
     try {
       const response = await firstValueFrom(this.httpClient.get<Space[]>('/api/spaces'));
       this.spaces.set(response);
-      
+
       const currentSpaces = this.spaces();
       if (currentSpaces.length > 0 && !this.activeSpaceId()) {
         const defaultSpaceId = currentSpaces[0].id;
@@ -51,7 +140,7 @@ export class ThinkspaceStateService {
         this.httpClient.get<ChatMeta[]>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`)
       );
       this.chats.set(response);
-      
+
       const currentChats = this.chats();
       if (currentChats.length > 0) {
         this.activeChatId.set(currentChats[0].id);
@@ -74,11 +163,89 @@ export class ThinkspaceStateService {
       const response = await firstValueFrom(
         this.httpClient.post<ChatMeta>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`, payload)
       );
-      
-      this.chats.update(currentChats => [response, ...currentChats]);
+
+      this.chats.update((currentChats) => [response, ...currentChats]);
       this.activeChatId.set(response.id);
     } catch (error) {
       console.error('Failed to create chat', error);
+    }
+  }
+
+  public async loadSpaceSettings(spaceId?: string): Promise<SpaceSettings> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    if (!targetSpace) {
+      return this.spaceSettings();
+    }
+
+    try {
+      const dto = await firstValueFrom(
+        this.httpClient.get<SpaceSettingsDTO>(
+          `/api/spaces/${encodeURIComponent(targetSpace)}/settings`
+        )
+      );
+      const mapped = fromSpaceSettingsDTO(dto);
+      this.spaceSettings.set(mapped);
+      return mapped;
+    } catch (error) {
+      console.error(`Failed to load space settings for ${targetSpace}`, error);
+      return this.spaceSettings();
+    }
+  }
+
+  public async updateSpaceSettings(
+    settings: SpaceSettings,
+    spaceId?: string
+  ): Promise<SpaceSettings> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    if (!targetSpace) {
+      return this.spaceSettings();
+    }
+
+    const dto = await firstValueFrom(
+      this.httpClient.put<SpaceSettingsDTO>(
+        `/api/spaces/${encodeURIComponent(targetSpace)}/settings`,
+        toSpaceSettingsDTO(settings)
+      )
+    );
+    const mapped = fromSpaceSettingsDTO(dto);
+    this.spaceSettings.set(mapped);
+    return mapped;
+  }
+
+  public async loadShortcuts(options?: {
+    spaceId?: string;
+    chatId?: string | null;
+    thinkState?: string;
+  }): Promise<ThinkStateShortcut[]> {
+    const targetSpace = options?.spaceId || this.activeSpaceId();
+    if (!targetSpace) {
+      this.shortcuts.set([]);
+      return [];
+    }
+
+    let params = new HttpParams();
+    const targetChat = options?.chatId !== undefined ? options.chatId : this.activeChatId();
+    if (targetChat) {
+      params = params.set('chat_id', targetChat);
+    }
+    if (options?.thinkState) {
+      params = params.set('think_state', options.thinkState);
+    }
+
+    try {
+      const resp = await firstValueFrom(
+        this.httpClient.get<SpaceShortcutsDTO>(
+          `/api/spaces/${encodeURIComponent(targetSpace)}/shortcuts`,
+          { params }
+        )
+      );
+      this.activeThinkState.set(resp.thinkState || 'intake');
+      this.hasChatRole.set(Boolean(resp.hasChatRole));
+      this.shortcuts.set(resp.shortcuts || []);
+      return resp.shortcuts || [];
+    } catch (error) {
+      console.error(`Failed to load shortcuts for space ${targetSpace}`, error);
+      return this.shortcuts();
     }
   }
 }

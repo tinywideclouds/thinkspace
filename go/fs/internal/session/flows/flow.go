@@ -117,6 +117,33 @@ const (
 	GateKindPhaseContinue   GateKind = "phase_continue"
 )
 
+// PhaseGateAction identifies how a GuidedEpicFlow phase gate resolves.
+type PhaseGateAction string
+
+const (
+	PhaseGateContinue PhaseGateAction = "continue"
+	PhaseGateSteer    PhaseGateAction = "steer"
+	PhaseGateStop     PhaseGateAction = "stop"
+)
+
+// PhaseGateDecision captures the user's (or server timer's) decision at a GateKindPhaseContinue checkpoint.
+type PhaseGateDecision struct {
+	Action        PhaseGateAction `json:"action"`
+	Guidance      string          `json:"guidance,omitempty"`
+	AutoContinued bool            `json:"auto_continued,omitempty"`
+}
+
+// PhaseGateRequest describes the completed wave and upcoming work packages presented at a Guided Epic phase gate.
+type PhaseGateRequest struct {
+	PhaseIndex          int       `json:"phase_index"`
+	TotalPackages       int       `json:"total_packages"`
+	CompletedPackages   int       `json:"completed_packages"`
+	CompletedPackageIDs []string  `json:"completed_package_ids,omitempty"`
+	NextPackageIDs      []string  `json:"next_package_ids,omitempty"`
+	Prompt              string    `json:"prompt"`
+	SummaryNodeID       uuid.UUID `json:"summary_node_id,omitempty"`
+}
+
 // RecoveryAction identifies how the user resolves stalled/failed nodes in an EpicFlow.
 type RecoveryAction string
 
@@ -156,6 +183,7 @@ type GateSpec struct {
 	ParentNodeID   uuid.UUID
 	Plan           *EpicGraphPlan
 	FailedPackages []WorkPackage
+	Phase          *PhaseGateRequest
 }
 
 // ResolutionSpec configures how candidate branches are accepted or rejected.
@@ -168,46 +196,48 @@ type ResolutionSpec struct {
 
 // StepResult captures the folded output of a completed step in FlowState.
 type StepResult struct {
-	StepID       string
-	Action       FlowAction
-	Text         string
-	NodeID       uuid.UUID
-	ToolYielded  bool
-	YieldedKind  string
-	YieldedData  any
-	Candidates   []Candidate
-	AgentRecords []AgentRecord
-	JoinNodeID   uuid.UUID
-	OptionsID    uuid.UUID
-	Approved     bool
-	Reason       string
-	Strategy     FlowStrategy
-	AutoAccept   bool
-	Aborted      bool
+	StepID        string
+	Action        FlowAction
+	Text          string
+	NodeID        uuid.UUID
+	ToolYielded   bool
+	YieldedKind   string
+	YieldedData   any
+	Candidates    []Candidate
+	AgentRecords  []AgentRecord
+	JoinNodeID    uuid.UUID
+	OptionsID     uuid.UUID
+	Approved      bool
+	Reason        string
+	Strategy      FlowStrategy
+	AutoAccept    bool
+	PhaseDecision *PhaseGateDecision
+	Aborted       bool
 }
 
 // StepOutcome is returned by a StepExecutor after executing a single FlowDirective.
 type StepOutcome struct {
-	StepID       string
-	Text         string
-	NodeID       uuid.UUID
-	ToolYielded  bool
-	YieldedKind  string
-	YieldedData  any
-	Candidates   []Candidate
-	AgentRecords []AgentRecord
-	LeafNodeIDs  []uuid.UUID
-	JoinNodeID   uuid.UUID
-	OptionsID    uuid.UUID
-	Strategy     FlowStrategy
-	AutoAccept   bool
-	Approved     *bool
-	Reason       string
-	TunedPlan    *EpicGraphPlan
-	Recovery     *NodeRecoveryDecision
-	Synthesized  *Candidate
-	Resolved     bool
-	Aborted      bool
+	StepID        string
+	Text          string
+	NodeID        uuid.UUID
+	ToolYielded   bool
+	YieldedKind   string
+	YieldedData   any
+	Candidates    []Candidate
+	AgentRecords  []AgentRecord
+	LeafNodeIDs   []uuid.UUID
+	JoinNodeID    uuid.UUID
+	OptionsID     uuid.UUID
+	Strategy      FlowStrategy
+	AutoAccept    bool
+	Approved      *bool
+	Reason        string
+	TunedPlan     *EpicGraphPlan
+	Recovery      *NodeRecoveryDecision
+	PhaseDecision *PhaseGateDecision
+	Synthesized   *Candidate
+	Resolved      bool
+	Aborted       bool
 }
 
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
@@ -238,9 +268,12 @@ type FlowState struct {
 	PlanParseAttempts    int
 	WaveIndex            int
 	ActivePackageIDs     []string
+	LastCompletedWaveIDs []string
 	PendingWaveAcceptIDs []string
 	PendingGatePackageID string
 	RecoveryDecision     *NodeRecoveryDecision
+	PhaseDecision        *PhaseGateDecision
+	LastMilestoneNodeID  uuid.UUID
 	FinalSignOffDone     bool
 }
 

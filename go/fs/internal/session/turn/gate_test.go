@@ -23,8 +23,10 @@ import (
 
 type epicSpyGatekeeper struct {
 	*spyGatekeeper
-	tunedAgentCount  int
-	recoveryDecision flows.NodeRecoveryDecision
+	tunedAgentCount     int
+	recoveryDecision    flows.NodeRecoveryDecision
+	phaseDecision       flows.PhaseGateDecision
+	capturedAutoSeconds int
 }
 
 func (g *epicSpyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
@@ -37,6 +39,11 @@ func (g *epicSpyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *fl
 
 func (g *epicSpyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision {
 	return g.recoveryDecision
+}
+
+func (g *epicSpyGatekeeper) AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeconds int) flows.PhaseGateDecision {
+	g.capturedAutoSeconds = autoContinueSeconds
+	return g.phaseDecision
 }
 
 func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
@@ -252,6 +259,68 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		}
 		if out.Recovery == nil || out.Recovery.Action != flows.RecoveryRetry || out.Recovery.Guidance != "Handle nil pointer on empty slice" {
 			t.Errorf("unexpected NodeRecoveryDecision: %+v", out.Recovery)
+		}
+	})
+
+	t.Run("Guided Phase Continue Gate Resolves Timer Seconds And Appends Steer Prompt On Main", func(t *testing.T) {
+		if err := svcManager.UpdateSpaceSettings("golang", func(s *thinkspace.SpaceSettings) {
+			s.GuidedAutoContinueSeconds = 180
+		}); err != nil {
+			t.Fatalf("UpdateSpaceSettings failed: %v", err)
+		}
+
+		milestoneID := uuid.NewV7()
+		epicSpy := &epicSpyGatekeeper{
+			spyGatekeeper: &spyGatekeeper{},
+			phaseDecision: flows.PhaseGateDecision{
+				Action:   flows.PhaseGateSteer,
+				Guidance: "Split helper tests into a dedicated file before Phase 2",
+			},
+		}
+		gk := turn.NewPolicyGatekeeper(logger, svcManager, svc, nil, nil, epicSpy)
+		step := turn.NewGateStep(flows.ActionGate, nil, nil, diamond, nil, gk)
+
+		out, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			State:         flows.FlowState{WaveIndex: 1, LastMilestoneNodeID: milestoneID},
+		}, flows.FlowDirective{
+			StepID: "phase_gate_1",
+			Action: flows.ActionGate,
+			Gate: &flows.GateSpec{
+				Kind: flows.GateKindPhaseContinue,
+				Phase: &flows.PhaseGateRequest{
+					PhaseIndex:          1,
+					TotalPackages:       3,
+					CompletedPackages:   1,
+					CompletedPackageIDs: []string{"wp-core"},
+					NextPackageIDs:      []string{"wp-auth"},
+					Prompt:              "Phase 1 complete. Continue to Phase 2?",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("GateStep(PhaseContinue) failed: %v", err)
+		}
+		if epicSpy.capturedAutoSeconds != 180 {
+			t.Errorf("expected SpaceSettings GuidedAutoContinueSeconds=180 to pass into AwaitPhaseGate, got %d", epicSpy.capturedAutoSeconds)
+		}
+		if out.PhaseDecision == nil || out.PhaseDecision.Action != flows.PhaseGateSteer {
+			t.Fatalf("expected PhaseGateSteer outcome, got %+v", out.PhaseDecision)
+		}
+
+		mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+		if err != nil {
+			t.Fatalf("GetSubGraphTimeline failed: %v", err)
+		}
+		foundSteerPrompt := false
+		for _, n := range mainTimeline {
+			if n.Type == thinkgraph.EventPrompt && n.Content == "Split helper tests into a dedicated file before Phase 2" && n.Edges["parent_id"] == milestoneID.String() {
+				foundSteerPrompt = true
+				break
+			}
+		}
+		if !foundSteerPrompt {
+			t.Errorf("expected user steering prompt to be persisted on main timeline linked to milestone node %s", milestoneID)
 		}
 	})
 }

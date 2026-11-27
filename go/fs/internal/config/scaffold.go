@@ -42,6 +42,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		"concept.yaml",
 		"intake.yaml",
 		"fanout.yaml",
+		"guided_epic.yaml",
 		"epic.yaml",
 		"digest.yaml",
 		"models.yaml",

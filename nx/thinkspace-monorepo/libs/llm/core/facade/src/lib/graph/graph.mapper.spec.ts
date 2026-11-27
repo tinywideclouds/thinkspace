@@ -1,0 +1,166 @@
+import { describe, it, expect } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import {
+  FlowStatus,
+  GraphEventSchema,
+  MessageType,
+  SyncHistorySchema,
+  SyncSubGraphSchema,
+} from '@org/llm-core-protos';
+import {
+  buildForkChatEvent,
+  buildInlineEditEvent,
+  buildLoadHistoryEvent,
+  buildLoadSubGraphEvent,
+  buildSwitchBranchEvent,
+  mapGraphEvent,
+  mapSyncHistory,
+  mapSyncSubGraph,
+} from './graph.mapper';
+
+describe('graph.mapper', () => {
+  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents', () => {
+    const promptProto = create(GraphEventSchema, {
+      id: 'ev-1',
+      timestamp: '2026-10-23T12:00:00Z',
+      tags: ['arch'],
+      payload: {
+        case: 'message',
+        value: { type: MessageType.MODEL, text: 'Model reply' },
+      },
+    });
+    const promptMapped = mapGraphEvent(promptProto);
+    expect(promptMapped?.type).toBe('model');
+    if (promptMapped?.type === 'model') {
+      expect(promptMapped.content).toBe('Model reply');
+      expect(promptMapped.tags).toEqual(['arch']);
+    }
+
+    const deltaProto = create(GraphEventSchema, {
+      id: 'ev-2',
+      timestamp: '2026-10-23T12:00:00Z',
+      payload: {
+        case: 'fileDelta',
+        value: {
+          summary: 'Updated handler',
+          path: 'src/handler.go',
+          previewSnippet: '+func Handle() {}',
+          fileRef: 'ref-1',
+          parentId: 'ev-1',
+        },
+      },
+    });
+    const deltaMapped = mapGraphEvent(deltaProto);
+    expect(deltaMapped?.type).toBe('file_delta');
+    if (deltaMapped?.type === 'file_delta') {
+      expect(deltaMapped.path).toBe('src/handler.go');
+      expect(deltaMapped.parentId).toBe('ev-1');
+    }
+
+    const resolutionProto = create(GraphEventSchema, {
+      id: 'ev-3',
+      timestamp: '2026-10-23T12:00:00Z',
+      payload: {
+        case: 'candidateResolution',
+        value: {
+          candidateId: 'cand-1',
+          passed: true,
+          verificationStatus: 'verified',
+          resolutionStatus: 'pending',
+          baseRef: 'main',
+          targetRef: 'candidate/cand-1',
+          files: [{ path: 'src/handler.go', status: 'modified', additions: 5, deletions: 1 }],
+        },
+      },
+    });
+    const resMapped = mapGraphEvent(resolutionProto);
+    expect(resMapped?.type).toBe('candidate_resolution');
+    if (resMapped?.type === 'candidate_resolution') {
+      expect(resMapped.content).toBe('Candidate verified (1 file changed)');
+      expect(resMapped.files).toHaveLength(1);
+    }
+
+    const flowProto = create(GraphEventSchema, {
+      id: 'ev-4',
+      timestamp: '2026-10-23T12:00:00Z',
+      payload: {
+        case: 'flowExecution',
+        value: {
+          flowId: 'flow-123',
+          taskId: 'task-1',
+          task: 'Refactor API',
+          status: FlowStatus.RUNNING,
+          summary: 'In progress',
+          agents: [
+            {
+              agentId: 'agent-1',
+              candidateId: 'cand-1',
+              passed: true,
+              files: [{ path: 'src/server.go', status: 'modified', additions: 4, deletions: 2 }],
+            },
+          ],
+        },
+      },
+    });
+    const flowMapped = mapGraphEvent(flowProto);
+    expect(flowMapped?.type).toBe('flow_execution');
+    if (flowMapped?.type === 'flow_execution') {
+      expect(flowMapped.status).toBe('RUNNING');
+      expect(flowMapped.agents[0].files[0].path).toBe('src/server.go');
+    }
+  });
+
+  it('should return null when GraphEvent has no payload', () => {
+    expect(mapGraphEvent(create(GraphEventSchema, { id: 'empty' }))).toBeNull();
+  });
+
+  it('should map SyncHistory and SyncSubGraph envelopes with projection coordinates', () => {
+    const syncHistory = create(SyncHistorySchema, {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      projectionId: 'main',
+      nextCursor: 'cur-2',
+      hasMore: true,
+      digests: {
+        'd-1': { id: 'd-1', summary: 'Core invariant', isSticky: true },
+      },
+      focus: { primaryFocus: ['api'], relatedContext: [], dormantLenses: [] },
+      recentEvents: [
+        create(GraphEventSchema, {
+          id: 'ev-1',
+          timestamp: '2026-10-23T12:00:00Z',
+          payload: { case: 'message', value: { type: MessageType.PROMPT, text: 'Hi' } },
+        }),
+      ],
+    });
+
+    const mappedHist = mapSyncHistory(syncHistory);
+    expect(mappedHist.coordinate).toEqual({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      projectionId: 'main',
+    });
+    expect(mappedHist.recentEvents).toHaveLength(1);
+    expect(mappedHist.digests['d-1'].isSticky).toBe(true);
+    expect(mappedHist.hasMore).toBe(true);
+
+    const syncSub = create(SyncSubGraphSchema, {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      projectionId: 'flow-9',
+      events: [],
+    });
+    expect(mapSyncSubGraph(syncSub)).toEqual({
+      events: [],
+      coordinate: { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-9' },
+    });
+  });
+
+  it('should build graph navigation outbound WSEvents', () => {
+    expect(buildLoadHistoryEvent('s1', 'c1', 'cur', 20).payload.case).toBe('loadHistory');
+    expect(buildLoadSubGraphEvent('s1', 'c1', 'flow-1').payload.case).toBe('loadSubGraph');
+    expect(buildForkChatEvent('s1', 'c1', 'ev-1').payload.case).toBe('forkChat');
+    expect(buildInlineEditEvent('s1', 'c1', 'ev-1', 'new').payload.case).toBe('inlineEdit');
+    expect(buildSwitchBranchEvent('s1', 'c1', 'branch-2').payload.case).toBe('switchBranch');
+  });
+});

@@ -16,7 +16,7 @@ type ConfigHeader struct {
 	Driver string `yaml:"driver,omitempty"`
 }
 
-// ModelsConfig maps semantic intentions (e.g., "simple_chat", "code_generation")
+// ModelsConfig maps semantic intentions (e.g., "simple_chat", "architect", "code_generation")
 // in YAML templates to concrete model identifiers.
 type ModelsConfig struct {
 	Version    int               `yaml:"version"`
@@ -145,6 +145,14 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				}
 				if len(pipeCfg.Steps) == 0 {
 					return nil, fmt.Errorf("pipeline flow '%s' must define at least one step", id)
+				}
+			case "guided_epic":
+				var guidedCfg flows.GuidedEpicConfig
+				if err := node.Decode(&guidedCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse guided_epic flow '%s': %w", id, err)
+				}
+				if err := guidedCfg.Validate(); err != nil {
+					return nil, err
 				}
 			}
 			result.Flows[id] = node

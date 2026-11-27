@@ -58,6 +58,7 @@ describe('CognitiveStore', () => {
     expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
+    expect(store.pendingPhaseGate()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
   });
 
@@ -70,6 +71,17 @@ describe('CognitiveStore', () => {
       candidates: [],
     });
     store.pendingTransition.set({ targetThinkState: 'concept', reasoning: 'test' });
+    store.pendingPhaseGate.set({
+      phaseIndex: 1,
+      totalPackages: 3,
+      completedPackages: 1,
+      completedPackageIds: ['wp-1'],
+      nextPackageIds: ['wp-2'],
+      prompt: 'Phase 1 complete.',
+      autoContinueAt: null,
+      remainingSeconds: 300,
+      paused: false,
+    });
 
     expect(store.pendingReviewBranch()).toBe('candidate/123');
 
@@ -80,6 +92,7 @@ describe('CognitiveStore', () => {
     expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
+    expect(store.pendingPhaseGate()).toBeNull();
   });
 
   it('should clear all session state on clearSession()', () => {

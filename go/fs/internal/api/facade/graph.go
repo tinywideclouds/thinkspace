@@ -1,7 +1,8 @@
-package api
+package facade
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -42,8 +43,8 @@ func mapFileChangeSummaries(refs []workbench.FileChangeRef) []*pb.FileChangeSumm
 	return out
 }
 
-// ProjectEvents iterates over raw generic graph nodes, extracts the strongly typed domain payloads,
-// and maps them natively into Protobuf envelopes. It applies to both Main Timelines and SubGraphs.
+// ProjectEvents maps raw graph nodes into strongly typed Protobuf GraphEvent envelopes
+// for both Main Timelines and SubGraphs.
 func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	var pbEvents []*pb.GraphEvent
 
@@ -162,4 +163,138 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	}
 
 	return pbEvents
+}
+
+func MarshalSyncHistory(
+	recentEvents []thinkgraph.Node,
+	digests []thinkgraph.DigestMeta,
+	focus thinkgraph.AttentionFocus,
+	nextCursor string,
+	hasMore bool,
+	address ProjectionCoordinate,
+) ([]byte, error) {
+	pbEvents := ProjectEvents(recentEvents)
+
+	pbDigests := make(map[string]*pb.DigestMeta)
+	for _, d := range digests {
+		pbDigests[d.ID.String()] = &pb.DigestMeta{
+			Id:       d.ID.String(),
+			Summary:  d.Summary,
+			IsSticky: d.IsSticky,
+		}
+	}
+
+	pbFocus := &pb.AttentionFocus{
+		PrimaryFocus:   focus.PrimaryFocus,
+		RelatedContext: focus.RelatedContext,
+		DormantLenses:  focus.DormantLenses,
+	}
+
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_SyncHistory{
+			SyncHistory: &pb.SyncHistory{
+				RecentEvents: pbEvents,
+				Digests:      pbDigests,
+				Focus:        pbFocus,
+				NextCursor:   nextCursor,
+				HasMore:      hasMore,
+				SpaceId:      address.SpaceID,
+				ChatId:       address.ChatID,
+				ProjectionId: address.ProjectionID,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func MarshalSyncSubGraph(events []thinkgraph.Node, address ProjectionCoordinate) ([]byte, error) {
+	pbEvents := ProjectEvents(events)
+
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_SyncSubGraph{
+			SyncSubGraph: &pb.SyncSubGraph{
+				Events:       pbEvents,
+				SpaceId:      address.SpaceID,
+				ChatId:       address.ChatID,
+				ProjectionId: address.ProjectionID,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func MarshalStreamedGraphEvent(node thinkgraph.Node, address ProjectionCoordinate) ([]byte, error) {
+	pbEvents := ProjectEvents([]thinkgraph.Node{node})
+	if len(pbEvents) == 0 {
+		return nil, fmt.Errorf("failed to project node into GraphEvent")
+	}
+
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_StreamedGraphEvent{
+			StreamedGraphEvent: &pb.StreamedGraphEvent{
+				Event:        pbEvents[0],
+				SpaceId:      address.SpaceID,
+				ChatId:       address.ChatID,
+				ProjectionId: address.ProjectionID,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func unmarshalLoadHistory(p *pb.LoadHistory) *InboundEvent {
+	return &InboundEvent{
+		Type: "load_history",
+		LoadHistory: &LoadHistory{
+			SpaceID: p.SpaceId,
+			ChatID:  p.ChatId,
+			Cursor:  p.Cursor,
+			Limit:   int(p.Limit),
+		},
+	}
+}
+
+func unmarshalLoadSubGraph(p *pb.LoadSubGraph) *InboundEvent {
+	return &InboundEvent{
+		Type: "load_sub_graph",
+		LoadSubGraph: &LoadSubGraph{
+			SpaceID: p.SpaceId,
+			ChatID:  p.ChatId,
+			GraphID: p.GraphId,
+		},
+	}
+}
+
+func unmarshalForkChat(p *pb.ForkChat) *InboundEvent {
+	return &InboundEvent{
+		Type: "fork_chat",
+		ForkChat: &ForkChat{
+			SpaceID:       p.SpaceId,
+			ChatID:        p.ChatId,
+			TargetEventID: p.TargetEventId,
+		},
+	}
+}
+
+func unmarshalInlineEdit(p *pb.InlineEdit) *InboundEvent {
+	return &InboundEvent{
+		Type: "inline_edit",
+		InlineEdit: &InlineEdit{
+			SpaceID:       p.SpaceId,
+			ChatID:        p.ChatId,
+			TargetEventID: p.TargetEventId,
+			NewText:       p.NewText,
+		},
+	}
+}
+
+func unmarshalSwitchBranch(p *pb.SwitchBranch) *InboundEvent {
+	return &InboundEvent{
+		Type: "switch_branch",
+		SwitchBranch: &SwitchBranch{
+			SpaceID:      p.SpaceId,
+			ChatID:       p.ChatId,
+			TargetBranch: p.TargetBranch,
+		},
+	}
 }

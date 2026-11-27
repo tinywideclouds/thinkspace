@@ -1,0 +1,101 @@
+package turn
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+)
+
+// ParentMilestoneSummaryRequest configures a shared Manager summary turn streamed directly
+// onto the parent conversation timeline (used by both SynthesisStep and GuidedEpicFlow).
+type ParentMilestoneSummaryRequest struct {
+	ParentAddress  *thinkgraph.ChatAddress
+	ParentNodeID   uuid.UUID
+	CatalystNodeID uuid.UUID
+	RecipeRole     string // e.g., "synthesis_review" or "milestone_summary"
+	ThinkStateName string
+	Space          thinkstate.ThinkState
+	Provenance     config.ConfigProvenance
+	ContextDigest  string
+	Prompt         string
+	Sink           EventSink
+	Gatekeeper     Gatekeeper
+	Emitter        telemetry.Emitter
+}
+
+// ExecuteParentMilestoneSummary assembles a clean Manager-role summary bundle (with worker
+// formatting constraints stripped) and streams an EventModel milestone report onto ParentAddress.
+func ExecuteParentMilestoneSummary(
+	ctx context.Context,
+	assembler *BundleAssembler,
+	executor *TurnExecutor,
+	req ParentMilestoneSummaryRequest,
+) (uuid.UUID, string, error) {
+	if req.ParentAddress == nil {
+		return uuid.Nil(), "", fmt.Errorf("parent subgraph address is nil")
+	}
+	if req.Space == nil {
+		return uuid.Nil(), "", fmt.Errorf("think state is nil")
+	}
+	if assembler == nil || executor == nil {
+		return uuid.Nil(), "", fmt.Errorf("bundle assembler or turn executor is nil")
+	}
+
+	reviewBundle := assembler.AssembleWorkerBundle(
+		ctx,
+		req.ParentAddress.ProjectID,
+		req.Space,
+		req.Space.Config().ManagerSystemPrompt(),
+		strings.TrimSpace(req.ContextDigest),
+		strings.TrimSpace(req.Prompt),
+		nil,
+	)
+	reviewBundle.Rules.FormattingConstraints = ""
+
+	managerModel := req.Space.Config().Roles.Manager.Model
+	reviewNodeID := uuid.NewV7()
+	recipeRole := strings.TrimSpace(req.RecipeRole)
+	if recipeRole == "" {
+		recipeRole = "milestone_summary"
+	}
+
+	reviewCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+		TargetNodeID:   reviewNodeID,
+		CatalystNodeID: req.CatalystNodeID,
+		SubGraphName:   req.ParentAddress.SubGraph.Name,
+		Role:           recipeRole,
+		Model:          managerModel,
+		ThinkState:     req.ThinkStateName,
+		ConfigScope:    string(req.Provenance.Scope),
+		ConfigRawYAML:  req.Provenance.RawYAML,
+	})
+
+	mux := &streamMultiplexer{sink: req.Sink, streamTextChunks: true}
+	if _, err := executor.Execute(
+		reviewCtx,
+		req.ParentAddress,
+		reviewNodeID,
+		req.ParentNodeID,
+		managerModel,
+		true,
+		req.Space,
+		reviewBundle,
+		tools.NewRegistry(),
+		mux,
+		req.Gatekeeper,
+		req.Emitter,
+	); err != nil {
+		return uuid.Nil(), "", fmt.Errorf("executing parent timeline milestone summary: %w", err)
+	}
+
+	return reviewNodeID, mux.buffer.String(), nil
+}

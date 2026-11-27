@@ -1,0 +1,138 @@
+import { describe, it, expect } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import {
+  ContextStage as ProtoContextStage,
+  DelegationStrategy as ProtoDelegationStrategy,
+  PhaseGateAction as ProtoPhaseGateAction,
+  PreviewContextSchema,
+  RequestPhaseGateSchema,
+  RequestReviewSchema,
+} from '@org/llm-core-protos';
+import {
+  buildApproveContextEvent,
+  buildPausePhaseGateEvent,
+  buildPhaseGateDecisionEvent,
+  buildReviewDecisionEvent,
+  buildSelectStrategyEvent,
+  buildTransitionDecisionEvent,
+  mapPreviewContext,
+  mapRequestPhaseGate,
+  mapRequestReview,
+} from './gates.mapper';
+import { ContextStage, DelegationStrategy, PhaseGateAction } from './gates.models';
+
+describe('gates.mapper', () => {
+  it('should map PreviewContext including ContextStage and fileContexts', () => {
+    const proto = create(PreviewContextSchema, {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      previewId: 'prev-1',
+      stage: ProtoContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: ['Digest 1'],
+      recentHistory: ['[user] Hi'],
+      fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
+      focus: { primaryFocus: ['golang'], relatedContext: [], dormantLenses: [] },
+    });
+
+    expect(mapPreviewContext(proto)).toEqual({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      previewId: 'prev-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: ['Digest 1'],
+      recentHistory: ['[user] Hi'],
+      fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
+      focus: { primaryFocus: ['golang'], relatedContext: [], dormantLenses: [] },
+    });
+  });
+
+  it('should map RequestReview with candidate roster and single-branch legacy fallback', () => {
+    const roster = mapRequestReview(
+      create(RequestReviewSchema, {
+        branch: 'candidate/cand-synth',
+        prompt: 'Pick winner',
+        candidates: [
+          {
+            candidateId: 'cand-synth',
+            branchRef: 'candidate/cand-synth',
+            agentId: 'synthesis',
+            passed: false,
+            isSynthesis: true,
+            verificationTrace: 'test failed',
+            files: [{ path: 'src/a.go', status: 'modified', additions: 3, deletions: 1 }],
+          },
+        ],
+      })
+    );
+    expect(roster.candidates).toHaveLength(1);
+    expect(roster.candidates[0].isSynthesis).toBe(true);
+    expect(roster.candidates[0].files[0].path).toBe('src/a.go');
+
+    const legacy = mapRequestReview(
+      create(RequestReviewSchema, { branch: 'candidate/cand-legacy' })
+    );
+    expect(legacy.candidates).toHaveLength(1);
+    expect(legacy.candidates[0].candidateId).toBe('cand-legacy');
+  });
+
+  it('should map RequestPhaseGate with Temporal deadline and paused state', () => {
+    const active = mapRequestPhaseGate(
+      create(RequestPhaseGateSchema, {
+        phaseIndex: 1,
+        totalPackages: 3,
+        completedPackages: 1,
+        completedPackageIds: ['wp-1'],
+        nextPackageIds: ['wp-2'],
+        prompt: 'Phase 1 merged.',
+        summaryNodeId: 'node-1',
+        autoContinueAt: '2026-11-27T18:30:00Z',
+        remainingSeconds: 300,
+        paused: false,
+      })
+    );
+    expect(active.autoContinueAt?.toString()).toBe('2026-11-27T18:30:00Z');
+    expect(active.paused).toBe(false);
+    expect(active.nextPackageIds).toEqual(['wp-2']);
+
+    const paused = mapRequestPhaseGate(
+      create(RequestPhaseGateSchema, {
+        phaseIndex: 1,
+        autoContinueAt: '',
+        remainingSeconds: 140,
+        paused: true,
+      })
+    );
+    expect(paused.autoContinueAt).toBeNull();
+    expect(paused.paused).toBe(true);
+  });
+
+  it('should build outbound gate decision WSEvents', () => {
+    const strat = buildSelectStrategyEvent(DelegationStrategy.REFINE, true);
+    expect(strat.payload.case).toBe('selectStrategy');
+    if (strat.payload.case === 'selectStrategy') {
+      expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
+      expect(strat.payload.value.autoAccept).toBe(true);
+    }
+
+    const rev = buildReviewDecisionEvent('candidate/1', true, 'ship it');
+    expect(rev.payload.case).toBe('reviewDecision');
+
+    const ctx = buildApproveContextEvent(true, ['src/a.go'], [0, 1]);
+    expect(ctx.payload.case).toBe('approveContext');
+
+    const trans = buildTransitionDecisionEvent(true);
+    expect(trans.payload.case).toBe('transitionDecision');
+
+    const pg = buildPhaseGateDecisionEvent(PhaseGateAction.STEER, 'Add helper tests');
+    expect(pg.payload.case).toBe('phaseGateDecision');
+    if (pg.payload.case === 'phaseGateDecision') {
+      expect(pg.payload.value.action).toBe(ProtoPhaseGateAction.STEER);
+      expect(pg.payload.value.guidance).toBe('Add helper tests');
+    }
+
+    const pause = buildPausePhaseGateEvent(true);
+    expect(pause.payload.case).toBe('pausePhaseGate');
+  });
+});

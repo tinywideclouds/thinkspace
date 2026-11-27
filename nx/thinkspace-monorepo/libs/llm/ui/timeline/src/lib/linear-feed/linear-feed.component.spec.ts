@@ -11,6 +11,8 @@ import {
   CandidateReviewRequest,
   PreviewContext,
   ContextStage,
+  PhaseGateAction,
+  PhaseGateState,
 } from '@org/llm-core-facade';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
@@ -37,6 +39,7 @@ interface MockTimelineFacade {
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
+  pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
 
   isItemDimmed: Mock<(item: ChatItem) => boolean>;
@@ -57,6 +60,8 @@ interface MockConnectionService {
   submitReview: Mock<
     (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
   >;
+  submitPhaseGateDecision: Mock<(decision: { action: PhaseGateAction; guidance?: string }) => void>;
+  setPhaseGatePaused: Mock<(paused: boolean) => void>;
 }
 
 describe('LinearFeedComponent', () => {
@@ -100,6 +105,7 @@ describe('LinearFeedComponent', () => {
       pendingReview: signal(null),
       pendingReviewBranch: signal(null),
       pendingTransition: signal(null),
+      pendingPhaseGate: signal(null),
       inspectedFlow: signal(null),
 
       isItemDimmed: vi.fn(() => false),
@@ -118,6 +124,8 @@ describe('LinearFeedComponent', () => {
       loadHistoryPage: vi.fn(),
       submitContextApproval: vi.fn(),
       submitReview: vi.fn(),
+      submitPhaseGateDecision: vi.fn(),
+      setPhaseGatePaused: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
@@ -307,5 +315,35 @@ describe('LinearFeedComponent', () => {
       accepted: true,
       reason: '',
     });
+  });
+
+  it('should render phase gate prompt when pendingPhaseGate is active and forward decisions and pause toggles', async () => {
+    mockFacade.pendingPhaseGate.set({
+      phaseIndex: 1,
+      totalPackages: 3,
+      completedPackages: 1,
+      completedPackageIds: ['wp-1'],
+      nextPackageIds: ['wp-2'],
+      prompt: 'Phase 1 merged and verified.',
+      autoContinueAt: null,
+      remainingSeconds: 180,
+      paused: true,
+    });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const gateEl = fixture.nativeElement.querySelector('llm-chat-phase-gate-prompt') as HTMLElement;
+    expect(gateEl).toBeTruthy();
+    expect(gateEl.textContent).toContain('Phase 1 Complete');
+
+    const buttons = Array.from(gateEl.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons.find((b) => b.textContent?.includes('Continue Now'))?.click();
+    expect(mockConnection.submitPhaseGateDecision).toHaveBeenCalledWith({
+      action: PhaseGateAction.CONTINUE,
+    });
+
+    buttons.find((b) => b.textContent?.includes('Resume Timer'))?.click();
+    expect(mockConnection.setPhaseGatePaused).toHaveBeenCalledWith(false);
   });
 });

@@ -14,7 +14,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -22,7 +21,7 @@ import (
 )
 
 // SynthesisStep executes ActionSynthesize directives, merging candidate proposals via SubAgentRunner,
-// running the Manager review turn on the parent SubGraph, and resolving the chosen candidate from the roster.
+// running the shared Manager milestone summary on the parent SubGraph, and resolving the chosen candidate from the roster.
 type SynthesisStep struct {
 	logger          *slog.Logger
 	registry        *config.Registry
@@ -508,7 +507,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
-	// Path 2: Synthesis produced a patch -> record outcome, run Manager review, and resolve via AutoAccept or Roster
+	// Path 2: Synthesis produced a patch -> record outcome, run shared Manager summary on main, and resolve
 	outcomeNodeID := synthResult.GenNodeID
 	if s.diamond != nil {
 		recordedOutcomeID, outErr := s.diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
@@ -549,30 +548,21 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		s.logger.WarnContext(ctx, "failed parsing synthesis_review_prompt template", "error", parseErr)
 	}
 
-	reviewBundle := s.bundleAssembler.AssembleWorkerBundle(
-		ctx,
-		chatSession.ProjectID,
-		space,
-		space.Config().ManagerSystemPrompt(),
-		originalContext,
-		renderedReviewPrompt,
-		nil,
-	)
-	reviewBundle.Rules.FormattingConstraints = ""
-
-	managerModel := space.Config().Roles.Manager.Model
-	reviewNodeID := uuid.NewV7()
-	reviewCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
-		TargetNodeID:   reviewNodeID,
+	reviewNodeID, _, reviewErr := ExecuteParentMilestoneSummary(ctx, s.bundleAssembler, s.turnExecutor, ParentMilestoneSummaryRequest{
+		ParentAddress:  chatSession,
+		ParentNodeID:   parentNodeID,
 		CatalystNodeID: outcomeNodeID,
-		SubGraphName:   chatSession.SubGraph.Name,
-		Role:           "synthesis_review",
-		Model:          managerModel,
-		ThinkState:     activeThinkState,
-		ConfigScope:    string(prov.Scope),
-		ConfigRawYAML:  prov.RawYAML,
+		RecipeRole:     "synthesis_review",
+		ThinkStateName: activeThinkState,
+		Space:          space,
+		Provenance:     prov,
+		ContextDigest:  originalContext,
+		Prompt:         renderedReviewPrompt,
+		Sink:           s.sink,
+		Gatekeeper:     effectiveGatekeeper,
+		Emitter:        execCtx.Emitter,
 	})
-	if _, reviewErr := s.turnExecutor.Execute(reviewCtx, chatSession, reviewNodeID, parentNodeID, managerModel, true, space, reviewBundle, tools.NewRegistry(), s.sink, effectiveGatekeeper, execCtx.Emitter); reviewErr != nil {
+	if reviewErr != nil {
 		return flows.StepOutcome{}, fmt.Errorf("executing parent subgraph synthesis review: %w", reviewErr)
 	}
 

@@ -177,6 +177,31 @@ func (p *PolicyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, 
 	return flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
 }
 
+func (p *PolicyGatekeeper) GuidedAutoContinueSeconds(spaceID string) int {
+	if p != nil && p.workspaceManager != nil && spaceID != "" {
+		if settings, err := p.workspaceManager.GetSpaceSettings(spaceID); err == nil {
+			return settings.GuidedAutoContinueSeconds
+		}
+	}
+	return thinkspace.DefaultGuidedAutoContinueSeconds
+}
+
+func (p *PolicyGatekeeper) AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeconds int) flows.PhaseGateDecision {
+	if autoContinueSeconds < 0 {
+		autoContinueSeconds = thinkspace.DefaultGuidedAutoContinueSeconds
+	}
+	if p.next != nil {
+		if pg, ok := p.next.(PhaseGatekeeper); ok {
+			return pg.AwaitPhaseGate(req, autoContinueSeconds)
+		}
+		if p.next.ConfirmTransition("guided_phase_continue", req.Prompt) {
+			return flows.PhaseGateDecision{Action: flows.PhaseGateContinue}
+		}
+		return flows.PhaseGateDecision{Action: flows.PhaseGateStop, Guidance: "Stopped at phase gate"}
+	}
+	return flows.PhaseGateDecision{Action: flows.PhaseGateContinue}
+}
+
 func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *cognition.ThinkBundle) bool {
 	approved, _, _ := applyContextGateTracked(gatekeeper, turnContext, bundle)
 	return approved

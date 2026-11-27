@@ -14,6 +14,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -40,7 +41,10 @@ func setupManagementAPI(t *testing.T) (*http.ServeMux, *thinkspace.ServiceManage
 		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
 	})
 
-	registry := config.NewRegistry()
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
 	appCfg := thinkspace.AppConfig{SupportedThinkStates: []string{"golang"}}
 
 	mgmtAPI := api.NewManagementAPI(registry, manager, appCfg)
@@ -67,6 +71,69 @@ func TestManagementAPI_GetConfig(t *testing.T) {
 	}
 	if len(cfg.SupportedThinkStates) != 1 || cfg.SupportedThinkStates[0] != "golang" {
 		t.Errorf("expected supported domains ['golang'], got '%v'", cfg.SupportedThinkStates)
+	}
+}
+
+func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
+	mux, manager := setupManagementAPI(t)
+	spaceID := "golang-space"
+
+	if err := manager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
+		s.ThinkState = "golang"
+	}); err != nil {
+		t.Fatalf("UpdateSpaceState failed: %v", err)
+	}
+
+	getSettingsReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/settings", nil)
+	getSettingsRR := httptest.NewRecorder()
+	mux.ServeHTTP(getSettingsRR, getSettingsReq)
+	if getSettingsRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET settings, got %d", getSettingsRR.Code)
+	}
+
+	var initialSettings thinkspace.SpaceSettings
+	if err := json.NewDecoder(getSettingsRR.Body).Decode(&initialSettings); err != nil {
+		t.Fatalf("decode settings failed: %v", err)
+	}
+	if !initialSettings.AllowGuidedEpic || initialSettings.AllowAgenticEpic || initialSettings.GuidedAutoContinueSeconds != 300 {
+		t.Errorf("unexpected default settings: %+v", initialSettings)
+	}
+
+	initialSettings.GuidedAutoContinueSeconds = 180
+	initialSettings.AllowAgenticEpic = true
+	bodyBytes, err := json.Marshal(initialSettings)
+	if err != nil {
+		t.Fatalf("marshal settings failed: %v", err)
+	}
+
+	putSettingsReq := httptest.NewRequest(http.MethodPut, "/api/spaces/"+spaceID+"/settings", bytes.NewReader(bodyBytes))
+	putSettingsRR := httptest.NewRecorder()
+	mux.ServeHTTP(putSettingsRR, putSettingsReq)
+	if putSettingsRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 for PUT settings, got %d (%s)", putSettingsRR.Code, putSettingsRR.Body.String())
+	}
+
+	var updatedSettings thinkspace.SpaceSettings
+	if err := json.NewDecoder(putSettingsRR.Body).Decode(&updatedSettings); err != nil {
+		t.Fatalf("decode updated settings failed: %v", err)
+	}
+	if updatedSettings.GuidedAutoContinueSeconds != 180 || !updatedSettings.AllowAgenticEpic {
+		t.Errorf("unexpected updated settings: %+v", updatedSettings)
+	}
+
+	shortcutsReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/shortcuts", nil)
+	shortcutsRR := httptest.NewRecorder()
+	mux.ServeHTTP(shortcutsRR, shortcutsReq)
+	if shortcutsRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET shortcuts, got %d", shortcutsRR.Code)
+	}
+
+	var shortcutsResp api.SpaceShortcutsResponse
+	if err := json.NewDecoder(shortcutsRR.Body).Decode(&shortcutsResp); err != nil {
+		t.Fatalf("decode shortcuts failed: %v", err)
+	}
+	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
+		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
 	}
 }
 
@@ -106,7 +173,7 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rr.Code)
 	}
 
-	spaces, err := api.UnmarshalRESTSpaces(rr.Body.Bytes())
+	spaces, err := facade.UnmarshalRESTSpaces(rr.Body.Bytes())
 	if err != nil {
 		t.Fatalf("failed to unmarshal response via facade: %v", err)
 	}

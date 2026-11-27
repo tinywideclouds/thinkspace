@@ -12,8 +12,14 @@ import {
   ContextStage,
   DelegationStrategy,
   GraphEvent,
+  PhaseGateAction,
+  SubmitPromptOptions,
 } from '@org/llm-core-facade';
 import { ChatItem } from './chat.models';
+
+export interface SubmitPromptInput extends SubmitPromptOptions {
+  text: string;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ChatConnectionService {
@@ -88,15 +94,23 @@ export class ChatConnectionService {
     this.timeline.setHistoryMetadata('', false, 'main');
   }
 
-  public submitPrompt(text: string): void {
+  public submitPrompt(input: string | SubmitPromptInput): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    const req: SubmitPromptInput = typeof input === 'string' ? { text: input } : input;
+
     this.flow.resetTurn();
     this.cognitive.resetTurn();
 
-    this.transport.send(LlmFacade.createSubmitPrompt(text, spaceId, chatId));
+    this.transport.send(
+      LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, {
+        flowOverride: req.flowOverride,
+        roleOverride: req.roleOverride,
+        additionalContext: req.additionalContext,
+      })
+    );
   }
 
   public loadInitialHistory(): void {
@@ -177,6 +191,33 @@ export class ChatConnectionService {
     this.cognitive.pendingTransition.set(null);
     this.flow.appendSystemLog('INFO', approved ? 'Transition approved.' : 'Transition aborted.');
     this.transport.send(LlmFacade.createTransitionDecision(approved));
+  }
+
+  public submitPhaseGateDecision(decision: {
+    action: PhaseGateAction;
+    guidance?: string;
+  }): void {
+    this.flow.resetTurn();
+    this.cognitive.pendingPhaseGate.set(null);
+    this.transport.send(
+      LlmFacade.createPhaseGateDecision(decision.action, decision.guidance || '')
+    );
+  }
+
+  public setPhaseGatePaused(paused: boolean): void {
+    const current = this.cognitive.pendingPhaseGate();
+    if (!current || current.paused === paused) {
+      return;
+    }
+    this.transport.send(LlmFacade.createPausePhaseGate(paused));
+  }
+
+  public pausePhaseGateOnActivity(): void {
+    const current = this.cognitive.pendingPhaseGate();
+    if (!current || current.paused || current.autoContinueAt === null) {
+      return;
+    }
+    this.setPhaseGatePaused(true);
   }
 
   public forkChat(targetEventId: string): void {
@@ -324,6 +365,10 @@ export class ChatConnectionService {
         break;
 
       case 'streamed_graph_event':
+        // If the server auto-continued or resumed after a phase gate, clear any stale gate banner
+        if (this.cognitive.pendingPhaseGate() && event.coordinate.projectionId === 'main') {
+          this.cognitive.pendingPhaseGate.set(null);
+        }
         this.graphStore.upsert([this.mapGraphEventToChatItem(event.event)]);
 
         if (event.coordinate) {
@@ -386,6 +431,9 @@ export class ChatConnectionService {
           targetThinkState: event.targetThinkState,
           reasoning: event.reasoning,
         });
+        break;
+      case 'request_phase_gate':
+        this.cognitive.pendingPhaseGate.set(event.gate);
         break;
     }
   }

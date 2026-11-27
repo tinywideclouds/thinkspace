@@ -143,8 +143,9 @@ func (c *RecipeCompiler) SimulateAsNow(
 		asSent, _ = cognition.ReconstructBundleFromRecipe(store, recipe)
 	}
 
-	// Worker / Synthesis isolated bundles: re-evaluate current worker YAML rules, live Mapbook, and live HEAD files
-	if recipe.Role == "worker" || recipe.Role == "synthesis" || recipe.Role == "synthesis_review" {
+	// Worker / Synthesis / Milestone isolated bundles: re-evaluate current YAML rules, live Mapbook, and live HEAD files
+	isParentSummary := recipe.Role == "synthesis_review" || recipe.Role == "milestone_summary"
+	if recipe.Role == "worker" || recipe.Role == "synthesis" || isParentSummary {
 		var liveItems []cognition.WorkbenchItem
 		if len(recipe.WorkbenchFiles) > 0 {
 			reader := c.service.WorkbenchReader(chat)
@@ -161,7 +162,7 @@ func (c *RecipeCompiler) SimulateAsNow(
 		}
 
 		persona := space.Config().WorkerSystemPrompt()
-		if recipe.Role == "synthesis_review" {
+		if isParentSummary {
 			persona = space.Config().ManagerSystemPrompt()
 		}
 
@@ -179,7 +180,7 @@ func (c *RecipeCompiler) SimulateAsNow(
 			asSent.Trajectory.Catalyst.Content,
 			liveItems,
 		)
-		if recipe.Role == "synthesis_review" {
+		if isParentSummary {
 			nowBundle.Rules.FormattingConstraints = ""
 		}
 		return nowBundle, prov, nil

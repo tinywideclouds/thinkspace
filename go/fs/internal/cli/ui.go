@@ -25,6 +25,15 @@ func NewTerminalUI() *TerminalUI {
 	}
 }
 
+func NewTerminalUIWithReader(r io.Reader) *TerminalUI {
+	if r == nil {
+		return NewTerminalUI()
+	}
+	return &TerminalUI{
+		reader: bufio.NewReader(r),
+	}
+}
+
 func (ui *TerminalUI) stdinReader() *bufio.Reader {
 	if ui.reader == nil {
 		ui.reader = bufio.NewReader(os.Stdin)
@@ -138,6 +147,23 @@ func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []turn.Candid
 		SelectedBranch: options[idx-1].BranchRef,
 		Accepted:       true,
 		Reason:         reason,
+	}
+}
+
+func (ui *TerminalUI) AwaitPhaseGate(req flows.PhaseGateRequest, _ int) flows.PhaseGateDecision {
+	fmt.Printf("\n\n🏁 [GUIDED EPIC — PHASE %d/%d] %s\n", req.PhaseIndex, req.TotalPackages, req.Prompt)
+	fmt.Print("Press Enter to continue, type 'stop' to halt, or enter steering instructions to replan: ")
+
+	input, ok := readLine(ui.stdinReader())
+	if !ok || input == "" || strings.EqualFold(input, "c") || strings.EqualFold(input, "continue") {
+		return flows.PhaseGateDecision{Action: flows.PhaseGateContinue}
+	}
+	if strings.EqualFold(input, "stop") || strings.EqualFold(input, "abort") {
+		return flows.PhaseGateDecision{Action: flows.PhaseGateStop, Guidance: "Stopped in CLI"}
+	}
+	return flows.PhaseGateDecision{
+		Action:   flows.PhaseGateSteer,
+		Guidance: input,
 	}
 }
 

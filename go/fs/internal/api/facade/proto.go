@@ -1,4 +1,4 @@
-package api
+package facade
 
 import "google.golang.org/protobuf/encoding/protojson"
 

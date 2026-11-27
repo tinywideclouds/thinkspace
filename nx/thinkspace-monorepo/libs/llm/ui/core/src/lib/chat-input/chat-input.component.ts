@@ -1,33 +1,99 @@
-import { Component, output, viewChild, ElementRef } from '@angular/core';
+import { Component, ElementRef, computed, input, output, signal, viewChild } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import {
+  EscalationFlow,
+  SubmitPromptOptions,
+  ThinkStateShortcut,
+  parseShortcutEscalationFlow,
+} from '@org/llm-core-facade';
+
+export interface ChatComposerSubmission extends SubmitPromptOptions {
+  text: string;
+}
 
 @Component({
   selector: 'llm-chat-input',
   standalone: true,
-  template: `
-    <div class="flex items-end gap-2 mt-4">
-      <textarea
-        #promptInput
-        rows="1"
-        (input)="autoResize(promptInput)"
-        (keydown)="onKeydown($event, promptInput)"
-        placeholder="Type your message... (Shift+Enter for new line)"
-        class="flex-1 px-3 py-2 text-sm leading-6 border border-gray-300 rounded-md resize-none overflow-y-hidden max-h-52 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-      ></textarea>
-      <button
-        type="button"
-        (click)="submitAndReset(promptInput)"
-        class="px-4 py-2 h-10 shrink-0 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 cursor-pointer transition-colors"
-      >
-        Send
-      </button>
-    </div>
-  `,
+  imports: [CommonModule],
+  templateUrl: './chat-input.component.html',
 })
 export class ChatInputComponent {
-  private static readonly MAX_HEIGHT_REM = 13; // 8 lines * 1.5rem line-height + 1rem vertical padding
+  private static readonly MAX_HEIGHT_REM = 13;
+
+  public shortcuts = input<ThinkStateShortcut[]>([]);
+  public hasChatRole = input<boolean>(false);
+  public phaseGateActive = input<boolean>(false);
 
   public promptInput = viewChild<ElementRef<HTMLTextAreaElement>>('promptInput');
-  public sendPrompt = output<string>();
+  public sendPrompt = output<ChatComposerSubmission>();
+  public userActivity = output<void>();
+
+  public selectedRole = signal<'chat' | 'manager'>('chat');
+  public activeShortcut = signal<ThinkStateShortcut | null>(null);
+  public shortcutPromptText = signal<string>('');
+  public isEditingShortcutPrompt = signal<boolean>(false);
+  public additionalText = signal<string>('');
+
+  public isShortcutModified = computed<boolean>(() => {
+    const sc = this.activeShortcut();
+    return sc !== null && this.shortcutPromptText() !== sc.prompt;
+  });
+
+  public placeholderText = computed<string>(() => {
+    if (this.phaseGateActive()) {
+      return 'Type steering instructions for the next phase... (Shift+Enter for new line)';
+    }
+    if (this.activeShortcut()) {
+      return 'Add extra context, target files, or constraints... (optional)';
+    }
+    return 'Type your message... (Shift+Enter for new line)';
+  });
+
+  public selectShortcut(shortcut: ThinkStateShortcut): void {
+    this.activeShortcut.set(shortcut);
+    this.shortcutPromptText.set(shortcut.prompt);
+    this.isEditingShortcutPrompt.set(false);
+    this.userActivity.emit();
+
+    const inputEl = this.promptInput()?.nativeElement;
+    if (inputEl) {
+      inputEl.focus();
+    }
+  }
+
+  public clearShortcut(): void {
+    this.activeShortcut.set(null);
+    this.shortcutPromptText.set('');
+    this.isEditingShortcutPrompt.set(false);
+  }
+
+  public toggleEditShortcutPrompt(): void {
+    this.isEditingShortcutPrompt.update((editing) => !editing);
+    this.userActivity.emit();
+  }
+
+  public resetShortcutPrompt(): void {
+    const sc = this.activeShortcut();
+    if (sc) {
+      this.shortcutPromptText.set(sc.prompt);
+    }
+  }
+
+  public onShortcutPromptInput(event: Event): void {
+    const target = event.target as HTMLTextAreaElement;
+    this.shortcutPromptText.set(target.value);
+    this.userActivity.emit();
+  }
+
+  public onAdditionalInput(textarea: HTMLTextAreaElement): void {
+    this.additionalText.set(textarea.value);
+    this.autoResize(textarea);
+    this.userActivity.emit();
+  }
+
+  public onFocus(): void {
+    this.userActivity.emit();
+  }
 
   public onKeydown(event: KeyboardEvent, textarea: HTMLTextAreaElement): void {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -37,16 +103,49 @@ export class ChatInputComponent {
   }
 
   public submitAndReset(textarea: HTMLTextAreaElement): void {
-    this.submit(textarea.value);
-    textarea.value = '';
-    this.resetHeight(textarea);
+    const rawExtra = textarea.value;
+    this.additionalText.set(rawExtra);
+    const submitted = this.submit(rawExtra);
+    if (submitted) {
+      textarea.value = '';
+      this.additionalText.set('');
+      this.clearShortcut();
+      this.resetHeight(textarea);
+    }
   }
 
-  public submit(rawText: string): void {
-    const text = rawText.trim();
-    if (text) {
-      this.sendPrompt.emit(text);
+  public submit(rawText: string): boolean {
+    const shortcut = this.activeShortcut();
+    const extra = rawText.trim();
+
+    if (shortcut) {
+      const coreText = this.shortcutPromptText().trim();
+      if (!coreText && !extra) {
+        return false;
+      }
+
+      const flowOverride = parseShortcutEscalationFlow(shortcut.flow);
+      this.sendPrompt.emit({
+        text: coreText,
+        additionalContext: extra || undefined,
+        roleOverride: shortcut.role || undefined,
+        flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
+      });
+      return true;
     }
+
+    if (!extra) {
+      return false;
+    }
+
+    const roleOverride =
+      this.hasChatRole() && this.selectedRole() === 'manager' ? 'manager' : undefined;
+
+    this.sendPrompt.emit({
+      text: extra,
+      roleOverride,
+    });
+    return true;
   }
 
   public autoResize(textarea: HTMLTextAreaElement): void {

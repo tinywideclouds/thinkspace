@@ -1,17 +1,19 @@
-import { Component, inject } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { 
-  ChatConnectionService, 
-  FlowStore, 
+import { SpaceSettings } from '@org/llm-core-facade';
+import {
+  ChatConnectionService,
+  FlowStore,
   CognitiveStore,
-  ThinkspaceStateService 
+  ThinkspaceStateService,
 } from '@org/llm-state-chat';
-import { 
-  ChatInputComponent, 
+import {
+  ChatInputComponent,
   FlowTrackerComponent,
   FlowInspectorComponent,
   ContextInspectorComponent,
-  ChatHeaderComponent
+  ChatHeaderComponent,
+  SpaceSettingsModalComponent,
 } from '@org/llm-ui-core';
 import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
@@ -29,6 +31,7 @@ import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
     FlowInspectorComponent,
     ContextInspectorComponent,
     ChatHeaderComponent,
+    SpaceSettingsModalComponent,
     LinearFeedComponent,
     CognitiveGraphComponent,
     FocusHudComponent,
@@ -38,8 +41,8 @@ import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
   templateUrl: './chat-container.component.html',
   styleUrl: './chat-container.component.scss',
   host: {
-    class: 'block h-full w-full relative'
-  }
+    class: 'block h-full w-full relative',
+  },
 })
 export class ChatContainerComponent {
   public connection = inject(ChatConnectionService);
@@ -48,21 +51,49 @@ export class ChatContainerComponent {
   public workspaceState = inject(ThinkspaceStateService);
   public timelineFacade = inject(TimelineFacade);
 
-  onSpaceSelected(spaceId: string) {
+  public isSettingsOpen = signal<boolean>(false);
+
+  constructor() {
+    effect(() => {
+      const spaceId = this.workspaceState.activeSpaceId();
+      const chatId = this.workspaceState.activeChatId();
+      if (!spaceId) return;
+
+      untracked(() => {
+        void this.workspaceState.loadSpaceSettings(spaceId);
+        void this.workspaceState.loadShortcuts({ spaceId, chatId });
+      });
+    });
+  }
+
+  public onSpaceSelected(spaceId: string): void {
     this.workspaceState.loadChats(spaceId);
     this.connection.clearSession();
   }
 
-  onChatSelected(chatId: string) {
+  public onChatSelected(chatId: string): void {
     this.workspaceState.activeChatId.set(chatId);
     this.connection.clearSession();
   }
 
-  onNewChatRequested() {
+  public onNewChatRequested(): void {
     const name = prompt('Enter a name for the new chat (or leave blank for auto):');
-    if (name !== null) { 
+    if (name !== null) {
       this.workspaceState.createChat(name);
       this.connection.clearSession();
     }
+  }
+
+  public openSettings(): void {
+    const spaceId = this.workspaceState.activeSpaceId();
+    if (spaceId) {
+      void this.workspaceState.loadSpaceSettings(spaceId);
+    }
+    this.isSettingsOpen.set(true);
+  }
+
+  public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
+    await this.workspaceState.updateSpaceSettings(settings);
+    this.isSettingsOpen.set(false);
   }
 }

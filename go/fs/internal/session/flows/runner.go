@@ -254,6 +254,7 @@ func applyDirectiveState(state *FlowState, directive FlowDirective) {
 	if len(directive.TargetPackageIDs) > 0 {
 		state.ActivePackageIDs = append([]string(nil), directive.TargetPackageIDs...)
 		state.RecoveryDecision = nil
+		state.PhaseDecision = nil
 		if state.EpicPlan != nil {
 			for _, id := range directive.TargetPackageIDs {
 				if wp, ok := state.EpicPlan.FindPackage(id); ok {
@@ -294,6 +295,9 @@ func cloneFlowState(in FlowState) FlowState {
 	if in.ActivePackageIDs != nil {
 		out.ActivePackageIDs = append([]string(nil), in.ActivePackageIDs...)
 	}
+	if in.LastCompletedWaveIDs != nil {
+		out.LastCompletedWaveIDs = append([]string(nil), in.LastCompletedWaveIDs...)
+	}
 	if in.PendingWaveAcceptIDs != nil {
 		out.PendingWaveAcceptIDs = append([]string(nil), in.PendingWaveAcceptIDs...)
 	}
@@ -303,6 +307,10 @@ func cloneFlowState(in FlowState) FlowState {
 			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
 		}
 		out.RecoveryDecision = &recCopy
+	}
+	if in.PhaseDecision != nil {
+		phaseCopy := *in.PhaseDecision
+		out.PhaseDecision = &phaseCopy
 	}
 	return out
 }
@@ -314,21 +322,22 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	}
 
 	res := StepResult{
-		StepID:       stepID,
-		Action:       directive.Action,
-		Text:         outcome.Text,
-		NodeID:       outcome.NodeID,
-		ToolYielded:  outcome.ToolYielded,
-		YieldedKind:  outcome.YieldedKind,
-		YieldedData:  outcome.YieldedData,
-		Candidates:   outcome.Candidates,
-		AgentRecords: outcome.AgentRecords,
-		JoinNodeID:   outcome.JoinNodeID,
-		OptionsID:    outcome.OptionsID,
-		Reason:       outcome.Reason,
-		Strategy:     outcome.Strategy,
-		AutoAccept:   outcome.AutoAccept,
-		Aborted:      outcome.Aborted,
+		StepID:        stepID,
+		Action:        directive.Action,
+		Text:          outcome.Text,
+		NodeID:        outcome.NodeID,
+		ToolYielded:   outcome.ToolYielded,
+		YieldedKind:   outcome.YieldedKind,
+		YieldedData:   outcome.YieldedData,
+		Candidates:    outcome.Candidates,
+		AgentRecords:  outcome.AgentRecords,
+		JoinNodeID:    outcome.JoinNodeID,
+		OptionsID:     outcome.OptionsID,
+		Reason:        outcome.Reason,
+		Strategy:      outcome.Strategy,
+		AutoAccept:    outcome.AutoAccept,
+		PhaseDecision: outcome.PhaseDecision,
+		Aborted:       outcome.Aborted,
 	}
 	if outcome.Approved != nil {
 		res.Approved = *outcome.Approved
@@ -341,6 +350,9 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		state.CompletedSteps[stepID] = true
 		if stepID == "plan" || stepID == "plan_retry" {
 			state.PlanParseAttempts++
+		}
+		if (strings.HasPrefix(stepID, "milestone_wave_") || strings.HasPrefix(stepID, "phase_gate_")) && outcome.NodeID != uuid.Nil() {
+			state.LastMilestoneNodeID = outcome.NodeID
 		}
 	}
 
@@ -374,6 +386,10 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
 		}
 		state.RecoveryDecision = &recCopy
+	}
+	if outcome.PhaseDecision != nil {
+		phaseCopy := *outcome.PhaseDecision
+		state.PhaseDecision = &phaseCopy
 	}
 	if outcome.Approved != nil {
 		approvedCopy := *outcome.Approved
@@ -411,7 +427,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 
 	if directive.Action == ActionResolve {
 		state.RecoveryDecision = nil
-		if len(state.PendingWaveAcceptIDs) > 0 {
+		if len(state.PendingWaveAcceptIDs) > 0 || strings.HasPrefix(directive.StepID, "force_accept_wave_") {
 			state.PendingWaveAcceptIDs = nil
 			state.WaveIndex++
 		}
@@ -425,6 +441,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		}
 
 		var acceptIDs []string
+		var completedPkgIDs []string
 		for _, pkgID := range state.ActivePackageIDs {
 			wp, ok := state.EpicPlan.FindPackage(pkgID)
 			if !ok {
@@ -438,6 +455,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 				wp.LeafNodeID = cand.LeafNodeID
 				wp.FailureTrace = ""
 				acceptIDs = append(acceptIDs, cand.ID)
+				completedPkgIDs = append(completedPkgIDs, wp.ID)
 				if wp.RequireGate && state.PendingGatePackageID == "" {
 					state.PendingGatePackageID = wp.ID
 				}
@@ -454,6 +472,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		}
 
 		state.ActivePackageIDs = nil
+		state.LastCompletedWaveIDs = completedPkgIDs
 		state.EpicPlan.PropagateBlocks()
 		if len(acceptIDs) > 0 {
 			state.PendingWaveAcceptIDs = acceptIDs
@@ -490,11 +509,13 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			wp.CandidateID = winner.ID
 			wp.LeafNodeID = winner.LeafNodeID
 			wp.FailureTrace = ""
+			state.LastCompletedWaveIDs = []string{wp.ID}
 			if wp.RequireGate && state.PendingGatePackageID == "" {
 				state.PendingGatePackageID = wp.ID
 			}
 		} else {
 			wp.Status = WorkPackageFailed
+			state.LastCompletedWaveIDs = nil
 			if winner != nil {
 				wp.CandidateID = winner.ID
 				wp.LeafNodeID = winner.LeafNodeID
@@ -508,6 +529,10 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		state.EpicPlan.PropagateBlocks()
 		state.WaveIndex++
 		return
+	}
+
+	if strings.HasPrefix(directive.StepID, "replan_wave_") {
+		state.PhaseDecision = nil
 	}
 
 	if directive.StepID == "final_epic_review" && outcome.Approved != nil {

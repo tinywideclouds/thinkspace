@@ -9,10 +9,12 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // GateStep executes blocking or policy-resolved checkpoints (strategy selection, manual review,
-// plan approval/tuning, and epic node recovery).
+// plan approval/tuning, epic node recovery, and Guided Epic timed phase continuation).
 type GateStep struct {
 	action     flows.FlowAction
 	session    SessionState
@@ -232,6 +234,56 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 		return flows.StepOutcome{
 			StepID:   directive.StepID,
 			Recovery: &decision,
+		}, nil
+
+	case flows.GateKindPhaseContinue:
+		var phaseReq flows.PhaseGateRequest
+		if directive.Gate != nil && directive.Gate.Phase != nil {
+			phaseReq = *directive.Gate.Phase
+		} else if directive.Gate != nil {
+			phaseReq = flows.PhaseGateRequest{
+				PhaseIndex: execCtx.State.WaveIndex,
+				Prompt:     directive.Gate.Prompt,
+			}
+		}
+		if phaseReq.SummaryNodeID == uuid.Nil() {
+			phaseReq.SummaryNodeID = execCtx.State.LastMilestoneNodeID
+		}
+
+		autoSeconds := thinkspace.DefaultGuidedAutoContinueSeconds
+		if pgk, ok := effectiveGatekeeper.(*PolicyGatekeeper); ok && execCtx.ParentAddress != nil {
+			autoSeconds = pgk.GuidedAutoContinueSeconds(execCtx.ParentAddress.ProjectID)
+		}
+
+		decision := flows.PhaseGateDecision{Action: flows.PhaseGateContinue}
+		if effectiveGatekeeper != nil {
+			if pg, ok := effectiveGatekeeper.(PhaseGatekeeper); ok {
+				decision = pg.AwaitPhaseGate(phaseReq, autoSeconds)
+			} else if !effectiveGatekeeper.ConfirmTransition("guided_phase_continue", phaseReq.Prompt) {
+				decision = flows.PhaseGateDecision{Action: flows.PhaseGateStop, Guidance: "Stopped by user"}
+			}
+		}
+
+		// Persist user steering feedback onto the main timeline linked to the milestone summary node
+		var appendedSteerNodeID uuid.UUID
+		if decision.Action == flows.PhaseGateSteer && strings.TrimSpace(decision.Guidance) != "" && execCtx.ParentAddress != nil && s.diamond != nil {
+			steerEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, strings.TrimSpace(decision.Guidance))
+			if phaseReq.SummaryNodeID != uuid.Nil() {
+				steerEvent.Edges = map[string]string{"parent_id": phaseReq.SummaryNodeID.String()}
+			}
+			if broadcaster := s.diamond.Broadcaster(); broadcaster != nil {
+				if err := broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, steerEvent, s.sink); err != nil {
+					return flows.StepOutcome{}, fmt.Errorf("appending phase steer prompt to main timeline: %w", err)
+				}
+				appendedSteerNodeID = steerEvent.ID
+			}
+		}
+
+		return flows.StepOutcome{
+			StepID:        directive.StepID,
+			NodeID:        appendedSteerNodeID,
+			PhaseDecision: &decision,
+			Reason:        decision.Guidance,
 		}, nil
 
 	default:

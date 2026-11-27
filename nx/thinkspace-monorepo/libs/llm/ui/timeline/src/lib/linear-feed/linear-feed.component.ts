@@ -20,6 +20,7 @@ import {
   ChatStrategyPromptComponent,
   ChatReviewPromptComponent,
   ChatTransitionPromptComponent,
+  ChatPhaseGatePromptComponent,
   FlowInspectorComponent,
 } from '@org/llm-ui-core';
 
@@ -45,6 +46,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
     ChatTransitionPromptComponent,
+    ChatPhaseGatePromptComponent,
     FlowInspectorComponent,
   ],
   host: { class: 'block h-full w-full' },

@@ -1,0 +1,63 @@
+package facade
+
+import (
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+)
+
+func MapEscalationFlowToProto(flow flows.EscalationFlow) pb.EscalationFlow {
+	switch flow {
+	case flows.EscalationFlowAuto:
+		return pb.EscalationFlow_ESCALATION_FLOW_AUTO
+	case flows.EscalationFlowFanOut:
+		return pb.EscalationFlow_ESCALATION_FLOW_FANOUT
+	case flows.EscalationFlowGuidedEpic:
+		return pb.EscalationFlow_ESCALATION_FLOW_GUIDED_EPIC
+	case flows.EscalationFlowEpic:
+		return pb.EscalationFlow_ESCALATION_FLOW_EPIC
+	default:
+		return pb.EscalationFlow_ESCALATION_FLOW_UNSPECIFIED
+	}
+}
+
+func MapEscalationFlowFromProto(protoFlow pb.EscalationFlow) flows.EscalationFlow {
+	switch protoFlow {
+	case pb.EscalationFlow_ESCALATION_FLOW_AUTO:
+		return flows.EscalationFlowAuto
+	case pb.EscalationFlow_ESCALATION_FLOW_FANOUT:
+		return flows.EscalationFlowFanOut
+	case pb.EscalationFlow_ESCALATION_FLOW_GUIDED_EPIC:
+		return flows.EscalationFlowGuidedEpic
+	case pb.EscalationFlow_ESCALATION_FLOW_EPIC:
+		return flows.EscalationFlowEpic
+	default:
+		return flows.EscalationFlowUnspecified
+	}
+}
+
+func MarshalChatStream(chunk thinkspace.NodeChunk) ([]byte, error) {
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_ChatStream{
+			ChatStream: &pb.ChatStream{
+				NodeId: chunk.NodeID.String(),
+				Text:   chunk.Text,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
+	return &InboundEvent{
+		Type: "submit_prompt",
+		SubmitPrompt: &SubmitPrompt{
+			Text:              p.Text,
+			SpaceID:           p.SpaceId,
+			ChatID:            p.ChatId,
+			FlowOverride:      MapEscalationFlowFromProto(p.FlowOverride),
+			RoleOverride:      p.RoleOverride,
+			AdditionalContext: p.AdditionalContext,
+		},
+	}
+}

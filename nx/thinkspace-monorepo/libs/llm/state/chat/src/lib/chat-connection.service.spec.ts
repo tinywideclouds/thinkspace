@@ -13,7 +13,10 @@ import {
   CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
+  EscalationFlow,
   LlmFacade,
+  PhaseGateAction,
+  PhaseGateState,
   PreviewContext,
   AttentionFocus,
   DigestMeta,
@@ -60,6 +63,7 @@ interface MockCognitiveStore {
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: Signal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
+  pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
@@ -127,6 +131,7 @@ describe('ChatConnectionService', () => {
       pendingReview: pendingReviewSig,
       pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
       pendingTransition: signal(null),
+      pendingPhaseGate: signal(null),
       activeFocus: signal(null),
       activeDigests: signal({}),
       activeWorkbench: signal([]),
@@ -151,6 +156,17 @@ describe('ChatConnectionService', () => {
     vi.spyOn(LlmFacade, 'createReviewDecision').mockImplementation(
       (branch: string, accepted: boolean, reason?: string) =>
         ({ kind: 'review_decision', branch, accepted, reason: reason || '' }) as never
+    );
+    vi.spyOn(LlmFacade, 'createSubmitPrompt').mockImplementation(
+      (text, spaceId, chatId, options) =>
+        ({ kind: 'submit_prompt', text, spaceId, chatId, options }) as never
+    );
+    vi.spyOn(LlmFacade, 'createPhaseGateDecision').mockImplementation(
+      (action: PhaseGateAction, guidance?: string) =>
+        ({ kind: 'phase_gate_decision', action, guidance: guidance || '' }) as never
+    );
+    vi.spyOn(LlmFacade, 'createPausePhaseGate').mockImplementation(
+      (paused: boolean) => ({ kind: 'pause_phase_gate', paused }) as never
     );
 
     TestBed.configureTestingModule({
@@ -501,6 +517,64 @@ describe('ChatConnectionService', () => {
       branch: '',
       accepted: false,
       reason: 'Discard all',
+    });
+  });
+
+  it('should route request_phase_gate, pause on activity, and dispatch phase gate decisions and structured prompts', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'request_phase_gate',
+      gate: {
+        phaseIndex: 1,
+        totalPackages: 3,
+        completedPackages: 1,
+        completedPackageIds: ['wp-1'],
+        nextPackageIds: ['wp-2'],
+        prompt: 'Phase 1 complete.',
+        summaryNodeId: 'sum-1',
+        autoContinueAt: Temporal.Instant.from('2026-10-23T12:05:00Z'),
+        remainingSeconds: 300,
+        paused: false,
+      },
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingPhaseGate()?.phaseIndex).toBe(1);
+
+    service.pausePhaseGateOnActivity();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'pause_phase_gate',
+      paused: true,
+    });
+
+    transportMock.send.mockClear();
+    service.submitPhaseGateDecision({ action: PhaseGateAction.CONTINUE });
+    expect(cognitiveMock.pendingPhaseGate()).toBeNull();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'phase_gate_decision',
+      action: PhaseGateAction.CONTINUE,
+      guidance: '',
+    });
+
+    transportMock.send.mockClear();
+    service.submitPrompt({
+      text: 'Audit tests across session',
+      roleOverride: 'manager',
+      flowOverride: EscalationFlow.GUIDED_EPIC,
+      additionalContext: 'Focus on turn package',
+    });
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'submit_prompt',
+      text: 'Audit tests across session',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      options: {
+        roleOverride: 'manager',
+        flowOverride: EscalationFlow.GUIDED_EPIC,
+        additionalContext: 'Focus on turn package',
+      },
     });
   });
 });

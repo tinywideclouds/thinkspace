@@ -3,15 +3,28 @@ package api
 import (
 	"context"
 	"log/slog"
+	"math"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// ChatBroker implements turn.EventSink and turn.Gatekeeper for a chat session,
+type activePhaseLease struct {
+	req       flows.PhaseGateRequest
+	deadline  time.Time
+	remaining time.Duration
+	paused    bool
+	timer     *time.Timer
+	expiredCh chan struct{}
+}
+
+// ChatBroker implements turn.EventSink, turn.Gatekeeper, and turn.PhaseGatekeeper for a chat session,
 // decoupling active turn execution and human-in-the-loop checkpoints from transient WebSocket
 // connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
 // to the broker and immediately receives any pending interactive checkpoint prompt.
@@ -22,10 +35,12 @@ type ChatBroker struct {
 	activeConn     *ConnectionManager
 	pendingPrompt  []byte
 	activeTurn     bool
+	phaseLease     *activePhaseLease
 	strategyChan   chan strategySelection
 	reviewChan     chan turn.CandidateReviewSelection
 	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
+	phaseGateChan  chan flows.PhaseGateDecision
 }
 
 func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
@@ -42,6 +57,47 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		reviewChan:     make(chan turn.CandidateReviewSelection, 1),
 		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
+		phaseGateChan:  make(chan flows.PhaseGateDecision, 1),
+	}
+}
+
+func snapshotPhaseGateStateLocked(lease *activePhaseLease, now time.Time) facade.PhaseGateState {
+	if lease == nil {
+		return facade.PhaseGateState{}
+	}
+	if lease.paused {
+		remSec := int(math.Ceil(lease.remaining.Seconds()))
+		if remSec < 0 {
+			remSec = 0
+		}
+		return facade.PhaseGateState{
+			Request:          lease.req,
+			AutoContinueAt:   "",
+			RemainingSeconds: remSec,
+			Paused:           true,
+		}
+	}
+	if !lease.deadline.IsZero() {
+		rem := time.Until(lease.deadline)
+		if !now.IsZero() {
+			rem = lease.deadline.Sub(now)
+		}
+		remSec := int(math.Ceil(rem.Seconds()))
+		if remSec < 0 {
+			remSec = 0
+		}
+		return facade.PhaseGateState{
+			Request:          lease.req,
+			AutoContinueAt:   lease.deadline.UTC().Format(time.RFC3339),
+			RemainingSeconds: remSec,
+			Paused:           false,
+		}
+	}
+	return facade.PhaseGateState{
+		Request:          lease.req,
+		AutoContinueAt:   "",
+		RemainingSeconds: 0,
+		Paused:           false,
 	}
 }
 
@@ -51,6 +107,12 @@ func (b *ChatBroker) Attach(cm *ConnectionManager) {
 	}
 	b.mu.Lock()
 	b.activeConn = cm
+	if b.phaseLease != nil {
+		state := snapshotPhaseGateStateLocked(b.phaseLease, time.Now())
+		if data, err := facade.MarshalRequestPhaseGate(state); err == nil {
+			b.pendingPrompt = data
+		}
+	}
 	pending := b.pendingPrompt
 	b.mu.Unlock()
 
@@ -85,6 +147,10 @@ func (b *ChatBroker) FinishTurn() {
 	defer b.mu.Unlock()
 	b.activeTurn = false
 	b.pendingPrompt = nil
+	if b.phaseLease != nil && b.phaseLease.timer != nil {
+		b.phaseLease.timer.Stop()
+	}
+	b.phaseLease = nil
 }
 
 func (b *ChatBroker) getActiveConn() *ConnectionManager {
@@ -138,13 +204,13 @@ func (b *ChatBroker) StreamGraphEvent(address *thinkgraph.ChatAddress, node thin
 		return
 	}
 
-	coordinate := ProjectionCoordinate{
+	coordinate := facade.ProjectionCoordinate{
 		SpaceID:      address.ProjectID,
 		ChatID:       address.ChatID,
 		ProjectionID: address.SubGraph.Name,
 	}
 
-	data, err := MarshalStreamedGraphEvent(node, coordinate)
+	data, err := facade.MarshalStreamedGraphEvent(node, coordinate)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed to marshal streamed graph event envelope", "error", err, "node_id", node.ID)
 		return
@@ -153,7 +219,7 @@ func (b *ChatBroker) StreamGraphEvent(address *thinkgraph.ChatAddress, node thin
 }
 
 func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	data, err := MarshalRequestTransition(targetThinkState, reasoning)
+	data, err := facade.MarshalRequestTransition(targetThinkState, reasoning)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request transition", "error", err)
 		return false
@@ -174,7 +240,7 @@ func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string
 }
 
 func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
-	data, err := MarshalPreviewContext(ctxData)
+	data, err := facade.MarshalPreviewContext(ctxData)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling preview context for review", "error", err)
 		return turn.ContextApprovalDecision{Approved: false}
@@ -195,7 +261,7 @@ func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprova
 }
 
 func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
-	data, err := MarshalRequestStrategy()
+	data, err := facade.MarshalRequestStrategy()
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request strategy", "error", err)
 		return flows.StrategySkip, false
@@ -216,9 +282,9 @@ func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
 }
 
 func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
-	apiOpts := make([]CandidateReviewOption, 0, len(options))
+	apiOpts := make([]facade.CandidateReviewOption, 0, len(options))
 	for _, o := range options {
-		apiOpts = append(apiOpts, CandidateReviewOption{
+		apiOpts = append(apiOpts, facade.CandidateReviewOption{
 			CandidateID:       o.CandidateID,
 			BranchRef:         o.BranchRef,
 			AgentID:           o.AgentID,
@@ -228,7 +294,7 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.Candida
 			Files:             o.Files,
 		})
 	}
-	data, err := MarshalRequestReview(prompt, apiOpts)
+	data, err := facade.MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request review roster", "error", err)
 		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
@@ -246,6 +312,175 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.Candida
 	case <-b.ctx.Done():
 		return turn.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
 	}
+}
+
+func (b *ChatBroker) AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeconds int) flows.PhaseGateDecision {
+	return b.AwaitPhaseGateWithDuration(req, time.Duration(autoContinueSeconds)*time.Second)
+}
+
+func (b *ChatBroker) AwaitPhaseGateWithDuration(req flows.PhaseGateRequest, autoContinueDuration time.Duration) flows.PhaseGateDecision {
+	select {
+	case <-b.phaseGateChan:
+	default:
+	}
+
+	expiredCh := make(chan struct{}, 1)
+	now := time.Now()
+	lease := &activePhaseLease{
+		req:       req,
+		expiredCh: expiredCh,
+	}
+
+	if autoContinueDuration > 0 {
+		lease.remaining = autoContinueDuration
+		lease.deadline = now.Add(autoContinueDuration)
+		lease.timer = time.AfterFunc(autoContinueDuration, func() {
+			select {
+			case expiredCh <- struct{}{}:
+			default:
+			}
+		})
+	}
+
+	state := snapshotPhaseGateStateLocked(lease, now)
+	data, err := facade.MarshalRequestPhaseGate(state)
+	if err != nil {
+		if lease.timer != nil {
+			lease.timer.Stop()
+		}
+		b.logger.ErrorContext(b.ctx, "failed marshaling request phase gate", "error", err)
+		return flows.PhaseGateDecision{Action: flows.PhaseGateStop, Guidance: "Failed to marshal phase gate"}
+	}
+
+	b.mu.Lock()
+	b.phaseLease = lease
+	b.pendingPrompt = data
+	cm := b.activeConn
+	b.mu.Unlock()
+
+	if cm != nil {
+		cm.SendBytes(data)
+	}
+
+	defer func() {
+		b.mu.Lock()
+		if b.phaseLease == lease {
+			if lease.timer != nil {
+				lease.timer.Stop()
+			}
+			b.phaseLease = nil
+			b.pendingPrompt = nil
+		}
+		b.mu.Unlock()
+	}()
+
+	select {
+	case decision := <-b.phaseGateChan:
+		return decision
+	case <-expiredCh:
+		return flows.PhaseGateDecision{
+			Action:        flows.PhaseGateContinue,
+			AutoContinued: true,
+		}
+	case <-b.ctx.Done():
+		return flows.PhaseGateDecision{
+			Action:   flows.PhaseGateStop,
+			Guidance: "Server shutting down during phase gate",
+		}
+	}
+}
+
+func (b *ChatBroker) SetPhaseGatePaused(paused bool) {
+	if b == nil {
+		return
+	}
+
+	b.mu.Lock()
+	lease := b.phaseLease
+	if lease == nil || (lease.deadline.IsZero() && lease.remaining <= 0) || lease.paused == paused {
+		b.mu.Unlock()
+		return
+	}
+
+	now := time.Now()
+	if paused {
+		if lease.timer != nil {
+			lease.timer.Stop()
+			lease.timer = nil
+		}
+		rem := lease.deadline.Sub(now)
+		if rem < 0 {
+			rem = 0
+		}
+		lease.remaining = rem
+		lease.deadline = time.Time{}
+		lease.paused = true
+	} else {
+		rem := lease.remaining
+		if rem <= 0 {
+			rem = time.Second
+		}
+		lease.paused = false
+		lease.deadline = now.Add(rem)
+		expiredCh := lease.expiredCh
+		lease.timer = time.AfterFunc(rem, func() {
+			select {
+			case expiredCh <- struct{}{}:
+			default:
+			}
+		})
+	}
+
+	state := snapshotPhaseGateStateLocked(lease, now)
+	data, err := facade.MarshalRequestPhaseGate(state)
+	if err == nil {
+		b.pendingPrompt = data
+	}
+	cm := b.activeConn
+	b.mu.Unlock()
+
+	if err == nil && cm != nil {
+		cm.SendBytes(data)
+	}
+}
+
+func (b *ChatBroker) PushPhaseGateDecision(decision flows.PhaseGateDecision) {
+	if b == nil {
+		return
+	}
+	select {
+	case b.phaseGateChan <- decision:
+	case <-b.ctx.Done():
+	default:
+		b.logger.WarnContext(b.ctx, "dropped unsolicited phase gate decision")
+	}
+}
+
+func (b *ChatBroker) SteerPhaseGateIfActive(guidance string) bool {
+	if b == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(guidance)
+	if trimmed == "" {
+		return false
+	}
+
+	b.mu.Lock()
+	hasActiveGate := b.phaseLease != nil
+	if hasActiveGate && b.phaseLease.timer != nil {
+		b.phaseLease.timer.Stop()
+	}
+	b.mu.Unlock()
+
+	if !hasActiveGate {
+		return false
+	}
+
+	b.PushPhaseGateDecision(flows.PhaseGateDecision{
+		Action:   flows.PhaseGateSteer,
+		Guidance: trimmed,
+	})
+	return true
 }
 
 func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool) {

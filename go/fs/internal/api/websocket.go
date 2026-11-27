@@ -7,6 +7,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -72,7 +73,7 @@ func (cm *ConnectionManager) GetChunkChannel() chan<- thinkspace.NodeChunk {
 }
 
 func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	data, err := MarshalRequestTransition(targetThinkState, reasoning)
+	data, err := facade.MarshalRequestTransition(targetThinkState, reasoning)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request transition", "error", err)
 		return false
@@ -92,7 +93,7 @@ func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasonin
 }
 
 func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
-	data, err := MarshalPreviewContext(ctxData)
+	data, err := facade.MarshalPreviewContext(ctxData)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling preview context for review", "error", err)
 		return turn.ContextApprovalDecision{Approved: false}
@@ -112,7 +113,7 @@ func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.Contex
 }
 
 func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
-	data, err := MarshalRequestStrategy()
+	data, err := facade.MarshalRequestStrategy()
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request strategy", "error", err)
 		return flows.StrategySkip, false
@@ -132,9 +133,9 @@ func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
 }
 
 func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
-	apiOpts := make([]CandidateReviewOption, 0, len(options))
+	apiOpts := make([]facade.CandidateReviewOption, 0, len(options))
 	for _, o := range options {
-		apiOpts = append(apiOpts, CandidateReviewOption{
+		apiOpts = append(apiOpts, facade.CandidateReviewOption{
 			CandidateID:       o.CandidateID,
 			BranchRef:         o.BranchRef,
 			AgentID:           o.AgentID,
@@ -144,7 +145,7 @@ func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn
 			Files:             o.Files,
 		})
 	}
-	data, err := MarshalRequestReview(prompt, apiOpts)
+	data, err := facade.MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request review roster", "error", err)
 		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}

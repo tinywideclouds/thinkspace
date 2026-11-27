@@ -1,0 +1,44 @@
+import { create } from '@bufbuild/protobuf';
+import {
+  EscalationFlow as ProtoEscalationFlow,
+  WSEvent,
+  WSEventSchema,
+} from '@org/llm-core-protos';
+import { EscalationFlow, SubmitPromptOptions } from './turns.models';
+
+export function mapEscalationFlowFromProto(flow: ProtoEscalationFlow): EscalationFlow {
+  switch (flow) {
+    case ProtoEscalationFlow.AUTO:
+      return EscalationFlow.AUTO;
+    case ProtoEscalationFlow.FANOUT:
+      return EscalationFlow.FANOUT;
+    case ProtoEscalationFlow.GUIDED_EPIC:
+      return EscalationFlow.GUIDED_EPIC;
+    case ProtoEscalationFlow.EPIC:
+      return EscalationFlow.EPIC;
+    default:
+      return EscalationFlow.UNSPECIFIED;
+  }
+}
+
+export function buildSubmitPromptEvent(
+  text: string,
+  spaceId: string,
+  chatId: string,
+  options?: SubmitPromptOptions
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'submitPrompt',
+      value: {
+        text,
+        spaceId,
+        chatId,
+        flowOverride: (options?.flowOverride ??
+          EscalationFlow.UNSPECIFIED) as unknown as ProtoEscalationFlow,
+        roleOverride: options?.roleOverride || '',
+        additionalContext: options?.additionalContext || '',
+      },
+    },
+  });
+}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
@@ -26,13 +27,13 @@ func (ui *TurnUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgr
 		return
 	}
 
-	coordinate := ProjectionCoordinate{
+	coordinate := facade.ProjectionCoordinate{
 		SpaceID:      address.ProjectID,
 		ChatID:       address.ChatID,
 		ProjectionID: address.SubGraph.Name,
 	}
 
-	data, err := MarshalStreamedGraphEvent(node, coordinate)
+	data, err := facade.MarshalStreamedGraphEvent(node, coordinate)
 	if err != nil {
 		ui.logger.Error("failed to marshal streamed graph event envelope", "error", err, "node_id", node.ID)
 		return

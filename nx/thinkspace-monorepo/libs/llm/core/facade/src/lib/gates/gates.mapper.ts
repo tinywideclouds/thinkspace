@@ -1,0 +1,179 @@
+import { create } from '@bufbuild/protobuf';
+import {
+  ContextStage as ProtoContextStage,
+  DelegationStrategy as ProtoDelegationStrategy,
+  PhaseGateAction as ProtoPhaseGateAction,
+  PreviewContext as ProtoPreviewContext,
+  RequestPhaseGate,
+  RequestReview,
+  WSEvent,
+  WSEventSchema,
+} from '@org/llm-core-protos';
+import { mapFileChangeSummaries } from '../graph/graph.mapper';
+import {
+  CandidateReviewOption,
+  CandidateReviewRequest,
+  ContextStage,
+  DelegationStrategy,
+  PhaseGateAction,
+  PhaseGateState,
+  PreviewContext,
+} from './gates.models';
+
+function mapContextStage(stage: ProtoContextStage): ContextStage {
+  switch (stage) {
+    case ProtoContextStage.MANAGER:
+      return ContextStage.MANAGER;
+    case ProtoContextStage.WORKER:
+      return ContextStage.WORKER;
+    default:
+      return ContextStage.UNSPECIFIED;
+  }
+}
+
+export function mapPreviewContext(val: ProtoPreviewContext): PreviewContext {
+  return {
+    spaceId: val.spaceId || '',
+    chatId: val.chatId || '',
+    previewId: val.previewId || '',
+    stage: mapContextStage(val.stage),
+    managerSystemPrompt: val.managerSystemPrompt || '',
+    longTermMemory: val.longTermMemory || [],
+    recentHistory: val.recentHistory || [],
+    fileContexts: (val.fileContexts || []).map((context) => ({
+      path: context.path,
+      level: context.level,
+      tokenCount: context.tokenCount,
+    })),
+    focus: {
+      primaryFocus: val.focus?.primaryFocus || [],
+      relatedContext: val.focus?.relatedContext || [],
+      dormantLenses: val.focus?.dormantLenses || [],
+    },
+  };
+}
+
+export function mapRequestReview(val: RequestReview): CandidateReviewRequest {
+  const mappedCandidates: CandidateReviewOption[] = (val.candidates || []).map((c) => ({
+    candidateId: c.candidateId,
+    branchRef: c.branchRef || (c.candidateId ? `candidate/${c.candidateId}` : ''),
+    agentId: c.agentId || '',
+    passed: Boolean(c.passed),
+    isSynthesis: Boolean(c.isSynthesis),
+    verificationTrace: c.verificationTrace || '',
+    files: mapFileChangeSummaries(c.files),
+  }));
+
+  const primaryBranch =
+    val.branch || (mappedCandidates.length > 0 ? mappedCandidates[0].branchRef : '');
+
+  const fallbackCandidates: CandidateReviewOption[] =
+    mappedCandidates.length > 0
+      ? mappedCandidates
+      : primaryBranch
+        ? [
+            {
+              candidateId: primaryBranch.replace(/^candidate\//, ''),
+              branchRef: primaryBranch,
+              agentId: primaryBranch.includes('synthesis') ? 'synthesis' : 'candidate',
+              passed: true,
+              isSynthesis: primaryBranch.includes('synthesis'),
+              verificationTrace: '',
+              files: [],
+            },
+          ]
+        : [];
+
+  return {
+    branch: primaryBranch,
+    prompt: val.prompt || 'Select a candidate branch to merge into the timeline, or reject all.',
+    candidates: fallbackCandidates,
+  };
+}
+
+export function mapRequestPhaseGate(val: RequestPhaseGate): PhaseGateState {
+  const rawDeadline = (val.autoContinueAt || '').trim();
+  return {
+    phaseIndex: val.phaseIndex ?? 0,
+    totalPackages: val.totalPackages ?? 0,
+    completedPackages: val.completedPackages ?? 0,
+    completedPackageIds: val.completedPackageIds ? [...val.completedPackageIds] : [],
+    nextPackageIds: val.nextPackageIds ? [...val.nextPackageIds] : [],
+    prompt: val.prompt || '',
+    summaryNodeId: val.summaryNodeId || undefined,
+    autoContinueAt: rawDeadline ? Temporal.Instant.from(rawDeadline) : null,
+    remainingSeconds: val.remainingSeconds ?? 0,
+    paused: Boolean(val.paused),
+  };
+}
+
+export function buildApproveContextEvent(
+  approved: boolean,
+  retainedFilePaths: string[] = [],
+  retainedHistoryIndices: number[] = []
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'approveContext',
+      value: { approved, retainedFilePaths, retainedHistoryIndices },
+    },
+  });
+}
+
+export function buildSelectStrategyEvent(
+  strategy: DelegationStrategy,
+  autoAccept = false
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'selectStrategy',
+      value: {
+        strategyId: strategy as unknown as ProtoDelegationStrategy,
+        autoAccept,
+      },
+    },
+  });
+}
+
+export function buildReviewDecisionEvent(
+  branch: string,
+  accepted: boolean,
+  reason = ''
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'reviewDecision',
+      value: { branch, accepted, reason },
+    },
+  });
+}
+
+export function buildTransitionDecisionEvent(approved: boolean): WSEvent {
+  return create(WSEventSchema, {
+    payload: { case: 'transitionDecision', value: { approved } },
+  });
+}
+
+export function buildPhaseGateDecisionEvent(
+  action: PhaseGateAction,
+  guidance = ''
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'phaseGateDecision',
+      value: {
+        action: action as unknown as ProtoPhaseGateAction,
+        guidance,
+      },
+    },
+  });
+}
+
+export function buildPausePhaseGateEvent(paused: boolean): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'pausePhaseGate',
+      value: { paused },
+    },
+  });
+}
