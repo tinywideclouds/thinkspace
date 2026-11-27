@@ -38,15 +38,7 @@ func (a *Adapter) GenerateContentStream(
 		}
 	}
 
-	var genaiTools []*genai.Tool
-	if registry != nil {
-		transition, _ := registry.GetTransitionThinkState()
-		propose, _ := registry.GetProposeChange()
-		query, _ := registry.GetQueryLens()
-		digest, _ := registry.GetCreateDigest()
-
-		genaiTools = geminitools.CompileCoreTools(transition, propose, query, digest, config)
-	}
+	genaiTools := geminitools.CompileRegistryTools(registry, config)
 
 	sysPrompt := a.compileSystemInstruction(bundle)
 	genaiConfig := &genai.GenerateContentConfig{

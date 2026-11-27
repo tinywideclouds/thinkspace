@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
@@ -23,10 +24,7 @@ func TestUnmarshalInbound_SelectStrategy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			payload := `{"selectStrategy": {"strategyId": ` + string(rune('0'+tt.protoEnumVal)) + `}}`
-			if tt.protoEnumVal > 9 {
-				payload = `{"selectStrategy": {"strategyId": 99}}`
-			}
+			payload := `{"selectStrategy": {"strategyId": ` + strconv.Itoa(tt.protoEnumVal) + `}}`
 
 			inbound, err := api.UnmarshalInbound([]byte(payload))
 			if err != nil {
@@ -73,6 +71,34 @@ func TestUnmarshalInbound_SubmitPrompt(t *testing.T) {
 	}
 	if inbound.SubmitPrompt.ChatID != "chat-123" {
 		t.Errorf("expected chatId 'chat-123', got '%s'", inbound.SubmitPrompt.ChatID)
+	}
+}
+
+func TestUnmarshalInbound_SubmitPromptEscalationFlowAndOverrides(t *testing.T) {
+	cases := []struct {
+		enumVal  int
+		expected flows.EscalationFlow
+	}{
+		{0, flows.EscalationFlowUnspecified},
+		{1, flows.EscalationFlowAuto},
+		{2, flows.EscalationFlowFanOut},
+		{3, flows.EscalationFlowGuidedEpic},
+		{4, flows.EscalationFlowEpic},
+		{99, flows.EscalationFlowUnspecified},
+	}
+
+	for _, tc := range cases {
+		raw := `{"submitPrompt":{"text":"Review tests","spaceId":"s1","chatId":"c1","flowOverride":` + strconv.Itoa(tc.enumVal) + `,"roleOverride":"manager","additionalContext":"Focus on turn package"}}`
+		inbound, err := api.UnmarshalInbound([]byte(raw))
+		if err != nil {
+			t.Fatalf("UnmarshalInbound(flowOverride=%d) failed: %v", tc.enumVal, err)
+		}
+		if inbound.SubmitPrompt.FlowOverride != tc.expected {
+			t.Errorf("flowOverride=%d mapped to %q, want %q", tc.enumVal, inbound.SubmitPrompt.FlowOverride, tc.expected)
+		}
+		if inbound.SubmitPrompt.RoleOverride != "manager" || inbound.SubmitPrompt.AdditionalContext != "Focus on turn package" {
+			t.Errorf("unexpected SubmitPrompt overrides: %+v", inbound.SubmitPrompt)
+		}
 	}
 }
 

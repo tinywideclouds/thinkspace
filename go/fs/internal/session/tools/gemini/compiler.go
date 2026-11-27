@@ -7,6 +7,44 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
+// CompileRegistryTools compiles Gemini FunctionDeclarations strictly for the tools registered
+// in registry so role-scoped tool isolation (e.g., "chat" vs. "manager") is enforced on the wire.
+func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []*genai.Tool {
+	if registry == nil {
+		return nil
+	}
+
+	var declarations []*genai.FunctionDeclaration
+
+	if transition, ok := registry.GetTransitionThinkState(); ok && transition != nil {
+		declarations = append(declarations, CompileTransitionThinkState(transition))
+	}
+	if escalate, ok := registry.GetEscalateToArchitect(); ok && escalate != nil {
+		declarations = append(declarations, CompileEscalateToArchitect(escalate, config))
+	}
+	if propose, ok := registry.GetProposeChange(); ok && propose != nil {
+		declarations = append(declarations, CompileProposeChange(propose, config))
+	}
+	if guidedEpic, ok := registry.GetProposeGuidedEpic(); ok && guidedEpic != nil {
+		declarations = append(declarations, CompileProposeGuidedEpic(guidedEpic, config))
+	}
+	if proposeEpic, ok := registry.GetProposeEpic(); ok && proposeEpic != nil {
+		declarations = append(declarations, CompileProposeEpic(proposeEpic, config))
+	}
+	if query, ok := registry.GetQueryLens(); ok && query != nil {
+		declarations = append(declarations, CompileQueryLens(query, config))
+	}
+	if digest, ok := registry.GetCreateDigest(); ok && digest != nil {
+		declarations = append(declarations, CompileCreateDigest(digest, config))
+	}
+
+	if len(declarations) == 0 {
+		return nil
+	}
+
+	return []*genai.Tool{{FunctionDeclarations: declarations}}
+}
+
 func CompileCoreTools(
 	transition *tools.TransitionThinkStateTool,
 	propose *tools.ProposeChangeTool,
@@ -25,27 +63,21 @@ func CompileCoreToolsWithEpic(
 	digest *tools.CreateDigestTool,
 	config thinkstate.Config,
 ) []*genai.Tool {
-	var declarations []*genai.FunctionDeclaration
-
+	reg := tools.NewRegistry()
 	if transition != nil {
-		declarations = append(declarations, CompileTransitionThinkState(transition))
+		reg.Register(transition)
 	}
 	if propose != nil {
-		declarations = append(declarations, CompileProposeChange(propose, config))
+		reg.Register(propose)
 	}
 	if proposeEpic != nil {
-		declarations = append(declarations, CompileProposeEpic(proposeEpic, config))
+		reg.Register(proposeEpic)
 	}
 	if query != nil {
-		declarations = append(declarations, CompileQueryLens(query, config))
+		reg.Register(query)
 	}
 	if digest != nil {
-		declarations = append(declarations, CompileCreateDigest(digest, config))
+		reg.Register(digest)
 	}
-
-	if len(declarations) == 0 {
-		return nil
-	}
-
-	return []*genai.Tool{{FunctionDeclarations: declarations}}
+	return CompileRegistryTools(reg, config)
 }

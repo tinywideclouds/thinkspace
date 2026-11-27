@@ -249,6 +249,45 @@ func TestMarshalTelemetryEvent_FlowPayload(t *testing.T) {
 	}
 }
 
+func TestMarshalTelemetryEvent_EscalationPayload(t *testing.T) {
+	testTime := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	eventID := uuid.NewV7()
+
+	domainEvent := telemetry.Event{
+		ID:        eventID,
+		Type:      "role_escalation",
+		Message:   "Escalating to Lead Architect",
+		Timestamp: testTime,
+		Payload: flows.EscalationTelemetry{
+			Objective:       "Refactor session turn step helpers",
+			ContextBrief:    "Keep models.go pure",
+			RecommendedFlow: flows.EscalationFlowGuidedEpic,
+		},
+	}
+
+	data, err := api.MarshalTelemetryEvent("manager", domainEvent)
+	if err != nil {
+		t.Fatalf("failed to marshal escalation telemetry event: %v", err)
+	}
+
+	var result map[string]any
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatalf("failed to unmarshal JSON: %v", err)
+	}
+
+	payloadRaw := result["telemetryEvent"].(map[string]any)
+	eventRaw := payloadRaw["event"].(map[string]any)
+	escPayload, ok := eventRaw["escalationPayload"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected escalationPayload oneof wrapper, got %+v", eventRaw)
+	}
+	if escPayload["objective"] != "Refactor session turn step helpers" ||
+		escPayload["contextBrief"] != "Keep models.go pure" ||
+		escPayload["recommendedFlow"] != "ESCALATION_FLOW_GUIDED_EPIC" {
+		t.Errorf("unexpected escalationPayload JSON: %+v", escPayload)
+	}
+}
+
 func TestMarshalSyncHistory(t *testing.T) {
 	eventID := uuid.NewV7()
 	digestID := uuid.NewV7()

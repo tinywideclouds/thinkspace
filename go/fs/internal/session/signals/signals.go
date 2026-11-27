@@ -25,9 +25,22 @@ type SignalExecuteChat struct{}
 
 func (s *SignalExecuteChat) IsTerminal() bool { return false }
 
+// SignalEscalate indicates the conversational "chat" role is handing the turn over to the
+// Lead Architect ("manager" role) after the user explicitly requested a plan or implementation.
+type SignalEscalate struct {
+	Objective       string
+	ContextBrief    string
+	RecommendedFlow flows.EscalationFlow
+	Tags            []string
+}
+
+func (s *SignalEscalate) IsTerminal() bool                                { return false }
+func (s *SignalEscalate) EscalationContextBrief() string                  { return s.ContextBrief }
+func (s *SignalEscalate) EscalationRecommendedFlow() flows.EscalationFlow { return s.RecommendedFlow }
+
 // SignalDispatchFlow indicates the Manager wants to delegate tasks to a sub-flow.
 type SignalDispatchFlow struct {
-	FlowName   string // Optional target flow name (e.g. "epic", "fanout"); empty uses ThinkState default_flow
+	FlowName   string // Optional target flow name (e.g. "guided_epic", "epic", "fanout"); empty uses ThinkState default_flow
 	Intention  string
 	Goal       string
 	Invariants string

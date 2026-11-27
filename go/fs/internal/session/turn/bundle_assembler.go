@@ -70,7 +70,22 @@ func (a *BundleAssembler) AssembleWithRegistry(
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", activeThinkState, thinkState, effectiveRegistry)
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", "manager", activeThinkState, thinkState, effectiveRegistry)
+}
+
+// AssembleForRoleWithRegistry compiles the parent-timeline ThinkBundle tailored to a specific
+// conversational role (such as "chat" or "manager").
+func (a *BundleAssembler) AssembleForRoleWithRegistry(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	role string,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", role, activeThinkState, thinkState, effectiveRegistry)
 }
 
 // AssembleAsNowAtCatalyst re-evaluates a historical catalyst against current live graph mutations,
@@ -86,7 +101,7 @@ func (a *BundleAssembler) AssembleAsNowAtCatalyst(
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, activeThinkState, thinkState, effectiveRegistry)
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, "manager", activeThinkState, thinkState, effectiveRegistry)
 }
 
 func (a *BundleAssembler) assembleInternal(
@@ -95,6 +110,7 @@ func (a *BundleAssembler) assembleInternal(
 	digestionHorizon uuid.UUID,
 	catalystID uuid.UUID,
 	startCursor string,
+	role string,
 	activeThinkState string,
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
@@ -199,7 +215,7 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("assembling trajectory: %w", err)
 	}
 
-	rawSystemPrompt := thinkState.Config().ManagerSystemPrompt()
+	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
 	var availableSummary string
 	reg := effectiveRegistry
 	if reg == nil {

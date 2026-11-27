@@ -20,6 +20,10 @@ import (
 
 const ConfigsLocation = "configs"
 
+// DefaultGuidedAutoContinueSeconds is the out-of-the-box server countdown (5 minutes)
+// before a paused Guided Epic phase automatically advances when no user activity occurs.
+const DefaultGuidedAutoContinueSeconds = 300
+
 type EngineFactory func(repoRoot string) workbench.Versioner
 type InspectorFactory func(repoRoot string) workbench.Inspector
 type ArchiverFactory func(chatsRoot string) LedgerArchiver
@@ -397,7 +401,9 @@ func defaultSpaceSettings() SpaceSettings {
 			MaxWorkingMemoryEvents: 50,
 			IncludeMapbookOnBoot:   true,
 		},
-		AllowAgentEpic: true,
+		AllowGuidedEpic:           true,
+		AllowAgenticEpic:          false,
+		GuidedAutoContinueSeconds: DefaultGuidedAutoContinueSeconds,
 	}
 }
 
@@ -413,6 +419,9 @@ func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings,
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return SpaceSettings{}, fmt.Errorf("unmarshaling space settings: %w", err)
+	}
+	if settings.GuidedAutoContinueSeconds < 0 {
+		settings.GuidedAutoContinueSeconds = 0
 	}
 	return settings, nil
 }
@@ -439,6 +448,9 @@ func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*Spa
 	}
 
 	updateFn(&settings)
+	if settings.GuidedAutoContinueSeconds < 0 {
+		settings.GuidedAutoContinueSeconds = 0
+	}
 
 	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
 	data, err := json.MarshalIndent(settings, "", "  ")

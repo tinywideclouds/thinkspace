@@ -104,7 +104,8 @@ type SessionState interface {
 	ActiveThinkState() string
 	DigestionHorizon() uuid.UUID
 	ActiveBranch() string
-	AllowAgentEpic() bool
+	AllowGuidedEpic() bool
+	AllowAgenticEpic() bool
 	WrapPolicyGatekeeper(gatekeeper Gatekeeper) Gatekeeper
 	EvictSubGraph(branch string)
 }

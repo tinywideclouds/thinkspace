@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -197,6 +198,9 @@ func (r *Registry) ResolveForChat(workspaceRoot, spaceID, chatID string) (*Regis
 
 func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	out := cfg
+	if cfg.Shortcuts != nil {
+		out.Shortcuts = slices.Clone(cfg.Shortcuts)
+	}
 	if cfg.Roles.Extra != nil {
 		out.Roles.Extra = maps.Clone(cfg.Roles.Extra)
 	}
@@ -207,6 +211,9 @@ func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 }
 
 func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
+	if strings.TrimSpace(cfg.Roles.Chat.Model) != "" {
+		cfg.Roles.Chat.Model = r.models.Resolve(cfg.Roles.Chat.Model)
+	}
 	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
 	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
 	for roleName, roleCfg := range cfg.Roles.Extra {
@@ -352,7 +359,6 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 		}
 	}
 
-	// If models.yaml was overridden in this tier, re-resolve model intentions across inherited YAML ThinkStates too
 	if modelsUpdated {
 		for k, rawCfg := range r.rawConfigs {
 			if _, inPending := pendingThinkStates[k]; !inPending {

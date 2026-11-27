@@ -65,3 +65,17 @@ type TransitionTelemetry struct {
 func (t TransitionTelemetry) Summary() string {
 	return fmt.Sprintf("Transition to %s", t.TargetThinkState)
 }
+
+// EscalationTelemetry tracks handoffs from the conversational "chat" role to the Lead Architect ("manager").
+type EscalationTelemetry struct {
+	Objective       string
+	ContextBrief    string
+	RecommendedFlow EscalationFlow
+}
+
+func (e EscalationTelemetry) Summary() string {
+	if e.RecommendedFlow != EscalationFlowUnspecified {
+		return fmt.Sprintf("Escalating to Architect (%s): %s", e.RecommendedFlow, e.Objective)
+	}
+	return fmt.Sprintf("Escalating to Architect: %s", e.Objective)
+}

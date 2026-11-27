@@ -12,6 +12,14 @@ enum DelegationStrategy {
   DELEGATION_STRATEGY_REFINE = 4;
 }
 
+enum EscalationFlow {
+  ESCALATION_FLOW_UNSPECIFIED = 0;
+  ESCALATION_FLOW_AUTO = 1;
+  ESCALATION_FLOW_FANOUT = 2;
+  ESCALATION_FLOW_GUIDED_EPIC = 3;
+  ESCALATION_FLOW_EPIC = 4;
+}
+
 enum MessageType {
   UNSPECIFIED = 0;
   PROMPT = 1;
@@ -298,6 +306,12 @@ message TransitionTelemetryPayload {
   string target_think_state = 1;
 }
 
+message EscalationTelemetryPayload {
+  string objective = 1;
+  string context_brief = 2;
+  EscalationFlow recommended_flow = 3;
+}
+
 message TelemetryData {
   string id = 1;
   string type = 2;
@@ -309,6 +323,7 @@ message TelemetryData {
     FlowTelemetryPayload flow_payload = 6;
     AgentTelemetryPayload agent_payload = 7;
     TransitionTelemetryPayload transition_payload = 8;
+    EscalationTelemetryPayload escalation_payload = 9;
   }
 }
 
@@ -340,6 +355,9 @@ message SubmitPrompt {
   string text = 1;
   string space_id = 2;
   string chat_id = 3;
+  EscalationFlow flow_override = 4;
+  string role_override = 5;
+  string additional_context = 6;
 }
 
 message SelectStrategy {

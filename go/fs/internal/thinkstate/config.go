@@ -5,19 +5,31 @@ import (
 	"time"
 )
 
+// ShortcutConfig defines a ThinkState-scoped UI composer shortcut that pairs a canned
+// core instruction with explicit role/flow routing (e.g., routing straight to "manager" + "guided_epic").
+type ShortcutConfig struct {
+	ID          string `yaml:"id" json:"id"`
+	Label       string `yaml:"label" json:"label"`
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+	Role        string `yaml:"role,omitempty" json:"role,omitempty"`
+	Flow        string `yaml:"flow,omitempty" json:"flow,omitempty"`
+	Prompt      string `yaml:"prompt" json:"prompt"`
+}
+
 // Config represents the root YAML configuration for a ThinkState.
 type Config struct {
-	Type                string          `yaml:"type"`
-	Driver              string          `yaml:"driver,omitempty"`
-	Name                string          `yaml:"name"`
-	DefaultFlow         string          `yaml:"default_flow,omitempty"`
-	SystemPrompt        string          `yaml:"system_prompt"`
-	ScaffoldDirectories []string        `yaml:"scaffold_directories,omitempty"`
-	Timeouts            TimeoutsConfig  `yaml:"timeouts"`
-	Roles               RolesConfig     `yaml:"roles"`
-	Memory              MemoryConfig    `yaml:"memory"`
-	Options             map[string]any  `yaml:"options,omitempty"`
-	Toolchain           ToolchainConfig `yaml:"toolchain"`
+	Type                string           `yaml:"type"`
+	Driver              string           `yaml:"driver,omitempty"`
+	Name                string           `yaml:"name"`
+	DefaultFlow         string           `yaml:"default_flow,omitempty"`
+	SystemPrompt        string           `yaml:"system_prompt"`
+	ScaffoldDirectories []string         `yaml:"scaffold_directories,omitempty"`
+	Shortcuts           []ShortcutConfig `yaml:"shortcuts,omitempty"`
+	Timeouts            TimeoutsConfig   `yaml:"timeouts"`
+	Roles               RolesConfig      `yaml:"roles"`
+	Memory              MemoryConfig     `yaml:"memory"`
+	Options             map[string]any   `yaml:"options,omitempty"`
+	Toolchain           ToolchainConfig  `yaml:"toolchain"`
 }
 
 type ToolchainConfig struct {
@@ -39,7 +51,17 @@ type RoleConfig struct {
 	SystemPrompt string `yaml:"system_prompt"`
 }
 
+// ChatConfig defines the fast conversational partner role used for ideation and exploration
+// before escalating to the Lead Architect (Manager).
+type ChatConfig struct {
+	Model        string      `yaml:"model"`
+	MaxTokens    int         `yaml:"max_tokens,omitempty"`
+	SystemPrompt string      `yaml:"system_prompt"`
+	Tools        ToolsConfig `yaml:"tools"`
+}
+
 type RolesConfig struct {
+	Chat    ChatConfig            `yaml:"chat,omitempty"`
 	Manager ManagerConfig         `yaml:"manager"`
 	Worker  WorkerConfig          `yaml:"worker"`
 	Extra   map[string]RoleConfig `yaml:",inline"`
@@ -84,10 +106,20 @@ func (w WorkerConfig) PatcherSpecForModel(workerModel string, defaultFormat stri
 }
 
 type ToolsConfig struct {
-	ProposeChange ToolProposeChangeConfig `yaml:"propose_change"`
-	ProposeEpic   ToolProposeEpicConfig   `yaml:"propose_epic"`
-	QueryLens     ToolQueryLensConfig     `yaml:"query_lens"`
-	CreateDigest  ToolCreateDigestConfig  `yaml:"create_digest"`
+	EscalateToArchitect ToolEscalateConfig      `yaml:"escalate_to_architect"`
+	ProposeChange       ToolProposeChangeConfig `yaml:"propose_change"`
+	ProposeGuidedEpic   ToolProposeEpicConfig   `yaml:"propose_guided_epic"`
+	ProposeEpic         ToolProposeEpicConfig   `yaml:"propose_epic"`
+	QueryLens           ToolQueryLensConfig     `yaml:"query_lens"`
+	CreateDigest        ToolCreateDigestConfig  `yaml:"create_digest"`
+}
+
+type ToolEscalateConfig struct {
+	Description                string `yaml:"description"`
+	ObjectiveDescription       string `yaml:"objective_description"`
+	AssignedTagsDescription    string `yaml:"assigned_tags_description"`
+	ContextBriefDescription    string `yaml:"context_brief_description"`
+	RecommendedFlowDescription string `yaml:"recommended_flow_description"`
 }
 
 type ToolCreateDigestConfig struct {
@@ -129,6 +161,32 @@ type MemoryConfig struct {
 	FocusDepth       int `yaml:"focus_depth"`
 }
 
+// HasChatRole reports whether this ThinkState explicitly configures a dedicated conversational
+// "chat" role distinct from "manager".
+func (c Config) HasChatRole() bool {
+	return strings.TrimSpace(c.Roles.Chat.Model) != "" ||
+		strings.TrimSpace(c.Roles.Chat.SystemPrompt) != "" ||
+		strings.TrimSpace(c.Roles.Chat.Tools.EscalateToArchitect.Description) != ""
+}
+
+// EffectiveQueryLensTools returns QueryLens tool metadata for the given role, inheriting
+// Manager's QueryLens configuration when Chat omits an override.
+func (c Config) EffectiveQueryLensTools(role string) ToolQueryLensConfig {
+	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.QueryLens.Description != "" {
+		return c.Roles.Chat.Tools.QueryLens
+	}
+	return c.Roles.Manager.Tools.QueryLens
+}
+
+// EffectiveCreateDigestTools returns CreateDigest tool metadata for the given role, inheriting
+// Manager's CreateDigest configuration when Chat omits an override.
+func (c Config) EffectiveCreateDigestTools(role string) ToolCreateDigestConfig {
+	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.CreateDigest.Description != "" {
+		return c.Roles.Chat.Tools.CreateDigest
+	}
+	return c.Roles.Manager.Tools.CreateDigest
+}
+
 func (c *Config) ApplyDefaults() {
 	if c.Timeouts.TurnSeconds <= 0 {
 		c.Timeouts.TurnSeconds = 300
@@ -160,12 +218,29 @@ func (c *Config) ApplyDefaults() {
 	if c.Roles.Worker.Model == "" {
 		c.Roles.Worker.Model = "default-worker-model"
 	}
+	if c.HasChatRole() && strings.TrimSpace(c.Roles.Chat.Model) == "" {
+		c.Roles.Chat.Model = c.Roles.Manager.Model
+	}
 	for name, roleCfg := range c.Roles.Extra {
 		if strings.TrimSpace(roleCfg.Model) == "" {
 			roleCfg.Model = c.Roles.Manager.Model
 			c.Roles.Extra[name] = roleCfg
 		}
 	}
+}
+
+func (c Config) ChatSystemPrompt() string {
+	if !c.HasChatRole() {
+		return c.ManagerSystemPrompt()
+	}
+	var parts []string
+	if c.SystemPrompt != "" {
+		parts = append(parts, c.SystemPrompt)
+	}
+	if c.Roles.Chat.SystemPrompt != "" {
+		parts = append(parts, c.Roles.Chat.SystemPrompt)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (c Config) ManagerSystemPrompt() string {
@@ -191,12 +266,14 @@ func (c Config) WorkerSystemPrompt() string {
 }
 
 // RoleSystemPrompt returns the combined root + role system prompt for any named role
-// ("manager", "worker", or custom roles such as "planner" or "critic").
+// ("chat", "manager", "worker", or custom roles such as "planner" or "critic").
 func (c Config) RoleSystemPrompt(role string) string {
 	key := strings.ToLower(strings.TrimSpace(role))
 	switch key {
 	case "", "manager":
 		return c.ManagerSystemPrompt()
+	case "chat":
+		return c.ChatSystemPrompt()
 	case "worker":
 		return c.WorkerSystemPrompt()
 	default:
@@ -220,6 +297,11 @@ func (c Config) RoleModel(role string) string {
 	key := strings.ToLower(strings.TrimSpace(role))
 	switch key {
 	case "", "manager":
+		return c.Roles.Manager.Model
+	case "chat":
+		if strings.TrimSpace(c.Roles.Chat.Model) != "" {
+			return c.Roles.Chat.Model
+		}
 		return c.Roles.Manager.Model
 	case "worker":
 		return c.Roles.Worker.Model

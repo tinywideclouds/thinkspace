@@ -21,9 +21,11 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// TurnOptions configures explicit turn-level orchestration overrides (such as /epic)[cite: 3].
+// TurnOptions configures explicit turn-level role/flow overrides and shortcut context notes.
 type TurnOptions struct {
-	FlowOverride string
+	FlowOverride      string
+	RoleOverride      string
+	AdditionalContext string
 }
 
 type ChatSession struct {
@@ -193,19 +195,34 @@ func (s *ChatSession) ActiveBranch() string {
 	return s.Meta.ActiveBranch
 }
 
-// AllowAgentEpic implements turn.SessionState, checking SpaceSettings.AllowAgentEpic[cite: 3].
-func (s *ChatSession) AllowAgentEpic() bool {
+// AllowGuidedEpic implements turn.SessionState, checking SpaceSettings.AllowGuidedEpic (true by default).
+func (s *ChatSession) AllowGuidedEpic() bool {
 	if s.workspaceManager == nil || s.SpaceID == "" {
 		return true
 	}
 	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("failed loading space settings for AllowAgentEpic; defaulting true", "space_id", s.SpaceID, "error", err)
+			s.logger.Warn("failed loading space settings for AllowGuidedEpic; defaulting true", "space_id", s.SpaceID, "error", err)
 		}
 		return true
 	}
-	return settings.AllowAgentEpic
+	return settings.AllowGuidedEpic
+}
+
+// AllowAgenticEpic implements turn.SessionState, checking SpaceSettings.AllowAgenticEpic (false by default).
+func (s *ChatSession) AllowAgenticEpic() bool {
+	if s.workspaceManager == nil || s.SpaceID == "" {
+		return false
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("failed loading space settings for AllowAgenticEpic; defaulting false", "space_id", s.SpaceID, "error", err)
+		}
+		return false
+	}
+	return settings.AllowAgenticEpic
 }
 
 func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper turn.Gatekeeper) turn.Gatekeeper {
@@ -297,20 +314,61 @@ func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, 
 	return graphData, err
 }
 
+func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddress) bool {
+	if s.registry == nil {
+		return false
+	}
+	effective := s.registry
+	if s.workspaceService != nil && address != nil {
+		if resolved, err := s.registry.ResolveForChat(s.workspaceService.WorkspaceRoot(), address.ProjectID, address.ChatID); err == nil && resolved != nil {
+			effective = resolved
+		}
+	}
+	cfg, ok := effective.GetConfig(s.ActiveThinkState())
+	return ok && cfg.HasChatRole()
+}
+
 func parseSlashCommandOverride(promptText string, opts TurnOptions) (cleanPrompt string, effectiveOpts TurnOptions) {
 	effectiveOpts = opts
 	trimmed := strings.TrimSpace(promptText)
 	if effectiveOpts.FlowOverride == "" {
-		if trimmed == "/epic" {
+		switch {
+		case trimmed == "/epic":
 			effectiveOpts.FlowOverride = "epic"
 			return "", effectiveOpts
-		}
-		if strings.HasPrefix(trimmed, "/epic ") {
+		case strings.HasPrefix(trimmed, "/epic "):
 			effectiveOpts.FlowOverride = "epic"
 			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/epic ")), effectiveOpts
+		case trimmed == "/guided":
+			effectiveOpts.FlowOverride = "guided_epic"
+			return "", effectiveOpts
+		case strings.HasPrefix(trimmed, "/guided "):
+			effectiveOpts.FlowOverride = "guided_epic"
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/guided ")), effectiveOpts
+		}
+	}
+	if effectiveOpts.RoleOverride == "" {
+		switch {
+		case strings.HasPrefix(trimmed, "/architect "):
+			effectiveOpts.RoleOverride = "manager"
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/architect ")), effectiveOpts
+		case strings.HasPrefix(trimmed, "/plan "):
+			effectiveOpts.RoleOverride = "manager"
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/plan ")), effectiveOpts
 		}
 	}
 	return promptText, effectiveOpts
+}
+
+func composePromptWithAdditionalContext(base string, additional string) string {
+	extra := strings.TrimSpace(additional)
+	if extra == "" {
+		return base
+	}
+	if strings.TrimSpace(base) == "" {
+		return extra
+	}
+	return fmt.Sprintf("%s\n\nAdditional Context:\n%s", strings.TrimSpace(base), extra)
 }
 
 func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) error {
@@ -324,8 +382,9 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	}
 
 	cleanPrompt, effectiveOpts := parseSlashCommandOverride(promptText, opts)
+	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
 
-	persistedPrompt := promptText
+	persistedPrompt := composePromptWithAdditionalContext(promptText, effectiveOpts.AdditionalContext)
 	if strings.TrimSpace(persistedPrompt) == "" && effectiveOpts.FlowOverride != "" {
 		persistedPrompt = "/" + effectiveOpts.FlowOverride
 	}
@@ -361,7 +420,8 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
-		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow(), flowResolver)
+		hasChatRole := s.activeThinkStateHasChatRole(address)
+		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow(), flowResolver).WithChatRole(hasChatRole)
 		runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
 		summary := cleanPrompt
 		if summary == "" {
@@ -380,8 +440,10 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 		}
 
 		res, runErr := runner.Run(ctx, convFlow, execCtx, flows.FlowState{
-			Prompt:       cleanPrompt,
-			FlowOverride: effectiveOpts.FlowOverride,
+			Prompt:            cleanPrompt,
+			RoleOverride:      effectiveOpts.RoleOverride,
+			FlowOverride:      effectiveOpts.FlowOverride,
+			AdditionalContext: effectiveOpts.AdditionalContext,
 		})
 		if runErr != nil {
 			return runErr

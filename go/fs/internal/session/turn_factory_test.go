@@ -19,7 +19,8 @@ type tfStubSessionState struct {
 func (s tfStubSessionState) ActiveThinkState() string                               { return s.activeState }
 func (s tfStubSessionState) DigestionHorizon() uuid.UUID                            { return uuid.Nil() }
 func (s tfStubSessionState) ActiveBranch() string                                   { return "main" }
-func (s tfStubSessionState) AllowAgentEpic() bool                                   { return true }
+func (s tfStubSessionState) AllowGuidedEpic() bool                                  { return true }
+func (s tfStubSessionState) AllowAgenticEpic() bool                                 { return false }
 func (s tfStubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeeper { return g }
 func (s tfStubSessionState) EvictSubGraph(branch string)                            {}
 

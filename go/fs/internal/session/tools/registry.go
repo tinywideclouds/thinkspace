@@ -34,12 +34,30 @@ func (r *Registry) GetTransitionThinkState() (*TransitionThinkStateTool, bool) {
 	return typed, ok
 }
 
+func (r *Registry) GetEscalateToArchitect() (*EscalateToArchitectTool, bool) {
+	t, ok := r.Get(string(EscalateToArchitect))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*EscalateToArchitectTool)
+	return typed, ok
+}
+
 func (r *Registry) GetProposeChange() (*ProposeChangeTool, bool) {
 	t, ok := r.Get(string(ProposeChange))
 	if !ok {
 		return nil, false
 	}
 	typed, ok := t.(*ProposeChangeTool)
+	return typed, ok
+}
+
+func (r *Registry) GetProposeGuidedEpic() (*ProposeGuidedEpicTool, bool) {
+	t, ok := r.Get(string(ProposeGuidedEpic))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*ProposeGuidedEpicTool)
 	return typed, ok
 }
 

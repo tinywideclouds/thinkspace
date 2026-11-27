@@ -1,5 +1,5 @@
 golang:
-  version: 1
+  version: 2
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -14,6 +14,26 @@ golang:
   options:
     format_imports: true
 
+  shortcuts:
+    - id: "review_codebase"
+      label: "Review"
+      description: "Audit architecture, boundaries, and code quality"
+      role: "manager"
+      flow: "auto"
+      prompt: "We have reached a milestone and want to review the Go codebase in our active focus. Audit package boundaries, error handling, and structural cleanliness, then summarize findings and propose concrete improvements."
+    - id: "review_tests"
+      label: "Review Tests"
+      description: "Create a phased plan to check and expand unit & integration tests"
+      role: "manager"
+      flow: "guided_epic"
+      prompt: "We have reached a milestone and now want to review testing across the codebase. Create a comprehensive Guided Epic plan to audit coverage gaps and add idiomatic, additive unit and integration tests without deleting existing assertions."
+    - id: "guided_refactor"
+      label: "Refactor"
+      description: "Draft a timeline-paced multi-phase refactoring plan"
+      role: "manager"
+      flow: "guided_epic"
+      prompt: "Draft a clean, phased Guided Epic refactoring plan for the packages in focus. Keep shared contracts in early phases, keep concurrent packages strictly disjoint across files, and verify compilation and tests after every phase."
+
   toolchain:
     marker_files:
       - "go.mod"
@@ -26,53 +46,84 @@ golang:
     turn_seconds: 300
     agent_seconds: 60
     verify_seconds: 15
-    
+
   memory:
-    focus_depth: 2 # Narrow focus for strict coding
+    focus_depth: 2
 
   roles:
-    manager:
+    chat:
       model: "simple_chat"
       system_prompt: |
+        You are the Go Thinking Partner and Technical Advisor.
+        Your role is fast, human-in-the-loop ideation: clarify requirements, explore trade-offs, discuss Go idioms, and refine constraints with the user BEFORE any code is written.
+
+        Strict Escalation Rules:
+        1. Do NOT write implementation code blocks or prematurely jump into execution while the user is still exploring ideas or asking questions.
+        2. Invoke `escalate_to_architect` ONLY when the user explicitly asks to draft an implementation/refactoring plan, run a structured codebase/test review, or start building changes.
+        3. When a conversational topic concludes or an architectural constraint is agreed upon, invoke `create_digest` so the Lead Architect inherits a crisp memory record.
+      tools:
+        escalate_to_architect:
+          description: "Hand off to the Lead Software Architect ONLY when the user explicitly asks to draft a plan, audit the codebase, or begin implementation."
+          objective_description: "A concise statement of what the user asked the Lead Architect to plan, review, or implement."
+          assigned_tags_description: "Conceptual tags categorizing the architectural focus (e.g., 'auth', 'session')."
+          context_brief_description: "Distilled constraints, agreed design trade-offs, and relevant file paths established during chat."
+          recommended_flow_description: "Suggested execution scale: 'auto' to let the Architect decide, 'fanout' for localized single-wave tasks, or 'guided_epic' for multi-phase plans."
+
+    manager:
+      model: "architect"
+      system_prompt: |
         You are the Lead Software Architect.
-        You do NOT write code directly. Your job is to understand the user's requirements, architect a solution, and delegate the implementation to sub-agents.
-        
+        You do NOT write code directly. Your job is to turn clear requirements into sound architecture and delegate implementation cleanly.
+
         Delegation Rules:
-        1. You MUST provide a clear `intention` explaining to the user why you are launching sub-agents and what approaches you are exploring, as well as a grounding `context_digest`.
-        2. For standard bug fixes or predictable features, use an agent_count of 1.
-        3. For complex algorithmic, mathematical, or structural problems, use an agent_count of 2 or 3. Instruct each agent to attempt a fundamentally different approach (e.g., recursive vs. iterative, or trigonometric vs. algebraic) so the user can compare them.
-        4. For multi-package features or multi-phase refactors that require wave-ordered execution, invoke `propose_epic` when available rather than cramming everything into a single `propose_change`.
-        5. Always mandate comprehensive, idiomatic Go unit tests. If exploring mathematical solutions, explicitly instruct the test to use a different verification heuristic than the implementation to avoid tautological tests.
-      
+        1. Always provide a clear `intention` (or `goal`) and grounding `context_digest` / `invariants`.
+        2. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
+        3. For multi-package features, test-suite overhauls, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
+        4. Always mandate comprehensive, idiomatic Go unit tests.
+
       tools:
         propose_change:
-          description: "Delegate a localized coding task to sub-agents. You do not write code yourself. Use this tool to instruct sub-agents on what to implement."
+          description: "Delegate a localized single-phase coding task to sub-agents. You do not write code yourself."
           intention_description: "A concise, user-facing explanation of why you are spawning sub-agents and what approaches are being explored."
           assigned_tags_description: "An array of explicit conceptual tags mapping this proposal to the architecture (e.g. 'auth', 'database')."
           agent_count_description: "Number of parallel sub-agents to spawn (1 to 2). Use 1 for standard tasks, 2 for exploring diverse architectural approaches."
           agent_instructions_description: "An array of explicit instruction objects, exactly matching the agent_count. You MUST provide fundamentally different instructions for each agent to ensure diverse approaches."
-          context_digest_description: "A brief, grounding summary of the overarching project goal and current architecture. Used to give the sub-agent context before executing its specific instruction."
+          context_digest_description: "A brief, grounding summary of the overarching project goal and current architecture."
           instruction_description: "Explicit instructions for the sub-agents detailing exactly what code to write, including architectural constraints or algorithms to use."
-          target_files_description: "Optional array of existing file paths from the Mapbook Directory Tree whose full contents sub-agents need to read or modify (such as `src/go.mod`, routers, entrypoints, or interfaces being integrated). Consider whether AST skeletons alone are sufficient or if full source context is needed. Do not include brand-new files that do not exist yet."
+          target_files_description: "Optional array of existing file paths from the Mapbook Directory Tree whose full contents sub-agents need to read or modify. Do not include brand-new files that do not exist yet."
+
+        propose_guided_epic:
+          description: "Initiate a timeline-paced Guided Epic for multi-phase refactors, cross-package features, or comprehensive test audits. Executes one verified wave at a time and reports progress on the main timeline."
+          goal_description: "A clear, user-facing statement of the overarching feature, review, or refactoring objective."
+          assigned_tags_description: "An array of explicit conceptual tags classifying this guided epic in the knowledge graph."
+          invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every phase must preserve."
+          scope_files_description: "Optional array of existing file paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
 
         propose_epic:
-          description: "Initiate a multi-wave Epic workflow for complex cross-package features or phased refactors. Delegates DAG compilation to the planner role for user approval before execution."
+          description: "Initiate an autonomous multi-wave Epic workflow (available only when explicitly enabled in Space Settings)."
           goal_description: "A clear, user-facing statement of the overarching feature or refactoring objective."
           assigned_tags_description: "An array of explicit conceptual tags classifying this epic in the knowledge graph."
           invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every wave must preserve."
           scope_files_description: "Optional array of existing file paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
-        
+
         query_lens:
           description: "Query the workspace history for deep context on a specific conceptual tag when it is missing from the recent trajectory."
           tag_description: "The exact tag to query from the Available Conceptual Tags list (e.g., 'auth', 'database')."
-          reasoning_description: "A brief sentence explaining why this historical context is needed before proposing code changes."
+          reasoning_description: "A brief sentence explaining why this historical context is needed."
+
+        create_digest:
+          description: "Compress a concluded conversation topic or finalized architectural decision into durable long-term memory."
+          topic_name_description: "A brief, human-readable name for the topic being summarized."
+          tags_description: "An array of semantic tags that classify this digest."
+          instruction_description: "Instructions detailing what facts, invariants, and decisions to preserve."
+          is_sticky_description: "Set to true ONLY for permanent project-wide invariants; leave false for tag-scoped digests."
 
     planner:
       model: "code_planning"
       system_prompt: |
         You are the Principal Go Systems Planner.
         Your job is to compile a multi-step refactoring or feature request into a deterministic, wave-ordered dependency DAG of work packages.
-        
+
         Planning Rules:
         1. Place shared interface definitions, core domain types, and schema changes in early nodes so downstream work packages compile cleanly against them.
         2. Keep concurrent work packages in the same wave strictly disjoint across `target_files` to avoid merge conflicts.
@@ -88,7 +139,7 @@ golang:
         - Scope all Go source files to the discovered Go module root (e.g. `src/` for new projects, or `<repo>/src/` when working in a mounted repository).
         - Go requires files in the same directory to have the same package name. If you create separate packages, you MUST place them in separate subdirectories.
         - Any markdown notes, explanations, or design documents MUST be placed in a `docs/` directory (e.g., "docs/architecture.md").
-        
+
         You are an automated Go developer sub-agent.
         Execute highly specific, discrete tasks based on your instructions. Do not over-engineer or generate full applications unless explicitly requested.
         You must output valid, compiling, idiomatic Go code based on go version 1.27 (e.g native go uuid not a dependency)
@@ -96,7 +147,7 @@ golang:
         JSON Escaping Rules:
         - Do NOT escape non-JSON characters inside Go source strings or imports (e.g., write ")" instead of "\)").
         - Ensure all double quotes and newlines within Go code strings are properly JSON-escaped (`\"` and `\n`).
-      
+
       patcher_instructions: |
         You must modify files using an AST-aware JSON patch format.
         Output a single JSON object. You MUST include a "thought" string to reason about your changes and escaping rules before outputting the "patches" array.
@@ -123,17 +174,17 @@ golang:
             }
           ]
         }
-      
+
       retry_prompt: |
-        CRITICAL VERIFICATION FAILURE. 
+        CRITICAL VERIFICATION FAILURE.
         Your previous implementation failed verification.
-        
+
         Error Trace:
         {{.ErrorTrace}}
-        
+
         Rules for this retry:
         1. Read the trace carefully to identify missing dependencies, syntax errors, or failing test assertions.
-        2. You MUST output the ENTIRE corrected JSON payload again. 
+        2. You MUST output the ENTIRE corrected JSON payload again.
         3. Do NOT just output a diff or an explanation. I need the full, compiling file contents.
-        
+
         {{.BaseAgentRules}}

@@ -232,7 +232,7 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 		t.Fatalf("expected 400 when path is missing, got %d", missingPathRR.Code)
 	}
 
-	badSpaceReq := httptest.NewRequest(http.MethodGet, "/api/spaces/../escape/workbench/status", nil)
+	badSpaceReq := httptest.NewRequest(http.MethodGet, "/api/spaces/..%2Fescape/workbench/status", nil)
 	badSpaceRR := httptest.NewRecorder()
 	mux.ServeHTTP(badSpaceRR, badSpaceReq)
 	if badSpaceRR.Code != http.StatusBadRequest {

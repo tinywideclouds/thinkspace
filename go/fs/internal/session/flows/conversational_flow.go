@@ -31,14 +31,41 @@ func (r StepResult) YieldedFlowName() string {
 	return ""
 }
 
+// EscalationBriefExtractor formats a grounding digest for the Lead Architect ("manager")
+// when the conversational "chat" role escalates via SignalEscalate (duck-typed without importing signals).
+func formatEscalationBrief(step StepResult) string {
+	var sb strings.Builder
+	sb.WriteString("[Escalated from Conversational Advisor to Lead Architect]\n")
+	if strings.TrimSpace(step.Text) != "" {
+		fmt.Fprintf(&sb, "Objective: %s\n", strings.TrimSpace(step.Text))
+	}
+
+	// Optional rich carrier for ContextBrief and RecommendedFlow
+	type escalationDetail interface {
+		EscalationContextBrief() string
+		EscalationRecommendedFlow() EscalationFlow
+	}
+	if detail, ok := step.YieldedData.(escalationDetail); ok {
+		if brief := strings.TrimSpace(detail.EscalationContextBrief()); brief != "" {
+			fmt.Fprintf(&sb, "Context Brief: %s\n", brief)
+		}
+		if rec := detail.EscalationRecommendedFlow(); rec != EscalationFlowUnspecified && rec != EscalationFlowAuto {
+			fmt.Fprintf(&sb, "Recommended Workflow: %s\n", rec)
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
 // ConversationalFlow orchestrates a standard human-AI turn:
-//  1. If FlowOverride is set (e.g. "/epic"), bypass Manager triage and launch the requested flow directly.
-//  2. Otherwise, run the Manager cognition step on the parent SubGraph.
-//  3. If the Manager completes with text or yields a workspace transition, finish the turn.
-//  4. If the Manager delegates work via propose_change or propose_epic, invoke the resolved SubFlow.
+//  1. If FlowOverride is set (e.g. "/guided", "/epic", or UI shortcut), launch the requested flow directly.
+//  2. If chat-role split is active (and RoleOverride != "manager"), run the fast "chat" advisor first;
+//     only advance to "manager" if "chat" explicitly yields "escalate".
+//  3. Run the "manager" (Architect) cognition step on the parent SubGraph.
+//  4. If "manager" delegates work via propose_change, propose_guided_epic, or propose_epic, invoke the resolved SubFlow.
 type ConversationalFlow struct {
-	delegateFlow Flow
-	resolver     FlowResolver
+	delegateFlow   Flow
+	resolver       FlowResolver
+	enableChatRole bool
 }
 
 func NewConversationalFlow(delegateFlow Flow, resolvers ...FlowResolver) *ConversationalFlow {
@@ -52,12 +79,19 @@ func NewConversationalFlow(delegateFlow Flow, resolvers ...FlowResolver) *Conver
 	}
 }
 
+// WithChatRole enables or disables starting normal turns on the conversational "chat" role
+// before escalating to "manager".
+func (f *ConversationalFlow) WithChatRole(enabled bool) *ConversationalFlow {
+	f.enableChatRole = enabled
+	return f
+}
+
 func (f *ConversationalFlow) Name() string {
 	return "ConversationalFlow"
 }
 
 func (f *ConversationalFlow) MaxSteps() int {
-	return 10
+	return 12
 }
 
 func (f *ConversationalFlow) resolveSubFlow(requestedName string) (Flow, error) {
@@ -78,17 +112,32 @@ func (f *ConversationalFlow) resolveSubFlow(requestedName string) (Flow, error) 
 }
 
 func subGraphPrefixForFlow(flowName string, flow Flow) thinkgraph.GraphPrefix {
-	if strings.EqualFold(strings.TrimSpace(flowName), "epic") {
+	norm := strings.ToLower(strings.TrimSpace(flowName))
+	if norm == "epic" || norm == "guided_epic" {
 		return thinkgraph.PrefixEpic
 	}
-	if flow != nil && strings.EqualFold(strings.TrimSpace(flow.Name()), "EpicFlow") {
-		return thinkgraph.PrefixEpic
+	if flow != nil {
+		fn := strings.ToLower(strings.TrimSpace(flow.Name()))
+		if fn == "epicflow" || fn == "guidedepicflow" {
+			return thinkgraph.PrefixEpic
+		}
 	}
 	return thinkgraph.PrefixFlow
 }
 
+func (f *ConversationalFlow) shouldStartWithChat(state FlowState) bool {
+	roleOverride := strings.ToLower(strings.TrimSpace(state.RoleOverride))
+	if roleOverride == "manager" || roleOverride == "architect" {
+		return false
+	}
+	if roleOverride == "chat" {
+		return true
+	}
+	return f.enableChatRole
+}
+
 func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
-	// User-initiated turn override (e.g. /epic) bypasses Manager tool selection
+	// 1. User-initiated turn override (e.g. /guided, /epic, or explicit UI flow shortcut) bypasses triage
 	if override := strings.TrimSpace(state.FlowOverride); override != "" {
 		if !state.CompletedSteps["delegate"] {
 			targetFlow, err := f.resolveSubFlow(override)
@@ -117,6 +166,48 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
+	// 2. Fast conversational "chat" advisor stage (when ThinkState configures roles.chat and not overridden)
+	var managerDigest string
+	var managerParentNodeID = state.StepOutputs["chat"].NodeID
+	if f.shouldStartWithChat(state) {
+		if !state.CompletedSteps["chat"] {
+			return FlowDirective{
+				StepID: "chat",
+				Action: ActionRunLLM,
+				Cognition: &CognitionSpec{
+					Role:               "chat",
+					Prompt:             state.Prompt,
+					TargetSubGraph:     "parent",
+					AnticipateResponse: true,
+					AllowTools:         true,
+				},
+			}
+		}
+
+		chatStep := state.StepOutputs["chat"]
+		if chatStep.Aborted || !chatStep.ToolYielded {
+			return FlowDirective{
+				Action:  ActionFinish,
+				Summary: chatStep.Text,
+			}
+		}
+		if chatStep.YieldedKind == "transition" {
+			return FlowDirective{
+				Action:  ActionFinish,
+				Summary: "transition",
+			}
+		}
+		if chatStep.YieldedKind != "escalate" {
+			return FlowDirective{
+				Action:  ActionFinish,
+				Summary: chatStep.Text,
+			}
+		}
+		managerDigest = formatEscalationBrief(chatStep)
+		managerParentNodeID = chatStep.NodeID
+	}
+
+	// 3. Lead Architect ("manager") stage
 	if !state.CompletedSteps["manager"] {
 		return FlowDirective{
 			StepID: "manager",
@@ -124,6 +215,8 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 			Cognition: &CognitionSpec{
 				Role:               "manager",
 				Prompt:             state.Prompt,
+				ContextDigest:      managerDigest,
+				ParentNodeID:       managerParentNodeID,
 				TargetSubGraph:     "parent",
 				AnticipateResponse: true,
 				AllowTools:         true,

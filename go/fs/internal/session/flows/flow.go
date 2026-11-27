@@ -1,6 +1,8 @@
 package flows
 
 import (
+	"strings"
+
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -15,6 +17,56 @@ const (
 	StrategyReview FlowStrategy = "review"
 	StrategyRefine FlowStrategy = "refine"
 )
+
+// EscalationFlow classifies the workflow scale recommended when escalating from the
+// conversational "chat" role to the Lead Architect ("manager") or overriding a turn's flow.
+type EscalationFlow string
+
+const (
+	EscalationFlowUnspecified EscalationFlow = ""
+	EscalationFlowAuto        EscalationFlow = "auto"
+	EscalationFlowFanOut      EscalationFlow = "fanout"
+	EscalationFlowGuidedEpic  EscalationFlow = "guided_epic"
+	EscalationFlowEpic        EscalationFlow = "epic"
+)
+
+// ParseEscalationFlow normalizes a raw flow identifier into a typed EscalationFlow,
+// returning EscalationFlowUnspecified for blank or unrecognized strings.
+func ParseEscalationFlow(raw string) EscalationFlow {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "auto":
+		return EscalationFlowAuto
+	case "fanout":
+		return EscalationFlowFanOut
+	case "guided_epic", "guided":
+		return EscalationFlowGuidedEpic
+	case "epic":
+		return EscalationFlowEpic
+	default:
+		return EscalationFlowUnspecified
+	}
+}
+
+// ValidAgentEscalationFlows returns the safe EscalationFlow enum values exposed to the
+// conversational LLM tool schema (excluding autonomous batch "epic").
+func ValidAgentEscalationFlows() []string {
+	return []string{
+		string(EscalationFlowAuto),
+		string(EscalationFlowFanOut),
+		string(EscalationFlowGuidedEpic),
+	}
+}
+
+// TargetFlowName returns the concrete registry flow key for concrete EscalationFlows
+// ("fanout", "guided_epic", "epic"), or "" when the Architect should choose automatically.
+func (f EscalationFlow) TargetFlowName() string {
+	switch f {
+	case EscalationFlowFanOut, EscalationFlowGuidedEpic, EscalationFlowEpic:
+		return string(f)
+	default:
+		return ""
+	}
+}
 
 // Candidate encapsulates the canonical identity, file snapshots, and outcome of a candidate branch produced during a flow.
 type Candidate struct {
@@ -62,6 +114,7 @@ const (
 	GateKindCandidateReview GateKind = "candidate_review"
 	GateKindPlanReview      GateKind = "plan_review"
 	GateKindNodeRecovery    GateKind = "node_recovery"
+	GateKindPhaseContinue   GateKind = "phase_continue"
 )
 
 // RecoveryAction identifies how the user resolves stalled/failed nodes in an EpicFlow.
@@ -84,7 +137,7 @@ type NodeRecoveryDecision struct {
 
 // CognitionSpec configures a single LLM execution step within a flow.
 type CognitionSpec struct {
-	Role                 string   // Role name in ThinkState RolesConfig (e.g., "manager", "worker", "planner", "critic")
+	Role                 string   // Role name in ThinkState RolesConfig (e.g., "chat", "manager", "worker", "planner", "critic")
 	Prompt               string   // Catalyst prompt instruction for this step
 	ContextDigest        string   // Optional grounding digest injected into LongTermMemory
 	TargetFiles          []string // Optional workbench paths to materialize
@@ -160,7 +213,9 @@ type StepOutcome struct {
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
 type FlowState struct {
 	Prompt               string
-	FlowOverride         string // Optional explicit flow name (e.g. "epic") bypassing Manager tool selection
+	RoleOverride         string // Optional explicit starting role ("chat" or "manager")
+	FlowOverride         string // Optional explicit flow name (e.g. "guided_epic", "epic") bypassing Manager tool selection
+	AdditionalContext    string // Optional extra user notes attached to a shortcut prompt
 	InitialTasks         []SubAgentTask
 	Candidates           []Candidate
 	AgentRecords         []AgentRecord

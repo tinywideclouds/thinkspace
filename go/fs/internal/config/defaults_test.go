@@ -45,13 +45,34 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		if strings.TrimSpace(cfg.SystemPrompt) == "" {
 			t.Errorf("default ThinkState %q is missing 'system_prompt'", requiredState)
 		}
-		if cfg.Roles.Manager.Model != "gemini-3.8-flash" {
-			t.Errorf("expected %q manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", requiredState, cfg.Roles.Manager.Model)
-		}
 
 		prov, hasProv := registry.GetProvenance(requiredState)
 		if !hasProv || prov.Scope != config.ConfigScopeEmbedded || prov.RawYAML == "" {
 			t.Errorf("expected embedded provenance with non-empty RawYAML for %q, got %+v", requiredState, prov)
+		}
+	}
+
+	intakeCfg, _ := registry.GetConfig("intake")
+	if intakeCfg.HasChatRole() {
+		t.Errorf("expected intake not to define a separate chat role")
+	}
+	if intakeCfg.Roles.Manager.Model != "gemini-3.8-flash" {
+		t.Errorf("expected intake manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", intakeCfg.Roles.Manager.Model)
+	}
+
+	for _, splitState := range []string{"golang", "concept"} {
+		cfg, _ := registry.GetConfig(splitState)
+		if !cfg.HasChatRole() {
+			t.Errorf("expected %q to configure a dedicated chat role", splitState)
+		}
+		if cfg.RoleModel("chat") != "gemini-3.8-flash" {
+			t.Errorf("expected %q chat role intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", splitState, cfg.RoleModel("chat"))
+		}
+		if cfg.RoleModel("manager") != "gemini-4-hydrogen" {
+			t.Errorf("expected %q manager role intention 'architect' to resolve to 'gemini-4-hydrogen', got %q", splitState, cfg.RoleModel("manager"))
+		}
+		if len(cfg.Shortcuts) == 0 {
+			t.Errorf("expected %q to define default UI shortcuts", splitState)
 		}
 	}
 
@@ -79,16 +100,17 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 	spaceCfgDir := filepath.Join(workspaceRoot, spaceID, "chats", "configs")
 	config.ScaffoldDefaults(nil, spaceCfgDir)
 
-	// Power user edits <space>/chats/configs/golang.yaml
 	spaceGolangOverride := `golang:
-  version: 1
+  version: 2
   type: "thinkstate"
   driver: "golang"
   name: "golang"
   system_prompt: "Space-level Go rules."
   roles:
-    manager:
+    chat:
       model: "simple_chat"
+    manager:
+      model: "architect"
     worker:
       model: "code_generation"
 `
@@ -96,20 +118,21 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 		t.Fatalf("WriteFile(space golang.yaml) failed: %v", err)
 	}
 
-	// Super user overrides ONLY golang.yaml inside chat-special/configs/, leaving chat-normal untouched
 	chatOverrideDir := filepath.Join(workspaceRoot, spaceID, "chats", "chat-special", "configs")
 	if err := os.MkdirAll(chatOverrideDir, 0755); err != nil {
 		t.Fatalf("MkdirAll(chatOverrideDir) failed: %v", err)
 	}
 	chatGolangOverride := `golang:
-  version: 1
+  version: 2
   type: "thinkstate"
   driver: "golang"
   name: "golang"
   system_prompt: "Chat-specific strict CGO-free Go rules."
   roles:
-    manager:
+    chat:
       model: "simple_chat"
+    manager:
+      model: "architect"
     worker:
       model: "code_generation"
 `
@@ -136,11 +159,15 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 	if specialCfg.SystemPrompt != "Chat-specific strict CGO-free Go rules." || specialProv.Scope != config.ConfigScopeChat {
 		t.Errorf("expected chat-level golang override for chat-special, got prompt=%q scope=%q", specialCfg.SystemPrompt, specialProv.Scope)
 	}
-	// Model intention from space-tier models.yaml must still resolve cleanly on chat override
+	if specialCfg.Roles.Chat.Model != "gemini-3.8-flash" {
+		t.Errorf("expected inherited models.yaml intention resolution on chat role, got %q", specialCfg.Roles.Chat.Model)
+	}
+	if specialCfg.Roles.Manager.Model != "gemini-4-hydrogen" {
+		t.Errorf("expected inherited models.yaml intention resolution on manager role, got %q", specialCfg.Roles.Manager.Model)
+	}
 	if specialCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
 		t.Errorf("expected inherited models.yaml intention resolution on chat override, got %q", specialCfg.Roles.Worker.Model)
 	}
-	// Non-overridden concept.yaml in chat-special must remain space-scoped
 	conceptProv, _ := specialReg.GetProvenance("concept")
 	if conceptProv.Scope != config.ConfigScopeSpace {
 		t.Errorf("expected non-overridden concept config to retain space scope, got %q", conceptProv.Scope)

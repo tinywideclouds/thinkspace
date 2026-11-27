@@ -2,8 +2,10 @@ package turn_test
 
 import (
 	"context"
+	"iter"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,11 +13,13 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -25,18 +29,20 @@ import (
 )
 
 type stubSessionState struct {
-	thinkState     string
-	horizon        uuid.UUID
-	branch         string
-	allowAgentEpic bool
-	gk             turn.Gatekeeper
-	evicted        []string
+	thinkState       string
+	horizon          uuid.UUID
+	branch           string
+	allowGuidedEpic  bool
+	allowAgenticEpic bool
+	gk               turn.Gatekeeper
+	evicted          []string
 }
 
 func (s *stubSessionState) ActiveThinkState() string    { return s.thinkState }
 func (s *stubSessionState) DigestionHorizon() uuid.UUID { return s.horizon }
 func (s *stubSessionState) ActiveBranch() string        { return s.branch }
-func (s *stubSessionState) AllowAgentEpic() bool        { return s.allowAgentEpic }
+func (s *stubSessionState) AllowGuidedEpic() bool       { return s.allowGuidedEpic }
+func (s *stubSessionState) AllowAgenticEpic() bool      { return s.allowAgenticEpic }
 func (s *stubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeeper {
 	if s.gk != nil {
 		return s.gk
@@ -45,6 +51,51 @@ func (s *stubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeep
 }
 func (s *stubSessionState) EvictSubGraph(branch string) {
 	s.evicted = append(s.evicted, branch)
+}
+
+type toolInspectingModelClient struct {
+	responses       []llm.StreamChunk
+	idx             int
+	capturedModels  []string
+	capturedTools   [][]string
+	capturedBundles []cognition.ThinkBundle
+}
+
+func (c *toolInspectingModelClient) GenerateContentStream(
+	ctx context.Context,
+	model string,
+	bundle cognition.ThinkBundle,
+	registry *tools.Registry,
+	cfg thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	c.capturedModels = append(c.capturedModels, model)
+	c.capturedBundles = append(c.capturedBundles, bundle)
+
+	var names []string
+	if registry != nil {
+		for _, candidate := range []tools.ToolName{
+			tools.TransitionThinkState,
+			tools.EscalateToArchitect,
+			tools.ProposeChange,
+			tools.ProposeGuidedEpic,
+			tools.ProposeEpic,
+			tools.QueryLens,
+			tools.CreateDigest,
+		} {
+			if _, ok := registry.Get(string(candidate)); ok {
+				names = append(names, string(candidate))
+			}
+		}
+	}
+	c.capturedTools = append(c.capturedTools, names)
+
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if c.idx < len(c.responses) {
+			resp := c.responses[c.idx]
+			c.idx++
+			yield(resp, nil)
+		}
+	}
 }
 
 func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
@@ -203,6 +254,126 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 		if len(client.capturedBundle.Trajectory.WorkingMemory) == 0 {
 			t.Errorf("expected IncludeParentContext to include prior main conversation history")
+		}
+	})
+
+	t.Run("Enforces Chat Vs Manager Tool Isolation And Yields SignalEscalate", func(t *testing.T) {
+		cfg := thinkstate.Config{
+			Name:         "golang",
+			SystemPrompt: "Base Go rules.",
+			Roles: thinkstate.RolesConfig{
+				Chat: thinkstate.ChatConfig{
+					Model:        "gemini-3.8-flash",
+					SystemPrompt: "Fast ideation partner.",
+					Tools: thinkstate.ToolsConfig{
+						EscalateToArchitect: thinkstate.ToolEscalateConfig{Description: "Escalate"},
+					},
+				},
+				Manager: thinkstate.ManagerConfig{
+					Model:        "gemini-4-carbon",
+					SystemPrompt: "Lead Architect.",
+					Tools: thinkstate.ToolsConfig{
+						ProposeChange:     thinkstate.ToolProposeChangeConfig{Description: "Propose change"},
+						ProposeGuidedEpic: thinkstate.ToolProposeEpicConfig{Description: "Propose guided epic"},
+						ProposeEpic:       thinkstate.ToolProposeEpicConfig{Description: "Propose autonomous epic"},
+						QueryLens:         thinkstate.ToolQueryLensConfig{Description: "Query lens"},
+					},
+				},
+				Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
+			},
+		}
+		cfg.ApplyDefaults()
+		goSpace := golang.New(cfg)
+		registry.RegisterThinkState("golang", goSpace)
+		registry.RegisterConfig("golang", cfg)
+
+		client := &toolInspectingModelClient{
+			responses: []llm.StreamChunk{
+				{
+					ToolCalls: []llm.ToolCall{{
+						Name: "escalate_to_architect",
+						Args: map[string]any{
+							"objective":        "Draft a refactor plan",
+							"assigned_tags":    []any{"refactor"},
+							"context_brief":    "Split models and helpers",
+							"recommended_flow": "guided_epic",
+						},
+					}},
+				},
+				{
+					Text: "Architect plan summary",
+				},
+			},
+		}
+		executor := turn.NewTurnExecutor(logger, client, svc)
+		assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+		sess := &stubSessionState{
+			thinkState:       "golang",
+			branch:           "main",
+			allowGuidedEpic:  true,
+			allowAgenticEpic: false,
+		}
+
+		step := turn.NewCognitionStep(logger, sess, registry, svc, assembler, nil, nil, executor, nil, nil)
+
+		// 1. Run "chat" role: must use gemini-3.8-flash, include escalate_to_architect + query_lens, and exclude all propose_* tools
+		chatOut, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			TurnID:        uuid.NewV7(),
+		}, flows.FlowDirective{
+			StepID: "chat",
+			Action: flows.ActionRunLLM,
+			Cognition: &flows.CognitionSpec{
+				Role:               "chat",
+				TargetSubGraph:     "parent",
+				AnticipateResponse: true,
+				AllowTools:         true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CognitionStep(chat) failed: %v", err)
+		}
+		if !chatOut.ToolYielded || chatOut.YieldedKind != "escalate" {
+			t.Fatalf("expected escalate yield from chat role, got %+v", chatOut)
+		}
+		if client.capturedModels[0] != "gemini-3.8-flash" {
+			t.Errorf("expected chat model 'gemini-3.8-flash', got %q", client.capturedModels[0])
+		}
+		chatTools := client.capturedTools[0]
+		if !slices.Contains(chatTools, "escalate_to_architect") || !slices.Contains(chatTools, "query_lens") {
+			t.Errorf("expected chat tools to include escalate_to_architect and query_lens, got %v", chatTools)
+		}
+		if slices.Contains(chatTools, "propose_change") || slices.Contains(chatTools, "propose_guided_epic") || slices.Contains(chatTools, "propose_epic") {
+			t.Errorf("chat role must never receive propose_* tools, got %v", chatTools)
+		}
+
+		// 2. Run "manager" role: must use gemini-4-carbon, include propose_change + propose_guided_epic, and withhold propose_epic while AllowAgenticEpic=false
+		_, err = step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			TurnID:        uuid.NewV7(),
+		}, flows.FlowDirective{
+			StepID: "manager",
+			Action: flows.ActionRunLLM,
+			Cognition: &flows.CognitionSpec{
+				Role:               "manager",
+				ContextDigest:      "[Escalation Brief]: Split models and helpers",
+				TargetSubGraph:     "parent",
+				AnticipateResponse: true,
+				AllowTools:         true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CognitionStep(manager) failed: %v", err)
+		}
+		if client.capturedModels[1] != "gemini-4-carbon" {
+			t.Errorf("expected manager model 'gemini-4-carbon', got %q", client.capturedModels[1])
+		}
+		mgrTools := client.capturedTools[1]
+		if !slices.Contains(mgrTools, "propose_change") || !slices.Contains(mgrTools, "propose_guided_epic") {
+			t.Errorf("expected manager tools to include propose_change and propose_guided_epic, got %v", mgrTools)
+		}
+		if slices.Contains(mgrTools, "propose_epic") || slices.Contains(mgrTools, "escalate_to_architect") {
+			t.Errorf("expected autonomous propose_epic and escalate_to_architect to be withheld on manager when AllowAgenticEpic=false, got %v", mgrTools)
 		}
 	})
 }

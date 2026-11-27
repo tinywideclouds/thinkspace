@@ -13,6 +13,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
+func marshalEscalationFlow(flow flows.EscalationFlow) pb.EscalationFlow {
+	switch flow {
+	case flows.EscalationFlowAuto:
+		return pb.EscalationFlow_ESCALATION_FLOW_AUTO
+	case flows.EscalationFlowFanOut:
+		return pb.EscalationFlow_ESCALATION_FLOW_FANOUT
+	case flows.EscalationFlowGuidedEpic:
+		return pb.EscalationFlow_ESCALATION_FLOW_GUIDED_EPIC
+	case flows.EscalationFlowEpic:
+		return pb.EscalationFlow_ESCALATION_FLOW_EPIC
+	default:
+		return pb.EscalationFlow_ESCALATION_FLOW_UNSPECIFIED
+	}
+}
+
 func MarshalSyncHistory(recentEvents []thinkgraph.Node, digests []thinkgraph.DigestMeta, focus thinkgraph.AttentionFocus, nextCursor string, hasMore bool, address ProjectionCoordinate) ([]byte, error) {
 	pbEvents := ProjectEvents(recentEvents)
 
@@ -277,6 +292,14 @@ func MarshalTelemetryEvent(channel string, event telemetry.Event) ([]byte, error
 			protoEvent.Payload = &pb.TelemetryData_TransitionPayload{
 				TransitionPayload: &pb.TransitionTelemetryPayload{
 					TargetThinkState: p.TargetThinkState,
+				},
+			}
+		case flows.EscalationTelemetry:
+			protoEvent.Payload = &pb.TelemetryData_EscalationPayload{
+				EscalationPayload: &pb.EscalationTelemetryPayload{
+					Objective:       p.Objective,
+					ContextBrief:    p.ContextBrief,
+					RecommendedFlow: marshalEscalationFlow(p.RecommendedFlow),
 				},
 			}
 		}

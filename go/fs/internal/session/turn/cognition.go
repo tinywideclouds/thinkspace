@@ -88,6 +88,10 @@ func extractGraphDataPointers(gd *thinkgraph.GraphData) (digestIDs []uuid.UUID, 
 	return digestIDs, workingIDs
 }
 
+func isParentConversationalRole(role string) bool {
+	return role == "manager" || role == "chat"
+}
+
 func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	spec := flows.CognitionSpec{
 		Role:               "manager",
@@ -108,12 +112,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	var activeThinkState string
 	var digestionHorizon uuid.UUID
 	var activeBranch string
-	allowAgentEpic := true
+	allowGuidedEpic := true
+	allowAgenticEpic := false
 	if s.session != nil {
 		activeThinkState = s.session.ActiveThinkState()
 		digestionHorizon = s.session.DigestionHorizon()
 		activeBranch = s.session.ActiveBranch()
-		allowAgentEpic = s.session.AllowAgentEpic()
+		allowGuidedEpic = s.session.AllowGuidedEpic()
+		allowAgenticEpic = s.session.AllowAgenticEpic()
 	}
 
 	effectiveRegistry := resolveEffectiveRegistry(s.registry, s.workspaceService, execCtx.ParentAddress)
@@ -132,8 +138,8 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
 	}
 
-	// Specialist / isolated step (non-parent subgraph or non-manager role such as "worker", "planner", "critic")
-	if spec.TargetSubGraph == "flow" || role != "manager" {
+	// Specialist / isolated step (non-parent subgraph or non-conversational role such as "worker", "planner", "critic")
+	if spec.TargetSubGraph == "flow" || !isParentConversationalRole(role) {
 		targetAddr := execCtx.ParentAddress
 		if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
 			targetAddr = execCtx.FlowAddress
@@ -245,14 +251,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			ID:        uuid.NewV7(),
 			Type:      "log",
 			Timestamp: time.Now(),
-			Message:   "Initializing workspace turn...",
+			Message:   fmt.Sprintf("Initializing workspace turn (%s)...", role),
 		})
 	}
 
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "assembling context bundle", "think_state", activeThinkState, "branch", activeBranch)
+		s.logger.InfoContext(ctx, "assembling context bundle", "role", role, "think_state", activeThinkState, "branch", activeBranch)
 	}
-	bundle, graphData, err := s.bundleAssembler.AssembleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState, effectiveRegistry)
+	bundle, graphData, err := s.bundleAssembler.AssembleForRoleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, role, activeThinkState, thinkState, effectiveRegistry)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.ErrorContext(ctx, "failed assembling bundle", "error", err)
@@ -277,8 +283,12 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	spaceID := execCtx.ParentAddress.ProjectID
 	chatID := execCtx.ParentAddress.ChatID
+	previewTitle := "Manager Turn Context Preview"
+	if role == "chat" {
+		previewTitle = "Chat Turn Context Preview"
+	}
 	turnContext := ProjectTurnContext(spaceID, chatID, turnID, ContextStageManager, &bundle, graphData.Focus)
-	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown("Manager Turn Context Preview", &bundle)
+	turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &bundle)
 
 	approved, droppedNodes, droppedFiles := applyContextGateTracked(effectiveGatekeeper, turnContext, &bundle)
 	if !approved {
@@ -288,6 +298,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
+	tsCfg := thinkState.Config()
 	toolRegistry := tools.NewRegistry()
 	if spec.AllowTools {
 		allConfigs := effectiveRegistry.GetAllThinkStates()
@@ -298,20 +309,27 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		sort.Strings(validStates)
 		toolRegistry.Register(tools.NewTransitionThinkStateTool(validStates))
 
-		if thinkState.Config().Roles.Manager.Tools.QueryLens.Description != "" {
+		if tsCfg.EffectiveQueryLensTools(role).Description != "" {
 			toolRegistry.Register(tools.NewQueryLensTool(s.workspaceService))
 		}
 
-		if thinkState.Config().Roles.Manager.Tools.ProposeChange.Description != "" {
-			toolRegistry.Register(tools.NewProposeChangeTool())
-		}
-
-		if allowAgentEpic && thinkState.Config().Roles.Manager.Tools.ProposeEpic.Description != "" {
-			toolRegistry.Register(tools.NewProposeEpicTool())
-		}
-
-		if thinkState.Config().Roles.Manager.Tools.CreateDigest.Description != "" && s.digestCommitter != nil {
+		if tsCfg.EffectiveCreateDigestTools(role).Description != "" && s.digestCommitter != nil {
 			toolRegistry.Register(tools.NewCreateDigestTool(s.digestCommitter))
+		}
+
+		if role == "chat" {
+			// Strict capability isolation: "chat" can ONLY escalate to the Architect, never spawn sub-agents
+			toolRegistry.Register(tools.NewEscalateToArchitectTool())
+		} else {
+			if tsCfg.Roles.Manager.Tools.ProposeChange.Description != "" {
+				toolRegistry.Register(tools.NewProposeChangeTool())
+			}
+			if allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
+				toolRegistry.Register(tools.NewProposeGuidedEpicTool())
+			}
+			if allowAgenticEpic && tsCfg.Roles.Manager.Tools.ProposeEpic.Description != "" {
+				toolRegistry.Register(tools.NewProposeEpicTool())
+			}
 		}
 	}
 
@@ -321,13 +339,13 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	digestIDs, workingIDs := extractGraphDataPointers(graphData)
-	managerModel := thinkState.Config().Roles.Manager.Model
+	targetModel := tsCfg.RoleModel(role)
 	recipeCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 		TargetNodeID:     turnID,
 		CatalystNodeID:   bundle.Trajectory.Catalyst.ID,
 		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
-		Role:             "manager",
-		Model:            managerModel,
+		Role:             role,
+		Model:            targetModel,
 		ThinkState:       activeThinkState,
 		ConfigScope:      string(prov.Scope),
 		ConfigRawYAML:    prov.RawYAML,
@@ -342,14 +360,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	})
 
 	mux := &streamMultiplexer{sink: s.sink, streamTextChunks: true}
-	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, managerModel, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
+	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, targetModel, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
 	if err != nil {
 		return flows.StepOutcome{}, err
 	}
 
 	if _, isTerminal := sig.(*signals.SignalTerminal); isTerminal {
 		if s.digestion != nil {
-			s.digestion.EvaluateAndTrigger(ctx, execCtx.ParentAddress, thinkState.Config().Memory)
+			s.digestion.EvaluateAndTrigger(ctx, execCtx.ParentAddress, tsCfg.Memory)
 		}
 		return flows.StepOutcome{
 			StepID: directive.StepID,
@@ -366,6 +384,19 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			NodeID:      turnID,
 			ToolYielded: true,
 			YieldedKind: "transition",
+			YieldedData: yielded,
+		}, nil
+	case *signals.SignalEscalate:
+		var persistedChatNodeID uuid.UUID
+		if mux.buffer.Len() > 0 {
+			persistedChatNodeID = turnID
+		}
+		return flows.StepOutcome{
+			StepID:      directive.StepID,
+			Text:        yielded.Objective,
+			NodeID:      persistedChatNodeID,
+			ToolYielded: true,
+			YieldedKind: "escalate",
 			YieldedData: yielded,
 		}, nil
 	case *signals.SignalDispatchFlow:

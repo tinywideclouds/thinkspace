@@ -44,9 +44,12 @@ type InboundEvent struct {
 }
 
 type SubmitPrompt struct {
-	Text    string
-	SpaceID string
-	ChatID  string
+	Text              string
+	SpaceID           string
+	ChatID            string
+	FlowOverride      flows.EscalationFlow
+	RoleOverride      string
+	AdditionalContext string
 }
 
 type SelectStrategy struct {

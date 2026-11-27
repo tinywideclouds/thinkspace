@@ -1,6 +1,7 @@
 package flows_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -20,6 +21,14 @@ func (s stubTaskSignal) TargetFlowName() string {
 	return s.flowName
 }
 
+type stubEscalateSignal struct {
+	brief string
+	flow  flows.EscalationFlow
+}
+
+func (s stubEscalateSignal) EscalationContextBrief() string                  { return s.brief }
+func (s stubEscalateSignal) EscalationRecommendedFlow() flows.EscalationFlow { return s.flow }
+
 type stubNamedFlow struct {
 	name string
 }
@@ -33,11 +42,16 @@ func (f stubNamedFlow) Next(state flows.FlowState) flows.FlowDirective {
 func TestConversationalFlow_Transitions(t *testing.T) {
 	delegate := flows.NewFanOutFlow(nil, flows.FanOutConfig{})
 	epicFlow := stubNamedFlow{name: "EpicFlow"}
+	guidedEpicFlow := stubNamedFlow{name: "GuidedEpicFlow"}
 	flow := flows.NewConversationalFlow(delegate, func(name string) (flows.Flow, error) {
-		if name == "epic" {
+		switch name {
+		case "epic":
 			return epicFlow, nil
+		case "guided_epic":
+			return guidedEpicFlow, nil
+		default:
+			return delegate, nil
 		}
-		return delegate, nil
 	})
 
 	t.Run("Initial Step Runs Manager Cognition", func(t *testing.T) {
@@ -143,6 +157,92 @@ func TestConversationalFlow_Transitions(t *testing.T) {
 		}
 		if dir.SubGraphPrefix != thinkgraph.PrefixEpic {
 			t.Errorf("expected PrefixEpic, got %q", dir.SubGraphPrefix)
+		}
+	})
+
+	t.Run("Chat Role Finishes Without Invoking Manager On Normal Ideation Turn", func(t *testing.T) {
+		splitFlow := flows.NewConversationalFlow(delegate).WithChatRole(true)
+
+		step1 := splitFlow.Next(flows.FlowState{Prompt: "What are the pros and cons of channels here?"})
+		if step1.Action != flows.ActionRunLLM || step1.StepID != "chat" || step1.Cognition.Role != "chat" {
+			t.Fatalf("expected initial step 'chat', got %+v", step1)
+		}
+
+		done := splitFlow.Next(flows.FlowState{
+			Prompt:         "What are the pros and cons of channels here?",
+			CompletedSteps: map[string]bool{"chat": true},
+			StepOutputs: map[string]flows.StepResult{
+				"chat": {StepID: "chat", Text: "Mutexes are simpler here.", ToolYielded: false},
+			},
+		})
+		if done.Action != flows.ActionFinish || done.Summary != "Mutexes are simpler here." {
+			t.Fatalf("expected chat response to finish turn without calling manager, got %+v", done)
+		}
+	})
+
+	t.Run("Chat Escalate Chains Into Manager And GuidedEpic SubFlow", func(t *testing.T) {
+		splitFlow := flows.NewConversationalFlow(delegate, func(name string) (flows.Flow, error) {
+			if name == "guided_epic" {
+				return guidedEpicFlow, nil
+			}
+			return delegate, nil
+		}).WithChatRole(true)
+
+		mgrDir := splitFlow.Next(flows.FlowState{
+			Prompt:         "Draft the refactor plan now",
+			CompletedSteps: map[string]bool{"chat": true},
+			StepOutputs: map[string]flows.StepResult{
+				"chat": {
+					StepID:      "chat",
+					Text:        "Draft phased turn refactor",
+					ToolYielded: true,
+					YieldedKind: "escalate",
+					YieldedData: stubEscalateSignal{
+						brief: "Keep models.go pure and add unit tests.",
+						flow:  flows.EscalationFlowGuidedEpic,
+					},
+				},
+			},
+		})
+		if mgrDir.Action != flows.ActionRunLLM || mgrDir.StepID != "manager" || mgrDir.Cognition.Role != "manager" {
+			t.Fatalf("expected chat escalation to advance to manager cognition, got %+v", mgrDir)
+		}
+		if !strings.Contains(mgrDir.Cognition.ContextDigest, "Keep models.go pure") ||
+			!strings.Contains(mgrDir.Cognition.ContextDigest, "guided_epic") {
+			t.Errorf("expected manager ContextDigest to carry escalation brief, got %q", mgrDir.Cognition.ContextDigest)
+		}
+
+		subDir := splitFlow.Next(flows.FlowState{
+			Prompt:         "Draft the refactor plan now",
+			CompletedSteps: map[string]bool{"chat": true, "manager": true},
+			StepOutputs: map[string]flows.StepResult{
+				"chat": {
+					StepID:      "chat",
+					ToolYielded: true,
+					YieldedKind: "escalate",
+				},
+				"manager": {
+					StepID:      "manager",
+					Text:        "Planning Guided Epic",
+					ToolYielded: true,
+					YieldedKind: "dispatch_flow",
+					YieldedData: stubTaskSignal{flowName: "guided_epic"},
+				},
+			},
+		})
+		if subDir.Action != flows.ActionSubFlow || subDir.SubFlow != guidedEpicFlow || subDir.SubGraphPrefix != thinkgraph.PrefixEpic {
+			t.Fatalf("expected GuidedEpicFlow with PrefixEpic, got %+v", subDir)
+		}
+	})
+
+	t.Run("RoleOverride Manager Bypasses Chat Role Directly", func(t *testing.T) {
+		splitFlow := flows.NewConversationalFlow(delegate).WithChatRole(true)
+		dir := splitFlow.Next(flows.FlowState{
+			Prompt:       "Review codebase architecture",
+			RoleOverride: "manager",
+		})
+		if dir.Action != flows.ActionRunLLM || dir.StepID != "manager" || dir.Cognition.Role != "manager" {
+			t.Fatalf("expected RoleOverride='manager' to skip chat step, got %+v", dir)
 		}
 	})
 }

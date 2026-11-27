@@ -7,6 +7,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
 
+func mapInboundEscalationFlow(protoFlow pb.EscalationFlow) flows.EscalationFlow {
+	switch protoFlow {
+	case pb.EscalationFlow_ESCALATION_FLOW_AUTO:
+		return flows.EscalationFlowAuto
+	case pb.EscalationFlow_ESCALATION_FLOW_FANOUT:
+		return flows.EscalationFlowFanOut
+	case pb.EscalationFlow_ESCALATION_FLOW_GUIDED_EPIC:
+		return flows.EscalationFlowGuidedEpic
+	case pb.EscalationFlow_ESCALATION_FLOW_EPIC:
+		return flows.EscalationFlowEpic
+	default:
+		return flows.EscalationFlowUnspecified
+	}
+}
+
 func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 	var pbEvent pb.WSEvent
 	if err := protoUnmarshaler.Unmarshal(data, &pbEvent); err != nil {
@@ -19,9 +34,12 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 	case *pb.WSEvent_SubmitPrompt:
 		domainEvent.Type = "submit_prompt"
 		domainEvent.SubmitPrompt = &SubmitPrompt{
-			Text:    payload.SubmitPrompt.Text,
-			SpaceID: payload.SubmitPrompt.SpaceId,
-			ChatID:  payload.SubmitPrompt.ChatId,
+			Text:              payload.SubmitPrompt.Text,
+			SpaceID:           payload.SubmitPrompt.SpaceId,
+			ChatID:            payload.SubmitPrompt.ChatId,
+			FlowOverride:      mapInboundEscalationFlow(payload.SubmitPrompt.FlowOverride),
+			RoleOverride:      payload.SubmitPrompt.RoleOverride,
+			AdditionalContext: payload.SubmitPrompt.AdditionalContext,
 		}
 	case *pb.WSEvent_SelectStrategy:
 		domainEvent.Type = "select_strategy"

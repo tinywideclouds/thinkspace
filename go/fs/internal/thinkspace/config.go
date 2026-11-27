@@ -31,8 +31,10 @@ type BundleSettings struct {
 
 // SpaceSettings stores user workflow and UI preferences for a physical ThinkSpace.
 type SpaceSettings struct {
-	ReviewPolicy       ReviewPolicySettings `json:"review_policy"`
-	WorkerReviewPolicy ReviewPolicySettings `json:"worker_review_policy"`
-	Bundle             BundleSettings       `json:"bundle,omitempty"`
-	AllowAgentEpic     bool                 `json:"allow_agent_epic"`
+	ReviewPolicy              ReviewPolicySettings `json:"review_policy"`
+	WorkerReviewPolicy        ReviewPolicySettings `json:"worker_review_policy"`
+	Bundle                    BundleSettings       `json:"bundle,omitempty"`
+	AllowGuidedEpic           bool                 `json:"allow_guided_epic"`
+	AllowAgenticEpic          bool                 `json:"allow_agentic_epic"`
+	GuidedAutoContinueSeconds int                  `json:"guided_auto_continue_seconds"`
 }

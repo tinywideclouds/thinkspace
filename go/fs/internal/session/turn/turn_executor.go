@@ -365,7 +365,13 @@ func (e *TurnExecutor) Execute(
 				if dispatchSig, ok := tr.Signal.(*signals.SignalDispatchFlow); ok {
 					dispatchTags = dispatchSig.Tags
 					if mergedDispatch == nil {
-						mergedDispatch = &signals.SignalDispatchFlow{}
+						mergedDispatch = &signals.SignalDispatchFlow{
+							FlowName:   dispatchSig.FlowName,
+							Goal:       dispatchSig.Goal,
+							Invariants: dispatchSig.Invariants,
+						}
+					} else if mergedDispatch.FlowName == "" && dispatchSig.FlowName != "" {
+						mergedDispatch.FlowName = dispatchSig.FlowName
 					}
 					if dispatchSig.Intention != "" {
 						if mergedDispatch.Intention == "" {
@@ -376,7 +382,9 @@ func (e *TurnExecutor) Execute(
 					}
 					mergedDispatch.Tags = mergeUniqueTags(mergedDispatch.Tags, dispatchSig.Tags)
 					for _, task := range dispatchSig.Tasks {
-						task.AgentID = fmt.Sprintf("agent-%d", len(mergedDispatch.Tasks)+1)
+						if dispatchSig.FlowName == "" {
+							task.AgentID = fmt.Sprintf("agent-%d", len(mergedDispatch.Tasks)+1)
+						}
 						mergedDispatch.Tasks = append(mergedDispatch.Tasks, task)
 					}
 					yieldedSignal = mergedDispatch
@@ -427,9 +435,17 @@ func (e *TurnExecutor) Execute(
 		}
 
 		if yieldedSignal != nil {
-			if mergedDispatch != nil && len(mergedDispatch.Tags) > 0 && anticipateResponse && parentID != uuid.Nil() {
-				if tagErr := e.applyNodeTags(ctx, address, parentID, mergedDispatch.Tags, sink); tagErr != nil && e.logger != nil {
-					e.logger.WarnContext(ctx, "failed applying assigned tags to catalyst prompt", "error", tagErr)
+			if anticipateResponse && parentID != uuid.Nil() {
+				var catalystTags []string
+				if mergedDispatch != nil {
+					catalystTags = mergedDispatch.Tags
+				} else if escSig, ok := yieldedSignal.(*signals.SignalEscalate); ok {
+					catalystTags = escSig.Tags
+				}
+				if len(catalystTags) > 0 {
+					if tagErr := e.applyNodeTags(ctx, address, parentID, catalystTags, sink); tagErr != nil && e.logger != nil {
+						e.logger.WarnContext(ctx, "failed applying assigned tags to catalyst prompt", "error", tagErr)
+					}
 				}
 			}
 			return yieldedSignal, nil

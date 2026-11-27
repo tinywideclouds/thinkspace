@@ -237,7 +237,15 @@ func (c *RecipeCompiler) SimulateAsNow(
 		}
 	}
 
-	if recipe.Role != "" && recipe.Role != "manager" {
+	if recipe.Role == "chat" {
+		nowBundle.Rules.Persona = formatPersona(
+			c.logger,
+			space.Config().RoleSystemPrompt("chat"),
+			effectiveReg.AvailableThinkStatesSummary(),
+			thinkStateName,
+		)
+		nowBundle.Rules.FormattingConstraints = ""
+	} else if recipe.Role != "" && recipe.Role != "manager" {
 		nowBundle.Rules.Persona = space.Config().RoleSystemPrompt(recipe.Role)
 		nowBundle.Rules.FormattingConstraints = ""
 	}

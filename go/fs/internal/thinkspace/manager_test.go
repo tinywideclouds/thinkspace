@@ -235,6 +235,16 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 	if settings.WorkerReviewPolicy.MinTokens != 200 {
 		t.Errorf("Expected default WorkerReviewPolicy.MinTokens to be 200, got %d", settings.WorkerReviewPolicy.MinTokens)
 	}
+	if !settings.AllowGuidedEpic {
+		t.Errorf("Expected default AllowGuidedEpic to be true")
+	}
+	if settings.AllowAgenticEpic {
+		t.Errorf("Expected default AllowAgenticEpic to be false")
+	}
+	if settings.GuidedAutoContinueSeconds != thinkspace.DefaultGuidedAutoContinueSeconds {
+		t.Errorf("Expected default GuidedAutoContinueSeconds to be %d (5 minutes), got %d",
+			thinkspace.DefaultGuidedAutoContinueSeconds, settings.GuidedAutoContinueSeconds)
+	}
 
 	err = manager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ReviewPolicy.Active = false
@@ -243,6 +253,8 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 		s.WorkerReviewPolicy.Active = true
 		s.WorkerReviewPolicy.MinTokens = 50
 		s.WorkerReviewPolicy.IncludePersona = true
+		s.AllowAgenticEpic = true
+		s.GuidedAutoContinueSeconds = 120
 	})
 	if err != nil {
 		t.Fatalf("UpdateSpaceSettings failed: %v", err)
@@ -263,6 +275,9 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 	}
 	if !updated.WorkerReviewPolicy.Active || updated.WorkerReviewPolicy.MinTokens != 50 || !updated.WorkerReviewPolicy.IncludePersona {
 		t.Errorf("Expected independent WorkerReviewPolicy update, got %+v", updated.WorkerReviewPolicy)
+	}
+	if !updated.AllowAgenticEpic || updated.GuidedAutoContinueSeconds != 120 {
+		t.Errorf("Expected AllowAgenticEpic=true and GuidedAutoContinueSeconds=120, got %+v", updated)
 	}
 }
 

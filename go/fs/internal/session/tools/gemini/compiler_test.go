@@ -109,3 +109,56 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 		t.Errorf("YAML config failed to override CreateDigest description")
 	}
 }
+
+func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testing.T) {
+	cfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Chat: thinkstate.ChatConfig{
+				Tools: thinkstate.ToolsConfig{
+					EscalateToArchitect: thinkstate.ToolEscalateConfig{
+						Description: "Custom Escalate",
+					},
+				},
+			},
+			Manager: thinkstate.ManagerConfig{
+				Tools: thinkstate.ToolsConfig{
+					ProposeGuidedEpic: thinkstate.ToolProposeEpicConfig{
+						Description: "Custom Guided Epic",
+					},
+				},
+			},
+		},
+	}
+
+	// 1. Chat registry only includes transition, escalate, and query_lens (no propose_* tools)
+	chatReg := tools.NewRegistry()
+	chatReg.Register(tools.NewTransitionThinkStateTool([]string{"golang"}))
+	chatReg.Register(tools.NewEscalateToArchitectTool())
+	chatReg.Register(tools.NewQueryLensTool(nil))
+
+	chatCompiled := gemini.CompileRegistryTools(chatReg, cfg)
+	if len(chatCompiled) != 1 || len(chatCompiled[0].FunctionDeclarations) != 3 {
+		t.Fatalf("expected 3 chat declarations, got %+v", chatCompiled)
+	}
+	var chatNames []string
+	for _, d := range chatCompiled[0].FunctionDeclarations {
+		chatNames = append(chatNames, d.Name)
+	}
+	if !slices.Contains(chatNames, "escalate_to_architect") || slices.Contains(chatNames, "propose_change") {
+		t.Errorf("unexpected chat tool names: %v", chatNames)
+	}
+
+	// 2. Manager registry includes propose_guided_epic without autonomous propose_epic
+	mgrReg := tools.NewRegistry()
+	mgrReg.Register(tools.NewProposeChangeTool())
+	mgrReg.Register(tools.NewProposeGuidedEpicTool())
+
+	mgrCompiled := gemini.CompileRegistryTools(mgrReg, cfg)
+	if len(mgrCompiled) != 1 || len(mgrCompiled[0].FunctionDeclarations) != 2 {
+		t.Fatalf("expected 2 manager declarations, got %+v", mgrCompiled)
+	}
+	if mgrCompiled[0].FunctionDeclarations[1].Name != "propose_guided_epic" ||
+		mgrCompiled[0].FunctionDeclarations[1].Description != "Custom Guided Epic" {
+		t.Errorf("unexpected propose_guided_epic declaration: %+v", mgrCompiled[0].FunctionDeclarations[1])
+	}
+}

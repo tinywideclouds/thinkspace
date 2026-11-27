@@ -21,6 +21,9 @@ func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 	if configuration.Timeouts.VerifySeconds != 15 {
 		t.Errorf("Expected VerifyTimeoutSeconds default to be 15, got %d", configuration.Timeouts.VerifySeconds)
 	}
+	if configuration.HasChatRole() {
+		t.Errorf("Expected empty Config.HasChatRole() to remain false after ApplyDefaults()")
+	}
 }
 
 func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
@@ -49,10 +52,25 @@ func TestThinkSpaceConfig_SystemPromptsAndNamedRoles(t *testing.T) {
 	rawYAML := `
 name: golang
 system_prompt: "Base rules."
+shortcuts:
+  - id: "audit_tests"
+    label: "Review Tests"
+    role: "manager"
+    flow: "guided_epic"
+    prompt: "Audit and improve test coverage across packages."
 roles:
-  manager:
+  chat:
     model: "gemini-3.8-flash"
+    system_prompt: "You are the fast thinking partner."
+    tools:
+      escalate_to_architect:
+        description: "Escalate when ready to plan."
+  manager:
+    model: "gemini-4-carbon"
     system_prompt: "You are the manager."
+    tools:
+      query_lens:
+        description: "Shared lens query"
   worker:
     model: "gemini-4-hydrogen"
     system_prompt: "You are the worker."
@@ -68,6 +86,22 @@ roles:
 	}
 	cfg.ApplyDefaults()
 
+	if !cfg.HasChatRole() {
+		t.Fatalf("expected HasChatRole() to be true")
+	}
+	if got := cfg.RoleModel("chat"); got != "gemini-3.8-flash" {
+		t.Errorf("expected chat model 'gemini-3.8-flash', got %q", got)
+	}
+	if got := cfg.RoleSystemPrompt("chat"); got != "Base rules.\n\nYou are the fast thinking partner." {
+		t.Errorf("unexpected chat prompt: %q", got)
+	}
+	if got := cfg.EffectiveQueryLensTools("chat").Description; got != "Shared lens query" {
+		t.Errorf("expected chat role to inherit manager query_lens description when omitted, got %q", got)
+	}
+	if len(cfg.Shortcuts) != 1 || cfg.Shortcuts[0].ID != "audit_tests" || cfg.Shortcuts[0].Flow != "guided_epic" {
+		t.Errorf("unexpected shortcuts parsed: %+v", cfg.Shortcuts)
+	}
+
 	if got := cfg.RoleSystemPrompt("manager"); got != "Base rules.\n\nYou are the manager." {
 		t.Errorf("unexpected manager prompt: %q", got)
 	}
@@ -80,9 +114,8 @@ roles:
 	if got := cfg.RoleModel("planner"); got != "gemini-4-hydrogen" {
 		t.Errorf("expected planner model 'gemini-4-hydrogen', got %q", got)
 	}
-	// critic omitted explicit model so ApplyDefaults inherits Roles.Manager.Model
-	if got := cfg.RoleModel("critic"); got != "gemini-3.8-flash" {
-		t.Errorf("expected critic to inherit manager model 'gemini-3.8-flash', got %q", got)
+	if got := cfg.RoleModel("critic"); got != "gemini-4-carbon" {
+		t.Errorf("expected critic to inherit manager model 'gemini-4-carbon', got %q", got)
 	}
 }
 
@@ -118,6 +151,8 @@ roles:
       propose_change:
         description: "Delegate prose drafting"
         intention_description: "Explain why drafting agents are being spawned"
+      propose_guided_epic:
+        description: "Launch a guided multi-document milestone plan"
 `
 	var cfg thinkstate.Config
 	if err := yaml.Unmarshal([]byte(rawYAML), &cfg); err != nil {
@@ -132,5 +167,8 @@ roles:
 	}
 	if cfg.Roles.Manager.Tools.ProposeChange.IntentionDescription != "Explain why drafting agents are being spawned" {
 		t.Errorf("unexpected IntentionDescription: %q", cfg.Roles.Manager.Tools.ProposeChange.IntentionDescription)
+	}
+	if cfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "Launch a guided multi-document milestone plan" {
+		t.Errorf("unexpected ProposeGuidedEpic.Description: %q", cfg.Roles.Manager.Tools.ProposeGuidedEpic.Description)
 	}
 }
