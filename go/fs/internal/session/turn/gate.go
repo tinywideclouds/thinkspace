@@ -104,27 +104,45 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			candidates = s.tracker.Candidates()
 		}
 
+		roster := buildCandidateReviewOptions(candidates, execCtx.State.AgentRecords)
+		var sel CandidateReviewSelection
+		if effectiveGatekeeper != nil && len(roster) > 0 {
+			sel = effectiveGatekeeper.ReviewCandidateRoster(
+				"Select a candidate branch to merge into the timeline, or reject all.",
+				roster,
+			)
+		}
+
+		chosenID := ""
+		if sel.Accepted && strings.TrimSpace(sel.SelectedBranch) != "" {
+			chosenID = normalizeCandidateID(sel.SelectedBranch)
+		}
+
 		acceptedCount := 0
+		userReason := strings.TrimSpace(sel.Reason)
 		for _, cand := range candidates {
-			accepted := false
-			var userReason string
-			if effectiveGatekeeper != nil {
-				accepted, userReason = effectiveGatekeeper.ReviewCandidate(cand.BranchRef())
-			}
-			if accepted {
+			candNorm := normalizeCandidateID(cand.ID)
+			isWinner := chosenID != "" && candNorm == chosenID
+			if isWinner {
 				acceptedCount++
-			}
-			reason := strings.TrimSpace(userReason)
-			if reason == "" {
-				if accepted {
-					reason = "Accepted by user"
-				} else {
-					reason = "Rejected via manual review"
+				reason := userReason
+				if reason == "" {
+					reason = "Accepted via roster review"
 				}
-			}
-			if s.tracker != nil {
-				if err := s.tracker.ResolveCandidate(ctx, cand.ID, accepted, reason); err != nil {
-					return flows.StepOutcome{}, fmt.Errorf("resolving candidate %s manually: %w", cand.ID, err)
+				if s.tracker != nil {
+					if err := s.tracker.ResolveCandidate(ctx, cand.ID, true, reason); err != nil {
+						return flows.StepOutcome{}, fmt.Errorf("resolving candidate %s manually: %w", cand.ID, err)
+					}
+				}
+			} else {
+				reason := "Rejected via roster review"
+				if !sel.Accepted && userReason != "" {
+					reason = userReason
+				}
+				if s.tracker != nil {
+					if err := s.tracker.ResolveCandidate(ctx, cand.ID, false, reason); err != nil {
+						return flows.StepOutcome{}, fmt.Errorf("rejecting candidate %s manually: %w", cand.ID, err)
+					}
 				}
 			}
 		}

@@ -1,0 +1,35 @@
+@if (hasActiveGate()) {
+  <section class="rounded-lg border-2 border-amber-400 bg-amber-50/40 p-3 shadow-sm flex flex-col gap-3">
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-200 text-amber-900">
+        ⚡ Action Required
+      </span>
+      <span class="text-[11px] text-amber-900 font-medium">
+        Resolve checkpoint to continue flow
+      </span>
+    </div>
+
+    @if (pendingTransition(); as trans) {
+      <llm-chat-transition-prompt
+        [targetDomain]="trans.targetThinkState"
+        [reasoning]="trans.reasoning"
+        (transitionDecided)="transitionDecided.emit($event)">
+      </llm-chat-transition-prompt>
+    }
+
+    @if (pendingStrategy()) {
+      <llm-chat-strategy-prompt
+        [hasVerificationFailure]="hasVerificationFailure()"
+        (strategySelected)="strategySelected.emit($event)">
+      </llm-chat-strategy-prompt>
+    }
+
+    @if (pendingReview(); as rev) {
+      <llm-chat-review-prompt
+        [review]="rev"
+        (reviewDecided)="reviewDecided.emit($event)"
+        (fileClicked)="onRosterFileClicked($event)">
+      </llm-chat-review-prompt>
+    }
+  </section>
+}

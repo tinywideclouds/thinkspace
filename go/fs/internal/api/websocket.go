@@ -17,11 +17,6 @@ type strategySelection struct {
 	autoAccept bool
 }
 
-type reviewSelection struct {
-	accepted bool
-	reason   string
-}
-
 // ConnectionManager maintains the long-lived WebSocket connection and serializes outbound writes.
 type ConnectionManager struct {
 	ctx            context.Context
@@ -29,7 +24,7 @@ type ConnectionManager struct {
 	writeMu        sync.Mutex
 	logger         *slog.Logger
 	strategyChan   chan strategySelection
-	reviewChan     chan reviewSelection
+	reviewChan     chan turn.CandidateReviewSelection
 	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
 	chunkChan      chan<- thinkspace.NodeChunk
@@ -44,7 +39,7 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan c
 		conn:           conn,
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan reviewSelection, 1),
+		reviewChan:     make(chan turn.CandidateReviewSelection, 1),
 		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 		chunkChan:      chunkChan,
@@ -136,11 +131,23 @@ func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
 	}
 }
 
-func (cm *ConnectionManager) ReviewCandidate(branch string) (bool, string) {
-	data, err := MarshalRequestReview(branch)
+func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	apiOpts := make([]CandidateReviewOption, 0, len(options))
+	for _, o := range options {
+		apiOpts = append(apiOpts, CandidateReviewOption{
+			CandidateID:       o.CandidateID,
+			BranchRef:         o.BranchRef,
+			AgentID:           o.AgentID,
+			Passed:            o.Passed,
+			IsSynthesis:       o.IsSynthesis,
+			VerificationTrace: o.VerificationTrace,
+			Files:             o.Files,
+		})
+	}
+	data, err := MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
-		cm.logger.ErrorContext(cm.ctx, "failed marshaling request review", "error", err)
-		return false, "Failed to marshal review request"
+		cm.logger.ErrorContext(cm.ctx, "failed marshaling request review roster", "error", err)
+		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
 	}
 	select {
 	case <-cm.reviewChan:
@@ -150,9 +157,9 @@ func (cm *ConnectionManager) ReviewCandidate(branch string) (bool, string) {
 
 	select {
 	case sel := <-cm.reviewChan:
-		return sel.accepted, sel.reason
+		return sel
 	case <-cm.ctx.Done():
-		return false, "Client disconnected during review"
+		return turn.CandidateReviewSelection{Accepted: false, Reason: "Client disconnected during review"}
 	}
 }
 
@@ -165,9 +172,9 @@ func (cm *ConnectionManager) PushStrategy(strategy flows.FlowStrategy, autoAccep
 	}
 }
 
-func (cm *ConnectionManager) PushReviewDecision(accepted bool, reason string) {
+func (cm *ConnectionManager) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
 	select {
-	case cm.reviewChan <- reviewSelection{accepted: accepted, reason: reason}:
+	case cm.reviewChan <- turn.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
 	case <-cm.ctx.Done():
 	default:
 		cm.logger.WarnContext(cm.ctx, "dropped unsolicited review decision")

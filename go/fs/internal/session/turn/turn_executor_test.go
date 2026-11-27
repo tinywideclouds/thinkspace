@@ -112,10 +112,18 @@ func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node think
 	ui.streamedNodes = append(ui.streamedNodes, node)
 }
 func (ui *teTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *teTestUI) ChooseNextStep() (flows.FlowStrategy, bool)                       { return flows.StrategyManual, false }
-func (ui *teTestUI) ReviewCandidate(branch string) (bool, string)                     { return true, "" }
+func (ui *teTestUI) ChooseNextStep() (flows.FlowStrategy, bool) {
+	return flows.StrategyManual, false
+}
+func (ui *teTestUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	var branch string
+	if len(options) > 0 {
+		branch = options[0].BranchRef
+	}
+	return turn.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
+}
 func (ui *teTestUI) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
-	return turn.ContextApprovalDecision{}
+	return turn.ContextApprovalDecision{Approved: true}
 }
 func (ui *teTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 

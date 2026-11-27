@@ -3,12 +3,14 @@ import { signal, WritableSignal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
+import { CandidateReviewRequest, DelegationStrategy } from '@org/llm-core-facade';
 import { FlowGraphManagerComponent } from './flow-graph-manager.component';
 import {
   CachedCandidateDiff,
   CachedFilePreview,
   ChatConnectionService,
   ChatItem,
+  CognitiveStore,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchFilePreview,
@@ -23,8 +25,17 @@ describe('FlowGraphManagerComponent', () => {
   let fixture: ComponentFixture<FlowGraphManagerComponent>;
   let nodesSignal: WritableSignal<ChatItemMap>;
   let projectionsSignal: WritableSignal<ProjectionMap>;
+  let pendingStrategySignal: WritableSignal<boolean>;
+  let pendingReviewSignal: WritableSignal<CandidateReviewRequest | null>;
+  let pendingTransitionSignal: WritableSignal<{
+    targetThinkState: string;
+    reasoning: string;
+  } | null>;
   let materializeDiffSpy: Mock;
   let inspectFileSpy: Mock;
+  let selectStrategySpy: Mock;
+  let submitReviewSpy: Mock;
+  let submitTransitionSpy: Mock;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
   beforeEach(async () => {
@@ -35,6 +46,9 @@ describe('FlowGraphManagerComponent', () => {
 
     nodesSignal = signal(new Map<string, ChatItem>());
     projectionsSignal = signal(new Map<string, string[]>());
+    pendingStrategySignal = signal<boolean>(false);
+    pendingReviewSignal = signal<CandidateReviewRequest | null>(null);
+    pendingTransitionSignal = signal<{ targetThinkState: string; reasoning: string } | null>(null);
     cachedPreviews = new Map<string, WorkbenchFilePreview>();
 
     materializeDiffSpy = vi.fn().mockResolvedValue([]);
@@ -51,6 +65,9 @@ describe('FlowGraphManagerComponent', () => {
       cachedPreviews.set(`${ref}:${path}`, preview);
       return preview;
     });
+    selectStrategySpy = vi.fn();
+    submitReviewSpy = vi.fn();
+    submitTransitionSpy = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [FlowGraphManagerComponent],
@@ -85,9 +102,20 @@ describe('FlowGraphManagerComponent', () => {
           },
         },
         {
+          provide: CognitiveStore,
+          useValue: {
+            pendingStrategy: pendingStrategySignal,
+            pendingReview: pendingReviewSignal,
+            pendingTransition: pendingTransitionSignal,
+          },
+        },
+        {
           provide: ChatConnectionService,
           useValue: {
             loadSubGraph: vi.fn(),
+            selectStrategy: selectStrategySpy,
+            submitReview: submitReviewSpy,
+            submitTransitionDecision: submitTransitionSpy,
           },
         },
         {
@@ -147,7 +175,6 @@ describe('FlowGraphManagerComponent', () => {
     expect(materializeDiffSpy).toHaveBeenCalledWith('cand-1', 'main');
     expect(inspectFileSpy).not.toHaveBeenCalled();
 
-    // Clicking a modified candidate file fetches both target ref AND pre-candidate parent ref (~1)
     await component.onInspectFile({
       path: 'src/server.go',
       status: 'modified',
@@ -203,8 +230,10 @@ describe('FlowGraphManagerComponent', () => {
     });
 
     const canvas = component.graphView()?.canvasRef();
-    expect(canvas).toBeTruthy();
-    const initialPanY = canvas!.panY();
+    if (!canvas) {
+      throw new Error('Expected graphView canvasRef to be initialized');
+    }
+    const initialPanY = canvas.panY();
 
     component.onLayoutChanged({
       nodes: [
@@ -254,11 +283,11 @@ describe('FlowGraphManagerComponent', () => {
       edges: [],
     });
 
-    expect(canvas!.panY()).toBeLessThan(initialPanY);
+    expect(canvas.panY()).toBeLessThan(initialPanY);
 
     component.followBehavior.set('zoom-to-show');
     TestBed.flushEffects();
-    expect(canvas!.zoom()).toBeLessThanOrEqual(1);
+    expect(canvas.zoom()).toBeLessThanOrEqual(1);
 
     component.onUserViewportMoved();
     expect(component.followMode()).toBe('manual');
@@ -286,5 +315,79 @@ describe('FlowGraphManagerComponent', () => {
     component.jumpToLatestNodes();
     expect(component.followMode()).toBe('auto');
     expect(component.hasUnseenNewNodes()).toBe(false);
+  });
+
+  it('auto-selects action-required gate nodes in Auto follow mode and submits choices directly from the inspector', async () => {
+    const strategyGateNode: ChatItem = {
+      id: 'gate-strategy-1',
+      type: 'system',
+      timestamp: Temporal.Instant.from('2026-10-23T12:00:05Z'),
+      tombstoned: false,
+      content: 'Awaiting delegation strategy selection...',
+    };
+
+    nodesSignal.set(new Map([[strategyGateNode.id, strategyGateNode]]));
+    projectionsSignal.set(new Map([['golang:chat-1:flow-1', [strategyGateNode.id]]]));
+    component.onLayoutChanged({
+      nodes: [{ id: strategyGateNode.id, x: 0, y: 200, data: strategyGateNode }],
+      edges: [],
+    });
+
+    pendingStrategySignal.set(true);
+    TestBed.flushEffects();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(component.selectedNodeId()).toBe('gate-strategy-1');
+    expect(component.actionRequiredNodeIds().has('gate-strategy-1')).toBe(true);
+
+    const inspectorEl = fixture.nativeElement.querySelector('llm-node-inspector') as HTMLElement;
+    expect(inspectorEl).toBeTruthy();
+
+    const refineBtn = Array.from(inspectorEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Auto-Refine')
+    );
+    if (!refineBtn) {
+      throw new Error('Expected Auto-Refine button in inspector gate panel');
+    }
+    refineBtn.click();
+
+    expect(selectStrategySpy).toHaveBeenCalledWith({
+      strategy: DelegationStrategy.REFINE,
+      autoAccept: false,
+    });
+
+    // Candidate roster review decision from inside the inspector
+    pendingStrategySignal.set(false);
+    pendingReviewSignal.set({
+      branch: 'candidate/cand-1',
+      prompt: 'Choose winner',
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          branchRef: 'candidate/cand-1',
+          agentId: 'agent-1',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [],
+        },
+      ],
+    });
+    fixture.detectChanges();
+
+    const mergeBtn = Array.from(inspectorEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Merge Selected')
+    );
+    if (!mergeBtn) {
+      throw new Error('Expected Merge Selected button in inspector gate panel');
+    }
+    mergeBtn.click();
+
+    expect(submitReviewSpy).toHaveBeenCalledWith({
+      selectedBranch: 'candidate/cand-1',
+      accepted: true,
+      reason: '',
+    });
   });
 });

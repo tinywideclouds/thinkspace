@@ -2,6 +2,8 @@ import { Injectable, signal } from '@angular/core';
 
 @Injectable({ providedIn: 'root' })
 export class MockThinkspaceStateService {
+  private chatSeq = 2;
+
   public activeSpaceId = signal<string | null>('project-alpha');
   public activeChatId = signal<string | null>('chat-1');
 
@@ -11,8 +13,16 @@ export class MockThinkspaceStateService {
   ]);
 
   public chats = signal([
-    { id: 'chat-1', name: 'Refactoring Timeline', createdAt: new Date().toISOString() },
-    { id: 'chat-2', name: 'Database Migration', createdAt: new Date().toISOString() },
+    {
+      id: 'chat-1',
+      name: 'Refactoring Timeline',
+      createdAt: Temporal.Now.instant().toString(),
+    },
+    {
+      id: 'chat-2',
+      name: 'Database Migration',
+      createdAt: Temporal.Now.instant().toString(),
+    },
   ]);
 
   public loadSpaces(): void {
@@ -25,10 +35,11 @@ export class MockThinkspaceStateService {
   }
 
   public async createChat(name: string): Promise<void> {
+    this.chatSeq += 1;
     const newChat = {
-      id: `chat-${Date.now()}`,
+      id: `chat-${this.chatSeq}`,
       name: name.trim() || 'New Mock Chat',
-      createdAt: new Date().toISOString(),
+      createdAt: Temporal.Now.instant().toString(),
     };
     this.chats.update((current) => [newChat, ...current]);
     this.activeChatId.set(newChat.id);

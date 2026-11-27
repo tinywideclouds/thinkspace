@@ -63,6 +63,10 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
 	flowID := uuid.NewV7()
 	flowAddr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-gate",
@@ -112,23 +116,37 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		}
 	})
 
-	t.Run("Candidate Review Gate Resolves Tracked Branches And Strips Diffs From FlowNode", func(t *testing.T) {
+	t.Run("Candidate Roster Review Selects Winner Rejects Rest And Strips Diffs From FlowNode", func(t *testing.T) {
 		tracker := turn.NewCandidateTracker(svc, parentAddr)
-		cand := flows.Candidate{ID: "cand-manual-1", AgentID: "agent-1"}
-		tracker.RegisterCandidate(cand)
+		cand1 := flows.Candidate{ID: "cand-manual-1", AgentID: "agent-1", Passed: true}
+		cand2 := flows.Candidate{ID: "cand-manual-2", AgentID: "agent-2", Passed: true}
+		tracker.RegisterCandidate(cand1)
+		tracker.RegisterCandidate(cand2)
 
-		spy := &spyGatekeeper{candidateAccept: true, candidateReason: "LGTM"}
+		spy := &spyGatekeeper{
+			selectedBranch:  "candidate/cand-manual-2",
+			candidateAccept: true,
+			candidateReason: "Prefer agent-2 approach",
+		}
 		step := turn.NewGateStep(flows.ActionManualReview, nil, tracker, diamond, nil, spy)
 
-		transientRecord := flows.AgentRecord{
+		transientRecord1 := flows.AgentRecord{
 			AgentID:     "agent-1",
 			CandidateID: "cand-manual-1",
+			Passed:      true,
+			Instruction: "Approach 1",
+			BaseRef:     "main",
+			TargetRef:   "candidate/cand-manual-1",
+		}
+		transientRecord2 := flows.AgentRecord{
+			AgentID:     "agent-2",
+			CandidateID: "cand-manual-2",
 			Passed:      true,
 			Instruction: "Implement manual feature",
 			RawPayload:  `{"patches":[{"file":"src/secret.go","code":"very large raw payload"}]}`,
 			StateDelta:  "diff --git a/src/secret.go b/src/secret.go\n+very large diff blob",
 			BaseRef:     "main",
-			TargetRef:   "candidate/cand-manual-1",
+			TargetRef:   "candidate/cand-manual-2",
 			Files: []workbench.FileChangeRef{
 				{Path: "src/secret.go", Status: "added", Additions: 10, Deletions: 0},
 			},
@@ -137,8 +155,8 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		out, err := step.Execute(ctx, &flows.ExecutionContext{
 			State: flows.FlowState{
 				LastJoinNodeID: uuid.NewV7(),
-				Candidates:     []flows.Candidate{cand},
-				AgentRecords:   []flows.AgentRecord{transientRecord},
+				Candidates:     []flows.Candidate{cand1, cand2},
+				AgentRecords:   []flows.AgentRecord{transientRecord1, transientRecord2},
 			},
 		}, flows.FlowDirective{
 			StepID: "review-step",
@@ -150,8 +168,14 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		if !out.Resolved {
 			t.Errorf("expected Resolved=true")
 		}
-		if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-manual-1" {
-			t.Errorf("expected cand-manual-1 to be accepted, got %v", versioner.accepted)
+		if len(spy.lastRoster) != 2 || spy.lastRoster[1].BranchRef != "candidate/cand-manual-2" {
+			t.Errorf("expected 2 options presented in roster, got %+v", spy.lastRoster)
+		}
+		if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-manual-2" {
+			t.Errorf("expected only cand-manual-2 to be accepted, got %v", versioner.accepted)
+		}
+		if _, rejected := versioner.rejected["cand-manual-1"]; !rejected {
+			t.Errorf("expected unchosen cand-manual-1 to be rejected, got %+v", versioner.rejected)
 		}
 
 		nodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
@@ -167,11 +191,11 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		if err := json.Unmarshal(nodes[0].MaterializedState, &persistedState); err != nil {
 			t.Fatalf("unmarshal MaterializedState failed: %v", err)
 		}
-		if len(persistedState.Agents) != 1 ||
-			persistedState.Agents[0].StateDelta != "" ||
-			persistedState.Agents[0].RawPayload != "" ||
-			persistedState.Agents[0].TargetRef != "candidate/cand-manual-1" ||
-			len(persistedState.Agents[0].Files) != 1 {
+		if len(persistedState.Agents) != 2 ||
+			persistedState.Agents[1].StateDelta != "" ||
+			persistedState.Agents[1].RawPayload != "" ||
+			persistedState.Agents[1].TargetRef != "candidate/cand-manual-2" ||
+			len(persistedState.Agents[1].Files) != 1 {
 			t.Errorf("expected lean pointer manifest on persisted AgentRecord, got %+v", persistedState.Agents)
 		}
 	})

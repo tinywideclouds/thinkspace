@@ -528,9 +528,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "review_decision":
 			if inbound.ReviewDecision != nil {
 				if activeBroker != nil {
-					activeBroker.PushReviewDecision(inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+					activeBroker.PushReviewDecision(inbound.ReviewDecision.Branch, inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
 				} else {
-					connectionManager.PushReviewDecision(inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+					connectionManager.PushReviewDecision(inbound.ReviewDecision.Branch, inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
 				}
 			}
 

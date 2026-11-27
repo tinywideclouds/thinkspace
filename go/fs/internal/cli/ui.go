@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -97,22 +98,47 @@ func (ui *TerminalUI) ChooseNextStep() (flows.FlowStrategy, bool) {
 	}
 }
 
-func (ui *TerminalUI) ReviewCandidate(branch string) (bool, string) {
-	fmt.Printf("\n🔍 [REVIEW] Candidate branch ready: %s\n", branch)
-	fmt.Print("Accept this candidate into the main timeline? [y/N]: ")
+func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	if len(options) == 0 {
+		return turn.CandidateReviewSelection{Accepted: false}
+	}
+
+	fmt.Printf("\n🔍 [ROSTER REVIEW] %s\n", prompt)
+	for i, opt := range options {
+		statusBadge := "❌ verify failed"
+		if opt.Passed {
+			statusBadge = "✅ verified"
+		}
+		roleBadge := opt.AgentID
+		if opt.IsSynthesis {
+			roleBadge = "synthesis"
+		}
+		fmt.Printf("  %d. %s [%s | %s | %d file(s)]\n", i+1, opt.BranchRef, roleBadge, statusBadge, len(opt.Files))
+	}
+	fmt.Println("  0. Reject all candidates")
+	fmt.Print("\nSelect candidate [0-", len(options), "] (default 0): ")
 
 	reader := ui.stdinReader()
 	input, ok := readLine(reader)
 	if !ok {
-		return false, ""
+		return turn.CandidateReviewSelection{Accepted: false}
 	}
-	lower := strings.ToLower(input)
-	accepted := lower == "y" || lower == "yes"
+
+	idx, err := strconv.Atoi(input)
+	if err != nil || idx < 1 || idx > len(options) {
+		fmt.Print("Optional rejection reason: ")
+		reason, _ := readLine(reader)
+		return turn.CandidateReviewSelection{Accepted: false, Reason: reason}
+	}
 
 	fmt.Print("Optional reason/comment: ")
 	reason, _ := readLine(reader)
 
-	return accepted, reason
+	return turn.CandidateReviewSelection{
+		SelectedBranch: options[idx-1].BranchRef,
+		Accepted:       true,
+		Reason:         reason,
+	}
 }
 
 func (ui *TerminalUI) GetChunkChannel() chan<- thinkspace.NodeChunk {

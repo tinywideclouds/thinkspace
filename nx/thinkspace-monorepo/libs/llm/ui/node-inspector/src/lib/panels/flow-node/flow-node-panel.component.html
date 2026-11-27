@@ -1,0 +1,77 @@
+<div class="flex flex-col gap-3">
+  @if (item().agents.length > 0) {
+    <div class="flex gap-1.5 overflow-x-auto pb-1">
+      @for (agent of item().agents; track agent.agentId) {
+        <button
+          type="button"
+          (click)="agentSelected.emit(agent.agentId)"
+          class="px-2.5 py-1 rounded text-xs font-bold border cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+          [ngClass]="activeAgent()?.agentId === agent.agentId
+            ? 'bg-blue-50 border-blue-400 text-blue-700'
+            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'">
+          <span>{{ agent.passed ? '✅' : '❌' }}</span>
+          <span>{{ agent.agentId }}</span>
+        </button>
+      }
+    </div>
+  }
+
+  @if (item().error) {
+    <section class="bg-amber-50/70 border border-amber-200 rounded-lg p-3 shadow-sm flex flex-col gap-1.5">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800 m-0">
+        Flow Diagnostics
+      </h3>
+      <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ item().error }}</pre>
+    </section>
+  }
+
+  @if (activeAgent(); as agent) {
+    <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+      <div>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">
+          Instruction
+        </h3>
+        <div class="bg-gray-50 p-2.5 rounded border border-gray-200 text-xs text-gray-800 whitespace-pre-wrap">
+          {{ agent.instruction }}
+        </div>
+      </div>
+
+      @if (structuredSteps().length > 0) {
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">
+            Verification Steps
+          </h3>
+          <div class="flex flex-col gap-2">
+            @for (step of structuredSteps(); track $index) {
+              <div class="rounded border border-gray-200 overflow-hidden text-xs">
+                <div class="px-2.5 py-1.5 bg-gray-50 flex items-center justify-between gap-2">
+                  <span class="font-mono font-semibold text-gray-800 truncate">{{ step.command }}</span>
+                  <span
+                    class="text-[10px] font-bold px-1.5 py-0.5 rounded"
+                    [ngClass]="step.status === 'SUCCESS'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-red-100 text-red-800'">
+                    {{ step.status }}
+                  </span>
+                </div>
+                @if (step.output) {
+                  <pre class="m-0 p-2 bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ step.output }}</pre>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      } @else if (agent.verificationTrace) {
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">
+            Verification Trace
+          </h3>
+          @if (traceSummary(); as summary) {
+            <div class="text-xs text-gray-700 font-medium mb-1.5">{{ summary }}</div>
+          }
+          <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-xs overflow-x-auto whitespace-pre-wrap">{{ agent.verificationTrace }}</pre>
+        </div>
+      }
+    </section>
+  }
+</div>

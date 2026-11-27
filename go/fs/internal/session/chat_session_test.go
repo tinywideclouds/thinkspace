@@ -91,8 +91,14 @@ func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node think
 func (ui *csTestUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
 	return turn.ContextApprovalDecision{Approved: ui.reviewApproved}
 }
-func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool)   { return flows.StrategyManual, true }
-func (ui *csTestUI) ReviewCandidate(branch string) (bool, string) { return true, "" }
+func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyManual, true }
+func (ui *csTestUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	var branch string
+	if len(options) > 0 {
+		branch = options[0].BranchRef
+	}
+	return turn.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
+}
 func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
 	return true
 }

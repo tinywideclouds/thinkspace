@@ -11,6 +11,7 @@ import {
 } from '@org/llm-core-protos';
 import {
   AppEvent,
+  CandidateReviewOption,
   ContextStage,
   DelegationStrategy,
   DigestMeta,
@@ -234,8 +235,45 @@ export class LlmFacade {
       case 'requestStrategy':
         return { type: 'request_strategy', active: protocolBufferEvent.payload.value.active };
 
-      case 'requestReview':
-        return { type: 'request_review', branch: protocolBufferEvent.payload.value.branch };
+      case 'requestReview': {
+        const val = protocolBufferEvent.payload.value;
+        const mappedCandidates: CandidateReviewOption[] = (val.candidates || []).map((c) => ({
+          candidateId: c.candidateId,
+          branchRef: c.branchRef || (c.candidateId ? `candidate/${c.candidateId}` : ''),
+          agentId: c.agentId || '',
+          passed: Boolean(c.passed),
+          isSynthesis: Boolean(c.isSynthesis),
+          verificationTrace: c.verificationTrace || '',
+          files: this.mapFileChangeSummaries(c.files),
+        }));
+
+        const primaryBranch =
+          val.branch || (mappedCandidates.length > 0 ? mappedCandidates[0].branchRef : '');
+
+        const fallbackCandidates: CandidateReviewOption[] =
+          mappedCandidates.length > 0
+            ? mappedCandidates
+            : primaryBranch
+              ? [
+                  {
+                    candidateId: primaryBranch.replace(/^candidate\//, ''),
+                    branchRef: primaryBranch,
+                    agentId: primaryBranch.includes('synthesis') ? 'synthesis' : 'candidate',
+                    passed: true,
+                    isSynthesis: primaryBranch.includes('synthesis'),
+                    verificationTrace: '',
+                    files: [],
+                  },
+                ]
+              : [];
+
+        return {
+          type: 'request_review',
+          branch: primaryBranch,
+          prompt: val.prompt || 'Select a candidate branch to merge into the timeline, or reject all.',
+          candidates: fallbackCandidates,
+        };
+      }
 
       case 'requestTransition':
         return {

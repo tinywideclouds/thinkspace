@@ -201,26 +201,27 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for transition channel to unblock")
 	}
 
-	type revRes struct {
-		accepted bool
-		reason   string
-	}
-	reviewDone := make(chan revRes)
+	reviewDone := make(chan turn.CandidateReviewSelection)
 	go func() {
-		acc, rsn := ui.ReviewCandidate("candidate/cand-1")
-		reviewDone <- revRes{accepted: acc, reason: rsn}
+		reviewDone <- ui.ReviewCandidateRoster("Pick winner", []turn.CandidateReviewOption{
+			{CandidateID: "cand-1", BranchRef: "candidate/cand-1", AgentID: "agent-1", Passed: true},
+			{CandidateID: "cand-2", BranchRef: "candidate/cand-2", AgentID: "agent-2", Passed: false},
+		})
 	}()
 
 	_, data, err = conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("failed to read review request: %v", err)
 	}
-	connectionManager.PushReviewDecision(true, "ship it")
+	if !strings.Contains(string(data), "candidate/cand-2") {
+		t.Errorf("expected outbound requestReview JSON to include full candidate roster, got: %s", string(data))
+	}
+	connectionManager.PushReviewDecision("candidate/cand-2", true, "ship cand-2")
 
 	select {
-	case res := <-reviewDone:
-		if !res.accepted || res.reason != "ship it" {
-			t.Errorf("unexpected review result: %+v", res)
+	case sel := <-reviewDone:
+		if !sel.Accepted || sel.SelectedBranch != "candidate/cand-2" || sel.Reason != "ship cand-2" {
+			t.Errorf("unexpected roster review selection: %+v", sel)
 		}
 	case <-time.After(1 * time.Second):
 		t.Fatal("timed out waiting for review channel to unblock")
@@ -259,8 +260,8 @@ func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 		if approved := cm.ConfirmTransition("golang", "test"); approved {
 			t.Errorf("expected false on cancelled ConfirmTransition")
 		}
-		if acc, _ := cm.ReviewCandidate("candidate/x"); acc {
-			t.Errorf("expected false on cancelled ReviewCandidate")
+		if sel := cm.ReviewCandidateRoster("Pick", []turn.CandidateReviewOption{{CandidateID: "x", BranchRef: "candidate/x"}}); sel.Accepted {
+			t.Errorf("expected Accepted=false on cancelled ReviewCandidateRoster")
 		}
 		if dec := cm.ReviewContext(turn.TurnContext{}); dec.Approved {
 			t.Errorf("expected false on cancelled ReviewContext")
@@ -314,14 +315,11 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 	}
 	<-attached
 
-	type reviewOutcome struct {
-		accepted bool
-		reason   string
-	}
-	outcomeCh := make(chan reviewOutcome, 1)
+	outcomeCh := make(chan turn.CandidateReviewSelection, 1)
 	go func() {
-		acc, rsn := broker.ReviewCandidate("candidate/cand-reconnect")
-		outcomeCh <- reviewOutcome{accepted: acc, reason: rsn}
+		outcomeCh <- broker.ReviewCandidateRoster("Pick candidate", []turn.CandidateReviewOption{
+			{CandidateID: "cand-reconnect", BranchRef: "candidate/cand-reconnect", Passed: true},
+		})
 	}()
 
 	_, firstMsg, err := conn1.Read(ctx)
@@ -349,11 +347,11 @@ func TestChatBroker_SurvivesDisconnectAndReplaysPendingPrompt(t *testing.T) {
 		t.Fatalf("expected conn2 to receive replayed candidate review request, got: %s", string(replayedMsg))
 	}
 
-	broker.PushReviewDecision(true, "approved after refresh")
+	broker.PushReviewDecision("candidate/cand-reconnect", true, "approved after refresh")
 
 	select {
 	case out := <-outcomeCh:
-		if !out.accepted || out.reason != "approved after refresh" {
+		if !out.Accepted || out.SelectedBranch != "candidate/cand-reconnect" || out.Reason != "approved after refresh" {
 			t.Errorf("unexpected review outcome after reconnect: %+v", out)
 		}
 	case <-time.After(1 * time.Second):

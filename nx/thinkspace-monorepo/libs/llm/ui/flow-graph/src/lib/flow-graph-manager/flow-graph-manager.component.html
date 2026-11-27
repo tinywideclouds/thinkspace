@@ -1,105 +1,149 @@
-<div class="w-full h-full flex overflow-hidden bg-gray-50">
-  <!-- Left-Docked Node Inspector (~1/3 width, stays visible while switching files/recipes) -->
-  @if (selectedNode()) {
-    <llm-node-inspector
-      class="w-1/3 min-w-[340px] max-w-[460px] h-full shrink-0 z-30"
-      [node]="selectedNode()"
-      [contextItems]="subgraphNodes()"
-      [diffLookup]="diffLookup()"
-      [activeFilePath]="openedFileRequest()?.path ?? null"
-      [isLoadingFiles]="isHydratingSelectedNode()"
-      (inspectorClosed)="closeInspector()"
-      (requestFileInspect)="onInspectFile($event)"
-      (requestContextInspect)="onInspectRecipe($event)">
-    </llm-node-inspector>
+<div class="w-full h-full flex relative overflow-hidden bg-gray-50">
+
+  <!-- Left-Docked Multifunction Node Inspector -->
+  @if (selectedNode(); as inspected) {
+    <div class="w-96 max-w-[42%] h-full shrink-0 z-20 shadow-lg relative">
+      <llm-node-inspector
+        class="w-full h-full block"
+        [node]="inspected"
+        [contextItems]="subgraphNodes()"
+        [diffLookup]="diffLookup()"
+        [activeFilePath]="openedFileRequest()?.path ?? null"
+        [isLoadingFiles]="isHydratingSelectedNode()"
+        [pendingStrategy]="pendingStrategy()"
+        [pendingReview]="pendingReview()"
+        [pendingTransition]="pendingTransition()"
+        (inspectorClosed)="closeInspector()"
+        (requestFileInspect)="onInspectFile($event)"
+        (requestContextInspect)="onInspectRecipe($event)"
+        (strategySelected)="onStrategySelected($event)"
+        (reviewDecided)="onReviewDecided($event)"
+        (transitionDecided)="onTransitionDecided($event)">
+      </llm-node-inspector>
+    </div>
   }
 
-  <!-- Navigator Graph Pane (Right) -->
-  <div #viewportContainer class="flex-1 min-w-0 h-full relative overflow-hidden bg-gray-50">
-    <!-- Viewport Follow Controls -->
-    <div class="absolute top-3 left-3 z-20 flex items-center gap-2 bg-white/95 backdrop-blur border border-gray-200 rounded-lg px-3 py-1.5 shadow-sm text-xs">
-      <span class="font-bold uppercase tracking-wider text-[10px] text-gray-500">Follow</span>
+  <!-- Graph Canvas & Viewport Controls -->
+  <div #viewportContainer class="flex-1 h-full relative overflow-hidden">
+    <!-- Top-Right Follow Controls -->
+    <div class="absolute top-3 right-3 z-20 flex items-center gap-2 bg-white/95 backdrop-blur px-2.5 py-1.5 rounded-lg border border-gray-200 shadow-sm text-xs font-sans">
+      <span class="font-bold text-gray-500 uppercase tracking-wider text-[10px]">Follow</span>
+
       <button
         type="button"
-        (click)="setFollowMode(followMode() === 'auto' ? 'manual' : 'auto')"
-        class="px-2 py-0.5 rounded font-bold border cursor-pointer"
+        (click)="setFollowMode('auto')"
+        class="px-2 py-0.5 rounded font-semibold cursor-pointer border"
         [ngClass]="followMode() === 'auto'
-          ? 'bg-blue-50 text-blue-700 border-blue-200'
-          : 'bg-amber-50 text-amber-800 border-amber-200'">
-        {{ followMode() === 'auto' ? 'Auto' : 'Manual' }}
+          ? 'bg-blue-600 text-white border-blue-600'
+          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+        Auto
       </button>
-
-      <div class="w-px h-4 bg-gray-200"></div>
 
       <button
         type="button"
-        (click)="followBehavior.set('pan')"
-        class="px-2 py-0.5 rounded font-semibold border cursor-pointer"
-        [ngClass]="followBehavior() === 'pan' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'">
-        Pan
+        (click)="setFollowMode('manual')"
+        class="px-2 py-0.5 rounded font-semibold cursor-pointer border"
+        [ngClass]="followMode() === 'manual'
+          ? 'bg-gray-800 text-white border-gray-800'
+          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+        Manual
       </button>
+
+      <div class="h-3.5 w-px bg-gray-200"></div>
+
       <button
         type="button"
-        (click)="followBehavior.set('zoom-to-show')"
-        class="px-2 py-0.5 rounded font-semibold border cursor-pointer"
-        [ngClass]="followBehavior() === 'zoom-to-show' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'">
-        Zoom to Show
+        (click)="followBehavior.set(followBehavior() === 'pan' ? 'zoom-to-show' : 'pan')"
+        class="px-2 py-0.5 rounded font-semibold cursor-pointer border bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+        title="Toggle between Pan-to-Latest and Zoom-to-Fit">
+        {{ followBehavior() === 'pan' ? '🎯 Pan' : '🔍 Fit All' }}
       </button>
     </div>
 
-    <!-- New Nodes Indicator when User Panned/Zoomed Manually -->
+    <llm-flow-graph
+      #graphView
+      class="w-full h-full block"
+      [flowId]="flowId()"
+      [selectedNodeId]="selectedNodeId()"
+      [actionRequiredNodeIds]="actionRequiredNodeIds()"
+      (nodeClicked)="onNodeSelected($event)"
+      (layoutChanged)="onLayoutChanged($event)"
+      (userViewportMoved)="onUserViewportMoved()">
+    </llm-flow-graph>
+
+    <!-- Bottom Pill when new nodes arrive in Manual mode -->
     @if (followMode() === 'manual' && hasUnseenNewNodes()) {
       <button
         type="button"
         (click)="jumpToLatestNodes()"
-        class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold tracking-wider uppercase shadow-lg border border-blue-700 cursor-pointer">
-        New Nodes Available ({{ unseenCount() }}) ↓
+        class="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider shadow-lg cursor-pointer transition-all">
+        {{ unseenCount() }} New Node{{ unseenCount() === 1 ? '' : 's' }} ↓
       </button>
     }
 
-    <llm-flow-graph
-      #graphView
-      [flowId]="flowId()"
-      [selectedNodeId]="selectedNodeId()"
-      (layoutChanged)="onLayoutChanged($event)"
-      (nodeClicked)="onNodeSelected($event)"
-      (userViewportMoved)="onUserViewportMoved()">
-    </llm-flow-graph>
+    <!-- Graph-Area File Viewer Overlay -->
+    @if (openedFileRequest(); as fileReq) {
+      <div class="absolute inset-0 z-30 p-4 flex items-center justify-center">
+        <button
+          type="button"
+          aria-label="Close file viewer backdrop"
+          (click)="closeFileViewer()"
+          class="absolute inset-0 w-full h-full bg-gray-900/30 backdrop-blur-[1px] border-0 cursor-default">
+        </button>
 
-    <!-- Stateful File Viewer Dialog Overlaid Over the Graph Pane -->
-    @if (openedFileRequest(); as activeReq) {
-      <div class="absolute inset-0 z-40 bg-slate-900/25 backdrop-blur-[1px] p-4 flex items-center justify-center">
-        <llm-file-viewer
-          class="w-full h-full max-w-5xl"
-          [path]="activeReq.path"
-          [oldPath]="activeReq.oldPath"
-          [status]="activeReq.status || 'modified'"
-          [content]="openedFilePreview()?.content || ''"
-          [baselineContent]="openedBaselineContent()"
-          [refLabel]="activeReq.ref"
-          [language]="openedFilePreview()?.language || ''"
-          [additions]="activeReq.additions ?? 0"
-          [deletions]="activeReq.deletions ?? 0"
-          [blocks]="openedFileBlocks()"
-          [isLoading]="isLoadingOpenedFile()"
-          [error]="openedFileError()"
-          (closed)="closeFileViewer()">
-        </llm-file-viewer>
+        <div class="relative z-10 w-full h-full max-w-5xl max-h-full">
+          <llm-file-viewer
+            [path]="fileReq.path"
+            [oldPath]="fileReq.oldPath"
+            [status]="fileReq.status || 'modified'"
+            [content]="openedFilePreview()?.content || ''"
+            [baselineContent]="openedBaselineContent()"
+            [refLabel]="fileReq.ref"
+            [language]="openedFilePreview()?.language || ''"
+            [additions]="fileReq.additions ?? 0"
+            [deletions]="fileReq.deletions ?? 0"
+            [blocks]="openedFileBlocks()"
+            [isLoading]="isLoadingOpenedFile()"
+            [error]="openedFileError()"
+            (closed)="closeFileViewer()">
+          </llm-file-viewer>
+        </div>
       </div>
     }
 
-    <!-- Stateful Context Recipe Inspector Overlaid Over the Graph Pane -->
+    <!-- Graph-Area Context Recipe Inspector Overlay (Sent vs Now) -->
     @if (openedRecipeId()) {
-      <div class="absolute inset-0 z-40 bg-slate-900/25 backdrop-blur-[1px] p-4 flex items-center justify-center">
-        <llm-context-inspector
-          class="w-full max-w-4xl shadow-2xl"
-          [inspection]="recipeInspection()"
-          [isLoadingInspection]="isLoadingRecipe()"
-          [inspectionError]="recipeError()"
-          [showCloseButton]="true"
-          (modeChange)="onInspectRecipe(openedRecipeId()!, $event)"
-          (closed)="closeRecipeViewer()">
-        </llm-context-inspector>
+      <div class="absolute inset-0 z-30 p-4 flex items-center justify-center overflow-y-auto">
+        <button
+          type="button"
+          aria-label="Close context inspector backdrop"
+          (click)="closeRecipeViewer()"
+          class="absolute inset-0 w-full h-full bg-gray-900/35 backdrop-blur-[1px] border-0 cursor-default">
+        </button>
+
+        <div class="relative z-10 w-full max-w-4xl max-h-full overflow-y-auto">
+          @if (isLoadingRecipe() && !recipeInspection()) {
+            <div class="bg-white rounded-xl border border-gray-200 shadow-xl p-8 text-center font-mono text-xs text-indigo-700 animate-pulse">
+              Reconstructing historical ThinkBundle & simulating live state...
+            </div>
+          } @else if (recipeError() && !recipeInspection()) {
+            <div class="bg-white rounded-xl border border-red-200 shadow-xl p-6 flex items-center justify-between gap-4">
+              <span class="text-xs font-mono text-red-700">{{ recipeError() }}</span>
+              <button
+                type="button"
+                (click)="closeRecipeViewer()"
+                class="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 text-xs font-bold cursor-pointer">
+                Close
+              </button>
+            </div>
+          } @else if (recipeInspection(); as cmp) {
+            <llm-context-inspector
+              [recipeComparison]="cmp"
+              [initialInspectionMode]="'compare'"
+              (closed)="closeRecipeViewer()">
+            </llm-context-inspector>
+          }
+        </div>
       </div>
     }
   </div>

@@ -60,6 +60,7 @@ export class TimelineFacade {
   public inspectedFlow = this.flow.inspectedFlow;
   public pendingContextReview = this.cognitive.pendingContextReview;
   public pendingStrategy = this.cognitive.pendingStrategy;
+  public pendingReview = this.cognitive.pendingReview;
   public pendingReviewBranch = this.cognitive.pendingReviewBranch;
   public pendingTransition = this.cognitive.pendingTransition;
 

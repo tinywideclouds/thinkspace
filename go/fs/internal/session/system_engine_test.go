@@ -74,8 +74,8 @@ func (ui *seMockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextAppr
 	return turn.ContextApprovalDecision{Approved: true}
 }
 func (u *seMockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, true }
-func (u *seMockUI) ReviewCandidate(branch string) (bool, string) {
-	return false, ""
+func (u *seMockUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	return turn.CandidateReviewSelection{Accepted: false}
 }
 func (ui *seMockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
 func (ui *seMockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }

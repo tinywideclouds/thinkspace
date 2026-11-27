@@ -68,6 +68,22 @@ export interface FileChangeSummary {
   deletions: number;
 }
 
+export interface CandidateReviewOption {
+  candidateId: string;
+  branchRef: string;
+  agentId: string;
+  passed: boolean;
+  isSynthesis: boolean;
+  verificationTrace: string;
+  files: FileChangeSummary[];
+}
+
+export interface CandidateReviewRequest {
+  branch: string;
+  prompt: string;
+  candidates: CandidateReviewOption[];
+}
+
 export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   type: 'candidate_resolution';
   content: string;
@@ -198,7 +214,12 @@ export interface TelemetryEvent {
 export type AppEvent =
   | { type: 'chat_stream'; nodeId: string; text: string }
   | { type: 'request_strategy'; active: boolean }
-  | { type: 'request_review'; branch: string }
+  | {
+      type: 'request_review';
+      branch: string;
+      prompt: string;
+      candidates: CandidateReviewOption[];
+    }
   | { type: 'request_transition'; targetThinkState: string; reasoning: string }
   | { type: 'available_spaces'; spaces: SpaceInfo[] }
   | {

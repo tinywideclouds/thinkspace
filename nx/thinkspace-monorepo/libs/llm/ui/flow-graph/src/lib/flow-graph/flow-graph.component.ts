@@ -36,6 +36,8 @@ export interface CandidateNodeBadgeView {
   deletions: number;
 }
 
+export type NodeIdSet = ReadonlySet<string>;
+
 export const FLOW_NODE_WIDTH = 280;
 export const FLOW_NODE_HEIGHT = 116;
 
@@ -58,6 +60,7 @@ export class FlowGraphComponent {
 
   public flowId = input.required<string>();
   public selectedNodeId = input<string | null>(null);
+  public actionRequiredNodeIds = input<NodeIdSet>(new Set<string>());
 
   public nodeClicked = output<ChatItem>();
   public layoutChanged = output<GraphLayoutResult>();
@@ -78,6 +81,10 @@ export class FlowGraphComponent {
       const currentLayout = this.layout();
       this.layoutChanged.emit(currentLayout);
     });
+  }
+
+  public isActionRequired(nodeId: string): boolean {
+    return this.actionRequiredNodeIds().has(nodeId);
   }
 
   public onNodePointerDown(event: PointerEvent): void {

@@ -155,13 +155,28 @@ func MarshalRequestStrategy() ([]byte, error) {
 	return protoMarshaler.Marshal(event)
 }
 
-func MarshalRequestReview(branch string) ([]byte, error) {
-	event := &pb.WSEvent{
-		Payload: &pb.WSEvent_RequestReview{
-			RequestReview: &pb.RequestReview{Branch: branch},
-		},
+type requestReviewJSON struct {
+	RequestReview struct {
+		Branch     string                  `json:"branch,omitempty"`
+		Prompt     string                  `json:"prompt,omitempty"`
+		Candidates []CandidateReviewOption `json:"candidates"`
+	} `json:"requestReview"`
+}
+
+func MarshalRequestReview(prompt string, options []CandidateReviewOption) ([]byte, error) {
+	var firstBranch string
+	if len(options) > 0 {
+		firstBranch = options[0].BranchRef
 	}
-	return protoMarshaler.Marshal(event)
+	optsCopy := options
+	if optsCopy == nil {
+		optsCopy = []CandidateReviewOption{}
+	}
+	var env requestReviewJSON
+	env.RequestReview.Branch = firstBranch
+	env.RequestReview.Prompt = prompt
+	env.RequestReview.Candidates = optsCopy
+	return json.Marshal(env)
 }
 
 func MarshalRequestTransition(targetThinkState string, reasoning string) ([]byte, error) {

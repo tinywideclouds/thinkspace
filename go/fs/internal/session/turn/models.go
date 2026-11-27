@@ -2,11 +2,9 @@ package turn
 
 import (
 	"context"
-	"strings"
 
 	"uuid"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
@@ -50,6 +48,26 @@ type ContextApprovalDecision struct {
 	RetainedHistoryIndices []int
 }
 
+// CandidateReviewOption describes a single selectable candidate branch in a roster review checkpoint.
+type CandidateReviewOption struct {
+	CandidateID       string                    `json:"candidate_id"`
+	BranchRef         string                    `json:"branch_ref"`
+	AgentID           string                    `json:"agent_id,omitempty"`
+	Passed            bool                      `json:"passed"`
+	IsSynthesis       bool                      `json:"is_synthesis,omitempty"`
+	VerificationTrace string                    `json:"verification_trace,omitempty"`
+	Files             []workbench.FileChangeRef `json:"files,omitempty"`
+}
+
+// CandidateReviewSelection captures the user's choice across a candidate review roster.
+// When Accepted is true and SelectedBranch is non-empty, SelectedBranch is merged and
+// all other roster candidates are rejected; when Accepted is false, all candidates are rejected.
+type CandidateReviewSelection struct {
+	SelectedBranch string `json:"selected_branch"`
+	Accepted       bool   `json:"accepted"`
+	Reason         string `json:"reason,omitempty"`
+}
+
 // EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
 type EventSink interface {
 	OnTextChunk(chunk thinkspace.NodeChunk)
@@ -62,7 +80,7 @@ type Gatekeeper interface {
 	tools.TransitionGate
 	ReviewContext(turnContext TurnContext) ContextApprovalDecision
 	ChooseNextStep() (flows.FlowStrategy, bool)
-	ReviewCandidate(branch string) (accepted bool, reason string)
+	ReviewCandidateRoster(prompt string, options []CandidateReviewOption) CandidateReviewSelection
 }
 
 // PlanReviewGatekeeper is optionally implemented by a Gatekeeper to support interactive
@@ -103,70 +121,3 @@ type RunnerFactory func(
 	tracker *CandidateTracker,
 	diamond *topology.DiamondObserver,
 ) *flows.FlowRunner
-
-// resolveEffectiveRegistry overlays <spaceID>/chats/configs/ and optional <spaceID>/chats/<chatID>/configs/
-// onto base so mid-chat YAML edits take effect immediately without restarting the process.
-func resolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, addr *thinkgraph.ChatAddress) *config.Registry {
-	if base == nil || svc == nil || addr == nil {
-		return base
-	}
-	resolved, err := base.ResolveForChat(svc.WorkspaceRoot(), addr.ProjectID, addr.ChatID)
-	if err != nil || resolved == nil {
-		return base
-	}
-	return resolved
-}
-
-// leanAgentRecords strips heavy transient payloads (StateDelta and RawPayload) before persisting
-// AgentRecord manifests onto graph nodes or ledger mutations while retaining VCS pointer metadata.
-func leanAgentRecords(records []flows.AgentRecord) []flows.AgentRecord {
-	if records == nil {
-		return nil
-	}
-	lean := make([]flows.AgentRecord, len(records))
-	for i, r := range records {
-		var filesCopy []workbench.FileChangeRef
-		if len(r.Files) > 0 {
-			filesCopy = append([]workbench.FileChangeRef(nil), r.Files...)
-		}
-		lean[i] = flows.AgentRecord{
-			AgentID:           r.AgentID,
-			CandidateID:       r.CandidateID,
-			Passed:            r.Passed,
-			Instruction:       r.Instruction,
-			VerificationTrace: r.VerificationTrace,
-			BaseRef:           r.BaseRef,
-			TargetRef:         r.TargetRef,
-			Files:             filesCopy,
-		}
-	}
-	return lean
-}
-
-// streamMultiplexer buffers generated text for internal subgraph turns while forwarding
-// persisted graph nodes so subgraph views stay live without leaking raw patches into the chat stream.
-type streamMultiplexer struct {
-	buffer           strings.Builder
-	sink             EventSink
-	streamTextChunks bool
-}
-
-func (m *streamMultiplexer) OnTextChunk(chunk thinkspace.NodeChunk) {
-	m.buffer.WriteString(chunk.Text)
-	if m.streamTextChunks && m.sink != nil {
-		m.sink.OnTextChunk(chunk)
-	}
-}
-
-func (m *streamMultiplexer) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
-	if m.sink != nil {
-		m.sink.StreamGraphEvent(address, node)
-	}
-}
-
-func (m *streamMultiplexer) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	if m.sink != nil {
-		return m.sink.GetChunkChannel()
-	}
-	return nil
-}

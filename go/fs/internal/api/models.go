@@ -1,6 +1,9 @@
 package api
 
-import "github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+import (
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
 
 // ProjectionCoordinate is the strict 3-tier routing address required by
 // the frontend's async WebSocket cache. It maps directly to ProjectionKey.
@@ -14,6 +17,16 @@ type SpaceState struct {
 	ID           string
 	Name         string
 	IsConfigured bool
+}
+
+type CandidateReviewOption struct {
+	CandidateID       string                    `json:"candidateId"`
+	BranchRef         string                    `json:"branchRef"`
+	AgentID           string                    `json:"agentId,omitempty"`
+	Passed            bool                      `json:"passed"`
+	IsSynthesis       bool                      `json:"isSynthesis,omitempty"`
+	VerificationTrace string                    `json:"verificationTrace,omitempty"`
+	Files             []workbench.FileChangeRef `json:"files,omitempty"`
 }
 
 type InboundEvent struct {

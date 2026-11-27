@@ -1,6 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FlowGraphComponent } from './flow-graph.component';
-import { GraphStore, ChatConnectionService, ThinkspaceStateService, ChatItem } from '@org/llm-state-chat';
+import {
+  GraphStore,
+  ChatConnectionService,
+  ThinkspaceStateService,
+  ChatItem,
+} from '@org/llm-state-chat';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
@@ -283,5 +288,24 @@ describe('FlowGraphComponent', () => {
     expect(joinLayout.y).toBeGreaterThan(res2Layout.y);
     expect(optionsLayout.y).toBeGreaterThan(joinLayout.y);
     expect(synthLayout.y).toBeGreaterThan(optionsLayout.y);
+  });
+
+  it('should render an amber Action badge on nodes listed in actionRequiredNodeIds', () => {
+    const gateNode: ChatItem = {
+      id: 'gate-1',
+      type: 'system',
+      content: 'Awaiting delegation strategy selection...',
+      timestamp: mockTime('2026-11-12T10:00:05Z'),
+      tombstoned: false,
+    };
+
+    mockGraphStore.nodes.set(new Map([[gateNode.id, gateNode]]));
+    mockGraphStore.projections.set(new Map([['golang:chat-1:flow-123', ['gate-1']]]));
+    fixture.componentRef.setInput('actionRequiredNodeIds', new Set(['gate-1']));
+
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('⚡ Action');
   });
 });

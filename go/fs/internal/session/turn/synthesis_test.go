@@ -135,6 +135,7 @@ fanout:
 
 	spy := &spyGatekeeper{
 		reviewDecision:  turn.ContextApprovalDecision{Approved: true},
+		selectedBranch:  "candidate/cand-worker-1",
 		candidateAccept: true,
 		candidateReason: "Picking surviving worker branch",
 	}
@@ -165,7 +166,6 @@ fanout:
 		t.Errorf("expected surviving worker candidate 'cand-worker-1' to be accepted, got %v", versioner.accepted)
 	}
 
-	// Verify FlowNode retained BOTH the synthesis failure trace in Error AND the synthesis AgentRecord
 	parentNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
 	if err != nil || len(parentNodes) != 1 {
 		t.Fatalf("GetNodes(flowID) failed: %v", err)
@@ -185,6 +185,146 @@ fanout:
 	}
 	if !foundSynthAgent {
 		t.Errorf("expected persisted FlowExecutionState.Agents to include failed synthesis AgentRecord with trace, got %+v", state.Agents)
+	}
+}
+
+func TestSynthesisStep_VerificationFailureRosterSelectsSurvivingWorkerCandidate(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	versioner := &ctMockVersioner{}
+	combinedVersioner := &synthMockVersioner{
+		ctMockVersioner: versioner,
+		sandboxEngine:   &srMockChatEngine{},
+	}
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return combinedVersioner
+	}, graphDB)
+	svc := svcManager.GetService("golang")
+
+	registry := config.NewRegistry()
+	if loadErr := registry.LoadFS(fstest.MapFS{
+		"fanout.yaml": &fstest.MapFile{
+			Data: []byte(`
+fanout:
+  type: "flow"
+  name: "FanOut"
+  retry_prompt: "Retry: {{.ErrorTrace}}"
+  review_prompt: "Review: {{ range .Branches }}{{.CandidateID}}{{ end }}"
+  refine_prompt: "Refine: {{ range .Branches }}{{.CandidateID}}{{ end }}"
+  synthesize_prompt: "Merge candidates"
+  synthesis_review_prompt: "Review {{.CandidateID}}"
+`),
+		},
+	}, "."); loadErr != nil {
+		t.Fatalf("LoadFS failed: %v", loadErr)
+	}
+
+	// Patcher succeeds, Verifier fails both attempts -> synthesis delivers a verify_failed branch
+	space := &srMockThinkSpace{
+		errsToReturn: []error{
+			errors.New("[VERIFY] go test ./...: FAILED attempt 1"),
+			errors.New("[VERIFY] go test ./...: FAILED attempt 2"),
+		},
+	}
+	registry.RegisterThinkState("golang", space)
+	registry.RegisterConfig("golang", space.Config())
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-vfail",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-vfail",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.FlowSubGraphName(flowID),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	client := &modelCapturingClient{
+		responses: []llm.StreamChunk{
+			{Text: `{"thought":"Attempt 1","patches":[]}`},
+			{Text: `{"thought":"Attempt 2","patches":[]}`},
+			{Text: "Synthesis failed tests; review options."},
+		},
+	}
+	turnExecutor := turn.NewTurnExecutor(logger, client, svc)
+	assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+	runner := turn.NewSubAgentRunner(logger, svc, turnExecutor, assembler, broadcaster)
+	tracker := turn.NewCandidateTracker(svc, parentAddr)
+	diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
+	_ = diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{FlowID: flowAddr.SubGraph.Name, FlowSummary: "Synth verify fail"}, nil)
+
+	cand1 := flows.Candidate{ID: "cand-worker-1", AgentID: "agent-1", Passed: true, LeafNodeID: uuid.NewV7()}
+	cand2 := flows.Candidate{ID: "cand-worker-2", AgentID: "agent-2", Passed: true, LeafNodeID: uuid.NewV7()}
+	tracker.RegisterCandidate(cand1)
+	tracker.RegisterCandidate(cand2)
+
+	// User sees [synthesis (failed), agent-1 (passed), agent-2 (passed)] in the roster and picks agent-2!
+	spy := &spyGatekeeper{
+		reviewDecision:  turn.ContextApprovalDecision{Approved: true},
+		selectedBranch:  "candidate/cand-worker-2",
+		candidateAccept: true,
+		candidateReason: "Synthesis broke tests; merging clean agent-2 branch instead",
+	}
+	sess := &stubSessionState{thinkState: "golang", branch: "main"}
+
+	step := turn.NewSynthesisStep(logger, registry, svc, turnExecutor, sess, assembler, broadcaster, runner, tracker, diamond, nil, spy)
+	out, err := step.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		FlowAddress:   flowAddr,
+		TurnID:        uuid.NewV7(),
+		State: flows.FlowState{
+			Candidates: []flows.Candidate{cand1, cand2},
+			AgentRecords: []flows.AgentRecord{
+				{AgentID: "agent-1", CandidateID: "cand-worker-1", Passed: true},
+				{AgentID: "agent-2", CandidateID: "cand-worker-2", Passed: true},
+			},
+			AutoAccept: true, // Even with AutoAccept=true, failed verification falls back to interactive roster!
+		},
+	}, flows.FlowDirective{
+		StepID:     "synth",
+		Action:     flows.ActionSynthesize,
+		AutoAccept: true,
+	})
+	if err != nil {
+		t.Fatalf("SynthesisStep(verify fail fallback) failed: %v", err)
+	}
+	if !out.Resolved || out.Synthesized == nil || out.Synthesized.ID != "cand-worker-2" {
+		t.Fatalf("expected winner cand-worker-2 in StepOutcome.Synthesized, got %+v", out)
+	}
+	if len(spy.lastRoster) != 3 || !spy.lastRoster[0].IsSynthesis || spy.lastRoster[0].Passed {
+		t.Errorf("expected 3-item roster starting with failed synthesis option, got %+v", spy.lastRoster)
+	}
+	if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-worker-2" {
+		t.Errorf("expected only cand-worker-2 accepted in versioner, got %v", versioner.accepted)
+	}
+	synthCandID := "chat-synth-vfail-" + flowAddr.SubGraph.Name + "-synthesis"
+	if _, rejectedSynth := versioner.rejected[synthCandID]; !rejectedSynth {
+		t.Errorf("expected failed synthesis branch %q to be cleaned up/rejected, got %+v", synthCandID, versioner.rejected)
+	}
+	if _, rejectedW1 := versioner.rejected["cand-worker-1"]; !rejectedW1 {
+		t.Errorf("expected unchosen worker branch cand-worker-1 to be rejected, got %+v", versioner.rejected)
 	}
 }
 

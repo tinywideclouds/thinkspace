@@ -1,0 +1,49 @@
+<div class="flex flex-col gap-3">
+  @if (failureTrace(); as failTrace) {
+    <section class="bg-amber-50/70 border border-amber-200 rounded-lg p-3 shadow-sm flex flex-col gap-1.5">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800 m-0">
+        Patch / Verification Diagnostics
+      </h3>
+      <pre class="m-0 p-2.5 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ failTrace }}</pre>
+    </section>
+  }
+
+  @if (parsedProposal(); as proposal) {
+    <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+      @if (proposal.thought) {
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">
+            Agent Reasoning
+          </h3>
+          <div class="p-3 rounded-md bg-blue-50/50 border border-blue-100 text-xs text-gray-800 whitespace-pre-wrap leading-relaxed">
+            {{ proposal.thought }}
+          </div>
+        </div>
+      }
+      @if (proposal.patches.length > 0) {
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 mb-1.5 mt-0">
+            Proposed Patches ({{ proposal.patches.length }})
+          </h3>
+          <div class="flex flex-col gap-1">
+            @for (patch of proposal.patches; track patch.file + ($index)) {
+              <div class="px-2.5 py-1.5 rounded bg-gray-50 border border-gray-200 flex items-center justify-between gap-2 text-xs font-mono">
+                <span class="text-gray-800 truncate" [title]="patch.file">{{ patch.file }}</span>
+                <span class="text-[10px] uppercase font-sans font-bold text-gray-500 shrink-0">{{ patch.action }}</span>
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </section>
+  } @else if (item().content) {
+    <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
+        Full Response
+      </h3>
+      <div class="text-xs text-gray-800 leading-relaxed overflow-x-auto">
+        <llm-markdown [content]="item().content"></llm-markdown>
+      </div>
+    </section>
+  }
+</div>

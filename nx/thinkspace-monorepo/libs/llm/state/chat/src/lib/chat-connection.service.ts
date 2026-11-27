@@ -154,13 +154,22 @@ export class ChatConnectionService {
     this.transport.send(LlmFacade.createSelectStrategy(decision.strategy, decision.autoAccept));
   }
 
-  public submitReview(decision: { accepted: boolean; reason: string }): void {
+  public submitReview(decision: {
+    selectedBranch?: string;
+    accepted: boolean;
+    reason: string;
+  }): void {
     this.flow.resetTurn();
-    const branch = this.cognitive.pendingReviewBranch();
-    this.cognitive.pendingReviewBranch.set(null);
-    if (branch) {
-      this.transport.send(LlmFacade.createReviewDecision(branch, decision.accepted, decision.reason));
-    }
+    const activeReview = this.cognitive.pendingReview();
+    this.cognitive.pendingReview.set(null);
+
+    const targetBranch = decision.accepted
+      ? decision.selectedBranch || activeReview?.branch || ''
+      : '';
+
+    this.transport.send(
+      LlmFacade.createReviewDecision(targetBranch, decision.accepted, decision.reason)
+    );
   }
 
   public submitTransitionDecision(approved: boolean): void {
@@ -366,7 +375,11 @@ export class ChatConnectionService {
         this.cognitive.pendingStrategy.set(event.active);
         break;
       case 'request_review':
-        this.cognitive.pendingReviewBranch.set(event.branch);
+        this.cognitive.pendingReview.set({
+          branch: event.branch,
+          prompt: event.prompt,
+          candidates: event.candidates,
+        });
         break;
       case 'request_transition':
         this.cognitive.pendingTransition.set({

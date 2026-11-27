@@ -14,7 +14,7 @@ import (
 // ChatBroker implements turn.EventSink and turn.Gatekeeper for a chat session,
 // decoupling active turn execution and human-in-the-loop checkpoints from transient WebSocket
 // connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
-// to the broker and immediately receives any pending interactive checkpoint prompt[cite: 8].
+// to the broker and immediately receives any pending interactive checkpoint prompt.
 type ChatBroker struct {
 	ctx            context.Context
 	logger         *slog.Logger
@@ -23,7 +23,7 @@ type ChatBroker struct {
 	pendingPrompt  []byte
 	activeTurn     bool
 	strategyChan   chan strategySelection
-	reviewChan     chan reviewSelection
+	reviewChan     chan turn.CandidateReviewSelection
 	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
 }
@@ -39,7 +39,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		ctx:            ctx,
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan reviewSelection, 1),
+		reviewChan:     make(chan turn.CandidateReviewSelection, 1),
 		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 	}
@@ -215,11 +215,23 @@ func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
 	}
 }
 
-func (b *ChatBroker) ReviewCandidate(branch string) (bool, string) {
-	data, err := MarshalRequestReview(branch)
+func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	apiOpts := make([]CandidateReviewOption, 0, len(options))
+	for _, o := range options {
+		apiOpts = append(apiOpts, CandidateReviewOption{
+			CandidateID:       o.CandidateID,
+			BranchRef:         o.BranchRef,
+			AgentID:           o.AgentID,
+			Passed:            o.Passed,
+			IsSynthesis:       o.IsSynthesis,
+			VerificationTrace: o.VerificationTrace,
+			Files:             o.Files,
+		})
+	}
+	data, err := MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
-		b.logger.ErrorContext(b.ctx, "failed marshaling request review", "error", err)
-		return false, "Failed to marshal review request"
+		b.logger.ErrorContext(b.ctx, "failed marshaling request review roster", "error", err)
+		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
 	}
 	select {
 	case <-b.reviewChan:
@@ -230,9 +242,9 @@ func (b *ChatBroker) ReviewCandidate(branch string) (bool, string) {
 
 	select {
 	case sel := <-b.reviewChan:
-		return sel.accepted, sel.reason
+		return sel
 	case <-b.ctx.Done():
-		return false, "Server shutting down during review"
+		return turn.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
 	}
 }
 
@@ -245,9 +257,9 @@ func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool) 
 	}
 }
 
-func (b *ChatBroker) PushReviewDecision(accepted bool, reason string) {
+func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
 	select {
-	case b.reviewChan <- reviewSelection{accepted: accepted, reason: reason}:
+	case b.reviewChan <- turn.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
 	case <-b.ctx.Done():
 	default:
 		b.logger.WarnContext(b.ctx, "dropped unsolicited review decision")

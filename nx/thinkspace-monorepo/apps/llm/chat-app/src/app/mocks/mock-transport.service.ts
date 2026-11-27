@@ -1,6 +1,12 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
-import { WSEvent, WSEventSchema, GraphEventSchema } from '@org/llm-core-protos';
+import {
+  WSEvent,
+  WSEventSchema,
+  GraphEventSchema,
+  DigestMeta,
+  AttentionFocus,
+} from '@org/llm-core-protos';
 import { create, fromJson, JsonValue } from '@bufbuild/protobuf';
 import { UiSettingsService } from '@org/llm-state-chat';
 import { LoggerService } from '@org/core-logger';
@@ -21,8 +27,8 @@ export interface MockScenarioStep {
 
 export interface MockGraphData {
   events: JsonValue[];
-  digests: Record<string, unknown>;
-  focus: unknown;
+  digests: Record<string, DigestMeta>;
+  focus: AttentionFocus;
   scenarios: Record<string, MockScenarioStep[]>;
   files: Record<string, string>;
   diffs?: Record<string, string>;
@@ -144,7 +150,7 @@ export class MockTransportService {
       const text = message.payload.value.text.trim();
       if (text.startsWith('/debug ') || text.startsWith('/d ')) {
         const scenarioName = text.replace('/d ', '').replace('/debug ', '');
-        this.playScenario(scenarioName);
+        void this.playScenario(scenarioName);
       } else {
         this.handleFakeTurn(text);
       }
@@ -183,8 +189,8 @@ export class MockTransportService {
               case: 'syncHistory',
               value: {
                 recentEvents: mappedEvents,
-                digests: payload.cursor ? {} : (mockGraph.digests as Record<string, any>),
-                focus: payload.cursor ? undefined : (mockGraph.focus as any),
+                digests: payload.cursor ? {} : mockGraph.digests,
+                focus: payload.cursor ? undefined : mockGraph.focus,
                 nextCursor,
                 hasMore,
                 spaceId: 'project-alpha',
@@ -275,21 +281,26 @@ export class MockTransportService {
         }
       }
 
-      if (step.awaitAction) {
+      const awaitedAction = step.awaitAction;
+      if (awaitedAction) {
         this.logger.info(
           'MockTransport',
-          `⏸️ Pausing scenario, waiting for user action: ${step.awaitAction}`
+          `⏸️ Pausing scenario, waiting for user action: ${awaitedAction}`
         );
         await new Promise((resolve) => {
           this.pendingActionResolver = resolve;
-          this.expectedAction = step.awaitAction!;
+          this.expectedAction = awaitedAction;
         });
 
         this.pendingActionResolver = null;
         this.expectedAction = null;
-        this.logger.info('MockTransport', `▶️ Resuming scenario after receiving ${step.awaitAction}`);
+        this.logger.info('MockTransport', `▶️ Resuming scenario after receiving ${awaitedAction}`);
       }
     }
+  }
+
+  private nowIso(): string {
+    return Temporal.Now.instant().toString();
   }
 
   private handleFakeTurn(promptText: string): void {
@@ -308,7 +319,7 @@ export class MockTransportService {
             projectionId: 'main',
             event: {
               id: durableEventId,
-              timestamp: new Date().toISOString(),
+              timestamp: this.nowIso(),
               tags: [],
               tombstoned: false,
               metadata: {},
@@ -341,7 +352,7 @@ export class MockTransportService {
               event: {
                 id: crypto.randomUUID(),
                 type: 'flow_start',
-                timestamp: new Date().toISOString(),
+                timestamp: this.nowIso(),
                 message: 'Starting Flow Execution',
                 summary: 'Synthesizing response...',
                 payload: {
@@ -366,7 +377,7 @@ export class MockTransportService {
               projectionId: 'main',
               event: {
                 id: messageNodeId,
-                timestamp: new Date().toISOString(),
+                timestamp: this.nowIso(),
                 tags: [],
                 tombstoned: false,
                 metadata: {},
@@ -401,7 +412,7 @@ export class MockTransportService {
               event: {
                 id: crypto.randomUUID(),
                 type: 'flow_complete',
-                timestamp: new Date().toISOString(),
+                timestamp: this.nowIso(),
                 message: 'Flow pipeline completed',
                 summary: '',
                 payload: {
@@ -434,7 +445,7 @@ export class MockTransportService {
             projectionId: 'main',
             event: {
               id: durableEventId,
-              timestamp: new Date().toISOString(),
+              timestamp: this.nowIso(),
               tags: [],
               tombstoned: false,
               metadata: {},

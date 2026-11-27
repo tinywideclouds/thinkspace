@@ -59,6 +59,16 @@ message FileChangeSummary {
   int32 deletions = 5;
 }
 
+message CandidateReviewOption {
+  string candidate_id = 1;
+  string branch_ref = 2;
+  string agent_id = 3;
+  bool passed = 4;
+  bool is_synthesis = 5;
+  string verification_trace = 6;
+  repeated FileChangeSummary files = 7;
+}
+
 message CandidateResolution {
   string candidate_id = 1;
   bool accepted = 2;
@@ -236,6 +246,8 @@ message RequestStrategy {
 
 message RequestReview {
   string branch = 1;
+  string prompt = 2;
+  repeated CandidateReviewOption candidates = 3;
 }
 
 message RequestTransition {
@@ -372,39 +384,39 @@ message SwitchBranch {
 
 // --- Internal Debug / Core Logic (Optional) ---
 message SystemRules {
-	string persona = 1;
-	string formatting_constraints = 2;
+  string persona = 1;
+  string formatting_constraints = 2;
 }
 
 message Mapbook {
-	map<string, string> maps = 1;
+  map<string, string> maps = 1;
 }
 
 message TrajectoryEvent {
-	string role = 1;
-	string content = 2;
+  string role = 1;
+  string content = 2;
 }
 
 message Trajectory {
-	repeated string long_term_memory = 1;
-	repeated TrajectoryEvent working_memory = 2;
-	TrajectoryEvent catalyst = 3;
+  repeated string long_term_memory = 1;
+  repeated TrajectoryEvent working_memory = 2;
+  TrajectoryEvent catalyst = 3;
 }
 
 message WorkbenchItem {
-	string path = 1;
-	string content = 2;
-	int32 token_count = 3;
+  string path = 1;
+  string content = 2;
+  int32 token_count = 3;
 }
 
 message ThinkBundle {
-	string space_id = 1;
-	string chat_id = 2;
-	string preview_id = 3;
-	SystemRules rules = 4;
-	Mapbook mapbook = 5;
-	Trajectory trajectory = 6;
-	repeated WorkbenchItem workbench = 7;
+  string space_id = 1;
+  string chat_id = 2;
+  string preview_id = 3;
+  SystemRules rules = 4;
+  Mapbook mapbook = 5;
+  Trajectory trajectory = 6;
+  repeated WorkbenchItem workbench = 7;
 }
 
 // --- The Master Envelope ---

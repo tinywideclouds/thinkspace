@@ -19,8 +19,11 @@ type spyGatekeeper struct {
 	reviewDecision   turn.ContextApprovalDecision
 	strategy         flows.FlowStrategy
 	autoAccept       bool
+	selectedBranch   string
 	candidateAccept  bool
 	candidateReason  string
+	lastRosterPrompt string
+	lastRoster       []turn.CandidateReviewOption
 	transitionAccept bool
 }
 
@@ -34,8 +37,23 @@ func (s *spyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
 	return s.strategy, s.autoAccept
 }
 
-func (s *spyGatekeeper) ReviewCandidate(branch string) (bool, string) {
-	return s.candidateAccept, s.candidateReason
+func (s *spyGatekeeper) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	s.lastRosterPrompt = prompt
+	s.lastRoster = append([]turn.CandidateReviewOption(nil), options...)
+
+	selected := ""
+	if s.candidateAccept {
+		if s.selectedBranch != "" {
+			selected = s.selectedBranch
+		} else if len(options) > 0 {
+			selected = options[0].BranchRef
+		}
+	}
+	return turn.CandidateReviewSelection{
+		SelectedBranch: selected,
+		Accepted:       s.candidateAccept,
+		Reason:         s.candidateReason,
+	}
 }
 
 func (s *spyGatekeeper) ConfirmTransition(targetThinkState string, reasoning string) bool {
@@ -59,6 +77,7 @@ func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 		reviewDecision:   turn.ContextApprovalDecision{Approved: false},
 		strategy:         flows.StrategyRefine,
 		autoAccept:       true,
+		selectedBranch:   "candidate/cand-2",
 		candidateAccept:  true,
 		candidateReason:  "looks clean",
 		transitionAccept: true,
@@ -113,12 +132,19 @@ func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 	}); dec.Approved {
 		t.Errorf("expected fail-closed Approved=false when review is required and next Gatekeeper is nil")
 	}
+	if nilSel := nilNextGK.ReviewCandidateRoster("Pick", []turn.CandidateReviewOption{{CandidateID: "x", BranchRef: "candidate/x"}}); nilSel.Accepted {
+		t.Errorf("expected Accepted=false when next Gatekeeper is nil")
+	}
 
 	if strat, auto := gk.ChooseNextStep(); strat != flows.StrategyRefine || !auto {
 		t.Errorf("unexpected ChooseNextStep result: %v, %v", strat, auto)
 	}
-	if acc, rsn := gk.ReviewCandidate("candidate/x"); !acc || rsn != "looks clean" {
-		t.Errorf("unexpected ReviewCandidate result: %v, %q", acc, rsn)
+	sel := gk.ReviewCandidateRoster("Pick winner", []turn.CandidateReviewOption{
+		{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
+		{CandidateID: "cand-2", BranchRef: "candidate/cand-2", Passed: true},
+	})
+	if !sel.Accepted || sel.SelectedBranch != "candidate/cand-2" || sel.Reason != "looks clean" {
+		t.Errorf("unexpected ReviewCandidateRoster result: %+v", sel)
 	}
 	if !gk.ConfirmTransition("golang", "code") {
 		t.Errorf("expected ConfirmTransition to forward true")

@@ -70,7 +70,12 @@
       </llm-chat-strategy-prompt>
     }
 
-    @if (facade.pendingReviewBranch(); as branch) {
+    @if (facade.pendingReview(); as review) {
+      <llm-chat-review-prompt
+        [review]="review"
+        (reviewDecided)="connection.submitReview($event)">
+      </llm-chat-review-prompt>
+    } @else if (facade.pendingReviewBranch(); as branch) {
       <llm-chat-review-prompt
         [branch]="branch"
         (reviewDecided)="connection.submitReview($event)">

@@ -5,17 +5,25 @@ import { signal } from '@angular/core';
 import { CognitiveStore } from './cognitive.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { AttentionFocus, DigestMeta, FileContextMetaData, PreviewContext } from '@org/llm-core-facade';
+import {
+  AttentionFocus,
+  DigestMeta,
+  FileContextMetaData,
+  PreviewContext,
+} from '@org/llm-core-facade';
 
 describe('CognitiveStore', () => {
   let store: CognitiveStore;
   let httpTestingController: HttpTestingController;
-  let mockThinkspace: { activeSpaceId: ReturnType<typeof signal<string | null>>; activeChatId: ReturnType<typeof signal<string | null>> };
+  let mockThinkspace: {
+    activeSpaceId: ReturnType<typeof signal<string | null>>;
+    activeChatId: ReturnType<typeof signal<string | null>>;
+  };
 
   beforeEach(() => {
     mockThinkspace = {
       activeSpaceId: signal<string | null>('golang'),
-      activeChatId: signal<string | null>('chat-1')
+      activeChatId: signal<string | null>('chat-1'),
     };
 
     TestBed.configureTestingModule({
@@ -23,8 +31,8 @@ describe('CognitiveStore', () => {
         CognitiveStore,
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: ThinkspaceStateService, useValue: mockThinkspace }
-      ]
+        { provide: ThinkspaceStateService, useValue: mockThinkspace },
+      ],
     });
     store = TestBed.inject(CognitiveStore);
     httpTestingController = TestBed.inject(HttpTestingController);
@@ -47,6 +55,7 @@ describe('CognitiveStore', () => {
     expect(store.activeWorkbench()).toEqual([]);
     expect(store.pendingContextReview()).toBeNull();
     expect(store.pendingStrategy()).toBe(false);
+    expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
@@ -55,13 +64,20 @@ describe('CognitiveStore', () => {
   it('should reset turn-specific state on resetTurn()', () => {
     store.pendingContextReview.set({ spaceId: 'golang' } as PreviewContext);
     store.pendingStrategy.set(true);
-    store.pendingReviewBranch.set('candidate/123');
+    store.pendingReview.set({
+      branch: 'candidate/123',
+      prompt: 'Select candidate',
+      candidates: [],
+    });
     store.pendingTransition.set({ targetThinkState: 'concept', reasoning: 'test' });
+
+    expect(store.pendingReviewBranch()).toBe('candidate/123');
 
     store.resetTurn();
 
     expect(store.pendingContextReview()).toBeNull();
     expect(store.pendingStrategy()).toBe(false);
+    expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
   });
@@ -86,7 +102,7 @@ describe('CognitiveStore', () => {
     const copyPromise = store.copyFullContextPreview('preview-123');
 
     const req = httpTestingController.expectOne(
-      r => r.url === '/api/previews/chat-1/preview-123' && r.params.get('space') === 'golang'
+      (r) => r.url === '/api/previews/chat-1/preview-123' && r.params.get('space') === 'golang'
     );
     expect(req.request.method).toBe('GET');
     expect(req.request.responseType).toBe('text');

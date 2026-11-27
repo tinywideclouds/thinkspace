@@ -22,7 +22,7 @@ import (
 )
 
 // SynthesisStep executes ActionSynthesize directives, merging candidate proposals via SubAgentRunner,
-// running the Manager review turn on the parent SubGraph, and resolving the synthesized candidate.
+// running the Manager review turn on the parent SubGraph, and resolving the chosen candidate from the roster.
 type SynthesisStep struct {
 	logger          *slog.Logger
 	registry        *config.Registry
@@ -78,6 +78,140 @@ type synthesisReviewView struct {
 	Trace       string
 	Diff        string
 	Reasoning   string
+}
+
+func (s *SynthesisStep) resolveRosterSelection(
+	ctx context.Context,
+	gatekeeper Gatekeeper,
+	prompt string,
+	roster []CandidateReviewOption,
+	synthCand *flows.Candidate,
+	workers []flows.Candidate,
+	synthOutcomeParent uuid.UUID,
+	reviewNodeID uuid.UUID,
+) (winnerCand *flows.Candidate, accepted bool, resolutionReason string, decisionContent string, err error) {
+	if gatekeeper == nil || len(roster) == 0 {
+		return nil, false, "No candidate selected", "", nil
+	}
+
+	sel := gatekeeper.ReviewCandidateRoster(prompt, roster)
+	trimmedReason := strings.TrimSpace(sel.Reason)
+	chosenNorm := ""
+	if sel.Accepted && strings.TrimSpace(sel.SelectedBranch) != "" {
+		chosenNorm = normalizeCandidateID(sel.SelectedBranch)
+	}
+
+	// Case 1: Synthesized candidate exists and was chosen as the winner
+	if synthCand != nil && chosenNorm != "" && chosenNorm == normalizeCandidateID(synthCand.ID) {
+		winnerCand = synthCand
+		accepted = true
+		resolutionReason = trimmedReason
+		if resolutionReason == "" {
+			resolutionReason = "Accepted by user"
+		}
+		decisionContent = fmt.Sprintf("accepted flow: %s", resolutionReason)
+
+		if s.tracker != nil {
+			if resErr := s.tracker.ResolveCandidate(ctx, synthCand.ID, true, resolutionReason); resErr != nil {
+				return nil, false, "", "", fmt.Errorf("resolving synthesized candidate %s: %w", synthCand.ID, resErr)
+			}
+			if finErr := s.tracker.Finalize(ctx, "Superseded by synthesis"); finErr != nil {
+				return nil, false, "", "", fmt.Errorf("finalizing superseded worker candidates: %w", finErr)
+			}
+		}
+
+		recordedReason := resolutionReason
+		if !synthCand.Passed && strings.TrimSpace(synthCand.Trace) != "" && !strings.Contains(recordedReason, synthCand.Trace) {
+			recordedReason = fmt.Sprintf("%s\n\n%s", resolutionReason, synthCand.Trace)
+		}
+		if s.diamond != nil {
+			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, true, recordedReason, s.sink); dErr != nil {
+				return nil, false, "", "", dErr
+			}
+		}
+		return winnerCand, true, resolutionReason, decisionContent, nil
+	}
+
+	// Case 2: One of the surviving worker candidates was chosen from the roster
+	if chosenNorm != "" {
+		for i := range workers {
+			if normalizeCandidateID(workers[i].ID) == chosenNorm {
+				winnerCand = &workers[i]
+				break
+			}
+		}
+	}
+
+	if winnerCand != nil {
+		accepted = true
+		resolutionReason = trimmedReason
+		if resolutionReason == "" {
+			resolutionReason = "Selected from candidate roster"
+		}
+		decisionContent = fmt.Sprintf("accepted candidate %s: %s", winnerCand.BranchRef(), resolutionReason)
+
+		if synthCand != nil && s.diamond != nil {
+			synthRejectReason := "Rejected in favor of " + winnerCand.BranchRef()
+			if !synthCand.Passed && strings.TrimSpace(synthCand.Trace) != "" {
+				synthRejectReason = fmt.Sprintf("%s\n\n%s", synthRejectReason, synthCand.Trace)
+			}
+			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, false, synthRejectReason, s.sink); dErr != nil {
+				return nil, false, "", "", dErr
+			}
+		}
+
+		if s.tracker != nil {
+			if resErr := s.tracker.ResolveCandidate(ctx, winnerCand.ID, true, resolutionReason); resErr != nil {
+				return nil, false, "", "", fmt.Errorf("resolving selected worker candidate %s: %w", winnerCand.ID, resErr)
+			}
+			if finErr := s.tracker.Finalize(ctx, "Superseded by "+winnerCand.BranchRef()); finErr != nil {
+				return nil, false, "", "", fmt.Errorf("finalizing unselected candidates: %w", finErr)
+			}
+		}
+
+		if s.diamond != nil {
+			parent := winnerCand.LeafNodeID
+			if parent == uuid.Nil() {
+				parent = reviewNodeID
+			}
+			if _, dErr := s.diamond.RecordCandidateResolution(ctx, winnerCand.AgentID, parent, winnerCand.ID, true, resolutionReason, s.sink); dErr != nil {
+				return nil, false, "", "", dErr
+			}
+		}
+		return winnerCand, true, resolutionReason, decisionContent, nil
+	}
+
+	// Case 3: All candidates rejected
+	resolutionReason = trimmedReason
+	if resolutionReason == "" {
+		resolutionReason = "Rejected by user"
+	}
+	decisionContent = fmt.Sprintf("rejected flow: %s", resolutionReason)
+
+	if synthCand != nil {
+		if s.tracker != nil {
+			if resErr := s.tracker.ResolveCandidate(ctx, synthCand.ID, false, resolutionReason); resErr != nil {
+				return nil, false, "", "", fmt.Errorf("rejecting synthesized candidate %s: %w", synthCand.ID, resErr)
+			}
+		}
+		recordedReason := resolutionReason
+		if !synthCand.Passed && strings.TrimSpace(synthCand.Trace) != "" && !strings.Contains(recordedReason, synthCand.Trace) {
+			recordedReason = fmt.Sprintf("%s\n\n%s", resolutionReason, synthCand.Trace)
+		}
+		if s.diamond != nil {
+			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, false, recordedReason, s.sink); dErr != nil {
+				return nil, false, "", "", dErr
+			}
+		}
+	}
+
+	if s.tracker != nil {
+		if finErr := s.tracker.Finalize(ctx, resolutionReason); finErr != nil {
+			return nil, false, "", "", fmt.Errorf("finalizing rejected candidates: %w", finErr)
+		}
+	}
+
+	return nil, false, resolutionReason, decisionContent, nil
 }
 
 func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
@@ -276,6 +410,16 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		baseRef = s.service.DefaultBranch()
 	}
 
+	recordsWithSynth := append(append([]flows.AgentRecord(nil), execCtx.State.AgentRecords...), synthResult.Record)
+	if recordsWithSynth[len(recordsWithSynth)-1].AgentID == "" {
+		recordsWithSynth[len(recordsWithSynth)-1].AgentID = "synthesis"
+		recordsWithSynth[len(recordsWithSynth)-1].CandidateID = synthResult.CandidateID
+		recordsWithSynth[len(recordsWithSynth)-1].Instruction = synthTask.Instruction
+		recordsWithSynth[len(recordsWithSynth)-1].BaseRef = baseRef
+	}
+	leanWithSynth := leanAgentRecords(recordsWithSynth)
+
+	// Path 1: Synthesis failed to apply a patch -> present surviving worker candidates as a roster
 	if synthResult.Err != nil || !synthResult.PatchApplied {
 		errMsg := "Synthesis failed to produce a patch."
 		if synthResult.Err != nil {
@@ -283,19 +427,9 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		} else if synthResult.Trace != "" {
 			errMsg = synthResult.Trace
 		}
-
-		failedSynthRecord := synthResult.Record
-		if failedSynthRecord.AgentID == "" {
-			failedSynthRecord = flows.AgentRecord{
-				AgentID:           "synthesis",
-				CandidateID:       synthResult.CandidateID,
-				Passed:            false,
-				Instruction:       synthTask.Instruction,
-				VerificationTrace: errMsg,
-				BaseRef:           baseRef,
-			}
-		} else if strings.TrimSpace(failedSynthRecord.VerificationTrace) == "" {
-			failedSynthRecord.VerificationTrace = errMsg
+		if strings.TrimSpace(recordsWithSynth[len(recordsWithSynth)-1].VerificationTrace) == "" {
+			recordsWithSynth[len(recordsWithSynth)-1].VerificationTrace = errMsg
+			leanWithSynth[len(leanWithSynth)-1].VerificationTrace = errMsg
 		}
 
 		outcomeParent := synthResult.GenNodeID
@@ -316,36 +450,27 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 
-		recordsWithSynth := append(append([]flows.AgentRecord(nil), execCtx.State.AgentRecords...), failedSynthRecord)
-		leanWithSynth := leanAgentRecords(recordsWithSynth)
-
-		if len(candidates) > 0 && effectiveGatekeeper != nil {
-			acceptedCount := 0
-			for _, cand := range candidates {
-				accepted, userReason := effectiveGatekeeper.ReviewCandidate(cand.BranchRef())
-				if accepted {
-					acceptedCount++
-				}
-				reason := strings.TrimSpace(userReason)
-				if reason == "" {
-					if accepted {
-						reason = "Accepted by user after synthesis failure"
-					} else {
-						reason = "Rejected by user after synthesis failure"
-					}
-				}
-				if s.tracker != nil {
-					if err := s.tracker.ResolveCandidate(ctx, cand.ID, accepted, reason); err != nil {
-						return flows.StepOutcome{}, fmt.Errorf("resolving surviving candidate %s: %w", cand.ID, err)
-					}
-				}
+		roster := buildCandidateReviewOptions(candidates, execCtx.State.AgentRecords)
+		if len(roster) > 0 && effectiveGatekeeper != nil {
+			winner, accepted, reason, _, resolveErr := s.resolveRosterSelection(
+				ctx,
+				effectiveGatekeeper,
+				fmt.Sprintf("Synthesis failed (%s). Select a surviving candidate branch to merge or reject all.", errMsg),
+				roster,
+				nil,
+				candidates,
+				outcomeParent,
+				parentNodeID,
+			)
+			if resolveErr != nil {
+				return flows.StepOutcome{}, resolveErr
 			}
 
 			if s.diamond != nil {
-				if acceptedCount > 0 {
+				if accepted && winner != nil {
 					if err := s.diamond.LifecycleNode().CompleteWithWarning(
 						ctx,
-						fmt.Sprintf("Synthesis failed; accepted %d surviving candidate(s).", acceptedCount),
+						fmt.Sprintf("Synthesis failed; accepted candidate %s.", winner.BranchRef()),
 						errMsg,
 						leanWithSynth,
 						s.sink,
@@ -353,14 +478,17 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 						return flows.StepOutcome{}, err
 					}
 				} else {
-					if err := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed and all surviving candidates were rejected.", errMsg, leanWithSynth, s.sink); err != nil {
+					if err := s.diamond.LifecycleNode().Fail(ctx, "Synthesis failed and no candidate was accepted.", errMsg, leanWithSynth, s.sink); err != nil {
 						return flows.StepOutcome{}, err
 					}
 				}
 			}
+
 			return flows.StepOutcome{
 				StepID:       directive.StepID,
+				Text:         reason,
 				AgentRecords: recordsWithSynth,
+				Synthesized:  winner,
 				Resolved:     true,
 			}, nil
 		}
@@ -380,6 +508,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
+	// Path 2: Synthesis produced a patch -> record outcome, run Manager review, and resolve via AutoAccept or Roster
 	outcomeNodeID := synthResult.GenNodeID
 	if s.diamond != nil {
 		recordedOutcomeID, outErr := s.diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
@@ -457,6 +586,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		resolutionReason = verifyTrace
 	}
 	var userDecisionNodeContent string
+	winnerCand := &synthResult.Candidate
 
 	autoAccept := directive.AutoAccept || execCtx.State.AutoAccept
 	if verified && autoAccept {
@@ -466,44 +596,37 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			if err := s.tracker.ResolveCandidate(ctx, candidateID, true, resolutionReason); err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("auto-accepting synthesized candidate: %w", err)
 			}
+			if finErr := s.tracker.Finalize(ctx, "Superseded by synthesis"); finErr != nil {
+				return flows.StepOutcome{}, fmt.Errorf("finalizing superseded worker candidates: %w", finErr)
+			}
+		}
+		if s.diamond != nil {
+			resNodeID, err := s.diamond.RecordCandidateResolution(ctx, "synthesis", outcomeNodeID, candidateID, true, resolutionReason, s.sink)
+			if err != nil {
+				return flows.StepOutcome{}, err
+			}
+			synthResult.Candidate.LeafNodeID = resNodeID
 		}
 	} else if effectiveGatekeeper != nil {
-		var userReason string
-		accepted, userReason = effectiveGatekeeper.ReviewCandidate(synthResult.Candidate.BranchRef())
-		trimmedReason := strings.TrimSpace(userReason)
-
-		if accepted {
-			resolutionReason = trimmedReason
-			if resolutionReason == "" {
-				resolutionReason = "Accepted by user"
-			}
-			userDecisionNodeContent = fmt.Sprintf("accepted flow: %s", resolutionReason)
-		} else {
-			resolutionReason = trimmedReason
-			if resolutionReason == "" {
-				resolutionReason = "Rejected by user"
-			}
-			userDecisionNodeContent = fmt.Sprintf("rejected flow: %s", resolutionReason)
+		roster := buildCandidateReviewOptions(append([]flows.Candidate{synthResult.Candidate}, candidates...), recordsWithSynth)
+		prompt := "Review the synthesized candidate branch or select a worker candidate instead."
+		if !verified {
+			prompt = "Synthesis failed verification. Accept the synthesized branch anyway, select a worker candidate instead, or reject all."
 		}
-
-		if s.tracker != nil {
-			if err := s.tracker.ResolveCandidate(ctx, candidateID, accepted, resolutionReason); err != nil {
-				return flows.StepOutcome{}, fmt.Errorf("resolving synthesized candidate: %w", err)
-			}
+		var resolveErr error
+		winnerCand, accepted, resolutionReason, userDecisionNodeContent, resolveErr = s.resolveRosterSelection(
+			ctx,
+			effectiveGatekeeper,
+			prompt,
+			roster,
+			&synthResult.Candidate,
+			candidates,
+			outcomeNodeID,
+			reviewNodeID,
+		)
+		if resolveErr != nil {
+			return flows.StepOutcome{}, resolveErr
 		}
-	}
-
-	recordedResolutionReason := resolutionReason
-	if !verified && strings.TrimSpace(verifyTrace) != "" && !strings.Contains(recordedResolutionReason, verifyTrace) {
-		recordedResolutionReason = fmt.Sprintf("%s\n\n%s", resolutionReason, verifyTrace)
-	}
-
-	if s.diamond != nil {
-		resNodeID, err := s.diamond.RecordCandidateResolution(ctx, "synthesis", outcomeNodeID, candidateID, accepted, recordedResolutionReason, s.sink)
-		if err != nil {
-			return flows.StepOutcome{}, err
-		}
-		synthResult.Candidate.LeafNodeID = resNodeID
 	}
 
 	if userDecisionNodeContent != "" && s.broadcaster != nil {
@@ -515,34 +638,38 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
-	combinedRecords := append(append([]flows.AgentRecord(nil), execCtx.State.AgentRecords...), synthResult.Record)
-	leanCombined := leanAgentRecords(combinedRecords)
-
 	flowSummary := "Refined solution synthesized and accepted."
 	if accepted {
-		if !verified {
+		if winnerCand != nil && winnerCand.ID != synthResult.Candidate.ID {
+			flowSummary = fmt.Sprintf("Synthesis rejected; accepted candidate %s.", winnerCand.BranchRef())
+			if s.diamond != nil {
+				if err := s.diamond.LifecycleNode().CompleteWithWarning(ctx, flowSummary, verifyTrace, leanWithSynth, s.sink); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+		} else if !verified {
 			flowSummary = "Refined solution accepted despite verification failure."
 			if s.diamond != nil {
-				if err := s.diamond.LifecycleNode().CompleteWithWarning(ctx, flowSummary, verifyTrace, leanCombined, s.sink); err != nil {
+				if err := s.diamond.LifecycleNode().CompleteWithWarning(ctx, flowSummary, verifyTrace, leanWithSynth, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			}
 		} else if s.diamond != nil {
-			if err := s.diamond.LifecycleNode().Complete(ctx, flowSummary, leanCombined, s.sink); err != nil {
+			if err := s.diamond.LifecycleNode().Complete(ctx, flowSummary, leanWithSynth, s.sink); err != nil {
 				return flows.StepOutcome{}, err
 			}
 		}
 	} else if !verified {
-		flowSummary = "Synthesis verification failed and candidate was rejected."
+		flowSummary = "Synthesis verification failed and no candidate was accepted."
 		if s.diamond != nil {
-			if err := s.diamond.LifecycleNode().Fail(ctx, flowSummary, verifyTrace, leanCombined, s.sink); err != nil {
+			if err := s.diamond.LifecycleNode().Fail(ctx, flowSummary, verifyTrace, leanWithSynth, s.sink); err != nil {
 				return flows.StepOutcome{}, err
 			}
 		}
 	} else {
 		flowSummary = "Refined solution rejected: " + resolutionReason
 		if s.diamond != nil {
-			if err := s.diamond.LifecycleNode().Complete(ctx, flowSummary, leanCombined, s.sink); err != nil {
+			if err := s.diamond.LifecycleNode().Complete(ctx, flowSummary, leanWithSynth, s.sink); err != nil {
 				return flows.StepOutcome{}, err
 			}
 		}
@@ -557,12 +684,17 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		})
 	}
 
-	candCopy := synthResult.Candidate
+	var outSynth *flows.Candidate
+	if accepted && winnerCand != nil {
+		cp := *winnerCand
+		outSynth = &cp
+	}
+
 	return flows.StepOutcome{
 		StepID:       directive.StepID,
 		Text:         flowSummary,
-		AgentRecords: combinedRecords,
-		Synthesized:  &candCopy,
+		AgentRecords: recordsWithSynth,
+		Synthesized:  outSynth,
 		Resolved:     true,
 	}, nil
 }

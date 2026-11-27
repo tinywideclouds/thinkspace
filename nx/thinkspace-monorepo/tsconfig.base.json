@@ -40,7 +40,10 @@
       "@org/core-logger": ["./libs/core/logger/src/index.ts"],
       "@org/llm-ui-graph": ["./libs/llm/ui/graph/src/index.ts"],
       "@org/llm-ui-flow-graph": ["./libs/llm/ui/flow-graph/src/index.ts"],
-      "@org/core-file-utils": ["./libs/core/file-utils/src/index.ts"]
+      "@org/core-file-utils": ["./libs/core/file-utils/src/index.ts"],
+      "@org/llm-ui-node-inspector": [
+        "./libs/llm/ui/node-inspector/src/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

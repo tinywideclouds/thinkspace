@@ -151,8 +151,16 @@ func (ui *mockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprov
 	return turn.ContextApprovalDecision{Approved: true}
 }
 func (ui *mockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, false }
-func (ui *mockUI) ReviewCandidate(branch string) (bool, string) {
-	return true, "verified and accepted"
+func (ui *mockUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+	var selected string
+	if len(options) > 0 {
+		selected = options[0].BranchRef
+	}
+	return turn.CandidateReviewSelection{
+		SelectedBranch: selected,
+		Accepted:       len(options) > 0,
+		Reason:         "verified and accepted",
+	}
 }
 func (ui *mockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
 func (ui *mockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }

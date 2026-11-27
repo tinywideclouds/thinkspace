@@ -9,6 +9,9 @@ nx g @nx/workspace:move --project=llm-ui-graph --destination=libs/llm/ui/graph
 
 npx nx g @nx/angular:library --name=llm-ui-graph --directory=libs/llm/ui/graph
 
-
 npx nx g @nx/angular:library --name=core-file-utils --directory=libs/core/file-utils
+
+npx nx g @nx/angular:library --name=llm-ui-node-inspector --directory=libs/llm/ui/node-inspector
+
+nx g @nx/workspace:move --project=llm-ui-node-inspector --destination=libs/llm/ui/node-inspector
 

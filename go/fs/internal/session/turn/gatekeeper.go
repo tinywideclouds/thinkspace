@@ -136,11 +136,11 @@ func (p *PolicyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
 	return p.next.ChooseNextStep()
 }
 
-func (p *PolicyGatekeeper) ReviewCandidate(branch string) (bool, string) {
+func (p *PolicyGatekeeper) ReviewCandidateRoster(prompt string, options []CandidateReviewOption) CandidateReviewSelection {
 	if p.next == nil {
-		return false, ""
+		return CandidateReviewSelection{Accepted: false}
 	}
-	return p.next.ReviewCandidate(branch)
+	return p.next.ReviewCandidateRoster(prompt, options)
 }
 
 func (p *PolicyGatekeeper) ConfirmTransition(targetThinkState string, reasoning string) bool {
@@ -182,8 +182,6 @@ func applyContextGate(gatekeeper Gatekeeper, turnContext TurnContext, bundle *co
 	return approved
 }
 
-// applyContextGateTracked evaluates a context checkpoint through gatekeeper, prunes bundle workbench
-// files and working memory indices according to ContextApprovalDecision, and returns any dropped IDs/paths.
 func applyContextGateTracked(
 	gatekeeper Gatekeeper,
 	turnContext TurnContext,

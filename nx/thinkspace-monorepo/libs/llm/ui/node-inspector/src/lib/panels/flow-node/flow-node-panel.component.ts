@@ -1,0 +1,44 @@
+import { Component, computed, input, output } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import {
+  AgentRecord,
+  TraceStep,
+  hasStructuredTrace,
+  parseVerificationTrace,
+  summarizeTraceOrInstruction,
+} from '@org/llm-core-facade';
+import { FlowExecutionChatItem } from '@org/llm-state-chat';
+
+@Component({
+  selector: 'llm-flow-node-panel',
+  standalone: true,
+  imports: [CommonModule],
+  templateUrl: './flow-node-panel.component.html',
+})
+export class FlowNodePanelComponent {
+  public item = input.required<FlowExecutionChatItem>();
+  public selectedAgentId = input<string | null>(null);
+
+  public agentSelected = output<string>();
+
+  public activeAgent = computed<AgentRecord | null>(() => {
+    const agents = this.item().agents || [];
+    if (agents.length === 0) return null;
+    const targetId = this.selectedAgentId();
+    return agents.find((a) => a.agentId === targetId) ?? agents[0];
+  });
+
+  public traceSummary = computed<string | undefined>(() => {
+    const agent = this.activeAgent();
+    if (!agent) return undefined;
+    return summarizeTraceOrInstruction(agent.verificationTrace, agent.instruction);
+  });
+
+  public structuredSteps = computed<TraceStep[]>(() => {
+    const agent = this.activeAgent();
+    if (agent?.verificationTrace && hasStructuredTrace(agent.verificationTrace)) {
+      return parseVerificationTrace(agent.verificationTrace);
+    }
+    return [];
+  });
+}

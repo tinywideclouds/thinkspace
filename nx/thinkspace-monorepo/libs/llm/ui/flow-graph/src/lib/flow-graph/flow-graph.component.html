@@ -15,12 +15,16 @@
 
   <div class="absolute top-0 left-0 w-full h-full z-10">
     @for (node of layout().nodes; track node.id) {
+      @let needsAction = isActionRequired(node.id);
+      @let isSelected = selectedNodeId() === node.id;
       <button
         type="button"
         class="absolute w-[280px] min-h-[116px] bg-white rounded-lg shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2"
-        [ngClass]="selectedNodeId() === node.id
+        [ngClass]="isSelected
           ? 'border-2 border-blue-500 ring-2 ring-blue-300 shadow-md'
-          : 'border border-gray-200 hover:border-blue-300 hover:shadow-md'"
+          : needsAction
+            ? 'border-2 border-amber-400 ring-2 ring-amber-200 shadow-md bg-amber-50/30'
+            : 'border border-gray-200 hover:border-blue-300 hover:shadow-md'"
         [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
         (pointerdown)="onNodePointerDown($event)"
         (pointermove)="onNodePointerMove($event)"
@@ -37,9 +41,17 @@
               </span>
             }
           </div>
-          <span class="text-[10px] font-mono text-gray-400 shrink-0" [title]="node.id">
-            {{ node.id | slice:0:8 }}
-          </span>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            @if (needsAction) {
+              <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 border border-amber-300">
+                ⚡ Action
+              </span>
+            }
+            <span class="text-[10px] font-mono text-gray-400" [title]="node.id">
+              {{ node.id | slice:0:8 }}
+            </span>
+          </div>
         </div>
 
         @if (getCandidateBadges(node.data); as badges) {

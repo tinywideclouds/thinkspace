@@ -1,0 +1,109 @@
+<div class="rounded-lg border border-emerald-200 bg-emerald-50/80 p-3.5 flex flex-col gap-3 font-sans shadow-sm">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <strong class="text-xs font-bold uppercase tracking-wider text-emerald-950">
+        👀 Candidate Branch Review
+      </strong>
+      <span class="text-[10px] font-mono text-emerald-800 bg-white/80 px-2 py-0.5 rounded border border-emerald-200">
+        {{ options().length }} {{ options().length === 1 ? 'option' : 'options' }}
+      </span>
+    </div>
+    <p class="m-0 text-xs text-emerald-900 leading-snug">
+      {{ promptText() }}
+    </p>
+  </div>
+
+  <!-- Candidate Roster Cards -->
+  <div class="flex flex-col gap-2">
+    @for (opt of options(); track opt.branchRef) {
+      @let isSelected = selectedBranch() === opt.branchRef;
+      <div
+        class="rounded-md border bg-white p-2.5 transition-all flex flex-col gap-2"
+        [ngClass]="isSelected
+          ? 'border-emerald-600 ring-2 ring-emerald-300 shadow-xs'
+          : 'border-gray-200 hover:border-emerald-300'">
+
+        <!-- Accessible Radio Label Row -->
+        <label class="flex items-center justify-between gap-2 flex-wrap cursor-pointer">
+          <span class="flex items-center gap-2 min-w-0">
+            <input
+              type="radio"
+              name="candidateRosterChoice"
+              class="accent-emerald-700 cursor-pointer"
+              [checked]="isSelected"
+              (change)="selectOption(opt.branchRef)" />
+
+            <span
+              class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border uppercase shrink-0"
+              [ngClass]="opt.isSynthesis
+                ? 'bg-purple-50 text-purple-800 border-purple-200'
+                : 'bg-indigo-50 text-indigo-800 border-indigo-200'">
+              {{ opt.isSynthesis ? 'synthesis' : (opt.agentId || 'worker') }}
+            </span>
+
+            <span class="font-mono text-xs font-semibold text-gray-900 truncate" [title]="opt.branchRef">
+              {{ opt.branchRef }}
+            </span>
+          </span>
+
+          <span
+            class="text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0"
+            [ngClass]="opt.passed
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200'">
+            {{ opt.passed ? 'VERIFIED' : 'VERIFY FAILED' }}
+          </span>
+        </label>
+
+        @if (opt.files.length > 0) {
+          <div class="flex flex-wrap gap-1 pl-5">
+            @for (file of opt.files; track file.path) {
+              <button
+                type="button"
+                (click)="onFileBadgeClick(opt, file)"
+                class="px-2 py-0.5 rounded bg-gray-50 hover:bg-blue-50 border border-gray-200 hover:border-blue-300 text-[11px] font-mono text-gray-700 hover:text-blue-800 flex items-center gap-1 cursor-pointer transition-colors">
+                <span>{{ file.path }}</span>
+                <span class="text-emerald-700">+{{ file.additions }}</span>
+                <span class="text-red-700">-{{ file.deletions }}</span>
+              </button>
+            }
+          </div>
+        }
+
+        @if (!opt.passed && opt.verificationTrace) {
+          <details class="pl-5">
+            <summary class="text-[11px] font-bold text-amber-800 cursor-pointer">
+              Show verification trace
+            </summary>
+            <pre class="mt-1.5 mb-0 p-2 rounded bg-gray-900 text-gray-100 text-[10px] overflow-x-auto whitespace-pre-wrap">{{ opt.verificationTrace }}</pre>
+          </details>
+        }
+      </div>
+    }
+  </div>
+
+  <input
+    type="text"
+    [value]="reason()"
+    (input)="updateReason($event)"
+    (keydown.enter)="$event.preventDefault(); decide(true)"
+    placeholder="Optional comment or reason (passed to next prompt turn)..."
+    class="w-full px-2.5 py-1.5 text-xs bg-white border border-emerald-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500"
+  />
+
+  <div class="flex items-center gap-2 flex-wrap">
+    <button
+      type="button"
+      [disabled]="!selectedBranch()"
+      (click)="decide(true)"
+      class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold cursor-pointer transition-colors">
+      Merge Selected
+    </button>
+    <button
+      type="button"
+      (click)="decide(false)"
+      class="px-3 py-1.5 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer transition-colors">
+      Reject All
+    </button>
+  </div>
+</div>

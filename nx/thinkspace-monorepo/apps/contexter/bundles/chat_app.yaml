@@ -24,4 +24,5 @@ files:
   - apps/llm/chat-app/.postcssrc.json
   - apps/llm/chat-app/src/app/mocks/mock-thinkspace-state.service.ts
   - apps/llm/chat-app/src/app/mocks/mock-workbench.service.ts
+  - apps/llm/chat-app/src/app/mocks/mocks_readme.md
 last_context: chat_app.md

@@ -10,6 +10,7 @@ import { UiSettingsService } from './ui-settings.service';
 import { Subject } from 'rxjs';
 import {
   AppEvent,
+  CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
   LlmFacade,
@@ -56,7 +57,8 @@ interface MockCognitiveStore {
   clearSession: Mock<() => void>;
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
-  pendingReviewBranch: WritableSignal<string | null>;
+  pendingReview: WritableSignal<CandidateReviewRequest | null>;
+  pendingReviewBranch: Signal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
@@ -111,12 +113,19 @@ describe('ChatConnectionService', () => {
       manualClearLogs: vi.fn(),
     };
 
+    const pendingReviewSig = signal<CandidateReviewRequest | null>({
+      branch: 'branch-1',
+      prompt: 'Pick candidate',
+      candidates: [],
+    });
+
     cognitiveMock = {
       resetTurn: vi.fn(),
       clearSession: vi.fn(),
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
-      pendingReviewBranch: signal('branch-1'),
+      pendingReview: pendingReviewSig,
+      pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
       pendingTransition: signal(null),
       activeFocus: signal(null),
       activeDigests: signal({}),
@@ -131,12 +140,17 @@ describe('ChatConnectionService', () => {
     vi.spyOn(LlmFacade, 'createSwitchBranch').mockImplementation((spaceId, chatId, targetBranch) =>
       ({ kind: 'switch_branch', spaceId, chatId, targetBranch }) as never
     );
-    vi.spyOn(LlmFacade, 'createApproveContext').mockImplementation((approved, retainedFilePaths, retainedHistoryIndices) =>
-      ({ kind: 'approve_context', approved, retainedFilePaths, retainedHistoryIndices }) as never
+    vi.spyOn(LlmFacade, 'createApproveContext').mockImplementation(
+      (approved, retainedFilePaths, retainedHistoryIndices) =>
+        ({ kind: 'approve_context', approved, retainedFilePaths, retainedHistoryIndices }) as never
     );
     vi.spyOn(LlmFacade, 'createSelectStrategy').mockImplementation(
       (strategyId: DelegationStrategy, autoAccept?: boolean) =>
         ({ kind: 'select_strategy', strategyId, autoAccept: Boolean(autoAccept) }) as never
+    );
+    vi.spyOn(LlmFacade, 'createReviewDecision').mockImplementation(
+      (branch: string, accepted: boolean, reason?: string) =>
+        ({ kind: 'review_decision', branch, accepted, reason: reason || '' }) as never
     );
 
     TestBed.configureTestingModule({
@@ -224,7 +238,10 @@ describe('ChatConnectionService', () => {
     wsSubject.next(event);
 
     expect(spyUpsert).toHaveBeenCalled();
-    expect(spyReset).toHaveBeenCalledWith({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' }, ['1']);
+    expect(spyReset).toHaveBeenCalledWith(
+      { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' },
+      ['1']
+    );
     expect(timelineMock.setHistoryMetadata).toHaveBeenCalledWith('cursor-123', true, 'feature-A');
     expect(cognitiveMock.activeDigests()).toEqual({});
   });
@@ -233,7 +250,6 @@ describe('ChatConnectionService', () => {
     service.connect('ws://localhost:8080/ws');
     const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
 
-    // 1. Hydrate initial tail page (nodes 2 and 3)
     const initialFocus: AttentionFocus = {
       primaryFocus: ['routing'],
       relatedContext: [],
@@ -277,10 +293,8 @@ describe('ChatConnectionService', () => {
     timelineMock.hasMore.set(true);
     timelineMock.nextCursor.set('node-1');
 
-    // 2. Scroll to top triggers loadHistoryPage()
     service.loadHistoryPage();
 
-    // 3. Server responds with older page (node-1) and empty digests/focus
     wsSubject.next({
       type: 'sync_history',
       coordinate: coord,
@@ -302,7 +316,6 @@ describe('ChatConnectionService', () => {
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     } satisfies AppEvent);
 
-    // Projection must retain all 3 entries in chronological order AND preserve focus/digests
     const projected = graphStore.getProjectionItems(coord);
     expect(projected.map((n) => n.id)).toEqual(['node-1', 'node-2', 'node-3']);
     expect(cognitiveMock.activeFocus()).toEqual(initialFocus);
@@ -365,7 +378,10 @@ describe('ChatConnectionService', () => {
 
     wsSubject.next(event);
 
-    expect(cognitiveMock.pendingTransition()).toEqual({ targetThinkState: 'golang', reasoning: 'test' });
+    expect(cognitiveMock.pendingTransition()).toEqual({
+      targetThinkState: 'golang',
+      reasoning: 'test',
+    });
   });
 
   it('should route sync_subgraph directly to the GraphStore using the coordinate', () => {
@@ -392,7 +408,10 @@ describe('ChatConnectionService', () => {
 
     wsSubject.next(event);
 
-    expect(spyReset).toHaveBeenCalledWith({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' }, ['sub-node']);
+    expect(spyReset).toHaveBeenCalledWith(
+      { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' },
+      ['sub-node']
+    );
   });
 
   it('should append streamed_graph_event to the current projection list', () => {
@@ -417,6 +436,71 @@ describe('ChatConnectionService', () => {
 
     wsSubject.next(event);
 
-    expect(spyAppend).toHaveBeenCalledWith({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' }, ['stream-1']);
+    expect(spyAppend).toHaveBeenCalledWith(
+      { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      ['stream-1']
+    );
+  });
+
+  it('should route request_review roster and send selectedBranch or empty branch on rejection in submitReview', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'request_review',
+      branch: 'candidate/cand-synth',
+      prompt: 'Choose winner',
+      candidates: [
+        {
+          candidateId: 'cand-synth',
+          branchRef: 'candidate/cand-synth',
+          agentId: 'synthesis',
+          passed: false,
+          isSynthesis: true,
+          verificationTrace: 'test failed',
+          files: [],
+        },
+        {
+          candidateId: 'cand-w2',
+          branchRef: 'candidate/cand-w2',
+          agentId: 'agent-2',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [],
+        },
+      ],
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingReview()?.candidates).toHaveLength(2);
+    expect(cognitiveMock.pendingReviewBranch()).toBe('candidate/cand-synth');
+
+    service.submitReview({
+      selectedBranch: 'candidate/cand-w2',
+      accepted: true,
+      reason: 'Pick passing worker 2',
+    });
+
+    expect(cognitiveMock.pendingReview()).toBeNull();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'review_decision',
+      branch: 'candidate/cand-w2',
+      accepted: true,
+      reason: 'Pick passing worker 2',
+    });
+
+    transportMock.send.mockClear();
+    service.submitReview({
+      selectedBranch: 'candidate/cand-w2',
+      accepted: false,
+      reason: 'Discard all',
+    });
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'review_decision',
+      branch: '',
+      accepted: false,
+      reason: 'Discard all',
+    });
   });
 });

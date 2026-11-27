@@ -1,8 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LinearFeedComponent } from './linear-feed.component';
 import { TimelineFacade, Turn } from '../timeline.facade';
-import { ChatConnectionService, ChatItem, FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
-import { PreviewContext, ContextStage } from '@org/llm-core-facade';
+import {
+  ChatConnectionService,
+  ChatItem,
+  FlowState,
+  FlowExecutionChatItem,
+} from '@org/llm-state-chat';
+import {
+  CandidateReviewRequest,
+  PreviewContext,
+  ContextStage,
+} from '@org/llm-core-facade';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
@@ -17,14 +26,15 @@ interface MockTimelineFacade {
   visibleFeed: WritableSignal<Turn[]>;
   flowStates: WritableSignal<Map<string, FlowState>>;
   isLoadingHistory: WritableSignal<boolean>;
-  paginationSettings: WritableSignal<{ size: number, prefetchIndex: number }>;
+  paginationSettings: WritableSignal<{ size: number; prefetchIndex: number }>;
   uiSettings: {
     tagFilterMode: WritableSignal<'visual' | 'context'>;
     bulkActionBarPosition: WritableSignal<'top' | 'bottom'>;
   };
-  
+
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
+  pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
@@ -44,6 +54,9 @@ interface MockConnectionService {
   submitPrompt: Mock<(text: string) => void>;
   loadHistoryPage: Mock<() => void>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
+  submitReview: Mock<
+    (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
+  >;
 }
 
 describe('LinearFeedComponent', () => {
@@ -62,28 +75,29 @@ describe('LinearFeedComponent', () => {
       selectedTurnIds: signal(new Set<string>()),
       activeTagFilters: signal(new Set<string>()),
       visibleFeed: signal([
-        { 
-          id: 'turn-1', 
-          leader: { 
-            id: '1', 
-            type: 'prompt', 
-            content: 'test', 
-            timestamp: Temporal.Now.instant() 
-          } as ChatItem, 
-          blocks: [], 
-          tags: [] 
-        }
+        {
+          id: 'turn-1',
+          leader: {
+            id: '1',
+            type: 'prompt',
+            content: 'test',
+            timestamp: Temporal.Now.instant(),
+          } as ChatItem,
+          blocks: [],
+          tags: [],
+        },
       ]),
       flowStates: signal(new Map()),
       isLoadingHistory: signal(false),
       paginationSettings: signal({ size: 20, prefetchIndex: 4 }),
       uiSettings: {
         tagFilterMode: signal('visual'),
-        bulkActionBarPosition: signal('top')
+        bulkActionBarPosition: signal('top'),
       },
-      
+
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
+      pendingReview: signal(null),
       pendingReviewBranch: signal(null),
       pendingTransition: signal(null),
       inspectedFlow: signal(null),
@@ -96,21 +110,22 @@ describe('LinearFeedComponent', () => {
       inspectFlow: vi.fn(),
       copyFullContextPreview: vi.fn(),
       toggleDebugMode: vi.fn(),
-      toggleEditMode: vi.fn()
+      toggleEditMode: vi.fn(),
     };
 
     mockConnection = {
       submitPrompt: vi.fn(),
       loadHistoryPage: vi.fn(),
-      submitContextApproval: vi.fn()
+      submitContextApproval: vi.fn(),
+      submitReview: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
       imports: [LinearFeedComponent],
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
-        { provide: ChatConnectionService, useValue: mockConnection }
-      ]
+        { provide: ChatConnectionService, useValue: mockConnection },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(LinearFeedComponent);
@@ -125,10 +140,12 @@ describe('LinearFeedComponent', () => {
   });
 
   it('should continue anchoring the latest prompt turn as model response content grows, until user scrolls', async () => {
-    const vp = component.viewport()!;
+    const vp = component.viewport();
+    if (!vp) {
+      throw new Error('Expected the viewport to be initialized');
+    }
     const scrollToTopSpy = vi.spyOn(vp, 'scrollElementToTop');
 
-    // New prompt turn arrives
     mockFacade.visibleFeed.set([
       ...mockFacade.visibleFeed(),
       {
@@ -146,11 +163,9 @@ describe('LinearFeedComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    // Model response streams in and grows content height
     component.onContentGrowth();
     expect(scrollToTopSpy).toHaveBeenCalledWith(expect.any(HTMLElement), 'instant');
 
-    // Manual user scroll releases active turn anchoring
     scrollToTopSpy.mockClear();
     component.onUserScrolled();
     component.onContentGrowth();
@@ -166,7 +181,7 @@ describe('LinearFeedComponent', () => {
       longTermMemory: [],
       recentHistory: ['[user] hello'],
       fileContexts: [],
-      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] }
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     });
 
     fixture.detectChanges();
@@ -181,52 +196,52 @@ describe('LinearFeedComponent', () => {
     if (viewport) {
       viewport.scrollState.set('manual');
     }
-    
+
     fixture.detectChanges();
     await fixture.whenStable();
 
     expect(component.hasNewMessages()).toBe(false);
-    
+
     const button = fixture.nativeElement.querySelector('button.absolute.bottom-6');
     expect(button.textContent.trim()).toBe('↓');
     expect(button.className).toContain('bg-white');
   });
 
-  it('should upgrade to New Messages pill if feed length increases while in manual state', async () => {
+  it('should upgrade to New Messages pill if feed tail changes while in manual state', async () => {
     const viewport = component.viewport();
-    
+
     if (viewport) viewport.scrollState.set('auto');
     fixture.detectChanges();
-    
+
     if (viewport) viewport.scrollState.set('manual');
     fixture.detectChanges();
 
     mockFacade.visibleFeed.set([
-      { 
-        id: 'turn-1', 
-        leader: { 
-          id: '1', 
-          type: 'prompt', 
-          content: 'test', 
-          timestamp: Temporal.Now.instant() 
-        } as ChatItem, 
+      {
+        id: 'turn-1',
+        leader: {
+          id: '1',
+          type: 'prompt',
+          content: 'test',
+          timestamp: Temporal.Now.instant(),
+        } as ChatItem,
         blocks: [
-          { 
-            id: '2', 
-            type: 'model', 
-            content: 'new message', 
-            timestamp: Temporal.Now.instant() 
-          } as ChatItem
-        ], 
-        tags: [] 
-      }
+          {
+            id: '2',
+            type: 'model',
+            content: 'new message',
+            timestamp: Temporal.Now.instant(),
+          } as ChatItem,
+        ],
+        tags: [],
+      },
     ]);
-    
+
     fixture.detectChanges();
     await fixture.whenStable();
 
     expect(component.hasNewMessages()).toBe(true);
-    
+
     const button = fixture.nativeElement.querySelector('button.absolute.bottom-6');
     expect(button.textContent.trim()).toContain('New Messages');
     expect(button.className).toContain('bg-blue-600');
@@ -247,5 +262,50 @@ describe('LinearFeedComponent', () => {
 
     const emptyState = fixture.nativeElement.textContent;
     expect(emptyState).toContain('No context matches the active visual filters');
+  });
+
+  it('should render candidate roster picker when pendingReview is active and forward submitReview', async () => {
+    mockFacade.pendingReview.set({
+      branch: 'candidate/cand-synth',
+      prompt: 'Synthesis failed tests. Pick a surviving candidate.',
+      candidates: [
+        {
+          candidateId: 'cand-synth',
+          branchRef: 'candidate/cand-synth',
+          agentId: 'synthesis',
+          passed: false,
+          isSynthesis: true,
+          verificationTrace: 'test failed',
+          files: [],
+        },
+        {
+          candidateId: 'cand-w1',
+          branchRef: 'candidate/cand-w1',
+          agentId: 'agent-1',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [],
+        },
+      ],
+    });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const promptEl = fixture.nativeElement.querySelector('llm-chat-review-prompt') as HTMLElement;
+    expect(promptEl).toBeTruthy();
+    expect(promptEl.textContent).toContain('candidate/cand-w1');
+
+    const mergeBtn = Array.from(promptEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Merge Selected')
+    ) as HTMLButtonElement;
+    mergeBtn.click();
+
+    expect(mockConnection.submitReview).toHaveBeenCalledWith({
+      selectedBranch: 'candidate/cand-w1',
+      accepted: true,
+      reason: '',
+    });
   });
 });

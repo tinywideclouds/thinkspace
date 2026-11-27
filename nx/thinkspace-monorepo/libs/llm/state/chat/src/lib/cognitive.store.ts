@@ -1,11 +1,12 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
   AttentionFocus,
+  CandidateReviewRequest,
   DigestMeta,
   FileContextMetaData,
-  PreviewContext
+  PreviewContext,
 } from '@org/llm-core-facade';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 
@@ -20,7 +21,8 @@ export class CognitiveStore {
 
   public pendingContextReview = signal<PreviewContext | null>(null);
   public pendingStrategy = signal<boolean>(false);
-  public pendingReviewBranch = signal<string | null>(null);
+  public pendingReview = signal<CandidateReviewRequest | null>(null);
+  public pendingReviewBranch = computed<string | null>(() => this.pendingReview()?.branch ?? null);
   public pendingTransition = signal<{ targetThinkState: string; reasoning: string } | null>(null);
 
   public autoApproveContext = signal<boolean>(false);
@@ -58,7 +60,7 @@ export class CognitiveStore {
   public resetTurn(): void {
     this.pendingContextReview.set(null);
     this.pendingStrategy.set(false);
-    this.pendingReviewBranch.set(null);
+    this.pendingReview.set(null);
     this.pendingTransition.set(null);
   }
 }

@@ -14,7 +14,9 @@ import { CommonModule } from '@angular/common';
 import { ChangeBlock } from '@org/core-file-utils';
 import {
   CandidateDiffLookup,
+  ChatConnectionService,
   ChatItem,
+  CognitiveStore,
   ContextRecipeComparison,
   GraphStore,
   ThinkspaceStateService,
@@ -27,15 +29,21 @@ import {
   ContextInspectionMode,
   ContextInspectorComponent,
   FileViewerComponent,
+  ReviewDecisionEvent,
+  StrategySelectionEvent,
+} from '@org/llm-ui-core';
+import {
   NodeInspectorComponent,
   NodeInspectorFileRequest,
-} from '@org/llm-ui-core';
+  isNodeActionRequired,
+} from '@org/llm-ui-node-inspector';
 import {
   FLOW_NODE_HEIGHT,
   FLOW_NODE_WIDTH,
   FlowGraphComponent,
   GraphLayoutResult,
   LayoutNode,
+  NodeIdSet,
 } from '../flow-graph/flow-graph.component';
 
 export type GraphFollowMode = 'auto' | 'manual';
@@ -58,7 +66,13 @@ function resolveParentBaselineRef(req: NodeInspectorFileRequest, fallbackBranch:
 @Component({
   selector: 'llm-flow-graph-manager',
   standalone: true,
-  imports: [CommonModule, FlowGraphComponent, NodeInspectorComponent, FileViewerComponent, ContextInspectorComponent],
+  imports: [
+    CommonModule,
+    FlowGraphComponent,
+    NodeInspectorComponent,
+    FileViewerComponent,
+    ContextInspectorComponent,
+  ],
   templateUrl: './flow-graph-manager.component.html',
   styleUrl: './flow-graph-manager.component.scss',
   host: {
@@ -69,6 +83,8 @@ export class FlowGraphManagerComponent {
   private graphStore = inject(GraphStore);
   private workspace = inject(ThinkspaceStateService);
   private workbench = inject(WorkbenchService);
+  private cognitive = inject(CognitiveStore);
+  private connection = inject(ChatConnectionService);
 
   public flowId = input.required<string>();
 
@@ -91,8 +107,13 @@ export class FlowGraphManagerComponent {
 
   private knownNodeIds = new Set<string>();
   private lastAddedNodeIds: string[] = [];
+  private lastAutoFocusedActionId: string | null = null;
   private unseenNodeIds = signal(new Set<string>());
   private latestLayout = signal<GraphLayoutResult>({ nodes: [], edges: [] });
+
+  public pendingStrategy = this.cognitive.pendingStrategy;
+  public pendingReview = this.cognitive.pendingReview;
+  public pendingTransition = this.cognitive.pendingTransition;
 
   public hasUnseenNewNodes = computed<boolean>(() => this.unseenNodeIds().size > 0);
   public unseenCount = computed<number>(() => this.unseenNodeIds().size);
@@ -109,6 +130,30 @@ export class FlowGraphManagerComponent {
       merged.set(item.id, item);
     }
     return Array.from(merged.values());
+  });
+
+  public actionRequiredNodeIds = computed<NodeIdSet>(() => {
+    const strategy = this.pendingStrategy();
+    const review = this.pendingReview();
+    const transition = this.pendingTransition();
+
+    const set = new Set<string>();
+    if (!strategy && !review && !transition) {
+      return set;
+    }
+
+    for (const ln of this.latestLayout().nodes) {
+      if (
+        isNodeActionRequired(ln.data, {
+          pendingStrategy: strategy,
+          pendingReview: review,
+          pendingTransition: transition,
+        })
+      ) {
+        set.add(ln.id);
+      }
+    }
+    return set;
   });
 
   public selectedNode = computed<ChatItem | null>(() => {
@@ -180,6 +225,7 @@ export class FlowGraphManagerComponent {
         this.followMode.set('auto');
         this.knownNodeIds.clear();
         this.lastAddedNodeIds = [];
+        this.lastAutoFocusedActionId = null;
         this.unseenNodeIds.set(new Set<string>());
       });
     });
@@ -190,6 +236,32 @@ export class FlowGraphManagerComponent {
       if (mode === 'auto' && behavior) {
         untracked(() => this.focusLatestNodes());
       }
+    });
+
+    effect(() => {
+      const actionIds = this.actionRequiredNodeIds();
+      const mode = this.followMode();
+      if (actionIds.size === 0) {
+        this.lastAutoFocusedActionId = null;
+        return;
+      }
+      if (mode !== 'auto') {
+        return;
+      }
+      const layoutNodes = this.latestLayout().nodes;
+      const matching = layoutNodes.filter((n) => actionIds.has(n.id));
+      if (matching.length === 0) {
+        return;
+      }
+      const deepest = matching.reduce((best, curr) => (curr.y >= best.y ? curr : best));
+      if (this.lastAutoFocusedActionId === deepest.id) {
+        return;
+      }
+      this.lastAutoFocusedActionId = deepest.id;
+      untracked(() => {
+        this.selectedNodeId.set(deepest.id);
+        this.focusLatestNodes([deepest.id]);
+      });
     });
 
     effect(() => {
@@ -269,6 +341,18 @@ export class FlowGraphManagerComponent {
     this.openedRecipeId.set(null);
     this.recipeInspection.set(null);
     this.recipeError.set(null);
+  }
+
+  public onStrategySelected(decision: StrategySelectionEvent): void {
+    this.connection.selectStrategy(decision);
+  }
+
+  public onReviewDecided(decision: ReviewDecisionEvent): void {
+    this.connection.submitReview(decision);
+  }
+
+  public onTransitionDecided(approved: boolean): void {
+    this.connection.submitTransitionDecision(approved);
   }
 
   public closeInspector(): void {
