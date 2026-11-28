@@ -29,7 +29,7 @@ type ToolCall struct {
 type ModelClient interface {
 	GenerateContentStream(
 		ctx context.Context,
-		model string,
+		model thinkstate.ModelSpec,
 		bundle cognition.ThinkBundle,
 		registry *tools.Registry,
 		config thinkstate.Config,

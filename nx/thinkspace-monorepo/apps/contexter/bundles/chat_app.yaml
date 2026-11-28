@@ -25,4 +25,25 @@ files:
   - apps/llm/chat-app/src/app/mocks/mock-thinkspace-state.service.ts
   - apps/llm/chat-app/src/app/mocks/mock-workbench.service.ts
   - apps/llm/chat-app/src/app/mocks/mocks_readme.md
+  - tools/scripts/llm/generate-mock-graph.js
+  - tools/scripts/llm/data/digests/e9b8c110-1234-7000-8000-000000000000.md
+  - tools/scripts/llm/data/epics/guided/epic_0017.json
+  - tools/scripts/llm/data/files/ref-123.go
+  - tools/scripts/llm/data/files/ref-124.go
+  - tools/scripts/llm/data/logs/00000.jsonl
+  - tools/scripts/llm/data/scenarios/delayed.json
+  - tools/scripts/llm/data/scenarios/linked-file.json
+  - tools/scripts/llm/data/scenarios/load-completed-flow.json
+  - tools/scripts/llm/data/scenarios/multi-agent-failure.json
+  - tools/scripts/llm/data/scenarios/multi-agent-success.json
+  - tools/scripts/llm/data/scenarios/paginate.json
+  - tools/scripts/llm/data/scenarios/slow.json
+  - tools/scripts/llm/data/scenarios/stream-flow.json
+  - tools/scripts/llm/data/scenarios/transition.json
+  - tools/scripts/llm/data/scenarios/update-file.json
+  - tools/scripts/llm/data/subgraphs/mock-subgraph-completed.json
+  - tools/scripts/llm/data/files/main/src/main.go
+  - tools/scripts/llm/data/files/cand-proj-2/src/reflect_proj.go
+  - tools/scripts/llm/data/files/cand-proj-1/src/main.go
+  - tools/scripts/llm/data/files/cand-proj-1/src/projection.go
 last_context: chat_app.md

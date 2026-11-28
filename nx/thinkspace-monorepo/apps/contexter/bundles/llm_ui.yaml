@@ -137,4 +137,20 @@ files:
   - libs/llm/ui/graph/src/lib/graph-canvas/graph-canvas.component.ts
   - libs/llm/ui/flow-graph/src/lib/flow-graph/flow-graph.component.spec.ts
   - libs/llm/ui/timeline/src/lib/blocks/system-whisper-block.component.ts
+  - libs/llm/ui/core/src/lib/chat-input/chat-input.component.html
+  - libs/llm/ui/core/src/lib/chat-phase-gate-prompt/chat-phase-gate-prompt.component.html
+  - libs/llm/ui/core/src/lib/chat-phase-gate-prompt/chat-phase-gate-prompt.component.spec.ts
+  - libs/llm/ui/core/src/lib/chat-phase-gate-prompt/chat-phase-gate-prompt.component.ts
+  - libs/llm/ui/core/src/lib/chat-review-prompt/chat-review-prompt.component.html
+  - libs/llm/ui/core/src/lib/file-viewer/file-viewer.component.html
+  - libs/llm/ui/core/src/lib/file-viewer/file-viewer.component.scss
+  - libs/llm/ui/core/src/lib/file-viewer/file-viewer.component.spec.ts
+  - libs/llm/ui/core/src/lib/file-viewer/file-viewer.component.ts
+  - libs/llm/ui/core/src/lib/space-settings-modal/space-settings-modal.component.html
+  - libs/llm/ui/core/src/lib/space-settings-modal/space-settings-modal.component.spec.ts
+  - libs/llm/ui/core/src/lib/space-settings-modal/space-settings-modal.component.ts
+  - libs/llm/ui/flow-graph/src/lib/flow-graph-manager/flow-graph-manager.component.html
+  - libs/llm/ui/flow-graph/src/lib/flow-graph-manager/flow-graph-manager.component.scss
+  - libs/llm/ui/flow-graph/src/lib/flow-graph-manager/flow-graph-manager.component.spec.ts
+  - libs/llm/ui/flow-graph/src/lib/flow-graph-manager/flow-graph-manager.component.ts
 last_context: llm_ui_04.md

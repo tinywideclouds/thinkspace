@@ -1,5 +1,5 @@
 guided_epic:
-  version: 1
+  version: 2
   type: "flow"
   driver: "guided_epic"
   name: "Timeline-Paced Guided Epic"
@@ -37,7 +37,8 @@ guided_epic:
     - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only on high-risk algorithmic or architectural seams where competitive exploration adds value.
 
   milestone_prompt: |
-    Phase {{ .PhaseIndex }} of the Guided Epic ("{{ .Goal }}") has been verified and merged into the active branch.
+    Phase {{ .PhaseIndex }} of the Guided Epic ("{{ .Goal }}") has been mechanically assembled and tested.
+    Audit the merged phase candidates and invoke `adjudicate_wave` to approve, cherry-pick, or flag rework, AND write the main-timeline `milestone_summary`.
 
     ### Completed in Phase {{ .PhaseIndex }}
     {{ range .CompletedPackages }}- **{{ .ID }} ({{ .Title }})**: {{ .Instruction }}
@@ -51,10 +52,12 @@ guided_epic:
     ### Up Next in Phase {{ .NextPhaseIndex }}
     {{ range .NextPackages }}- **{{ .ID }} ({{ .Title }})** — target files: {{ if .TargetFiles }}{{ join .TargetFiles ", " }}{{ else }}(to be determined){{ end }}
     {{ end }}
-    Write a concise milestone update for the main conversation timeline summarizing what Phase {{ .PhaseIndex }} accomplished, any key architectural details worth reviewing, and what Phase {{ .NextPhaseIndex }} will tackle next.
+    Review Rules:
+    - Preserve clean, working candidate files verbatim (leave `file_selections` empty to accept the full merged wave, or pass `file_selections` to cherry-pick clean files while sending flawed packages to `rework_packages`).
+    - Only request `rework_packages` for genuine logical errors, broken cross-package seams, or missing test coverage.
+    - Set `milestone_summary` to a concise update for the main conversation timeline covering what Phase {{ .PhaseIndex }} accomplished and what Phase {{ .NextPhaseIndex }} will tackle next.
     {{- else }}
     ### Epic Status
-    All planned work packages ({{ .CompletedCount }}/{{ .TotalCount }}) are now verified and merged.
-
-    Write a concise final milestone summary for the main conversation timeline covering what Phase {{ .PhaseIndex }} completed and summarizing the overall outcome of the Guided Epic.
+    All planned work packages ({{ .CompletedCount }}/{{ .TotalCount }}) have been executed.
+    Invoke `adjudicate_wave` with your audit verdict and a final `milestone_summary` for the main conversation timeline covering Phase {{ .PhaseIndex }} and the overall outcome of the Guided Epic.
     {{- end }}

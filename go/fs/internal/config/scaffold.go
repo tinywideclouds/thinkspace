@@ -46,6 +46,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		"epic.yaml",
 		"digest.yaml",
 		"models.yaml",
+		"gemini.yaml",
 	}
 
 	for _, filename := range filesToScaffold {

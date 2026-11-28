@@ -89,7 +89,7 @@ type mockDeterministicLLM struct {
 
 func (m *mockDeterministicLLM) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
@@ -320,7 +320,16 @@ digest:
 		mockLLM := &mockDeterministicLLM{Responses: []llm.StreamChunk{{Text: mockJSON}}}
 		digestManager := session.NewDigestManager(logger, mockLLM, digestCfg)
 
-		count, err := digestManager.CreateBackgroundDigest(ctx, svc, chatAddress, targetEvents, nil, true, "mock-model", "persona")
+		count, err := digestManager.CreateBackgroundDigest(
+			ctx,
+			svc,
+			chatAddress,
+			targetEvents,
+			nil,
+			true,
+			thinkstate.ModelSpec{Family: "gemini", Name: "mock-model", Thinking: "low"},
+			"persona",
+		)
 		if err != nil || count != 1 {
 			t.Fatalf("Failed to create digest: %v", err)
 		}
@@ -547,7 +556,7 @@ digest:
 			}
 		}
 		if !foundSystemEvent {
-			t.Errorf("Expected transition EventSystem node to be appended to 'system' subgraph timeline")
+			t.Errorf("Expected transition EventSystem node to be appended to 'system' timeline")
 		}
 	})
 }

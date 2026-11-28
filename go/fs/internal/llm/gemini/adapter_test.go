@@ -1,0 +1,77 @@
+package gemini_test
+
+import (
+	"testing"
+
+	"google.golang.org/genai"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+)
+
+func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	var provCfg gemini.Config
+	if err := registry.DecodeProviderConfig("gemini", &provCfg); err != nil {
+		t.Fatalf("DecodeProviderConfig(gemini) failed: %v", err)
+	}
+
+	adapter := gemini.NewAdapterWithConfig(nil, provCfg)
+	bundle := cognition.ThinkBundle{
+		Rules: cognition.SystemRules{Persona: "Architect rules"},
+	}
+
+	// 1. Gemini 4 Neon with "low" thinking -> maps to "LOW" from gemini.yaml
+	neonLow := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-neon", Thinking: "low"},
+		bundle,
+		tools.NewRegistry(),
+		thinkstate.Config{},
+	)
+	if neonLow.ThinkingConfig == nil || neonLow.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("LOW") {
+		t.Fatalf("expected ThinkingLevel 'LOW' for gemini-4-neon (low), got %+v", neonLow.ThinkingConfig)
+	}
+	if neonLow.Temperature == nil || *neonLow.Temperature != float32(0.2) {
+		t.Errorf("expected default temperature 0.2, got %v", neonLow.Temperature)
+	}
+
+	// 2. Gemini 4 Carbon with "max" thinking -> maps to "XHIGH"
+	carbonMax := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-carbon", Thinking: "max"},
+		bundle,
+		tools.NewRegistry(),
+		thinkstate.Config{},
+	)
+	if carbonMax.ThinkingConfig == nil || carbonMax.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("XHIGH") {
+		t.Fatalf("expected ThinkingLevel 'XHIGH' for gemini-4-carbon (max), got %+v", carbonMax.ThinkingConfig)
+	}
+
+	// 3. Per-model override in gemini.yaml: gemini-3.8-flash caps "max" to "HIGH"
+	flashMax := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-3.8-flash", Thinking: "max"},
+		bundle,
+		tools.NewRegistry(),
+		thinkstate.Config{},
+	)
+	if flashMax.ThinkingConfig == nil || flashMax.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("HIGH") {
+		t.Fatalf("expected model_overrides to cap gemini-3.8-flash (max) to 'HIGH', got %+v", flashMax.ThinkingConfig)
+	}
+
+	// 4. Empty thinking leaves ThinkingConfig nil so non-thinking / default behavior is preserved
+	unspecified := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-hydrogen"},
+		bundle,
+		tools.NewRegistry(),
+		thinkstate.Config{},
+	)
+	if unspecified.ThinkingConfig != nil {
+		t.Errorf("expected nil ThinkingConfig when Thinking is empty, got %+v", unspecified.ThinkingConfig)
+	}
+}

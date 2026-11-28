@@ -1,11 +1,39 @@
 models:
-  version: 2
+  version: 3
   type: "core"
   name: "Model Intentions"
   intentions:
-    simple_chat: "gemini-3.8-flash"
-    architect: "gemini-4-hydrogen"
-    code_planning: "gemini-4-hydrogen"
-    code_generation: "gemini-4-hydrogen"
-    synthesis: "gemini-4-hydrogen"
-    compression: "gemini-4-hydrogen"
+    simple_chat:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
+
+    architect:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+
+    code_planning:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+
+    wave_review:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+
+    code_generation:
+      family: "gemini"
+      name: "gemini-4-hydrogen"
+      thinking: "medium"
+
+    synthesis:
+      family: "gemini"
+      name: "gemini-4-hydrogen"
+      thinking: "high"
+
+    memory_distillation:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"

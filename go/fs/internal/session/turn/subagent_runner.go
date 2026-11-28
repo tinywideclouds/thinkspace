@@ -29,6 +29,8 @@ type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
 	Space                thinkstate.ThinkState
+	Role                 string            // Defaults to "worker" (or "synthesis" when merging candidate branches)
+	SourceCandidates     []flows.Candidate // Optional candidate branches available for zero-token "adopt_files" selection
 	FlowContext          flows.FlowContext
 	Task                 flows.SubAgentTask
 	AgentIndex           int
@@ -62,8 +64,8 @@ type SubAgentResult struct {
 }
 
 // SubAgentRunner executes an isolated sub-agent task inside a CandidateSandbox,
-// handling context assembly, response healing, patch application, verification retries,
-// subgraph node streaming, and candidate delivery.
+// handling context assembly, response healing, zero-token file adoption, patch application,
+// verification retries, subgraph node streaming, and candidate delivery.
 type SubAgentRunner struct {
 	logger          *slog.Logger
 	service         *thinkspace.Service
@@ -144,6 +146,11 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		return SubAgentResult{Err: fmt.Errorf("chat session address is nil")}
 	}
 
+	role := strings.TrimSpace(req.Role)
+	if role == "" {
+		role = "worker"
+	}
+
 	if req.Emitter != nil {
 		req.Emitter.Emit(req.Task.AgentID, telemetry.Event{
 			ID:        uuid.NewV7(),
@@ -199,6 +206,12 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 			req.Task.Instruction,
 			workbenchItems,
 		)
+		if req.Space != nil {
+			roleModel := req.Space.Config().RoleModelSpec(role).Name
+			if patcher := thinkstate.ResolvePatcher(req.Space, roleModel); patcher != nil {
+				bundle.Rules.FormattingConstraints = patcher.SystemInstructions()
+			}
+		}
 	}
 
 	var droppedFiles []string
@@ -232,10 +245,10 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 
 	existingMeta, hasMeta := recipeMetaFromContext(ctx)
 	if !hasMeta {
-		existingMeta = cognition.RecipeTurnMeta{Role: "worker"}
+		existingMeta = cognition.RecipeTurnMeta{Role: role}
 	}
 	if existingMeta.Role == "" {
-		existingMeta.Role = "worker"
+		existingMeta.Role = role
 	}
 	if existingMeta.ThinkState == "" && req.Space != nil {
 		existingMeta.ThinkState = req.Space.Config().Name
@@ -245,7 +258,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	}
 	runCtx := WithRecipeMeta(ctx, existingMeta)
 
-	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, diamond, sandbox, bundle, taskEventID, maxAttempts)
+	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, role, diamond, sandbox, bundle, taskEventID, maxAttempts)
 	if loopErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: loopErr}
 	}
@@ -354,6 +367,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 func (r *SubAgentRunner) attemptLoop(
 	ctx context.Context,
 	req SubAgentRunRequest,
+	role string,
 	diamond *topology.DiamondObserver,
 	sandbox workbench.CandidateSandbox,
 	bundle cognition.ThinkBundle,
@@ -365,17 +379,17 @@ func (r *SubAgentRunner) attemptLoop(
 	var genNodeID uuid.UUID
 	anyPatchApplied := false
 
-	var workerModel string
+	var workerSpec thinkstate.ModelSpec
 	var patchFormat string
 	if req.Space != nil {
-		workerModel = strings.TrimSpace(req.Space.Config().Roles.Worker.Model)
-		if workerModel == "" {
-			workerModel = req.Space.Config().Roles.Manager.Model
+		workerSpec = req.Space.Config().RoleModelSpec(role)
+		if strings.TrimSpace(workerSpec.Name) == "" {
+			workerSpec = req.Space.Config().RoleModelSpec("manager")
 		}
-		patchFormat, _ = req.Space.Config().Roles.Worker.PatcherSpecForModel(workerModel, "")
+		patchFormat, _ = req.Space.Config().Roles.Worker.PatcherSpecForModel(workerSpec.Name, "")
 	}
-	healer := llm.GetHealerForModel(workerModel)
-	patcher := thinkstate.ResolvePatcher(req.Space, workerModel)
+	healer := llm.GetHealerForModel(workerSpec.Name)
+	patcher := thinkstate.ResolvePatcher(req.Space, workerSpec.Name)
 
 	bundle.Trajectory.Catalyst.ID = taskEventID
 
@@ -434,7 +448,7 @@ func (r *SubAgentRunner) attemptLoop(
 		baseMeta.CatalystNodeID = taskEventID
 		attemptCtx := WithRecipeMeta(ctx, baseMeta)
 
-		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerModel, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
+		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerSpec, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
 		if err != nil {
 			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
 		}
@@ -471,20 +485,44 @@ func (r *SubAgentRunner) attemptLoop(
 			return anyPatchApplied, false, "", "", uuid.Nil(), fmt.Errorf("mutating agent metadata on response node: %w", err)
 		}
 
-		if patcher != nil {
-			healedPayload := lastPayload
-			isJSONPayload := patchFormat == thinkstate.PatchFormatASTJSON ||
-				strings.HasPrefix(trimmedPayload, "{") ||
-				strings.HasPrefix(trimmedPayload, "```json")
-			if healer != nil && isJSONPayload {
-				if healed, modified := healer.Heal(lastPayload); modified {
-					if r.logger != nil {
-						r.logger.InfoContext(ctx, "healed worker LLM response before patching", "agent_id", req.Task.AgentID, "model", workerModel, "attempt", attempt)
-					}
-					healedPayload = healed
+		healedPayload := lastPayload
+		isJSONPayload := patchFormat == thinkstate.PatchFormatASTJSON ||
+			strings.HasPrefix(trimmedPayload, "{") ||
+			strings.HasPrefix(trimmedPayload, "```json")
+		if healer != nil && isJSONPayload {
+			if healed, modified := healer.Heal(lastPayload); modified {
+				if r.logger != nil {
+					r.logger.InfoContext(ctx, "healed worker LLM response before patching", "agent_id", req.Task.AgentID, "model", workerSpec.Name, "attempt", attempt)
 				}
+				healedPayload = healed
 			}
+		}
 
+		// Zero-token fast path: copy adopted files directly from source candidates before optional surgical patches
+		adoptedSelections, hasAdditionalPatches, hasAdopt := ParseAdoptFilesEnvelope(healedPayload)
+		if hasAdopt {
+			if _, adoptErr := ApplyCandidateFileSelections(ctx, sandbox, r.service, req.ChatSession, req.SourceCandidates, adoptedSelections); adoptErr != nil {
+				finalTrace = fmt.Sprintf("Adopt Files Error: %v", adoptErr)
+				if req.Emitter != nil {
+					req.Emitter.Emit(req.Task.AgentID, telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "flow_error",
+						Timestamp: time.Now(),
+						Message:   "Adopting candidate files failed",
+						Payload: flows.AgentTelemetry{
+							FlowID:     req.FlowContext.FlowID,
+							AgentID:    req.Task.AgentID,
+							AgentIndex: req.AgentIndex,
+							Attempt:    attempt,
+							Trace:      finalTrace,
+						},
+					})
+				}
+				continue
+			}
+		}
+
+		if patcher != nil && (!hasAdopt || hasAdditionalPatches) {
 			if applyErr := patcher.Apply(ctx, sandbox, healedPayload); applyErr != nil {
 				finalTrace = fmt.Sprintf("Patch Error: %v", applyErr)
 				if req.Emitter != nil {

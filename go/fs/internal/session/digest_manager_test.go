@@ -42,7 +42,7 @@ func (m *dmMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, 
 func (m *dmMockChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
 	return nil
 }
-func (m *dmMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
+func (m *dmMockChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
 	return nil
 }
 func (m *dmMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
@@ -61,17 +61,19 @@ func (a *dmMockLedgerArchiver) Commit(ctx context.Context, message string, workb
 
 type dmMockModelClient struct {
 	responses       []llm.StreamChunk
+	capturedSpecs   []thinkstate.ModelSpec
 	capturedPrompts []string
 	capturedBundles []cognition.ThinkBundle
 }
 
 func (c *dmMockModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
+	c.capturedSpecs = append(c.capturedSpecs, model)
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
 	c.capturedBundles = append(c.capturedBundles, bundle)
 	return func(yield func(llm.StreamChunk, error) bool) {
@@ -122,9 +124,20 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 		Maps: map[string]string{"Structural": "src/db.go"},
 	}
 
-	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbenchItems, mapbook, "test-model", "Persona")
+	distillSpec := thinkstate.ModelSpec{
+		Intention: "memory_distillation",
+		Family:    "gemini",
+		Name:      "gemini-4-neon",
+		Thinking:  "low",
+	}
+
+	err := manager.CreateManualDigest(context.Background(), svc, chatAddress, "Topic A", []string{"tag1"}, false, "Summarize this", "Context data", workbenchItems, mapbook, distillSpec, "Persona")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0] != distillSpec {
+		t.Errorf("expected CreateManualDigest to dispatch %+v, got %+v", distillSpec, client.capturedSpecs)
 	}
 
 	if len(archiver.commits) != 1 || archiver.commits[0] != "digest(Topic A): Summarize this" {
@@ -212,7 +225,16 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 	ev2 := thinkgraph.NewEvent(thinkgraph.EventModel, "Sure thing")
 	targetWindow := []thinkgraph.Event{ev1, ev2}
 
-	count, err := manager.CreateBackgroundDigest(context.Background(), svc, chatAddress, targetWindow, nil, false, "test-model", "Persona")
+	count, err := manager.CreateBackgroundDigest(
+		context.Background(),
+		svc,
+		chatAddress,
+		targetWindow,
+		nil,
+		false,
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-neon", Thinking: "low"},
+		"Persona",
+	)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -288,7 +310,18 @@ func (s *stubHorizonStore) SetDigestionHorizon(ctx context.Context, id uuid.UUID
 
 type dmMockThinkState struct{}
 
-func (dmMockThinkState) Config() thinkstate.Config                              { return thinkstate.Config{} }
+func (dmMockThinkState) Config() thinkstate.Config {
+	return thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", Thinking: "medium"},
+			MemoryDistiller: thinkstate.RoleConfig{
+				Family:   "gemini",
+				Model:    "gemini-4-neon",
+				Thinking: "low",
+			},
+		},
+	}
+}
 func (dmMockThinkState) Verifier() thinkstate.Verifier                          { return nil }
 func (dmMockThinkState) Mapbook() thinkstate.Mapbook                            { return nil }
 func (dmMockThinkState) Patcher() workbench.Patcher                             { return nil }
@@ -297,7 +330,7 @@ func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.Thin
 	return nil
 }
 
-func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizons(t *testing.T) {
+func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistillerRole(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -358,5 +391,8 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizons(t *testing.T) {
 	}
 	if store.digestionID != eventIDs[1] {
 		t.Errorf("expected DigestionHorizon to advance to split boundary %s, got %s", eventIDs[1], store.digestionID)
+	}
+	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "gemini-4-neon" || client.capturedSpecs[0].Thinking != "low" {
+		t.Errorf("expected SessionDigestor to use memory_distiller ModelSpec gemini-4-neon (low), got %+v", client.capturedSpecs)
 	}
 }

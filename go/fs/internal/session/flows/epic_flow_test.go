@@ -97,7 +97,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 			switch directive.Gate.Kind {
 			case flows.GateKindPlanReview:
 				planReviewCalls++
-				// User tunes wp-core down from 2 agents to 1 agent at the Blueprint Gate
 				tuned := directive.Gate.Plan.Clone()
 				tuned.Packages[0].AgentCount = 1
 				return flows.StepOutcome{
@@ -108,7 +107,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 
 			case flows.GateKindNodeRecovery:
 				recoveryCalls++
-				// Verify wp-metrics already succeeded while wp-auth failed
 				if len(directive.Gate.FailedPackages) != 1 || directive.Gate.FailedPackages[0].ID != "wp-auth" {
 					t.Fatalf("expected only wp-auth in FailedPackages, got %+v", directive.Gate.FailedPackages)
 				}
@@ -132,7 +130,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
 		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
-			// Wave 0: wp-core (tuned to 1 agent)
 			if len(directive.Tasks) == 1 && directive.Tasks[0].AgentID == "wp-core" {
 				return flows.StepOutcome{
 					Candidates: []flows.Candidate{
@@ -141,7 +138,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 				}, nil
 			}
 
-			// Wave 1: wp-auth and wp-metrics run concurrently; wp-auth fails on attempt 1
 			if len(directive.Tasks) == 2 {
 				capturedWave1Predecessors = directive.Tasks[0].ParentNodeIDs
 				authAttempts++
@@ -153,7 +149,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 				}, nil
 			}
 
-			// Recovery Wave 2: only wp-auth re-runs with user guidance injected
 			if len(directive.Tasks) == 1 && directive.Tasks[0].AgentID == "wp-auth" {
 				if !strings.Contains(directive.Tasks[0].Instruction, "Check Authorization header prefix case-insensitively") {
 					t.Errorf("expected recovery guidance in retry instruction, got %q", directive.Tasks[0].Instruction)
@@ -196,5 +191,145 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 	}
 	if !strings.Contains(res.Summary, "3 package(s) merged") {
 		t.Errorf("expected final summary to report 3 merged packages, got %q", res.Summary)
+	}
+}
+
+func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T) {
+	ctx := context.Background()
+	epic := flows.NewEpicFlow(nil, flows.EpicConfig{
+		RetryPrompt:      "Fix: {{.ErrorTrace}}",
+		WaveReviewPrompt: "Audit wave {{ .PhaseIndex }} and call adjudicate_wave.",
+	})
+
+	plannerJSON := `{
+		"goal": "Implement tasks API and broker facade",
+		"invariants": "Never import pb outside internal/api/facade.",
+		"packages": [
+			{
+				"id": "wp-tasks",
+				"title": "Tasks endpoint",
+				"instruction": "Add tasks.go",
+				"target_files": ["src/internal/api/tasks.go"],
+				"require_gate": true
+			},
+			{
+				"id": "wp-broker",
+				"title": "Broker facade wiring",
+				"instruction": "Update chat_broker.go",
+				"target_files": ["src/internal/api/chat_broker.go"]
+			}
+		]
+	}`
+
+	approved := true
+	waveGateCalls := 0
+	reviewCalls := 0
+	var acceptedBatches [][]string
+	var brokerRetryInstructions []string
+
+	llmExec := &stubStepExecutor{
+		action: flows.ActionRunLLM,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Text: plannerJSON, NodeID: uuid.NewV7()}, nil
+		},
+	}
+
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			if strings.HasPrefix(directive.StepID, "wave_gate_") {
+				waveGateCalls++
+			}
+			return flows.StepOutcome{Approved: &approved, Reason: "Approved"}, nil
+		},
+	}
+
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			if len(directive.Tasks) == 2 {
+				return flows.StepOutcome{
+					Candidates: []flows.Candidate{
+						{ID: "cand-1101", AgentID: "wp-tasks", Passed: true},
+						{ID: "cand-2013", AgentID: "wp-broker", Passed: true},
+					},
+				}, nil
+			}
+			if len(directive.Tasks) == 1 && directive.Tasks[0].AgentID == "wp-broker" {
+				brokerRetryInstructions = append(brokerRetryInstructions, directive.Tasks[0].Instruction)
+				return flows.StepOutcome{
+					Candidates: []flows.Candidate{
+						{ID: "cand-2013-v2", AgentID: "wp-broker", Passed: true},
+					},
+				}, nil
+			}
+			t.Fatalf("unexpected worker batch: %+v", directive.Tasks)
+			return flows.StepOutcome{}, nil
+		},
+	}
+
+	reviewExec := &stubStepExecutor{
+		action: flows.ActionReviewWave,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			reviewCalls++
+			if reviewCalls == 1 {
+				// Carbon accepts wp-tasks via cherry-pick (which has require_gate: true) and sends wp-broker back for rework!
+				return flows.StepOutcome{
+					WaveReview: &flows.WaveReviewDecision{
+						Rationale:        "cand-1101 is clean, but cand-2013 imported pb directly.",
+						MilestoneSummary: "Wave 1: tasks endpoint ready; broker queued for facade rework.",
+						FileSelections: []flows.CandidateFileSelection{
+							{CandidateID: "cand-1101", Paths: []string{"src/internal/api/tasks.go"}},
+						},
+						ReworkPackages: []flows.WaveReworkSpec{
+							{
+								PackageID:       "wp-broker",
+								BaseCandidateID: "cand-2013",
+								Critique:        "Remove pb import; use internal/api/facade.",
+							},
+						},
+					},
+					AssembledCandidate: &flows.Candidate{ID: "cand-wave-1-cherry", Passed: true},
+				}, nil
+			}
+
+			return flows.StepOutcome{
+				WaveReview: &flows.WaveReviewDecision{
+					Rationale:        "cand-2013-v2 cleanly routes through facade.",
+					MilestoneSummary: "Wave 2: broker facade rework verified.",
+				},
+				AssembledCandidate: &flows.Candidate{ID: "cand-2013-v2", Passed: true},
+			}, nil
+		},
+	}
+
+	resolveExec := &stubStepExecutor{
+		action: flows.ActionResolve,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			acceptedBatches = append(acceptedBatches, directive.Resolution.CandidateIDs)
+			return flows.StepOutcome{Resolved: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, llmExec, gateExec, workersExec, reviewExec, resolveExec)
+	res, err := runner.Run(ctx, epic, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Build tasks and broker"})
+	if err != nil {
+		t.Fatalf("EpicFlow(wave_reviewer) failed: %v", err)
+	}
+
+	if reviewCalls != 2 {
+		t.Errorf("expected 2 wave_reviewer passes, got %d", reviewCalls)
+	}
+	if waveGateCalls != 1 {
+		t.Errorf("expected 1 pre-merge wave_gate for wp-tasks (require_gate: true), got %d", waveGateCalls)
+	}
+	if len(brokerRetryInstructions) != 1 || !strings.Contains(brokerRetryInstructions[0], "Remove pb import; use internal/api/facade.") {
+		t.Errorf("expected wave_reviewer critique injected into wp-broker retry, got %v", brokerRetryInstructions)
+	}
+	if len(acceptedBatches) != 2 || acceptedBatches[0][0] != "cand-wave-1-cherry" || acceptedBatches[1][0] != "cand-2013-v2" {
+		t.Errorf("unexpected accepted wave branches: %v", acceptedBatches)
+	}
+	if !strings.Contains(res.Summary, "2 package(s) merged") {
+		t.Errorf("unexpected completion summary: %q", res.Summary)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,12 +17,15 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -228,7 +232,6 @@ fanout:
 		t.Fatalf("LoadFS failed: %v", loadErr)
 	}
 
-	// Patcher succeeds, Verifier fails both attempts -> synthesis delivers a verify_failed branch
 	space := &srMockThinkSpace{
 		errsToReturn: []error{
 			errors.New("[VERIFY] go test ./...: FAILED attempt 1"),
@@ -280,7 +283,6 @@ fanout:
 	tracker.RegisterCandidate(cand1)
 	tracker.RegisterCandidate(cand2)
 
-	// User sees [synthesis (failed), agent-1 (passed), agent-2 (passed)] in the roster and picks agent-2!
 	spy := &spyGatekeeper{
 		reviewDecision:  turn.ContextApprovalDecision{Approved: true},
 		selectedBranch:  "candidate/cand-worker-2",
@@ -300,7 +302,7 @@ fanout:
 				{AgentID: "agent-1", CandidateID: "cand-worker-1", Passed: true},
 				{AgentID: "agent-2", CandidateID: "cand-worker-2", Passed: true},
 			},
-			AutoAccept: true, // Even with AutoAccept=true, failed verification falls back to interactive roster!
+			AutoAccept: true,
 		},
 	}, flows.FlowDirective{
 		StepID:     "synth",
@@ -483,5 +485,186 @@ fanout:
 	rawMat := string(parentNodes[0].MaterializedState)
 	if strings.Contains(rawMat, "funcSynthSecretDiffLine") || strings.Contains(rawMat, "worker raw diff") {
 		t.Errorf("expected raw diffs stripped from synthesis LifecycleNode MaterializedState, got: %s", rawMat)
+	}
+}
+
+func TestSynthesisStep_ZeroTokenAdoptFilesAcrossCandidatesOnGoGitEngine(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	defer graphDB.Close()
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
+		return gitwb.NewGoGitEngine(repoRoot, true)
+	}, graphDB)
+	svc := svcManager.GetService("golang")
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-adopt",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	wbDir := svc.WorkbenchDirectory("golang")
+	if err := os.MkdirAll(filepath.Join(wbDir, "src"), 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	goModContent := strings.Join([]string{
+		"module example.com/synthadopt",
+		"",
+		"go 1.24",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte(goModContent), 0644); err != nil {
+		t.Fatalf("WriteFile(go.mod) failed: %v", err)
+	}
+	if _, err := svc.Checkpoint(ctx, parentAddr, "seed go.mod"); err != nil {
+		t.Fatalf("Checkpoint failed: %v", err)
+	}
+
+	cfg := thinkstate.Config{
+		Name: "golang",
+		Toolchain: thinkstate.ToolchainConfig{
+			MarkerFiles: []string{"go.mod"},
+			Verify:      []string{"go build ./...", "go test ./..."},
+		},
+		Roles: thinkstate.RolesConfig{
+			Manager:   thinkstate.ManagerConfig{Family: "gemini", Model: "gemini-4-carbon", Thinking: "high"},
+			Worker:    thinkstate.WorkerConfig{Family: "gemini", Model: "gemini-4-hydrogen", Thinking: "medium", PatchFormat: "ast_json"},
+			Synthesis: thinkstate.RoleConfig{Family: "gemini", Model: "gemini-4-hydrogen", Thinking: "high"},
+		},
+	}
+	cfg.ApplyDefaults()
+	goSpace := golang.New(cfg)
+	registry.RegisterThinkState("golang", goSpace)
+	registry.RegisterConfig("golang", cfg)
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-synth-adopt",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.FlowSubGraphName(flowID),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	addGoSrc := strings.Join([]string{
+		"package mathutil",
+		"",
+		"func Add(a, b int) int { return a + b }",
+		"",
+	}, "\n")
+	addTestGoSrc := strings.Join([]string{
+		"package mathutil_test",
+		"",
+		"import (",
+		`	"testing"`,
+		`	"example.com/synthadopt/mathutil"`,
+		")",
+		"",
+		"func TestAdd(t *testing.T) {",
+		"	if mathutil.Add(2, 3) != 5 {",
+		`		t.Fatal("unexpected sum")`,
+		"	}",
+		"}",
+		"",
+	}, "\n")
+
+	cand1 := flows.Candidate{
+		ID:      "cand-math-impl",
+		AgentID: "agent-1",
+		Passed:  true,
+		Files: map[string]string{
+			"src/mathutil/add.go": addGoSrc,
+		},
+	}
+	cand2 := flows.Candidate{
+		ID:      "cand-math-tests",
+		AgentID: "agent-2",
+		Passed:  true,
+		Files: map[string]string{
+			"src/mathutil/add_test.go": addTestGoSrc,
+		},
+	}
+
+	client := &modelCapturingClient{
+		responses: []llm.StreamChunk{
+			{Text: `{
+				"thought": "Both candidates are clean and complementary; adopting add.go from cand-math-impl and add_test.go from cand-math-tests without rewriting.",
+				"adopt_files": [
+					{ "candidate_id": "cand-math-impl", "paths": ["src/mathutil/add.go"] },
+					{ "candidate_id": "cand-math-tests", "paths": ["*"] }
+				],
+				"patches": []
+			}`},
+			{Text: "Adopted implementation from agent-1 and unit tests from agent-2 cleanly."},
+		},
+	}
+
+	turnExecutor := turn.NewTurnExecutor(logger, client, svc)
+	assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+	runner := turn.NewSubAgentRunner(logger, svc, turnExecutor, assembler, broadcaster)
+	tracker := turn.NewCandidateTracker(svc, parentAddr)
+	tracker.RegisterCandidate(cand1)
+	tracker.RegisterCandidate(cand2)
+
+	diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
+	_ = diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{FlowID: flowAddr.SubGraph.Name, FlowSummary: "Zero-token synthesis"}, nil)
+
+	spy := &spyGatekeeper{reviewDecision: turn.ContextApprovalDecision{Approved: true}}
+	sess := &stubSessionState{thinkState: "golang", branch: "main"}
+
+	step := turn.NewSynthesisStep(logger, registry, svc, turnExecutor, sess, assembler, broadcaster, runner, tracker, diamond, nil, spy)
+	out, err := step.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		FlowAddress:   flowAddr,
+		TurnID:        uuid.NewV7(),
+		State: flows.FlowState{
+			Candidates: []flows.Candidate{cand1, cand2},
+			AgentRecords: []flows.AgentRecord{
+				{AgentID: "agent-1", CandidateID: "cand-math-impl", Passed: true},
+				{AgentID: "agent-2", CandidateID: "cand-math-tests", Passed: true},
+			},
+			AutoAccept: true,
+		},
+	}, flows.FlowDirective{
+		StepID:     "synth",
+		Action:     flows.ActionSynthesize,
+		AutoAccept: true,
+	})
+	if err != nil {
+		t.Fatalf("SynthesisStep(zero-token adopt_files) failed: %v", err)
+	}
+	if !out.Resolved || out.Synthesized == nil || !out.Synthesized.Passed {
+		t.Fatalf("expected verified synthesized candidate via adopt_files, got %+v", out)
+	}
+	if client.capturedSpecs[0].Thinking != "high" || client.capturedSpecs[0].Name != "gemini-4-hydrogen" {
+		t.Errorf("expected synthesis step to invoke synthesis role spec gemini-4-hydrogen (high), got %+v", client.capturedSpecs[0])
+	}
+
+	if _, err := os.Stat(filepath.Join(wbDir, "src", "mathutil", "add.go")); err != nil {
+		t.Errorf("expected adopted src/mathutil/add.go on main branch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wbDir, "src", "mathutil", "add_test.go")); err != nil {
+		t.Errorf("expected adopted src/mathutil/add_test.go on main branch: %v", err)
 	}
 }

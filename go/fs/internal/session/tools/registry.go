@@ -87,3 +87,12 @@ func (r *Registry) GetCreateDigest() (*CreateDigestTool, bool) {
 	typed, ok := t.(*CreateDigestTool)
 	return typed, ok
 }
+
+func (r *Registry) GetAdjudicateWave() (*AdjudicateWaveTool, bool) {
+	t, ok := r.Get(string(AdjudicateWave))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*AdjudicateWaveTool)
+	return typed, ok
+}

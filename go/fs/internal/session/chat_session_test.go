@@ -53,6 +53,7 @@ func (e *csMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candid
 type csStreamClient struct {
 	responses         []llm.StreamChunk
 	idx               int
+	capturedSpecs     []thinkstate.ModelSpec
 	capturedModels    []string
 	capturedPrompts   []string
 	capturedToolNames [][]string
@@ -60,12 +61,13 @@ type csStreamClient struct {
 
 func (c *csStreamClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedModels = append(c.capturedModels, model)
+	c.capturedSpecs = append(c.capturedSpecs, model)
+	c.capturedModels = append(c.capturedModels, model.Name)
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
 	var names []string
 	if registry != nil {
@@ -444,6 +446,27 @@ func TestChatSession_ChatToArchitectEscalationAndShortcutTurnOptions(t *testing.
 
 	registry := config.NewRegistry()
 	err = registry.LoadFS(fstest.MapFS{
+		"models.yaml": &fstest.MapFile{
+			Data: []byte(`
+models:
+  version: 3
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    simple_chat:
+      family: "gemini"
+      name: "neon-chat-model"
+      thinking: "low"
+    architect:
+      family: "gemini"
+      name: "carbon-architect-model"
+      thinking: "high"
+    code_generation:
+      family: "gemini"
+      name: "hydrogen-worker-model"
+      thinking: "medium"
+`),
+		},
 		"golang.yaml": &fstest.MapFile{
 			Data: []byte(`
 golang:
@@ -451,19 +474,19 @@ golang:
   name: "golang"
   roles:
     chat:
-      model: "flash-chat-model"
+      intention: "simple_chat"
       system_prompt: "You are the chat advisor."
       tools:
         escalate_to_architect:
           description: "Escalate when ready"
     manager:
-      model: "carbon-architect-model"
+      intention: "architect"
       system_prompt: "You are the Lead Architect."
       tools:
         propose_guided_epic:
           description: "Launch guided epic"
     worker:
-      model: "worker-model"
+      intention: "code_generation"
 `),
 		},
 	}, ".")
@@ -523,28 +546,30 @@ golang:
 	}
 	ui := &csTestUI{reviewApproved: true}
 
-	// Turn 1: stays on flash-chat-model
+	// Turn 1: stays on neon-chat-model with thinking="low"
 	if err := chatSession.RunTurn(ctx, "How should we structure turn models?", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("Turn 1 failed: %v", err)
 	}
-	if len(client.capturedModels) != 1 || client.capturedModels[0] != "flash-chat-model" {
-		t.Fatalf("expected Turn 1 to use only flash-chat-model, got %v", client.capturedModels)
+	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "neon-chat-model" || client.capturedSpecs[0].Thinking != "low" {
+		t.Fatalf("expected Turn 1 to use neon-chat-model (low), got %+v", client.capturedSpecs)
 	}
 
-	// Turn 2: flash-chat-model escalates -> carbon-architect-model -> GuidedEpicFlow
+	// Turn 2: neon-chat-model (low) escalates -> carbon-architect-model (high) -> GuidedEpicFlow
 	if err := chatSession.RunTurn(ctx, "Great, draft the refactor plan now.", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("Turn 2 failed: %v", err)
 	}
-	if len(client.capturedModels) != 3 ||
-		client.capturedModels[1] != "flash-chat-model" ||
-		client.capturedModels[2] != "carbon-architect-model" {
-		t.Fatalf("expected Turn 2 to hop flash-chat-model -> carbon-architect-model, got %v", client.capturedModels)
+	if len(client.capturedSpecs) != 3 ||
+		client.capturedSpecs[1].Name != "neon-chat-model" ||
+		client.capturedSpecs[1].Thinking != "low" ||
+		client.capturedSpecs[2].Name != "carbon-architect-model" ||
+		client.capturedSpecs[2].Thinking != "high" {
+		t.Fatalf("expected Turn 2 to hop neon-chat-model (low) -> carbon-architect-model (high), got %+v", client.capturedSpecs)
 	}
 	if launchedGuidedGoal != "Phased turn refactor" {
 		t.Errorf("expected GuidedEpicFlow to receive goal 'Phased turn refactor', got %q", launchedGuidedGoal)
 	}
 
-	// Turn 3: Shortcut TurnOptions routes straight to carbon-architect-model with composed AdditionalContext
+	// Turn 3: Shortcut TurnOptions routes straight to carbon-architect-model (high) with composed AdditionalContext
 	err = chatSession.RunTurnWithOptions(ctx, "Review architecture.", session.TurnOptions{
 		RoleOverride:      "manager",
 		AdditionalContext: "Focus specifically on internal/session/turn.",
@@ -552,8 +577,8 @@ golang:
 	if err != nil {
 		t.Fatalf("Turn 3 failed: %v", err)
 	}
-	if len(client.capturedModels) != 4 || client.capturedModels[3] != "carbon-architect-model" {
-		t.Fatalf("expected Turn 3 RoleOverride='manager' to bypass chat model, got %v", client.capturedModels)
+	if len(client.capturedSpecs) != 4 || client.capturedSpecs[3].Name != "carbon-architect-model" || client.capturedSpecs[3].Thinking != "high" {
+		t.Fatalf("expected Turn 3 RoleOverride='manager' to use carbon-architect-model (high), got %+v", client.capturedSpecs)
 	}
 	if !strings.Contains(client.capturedPrompts[3], "Additional Context:\nFocus specifically on internal/session/turn.") {
 		t.Errorf("expected Turn 3 catalyst to include AdditionalContext, got %q", client.capturedPrompts[3])

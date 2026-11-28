@@ -55,6 +55,7 @@ type Registry struct {
 	configs                     map[string]thinkstate.Config
 	flows                       map[string]yaml.Node
 	core                        map[string]yaml.Node
+	providers                   map[string]yaml.Node
 	provenance                  map[string]ConfigProvenance
 	models                      ModelsConfig
 	availableThinkStatesSummary string
@@ -70,6 +71,7 @@ func NewRegistry() *Registry {
 		configs:       make(map[string]thinkstate.Config),
 		flows:         make(map[string]yaml.Node),
 		core:          make(map[string]yaml.Node),
+		providers:     make(map[string]yaml.Node),
 		provenance:    make(map[string]ConfigProvenance),
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
@@ -158,6 +160,7 @@ func (r *Registry) Clone() *Registry {
 		configs:                     maps.Clone(r.configs),
 		flows:                       maps.Clone(r.flows),
 		core:                        maps.Clone(r.core),
+		providers:                   maps.Clone(r.providers),
 		provenance:                  maps.Clone(r.provenance),
 		models:                      clonedModels,
 		availableThinkStatesSummary: r.availableThinkStatesSummary,
@@ -225,14 +228,45 @@ func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	return out
 }
 
-func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
-	if strings.TrimSpace(cfg.Roles.Chat.Model) != "" {
-		cfg.Roles.Chat.Model = r.models.Resolve(cfg.Roles.Chat.Model)
+func applyResolvedRoleConfig(rc *thinkstate.RoleConfig, models ModelsConfig) {
+	if strings.TrimSpace(rc.Intention) == "" && strings.TrimSpace(rc.Model) == "" {
+		return
 	}
-	cfg.Roles.Manager.Model = r.models.Resolve(cfg.Roles.Manager.Model)
-	cfg.Roles.Worker.Model = r.models.Resolve(cfg.Roles.Worker.Model)
+	spec := models.ResolveSpec(rc.Intention, rc.Model, rc.Family, rc.Thinking)
+	rc.Intention = spec.Intention
+	rc.Family = spec.Family
+	rc.Model = spec.Name
+	rc.Thinking = spec.Thinking
+}
+
+func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
+	if strings.TrimSpace(cfg.Roles.Chat.Intention) != "" || strings.TrimSpace(cfg.Roles.Chat.Model) != "" {
+		spec := r.models.ResolveSpec(cfg.Roles.Chat.Intention, cfg.Roles.Chat.Model, cfg.Roles.Chat.Family, cfg.Roles.Chat.Thinking)
+		cfg.Roles.Chat.Intention = spec.Intention
+		cfg.Roles.Chat.Family = spec.Family
+		cfg.Roles.Chat.Model = spec.Name
+		cfg.Roles.Chat.Thinking = spec.Thinking
+	}
+
+	mgrSpec := r.models.ResolveSpec(cfg.Roles.Manager.Intention, cfg.Roles.Manager.Model, cfg.Roles.Manager.Family, cfg.Roles.Manager.Thinking)
+	cfg.Roles.Manager.Intention = mgrSpec.Intention
+	cfg.Roles.Manager.Family = mgrSpec.Family
+	cfg.Roles.Manager.Model = mgrSpec.Name
+	cfg.Roles.Manager.Thinking = mgrSpec.Thinking
+
+	wrkSpec := r.models.ResolveSpec(cfg.Roles.Worker.Intention, cfg.Roles.Worker.Model, cfg.Roles.Worker.Family, cfg.Roles.Worker.Thinking)
+	cfg.Roles.Worker.Intention = wrkSpec.Intention
+	cfg.Roles.Worker.Family = wrkSpec.Family
+	cfg.Roles.Worker.Model = wrkSpec.Name
+	cfg.Roles.Worker.Thinking = wrkSpec.Thinking
+
+	applyResolvedRoleConfig(&cfg.Roles.Planner, r.models)
+	applyResolvedRoleConfig(&cfg.Roles.WaveReviewer, r.models)
+	applyResolvedRoleConfig(&cfg.Roles.Synthesis, r.models)
+	applyResolvedRoleConfig(&cfg.Roles.MemoryDistiller, r.models)
+
 	for roleName, roleCfg := range cfg.Roles.Extra {
-		roleCfg.Model = r.models.Resolve(roleCfg.Model)
+		applyResolvedRoleConfig(&roleCfg, r.models)
 		cfg.Roles.Extra[roleName] = roleCfg
 	}
 }
@@ -363,6 +397,10 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 				}
 			}
 		}
+		for k, v := range parsed.Providers {
+			r.providers[k] = v
+			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
+		}
 		for k, v := range parsed.Flows {
 			r.flows[k] = v
 			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
@@ -476,6 +514,16 @@ func (r *Registry) DecodeCoreConfig(id string, dest any) error {
 	node, ok := r.core[id]
 	if !ok {
 		return fmt.Errorf("core configuration not found: %s", id)
+	}
+	return node.Decode(dest)
+}
+
+func (r *Registry) DecodeProviderConfig(id string, dest any) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	node, ok := r.providers[id]
+	if !ok {
+		return fmt.Errorf("provider configuration not found: %s", id)
 	}
 	return node.Decode(dest)
 }

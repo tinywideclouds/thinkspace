@@ -9,6 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type trackedCandidate struct {
@@ -37,7 +38,12 @@ func NewCandidateTracker(service *thinkspace.Service, chatAddress *thinkgraph.Ch
 }
 
 func normalizeCandidateID(raw string) string {
-	return strings.TrimPrefix(strings.TrimSpace(raw), "candidate/")
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(trimmed, "refs/heads/")
+	trimmed = strings.TrimPrefix(trimmed, "refs/tags/")
+	trimmed = strings.TrimPrefix(trimmed, "candidate/")
+	trimmed = strings.TrimPrefix(trimmed, "proposal-")
+	return strings.TrimSpace(trimmed)
 }
 
 func (t *CandidateTracker) RegisterCandidate(cand flows.Candidate) {
@@ -71,6 +77,22 @@ func (t *CandidateTracker) Candidates() []flows.Candidate {
 	return result
 }
 
+func (t *CandidateTracker) FindCandidate(candidateID string) (flows.Candidate, bool) {
+	id := normalizeCandidateID(candidateID)
+	if id == "" {
+		return flows.Candidate{}, false
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	tc, ok := t.candidates[id]
+	if !ok {
+		return flows.Candidate{}, false
+	}
+	return tc.cand, true
+}
+
 func (t *CandidateTracker) ResolveCandidate(ctx context.Context, candidateID string, accept bool, reason string) error {
 	id := normalizeCandidateID(candidateID)
 	if id == "" {
@@ -97,6 +119,51 @@ func (t *CandidateTracker) ResolveCandidate(ctx context.Context, candidateID str
 		return nil
 	}
 	return t.service.ResolveCandidate(ctx, t.chatAddress, id, accept, reason)
+}
+
+// RetireMergedCandidate marks a constituent worker candidate as resolved after its files have
+// been assembled into a unified wave branch, archiving its proposal-<id> tag and appending an
+// accepted CandidateResolution ledger record without clobbering the combined branch HEAD.
+func (t *CandidateTracker) RetireMergedCandidate(
+	ctx context.Context,
+	candidateID string,
+	reason string,
+	files []workbench.FileChangeRef,
+) error {
+	id := normalizeCandidateID(candidateID)
+	if id == "" {
+		return nil
+	}
+
+	t.mu.Lock()
+	if tc, ok := t.candidates[id]; ok {
+		if tc.resolved {
+			t.mu.Unlock()
+			return nil
+		}
+		tc.resolved = true
+	} else {
+		t.order = append(t.order, id)
+		t.candidates[id] = &trackedCandidate{
+			cand:     flows.Candidate{ID: id},
+			resolved: true,
+		}
+	}
+	t.mu.Unlock()
+
+	if t.service == nil {
+		return nil
+	}
+
+	if len(files) == 0 {
+		if rawDiff, diffErr := t.service.ReadCandidate(ctx, t.chatAddress, id); diffErr == nil && strings.TrimSpace(rawDiff) != "" {
+			files = workbench.SummarizeUnifiedDiff(rawDiff)
+		}
+	}
+	if err := t.service.CleanupCandidate(ctx, t.chatAddress, id, "Assembled into wave merge: "+reason); err != nil {
+		return err
+	}
+	return t.service.AppendResolutionWithFiles(ctx, t.chatAddress, id, true, reason, files)
 }
 
 func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) error {

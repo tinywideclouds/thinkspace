@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+// ModelSpec describes the resolved model family, concrete model identifier, semantic intention,
+// and reasoning effort level for a cognitive role invocation.
+type ModelSpec struct {
+	Intention string `yaml:"intention,omitempty" json:"intention,omitempty"`
+	Family    string `yaml:"family" json:"family"`
+	Name      string `yaml:"name" json:"name"`
+	Thinking  string `yaml:"thinking,omitempty" json:"thinking,omitempty"`
+}
+
 // ShortcutConfig defines a ThinkState-scoped UI composer shortcut that pairs a canned
 // core instruction with explicit role/flow routing (e.g., routing straight to "manager" + "guided_epic").
 type ShortcutConfig struct {
@@ -44,44 +53,76 @@ type TimeoutsConfig struct {
 	VerifySeconds int `yaml:"verify_seconds"`
 }
 
-// RoleConfig defines the model and persona for a specialized named role (such as "planner" or "critic").
+// RoleConfig defines the model intention/spec and persona for a specialized cognitive role.
 type RoleConfig struct {
-	Model        string `yaml:"model"`
+	Intention    string `yaml:"intention,omitempty"`
+	Family       string `yaml:"family,omitempty"`
+	Model        string `yaml:"model,omitempty"`
+	Thinking     string `yaml:"thinking,omitempty"`
 	MaxTokens    int    `yaml:"max_tokens,omitempty"`
-	SystemPrompt string `yaml:"system_prompt"`
+	SystemPrompt string `yaml:"system_prompt,omitempty"`
+}
+
+func (r RoleConfig) isConfigured() bool {
+	return strings.TrimSpace(r.Intention) != "" ||
+		strings.TrimSpace(r.Model) != "" ||
+		strings.TrimSpace(r.SystemPrompt) != ""
+}
+
+func (r RoleConfig) spec() ModelSpec {
+	return ModelSpec{
+		Intention: strings.TrimSpace(r.Intention),
+		Family:    strings.TrimSpace(r.Family),
+		Name:      strings.TrimSpace(r.Model),
+		Thinking:  strings.TrimSpace(r.Thinking),
+	}
 }
 
 // ChatConfig defines the fast conversational partner role used for ideation and exploration
 // before escalating to the Lead Architect (Manager).
 type ChatConfig struct {
-	Model        string      `yaml:"model"`
+	Intention    string      `yaml:"intention,omitempty"`
+	Family       string      `yaml:"family,omitempty"`
+	Model        string      `yaml:"model,omitempty"`
+	Thinking     string      `yaml:"thinking,omitempty"`
 	MaxTokens    int         `yaml:"max_tokens,omitempty"`
-	SystemPrompt string      `yaml:"system_prompt"`
+	SystemPrompt string      `yaml:"system_prompt,omitempty"`
 	Tools        ToolsConfig `yaml:"tools"`
 }
 
-type RolesConfig struct {
-	Chat    ChatConfig            `yaml:"chat,omitempty"`
-	Manager ManagerConfig         `yaml:"manager"`
-	Worker  WorkerConfig          `yaml:"worker"`
-	Extra   map[string]RoleConfig `yaml:",inline"`
-}
-
 type ManagerConfig struct {
-	Model        string      `yaml:"model"`
-	SystemPrompt string      `yaml:"system_prompt"`
+	Intention    string      `yaml:"intention,omitempty"`
+	Family       string      `yaml:"family,omitempty"`
+	Model        string      `yaml:"model,omitempty"`
+	Thinking     string      `yaml:"thinking,omitempty"`
+	SystemPrompt string      `yaml:"system_prompt,omitempty"`
 	Tools        ToolsConfig `yaml:"tools"`
 }
 
 type WorkerConfig struct {
-	Model                    string            `yaml:"model"`
-	MaxTokens                int               `yaml:"max_tokens"`
-	SystemPrompt             string            `yaml:"system_prompt"`
+	Intention                string            `yaml:"intention,omitempty"`
+	Family                   string            `yaml:"family,omitempty"`
+	Model                    string            `yaml:"model,omitempty"`
+	Thinking                 string            `yaml:"thinking,omitempty"`
+	MaxTokens                int               `yaml:"max_tokens,omitempty"`
+	SystemPrompt             string            `yaml:"system_prompt,omitempty"`
 	PatchFormat              string            `yaml:"patch_format,omitempty"`
-	PatcherInstructions      string            `yaml:"patcher_instructions"`
+	PatcherInstructions      string            `yaml:"patcher_instructions,omitempty"`
 	ModelPatchFormats        map[string]string `yaml:"model_patch_formats,omitempty"`
 	ModelPatcherInstructions map[string]string `yaml:"model_patcher_instructions,omitempty"`
-	RetryPrompt              string            `yaml:"retry_prompt"`
+	RetryPrompt              string            `yaml:"retry_prompt,omitempty"`
+}
+
+// RolesConfig defines all first-class cognitive roles for a ThinkState, plus optional custom Extra roles.
+type RolesConfig struct {
+	Chat            ChatConfig            `yaml:"chat,omitempty"`
+	Manager         ManagerConfig         `yaml:"manager"`
+	Planner         RoleConfig            `yaml:"planner,omitempty"`
+	WaveReviewer    RoleConfig            `yaml:"wave_reviewer,omitempty"`
+	Worker          WorkerConfig          `yaml:"worker"`
+	Synthesis       RoleConfig            `yaml:"synthesis,omitempty"`
+	MemoryDistiller RoleConfig            `yaml:"memory_distiller,omitempty"`
+	Extra           map[string]RoleConfig `yaml:",inline"`
 }
 
 // PatcherSpecForModel resolves the effective patch format and formatting instructions for workerModel,
@@ -164,7 +205,8 @@ type MemoryConfig struct {
 // HasChatRole reports whether this ThinkState explicitly configures a dedicated conversational
 // "chat" role distinct from "manager".
 func (c Config) HasChatRole() bool {
-	return strings.TrimSpace(c.Roles.Chat.Model) != "" ||
+	return strings.TrimSpace(c.Roles.Chat.Intention) != "" ||
+		strings.TrimSpace(c.Roles.Chat.Model) != "" ||
 		strings.TrimSpace(c.Roles.Chat.SystemPrompt) != "" ||
 		strings.TrimSpace(c.Roles.Chat.Tools.EscalateToArchitect.Description) != ""
 }
@@ -212,105 +254,178 @@ func (c *Config) ApplyDefaults() {
 	if len(c.ScaffoldDirectories) == 0 {
 		c.ScaffoldDirectories = []string{"docs"}
 	}
-	if c.Roles.Manager.Model == "" {
+	if strings.TrimSpace(c.Roles.Manager.Model) == "" && strings.TrimSpace(c.Roles.Manager.Intention) == "" {
 		c.Roles.Manager.Model = "default-manager-model"
 	}
-	if c.Roles.Worker.Model == "" {
+	if strings.TrimSpace(c.Roles.Manager.Family) == "" {
+		c.Roles.Manager.Family = "gemini"
+	}
+	if strings.TrimSpace(c.Roles.Worker.Model) == "" && strings.TrimSpace(c.Roles.Worker.Intention) == "" {
 		c.Roles.Worker.Model = "default-worker-model"
 	}
-	if c.HasChatRole() && strings.TrimSpace(c.Roles.Chat.Model) == "" {
+	if strings.TrimSpace(c.Roles.Worker.Family) == "" {
+		c.Roles.Worker.Family = "gemini"
+	}
+	if c.HasChatRole() && strings.TrimSpace(c.Roles.Chat.Model) == "" && strings.TrimSpace(c.Roles.Chat.Intention) == "" {
+		c.Roles.Chat.Intention = c.Roles.Manager.Intention
+		c.Roles.Chat.Family = c.Roles.Manager.Family
 		c.Roles.Chat.Model = c.Roles.Manager.Model
+		if strings.TrimSpace(c.Roles.Chat.Thinking) == "" {
+			c.Roles.Chat.Thinking = c.Roles.Manager.Thinking
+		}
 	}
 	for name, roleCfg := range c.Roles.Extra {
-		if strings.TrimSpace(roleCfg.Model) == "" {
+		if strings.TrimSpace(roleCfg.Model) == "" && strings.TrimSpace(roleCfg.Intention) == "" {
+			roleCfg.Intention = c.Roles.Manager.Intention
+			roleCfg.Family = c.Roles.Manager.Family
 			roleCfg.Model = c.Roles.Manager.Model
+			if strings.TrimSpace(roleCfg.Thinking) == "" {
+				roleCfg.Thinking = c.Roles.Manager.Thinking
+			}
 			c.Roles.Extra[name] = roleCfg
 		}
 	}
+}
+
+func combinePrompts(rootPrompt string, rolePrompt string) string {
+	var parts []string
+	if rootPrompt != "" {
+		parts = append(parts, rootPrompt)
+	}
+	if rolePrompt != "" {
+		parts = append(parts, rolePrompt)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (c Config) ChatSystemPrompt() string {
 	if !c.HasChatRole() {
 		return c.ManagerSystemPrompt()
 	}
-	var parts []string
-	if c.SystemPrompt != "" {
-		parts = append(parts, c.SystemPrompt)
-	}
-	if c.Roles.Chat.SystemPrompt != "" {
-		parts = append(parts, c.Roles.Chat.SystemPrompt)
-	}
-	return strings.Join(parts, "\n\n")
+	return combinePrompts(c.SystemPrompt, c.Roles.Chat.SystemPrompt)
 }
 
 func (c Config) ManagerSystemPrompt() string {
-	var parts []string
-	if c.SystemPrompt != "" {
-		parts = append(parts, c.SystemPrompt)
-	}
-	if c.Roles.Manager.SystemPrompt != "" {
-		parts = append(parts, c.Roles.Manager.SystemPrompt)
-	}
-	return strings.Join(parts, "\n\n")
+	return combinePrompts(c.SystemPrompt, c.Roles.Manager.SystemPrompt)
 }
 
 func (c Config) WorkerSystemPrompt() string {
-	var parts []string
-	if c.SystemPrompt != "" {
-		parts = append(parts, c.SystemPrompt)
-	}
-	if c.Roles.Worker.SystemPrompt != "" {
-		parts = append(parts, c.Roles.Worker.SystemPrompt)
-	}
-	return strings.Join(parts, "\n\n")
+	return combinePrompts(c.SystemPrompt, c.Roles.Worker.SystemPrompt)
 }
 
-// RoleSystemPrompt returns the combined root + role system prompt for any named role
-// ("chat", "manager", "worker", or custom roles such as "planner" or "critic").
+// RoleSystemPrompt returns the combined root + role system prompt for any core or custom role.
 func (c Config) RoleSystemPrompt(role string) string {
 	key := strings.ToLower(strings.TrimSpace(role))
 	switch key {
-	case "", "manager":
+	case "", "manager", "milestone_summary", "synthesis_review":
 		return c.ManagerSystemPrompt()
 	case "chat":
 		return c.ChatSystemPrompt()
+	case "planner":
+		if strings.TrimSpace(c.Roles.Planner.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.Planner.SystemPrompt)
+		}
+		return c.ManagerSystemPrompt()
+	case "wave_reviewer":
+		if strings.TrimSpace(c.Roles.WaveReviewer.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.WaveReviewer.SystemPrompt)
+		}
+		return c.ManagerSystemPrompt()
 	case "worker":
+		return c.WorkerSystemPrompt()
+	case "synthesis":
+		if strings.TrimSpace(c.Roles.Synthesis.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.Synthesis.SystemPrompt)
+		}
+		return c.WorkerSystemPrompt()
+	case "memory_distiller":
+		if strings.TrimSpace(c.Roles.MemoryDistiller.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.MemoryDistiller.SystemPrompt)
+		}
 		return c.WorkerSystemPrompt()
 	default:
 		if extra, ok := c.Roles.Extra[key]; ok {
-			var parts []string
-			if c.SystemPrompt != "" {
-				parts = append(parts, c.SystemPrompt)
-			}
-			if extra.SystemPrompt != "" {
-				parts = append(parts, extra.SystemPrompt)
-			}
-			return strings.Join(parts, "\n\n")
+			return combinePrompts(c.SystemPrompt, extra.SystemPrompt)
 		}
 		return c.WorkerSystemPrompt()
 	}
 }
 
-// RoleModel returns the configured model identifier for any named role, falling back
-// to Roles.Manager.Model for non-worker roles without an explicit model.
-func (c Config) RoleModel(role string) string {
+func inheritSpec(candidate ModelSpec, fallback ModelSpec) ModelSpec {
+	out := candidate
+	if out.Name == "" && out.Intention == "" {
+		out = fallback
+	}
+	if out.Family == "" {
+		out.Family = fallback.Family
+	}
+	if out.Family == "" {
+		out.Family = "gemini"
+	}
+	if out.Thinking == "" && out.Intention == "" && out.Name == fallback.Name {
+		out.Thinking = fallback.Thinking
+	}
+	return out
+}
+
+// RoleModelSpec returns the resolved ModelSpec (Intention, Family, Name, Thinking) for any role.
+func (c Config) RoleModelSpec(role string) ModelSpec {
+	mgrSpec := ModelSpec{
+		Intention: strings.TrimSpace(c.Roles.Manager.Intention),
+		Family:    strings.TrimSpace(c.Roles.Manager.Family),
+		Name:      strings.TrimSpace(c.Roles.Manager.Model),
+		Thinking:  strings.TrimSpace(c.Roles.Manager.Thinking),
+	}
+	if mgrSpec.Family == "" {
+		mgrSpec.Family = "gemini"
+	}
+
+	wrkSpec := ModelSpec{
+		Intention: strings.TrimSpace(c.Roles.Worker.Intention),
+		Family:    strings.TrimSpace(c.Roles.Worker.Family),
+		Name:      strings.TrimSpace(c.Roles.Worker.Model),
+		Thinking:  strings.TrimSpace(c.Roles.Worker.Thinking),
+	}
+	if wrkSpec.Family == "" {
+		wrkSpec.Family = "gemini"
+	}
+
 	key := strings.ToLower(strings.TrimSpace(role))
 	switch key {
-	case "", "manager":
-		return c.Roles.Manager.Model
+	case "", "manager", "milestone_summary", "synthesis_review":
+		return mgrSpec
 	case "chat":
-		if strings.TrimSpace(c.Roles.Chat.Model) != "" {
-			return c.Roles.Chat.Model
-		}
-		return c.Roles.Manager.Model
+		return inheritSpec(ModelSpec{
+			Intention: strings.TrimSpace(c.Roles.Chat.Intention),
+			Family:    strings.TrimSpace(c.Roles.Chat.Family),
+			Name:      strings.TrimSpace(c.Roles.Chat.Model),
+			Thinking:  strings.TrimSpace(c.Roles.Chat.Thinking),
+		}, mgrSpec)
+	case "planner":
+		return inheritSpec(c.Roles.Planner.spec(), mgrSpec)
+	case "wave_reviewer":
+		return inheritSpec(c.Roles.WaveReviewer.spec(), mgrSpec)
 	case "worker":
-		return c.Roles.Worker.Model
+		return wrkSpec
+	case "synthesis":
+		return inheritSpec(c.Roles.Synthesis.spec(), wrkSpec)
+	case "memory_distiller":
+		return inheritSpec(c.Roles.MemoryDistiller.spec(), wrkSpec)
 	default:
-		if extra, ok := c.Roles.Extra[key]; ok && strings.TrimSpace(extra.Model) != "" {
-			return extra.Model
+		if extra, ok := c.Roles.Extra[key]; ok {
+			return inheritSpec(extra.spec(), mgrSpec)
 		}
-		return c.Roles.Manager.Model
+		return mgrSpec
 	}
+}
+
+// RoleModel returns the resolved concrete model identifier for any named role.
+func (c Config) RoleModel(role string) string {
+	spec := c.RoleModelSpec(role)
+	if spec.Name != "" {
+		return spec.Name
+	}
+	return spec.Intention
 }
 
 func (c Config) TurnTimeout() time.Duration {

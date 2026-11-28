@@ -1,5 +1,5 @@
 intake:
-  version: 1
+  version: 2
   type: "thinkstate"
   name: "intake"
   system_prompt: |
@@ -20,7 +20,7 @@ intake:
 
   roles:
     manager:
-      model: "simple_chat"
+      intention: "simple_chat"
       system_prompt: |
         You are the Intake Coordinator.
         Evaluate the incoming user prompt against the available specialized environments:
@@ -30,7 +30,13 @@ intake:
         If the task clearly falls into one of these environments, invoke `transition_workspace` immediately.
 
     worker:
-      model: "simple_chat"
+      intention: "simple_chat"
       max_tokens: 4096
       system_prompt: |
         You are an intake assistant. Summarize introductory requirements if needed.
+
+    memory_distiller:
+      intention: "memory_distillation"
+      system_prompt: |
+        You are the Intake Memory Distiller.
+        Summarize user goals, constraints, and routing decisions concisely for downstream ThinkStates.

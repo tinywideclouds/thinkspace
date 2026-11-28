@@ -56,6 +56,7 @@ func (s *stubSessionState) EvictSubGraph(branch string) {
 type toolInspectingModelClient struct {
 	responses       []llm.StreamChunk
 	idx             int
+	capturedSpecs   []thinkstate.ModelSpec
 	capturedModels  []string
 	capturedTools   [][]string
 	capturedBundles []cognition.ThinkBundle
@@ -63,12 +64,13 @@ type toolInspectingModelClient struct {
 
 func (c *toolInspectingModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	cfg thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedModels = append(c.capturedModels, model)
+	c.capturedSpecs = append(c.capturedSpecs, model)
+	c.capturedModels = append(c.capturedModels, model.Name)
 	c.capturedBundles = append(c.capturedBundles, bundle)
 
 	var names []string
@@ -185,19 +187,19 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 	})
 
-	t.Run("Executes Named Planner Role With Parent Trajectory On Flow SubGraph", func(t *testing.T) {
+	t.Run("Executes Explicit Planner Role With Thinking Spec And Parent Trajectory On Flow SubGraph", func(t *testing.T) {
 		cfg := thinkstate.Config{
 			Name:         "golang",
 			SystemPrompt: "Base Go rules.",
 			Roles: thinkstate.RolesConfig{
-				Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
-				Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", PatcherInstructions: "JSON patches"},
-				Extra: map[string]thinkstate.RoleConfig{
-					"planner": {
-						Model:        "gemini-4-hydrogen",
-						SystemPrompt: "You compile epic DAGs.",
-					},
+				Manager: thinkstate.ManagerConfig{Model: "gemini-4-neon", Thinking: "low"},
+				Planner: thinkstate.RoleConfig{
+					Family:       "gemini",
+					Model:        "gemini-4-carbon",
+					Thinking:     "high",
+					SystemPrompt: "You compile epic DAGs.",
 				},
+				Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", PatcherInstructions: "JSON patches"},
 			},
 		}
 		cfg.ApplyDefaults()
@@ -243,8 +245,8 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		if out.Text != `{"nodes":[]}` {
 			t.Errorf("unexpected planner output: %q", out.Text)
 		}
-		if client.capturedModel != "gemini-4-hydrogen" {
-			t.Errorf("expected planner role model 'gemini-4-hydrogen', got %q", client.capturedModel)
+		if client.capturedSpec.Name != "gemini-4-carbon" || client.capturedSpec.Thinking != "high" {
+			t.Errorf("expected planner ModelSpec gemini-4-carbon (high), got %+v", client.capturedSpec)
 		}
 		if !strings.Contains(client.capturedBundle.Rules.Persona, "You compile epic DAGs.") {
 			t.Errorf("expected planner system prompt in bundle persona, got %q", client.capturedBundle.Rules.Persona)
@@ -263,14 +265,18 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			SystemPrompt: "Base Go rules.",
 			Roles: thinkstate.RolesConfig{
 				Chat: thinkstate.ChatConfig{
-					Model:        "gemini-3.8-flash",
+					Family:       "gemini",
+					Model:        "gemini-4-neon",
+					Thinking:     "low",
 					SystemPrompt: "Fast ideation partner.",
 					Tools: thinkstate.ToolsConfig{
 						EscalateToArchitect: thinkstate.ToolEscalateConfig{Description: "Escalate"},
 					},
 				},
 				Manager: thinkstate.ManagerConfig{
+					Family:       "gemini",
 					Model:        "gemini-4-carbon",
+					Thinking:     "high",
 					SystemPrompt: "Lead Architect.",
 					Tools: thinkstate.ToolsConfig{
 						ProposeChange:     thinkstate.ToolProposeChangeConfig{Description: "Propose change"},
@@ -316,7 +322,6 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 
 		step := turn.NewCognitionStep(logger, sess, registry, svc, assembler, nil, nil, executor, nil, nil)
 
-		// 1. Run "chat" role: must use gemini-3.8-flash, include escalate_to_architect + query_lens, and exclude all propose_* tools
 		chatOut, err := step.Execute(ctx, &flows.ExecutionContext{
 			ParentAddress: parentAddr,
 			TurnID:        uuid.NewV7(),
@@ -336,8 +341,8 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		if !chatOut.ToolYielded || chatOut.YieldedKind != "escalate" {
 			t.Fatalf("expected escalate yield from chat role, got %+v", chatOut)
 		}
-		if client.capturedModels[0] != "gemini-3.8-flash" {
-			t.Errorf("expected chat model 'gemini-3.8-flash', got %q", client.capturedModels[0])
+		if client.capturedSpecs[0].Name != "gemini-4-neon" || client.capturedSpecs[0].Thinking != "low" {
+			t.Errorf("expected chat ModelSpec gemini-4-neon (low), got %+v", client.capturedSpecs[0])
 		}
 		chatTools := client.capturedTools[0]
 		if !slices.Contains(chatTools, "escalate_to_architect") || !slices.Contains(chatTools, "query_lens") {
@@ -347,7 +352,6 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			t.Errorf("chat role must never receive propose_* tools, got %v", chatTools)
 		}
 
-		// 2. Run "manager" role: must use gemini-4-carbon, include propose_change + propose_guided_epic, and withhold propose_epic while AllowAgenticEpic=false
 		_, err = step.Execute(ctx, &flows.ExecutionContext{
 			ParentAddress: parentAddr,
 			TurnID:        uuid.NewV7(),
@@ -365,8 +369,8 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CognitionStep(manager) failed: %v", err)
 		}
-		if client.capturedModels[1] != "gemini-4-carbon" {
-			t.Errorf("expected manager model 'gemini-4-carbon', got %q", client.capturedModels[1])
+		if client.capturedSpecs[1].Name != "gemini-4-carbon" || client.capturedSpecs[1].Thinking != "high" {
+			t.Errorf("expected manager ModelSpec gemini-4-carbon (high), got %+v", client.capturedSpecs[1])
 		}
 		mgrTools := client.capturedTools[1]
 		if !slices.Contains(mgrTools, "propose_change") || !slices.Contains(mgrTools, "propose_guided_epic") {

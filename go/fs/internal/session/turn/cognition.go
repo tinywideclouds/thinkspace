@@ -171,7 +171,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
-	// Specialist / isolated step (non-parent subgraph or non-conversational role such as "worker", "planner", "critic")
+	// Specialist / isolated step (non-parent subgraph or non-conversational role such as "worker", "planner", "wave_reviewer")
 	if spec.TargetSubGraph == "flow" || !isParentConversationalRole(role) {
 		targetAddr := execCtx.ParentAddress
 		if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
@@ -199,7 +199,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 		tsCfg := thinkState.Config()
 		persona := tsCfg.RoleSystemPrompt(role)
-		model := tsCfg.RoleModel(role)
+		modelSpec := tsCfg.RoleModelSpec(role)
 
 		var bundle cognition.ThinkBundle
 		var graphData *thinkgraph.GraphData
@@ -256,7 +256,9 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			CatalystNodeID:   execCtx.CatalystID,
 			SubGraphName:     targetAddr.SubGraph.Name,
 			Role:             role,
-			Model:            model,
+			ModelFamily:      modelSpec.Family,
+			Model:            modelSpec.Name,
+			Thinking:         modelSpec.Thinking,
 			ThinkState:       activeThinkState,
 			ConfigScope:      string(prov.Scope),
 			ConfigRawYAML:    prov.RawYAML,
@@ -268,7 +270,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			WorkingNodeIDs:   workingIDs,
 		})
 
-		_, err := s.turnExecutor.Execute(recipeCtx, targetAddr, nodeID, parentID, model, spec.AnticipateResponse, thinkState, bundle, tools.NewRegistry(), mux, effectiveGatekeeper, execCtx.Emitter)
+		_, err := s.turnExecutor.Execute(recipeCtx, targetAddr, nodeID, parentID, modelSpec, spec.AnticipateResponse, thinkState, bundle, tools.NewRegistry(), mux, effectiveGatekeeper, execCtx.Emitter)
 		if err != nil {
 			return flows.StepOutcome{}, err
 		}
@@ -371,13 +373,15 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	digestIDs, workingIDs := extractGraphDataPointers(graphData)
-	targetModel := tsCfg.RoleModel(role)
+	targetModelSpec := tsCfg.RoleModelSpec(role)
 	recipeCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 		TargetNodeID:     turnID,
 		CatalystNodeID:   bundle.Trajectory.Catalyst.ID,
 		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
 		Role:             role,
-		Model:            targetModel,
+		ModelFamily:      targetModelSpec.Family,
+		Model:            targetModelSpec.Name,
+		Thinking:         targetModelSpec.Thinking,
 		ThinkState:       activeThinkState,
 		ConfigScope:      string(prov.Scope),
 		ConfigRawYAML:    prov.RawYAML,
@@ -392,7 +396,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	})
 
 	mux := &streamMultiplexer{sink: s.sink, streamTextChunks: true}
-	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, targetModel, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
+	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, targetModelSpec, spec.AnticipateResponse, thinkState, bundle, toolRegistry, mux, effectiveGatekeeper, execCtx.Emitter)
 	if err != nil {
 		return flows.StepOutcome{}, err
 	}

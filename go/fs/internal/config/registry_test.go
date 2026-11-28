@@ -39,10 +39,19 @@ golang:
   name: "Golang Environment"
   default_flow: "plan_and_build"
   roles:
+    chat:
+      intention: "simple_chat"
     manager:
-      model: "simple_chat"
+      intention: "architect"
+    wave_reviewer:
+      intention: "wave_review"
+      thinking: "max"
     worker:
-      model: "code_generation"
+      intention: "code_generation"
+    synthesis:
+      intention: "synthesis"
+    memory_distiller:
+      intention: "memory_distillation"
 concept:
   type: "thinkstate"
   name: "concept"
@@ -76,17 +85,49 @@ plan_and_build:
 digest:
   type: "core"
   name: "Digest Manager"
+gemini:
+  version: 1
+  type: "provider"
+  driver: "gemini"
+  name: "Google Gemini Provider"
+  thinking_levels:
+    low: "LOW"
+    medium: "MEDIUM"
+    high: "HIGH"
+    max: "XHIGH"
 `),
 		},
 		"models.yaml": &fstest.MapFile{
 			Data: []byte(`
 models:
-  version: 1
+  version: 3
   type: "core"
   name: "Model Intentions"
   intentions:
-    simple_chat: "gemini-3.8-flash"
-    code_generation: "gemini-4-hydrogen"
+    simple_chat:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
+    architect:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+    wave_review:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+    code_generation:
+      family: "gemini"
+      name: "gemini-4-hydrogen"
+      thinking: "medium"
+    synthesis:
+      family: "gemini"
+      name: "gemini-4-hydrogen"
+      thinking: "high"
+    memory_distillation:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
 `),
 		},
 	}
@@ -106,11 +147,35 @@ models:
 	if spaceCfg.DefaultFlow != "plan_and_build" {
 		t.Errorf("GetConfig: Expected DefaultFlow 'plan_and_build', got %q", spaceCfg.DefaultFlow)
 	}
-	if spaceCfg.Roles.Manager.Model != "gemini-3.8-flash" {
-		t.Errorf("expected manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", spaceCfg.Roles.Manager.Model)
+
+	chatSpec := spaceCfg.RoleModelSpec("chat")
+	if chatSpec.Family != "gemini" || chatSpec.Name != "gemini-4-neon" || chatSpec.Thinking != "low" {
+		t.Errorf("expected chat intention 'simple_chat' to resolve to gemini-4-neon (low), got %+v", chatSpec)
 	}
-	if spaceCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
-		t.Errorf("expected worker intention 'code_generation' to resolve to 'gemini-4-hydrogen', got %q", spaceCfg.Roles.Worker.Model)
+
+	mgrSpec := spaceCfg.RoleModelSpec("manager")
+	if mgrSpec.Family != "gemini" || mgrSpec.Name != "gemini-4-carbon" || mgrSpec.Thinking != "high" {
+		t.Errorf("expected manager intention 'architect' to resolve to gemini-4-carbon (high), got %+v", mgrSpec)
+	}
+
+	waveSpec := spaceCfg.RoleModelSpec("wave_reviewer")
+	if waveSpec.Name != "gemini-4-carbon" || waveSpec.Thinking != "max" {
+		t.Errorf("expected wave_reviewer thinking override 'max' over intention 'wave_review', got %+v", waveSpec)
+	}
+
+	wrkSpec := spaceCfg.RoleModelSpec("worker")
+	if wrkSpec.Name != "gemini-4-hydrogen" || wrkSpec.Thinking != "medium" {
+		t.Errorf("expected worker intention 'code_generation' to resolve to gemini-4-hydrogen (medium), got %+v", wrkSpec)
+	}
+
+	synthSpec := spaceCfg.RoleModelSpec("synthesis")
+	if synthSpec.Name != "gemini-4-hydrogen" || synthSpec.Thinking != "high" {
+		t.Errorf("expected synthesis intention 'synthesis' to resolve to gemini-4-hydrogen (high), got %+v", synthSpec)
+	}
+
+	distillSpec := spaceCfg.RoleModelSpec("memory_distiller")
+	if distillSpec.Name != "gemini-4-neon" || distillSpec.Thinking != "low" {
+		t.Errorf("expected memory_distiller intention 'memory_distillation' to resolve to gemini-4-neon (low), got %+v", distillSpec)
 	}
 
 	conceptCfg, ok := registry.GetConfig("concept")
@@ -157,6 +222,14 @@ models:
 	}
 	if coreCfg.Name != "Digest Manager" {
 		t.Errorf("Expected core name 'Digest Manager', got %q", coreCfg.Name)
+	}
+
+	var provCfg config.ProviderHeader
+	if err := registry.DecodeProviderConfig("gemini", &provCfg); err != nil {
+		t.Fatalf("DecodeProviderConfig failed: %v", err)
+	}
+	if provCfg.Name != "Google Gemini Provider" || provCfg.ThinkingLevels["max"] != "XHIGH" {
+		t.Errorf("unexpected decoded provider config: %+v", provCfg)
 	}
 }
 

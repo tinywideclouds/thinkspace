@@ -33,6 +33,17 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		t.Fatalf("expected default guided_epic.yaml to resolve to GuidedEpicFlow, got %v (err=%v)", guidedEpicFlow, err)
 	}
 
+	var geminiProv struct {
+		Name           string            `yaml:"name"`
+		ThinkingLevels map[string]string `yaml:"thinking_levels"`
+	}
+	if err := registry.DecodeProviderConfig("gemini", &geminiProv); err != nil {
+		t.Fatalf("expected default gemini.yaml provider config to decode cleanly: %v", err)
+	}
+	if geminiProv.ThinkingLevels["low"] != "LOW" || geminiProv.ThinkingLevels["high"] != "HIGH" || geminiProv.ThinkingLevels["max"] != "XHIGH" {
+		t.Errorf("unexpected gemini.yaml thinking_levels: %+v", geminiProv.ThinkingLevels)
+	}
+
 	for _, requiredState := range []string{"intake", "golang", "concept"} {
 		ts, ok := registry.GetThinkState(requiredState)
 		if !ok || ts == nil {
@@ -61,8 +72,9 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 	if intakeCfg.HasChatRole() {
 		t.Errorf("expected intake not to define a separate chat role")
 	}
-	if intakeCfg.Roles.Manager.Model != "gemini-3.8-flash" {
-		t.Errorf("expected intake manager intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", intakeCfg.Roles.Manager.Model)
+	intakeMgr := intakeCfg.RoleModelSpec("manager")
+	if intakeMgr.Family != "gemini" || intakeMgr.Name != "gemini-4-neon" || intakeMgr.Thinking != "low" {
+		t.Errorf("expected intake manager intention 'simple_chat' to resolve to gemini-4-neon (low), got %+v", intakeMgr)
 	}
 
 	for _, splitState := range []string{"golang", "concept"} {
@@ -70,20 +82,46 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		if !cfg.HasChatRole() {
 			t.Errorf("expected %q to configure a dedicated chat role", splitState)
 		}
-		if cfg.RoleModel("chat") != "gemini-3.8-flash" {
-			t.Errorf("expected %q chat role intention 'simple_chat' to resolve to 'gemini-3.8-flash', got %q", splitState, cfg.RoleModel("chat"))
+
+		chatSpec := cfg.RoleModelSpec("chat")
+		if chatSpec.Family != "gemini" || chatSpec.Name != "gemini-4-neon" || chatSpec.Thinking != "low" {
+			t.Errorf("expected %q chat role intention 'simple_chat' to resolve to gemini-4-neon (low), got %+v", splitState, chatSpec)
 		}
-		if cfg.RoleModel("manager") != "gemini-4-hydrogen" {
-			t.Errorf("expected %q manager role intention 'architect' to resolve to 'gemini-4-hydrogen', got %q", splitState, cfg.RoleModel("manager"))
+
+		mgrSpec := cfg.RoleModelSpec("manager")
+		if mgrSpec.Family != "gemini" || mgrSpec.Name != "gemini-4-carbon" || mgrSpec.Thinking != "high" {
+			t.Errorf("expected %q manager role intention 'architect' to resolve to gemini-4-carbon (high), got %+v", splitState, mgrSpec)
 		}
+
+		plannerSpec := cfg.RoleModelSpec("planner")
+		if plannerSpec.Name != "gemini-4-carbon" || plannerSpec.Thinking != "high" {
+			t.Errorf("expected %q planner role intention 'code_planning' to resolve to gemini-4-carbon (high), got %+v", splitState, plannerSpec)
+		}
+
+		waveSpec := cfg.RoleModelSpec("wave_reviewer")
+		if waveSpec.Name != "gemini-4-carbon" || waveSpec.Thinking != "high" {
+			t.Errorf("expected %q wave_reviewer role intention 'wave_review' to resolve to gemini-4-carbon (high), got %+v", splitState, waveSpec)
+		}
+
+		synthSpec := cfg.RoleModelSpec("synthesis")
+		if synthSpec.Name != "gemini-4-hydrogen" || synthSpec.Thinking != "high" {
+			t.Errorf("expected %q synthesis role intention 'synthesis' to resolve to gemini-4-hydrogen (high), got %+v", splitState, synthSpec)
+		}
+
+		distillSpec := cfg.RoleModelSpec("memory_distiller")
+		if distillSpec.Name != "gemini-4-neon" || distillSpec.Thinking != "low" {
+			t.Errorf("expected %q memory_distiller role intention 'memory_distillation' to resolve to gemini-4-neon (low), got %+v", splitState, distillSpec)
+		}
+
 		if len(cfg.Shortcuts) == 0 {
 			t.Errorf("expected %q to define default UI shortcuts", splitState)
 		}
 	}
 
 	goCfg, _ := registry.GetConfig("golang")
-	if goCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
-		t.Errorf("expected golang worker intention 'code_generation' to resolve to 'gemini-4-hydrogen', got %q", goCfg.Roles.Worker.Model)
+	wrkSpec := goCfg.RoleModelSpec("worker")
+	if wrkSpec.Name != "gemini-4-hydrogen" || wrkSpec.Thinking != "medium" {
+		t.Errorf("expected golang worker intention 'code_generation' to resolve to gemini-4-hydrogen (medium), got %+v", wrkSpec)
 	}
 
 	var digestCfg struct {
@@ -106,18 +144,18 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 	config.ScaffoldDefaults(nil, spaceCfgDir)
 
 	spaceGolangOverride := `golang:
-  version: 2
+  version: 3
   type: "thinkstate"
   driver: "golang"
   name: "golang"
   system_prompt: "Space-level Go rules."
   roles:
     chat:
-      model: "simple_chat"
+      intention: "simple_chat"
     manager:
-      model: "architect"
+      intention: "architect"
     worker:
-      model: "code_generation"
+      intention: "code_generation"
 `
 	if err := os.WriteFile(filepath.Join(spaceCfgDir, "golang.yaml"), []byte(spaceGolangOverride), 0644); err != nil {
 		t.Fatalf("WriteFile(space golang.yaml) failed: %v", err)
@@ -128,18 +166,19 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 		t.Fatalf("MkdirAll(chatOverrideDir) failed: %v", err)
 	}
 	chatGolangOverride := `golang:
-  version: 2
+  version: 3
   type: "thinkstate"
   driver: "golang"
   name: "golang"
   system_prompt: "Chat-specific strict CGO-free Go rules."
   roles:
     chat:
-      model: "simple_chat"
+      intention: "simple_chat"
     manager:
-      model: "architect"
+      intention: "architect"
+      thinking: "max"
     worker:
-      model: "code_generation"
+      intention: "code_generation"
 `
 	if err := os.WriteFile(filepath.Join(chatOverrideDir, "golang.yaml"), []byte(chatGolangOverride), 0644); err != nil {
 		t.Fatalf("WriteFile(chat golang.yaml) failed: %v", err)
@@ -164,15 +203,22 @@ func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
 	if specialCfg.SystemPrompt != "Chat-specific strict CGO-free Go rules." || specialProv.Scope != config.ConfigScopeChat {
 		t.Errorf("expected chat-level golang override for chat-special, got prompt=%q scope=%q", specialCfg.SystemPrompt, specialProv.Scope)
 	}
-	if specialCfg.Roles.Chat.Model != "gemini-3.8-flash" {
-		t.Errorf("expected inherited models.yaml intention resolution on chat role, got %q", specialCfg.Roles.Chat.Model)
+
+	chatRoleSpec := specialCfg.RoleModelSpec("chat")
+	if chatRoleSpec.Name != "gemini-4-neon" || chatRoleSpec.Thinking != "low" {
+		t.Errorf("expected inherited models.yaml intention resolution on chat role, got %+v", chatRoleSpec)
 	}
-	if specialCfg.Roles.Manager.Model != "gemini-4-hydrogen" {
-		t.Errorf("expected inherited models.yaml intention resolution on manager role, got %q", specialCfg.Roles.Manager.Model)
+
+	mgrRoleSpec := specialCfg.RoleModelSpec("manager")
+	if mgrRoleSpec.Name != "gemini-4-carbon" || mgrRoleSpec.Thinking != "max" {
+		t.Errorf("expected chat-level thinking override 'max' on manager role, got %+v", mgrRoleSpec)
 	}
-	if specialCfg.Roles.Worker.Model != "gemini-4-hydrogen" {
-		t.Errorf("expected inherited models.yaml intention resolution on chat override, got %q", specialCfg.Roles.Worker.Model)
+
+	wrkRoleSpec := specialCfg.RoleModelSpec("worker")
+	if wrkRoleSpec.Name != "gemini-4-hydrogen" || wrkRoleSpec.Thinking != "medium" {
+		t.Errorf("expected inherited models.yaml intention resolution on worker role, got %+v", wrkRoleSpec)
 	}
+
 	conceptProv, _ := specialReg.GetProvenance("concept")
 	if conceptProv.Scope != config.ConfigScopeSpace {
 		t.Errorf("expected non-overridden concept config to retain space scope, got %q", conceptProv.Scope)

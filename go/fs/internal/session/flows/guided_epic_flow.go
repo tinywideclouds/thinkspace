@@ -10,15 +10,16 @@ import (
 
 // GuidedEpicConfig configures the timeline-paced GuidedEpicFlow orchestrator from YAML.
 type GuidedEpicConfig struct {
-	Version         int    `yaml:"version"`
-	Type            string `yaml:"type"`
-	Driver          string `yaml:"driver,omitempty"`
-	Name            string `yaml:"name"`
-	MaxSteps        int    `yaml:"max_steps"`
-	PlannerPrompt   string `yaml:"planner_prompt"`
-	RetryPrompt     string `yaml:"retry_prompt"`
-	MilestonePrompt string `yaml:"milestone_prompt"`
-	SubFlow         Flow   `yaml:"-"`
+	Version          int    `yaml:"version"`
+	Type             string `yaml:"type"`
+	Driver           string `yaml:"driver,omitempty"`
+	Name             string `yaml:"name"`
+	MaxSteps         int    `yaml:"max_steps"`
+	PlannerPrompt    string `yaml:"planner_prompt"`
+	RetryPrompt      string `yaml:"retry_prompt"`
+	MilestonePrompt  string `yaml:"milestone_prompt"`
+	EnableWaveReview bool   `yaml:"enable_wave_review,omitempty"`
+	SubFlow          Flow   `yaml:"-"`
 }
 
 // Validate ensures all required GuidedEpicFlow prompts are present in YAML and parse cleanly.
@@ -46,7 +47,8 @@ func (c GuidedEpicConfig) Validate() error {
 
 // GuidedEpicFlow reuses EpicGraphPlan for dependency-ordered wave scheduling while returning
 // to the main conversation timeline after every verified phase with a YAML-templated milestone
-// report and a pausable timed continuation gate (Continue, Steer via MergeReplan, or Stop).
+// report (via either 2-step wave_reviewer adjudication or standalone milestone_summary) and a
+// pausable timed continuation gate (Continue, Steer via MergeReplan, or Stop).
 type GuidedEpicFlow struct {
 	logger            *slog.Logger
 	config            GuidedEpicConfig
@@ -60,6 +62,10 @@ func NewGuidedEpicFlow(logger *slog.Logger, config GuidedEpicConfig) *GuidedEpic
 			RetryPrompt:  config.RetryPrompt,
 			RefinePrompt: "Synthesize the strongest verified implementation from the candidate branches.",
 		})
+	}
+	// Version >= 2 YAMLs (or explicit enable_wave_review: true) use the unified 2-step wave_reviewer
+	if config.Version >= 2 {
+		config.EnableWaveReview = true
 	}
 	renderer, initErr := NewMilestonePromptRenderer(config.MilestonePrompt)
 	return &GuidedEpicFlow{
@@ -234,7 +240,68 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3. Merge newly verified wave candidates into the active branch
+	// 3a. 2-Step Wave Review (when EnableWaveReview is active):
+	// mechanically merge + verify wave candidates, run wave_reviewer adjudicate_wave, and stream milestone summary!
+	if len(state.PendingWaveReviewIDs) > 0 {
+		if f.config.EnableWaveReview {
+			nextPreview := plan.NextReadyBatch()
+			promptData := BuildMilestonePromptData(
+				plan,
+				state.LastCompletedWaveIDs,
+				state.AgentRecords,
+				state.WaveIndex+1,
+				nextPreview,
+			)
+			renderedPrompt, renderErr := f.milestoneRenderer.Render(promptData)
+			if renderErr != nil {
+				return FlowDirective{Action: ActionError, Error: renderErr}
+			}
+			return FlowDirective{
+				StepID: fmt.Sprintf("review_wave_%d", state.WaveIndex),
+				Action: ActionReviewWave,
+				Plan:   plan.Clone(),
+				WaveReview: &WaveReviewSpec{
+					WaveIndex:              state.WaveIndex + 1,
+					CompletedPackageIDs:    append([]string(nil), state.LastCompletedWaveIDs...),
+					CandidateIDs:           append([]string(nil), state.PendingWaveReviewIDs...),
+					NextPackages:           nextPreview,
+					Prompt:                 renderedPrompt,
+					StreamMilestoneSummary: true,
+				},
+			}
+		}
+
+		// Legacy / standalone milestone mode: pass candidates directly to ActionResolve
+		return FlowDirective{
+			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
+			Action: ActionResolve,
+			Plan:   plan.Clone(),
+			Resolution: &ResolutionSpec{
+				CandidateIDs: append([]string(nil), state.PendingWaveReviewIDs...),
+				Accept:       true,
+				Reason:       fmt.Sprintf("Merged verified guided epic phase %d", state.WaveIndex+1),
+			},
+		}
+	}
+
+	// 3b. Pre-merge human gate if wave_reviewer or WorkPackage.RequireGate requested approval before landing
+	if state.PendingWaveGate {
+		gatePrompt := fmt.Sprintf("Phase %d passed verification and wave review. Approve before merging into the active branch?", state.WaveIndex+1)
+		if strings.TrimSpace(state.PendingWaveSummary) != "" {
+			gatePrompt = fmt.Sprintf("%s\n\nApprove Phase %d before merging into the active branch?", state.PendingWaveSummary, state.WaveIndex+1)
+		}
+		return FlowDirective{
+			StepID: fmt.Sprintf("wave_gate_%d", state.WaveIndex),
+			Action: ActionGate,
+			Plan:   plan.Clone(),
+			Gate: &GateSpec{
+				Kind:   GateKindApproval,
+				Prompt: gatePrompt,
+			},
+		}
+	}
+
+	// 3c. Merge newly verified wave candidates into the active branch
 	if len(state.PendingWaveAcceptIDs) > 0 {
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
@@ -401,33 +468,37 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 	// 6. Post-Wave Main-Timeline Milestone Summary & Timed Continuation Gate
 	if state.WaveIndex > 0 && len(state.LastCompletedWaveIDs) > 0 {
 		milestoneStepID := fmt.Sprintf("milestone_wave_%d", state.WaveIndex)
+		reviewPrevWaveStepID := fmt.Sprintf("review_wave_%d", state.WaveIndex-1)
 		nextPreview := plan.NextReadyBatch()
 
-		if !state.CompletedSteps[milestoneStepID] {
-			promptData := BuildMilestonePromptData(
-				plan,
-				state.LastCompletedWaveIDs,
-				state.AgentRecords,
-				state.WaveIndex,
-				nextPreview,
-			)
-			renderedMilestone, renderErr := f.milestoneRenderer.Render(promptData)
-			if renderErr != nil {
-				return FlowDirective{Action: ActionError, Error: renderErr}
-			}
-			return FlowDirective{
-				StepID: milestoneStepID,
-				Action: ActionRunLLM,
-				Plan:   plan.Clone(),
-				Cognition: &CognitionSpec{
-					Role:               "milestone_summary",
-					Prompt:             renderedMilestone,
-					ContextDigest:      plan.WorkerContextDigest(),
-					TargetSubGraph:     "parent",
-					ParentNodeID:       state.LastMilestoneNodeID,
-					AnticipateResponse: true,
-					AllowTools:         false,
-				},
+		// Only run standalone milestone_summary LLM call if review_wave didn't already stream it!
+		if !f.config.EnableWaveReview || !state.CompletedSteps[reviewPrevWaveStepID] {
+			if !state.CompletedSteps[milestoneStepID] {
+				promptData := BuildMilestonePromptData(
+					plan,
+					state.LastCompletedWaveIDs,
+					state.AgentRecords,
+					state.WaveIndex,
+					nextPreview,
+				)
+				renderedMilestone, renderErr := f.milestoneRenderer.Render(promptData)
+				if renderErr != nil {
+					return FlowDirective{Action: ActionError, Error: renderErr}
+				}
+				return FlowDirective{
+					StepID: milestoneStepID,
+					Action: ActionRunLLM,
+					Plan:   plan.Clone(),
+					Cognition: &CognitionSpec{
+						Role:               "milestone_summary",
+						Prompt:             renderedMilestone,
+						ContextDigest:      plan.WorkerContextDigest(),
+						TargetSubGraph:     "parent",
+						ParentNodeID:       state.LastMilestoneNodeID,
+						AnticipateResponse: true,
+						AllowTools:         false,
+					},
+				}
 			}
 		}
 

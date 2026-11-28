@@ -8,7 +8,7 @@ import (
 )
 
 // CompileRegistryTools compiles Gemini FunctionDeclarations strictly for the tools registered
-// in registry so role-scoped tool isolation (e.g., "chat" vs. "manager") is enforced on the wire.
+// in registry so role-scoped tool isolation (e.g., "chat", "manager", "wave_reviewer") is enforced on the wire.
 func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []*genai.Tool {
 	if registry == nil {
 		return nil
@@ -36,6 +36,9 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 	}
 	if digest, ok := registry.GetCreateDigest(); ok && digest != nil {
 		declarations = append(declarations, CompileCreateDigest(digest, config))
+	}
+	if adjudicate, ok := registry.GetAdjudicateWave(); ok && adjudicate != nil {
+		declarations = append(declarations, CompileAdjudicateWave(adjudicate))
 	}
 
 	if len(declarations) == 0 {

@@ -61,7 +61,7 @@ func ExecuteParentMilestoneSummary(
 	)
 	reviewBundle.Rules.FormattingConstraints = ""
 
-	managerModel := req.Space.Config().Roles.Manager.Model
+	managerSpec := req.Space.Config().RoleModelSpec("manager")
 	reviewNodeID := uuid.NewV7()
 	recipeRole := strings.TrimSpace(req.RecipeRole)
 	if recipeRole == "" {
@@ -73,7 +73,9 @@ func ExecuteParentMilestoneSummary(
 		CatalystNodeID: req.CatalystNodeID,
 		SubGraphName:   req.ParentAddress.SubGraph.Name,
 		Role:           recipeRole,
-		Model:          managerModel,
+		ModelFamily:    managerSpec.Family,
+		Model:          managerSpec.Name,
+		Thinking:       managerSpec.Thinking,
 		ThinkState:     req.ThinkStateName,
 		ConfigScope:    string(req.Provenance.Scope),
 		ConfigRawYAML:  req.Provenance.RawYAML,
@@ -85,7 +87,7 @@ func ExecuteParentMilestoneSummary(
 		req.ParentAddress,
 		reviewNodeID,
 		req.ParentNodeID,
-		managerModel,
+		managerSpec,
 		true,
 		req.Space,
 		reviewBundle,

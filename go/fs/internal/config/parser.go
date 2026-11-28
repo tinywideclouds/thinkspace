@@ -12,32 +12,103 @@ import (
 )
 
 type ConfigHeader struct {
-	Type   string `yaml:"type"` // "thinkstate", "flow", or "core"
+	Type   string `yaml:"type"` // "thinkstate", "flow", "core", or "provider"
 	Driver string `yaml:"driver,omitempty"`
 }
 
-// ModelsConfig maps semantic intentions (e.g., "simple_chat", "architect", "code_generation")
-// in YAML templates to concrete model identifiers.
-type ModelsConfig struct {
-	Version    int               `yaml:"version"`
-	Type       string            `yaml:"type"`
-	Name       string            `yaml:"name"`
-	Intentions map[string]string `yaml:"intentions"`
+// IntentionSpec binds a semantic intention (such as "simple_chat", "architect", or "wave_review")
+// to a concrete model family, model name, and semantic thinking level.
+type IntentionSpec struct {
+	Family   string `yaml:"family"`
+	Name     string `yaml:"name"`
+	Thinking string `yaml:"thinking,omitempty"`
 }
 
-// Resolve translates an intention name into its configured model ID, falling back
-// to the raw string if no intention mapping exists.
-func (c ModelsConfig) Resolve(intentionOrModel string) string {
-	key := strings.TrimSpace(intentionOrModel)
-	if key == "" {
-		return ""
-	}
-	if c.Intentions != nil {
-		if mapped, ok := c.Intentions[key]; ok && strings.TrimSpace(mapped) != "" {
-			return strings.TrimSpace(mapped)
+// ModelsConfig maps semantic intentions in YAML templates to structured IntentionSpecs.
+type ModelsConfig struct {
+	Version    int                      `yaml:"version"`
+	Type       string                   `yaml:"type"`
+	Name       string                   `yaml:"name"`
+	Intentions map[string]IntentionSpec `yaml:"intentions"`
+}
+
+// Validate ensures every configured intention declares both a model family and model name.
+func (c ModelsConfig) Validate() error {
+	for key, spec := range c.Intentions {
+		if strings.TrimSpace(spec.Family) == "" || strings.TrimSpace(spec.Name) == "" {
+			return fmt.Errorf("models config intention %q requires non-empty 'family' and 'name'", key)
 		}
 	}
-	return key
+	return nil
+}
+
+// ResolveSpec resolves a role's configured intention (or explicit model name) against ModelsConfig,
+// preserving any role-level family or thinking overrides.
+func (c ModelsConfig) ResolveSpec(intention, explicitModel, explicitFamily, explicitThinking string) thinkstate.ModelSpec {
+	lookupKey := strings.TrimSpace(intention)
+	if lookupKey == "" {
+		lookupKey = strings.TrimSpace(explicitModel)
+	}
+	if lookupKey == "" {
+		return thinkstate.ModelSpec{}
+	}
+
+	if c.Intentions != nil {
+		if mapped, ok := c.Intentions[lookupKey]; ok && strings.TrimSpace(mapped.Name) != "" {
+			family := strings.TrimSpace(mapped.Family)
+			if strings.TrimSpace(explicitFamily) != "" {
+				family = strings.TrimSpace(explicitFamily)
+			}
+			thinking := strings.TrimSpace(mapped.Thinking)
+			if strings.TrimSpace(explicitThinking) != "" {
+				thinking = strings.TrimSpace(explicitThinking)
+			}
+			name := strings.TrimSpace(mapped.Name)
+			if strings.TrimSpace(intention) != "" && strings.TrimSpace(explicitModel) != "" && strings.TrimSpace(explicitModel) != lookupKey {
+				name = strings.TrimSpace(explicitModel)
+			}
+			return thinkstate.ModelSpec{
+				Intention: lookupKey,
+				Family:    family,
+				Name:      name,
+				Thinking:  thinking,
+			}
+		}
+	}
+
+	family := strings.TrimSpace(explicitFamily)
+	if family == "" {
+		family = "gemini"
+	}
+	name := strings.TrimSpace(explicitModel)
+	if name == "" {
+		name = lookupKey
+	}
+	return thinkstate.ModelSpec{
+		Intention: strings.TrimSpace(intention),
+		Family:    family,
+		Name:      name,
+		Thinking:  strings.TrimSpace(explicitThinking),
+	}
+}
+
+// ProviderHeader validates the common schema of provider adapter YAML files (such as gemini.yaml).
+type ProviderHeader struct {
+	Version        int               `yaml:"version"`
+	Type           string            `yaml:"type"`
+	Driver         string            `yaml:"driver"`
+	Name           string            `yaml:"name"`
+	ThinkingLevels map[string]string `yaml:"thinking_levels"`
+}
+
+func (p ProviderHeader) Validate(id string) error {
+	if strings.TrimSpace(p.Name) == "" {
+		return fmt.Errorf("provider config '%s' is missing required field 'name'", id)
+	}
+	if len(p.ThinkingLevels) == 0 {
+		return fmt.Errorf("provider config '%s' must define non-empty 'thinking_levels'", id)
+	}
+	return nil
 }
 
 // FanOutFlowConfig defines the typed configuration and prompt templates for the parallel fan-out flow.
@@ -87,6 +158,7 @@ type ParsedConfig struct {
 	ThinkStates map[string]thinkstate.Config
 	Flows       map[string]yaml.Node
 	Core        map[string]yaml.Node
+	Providers   map[string]yaml.Node
 	RawBlocks   map[string]string
 }
 
@@ -111,6 +183,7 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 		ThinkStates: make(map[string]thinkstate.Config),
 		Flows:       make(map[string]yaml.Node),
 		Core:        make(map[string]yaml.Node),
+		Providers:   make(map[string]yaml.Node),
 		RawBlocks:   make(map[string]string, len(rawMap)),
 	}
 
@@ -164,8 +237,22 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				if err := node.Decode(&modelsCfg); err != nil {
 					return nil, fmt.Errorf("failed to parse core config '%s': %w", id, err)
 				}
+				if err := modelsCfg.Validate(); err != nil {
+					return nil, err
+				}
 			}
 			result.Core[id] = node
+			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
+
+		case "provider":
+			var provHeader ProviderHeader
+			if err := node.Decode(&provHeader); err != nil {
+				return nil, fmt.Errorf("failed to parse provider config '%s': %w", id, err)
+			}
+			if err := provHeader.Validate(id); err != nil {
+				return nil, err
+			}
+			result.Providers[id] = node
 			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
 
 		case "thinkstate":

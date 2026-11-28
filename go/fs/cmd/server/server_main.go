@@ -65,12 +65,22 @@ func run(
 ) error {
 	_ = godotenv.Load()
 
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		return fmt.Errorf("loading default embedded configurations: %w", err)
+	}
+
+	var geminiProviderCfg gemini.Config
+	if err := registry.DecodeProviderConfig("gemini", &geminiProviderCfg); err != nil {
+		logger.Warn("Failed to decode gemini provider config, using defaults", "error", err)
+	}
+
 	client, err := genai.NewClient(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("initializing GenAI client: %w", err)
 	}
 
-	var modelClient llm.ModelClient = gemini.NewAdapter(client)
+	var modelClient llm.ModelClient = gemini.NewAdapterWithConfig(client, geminiProviderCfg)
 	if debugLLM {
 		logger.Info("🔍 LLM debug recording enabled: compiled ThinkBundle contexts will be saved to temp files")
 		modelClient = llm.NewLoggingModelClient(logger, "", modelClient)
@@ -133,11 +143,6 @@ func run(
 		config.ScaffoldDefaults(logger, configsDir)
 	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
-
-	registry, err := config.NewDefaultRegistry()
-	if err != nil {
-		return fmt.Errorf("loading default embedded configurations: %w", err)
-	}
 
 	if useSkeleton {
 		cmdconfig.ApplyDevSkeleton(logger, serviceManager)

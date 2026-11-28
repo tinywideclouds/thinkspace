@@ -29,7 +29,9 @@ type RecipeTurnMeta struct {
 	CatalystNodeID   uuid.UUID
 	SubGraphName     string
 	Role             string
+	ModelFamily      string
 	Model            string
+	Thinking         string
 	ThinkState       string
 	ConfigScope      string
 	ConfigRawYAML    string
@@ -88,7 +90,9 @@ type ContextRecipe struct {
 	CatalystNodeID   uuid.UUID `json:"catalyst_node_id,omitempty"`
 	SubGraphName     string    `json:"subgraph_name"`
 	Role             string    `json:"role"`
+	ModelFamily      string    `json:"model_family,omitempty"`
 	Model            string    `json:"model"`
+	Thinking         string    `json:"thinking,omitempty"`
 	ThinkState       string    `json:"think_state"`
 	ConfigScope      string    `json:"config_scope,omitempty"`
 	ConfigBlobSHA    string    `json:"config_blob_sha,omitempty"`
@@ -484,7 +488,9 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		CatalystNodeID:   meta.CatalystNodeID,
 		SubGraphName:     meta.SubGraphName,
 		Role:             meta.Role,
+		ModelFamily:      meta.ModelFamily,
 		Model:            meta.Model,
+		Thinking:         meta.Thinking,
 		ThinkState:       meta.ThinkState,
 		ConfigScope:      meta.ConfigScope,
 		ConfigBlobSHA:    configSHA,

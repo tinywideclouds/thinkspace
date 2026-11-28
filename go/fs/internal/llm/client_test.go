@@ -11,17 +11,19 @@ import (
 )
 
 type MockModelClient struct {
-	Responses []llm.StreamChunk
-	Err       error
+	Responses     []llm.StreamChunk
+	Err           error
+	CapturedSpecs []thinkstate.ModelSpec
 }
 
 func (m *MockModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
+	m.CapturedSpecs = append(m.CapturedSpecs, model)
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if m.Err != nil {
 			yield(llm.StreamChunk{}, m.Err)

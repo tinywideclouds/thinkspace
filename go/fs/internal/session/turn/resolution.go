@@ -3,13 +3,17 @@ package turn
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // ResolutionStep executes ActionResolve directives against CandidateTracker,
-// recording a pre-merge VCS checkpoint when merging waves during an EpicFlow.
+// assembling multi-candidate waves into a single combined branch commit when needed
+// so concurrent wave packages never clobber one another on fast-forward.
 type ResolutionStep struct {
 	tracker *CandidateTracker
 	service *thinkspace.Service
@@ -25,6 +29,32 @@ func NewResolutionStepWithService(tracker *CandidateTracker, service *thinkspace
 
 func (s *ResolutionStep) Action() flows.FlowAction {
 	return flows.ActionResolve
+}
+
+func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([]flows.Candidate, bool) {
+	if s.tracker == nil || s.service == nil || len(candidateIDs) <= 1 {
+		return nil, false
+	}
+	all := s.tracker.Candidates()
+	byID := make(map[string]flows.Candidate, len(all))
+	for _, c := range all {
+		byID[normalizeCandidateID(c.ID)] = c
+	}
+
+	matched := make([]flows.Candidate, 0, len(candidateIDs))
+	materializedCount := 0
+	for _, rawID := range candidateIDs {
+		norm := normalizeCandidateID(rawID)
+		cand, ok := byID[norm]
+		if !ok {
+			return nil, false
+		}
+		if len(cand.Files) > 0 {
+			materializedCount++
+		}
+		matched = append(matched, cand)
+	}
+	return matched, materializedCount == len(candidateIDs)
 }
 
 func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
@@ -44,6 +74,62 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			checkpointReason = fmt.Sprintf("epic wave %d pre-merge checkpoint", execCtx.State.WaveIndex)
 		}
 		_, _ = s.service.Checkpoint(ctx, execCtx.ParentAddress, checkpointReason)
+	}
+
+	// When accepting 2+ materialized sibling candidates forked off the same base commit,
+	// assemble their files into a single combined commit so fast-forward preserves all packages.
+	if spec.Accept && execCtx != nil && execCtx.ParentAddress != nil {
+		if matchedCands, ok := s.canAssembleMultiCandidateWave(spec.CandidateIDs); ok {
+			selections := make([]flows.CandidateFileSelection, 0, len(matchedCands))
+			for _, c := range matchedCands {
+				selections = append(selections, flows.CandidateFileSelection{
+					CandidateID: c.ID,
+					Paths:       []string{"*"},
+				})
+			}
+
+			shortID := uuid.NewV7().String()[:8]
+			combinedID := fmt.Sprintf("%s-wave-%d-%s", execCtx.ParentAddress.ChatID, execCtx.State.WaveIndex+1, shortID)
+			reason := strings.TrimSpace(spec.Reason)
+			if reason == "" {
+				reason = fmt.Sprintf("Merged %d wave candidates", len(matchedCands))
+			}
+
+			assembled, _, err := AssembleCandidatesIntoBranch(
+				ctx,
+				s.service,
+				execCtx.ParentAddress,
+				combinedID,
+				"wave_merge",
+				matchedCands,
+				selections,
+				nil,
+				reason,
+			)
+			if err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("assembling multi-candidate wave: %w", err)
+			}
+
+			if err := s.service.ResolveCandidate(ctx, execCtx.ParentAddress, assembled.ID, true, reason); err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("accepting assembled wave branch %s: %w", assembled.ID, err)
+			}
+
+			for _, c := range matchedCands {
+				if err := s.tracker.RetireMergedCandidate(ctx, c.ID, reason, nil); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+			if spec.FinalizeRest {
+				if err := s.tracker.Finalize(ctx, "Flow finalized"); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+
+			return flows.StepOutcome{
+				StepID:   directive.StepID,
+				Resolved: true,
+			}, nil
+		}
 	}
 
 	if s.tracker != nil {

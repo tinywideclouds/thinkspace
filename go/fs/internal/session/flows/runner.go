@@ -298,6 +298,9 @@ func cloneFlowState(in FlowState) FlowState {
 	if in.LastCompletedWaveIDs != nil {
 		out.LastCompletedWaveIDs = append([]string(nil), in.LastCompletedWaveIDs...)
 	}
+	if in.PendingWaveReviewIDs != nil {
+		out.PendingWaveReviewIDs = append([]string(nil), in.PendingWaveReviewIDs...)
+	}
 	if in.PendingWaveAcceptIDs != nil {
 		out.PendingWaveAcceptIDs = append([]string(nil), in.PendingWaveAcceptIDs...)
 	}
@@ -337,6 +340,7 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		Strategy:      outcome.Strategy,
 		AutoAccept:    outcome.AutoAccept,
 		PhaseDecision: outcome.PhaseDecision,
+		WaveReview:    outcome.WaveReview,
 		Aborted:       outcome.Aborted,
 	}
 	if outcome.Approved != nil {
@@ -351,7 +355,9 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		if stepID == "plan" || stepID == "plan_retry" {
 			state.PlanParseAttempts++
 		}
-		if (strings.HasPrefix(stepID, "milestone_wave_") || strings.HasPrefix(stepID, "phase_gate_")) && outcome.NodeID != uuid.Nil() {
+		if (strings.HasPrefix(stepID, "milestone_wave_") ||
+			strings.HasPrefix(stepID, "review_wave_") ||
+			strings.HasPrefix(stepID, "phase_gate_")) && outcome.NodeID != uuid.Nil() {
 			state.LastMilestoneNodeID = outcome.NodeID
 		}
 	}
@@ -391,7 +397,10 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		phaseCopy := *outcome.PhaseDecision
 		state.PhaseDecision = &phaseCopy
 	}
-	if outcome.Approved != nil {
+	if outcome.Approved != nil &&
+		!strings.HasPrefix(directive.StepID, "wave_gate_") &&
+		!strings.HasPrefix(directive.StepID, "node_gate_") &&
+		directive.StepID != "final_epic_review" {
 		approvedCopy := *outcome.Approved
 		state.PlanApproved = &approvedCopy
 		state.ApprovalReason = outcome.Reason
@@ -409,6 +418,29 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 }
 
 func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
+	// 1. Pre-merge human gate requested by wave_reviewer or pinned WorkPackage.RequireGate
+	if state.PendingWaveGate && directive.StepID == fmt.Sprintf("wave_gate_%d", state.WaveIndex) && outcome.Approved != nil {
+		state.PendingWaveGate = false
+		state.PendingGatePackageID = ""
+		if !*outcome.Approved {
+			reason := strings.TrimSpace(outcome.Reason)
+			if reason == "" {
+				reason = "Rejected at pre-merge wave gate"
+			}
+			for _, pkgID := range state.LastCompletedWaveIDs {
+				if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
+					wp.Status = WorkPackageFailed
+					wp.FailureTrace = reason
+				}
+			}
+			state.PendingWaveAcceptIDs = nil
+			state.LastCompletedWaveIDs = nil
+			state.EpicPlan.PropagateBlocks()
+		}
+		return
+	}
+
+	// 2. Legacy post-merge node gate when wave review is bypassed
 	if state.PendingGatePackageID != "" && directive.StepID == "node_gate_"+state.PendingGatePackageID && outcome.Approved != nil {
 		pkgID := state.PendingGatePackageID
 		state.PendingGatePackageID = ""
@@ -425,9 +457,87 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		return
 	}
 
+	// 3. 2-Step Wave Review outcome: apply rework packages, replace candidate accept list with assembled/cherry-picked branch, and honor human gate flags
+	if directive.Action == ActionReviewWave {
+		reworkedSet := make(map[string]bool)
+		if outcome.WaveReview != nil {
+			state.PendingWaveSummary = strings.TrimSpace(outcome.WaveReview.MilestoneSummary)
+			for _, rw := range outcome.WaveReview.ReworkPackages {
+				pkgID := strings.TrimSpace(rw.PackageID)
+				if pkgID == "" {
+					continue
+				}
+				if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
+					reworkedSet[pkgID] = true
+					wp.Status = WorkPackagePending
+					wp.FailureTrace = ""
+					if strings.TrimSpace(rw.Critique) != "" {
+						wp.RecoveryGuidance = strings.TrimSpace(rw.Critique)
+					}
+					if rw.AgentCount > 0 {
+						wp.AgentCount = rw.AgentCount
+					}
+				}
+			}
+			if outcome.WaveReview.RequireHumanGate {
+				state.PendingWaveGate = true
+			}
+		}
+
+		var survivingCompleted []string
+		for _, pkgID := range state.LastCompletedWaveIDs {
+			if !reworkedSet[pkgID] {
+				survivingCompleted = append(survivingCompleted, pkgID)
+				if wp, ok := state.EpicPlan.FindPackage(pkgID); ok && wp.RequireGate {
+					state.PendingWaveGate = true
+				}
+			}
+		}
+		state.LastCompletedWaveIDs = survivingCompleted
+		state.PendingGatePackageID = ""
+
+		if outcome.AssembledCandidate != nil && outcome.AssembledCandidate.ID != "" {
+			if !outcome.AssembledCandidate.Passed && len(reworkedSet) == 0 {
+				for _, pkgID := range survivingCompleted {
+					if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
+						wp.Status = WorkPackageFailed
+						wp.FailureTrace = outcome.AssembledCandidate.Trace
+					}
+				}
+				state.LastCompletedWaveIDs = nil
+				state.PendingWaveAcceptIDs = nil
+				state.PendingWaveGate = false
+			} else if len(survivingCompleted) > 0 {
+				state.PendingWaveAcceptIDs = []string{outcome.AssembledCandidate.ID}
+			} else {
+				state.PendingWaveAcceptIDs = nil
+				state.PendingWaveGate = false
+			}
+		} else if len(reworkedSet) > 0 {
+			var keepCands []string
+			for _, pkgID := range survivingCompleted {
+				if wp, ok := state.EpicPlan.FindPackage(pkgID); ok && wp.CandidateID != "" {
+					keepCands = append(keepCands, wp.CandidateID)
+				}
+			}
+			state.PendingWaveAcceptIDs = keepCands
+		} else {
+			state.PendingWaveAcceptIDs = append([]string(nil), state.PendingWaveReviewIDs...)
+		}
+
+		state.PendingWaveReviewIDs = nil
+		state.EpicPlan.ClearBlocks()
+
+		if len(state.PendingWaveAcceptIDs) == 0 {
+			state.WaveIndex++
+		}
+		return
+	}
+
 	if directive.Action == ActionResolve {
 		state.RecoveryDecision = nil
-		if len(state.PendingWaveAcceptIDs) > 0 || strings.HasPrefix(directive.StepID, "force_accept_wave_") {
+		if len(state.PendingWaveAcceptIDs) > 0 || len(state.PendingWaveReviewIDs) > 0 || strings.HasPrefix(directive.StepID, "force_accept_wave_") {
+			state.PendingWaveReviewIDs = nil
 			state.PendingWaveAcceptIDs = nil
 			state.WaveIndex++
 		}
@@ -440,7 +550,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			candByAgent[c.AgentID] = c
 		}
 
-		var acceptIDs []string
+		var reviewIDs []string
 		var completedPkgIDs []string
 		for _, pkgID := range state.ActivePackageIDs {
 			wp, ok := state.EpicPlan.FindPackage(pkgID)
@@ -454,7 +564,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 				wp.CandidateID = cand.ID
 				wp.LeafNodeID = cand.LeafNodeID
 				wp.FailureTrace = ""
-				acceptIDs = append(acceptIDs, cand.ID)
+				reviewIDs = append(reviewIDs, cand.ID)
 				completedPkgIDs = append(completedPkgIDs, wp.ID)
 				if wp.RequireGate && state.PendingGatePackageID == "" {
 					state.PendingGatePackageID = wp.ID
@@ -474,8 +584,8 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		state.ActivePackageIDs = nil
 		state.LastCompletedWaveIDs = completedPkgIDs
 		state.EpicPlan.PropagateBlocks()
-		if len(acceptIDs) > 0 {
-			state.PendingWaveAcceptIDs = acceptIDs
+		if len(reviewIDs) > 0 {
+			state.PendingWaveReviewIDs = reviewIDs
 		} else {
 			state.WaveIndex++
 		}

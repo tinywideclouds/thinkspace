@@ -1,0 +1,19 @@
+gemini:
+  version: 1
+  type: "provider"
+  driver: "gemini"
+  name: "Google Gemini Provider"
+  default_temperature: 0.2
+  include_thoughts: false
+  thinking_levels:
+    low: "LOW"
+    medium: "MEDIUM"
+    high: "HIGH"
+    max: "XHIGH"
+  model_overrides:
+    gemini-3.8-flash:
+      thinking_levels:
+        low: "LOW"
+        medium: "MEDIUM"
+        high: "HIGH"
+        max: "HIGH"

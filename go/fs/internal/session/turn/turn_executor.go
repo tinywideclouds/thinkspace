@@ -102,7 +102,7 @@ func (e *TurnExecutor) recordIterationRecipe(
 	address *thinkgraph.ChatAddress,
 	targetNodeID uuid.UUID,
 	parentID uuid.UUID,
-	model string,
+	modelSpec thinkstate.ModelSpec,
 	iteration int,
 	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
@@ -118,7 +118,9 @@ func (e *TurnExecutor) recordIterationRecipe(
 	meta, _ := recipeMetaFromContext(ctx)
 	meta.TargetNodeID = targetNodeID
 	meta.Iteration = iteration
-	meta.Model = model
+	meta.ModelFamily = modelSpec.Family
+	meta.Model = modelSpec.Name
+	meta.Thinking = modelSpec.Thinking
 	if meta.SubGraphName == "" {
 		meta.SubGraphName = address.SubGraph.Name
 		if meta.SubGraphName == "" {
@@ -179,7 +181,7 @@ func (e *TurnExecutor) Execute(
 	address *thinkgraph.ChatAddress,
 	responseID uuid.UUID,
 	parentID uuid.UUID,
-	model string,
+	model thinkstate.ModelSpec,
 	anticipateResponse bool,
 	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
@@ -191,9 +193,13 @@ func (e *TurnExecutor) Execute(
 	timeoutCtx, cancel := context.WithTimeout(ctx, thinkState.Config().TurnTimeout())
 	defer cancel()
 
-	targetModel := strings.TrimSpace(model)
-	if targetModel == "" {
-		targetModel = thinkState.Config().Roles.Manager.Model
+	targetSpec := model
+	targetSpec.Name = strings.TrimSpace(targetSpec.Name)
+	if targetSpec.Name == "" {
+		targetSpec = thinkState.Config().RoleModelSpec("manager")
+	}
+	if strings.TrimSpace(targetSpec.Family) == "" {
+		targetSpec.Family = "gemini"
 	}
 
 	maxIterations := 3
@@ -223,12 +229,14 @@ func (e *TurnExecutor) Execute(
 			}
 		}
 
-		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, targetModel, iteration, thinkState, bundle)
+		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, targetSpec, iteration, thinkState, bundle)
 
 		if e.logger != nil {
 			wbFiles, mbLayers, mbBytes, hasGoAST := inspectBundleContext(bundle)
 			e.logger.InfoContext(ctx, "TurnExecutor dispatching LLM context bundle",
-				"model", targetModel,
+				"family", targetSpec.Family,
+				"model", targetSpec.Name,
+				"thinking", targetSpec.Thinking,
 				"iteration", iteration,
 				"context_recipe_id", recipeID,
 				"workbench_file_count", len(wbFiles),
@@ -243,7 +251,7 @@ func (e *TurnExecutor) Execute(
 
 		stream := e.modelClient.GenerateContentStream(
 			timeoutCtx,
-			targetModel,
+			targetSpec,
 			bundle,
 			registry,
 			thinkState.Config(),
@@ -272,7 +280,13 @@ func (e *TurnExecutor) Execute(
 		}
 
 		if e.logger != nil {
-			e.logger.InfoContext(ctx, "TurnExecutor LLM generation complete", "model", targetModel, "text_length", fullModelResponse.Len(), "tool_count", len(interceptedTools), "response_id", responseID)
+			e.logger.InfoContext(ctx, "TurnExecutor LLM generation complete",
+				"model", targetSpec.Name,
+				"thinking", targetSpec.Thinking,
+				"text_length", fullModelResponse.Len(),
+				"tool_count", len(interceptedTools),
+				"response_id", responseID,
+			)
 		}
 
 		if fullModelResponse.Len() > 0 {

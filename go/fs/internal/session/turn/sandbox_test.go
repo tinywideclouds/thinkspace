@@ -96,7 +96,7 @@ type sbStaticModelClient struct {
 
 func (c *sbStaticModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	cfg thinkstate.Config,
@@ -181,12 +181,10 @@ func TestSandboxStep_SpawnsParallelWorkersJoinsDiamondAndStripsPersistedDiffs(t 
 		if len(out.Candidates) != 2 || len(out.AgentRecords) != 2 || out.JoinNodeID == uuid.Nil() {
 			t.Fatalf("expected 2 candidates, 2 records, and non-nil JoinNodeID, got %+v", out)
 		}
-		// Transient in-memory outcome MUST retain StateDelta for Manager review/synthesis prompts
 		if !strings.Contains(out.AgentRecords[0].StateDelta, "NeverPersistThisRawDiffLine") {
 			t.Errorf("expected transient StepOutcome.AgentRecords to retain StateDelta in memory")
 		}
 
-		// Persisted FlowNode MaterializedState on parent subgraph MUST NOT contain raw diffs or raw model payloads
 		parentNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
 		if err != nil || len(parentNodes) != 1 {
 			t.Fatalf("GetNodes(flowID) failed: %v", err)
@@ -196,7 +194,6 @@ func TestSandboxStep_SpawnsParallelWorkersJoinsDiamondAndStripsPersistedDiffs(t 
 			t.Errorf("raw diff or payload leaked into EventFlowLifecycle.MaterializedState: %s", rawParentState)
 		}
 
-		// Persisted Join node on flow subgraph MUST carry lean pointer manifests only
 		joinNodes, err := graphDB.GetNodes(ctx, flowAddr, []string{out.JoinNodeID.String()})
 		if err != nil || len(joinNodes) != 1 {
 			t.Fatalf("GetNodes(joinID) failed: %v", err)
@@ -209,7 +206,6 @@ func TestSandboxStep_SpawnsParallelWorkersJoinsDiamondAndStripsPersistedDiffs(t 
 			t.Errorf("expected lean pointer manifest on join node, got %+v", joinState.Agents)
 		}
 
-		// Inspect physical mutations/*.json on disk to ensure zero diff bloat in Git-archived ledger
 		mutationsDir := filepath.Join(workspaceRoot, "golang", "chats", "chat-sb", "ledger", "mutations")
 		entries, err := os.ReadDir(mutationsDir)
 		if err != nil || len(entries) == 0 {

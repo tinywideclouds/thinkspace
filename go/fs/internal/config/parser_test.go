@@ -23,6 +23,7 @@ golang:
   system_prompt: "Base rules"
   roles:
     worker:
+      intention: "code_generation"
       max_tokens: 8192
       retry_prompt: "mock retry prompt"
       system_prompt: "Must use /src"
@@ -62,6 +63,60 @@ digest:
 
 				if cfg.Name != "Digest Manager" {
 					t.Errorf("expected 'Digest Manager', got %q", cfg.Name)
+				}
+			},
+		},
+		{
+			name: "Core Models And Provider Configs",
+			yaml: `
+models:
+  version: 3
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    simple_chat:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
+    architect:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+gemini:
+  version: 1
+  type: "provider"
+  driver: "gemini"
+  name: "Google Gemini Provider"
+  thinking_levels:
+    low: "LOW"
+    high: "HIGH"
+`,
+			validate: func(t *testing.T, parsed *config.ParsedConfig) {
+				modelsNode, ok := parsed.Core["models"]
+				if !ok {
+					t.Fatalf("missing models core config")
+				}
+
+				var mCfg config.ModelsConfig
+				if err := modelsNode.Decode(&mCfg); err != nil {
+					t.Fatalf("failed to decode models node: %v", err)
+				}
+				if mCfg.Intentions["simple_chat"].Family != "gemini" ||
+					mCfg.Intentions["simple_chat"].Name != "gemini-4-neon" ||
+					mCfg.Intentions["simple_chat"].Thinking != "low" {
+					t.Errorf("unexpected simple_chat intention: %+v", mCfg.Intentions["simple_chat"])
+				}
+
+				provNode, ok := parsed.Providers["gemini"]
+				if !ok {
+					t.Fatalf("missing gemini provider config")
+				}
+				var provHdr config.ProviderHeader
+				if err := provNode.Decode(&provHdr); err != nil {
+					t.Fatalf("failed to decode gemini provider header: %v", err)
+				}
+				if provHdr.Name != "Google Gemini Provider" || provHdr.ThinkingLevels["high"] != "HIGH" {
+					t.Errorf("unexpected gemini provider header: %+v", provHdr)
 				}
 			},
 		},
@@ -138,7 +193,7 @@ guided_epic:
 	}
 }
 
-func TestParseConfigBytes_FanOutValidationErrors(t *testing.T) {
+func TestParseConfigBytes_FanOutAndSchemaValidationErrors(t *testing.T) {
 	tests := []struct {
 		name        string
 		yaml        string
@@ -221,6 +276,40 @@ guided_epic:
   milestone_prompt: "Broken {{ .PhaseIndex "
 `,
 			expectedErr: "milestone_prompt",
+		},
+		{
+			name: "Models intention missing family",
+			yaml: `
+models:
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    architect:
+      name: "gemini-4-carbon"
+`,
+			expectedErr: "family",
+		},
+		{
+			name: "Models intention missing name",
+			yaml: `
+models:
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    architect:
+      family: "gemini"
+`,
+			expectedErr: "name",
+		},
+		{
+			name: "Provider missing thinking_levels",
+			yaml: `
+gemini:
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+`,
+			expectedErr: "thinking_levels",
 		},
 	}
 

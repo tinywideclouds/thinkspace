@@ -296,3 +296,98 @@ func TestGuidedEpicFlow_StopAtPhaseGatePreservesCompletedWaves(t *testing.T) {
 		t.Errorf("unexpected Stop summary: %q", res.Summary)
 	}
 }
+
+func TestGuidedEpicFlow_V2WaveReviewerReplacesSeparateMilestoneLLMCall(t *testing.T) {
+	ctx := context.Background()
+	cfg := testGuidedEpicConfig()
+	cfg.Version = 2
+	guided := flows.NewGuidedEpicFlow(nil, cfg)
+
+	planJSON := `{
+		"goal": "Single-pass wave review + milestone",
+		"packages": [
+			{"id": "wp-1", "title": "Core", "instruction": "Write core", "target_files": ["src/core.go"]},
+			{"id": "wp-2", "title": "API", "instruction": "Write API", "depends_on": ["wp-1"], "target_files": ["src/api.go"]}
+		]
+	}`
+
+	approved := true
+	milestoneLLMCalls := 0
+	waveReviewCalls := 0
+	milestoneNode1 := uuid.NewV7()
+	var capturedGateSummaryID uuid.UUID
+
+	llmExec := &stubStepExecutor{
+		action: flows.ActionRunLLM,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			if directive.Cognition.Role == "milestone_summary" {
+				milestoneLLMCalls++
+			}
+			return flows.StepOutcome{Text: planJSON, NodeID: uuid.NewV7()}, nil
+		},
+	}
+	reviewExec := &stubStepExecutor{
+		action: flows.ActionReviewWave,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			waveReviewCalls++
+			if !directive.WaveReview.StreamMilestoneSummary {
+				t.Errorf("expected GuidedEpicFlow v2 to set StreamMilestoneSummary=true")
+			}
+			outNode := uuid.NewV7()
+			if waveReviewCalls == 1 {
+				outNode = milestoneNode1
+			}
+			return flows.StepOutcome{
+				NodeID: outNode,
+				WaveReview: &flows.WaveReviewDecision{
+					Rationale:        "Clean wave",
+					MilestoneSummary: "Phase verified and summarized by wave_reviewer.",
+				},
+				AssembledCandidate: &flows.Candidate{ID: directive.WaveReview.CandidateIDs[0], Passed: true},
+			}, nil
+		},
+	}
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			if directive.Gate.Kind == flows.GateKindPlanReview {
+				return flows.StepOutcome{Approved: &approved}, nil
+			}
+			if directive.Gate.Phase != nil {
+				capturedGateSummaryID = directive.Gate.Phase.SummaryNodeID
+			}
+			return flows.StepOutcome{
+				PhaseDecision: &flows.PhaseGateDecision{Action: flows.PhaseGateContinue},
+			}, nil
+		},
+	}
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			t := directive.Tasks[0]
+			return flows.StepOutcome{
+				Candidates: []flows.Candidate{{ID: "cand-" + t.AgentID, AgentID: t.AgentID, Passed: true}},
+			}, nil
+		},
+	}
+	resolveExec := &stubStepExecutor{
+		action: flows.ActionResolve,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Resolved: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, llmExec, reviewExec, gateExec, workersExec, resolveExec)
+	if _, err := runner.Run(ctx, guided, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Run v2"}); err != nil {
+		t.Fatalf("GuidedEpicFlow(v2 wave_reviewer) failed: %v", err)
+	}
+	if waveReviewCalls != 2 {
+		t.Errorf("expected 2 ActionReviewWave steps, got %d", waveReviewCalls)
+	}
+	if milestoneLLMCalls != 0 {
+		t.Errorf("expected 0 redundant standalone milestone_summary LLM calls in v2, got %d", milestoneLLMCalls)
+	}
+	if capturedGateSummaryID != milestoneNode1 {
+		t.Errorf("expected PhaseGate SummaryNodeID to link directly to wave_reviewer milestone node %s, got %s", milestoneNode1, capturedGateSummaryID)
+	}
+}

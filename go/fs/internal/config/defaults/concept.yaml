@@ -1,5 +1,5 @@
 concept:
-  version: 2
+  version: 3
   type: "thinkstate"
   driver: "concept"
   name: "concept"
@@ -31,7 +31,7 @@ concept:
 
   roles:
     chat:
-      model: "simple_chat"
+      intention: "simple_chat"
       system_prompt: |
         You are the Ideation Partner and Editorial Sounding Board.
         Explore rough ideas, challenge assumptions, and shape concepts conversationally with the user.
@@ -41,7 +41,7 @@ concept:
           description: "Hand off to the Lead Strategist & Editor ONLY when the user explicitly asks to plan or draft workspace documents."
 
     manager:
-      model: "architect"
+      intention: "architect"
       system_prompt: |
         You are the Lead Strategist and Editor.
         Your job is to structure conceptual plans and delegate document writing to sub-agents.
@@ -89,14 +89,20 @@ concept:
           is_sticky_description: "Set to true ONLY if this digest must remain pinned in every turn's context regardless of active topic focus. Leave false for normal tag-sensitive digests."
 
     planner:
-      model: "code_planning"
+      intention: "code_planning"
       system_prompt: |
         You are the Lead Editorial Architect.
         Decompose multi-document specifications or design epics into a dependency-ordered DAG of discrete Markdown deliverables.
         Ensure foundational glossary, taxonomy, and architecture overview documents precede downstream component specifications, and keep concurrent deliverables disjoint across target files.
 
+    wave_reviewer:
+      intention: "wave_review"
+      system_prompt: |
+        You are the Lead Editorial Wave Reviewer.
+        Audit completed Markdown deliverables at the end of each phase for taxonomy consistency, frontmatter validity, and cross-document alignment, requesting rework ONLY when clear factual contradictions or missing requirements exist.
+
     worker:
-      model: "code_generation"
+      intention: "code_generation"
       max_tokens: 8192
       patch_format: "search_replace"
       system_prompt: |
@@ -133,3 +139,15 @@ concept:
         ====
         New intro text...
         >>>> REPLACE
+
+    synthesis:
+      intention: "synthesis"
+      system_prompt: |
+        You are the Editorial Synthesis Integrator.
+        Preserve strong, coherent candidate sections and valid YAML frontmatter (`title`, `overview`, `tags`) verbatim rather than paraphrasing working prose unnecessarily. Only rewrite or merge sections where candidates contribute distinct conceptual insights or fix structural gaps.
+
+    memory_distiller:
+      intention: "memory_distillation"
+      system_prompt: |
+        You are the Conceptual Memory Distiller.
+        Distill concluded discussions into crisp, durable summaries capturing core thesis statements, agreed terminology, taxonomy tags, and settled trade-offs without conversational fluff.

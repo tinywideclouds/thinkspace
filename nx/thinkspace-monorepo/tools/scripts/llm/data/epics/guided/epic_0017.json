@@ -1,0 +1,134 @@
+{
+  "goal": "Decouple model intentions & provider thinking profiles, add zero-token file adoption, and wire 2-step wave_reviewer adjudication",
+  "invariants": "1. Keep SDK-specific ThinkingLevel wire strings strictly inside gemini.yaml (zero SDK enum hardcoding in domain packages). 2. All existing unit tests must remain additive—never delete assertions. 3. Concurrent packages in the same wave must have disjoint target_files.",
+  "packages": [
+    {
+      "id": "wp-role-specs",
+      "title": "Explicit Core Roles & ModelSpec Contract",
+      "instruction": "Promote Planner, WaveReviewer, Synthesis, and MemoryDistiller to explicit fields on RolesConfig, introduce ModelSpec {Intention, Family, Name, Thinking}, and add RoleModelSpec(role) + unit tests.",
+      "depends_on": [],
+      "target_files": [
+        "internal/thinkstate/config.go",
+        "internal/thinkstate/config_test.go"
+      ],
+      "agent_count": 1,
+      "require_gate": true,
+      "risk_reason": "Foundational domain contract imported by config, llm, cognition, and session; human sign-off prevents cascading signature churn.",
+      "status": "pending"
+    },
+    {
+      "id": "wp-yaml-registry",
+      "title": "Semantic Intentions & Provider YAML Registry",
+      "instruction": "Add provider config parsing (gemini.yaml) and structured IntentionSpec resolution (models.yaml) to Parser, Registry, and ScaffoldDefaults, updating golang.yaml, concept.yaml, and intake.yaml with explicit role prompts.",
+      "depends_on": ["wp-role-specs"],
+      "target_files": [
+        "internal/config/parser.go",
+        "internal/config/parser_test.go",
+        "internal/config/registry.go",
+        "internal/config/registry_test.go",
+        "internal/config/scaffold.go",
+        "internal/config/scaffold_test.go",
+        "internal/config/defaults_test.go",
+        "internal/config/defaults/models.yaml",
+        "internal/config/defaults/gemini.yaml",
+        "internal/config/defaults/golang.yaml",
+        "internal/config/defaults/concept.yaml",
+        "internal/config/defaults/intake.yaml"
+      ],
+      "agent_count": 1,
+      "require_gate": false,
+      "status": "pending"
+    },
+    {
+      "id": "wp-llm-gemini",
+      "title": "ModelClient Spec & Gemini Thinking Adapter",
+      "instruction": "Update ModelClient.GenerateContentStream to accept thinkstate.ModelSpec, log family/thinking in LoggingModelClient, and map YAML thinking_levels + filter part.Thought in gemini.Adapter.",
+      "depends_on": ["wp-role-specs"],
+      "target_files": [
+        "internal/llm/client.go",
+        "internal/llm/client_test.go",
+        "internal/llm/logging_client.go",
+        "internal/llm/logging_client_test.go",
+        "internal/llm/gemini/adapter.go",
+        "internal/llm/gemini/adapter_test.go"
+      ],
+      "agent_count": 1,
+      "require_gate": false,
+      "status": "pending"
+    },
+    {
+      "id": "wp-recipe-provenance",
+      "title": "ContextRecipe ModelFamily & Thinking Provenance",
+      "instruction": "Record model_family and thinking on RecipeTurnMeta and ContextRecipe with round-trip persistence assertions.",
+      "depends_on": ["wp-role-specs"],
+      "target_files": [
+        "internal/cognition/recipe.go",
+        "internal/cognition/recipe_test.go"
+      ],
+      "agent_count": 1,
+      "require_gate": false,
+      "status": "pending"
+    },
+    {
+      "id": "wp-candidate-assembler",
+      "title": "Zero-Token Candidate File Assembler & Synthesis Fast Path",
+      "instruction": "Implement ApplyCandidateFileSelections and AssembleCandidatesIntoBranch for zero-token file cherry-picking and multi-candidate wave commits, wire adopt_files into SubAgentRunner/SynthesisStep, and update fanout.yaml.",
+      "depends_on": ["wp-yaml-registry", "wp-llm-gemini", "wp-recipe-provenance"],
+      "target_files": [
+        "internal/session/turn/candidate_tracker.go",
+        "internal/session/turn/candidate_assembler.go",
+        "internal/session/turn/candidate_assembler_test.go",
+        "internal/session/turn/resolution.go",
+        "internal/session/turn/resolution_test.go",
+        "internal/session/turn/subagent_runner.go",
+        "internal/session/turn/synthesis.go",
+        "internal/session/turn/synthesis_test.go",
+        "internal/config/defaults/fanout.yaml"
+      ],
+      "agent_count": 2,
+      "require_gate": false,
+      "risk_reason": "Git branch fast-forward semantics across GoGitEngine and GoExecEngine benefit from exploring 2 candidate approaches.",
+      "status": "pending"
+    },
+    {
+      "id": "wp-adjudicate-tool",
+      "title": "adjudicate_wave Tool & Flow Reducer Models",
+      "instruction": "Add SignalAdjudicateWave, AdjudicateWaveTool + Gemini declaration compiler, and ActionReviewWave / WaveReviewDecision folding in flows.",
+      "depends_on": ["wp-yaml-registry", "wp-llm-gemini"],
+      "target_files": [
+        "internal/session/signals/signals.go",
+        "internal/session/tools/adjudicate_wave.go",
+        "internal/session/tools/adjudicate_wave_test.go",
+        "internal/session/tools/registry.go",
+        "internal/session/tools/gemini/adjudicate_wave.go",
+        "internal/session/tools/gemini/compiler.go",
+        "internal/session/flows/flow.go",
+        "internal/session/flows/runner.go"
+      ],
+      "agent_count": 1,
+      "require_gate": false,
+      "status": "pending"
+    },
+    {
+      "id": "wp-wave-reviewer",
+      "title": "2-Step WaveReviewStep & GuidedEpic v2 Wiring",
+      "instruction": "Implement WaveReviewStep (mechanical wave merge + Verifier + adjudicate_wave + main-timeline milestone), wire into TurnRunnerFactory, EpicFlow, and GuidedEpicFlow, and update epic.yaml + guided_epic.yaml.",
+      "depends_on": ["wp-candidate-assembler", "wp-adjudicate-tool"],
+      "target_files": [
+        "internal/session/turn/wave_review.go",
+        "internal/session/turn/wave_review_test.go",
+        "internal/session/turn_factory.go",
+        "internal/session/flows/epic_flow.go",
+        "internal/session/flows/epic_flow_test.go",
+        "internal/session/flows/guided_epic_flow.go",
+        "internal/session/flows/guided_epic_flow_test.go",
+        "internal/config/defaults/epic.yaml",
+        "internal/config/defaults/guided_epic.yaml"
+      ],
+      "agent_count": 1,
+      "require_gate": true,
+      "risk_reason": "Final end-to-end orchestration seam; pause before merging into main.",
+      "status": "pending"
+    }
+  ]
+}

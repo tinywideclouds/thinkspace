@@ -26,7 +26,7 @@ type mockModelClient struct{}
 
 func (m *mockModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,

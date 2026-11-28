@@ -68,6 +68,42 @@ func (f EscalationFlow) TargetFlowName() string {
 	}
 }
 
+// CandidateFileSelection specifies files to copy verbatim from a source candidate branch
+// without regenerating code tokens (Paths: ["*"] copies all non-deleted files from CandidateID).
+type CandidateFileSelection struct {
+	CandidateID string   `json:"candidate_id"`
+	Paths       []string `json:"paths"`
+}
+
+// WaveReworkSpec instructs the orchestrator to return a specific work package to pending
+// with targeted architectural critique while letting clean sibling packages land.
+type WaveReworkSpec struct {
+	PackageID       string `json:"package_id"`
+	BaseCandidateID string `json:"base_candidate_id,omitempty"`
+	Critique        string `json:"critique"`
+	AgentCount      int    `json:"agent_count,omitempty"`
+}
+
+// WaveReviewDecision captures the structured verdict yielded by the wave_reviewer role
+// after inspecting a mechanically merged and verified wave.
+type WaveReviewDecision struct {
+	Rationale        string                   `json:"rationale"`
+	MilestoneSummary string                   `json:"milestone_summary,omitempty"`
+	FileSelections   []CandidateFileSelection `json:"file_selections,omitempty"`
+	ReworkPackages   []WaveReworkSpec         `json:"rework_packages,omitempty"`
+	RequireHumanGate bool                     `json:"require_human_gate,omitempty"`
+}
+
+// WaveReviewSpec configures an ActionReviewWave step executed at the end of a Kahn wave.
+type WaveReviewSpec struct {
+	WaveIndex              int
+	CompletedPackageIDs    []string
+	CandidateIDs           []string
+	NextPackages           []WorkPackage
+	Prompt                 string
+	StreamMilestoneSummary bool // True in GuidedEpicFlow to append MilestoneSummary onto ParentAddress
+}
+
 // Candidate encapsulates the canonical identity, file snapshots, and outcome of a candidate branch produced during a flow.
 type Candidate struct {
 	ID          string    // Bare canonical ID (e.g., "<chatID>-flow-<uuid>-agent-1")
@@ -97,6 +133,7 @@ const (
 	ActionSpawnAgents     FlowAction = "spawn_agents"
 	ActionGate            FlowAction = "gate"
 	ActionResolve         FlowAction = "resolve"
+	ActionReviewWave      FlowAction = "review_wave"
 	ActionSubFlow         FlowAction = "sub_flow"
 	ActionRequestStrategy FlowAction = "request_strategy"
 	ActionSynthesize      FlowAction = "synthesize"
@@ -164,7 +201,7 @@ type NodeRecoveryDecision struct {
 
 // CognitionSpec configures a single LLM execution step within a flow.
 type CognitionSpec struct {
-	Role                 string   // Role name in ThinkState RolesConfig (e.g., "chat", "manager", "worker", "planner", "critic")
+	Role                 string   // Role name in ThinkState RolesConfig (e.g., "chat", "manager", "worker", "planner", "wave_reviewer")
 	Prompt               string   // Catalyst prompt instruction for this step
 	ContextDigest        string   // Optional grounding digest injected into LongTermMemory
 	TargetFiles          []string // Optional workbench paths to materialize
@@ -212,32 +249,36 @@ type StepResult struct {
 	Strategy      FlowStrategy
 	AutoAccept    bool
 	PhaseDecision *PhaseGateDecision
+	WaveReview    *WaveReviewDecision
 	Aborted       bool
 }
 
 // StepOutcome is returned by a StepExecutor after executing a single FlowDirective.
 type StepOutcome struct {
-	StepID        string
-	Text          string
-	NodeID        uuid.UUID
-	ToolYielded   bool
-	YieldedKind   string
-	YieldedData   any
-	Candidates    []Candidate
-	AgentRecords  []AgentRecord
-	LeafNodeIDs   []uuid.UUID
-	JoinNodeID    uuid.UUID
-	OptionsID     uuid.UUID
-	Strategy      FlowStrategy
-	AutoAccept    bool
-	Approved      *bool
-	Reason        string
-	TunedPlan     *EpicGraphPlan
-	Recovery      *NodeRecoveryDecision
-	PhaseDecision *PhaseGateDecision
-	Synthesized   *Candidate
-	Resolved      bool
-	Aborted       bool
+	StepID              string
+	Text                string
+	NodeID              uuid.UUID
+	ToolYielded         bool
+	YieldedKind         string
+	YieldedData         any
+	Candidates          []Candidate
+	AgentRecords        []AgentRecord
+	LeafNodeIDs         []uuid.UUID
+	JoinNodeID          uuid.UUID
+	OptionsID           uuid.UUID
+	Strategy            FlowStrategy
+	AutoAccept          bool
+	Approved            *bool
+	Reason              string
+	TunedPlan           *EpicGraphPlan
+	Recovery            *NodeRecoveryDecision
+	PhaseDecision       *PhaseGateDecision
+	WaveReview          *WaveReviewDecision
+	AssembledCandidate  *Candidate
+	RetiredCandidateIDs []string
+	Synthesized         *Candidate
+	Resolved            bool
+	Aborted             bool
 }
 
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
@@ -269,7 +310,10 @@ type FlowState struct {
 	WaveIndex            int
 	ActivePackageIDs     []string
 	LastCompletedWaveIDs []string
+	PendingWaveReviewIDs []string
 	PendingWaveAcceptIDs []string
+	PendingWaveGate      bool
+	PendingWaveSummary   string
 	PendingGatePackageID string
 	RecoveryDecision     *NodeRecoveryDecision
 	PhaseDecision        *PhaseGateDecision
@@ -287,6 +331,7 @@ type FlowDirective struct {
 	Cognition        *CognitionSpec
 	Gate             *GateSpec
 	Resolution       *ResolutionSpec
+	WaveReview       *WaveReviewSpec
 	SubFlow          Flow
 	SubFlowState     *FlowState
 	SubGraphPrefix   thinkgraph.GraphPrefix // Optional subgraph prefix override (e.g., PrefixEpic -> epic-<uuid>)

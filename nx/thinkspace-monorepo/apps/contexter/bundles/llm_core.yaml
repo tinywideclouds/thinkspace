@@ -8,7 +8,6 @@ files:
   - libs/llm/core/facade/vite.config.mts
   - libs/llm/core/facade/src/index.ts
   - libs/llm/core/facade/src/test-setup.ts
-  - libs/llm/core/facade/src/lib/domain-models.ts
   - libs/llm/core/facade/src/lib/facade.spec.ts
   - libs/llm/core/facade/src/lib/facade.ts
   - libs/llm/core/protos/buf.gen.yaml
@@ -49,4 +48,19 @@ files:
   - libs/core/file-utils/src/lib/change-ranges.ts
   - libs/core/file-utils/src/lib/diff-blocks.spec.ts
   - libs/core/file-utils/src/lib/diff-blocks.ts
+  - libs/llm/core/facade/src/lib/gates/gates.mapper.spec.ts
+  - libs/llm/core/facade/src/lib/gates/gates.mapper.ts
+  - libs/llm/core/facade/src/lib/gates/gates.models.ts
+  - libs/llm/core/facade/src/lib/graph/graph.mapper.spec.ts
+  - libs/llm/core/facade/src/lib/graph/graph.mapper.ts
+  - libs/llm/core/facade/src/lib/graph/graph.models.ts
+  - libs/llm/core/facade/src/lib/spaces/spaces.mapper.spec.ts
+  - libs/llm/core/facade/src/lib/spaces/spaces.mapper.ts
+  - libs/llm/core/facade/src/lib/spaces/spaces.models.ts
+  - libs/llm/core/facade/src/lib/telemetry/telemetry.mapper.spec.ts
+  - libs/llm/core/facade/src/lib/telemetry/telemetry.mapper.ts
+  - libs/llm/core/facade/src/lib/telemetry/telemetry.models.ts
+  - libs/llm/core/facade/src/lib/turns/turns.mapper.spec.ts
+  - libs/llm/core/facade/src/lib/turns/turns.mapper.ts
+  - libs/llm/core/facade/src/lib/turns/turns.models.ts
 last_context: llm_core_20.md

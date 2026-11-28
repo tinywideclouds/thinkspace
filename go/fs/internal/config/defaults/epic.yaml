@@ -1,5 +1,5 @@
 epic:
-  version: 1
+  version: 2
   type: "flow"
   driver: "epic"
   name: "Wave-Scheduled Epic"
@@ -35,3 +35,12 @@ epic:
     - Keep concurrent work packages in the same wave strictly disjoint across target_files.
     - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only on high-risk algorithmic or architectural seams where competitive exploration adds value.
     - Set require_gate: true on foundational contract nodes where human sign-off should pause execution before downstream waves proceed.
+
+  wave_review_prompt: |
+    Wave {{ .PhaseIndex }} of the Epic ("{{ .Goal }}") has been mechanically assembled and verified against the project toolchain.
+    Audit the candidate implementations and verification status below, then invoke `adjudicate_wave`.
+
+    Review Bias (Strict Conservation):
+    - Preserve clean, verified candidate files as-is with zero code regeneration (leave `file_selections` empty to accept the full merged wave, or specify `file_selections` to cherry-pick clean files across candidates).
+    - Populate `rework_packages` ONLY when a work package has a concrete architectural violation, logical defect, or cross-package contract mismatch.
+    - Always provide a crisp `milestone_summary` summarizing what Wave {{ .PhaseIndex }} completed.

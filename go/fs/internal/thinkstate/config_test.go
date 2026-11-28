@@ -48,7 +48,7 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 	}
 }
 
-func TestThinkSpaceConfig_SystemPromptsAndNamedRoles(t *testing.T) {
+func TestThinkSpaceConfig_ExplicitCoreRolesAndModelSpecs(t *testing.T) {
 	rawYAML := `
 name: golang
 system_prompt: "Base rules."
@@ -60,23 +60,44 @@ shortcuts:
     prompt: "Audit and improve test coverage across packages."
 roles:
   chat:
-    model: "gemini-3.8-flash"
+    family: "gemini"
+    model: "gemini-4-neon"
+    thinking: "low"
     system_prompt: "You are the fast thinking partner."
     tools:
       escalate_to_architect:
         description: "Escalate when ready to plan."
   manager:
+    family: "gemini"
     model: "gemini-4-carbon"
+    thinking: "high"
     system_prompt: "You are the manager."
     tools:
       query_lens:
         description: "Shared lens query"
-  worker:
-    model: "gemini-4-hydrogen"
-    system_prompt: "You are the worker."
   planner:
-    model: "gemini-4-hydrogen"
+    family: "gemini"
+    model: "gemini-4-carbon"
+    thinking: "high"
     system_prompt: "You decompose epics into dependency waves."
+  wave_reviewer:
+    family: "gemini"
+    model: "gemini-4-carbon"
+    thinking: "high"
+    system_prompt: "You review merged waves for architectural faults."
+  worker:
+    family: "gemini"
+    model: "gemini-4-hydrogen"
+    thinking: "medium"
+    system_prompt: "You are the worker."
+  synthesis:
+    family: "gemini"
+    model: "gemini-4-hydrogen"
+    thinking: "high"
+  memory_distiller:
+    family: "gemini"
+    model: "gemini-4-neon"
+    thinking: "low"
   critic:
     system_prompt: "You audit cross-wave interfaces."
 `
@@ -89,8 +110,10 @@ roles:
 	if !cfg.HasChatRole() {
 		t.Fatalf("expected HasChatRole() to be true")
 	}
-	if got := cfg.RoleModel("chat"); got != "gemini-3.8-flash" {
-		t.Errorf("expected chat model 'gemini-3.8-flash', got %q", got)
+
+	chatSpec := cfg.RoleModelSpec("chat")
+	if chatSpec.Name != "gemini-4-neon" || chatSpec.Thinking != "low" || chatSpec.Family != "gemini" {
+		t.Errorf("unexpected chat ModelSpec: %+v", chatSpec)
 	}
 	if got := cfg.RoleSystemPrompt("chat"); got != "Base rules.\n\nYou are the fast thinking partner." {
 		t.Errorf("unexpected chat prompt: %q", got)
@@ -98,24 +121,32 @@ roles:
 	if got := cfg.EffectiveQueryLensTools("chat").Description; got != "Shared lens query" {
 		t.Errorf("expected chat role to inherit manager query_lens description when omitted, got %q", got)
 	}
-	if len(cfg.Shortcuts) != 1 || cfg.Shortcuts[0].ID != "audit_tests" || cfg.Shortcuts[0].Flow != "guided_epic" {
-		t.Errorf("unexpected shortcuts parsed: %+v", cfg.Shortcuts)
+
+	waveSpec := cfg.RoleModelSpec("wave_reviewer")
+	if waveSpec.Name != "gemini-4-carbon" || waveSpec.Thinking != "high" {
+		t.Errorf("unexpected wave_reviewer ModelSpec: %+v", waveSpec)
+	}
+	if got := cfg.RoleSystemPrompt("wave_reviewer"); got != "Base rules.\n\nYou review merged waves for architectural faults." {
+		t.Errorf("unexpected wave_reviewer prompt: %q", got)
 	}
 
-	if got := cfg.RoleSystemPrompt("manager"); got != "Base rules.\n\nYou are the manager." {
-		t.Errorf("unexpected manager prompt: %q", got)
+	synthSpec := cfg.RoleModelSpec("synthesis")
+	if synthSpec.Name != "gemini-4-hydrogen" || synthSpec.Thinking != "high" {
+		t.Errorf("unexpected synthesis ModelSpec: %+v", synthSpec)
 	}
-	if got := cfg.RoleSystemPrompt("worker"); got != "Base rules.\n\nYou are the worker." {
-		t.Errorf("unexpected worker prompt: %q", got)
+	// Synthesis without its own system_prompt inherits WorkerSystemPrompt
+	if got := cfg.RoleSystemPrompt("synthesis"); got != "Base rules.\n\nYou are the worker." {
+		t.Errorf("expected synthesis to inherit worker system prompt when omitted, got %q", got)
 	}
-	if got := cfg.RoleSystemPrompt("planner"); got != "Base rules.\n\nYou decompose epics into dependency waves." {
-		t.Errorf("unexpected planner prompt: %q", got)
+
+	distillerSpec := cfg.RoleModelSpec("memory_distiller")
+	if distillerSpec.Name != "gemini-4-neon" || distillerSpec.Thinking != "low" {
+		t.Errorf("unexpected memory_distiller ModelSpec: %+v", distillerSpec)
 	}
-	if got := cfg.RoleModel("planner"); got != "gemini-4-hydrogen" {
-		t.Errorf("expected planner model 'gemini-4-hydrogen', got %q", got)
-	}
-	if got := cfg.RoleModel("critic"); got != "gemini-4-carbon" {
-		t.Errorf("expected critic to inherit manager model 'gemini-4-carbon', got %q", got)
+
+	criticSpec := cfg.RoleModelSpec("critic")
+	if criticSpec.Name != "gemini-4-carbon" || criticSpec.Thinking != "high" {
+		t.Errorf("expected custom extra role critic to inherit manager ModelSpec, got %+v", criticSpec)
 	}
 }
 

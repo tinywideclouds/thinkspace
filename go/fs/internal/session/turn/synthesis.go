@@ -18,6 +18,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // SynthesisStep executes ActionSynthesize directives, merging candidate proposals via SubAgentRunner,
@@ -284,7 +285,8 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			digestBuilder.WriteString("\n\n")
 		}
 		digestBuilder.WriteString("### Candidate Proposals to Merge\n")
-		for _, cand := range candidates {
+		for i := range candidates {
+			cand := &candidates[i]
 			if cand.Diff == "" && s.service != nil {
 				if readDiff, diffErr := s.service.ReadCandidate(ctx, chatSession, cand.ID); diffErr == nil {
 					cand.Diff = readDiff
@@ -297,11 +299,11 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			if !cand.Passed {
 				statusBadge = "VERIFICATION FAILED"
 			}
-			fmt.Fprintf(&digestBuilder, "\n### Candidate `%s` (`%s` — %s)\n", cand.AgentID, cand.BranchRef(), statusBadge)
+			fmt.Fprintf(&digestBuilder, "\n### Candidate `%s` (candidate_id: `%s` | branch: `%s` — %s)\n", cand.AgentID, normalizeCandidateID(cand.ID), cand.BranchRef(), statusBadge)
 			if !cand.Passed && strings.TrimSpace(cand.Trace) != "" {
 				fmt.Fprintf(&digestBuilder, "Verification Trace:\n```\n%s\n```\n", strings.TrimSpace(cand.Trace))
 			}
-			digestBuilder.WriteString(ProjectCandidateForSpace(ctx, space, cand))
+			digestBuilder.WriteString(ProjectCandidateForSpace(ctx, space, *cand))
 			digestBuilder.WriteString("\n")
 		}
 	}
@@ -330,10 +332,11 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		flowName = thinkgraph.FlowSubGraphName(uuid.NewV7())
 	}
 
+	synthPersona := space.Config().RoleSystemPrompt("synthesis")
 	flowContext := flows.FlowContext{
 		FlowID:         flowName,
 		SpaceID:        chatSession.ProjectID,
-		BaseAgentRules: space.Config().WorkerSystemPrompt(),
+		BaseAgentRules: synthPersona,
 		FlowSummary:    "Synthesizing refined solution",
 	}
 
@@ -354,6 +357,10 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		synthTask.Instruction,
 		baseWorkbenchItems,
 	)
+	synthSpec := space.Config().RoleModelSpec("synthesis")
+	if patcher := thinkstate.ResolvePatcher(space, synthSpec.Name); patcher != nil {
+		synthBundle.Rules.FormattingConstraints = patcher.SystemInstructions()
+	}
 
 	var droppedFiles []string
 	if effectiveGatekeeper != nil {
@@ -379,6 +386,9 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	synthCtx := WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 		Role:             "synthesis",
+		ModelFamily:      synthSpec.Family,
+		Model:            synthSpec.Name,
+		Thinking:         synthSpec.Thinking,
 		ThinkState:       activeThinkState,
 		ConfigScope:      string(prov.Scope),
 		ConfigRawYAML:    prov.RawYAML,
@@ -389,6 +399,8 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		ChatSession:          chatSession,
 		FlowAddress:          execCtx.FlowAddress,
 		Space:                space,
+		Role:                 "synthesis",
+		SourceCandidates:     candidates,
 		FlowContext:          flowContext,
 		Task:                 synthTask,
 		AgentIndex:           len(candidates) + 1,

@@ -58,8 +58,15 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 		ActiveTags: []string{"golang", "http"},
 	}
 
+	spec := thinkstate.ModelSpec{
+		Intention: "simple_chat",
+		Family:    "gemini",
+		Name:      "gemini-4-neon",
+		Thinking:  "low",
+	}
+
 	var received []string
-	for chunk, err := range client.GenerateContentStream(context.Background(), "gemini-3.8-flash", bundle, tools.NewRegistry(), thinkstate.Config{}) {
+	for chunk, err := range client.GenerateContentStream(context.Background(), spec, bundle, tools.NewRegistry(), thinkstate.Config{}) {
 		if err != nil {
 			t.Fatalf("unexpected stream error: %v", err)
 		}
@@ -84,8 +91,8 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	if entry["msg"] != "Recorded LLM request context" {
 		t.Errorf("expected log message 'Recorded LLM request context', got %v", entry["msg"])
 	}
-	if entry["model"] != "gemini-3.8-flash" {
-		t.Errorf("expected model 'gemini-3.8-flash', got %v", entry["model"])
+	if entry["model"] != "gemini-4-neon" || entry["thinking"] != "low" || entry["family"] != "gemini" {
+		t.Errorf("expected model=gemini-4-neon, thinking=low, family=gemini, got %+v", entry)
 	}
 
 	filePath, ok := entry["file"].(string)
@@ -100,6 +107,10 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	recorded := string(fileBytes)
 
 	for _, want := range []string{
+		"- **Family:** `gemini`",
+		"- **Model:** `gemini-4-neon`",
+		"- **Intention:** `simple_chat`",
+		"- **Thinking:** `low`",
 		"Architect persona secret payload",
 		"Strict JSON",
 		"Pinned invariant",
@@ -129,8 +140,9 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 	inner := &MockModelClient{Err: expectedErr}
 	client := llm.NewLoggingModelClient(logger, "", inner)
 
+	spec := thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-hydrogen", Thinking: "medium"}
 	var gotErr error
-	for _, err := range client.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+	for _, err := range client.GenerateContentStream(context.Background(), spec, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
 		gotErr = err
 	}
 	if !errors.Is(gotErr, expectedErr) {
@@ -152,7 +164,7 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 
 	nilClient := llm.NewLoggingModelClient(nil, "", nil)
 	var nilErr error
-	for _, err := range nilClient.GenerateContentStream(context.Background(), "gemini-4-hydrogen", cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+	for _, err := range nilClient.GenerateContentStream(context.Background(), spec, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
 		nilErr = err
 	}
 	if nilErr == nil {

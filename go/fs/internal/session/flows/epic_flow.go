@@ -35,15 +35,16 @@ Rules:
 
 // EpicConfig configures the wave-scheduled EpicFlow orchestrator.
 type EpicConfig struct {
-	MaxSteps      int    `yaml:"max_steps"`
-	PlannerPrompt string `yaml:"planner_prompt"`
-	RetryPrompt   string `yaml:"retry_prompt"`
-	SubFlow       Flow   `yaml:"-"` // Optional sub-flow for AgentCount > 1 packages (defaults to FanOutFlow)
+	MaxSteps         int    `yaml:"max_steps"`
+	PlannerPrompt    string `yaml:"planner_prompt"`
+	RetryPrompt      string `yaml:"retry_prompt"`
+	WaveReviewPrompt string `yaml:"wave_review_prompt"`
+	SubFlow          Flow   `yaml:"-"` // Optional sub-flow for AgentCount > 1 packages (defaults to FanOutFlow)
 }
 
 // EpicFlow compiles a multi-wave dependency DAG via the planner role, pauses at a Blueprint Gate
 // where the user can auto-run or tune per-node agent counts and checkpoints, and walks the DAG
-// wave-by-wave—ticking off work packages and materializing nodes only as they execute.
+// wave-by-wave—running optional 2-step wave_reviewer adjudication before merging each wave.
 type EpicFlow struct {
 	logger *slog.Logger
 	config EpicConfig
@@ -179,7 +180,55 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3. Merge any newly verified wave candidates into the active branch before unlocking dependents
+	// 3a. 2-Step Wave Review (when wave_review_prompt is configured in YAML):
+	// mechanically merge + build/test wave candidates, then let wave_reviewer audit via adjudicate_wave.
+	if len(state.PendingWaveReviewIDs) > 0 {
+		if strings.TrimSpace(f.config.WaveReviewPrompt) != "" {
+			return FlowDirective{
+				StepID: fmt.Sprintf("review_wave_%d", state.WaveIndex),
+				Action: ActionReviewWave,
+				Plan:   plan.Clone(),
+				WaveReview: &WaveReviewSpec{
+					WaveIndex:              state.WaveIndex + 1,
+					CompletedPackageIDs:    append([]string(nil), state.LastCompletedWaveIDs...),
+					CandidateIDs:           append([]string(nil), state.PendingWaveReviewIDs...),
+					NextPackages:           plan.NextReadyBatch(),
+					Prompt:                 f.config.WaveReviewPrompt,
+					StreamMilestoneSummary: false,
+				},
+			}
+		}
+		// Fallback when WaveReviewPrompt is omitted (e.g. minimal unit test config): accept directly
+		return FlowDirective{
+			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
+			Action: ActionResolve,
+			Plan:   plan.Clone(),
+			Resolution: &ResolutionSpec{
+				CandidateIDs: append([]string(nil), state.PendingWaveReviewIDs...),
+				Accept:       true,
+				Reason:       fmt.Sprintf("Merged verified epic wave %d", state.WaveIndex),
+			},
+		}
+	}
+
+	// 3b. Pre-merge human gate when wave_reviewer or WorkPackage.RequireGate requested sign-off BEFORE landing
+	if state.PendingWaveGate {
+		gatePrompt := fmt.Sprintf("Wave %d passed verification and wave review. Approve before merging into the active branch?", state.WaveIndex+1)
+		if strings.TrimSpace(state.PendingWaveSummary) != "" {
+			gatePrompt = fmt.Sprintf("%s\n\nApprove Wave %d before merging into the active branch?", state.PendingWaveSummary, state.WaveIndex+1)
+		}
+		return FlowDirective{
+			StepID: fmt.Sprintf("wave_gate_%d", state.WaveIndex),
+			Action: ActionGate,
+			Plan:   plan.Clone(),
+			Gate: &GateSpec{
+				Kind:   GateKindApproval,
+				Prompt: gatePrompt,
+			},
+		}
+	}
+
+	// 3c. Merge assembled/approved wave branch into the active branch before unlocking dependents
 	if len(state.PendingWaveAcceptIDs) > 0 {
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
@@ -193,7 +242,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 4. Honor user-pinned node checkpoints (require_gate: true)
+	// 4. Honor user-pinned node checkpoints (require_gate: true when wave review wasn't active)
 	if state.PendingGatePackageID != "" {
 		if wp, ok := plan.FindPackage(state.PendingGatePackageID); ok {
 			return FlowDirective{
@@ -326,7 +375,6 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 	if len(batch) > 0 {
 		planDigest := plan.WorkerContextDigest()
 
-		// Competitive exploration for high-risk packages (AgentCount > 1)
 		if len(batch) == 1 && batch[0].AgentCount > 1 {
 			wp := batch[0]
 			parentNodes := resolvePredecessorNodeIDs(plan, wp.DependsOn, planNodeID)
@@ -356,7 +404,6 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 			}
 		}
 
-		// Standard disjoint wave execution (AgentCount == 1 per package)
 		tasks := make([]SubAgentTask, 0, len(batch))
 		activeIDs := make([]string, 0, len(batch))
 		for _, wp := range batch {

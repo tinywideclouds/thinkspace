@@ -64,12 +64,11 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 	if err := os.MkdirAll(filepath.Join(wbDir, "src"), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
-	initialGoMod := "module example.com/demo\n\ngo 1.24\n"
+	initialGoMod := "module [example.com/demo](https://example.com/demo)\n\ngo 1.24\n"
 	if err := os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte(initialGoMod), 0644); err != nil {
 		t.Fatalf("WriteFile(go.mod) failed: %v", err)
 	}
 
-	// Turn 1: user prompt + model reply so Turn 2 has genuine back-and-forth WorkingMemory
 	priorPrompt := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Earlier context v1")
 	priorPrompt.GraphID = chatAddr.GraphID
 	if err := svc.Dispatcher().AppendEvent(ctx, chatAddr, priorPrompt); err != nil {
@@ -84,7 +83,6 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 	}
 	time.Sleep(2 * time.Millisecond)
 
-	// Turn 2 catalyst
 	catalystPrompt := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Check module dependencies")
 	catalystPrompt.Tags = []string{"dependencies"}
 	catalystPrompt.GraphID = chatAddr.GraphID
@@ -124,13 +122,15 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 
 	compiler := turn.NewRecipeCompiler(logger, baseRegistry, svc, assembler)
 
-	// Immediately after Turn 2 completes (before any post-turn edits), T_sent and T_now must be 100% identical
 	unchangedCmp, err := compiler.Compare(ctx, chatAddr, recipeID)
 	if err != nil {
 		t.Fatalf("initial compiler.Compare failed: %v", err)
 	}
 	if unchangedCmp.Recipe.ConfigScope != string(config.ConfigScopeSpace) {
 		t.Errorf("expected T_sent ConfigScope 'space', got %q", unchangedCmp.Recipe.ConfigScope)
+	}
+	if unchangedCmp.Recipe.Model != "gemini-4-carbon" || unchangedCmp.Recipe.Thinking != "high" {
+		t.Errorf("expected T_sent recipe to record gemini-4-carbon (high), got %+v", unchangedCmp.Recipe)
 	}
 	if unchangedCmp.AsSent.Trajectory.Catalyst.Content != "Check module dependencies" {
 		t.Errorf("unexpected T_sent catalyst: %q", unchangedCmp.AsSent.Trajectory.Catalyst.Content)
@@ -139,8 +139,6 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 		t.Errorf("expected Delta.Identical=true immediately after turn before any mutations, got %+v", unchangedCmp.Delta)
 	}
 
-	// Mutate all 4 state dimensions after T_sent:
-	// 1. Inline-edit priorPrompt via ContentMutation
 	if err := svc.SaveMutation(ctx, chatAddr, thinkgraph.ContentMutation{
 		BaseMutation: thinkgraph.BaseMutation{
 			TargetID:  priorPrompt.ID,
@@ -152,34 +150,31 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 		t.Fatalf("SaveMutation failed: %v", err)
 	}
 
-	// 2. Add a sticky digest
 	if err := svc.AppendDigest(ctx, chatAddr, "New architectural invariant added later", []string{"dependencies"}, true, nil); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 
-	// 3. Update workbench src/go.mod on disk
-	updatedGoMod := "module example.com/demo\n\ngo 1.27\nrequire golang.org/x/sync v0.12.0\n"
+	updatedGoMod := "module [example.com/demo](https://example.com/demo)\n\ngo 1.27\nrequire golang.org/x/sync v0.12.0\n"
 	if err := os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte(updatedGoMod), 0644); err != nil {
 		t.Fatalf("WriteFile(updated go.mod) failed: %v", err)
 	}
 
-	// 4. Create a per-chat YAML override at <space>/chats/<chatID>/configs/golang.yaml
 	chatCfgDir := filepath.Join(workspaceRoot, "golang", "chats", chatAddr.ChatID, "configs")
 	if err := os.MkdirAll(chatCfgDir, 0755); err != nil {
 		t.Fatalf("MkdirAll(chatCfgDir) failed: %v", err)
 	}
 	chatOverrideYAML := `golang:
-  version: 1
+  version: 3
   type: "thinkstate"
   driver: "golang"
   name: "golang"
   system_prompt: "Custom per-chat Go 1.27 strict mode rules."
   roles:
     manager:
-      model: "simple_chat"
+      intention: "simple_chat"
       system_prompt: "Custom chat manager."
     worker:
-      model: "code_generation"
+      intention: "code_generation"
 `
 	if err := os.WriteFile(filepath.Join(chatCfgDir, "golang.yaml"), []byte(chatOverrideYAML), 0644); err != nil {
 		t.Fatalf("WriteFile(chat golang.yaml) failed: %v", err)
@@ -190,7 +185,6 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 		t.Fatalf("compiler.Compare failed: %v", err)
 	}
 
-	// T_sent must remain 100% immune to all 4 post-turn mutations
 	if comparison.AsSent.Workbench[0].Content != initialGoMod {
 		t.Errorf("T_sent workbench file drifted: %q", comparison.AsSent.Workbench[0].Content)
 	}
@@ -201,7 +195,6 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 		t.Errorf("T_sent persona leaked later chat override")
 	}
 
-	// T_now and Delta must reflect every single post-turn change
 	if comparison.CurrentConfigScope != string(config.ConfigScopeChat) || !comparison.Delta.ConfigChanged {
 		t.Errorf("expected CurrentConfigScope='chat' and ConfigChanged=true, got scope=%q delta=%+v", comparison.CurrentConfigScope, comparison.Delta)
 	}

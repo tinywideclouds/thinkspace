@@ -119,6 +119,19 @@ func (f *TurnRunnerFactory) NewRunner(
 	strategyGateStep := turn.NewGateStep(flows.ActionRequestStrategy, f.session, tracker, diamond, sink, gatekeeper)
 	manualReviewGateStep := turn.NewGateStep(flows.ActionManualReview, f.session, tracker, diamond, sink, gatekeeper)
 	resolutionStep := turn.NewResolutionStepWithService(tracker, f.workspaceService)
+	waveReviewStep := turn.NewWaveReviewStep(
+		f.logger,
+		f.session,
+		f.registry,
+		f.workspaceService,
+		f.bundleAssembler,
+		f.turnExecutor,
+		broadcaster,
+		tracker,
+		diamond,
+		sink,
+		gatekeeper,
+	)
 	synthesisStep := turn.NewSynthesisStep(
 		f.logger,
 		f.registry,
@@ -152,6 +165,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		strategyGateStep,
 		manualReviewGateStep,
 		resolutionStep,
+		waveReviewStep,
 		synthesisStep,
 		subFlowStep,
 	)

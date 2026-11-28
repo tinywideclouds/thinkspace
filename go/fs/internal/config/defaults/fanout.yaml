@@ -1,5 +1,5 @@
 fanout:
-  version: 3
+  version: 4
   type: "flow"
   name: "Parallel FanOut"
   description: "Delegate a specific coding task to parallel sub-agents."
@@ -29,7 +29,8 @@ fanout:
     {{ end }}
 
   refine_prompt: |
-    The automated sub-agents have completed their proposals. Please evaluate the following candidate proposals. Write a detailed comparative summary. Based on your evaluation, your comparative analysis will be provided as background architectural guidance for a single, final sub-agent to synthesize the ultimate best version.
+    The automated sub-agents have completed their proposals. Evaluate the candidate proposals below with a strict bias toward preserving working, verified code.
+    Identify which candidate files can be adopted verbatim without rewriting, and note only concrete defects, edge-case bugs, or complementary logic inside the same file that genuinely require surgical edits during synthesis.
 
     ### Candidate Branches
 
@@ -46,8 +47,18 @@ fanout:
     {{ end }}
 
   synthesize_prompt: |
-    Find the best architectural patterns and implementations across the candidate branches in your background context and merge them into a single, unified solution.
-    In your JSON `"thought"` field (or introductory prose before patch blocks), explicitly explain which patterns or components you adopted from each candidate branch and why.
+    Produce the unified implementation from the candidate branches in your background context, strongly biasing toward preserving verified code verbatim instead of regenerating working files.
+
+    Zero-Token File Adoption Rules:
+    1. Whenever a candidate's file (or an entire candidate branch) is already clean and verified, copy it directly via `"adopt_files"` instead of re-emitting its source code in `"patches"`. Use `["*"]` to adopt all changed files from a candidate, or list specific relative file paths to cherry-pick across candidates:
+       {
+         "thought": "Explain which candidate files were adopted verbatim and why.",
+         "adopt_files": [
+           { "candidate_id": "<candidate-id>", "paths": ["*"] }
+         ],
+         "patches": []
+       }
+    2. Emit `"patches"` ONLY when fixing concrete verification failures, logical defects, or blending complementary changes inside the same file (you may combine `"adopt_files"` with surgical `"patches"` applied on top).
 
   synthesis_review_prompt: |
     The synthesis sub-agent has completed its unified proposal (`{{ .CandidateID }}`). Write a clear summary of the synthesized changes, the merge rationale, and verification status for the human user to review and approve.

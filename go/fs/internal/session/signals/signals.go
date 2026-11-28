@@ -58,3 +58,11 @@ type SignalTransition struct {
 }
 
 func (s *SignalTransition) IsTerminal() bool { return false }
+
+// SignalAdjudicateWave carries the structured verdict produced by the wave_reviewer role
+// after inspecting a mechanically merged and verified Kahn wave.
+type SignalAdjudicateWave struct {
+	Decision flows.WaveReviewDecision
+}
+
+func (s *SignalAdjudicateWave) IsTerminal() bool { return true }

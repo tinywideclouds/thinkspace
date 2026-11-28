@@ -36,7 +36,7 @@ type srMockModelClient struct {
 
 func (c *srMockModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
@@ -365,6 +365,7 @@ func TestSubAgentRunner_VerificationFailureStillDeliversAndRecordsFilePointers(t
 }
 
 type modelCapturingClient struct {
+	capturedSpecs   []thinkstate.ModelSpec
 	capturedModels  []string
 	capturedBundles []cognition.ThinkBundle
 	responses       []llm.StreamChunk
@@ -373,12 +374,13 @@ type modelCapturingClient struct {
 
 func (c *modelCapturingClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedModels = append(c.capturedModels, model)
+	c.capturedSpecs = append(c.capturedSpecs, model)
+	c.capturedModels = append(c.capturedModels, model.Name)
 	c.capturedBundles = append(c.capturedBundles, bundle)
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if c.idx < len(c.responses) {
@@ -447,8 +449,8 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	cfg := thinkstate.Config{
 		Name: "golang",
 		Roles: thinkstate.RolesConfig{
-			Manager: thinkstate.ManagerConfig{Model: "gemini-3.8-flash"},
-			Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
+			Manager: thinkstate.ManagerConfig{Model: "gemini-4-neon", Thinking: "low"},
+			Worker:  thinkstate.WorkerConfig{Family: "gemini", Model: "gemini-4-hydrogen", Thinking: "medium"},
 		},
 	}
 	cfg.ApplyDefaults()
@@ -492,8 +494,8 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	if !res.PatchApplied || !res.Passed {
 		t.Fatalf("expected healer + patcher to succeed, got patchApplied=%v passed=%v trace=%q", res.PatchApplied, res.Passed, res.Trace)
 	}
-	if len(client.capturedModels) != 1 || client.capturedModels[0] != "gemini-4-hydrogen" {
-		t.Errorf("expected worker turn to use Roles.Worker.Model 'gemini-4-hydrogen', got %v", client.capturedModels)
+	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "gemini-4-hydrogen" || client.capturedSpecs[0].Thinking != "medium" {
+		t.Errorf("expected worker turn to use Roles.Worker ModelSpec gemini-4-hydrogen (medium), got %+v", client.capturedSpecs)
 	}
 }
 
@@ -648,7 +650,7 @@ type concurrentSafeModelClient struct{}
 
 func (c *concurrentSafeModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,

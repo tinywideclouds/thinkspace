@@ -109,6 +109,7 @@ func (d *SessionDigestor) CommitDigest(
 		mapbook = bundle.Mapbook
 	}
 
+	tsCfg := thinkState.Config()
 	return d.manager.CreateManualDigest(
 		ctx,
 		d.service,
@@ -120,8 +121,8 @@ func (d *SessionDigestor) CommitDigest(
 		contextData,
 		workbench,
 		mapbook,
-		thinkState.Config().Roles.Worker.Model,
-		thinkState.Config().WorkerSystemPrompt(),
+		tsCfg.RoleModelSpec("memory_distiller"),
+		tsCfg.RoleSystemPrompt("memory_distiller"),
 	)
 }
 
@@ -227,6 +228,7 @@ func (d *SessionDigestor) executeBackgroundDigestion(
 		return
 	}
 
+	tsCfg := thinkState.Config()
 	count, digestErr := d.manager.CreateBackgroundDigest(
 		bgCtx,
 		d.service,
@@ -234,8 +236,8 @@ func (d *SessionDigestor) executeBackgroundDigestion(
 		targetWindow,
 		activeBuffer,
 		forceDigest,
-		thinkState.Config().Roles.Worker.Model,
-		thinkState.Config().WorkerSystemPrompt(),
+		tsCfg.RoleModelSpec("memory_distiller"),
+		tsCfg.RoleSystemPrompt("memory_distiller"),
 	)
 	if digestErr != nil {
 		if d.manager.logger != nil {
@@ -311,7 +313,7 @@ func (m *DigestManager) CreateManualDigest(
 	contextData string,
 	workbench []cognition.WorkbenchItem,
 	mapbook cognition.Mapbook,
-	model string,
+	model thinkstate.ModelSpec,
 	basePersona string,
 ) error {
 	if m.client == nil {
@@ -325,7 +327,7 @@ func (m *DigestManager) CreateManualDigest(
 	}
 
 	if m.logger != nil {
-		m.logger.InfoContext(ctx, "Creating manual context digest", "topic", topicName, "is_sticky", isSticky)
+		m.logger.InfoContext(ctx, "Creating manual context digest", "topic", topicName, "is_sticky", isSticky, "model", model.Name, "thinking", model.Thinking)
 	}
 
 	tmpl, err := template.New("manual").Parse(m.config.ManualPrompt)
@@ -405,7 +407,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 	targetWindow []thinkgraph.Event,
 	activeBuffer []thinkgraph.Event,
 	force bool,
-	model string,
+	model thinkstate.ModelSpec,
 	basePersona string,
 ) (int, error) {
 	if len(targetWindow) == 0 {
@@ -422,7 +424,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 	}
 
 	if m.logger != nil {
-		m.logger.InfoContext(ctx, "Creating background context digest", "events", len(targetWindow), "forced", force)
+		m.logger.InfoContext(ctx, "Creating background context digest", "events", len(targetWindow), "forced", force, "model", model.Name, "thinking", model.Thinking)
 	}
 
 	var targetSb strings.Builder
@@ -457,9 +459,9 @@ func (m *DigestManager) CreateBackgroundDigest(
 		return 0, fmt.Errorf("failed to execute background digest prompt: %w", err)
 	}
 
-	promptStr := promptBuf.String()
+	prompt := promptBuf.String()
 	if len(existingTags) > 0 && !strings.Contains(m.config.BackgroundPrompt, ".ExistingTags") {
-		promptStr += fmt.Sprintf("\n\nExisting Canonical Tags (reuse whenever applicable): %s", existingTagsStr)
+		prompt += fmt.Sprintf("\n\nExisting Canonical Tags (reuse whenever applicable): %s", existingTagsStr)
 	}
 
 	schemaInstruction := "\n\n[FORMATTING]: You MUST reply with ONLY a JSON object matching this schema: {\"thought\": \"...\", \"digests\": [{\"topic_name\": \"...\", \"tags\": [\"...\"], \"summary\": \"...\"}]}"
@@ -471,7 +473,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 		Trajectory: cognition.Trajectory{
 			Catalyst: cognition.TrajectoryEvent{
 				Role:    "user",
-				Content: promptStr,
+				Content: prompt,
 			},
 		},
 	}
@@ -488,7 +490,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 
 	rawResponse := strings.TrimSpace(jsonBuilder.String())
 
-	healer := llm.GetHealerForModel(model)
+	healer := llm.GetHealerForModel(model.Name)
 	if healer != nil {
 		healed, modified := healer.Heal(rawResponse)
 		if modified {

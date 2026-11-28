@@ -54,7 +54,9 @@ func TestFileRecipeStore_DeduplicatesBlobsAndReconstructsBitForBit(t *testing.T)
 		CatalystNodeID: catalystID,
 		SubGraphName:   "main",
 		Role:           "manager",
-		Model:          "gemini-3.8-flash",
+		ModelFamily:    "gemini",
+		Model:          "gemini-4-carbon",
+		Thinking:       "high",
 		ThinkState:     "golang",
 		ConfigScope:    "space",
 		ConfigRawYAML:  rawConfigYAML,
@@ -78,7 +80,9 @@ func TestFileRecipeStore_DeduplicatesBlobsAndReconstructsBitForBit(t *testing.T)
 		TargetNodeID:  targetNode2,
 		SubGraphName:  "main",
 		Role:          "manager",
-		Model:         "gemini-3.8-flash",
+		ModelFamily:   "gemini",
+		Model:         "gemini-4-carbon",
+		Thinking:      "high",
 		ThinkState:    "golang",
 		ConfigScope:   "space",
 		ConfigRawYAML: rawConfigYAML,
@@ -109,6 +113,9 @@ func TestFileRecipeStore_DeduplicatesBlobsAndReconstructsBitForBit(t *testing.T)
 	}
 	if loaded.ConfigScope != "space" || loaded.ConfigBlobSHA == "" {
 		t.Errorf("expected persisted ConfigScope='space' and non-empty ConfigBlobSHA, got %+v", loaded)
+	}
+	if loaded.ModelFamily != "gemini" || loaded.Model != "gemini-4-carbon" || loaded.Thinking != "high" {
+		t.Errorf("expected persisted ModelFamily='gemini', Model='gemini-4-carbon', Thinking='high', got %+v", loaded)
 	}
 
 	reconstructed, err := cognition.ReconstructBundleFromRecipe(store, loaded)

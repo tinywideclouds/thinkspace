@@ -30,18 +30,20 @@ import (
 type teTestModelClient struct {
 	responses      []llm.StreamChunk
 	callIndex      int
+	capturedSpec   thinkstate.ModelSpec
 	capturedModel  string
 	capturedBundle cognition.ThinkBundle
 }
 
 func (client *teTestModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	client.capturedModel = model
+	client.capturedSpec = model
+	client.capturedModel = model.Name
 	client.capturedBundle = bundle
 	return func(yield func(llm.StreamChunk, error) bool) {
 		for client.callIndex < len(client.responses) {
@@ -160,7 +162,7 @@ func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor
 	return executor, workspaceService, client
 }
 
-func TestTurnExecutor_Execute_UsesExplicitTargetModel(t *testing.T) {
+func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -177,13 +179,19 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModel(t *testing.T) {
 	client.responses = []llm.StreamChunk{{Text: "Worker output"}}
 
 	ui := &teTestUI{}
-	_, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "gemini-4-hydrogen", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, &teTestEmitter{})
+	wantSpec := thinkstate.ModelSpec{
+		Intention: "code_generation",
+		Family:    "gemini",
+		Name:      "gemini-4-hydrogen",
+		Thinking:  "medium",
+	}
+	_, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), wantSpec, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, &teTestEmitter{})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	if client.capturedModel != "gemini-4-hydrogen" {
-		t.Errorf("expected TurnExecutor to dispatch to 'gemini-4-hydrogen', got %q", client.capturedModel)
+	if client.capturedSpec != wantSpec {
+		t.Errorf("expected TurnExecutor to dispatch %+v, got %+v", wantSpec, client.capturedSpec)
 	}
 }
 
@@ -212,7 +220,7 @@ func TestTurnExecutor_Execute_StandardResponse_OpenNodeHandshake(t *testing.T) {
 	registry := tools.NewRegistry()
 	ui := &teTestUI{}
 
-	signal, err := executor.Execute(ctx, address, responseID, parentID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, &teTestEmitter{})
+	signal, err := executor.Execute(ctx, address, responseID, parentID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, &teTestEmitter{})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -294,7 +302,7 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	registry.Register(tools.NewTransitionThinkStateTool([]string{"concept"}))
 
 	ui := &teTestUI{}
-	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
+	signal, err := executor.Execute(ctx, address, responseID, uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Expected nil error, got %v", err)
 	}
@@ -336,7 +344,7 @@ func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) 
 	}
 
 	ui := &teTestUI{}
-	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), "test-manager", false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, nil)
+	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, nil)
 	if err != nil {
 		t.Fatalf("expected recovery after unknown tool feedback, got error: %v", err)
 	}
@@ -399,7 +407,7 @@ func TestTurnExecutor_StampsAssignedTagsOnPromptAndModelNodes(t *testing.T) {
 
 	responseID := uuid.NewV7()
 	ui := &teTestUI{}
-	sig, err := executor.Execute(ctx, address, responseID, promptEv.ID, "test-manager", true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
+	sig, err := executor.Execute(ctx, address, responseID, promptEv.ID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}

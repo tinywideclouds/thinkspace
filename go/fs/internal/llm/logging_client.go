@@ -52,12 +52,21 @@ func sanitizeModelPrefix(model string) string {
 	}, trimmed)
 }
 
-func formatThinkBundleMarkdown(model string, bundle cognition.ThinkBundle) string {
+func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.ThinkBundle) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# LLM Request Context\n\n")
 	fmt.Fprintf(&b, "- **Timestamp:** %s\n", time.Now().UTC().Format(time.RFC3339Nano))
-	fmt.Fprintf(&b, "- **Model:** `%s`\n", model)
+	if spec.Family != "" {
+		fmt.Fprintf(&b, "- **Family:** `%s`\n", spec.Family)
+	}
+	fmt.Fprintf(&b, "- **Model:** `%s`\n", spec.Name)
+	if spec.Intention != "" {
+		fmt.Fprintf(&b, "- **Intention:** `%s`\n", spec.Intention)
+	}
+	if spec.Thinking != "" {
+		fmt.Fprintf(&b, "- **Thinking:** `%s`\n", spec.Thinking)
+	}
 	if len(bundle.ActiveTags) > 0 {
 		fmt.Fprintf(&b, "- **Active Tags:** `%s`\n", strings.Join(bundle.ActiveTags, ", "))
 	}
@@ -145,19 +154,19 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 	return nil
 }
 
-func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, model string, bundle cognition.ThinkBundle) (string, error) {
+func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, spec thinkstate.ModelSpec, bundle cognition.ThinkBundle) (string, error) {
 	if err := os.MkdirAll(c.debugDir, 0755); err != nil {
 		return "", fmt.Errorf("creating llm debug temp directory %s: %w", c.debugDir, err)
 	}
 
-	pattern := fmt.Sprintf("llm-%s-*.md", sanitizeModelPrefix(model))
+	pattern := fmt.Sprintf("llm-%s-*.md", sanitizeModelPrefix(spec.Name))
 	tmpFile, err := os.CreateTemp(c.debugDir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("creating llm debug temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 
-	content := formatThinkBundleMarkdown(model, bundle)
+	content := formatThinkBundleMarkdown(spec, bundle)
 	if _, writeErr := tmpFile.WriteString(content); writeErr != nil {
 		_ = tmpFile.Close()
 		_ = os.Remove(tmpPath)
@@ -176,7 +185,7 @@ func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, model str
 
 func (c *LoggingModelClient) GenerateContentStream(
 	ctx context.Context,
-	model string,
+	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
 	config thinkstate.Config,
@@ -195,12 +204,15 @@ func (c *LoggingModelClient) GenerateContentStream(
 	filePath, err := c.writeContextTempFile(ctx, model, bundle)
 	if err != nil {
 		logger.WarnContext(ctx, "Failed recording LLM request context to temp file",
-			"model", model,
+			"model", model.Name,
+			"thinking", model.Thinking,
 			"error", err,
 		)
 	} else {
 		logger.InfoContext(ctx, "Recorded LLM request context",
-			"model", model,
+			"family", model.Family,
+			"model", model.Name,
+			"thinking", model.Thinking,
 			"file", filePath,
 			"active_tags", bundle.ActiveTags,
 			"workbench_files", len(bundle.Workbench),
