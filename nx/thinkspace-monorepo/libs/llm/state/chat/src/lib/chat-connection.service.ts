@@ -11,6 +11,7 @@ import {
   AppEvent,
   ContextStage,
   DelegationStrategy,
+  EpicGraphPlan,
   GraphEvent,
   PhaseGateAction,
   SubmitPromptOptions,
@@ -66,7 +67,10 @@ export class ChatConnectionService {
         if (domainEvent) {
           this.routeIncomingEvent(domainEvent);
         } else {
-          console.warn('[DEBUG ChatConnection] LlmFacade.toDomain returned null for:', protocolBufferEvent);
+          console.warn(
+            '[DEBUG ChatConnection] LlmFacade.toDomain returned null for:',
+            protocolBufferEvent
+          );
         }
       },
       error: (err) => {
@@ -154,7 +158,11 @@ export class ChatConnectionService {
     this.transport.send(LlmFacade.createLoadSubGraph(spaceId, chatId, graphId));
   }
 
-  public submitContextApproval(approved: boolean, paths: string[] = [], indices: number[] = []): void {
+  public submitContextApproval(
+    approved: boolean,
+    paths: string[] = [],
+    indices: number[] = []
+  ): void {
     this.cognitive.pendingContextReview.set(null);
     if (!approved) {
       this.flow.appendSystemLog('INFO', 'Context review cancelled by user.');
@@ -201,6 +209,26 @@ export class ChatConnectionService {
     this.cognitive.pendingPhaseGate.set(null);
     this.transport.send(
       LlmFacade.createPhaseGateDecision(decision.action, decision.guidance || '')
+    );
+  }
+
+  public submitPlanReviewDecision(decision: {
+    approved: boolean;
+    tunedPlan?: EpicGraphPlan;
+    reason?: string;
+  }): void {
+    const fallbackPlan = this.cognitive.pendingPlanReview()?.plan;
+    this.cognitive.pendingPlanReview.set(null);
+    this.flow.appendSystemLog(
+      'INFO',
+      decision.approved ? 'Epic blueprint approved.' : 'Epic blueprint cancelled.'
+    );
+    this.transport.send(
+      LlmFacade.createPlanReviewDecision(
+        decision.approved,
+        decision.tunedPlan ?? fallbackPlan,
+        decision.reason || ''
+      )
     );
   }
 
@@ -318,6 +346,7 @@ export class ChatConnectionService {
           status: ev.status,
           error: ev.error,
           agents: ev.agents,
+          epicPlan: ev.epicPlan,
         };
     }
   }
@@ -365,7 +394,6 @@ export class ChatConnectionService {
         break;
 
       case 'streamed_graph_event':
-        // If the server auto-continued or resumed after a phase gate, clear any stale gate banner
         if (this.cognitive.pendingPhaseGate() && event.coordinate.projectionId === 'main') {
           this.cognitive.pendingPhaseGate.set(null);
         }
@@ -434,6 +462,9 @@ export class ChatConnectionService {
         break;
       case 'request_phase_gate':
         this.cognitive.pendingPhaseGate.set(event.gate);
+        break;
+      case 'request_plan_review':
+        this.cognitive.pendingPlanReview.set(event.review);
         break;
     }
   }

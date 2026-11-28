@@ -1,0 +1,237 @@
+@let current = pkg();
+
+<aside class="w-full h-full bg-white border-r border-gray-200 flex flex-col font-sans overflow-hidden">
+  <!-- Header -->
+  <div class="px-4 py-3 border-b border-gray-200 bg-gray-50 flex items-start justify-between gap-2 shrink-0">
+    <div class="min-w-0">
+      <div class="flex items-center gap-2 mb-1 flex-wrap">
+        <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+          {{ current.id }}
+        </span>
+        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-gray-200 text-gray-700">
+          {{ editable() ? 'Blueprint Editor' : current.status }}
+        </span>
+        @if (current.attempt > 0) {
+          <span class="text-[10px] font-mono text-gray-500">
+            attempt {{ current.attempt }}
+          </span>
+        }
+      </div>
+      <h2 class="text-sm font-bold text-gray-900 m-0 truncate" [title]="current.title || current.id">
+        {{ current.title || current.id }}
+      </h2>
+    </div>
+
+    <button
+      type="button"
+      (click)="closed.emit()"
+      aria-label="Close package inspector"
+      class="text-gray-400 hover:text-gray-700 text-xl leading-none bg-transparent border-0 cursor-pointer px-1">
+      ×
+    </button>
+  </div>
+
+  <!-- Body -->
+  <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4 bg-gray-50/50">
+    @if (editable()) {
+      <!-- Editable Title -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+        <label class="text-[11px] font-bold uppercase tracking-wider text-gray-600" for="wpTitleInput">
+          Title
+        </label>
+        <input
+          id="wpTitleInput"
+          type="text"
+          [value]="current.title"
+          (input)="onTitleInput($event)"
+          class="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      </section>
+
+      <!-- Agent Count & Human Gate Controls -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-3">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Sub-Agent Exploration Count
+            </span>
+            <span class="text-[10px] font-mono text-gray-500">
+              {{ current.agentCount > 1 ? 'Competitive FanOut' : 'Single Worker' }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5">
+            @for (n of [1, 2, 3]; track n) {
+              <button
+                type="button"
+                (click)="setAgentCount(n)"
+                class="py-1.5 text-xs font-bold rounded-md border cursor-pointer transition-colors"
+                [ngClass]="current.agentCount === n
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+                {{ n }} {{ n === 1 ? 'Agent' : 'Agents' }}
+              </button>
+            }
+          </div>
+          @if (current.riskReason) {
+            <p class="text-[11px] text-indigo-800 bg-indigo-50/70 border border-indigo-100 rounded p-2 mt-2 mb-0 leading-snug">
+              💡 {{ current.riskReason }}
+            </p>
+          }
+        </div>
+
+        <label class="flex items-start gap-2.5 pt-2 border-t border-gray-100 cursor-pointer">
+          <input
+            type="checkbox"
+            class="mt-0.5 accent-amber-600"
+            [checked]="current.requireGate"
+            (change)="toggleRequireGate()" />
+          <div class="flex flex-col">
+            <span class="text-xs font-bold text-gray-800">🔒 Require Human Approval Gate</span>
+            <span class="text-[11px] text-gray-500 leading-snug">
+              Pause after verification before merging this wave and unlocking dependents.
+            </span>
+          </div>
+        </label>
+      </section>
+
+      <!-- Editable Instruction -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+        <label class="text-[11px] font-bold uppercase tracking-wider text-gray-600" for="wpInstructionInput">
+          Implementation Instructions
+        </label>
+        <textarea
+          id="wpInstructionInput"
+          rows="5"
+          [value]="current.instruction"
+          (input)="onInstructionInput($event)"
+          class="w-full px-2.5 py-2 text-xs leading-relaxed border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
+        </textarea>
+      </section>
+
+      <!-- Editable Target Files -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <label class="text-[11px] font-bold uppercase tracking-wider text-gray-600" for="wpFilesInput">
+            Target Files (1 per line)
+          </label>
+          <span class="text-[10px] font-mono text-gray-400">{{ current.targetFiles.length }} files</span>
+        </div>
+        <textarea
+          id="wpFilesInput"
+          rows="4"
+          [value]="targetFilesText()"
+          (input)="onTargetFilesInput($event)"
+          placeholder="internal/pkg/file.go"
+          class="w-full px-2.5 py-2 text-xs font-mono leading-relaxed border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
+        </textarea>
+      </section>
+
+      <!-- Dependencies Selector -->
+      @if (availableDependencies().length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+            Depends On ({{ current.dependsOn.length }})
+          </span>
+          <div class="flex flex-col gap-1.5 max-h-44 overflow-y-auto">
+            @for (dep of availableDependencies(); track dep.id) {
+              <label class="flex items-center gap-2 text-xs text-gray-800 cursor-pointer px-2 py-1 rounded hover:bg-gray-50">
+                <input
+                  type="checkbox"
+                  class="accent-indigo-600"
+                  [checked]="hasDependency(dep.id)"
+                  (change)="toggleDependency(dep.id)" />
+                <span class="font-mono text-[11px] font-semibold text-indigo-700">{{ dep.id }}</span>
+                <span class="text-gray-600 truncate">{{ dep.title }}</span>
+              </label>
+            }
+          </div>
+        </section>
+      }
+    } @else {
+      <!-- Live / Completed Operational Read-Only Inspector -->
+      @if (canOpenExecutionTrace()) {
+        <button
+          type="button"
+          (click)="openExecutionTrace.emit(current.id)"
+          class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors flex items-center justify-center gap-2">
+          <span>🕸️ Drill into Subgraph Execution Trace</span>
+        </button>
+      }
+
+      @if (current.failureTrace) {
+        <section class="bg-red-50/80 border border-red-200 rounded-lg p-3 flex flex-col gap-1.5">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-red-800">
+            Verification / Gate Failure Trace
+          </span>
+          <pre class="m-0 p-2 rounded bg-gray-900 text-gray-100 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ current.failureTrace }}</pre>
+        </section>
+      }
+
+      @if (current.recoveryGuidance) {
+        <section class="bg-indigo-50/70 border border-indigo-200 rounded-lg p-3 flex flex-col gap-1">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+            Wave Reviewer / User Steering Guidance
+          </span>
+          <p class="m-0 text-xs text-indigo-950 whitespace-pre-wrap leading-relaxed">{{ current.recoveryGuidance }}</p>
+        </section>
+      }
+
+      @if (candidateChanges().length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+            Candidate File Changes ({{ candidateChanges().length }})
+          </span>
+          <div class="flex flex-col gap-1.5">
+            @for (change of candidateChanges(); track change.path) {
+              <button
+                type="button"
+                (click)="inspectChangedFile(change)"
+                class="w-full text-left px-2.5 py-2 rounded border transition-all cursor-pointer flex items-center justify-between gap-2"
+                [ngClass]="activeFilePath() === change.path
+                  ? 'bg-blue-50 border-blue-400 text-blue-900'
+                  : 'bg-gray-50 border-gray-200 hover:bg-white hover:border-blue-300'">
+                <span class="font-mono text-xs truncate">{{ change.path }}</span>
+                <span class="font-mono text-[11px] shrink-0">
+                  <span class="text-emerald-700">+{{ change.additions }}</span>
+                  <span class="text-red-700 ml-1">-{{ change.deletions }}</span>
+                </span>
+              </button>
+            }
+          </div>
+        </section>
+      }
+
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+          Work Package Instruction
+        </span>
+        <p class="m-0 text-xs text-gray-800 whitespace-pre-wrap leading-relaxed">{{ current.instruction }}</p>
+
+        @if (current.candidateId) {
+          <div class="pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
+            <span class="font-semibold text-gray-500">Candidate Branch</span>
+            <span class="font-mono text-gray-800">candidate/{{ current.candidateId }}</span>
+          </div>
+        }
+      </section>
+
+      @if (current.targetFiles.length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-xs flex flex-col gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+            Scoped Target Files ({{ current.targetFiles.length }})
+          </span>
+          <div class="flex flex-col gap-1">
+            @for (filePath of current.targetFiles; track filePath) {
+              <button
+                type="button"
+                (click)="inspectTargetFile(filePath)"
+                class="text-left px-2.5 py-1.5 rounded bg-gray-50 hover:bg-blue-50 border border-gray-200 hover:border-blue-300 font-mono text-[11px] text-gray-800 truncate cursor-pointer">
+                {{ filePath }}
+              </button>
+            }
+          </div>
+        </section>
+      }
+    }
+  </div>
+</aside>

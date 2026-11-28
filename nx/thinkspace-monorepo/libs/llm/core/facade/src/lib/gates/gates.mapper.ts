@@ -5,11 +5,17 @@ import {
   PhaseGateAction as ProtoPhaseGateAction,
   PreviewContext as ProtoPreviewContext,
   RequestPhaseGate,
+  RequestPlanReview,
   RequestReview,
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
-import { mapFileChangeSummaries } from '../graph/graph.mapper';
+import { EpicGraphPlan } from '../graph/graph.models';
+import {
+  mapEpicPlanFromProto,
+  mapEpicPlanToProto,
+  mapFileChangeSummaries,
+} from '../graph/graph.mapper';
 import {
   CandidateReviewOption,
   CandidateReviewRequest,
@@ -17,6 +23,7 @@ import {
   DelegationStrategy,
   PhaseGateAction,
   PhaseGateState,
+  PlanReviewRequest,
   PreviewContext,
 } from './gates.models';
 
@@ -107,6 +114,13 @@ export function mapRequestPhaseGate(val: RequestPhaseGate): PhaseGateState {
   };
 }
 
+export function mapRequestPlanReview(val: RequestPlanReview): PlanReviewRequest {
+  return {
+    plan: mapEpicPlanFromProto(val.plan) ?? { goal: '', invariants: '', packages: [] },
+    prompt: val.prompt || '',
+  };
+}
+
 export function buildApproveContextEvent(
   approved: boolean,
   retainedFilePaths: string[] = [],
@@ -174,6 +188,23 @@ export function buildPausePhaseGateEvent(paused: boolean): WSEvent {
     payload: {
       case: 'pausePhaseGate',
       value: { paused },
+    },
+  });
+}
+
+export function buildPlanReviewDecisionEvent(
+  approved: boolean,
+  tunedPlan?: EpicGraphPlan,
+  reason = ''
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'planReviewDecision',
+      value: {
+        approved,
+        tunedPlan: mapEpicPlanToProto(tunedPlan),
+        reason,
+      },
     },
   });
 }

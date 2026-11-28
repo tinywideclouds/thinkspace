@@ -10,6 +10,7 @@ import {
   FlowState,
   LogItem,
   FlowExecutionChatItem,
+  InspectedFileChange,
   DEFAULT_SPACE_SETTINGS,
 } from '@org/llm-state-chat';
 import {
@@ -18,6 +19,7 @@ import {
   FileContextMetaData,
   AttentionFocus,
   PhaseGateState,
+  PlanReviewRequest,
   SpaceSettings,
   ThinkStateShortcut,
 } from '@org/llm-core-facade';
@@ -31,6 +33,7 @@ import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
 import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
+import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
 @Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
@@ -58,20 +61,34 @@ class MockFlowGraphManagerComponent {
   flowId = input<any>();
 }
 
+@Component({ selector: 'llm-epic-graph-manager', standalone: true, template: '' })
+class MockEpicGraphManagerComponent {
+  plan = input<any>();
+  reviewPrompt = input<any>();
+  editable = input<any>();
+  flowId = input<any>();
+  fileChanges = input<any>();
+  planDecided = output<any>();
+  openExecutionTrace = output<any>();
+}
+
 interface MockConnectionService {
   connected: WritableSignal<boolean>;
   clearSession: Mock<() => void>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   submitPrompt: Mock<(input: unknown) => void>;
+  submitPlanReviewDecision: Mock<(dec: unknown) => void>;
   pausePhaseGateOnActivity: Mock<() => void>;
 }
 
 interface MockFlowStore {
   systemLogs: WritableSignal<LogItem[]>;
-  flowStates: WritableSignal<Map<string, FlowState>>;
+  flowStates: WritableSignal>;
   retainLogs: WritableSignal<boolean>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
+  inspectedLiveFlowItem: WritableSignal<FlowExecutionChatItem | null>;
   inspectedGraphId: WritableSignal<string | null>;
+  inspectedFileChanges: WritableSignal<InspectedFileChange[]>;
   manualClearLogs: Mock<() => void>;
 }
 
@@ -82,6 +99,7 @@ interface MockCognitiveStore {
   pendingStrategy: WritableSignal<boolean>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
+  pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   copyFullContextPreview: Mock<(previewId: string) => void>;
 }
 
@@ -130,6 +148,7 @@ describe('ChatContainerComponent', () => {
       clearSession: vi.fn(),
       submitContextApproval: vi.fn(),
       submitPrompt: vi.fn(),
+      submitPlanReviewDecision: vi.fn(),
       pausePhaseGateOnActivity: vi.fn(),
     };
 
@@ -138,7 +157,9 @@ describe('ChatContainerComponent', () => {
       flowStates: signal(new Map<string, FlowState>()),
       retainLogs: signal(false),
       inspectedFlow: signal<FlowExecutionChatItem | null>(null),
+      inspectedLiveFlowItem: signal<FlowExecutionChatItem | null>(null),
       inspectedGraphId: signal<string | null>(null),
+      inspectedFileChanges: signal<InspectedFileChange[]>([]),
       manualClearLogs: vi.fn(),
     };
 
@@ -149,6 +170,7 @@ describe('ChatContainerComponent', () => {
       pendingStrategy: signal(false),
       pendingReviewBranch: signal<string | null>(null),
       pendingPhaseGate: signal<PhaseGateState | null>(null),
+      pendingPlanReview: signal<PlanReviewRequest | null>(null),
       copyFullContextPreview: vi.fn(),
     };
 
@@ -205,6 +227,7 @@ describe('ChatContainerComponent', () => {
             FocusHudComponent,
             DeskComponent,
             FlowGraphManagerComponent,
+            EpicGraphManagerComponent,
           ],
         },
         add: {
@@ -214,6 +237,7 @@ describe('ChatContainerComponent', () => {
             MockFocusHudComponent,
             MockDeskComponent,
             MockFlowGraphManagerComponent,
+            MockEpicGraphManagerComponent,
           ],
         },
       })
@@ -239,7 +263,7 @@ describe('ChatContainerComponent', () => {
     expect(mockConnection.clearSession).toHaveBeenCalled();
   });
 
-  it('should mount FlowGraphManagerComponent when inspectedGraphId is set', () => {
+  it('should mount FlowGraphManagerComponent when inspectedGraphId is set without an EpicGraphPlan', () => {
     mockFlow.inspectedGraphId.set('flow-abc');
     fixture.detectChanges();
 
@@ -248,6 +272,93 @@ describe('ChatContainerComponent', () => {
     expect((managerDebug.componentInstance as MockFlowGraphManagerComponent).flowId()).toBe(
       'flow-abc'
     );
+  });
+
+  it('should mount EpicGraphManagerComponent in editable Blueprint Review mode on pendingPlanReview and forward decision', () => {
+    const samplePlan = {
+      goal: 'Guided Refactor',
+      invariants: 'Disjoint files',
+      packages: [
+        {
+          id: 'wp-1',
+          title: 'Core',
+          instruction: 'Add ModelSpec',
+          dependsOn: [],
+          targetFiles: ['a.go'],
+          agentCount: 1,
+          requireGate: true,
+          status: 'pending',
+          attempt: 0,
+        },
+      ],
+    };
+
+    mockCognitive.pendingPlanReview.set({
+      plan: samplePlan,
+      prompt: 'Review blueprint',
+    });
+    fixture.detectChanges();
+
+    const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
+    expect(epicDebug).toBeTruthy();
+    const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
+    expect(inst.editable()).toBe(true);
+
+    inst.planDecided.emit({
+      approved: true,
+      tunedPlan: samplePlan,
+      reason: 'Ship it',
+    });
+    expect(mockConnection.submitPlanReviewDecision).toHaveBeenCalledWith({
+      approved: true,
+      tunedPlan: samplePlan,
+      reason: 'Ship it',
+    });
+  });
+
+  it('should mount EpicGraphManagerComponent in Wave Plan mode when inspecting an Epic and toggle to Execution Trace', () => {
+    mockFlow.inspectedLiveFlowItem.set({
+      id: 'flow-ev-1',
+      type: 'flow_execution',
+      timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
+      tombstoned: false,
+      content: 'Running Wave 2',
+      flowId: 'epic-0017-guided',
+      taskId: 'epic-0017',
+      task: 'Refactor',
+      status: 'RUNNING',
+      error: '',
+      agents: [],
+      epicPlan: {
+        goal: 'Refactor',
+        invariants: '',
+        packages: [
+          {
+            id: 'wp-1',
+            title: 'Core',
+            instruction: 'Do core',
+            dependsOn: [],
+            targetFiles: ['a.go'],
+            agentCount: 1,
+            requireGate: false,
+            status: 'completed',
+            attempt: 1,
+          },
+        ],
+      },
+    });
+    mockFlow.inspectedGraphId.set('epic-0017-guided');
+    fixture.detectChanges();
+
+    expect(component.dagOverlayTab()).toBe('epic_plan');
+    expect(fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent))).toBeTruthy();
+
+    // Switch to Execution Trace (TB)
+    component.switchToExecutionTrace('epic-0017-guided');
+    fixture.detectChanges();
+
+    expect(component.dagOverlayTab()).toBe('execution_trace');
+    expect(fixture.debugElement.query(By.directive(MockFlowGraphManagerComponent))).toBeTruthy();
   });
 
   it('should mount ContextInspector modal when pendingContextReview is set and forward approval/abort decisions', () => {

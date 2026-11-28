@@ -598,6 +598,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if inbound.PausePhaseGate != nil && activeBroker != nil {
 				activeBroker.SetPhaseGatePaused(inbound.PausePhaseGate.Paused)
 			}
+
+		case "plan_review_decision":
+			if inbound.PlanReviewDecision != nil && activeBroker != nil {
+				activeBroker.PushPlanReviewDecision(*inbound.PlanReviewDecision)
+			}
 		}
 	}
 }

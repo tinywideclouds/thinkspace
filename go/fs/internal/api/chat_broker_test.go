@@ -13,6 +13,7 @@ import (
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -202,7 +203,39 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		t.Errorf("expected StrategyReview, got %v", got)
 	}
 
-	// 4. Context cancellation unblocks all blocking Gatekeeper methods cleanly
+	// 4. ReviewEpicPlan (turn.PlanReviewGatekeeper)
+	type planRevRes struct {
+		approved bool
+		plan     *flows.EpicGraphPlan
+		reason   string
+	}
+	planDone := make(chan planRevRes, 1)
+	origPlan := &flows.EpicGraphPlan{
+		Goal: "Refactor models",
+		Packages: []flows.WorkPackage{
+			{ID: "wp-1", Title: "Core", Instruction: "Add ModelSpec", AgentCount: 1},
+		},
+	}
+	go func() {
+		ok, tuned, r := broker.ReviewEpicPlan(origPlan)
+		planDone <- planRevRes{approved: ok, plan: tuned, reason: r}
+	}()
+	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "requestPlanReview") {
+		t.Fatalf("expected requestPlanReview frame, got %q (err=%v)", string(msg), readErr)
+	}
+	tunedCopy := origPlan.Clone()
+	tunedCopy.Packages[0].AgentCount = 2
+	broker.PushPlanReviewDecision(facade.PlanReviewDecision{
+		Approved:  true,
+		TunedPlan: tunedCopy,
+		Reason:    "Use 2 agents on wp-1",
+	})
+	gotPlanRes := <-planDone
+	if !gotPlanRes.approved || gotPlanRes.plan == nil || gotPlanRes.plan.Packages[0].AgentCount != 2 || gotPlanRes.reason != "Use 2 agents on wp-1" {
+		t.Errorf("unexpected ReviewEpicPlan result: %+v", gotPlanRes)
+	}
+
+	// 5. Context cancellation unblocks all blocking Gatekeeper methods cleanly
 	cancelCtx, cancelNow := context.WithCancel(context.Background())
 	cancelledBroker := api.NewChatBroker(cancelCtx, nil)
 	unblocked := make(chan struct{})
@@ -218,6 +251,9 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		}
 		if cancelledBroker.ReviewCandidateRoster("pick", []turn.CandidateReviewOption{{CandidateID: "c1", BranchRef: "candidate/c1"}}).Accepted {
 			t.Errorf("expected false ReviewCandidateRoster on cancelled broker")
+		}
+		if ok, _, _ := cancelledBroker.ReviewEpicPlan(origPlan); ok {
+			t.Errorf("expected false ReviewEpicPlan on cancelled broker")
 		}
 		if pg := cancelledBroker.AwaitPhaseGate(flows.PhaseGateRequest{PhaseIndex: 1}, 300); pg.Action != flows.PhaseGateStop {
 			t.Errorf("expected PhaseGateStop on cancelled broker, got %+v", pg)

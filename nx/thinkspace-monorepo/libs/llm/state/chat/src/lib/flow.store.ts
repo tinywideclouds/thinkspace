@@ -201,7 +201,8 @@ function buildResolutionItemChanges(
   const normCandId = normalizeCandidateId(item.candidateId || '');
   const agg = normCandId ? metaMap.get(normCandId) : undefined;
   const baseRef = item.baseRef || agg?.baseRef;
-  const resolutionStatus = agg?.resolutionStatus || item.resolutionStatus || (item.accepted ? 'accepted' : 'pending');
+  const resolutionStatus =
+    agg?.resolutionStatus || item.resolutionStatus || (item.accepted ? 'accepted' : 'pending');
   const accepted = agg?.accepted ?? item.accepted;
   const targetRef =
     agg?.targetRef ||
@@ -352,11 +353,13 @@ export function extractNodeFileChanges(
   if (!node) return [];
 
   if (node.type === 'file_delta' || node.type === 'candidate_proposal') {
-    return extractInspectedFileChanges([node, ...contextItems.filter((i) => i.type === 'candidate_resolution')], getCachedDiff).filter(
-      (c) =>
-        node.type === 'file_delta'
-          ? c.path === node.path
-          : c.candidateId === normalizeCandidateId(node.candidateId)
+    return extractInspectedFileChanges(
+      [node, ...contextItems.filter((i) => i.type === 'candidate_resolution')],
+      getCachedDiff
+    ).filter((c) =>
+      node.type === 'file_delta'
+        ? c.path === node.path
+        : c.candidateId === normalizeCandidateId(node.candidateId)
     );
   }
 
@@ -424,6 +427,24 @@ export class FlowStore {
   public inspectedFlow = signal<FlowExecutionChatItem | null>(null);
   public inspectedGraphId = signal<string | null>(null);
 
+  /**
+   * Resolves the live FlowExecutionChatItem from GraphStore matching inspectedGraphId,
+   * so in-flight EpicPlan wave status updates stream reactively into the Epic Graph Viewer.
+   */
+  public inspectedLiveFlowItem = computed<FlowExecutionChatItem | null>(() => {
+    const graphId = this.inspectedGraphId();
+    if (!graphId) {
+      return null;
+    }
+    for (const node of this.graph.nodes().values()) {
+      if (node.type === 'flow_execution' && node.flowId === graphId) {
+        return node;
+      }
+    }
+    const snapshot = this.inspectedFlow();
+    return snapshot?.flowId === graphId ? snapshot : null;
+  });
+
   public inspectedSubGraphItems = computed<ChatItem[]>(() => {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -438,7 +459,7 @@ export class FlowStore {
     const lookup: CandidateDiffLookup = (candId, baseBranch) =>
       this.workbench.getCachedCandidateDiff(candId, baseBranch);
     const subItems = this.inspectedSubGraphItems();
-    const flow = this.inspectedFlow();
+    const flow = this.inspectedLiveFlowItem() || this.inspectedFlow();
     const combined =
       subItems.length > 0
         ? flow && !subItems.some((i) => i.id === flow.id)

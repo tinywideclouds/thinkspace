@@ -149,7 +149,7 @@
     </llm-space-settings-modal>
   }
 
-  <!-- Pre-flight JIT Context Review Modal Gate (Shell-scoped so it renders across both Linear & Graph views) -->
+  <!-- Pre-flight JIT Context Review Modal Gate -->
   @if (cognitive.pendingContextReview(); as contextReview) {
     <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
       <div class="w-full max-w-4xl shadow-2xl">
@@ -163,7 +163,7 @@
     </div>
   }
 
-  <!-- Expanded Recipe Overlay Modal (Escalated from Inline Timeline Accordion) -->
+  <!-- Expanded Recipe Overlay Modal -->
   @if (timelineFacade.modalRecipeInspection(); as expandedRecipe) {
     <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
       <div class="w-full max-w-4xl shadow-2xl">
@@ -177,23 +177,40 @@
     </div>
   }
 
-  <!-- Modals -->
-  @if (flow.inspectedFlow(); as flowItem) {
-    <llm-flow-inspector
-      [flowItem]="flowItem"
-      (inspectorClosed)="flow.inspectedFlow.set(null)">
-    </llm-flow-inspector>
+  <!-- Pre-Flight Epic Blueprint Review & Interactive Tuning Overlay -->
+  @if (cognitive.pendingPlanReview(); as planReview) {
+    <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl">
+      <llm-epic-graph-manager
+        class="w-full h-full block"
+        [plan]="planReview.plan"
+        [reviewPrompt]="planReview.prompt"
+        [editable]="true"
+        (planDecided)="onPlanReviewDecided($event)">
+      </llm-epic-graph-manager>
+    </div>
   }
 
-  <!-- Flow Graph Canvas Overlay Layer -->
+  <!-- Modals -->
+  @if (flow.inspectedFlow(); as flowItem) {
+    @if (!flow.inspectedGraphId()) {
+      <llm-flow-inspector
+        [flowItem]="flowItem"
+        (inspectorClosed)="flow.inspectedFlow.set(null)">
+      </llm-flow-inspector>
+    }
+  }
+
+  <!-- Flow / Epic DAG Canvas Overlay Layer -->
   @if (flow.inspectedGraphId(); as graphId) {
+    @let epicPlan = inspectedEpicPlan();
     <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl transition-opacity">
       <!-- Overlay Header -->
       <header class="h-14 border-b border-gray-200 flex items-center px-4 bg-gray-50 shrink-0 justify-between shadow-sm z-20">
         <div class="flex items-center gap-4">
           <button
-            (click)="flow.inspectedGraphId.set(null)"
-            class="flex items-center gap-2 text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors bg-white border border-gray-200 rounded-md px-3 py-1.5 shadow-sm hover:bg-gray-100"
+            type="button"
+            (click)="flow.inspectedGraphId.set(null); flow.inspectedFlow.set(null)"
+            class="flex items-center gap-2 text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors bg-white border border-gray-200 rounded-md px-3 py-1.5 shadow-sm hover:bg-gray-100 cursor-pointer"
             title="Back to Chat">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
               <path fill-rule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clip-rule="evenodd" />
@@ -202,15 +219,50 @@
           </button>
 
           <div class="flex flex-col border-l border-gray-300 pl-4">
-            <span class="text-sm font-bold text-gray-800 tracking-tight">DAG Inspection</span>
+            <span class="text-sm font-bold text-gray-800 tracking-tight">
+              {{ epicPlan ? 'Guided Epic Orchestration' : 'DAG Inspection' }}
+            </span>
             <span class="text-xs text-gray-500 font-mono">{{ graphId }}</span>
           </div>
         </div>
+
+        @if (epicPlan) {
+          <div class="flex items-center bg-gray-200/80 p-1 rounded-lg">
+            <button
+              type="button"
+              (click)="dagOverlayTab.set('epic_plan')"
+              class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
+              [ngClass]="dagOverlayTab() === 'epic_plan'
+                ? 'bg-white text-indigo-700 shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'">
+              🗺️ Wave Plan (LR)
+            </button>
+            <button
+              type="button"
+              (click)="dagOverlayTab.set('execution_trace')"
+              class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
+              [ngClass]="dagOverlayTab() === 'execution_trace'
+                ? 'bg-white text-blue-700 shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'">
+              🕸️ Execution Trace (TB)
+            </button>
+          </div>
+        }
       </header>
 
       <!-- The Graph Viewport -->
       <div class="flex-grow overflow-hidden relative bg-gray-100 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
-        <llm-flow-graph-manager [flowId]="graphId"></llm-flow-graph-manager>
+        @if (epicPlan && dagOverlayTab() === 'epic_plan') {
+          <llm-epic-graph-manager
+            [plan]="epicPlan"
+            [editable]="false"
+            [flowId]="graphId"
+            [fileChanges]="flow.inspectedFileChanges()"
+            (openExecutionTrace)="switchToExecutionTrace($event)">
+          </llm-epic-graph-manager>
+        } @else {
+          <llm-flow-graph-manager [flowId]="graphId"></llm-flow-graph-manager>
+        }
       </div>
     </div>
   }

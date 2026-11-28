@@ -14,6 +14,7 @@ const graph = {
   scenarios: {},
   files: {},
   subgraphs: {},
+  epics: {},
 };
 
 // 1. Parse JSONL Shards
@@ -85,9 +86,9 @@ if (fs.existsSync(scenariosDir)) {
 
 // 4. Parse Full Mock Files (top-level flat refs + <ref>/<path> subdirectories)
 function collectMockFiles(baseDir, relPrefix = '') {
-  const entries = fs.readdirSync(baseDir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  const entries = fs
+    .readdirSync(baseDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const fullPath = path.join(baseDir, entry.name);
     const slashRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -137,9 +138,68 @@ if (fs.existsSync(subgraphsDir)) {
   }
 }
 
+// 6. Parse Epic Blueprints (data/epics/**/*.json -> Protobuf camelCase EpicGraphPlan JSON)
+function normalizeEpicPlanJson(raw) {
+  const packages = Array.isArray(raw.packages)
+    ? raw.packages.map((pkg) => ({
+        id: pkg.id || '',
+        title: pkg.title || '',
+        instruction: pkg.instruction || '',
+        dependsOn: pkg.dependsOn ?? pkg.depends_on ?? [],
+        targetFiles: pkg.targetFiles ?? pkg.target_files ?? [],
+        agentCount: pkg.agentCount ?? pkg.agent_count ?? 1,
+        requireGate: Boolean(pkg.requireGate ?? pkg.require_gate),
+        riskReason: pkg.riskReason ?? pkg.risk_reason ?? '',
+        status: pkg.status || 'pending',
+        candidateId: pkg.candidateId ?? pkg.candidate_id ?? '',
+        leafNodeId: pkg.leafNodeId ?? pkg.leaf_node_id ?? '',
+        failureTrace: pkg.failureTrace ?? pkg.failure_trace ?? '',
+        recoveryGuidance: pkg.recoveryGuidance ?? pkg.recovery_guidance ?? '',
+        attempt: pkg.attempt ?? 0,
+      }))
+    : [];
+
+  return {
+    goal: raw.goal || '',
+    invariants: raw.invariants || '',
+    packages,
+  };
+}
+
+function collectEpicPlans(baseDir, relPrefix = '') {
+  const entries = fs
+    .readdirSync(baseDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const fullPath = path.join(baseDir, entry.name);
+    const slashRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      collectEpicPlans(fullPath, slashRel);
+    } else if (entry.name.endsWith('.json')) {
+      try {
+        const rawPlan = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+        const normalized = normalizeEpicPlanJson(rawPlan);
+        const fullKey = slashRel.replace(/\.json$/, '');
+        const shortKey = entry.name.replace(/\.json$/, '');
+        graph.epics[fullKey] = normalized;
+        if (!graph.epics[shortKey]) {
+          graph.epics[shortKey] = normalized;
+        }
+      } catch (e) {
+        console.error(`Error parsing epic plan ${slashRel}:`, e);
+      }
+    }
+  }
+}
+
+const epicsDir = path.join(DATA_DIR, 'epics');
+if (fs.existsSync(epicsDir)) {
+  collectEpicPlans(epicsDir);
+}
+
 fs.mkdirSync(path.dirname(OUTPUT_FILE), { recursive: true });
 fs.writeFileSync(OUTPUT_FILE, JSON.stringify(graph, null, 2));
 
 console.log(
-  `✅ Generated mock graph with ${graph.events.length} events, ${Object.keys(graph.digests).length} digests, ${Object.keys(graph.scenarios).length} scenarios, ${Object.keys(graph.files).length} full files, and ${Object.keys(graph.subgraphs).length} subgraphs.`
+  `✅ Generated mock graph with ${graph.events.length} events, ${Object.keys(graph.digests).length} digests, ${Object.keys(graph.scenarios).length} scenarios, ${Object.keys(graph.files).length} full files, ${Object.keys(graph.subgraphs).length} subgraphs, and ${Object.keys(graph.epics).length} epic blueprints.`
 );

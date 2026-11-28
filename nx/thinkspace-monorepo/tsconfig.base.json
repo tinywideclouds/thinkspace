@@ -43,7 +43,8 @@
       "@org/core-file-utils": ["./libs/core/file-utils/src/index.ts"],
       "@org/llm-ui-node-inspector": [
         "./libs/llm/ui/node-inspector/src/index.ts"
-      ]
+      ],
+      "@org/llm-ui-epic-graph": ["./libs/llm/ui/epic-graph/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

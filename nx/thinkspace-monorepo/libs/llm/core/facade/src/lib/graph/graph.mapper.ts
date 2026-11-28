@@ -1,11 +1,14 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  EpicGraphPlan as ProtoEpicGraphPlan,
+  EpicGraphPlanSchema,
   FileChangeSummary as ProtoFileChangeSummary,
   FlowStatus,
   GraphEvent as ProtoGraphEvent,
   MessageType,
   SyncHistory,
   SyncSubGraph,
+  WorkPackageSchema,
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
@@ -13,9 +16,11 @@ import { summarizeTraceOrInstruction } from '../trace';
 import {
   AttentionFocus,
   DigestMeta,
+  EpicGraphPlan,
   FileChangeSummary,
   GraphEvent,
   ProjectionCoordinate,
+  WorkPackage,
 } from './graph.models';
 
 export function mapFileChangeSummaries(
@@ -31,6 +36,66 @@ export function mapFileChangeSummaries(
     additions: f.additions ?? 0,
     deletions: f.deletions ?? 0,
   }));
+}
+
+export function mapEpicPlanFromProto(
+  proto: ProtoEpicGraphPlan | undefined
+): EpicGraphPlan | undefined {
+  if (!proto) {
+    return undefined;
+  }
+  const packages: WorkPackage[] = (proto.packages || []).map((wp) => ({
+    id: wp.id || '',
+    title: wp.title || '',
+    instruction: wp.instruction || '',
+    dependsOn: wp.dependsOn ? [...wp.dependsOn] : [],
+    targetFiles: wp.targetFiles ? [...wp.targetFiles] : [],
+    agentCount: wp.agentCount && wp.agentCount > 0 ? wp.agentCount : 1,
+    requireGate: Boolean(wp.requireGate),
+    riskReason: wp.riskReason || undefined,
+    status: wp.status || 'pending',
+    candidateId: wp.candidateId || undefined,
+    leafNodeId: wp.leafNodeId || undefined,
+    failureTrace: wp.failureTrace || undefined,
+    recoveryGuidance: wp.recoveryGuidance || undefined,
+    attempt: wp.attempt ?? 0,
+  }));
+
+  return {
+    goal: proto.goal || '',
+    invariants: proto.invariants || '',
+    packages,
+  };
+}
+
+export function mapEpicPlanToProto(
+  plan: EpicGraphPlan | undefined
+): ProtoEpicGraphPlan | undefined {
+  if (!plan) {
+    return undefined;
+  }
+  return create(EpicGraphPlanSchema, {
+    goal: plan.goal || '',
+    invariants: plan.invariants || '',
+    packages: (plan.packages || []).map((wp) =>
+      create(WorkPackageSchema, {
+        id: wp.id,
+        title: wp.title,
+        instruction: wp.instruction,
+        dependsOn: wp.dependsOn ? [...wp.dependsOn] : [],
+        targetFiles: wp.targetFiles ? [...wp.targetFiles] : [],
+        agentCount: wp.agentCount > 0 ? wp.agentCount : 1,
+        requireGate: Boolean(wp.requireGate),
+        riskReason: wp.riskReason || '',
+        status: wp.status || 'pending',
+        candidateId: wp.candidateId || '',
+        leafNodeId: wp.leafNodeId || '',
+        failureTrace: wp.failureTrace || '',
+        recoveryGuidance: wp.recoveryGuidance || '',
+        attempt: wp.attempt ?? 0,
+      })
+    ),
+  });
 }
 
 function mapFlowStatus(status: FlowStatus): 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' {
@@ -196,6 +261,7 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
           targetRef: a.targetRef || undefined,
           files: mapFileChangeSummaries(a.files),
         })),
+        epicPlan: mapEpicPlanFromProto(protoEvent.payload.value.epicPlan),
       };
 
     default:

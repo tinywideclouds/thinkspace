@@ -59,6 +59,7 @@ describe('CognitiveStore', () => {
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
+    expect(store.pendingPlanReview()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
   });
 
@@ -82,6 +83,10 @@ describe('CognitiveStore', () => {
       remainingSeconds: 300,
       paused: false,
     });
+    store.pendingPlanReview.set({
+      prompt: 'Review Epic Plan',
+      plan: { goal: 'Refactor', invariants: '', packages: [] },
+    });
 
     expect(store.pendingReviewBranch()).toBe('candidate/123');
 
@@ -93,6 +98,7 @@ describe('CognitiveStore', () => {
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingTransition()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
+    expect(store.pendingPlanReview()).toBeNull();
   });
 
   it('should clear all session state on clearSession()', () => {

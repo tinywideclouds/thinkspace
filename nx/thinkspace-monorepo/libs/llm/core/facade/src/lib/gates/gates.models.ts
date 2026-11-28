@@ -1,4 +1,4 @@
-import { AttentionFocus, FileChangeSummary } from '../graph/graph.models';
+import { AttentionFocus, EpicGraphPlan, FileChangeSummary } from '../graph/graph.models';
 
 export enum ContextStage {
   UNSPECIFIED = 0,
@@ -65,4 +65,9 @@ export interface PhaseGateState {
   autoContinueAt: Temporal.Instant | null;
   remainingSeconds: number;
   paused: boolean;
+}
+
+export interface PlanReviewRequest {
+  plan: EpicGraphPlan;
+  prompt: string;
 }

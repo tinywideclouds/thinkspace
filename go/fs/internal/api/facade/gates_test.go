@@ -111,4 +111,64 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 	if err != nil || !pauseIn.PausePhaseGate.Paused {
 		t.Errorf("unexpected PausePhaseGate: %+v (err=%v)", pauseIn, err)
 	}
+
+	// 6. Epic Plan Review Gate (Outbound RequestPlanReview + Inbound PlanReviewDecision with TunedPlan)
+	leafUUID := uuid.NewV7()
+	samplePlan := &flows.EpicGraphPlan{
+		Goal:       "Decouple model intentions",
+		Invariants: "Keep wire strings in YAML.",
+		Packages: []flows.WorkPackage{
+			{
+				ID:          "wp-role-specs",
+				Title:       "Role Specs",
+				Instruction: "Add ModelSpec",
+				TargetFiles: []string{"internal/thinkstate/config.go"},
+				AgentCount:  1,
+				RequireGate: true,
+				Status:      flows.WorkPackagePending,
+				LeafNodeID:  leafUUID,
+			},
+		},
+	}
+
+	planRevBytes, err := facade.MarshalRequestPlanReview(samplePlan, "Review blueprint")
+	if err != nil {
+		t.Fatalf("MarshalRequestPlanReview failed: %v", err)
+	}
+	if !strings.Contains(string(planRevBytes), "requestPlanReview") || !strings.Contains(string(planRevBytes), "wp-role-specs") {
+		t.Errorf("unexpected RequestPlanReview JSON: %s", string(planRevBytes))
+	}
+
+	planDecisionJSON := `{
+		"planReviewDecision": {
+			"approved": true,
+			"reason": "Bumped agentCount to 2",
+			"tunedPlan": {
+				"goal": "Decouple model intentions",
+				"invariants": "Keep wire strings in YAML.",
+				"packages": [
+					{
+						"id": "wp-role-specs",
+						"title": "Role Specs",
+						"instruction": "Add ModelSpec and tests",
+						"targetFiles": ["internal/thinkstate/config.go", "internal/thinkstate/config_test.go"],
+						"agentCount": 2,
+						"requireGate": false,
+						"leafNodeId": "` + leafUUID.String() + `"
+					}
+				]
+			}
+		}
+	}`
+	planIn, err := facade.UnmarshalInbound([]byte(planDecisionJSON))
+	if err != nil || planIn.Type != "plan_review_decision" || planIn.PlanReviewDecision == nil {
+		t.Fatalf("unexpected PlanReviewDecision inbound: %+v (err=%v)", planIn, err)
+	}
+	if !planIn.PlanReviewDecision.Approved || planIn.PlanReviewDecision.Reason != "Bumped agentCount to 2" {
+		t.Errorf("unexpected PlanReviewDecision metadata: %+v", planIn.PlanReviewDecision)
+	}
+	tuned := planIn.PlanReviewDecision.TunedPlan
+	if tuned == nil || len(tuned.Packages) != 1 || tuned.Packages[0].AgentCount != 2 || tuned.Packages[0].RequireGate || tuned.Packages[0].LeafNodeID != leafUUID {
+		t.Errorf("unexpected decoded TunedPlan: %+v", tuned)
+	}
 }

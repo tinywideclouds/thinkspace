@@ -19,7 +19,7 @@ import {
 } from './graph.mapper';
 
 describe('graph.mapper', () => {
-  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents', () => {
+  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents (including epicPlan)', () => {
     const promptProto = create(GraphEventSchema, {
       id: 'ev-1',
       timestamp: '2026-10-23T12:00:00Z',
@@ -86,7 +86,7 @@ describe('graph.mapper', () => {
       payload: {
         case: 'flowExecution',
         value: {
-          flowId: 'flow-123',
+          flowId: 'epic-123',
           taskId: 'task-1',
           task: 'Refactor API',
           status: FlowStatus.RUNNING,
@@ -99,6 +99,21 @@ describe('graph.mapper', () => {
               files: [{ path: 'src/server.go', status: 'modified', additions: 4, deletions: 2 }],
             },
           ],
+          epicPlan: {
+            goal: 'Refactor API in waves',
+            invariants: 'Keep handlers pure',
+            packages: [
+              {
+                id: 'wp-1',
+                title: 'Core contracts',
+                instruction: 'Define interfaces',
+                targetFiles: ['src/contracts.go'],
+                agentCount: 1,
+                requireGate: true,
+                status: 'completed',
+              },
+            ],
+          },
         },
       },
     });
@@ -107,6 +122,9 @@ describe('graph.mapper', () => {
     if (flowMapped?.type === 'flow_execution') {
       expect(flowMapped.status).toBe('RUNNING');
       expect(flowMapped.agents[0].files[0].path).toBe('src/server.go');
+      expect(flowMapped.epicPlan?.goal).toBe('Refactor API in waves');
+      expect(flowMapped.epicPlan?.packages[0].id).toBe('wp-1');
+      expect(flowMapped.epicPlan?.packages[0].requireGate).toBe(true);
     }
   });
 

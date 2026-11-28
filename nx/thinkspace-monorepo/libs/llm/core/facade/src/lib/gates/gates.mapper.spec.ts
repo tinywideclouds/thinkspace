@@ -6,17 +6,20 @@ import {
   PhaseGateAction as ProtoPhaseGateAction,
   PreviewContextSchema,
   RequestPhaseGateSchema,
+  RequestPlanReviewSchema,
   RequestReviewSchema,
 } from '@org/llm-core-protos';
 import {
   buildApproveContextEvent,
   buildPausePhaseGateEvent,
   buildPhaseGateDecisionEvent,
+  buildPlanReviewDecisionEvent,
   buildReviewDecisionEvent,
   buildSelectStrategyEvent,
   buildTransitionDecisionEvent,
   mapPreviewContext,
   mapRequestPhaseGate,
+  mapRequestPlanReview,
   mapRequestReview,
 } from './gates.mapper';
 import { ContextStage, DelegationStrategy, PhaseGateAction } from './gates.models';
@@ -106,6 +109,44 @@ describe('gates.mapper', () => {
     );
     expect(paused.autoContinueAt).toBeNull();
     expect(paused.paused).toBe(true);
+  });
+
+  it('should map RequestPlanReview and build PlanReviewDecision with tuned EpicGraphPlan', () => {
+    const mapped = mapRequestPlanReview(
+      create(RequestPlanReviewSchema, {
+        prompt: 'Review blueprint',
+        plan: {
+          goal: 'Decouple models',
+          invariants: 'Pure domain',
+          packages: [
+            {
+              id: 'wp-1',
+              title: 'Core specs',
+              instruction: 'Add ModelSpec',
+              dependsOn: [],
+              targetFiles: ['internal/thinkstate/config.go'],
+              agentCount: 1,
+              requireGate: true,
+              status: 'pending',
+            },
+          ],
+        },
+      })
+    );
+    expect(mapped.plan.goal).toBe('Decouple models');
+    expect(mapped.plan.packages[0].requireGate).toBe(true);
+
+    const tunedPlan = {
+      ...mapped.plan,
+      packages: [{ ...mapped.plan.packages[0], agentCount: 2 }],
+    };
+    const outbound = buildPlanReviewDecisionEvent(true, tunedPlan, 'Use 2 agents');
+    expect(outbound.payload.case).toBe('planReviewDecision');
+    if (outbound.payload.case === 'planReviewDecision') {
+      expect(outbound.payload.value.approved).toBe(true);
+      expect(outbound.payload.value.reason).toBe('Use 2 agents');
+      expect(outbound.payload.value.tunedPlan?.packages[0].agentCount).toBe(2);
+    }
   });
 
   it('should build outbound gate decision WSEvents', () => {

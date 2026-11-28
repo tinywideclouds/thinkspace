@@ -65,7 +65,7 @@ describe('LlmFacade (WSEvent Router)', () => {
       expect(telEv?.type).toBe('telemetry_event');
     });
 
-    it('should route gate payloads (strategy, review, transition, phaseGate, previewContext)', () => {
+    it('should route gate payloads (strategy, review, transition, phaseGate, planReview, previewContext)', () => {
       expect(
         LlmFacade.toDomain(
           create(WSEventSchema, {
@@ -110,6 +110,20 @@ describe('LlmFacade (WSEvent Router)', () => {
           })
         )?.type
       ).toBe('request_phase_gate');
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'requestPlanReview',
+              value: {
+                prompt: 'Review blueprint',
+                plan: { goal: 'Epic goal', invariants: 'Pure', packages: [] },
+              },
+            },
+          })
+        )?.type
+      ).toBe('request_plan_review');
 
       expect(
         LlmFacade.toDomain(
@@ -191,6 +205,10 @@ describe('LlmFacade (WSEvent Router)', () => {
       }
 
       expect(LlmFacade.createPausePhaseGate(true).payload.case).toBe('pausePhaseGate');
+      expect(
+        LlmFacade.createPlanReviewDecision(true, { goal: 'G', invariants: '', packages: [] })
+          .payload.case
+      ).toBe('planReviewDecision');
       expect(LlmFacade.createReviewDecision('candidate/1', true).payload.case).toBe('reviewDecision');
       expect(LlmFacade.createApproveContext(true).payload.case).toBe('approveContext');
       expect(LlmFacade.createTransitionDecision(true).payload.case).toBe('transitionDecision');

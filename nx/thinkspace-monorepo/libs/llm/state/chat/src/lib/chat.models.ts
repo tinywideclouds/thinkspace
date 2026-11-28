@@ -3,6 +3,7 @@ import {
   AgentRecord,
   CandidateResolutionStatus,
   CandidateVerificationStatus,
+  EpicGraphPlan,
   FileChangeSummary,
 } from '@org/llm-core-facade';
 
@@ -39,6 +40,7 @@ export interface FlowExecutionChatItem extends BaseChatItem {
   status: 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | string;
   error: string;
   agents: AgentRecord[];
+  epicPlan?: EpicGraphPlan;
 }
 
 export interface FileDeltaChatItem extends BaseChatItem {

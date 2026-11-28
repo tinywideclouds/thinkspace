@@ -1,0 +1,96 @@
+<llm-graph-canvas
+  class="w-full h-full block bg-gray-50"
+  (pointerdown)="userViewportMoved.emit()"
+  (wheel)="userViewportMoved.emit()">
+
+  <!-- Kahn Wave Swimlane Backdrops -->
+  <llm-wave-lanes [lanes]="layout().lanes"></llm-wave-lanes>
+
+  <!-- Dependency Edges (Dashed during Blueprint Review, Solid during Execution) -->
+  <llm-dag-edges
+    [edges]="layout().edges"
+    [dashed]="editable()"
+    [edgeStroke]="editable() ? '#94a3b8' : '#cbd5e1'">
+  </llm-dag-edges>
+
+  <!-- WorkPackage Cards -->
+  <div class="absolute top-0 left-0 w-full h-full z-10">
+    @for (node of layout().nodes; track node.id) {
+      @let pkg = node.data;
+      @let isSelected = selectedPackageId() === pkg.id;
+      @let st = getStatusStyle(pkg.status);
+      <button
+        type="button"
+        class="absolute w-[292px] min-h-[140px] rounded-xl shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2"
+        [ngClass]="isSelected
+          ? 'border-2 border-indigo-600 ring-2 ring-indigo-300 bg-white shadow-md'
+          : st.cardBorderClass + ' hover:shadow-md'"
+        [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
+        [llmGraphNode]="pkg"
+        (nodeSelect)="packageClicked.emit($event)">
+
+        <!-- Top Metadata Row -->
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100 truncate">
+            {{ pkg.id }}
+          </span>
+
+          <div class="flex items-center gap-1 shrink-0">
+            @if (pkg.attempt > 1) {
+              <span class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                v{{ pkg.attempt }}
+              </span>
+            }
+            <span
+              class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border"
+              [ngClass]="st.pillClass">
+              {{ st.label }}
+            </span>
+          </div>
+        </div>
+
+        <!-- Package Title & Instruction Preview -->
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-gray-900 truncate" [title]="pkg.title || pkg.id">
+            {{ pkg.title || pkg.id }}
+          </div>
+          <p class="text-[11px] text-gray-600 line-clamp-2 m-0 mt-0.5 leading-snug">
+            {{ pkg.instruction }}
+          </p>
+        </div>
+
+        <!-- Bottom Capability & Constraint Badges -->
+        <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-gray-100">
+          <div class="flex flex-wrap items-center gap-1">
+            @if (pkg.agentCount > 1) {
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                ⚔️ {{ pkg.agentCount }} agents
+              </span>
+            }
+            @if (pkg.requireGate) {
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                🔒 Gate
+              </span>
+            }
+            @if (hasFileOverlap(pkg.id)) {
+              <span
+                class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200"
+                title="Shares target file with an independent package (auto-serialized into separate wave)">
+                ⚠️ Shared file
+              </span>
+            }
+            @if (pkg.recoveryGuidance) {
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                💬 Guided
+              </span>
+            }
+          </div>
+
+          <span class="text-[10px] font-mono text-gray-500 shrink-0">
+            {{ pkg.targetFiles.length }} {{ pkg.targetFiles.length === 1 ? 'file' : 'files' }}
+          </span>
+        </div>
+      </button>
+    }
+  </div>
+</llm-graph-canvas>

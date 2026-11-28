@@ -39,6 +39,21 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 				},
 			},
 		},
+		EpicPlan: &flows.EpicGraphPlan{
+			Goal:       "Auth Epic",
+			Invariants: "Pure interfaces",
+			Packages: []flows.WorkPackage{
+				{
+					ID:          "wp-1",
+					Title:       "Auth handler",
+					Instruction: "Implement auth",
+					TargetFiles: []string{"src/auth.go"},
+					AgentCount:  1,
+					Status:      flows.WorkPackageCompleted,
+					CandidateID: "c-123",
+				},
+			},
+		},
 	}
 	stateBytes, _ := json.Marshal(state)
 
@@ -99,6 +114,12 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 	}
 	if flowEv.FlowExecution.Agents[0].StateDelta != "" || len(flowEv.FlowExecution.Agents[0].Files) != 1 {
 		t.Errorf("expected raw StateDelta stripped and Files retained, got %+v", flowEv.FlowExecution.Agents[0])
+	}
+	if flowEv.FlowExecution.EpicPlan == nil ||
+		flowEv.FlowExecution.EpicPlan.Goal != "Auth Epic" ||
+		len(flowEv.FlowExecution.EpicPlan.Packages) != 1 ||
+		flowEv.FlowExecution.EpicPlan.Packages[0].Status != "completed" {
+		t.Errorf("expected EpicPlan projected onto FlowExecution, got %+v", flowEv.FlowExecution.EpicPlan)
 	}
 
 	if fd, ok := pbEvents[3].Payload.(*pb.GraphEvent_FileDelta); !ok || fd.FileDelta.Path != "internal/auth/handler.go" || fd.FileDelta.ParentId != parentID.String() {

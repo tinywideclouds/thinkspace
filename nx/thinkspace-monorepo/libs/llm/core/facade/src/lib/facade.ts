@@ -4,22 +4,26 @@ import {
   DelegationStrategy,
   PhaseGateAction,
   PhaseGateState,
+  PlanReviewRequest,
   PreviewContext,
 } from './gates/gates.models';
 import {
   buildApproveContextEvent,
   buildPausePhaseGateEvent,
   buildPhaseGateDecisionEvent,
+  buildPlanReviewDecisionEvent,
   buildReviewDecisionEvent,
   buildSelectStrategyEvent,
   buildTransitionDecisionEvent,
   mapPreviewContext,
   mapRequestPhaseGate,
+  mapRequestPlanReview,
   mapRequestReview,
 } from './gates/gates.mapper';
 import {
   AttentionFocus,
   DigestMeta,
+  EpicGraphPlan,
   GraphEvent,
   ProjectionCoordinate,
 } from './graph/graph.models';
@@ -51,6 +55,7 @@ export type AppEvent =
     }
   | { type: 'request_transition'; targetThinkState: string; reasoning: string }
   | { type: 'request_phase_gate'; gate: PhaseGateState }
+  | { type: 'request_plan_review'; review: PlanReviewRequest }
   | { type: 'available_spaces'; spaces: SpaceInfo[] }
   | {
       type: 'sync_history';
@@ -100,6 +105,12 @@ export class LlmFacade {
         return {
           type: 'request_phase_gate',
           gate: mapRequestPhaseGate(protocolBufferEvent.payload.value),
+        };
+
+      case 'requestPlanReview':
+        return {
+          type: 'request_plan_review',
+          review: mapRequestPlanReview(protocolBufferEvent.payload.value),
         };
 
       case 'availableSpaces':
@@ -198,6 +209,14 @@ export class LlmFacade {
 
   static createPausePhaseGate(paused: boolean): WSEvent {
     return buildPausePhaseGateEvent(paused);
+  }
+
+  static createPlanReviewDecision(
+    approved: boolean,
+    tunedPlan?: EpicGraphPlan,
+    reason = ''
+  ): WSEvent {
+    return buildPlanReviewDecisionEvent(approved, tunedPlan, reason);
   }
 
   static createForkChat(spaceId: string, chatId: string, targetEventId: string): WSEvent {

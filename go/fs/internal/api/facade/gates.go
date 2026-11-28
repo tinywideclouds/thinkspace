@@ -10,6 +10,115 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 )
 
+func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
+	if plan == nil {
+		return nil
+	}
+	pkgs := make([]*pb.WorkPackage, 0, len(plan.Packages))
+	for _, wp := range plan.Packages {
+		leafID := ""
+		if wp.LeafNodeID != uuid.Nil() {
+			leafID = wp.LeafNodeID.String()
+		}
+		agentCount := wp.AgentCount
+		if agentCount < 1 {
+			agentCount = 1
+		}
+		status := string(wp.Status)
+		if status == "" {
+			status = string(flows.WorkPackagePending)
+		}
+		pkgs = append(pkgs, &pb.WorkPackage{
+			Id:               wp.ID,
+			Title:            wp.Title,
+			Instruction:      wp.Instruction,
+			DependsOn:        append([]string(nil), wp.DependsOn...),
+			TargetFiles:      append([]string(nil), wp.TargetFiles...),
+			AgentCount:       int32(agentCount),
+			RequireGate:      wp.RequireGate,
+			RiskReason:       wp.RiskReason,
+			Status:           status,
+			CandidateId:      wp.CandidateID,
+			LeafNodeId:       leafID,
+			FailureTrace:     wp.FailureTrace,
+			RecoveryGuidance: wp.RecoveryGuidance,
+			Attempt:          int32(wp.Attempt),
+		})
+	}
+	return &pb.EpicGraphPlan{
+		Goal:       plan.Goal,
+		Invariants: plan.Invariants,
+		Packages:   pkgs,
+	}
+}
+
+func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
+	if pbPlan == nil {
+		return nil
+	}
+	pkgs := make([]flows.WorkPackage, 0, len(pbPlan.Packages))
+	for _, p := range pbPlan.Packages {
+		var leafID uuid.UUID
+		if p.LeafNodeId != "" {
+			if parsed, err := uuid.Parse(p.LeafNodeId); err == nil {
+				leafID = parsed
+			}
+		}
+		agentCount := int(p.AgentCount)
+		if agentCount < 1 {
+			agentCount = 1
+		}
+		status := flows.WorkPackageStatus(p.Status)
+		if status == "" {
+			status = flows.WorkPackagePending
+		}
+		pkgs = append(pkgs, flows.WorkPackage{
+			ID:               p.Id,
+			Title:            p.Title,
+			Instruction:      p.Instruction,
+			DependsOn:        append([]string(nil), p.DependsOn...),
+			TargetFiles:      append([]string(nil), p.TargetFiles...),
+			AgentCount:       agentCount,
+			RequireGate:      p.RequireGate,
+			RiskReason:       p.RiskReason,
+			Status:           status,
+			CandidateID:      p.CandidateId,
+			LeafNodeID:       leafID,
+			FailureTrace:     p.FailureTrace,
+			RecoveryGuidance: p.RecoveryGuidance,
+			Attempt:          int(p.Attempt),
+		})
+	}
+	return &flows.EpicGraphPlan{
+		Goal:       pbPlan.Goal,
+		Invariants: pbPlan.Invariants,
+		Packages:   pkgs,
+	}
+}
+
+func MarshalRequestPlanReview(plan *flows.EpicGraphPlan, prompt string) ([]byte, error) {
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_RequestPlanReview{
+			RequestPlanReview: &pb.RequestPlanReview{
+				Plan:   MapEpicPlanToProto(plan),
+				Prompt: prompt,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func unmarshalPlanReviewDecision(p *pb.PlanReviewDecision) *InboundEvent {
+	return &InboundEvent{
+		Type: "plan_review_decision",
+		PlanReviewDecision: &PlanReviewDecision{
+			Approved:  p.Approved,
+			TunedPlan: MapEpicPlanFromProto(p.TunedPlan),
+			Reason:    p.Reason,
+		},
+	}
+}
+
 func MarshalRequestStrategy() ([]byte, error) {
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_RequestStrategy{

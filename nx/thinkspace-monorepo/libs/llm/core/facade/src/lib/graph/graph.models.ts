@@ -89,6 +89,38 @@ export interface AgentRecord {
   files: FileChangeSummary[];
 }
 
+export type WorkPackageStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'blocked'
+  | 'skipped'
+  | string;
+
+export interface WorkPackage {
+  id: string;
+  title: string;
+  instruction: string;
+  dependsOn: string[];
+  targetFiles: string[];
+  agentCount: number;
+  requireGate: boolean;
+  riskReason?: string;
+  status: WorkPackageStatus;
+  candidateId?: string;
+  leafNodeId?: string;
+  failureTrace?: string;
+  recoveryGuidance?: string;
+  attempt: number;
+}
+
+export interface EpicGraphPlan {
+  goal: string;
+  invariants: string;
+  packages: WorkPackage[];
+}
+
 export interface FlowExecutionGraphEvent extends BaseGraphEvent {
   type: 'flow_execution';
   content: string;
@@ -98,6 +130,7 @@ export interface FlowExecutionGraphEvent extends BaseGraphEvent {
   status: 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
   error: string;
   agents: AgentRecord[];
+  epicPlan?: EpicGraphPlan;
 }
 
 export type GraphEvent =

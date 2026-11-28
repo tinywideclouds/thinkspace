@@ -141,13 +141,14 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 
 			ev.Payload = &pb.GraphEvent_FlowExecution{
 				FlowExecution: &pb.FlowExecution{
-					FlowId:  config.FlowID,
-					TaskId:  config.TaskID,
-					Task:    config.TaskPrompt,
-					Status:  mapFlowStatus(state.Status),
-					Summary: state.Summary,
-					Error:   state.Error,
-					Agents:  agents,
+					FlowId:   config.FlowID,
+					TaskId:   config.TaskID,
+					Task:     config.TaskPrompt,
+					Status:   mapFlowStatus(state.Status),
+					Summary:  state.Summary,
+					Error:    state.Error,
+					Agents:   agents,
+					EpicPlan: MapEpicPlanToProto(state.EpicPlan),
 				},
 			}
 		default:

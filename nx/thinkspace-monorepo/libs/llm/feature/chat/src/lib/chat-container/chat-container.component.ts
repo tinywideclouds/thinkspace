@@ -1,6 +1,6 @@
-import { Component, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { SpaceSettings } from '@org/llm-core-facade';
+import { EpicGraphPlan, SpaceSettings } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
   FlowStore,
@@ -20,6 +20,12 @@ import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
 import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
+import {
+  EpicGraphManagerComponent,
+  EpicPlanDecisionEvent,
+} from '@org/llm-ui-epic-graph';
+
+export type DagOverlayTab = 'epic_plan' | 'execution_trace';
 
 @Component({
   selector: 'llm-chat-container',
@@ -37,6 +43,7 @@ import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
     FocusHudComponent,
     DeskComponent,
     FlowGraphManagerComponent,
+    EpicGraphManagerComponent,
   ],
   templateUrl: './chat-container.component.html',
   styleUrl: './chat-container.component.scss',
@@ -52,6 +59,12 @@ export class ChatContainerComponent {
   public timelineFacade = inject(TimelineFacade);
 
   public isSettingsOpen = signal<boolean>(false);
+  public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
+
+  public inspectedEpicPlan = computed<EpicGraphPlan | null>(() => {
+    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    return liveItem?.epicPlan ?? null;
+  });
 
   constructor() {
     effect(() => {
@@ -62,6 +75,17 @@ export class ChatContainerComponent {
       untracked(() => {
         void this.workspaceState.loadSpaceSettings(spaceId);
         void this.workspaceState.loadShortcuts({ spaceId, chatId });
+      });
+    });
+
+    // Default to Wave Plan tab whenever an Epic graph is opened, or Execution Trace for standard FanOut flows
+    effect(() => {
+      const graphId = this.flow.inspectedGraphId();
+      const hasPlan = this.inspectedEpicPlan() !== null;
+      if (!graphId) return;
+
+      untracked(() => {
+        this.dagOverlayTab.set(hasPlan ? 'epic_plan' : 'execution_trace');
       });
     });
   }
@@ -95,5 +119,17 @@ export class ChatContainerComponent {
   public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
     await this.workspaceState.updateSpaceSettings(settings);
     this.isSettingsOpen.set(false);
+  }
+
+  public onPlanReviewDecided(event: EpicPlanDecisionEvent): void {
+    this.connection.submitPlanReviewDecision({
+      approved: event.approved,
+      tunedPlan: event.tunedPlan,
+      reason: event.reason,
+    });
+  }
+
+  public switchToExecutionTrace(_flowId?: string): void {
+    this.dagOverlayTab.set('execution_trace');
   }
 }

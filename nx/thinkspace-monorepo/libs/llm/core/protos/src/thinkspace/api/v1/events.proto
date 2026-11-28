@@ -96,6 +96,29 @@ message CandidateResolution {
   repeated FileChangeSummary files = 9;
 }
 
+message WorkPackage {
+  string id = 1;
+  string title = 2;
+  string instruction = 3;
+  repeated string depends_on = 4;
+  repeated string target_files = 5;
+  int32 agent_count = 6;
+  bool require_gate = 7;
+  string risk_reason = 8;
+  string status = 9;
+  string candidate_id = 10;
+  string leaf_node_id = 11;
+  string failure_trace = 12;
+  string recovery_guidance = 13;
+  int32 attempt = 14;
+}
+
+message EpicGraphPlan {
+  string goal = 1;
+  string invariants = 2;
+  repeated WorkPackage packages = 3;
+}
+
 message FlowExecution {
   string flow_id = 1;
   string task_id = 2;
@@ -104,6 +127,7 @@ message FlowExecution {
   string summary = 5;
   string error = 6;
   repeated AgentRecord agents = 7;
+  EpicGraphPlan epic_plan = 8;
 }
 
 message AgentRecord {
@@ -283,6 +307,11 @@ message RequestPhaseGate {
   bool paused = 10;
 }
 
+message RequestPlanReview {
+  EpicGraphPlan plan = 1;
+  string prompt = 2;
+}
+
 message AvailableSpaces {
   repeated SpaceInfo spaces = 1;
 }
@@ -410,6 +439,12 @@ message PausePhaseGate {
   bool paused = 1;
 }
 
+message PlanReviewDecision {
+  bool approved = 1;
+  EpicGraphPlan tuned_plan = 2;
+  string reason = 3;
+}
+
 message ForkChat {
   string space_id = 1;
   string chat_id = 2;
@@ -477,6 +512,7 @@ message WSEvent {
     RequestReview request_review = 9;
     RequestTransition request_transition = 20;
     RequestPhaseGate request_phase_gate = 29;
+    RequestPlanReview request_plan_review = 32;
 
     AvailableSpaces available_spaces = 10;
     SyncHistory sync_history = 15;
@@ -492,6 +528,7 @@ message WSEvent {
     TransitionDecision transition_decision = 21;
     PhaseGateDecision phase_gate_decision = 30;
     PausePhaseGate pause_phase_gate = 31;
+    PlanReviewDecision plan_review_decision = 33;
     LoadHistory load_history = 22;
     LoadSubGraph load_sub_graph = 28;
 

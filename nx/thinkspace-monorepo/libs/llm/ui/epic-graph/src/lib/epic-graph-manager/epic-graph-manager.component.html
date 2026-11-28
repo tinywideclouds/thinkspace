@@ -1,0 +1,190 @@
+<div class="w-full h-full flex flex-col bg-gray-50 overflow-hidden font-sans">
+
+  <!-- Top Summary / Blueprint Review Banner -->
+  <div class="px-5 py-3 bg-white border-b border-gray-200 flex flex-col gap-2.5 shrink-0 z-20 shadow-2xs">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <span
+          class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shrink-0"
+          [ngClass]="editable()
+            ? 'bg-indigo-600 text-white'
+            : 'bg-emerald-100 text-emerald-900 border border-emerald-200'">
+          {{ editable() ? '🗺️ Blueprint Review' : '⚡ Epic Wave Map' }}
+        </span>
+
+        @if (editable()) {
+          <input
+            type="text"
+            [value]="workingPlan().goal"
+            (input)="onGoalInput($event)"
+            aria-label="Epic goal"
+            class="flex-1 min-w-[220px] px-2.5 py-1 text-sm font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        } @else {
+          <h3 class="text-sm font-bold text-gray-900 m-0 truncate" [title]="workingPlan().goal">
+            {{ workingPlan().goal }}
+          </h3>
+        }
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0 flex-wrap">
+        <span class="text-xs font-mono text-gray-600 bg-gray-100 px-2.5 py-1 rounded-md border border-gray-200">
+          {{ latestLayout().lanes.length }} {{ latestLayout().lanes.length === 1 ? 'phase' : 'phases' }} ·
+          @if (editable()) {
+            {{ workingPlan().packages.length }} packages
+          } @else {
+            {{ completedCount() }}/{{ workingPlan().packages.length }} merged
+          }
+        </span>
+
+        <button
+          type="button"
+          (click)="fitGraphToViewport()"
+          class="px-2.5 py-1 text-xs font-bold text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-md cursor-pointer transition-colors">
+          🔍 Fit Waves
+        </button>
+
+        @if (!editable() && flowId()) {
+          <button
+            type="button"
+            (click)="openExecutionTrace.emit(flowId()!)"
+            class="px-3 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md cursor-pointer transition-colors">
+            🕸️ Execution Trace
+          </button>
+        }
+      </div>
+    </div>
+
+    <!-- Invariants + Validation Alerts -->
+    @if (workingPlan().invariants || editable()) {
+      <details class="text-xs text-gray-700">
+        <summary class="cursor-pointer font-semibold text-gray-600 hover:text-gray-900 select-none">
+          Architectural Invariants & Wave Rules
+        </summary>
+        @if (editable()) {
+          <textarea
+            rows="2"
+            [value]="workingPlan().invariants"
+            (input)="onInvariantsInput($event)"
+            class="mt-1.5 w-full px-2.5 py-1.5 text-xs text-gray-800 bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
+          </textarea>
+        } @else {
+          <p class="mt-1.5 mb-0 p-2 rounded bg-gray-50 border border-gray-200 whitespace-pre-wrap leading-relaxed">{{ workingPlan().invariants }}</p>
+        }
+      </details>
+    }
+
+    @if (latestLayout().hasCycle) {
+      <div class="px-3 py-2 rounded-md bg-red-50 border border-red-300 text-xs font-semibold text-red-800">
+        ❌ Dependency cycle detected involving: {{ latestLayout().unscheduledPackageIds.join(', ') }}. Resolve the cycle in the inspector before launching.
+      </div>
+    } @else if (latestLayout().fileOverlaps.length > 0) {
+      <div class="px-3 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
+        ⚠️ Shared target files detected ({{ latestLayout().fileOverlaps[0].file }} across {{ latestLayout().fileOverlaps[0].packageIds.join(', ') }}) — Kahn scheduler automatically placed them into sequential phases to prevent merge conflicts.
+      </div>
+    }
+  </div>
+
+  <!-- Main Workspace: Left Package Inspector + Right Kahn Wave Canvas -->
+  <div class="flex-1 flex relative overflow-hidden">
+    @if (selectedPackage(); as activePkg) {
+      <div class="w-96 max-w-[42%] h-full shrink-0 z-20 shadow-lg relative">
+        <llm-work-package-inspector
+          [pkg]="activePkg"
+          [allPackages]="workingPlan().packages"
+          [editable]="editable()"
+          [candidateChanges]="selectedPackageChanges()"
+          [activeFilePath]="openedFileRequest()?.path ?? null"
+          [canOpenExecutionTrace]="!editable() && !!flowId()"
+          (packageUpdated)="onPackageUpdated($event)"
+          (requestFileInspect)="onInspectFile($event)"
+          (openExecutionTrace)="openExecutionTrace.emit(flowId() || $event)"
+          (closed)="selectedPackageId.set(null)">
+        </llm-work-package-inspector>
+      </div>
+    }
+
+    <div #viewportContainer class="flex-1 h-full relative overflow-hidden bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
+      <llm-epic-graph
+        #epicGraphView
+        class="w-full h-full block"
+        [plan]="workingPlan()"
+        [selectedPackageId]="selectedPackageId()"
+        [editable]="editable()"
+        (packageClicked)="onSelectPackage($event)"
+        (layoutChanged)="onLayoutChanged($event)">
+      </llm-epic-graph>
+
+      <!-- File Viewer Overlay -->
+      @if (openedFileRequest(); as fileReq) {
+        <div class="absolute inset-0 z-30 p-4 flex items-center justify-center">
+          <button
+            type="button"
+            aria-label="Close file viewer backdrop"
+            (click)="closeFileViewer()"
+            class="absolute inset-0 w-full h-full bg-gray-900/30 backdrop-blur-[1px] border-0 cursor-default">
+          </button>
+
+          <div class="relative z-10 w-full h-full max-w-5xl max-h-full">
+            <llm-file-viewer
+              [path]="fileReq.path"
+              [oldPath]="fileReq.oldPath"
+              [status]="fileReq.status || 'modified'"
+              [content]="openedFilePreview()?.content || ''"
+              [baselineContent]="openedBaselineContent()"
+              [refLabel]="fileReq.ref"
+              [language]="openedFilePreview()?.language || ''"
+              [additions]="fileReq.additions ?? 0"
+              [deletions]="fileReq.deletions ?? 0"
+              [blocks]="openedFileBlocks()"
+              [isLoading]="isLoadingOpenedFile()"
+              [error]="openedFileError()"
+              (closed)="closeFileViewer()">
+            </llm-file-viewer>
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+
+  <!-- Blueprint Approval Action Footer (Editable Pre-Flight Mode Only) -->
+  @if (editable()) {
+    <footer class="px-5 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
+      <div class="flex items-center gap-2 flex-1 min-w-[240px]">
+        <input
+          type="text"
+          [value]="reviewReason()"
+          (input)="onReasonInput($event)"
+          placeholder="Optional approval note or cancellation reason..."
+          class="flex-1 max-w-md px-3 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+
+        @if (isModified()) {
+          <span class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-1 rounded border border-indigo-200">
+            ✎ Tuned
+          </span>
+          <button
+            type="button"
+            (click)="resetEdits()"
+            class="px-2.5 py-1 text-xs font-semibold text-gray-600 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 rounded cursor-pointer">
+            Reset
+          </button>
+        }
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          (click)="submitDecision(false)"
+          class="px-4 py-2 text-xs font-bold text-red-700 bg-white hover:bg-red-50 border border-red-300 rounded-md cursor-pointer transition-colors">
+          Cancel Epic
+        </button>
+        <button
+          type="button"
+          [disabled]="latestLayout().hasCycle"
+          (click)="submitDecision(true)"
+          class="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-md shadow-sm cursor-pointer transition-colors">
+          Approve & Launch Epic 🚀
+        </button>
+      </div>
+    </footer>
+  }
+</div>

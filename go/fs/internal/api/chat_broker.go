@@ -24,9 +24,9 @@ type activePhaseLease struct {
 	expiredCh chan struct{}
 }
 
-// ChatBroker implements turn.EventSink, turn.Gatekeeper, and turn.PhaseGatekeeper for a chat session,
-// decoupling active turn execution and human-in-the-loop checkpoints from transient WebSocket
-// connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
+// ChatBroker implements turn.EventSink, turn.Gatekeeper, turn.PhaseGatekeeper, and turn.PlanReviewGatekeeper
+// for a chat session, decoupling active turn execution and human-in-the-loop checkpoints from transient
+// WebSocket connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
 // to the broker and immediately receives any pending interactive checkpoint prompt.
 type ChatBroker struct {
 	ctx            context.Context
@@ -41,6 +41,7 @@ type ChatBroker struct {
 	approveChan    chan turn.ContextApprovalDecision
 	transitionChan chan bool
 	phaseGateChan  chan flows.PhaseGateDecision
+	planReviewChan chan facade.PlanReviewDecision
 }
 
 func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
@@ -58,6 +59,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		approveChan:    make(chan turn.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 		phaseGateChan:  make(chan flows.PhaseGateDecision, 1),
+		planReviewChan: make(chan facade.PlanReviewDecision, 1),
 	}
 }
 
@@ -311,6 +313,46 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.Candida
 		return sel
 	case <-b.ctx.Done():
 		return turn.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
+	}
+}
+
+func (b *ChatBroker) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
+	summary := ""
+	if plan != nil {
+		summary = plan.SummaryMarkdown()
+	}
+	data, err := facade.MarshalRequestPlanReview(plan, summary)
+	if err != nil {
+		b.logger.ErrorContext(b.ctx, "failed marshaling request plan review", "error", err)
+		return false, nil, "Failed to marshal plan review request"
+	}
+	select {
+	case <-b.planReviewChan:
+	default:
+	}
+	b.setPendingAndSend(data)
+	defer b.clearPending()
+
+	select {
+	case dec := <-b.planReviewChan:
+		if dec.TunedPlan == nil {
+			dec.TunedPlan = plan
+		}
+		return dec.Approved, dec.TunedPlan, dec.Reason
+	case <-b.ctx.Done():
+		return false, nil, "Server shutting down during plan review"
+	}
+}
+
+func (b *ChatBroker) PushPlanReviewDecision(decision facade.PlanReviewDecision) {
+	if b == nil {
+		return
+	}
+	select {
+	case b.planReviewChan <- decision:
+	case <-b.ctx.Done():
+	default:
+		b.logger.WarnContext(b.ctx, "dropped unsolicited plan review decision")
 	}
 }
 

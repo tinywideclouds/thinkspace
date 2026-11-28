@@ -138,8 +138,9 @@
             </div>
           } @else if (recipeInspection(); as cmp) {
             <llm-context-inspector
-              [recipeComparison]="cmp"
-              [initialInspectionMode]="'compare'"
+              [inspection]="cmp"
+              [preferredMode]="'compare'"
+              [showCloseButton]="true"
               (closed)="closeRecipeViewer()">
             </llm-context-inspector>
           }

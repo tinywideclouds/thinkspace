@@ -13,10 +13,12 @@ import {
   CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
+  EpicGraphPlan,
   EscalationFlow,
   LlmFacade,
   PhaseGateAction,
   PhaseGateState,
+  PlanReviewRequest,
   PreviewContext,
   AttentionFocus,
   DigestMeta,
@@ -64,6 +66,7 @@ interface MockCognitiveStore {
   pendingReviewBranch: Signal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
+  pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
@@ -132,6 +135,7 @@ describe('ChatConnectionService', () => {
       pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
       pendingTransition: signal(null),
       pendingPhaseGate: signal(null),
+      pendingPlanReview: signal(null),
       activeFocus: signal(null),
       activeDigests: signal({}),
       activeWorkbench: signal([]),
@@ -167,6 +171,10 @@ describe('ChatConnectionService', () => {
     );
     vi.spyOn(LlmFacade, 'createPausePhaseGate').mockImplementation(
       (paused: boolean) => ({ kind: 'pause_phase_gate', paused }) as never
+    );
+    vi.spyOn(LlmFacade, 'createPlanReviewDecision').mockImplementation(
+      (approved: boolean, tunedPlan?: EpicGraphPlan, reason?: string) =>
+        ({ kind: 'plan_review_decision', approved, tunedPlan, reason: reason || '' }) as never
     );
 
     TestBed.configureTestingModule({
@@ -575,6 +583,59 @@ describe('ChatConnectionService', () => {
         flowOverride: EscalationFlow.GUIDED_EPIC,
         additionalContext: 'Focus on turn package',
       },
+    });
+  });
+
+  it('should route request_plan_review and dispatch submitPlanReviewDecision with tunedPlan', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    const initialPlan: EpicGraphPlan = {
+      goal: 'Decouple models',
+      invariants: 'Pure domain',
+      packages: [
+        {
+          id: 'wp-1',
+          title: 'Core specs',
+          instruction: 'Add ModelSpec',
+          dependsOn: [],
+          targetFiles: ['internal/thinkstate/config.go'],
+          agentCount: 1,
+          requireGate: true,
+          status: 'pending',
+          attempt: 0,
+        },
+      ],
+    };
+
+    wsSubject.next({
+      type: 'request_plan_review',
+      review: {
+        plan: initialPlan,
+        prompt: 'Review blueprint',
+      },
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingPlanReview()?.plan.goal).toBe('Decouple models');
+
+    const tunedPlan: EpicGraphPlan = {
+      ...initialPlan,
+      packages: [{ ...initialPlan.packages[0], agentCount: 2 }],
+    };
+
+    service.submitPlanReviewDecision({
+      approved: true,
+      tunedPlan,
+      reason: 'Tune wp-1 to 2 agents',
+    });
+
+    expect(cognitiveMock.pendingPlanReview()).toBeNull();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'plan_review_decision',
+      approved: true,
+      tunedPlan,
+      reason: 'Tune wp-1 to 2 agents',
     });
   });
 });

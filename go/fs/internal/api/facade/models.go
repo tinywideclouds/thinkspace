@@ -46,6 +46,7 @@ type InboundEvent struct {
 	TransitionDecision *TransitionDecision
 	PhaseGateDecision  *PhaseGateDecision
 	PausePhaseGate     *PausePhaseGate
+	PlanReviewDecision *PlanReviewDecision
 	LoadHistory        *LoadHistory
 	LoadSubGraph       *LoadSubGraph
 	ForkChat           *ForkChat
@@ -90,6 +91,12 @@ type PhaseGateDecision struct {
 
 type PausePhaseGate struct {
 	Paused bool
+}
+
+type PlanReviewDecision struct {
+	Approved  bool
+	TunedPlan *flows.EpicGraphPlan
+	Reason    string
 }
 
 type LoadHistory struct {

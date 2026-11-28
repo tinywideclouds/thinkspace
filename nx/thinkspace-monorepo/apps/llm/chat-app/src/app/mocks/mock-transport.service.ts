@@ -1,14 +1,21 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import {
+  AttentionFocus,
+  DigestMeta,
+  EpicGraphPlan,
+  EpicGraphPlanSchema,
+  EscalationFlow,
+  GraphEventSchema,
+  PhaseGateAction,
+  PhaseGateDecision,
+  PlanReviewDecision,
   WSEvent,
   WSEventSchema,
-  GraphEventSchema,
-  DigestMeta,
-  AttentionFocus,
 } from '@org/llm-core-protos';
-import { create, fromJson, JsonValue } from '@bufbuild/protobuf';
-import { UiSettingsService } from '@org/llm-state-chat';
+import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
+import { ThinkspaceStateService, UiSettingsService } from '@org/llm-state-chat';
+import { scheduleKahnWaves } from '@org/llm-ui-graph';
 import { LoggerService } from '@org/core-logger';
 import rawMockGraph from './mock-graph.json';
 
@@ -33,21 +40,38 @@ export interface MockGraphData {
   files: Record<string, string>;
   diffs?: Record<string, string>;
   subgraphs: Record<string, JsonValue[]>;
+  epics?: Record<string, JsonValue>;
 }
 
 const mockGraph = rawMockGraph as unknown as MockGraphData;
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
+
+interface MockActivePhaseGate {
+  phaseIndex: number;
+  totalPackages: number;
+  completedPackages: number;
+  completedPackageIds: string[];
+  nextPackageIds: string[];
+  prompt: string;
+  summaryNodeId: string;
+  remainingSeconds: number;
+  paused: boolean;
+  resolve: (decision: { action: PhaseGateAction; guidance: string }) => void;
+}
 
 @Injectable({ providedIn: 'root' })
 export class MockTransportService {
   private logger = inject(LoggerService);
   private inbound$ = new Subject<WSEvent>();
   private allEvents: JsonValue[] = [...mockGraph.events];
+  private dynamicSubgraphs = new Map<string, JsonValue[]>();
   private uiSettings = inject(UiSettingsService);
+  private workspaceState = inject(ThinkspaceStateService);
   private currentLatencyMs = 500;
 
   private pendingActionResolver: ((value: unknown) => void) | null = null;
   private expectedAction: string | null = null;
+  private activeMockPhaseGate: MockActivePhaseGate | null = null;
 
   constructor() {
     this.validateMockGraph();
@@ -120,7 +144,7 @@ export class MockTransportService {
   }
 
   public connect(_url: string): Observable<WSEvent> {
-    this.logger.info('MockTransport', '🔌 Connected. Send "/debug [name]" to trigger a scenario.');
+    this.logger.info('MockTransport', '🔌 Connected. Send "/debug [name]" or "/guided" to trigger a scenario.');
     setTimeout(
       () => this.handleLoadHistory({ limit: this.uiSettings.pagination().size, cursor: '' }),
       150
@@ -133,8 +157,26 @@ export class MockTransportService {
 
     const actionCase = message.payload.case;
 
+    if (actionCase === 'pausePhaseGate' && this.activeMockPhaseGate) {
+      const paused = message.payload.value.paused;
+      this.activeMockPhaseGate.paused = paused;
+      this.emitMockPhaseGateState(this.activeMockPhaseGate);
+      return;
+    }
+
+    if (actionCase === 'phaseGateDecision' && this.activeMockPhaseGate) {
+      const val = message.payload.value as PhaseGateDecision;
+      const gate = this.activeMockPhaseGate;
+      this.activeMockPhaseGate = null;
+      gate.resolve({ action: val.action, guidance: val.guidance || '' });
+      return;
+    }
+
     if (this.pendingActionResolver && actionCase === this.expectedAction) {
-      this.pendingActionResolver(null);
+      const resolver = this.pendingActionResolver;
+      this.pendingActionResolver = null;
+      this.expectedAction = null;
+      resolver(message.payload.value);
       return;
     }
 
@@ -147,10 +189,40 @@ export class MockTransportService {
       );
       this.handleLoadSubGraph(message.payload.value);
     } else if (actionCase === 'submitPrompt') {
-      const text = message.payload.value.text.trim();
+      const submitVal = message.payload.value;
+      const text = submitVal.text.trim();
+
+      if (this.activeMockPhaseGate) {
+        const steerText = [text, (submitVal.additionalContext || '').trim()]
+          .filter(Boolean)
+          .join('\n\n');
+        const gate = this.activeMockPhaseGate;
+        this.activeMockPhaseGate = null;
+        gate.resolve({ action: PhaseGateAction.STEER, guidance: steerText });
+        return;
+      }
+
       if (text.startsWith('/debug ') || text.startsWith('/d ')) {
-        const scenarioName = text.replace('/d ', '').replace('/debug ', '');
-        void this.playScenario(scenarioName);
+        const scenarioName = text.replace('/d ', '').replace('/debug ', '').trim();
+        if (scenarioName === 'guided-epic' || scenarioName === 'epic' || scenarioName === 'epic_0017') {
+          void this.playInteractiveGuidedEpic(
+            'Run Guided Epic refactor (epic_0017)',
+            'guided/epic_0017'
+          );
+        } else {
+          void this.playScenario(scenarioName);
+        }
+      } else if (
+        text.startsWith('/guided') ||
+        text.startsWith('/epic') ||
+        submitVal.flowOverride === EscalationFlow.GUIDED_EPIC ||
+        submitVal.flowOverride === EscalationFlow.EPIC
+      ) {
+        const displayPrompt = [
+          text.replace(/^\/(guided|epic)\s*/i, '') || 'Execute Guided Epic plan',
+          submitVal.additionalContext ? `\n\nAdditional Context:\n${submitVal.additionalContext}` : '',
+        ].join('');
+        void this.playInteractiveGuidedEpic(displayPrompt, 'guided/epic_0017');
       } else {
         this.handleFakeTurn(text);
       }
@@ -159,6 +231,13 @@ export class MockTransportService {
 
   public disconnect(): void {
     this.inbound$.complete();
+  }
+
+  private activeCoord() {
+    return {
+      spaceId: this.workspaceState.activeSpaceId() || 'project-alpha',
+      chatId: this.workspaceState.activeChatId() || 'chat-1',
+    };
   }
 
   private handleLoadHistory(payload: { cursor?: string; limit: number }): void {
@@ -180,6 +259,8 @@ export class MockTransportService {
           ? ((page[0] as Record<string, unknown>)['id'] as string)
           : payload.cursor || '';
 
+      const { spaceId, chatId } = this.activeCoord();
+
       try {
         const mappedEvents = page.map((e) => fromJson(GraphEventSchema, e, PROTO_PARSE_OPTS));
 
@@ -193,8 +274,8 @@ export class MockTransportService {
                 focus: payload.cursor ? undefined : mockGraph.focus,
                 nextCursor,
                 hasMore,
-                spaceId: 'project-alpha',
-                chatId: 'chat-1',
+                spaceId,
+                chatId,
                 projectionId: 'main',
               },
             },
@@ -208,7 +289,8 @@ export class MockTransportService {
 
   private handleLoadSubGraph(payload: { spaceId: string; chatId: string; graphId: string }): void {
     setTimeout(() => {
-      const graphData = mockGraph.subgraphs[payload.graphId] || [];
+      const graphData =
+        this.dynamicSubgraphs.get(payload.graphId) || mockGraph.subgraphs[payload.graphId] || [];
 
       try {
         const mappedEvents = graphData.map((e) => fromJson(GraphEventSchema, e, PROTO_PARSE_OPTS));
@@ -230,6 +312,559 @@ export class MockTransportService {
         this.logger.error('MockTransport', 'FATAL: Failed to construct syncSubGraph payload!', err);
       }
     }, this.currentLatencyMs);
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private awaitClientAction<T>(actionCase: string): Promise<T> {
+    this.logger.info('MockTransport', `⏸️ Waiting for client action: ${actionCase}`);
+    return new Promise<T>((resolve) => {
+      this.expectedAction = actionCase;
+      this.pendingActionResolver = (val) => resolve(val as T);
+    });
+  }
+
+  private emitMockPhaseGateState(gate: MockActivePhaseGate): void {
+    const autoContinueAt = gate.paused
+      ? ''
+      : Temporal.Now.instant().add({ seconds: gate.remainingSeconds }).toString();
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestPhaseGate',
+          value: {
+            phaseIndex: gate.phaseIndex,
+            totalPackages: gate.totalPackages,
+            completedPackages: gate.completedPackages,
+            completedPackageIds: gate.completedPackageIds,
+            nextPackageIds: gate.nextPackageIds,
+            prompt: gate.prompt,
+            summaryNodeId: gate.summaryNodeId,
+            autoContinueAt,
+            remainingSeconds: gate.remainingSeconds,
+            paused: gate.paused,
+          },
+        },
+      })
+    );
+  }
+
+  private appendSubgraphEvent(epicId: string, evJson: Record<string, unknown>): void {
+    const { spaceId, chatId } = this.activeCoord();
+    const list = this.dynamicSubgraphs.get(epicId) ?? [];
+    const existingIdx = list.findIndex(
+      (n) => (n as Record<string, unknown>)['id'] === evJson['id']
+    );
+    if (existingIdx >= 0) {
+      list[existingIdx] = evJson as JsonValue;
+    } else {
+      list.push(evJson as JsonValue);
+    }
+    this.dynamicSubgraphs.set(epicId, list);
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'streamedGraphEvent',
+          value: {
+            spaceId,
+            chatId,
+            projectionId: epicId,
+            event: fromJson(GraphEventSchema, evJson as JsonValue, PROTO_PARSE_OPTS),
+          },
+        },
+      })
+    );
+  }
+
+  private loadSeedEpicPlan(epicKey: string): EpicGraphPlan {
+    const raw =
+      mockGraph.epics?.[epicKey] ??
+      mockGraph.epics?.['epic_0017'] ?? {
+        goal: 'Guided Epic Refactoring Plan',
+        invariants: 'Keep contracts in early waves and disjoint target_files per wave.',
+        packages: [
+          {
+            id: 'wp-1',
+            title: 'Core Domain Contracts',
+            instruction: 'Extract pure domain contracts and unit tests.',
+            dependsOn: [],
+            targetFiles: ['internal/thinkstate/config.go'],
+            agentCount: 1,
+            requireGate: true,
+            status: 'pending',
+          },
+          {
+            id: 'wp-2',
+            title: 'Adapter & Facade Wiring',
+            instruction: 'Wire adapters onto the new contracts.',
+            dependsOn: ['wp-1'],
+            targetFiles: ['internal/llm/gemini/adapter.go'],
+            agentCount: 1,
+            requireGate: false,
+            status: 'pending',
+          },
+        ],
+      };
+
+    return fromJson(EpicGraphPlanSchema, raw, PROTO_PARSE_OPTS);
+  }
+
+  private async playInteractiveGuidedEpic(promptText: string, epicKey: string): Promise<void> {
+    const { spaceId, chatId } = this.activeCoord();
+    const epicFlowId = 'epic-0017-guided';
+    const flowEventId = `epic-lifecycle-${crypto.randomUUID().slice(0, 8)}`;
+    const userPromptId = `prompt-${crypto.randomUUID().slice(0, 8)}`;
+    const architectNodeId = `mgr-${crypto.randomUUID().slice(0, 8)}`;
+
+    // 1. User prompt + Architect delegation node on main timeline
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'streamedGraphEvent',
+          value: {
+            spaceId,
+            chatId,
+            projectionId: 'main',
+            event: {
+              id: userPromptId,
+              timestamp: this.nowIso(),
+              tags: ['epic', 'architecture'],
+              payload: { case: 'message', value: { type: 1, text: promptText } },
+            },
+          },
+        },
+      })
+    );
+
+    await this.delay(250);
+    const seedPlan = this.loadSeedEpicPlan(epicKey);
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'streamedGraphEvent',
+          value: {
+            spaceId,
+            chatId,
+            projectionId: 'main',
+            event: {
+              id: architectNodeId,
+              timestamp: this.nowIso(),
+              tags: ['epic', 'architecture'],
+              edges: { parent_id: userPromptId },
+              payload: {
+                case: 'message',
+                value: {
+                  type: 2,
+                  text: `Planning Guided Epic: ${seedPlan.goal}`,
+                },
+              },
+            },
+          },
+        },
+      })
+    );
+
+    // 2. Stream initial RUNNING FlowExecution card with compiled EpicGraphPlan
+    await this.delay(300);
+    let livePlan = create(EpicGraphPlanSchema, seedPlan);
+
+    const pushMainFlowCard = (status: number, summary: string, error = '') => {
+      this.inbound$.next(
+        create(WSEventSchema, {
+          payload: {
+            case: 'streamedGraphEvent',
+            value: {
+              spaceId,
+              chatId,
+              projectionId: 'main',
+              event: {
+                id: flowEventId,
+                timestamp: this.nowIso(),
+                tags: ['epic', 'architecture'],
+                edges: { parent_id: architectNodeId },
+                payload: {
+                  case: 'flowExecution',
+                  value: {
+                    flowId: epicFlowId,
+                    taskId: 'epic-0017',
+                    task: livePlan.goal,
+                    status,
+                    summary,
+                    error,
+                    agents: [],
+                    epicPlan: livePlan,
+                  },
+                },
+              },
+            },
+          },
+        })
+      );
+    };
+
+    const planNodeId = 'epic-0017-planner';
+    this.appendSubgraphEvent(epicFlowId, {
+      id: planNodeId,
+      timestamp: this.nowIso(),
+      metadata: { agent_id: 'planner' },
+      message: {
+        type: 'MODEL',
+        text: `Compiled ${livePlan.packages.length}-package dependency DAG for "${livePlan.goal}".`,
+      },
+    });
+
+    pushMainFlowCard(1, 'Awaiting Blueprint Review & Tuning...');
+
+    // 3. Emit RequestPlanReview and pause for interactive Blueprint Review / Editing!
+    await this.delay(200);
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestPlanReview',
+          value: {
+            plan: livePlan,
+            prompt: `Review and tune the ${livePlan.packages.length}-package Guided Epic blueprint before Wave 1 launches.`,
+          },
+        },
+      })
+    );
+
+    const reviewDecision = await this.awaitClientAction<PlanReviewDecision>('planReviewDecision');
+    if (!reviewDecision.approved) {
+      const reason = reviewDecision.reason || 'Cancelled at Blueprint Review';
+      pushMainFlowCard(3, `Guided Epic cancelled: ${reason}`);
+      return;
+    }
+
+    if (reviewDecision.tunedPlan && reviewDecision.tunedPlan.packages.length > 0) {
+      livePlan = create(EpicGraphPlanSchema, reviewDecision.tunedPlan);
+    }
+
+    // 4. Compute Kahn Waves dynamically from the approved/tuned plan!
+    const schedule = scheduleKahnWaves(
+      livePlan.packages.map((p) => ({
+        id: p.id,
+        dependsOn: p.dependsOn,
+        targetFiles: p.targetFiles,
+        agentCount: p.agentCount,
+      }))
+    );
+
+    let lastSubgraphAnchor = planNodeId;
+    let lastMilestoneNodeId = architectNodeId;
+    let didSimulateWaveRework = false;
+
+    for (let wIdx = 0; wIdx < schedule.waves.length; wIdx++) {
+      const wave = schedule.waves[wIdx];
+      const waveNumber = wIdx + 1;
+      const wavePkgIds = wave.nodes.map((n) => n.id);
+
+      // Mark wave packages as running
+      for (const pkg of livePlan.packages) {
+        if (wavePkgIds.includes(pkg.id)) {
+          pkg.status = 'running';
+          pkg.attempt = (pkg.attempt || 0) + 1;
+        }
+      }
+      pushMainFlowCard(
+        1,
+        `Executing Phase ${waveNumber}/${schedule.waves.length}: ${wavePkgIds.join(', ')}...`
+      );
+
+      await this.delay(650);
+
+      // Subgraph worker nodes for this wave
+      const waveOutcomeIds: string[] = [];
+      for (const pkgId of wavePkgIds) {
+        const pkg = livePlan.packages.find((p) => p.id === pkgId);
+        if (!pkg) continue;
+
+        const promptId = `${epicFlowId}-${pkg.id}-prompt-${pkg.attempt}`;
+        const outId = `${epicFlowId}-${pkg.id}-out-${pkg.attempt}`;
+        const candId = `cand-${pkg.id}-v${pkg.attempt}`;
+
+        this.appendSubgraphEvent(epicFlowId, {
+          id: promptId,
+          timestamp: this.nowIso(),
+          metadata: { agent_id: pkg.id },
+          edges: { parent_id: lastSubgraphAnchor },
+          message: {
+            type: 'PROMPT',
+            text:
+              pkg.agentCount > 1
+                ? `[Competitive FanOut: ${pkg.agentCount} agents] ${pkg.instruction}`
+                : pkg.instruction,
+          },
+        });
+
+        await this.delay(350);
+
+        this.appendSubgraphEvent(epicFlowId, {
+          id: outId,
+          timestamp: this.nowIso(),
+          metadata: { agent_id: pkg.id },
+          edges: { parent_id: promptId },
+          candidateResolution: {
+            candidateId: candId,
+            accepted: false,
+            passed: true,
+            verificationStatus: 'verified',
+            resolutionStatus: 'pending',
+            baseRef: 'main',
+            targetRef: `candidate/${candId}`,
+            reason: '[VERIFY] go build ./... && go test ./...: OK',
+            files: pkg.targetFiles.slice(0, 3).map((path) => ({
+              path,
+              status: 'modified',
+              additions: 18,
+              deletions: 4,
+            })),
+          },
+        });
+
+        pkg.candidateId = candId;
+        waveOutcomeIds.push(outId);
+      }
+
+      // Simulate a 2-step wave_reviewer selective rework beat on the first multi-package wave!
+      if (!didSimulateWaveRework && wavePkgIds.length >= 2) {
+        didSimulateWaveRework = true;
+        const reworkTargetId = wavePkgIds[wavePkgIds.length - 1];
+        const survivingIds = wavePkgIds.slice(0, -1);
+
+        for (const pkg of livePlan.packages) {
+          if (survivingIds.includes(pkg.id)) {
+            pkg.status = 'completed';
+          } else if (pkg.id === reworkTargetId) {
+            pkg.status = 'pending';
+            pkg.recoveryGuidance =
+              'wave_reviewer: Filter part.Thought chunks before appending text in GenerateContentStream.';
+          }
+        }
+
+        const reviewNodeId = `${epicFlowId}-wave-review-${waveNumber}a`;
+        const edgesMap: Record<string, string> = {};
+        waveOutcomeIds.forEach((id, idx) => {
+          edgesMap[`parent_${idx}`] = id;
+        });
+        this.appendSubgraphEvent(epicFlowId, {
+          id: reviewNodeId,
+          timestamp: this.nowIso(),
+          metadata: { agent_id: 'wave_reviewer' },
+          edges: edgesMap,
+          message: {
+            type: 'MODEL',
+            text: `adjudicate_wave: Cherry-picked ${survivingIds.join(', ')} onto main; queued ${reworkTargetId} for targeted rework.`,
+          },
+        });
+        lastSubgraphAnchor = reviewNodeId;
+
+        pushMainFlowCard(
+          1,
+          `Wave ${waveNumber} Reviewer: Cherry-picked ${survivingIds.length} package(s); reworking ${reworkTargetId}...`
+        );
+        await this.delay(900);
+
+        // Run rework pass for the flagged package
+        const reworkPkg = livePlan.packages.find((p) => p.id === reworkTargetId);
+        if (reworkPkg) {
+          reworkPkg.status = 'running';
+          reworkPkg.attempt = (reworkPkg.attempt || 1) + 1;
+          pushMainFlowCard(1, `Reworking ${reworkTargetId} (attempt ${reworkPkg.attempt})...`);
+          await this.delay(650);
+
+          const retryOutId = `${epicFlowId}-${reworkPkg.id}-out-${reworkPkg.attempt}`;
+          this.appendSubgraphEvent(epicFlowId, {
+            id: retryOutId,
+            timestamp: this.nowIso(),
+            metadata: { agent_id: reworkPkg.id },
+            edges: { parent_id: reviewNodeId },
+            candidateResolution: {
+              candidateId: `cand-${reworkPkg.id}-v${reworkPkg.attempt}`,
+              accepted: true,
+              passed: true,
+              verificationStatus: 'verified',
+              resolutionStatus: 'accepted',
+              baseRef: 'main',
+              targetRef: `proposal-cand-${reworkPkg.id}-v${reworkPkg.attempt}`,
+              reason: 'wave_reviewer verified rework and merged.',
+              files: reworkPkg.targetFiles.slice(0, 2).map((path) => ({
+                path,
+                status: 'modified',
+                additions: 12,
+                deletions: 2,
+              })),
+            },
+          });
+          lastSubgraphAnchor = retryOutId;
+          reworkPkg.status = 'completed';
+          reworkPkg.candidateId = `cand-${reworkPkg.id}-v${reworkPkg.attempt}`;
+        }
+      } else {
+        // Clean single-pass wave_reviewer approval
+        const reviewNodeId = `${epicFlowId}-wave-review-${waveNumber}`;
+        const edgesMap: Record<string, string> = {};
+        waveOutcomeIds.forEach((id, idx) => {
+          edgesMap[`parent_${idx}`] = id;
+        });
+        this.appendSubgraphEvent(epicFlowId, {
+          id: reviewNodeId,
+          timestamp: this.nowIso(),
+          metadata: { agent_id: 'wave_reviewer' },
+          edges: edgesMap,
+          candidateResolution: {
+            candidateId: `cand-wave-${waveNumber}-merged`,
+            accepted: true,
+            passed: true,
+            verificationStatus: 'verified',
+            resolutionStatus: 'accepted',
+            baseRef: 'main',
+            targetRef: `proposal-cand-wave-${waveNumber}-merged`,
+            reason: `adjudicate_wave: Wave ${waveNumber} verified & merged with zero token regeneration.`,
+            files: [],
+          },
+        });
+        lastSubgraphAnchor = reviewNodeId;
+
+        for (const pkg of livePlan.packages) {
+          if (wavePkgIds.includes(pkg.id)) {
+            pkg.status = 'completed';
+          }
+        }
+      }
+
+      const completedCount = livePlan.packages.filter((p) => p.status === 'completed').length;
+      const nextWave = schedule.waves[wIdx + 1];
+      const nextIds = nextWave ? nextWave.nodes.map((n) => n.id) : [];
+
+      pushMainFlowCard(
+        1,
+        `Phase ${waveNumber} merged (${completedCount}/${livePlan.packages.length} packages complete).`
+      );
+
+      // Stream wave_reviewer milestone summary onto main timeline
+      const milestoneId = `milestone-${epicFlowId}-${waveNumber}`;
+      const milestoneText =
+        nextIds.length > 0
+          ? `### Phase ${waveNumber} Verified & Merged\nCompleted **${wavePkgIds.join('**, **')}** (${completedCount}/${livePlan.packages.length} packages). Up next in Phase ${waveNumber + 1}: \`${nextIds.join('`, `')}\`.`
+          : `### Final Phase ${waveNumber} Verified & Merged\nCompleted **${wavePkgIds.join('**, **')}**. All ${livePlan.packages.length} Guided Epic work packages have been verified and merged cleanly.`;
+
+      this.inbound$.next(
+        create(WSEventSchema, {
+          payload: {
+            case: 'streamedGraphEvent',
+            value: {
+              spaceId,
+              chatId,
+              projectionId: 'main',
+              event: {
+                id: milestoneId,
+                timestamp: this.nowIso(),
+                tags: ['epic'],
+                edges: { parent_id: lastMilestoneNodeId },
+                payload: { case: 'message', value: { type: 2, text: milestoneText } },
+              },
+            },
+          },
+        })
+      );
+      lastMilestoneNodeId = milestoneId;
+
+      // Pause at timed Phase Gate if more waves remain
+      if (nextIds.length > 0) {
+        const autoSec = this.workspaceState.spaceSettings().guidedAutoContinueSeconds ?? 300;
+        const gateDecision = await new Promise<{ action: PhaseGateAction; guidance: string }>(
+          (resolve) => {
+            const gateObj: MockActivePhaseGate = {
+              phaseIndex: waveNumber,
+              totalPackages: livePlan.packages.length,
+              completedPackages: completedCount,
+              completedPackageIds: wavePkgIds,
+              nextPackageIds: nextIds,
+              prompt: `Phase ${waveNumber} merged and verified. Next up: ${nextIds.join(', ')}.`,
+              summaryNodeId: milestoneId,
+              remainingSeconds: autoSec,
+              paused: autoSec === 0,
+              resolve,
+            };
+            this.activeMockPhaseGate = gateObj;
+            this.emitMockPhaseGateState(gateObj);
+          }
+        );
+
+        if (gateDecision.action === PhaseGateAction.STOP) {
+          pushMainFlowCard(
+            2,
+            `Guided Epic stopped after phase ${waveNumber} (${completedCount}/${livePlan.packages.length} package(s) merged).`
+          );
+          return;
+        }
+
+        if (gateDecision.action === PhaseGateAction.STEER && gateDecision.guidance.trim()) {
+          const steerNodeId = `steer-${crypto.randomUUID().slice(0, 8)}`;
+          this.inbound$.next(
+            create(WSEventSchema, {
+              payload: {
+                case: 'streamedGraphEvent',
+                value: {
+                  spaceId,
+                  chatId,
+                  projectionId: 'main',
+                  event: {
+                    id: steerNodeId,
+                    timestamp: this.nowIso(),
+                    tags: ['epic'],
+                    edges: { parent_id: milestoneId },
+                    payload: {
+                      case: 'message',
+                      value: { type: 1, text: gateDecision.guidance.trim() },
+                    },
+                  },
+                },
+              },
+            })
+          );
+          lastMilestoneNodeId = steerNodeId;
+          // Attach steering note onto upcoming wave packages so it's visible in the Epic Graph Inspector!
+          for (const pkg of livePlan.packages) {
+            if (nextIds.includes(pkg.id)) {
+              pkg.recoveryGuidance = `User steering: ${gateDecision.guidance.trim()}`;
+            }
+          }
+        }
+      }
+    }
+
+    // All waves finished!
+    pushMainFlowCard(
+      2,
+      `Epic completed (${livePlan.packages.length} package(s) merged).`
+    );
+
+    // Persist into mock history so switching projections retains the completed Epic card
+    this.allEvents.push(
+      toJson(GraphEventSchema, create(GraphEventSchema, {
+        id: flowEventId,
+        timestamp: this.nowIso(),
+        tags: ['epic', 'architecture'],
+        payload: {
+          case: 'flowExecution',
+          value: {
+            flowId: epicFlowId,
+            taskId: 'epic-0017',
+            task: livePlan.goal,
+            status: 2,
+            summary: `Epic completed (${livePlan.packages.length} package(s) merged).`,
+            epicPlan: livePlan,
+          },
+        },
+      }))
+    );
   }
 
   private async playScenario(name: string): Promise<void> {
@@ -283,17 +918,7 @@ export class MockTransportService {
 
       const awaitedAction = step.awaitAction;
       if (awaitedAction) {
-        this.logger.info(
-          'MockTransport',
-          `⏸️ Pausing scenario, waiting for user action: ${awaitedAction}`
-        );
-        await new Promise((resolve) => {
-          this.pendingActionResolver = resolve;
-          this.expectedAction = awaitedAction;
-        });
-
-        this.pendingActionResolver = null;
-        this.expectedAction = null;
+        await this.awaitClientAction(awaitedAction);
         this.logger.info('MockTransport', `▶️ Resuming scenario after receiving ${awaitedAction}`);
       }
     }
@@ -308,14 +933,15 @@ export class MockTransportService {
     const taskId = 'task-' + flowId.substring(5, 10);
     const durableEventId = crypto.randomUUID();
     const messageNodeId = crypto.randomUUID();
+    const { spaceId, chatId } = this.activeCoord();
 
     setTimeout(() => {
       const startAnchor = create(WSEventSchema, {
         payload: {
           case: 'streamedGraphEvent',
           value: {
-            spaceId: 'project-alpha',
-            chatId: 'chat-1',
+            spaceId,
+            chatId,
             projectionId: 'main',
             event: {
               id: durableEventId,
@@ -372,8 +998,8 @@ export class MockTransportService {
           payload: {
             case: 'streamedGraphEvent',
             value: {
-              spaceId: 'project-alpha',
-              chatId: 'chat-1',
+              spaceId,
+              chatId,
               projectionId: 'main',
               event: {
                 id: messageNodeId,
@@ -440,8 +1066,8 @@ export class MockTransportService {
         payload: {
           case: 'streamedGraphEvent',
           value: {
-            spaceId: 'project-alpha',
-            chatId: 'chat-1',
+            spaceId,
+            chatId,
             projectionId: 'main',
             event: {
               id: durableEventId,

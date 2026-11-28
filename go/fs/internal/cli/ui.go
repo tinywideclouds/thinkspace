@@ -150,6 +150,25 @@ func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []turn.Candid
 	}
 }
 
+func (ui *TerminalUI) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
+	summary := ""
+	if plan != nil {
+		summary = plan.SummaryMarkdown()
+	}
+	fmt.Printf("\n\n🗺️  [EPIC BLUEPRINT REVIEW]\n%s\n", summary)
+	fmt.Print("Approve and launch Epic plan? [Y/n]: ")
+
+	input, ok := readLine(ui.stdinReader())
+	if !ok {
+		return false, nil, "Aborted in CLI"
+	}
+	lower := strings.ToLower(input)
+	if lower == "" || lower == "y" || lower == "yes" {
+		return true, plan, "Approved in CLI"
+	}
+	return false, nil, "Rejected in CLI"
+}
+
 func (ui *TerminalUI) AwaitPhaseGate(req flows.PhaseGateRequest, _ int) flows.PhaseGateDecision {
 	fmt.Printf("\n\n🏁 [GUIDED EPIC — PHASE %d/%d] %s\n", req.PhaseIndex, req.TotalPackages, req.Prompt)
 	fmt.Print("Press Enter to continue, type 'stop' to halt, or enter steering instructions to replan: ")

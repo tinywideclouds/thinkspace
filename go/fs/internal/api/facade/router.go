@@ -29,6 +29,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalPhaseGateDecision(payload.PhaseGateDecision), nil
 	case *pb.WSEvent_PausePhaseGate:
 		return unmarshalPausePhaseGate(payload.PausePhaseGate), nil
+	case *pb.WSEvent_PlanReviewDecision:
+		return unmarshalPlanReviewDecision(payload.PlanReviewDecision), nil
 	case *pb.WSEvent_LoadHistory:
 		return unmarshalLoadHistory(payload.LoadHistory), nil
 	case *pb.WSEvent_LoadSubGraph:

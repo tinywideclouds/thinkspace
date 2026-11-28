@@ -7,6 +7,7 @@ import {
   DigestMeta,
   FileContextMetaData,
   PhaseGateState,
+  PlanReviewRequest,
   PreviewContext,
 } from '@org/llm-core-facade';
 import { ThinkspaceStateService } from './thinkspace-state.service';
@@ -26,6 +27,7 @@ export class CognitiveStore {
   public pendingReviewBranch = computed<string | null>(() => this.pendingReview()?.branch ?? null);
   public pendingTransition = signal<{ targetThinkState: string; reasoning: string } | null>(null);
   public pendingPhaseGate = signal<PhaseGateState | null>(null);
+  public pendingPlanReview = signal<PlanReviewRequest | null>(null);
 
   public autoApproveContext = signal<boolean>(false);
 
@@ -65,5 +67,6 @@ export class CognitiveStore {
     this.pendingReview.set(null);
     this.pendingTransition.set(null);
     this.pendingPhaseGate.set(null);
+    this.pendingPlanReview.set(null);
   }
 }
