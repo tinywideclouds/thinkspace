@@ -8,7 +8,8 @@ import {
   GraphNodeDirective,
   WaveLanesComponent,
 } from '@org/llm-ui-graph';
-import { EpicWaveLayoutResult, buildEpicWaveLayout } from '../epic-graph.models';
+import { EpicWaveLayoutResult } from '../epic-graph.models';
+import { buildEpicWaveLayout } from '../epic-wave-layout';
 
 export interface EpicStatusStyle {
   label: string;
@@ -44,8 +45,11 @@ export class EpicGraphComponent {
   public gateToggled = output<WorkPackage>();
   public subGraphRequested = output<WorkPackage>();
   public phaseSelected = output<number>();
+  public backgroundClicked = output<void>();
   public layoutChanged = output<EpicWaveLayoutResult>();
   public userViewportMoved = output<void>();
+
+  private pointerDownPos: { x: number; y: number } | null = null;
 
   public layout = computed<EpicWaveLayoutResult>(() =>
     buildEpicWaveLayout(this.plan(), {
@@ -68,6 +72,30 @@ export class EpicGraphComponent {
     effect(() => {
       this.layoutChanged.emit(this.layout());
     });
+  }
+
+  public onCanvasMouseDown(event: MouseEvent): void {
+    this.userViewportMoved.emit();
+    if (event.button === 0) {
+      this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  public onCanvasClick(event: MouseEvent): void {
+    const start = this.pointerDownPos;
+    this.pointerDownPos = null;
+    if (!start) return;
+
+    const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (moved > 5) {
+      return; // User dragged to pan — keep existing sidebar selection
+    }
+
+    const targetEl = event.target as HTMLElement | null;
+    if (targetEl?.closest('[data-epic-interactive="true"]')) {
+      return;
+    }
+    this.backgroundClicked.emit();
   }
 
   public hasFileOverlap(packageId: string): boolean {

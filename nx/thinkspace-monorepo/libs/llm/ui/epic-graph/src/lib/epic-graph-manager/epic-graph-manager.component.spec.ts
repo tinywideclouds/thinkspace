@@ -92,18 +92,43 @@ describe('EpicGraphManagerComponent', () => {
     vi.useRealTimers();
   });
 
-  it('allows interactive blueprint tuning and starts zoomed out when transitioning from Approve', () => {
+  it('starts on Epic Overview with Goal & Invariants locked until Edit is clicked, and navigates Epic -> Phase -> Package -> Epic cleanly', () => {
     componentRef.setInput('plan', samplePlan);
     componentRef.setInput('editable', true);
     fixture.detectChanges();
 
-    expect(component.selectedPackage()?.id).toBe('wp-role-specs');
+    // Opens at Epic root scope with Goal and Invariants locked
+    expect(component.sidebarFocus()).toBe('epic');
+    expect(component.selectedPackage()).toBeNull();
+    expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('textarea[aria-label="Architectural invariants input"]')
+    ).toBeNull();
+
+    // Unlock Goal via Edit icon
+    const editGoalBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Edit epic goal"]'
+    ) as HTMLButtonElement;
+    editGoalBtn.click();
+    fixture.detectChanges();
+    expect(component.isGoalEditing()).toBe(true);
+    expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeTruthy();
+
+    // Navigate to Phase Options -> Package Options -> back to Epic via Fit All
+    component.onPhaseHeaderClicked(1);
+    fixture.detectChanges();
+    expect(component.sidebarFocus()).toBe('phase');
 
     component.onSelectPackage(samplePlan.packages[1]);
     component.onPackageUpdated({ ...samplePlan.packages[1], agentCount: 1 });
     fixture.detectChanges();
-
+    expect(component.sidebarFocus()).toBe('package');
     expect(component.isModified()).toBe(true);
+
+    component.fitAllWaves();
+    fixture.detectChanges();
+    expect(component.sidebarFocus()).toBe('epic');
+    expect(component.selectedPackage()).toBeNull();
 
     const decisionSpy = vi.spyOn(component.planDecided, 'emit');
     component.reviewReason.set('1 agent is sufficient');
@@ -136,17 +161,15 @@ describe('EpicGraphManagerComponent', () => {
     componentRef.setInput('flowId', 'epic-0017-guided');
     fixture.detectChanges();
 
-    // Docked in left <aside> by default
     expect(component.isMonitorDocked()).toBe(true);
     expect(component.hasLeftSidebar()).toBe(true);
     expect(fixture.nativeElement.querySelector('aside llm-epic-progress-monitor')).toBeTruthy();
 
-    // Collapse monitor in place
     component.toggleMonitorCollapse();
     fixture.detectChanges();
     expect(component.isMonitorCollapsed()).toBe(true);
 
-    // Undock monitor -> floats over viewportContainer, left <aside> closes when no package is selected
+    // Undock monitor when no package/phase is selected -> left <aside> closes for full-bleed canvas
     component.toggleMonitorDock();
     fixture.detectChanges();
     expect(component.isMonitorDocked()).toBe(false);
@@ -155,7 +178,7 @@ describe('EpicGraphManagerComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-epic-progress-monitor')).toBeTruthy();
   });
 
-  it('starts zoomed out when opened mid-execution, animates onto active phase, and supports ◀ / ▶ stepping', () => {
+  it('starts zoomed out when opened mid-execution, animates onto active phase, and supports ◀ / ▶ stepping in the top bar', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -190,9 +213,11 @@ describe('EpicGraphManagerComponent', () => {
     fixture.detectChanges();
 
     expect(component.focusedWaveIndex()).toBe(0);
+    expect(component.sidebarFocus()).toBe('phase');
     expect(component.cameraMode()).toBe('manual');
 
     component.fitAllWaves();
     expect(component.focusedWaveIndex()).toBeNull();
+    expect(component.sidebarFocus()).toBe('epic');
   });
 });

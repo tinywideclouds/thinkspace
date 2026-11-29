@@ -1,16 +1,14 @@
 import {
   EpicGraphPlan,
-  FanInMode,
-  PhaseGateAction,
-} from '@org/llm-core-facade';
-import {
   EpicGraphPlanSchema,
   GraphEventSchema,
+  PhaseGateAction,
   PhaseGateDecision,
   PlanReviewDecision,
   WSEvent,
   WSEventSchema,
-} from '@org/llm-core-protos'
+} from '@org/llm-core-protos';
+import { FanInMode } from '@org/llm-core-facade';
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
 import { scheduleKahnWaves } from '@org/llm-ui-graph';
 
