@@ -1,6 +1,7 @@
 import { Component, computed, effect, input, output, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { EpicGraphPlan, WorkPackage } from '@org/llm-core-facade';
+import { FlowAgentState } from '@org/llm-state-chat';
 import {
   DagEdgesComponent,
   GraphCanvasComponent,
@@ -36,12 +37,22 @@ export class EpicGraphComponent {
   public plan = input.required<EpicGraphPlan>();
   public selectedPackageId = input<string | null>(null);
   public editable = input<boolean>(false);
+  public focusedWaveIndex = input<number | null>(null);
+  public liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
 
   public packageClicked = output<WorkPackage>();
+  public gateToggled = output<WorkPackage>();
+  public subGraphRequested = output<WorkPackage>();
+  public phaseSelected = output<number>();
   public layoutChanged = output<EpicWaveLayoutResult>();
   public userViewportMoved = output<void>();
 
-  public layout = computed<EpicWaveLayoutResult>(() => buildEpicWaveLayout(this.plan()));
+  public layout = computed<EpicWaveLayoutResult>(() =>
+    buildEpicWaveLayout(this.plan(), {
+      editable: this.editable(),
+      focusedWaveIndex: this.focusedWaveIndex(),
+    })
+  );
 
   public overlappingPackageIds = computed<ReadonlySet<string>>(() => {
     const ids = new Set<string>();
@@ -63,8 +74,47 @@ export class EpicGraphComponent {
     return this.overlappingPackageIds().has(packageId);
   }
 
-  public getStatusStyle(status: string): EpicStatusStyle {
-    switch (status) {
+  public getLiveTelemetryLabel(pkg: WorkPackage): string | null {
+    const live = this.liveAgentMap().get(pkg.id);
+    if (!live || pkg.status === 'completed') {
+      return null;
+    }
+    return live.status ? live.status.split('_').join(' ') : null;
+  }
+
+  public onGateChipClick(event: MouseEvent, pkg: WorkPackage): void {
+    event.stopPropagation();
+    if (!this.editable()) {
+      this.packageClicked.emit(pkg);
+      return;
+    }
+    this.gateToggled.emit({
+      ...pkg,
+      dependsOn: [...(pkg.dependsOn ?? [])],
+      targetFiles: [...(pkg.targetFiles ?? [])],
+      requireGate: !pkg.requireGate,
+    });
+  }
+
+  public onSubGraphChipClick(event: MouseEvent, pkg: WorkPackage): void {
+    event.stopPropagation();
+    this.subGraphRequested.emit(pkg);
+  }
+
+  public getStatusStyle(pkg: WorkPackage): EpicStatusStyle {
+    const isReworkQueued =
+      pkg.status === 'pending' &&
+      Boolean(pkg.recoveryGuidance && pkg.recoveryGuidance.toLowerCase().includes('wave_reviewer'));
+
+    if (isReworkQueued) {
+      return {
+        label: 'REWORK QUEUED',
+        pillClass: 'bg-amber-100 text-amber-900 border-amber-300',
+        cardBorderClass: 'border-2 border-amber-400 bg-amber-50/20',
+      };
+    }
+
+    switch (pkg.status) {
       case 'running':
         return {
           label: 'RUNNING',
@@ -73,13 +123,13 @@ export class EpicGraphComponent {
         };
       case 'completed':
         return {
-          label: 'MERGED',
+          label: 'DONE',
           pillClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
           cardBorderClass: 'border border-emerald-300 bg-white',
         };
       case 'failed':
         return {
-          label: 'FAILED',
+          label: 'HAS ISSUE',
           pillClass: 'bg-red-50 text-red-800 border-red-200',
           cardBorderClass: 'border-2 border-red-400 bg-red-50/20',
         };
@@ -97,7 +147,7 @@ export class EpicGraphComponent {
         };
       default:
         return {
-          label: this.editable() ? 'PLANNED' : 'PENDING',
+          label: this.editable() ? 'PLANNED' : 'NOT STARTED',
           pillClass: 'bg-slate-100 text-slate-700 border-slate-200',
           cardBorderClass: 'border border-gray-200 bg-white hover:border-indigo-300',
         };

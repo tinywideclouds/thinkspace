@@ -13,6 +13,7 @@ import {
   FlowInspectorComponent,
   ContextInspectorComponent,
   ChatHeaderComponent,
+  PhaseGateDecisionEvent,
   SpaceSettingsModalComponent,
 } from '@org/llm-ui-core';
 import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
@@ -60,10 +61,25 @@ export class ChatContainerComponent {
 
   public isSettingsOpen = signal<boolean>(false);
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
+  public parentEpicGraphId = signal<string | null>(null);
+
+  public isEditingEpicBlueprint = computed<boolean>(() => {
+    const graphId = this.flow.inspectedGraphId();
+    if (!graphId) return false;
+    return graphId.startsWith('epic-') && this.cognitive.pendingPlanReview() !== null;
+  });
 
   public inspectedEpicPlan = computed<EpicGraphPlan | null>(() => {
+    const pendingReview = this.cognitive.pendingPlanReview();
+    if (this.isEditingEpicBlueprint() && pendingReview) {
+      return pendingReview.plan;
+    }
     const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
     return liveItem?.epicPlan ?? null;
+  });
+
+  public inspectedReviewPrompt = computed<string>(() => {
+    return this.cognitive.pendingPlanReview()?.prompt ?? '';
   });
 
   constructor() {
@@ -78,11 +94,13 @@ export class ChatContainerComponent {
       });
     });
 
-    // Default to Wave Plan tab whenever an Epic graph is opened, or Execution Trace for standard FanOut flows
     effect(() => {
       const graphId = this.flow.inspectedGraphId();
       const hasPlan = this.inspectedEpicPlan() !== null;
-      if (!graphId) return;
+      if (!graphId) {
+        untracked(() => this.parentEpicGraphId.set(null));
+        return;
+      }
 
       untracked(() => {
         this.dagOverlayTab.set(hasPlan ? 'epic_plan' : 'execution_trace');
@@ -121,15 +139,56 @@ export class ChatContainerComponent {
     this.isSettingsOpen.set(false);
   }
 
+  public closeDagOverlay(): void {
+    this.parentEpicGraphId.set(null);
+    this.flow.inspectedGraphId.set(null);
+    this.flow.inspectedFlow.set(null);
+  }
+
   public onPlanReviewDecided(event: EpicPlanDecisionEvent): void {
     this.connection.submitPlanReviewDecision({
       approved: event.approved,
       tunedPlan: event.tunedPlan,
       reason: event.reason,
     });
+
+    if (!event.approved) {
+      this.closeDagOverlay();
+    } else {
+      this.dagOverlayTab.set('epic_plan');
+    }
+  }
+
+  public onGraphPhaseGateDecision(event: PhaseGateDecisionEvent): void {
+    this.connection.submitPhaseGateDecision(event);
+  }
+
+  public onGraphPhaseGatePauseToggled(paused: boolean): void {
+    this.connection.setPhaseGatePaused(paused);
   }
 
   public switchToExecutionTrace(_flowId?: string): void {
     this.dagOverlayTab.set('execution_trace');
+  }
+
+  public openChildSubGraph(subGraphId: string): void {
+    const currentId = this.flow.inspectedGraphId();
+    if (!subGraphId) return;
+    if (subGraphId === currentId) {
+      this.dagOverlayTab.set('execution_trace');
+      return;
+    }
+    if (currentId) {
+      this.parentEpicGraphId.set(currentId);
+    }
+    this.flow.inspectedGraphId.set(subGraphId);
+  }
+
+  public returnToParentEpic(): void {
+    const parentId = this.parentEpicGraphId();
+    if (!parentId) return;
+    this.parentEpicGraphId.set(null);
+    this.flow.inspectedGraphId.set(parentId);
+    this.dagOverlayTab.set('epic_plan');
   }
 }

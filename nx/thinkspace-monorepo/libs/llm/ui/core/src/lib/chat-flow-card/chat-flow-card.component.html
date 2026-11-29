@@ -1,0 +1,127 @@
+<div
+  class="my-2 p-3.5 rounded-xl border transition-all"
+  [ngClass]="isEpicAwaitingApproval()
+    ? 'bg-indigo-50/70 border-2 border-indigo-300 shadow-sm'
+    : isEpic()
+      ? 'bg-slate-50 border-slate-300 shadow-2xs'
+      : 'bg-[#e9ecef] border-[#ced4da]'">
+
+  <!-- Header Row -->
+  <div class="flex justify-between items-start gap-3 mb-3 flex-wrap">
+    <div class="flex-1 min-w-0">
+      @if (isEpic()) {
+        <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+          @if (isPreparingEpic()) {
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 animate-pulse">
+              ⏳ Preparing Epic...
+            </span>
+          } @else if (isEpicAwaitingApproval()) {
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+              🗺️ Epic Ready for Approval
+            </span>
+          } @else if (displayStatus() === 'RUNNING') {
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+              ⚡ Guided Epic Running
+            </span>
+          } @else if (displayStatus() === 'FAILED') {
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-red-100 text-red-800 border border-red-200">
+              ❌ Epic Failed
+            </span>
+          } @else {
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+              ✅ Epic Complete
+            </span>
+          }
+
+          @if (totalPackages() > 0) {
+            <span class="text-[11px] font-mono font-semibold text-gray-600">
+              @if (isEpicAwaitingApproval()) {
+                {{ totalPackages() }} packages planned
+              } @else {
+                {{ completedPackages() }}/{{ totalPackages() }} packages merged
+              }
+            </span>
+          }
+        </div>
+      }
+
+      <div class="text-sm font-bold text-gray-900">
+        Task: {{ item().task }}
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      @if (isPreparingEpic()) {
+        <button
+          type="button"
+          disabled
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed whitespace-nowrap">
+          ⏳ Preparing...
+        </button>
+      } @else if (isEpicAwaitingApproval()) {
+        <button
+          type="button"
+          (click)="viewGraph.emit(item().flowId)"
+          class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-700 shadow-xs cursor-pointer whitespace-nowrap transition-colors">
+          ✏️ Edit Graph
+        </button>
+        <button
+          type="button"
+          (click)="approvePlan.emit()"
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 cursor-pointer whitespace-nowrap transition-colors">
+          🚀 Launch
+        </button>
+      } @else {
+        <button
+          type="button"
+          (click)="viewGraph.emit(item().flowId)"
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-[#e7f5ff] hover:bg-blue-100 text-[#1864ab] border border-[#74c0fc] cursor-pointer whitespace-nowrap transition-colors">
+          🕸️ View Graph
+        </button>
+        @if (!isEpic()) {
+          <button
+            type="button"
+            (click)="inspect.emit(item())"
+            class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-gray-50 text-[#495057] border border-[#adb5bd] cursor-pointer whitespace-nowrap transition-colors">
+            🔍 Inspect Details
+          </button>
+        }
+      }
+    </div>
+  </div>
+
+  <!-- Live Ephemeral Agent State Overlay -->
+  @if ((displayStatus() === 'RUNNING' || (displayStatus() === 'FAILED' && item().status !== 'FAILED')) && displayAgents().length > 0) {
+    <div class="flex flex-col gap-1 p-2 bg-white rounded border border-dashed border-gray-400 mb-3">
+      @for (agent of displayAgents(); track agent.agentId) {
+        <div class="text-xs text-gray-700 font-mono">
+          <span class="font-bold">{{ agent.agentId }}:</span>
+          <span class="capitalize ml-1">
+            {{ agent.status ? agent.status.split('_').join(' ') : (agent.passed ? 'Passed' : 'Failed') }}
+          </span>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- Mutable Status & Final Result Body -->
+  <div class="flex items-start">
+    <strong class="text-gray-700 block text-[13px]">
+      {{ displayStatus() === 'RUNNING' ? '⏳ Status:' : displayStatus() === 'FAILED' ? '❌ Result:' : '✅ Result:' }}
+      <span class="font-normal">{{ item().content }}</span>
+    </strong>
+  </div>
+
+  <!-- Detailed Semantic Error or Stage Warning (Final State) -->
+  @if (item().status === 'FAILED' && item().error) {
+    <div class="mt-3 px-3 py-2 bg-[#fff5f5] border border-[#ffc9c9] border-l-4 border-l-[#fa5252] rounded">
+      <strong class="block text-[11px] text-[#e03131] uppercase mb-1">Root Cause Analysis</strong>
+      <span class="text-[13px] text-[#c92a2a] whitespace-pre-wrap">{{ item().error }}</span>
+    </div>
+  } @else if (item().status === 'COMPLETED' && item().error) {
+    <div class="mt-3 px-3 py-2 bg-[#fff9db] border border-[#ffe066] border-l-4 border-l-[#f59f00] rounded">
+      <strong class="block text-[11px] text-[#b45309] uppercase mb-1">Stage / Synthesis Diagnostics</strong>
+      <span class="text-xs text-[#92400e] font-mono whitespace-pre-wrap">{{ item().error }}</span>
+    </div>
+  }
+</div>

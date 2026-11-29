@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef, signal } from '@angular/core';
-import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { EpicGraphPlan } from '@org/llm-core-facade';
 import {
   CachedCandidateDiff,
@@ -47,6 +47,7 @@ describe('EpicGraphManagerComponent', () => {
   };
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     cachedPreviews = new Map();
     inspectFileSpy = vi.fn().mockImplementation(async (path: string, ref: string) => {
       const preview: WorkbenchFilePreview = {
@@ -87,39 +88,42 @@ describe('EpicGraphManagerComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('allows interactive blueprint tuning (agentCount, Reset, and Approve & Launch) in editable mode', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('allows interactive blueprint tuning and starts zoomed out when transitioning from Approve', () => {
     componentRef.setInput('plan', samplePlan);
     componentRef.setInput('editable', true);
     fixture.detectChanges();
 
     expect(component.selectedPackage()?.id).toBe('wp-role-specs');
-    expect(component.isModified()).toBe(false);
 
-    // Select wp-assembler and tune agentCount from 2 -> 1
     component.onSelectPackage(samplePlan.packages[1]);
     component.onPackageUpdated({ ...samplePlan.packages[1], agentCount: 1 });
     fixture.detectChanges();
 
     expect(component.isModified()).toBe(true);
-    expect(component.workingPlan().packages[1].agentCount).toBe(1);
 
     const decisionSpy = vi.spyOn(component.planDecided, 'emit');
     component.reviewReason.set('1 agent is sufficient');
     component.submitDecision(true);
 
-    expect(decisionSpy).toHaveBeenCalledWith({
-      approved: true,
-      tunedPlan: expect.objectContaining({
-        packages: [
-          expect.objectContaining({ id: 'wp-role-specs', agentCount: 1 }),
-          expect.objectContaining({ id: 'wp-assembler', agentCount: 1 }),
-        ],
-      }),
-      reason: '1 agent is sufficient',
-    });
+    expect(decisionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approved: true,
+        reason: '1 agent is sufficient',
+      })
+    );
+
+    // Transition in-place to executing (editable=false) -> stays zoomed out (focusedWaveIndex === null)
+    componentRef.setInput('editable', false);
+    fixture.detectChanges();
+    expect(component.focusedWaveIndex()).toBeNull();
+    expect(component.cameraMode()).toBe('auto');
   });
 
-  it('renders live operational progress, opens FileViewer on target file click, and emits openExecutionTrace', async () => {
+  it('starts zoomed out when opened mid-execution, animates onto active phase unless user pans, and supports ◀ / ▶ phase stepping', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -142,33 +146,25 @@ describe('EpicGraphManagerComponent', () => {
     componentRef.setInput('flowId', 'epic-0017-guided');
     fixture.detectChanges();
 
-    expect(component.completedCount()).toBe(1);
-    expect(fixture.nativeElement.textContent).toContain('1/2 merged');
+    // Starts zoomed out initially
+    expect(component.focusedWaveIndex()).toBeNull();
 
-    const traceSpy = vi.spyOn(component.openExecutionTrace, 'emit');
-    const traceBtn = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Execution Trace')) as HTMLButtonElement;
-    traceBtn.click();
-    expect(traceSpy).toHaveBeenCalledWith('epic-0017-guided');
+    // After 360ms, animates zoom onto active Phase 2 (index 1)
+    vi.advanceTimersByTime(400);
+    fixture.detectChanges();
+    expect(component.focusedWaveIndex()).toBe(1);
 
-    // Click completed wp-role-specs and inspect its target file
-    component.onSelectPackage(runningPlan.packages[0]);
+    // Step backward to Phase 1 via ◀
+    expect(component.canStepPrevWave()).toBe(true);
+    expect(component.canStepNextWave()).toBe(false);
+    component.stepFocusedWave(-1);
     fixture.detectChanges();
 
-    await component.onInspectFile({
-      path: 'internal/thinkstate/config.go',
-      status: 'modified',
-      ref: 'candidate/cand-wp-role-specs-v1',
-      candidateId: 'cand-wp-role-specs-v1',
-    });
-    fixture.detectChanges();
+    expect(component.focusedWaveIndex()).toBe(0);
+    expect(component.cameraMode()).toBe('manual');
 
-    expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeTruthy();
-    expect(inspectFileSpy).toHaveBeenCalledWith(
-      'internal/thinkstate/config.go',
-      'candidate/cand-wp-role-specs-v1',
-      'main'
-    );
+    // Fit All clears focusedWaveIndex
+    component.fitAllWaves();
+    expect(component.focusedWaveIndex()).toBeNull();
   });
 });

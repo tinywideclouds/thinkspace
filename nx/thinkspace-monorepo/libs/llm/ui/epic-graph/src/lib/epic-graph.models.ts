@@ -3,6 +3,7 @@ import {
   DagEdge,
   RectBounds,
   WaveLaneColumn,
+  WaveLaneStatus,
   buildConnectorPath,
   computeBounds,
   normalizeGraphFilePath,
@@ -10,7 +11,7 @@ import {
 } from '@org/llm-ui-graph';
 
 export const EPIC_NODE_WIDTH = 292;
-export const EPIC_NODE_HEIGHT = 140;
+export const EPIC_NODE_HEIGHT = 148;
 export const EPIC_LANE_PADDING_X = 28;
 export const EPIC_LANE_WIDTH = EPIC_NODE_WIDTH + EPIC_LANE_PADDING_X * 2;
 export const EPIC_HEADER_OFFSET_Y = 68;
@@ -31,11 +32,18 @@ export interface EpicFileOverlapNotice {
   packageIds: string[];
 }
 
+export interface EpicWaveLayoutOptions {
+  editable?: boolean;
+  focusedWaveIndex?: number | null;
+}
+
 export interface EpicWaveLayoutResult {
   nodes: PositionedWorkPackageNode[];
   edges: DagEdge[];
   lanes: WaveLaneColumn[];
+  waveBounds: RectBounds[];
   bounds: RectBounds | null;
+  activeWaveIndex: number | null;
   hasCycle: boolean;
   unscheduledPackageIds: string[];
   fileOverlaps: EpicFileOverlapNotice[];
@@ -69,10 +77,6 @@ export function updateWorkPackageInPlan(
   };
 }
 
-/**
- * Detects independent packages (neither depends transitively on the other) that touch
- * the same target file—explaining why Kahn wave scheduling serialized them across waves.
- */
 export function detectIndependentFileOverlaps(
   packages: WorkPackage[]
 ): EpicFileOverlapNotice[] {
@@ -136,23 +140,70 @@ export function detectIndependentFileOverlaps(
   return overlaps;
 }
 
-/**
- * Projects an EpicGraphPlan onto Left-to-Right Kahn Wave swimlanes matching Go's
- * EpicGraphPlan.NextReadyBatch scheduling rules.
- */
-export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): EpicWaveLayoutResult {
+function computeOperationalWaveMeta(packages: WorkPackage[]): {
+  status: WaveLaneStatus;
+  badge: string;
+  accent: WaveLaneColumn['accent'];
+} {
+  const hasHardFailure = packages.some(
+    (p) =>
+      p.status === 'failed' ||
+      p.status === 'blocked' ||
+      (p.status !== 'completed' && Boolean(p.failureTrace))
+  );
+  const hasReworkIssue = packages.some(
+    (p) =>
+      p.status !== 'completed' &&
+      Boolean(p.recoveryGuidance && p.recoveryGuidance.toLowerCase().includes('wave_reviewer'))
+  );
+
+  if (hasHardFailure || hasReworkIssue) {
+    return { status: 'has_issue', badge: 'Has Issue', accent: 'red' };
+  }
+
+  if (packages.some((p) => p.status === 'running')) {
+    return { status: 'running', badge: 'Running', accent: 'indigo' };
+  }
+
+  const completedCount = packages.filter(
+    (p) => p.status === 'completed' || p.status === 'skipped'
+  ).length;
+  if (packages.length > 0 && completedCount === packages.length) {
+    return { status: 'done', badge: 'Done', accent: 'emerald' };
+  }
+
+  if (completedCount > 0) {
+    return {
+      status: 'running',
+      badge: `${completedCount}/${packages.length} Done`,
+      accent: 'indigo',
+    };
+  }
+
+  return { status: 'not_started', badge: 'Not Started', accent: 'default' };
+}
+
+export function buildEpicWaveLayout(
+  plan: EpicGraphPlan | null | undefined,
+  options: EpicWaveLayoutOptions = {}
+): EpicWaveLayoutResult {
   const packages = plan?.packages ?? [];
   if (packages.length === 0) {
     return {
       nodes: [],
       edges: [],
       lanes: [],
+      waveBounds: [],
       bounds: null,
+      activeWaveIndex: null,
       hasCycle: false,
       unscheduledPackageIds: [],
       fileOverlaps: [],
     };
   }
+
+  const editable = Boolean(options.editable);
+  const focusedWaveIndex = options.focusedWaveIndex ?? null;
 
   const schedule = scheduleKahnWaves(
     packages.map((pkg) => ({
@@ -189,46 +240,58 @@ export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): Epi
   const maxColumnCount = Math.max(1, ...allWaveGroups.map((g) => g.packages.length));
   const maxColumnHeight =
     maxColumnCount * EPIC_NODE_HEIGHT + Math.max(0, maxColumnCount - 1) * EPIC_NODE_GAP_Y;
+  const laneTotalHeight = EPIC_HEADER_OFFSET_Y + maxColumnHeight + 36;
 
   const nodes: PositionedWorkPackageNode[] = [];
   const lanes: WaveLaneColumn[] = [];
+  const waveBounds: RectBounds[] = [];
+  let activeWaveIndex: number | null = null;
 
   for (const group of allWaveGroups) {
     const colX = group.waveIndex * EPIC_LANE_WIDTH;
     const isCyclicFallback =
       unscheduled.length > 0 && group.waveIndex === allWaveGroups.length - 1;
 
-    const allCompleted =
-      group.packages.length > 0 &&
-      group.packages.every((p) => p.status === 'completed' || p.status === 'skipped');
-    const anyRunning = group.packages.some((p) => p.status === 'running');
-    const anyGate = group.packages.some((p) => p.requireGate);
-
     let badge: string | undefined;
     let accent: WaveLaneColumn['accent'] = 'default';
+    let status: WaveLaneStatus = 'planned';
 
     if (isCyclicFallback) {
-      badge = 'CYCLE';
-      accent = 'amber';
-    } else if (allCompleted) {
-      badge = 'MERGED';
-      accent = 'emerald';
-    } else if (anyRunning) {
-      badge = 'ACTIVE';
-      accent = 'indigo';
-    } else if (group.isCompetitive && group.packages[0]) {
-      badge = `${group.packages[0].agentCount} AGENTS`;
-      accent = 'indigo';
-    } else if (anyGate) {
-      badge = 'GATE';
-      accent = 'amber';
-    } else if (group.packages.length > 1) {
-      badge = `${group.packages.length} PARALLEL`;
-      accent = 'indigo';
+      badge = 'Cycle';
+      accent = 'red';
+      status = 'cycle';
+    } else if (editable) {
+      const firstPkg = group.packages[0];
+      const anyGate = group.packages.some((p) => p.requireGate);
+      if (group.isCompetitive && firstPkg) {
+        badge = `${firstPkg.agentCount} Agents`;
+        accent = 'indigo';
+      } else if (anyGate) {
+        badge = 'Gate';
+        accent = 'amber';
+      } else if (group.packages.length > 1) {
+        badge = `${group.packages.length} Parallel`;
+        accent = 'indigo';
+      } else {
+        badge = 'Planned';
+        accent = 'default';
+      }
+    } else {
+      const opMeta = computeOperationalWaveMeta(group.packages);
+      badge = opMeta.badge;
+      accent = opMeta.accent;
+      status = opMeta.status;
+      if (
+        activeWaveIndex === null &&
+        (status === 'running' || status === 'has_issue')
+      ) {
+        activeWaveIndex = group.waveIndex;
+      }
     }
 
     lanes.push({
       key: `wave-${group.waveIndex}`,
+      index: group.waveIndex,
       title: isCyclicFallback ? 'Unscheduled (Cycle)' : `Phase ${group.waveIndex + 1}`,
       subtitle:
         group.packages.length === 1
@@ -238,6 +301,8 @@ export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): Epi
       width: EPIC_LANE_WIDTH,
       badge,
       accent,
+      status,
+      isFocused: focusedWaveIndex === group.waveIndex,
     });
 
     const colContentHeight =
@@ -246,17 +311,47 @@ export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): Epi
     const verticalOffset =
       EPIC_HEADER_OFFSET_Y + Math.max(0, (maxColumnHeight - colContentHeight) / 2);
 
+    const groupNodeRects: RectBounds[] = [
+      { x: colX, y: 0, width: EPIC_LANE_WIDTH, height: EPIC_HEADER_OFFSET_Y },
+    ];
+
     group.packages.forEach((pkg, rowIdx) => {
+      const nodeX = colX + EPIC_LANE_PADDING_X;
+      const nodeY = verticalOffset + rowIdx * (EPIC_NODE_HEIGHT + EPIC_NODE_GAP_Y);
       nodes.push({
         id: pkg.id,
         waveIndex: group.waveIndex,
-        x: colX + EPIC_LANE_PADDING_X,
-        y: verticalOffset + rowIdx * (EPIC_NODE_HEIGHT + EPIC_NODE_GAP_Y),
+        x: nodeX,
+        y: nodeY,
         width: EPIC_NODE_WIDTH,
         height: EPIC_NODE_HEIGHT,
         data: pkg,
       });
+      groupNodeRects.push({
+        x: colX,
+        y: nodeY - 16,
+        width: EPIC_LANE_WIDTH,
+        height: EPIC_NODE_HEIGHT + 32,
+      });
     });
+
+    waveBounds.push(
+      computeBounds(groupNodeRects) ?? {
+        x: colX,
+        y: 0,
+        width: EPIC_LANE_WIDTH,
+        height: laneTotalHeight,
+      }
+    );
+  }
+
+  // If executing between phases (e.g. paused at a Phase Gate), focus the next not_started wave
+  if (!editable && activeWaveIndex === null) {
+    const anyCompleted = lanes.some((l) => l.status === 'done');
+    const firstPending = lanes.findIndex((l) => l.status === 'not_started');
+    if (anyCompleted && firstPending >= 0) {
+      activeWaveIndex = firstPending;
+    }
   }
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -282,7 +377,7 @@ export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): Epi
       x: l.x,
       y: 0,
       width: l.width,
-      height: EPIC_HEADER_OFFSET_Y + maxColumnHeight + 32,
+      height: laneTotalHeight,
     })),
   ];
 
@@ -290,7 +385,9 @@ export function buildEpicWaveLayout(plan: EpicGraphPlan | null | undefined): Epi
     nodes,
     edges,
     lanes,
+    waveBounds,
     bounds: computeBounds(rectList),
+    activeWaveIndex,
     hasCycle: schedule.hasCycle,
     unscheduledPackageIds: unscheduled.map((p) => p.id),
     fileOverlaps: detectIndependentFileOverlaps(packages),

@@ -25,6 +25,7 @@ export class WorkPackageInspectorComponent {
   public packageUpdated = output<WorkPackage>();
   public requestFileInspect = output<NodeInspectorFileRequest>();
   public openExecutionTrace = output<string>();
+  public openSubGraph = output<WorkPackage>();
   public closed = output<void>();
 
   public availableDependencies = computed<WorkPackage[]>(() => {
@@ -34,6 +35,11 @@ export class WorkPackageInspectorComponent {
 
   public targetFilesText = computed<string>(() => {
     return (this.pkg().targetFiles ?? []).join('\n');
+  });
+
+  public hasSubGraph = computed<boolean>(() => {
+    const cur = this.pkg();
+    return Boolean(cur.subFlowId) || cur.agentCount > 1;
   });
 
   public hasDependency(depId: string): boolean {

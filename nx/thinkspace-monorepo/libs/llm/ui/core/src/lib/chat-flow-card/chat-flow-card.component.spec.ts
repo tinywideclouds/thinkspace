@@ -114,4 +114,66 @@ describe('ChatFlowCardComponent', () => {
 
     expect(emitSpy).toHaveBeenCalledWith('flow-123');
   });
+
+  it('renders Preparing Epic -> Epic Ready for Approval (Edit Graph) -> View Graph once running', () => {
+    const epicPreparing: FlowExecutionChatItem = {
+      ...mockItem,
+      flowId: 'epic-0017-guided',
+      task: 'Guided Refactor',
+      status: 'RUNNING',
+      content: 'Compiling dependency DAG...',
+      agents: [],
+    };
+    componentRef.setInput('item', epicPreparing);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Preparing Epic...');
+
+    // Plan arrives for review
+    const samplePlan = {
+      goal: 'Guided Refactor',
+      invariants: '',
+      packages: [
+        {
+          id: 'wp-1',
+          title: 'Core',
+          instruction: 'Do core',
+          dependsOn: [],
+          targetFiles: ['a.go'],
+          agentCount: 1,
+          requireGate: true,
+          status: 'pending',
+          attempt: 0,
+        },
+      ],
+    };
+    componentRef.setInput('pendingPlanReview', {
+      plan: samplePlan,
+      prompt: 'Review blueprint',
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Epic Ready for Approval');
+    expect(fixture.nativeElement.textContent).toContain('Edit Graph');
+
+    const viewSpy = vi.spyOn(component.viewGraph, 'emit');
+    const editBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: any) => b.textContent?.includes('Edit Graph')) as HTMLButtonElement;
+    editBtn.click();
+    expect(viewSpy).toHaveBeenCalledWith('epic-0017-guided');
+
+    // Plan approved and running -> button switches to View Graph
+    componentRef.setInput('pendingPlanReview', null);
+    componentRef.setInput('item', {
+      ...epicPreparing,
+      content: 'Executing Phase 1...',
+      epicPlan: samplePlan,
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Guided Epic Running');
+    expect(fixture.nativeElement.textContent).toContain('View Graph');
+    expect(fixture.nativeElement.textContent).not.toContain('Edit Graph');
+  });
 });

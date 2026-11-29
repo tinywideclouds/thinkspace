@@ -1,12 +1,13 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GraphCanvasComponent } from './graph-canvas.component';
-import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 
 describe('GraphCanvasComponent', () => {
   let component: GraphCanvasComponent;
   let fixture: ComponentFixture<GraphCanvasComponent>;
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     await TestBed.configureTestingModule({
       imports: [GraphCanvasComponent],
     }).compileComponents();
@@ -14,6 +15,10 @@ describe('GraphCanvasComponent', () => {
     fixture = TestBed.createComponent(GraphCanvasComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('should initialize with default zoom and pan', () => {
@@ -35,10 +40,14 @@ describe('GraphCanvasComponent', () => {
     expect(component.panY()).toBe(0);
   });
 
-  it('should begin dragging on mousedown with primary button', () => {
+  it('should begin dragging on mousedown with primary button and cancel active animations', () => {
+    component.fitBounds({ x: 0, y: 0, width: 800, height: 400 }, 800, 600, 40, true);
+    expect(component.isAnimating()).toBe(true);
+
     const mouseEvent = new MouseEvent('mousedown', { button: 0, clientX: 50, clientY: 100 });
     component.onMouseDown(mouseEvent);
 
+    expect(component.isAnimating()).toBe(false);
     expect((component as any).isDragging).toBe(true);
     expect((component as any).lastMouseX).toBe(50);
     expect((component as any).lastMouseY).toBe(100);
@@ -53,7 +62,6 @@ describe('GraphCanvasComponent', () => {
 
   it('should update pan values on mousemove if dragging', () => {
     component.onMouseDown(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }));
-
     component.onMouseMove(new MouseEvent('mousemove', { clientX: 150, clientY: 80 }));
 
     expect(component.panX()).toBe(50);
@@ -109,16 +117,21 @@ describe('GraphCanvasComponent', () => {
     expect(component.panY()).toBeLessThan(0);
   });
 
-  it('fits bounds and focuses target rects within viewport', () => {
-    component.fitBounds({ x: 0, y: 0, width: 1200, height: 800 }, 800, 600, 40);
+  it('fits bounds, supports animated transitions, and clears animation flag after timeout', () => {
+    component.fitBounds({ x: 0, y: 0, width: 1200, height: 800 }, 800, 600, 40, true);
     expect(component.zoom()).toBeLessThan(1);
-    expect(component.zoom()).toBeGreaterThan(0.1);
+    expect(component.isAnimating()).toBe(true);
+
+    vi.advanceTimersByTime(450);
+    expect(component.isAnimating()).toBe(false);
 
     component.zoom.set(1);
     component.focusRect({ x: 200, y: 100, width: 280, height: 116 }, 800, 600, {
       fitAllBounds: { x: 0, y: 0, width: 2000, height: 1500 },
       padding: 40,
+      animate: true,
     });
     expect(component.zoom()).toBeLessThan(1);
+    expect(component.isAnimating()).toBe(true);
   });
 });

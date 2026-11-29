@@ -1,7 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef, signal, WritableSignal } from '@angular/core';
 import { BlockRouterComponent } from './block-router.component';
-import { TimelineFacade } from '../timeline.facade';
+import { TimelineFacade } from '../../timeline.facade';
+import { PlanReviewRequest } from '@org/llm-core-facade';
 import { ChatItem, FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
@@ -19,6 +20,7 @@ interface MockTimelineFacade {
   inspectFlow: Mock<(item: FlowExecutionChatItem) => void>;
   viewGraph: Mock<(flowId: string) => void>;
   flowStates: WritableSignal<Map<string, FlowState>>;
+  pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   isDebugMode: WritableSignal<boolean>;
   isEditMode: WritableSignal<boolean>;
   getFileContent: Mock<(path: string, ref: string) => Promise<string>>;
@@ -41,9 +43,10 @@ describe('BlockRouterComponent', () => {
       inspectFlow: vi.fn(),
       viewGraph: vi.fn(),
       flowStates: signal(new Map<string, FlowState>()),
+      pendingPlanReview: signal(null),
       isDebugMode: signal(false),
       isEditMode: signal(false),
-      getFileContent: vi.fn().mockResolvedValue('')
+      getFileContent: vi.fn().mockResolvedValue(''),
     };
 
     await TestBed.configureTestingModule({
@@ -51,8 +54,8 @@ describe('BlockRouterComponent', () => {
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
         provideHttpClient(),
-        provideHttpClientTesting()
-      ]
+        provideHttpClientTesting(),
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(BlockRouterComponent);
@@ -61,86 +64,86 @@ describe('BlockRouterComponent', () => {
   });
 
   it('should route to the user message block for prompt type', async () => {
-    componentRef.setInput('chatItem', { 
-      id: '1', 
-      type: 'prompt', 
+    componentRef.setInput('chatItem', {
+      id: '1',
+      type: 'prompt',
       content: 'User text',
       timestamp: Temporal.Now.instant(),
-      tombstoned: false
+      tombstoned: false,
     } as ChatItem);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
-    
+
     expect(fixture.nativeElement.querySelector('llm-user-message-block')).toBeTruthy();
   });
 
   it('should route to the model message block for model type', async () => {
-    componentRef.setInput('chatItem', { 
-      id: '2', 
-      type: 'model', 
+    componentRef.setInput('chatItem', {
+      id: '2',
+      type: 'model',
       content: 'Model text',
       timestamp: Temporal.Now.instant(),
-      tombstoned: false
+      tombstoned: false,
     } as ChatItem);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
-    
+
     expect(fixture.nativeElement.querySelector('llm-model-message-block')).toBeTruthy();
   });
 
   it('should route to the system whisper block for system type', async () => {
-    componentRef.setInput('chatItem', { 
-      id: '3', 
-      type: 'system', 
+    componentRef.setInput('chatItem', {
+      id: '3',
+      type: 'system',
       content: 'Workspace transitioned to golang',
       timestamp: Temporal.Now.instant(),
-      tombstoned: false
+      tombstoned: false,
     } as ChatItem);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
-    
+
     expect(fixture.nativeElement.querySelector('llm-system-whisper-block')).toBeTruthy();
   });
 
   it('should route to the file delta block', async () => {
-    componentRef.setInput('chatItem', { 
-      id: '4', 
-      type: 'file_delta', 
-      path: 'src/app.ts', 
-      previewSnippet: 'patch', 
-      fileRef: 'ref', 
+    componentRef.setInput('chatItem', {
+      id: '4',
+      type: 'file_delta',
+      path: 'src/app.ts',
+      previewSnippet: 'patch',
+      fileRef: 'ref',
       content: 'summary text',
       timestamp: Temporal.Now.instant(),
-      tombstoned: false
+      tombstoned: false,
     } as ChatItem);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
-    
+
     expect(fixture.nativeElement.querySelector('llm-file-delta-block')).toBeTruthy();
   });
 
   it('should route to the flow execution card component', async () => {
-    componentRef.setInput('chatItem', { 
-      id: '5', 
-      type: 'flow_execution', 
+    componentRef.setInput('chatItem', {
+      id: '5',
+      type: 'flow_execution',
       flowId: 'flow-123',
       taskId: 'task-123',
       task: 'Mock Task',
-      status: 'RUNNING', 
+      status: 'RUNNING',
       error: '',
       agents: [],
       content: 'Running agent tests',
       timestamp: Temporal.Now.instant(),
-      tombstoned: false
+      tombstoned: false,
     } as ChatItem);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
-    
+
     expect(fixture.nativeElement.querySelector('llm-chat-flow-card')).toBeTruthy();
   });
 });

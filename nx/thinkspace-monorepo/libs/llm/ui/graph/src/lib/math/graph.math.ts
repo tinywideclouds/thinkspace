@@ -72,15 +72,17 @@ export function computeFitBoundsTransform(params: {
   padding?: number;
   minZoom?: number;
   maxZoom?: number;
+  maxFitZoom?: number;
 }): ViewportTransform {
   const padding = params.padding ?? 48;
   const minZoom = params.minZoom ?? 0.1;
   const maxZoom = params.maxZoom ?? 3.0;
+  const maxFitZoom = params.maxFitZoom ?? 1.0;
 
   const availW = Math.max(1, params.viewportWidth - padding * 2);
   const availH = Math.max(1, params.viewportHeight - padding * 2);
   const fitScale = Math.min(availW / params.bounds.width, availH / params.bounds.height);
-  const zoom = clampZoom(Math.min(1, fitScale), minZoom, maxZoom);
+  const zoom = clampZoom(Math.min(maxFitZoom, fitScale), minZoom, maxZoom);
 
   const centerX = params.bounds.x + params.bounds.width / 2;
   const centerY = params.bounds.y + params.bounds.height / 2;

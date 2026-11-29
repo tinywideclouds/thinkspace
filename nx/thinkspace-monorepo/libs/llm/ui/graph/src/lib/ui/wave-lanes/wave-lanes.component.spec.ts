@@ -1,9 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
-import { describe, beforeEach, it, expect } from 'vitest';
+import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { WaveLaneColumn, WaveLanesComponent } from './wave-lanes.component';
 
 describe('WaveLanesComponent', () => {
+  let component: WaveLanesComponent;
   let fixture: ComponentFixture<WaveLanesComponent>;
   let componentRef: ComponentRef<WaveLanesComponent>;
 
@@ -13,46 +14,48 @@ describe('WaveLanesComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(WaveLanesComponent);
+    component = fixture.componentInstance;
     componentRef = fixture.componentRef;
   });
 
-  it('renders Kahn wave columns with titles, subtitles, positions, and badges', () => {
+  it('renders Kahn wave columns with operational statuses and emits laneSelected when a phase header is clicked', () => {
     const lanes: WaveLaneColumn[] = [
       {
         key: 'wave-0',
-        title: 'Wave 1 · Contracts',
+        index: 0,
+        title: 'Phase 1',
         subtitle: '1 package',
         x: 0,
-        width: 320,
-        badge: 'GATE',
-        accent: 'amber',
+        width: 348,
+        badge: 'Done',
+        status: 'done',
       },
       {
         key: 'wave-1',
-        title: 'Wave 2 · Parallel Core',
-        subtitle: '3 packages',
-        x: 320,
-        width: 320,
-        badge: '3x',
-        accent: 'indigo',
+        index: 1,
+        title: 'Phase 2',
+        subtitle: '3 parallel packages',
+        x: 348,
+        width: 348,
+        badge: 'Has Issue',
+        status: 'has_issue',
+        isFocused: true,
       },
     ];
 
     componentRef.setInput('lanes', lanes);
     fixture.detectChanges();
 
-    const columns = Array.from(
-      fixture.nativeElement.querySelectorAll('.border-r.border-dashed')
-    ) as HTMLElement[];
-    expect(columns).toHaveLength(2);
-    expect(columns[0].style.left).toBe('0px');
-    expect(columns[0].style.width).toBe('320px');
-    expect(columns[1].style.left).toBe('320px');
+    const selectSpy = vi.spyOn(component.laneSelected, 'emit');
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
 
-    const text = (fixture.nativeElement as HTMLElement).textContent || '';
-    expect(text).toContain('Wave 1 · Contracts');
-    expect(text).toContain('GATE');
-    expect(text).toContain('Wave 2 · Parallel Core');
-    expect(text).toContain('3x');
+    expect(buttons).toHaveLength(2);
+    expect(fixture.nativeElement.textContent).toContain('Done');
+    expect(fixture.nativeElement.textContent).toContain('Has Issue');
+
+    buttons[1].click();
+    expect(selectSpy).toHaveBeenCalledWith(1);
   });
 });

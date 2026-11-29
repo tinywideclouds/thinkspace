@@ -29,7 +29,10 @@ describe('EpicGraphComponent', () => {
         title: 'Assembler',
         instruction: 'Implement adopt_files',
         dependsOn: ['wp-1'],
-        targetFiles: ['internal/session/turn/candidate_assembler.go', 'internal/session/turn/synthesis.go'],
+        targetFiles: [
+          'internal/session/turn/candidate_assembler.go',
+          'internal/session/turn/synthesis.go',
+        ],
         agentCount: 2,
         requireGate: false,
         status: 'running',
@@ -52,30 +55,44 @@ describe('EpicGraphComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders Kahn wave lanes, dashed review edges, status badges, gate badges, and competitive agent counts', () => {
+  it('renders Kahn wave lanes, dashed review edges, gate chips, and toggles requireGate directly from the card chip', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('Phase 1');
     expect(text).toContain('Phase 2');
     expect(text).toContain('wp-1');
-    expect(text).toContain('MERGED');
     expect(text).toContain('🔒 Gate');
+    expect(text).toContain('🔓 Gate');
     expect(text).toContain('⚔️ 2 agents');
-    expect(text).toContain('v2');
-    expect(text).toContain('2 files');
 
-    const path = fixture.nativeElement.querySelector('svg path') as SVGPathElement;
-    expect(path).toBeTruthy();
-    expect(path.getAttribute('stroke-dasharray')).toBe('6 4');
+    const gateSpy = vi.spyOn(component.gateToggled, 'emit');
+    const clickSpy = vi.spyOn(component.packageClicked, 'emit');
+
+    const unlockedGateBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: any) => b.textContent?.includes('🔓 Gate')) as HTMLButtonElement;
+    unlockedGateBtn.click();
+
+    expect(gateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'wp-2', requireGate: true })
+    );
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 
-  it('emits packageClicked when a work package node card is clicked', () => {
+  it('emits packageClicked on card click and phaseSelected when clicking a Phase header', () => {
     const clickSpy = vi.spyOn(component.packageClicked, 'emit');
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
-    const wp2Card = buttons.find((b) => b.textContent?.includes('wp-2'));
-    wp2Card?.click();
+    const phaseSpy = vi.spyOn(component.phaseSelected, 'emit');
 
+    const cards = Array.from(
+      fixture.nativeElement.querySelectorAll('[role="button"]')
+    ) as HTMLElement[];
+    const wp2Card = cards.find((c) => c.textContent?.includes('wp-2'));
+    wp2Card?.click();
     expect(clickSpy).toHaveBeenCalledWith(plan.packages[1]);
+
+    const phaseHeaderBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('llm-wave-lanes button')
+    ).find((b: any) => b.textContent?.includes('Phase 2')) as HTMLButtonElement;
+    phaseHeaderBtn.click();
+    expect(phaseSpy).toHaveBeenCalledWith(1);
   });
 });

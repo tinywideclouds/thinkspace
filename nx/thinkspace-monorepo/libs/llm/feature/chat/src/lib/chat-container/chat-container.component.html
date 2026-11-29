@@ -177,19 +177,6 @@
     </div>
   }
 
-  <!-- Pre-Flight Epic Blueprint Review & Interactive Tuning Overlay -->
-  @if (cognitive.pendingPlanReview(); as planReview) {
-    <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl">
-      <llm-epic-graph-manager
-        class="w-full h-full block"
-        [plan]="planReview.plan"
-        [reviewPrompt]="planReview.prompt"
-        [editable]="true"
-        (planDecided)="onPlanReviewDecided($event)">
-      </llm-epic-graph-manager>
-    </div>
-  }
-
   <!-- Modals -->
   @if (flow.inspectedFlow(); as flowItem) {
     @if (!flow.inspectedGraphId()) {
@@ -200,16 +187,17 @@
     }
   }
 
-  <!-- Flow / Epic DAG Canvas Overlay Layer -->
+  <!-- Intentional Flow / Epic DAG Observatory Overlay (Opened via Edit Graph or View Graph) -->
   @if (flow.inspectedGraphId(); as graphId) {
     @let epicPlan = inspectedEpicPlan();
+    @let editingBlueprint = isEditingEpicBlueprint();
     <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl transition-opacity">
       <!-- Overlay Header -->
       <header class="h-14 border-b border-gray-200 flex items-center px-4 bg-gray-50 shrink-0 justify-between shadow-sm z-20">
-        <div class="flex items-center gap-4">
+        <div class="flex items-center gap-3">
           <button
             type="button"
-            (click)="flow.inspectedGraphId.set(null); flow.inspectedFlow.set(null)"
+            (click)="closeDagOverlay()"
             class="flex items-center gap-2 text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors bg-white border border-gray-200 rounded-md px-3 py-1.5 shadow-sm hover:bg-gray-100 cursor-pointer"
             title="Back to Chat">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
@@ -218,15 +206,32 @@
             Back to Chat
           </button>
 
+          @if (parentEpicGraphId()) {
+            <button
+              type="button"
+              (click)="returnToParentEpic()"
+              class="flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md px-3 py-1.5 cursor-pointer transition-colors">
+              ↖ Back to Epic Waves
+            </button>
+          }
+
           <div class="flex flex-col border-l border-gray-300 pl-4">
             <span class="text-sm font-bold text-gray-800 tracking-tight">
-              {{ epicPlan ? 'Guided Epic Orchestration' : 'DAG Inspection' }}
+              @if (editingBlueprint) {
+                Guided Epic Blueprint Approval
+              } @else if (epicPlan) {
+                Guided Epic Observatory
+              } @else if (parentEpicGraphId()) {
+                Competitive Sub-Flow Graph
+              } @else {
+                DAG Inspection
+              }
             </span>
             <span class="text-xs text-gray-500 font-mono">{{ graphId }}</span>
           </div>
         </div>
 
-        @if (epicPlan) {
+        @if (epicPlan && !editingBlueprint) {
           <div class="flex items-center bg-gray-200/80 p-1 rounded-lg">
             <button
               type="button"
@@ -252,13 +257,20 @@
 
       <!-- The Graph Viewport -->
       <div class="flex-grow overflow-hidden relative bg-gray-100 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
-        @if (epicPlan && dagOverlayTab() === 'epic_plan') {
+        @if (epicPlan && (editingBlueprint || dagOverlayTab() === 'epic_plan')) {
           <llm-epic-graph-manager
             [plan]="epicPlan"
-            [editable]="false"
+            [reviewPrompt]="inspectedReviewPrompt()"
+            [editable]="editingBlueprint"
             [flowId]="graphId"
             [fileChanges]="flow.inspectedFileChanges()"
-            (openExecutionTrace)="switchToExecutionTrace($event)">
+            [liveFlow]="flow.flowStates().get(graphId)"
+            [pendingPhaseGate]="cognitive.pendingPhaseGate()"
+            (planDecided)="onPlanReviewDecided($event)"
+            (phaseGateDecision)="onGraphPhaseGateDecision($event)"
+            (phaseGatePauseToggled)="onGraphPhaseGatePauseToggled($event)"
+            (openExecutionTrace)="switchToExecutionTrace($event)"
+            (openSubGraph)="openChildSubGraph($event)">
           </llm-epic-graph-manager>
         } @else {
           <llm-flow-graph-manager [flowId]="graphId"></llm-flow-graph-manager>

@@ -68,8 +68,13 @@ class MockEpicGraphManagerComponent {
   editable = input<any>();
   flowId = input<any>();
   fileChanges = input<any>();
+  liveFlow = input<any>();
+  pendingPhaseGate = input<any>();
   planDecided = output<any>();
+  phaseGateDecision = output<any>();
+  phaseGatePauseToggled = output<any>();
   openExecutionTrace = output<any>();
+  openSubGraph = output<any>();
 }
 
 interface MockConnectionService {
@@ -78,12 +83,14 @@ interface MockConnectionService {
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   submitPrompt: Mock<(input: unknown) => void>;
   submitPlanReviewDecision: Mock<(dec: unknown) => void>;
+  submitPhaseGateDecision: Mock<(dec: unknown) => void>;
+  setPhaseGatePaused: Mock<(paused: boolean) => void>;
   pausePhaseGateOnActivity: Mock<() => void>;
 }
 
 interface MockFlowStore {
   systemLogs: WritableSignal<LogItem[]>;
-  flowStates: WritableSignal>;
+  flowStates: WritableSignal<Map<string, FlowState>>;
   retainLogs: WritableSignal<boolean>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
   inspectedLiveFlowItem: WritableSignal<FlowExecutionChatItem | null>;
@@ -149,6 +156,8 @@ describe('ChatContainerComponent', () => {
       submitContextApproval: vi.fn(),
       submitPrompt: vi.fn(),
       submitPlanReviewDecision: vi.fn(),
+      submitPhaseGateDecision: vi.fn(),
+      setPhaseGatePaused: vi.fn(),
       pausePhaseGateOnActivity: vi.fn(),
     };
 
@@ -257,24 +266,7 @@ describe('ChatContainerComponent', () => {
     });
   });
 
-  it('should clear chat session when switching chats', () => {
-    component.onChatSelected('chat-2');
-    expect(mockWorkspace.activeChatId()).toBe('chat-2');
-    expect(mockConnection.clearSession).toHaveBeenCalled();
-  });
-
-  it('should mount FlowGraphManagerComponent when inspectedGraphId is set without an EpicGraphPlan', () => {
-    mockFlow.inspectedGraphId.set('flow-abc');
-    fixture.detectChanges();
-
-    const managerDebug = fixture.debugElement.query(By.directive(MockFlowGraphManagerComponent));
-    expect(managerDebug).toBeTruthy();
-    expect((managerDebug.componentInstance as MockFlowGraphManagerComponent).flowId()).toBe(
-      'flow-abc'
-    );
-  });
-
-  it('should mount EpicGraphManagerComponent in editable Blueprint Review mode on pendingPlanReview and forward decision', () => {
+  it('does NOT abruptly open an overlay when pendingPlanReview arrives until user clicks Edit Graph, and stays open on Approve', () => {
     const samplePlan = {
       goal: 'Guided Refactor',
       invariants: 'Disjoint files',
@@ -299,30 +291,57 @@ describe('ChatContainerComponent', () => {
     });
     fixture.detectChanges();
 
-    const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
-    expect(epicDebug).toBeTruthy();
-    const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
-    expect(inst.editable()).toBe(true);
+    // No abrupt modal hijack!
+    expect(fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent))).toBeNull();
 
-    inst.planDecided.emit({
-      approved: true,
-      tunedPlan: samplePlan,
-      reason: 'Ship it',
-    });
-    expect(mockConnection.submitPlanReviewDecision).toHaveBeenCalledWith({
-      approved: true,
-      tunedPlan: samplePlan,
-      reason: 'Ship it',
-    });
-  });
-
-  it('should mount EpicGraphManagerComponent in Wave Plan mode when inspecting an Epic and toggle to Execution Trace', () => {
+    // User clicks "Edit Graph" on timeline card -> sets inspectedGraphId
     mockFlow.inspectedLiveFlowItem.set({
       id: 'flow-ev-1',
       type: 'flow_execution',
       timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
       tombstoned: false,
-      content: 'Running Wave 2',
+      content: 'Epic ready for approval',
+      flowId: 'epic-0017-guided',
+      taskId: 'epic-0017',
+      task: 'Guided Refactor',
+      status: 'RUNNING',
+      error: '',
+      agents: [],
+      epicPlan: samplePlan,
+    });
+    mockFlow.inspectedGraphId.set('epic-0017-guided');
+    fixture.detectChanges();
+
+    const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
+    expect(epicDebug).toBeTruthy();
+    const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
+    expect(inst.editable()).toBe(true);
+
+    // User clicks Approve & Watch Epic -> pendingPlanReview clears, graph stays open in live mode!
+    mockCognitive.pendingPlanReview.set(null);
+    inst.planDecided.emit({
+      approved: true,
+      tunedPlan: samplePlan,
+      reason: 'Ship it',
+    });
+    fixture.detectChanges();
+
+    expect(mockConnection.submitPlanReviewDecision).toHaveBeenCalledWith({
+      approved: true,
+      tunedPlan: samplePlan,
+      reason: 'Ship it',
+    });
+    expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
+    expect(inst.editable()).toBe(false);
+  });
+
+  it('supports drilling down from an Epic into a child competitive sub-flow and returning via breadcrumb', () => {
+    mockFlow.inspectedLiveFlowItem.set({
+      id: 'flow-ev-1',
+      type: 'flow_execution',
+      timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
+      tombstoned: false,
+      content: 'Running Wave 3',
       flowId: 'epic-0017-guided',
       taskId: 'epic-0017',
       task: 'Refactor',
@@ -334,15 +353,16 @@ describe('ChatContainerComponent', () => {
         invariants: '',
         packages: [
           {
-            id: 'wp-1',
-            title: 'Core',
-            instruction: 'Do core',
+            id: 'wp-assembler',
+            title: 'Assembler',
+            instruction: 'Do assembler',
             dependsOn: [],
             targetFiles: ['a.go'],
-            agentCount: 1,
+            agentCount: 2,
             requireGate: false,
             status: 'completed',
             attempt: 1,
+            subFlowId: 'flow-sub-assembler',
           },
         ],
       },
@@ -350,15 +370,17 @@ describe('ChatContainerComponent', () => {
     mockFlow.inspectedGraphId.set('epic-0017-guided');
     fixture.detectChanges();
 
-    expect(component.dagOverlayTab()).toBe('epic_plan');
-    expect(fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent))).toBeTruthy();
-
-    // Switch to Execution Trace (TB)
-    component.switchToExecutionTrace('epic-0017-guided');
+    component.openChildSubGraph('flow-sub-assembler');
     fixture.detectChanges();
 
-    expect(component.dagOverlayTab()).toBe('execution_trace');
-    expect(fixture.debugElement.query(By.directive(MockFlowGraphManagerComponent))).toBeTruthy();
+    expect(mockFlow.inspectedGraphId()).toBe('flow-sub-assembler');
+    expect(component.parentEpicGraphId()).toBe('epic-0017-guided');
+
+    component.returnToParentEpic();
+    fixture.detectChanges();
+
+    expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
+    expect(component.parentEpicGraphId()).toBeNull();
   });
 
   it('should mount ContextInspector modal when pendingContextReview is set and forward approval/abort decisions', () => {

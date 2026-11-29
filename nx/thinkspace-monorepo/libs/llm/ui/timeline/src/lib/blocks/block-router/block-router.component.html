@@ -1,0 +1,89 @@
+<div class="w-full transition-all duration-300">
+  @switch (chatItem().type) {
+
+    @case ('flow_execution') {
+      @let item = asFlowExecution(chatItem());
+      <div
+        [class.opacity-30]="facade.isItemDimmed(item)"
+        [class.h-2]="facade.isItemCollapsed(item)"
+        class="transition-all duration-300 overflow-hidden">
+        @if (!facade.isItemCollapsed(item)) {
+          <llm-chat-flow-card
+            [item]="item"
+            [liveFlow]="facade.flowStates().get(item.flowId)"
+            [pendingPlanReview]="facade.pendingPlanReview()"
+            (inspect)="facade.inspectFlow($event)"
+            (viewGraph)="facade.viewGraph($event)"
+            (approvePlan)="onQuickApprovePlan()">
+          </llm-chat-flow-card>
+        }
+      </div>
+    }
+
+    @case ('model') {
+      @let item = asEnrichedModel(chatItem());
+      <llm-model-message-block
+        [source]="item.type"
+        [content]="item.content"
+        [tags]="item.tags || []"
+        [attachments]="item.attachments || []"
+        [metadata]="item.metadata || {}"
+        [isDimmed]="facade.isItemDimmed(item)"
+        [isCollapsed]="facade.isItemCollapsed(item)"
+        [activeTag]="facade.hoveredTag() || facade.selectedTag()"
+        (tagHover)="facade.setHoveredTag($event)"
+        (tagClick)="facade.toggleSelectedTag($event)">
+      </llm-model-message-block>
+    }
+
+    @case ('system') {
+      @let item = asEnrichedModel(chatItem());
+      <div
+        [class.opacity-30]="facade.isItemDimmed(item)"
+        [class.h-2]="facade.isItemCollapsed(item)"
+        class="transition-all duration-300 overflow-hidden">
+        @if (!facade.isItemCollapsed(item)) {
+          <llm-system-whisper-block
+            [content]="item.content">
+          </llm-system-whisper-block>
+        }
+      </div>
+    }
+
+    @case ('file_delta') {
+      @let item = asFileDelta(chatItem());
+      <div
+        [class.opacity-30]="facade.isItemDimmed(item)"
+        [class.h-2]="facade.isItemCollapsed(item)"
+        class="transition-all duration-300 overflow-hidden">
+        @if (!facade.isItemCollapsed(item)) {
+          <llm-file-delta-block
+            [path]="item.path"
+            [summary]="item.content"
+            [previewSnippet]="item.previewSnippet"
+            [fileRef]="item.fileRef">
+          </llm-file-delta-block>
+        }
+      </div>
+    }
+
+    @case ('prompt') {
+      @let item = asPrompt(chatItem());
+      <div
+        class="relative transition-all duration-300"
+        [ngClass]="{
+          'opacity-30 scale-[0.98]': facade.isItemDimmed(item) && !facade.isItemCollapsed(item),
+          'h-2 opacity-40 py-0 mb-2 bg-blue-100 border-transparent overflow-hidden': facade.isItemCollapsed(item)
+        }">
+        @if (!facade.isItemCollapsed(item)) {
+          <llm-user-message-block
+            [id]="item.id"
+            [content]="item.content"
+            [metadata]="item.metadata || {}">
+          </llm-user-message-block>
+          <ng-content></ng-content>
+        }
+      </div>
+    }
+  }
+</div>

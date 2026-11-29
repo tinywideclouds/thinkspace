@@ -64,6 +64,7 @@ export class TimelineFacade {
   public pendingReviewBranch = this.cognitive.pendingReviewBranch;
   public pendingTransition = this.cognitive.pendingTransition;
   public pendingPhaseGate = this.cognitive.pendingPhaseGate;
+  public pendingPlanReview = this.cognitive.pendingPlanReview;
 
   constructor() {
     effect(() => {
@@ -111,8 +112,14 @@ export class TimelineFacade {
 
       if (enrichedItem.type === 'prompt') {
         const nextItem = feed[i + 1];
-        if (nextItem && (nextItem.type === 'model' || nextItem.type === 'system') && nextItem.tags) {
-          enrichedItem.tags = Array.from(new Set([...(enrichedItem.tags || []), ...nextItem.tags]));
+        if (
+          nextItem &&
+          (nextItem.type === 'model' || nextItem.type === 'system') &&
+          nextItem.tags
+        ) {
+          enrichedItem.tags = Array.from(
+            new Set([...(enrichedItem.tags || []), ...nextItem.tags])
+          );
         }
       }
 

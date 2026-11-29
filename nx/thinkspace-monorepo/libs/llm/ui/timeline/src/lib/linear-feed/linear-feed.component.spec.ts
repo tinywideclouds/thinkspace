@@ -13,6 +13,7 @@ import {
   ContextStage,
   PhaseGateAction,
   PhaseGateState,
+  PlanReviewRequest,
 } from '@org/llm-core-facade';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
@@ -40,6 +41,7 @@ interface MockTimelineFacade {
   pendingReviewBranch: WritableSignal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
+  pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
 
   isItemDimmed: Mock<(item: ChatItem) => boolean>;
@@ -106,6 +108,7 @@ describe('LinearFeedComponent', () => {
       pendingReviewBranch: signal(null),
       pendingTransition: signal(null),
       pendingPhaseGate: signal(null),
+      pendingPlanReview: signal(null),
       inspectedFlow: signal(null),
 
       isItemDimmed: vi.fn(() => false),
@@ -308,7 +311,7 @@ describe('LinearFeedComponent', () => {
     const mergeBtn = Array.from(promptEl.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Merge Selected')
     ) as HTMLButtonElement;
-    mergeBtn.click();
+    mergeBtn?.click();
 
     expect(mockConnection.submitReview).toHaveBeenCalledWith({
       selectedBranch: 'candidate/cand-w1',

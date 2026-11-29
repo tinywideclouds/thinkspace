@@ -9,7 +9,7 @@
           [ngClass]="editable()
             ? 'bg-indigo-600 text-white'
             : 'bg-emerald-100 text-emerald-900 border border-emerald-200'">
-          {{ editable() ? '🗺️ Blueprint Review' : '⚡ Epic Wave Map' }}
+          {{ editable() ? '🗺️ Blueprint Editor' : '⚡ Live Epic Observatory' }}
         </span>
 
         @if (editable()) {
@@ -32,21 +32,14 @@
           @if (editable()) {
             {{ workingPlan().packages.length }} packages
           } @else {
-            {{ completedCount() }}/{{ workingPlan().packages.length }} merged
+            {{ completedCount() }}/{{ workingPlan().packages.length }} done
           }
         </span>
 
-        <button
-          type="button"
-          (click)="fitGraphToViewport()"
-          class="px-2.5 py-1 text-xs font-bold text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-md cursor-pointer transition-colors">
-          🔍 Fit Waves
-        </button>
-
-        @if (!editable() && flowId()) {
+        @if (!editable() && !!flowId()) {
           <button
             type="button"
-            (click)="openExecutionTrace.emit(flowId()!)"
+            (click)="onRequestExecutionTrace()"
             class="px-3 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md cursor-pointer transition-colors">
             🕸️ Execution Trace
           </button>
@@ -79,7 +72,7 @@
       </div>
     } @else if (latestLayout().fileOverlaps.length > 0) {
       <div class="px-3 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
-        ⚠️ Shared target files detected ({{ latestLayout().fileOverlaps[0].file }} across {{ latestLayout().fileOverlaps[0].packageIds.join(', ') }}) — Kahn scheduler automatically placed them into sequential phases to prevent merge conflicts.
+        ⚠️ Shared target files detected ({{ latestLayout().fileOverlaps[0].file }} across {{ latestLayout().fileOverlaps[0].packageIds.join(', ') }}) — Kahn scheduler automatically placed them into sequential phases.
       </div>
     }
   </div>
@@ -97,22 +90,111 @@
           [canOpenExecutionTrace]="!editable() && !!flowId()"
           (packageUpdated)="onPackageUpdated($event)"
           (requestFileInspect)="onInspectFile($event)"
-          (openExecutionTrace)="openExecutionTrace.emit(flowId() || $event)"
+          (openExecutionTrace)="onRequestExecutionTrace($event)"
+          (openSubGraph)="onRequestSubGraph($event)"
           (closed)="selectedPackageId.set(null)">
         </llm-work-package-inspector>
       </div>
     }
 
     <div #viewportContainer class="flex-1 h-full relative overflow-hidden bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
+      <!-- Top-Right Phase Camera & Stepping Controls -->
+      <div class="absolute top-3 right-3 z-20 flex items-center gap-1.5 bg-white/95 backdrop-blur px-2.5 py-1.5 rounded-lg border border-gray-200 shadow-sm text-xs">
+        @if (focusedWaveIndex() !== null) {
+          <button
+            type="button"
+            [disabled]="!canStepPrevWave()"
+            (click)="stepFocusedWave(-1)"
+            title="Previous Phase"
+            class="px-2 py-0.5 rounded font-bold border bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer">
+            ◀
+          </button>
+
+          <span class="px-2 py-0.5 font-mono font-bold text-indigo-700 bg-indigo-50 rounded border border-indigo-200">
+            Phase {{ (focusedWaveIndex() ?? 0) + 1 }}/{{ latestLayout().lanes.length }}
+          </span>
+
+          <button
+            type="button"
+            [disabled]="!canStepNextWave()"
+            (click)="stepFocusedWave(1)"
+            title="Next Phase"
+            class="px-2 py-0.5 rounded font-bold border bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer">
+            ▶
+          </button>
+
+          <div class="h-3.5 w-px bg-gray-200 mx-0.5"></div>
+        }
+
+        <button
+          type="button"
+          (click)="fitAllWaves()"
+          class="px-2 py-0.5 rounded font-semibold cursor-pointer border"
+          [ngClass]="focusedWaveIndex() === null
+            ? 'bg-gray-800 text-white border-gray-800'
+            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+          🔍 Fit All
+        </button>
+
+        @if (!editable()) {
+          <button
+            type="button"
+            (click)="setAutoFollow()"
+            class="px-2 py-0.5 rounded font-semibold cursor-pointer border"
+            [ngClass]="cameraMode() === 'auto'
+              ? 'bg-indigo-600 text-white border-indigo-600'
+              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'"
+            title="Automatically animate camera as phases advance">
+            🎯 Auto-Follow
+          </button>
+        }
+      </div>
+
       <llm-epic-graph
         #epicGraphView
         class="w-full h-full block"
         [plan]="workingPlan()"
         [selectedPackageId]="selectedPackageId()"
         [editable]="editable()"
+        [focusedWaveIndex]="focusedWaveIndex()"
+        [liveAgentMap]="liveAgentMap()"
         (packageClicked)="onSelectPackage($event)"
-        (layoutChanged)="onLayoutChanged($event)">
+        (gateToggled)="onPackageUpdated($event)"
+        (subGraphRequested)="onRequestSubGraph($event)"
+        (phaseSelected)="onPhaseHeaderClicked($event)"
+        (layoutChanged)="onLayoutChanged($event)"
+        (userViewportMoved)="onUserViewportMoved()">
       </llm-epic-graph>
+
+      <!-- In-Graph Phase Gate HUD (Watch & Steer Live Without Leaving Graph) -->
+      @if (!editable() && pendingPhaseGate(); as gate) {
+        <div class="absolute bottom-4 left-4 right-16 z-20 max-w-3xl mx-auto">
+          <div class="bg-white/95 backdrop-blur rounded-xl shadow-xl border border-indigo-200 p-3 flex flex-col gap-2">
+            <llm-chat-phase-gate-prompt
+              [gate]="gate"
+              (decision)="phaseGateDecision.emit($event)"
+              (pauseToggled)="phaseGatePauseToggled.emit($event)">
+            </llm-chat-phase-gate-prompt>
+
+            <div class="flex items-center gap-2 px-1">
+              <input
+                type="text"
+                [value]="steerDraft()"
+                (input)="onSteerInput($event)"
+                (keydown.enter)="$event.preventDefault(); submitSteerFromGraph()"
+                placeholder="Steer next phase right from the graph (e.g. 'Add table-driven edge-case tests')..."
+                class="flex-1 px-3 py-1.5 text-xs bg-gray-50 border border-indigo-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button
+                type="button"
+                [disabled]="!steerDraft().trim()"
+                (click)="submitSteerFromGraph()"
+                class="px-3.5 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-md cursor-pointer transition-colors">
+                Steer Phase
+              </button>
+            </div>
+          </div>
+        </div>
+      }
 
       <!-- File Viewer Overlay -->
       @if (openedFileRequest(); as fileReq) {
@@ -182,7 +264,7 @@
           [disabled]="latestLayout().hasCycle"
           (click)="submitDecision(true)"
           class="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-md shadow-sm cursor-pointer transition-colors">
-          Approve & Launch Epic 🚀
+          Approve & Watch Epic 🚀
         </button>
       </div>
     </footer>

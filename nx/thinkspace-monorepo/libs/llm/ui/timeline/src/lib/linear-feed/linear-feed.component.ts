@@ -12,7 +12,7 @@ import { CommonModule } from '@angular/common';
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
 import { TimelineFacade, Turn } from '../timeline.facade';
-import { BlockRouterComponent } from '../blocks/block-router.component';
+import { BlockRouterComponent } from '../blocks/block-router/block-router.component';
 import { SkeletonBlockComponent } from '../blocks/skeleton-block.component';
 import { TurnGroupComponent } from './turn-group.component';
 import { ActionBarComponent } from '../action-bar.component';

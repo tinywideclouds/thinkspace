@@ -149,14 +149,25 @@
       }
     } @else {
       <!-- Live / Completed Operational Read-Only Inspector -->
-      @if (canOpenExecutionTrace()) {
-        <button
-          type="button"
-          (click)="openExecutionTrace.emit(current.id)"
-          class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors flex items-center justify-center gap-2">
-          <span>🕸️ Drill into Subgraph Execution Trace</span>
-        </button>
-      }
+      <div class="flex flex-col gap-2">
+        @if (hasSubGraph() && current.attempt > 0) {
+          <button
+            type="button"
+            (click)="openSubGraph.emit(current)"
+            class="w-full py-2 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors flex items-center justify-center gap-2">
+            <span>⚔️ Open Competitive Sub-Graph ({{ current.agentCount }} Agents)</span>
+          </button>
+        }
+
+        @if (canOpenExecutionTrace()) {
+          <button
+            type="button"
+            (click)="openExecutionTrace.emit(current.id)"
+            class="w-full py-2 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold cursor-pointer transition-colors flex items-center justify-center gap-2">
+            <span>🕸️ View Full Epic Execution Trace</span>
+          </button>
+        }
+      </div>
 
       @if (current.failureTrace) {
         <section class="bg-red-50/80 border border-red-200 rounded-lg p-3 flex flex-col gap-1.5">

@@ -1,0 +1,72 @@
+@for (lane of lanes(); track lane.key; let idx = $index) {
+  <div
+    class="absolute top-0 bottom-0 border-r border-dashed flex flex-col transition-colors"
+    [ngClass]="lane.isFocused
+      ? 'border-indigo-300 bg-indigo-50/35 ring-1 ring-inset ring-indigo-300/60'
+      : lane.status === 'running'
+        ? 'border-blue-200 bg-blue-50/20'
+        : lane.status === 'has_issue' || lane.status === 'cycle'
+          ? 'border-amber-300 bg-amber-50/20'
+          : 'border-gray-200/90'"
+    [style.left.px]="lane.x"
+    [style.width.px]="lane.width">
+
+    @if (interactiveHeaders()) {
+      <button
+        type="button"
+        (mousedown)="$event.stopPropagation()"
+        (pointerdown)="$event.stopPropagation()"
+        (click)="onHeaderClick($event, lane.index ?? idx)"
+        [title]="'Click to zoom onto ' + lane.title"
+        class="pointer-events-auto w-full text-left px-3 py-2 border-b transition-colors cursor-pointer flex items-center justify-between gap-2 group"
+        [ngClass]="lane.isFocused
+          ? 'bg-indigo-600/10 border-indigo-300 hover:bg-indigo-600/15'
+          : 'bg-white/80 border-gray-200/80 hover:bg-white'">
+        <div class="min-w-0">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-gray-800 group-hover:text-indigo-700 flex items-center gap-1.5 truncate">
+            <span>{{ lane.title }}</span>
+            <span class="text-[10px] opacity-0 group-hover:opacity-100 transition-opacity text-indigo-600">
+              {{ lane.isFocused ? '⊙' : '🔍' }}
+            </span>
+          </div>
+          @if (lane.subtitle) {
+            <div class="text-[10px] text-gray-500 truncate">
+              {{ lane.subtitle }}
+            </div>
+          }
+        </div>
+
+        @if (lane.badge) {
+          <span
+            class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-1"
+            [ngClass]="getBadgeClass(lane)">
+            @if (lane.status === 'running') {
+              <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping"></span>
+            }
+            {{ lane.badge }}
+          </span>
+        }
+      </button>
+    } @else {
+      <div class="px-3 py-2 border-b border-gray-200/70 bg-white/60 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-gray-600 truncate">
+            {{ lane.title }}
+          </div>
+          @if (lane.subtitle) {
+            <div class="text-[10px] text-gray-400 truncate">
+              {{ lane.subtitle }}
+            </div>
+          }
+        </div>
+        @if (lane.badge) {
+          <span
+            class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
+            [ngClass]="getBadgeClass(lane)">
+            {{ lane.badge }}
+          </span>
+        }
+      </div>
+    }
+  </div>
+}

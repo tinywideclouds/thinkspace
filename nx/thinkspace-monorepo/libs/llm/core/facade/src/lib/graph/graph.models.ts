@@ -113,6 +113,7 @@ export interface WorkPackage {
   failureTrace?: string;
   recoveryGuidance?: string;
   attempt: number;
+  subFlowId?: string;
 }
 
 export interface EpicGraphPlan {

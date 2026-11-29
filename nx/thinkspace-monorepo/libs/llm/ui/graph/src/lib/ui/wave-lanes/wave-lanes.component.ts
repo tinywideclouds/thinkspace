@@ -1,14 +1,25 @@
-import { Component, input } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
+
+export type WaveLaneStatus =
+  | 'not_started'
+  | 'running'
+  | 'done'
+  | 'has_issue'
+  | 'cycle'
+  | 'planned';
 
 export interface WaveLaneColumn {
   key: string;
+  index?: number;
   title: string;
   subtitle?: string;
   x: number;
   width: number;
   badge?: string;
-  accent?: 'default' | 'indigo' | 'amber' | 'emerald';
+  accent?: 'default' | 'indigo' | 'amber' | 'emerald' | 'red';
+  status?: WaveLaneStatus;
+  isFocused?: boolean;
 }
 
 @Component({
@@ -18,39 +29,32 @@ export interface WaveLaneColumn {
   host: {
     class: 'absolute top-0 left-0 w-full h-full pointer-events-none z-0',
   },
-  template: `
-    @for (lane of lanes(); track lane.key) {
-      <div
-        class="absolute top-0 bottom-0 border-r border-dashed border-gray-200/90 flex flex-col"
-        [style.left.px]="lane.x"
-        [style.width.px]="lane.width">
-        <div class="px-3 py-2 border-b border-gray-200/70 bg-white/60 flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-gray-600 truncate">
-              {{ lane.title }}
-            </div>
-            @if (lane.subtitle) {
-              <div class="text-[10px] text-gray-400 truncate">
-                {{ lane.subtitle }}
-              </div>
-            }
-          </div>
-          @if (lane.badge) {
-            <span
-              class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0"
-              [ngClass]="lane.accent === 'amber'
-                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                : lane.accent === 'emerald'
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'">
-              {{ lane.badge }}
-            </span>
-          }
-        </div>
-      </div>
-    }
-  `,
+  templateUrl: './wave-lanes.component.html',
 })
 export class WaveLanesComponent {
   public lanes = input.required<WaveLaneColumn[]>();
+  public interactiveHeaders = input<boolean>(true);
+
+  public laneSelected = output<number>();
+
+  public onHeaderClick(event: MouseEvent, index: number): void {
+    event.stopPropagation();
+    this.laneSelected.emit(index);
+  }
+
+  public getBadgeClass(lane: WaveLaneColumn): string {
+    if (lane.status === 'done' || lane.accent === 'emerald') {
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    }
+    if (lane.status === 'has_issue' || lane.status === 'cycle' || lane.accent === 'red') {
+      return 'bg-red-50 text-red-800 border-red-200';
+    }
+    if (lane.accent === 'amber') {
+      return 'bg-amber-50 text-amber-800 border-amber-200';
+    }
+    if (lane.status === 'running' || lane.accent === 'indigo') {
+      return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+    }
+    return 'bg-slate-100 text-slate-600 border-slate-200';
+  }
 }
