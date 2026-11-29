@@ -28,11 +28,23 @@ export class ChatInputComponent {
   public sendPrompt = output<ChatComposerSubmission>();
   public userActivity = output<void>();
 
+  public isToolbarOpen = signal<boolean>(false);
   public selectedRole = signal<'chat' | 'manager'>('chat');
   public activeShortcut = signal<ThinkStateShortcut | null>(null);
   public shortcutPromptText = signal<string>('');
   public isEditingShortcutPrompt = signal<boolean>(false);
   public additionalText = signal<string>('');
+
+  public hasToolbarOptions = computed<boolean>(() => {
+    return this.shortcuts().length > 0 || this.hasChatRole();
+  });
+
+  public hasNonDefaultMode = computed<boolean>(() => {
+    return (
+      this.activeShortcut() !== null ||
+      (this.hasChatRole() && this.selectedRole() === 'manager')
+    );
+  });
 
   public isShortcutModified = computed<boolean>(() => {
     const sc = this.activeShortcut();
@@ -48,6 +60,11 @@ export class ChatInputComponent {
     }
     return 'Type your message... (Shift+Enter for new line)';
   });
+
+  public toggleToolbar(): void {
+    this.isToolbarOpen.update((open) => !open);
+    this.userActivity.emit();
+  }
 
   public selectShortcut(shortcut: ThinkStateShortcut): void {
     this.activeShortcut.set(shortcut);

@@ -49,6 +49,29 @@ describe('ChatInputComponent', () => {
     expect(emitSpy).not.toHaveBeenCalled();
   });
 
+  it('starts with the shortcuts & role drawer collapsed and toggles open via the left button', () => {
+    componentRef.setInput('shortcuts', sampleShortcuts);
+    componentRef.setInput('hasChatRole', true);
+    fixture.detectChanges();
+
+    expect(component.isToolbarOpen()).toBe(false);
+
+    const toggleBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Toggle role and task shortcuts"]'
+    ) as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+
+    toggleBtn.click();
+    fixture.detectChanges();
+    expect(component.isToolbarOpen()).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+    toggleBtn.click();
+    fixture.detectChanges();
+    expect(component.isToolbarOpen()).toBe(false);
+  });
+
   it('should insert a locked shortcut chip, allow explicit Edit instruction unlock, and submit with separate additionalContext', () => {
     componentRef.setInput('shortcuts', sampleShortcuts);
     fixture.detectChanges();
@@ -56,7 +79,10 @@ describe('ChatInputComponent', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
     const activitySpy = vi.spyOn(component.userActivity, 'emit');
 
-    // Click shortcut chip
+    // Open toolbar and click shortcut chip
+    component.toggleToolbar();
+    fixture.detectChanges();
+
     const chipBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ).find((b: any) => b.textContent?.includes('Review Tests')) as HTMLButtonElement;
