@@ -45,13 +45,14 @@ describe('WorkPackageInspectorComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('emits updated WorkPackage on agentCount, requireGate, targetFiles, and dependency edits in editable mode', () => {
+  it('emits updated WorkPackage on edits and supports collapsing both the main header and sub-sections', () => {
     componentRef.setInput('pkg', wp2);
     componentRef.setInput('allPackages', [wp1, wp2]);
     componentRef.setInput('editable', true);
     fixture.detectChanges();
 
     const updateSpy = vi.spyOn(component.packageUpdated, 'emit');
+    const collapseSpy = vi.spyOn(component.collapseToggled, 'emit');
 
     component.setAgentCount(2);
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'wp-2', agentCount: 2 }));
@@ -61,6 +62,19 @@ describe('WorkPackageInspectorComponent', () => {
 
     component.toggleDependency('wp-1');
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'wp-2', dependsOn: [] }));
+
+    // Toggle an internal section card
+    component.toggleSection('instruction');
+    fixture.detectChanges();
+    expect(component.isSectionCollapsed('instruction')).toBe(true);
+    expect(fixture.nativeElement.querySelector('#wpInstructionInput')).toBeNull();
+
+    // Header collapse icon emits collapseToggled
+    const headerCollapseBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Collapse package inspector"]'
+    ) as HTMLButtonElement;
+    headerCollapseBtn.click();
+    expect(collapseSpy).toHaveBeenCalledTimes(1);
   });
 
   it('renders operational status, wave_reviewer guidance, drill-down button, and file inspection in read-only mode', () => {
@@ -79,7 +93,7 @@ describe('WorkPackageInspectorComponent', () => {
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ) as HTMLButtonElement[];
-    buttons.find((b) => b.textContent?.includes('Drill into Subgraph'))?.click();
+    buttons.find((b) => b.textContent?.includes('View Full Epic Execution Trace'))?.click();
     expect(traceSpy).toHaveBeenCalledWith('wp-2');
 
     buttons.find((b) => b.textContent?.includes('internal/llm/gemini/adapter.go'))?.click();

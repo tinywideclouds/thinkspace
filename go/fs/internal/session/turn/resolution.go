@@ -12,8 +12,8 @@ import (
 )
 
 // ResolutionStep executes ActionResolve directives against CandidateTracker,
-// assembling multi-candidate waves into a single combined branch commit when needed
-// so concurrent wave packages never clobber one another on fast-forward.
+// assembling multi-candidate waves into a single combined branch commit on the active
+// BaseBranch (e.g. an isolated Epic staging branch) so concurrent wave packages never clobber one another.
 type ResolutionStep struct {
 	tracker *CandidateTracker
 	service *thinkspace.Service
@@ -29,6 +29,19 @@ func NewResolutionStepWithService(tracker *CandidateTracker, service *thinkspace
 
 func (s *ResolutionStep) Action() flows.FlowAction {
 	return flows.ActionResolve
+}
+
+func (s *ResolutionStep) resolveBaseBranch(execCtx *flows.ExecutionContext) string {
+	if execCtx != nil && strings.TrimSpace(execCtx.BaseBranch) != "" {
+		return strings.TrimSpace(execCtx.BaseBranch)
+	}
+	if s.tracker != nil {
+		return s.tracker.BaseBranch()
+	}
+	if s.service != nil {
+		return s.service.DefaultBranch()
+	}
+	return "main"
 }
 
 func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([]flows.Candidate, bool) {
@@ -68,16 +81,16 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	}
 
 	spec := directive.Resolution
+	baseBranch := s.resolveBaseBranch(execCtx)
+
 	if spec.Accept && execCtx != nil && execCtx.State.EpicPlan != nil && s.service != nil && execCtx.ParentAddress != nil {
 		checkpointReason := spec.Reason
 		if checkpointReason == "" {
 			checkpointReason = fmt.Sprintf("epic wave %d pre-merge checkpoint", execCtx.State.WaveIndex)
 		}
-		_, _ = s.service.Checkpoint(ctx, execCtx.ParentAddress, checkpointReason)
+		_, _ = s.service.CheckpointOnBranch(ctx, execCtx.ParentAddress, baseBranch, checkpointReason)
 	}
 
-	// When accepting 2+ materialized sibling candidates forked off the same base commit,
-	// assemble their files into a single combined commit so fast-forward preserves all packages.
 	if spec.Accept && execCtx != nil && execCtx.ParentAddress != nil {
 		if matchedCands, ok := s.canAssembleMultiCandidateWave(spec.CandidateIDs); ok {
 			selections := make([]flows.CandidateFileSelection, 0, len(matchedCands))
@@ -95,10 +108,11 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				reason = fmt.Sprintf("Merged %d wave candidates", len(matchedCands))
 			}
 
-			assembled, _, err := AssembleCandidatesIntoBranch(
+			assembled, _, err := AssembleCandidatesIntoBranchOnRef(
 				ctx,
 				s.service,
 				execCtx.ParentAddress,
+				baseBranch,
 				combinedID,
 				"wave_merge",
 				matchedCands,
@@ -110,7 +124,7 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				return flows.StepOutcome{}, fmt.Errorf("assembling multi-candidate wave: %w", err)
 			}
 
-			if err := s.service.ResolveCandidate(ctx, execCtx.ParentAddress, assembled.ID, true, reason); err != nil {
+			if err := s.service.ResolveCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, assembled.ID, true, reason); err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("accepting assembled wave branch %s: %w", assembled.ID, err)
 			}
 

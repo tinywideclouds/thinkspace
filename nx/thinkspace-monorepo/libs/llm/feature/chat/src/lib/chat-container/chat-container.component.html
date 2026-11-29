@@ -187,7 +187,7 @@
     }
   }
 
-  <!-- Intentional Flow / Epic DAG Observatory Overlay (Opened via Edit Graph or View Graph) -->
+  <!-- Intentional Flow / Epic DAG Observatory Overlay -->
   @if (flow.inspectedGraphId(); as graphId) {
     @let epicPlan = inspectedEpicPlan();
     @let editingBlueprint = isEditingEpicBlueprint();
@@ -266,9 +266,11 @@
             [fileChanges]="flow.inspectedFileChanges()"
             [liveFlow]="flow.flowStates().get(graphId)"
             [pendingPhaseGate]="cognitive.pendingPhaseGate()"
+            [pendingFinalResolution]="cognitive.pendingEpicFinalResolution()"
             (planDecided)="onPlanReviewDecided($event)"
             (phaseGateDecision)="onGraphPhaseGateDecision($event)"
             (phaseGatePauseToggled)="onGraphPhaseGatePauseToggled($event)"
+            (finalResolutionDecided)="onFinalResolutionDecided($event)"
             (openExecutionTrace)="switchToExecutionTrace($event)"
             (openSubGraph)="openChildSubGraph($event)">
           </llm-epic-graph-manager>

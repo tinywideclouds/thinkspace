@@ -43,12 +43,27 @@ func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
 			FailureTrace:     wp.FailureTrace,
 			RecoveryGuidance: wp.RecoveryGuidance,
 			Attempt:          int32(wp.Attempt),
+			SubFlowId:        wp.SubFlowID,
+			FanInMode:        string(flows.NormalizeFanInMode(wp.FanInMode)),
 		})
 	}
+
+	var phaseModes map[int32]string
+	if len(plan.PhaseFanInModes) > 0 {
+		phaseModes = make(map[int32]string, len(plan.PhaseFanInModes))
+		for k, v := range plan.PhaseFanInModes {
+			if norm := flows.NormalizeFanInMode(v); k >= 0 && norm != flows.FanInUnspecified {
+				phaseModes[int32(k)] = string(norm)
+			}
+		}
+	}
+
 	return &pb.EpicGraphPlan{
-		Goal:       plan.Goal,
-		Invariants: plan.Invariants,
-		Packages:   pkgs,
+		Goal:             plan.Goal,
+		Invariants:       plan.Invariants,
+		Packages:         pkgs,
+		DefaultFanInMode: string(flows.NormalizeFanInMode(plan.DefaultFanInMode)),
+		PhaseFanInModes:  phaseModes,
 	}
 }
 
@@ -87,12 +102,27 @@ func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
 			FailureTrace:     p.FailureTrace,
 			RecoveryGuidance: p.RecoveryGuidance,
 			Attempt:          int(p.Attempt),
+			SubFlowID:        p.SubFlowId,
+			FanInMode:        flows.NormalizeFanInMode(flows.FanInMode(p.FanInMode)),
 		})
 	}
+
+	var phaseModes map[int]flows.FanInMode
+	if len(pbPlan.PhaseFanInModes) > 0 {
+		phaseModes = make(map[int]flows.FanInMode, len(pbPlan.PhaseFanInModes))
+		for k, v := range pbPlan.PhaseFanInModes {
+			if norm := flows.NormalizeFanInMode(flows.FanInMode(v)); k >= 0 && norm != flows.FanInUnspecified {
+				phaseModes[int(k)] = norm
+			}
+		}
+	}
+
 	return &flows.EpicGraphPlan{
-		Goal:       pbPlan.Goal,
-		Invariants: pbPlan.Invariants,
-		Packages:   pkgs,
+		Goal:             pbPlan.Goal,
+		Invariants:       pbPlan.Invariants,
+		Packages:         pkgs,
+		DefaultFanInMode: flows.NormalizeFanInMode(flows.FanInMode(pbPlan.DefaultFanInMode)),
+		PhaseFanInModes:  phaseModes,
 	}
 }
 

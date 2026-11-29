@@ -28,9 +28,10 @@ import (
 type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
+	BaseBranch           string // Optional explicit fork branch (defaults to service.DefaultBranch())
 	Space                thinkstate.ThinkState
-	Role                 string            // Defaults to "worker" (or "synthesis" when merging candidate branches)
-	SourceCandidates     []flows.Candidate // Optional candidate branches available for zero-token "adopt_files" selection
+	Role                 string
+	SourceCandidates     []flows.Candidate
 	FlowContext          flows.FlowContext
 	Task                 flows.SubAgentTask
 	AgentIndex           int
@@ -151,6 +152,11 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		role = "worker"
 	}
 
+	effectiveBase := strings.TrimSpace(req.BaseBranch)
+	if effectiveBase == "" {
+		effectiveBase = r.service.DefaultBranch()
+	}
+
 	if req.Emitter != nil {
 		req.Emitter.Emit(req.Task.AgentID, telemetry.Event{
 			ID:        uuid.NewV7(),
@@ -171,7 +177,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	sandbox := req.PrebuiltSandbox
 	if sandbox == nil {
 		var err error
-		sandbox, err = r.service.SpawnSandbox(ctx, req.ChatSession.ChatID, candidateID)
+		sandbox, err = r.service.SpawnSandboxOnBranch(ctx, req.ChatSession.ChatID, effectiveBase, candidateID)
 		if err != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: err}
 		}
@@ -258,12 +264,11 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	}
 	runCtx := WithRecipeMeta(ctx, existingMeta)
 
-	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, role, diamond, sandbox, bundle, taskEventID, maxAttempts)
+	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, effectiveBase, role, diamond, sandbox, bundle, taskEventID, maxAttempts)
 	if loopErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: loopErr}
 	}
 
-	baseRef := r.service.DefaultBranch()
 	record := flows.AgentRecord{
 		AgentID:           req.Task.AgentID,
 		CandidateID:       candidateID,
@@ -271,7 +276,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		Instruction:       req.Task.Instruction,
 		RawPayload:        rawPayload,
 		VerificationTrace: finalTrace,
-		BaseRef:           baseRef,
+		BaseRef:           effectiveBase,
 	}
 
 	var diff string
@@ -284,7 +289,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 
 		record.TargetRef = "candidate/" + candidateID
 
-		readDiff, readErr := r.service.ReadCandidate(ctx, req.ChatSession, candidateID)
+		readDiff, readErr := r.service.ReadCandidateOnBranch(ctx, req.ChatSession, effectiveBase, candidateID)
 		if readErr != nil {
 			if r.logger != nil {
 				r.logger.WarnContext(ctx, "failed to read candidate diff", "error", readErr)
@@ -327,7 +332,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 			CandidateID:  candidateID,
 			PatchApplied: patchApplied,
 			Passed:       passed,
-			BaseRef:      baseRef,
+			BaseRef:      effectiveBase,
 			TargetRef:    record.TargetRef,
 			Files:        fileRefs,
 			Reason:       finalTrace,
@@ -367,6 +372,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 func (r *SubAgentRunner) attemptLoop(
 	ctx context.Context,
 	req SubAgentRunRequest,
+	effectiveBase string,
 	role string,
 	diamond *topology.DiamondObserver,
 	sandbox workbench.CandidateSandbox,
@@ -498,10 +504,9 @@ func (r *SubAgentRunner) attemptLoop(
 			}
 		}
 
-		// Zero-token fast path: copy adopted files directly from source candidates before optional surgical patches
 		adoptedSelections, hasAdditionalPatches, hasAdopt := ParseAdoptFilesEnvelope(healedPayload)
 		if hasAdopt {
-			if _, adoptErr := ApplyCandidateFileSelections(ctx, sandbox, r.service, req.ChatSession, req.SourceCandidates, adoptedSelections); adoptErr != nil {
+			if _, adoptErr := ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, r.service, req.ChatSession, effectiveBase, req.SourceCandidates, adoptedSelections); adoptErr != nil {
 				finalTrace = fmt.Sprintf("Adopt Files Error: %v", adoptErr)
 				if req.Emitter != nil {
 					req.Emitter.Emit(req.Task.AgentID, telemetry.Event{

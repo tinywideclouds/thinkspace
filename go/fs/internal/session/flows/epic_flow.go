@@ -39,12 +39,12 @@ type EpicConfig struct {
 	PlannerPrompt    string `yaml:"planner_prompt"`
 	RetryPrompt      string `yaml:"retry_prompt"`
 	WaveReviewPrompt string `yaml:"wave_review_prompt"`
-	SubFlow          Flow   `yaml:"-"` // Optional sub-flow for AgentCount > 1 packages (defaults to FanOutFlow)
+	SubFlow          Flow   `yaml:"-"`
 }
 
 // EpicFlow compiles a multi-wave dependency DAG via the planner role, pauses at a Blueprint Gate
 // where the user can auto-run or tune per-node agent counts and checkpoints, and walks the DAG
-// wave-by-wave—running optional 2-step wave_reviewer adjudication before merging each wave.
+// wave-by-wave—running optional 2-step wave_reviewer adjudication before staging each wave.
 type EpicFlow struct {
 	logger *slog.Logger
 	config EpicConfig
@@ -104,7 +104,7 @@ func (f *EpicFlow) replanPrompt(state FlowState, guidance string) string {
 	planBytes, _ := json.MarshalIndent(state.EpicPlan, "", "  ")
 	var sb strings.Builder
 	sb.WriteString(base)
-	fmt.Fprintf(&sb, "\n\n[RE-PLAN UNMERGED TAIL]:\nThe following work packages have ALREADY been completed and merged into the codebase and MUST be preserved unchanged in `packages`:\n%s\n", string(planBytes))
+	fmt.Fprintf(&sb, "\n\n[RE-PLAN UNMERGED TAIL]:\nThe following work packages have ALREADY been completed and staged into the epic branch and MUST be preserved unchanged in `packages`:\n%s\n", string(planBytes))
 	if strings.TrimSpace(guidance) != "" {
 		fmt.Fprintf(&sb, "\nUser Recovery Guidance:\n%s\n", strings.TrimSpace(guidance))
 	}
@@ -156,7 +156,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 2. Blueprint Tuning Gate: approve as-is (auto-execute) or tune agent counts / pinned gates
+	// 2. Blueprint Tuning Gate
 	if state.PlanApproved == nil {
 		return FlowDirective{
 			StepID: "approve_plan",
@@ -180,8 +180,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3a. 2-Step Wave Review (when wave_review_prompt is configured in YAML):
-	// mechanically merge + build/test wave candidates, then let wave_reviewer audit via adjudicate_wave.
+	// 3a. 2-Step Wave Review (when wave_review_prompt is configured in YAML)
 	if len(state.PendingWaveReviewIDs) > 0 {
 		if strings.TrimSpace(f.config.WaveReviewPrompt) != "" {
 			return FlowDirective{
@@ -198,7 +197,6 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 				},
 			}
 		}
-		// Fallback when WaveReviewPrompt is omitted (e.g. minimal unit test config): accept directly
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
 			Action: ActionResolve,
@@ -211,11 +209,11 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3b. Pre-merge human gate when wave_reviewer or WorkPackage.RequireGate requested sign-off BEFORE landing
+	// 3b. Pre-merge human gate when wave_reviewer or WorkPackage.RequireGate requested sign-off
 	if state.PendingWaveGate {
-		gatePrompt := fmt.Sprintf("Wave %d passed verification and wave review. Approve before merging into the active branch?", state.WaveIndex+1)
+		gatePrompt := fmt.Sprintf("Wave %d passed verification and wave review. Approve before staging into the epic branch?", state.WaveIndex+1)
 		if strings.TrimSpace(state.PendingWaveSummary) != "" {
-			gatePrompt = fmt.Sprintf("%s\n\nApprove Wave %d before merging into the active branch?", state.PendingWaveSummary, state.WaveIndex+1)
+			gatePrompt = fmt.Sprintf("%s\n\nApprove Wave %d before staging into the epic branch?", state.PendingWaveSummary, state.WaveIndex+1)
 		}
 		return FlowDirective{
 			StepID: fmt.Sprintf("wave_gate_%d", state.WaveIndex),
@@ -228,7 +226,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3c. Merge assembled/approved wave branch into the active branch before unlocking dependents
+	// 3c. Stage assembled/approved wave branch before unlocking dependents
 	if len(state.PendingWaveAcceptIDs) > 0 {
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
@@ -242,7 +240,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 4. Honor user-pinned node checkpoints (require_gate: true when wave review wasn't active)
+	// 4. Honor user-pinned node checkpoints when wave review wasn't active
 	if state.PendingGatePackageID != "" {
 		if wp, ok := plan.FindPackage(state.PendingGatePackageID); ok {
 			return FlowDirective{
@@ -400,6 +398,8 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 				SubFlowState: &FlowState{
 					Prompt:       wp.EffectiveInstruction(),
 					InitialTasks: subTasks,
+					UserStrategy: StrategyRefine,
+					AutoAccept:   !wp.RequireGate,
 				},
 			}
 		}
@@ -441,8 +441,8 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 8. Final Epic sign-off before completing
-	if !state.FinalSignOffDone {
+	// 8. Standalone sign-off when run directly without SubFlowStep's 4-way terminal resolution
+	if !state.DeferFinalSignOff && !state.FinalSignOffDone {
 		return FlowDirective{
 			StepID: "final_epic_review",
 			Action: ActionGate,

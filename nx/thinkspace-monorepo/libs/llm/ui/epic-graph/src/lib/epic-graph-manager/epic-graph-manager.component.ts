@@ -15,7 +15,10 @@ import {
 import { CommonModule } from '@angular/common';
 import { ChangeBlock } from '@org/core-file-utils';
 import {
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
   EpicGraphPlan,
+  FanInMode,
   PhaseGateState,
   WorkPackage,
 } from '@org/llm-core-facade';
@@ -29,17 +32,21 @@ import {
   normalizeCandidateId,
 } from '@org/llm-state-chat';
 import {
-  ChatPhaseGatePromptComponent,
   FileViewerComponent,
   PhaseGateDecisionEvent,
 } from '@org/llm-ui-core';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
 import {
   EpicWaveLayoutResult,
-  cloneEpicPlan,
-  updateWorkPackageInPlan,
 } from '../epic-graph.models';
+import {
+  cloneEpicPlan,
+  getWaveFanInMode,
+  setPhaseFanInModeInPlan,
+  updateWorkPackageInPlan,
+} from '../epic-plan.helpers'
 import { EpicGraphComponent } from '../epic-graph/epic-graph.component';
+import { EpicProgressMonitorComponent } from '../epic-progress-monitor/epic-progress-monitor.component';
 import { WorkPackageInspectorComponent } from '../work-package-inspector/work-package-inspector.component';
 
 export interface EpicPlanDecisionEvent {
@@ -49,6 +56,7 @@ export interface EpicPlanDecisionEvent {
 }
 
 export type EpicCameraMode = 'auto' | 'manual';
+export type SidebarFocusMode = 'package' | 'phase';
 
 type HtmlContainerRef = ElementRef<HTMLElement>;
 
@@ -70,9 +78,9 @@ function resolveParentBaselineRef(req: NodeInspectorFileRequest, fallbackBranch:
   imports: [
     CommonModule,
     EpicGraphComponent,
+    EpicProgressMonitorComponent,
     WorkPackageInspectorComponent,
     FileViewerComponent,
-    ChatPhaseGatePromptComponent,
   ],
   templateUrl: './epic-graph-manager.component.html',
   host: {
@@ -90,10 +98,12 @@ export class EpicGraphManagerComponent {
   public fileChanges = input<InspectedFileChange[]>([]);
   public liveFlow = input<FlowState | undefined>(undefined);
   public pendingPhaseGate = input<PhaseGateState | null>(null);
+  public pendingFinalResolution = input<EpicFinalResolutionPrompt | null>(null);
 
   public planDecided = output<EpicPlanDecisionEvent>();
   public phaseGateDecision = output<PhaseGateDecisionEvent>();
   public phaseGatePauseToggled = output<boolean>();
+  public finalResolutionDecided = output<EpicFinalAction>();
   public openExecutionTrace = output<string>();
   public openSubGraph = output<string>();
 
@@ -103,9 +113,15 @@ export class EpicGraphManagerComponent {
   public workingPlan = signal<EpicGraphPlan>({ goal: '', invariants: '', packages: [] });
   public selectedPackageId = signal<string | null>(null);
   public focusedWaveIndex = signal<number | null>(null);
+  public sidebarFocus = signal<SidebarFocusMode>('package');
+  public isPhaseOptionsCollapsed = signal<boolean>(false);
   public cameraMode = signal<EpicCameraMode>('auto');
   public reviewReason = signal<string>('');
-  public steerDraft = signal<string>('');
+
+  // Sidebar & Progress Monitor Layout State (Docked in left sidebar by default)
+  public isMonitorDocked = signal<boolean>(true);
+  public isMonitorCollapsed = signal<boolean>(false);
+  public isInspectorCollapsed = signal<boolean>(false);
 
   public latestLayout = signal<EpicWaveLayoutResult>({
     nodes: [],
@@ -154,10 +170,10 @@ export class EpicGraphManagerComponent {
           );
         }
 
-        // Approve starts zoomed out in overview while keeping Auto-Follow armed for phase jumps
         if (transitionedFromApprove) {
           this.selectedPackageId.set(null);
           this.focusedWaveIndex.set(null);
+          this.sidebarFocus.set('package');
           this.cameraMode.set('auto');
           this.lastAutoFollowedWave = 0;
           this.fitGraphToViewport(true);
@@ -171,6 +187,34 @@ export class EpicGraphManagerComponent {
       }
     });
   }
+
+  public hasLeftSidebar = computed<boolean>(() => {
+    const showDockedMonitor = !this.editable() && this.isMonitorDocked();
+    const showPhaseOptions =
+      this.sidebarFocus() === 'phase' && this.focusedWaveIndex() !== null;
+    const showPkgOptions =
+      this.sidebarFocus() === 'package' && this.selectedPackage() !== null;
+    return showDockedMonitor || showPhaseOptions || showPkgOptions;
+  });
+
+  public focusedPhasePackages = computed<WorkPackage[]>(() => {
+    const waveIdx = this.focusedWaveIndex();
+    if (waveIdx === null) return [];
+    return this.latestLayout()
+      .nodes.filter((n) => n.waveIndex === waveIdx)
+      .map((n) => n.data);
+  });
+
+  public focusedPhaseFanInMode = computed<FanInMode>(() => {
+    const waveIdx = this.focusedWaveIndex();
+    if (waveIdx === null) return 'timeline_review';
+    return getWaveFanInMode(this.workingPlan(), waveIdx);
+  });
+
+  public isFocusedPhaseGateEnabled = computed<boolean>(() => {
+    const pkgs = this.focusedPhasePackages();
+    return pkgs.length > 0 && pkgs.every((p) => p.requireGate);
+  });
 
   public liveAgentMap = computed<ReadonlyMap<string, FlowAgentState>>(() => {
     return this.liveFlow()?.agents ?? new Map<string, FlowAgentState>();
@@ -259,6 +303,22 @@ export class EpicGraphManagerComponent {
     return match ? match.blocks : [];
   });
 
+  public toggleMonitorDock(): void {
+    this.isMonitorDocked.update((d) => !d);
+  }
+
+  public toggleMonitorCollapse(): void {
+    this.isMonitorCollapsed.update((c) => !c);
+  }
+
+  public toggleInspectorCollapse(): void {
+    this.isInspectorCollapsed.update((c) => !c);
+  }
+
+  public togglePhaseOptionsCollapse(): void {
+    this.isPhaseOptionsCollapsed.update((c) => !c);
+  }
+
   private getViewportDimensions(): { width: number; height: number } {
     const containerEl = this.viewportContainer()?.nativeElement;
     if (!containerEl) {
@@ -276,10 +336,8 @@ export class EpicGraphManagerComponent {
     if (!layout.bounds) return;
 
     this.didInitialFit = true;
-    // Always start zoomed out so the user sees the full Epic topology first
     this.fitGraphToViewport(false);
 
-    // If opened fresh while already executing, smoothly animate zoom onto the active phase
     if (!this.editable() && layout.activeWaveIndex !== null) {
       const targetIdx = layout.activeWaveIndex;
       this.lastAutoFollowedWave = targetIdx;
@@ -303,7 +361,6 @@ export class EpicGraphManagerComponent {
       return;
     }
 
-    // Animate phase jumps automatically while executing unless user took manual control
     if (
       !this.editable() &&
       this.cameraMode() === 'auto' &&
@@ -351,10 +408,8 @@ export class EpicGraphManagerComponent {
   }
 
   public onPhaseHeaderClicked(waveIndex: number): void {
-    if (this.focusedWaveIndex() === waveIndex) {
-      this.fitAllWaves();
-      return;
-    }
+    this.sidebarFocus.set('phase');
+    this.isPhaseOptionsCollapsed.set(false);
     this.zoomToWave(waveIndex, true, true);
   }
 
@@ -370,6 +425,8 @@ export class EpicGraphManagerComponent {
           : total - 1
         : Math.max(0, Math.min(total - 1, current + delta));
 
+    this.sidebarFocus.set('phase');
+    this.isPhaseOptionsCollapsed.set(false);
     this.zoomToWave(nextIdx, true, true);
   }
 
@@ -393,8 +450,29 @@ export class EpicGraphManagerComponent {
     canvas.fitBounds(framedBounds, width, height, 40, animate, 1.45);
   }
 
+  public setFocusedPhaseFanInMode(mode: FanInMode): void {
+    const waveIdx = this.focusedWaveIndex();
+    if (!this.editable() || waveIdx === null) return;
+    this.workingPlan.update((cur) => setPhaseFanInModeInPlan(cur, waveIdx, mode));
+  }
+
+  public toggleFocusedPhaseGate(): void {
+    const waveIdx = this.focusedWaveIndex();
+    if (!this.editable() || waveIdx === null) return;
+    const targetIds = new Set(this.focusedPhasePackages().map((p) => p.id));
+    const nextGate = !this.isFocusedPhaseGateEnabled();
+    this.workingPlan.update((cur) => ({
+      ...cur,
+      packages: cur.packages.map((pkg) =>
+        targetIds.has(pkg.id) ? { ...pkg, requireGate: nextGate } : pkg
+      ),
+    }));
+  }
+
   public onSelectPackage(pkg: WorkPackage): void {
     this.selectedPackageId.set(pkg.id);
+    this.sidebarFocus.set('package');
+    this.isInspectorCollapsed.set(false);
   }
 
   public onPackageUpdated(updated: WorkPackage): void {
@@ -444,25 +522,6 @@ export class EpicGraphManagerComponent {
       approved,
       tunedPlan: cloneEpicPlan(this.workingPlan()),
       reason: this.reviewReason().trim(),
-    });
-  }
-
-  public onSteerInput(event: Event): void {
-    const val = (event.target as HTMLInputElement).value;
-    this.steerDraft.set(val);
-    const gate = this.pendingPhaseGate();
-    if (gate && !gate.paused && gate.autoContinueAt !== null) {
-      this.phaseGatePauseToggled.emit(true);
-    }
-  }
-
-  public submitSteerFromGraph(): void {
-    const text = this.steerDraft().trim();
-    if (!text) return;
-    this.steerDraft.set('');
-    this.phaseGateDecision.emit({
-      action: 2, // PhaseGateAction.STEER
-      guidance: text,
     });
   }
 

@@ -1,13 +1,16 @@
 import {
   EpicGraphPlan,
+  FanInMode,
+  PhaseGateAction,
+} from '@org/llm-core-facade';
+import {
   EpicGraphPlanSchema,
   GraphEventSchema,
-  PhaseGateAction,
   PhaseGateDecision,
   PlanReviewDecision,
   WSEvent,
   WSEventSchema,
-} from '@org/llm-core-protos';
+} from '@org/llm-core-protos'
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
 import { scheduleKahnWaves } from '@org/llm-ui-graph';
 
@@ -41,10 +44,6 @@ export class MockEpicSimulator {
   private activePhaseGate: ActivePhaseGateLease | null = null;
 
   constructor(private readonly host: MockEpicHost) {}
-
-  public hasActivePhaseGate(): boolean {
-    return this.activePhaseGate !== null;
-  }
 
   public handlePausePhaseGate(paused: boolean): boolean {
     if (!this.activePhaseGate) {
@@ -94,8 +93,8 @@ export class MockEpicSimulator {
     const flowEventId = `epic-lifecycle-${crypto.randomUUID().slice(0, 8)}`;
     const userPromptId = `prompt-${crypto.randomUUID().slice(0, 8)}`;
     const architectNodeId = `mgr-${crypto.randomUUID().slice(0, 8)}`;
+    const stagingBranch = `candidate/${epicFlowId}`;
 
-    // 1. Append User Prompt + Architect Escalation Node on main timeline
     this.emitMainMessage(spaceId, chatId, userPromptId, 1, promptText, ['epic', 'architecture']);
 
     await this.delay(250);
@@ -106,12 +105,11 @@ export class MockEpicSimulator {
       chatId,
       architectNodeId,
       2,
-      `Escalated to Architect — compiling a multi-phase Guided Epic blueprint for: **${seedPlan.goal}**`,
+      `Escalated to Architect — compiling a multi-phase Guided Epic blueprint on branch \`${stagingBranch}\` for: **${seedPlan.goal}**`,
       ['epic', 'architecture'],
       { parent_id: userPromptId }
     );
 
-    // 2. Stage A on timeline: "Preparing Epic..." (no packages attached yet)
     await this.delay(250);
     this.emitFlowCard({
       spaceId,
@@ -134,8 +132,8 @@ export class MockEpicSimulator {
 
     await this.delay(1100);
 
-    // 3. Stage B on timeline: "Epic Ready for Approval" (card renders "Edit Graph" & "Launch")
     let livePlan = create(EpicGraphPlanSchema, seedPlan);
+    const fanInOverrides = new Map<number, FanInMode>();
 
     const planNodeId = `${epicFlowId}-planner`;
     this.host.upsertSubgraphEvent(epicFlowId, {
@@ -192,9 +190,16 @@ export class MockEpicSimulator {
 
     if (reviewDecision.tunedPlan && reviewDecision.tunedPlan.packages.length > 0) {
       livePlan = create(EpicGraphPlanSchema, reviewDecision.tunedPlan);
+      const rawTuned = reviewDecision.tunedPlan as unknown as {
+        phaseFanInModes?: Record<number, FanInMode>;
+      };
+      if (rawTuned.phaseFanInModes) {
+        for (const [k, v] of Object.entries(rawTuned.phaseFanInModes)) {
+          fanInOverrides.set(Number(k), v);
+        }
+      }
     }
 
-    // 4. Execute Kahn Waves dynamically from the approved/tuned plan
     const schedule = scheduleKahnWaves(
       livePlan.packages.map((p) => ({
         id: p.id,
@@ -213,6 +218,7 @@ export class MockEpicSimulator {
       const wave = schedule.waves[wIdx];
       const waveNumber = wIdx + 1;
       const wavePkgIds = wave.nodes.map((n) => n.id);
+      const fanInMode: FanInMode = fanInOverrides.get(wIdx) ?? 'timeline_review';
 
       for (const pkg of livePlan.packages) {
         if (wavePkgIds.includes(pkg.id)) {
@@ -241,7 +247,7 @@ export class MockEpicSimulator {
         flowId: epicFlowId,
         task: livePlan.goal,
         status: 1,
-        summary: `Executing Phase ${waveNumber}/${schedule.waves.length}: ${wavePkgIds.join(', ')}...`,
+        summary: `Executing Phase ${waveNumber}/${schedule.waves.length} on \`${stagingBranch}\`: ${wavePkgIds.join(', ')}...`,
         epicPlan: livePlan,
       });
 
@@ -264,6 +270,7 @@ export class MockEpicSimulator {
       await this.delay(850);
 
       const waveOutcomeIds: string[] = [];
+      const touchedFiles: string[] = [];
       for (const pkgId of wavePkgIds) {
         const pkg = livePlan.packages.find((p) => p.id === pkgId);
         if (!pkg) continue;
@@ -302,15 +309,18 @@ export class MockEpicSimulator {
             passed: true,
             verificationStatus: 'verified',
             resolutionStatus: 'pending',
-            baseRef: 'main',
+            baseRef: stagingBranch,
             targetRef: `candidate/${candId}`,
             reason: '[VERIFY] go build ./... && go test ./...: OK',
-            files: pkg.targetFiles.slice(0, 3).map((filePath) => ({
-              path: filePath,
-              status: 'modified',
-              additions: 18,
-              deletions: 4,
-            })),
+            files: pkg.targetFiles.slice(0, 3).map((filePath) => {
+              touchedFiles.push(filePath);
+              return {
+                path: filePath,
+                status: 'modified',
+                additions: 18,
+                deletions: 4,
+              };
+            }),
           },
         });
 
@@ -318,7 +328,6 @@ export class MockEpicSimulator {
         waveOutcomeIds.push(outId);
       }
 
-      // Simulate a 2-step wave_reviewer selective rework beat on the first multi-package wave
       if (!didSimulateWaveRework && wavePkgIds.length >= 2) {
         didSimulateWaveRework = true;
         const reworkTargetId = wavePkgIds[wavePkgIds.length - 1];
@@ -332,7 +341,7 @@ export class MockEpicSimulator {
               agentId: pkg.id,
               agentIndex: 1,
               type: 'agent_complete',
-              message: 'Cherry-picked onto main',
+              message: `Staged onto ${stagingBranch}`,
               instruction: pkg.instruction,
               attempt: pkg.attempt,
               candidateId: pkg.candidateId,
@@ -367,7 +376,7 @@ export class MockEpicSimulator {
           edges: edgesMap,
           message: {
             type: 'MODEL',
-            text: `adjudicate_wave: Cherry-picked ${survivingIds.join(', ')} onto main; queued ${reworkTargetId} for targeted rework.`,
+            text: `adjudicate_wave: Staged ${survivingIds.join(', ')} onto ${stagingBranch}; queued ${reworkTargetId} for targeted rework.`,
           },
         });
         lastSubgraphAnchor = reviewNodeId;
@@ -380,7 +389,7 @@ export class MockEpicSimulator {
           flowId: epicFlowId,
           task: livePlan.goal,
           status: 1,
-          summary: `Wave ${waveNumber} Reviewer: Cherry-picked ${survivingIds.length} package(s); reworking ${reworkTargetId}...`,
+          summary: `Wave ${waveNumber} Reviewer: Staged ${survivingIds.length} package(s); reworking ${reworkTargetId}...`,
           epicPlan: livePlan,
         });
         await this.delay(1400);
@@ -424,9 +433,9 @@ export class MockEpicSimulator {
               passed: true,
               verificationStatus: 'verified',
               resolutionStatus: 'accepted',
-              baseRef: 'main',
+              baseRef: stagingBranch,
               targetRef: `proposal-cand-${reworkPkg.id}-v${reworkPkg.attempt}`,
-              reason: 'wave_reviewer verified rework and merged.',
+              reason: `wave_reviewer verified rework and staged onto ${stagingBranch}.`,
               files: reworkPkg.targetFiles.slice(0, 2).map((filePath) => ({
                 path: filePath,
                 status: 'modified',
@@ -443,7 +452,7 @@ export class MockEpicSimulator {
             agentId: reworkPkg.id,
             agentIndex: 1,
             type: 'agent_complete',
-            message: 'Rework verified & merged',
+            message: `Rework verified & staged on ${stagingBranch}`,
             instruction: reworkPkg.instruction,
             attempt: reworkPkg.attempt,
             candidateId: reworkPkg.candidateId,
@@ -467,9 +476,9 @@ export class MockEpicSimulator {
             passed: true,
             verificationStatus: 'verified',
             resolutionStatus: 'accepted',
-            baseRef: 'main',
+            baseRef: stagingBranch,
             targetRef: `proposal-cand-wave-${waveNumber}-merged`,
-            reason: `adjudicate_wave: Wave ${waveNumber} verified & merged with zero token regeneration.`,
+            reason: `adjudicate_wave: Wave ${waveNumber} verified & staged onto ${stagingBranch}.`,
             files: [],
           },
         });
@@ -483,7 +492,7 @@ export class MockEpicSimulator {
               agentId: pkg.id,
               agentIndex: 1,
               type: 'agent_complete',
-              message: 'Verified & merged',
+              message: `Verified & staged on ${stagingBranch}`,
               instruction: pkg.instruction,
               attempt: pkg.attempt,
               candidateId: pkg.candidateId,
@@ -505,26 +514,41 @@ export class MockEpicSimulator {
         flowId: epicFlowId,
         task: livePlan.goal,
         status: 1,
-        summary: `Phase ${waveNumber} merged (${completedCount}/${livePlan.packages.length} packages complete).`,
+        summary: `Phase ${waveNumber} staged on \`${stagingBranch}\` (${completedCount}/${livePlan.packages.length} packages complete).`,
         epicPlan: livePlan,
       });
 
       const milestoneId = `milestone-${epicFlowId}-${waveNumber}`;
-      const milestoneText =
-        nextIds.length > 0
-          ? `### Phase ${waveNumber} Verified & Merged\nCompleted **${wavePkgIds.join('**, **')}** (${completedCount}/${livePlan.packages.length} packages). Up next in Phase ${waveNumber + 1}: \`${nextIds.join('`, `')}\`.`
-          : `### Final Phase ${waveNumber} Verified & Merged\nCompleted **${wavePkgIds.join('**, **')}**. All ${livePlan.packages.length} Guided Epic work packages have been verified and merged cleanly.`;
+      if (fanInMode === 'timeline_review') {
+        const milestoneText =
+          nextIds.length > 0
+            ? `### Phase ${waveNumber} Verified on \`${stagingBranch}\`\nStaged **${wavePkgIds.join('**, **')}** (${completedCount}/${livePlan.packages.length} packages). Up next in Phase ${waveNumber + 1}: \`${nextIds.join('`, `')}\`.`
+            : `### Final Phase ${waveNumber} Verified on \`${stagingBranch}\`\nStaged **${wavePkgIds.join('**, **')}**. All ${livePlan.packages.length} packages are ready for final resolution.`;
 
-      this.emitMainMessage(
-        spaceId,
-        chatId,
-        milestoneId,
-        2,
-        milestoneText,
-        ['epic'],
-        { parent_id: lastMilestoneNodeId }
-      );
-      lastMilestoneNodeId = milestoneId;
+        this.emitMainMessage(
+          spaceId,
+          chatId,
+          milestoneId,
+          2,
+          milestoneText,
+          ['epic'],
+          { parent_id: lastMilestoneNodeId }
+        );
+        lastMilestoneNodeId = milestoneId;
+      } else if (fanInMode === 'brief_receipt') {
+        const filesNote =
+          touchedFiles.length > 0 ? ` (${touchedFiles.slice(0, 3).join(', ')})` : '';
+        this.emitMainMessage(
+          spaceId,
+          chatId,
+          milestoneId,
+          3,
+          `Phase ${waveNumber} receipt: staged ${wavePkgIds.join(', ')}${filesNote} onto ${stagingBranch}.`,
+          ['epic'],
+          { parent_id: lastMilestoneNodeId }
+        );
+        lastMilestoneNodeId = milestoneId;
+      }
 
       if (nextIds.length > 0) {
         const autoSec = this.host.getAutoContinueSeconds();
@@ -536,7 +560,7 @@ export class MockEpicSimulator {
               completedPackages: completedCount,
               completedPackageIds: wavePkgIds,
               nextPackageIds: nextIds,
-              prompt: `Phase ${waveNumber} merged and verified. Next up: ${nextIds.join(', ')}.`,
+              prompt: `Phase ${waveNumber} staged on ${stagingBranch}. Next up: ${nextIds.join(', ')}.`,
               summaryNodeId: milestoneId,
               remainingSeconds: autoSec,
               paused: autoSec === 0,
@@ -556,7 +580,7 @@ export class MockEpicSimulator {
             flowId: epicFlowId,
             task: livePlan.goal,
             status: 2,
-            summary: `Guided Epic stopped after phase ${waveNumber} (${completedCount}/${livePlan.packages.length} package(s) merged).`,
+            summary: `Guided Epic stopped after phase ${waveNumber} on \`${stagingBranch}\` (${completedCount}/${livePlan.packages.length} package(s) staged; \`main\` untouched).`,
             epicPlan: livePlan,
           });
           return;
@@ -586,12 +610,12 @@ export class MockEpicSimulator {
     this.emitFlowLifecycleTelemetry(
       epicFlowId,
       'flow_complete',
-      'Guided Epic completed cleanly.',
+      `Guided Epic staged on ${stagingBranch}; awaiting final resolution.`,
       '',
       livePlan.packages.length
     );
 
-    const finalSummary = `Epic completed (${livePlan.packages.length} package(s) merged).`;
+    const readySummary = `All ${livePlan.packages.length} package(s) staged on \`${stagingBranch}\` (not yet merged to \`main\`). Choose final resolution.`;
     this.emitFlowCard({
       spaceId,
       chatId,
@@ -600,9 +624,19 @@ export class MockEpicSimulator {
       flowId: epicFlowId,
       task: livePlan.goal,
       status: 2,
-      summary: finalSummary,
+      summary: readySummary,
       epicPlan: livePlan,
     });
+
+    // Surface end-of-Epic final resolution prompt ([Manual Review] [Assisted Review] [Refine] [Cancel])
+    this.host.emit(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestStrategy',
+          value: { active: true },
+        },
+      })
+    );
 
     this.host.appendCompletedMainEvent(
       toJson(
@@ -618,7 +652,7 @@ export class MockEpicSimulator {
               taskId: 'epic-0017',
               task: livePlan.goal,
               status: 2,
-              summary: finalSummary,
+              summary: readySummary,
               epicPlan: livePlan,
             },
           },

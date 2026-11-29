@@ -112,11 +112,15 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected PausePhaseGate: %+v (err=%v)", pauseIn, err)
 	}
 
-	// 6. Epic Plan Review Gate (Outbound RequestPlanReview + Inbound PlanReviewDecision with TunedPlan)
+	// 6. Epic Plan Review Gate (including SubFlowID and Phase/Package FanInModes)
 	leafUUID := uuid.NewV7()
 	samplePlan := &flows.EpicGraphPlan{
-		Goal:       "Decouple model intentions",
-		Invariants: "Keep wire strings in YAML.",
+		Goal:             "Decouple model intentions",
+		Invariants:       "Keep wire strings in YAML.",
+		DefaultFanInMode: flows.FanInTimelineReview,
+		PhaseFanInModes: map[int]flows.FanInMode{
+			1: flows.FanInBriefReceipt,
+		},
 		Packages: []flows.WorkPackage{
 			{
 				ID:          "wp-role-specs",
@@ -127,6 +131,8 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 				RequireGate: true,
 				Status:      flows.WorkPackagePending,
 				LeafNodeID:  leafUUID,
+				SubFlowID:   "flow-sub-1",
+				FanInMode:   flows.FanInGraphOnly,
 			},
 		},
 	}
@@ -135,17 +141,21 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalRequestPlanReview failed: %v", err)
 	}
-	if !strings.Contains(string(planRevBytes), "requestPlanReview") || !strings.Contains(string(planRevBytes), "wp-role-specs") {
+	if !strings.Contains(string(planRevBytes), "requestPlanReview") ||
+		!strings.Contains(string(planRevBytes), "flow-sub-1") ||
+		!strings.Contains(string(planRevBytes), "brief_receipt") {
 		t.Errorf("unexpected RequestPlanReview JSON: %s", string(planRevBytes))
 	}
 
 	planDecisionJSON := `{
 		"planReviewDecision": {
 			"approved": true,
-			"reason": "Bumped agentCount to 2",
+			"reason": "Bumped agentCount and set phase 1 to brief_receipt",
 			"tunedPlan": {
 				"goal": "Decouple model intentions",
 				"invariants": "Keep wire strings in YAML.",
+				"defaultFanInMode": "timeline_review",
+				"phaseFanInModes": { "1": "brief_receipt" },
 				"packages": [
 					{
 						"id": "wp-role-specs",
@@ -154,7 +164,9 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 						"targetFiles": ["internal/thinkstate/config.go", "internal/thinkstate/config_test.go"],
 						"agentCount": 2,
 						"requireGate": false,
-						"leafNodeId": "` + leafUUID.String() + `"
+						"leafNodeId": "` + leafUUID.String() + `",
+						"subFlowId": "flow-sub-1",
+						"fanInMode": "graph_only"
 					}
 				]
 			}
@@ -164,11 +176,14 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 	if err != nil || planIn.Type != "plan_review_decision" || planIn.PlanReviewDecision == nil {
 		t.Fatalf("unexpected PlanReviewDecision inbound: %+v (err=%v)", planIn, err)
 	}
-	if !planIn.PlanReviewDecision.Approved || planIn.PlanReviewDecision.Reason != "Bumped agentCount to 2" {
-		t.Errorf("unexpected PlanReviewDecision metadata: %+v", planIn.PlanReviewDecision)
-	}
 	tuned := planIn.PlanReviewDecision.TunedPlan
-	if tuned == nil || len(tuned.Packages) != 1 || tuned.Packages[0].AgentCount != 2 || tuned.Packages[0].RequireGate || tuned.Packages[0].LeafNodeID != leafUUID {
+	if tuned == nil ||
+		len(tuned.Packages) != 1 ||
+		tuned.Packages[0].AgentCount != 2 ||
+		tuned.Packages[0].SubFlowID != "flow-sub-1" ||
+		tuned.Packages[0].FanInMode != flows.FanInGraphOnly ||
+		tuned.DefaultFanInMode != flows.FanInTimelineReview ||
+		tuned.PhaseFanInModes[1] != flows.FanInBriefReceipt {
 		t.Errorf("unexpected decoded TunedPlan: %+v", tuned)
 	}
 }

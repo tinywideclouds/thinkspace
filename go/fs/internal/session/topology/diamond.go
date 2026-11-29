@@ -35,15 +35,16 @@ type CandidateOutcomeParams struct {
 // and an isolated flow or epic SubGraph (flow-<uuid> / epic-<uuid>), owning all cross-subgraph
 // parent_id / parent_0..N edges and EventFlowLifecycle node state updates.
 type DiamondObserver struct {
-	mu            sync.Mutex
-	started       bool
-	logger        *slog.Logger
-	broadcaster   *Broadcaster
-	parentAddress *thinkgraph.ChatAddress
-	flowAddress   *thinkgraph.ChatAddress
-	flowID        uuid.UUID
-	lifecycleNode *FlowNode
-	streamer      GraphStreamer
+	mu                 sync.Mutex
+	started            bool
+	suppressCompletion bool
+	logger             *slog.Logger
+	broadcaster        *Broadcaster
+	parentAddress      *thinkgraph.ChatAddress
+	flowAddress        *thinkgraph.ChatAddress
+	flowID             uuid.UUID
+	lifecycleNode      *FlowNode
+	streamer           GraphStreamer
 }
 
 func NewDiamondObserver(
@@ -74,6 +75,20 @@ func (d *DiamondObserver) SetStreamer(streamer GraphStreamer) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.streamer = streamer
+}
+
+// SetSuppressCompletion prevents OnFlowCompleted from marking the parent EventFlowLifecycle
+// node completed prematurely while SubFlowStep transitions from staged Epic waves to final main-branch resolution.
+func (d *DiamondObserver) SetSuppressCompletion(suppress bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.suppressCompletion = suppress
+}
+
+func (d *DiamondObserver) isCompletionSuppressed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.suppressCompletion
 }
 
 func (d *DiamondObserver) defaultStreamer(override GraphStreamer) GraphStreamer {
@@ -114,7 +129,7 @@ func (d *DiamondObserver) OnStepCompleted(ctx context.Context, execCtx *flows.Ex
 
 // OnFlowCompleted implements flows.TopologyObserver.
 func (d *DiamondObserver) OnFlowCompleted(ctx context.Context, execCtx *flows.ExecutionContext, summary string) error {
-	if !d.IsStarted() {
+	if !d.IsStarted() || d.isCompletionSuppressed() {
 		return nil
 	}
 	if summary == "" {

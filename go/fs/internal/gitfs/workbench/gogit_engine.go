@@ -211,8 +211,21 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch stri
 	if err := worktree.Checkout(&git.CheckoutOptions{
 		Branch: targetBranch,
 	}); err != nil {
-		cleanupOnErr()
-		return nil, fmt.Errorf("checking out base branch %s in sandbox: %w", baseBranch, err)
+		// Non-HEAD branches in the origin repo are cloned under refs/remotes/origin/<baseBranch>
+		remoteRefName := plumbing.NewRemoteReferenceName("origin", baseBranch)
+		remoteRef, remoteErr := repository.Reference(remoteRefName, true)
+		if remoteErr != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("checking out base branch %s in sandbox: %w", baseBranch, err)
+		}
+		if createErr := worktree.Checkout(&git.CheckoutOptions{
+			Hash:   remoteRef.Hash(),
+			Branch: targetBranch,
+			Create: true,
+		}); createErr != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("checking out remote base branch %s in sandbox: %w", baseBranch, createErr)
+		}
 	}
 
 	headReference, err := repository.Head()

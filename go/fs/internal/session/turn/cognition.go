@@ -15,6 +15,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -107,6 +108,37 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	role := strings.ToLower(strings.TrimSpace(spec.Role))
 	if role == "" {
 		role = "manager"
+	}
+
+	// Deterministic zero-token phase receipt on parent timeline (FanInBriefReceipt)
+	if role == "milestone_receipt" && spec.TargetSubGraph != "flow" {
+		if execCtx.ParentAddress == nil {
+			return flows.StepOutcome{}, fmt.Errorf("parent subgraph address is nil")
+		}
+		parentID := spec.ParentNodeID
+		if parentID == uuid.Nil() {
+			parentID = execCtx.TurnID
+		}
+		if parentID == uuid.Nil() {
+			parentID = execCtx.CatalystID
+		}
+
+		receiptText := strings.TrimSpace(spec.Prompt)
+		ev := thinkgraph.NewEvent(thinkgraph.EventSystem, receiptText)
+		ev.Tags = []string{"epic"}
+		if parentID != uuid.Nil() {
+			ev.Edges = map[string]string{"parent_id": parentID.String()}
+		}
+
+		broadcaster := topology.NewBroadcasterFromService(s.logger, s.workspaceService)
+		if err := broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, ev, s.sink); err != nil {
+			return flows.StepOutcome{}, fmt.Errorf("appending milestone receipt to main timeline: %w", err)
+		}
+		return flows.StepOutcome{
+			StepID: directive.StepID,
+			Text:   receiptText,
+			NodeID: ev.ID,
+		}, nil
 	}
 
 	var activeThinkState string

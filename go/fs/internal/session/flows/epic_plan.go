@@ -3,6 +3,7 @@ package flows
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -20,6 +21,30 @@ const (
 	WorkPackageBlocked   WorkPackageStatus = "blocked"
 	WorkPackageSkipped   WorkPackageStatus = "skipped"
 )
+
+// FanInMode controls what main-timeline output is emitted when a wave or work package completes.
+type FanInMode string
+
+const (
+	FanInUnspecified    FanInMode = ""
+	FanInTimelineReview FanInMode = "timeline_review"
+	FanInBriefReceipt   FanInMode = "brief_receipt"
+	FanInGraphOnly      FanInMode = "graph_only"
+)
+
+// NormalizeFanInMode normalizes raw wire/YAML fan-in mode values, returning FanInUnspecified when unset or unknown.
+func NormalizeFanInMode(raw FanInMode) FanInMode {
+	switch FanInMode(strings.ToLower(strings.TrimSpace(string(raw)))) {
+	case FanInTimelineReview:
+		return FanInTimelineReview
+	case FanInBriefReceipt:
+		return FanInBriefReceipt
+	case FanInGraphOnly:
+		return FanInGraphOnly
+	default:
+		return FanInUnspecified
+	}
+}
 
 // WorkPackage defines a single dependency-ordered unit of work within an EpicGraphPlan.
 // It remains a pure plan specification until scheduled, at which point its execution
@@ -39,6 +64,8 @@ type WorkPackage struct {
 	FailureTrace     string            `json:"failure_trace,omitempty" yaml:"failure_trace,omitempty"`
 	RecoveryGuidance string            `json:"recovery_guidance,omitempty" yaml:"recovery_guidance,omitempty"`
 	Attempt          int               `json:"attempt,omitempty" yaml:"attempt,omitempty"`
+	SubFlowID        string            `json:"sub_flow_id,omitempty" yaml:"sub_flow_id,omitempty"`
+	FanInMode        FanInMode         `json:"fan_in_mode,omitempty" yaml:"fan_in_mode,omitempty"`
 }
 
 func (wp WorkPackage) EffectiveInstruction() string {
@@ -69,9 +96,35 @@ func (wp WorkPackage) NormalizedTargetFiles() []string {
 // EpicGraphPlan represents the pre-compiled dependency DAG of work packages held in FlowState
 // and ticked off as waves execute and merge.
 type EpicGraphPlan struct {
-	Goal       string        `json:"goal" yaml:"goal"`
-	Invariants string        `json:"invariants,omitempty" yaml:"invariants,omitempty"`
-	Packages   []WorkPackage `json:"packages" yaml:"packages"`
+	Goal             string            `json:"goal" yaml:"goal"`
+	Invariants       string            `json:"invariants,omitempty" yaml:"invariants,omitempty"`
+	Packages         []WorkPackage     `json:"packages" yaml:"packages"`
+	DefaultFanInMode FanInMode         `json:"default_fan_in_mode,omitempty" yaml:"default_fan_in_mode,omitempty"`
+	PhaseFanInModes  map[int]FanInMode `json:"phase_fan_in_modes,omitempty" yaml:"phase_fan_in_modes,omitempty"`
+}
+
+// EffectiveFanInMode resolves the fan-in output mode for a 0-based waveIndex and optional completed package IDs.
+// Package-level overrides take precedence when uniform; otherwise PhaseFanInModes[waveIndex], DefaultFanInMode,
+// and finally FanInTimelineReview apply.
+func (p *EpicGraphPlan) EffectiveFanInMode(waveIndex int, completedPackageIDs []string) FanInMode {
+	if p != nil {
+		for _, pkgID := range completedPackageIDs {
+			if wp, ok := p.FindPackage(pkgID); ok {
+				if m := NormalizeFanInMode(wp.FanInMode); m != FanInUnspecified {
+					return m
+				}
+			}
+		}
+		if p.PhaseFanInModes != nil {
+			if m := NormalizeFanInMode(p.PhaseFanInModes[waveIndex]); m != FanInUnspecified {
+				return m
+			}
+		}
+		if m := NormalizeFanInMode(p.DefaultFanInMode); m != FanInUnspecified {
+			return m
+		}
+	}
+	return FanInTimelineReview
 }
 
 // ParseEpicPlanJSON extracts and validates an EpicGraphPlan from raw planner LLM output
@@ -109,6 +162,21 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 		return fmt.Errorf("epic plan must contain at least one work package")
 	}
 
+	p.DefaultFanInMode = NormalizeFanInMode(p.DefaultFanInMode)
+	if len(p.PhaseFanInModes) > 0 {
+		cleanedModes := make(map[int]FanInMode, len(p.PhaseFanInModes))
+		for k, v := range p.PhaseFanInModes {
+			if norm := NormalizeFanInMode(v); k >= 0 && norm != FanInUnspecified {
+				cleanedModes[k] = norm
+			}
+		}
+		if len(cleanedModes) > 0 {
+			p.PhaseFanInModes = cleanedModes
+		} else {
+			p.PhaseFanInModes = nil
+		}
+	}
+
 	indexByID := make(map[string]int, len(p.Packages))
 	for i := range p.Packages {
 		wp := &p.Packages[i]
@@ -130,6 +198,7 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 		if wp.Status == "" {
 			wp.Status = WorkPackagePending
 		}
+		wp.FanInMode = NormalizeFanInMode(wp.FanInMode)
 		wp.TargetFiles = wp.NormalizedTargetFiles()
 	}
 
@@ -190,6 +259,9 @@ func (p *EpicGraphPlan) Clone() *EpicGraphPlan {
 		return nil
 	}
 	cp := *p
+	if p.PhaseFanInModes != nil {
+		cp.PhaseFanInModes = maps.Clone(p.PhaseFanInModes)
+	}
 	if p.Packages != nil {
 		cp.Packages = make([]WorkPackage, len(p.Packages))
 		for i, wp := range p.Packages {
@@ -253,19 +325,16 @@ func (p *EpicGraphPlan) NextReadyBatch() []WorkPackage {
 		return nil
 	}
 
-	// Competitive exploration packages (AgentCount > 1) execute via their own FanOut sub-flow
 	if ready[0].AgentCount > 1 {
 		return []WorkPackage{ready[0]}
 	}
 
-	// Greedily pack disjoint single-agent packages into a concurrent wave
 	var batch []WorkPackage
 	claimedFiles := make(map[string]bool)
 	for _, wp := range ready {
 		if wp.AgentCount > 1 {
 			continue
 		}
-		// Packages without explicit target_files run solo to avoid blind file collisions
 		if len(wp.TargetFiles) == 0 {
 			if len(batch) == 0 {
 				return []WorkPackage{wp}
@@ -392,13 +461,21 @@ func (p *EpicGraphPlan) MergeReplan(revised *EpicGraphPlan) error {
 		wpCopy.CandidateID = ""
 		wpCopy.LeafNodeID = uuid.Nil()
 		wpCopy.FailureTrace = ""
+		wpCopy.SubFlowID = ""
 		merged = append(merged, wpCopy)
 	}
 
+	var preservedPhaseModes map[int]FanInMode
+	if p.PhaseFanInModes != nil {
+		preservedPhaseModes = maps.Clone(p.PhaseFanInModes)
+	}
+
 	candidate := &EpicGraphPlan{
-		Goal:       p.Goal,
-		Invariants: p.Invariants,
-		Packages:   merged,
+		Goal:             p.Goal,
+		Invariants:       p.Invariants,
+		Packages:         merged,
+		DefaultFanInMode: p.DefaultFanInMode,
+		PhaseFanInModes:  preservedPhaseModes,
 	}
 	if strings.TrimSpace(revised.Goal) != "" {
 		candidate.Goal = revised.Goal

@@ -5,6 +5,7 @@ import {
   AttentionFocus,
   CandidateReviewRequest,
   DigestMeta,
+  EpicFinalResolutionPrompt,
   FileContextMetaData,
   PhaseGateState,
   PlanReviewRequest,
@@ -28,6 +29,7 @@ export class CognitiveStore {
   public pendingTransition = signal<{ targetThinkState: string; reasoning: string } | null>(null);
   public pendingPhaseGate = signal<PhaseGateState | null>(null);
   public pendingPlanReview = signal<PlanReviewRequest | null>(null);
+  public pendingEpicFinalResolution = signal<EpicFinalResolutionPrompt | null>(null);
 
   public autoApproveContext = signal<boolean>(false);
 
@@ -68,5 +70,6 @@ export class CognitiveStore {
     this.pendingTransition.set(null);
     this.pendingPhaseGate.set(null);
     this.pendingPlanReview.set(null);
+    this.pendingEpicFinalResolution.set(null);
   }
 }

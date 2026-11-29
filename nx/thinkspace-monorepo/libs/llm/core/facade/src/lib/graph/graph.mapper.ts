@@ -17,6 +17,7 @@ import {
   AttentionFocus,
   DigestMeta,
   EpicGraphPlan,
+  FanInMode,
   FileChangeSummary,
   GraphEvent,
   ProjectionCoordinate,
@@ -36,6 +37,19 @@ export function mapFileChangeSummaries(
     additions: f.additions ?? 0,
     deletions: f.deletions ?? 0,
   }));
+}
+
+function parseFanInMode(raw: string | undefined): FanInMode | undefined {
+  switch ((raw || '').trim()) {
+    case 'timeline_review':
+      return 'timeline_review';
+    case 'brief_receipt':
+      return 'brief_receipt';
+    case 'graph_only':
+      return 'graph_only';
+    default:
+      return undefined;
+  }
 }
 
 export function mapEpicPlanFromProto(
@@ -59,12 +73,30 @@ export function mapEpicPlanFromProto(
     failureTrace: wp.failureTrace || undefined,
     recoveryGuidance: wp.recoveryGuidance || undefined,
     attempt: wp.attempt ?? 0,
+    subFlowId: wp.subFlowId || undefined,
+    fanInMode: parseFanInMode(wp.fanInMode),
   }));
+
+  let phaseFanInModes: Record<number, FanInMode> | undefined;
+  if (proto.phaseFanInModes) {
+    for (const [rawIdx, rawMode] of Object.entries(proto.phaseFanInModes)) {
+      const idx = Number(rawIdx);
+      const parsed = parseFanInMode(rawMode);
+      if (Number.isInteger(idx) && idx >= 0 && parsed) {
+        if (!phaseFanInModes) {
+          phaseFanInModes = {};
+        }
+        phaseFanInModes[idx] = parsed;
+      }
+    }
+  }
 
   return {
     goal: proto.goal || '',
     invariants: proto.invariants || '',
     packages,
+    defaultFanInMode: parseFanInMode(proto.defaultFanInMode),
+    phaseFanInModes,
   };
 }
 
@@ -74,9 +106,22 @@ export function mapEpicPlanToProto(
   if (!plan) {
     return undefined;
   }
+
+  const protoPhaseModes: { [key: number]: string } = {};
+  if (plan.phaseFanInModes) {
+    for (const [rawIdx, mode] of Object.entries(plan.phaseFanInModes)) {
+      const idx = Number(rawIdx);
+      if (Number.isInteger(idx) && idx >= 0 && mode) {
+        protoPhaseModes[idx] = mode;
+      }
+    }
+  }
+
   return create(EpicGraphPlanSchema, {
     goal: plan.goal || '',
     invariants: plan.invariants || '',
+    defaultFanInMode: plan.defaultFanInMode || '',
+    phaseFanInModes: protoPhaseModes,
     packages: (plan.packages || []).map((wp) =>
       create(WorkPackageSchema, {
         id: wp.id,
@@ -93,6 +138,8 @@ export function mapEpicPlanToProto(
         failureTrace: wp.failureTrace || '',
         recoveryGuidance: wp.recoveryGuidance || '',
         attempt: wp.attempt ?? 0,
+        subFlowId: wp.subFlowId || '',
+        fanInMode: wp.fanInMode || '',
       })
     ),
   });

@@ -61,10 +61,11 @@ func stripCandidatePrefixFromPath(rawPath string, candID string) string {
 	return trimmed
 }
 
-func resolveSourceCandidateFiles(
+func resolveSourceCandidateFilesOnBranch(
 	ctx context.Context,
 	service *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
+	baseBranch string,
 	candID string,
 	inMemory map[string]string,
 ) (map[string]string, error) {
@@ -84,7 +85,12 @@ func resolveSourceCandidateFiles(
 		return files, nil
 	}
 
-	rawDiff, err := service.ReadCandidate(ctx, chatSession, candID)
+	effectiveBase := strings.TrimSpace(baseBranch)
+	if effectiveBase == "" {
+		effectiveBase = service.DefaultBranch()
+	}
+
+	rawDiff, err := service.ReadCandidateOnBranch(ctx, chatSession, effectiveBase, candID)
 	if err != nil {
 		return nil, err
 	}
@@ -94,12 +100,11 @@ func resolveSourceCandidateFiles(
 	}
 
 	explorer := service.Explorer(chatSession.ProjectID)
-	baseBranch := service.DefaultBranch()
 	for _, ref := range refs {
 		if ref.Status == "deleted" || ref.Path == "" {
 			continue
 		}
-		preview, inspErr := explorer.InspectFile(ctx, baseBranch, "candidate/"+candID, ref.Path)
+		preview, inspErr := explorer.InspectFile(ctx, effectiveBase, "candidate/"+candID, ref.Path)
 		if inspErr == nil && !preview.IsBinary {
 			files[ref.Path] = preview.Content
 		}
@@ -117,11 +122,28 @@ func ApplyCandidateFileSelections(
 	candidates []flows.Candidate,
 	selections []flows.CandidateFileSelection,
 ) ([]string, error) {
+	return ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, service, chatSession, "", candidates, selections)
+}
+
+func ApplyCandidateFileSelectionsOnBranch(
+	ctx context.Context,
+	sandbox workbench.FileWorkspace,
+	service *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	baseBranch string,
+	candidates []flows.Candidate,
+	selections []flows.CandidateFileSelection,
+) ([]string, error) {
 	if sandbox == nil {
 		return nil, fmt.Errorf("target sandbox is nil")
 	}
 	if len(selections) == 0 {
 		return nil, nil
+	}
+
+	effectiveBase := strings.TrimSpace(baseBranch)
+	if effectiveBase == "" && service != nil {
+		effectiveBase = service.DefaultBranch()
 	}
 
 	candByID := make(map[string]flows.Candidate, len(candidates))
@@ -149,7 +171,7 @@ func ApplyCandidateFileSelections(
 		}
 
 		cand, inSlice := candByID[candID]
-		candFiles, resolveErr := resolveSourceCandidateFiles(ctx, service, chatSession, candID, cand.Files)
+		candFiles, resolveErr := resolveSourceCandidateFilesOnBranch(ctx, service, chatSession, effectiveBase, candID, cand.Files)
 		if !inSlice && (resolveErr != nil || len(candFiles) == 0) {
 			return nil, fmt.Errorf("unknown source candidate %q (available: %s)", candID, strings.Join(availableIDs, ", "))
 		}
@@ -186,7 +208,7 @@ func ApplyCandidateFileSelections(
 			content, exists := candFiles[cleanPath]
 			if !exists && service != nil && chatSession != nil {
 				explorer := service.Explorer(chatSession.ProjectID)
-				if preview, inspErr := explorer.InspectFile(ctx, service.DefaultBranch(), "candidate/"+candID, cleanPath); inspErr == nil && !preview.IsBinary {
+				if preview, inspErr := explorer.InspectFile(ctx, effectiveBase, "candidate/"+candID, cleanPath); inspErr == nil && !preview.IsBinary {
 					content = preview.Content
 					exists = true
 				}
@@ -208,13 +230,41 @@ func ApplyCandidateFileSelections(
 	return writtenPaths, nil
 }
 
-// AssembleCandidatesIntoBranch spawns an integration CandidateSandbox off the active branch,
+// AssembleCandidatesIntoBranch spawns an integration CandidateSandbox off the default branch,
 // applies zero-token file selections across one or more source candidates, optionally runs
 // ThinkState verification on the combined tree, and delivers the assembled candidate branch.
 func AssembleCandidatesIntoBranch(
 	ctx context.Context,
 	service *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
+	targetCandidateID string,
+	agentID string,
+	candidates []flows.Candidate,
+	selections []flows.CandidateFileSelection,
+	space thinkstate.ThinkState,
+	commitMsg string,
+) (flows.Candidate, flows.AgentRecord, error) {
+	return AssembleCandidatesIntoBranchOnRef(
+		ctx,
+		service,
+		chatSession,
+		"",
+		targetCandidateID,
+		agentID,
+		candidates,
+		selections,
+		space,
+		commitMsg,
+	)
+}
+
+// AssembleCandidatesIntoBranchOnRef spawns an integration CandidateSandbox off baseBranch
+// (defaulting to service.DefaultBranch() when empty) so wave merges stay isolated on Epic staging branches.
+func AssembleCandidatesIntoBranchOnRef(
+	ctx context.Context,
+	service *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	baseBranch string,
 	targetCandidateID string,
 	agentID string,
 	candidates []flows.Candidate,
@@ -233,9 +283,14 @@ func AssembleCandidatesIntoBranch(
 		return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("target candidate ID cannot be empty")
 	}
 
-	sandbox, err := service.SpawnSandbox(ctx, chatSession.ChatID, normTargetID)
+	effectiveBase := strings.TrimSpace(baseBranch)
+	if effectiveBase == "" {
+		effectiveBase = service.DefaultBranch()
+	}
+
+	sandbox, err := service.SpawnSandboxOnBranch(ctx, chatSession.ChatID, effectiveBase, normTargetID)
 	if err != nil {
-		return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("spawning integration sandbox %s: %w", normTargetID, err)
+		return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("spawning integration sandbox %s on %s: %w", normTargetID, effectiveBase, err)
 	}
 	if sandbox == nil {
 		return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("integration sandbox %s is nil", normTargetID)
@@ -244,7 +299,7 @@ func AssembleCandidatesIntoBranch(
 		_ = sandbox.TearDown(ctx)
 	}()
 
-	writtenPaths, err := ApplyCandidateFileSelections(ctx, sandbox, service, chatSession, candidates, selections)
+	writtenPaths, err := ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, service, chatSession, effectiveBase, candidates, selections)
 	if err != nil {
 		return flows.Candidate{}, flows.AgentRecord{}, err
 	}
@@ -271,7 +326,7 @@ func AssembleCandidatesIntoBranch(
 
 	var diff string
 	var fileRefs []workbench.FileChangeRef
-	if readDiff, diffErr := service.ReadCandidate(ctx, chatSession, normTargetID); diffErr == nil {
+	if readDiff, diffErr := service.ReadCandidateOnBranch(ctx, chatSession, effectiveBase, normTargetID); diffErr == nil {
 		diff = readDiff
 		fileRefs = workbench.SummarizeUnifiedDiff(readDiff)
 	}
@@ -304,7 +359,7 @@ func AssembleCandidatesIntoBranch(
 		Instruction:       commitMsg,
 		VerificationTrace: verifyTrace,
 		StateDelta:        diff,
-		BaseRef:           service.DefaultBranch(),
+		BaseRef:           effectiveBase,
 		TargetRef:         "candidate/" + normTargetID,
 		Files:             fileRefs,
 	}

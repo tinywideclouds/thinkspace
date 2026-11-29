@@ -391,3 +391,94 @@ func TestGuidedEpicFlow_V2WaveReviewerReplacesSeparateMilestoneLLMCall(t *testin
 		t.Errorf("expected PhaseGate SummaryNodeID to link directly to wave_reviewer milestone node %s, got %s", milestoneNode1, capturedGateSummaryID)
 	}
 }
+
+func TestGuidedEpicFlow_FanInModesAndCompetitiveSubFlowAutoRefine(t *testing.T) {
+	ctx := context.Background()
+	guided := flows.NewGuidedEpicFlow(nil, testGuidedEpicConfig())
+
+	planJSON := `{
+		"goal": "Test fan-in modes and competitive sub-flow",
+		"phase_fan_in_modes": {
+			"0": "brief_receipt",
+			"1": "graph_only"
+		},
+		"packages": [
+			{"id": "wp-1", "title": "Root", "instruction": "Write root", "target_files": ["src/root.go"]},
+			{"id": "wp-2", "title": "Competitive", "instruction": "Explore 2 ways", "depends_on": ["wp-1"], "target_files": ["src/comp.go"], "agent_count": 2}
+		]
+	}`
+
+	approved := true
+	var rolesCalled []string
+	var capturedSubFlowStrategy flows.FlowStrategy
+	var capturedSubFlowAutoAccept bool
+
+	llmExec := &stubStepExecutor{
+		action: flows.ActionRunLLM,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			rolesCalled = append(rolesCalled, directive.Cognition.Role)
+			if directive.Cognition.Role == "planner" {
+				return flows.StepOutcome{Text: planJSON, NodeID: uuid.NewV7()}, nil
+			}
+			return flows.StepOutcome{Text: directive.Cognition.Prompt, NodeID: uuid.NewV7()}, nil
+		},
+	}
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			if directive.Gate.Kind == flows.GateKindPlanReview {
+				return flows.StepOutcome{Approved: &approved}, nil
+			}
+			return flows.StepOutcome{
+				PhaseDecision: &flows.PhaseGateDecision{Action: flows.PhaseGateContinue},
+			}, nil
+		},
+	}
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{
+				Candidates: []flows.Candidate{{ID: "cand-wp-1", AgentID: "wp-1", Passed: true}},
+			}, nil
+		},
+	}
+	subFlowExec := &stubStepExecutor{
+		action: flows.ActionSubFlow,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			capturedSubFlowStrategy = directive.SubFlowState.UserStrategy
+			capturedSubFlowAutoAccept = directive.SubFlowState.AutoAccept
+			synth := flows.Candidate{ID: "cand-comp-synth", AgentID: "synthesis", Passed: true}
+			return flows.StepOutcome{
+				SubFlowID:   "flow-comp-child-1",
+				Synthesized: &synth,
+				Resolved:    true,
+			}, nil
+		},
+	}
+	resolveExec := &stubStepExecutor{
+		action: flows.ActionResolve,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Resolved: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, llmExec, gateExec, workersExec, subFlowExec, resolveExec)
+	res, err := runner.Run(ctx, guided, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Test fan-in"})
+	if err != nil {
+		t.Fatalf("GuidedEpicFlow failed: %v", err)
+	}
+
+	// Wave 0 used brief_receipt ("milestone_receipt"); Wave 1 used graph_only (no milestone LLM call at all!)
+	wantRoles := []string{"planner", "milestone_receipt"}
+	if len(rolesCalled) != len(wantRoles) || rolesCalled[0] != "planner" || rolesCalled[1] != "milestone_receipt" {
+		t.Errorf("expected LLM/cognition roles %v, got %v", wantRoles, rolesCalled)
+	}
+	if capturedSubFlowStrategy != flows.StrategyRefine || !capturedSubFlowAutoAccept {
+		t.Errorf("expected competitive sub-flow to default to StrategyRefine (AutoAccept=true), got strategy=%q autoAccept=%v",
+			capturedSubFlowStrategy, capturedSubFlowAutoAccept)
+	}
+	wp2, ok := res.State.EpicPlan.FindPackage("wp-2")
+	if !ok || wp2.SubFlowID != "flow-comp-child-1" || wp2.Status != flows.WorkPackageCompleted {
+		t.Errorf("expected wp-2 to record SubFlowID 'flow-comp-child-1' and completed status, got %+v", wp2)
+	}
+}

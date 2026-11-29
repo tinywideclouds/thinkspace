@@ -19,22 +19,49 @@ type trackedCandidate struct {
 
 // CandidateTracker is a thread-safe VCS branch lifecycle owner for a flow execution.
 // It tracks all candidate branches produced across stages and guarantees every unresolved
-// candidate branch is rejected on Finalize.
+// candidate branch is rejected against its scoped baseBranch on Finalize.
 type CandidateTracker struct {
 	mu          sync.Mutex
 	service     *thinkspace.Service
 	chatAddress *thinkgraph.ChatAddress
+	baseBranch  string
 
 	order      []string
 	candidates map[string]*trackedCandidate
 }
 
 func NewCandidateTracker(service *thinkspace.Service, chatAddress *thinkgraph.ChatAddress) *CandidateTracker {
+	return NewCandidateTrackerOnBranch(service, chatAddress, "")
+}
+
+func NewCandidateTrackerOnBranch(service *thinkspace.Service, chatAddress *thinkgraph.ChatAddress, baseBranch string) *CandidateTracker {
 	return &CandidateTracker{
 		service:     service,
 		chatAddress: chatAddress,
+		baseBranch:  strings.TrimSpace(baseBranch),
 		candidates:  make(map[string]*trackedCandidate),
 	}
+}
+
+func (t *CandidateTracker) BaseBranch() string {
+	t.mu.Lock()
+	branch := t.baseBranch
+	svc := t.service
+	t.mu.Unlock()
+
+	if branch != "" {
+		return branch
+	}
+	if svc != nil {
+		return svc.DefaultBranch()
+	}
+	return workbench.DefaultBaseBranch
+}
+
+func (t *CandidateTracker) SetBaseBranch(baseBranch string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.baseBranch = strings.TrimSpace(baseBranch)
 }
 
 func normalizeCandidateID(raw string) string {
@@ -118,12 +145,9 @@ func (t *CandidateTracker) ResolveCandidate(ctx context.Context, candidateID str
 	if t.service == nil {
 		return nil
 	}
-	return t.service.ResolveCandidate(ctx, t.chatAddress, id, accept, reason)
+	return t.service.ResolveCandidateOnBranch(ctx, t.chatAddress, t.BaseBranch(), id, accept, reason)
 }
 
-// RetireMergedCandidate marks a constituent worker candidate as resolved after its files have
-// been assembled into a unified wave branch, archiving its proposal-<id> tag and appending an
-// accepted CandidateResolution ledger record without clobbering the combined branch HEAD.
 func (t *CandidateTracker) RetireMergedCandidate(
 	ctx context.Context,
 	candidateID string,
@@ -155,15 +179,16 @@ func (t *CandidateTracker) RetireMergedCandidate(
 		return nil
 	}
 
+	branch := t.BaseBranch()
 	if len(files) == 0 {
-		if rawDiff, diffErr := t.service.ReadCandidate(ctx, t.chatAddress, id); diffErr == nil && strings.TrimSpace(rawDiff) != "" {
+		if rawDiff, diffErr := t.service.ReadCandidateOnBranch(ctx, t.chatAddress, branch, id); diffErr == nil && strings.TrimSpace(rawDiff) != "" {
 			files = workbench.SummarizeUnifiedDiff(rawDiff)
 		}
 	}
-	if err := t.service.CleanupCandidate(ctx, t.chatAddress, id, "Assembled into wave merge: "+reason); err != nil {
+	if err := t.service.CleanupCandidateOnBranch(ctx, t.chatAddress, branch, id, "Assembled into wave merge: "+reason); err != nil {
 		return err
 	}
-	return t.service.AppendResolutionWithFiles(ctx, t.chatAddress, id, true, reason, files)
+	return t.service.AppendResolutionWithFilesOnBranch(ctx, t.chatAddress, branch, id, true, reason, files)
 }
 
 func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) error {
@@ -186,9 +211,10 @@ func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) 
 		reason = "Flow finalized"
 	}
 
+	branch := t.BaseBranch()
 	var errs []error
 	for _, id := range unresolved {
-		if err := t.service.CleanupCandidate(ctx, t.chatAddress, id, reason); err != nil {
+		if err := t.service.CleanupCandidateOnBranch(ctx, t.chatAddress, branch, id, reason); err != nil {
 			errs = append(errs, err)
 		}
 	}

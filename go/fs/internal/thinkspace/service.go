@@ -86,6 +86,13 @@ func (s *Service) DefaultBranch() string {
 	return strings.TrimSpace(s.defaultBranch)
 }
 
+func (s *Service) effectiveBranch(baseBranch string) string {
+	if trimmed := strings.TrimSpace(baseBranch); trimmed != "" {
+		return trimmed
+	}
+	return s.DefaultBranch()
+}
+
 func (s *Service) RegisterRepoMount(ctx context.Context, mount workbench.RepoMount) error {
 	if s == nil || s.engine == nil {
 		return nil
@@ -457,7 +464,9 @@ func (s *Service) ExitWorkbenchPreview(ctx context.Context) error {
 	return s.engine.InitWorkbench(ctx, s.DefaultBranch())
 }
 
-func (s *Service) SwitchWorkbenchBranch(ctx context.Context, branch string) error {
+// EnsureWorkbenchBranch checks out (or creates from current HEAD) the specified branch in the
+// workbench WITHOUT mutating s.DefaultBranch(), allowing isolated Epic staging branches.
+func (s *Service) EnsureWorkbenchBranch(ctx context.Context, branch string) error {
 	if s == nil || s.engine == nil {
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
@@ -465,14 +474,31 @@ func (s *Service) SwitchWorkbenchBranch(ctx context.Context, branch string) erro
 	if target == "" {
 		return fmt.Errorf("branch name cannot be empty")
 	}
-	if err := s.engine.InitWorkbench(ctx, target); err != nil {
+	return s.engine.InitWorkbench(ctx, target)
+}
+
+func (s *Service) SwitchWorkbenchBranch(ctx context.Context, branch string) error {
+	if err := s.EnsureWorkbenchBranch(ctx, branch); err != nil {
 		return err
 	}
-	s.SetDefaultBranch(target)
+	s.SetDefaultBranch(branch)
 	return nil
 }
 
 func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accept bool, reason string) error {
+	return s.ResolveCandidateOnBranch(ctx, c, s.DefaultBranch(), candidateID, accept, reason)
+}
+
+// ResolveCandidateOnBranch accepts or rejects candidateID against an explicit baseBranch
+// (such as "main" or an Epic staging branch "candidate/epic-stage-<uuid>").
+func (s *Service) ResolveCandidateOnBranch(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	baseBranch string,
+	candidateID string,
+	accept bool,
+	reason string,
+) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -481,7 +507,7 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 	}
 
 	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
-	branch := s.DefaultBranch()
+	branch := s.effectiveBranch(baseBranch)
 
 	var files []FileChangeRef
 	if rawDiff, diffErr := s.engine.ReadCandidateDiff(ctx, branch, trimmedID); diffErr == nil && strings.TrimSpace(rawDiff) != "" {
@@ -498,7 +524,7 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		}
 	}
 
-	if err := s.AppendResolutionWithFiles(ctx, c, trimmedID, accept, reason, files); err != nil {
+	if err := s.AppendResolutionWithFilesOnBranch(ctx, c, branch, trimmedID, accept, reason, files); err != nil {
 		return fmt.Errorf("appending candidate resolution: %w", err)
 	}
 
@@ -506,6 +532,10 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, reason string) error {
+	return s.CleanupCandidateOnBranch(ctx, c, s.DefaultBranch(), candidateID, reason)
+}
+
+func (s *Service) CleanupCandidateOnBranch(ctx context.Context, c *thinkgraph.ChatAddress, baseBranch string, candidateID string, reason string) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -513,25 +543,31 @@ func (s *Service) CleanupCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
 	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
-	if err := s.engine.Reject(ctx, s.DefaultBranch(), trimmedID, reason); err != nil {
+	branch := s.effectiveBranch(baseBranch)
+	if err := s.engine.Reject(ctx, branch, trimmedID, reason); err != nil {
 		return fmt.Errorf("cleaning up candidate %s: %w", trimmedID, err)
 	}
 	return nil
 }
 
 func (s *Service) Checkpoint(ctx context.Context, c *thinkgraph.ChatAddress, reason string) (string, error) {
+	return s.CheckpointOnBranch(ctx, c, s.DefaultBranch(), reason)
+}
+
+func (s *Service) CheckpointOnBranch(ctx context.Context, c *thinkgraph.ChatAddress, baseBranch string, reason string) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
 		return "", fmt.Errorf("workbench versioner is not initialized")
 	}
+	branch := s.effectiveBranch(baseBranch)
 	if s.logger != nil {
-		s.logger.DebugContext(ctx, "checkpointing workbench state", slog.String("branch", s.DefaultBranch()))
+		s.logger.DebugContext(ctx, "checkpointing workbench state", slog.String("branch", branch))
 	}
 
 	msg := fmt.Sprintf("chore(workbench): %s", reason)
-	sha, err := s.engine.Snapshot(ctx, s.DefaultBranch(), msg)
+	sha, err := s.engine.Snapshot(ctx, branch, msg)
 	if err != nil {
 		return "", fmt.Errorf("snapshotting workbench checkpoint: %w", err)
 	}
@@ -589,6 +625,18 @@ func (s *Service) AppendResolution(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 func (s *Service) AppendResolutionWithFiles(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string, accepted bool, reason string, files []FileChangeRef) error {
+	return s.AppendResolutionWithFilesOnBranch(ctx, c, s.DefaultBranch(), candidateID, accepted, reason, files)
+}
+
+func (s *Service) AppendResolutionWithFilesOnBranch(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	baseBranch string,
+	candidateID string,
+	accepted bool,
+	reason string,
+	files []FileChangeRef,
+) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -615,7 +663,7 @@ func (s *Service) AppendResolutionWithFiles(ctx context.Context, c *thinkgraph.C
 		CandidateID:      trimmedID,
 		ResolutionStatus: resStatus,
 		Accepted:         accepted,
-		BaseRef:          s.DefaultBranch(),
+		BaseRef:          s.effectiveBranch(baseBranch),
 		TargetRef:        "proposal-" + trimmedID,
 		Files:            files,
 		Reason:           reason,
@@ -653,17 +701,24 @@ func (s *Service) AppendBranchAnchor(ctx context.Context, c *thinkgraph.ChatAddr
 }
 
 func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string) (string, error) {
+	return s.ReadCandidateOnBranch(ctx, c, s.DefaultBranch(), candidateID)
+}
+
+func (s *Service) ReadCandidateOnBranch(ctx context.Context, c *thinkgraph.ChatAddress, baseBranch string, candidateID string) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("chat address is nil")
 	}
 	if s.engine == nil {
 		return "", fmt.Errorf("workbench versioner is not initialized")
 	}
+	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	branch := s.effectiveBranch(baseBranch)
+
 	if s.logger != nil {
-		s.logger.DebugContext(ctx, "reading candidate contents", slog.String("candidate_id", candidateID))
+		s.logger.DebugContext(ctx, "reading candidate contents", slog.String("candidate_id", trimmedID), slog.String("base_branch", branch))
 	}
 
-	diff, err := s.engine.ReadCandidateDiff(ctx, s.DefaultBranch(), candidateID)
+	diff, err := s.engine.ReadCandidateDiff(ctx, branch, trimmedID)
 	if err != nil {
 		return "", fmt.Errorf("reading candidate diff: %w", err)
 	}
@@ -671,11 +726,15 @@ func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, 
 	return diff, nil
 }
 
-func (s *Service) SpawnSandbox(ctx context.Context, _ string, candidateID string) (workbench.CandidateSandbox, error) {
+func (s *Service) SpawnSandbox(ctx context.Context, chatID string, candidateID string) (workbench.CandidateSandbox, error) {
+	return s.SpawnSandboxOnBranch(ctx, chatID, s.DefaultBranch(), candidateID)
+}
+
+func (s *Service) SpawnSandboxOnBranch(ctx context.Context, _ string, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
 	if s.engine == nil {
 		return nil, fmt.Errorf("workbench versioner is not initialized")
 	}
-	return s.engine.SpawnCandidateSandbox(ctx, s.DefaultBranch(), candidateID)
+	return s.engine.SpawnCandidateSandbox(ctx, s.effectiveBranch(baseBranch), candidateID)
 }
 
 func (s *Service) SaveContextPreview(ctx context.Context, c *thinkgraph.ChatAddress, content string) (string, error) {

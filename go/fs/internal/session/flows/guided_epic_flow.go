@@ -46,9 +46,8 @@ func (c GuidedEpicConfig) Validate() error {
 }
 
 // GuidedEpicFlow reuses EpicGraphPlan for dependency-ordered wave scheduling while returning
-// to the main conversation timeline after every verified phase with a YAML-templated milestone
-// report (via either 2-step wave_reviewer adjudication or standalone milestone_summary) and a
-// pausable timed continuation gate (Continue, Steer via MergeReplan, or Stop).
+// to the main conversation timeline after every verified phase according to the wave's FanInMode
+// (timeline_review, brief_receipt, or graph_only) and pausing at a timed continuation gate.
 type GuidedEpicFlow struct {
 	logger            *slog.Logger
 	config            GuidedEpicConfig
@@ -63,7 +62,6 @@ func NewGuidedEpicFlow(logger *slog.Logger, config GuidedEpicConfig) *GuidedEpic
 			RefinePrompt: "Synthesize the strongest verified implementation from the candidate branches.",
 		})
 	}
-	// Version >= 2 YAMLs (or explicit enable_wave_review: true) use the unified 2-step wave_reviewer
 	if config.Version >= 2 {
 		config.EnableWaveReview = true
 	}
@@ -121,7 +119,7 @@ func (f *GuidedEpicFlow) replanPrompt(state FlowState, guidance string) (string,
 
 	var sb strings.Builder
 	sb.WriteString(base)
-	fmt.Fprintf(&sb, "\n\n[GUIDED EPIC STEERING RE-PLAN]:\nThe following work packages include phases ALREADY completed and merged into the codebase (which MUST be preserved unchanged in `packages`):\n%s\n", string(planBytes))
+	fmt.Fprintf(&sb, "\n\n[GUIDED EPIC STEERING RE-PLAN]:\nThe following work packages include phases ALREADY completed and staged into the epic branch (which MUST be preserved unchanged in `packages`):\n%s\n", string(planBytes))
 	if strings.TrimSpace(guidance) != "" {
 		fmt.Fprintf(&sb, "\nUser Steering Instructions:\n%s\n", strings.TrimSpace(guidance))
 	}
@@ -141,7 +139,24 @@ func buildPhaseGatePrompt(phaseIndex int, nextBatch []WorkPackage) string {
 			titles = append(titles, wp.ID)
 		}
 	}
-	return fmt.Sprintf("Phase %d merged and verified. Next up: %s.", phaseIndex, strings.Join(titles, ", "))
+	return fmt.Sprintf("Phase %d staged and verified. Next up: %s.", phaseIndex, strings.Join(titles, ", "))
+}
+
+func buildBriefPhaseReceiptPrompt(data MilestonePromptData) string {
+	ids := make([]string, 0, len(data.CompletedPackages))
+	for _, wp := range data.CompletedPackages {
+		ids = append(ids, wp.ID)
+	}
+	pkgSummary := strings.Join(ids, ", ")
+	if pkgSummary == "" {
+		pkgSummary = "completed packages"
+	}
+	if len(data.ChangedFiles) > 0 {
+		return fmt.Sprintf("Phase %d receipt (%d/%d packages): staged %s (%d file(s) touched).",
+			data.PhaseIndex, data.CompletedCount, data.TotalCount, pkgSummary, len(data.ChangedFiles))
+	}
+	return fmt.Sprintf("Phase %d receipt (%d/%d packages): staged %s.",
+		data.PhaseIndex, data.CompletedCount, data.TotalCount, pkgSummary)
 }
 
 func countCompletedPackages(plan *EpicGraphPlan) int {
@@ -240,8 +255,7 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3a. 2-Step Wave Review (when EnableWaveReview is active):
-	// mechanically merge + verify wave candidates, run wave_reviewer adjudicate_wave, and stream milestone summary!
+	// 3a. 2-Step Wave Review (when EnableWaveReview is active)
 	if len(state.PendingWaveReviewIDs) > 0 {
 		if f.config.EnableWaveReview {
 			nextPreview := plan.NextReadyBatch()
@@ -256,6 +270,7 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 			if renderErr != nil {
 				return FlowDirective{Action: ActionError, Error: renderErr}
 			}
+			fanInMode := plan.EffectiveFanInMode(state.WaveIndex, state.LastCompletedWaveIDs)
 			return FlowDirective{
 				StepID: fmt.Sprintf("review_wave_%d", state.WaveIndex),
 				Action: ActionReviewWave,
@@ -266,12 +281,11 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 					CandidateIDs:           append([]string(nil), state.PendingWaveReviewIDs...),
 					NextPackages:           nextPreview,
 					Prompt:                 renderedPrompt,
-					StreamMilestoneSummary: true,
+					StreamMilestoneSummary: fanInMode != FanInGraphOnly,
 				},
 			}
 		}
 
-		// Legacy / standalone milestone mode: pass candidates directly to ActionResolve
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
 			Action: ActionResolve,
@@ -284,11 +298,11 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3b. Pre-merge human gate if wave_reviewer or WorkPackage.RequireGate requested approval before landing
+	// 3b. Pre-merge human gate if wave_reviewer or WorkPackage.RequireGate requested approval
 	if state.PendingWaveGate {
-		gatePrompt := fmt.Sprintf("Phase %d passed verification and wave review. Approve before merging into the active branch?", state.WaveIndex+1)
+		gatePrompt := fmt.Sprintf("Phase %d passed verification and wave review. Approve before staging into the epic branch?", state.WaveIndex+1)
 		if strings.TrimSpace(state.PendingWaveSummary) != "" {
-			gatePrompt = fmt.Sprintf("%s\n\nApprove Phase %d before merging into the active branch?", state.PendingWaveSummary, state.WaveIndex+1)
+			gatePrompt = fmt.Sprintf("%s\n\nApprove Phase %d before staging into the epic branch?", state.PendingWaveSummary, state.WaveIndex+1)
 		}
 		return FlowDirective{
 			StepID: fmt.Sprintf("wave_gate_%d", state.WaveIndex),
@@ -301,7 +315,7 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3c. Merge newly verified wave candidates into the active branch
+	// 3c. Stage newly verified wave candidates into the active epic branch
 	if len(state.PendingWaveAcceptIDs) > 0 {
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
@@ -465,14 +479,14 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 6. Post-Wave Main-Timeline Milestone Summary & Timed Continuation Gate
+	// 6. Post-Wave Main-Timeline Output (Honoring FanInMode) & Timed Continuation Gate
 	if state.WaveIndex > 0 && len(state.LastCompletedWaveIDs) > 0 {
 		milestoneStepID := fmt.Sprintf("milestone_wave_%d", state.WaveIndex)
 		reviewPrevWaveStepID := fmt.Sprintf("review_wave_%d", state.WaveIndex-1)
 		nextPreview := plan.NextReadyBatch()
+		fanInMode := plan.EffectiveFanInMode(state.WaveIndex-1, state.LastCompletedWaveIDs)
 
-		// Only run standalone milestone_summary LLM call if review_wave didn't already stream it!
-		if !f.config.EnableWaveReview || !state.CompletedSteps[reviewPrevWaveStepID] {
+		if (!f.config.EnableWaveReview || !state.CompletedSteps[reviewPrevWaveStepID]) && fanInMode != FanInGraphOnly {
 			if !state.CompletedSteps[milestoneStepID] {
 				promptData := BuildMilestonePromptData(
 					plan,
@@ -481,6 +495,23 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 					state.WaveIndex,
 					nextPreview,
 				)
+
+				if fanInMode == FanInBriefReceipt {
+					return FlowDirective{
+						StepID: milestoneStepID,
+						Action: ActionRunLLM,
+						Plan:   plan.Clone(),
+						Cognition: &CognitionSpec{
+							Role:               "milestone_receipt",
+							Prompt:             buildBriefPhaseReceiptPrompt(promptData),
+							TargetSubGraph:     "parent",
+							ParentNodeID:       state.LastMilestoneNodeID,
+							AnticipateResponse: false,
+							AllowTools:         false,
+						},
+					}
+				}
+
 				renderedMilestone, renderErr := f.milestoneRenderer.Render(promptData)
 				if renderErr != nil {
 					return FlowDirective{Action: ActionError, Error: renderErr}
@@ -594,6 +625,8 @@ func (f *GuidedEpicFlow) Next(state FlowState) FlowDirective {
 				SubFlowState: &FlowState{
 					Prompt:       wp.EffectiveInstruction(),
 					InitialTasks: subTasks,
+					UserStrategy: StrategyRefine,
+					AutoAccept:   !wp.RequireGate,
 				},
 			}
 		}

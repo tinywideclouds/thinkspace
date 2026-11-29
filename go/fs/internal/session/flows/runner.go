@@ -13,11 +13,12 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
-// ExecutionContext carries the graph coordinates, current FlowState snapshot, and observability hooks
-// for a FlowRunner execution without coupling flows to concrete storage or transport types.
+// ExecutionContext carries the graph coordinates, optional isolated VCS BaseBranch,
+// current FlowState snapshot, and observability hooks for a FlowRunner execution.
 type ExecutionContext struct {
 	ParentAddress       *thinkgraph.ChatAddress
 	FlowAddress         *thinkgraph.ChatAddress
+	BaseBranch          string // Optional target Git branch override (e.g. "candidate/epic-stage-<uuid>")
 	TurnID              uuid.UUID
 	CatalystID          uuid.UUID
 	FlowContext         FlowContext
@@ -329,6 +330,7 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 		Action:        directive.Action,
 		Text:          outcome.Text,
 		NodeID:        outcome.NodeID,
+		SubFlowID:     outcome.SubFlowID,
 		ToolYielded:   outcome.ToolYielded,
 		YieldedKind:   outcome.YieldedKind,
 		YieldedData:   outcome.YieldedData,
@@ -418,7 +420,6 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 }
 
 func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
-	// 1. Pre-merge human gate requested by wave_reviewer or pinned WorkPackage.RequireGate
 	if state.PendingWaveGate && directive.StepID == fmt.Sprintf("wave_gate_%d", state.WaveIndex) && outcome.Approved != nil {
 		state.PendingWaveGate = false
 		state.PendingGatePackageID = ""
@@ -440,7 +441,6 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		return
 	}
 
-	// 2. Legacy post-merge node gate when wave review is bypassed
 	if state.PendingGatePackageID != "" && directive.StepID == "node_gate_"+state.PendingGatePackageID && outcome.Approved != nil {
 		pkgID := state.PendingGatePackageID
 		state.PendingGatePackageID = ""
@@ -457,7 +457,6 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		return
 	}
 
-	// 3. 2-Step Wave Review outcome: apply rework packages, replace candidate accept list with assembled/cherry-picked branch, and honor human gate flags
 	if directive.Action == ActionReviewWave {
 		reworkedSet := make(map[string]bool)
 		if outcome.WaveReview != nil {
@@ -601,6 +600,9 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			return
 		}
 		wp.Attempt++
+		if outcome.SubFlowID != "" {
+			wp.SubFlowID = outcome.SubFlowID
+		}
 
 		var winner *Candidate
 		if outcome.Synthesized != nil && outcome.Synthesized.Passed {

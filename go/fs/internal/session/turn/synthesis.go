@@ -21,8 +21,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SynthesisStep executes ActionSynthesize directives, merging candidate proposals via SubAgentRunner,
-// running the shared Manager milestone summary on the parent SubGraph, and resolving the chosen candidate from the roster.
 type SynthesisStep struct {
 	logger          *slog.Logger
 	registry        *config.Registry
@@ -80,6 +78,19 @@ type synthesisReviewView struct {
 	Reasoning   string
 }
 
+func (s *SynthesisStep) resolveBaseBranch(execCtx *flows.ExecutionContext) string {
+	if execCtx != nil && strings.TrimSpace(execCtx.BaseBranch) != "" {
+		return strings.TrimSpace(execCtx.BaseBranch)
+	}
+	if s.tracker != nil {
+		return s.tracker.BaseBranch()
+	}
+	if s.service != nil {
+		return s.service.DefaultBranch()
+	}
+	return "main"
+}
+
 func (s *SynthesisStep) resolveRosterSelection(
 	ctx context.Context,
 	gatekeeper Gatekeeper,
@@ -101,7 +112,6 @@ func (s *SynthesisStep) resolveRosterSelection(
 		chosenNorm = normalizeCandidateID(sel.SelectedBranch)
 	}
 
-	// Case 1: Synthesized candidate exists and was chosen as the winner
 	if synthCand != nil && chosenNorm != "" && chosenNorm == normalizeCandidateID(synthCand.ID) {
 		winnerCand = synthCand
 		accepted = true
@@ -132,7 +142,6 @@ func (s *SynthesisStep) resolveRosterSelection(
 		return winnerCand, true, resolutionReason, decisionContent, nil
 	}
 
-	// Case 2: One of the surviving worker candidates was chosen from the roster
 	if chosenNorm != "" {
 		for i := range workers {
 			if normalizeCandidateID(workers[i].ID) == chosenNorm {
@@ -181,7 +190,6 @@ func (s *SynthesisStep) resolveRosterSelection(
 		return winnerCand, true, resolutionReason, decisionContent, nil
 	}
 
-	// Case 3: All candidates rejected
 	resolutionReason = trimmedReason
 	if resolutionReason == "" {
 		resolutionReason = "Rejected by user"
@@ -245,6 +253,8 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
 
+	baseRef := s.resolveBaseBranch(execCtx)
+
 	candidates := execCtx.State.Candidates
 	if len(candidates) == 0 && s.tracker != nil {
 		candidates = s.tracker.Candidates()
@@ -288,7 +298,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		for i := range candidates {
 			cand := &candidates[i]
 			if cand.Diff == "" && s.service != nil {
-				if readDiff, diffErr := s.service.ReadCandidate(ctx, chatSession, cand.ID); diffErr == nil {
+				if readDiff, diffErr := s.service.ReadCandidateOnBranch(ctx, chatSession, baseRef, cand.ID); diffErr == nil {
 					cand.Diff = readDiff
 				} else if s.logger != nil {
 					s.logger.WarnContext(ctx, "failed reading candidate diff for synthesis", "candidate", cand.ID, "error", diffErr)
@@ -398,6 +408,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	synthResult := s.runner.Run(synthCtx, SubAgentRunRequest{
 		ChatSession:          chatSession,
 		FlowAddress:          execCtx.FlowAddress,
+		BaseBranch:           baseRef,
 		Space:                space,
 		Role:                 "synthesis",
 		SourceCandidates:     candidates,
@@ -416,11 +427,6 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		s.tracker.RegisterCandidate(synthResult.Candidate)
 	}
 
-	baseRef := "main"
-	if s.service != nil {
-		baseRef = s.service.DefaultBranch()
-	}
-
 	recordsWithSynth := append(append([]flows.AgentRecord(nil), execCtx.State.AgentRecords...), synthResult.Record)
 	if recordsWithSynth[len(recordsWithSynth)-1].AgentID == "" {
 		recordsWithSynth[len(recordsWithSynth)-1].AgentID = "synthesis"
@@ -430,7 +436,6 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 	leanWithSynth := leanAgentRecords(recordsWithSynth)
 
-	// Path 1: Synthesis failed to apply a patch -> present surviving worker candidates as a roster
 	if synthResult.Err != nil || !synthResult.PatchApplied {
 		errMsg := "Synthesis failed to produce a patch."
 		if synthResult.Err != nil {
@@ -519,7 +524,6 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
-	// Path 2: Synthesis produced a patch -> record outcome, run shared Manager summary on main, and resolve
 	outcomeNodeID := synthResult.GenNodeID
 	if s.diamond != nil {
 		recordedOutcomeID, outErr := s.diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
@@ -560,22 +564,28 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		s.logger.WarnContext(ctx, "failed parsing synthesis_review_prompt template", "error", parseErr)
 	}
 
-	reviewNodeID, _, reviewErr := ExecuteParentMilestoneSummary(ctx, s.bundleAssembler, s.turnExecutor, ParentMilestoneSummaryRequest{
-		ParentAddress:  chatSession,
-		ParentNodeID:   parentNodeID,
-		CatalystNodeID: outcomeNodeID,
-		RecipeRole:     "synthesis_review",
-		ThinkStateName: activeThinkState,
-		Space:          space,
-		Provenance:     prov,
-		ContextDigest:  originalContext,
-		Prompt:         renderedReviewPrompt,
-		Sink:           s.sink,
-		Gatekeeper:     effectiveGatekeeper,
-		Emitter:        execCtx.Emitter,
-	})
-	if reviewErr != nil {
-		return flows.StepOutcome{}, fmt.Errorf("executing parent subgraph synthesis review: %w", reviewErr)
+	// Only stream parent synthesis review onto main when resolving directly onto a conversation branch (not an internal Epic staging branch)
+	var reviewNodeID uuid.UUID
+	isInternalStaging := strings.HasPrefix(baseRef, "candidate/epic-stage-")
+	if !isInternalStaging {
+		var reviewErr error
+		reviewNodeID, _, reviewErr = ExecuteParentMilestoneSummary(ctx, s.bundleAssembler, s.turnExecutor, ParentMilestoneSummaryRequest{
+			ParentAddress:  chatSession,
+			ParentNodeID:   parentNodeID,
+			CatalystNodeID: outcomeNodeID,
+			RecipeRole:     "synthesis_review",
+			ThinkStateName: activeThinkState,
+			Space:          space,
+			Provenance:     prov,
+			ContextDigest:  originalContext,
+			Prompt:         renderedReviewPrompt,
+			Sink:           s.sink,
+			Gatekeeper:     effectiveGatekeeper,
+			Emitter:        execCtx.Emitter,
+		})
+		if reviewErr != nil {
+			return flows.StepOutcome{}, fmt.Errorf("executing parent subgraph synthesis review: %w", reviewErr)
+		}
 	}
 
 	candidateID := synthResult.CandidateID
@@ -631,9 +641,11 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
-	if userDecisionNodeContent != "" && s.broadcaster != nil {
+	if !isInternalStaging && userDecisionNodeContent != "" && s.broadcaster != nil {
 		decisionEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, userDecisionNodeContent)
-		decisionEvent.Edges = map[string]string{"parent_id": reviewNodeID.String()}
+		if reviewNodeID != uuid.Nil() {
+			decisionEvent.Edges = map[string]string{"parent_id": reviewNodeID.String()}
+		}
 
 		if err := s.broadcaster.AppendAndStream(ctx, chatSession, decisionEvent, s.sink); err != nil {
 			return flows.StepOutcome{}, fmt.Errorf("appending user decision node to parent subgraph: %w", err)

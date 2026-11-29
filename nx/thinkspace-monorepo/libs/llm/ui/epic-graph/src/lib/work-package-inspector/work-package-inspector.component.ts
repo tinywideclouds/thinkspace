@@ -1,9 +1,18 @@
-import { Component, computed, input, output } from '@angular/core';
+import { Component, computed, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { WorkPackage } from '@org/llm-core-facade';
+import { FanInMode, WorkPackage } from '@org/llm-core-facade';
 import { InspectedFileChange } from '@org/llm-state-chat';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
-import { cloneWorkPackage } from '../epic-graph.models';
+import { cloneWorkPackage } from '../epic-plan.helpers';
+
+export type InspectorSectionKey =
+  | 'title'
+  | 'agents'
+  | 'fanin'
+  | 'instruction'
+  | 'files'
+  | 'deps'
+  | 'changes';
 
 @Component({
   selector: 'llm-work-package-inspector',
@@ -11,13 +20,15 @@ import { cloneWorkPackage } from '../epic-graph.models';
   imports: [CommonModule],
   templateUrl: './work-package-inspector.component.html',
   host: {
-    class: 'block w-full h-full',
+    class: 'block w-full',
   },
 })
 export class WorkPackageInspectorComponent {
   public pkg = input.required<WorkPackage>();
   public allPackages = input<WorkPackage[]>([]);
   public editable = input<boolean>(false);
+  public collapsed = input<boolean>(false);
+  public defaultFanInMode = input<FanInMode>('timeline_review');
   public candidateChanges = input<InspectedFileChange[]>([]);
   public activeFilePath = input<string | null>(null);
   public canOpenExecutionTrace = input<boolean>(false);
@@ -26,7 +37,10 @@ export class WorkPackageInspectorComponent {
   public requestFileInspect = output<NodeInspectorFileRequest>();
   public openExecutionTrace = output<string>();
   public openSubGraph = output<WorkPackage>();
+  public collapseToggled = output<void>();
   public closed = output<void>();
+
+  public collapsedSections = signal<Set<InspectorSectionKey>>(new Set());
 
   public availableDependencies = computed<WorkPackage[]>(() => {
     const currentId = this.pkg().id;
@@ -37,10 +51,30 @@ export class WorkPackageInspectorComponent {
     return (this.pkg().targetFiles ?? []).join('\n');
   });
 
+  public effectiveFanInMode = computed<FanInMode>(() => {
+    return this.pkg().fanInMode ?? this.defaultFanInMode();
+  });
+
   public hasSubGraph = computed<boolean>(() => {
     const cur = this.pkg();
     return Boolean(cur.subFlowId) || cur.agentCount > 1;
   });
+
+  public isSectionCollapsed(key: InspectorSectionKey): boolean {
+    return this.collapsedSections().has(key);
+  }
+
+  public toggleSection(key: InspectorSectionKey): void {
+    this.collapsedSections.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
 
   public hasDependency(depId: string): boolean {
     return (this.pkg().dependsOn ?? []).includes(depId);
@@ -70,6 +104,12 @@ export class WorkPackageInspectorComponent {
   public toggleRequireGate(): void {
     const next = cloneWorkPackage(this.pkg());
     next.requireGate = !next.requireGate;
+    this.packageUpdated.emit(next);
+  }
+
+  public setPackageFanInMode(mode: FanInMode | 'inherit'): void {
+    const next = cloneWorkPackage(this.pkg());
+    next.fanInMode = mode === 'inherit' ? undefined : mode;
     this.packageUpdated.emit(next);
   }
 

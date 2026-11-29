@@ -19,9 +19,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SandboxStep executes ActionSpawnAgents directives by reviewing bundled worker contexts,
-// spawning isolated candidate sandboxes via SubAgentRunner, registering branches in CandidateTracker,
-// and joining candidate leaf nodes in DiamondObserver.
 type SandboxStep struct {
 	logger          *slog.Logger
 	session         SessionState
@@ -109,7 +106,6 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
 	if err != nil {
-		// Record a durable failed FlowExecution card so a setup error is never stranded on reload
 		if s.diamond != nil {
 			if startErr := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); startErr == nil {
 				_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), nil, s.sink)
@@ -180,6 +176,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			results <- s.runner.Run(workerCtx, SubAgentRunRequest{
 				ChatSession:       execCtx.ParentAddress,
 				FlowAddress:       execCtx.FlowAddress,
+				BaseBranch:        execCtx.BaseBranch,
 				Space:             space,
 				FlowContext:       flowContext,
 				Task:              t,

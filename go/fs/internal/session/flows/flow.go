@@ -234,6 +234,7 @@ type ResolutionSpec struct {
 // StepResult captures the folded output of a completed step in FlowState.
 type StepResult struct {
 	StepID        string
+	SubFlowID     string
 	Action        FlowAction
 	Text          string
 	NodeID        uuid.UUID
@@ -256,6 +257,7 @@ type StepResult struct {
 // StepOutcome is returned by a StepExecutor after executing a single FlowDirective.
 type StepOutcome struct {
 	StepID              string
+	SubFlowID           string
 	Text                string
 	NodeID              uuid.UUID
 	ToolYielded         bool
@@ -319,6 +321,7 @@ type FlowState struct {
 	PhaseDecision        *PhaseGateDecision
 	LastMilestoneNodeID  uuid.UUID
 	FinalSignOffDone     bool
+	DeferFinalSignOff    bool // True when SubFlowStep owns terminal main-branch resolution
 }
 
 // FlowDirective is the command a Flow returns to direct FlowRunner.

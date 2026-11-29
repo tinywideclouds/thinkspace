@@ -116,14 +116,46 @@ describe('EpicGraphManagerComponent', () => {
       })
     );
 
-    // Transition in-place to executing (editable=false) -> stays zoomed out (focusedWaveIndex === null)
     componentRef.setInput('editable', false);
     fixture.detectChanges();
     expect(component.focusedWaveIndex()).toBeNull();
     expect(component.cameraMode()).toBe('auto');
   });
 
-  it('starts zoomed out when opened mid-execution, animates onto active phase unless user pans, and supports ◀ / ▶ phase stepping', () => {
+  it('docks EpicProgressMonitor in the left sidebar by default, supports collapsing, and undocks/docks cleanly', () => {
+    const runningPlan: EpicGraphPlan = {
+      ...samplePlan,
+      packages: [
+        { ...samplePlan.packages[0], status: 'completed', attempt: 1 },
+        { ...samplePlan.packages[1], status: 'running', attempt: 1 },
+      ],
+    };
+
+    componentRef.setInput('plan', runningPlan);
+    componentRef.setInput('editable', false);
+    componentRef.setInput('flowId', 'epic-0017-guided');
+    fixture.detectChanges();
+
+    // Docked in left <aside> by default
+    expect(component.isMonitorDocked()).toBe(true);
+    expect(component.hasLeftSidebar()).toBe(true);
+    expect(fixture.nativeElement.querySelector('aside llm-epic-progress-monitor')).toBeTruthy();
+
+    // Collapse monitor in place
+    component.toggleMonitorCollapse();
+    fixture.detectChanges();
+    expect(component.isMonitorCollapsed()).toBe(true);
+
+    // Undock monitor -> floats over viewportContainer, left <aside> closes when no package is selected
+    component.toggleMonitorDock();
+    fixture.detectChanges();
+    expect(component.isMonitorDocked()).toBe(false);
+    expect(component.hasLeftSidebar()).toBe(false);
+    expect(fixture.nativeElement.querySelector('aside')).toBeNull();
+    expect(fixture.nativeElement.querySelector('llm-epic-progress-monitor')).toBeTruthy();
+  });
+
+  it('starts zoomed out when opened mid-execution, animates onto active phase, and supports ◀ / ▶ stepping', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -146,15 +178,12 @@ describe('EpicGraphManagerComponent', () => {
     componentRef.setInput('flowId', 'epic-0017-guided');
     fixture.detectChanges();
 
-    // Starts zoomed out initially
     expect(component.focusedWaveIndex()).toBeNull();
 
-    // After 360ms, animates zoom onto active Phase 2 (index 1)
     vi.advanceTimersByTime(400);
     fixture.detectChanges();
     expect(component.focusedWaveIndex()).toBe(1);
 
-    // Step backward to Phase 1 via ◀
     expect(component.canStepPrevWave()).toBe(true);
     expect(component.canStepNextWave()).toBe(false);
     component.stepFocusedWave(-1);
@@ -163,7 +192,6 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.focusedWaveIndex()).toBe(0);
     expect(component.cameraMode()).toBe('manual');
 
-    // Fit All clears focusedWaveIndex
     component.fitAllWaves();
     expect(component.focusedWaveIndex()).toBeNull();
   });

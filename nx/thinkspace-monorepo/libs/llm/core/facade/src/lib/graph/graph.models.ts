@@ -98,6 +98,23 @@ export type WorkPackageStatus =
   | 'skipped'
   | string;
 
+export type FanInMode = 'timeline_review' | 'brief_receipt' | 'graph_only';
+
+export type EpicFinalAction =
+  | 'manual_review'
+  | 'assisted_review'
+  | 'auto_refine'
+  | 'cancel';
+
+export interface EpicFinalResolutionPrompt {
+  epicFlowId: string;
+  goal: string;
+  branchName: string;
+  completedPackages: number;
+  totalPackages: number;
+  summary: string;
+}
+
 export interface WorkPackage {
   id: string;
   title: string;
@@ -114,12 +131,15 @@ export interface WorkPackage {
   recoveryGuidance?: string;
   attempt: number;
   subFlowId?: string;
+  fanInMode?: FanInMode;
 }
 
 export interface EpicGraphPlan {
   goal: string;
   invariants: string;
   packages: WorkPackage[];
+  defaultFanInMode?: FanInMode;
+  phaseFanInModes?: Record<number, FanInMode>;
 }
 
 export interface FlowExecutionGraphEvent extends BaseGraphEvent {

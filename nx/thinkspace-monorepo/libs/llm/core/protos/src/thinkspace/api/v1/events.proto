@@ -111,12 +111,16 @@ message WorkPackage {
   string failure_trace = 12;
   string recovery_guidance = 13;
   int32 attempt = 14;
+  string sub_flow_id = 15;
+  string fan_in_mode = 16;
 }
 
 message EpicGraphPlan {
   string goal = 1;
   string invariants = 2;
   repeated WorkPackage packages = 3;
+  string default_fan_in_mode = 4;
+  map<int32, string> phase_fan_in_modes = 5;
 }
 
 message FlowExecution {

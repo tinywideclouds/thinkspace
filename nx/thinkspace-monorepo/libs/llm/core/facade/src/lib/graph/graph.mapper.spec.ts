@@ -13,13 +13,15 @@ import {
   buildLoadHistoryEvent,
   buildLoadSubGraphEvent,
   buildSwitchBranchEvent,
+  mapEpicPlanFromProto,
+  mapEpicPlanToProto,
   mapGraphEvent,
   mapSyncHistory,
   mapSyncSubGraph,
 } from './graph.mapper';
 
 describe('graph.mapper', () => {
-  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents (including epicPlan)', () => {
+  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents (including epicPlan subFlowId and fanInModes)', () => {
     const promptProto = create(GraphEventSchema, {
       id: 'ev-1',
       timestamp: '2026-10-23T12:00:00Z',
@@ -102,15 +104,19 @@ describe('graph.mapper', () => {
           epicPlan: {
             goal: 'Refactor API in waves',
             invariants: 'Keep handlers pure',
+            defaultFanInMode: 'timeline_review',
+            phaseFanInModes: { 1: 'brief_receipt' },
             packages: [
               {
                 id: 'wp-1',
                 title: 'Core contracts',
                 instruction: 'Define interfaces',
                 targetFiles: ['src/contracts.go'],
-                agentCount: 1,
+                agentCount: 2,
                 requireGate: true,
                 status: 'completed',
+                subFlowId: 'flow-sub-wp-1',
+                fanInMode: 'graph_only',
               },
             ],
           },
@@ -123,8 +129,13 @@ describe('graph.mapper', () => {
       expect(flowMapped.status).toBe('RUNNING');
       expect(flowMapped.agents[0].files[0].path).toBe('src/server.go');
       expect(flowMapped.epicPlan?.goal).toBe('Refactor API in waves');
-      expect(flowMapped.epicPlan?.packages[0].id).toBe('wp-1');
-      expect(flowMapped.epicPlan?.packages[0].requireGate).toBe(true);
+      expect(flowMapped.epicPlan?.defaultFanInMode).toBe('timeline_review');
+      expect(flowMapped.epicPlan?.phaseFanInModes).toEqual({ 1: 'brief_receipt' });
+      expect(flowMapped.epicPlan?.packages[0].subFlowId).toBe('flow-sub-wp-1');
+      expect(flowMapped.epicPlan?.packages[0].fanInMode).toBe('graph_only');
+
+      const roundTripped = mapEpicPlanFromProto(mapEpicPlanToProto(flowMapped.epicPlan));
+      expect(roundTripped).toEqual(flowMapped.epicPlan);
     }
   });
 

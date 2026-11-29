@@ -1,6 +1,6 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { EpicGraphPlan, SpaceSettings } from '@org/llm-core-facade';
+import { EpicFinalAction, EpicGraphPlan, SpaceSettings } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
   FlowStore,
@@ -165,6 +165,34 @@ export class ChatContainerComponent {
 
   public onGraphPhaseGatePauseToggled(paused: boolean): void {
     this.connection.setPhaseGatePaused(paused);
+  }
+
+  public onFinalResolutionDecided(action: EpicFinalAction): void {
+    const prompt = this.cognitive.pendingEpicFinalResolution();
+    this.cognitive.pendingEpicFinalResolution.set(null);
+
+    const branchLabel = prompt?.branchName || 'staging branch';
+    if (action === 'cancel') {
+      this.flow.appendSystemLog('INFO', `Epic cancelled on ${branchLabel}; main branch left untouched.`);
+      this.closeDagOverlay();
+      return;
+    }
+
+    if (action === 'assisted_review') {
+      this.flow.appendSystemLog('INFO', `Requested timeline review of ${branchLabel}.`);
+      this.connection.submitPrompt(`Review the completed changes on ${branchLabel} and summarize findings before merging to main.`);
+      return;
+    }
+
+    if (action === 'auto_refine') {
+      this.flow.appendSystemLog('INFO', `Running final refinement pass on ${branchLabel}.`);
+      this.connection.submitPrompt(`Run a final polish and test verification pass on ${branchLabel} before merging to main.`);
+      return;
+    }
+
+    // manual_review: open execution trace / diff view so user can inspect and merge manually
+    this.flow.appendSystemLog('INFO', `Opening manual review on ${branchLabel}.`);
+    this.dagOverlayTab.set('execution_trace');
   }
 
   public switchToExecutionTrace(_flowId?: string): void {

@@ -1,0 +1,163 @@
+<section
+  class="w-full font-sans overflow-hidden flex flex-col transition-all"
+  [ngClass]="docked()
+    ? 'bg-white border-b border-gray-200'
+    : 'bg-white/95 backdrop-blur rounded-xl shadow-2xl border border-indigo-200'">
+
+  <!-- Collapsible & Dockable Header -->
+  <header
+    class="px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 select-none"
+    [ngClass]="pendingPhaseGate()
+      ? 'bg-indigo-50/90 border-b border-indigo-200/80'
+      : 'bg-gray-50 border-b border-gray-200/70'">
+
+    <button
+      type="button"
+      (click)="collapseToggled.emit()"
+      [attr.aria-expanded]="!collapsed()"
+      aria-label="Toggle epic progress monitor"
+      class="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer group">
+      <span class="text-xs text-gray-500 group-hover:text-gray-900 transition-transform w-3.5 inline-flex justify-center">
+        {{ collapsed() ? '▸' : '▾' }}
+      </span>
+
+      @if (pendingPhaseGate(); as gate) {
+        <span class="w-2 h-2 rounded-full bg-indigo-600 animate-pulse shrink-0"></span>
+        <span class="text-xs font-bold uppercase tracking-wider text-indigo-950 truncate">
+          Phase {{ gate.phaseIndex }} Gate
+        </span>
+      } @else if (isComplete()) {
+        <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+        <span class="text-xs font-bold uppercase tracking-wider text-emerald-900 truncate">
+          Epic Complete
+        </span>
+      } @else {
+        <span class="w-2 h-2 rounded-full bg-blue-600 animate-ping shrink-0"></span>
+        <span class="text-xs font-bold uppercase tracking-wider text-gray-800 truncate">
+          Epic Progress
+        </span>
+      }
+
+      <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white text-gray-700 border border-gray-200 shrink-0">
+        {{ completedCount() }}/{{ totalCount() }}
+      </span>
+    </button>
+
+    <div class="flex items-center gap-1 shrink-0">
+      <button
+        type="button"
+        (click)="dockToggled.emit()"
+        [attr.aria-label]="docked() ? 'Undock progress monitor' : 'Dock progress monitor to sidebar'"
+        [title]="docked() ? 'Undock to floating canvas monitor' : 'Dock into left sidebar'"
+        class="px-2 py-1 rounded text-[11px] font-bold text-gray-600 hover:text-indigo-700 hover:bg-indigo-50 border border-transparent hover:border-indigo-200 cursor-pointer transition-colors flex items-center gap-1">
+        <span>{{ docked() ? '⧉' : '◧' }}</span>
+        <span class="text-[10px] uppercase tracking-wider">{{ docked() ? 'Undock' : 'Dock' }}</span>
+      </button>
+
+      <button
+        type="button"
+        (click)="collapseToggled.emit()"
+        [attr.aria-label]="collapsed() ? 'Expand progress monitor' : 'Collapse progress monitor'"
+        [title]="collapsed() ? 'Expand' : 'Collapse'"
+        class="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 text-xs cursor-pointer transition-colors">
+        {{ collapsed() ? '+' : '−' }}
+      </button>
+    </div>
+  </header>
+
+  <!-- Expandable Monitor Body -->
+  @if (!collapsed()) {
+    <div
+      class="p-3.5 flex flex-col gap-3 overflow-y-auto"
+      [ngClass]="docked() ? 'max-h-[52vh]' : 'max-h-[60vh]'">
+
+      <!-- Progress Bar + Phase Quick-Jump Pills -->
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="font-semibold text-gray-600">Wave Completion</span>
+          <span class="font-mono font-bold text-gray-800">{{ progressPercent() }}%</span>
+        </div>
+
+        <div class="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+          <div
+            class="h-full transition-all duration-300 rounded-full"
+            [ngClass]="isComplete() ? 'bg-emerald-500' : 'bg-indigo-600'"
+            [style.width.%]="progressPercent()">
+          </div>
+        </div>
+
+        @if (lanes().length > 0) {
+          <div class="flex flex-wrap gap-1 pt-0.5">
+            @for (lane of lanes(); track lane.key; let idx = $index) {
+              <button
+                type="button"
+                (click)="phaseClicked.emit(lane.index ?? idx)"
+                [title]="'Zoom to ' + lane.title + ' (' + (lane.badge || '') + ')'"
+                class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer transition-colors"
+                [ngClass]="getPhaseChipClass(lane)">
+                P{{ (lane.index ?? idx) + 1 }}
+                @if (lane.status === 'done') { ✓ }
+                @else if (lane.status === 'running') { ⚡ }
+                @else if (lane.status === 'has_issue') { ! }
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <!-- Active Worker / Rework Telemetry -->
+      @if (activeActivities().length > 0) {
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+            Active Nodes ({{ activeActivities().length }})
+          </span>
+          @for (act of activeActivities(); track act.id) {
+            <div
+              class="px-2.5 py-1.5 rounded-md border text-xs flex flex-col gap-0.5"
+              [ngClass]="act.isIssue
+                ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                : 'bg-blue-50/50 border-blue-200 text-blue-950'">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-bold truncate">{{ act.id }}</span>
+                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/80 border border-current/15">
+                  {{ act.isIssue ? 'Attention' : 'Running' }}
+                </span>
+              </div>
+              <span class="text-[11px] font-mono opacity-85 line-clamp-2">{{ act.detail }}</span>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Active Phase Gate Checkpoint + Inline Steer Box -->
+      @if (pendingPhaseGate(); as gate) {
+        <div class="flex flex-col gap-2 pt-1 border-t border-gray-200">
+          <div class="[&>div]:my-0">
+            <llm-chat-phase-gate-prompt
+              [gate]="gate"
+              (decision)="phaseGateDecision.emit($event)"
+              (pauseToggled)="phaseGatePauseToggled.emit($event)">
+            </llm-chat-phase-gate-prompt>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <input
+              type="text"
+              [value]="steerDraft()"
+              (input)="onSteerInput($event)"
+              (keydown.enter)="$event.preventDefault(); submitSteer()"
+              placeholder="Steer next phase..."
+              class="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-gray-50 border border-indigo-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button
+              type="button"
+              [disabled]="!steerDraft().trim()"
+              (click)="submitSteer()"
+              class="px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-md cursor-pointer transition-colors shrink-0">
+              Steer
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  }
+</section>

@@ -18,12 +18,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-// WaveReviewStep executes the 2-step wave_reviewer pipeline at the end of a Kahn wave:
-//  1. Mechanically merges all candidate files from the wave into a combined integration branch
-//     and runs ThinkState build + test verification once across the combined tree.
-//  2. Invokes the wave_reviewer role with the combined verification trace, AST symbol projections,
-//     and the `adjudicate_wave` tool (zero-token cherry-picking, selective package rework,
-//     and main-timeline milestone conclusion).
 type WaveReviewStep struct {
 	logger          *slog.Logger
 	session         SessionState
@@ -73,6 +67,19 @@ func (s *WaveReviewStep) Action() flows.FlowAction {
 	return flows.ActionReviewWave
 }
 
+func (s *WaveReviewStep) resolveBaseBranch(execCtx *flows.ExecutionContext) string {
+	if execCtx != nil && strings.TrimSpace(execCtx.BaseBranch) != "" {
+		return strings.TrimSpace(execCtx.BaseBranch)
+	}
+	if s.tracker != nil {
+		return s.tracker.BaseBranch()
+	}
+	if s.service != nil {
+		return s.service.DefaultBranch()
+	}
+	return "main"
+}
+
 func (s *WaveReviewStep) resolveWaveCandidates(candidateIDs []string, stateCands []flows.Candidate) []flows.Candidate {
 	byID := make(map[string]flows.Candidate)
 	if s.tracker != nil {
@@ -96,6 +103,35 @@ func (s *WaveReviewStep) resolveWaveCandidates(candidateIDs []string, stateCands
 	return out
 }
 
+func formatBriefWaveReceipt(waveIndex int, completedIDs []string, rework []flows.WaveReworkSpec, fileCount int, baseBranch string) string {
+	var parts []string
+	if len(completedIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("staged %s", strings.Join(completedIDs, ", ")))
+	}
+	if fileCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) touched", fileCount))
+	}
+	if len(rework) > 0 {
+		rwIDs := make([]string, 0, len(rework))
+		for _, rw := range rework {
+			if strings.TrimSpace(rw.PackageID) != "" {
+				rwIDs = append(rwIDs, strings.TrimSpace(rw.PackageID))
+			}
+		}
+		if len(rwIDs) > 0 {
+			parts = append(parts, fmt.Sprintf("rework queued: %s", strings.Join(rwIDs, ", ")))
+		}
+	}
+	detail := strings.Join(parts, " · ")
+	if detail == "" {
+		detail = "verified"
+	}
+	if baseBranch != "" && baseBranch != "main" {
+		return fmt.Sprintf("Phase %d receipt (%s): %s.", waveIndex, baseBranch, detail)
+	}
+	return fmt.Sprintf("Phase %d receipt: %s.", waveIndex, detail)
+}
+
 func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	if directive.WaveReview == nil {
 		return flows.StepOutcome{}, fmt.Errorf("review_wave directive is missing WaveReviewSpec")
@@ -105,6 +141,8 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	}
 
 	spec := *directive.WaveReview
+	baseBranch := s.resolveBaseBranch(execCtx)
+
 	var activeThinkState string
 	if s.session != nil {
 		activeThinkState = s.session.ActiveThinkState()
@@ -130,7 +168,7 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		return flows.StepOutcome{StepID: directive.StepID}, nil
 	}
 
-	// Step 1: Mechanical Wave Assembly + Combined Build/Test Verification
+	// Step 1: Mechanical Wave Assembly + Combined Build/Test Verification on baseBranch
 	var assembledCand flows.Candidate
 	var assembledRec flows.AgentRecord
 	assembledNewBranch := false
@@ -138,7 +176,7 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	if len(waveCands) == 1 {
 		assembledCand = waveCands[0]
 		if assembledCand.Diff == "" {
-			if diff, err := s.service.ReadCandidate(ctx, execCtx.ParentAddress, assembledCand.ID); err == nil {
+			if diff, err := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, assembledCand.ID); err == nil {
 				assembledCand.Diff = diff
 			}
 		}
@@ -152,10 +190,11 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 		shortID := uuid.NewV7().String()[:8]
 		combinedID := fmt.Sprintf("%s-wave-%d-merged-%s", execCtx.ParentAddress.ChatID, spec.WaveIndex, shortID)
-		cand, rec, err := AssembleCandidatesIntoBranch(
+		cand, rec, err := AssembleCandidatesIntoBranchOnRef(
 			ctx,
 			s.service,
 			execCtx.ParentAddress,
+			baseBranch,
 			combinedID,
 			"wave_reviewer",
 			waveCands,
@@ -174,7 +213,6 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 	}
 
-	// Build rich architectural context digest for wave_reviewer
 	var digestBuilder strings.Builder
 	if execCtx.State.EpicPlan != nil {
 		digestBuilder.WriteString(execCtx.State.EpicPlan.WorkerContextDigest())
@@ -271,8 +309,6 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 	}
 
-	// If wave_reviewer specified explicit file_selections (or excluded reworked packages),
-	// assemble a clean cherry-picked branch from those exact files and verify it once.
 	finalCand := assembledCand
 	reworkSet := make(map[string]bool, len(decision.ReworkPackages))
 	for _, rw := range decision.ReworkPackages {
@@ -297,10 +333,11 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 		shortID := uuid.NewV7().String()[:8]
 		cherryID := fmt.Sprintf("%s-wave-%d-adjudicated-%s", execCtx.ParentAddress.ChatID, spec.WaveIndex, shortID)
-		cherryCand, cherryRec, cherryErr := AssembleCandidatesIntoBranch(
+		cherryCand, cherryRec, cherryErr := AssembleCandidatesIntoBranchOnRef(
 			ctx,
 			s.service,
 			execCtx.ParentAddress,
+			baseBranch,
 			cherryID,
 			"wave_reviewer",
 			waveCands,
@@ -318,7 +355,6 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			s.tracker.RegisterCandidate(finalCand)
 		}
 	} else if len(reworkSet) > 0 && len(reworkSet) == len(waveCands) {
-		// Entire wave was sent back for rework -> reject temporary combined branch and leave nothing to merge
 		if assembledNewBranch && s.tracker != nil {
 			_ = s.tracker.ResolveCandidate(ctx, assembledCand.ID, false, "Wave sent back for rework")
 		}
@@ -326,7 +362,6 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		assembledNewBranch = false
 	}
 
-	// Retire constituent worker branches that were folded into the new assembled branch
 	if assembledNewBranch && finalCand.ID != "" && s.tracker != nil {
 		for _, c := range waveCands {
 			if reworkSet[c.AgentID] {
@@ -343,13 +378,19 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 	}
 
-	// Stream the milestone conclusion directly onto the main conversation timeline when requested (GuidedEpicFlow)
+	// Honor configured FanInMode when posting to the parent timeline
+	fanInMode := flows.FanInTimelineReview
+	if execCtx.State.EpicPlan != nil {
+		fanInMode = execCtx.State.EpicPlan.EffectiveFanInMode(spec.WaveIndex-1, spec.CompletedPackageIDs)
+	}
+
 	var mainMilestoneNodeID uuid.UUID
 	summaryText := strings.TrimSpace(decision.MilestoneSummary)
 	if summaryText == "" {
 		summaryText = strings.TrimSpace(decision.Rationale)
 	}
-	if spec.StreamMilestoneSummary && summaryText != "" && s.broadcaster != nil {
+
+	if spec.StreamMilestoneSummary && s.broadcaster != nil && fanInMode != flows.FanInGraphOnly {
 		parentID := execCtx.State.LastMilestoneNodeID
 		if parentID == uuid.Nil() {
 			parentID = execCtx.TurnID
@@ -358,17 +399,35 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			parentID = execCtx.CatalystID
 		}
 
-		milestoneEv := thinkgraph.NewEvent(thinkgraph.EventModel, summaryText)
-		if parentID != uuid.Nil() {
-			milestoneEv.Edges = map[string]string{"parent_id": parentID.String()}
+		if fanInMode == flows.FanInBriefReceipt {
+			surviving := make([]string, 0, len(spec.CompletedPackageIDs))
+			for _, id := range spec.CompletedPackageIDs {
+				if !reworkSet[id] {
+					surviving = append(surviving, id)
+				}
+			}
+			receiptText := formatBriefWaveReceipt(spec.WaveIndex, surviving, decision.ReworkPackages, len(finalCand.Files), baseBranch)
+			receiptEv := thinkgraph.NewEvent(thinkgraph.EventSystem, receiptText)
+			if parentID != uuid.Nil() {
+				receiptEv.Edges = map[string]string{"parent_id": parentID.String()}
+			}
+			if err := s.broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, receiptEv, s.sink); err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("appending brief wave receipt to main timeline: %w", err)
+			}
+			mainMilestoneNodeID = receiptEv.ID
+		} else if summaryText != "" {
+			milestoneEv := thinkgraph.NewEvent(thinkgraph.EventModel, summaryText)
+			if parentID != uuid.Nil() {
+				milestoneEv.Edges = map[string]string{"parent_id": parentID.String()}
+			}
+			if s.sink != nil {
+				s.sink.OnTextChunk(thinkspace.NodeChunk{NodeID: milestoneEv.ID, Text: summaryText})
+			}
+			if err := s.broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, milestoneEv, s.sink); err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("appending wave_reviewer milestone summary to main timeline: %w", err)
+			}
+			mainMilestoneNodeID = milestoneEv.ID
 		}
-		if s.sink != nil {
-			s.sink.OnTextChunk(thinkspace.NodeChunk{NodeID: milestoneEv.ID, Text: summaryText})
-		}
-		if err := s.broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, milestoneEv, s.sink); err != nil {
-			return flows.StepOutcome{}, fmt.Errorf("appending wave_reviewer milestone summary to main timeline: %w", err)
-		}
-		mainMilestoneNodeID = milestoneEv.ID
 	}
 
 	var outCandPtr *flows.Candidate
