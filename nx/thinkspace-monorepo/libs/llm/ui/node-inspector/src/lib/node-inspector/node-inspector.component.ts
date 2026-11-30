@@ -1,66 +1,105 @@
 import { Component, computed, effect, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { CandidateReviewRequest } from '@org/llm-core-facade';
+import {
+  CandidateReviewRequest,
+  FlowStagePlanConfig,
+  PlannedFlowStageNode,
+  PreviewContext,
+} from '@org/llm-core-facade';
 import {
   CandidateDiffLookup,
   CandidateProposalChatItem,
   CandidateResolutionChatItem,
   ChatItem,
+  ContextRecipeComparison,
   FlowExecutionChatItem,
   InspectedFileChange,
   MessageChatItem,
   extractNodeFileChanges,
 } from '@org/llm-state-chat';
-import { ReviewDecisionEvent, StrategySelectionEvent } from '@org/llm-ui-core';
 import {
+  ContextInspectionMode,
+  ContextInspectorComponent,
+  ReviewDecisionEvent,
+  StrategySelectionEvent,
+} from '@org/llm-ui-core';
+import {
+  FileInspectablePanel,
   NodeInspectorFileRequest,
   PendingTransitionPrompt,
   resolveLinkedFailureTrace,
 } from '../node-inspector.models';
-import { GateActionPanelComponent } from '../panels/gate-action/gate-action-panel.component';
+import { GateActionPanelComponent } from '../widgets/gate-action/gate-action-panel.component';
 import { PromptNodePanelComponent } from '../panels/prompt-node/prompt-node-panel.component';
 import { ModelNodePanelComponent } from '../panels/model-node/model-node-panel.component';
 import { CandidateNodePanelComponent } from '../panels/candidate-node/candidate-node-panel.component';
+import { ProposalNodePanelComponent } from '../panels/proposal-node/proposal-node-panel.component';
 import { FlowNodePanelComponent } from '../panels/flow-node/flow-node-panel.component';
+import { PlannedNodePanelComponent } from '../panels/planned-node/planned-node-panel.component';
 
 @Component({
   selector: 'llm-node-inspector',
   standalone: true,
   imports: [
     CommonModule,
+    ContextInspectorComponent,
     GateActionPanelComponent,
     PromptNodePanelComponent,
     ModelNodePanelComponent,
     CandidateNodePanelComponent,
+    ProposalNodePanelComponent,
     FlowNodePanelComponent,
+    PlannedNodePanelComponent,
   ],
   templateUrl: './node-inspector.component.html',
   styleUrl: './node-inspector.component.scss',
   host: { class: 'block' },
 })
-export class NodeInspectorComponent {
-  public node = input<ChatItem | null>(null);
-  public contextItems = input<ChatItem[]>([]);
-  public diffLookup = input<CandidateDiffLookup | null>(null);
-  public activeFilePath = input<string | null>(null);
-  public isLoadingFiles = input<boolean>(false);
+export class NodeInspectorComponent implements FileInspectablePanel {
+  public readonly node = input<ChatItem | null>(null);
+  public readonly plannedStage = input<PlannedFlowStageNode | null>(null);
+  public readonly stagePlanConfig = input<FlowStagePlanConfig | null>(null);
+  public readonly workerPreview = input<PreviewContext | null>(null);
+  public readonly editableBlueprint = input<boolean>(false);
+  public readonly supportsChallenge = input<boolean>(false);
+  public readonly baseRef = input<string>('main');
 
-  public pendingStrategy = input<boolean>(false);
-  public pendingReview = input<CandidateReviewRequest | null>(null);
-  public pendingTransition = input<PendingTransitionPrompt | null>(null);
+  public readonly contextItems = input<ChatItem[]>([]);
+  public readonly diffLookup = input<CandidateDiffLookup | null>(null);
+  public readonly activeFilePath = input<string | null>(null);
+  public readonly isLoadingFiles = input<boolean>(false);
 
-  public inspectorClosed = output<void>();
-  public requestFileInspect = output<NodeInspectorFileRequest>();
-  public requestContextInspect = output<string>();
-  public strategySelected = output<StrategySelectionEvent>();
-  public reviewDecided = output<ReviewDecisionEvent>();
-  public transitionDecided = output<boolean>();
+  public readonly recipeInspection = input<ContextRecipeComparison | null>(null);
+  public readonly isLoadingRecipe = input<boolean>(false);
+  public readonly recipeError = input<string | null>(null);
+
+  public readonly pendingStrategy = input<boolean>(false);
+  public readonly pendingStrategyCanChallenge = input<boolean>(false);
+  public readonly pendingReview = input<CandidateReviewRequest | null>(null);
+  public readonly pendingTransition = input<PendingTransitionPrompt | null>(null);
+
+  public readonly inspectorClosed = output<void>();
+  public readonly requestFileInspect = output<NodeInspectorFileRequest>();
+  public readonly requestContextInspect = output<string>();
+  public readonly expandContextOverlay = output<{
+    recipeId: string;
+    mode: ContextInspectionMode;
+  }>();
+  public readonly stagePlanConfigChange = output<FlowStagePlanConfig>();
+  public readonly strategySelected = output<StrategySelectionEvent>();
+  public readonly reviewDecided = output<ReviewDecisionEvent>();
+  public readonly transitionDecided = output<boolean>();
 
   public selectedAgentId = signal<string | null>(null);
+  public isContextAccordionOpen = signal<boolean>(false);
+  public contextAccordionMode = signal<ContextInspectionMode>('compare');
 
   constructor() {
     effect(() => {
       const current = this.node();
+      this.plannedStage();
+      this.isContextAccordionOpen.set(false);
+
       if (!current || current.type !== 'flow_execution') {
         this.selectedAgentId.set(null);
         return;
@@ -89,6 +128,22 @@ export class NodeInspectorComponent {
   });
 
   public nodeTypeLabel = computed<string>(() => {
+    const planned = this.plannedStage();
+    if (planned) {
+      switch (planned.kind) {
+        case 'branch':
+          return 'Planned Branch';
+        case 'fan_in':
+          return 'Planned Fan-In';
+        case 'synthesis':
+          return 'Planned Synthesis';
+        case 'adversarial_audit':
+          return 'Planned Audit';
+        case 'merge':
+          return 'Planned Merge';
+      }
+    }
+
     const current = this.node();
     if (!current) return '';
     if (current.type === 'candidate_resolution') {
@@ -106,6 +161,11 @@ export class NodeInspectorComponent {
   });
 
   public nodeTitle = computed<string>(() => {
+    const planned = this.plannedStage();
+    if (planned) {
+      return planned.title;
+    }
+
     const current = this.node();
     if (!current) return '';
     if (current.type === 'flow_execution') return current.task || current.flowId || 'Flow Execution';
@@ -145,6 +205,22 @@ export class NodeInspectorComponent {
     const agentFilter = current.type === 'flow_execution' ? this.selectedAgentId() : null;
     return extractNodeFileChanges(current, this.contextItems(), lookup, agentFilter);
   });
+
+  public toggleInlineContext(): void {
+    const recId = this.recipeId();
+    if (!recId) return;
+    const nextOpen = !this.isContextAccordionOpen();
+    this.isContextAccordionOpen.set(nextOpen);
+    if (nextOpen) {
+      this.requestContextInspect.emit(recId);
+    }
+  }
+
+  public onExpandRecipeOverlay(mode: ContextInspectionMode): void {
+    const recId = this.recipeId();
+    if (!recId) return;
+    this.expandContextOverlay.emit({ recipeId: recId, mode });
+  }
 
   public asMessage(item: ChatItem): MessageChatItem {
     return item as MessageChatItem;

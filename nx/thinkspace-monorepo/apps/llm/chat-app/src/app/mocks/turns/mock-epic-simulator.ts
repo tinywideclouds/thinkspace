@@ -18,6 +18,7 @@ export interface MockEpicHost {
   emit(event: WSEvent): void;
   getActiveCoord(): { spaceId: string; chatId: string };
   getAutoContinueSeconds(): number;
+  getSupportsChallenge?(): boolean;
   upsertSubgraphEvent(graphId: string, eventJson: Record<string, unknown>): void;
   setSubgraph(graphId: string, eventsJson: JsonValue[]): void;
   appendCompletedMainEvent(eventJson: JsonValue): void;
@@ -626,12 +627,14 @@ export class MockEpicSimulator {
       epicPlan: livePlan,
     });
 
-    // Surface end-of-Epic final resolution prompt ([Manual Review] [Assisted Review] [Refine] [Cancel])
     this.host.emit(
       create(WSEventSchema, {
         payload: {
           case: 'requestStrategy',
-          value: { active: true },
+          value: {
+            active: true,
+            canChallenge: this.host.getSupportsChallenge?.() ?? true,
+          },
         },
       })
     );

@@ -5,6 +5,7 @@ import {
   EpicGraphPlan,
   FileChangeSummary,
   PlanReviewRequest,
+  PreviewContext,
 } from '@org/llm-core-facade';
 
 export interface DisplayAgent {
@@ -25,10 +26,12 @@ export class ChatFlowCardComponent {
   public item = input.required<FlowExecutionChatItem>();
   public liveFlow = input<FlowState | undefined>();
   public pendingPlanReview = input<PlanReviewRequest | null>(null);
+  public pendingWorkerReview = input<PreviewContext | null>(null);
 
   public inspect = output<FlowExecutionChatItem>();
   public viewGraph = output<string>();
   public approvePlan = output<void>();
+  public approveWorkerReview = output<void>();
 
   public isEpic = computed<boolean>(() => {
     const it = this.item();
@@ -49,6 +52,25 @@ export class ChatFlowCardComponent {
     if (this.pendingPlanReview() !== null) return true;
     const text = (this.item().content || '').toLowerCase();
     return text.includes('ready for approval') || text.includes('awaiting blueprint');
+  });
+
+  public isFlowAwaitingBlueprintReview = computed<boolean>(() => {
+    if (this.isEpic() || this.displayStatus() !== 'RUNNING') return false;
+    if (this.pendingWorkerReview() !== null) return true;
+    const text = (this.item().content || '').toLowerCase();
+    return text.includes('awaiting blueprint') || text.includes('context review');
+  });
+
+  public isAwaitingAnyBlueprintApproval = computed<boolean>(() => {
+    return this.isEpicAwaitingApproval() || this.isFlowAwaitingBlueprintReview();
+  });
+
+  public workerContextTokens = computed<number>(() => {
+    const rev = this.pendingWorkerReview();
+    if (!rev) return 0;
+    return (rev.fileContexts ?? [])
+      .filter((f) => f.level === 'injected')
+      .reduce((sum, f) => sum + (f.tokenCount || 0), 0);
   });
 
   public effectivePlan = computed<EpicGraphPlan | undefined>(() => {
@@ -90,4 +112,14 @@ export class ChatFlowCardComponent {
     }
     return this.item().agents;
   });
+
+  public onQuickLaunch(): void {
+    if (this.isEpicAwaitingApproval()) {
+      this.approvePlan.emit();
+      return;
+    }
+    if (this.isFlowAwaitingBlueprintReview()) {
+      this.approveWorkerReview.emit();
+    }
+  }
 }

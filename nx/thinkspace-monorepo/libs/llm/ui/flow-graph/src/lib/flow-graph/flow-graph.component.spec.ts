@@ -5,7 +5,9 @@ import {
   ChatConnectionService,
   ThinkspaceStateService,
   ChatItem,
+  FlowExecutionChatItem,
 } from '@org/llm-state-chat';
+import { ContextStage } from '@org/llm-core-facade';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
@@ -98,6 +100,84 @@ describe('FlowGraphComponent', () => {
     expect(layout.nodes.some((n) => n.id === 'task-1')).toBe(true);
     expect(layout.edges.length).toBe(1);
     expect(layout.edges[0].id).toBe('manager-1->task-1');
+  });
+
+  it('pre-materializes the full dashed diamond (Root -> Branches -> Fan-In -> Synthesis -> Adversarial Audit -> Merge) before workers run', () => {
+    const managerNode: ChatItem = {
+      id: 'mgr-proposal-1',
+      type: 'model',
+      content: 'Delegating 2 competing approaches',
+      metadata: { context_recipe_id: 'rec-mgr-1' },
+      timestamp: mockTime('2026-11-12T10:00:00Z'),
+      tombstoned: false,
+    };
+    const flowCard: FlowExecutionChatItem = {
+      id: 'flow-card-1',
+      type: 'flow_execution',
+      flowId: 'flow-123',
+      taskId: 'chat-1',
+      task: 'Compare iterative vs recursive parser',
+      status: 'RUNNING',
+      error: '',
+      content: 'Awaiting blueprint review...',
+      edges: { parent_id: 'mgr-proposal-1' },
+      agents: [],
+      timestamp: mockTime('2026-11-12T10:00:01Z'),
+      tombstoned: false,
+    };
+
+    mockGraphStore.nodes.set(
+      new Map<string, ChatItem>([
+        [managerNode.id, managerNode],
+        [flowCard.id, flowCard],
+      ])
+    );
+
+    fixture.componentRef.setInput('flowItem', flowCard);
+    fixture.componentRef.setInput('supportsChallenge', true);
+    fixture.componentRef.setInput('workerPreview', {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: ['Digest'],
+      recentHistory: ['[agent-1] Iterative parser', '[agent-2] Recursive parser'],
+      fileContexts: [{ path: 'src/parser.go', level: 'injected', tokenCount: 180 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    fixture.componentRef.setInput('stagePlanConfig', {
+      fanInPreset: 'ask_at_gate',
+      autoAccept: false,
+      challengePreset: 'on_demand',
+      challengeRetention: 'keep_on_fix',
+      retainedFilePaths: ['src/parser.go'],
+      branchInstructions: {},
+    });
+
+    fixture.detectChanges();
+
+    const layout = component.layout();
+    const ids = layout.nodes.map((n) => n.id);
+    expect(ids).toEqual([
+      'mgr-proposal-1',
+      'planned-branch-agent-1',
+      'planned-branch-agent-2',
+      'planned-fan-in',
+      'planned-synthesis',
+      'planned-adversarial-audit',
+      'planned-merge',
+    ]);
+    expect(layout.edges.some((e) => e.dashed === true)).toBe(true);
+
+    const plannedClickSpy = vi.spyOn(component.plannedStageClicked, 'emit');
+    const branchBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: any) => b.textContent?.includes('Branch: agent-1')) as HTMLButtonElement;
+    branchBtn.click();
+
+    expect(plannedClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'planned-branch-agent-1', kind: 'branch', agentId: 'agent-1' })
+    );
   });
 
   it('should render distinct VERIFIED / VERIFY FAILED and PENDING REVIEW badges with file stats instead of Proposal ACCEPTED', () => {

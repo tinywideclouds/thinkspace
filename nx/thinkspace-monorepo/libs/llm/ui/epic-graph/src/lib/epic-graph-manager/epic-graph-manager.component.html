@@ -1,15 +1,15 @@
 <div class="w-full h-full flex flex-col bg-gray-50 overflow-hidden font-sans">
 
-  <!-- Slim Top Bar: Clickable Root Epic Header on Left + Phase/Zoom Toolbar on Far Right -->
+  <!-- Slim Top Bar: Clickable Root Epic Header on Left + Semantic Overview & Phase Navigator on Right -->
   <header class="px-4 py-2 bg-white border-b border-gray-200 flex flex-col gap-1.5 shrink-0 z-20 shadow-2xs">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <!-- Root Epic Selector (Clicking focuses Epic Overview & Rules in Sidebar) -->
+      <!-- Root Epic Selector -->
       <button
         type="button"
-        (click)="focusEpicOverview()"
-        [title]="'Click to inspect Epic-level goal, invariants, and defaults'"
+        (click)="selectOverview()"
+        title="Click to fit all waves and inspect Epic Overview & Rules in sidebar"
         class="flex items-center gap-2 min-w-0 flex-1 text-left px-2 py-1 -ml-2 rounded-lg transition-colors cursor-pointer group"
-        [ngClass]="sidebarFocus() === 'epic'
+        [ngClass]="isOverviewActive()
           ? 'bg-indigo-50/90 ring-1 ring-indigo-200'
           : 'hover:bg-gray-100'">
         <span
@@ -25,11 +25,11 @@
         </h3>
 
         <span class="text-[10px] font-semibold text-indigo-600 shrink-0 hidden md:inline">
-          {{ sidebarFocus() === 'epic' ? '· Selected' : '· Epic Rules' }}
+          {{ isOverviewActive() ? '· Overview' : '· Inspecting Wave' }}
         </span>
       </button>
 
-      <!-- Far-Right Toolbar: Phase Counter + Stepping + Fit All + Auto-Follow + Execution Trace -->
+      <!-- Semantic Scope & Phase Navigator Toolbar -->
       <div class="flex items-center gap-1.5 shrink-0 flex-wrap text-xs">
         <span class="text-[11px] font-mono text-gray-600 bg-gray-100 px-2 py-1 rounded-md border border-gray-200">
           {{ latestLayout().lanes.length }} {{ latestLayout().lanes.length === 1 ? 'phase' : 'phases' }} ·
@@ -51,41 +51,57 @@
 
         <div class="h-4 w-px bg-gray-200 mx-0.5"></div>
 
-        <!-- Integrated Camera & Phase Stepping Toolbar -->
-        @if (focusedWaveIndex() !== null) {
-          <button
-            type="button"
-            [disabled]="!canStepPrevWave()"
-            (click)="stepFocusedWave(-1)"
-            title="Previous Phase"
-            class="px-2 py-1 rounded-md font-bold border bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer">
-            ◀
-          </button>
-
-          <span class="px-2 py-1 font-mono font-bold text-indigo-700 bg-indigo-50 rounded-md border border-indigo-200">
-            P{{ (focusedWaveIndex() ?? 0) + 1 }}/{{ latestLayout().lanes.length }}
-          </span>
-
-          <button
-            type="button"
-            [disabled]="!canStepNextWave()"
-            (click)="stepFocusedWave(1)"
-            title="Next Phase"
-            class="px-2 py-1 rounded-md font-bold border bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer">
-            ▶
-          </button>
-        }
-
+        <!-- Semantic Overview Button (Fits All Waves + Opens Epic Overview Sidebar) -->
         <button
           type="button"
-          (click)="fitAllWaves()"
-          title="Zoom out to fit all phases and view Epic overview"
+          (click)="selectOverview()"
+          title="Fit all phases and open Epic Overview & Rules in sidebar"
           class="px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors"
-          [ngClass]="focusedWaveIndex() === null
-            ? 'bg-gray-800 text-white border-gray-800'
+          [ngClass]="isOverviewActive()
+            ? 'bg-indigo-600 text-white border-indigo-600'
             : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
-          🔍 Fit All
+          🗺️ Overview
         </button>
+
+        <!-- Always-Visible Contextual & Visual Phase Navigator -->
+        @if (latestLayout().lanes.length > 0) {
+          <div class="inline-flex items-center rounded-md border border-gray-200 bg-gray-50 p-0.5">
+            <button
+              type="button"
+              [disabled]="!canStepPrevWave()"
+              (click)="stepFocusedWave(-1)"
+              title="Previous Phase (camera + sidebar)"
+              class="px-2 py-0.5 rounded font-bold text-gray-700 hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+              ◀
+            </button>
+
+            <button
+              type="button"
+              (click)="activatePhaseNavigator()"
+              title="Focus Phase camera and open Phase context in sidebar"
+              class="px-2.5 py-0.5 rounded font-mono font-bold cursor-pointer transition-colors"
+              [ngClass]="sidebarFocus() === 'phase' && focusedWaveIndex() !== null
+                ? 'bg-indigo-600 text-white'
+                : focusedWaveIndex() !== null
+                  ? 'bg-indigo-100 text-indigo-800 hover:bg-indigo-200'
+                  : 'text-gray-700 hover:bg-white'">
+              @if (focusedWaveIndex() !== null) {
+                Phase {{ (focusedWaveIndex() ?? 0) + 1 }}/{{ latestLayout().lanes.length }}
+              } @else {
+                Phases ({{ latestLayout().lanes.length }})
+              }
+            </button>
+
+            <button
+              type="button"
+              [disabled]="!canStepNextWave()"
+              (click)="stepFocusedWave(1)"
+              title="Next Phase (camera + sidebar)"
+              class="px-2 py-0.5 rounded font-bold text-gray-700 hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+              ▶
+            </button>
+          </div>
+        }
 
         @if (!editable()) {
           <button
@@ -93,9 +109,9 @@
             (click)="setAutoFollow()"
             class="px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors"
             [ngClass]="cameraMode() === 'auto'
-              ? 'bg-indigo-600 text-white border-indigo-600'
+              ? 'bg-blue-600 text-white border-blue-600'
               : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'"
-            title="Automatically animate camera as phases advance">
+            title="Automatically advance camera and sidebar context as phases run">
             🎯 Auto-Follow
           </button>
         }
@@ -114,20 +130,20 @@
     }
   </header>
 
-  <!-- Main Workspace: Collapsible Left Sidebar + Right Kahn Wave Canvas -->
+  <!-- Main Workspace: Contextual Left Sidebar + Right Kahn Wave Canvas -->
   <div class="flex-1 flex relative overflow-hidden">
     @if (hasLeftSidebar()) {
       <aside class="w-96 max-w-[42%] h-full shrink-0 z-20 bg-gray-50/70 border-r border-gray-200 shadow-lg flex flex-col overflow-y-auto">
-        <!-- Scope Switcher Breadcrumb Pill Row -->
+        <!-- Scope Switcher Breadcrumb Pill Row (Matches FlowGraphManager) -->
         <div class="px-3 py-2 bg-white border-b border-gray-200 flex items-center gap-1 text-[11px] shrink-0">
           <button
             type="button"
-            (click)="focusEpicOverview()"
+            (click)="selectOverview()"
             class="px-2 py-0.5 rounded font-bold cursor-pointer transition-colors"
-            [ngClass]="sidebarFocus() === 'epic'
+            [ngClass]="isOverviewActive()
               ? 'bg-indigo-600 text-white'
               : 'text-gray-600 hover:bg-gray-100'">
-            🗺️ Epic
+            🗺️ Overview
           </button>
 
           @if (focusedWaveIndex() !== null) {
@@ -175,281 +191,48 @@
           </llm-epic-progress-monitor>
         }
 
-        <!-- LEVEL 1: EPIC OVERVIEW & ARCHITECTURAL RULES (Locked Until Edit Icon Clicked) -->
+        <!-- LEVEL 1: EPIC OVERVIEW PANEL -->
         @if (sidebarFocus() === 'epic') {
-          <section class="shrink-0 bg-white border-b border-gray-200 flex flex-col">
-            <header class="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                (click)="toggleEpicOverviewCollapse()"
-                [attr.aria-expanded]="!isEpicOverviewCollapsed()"
-                aria-label="Toggle epic overview"
-                class="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer group">
-                <span class="text-xs text-gray-500 group-hover:text-gray-900 w-3.5 inline-flex justify-center">
-                  {{ isEpicOverviewCollapsed() ? '▸' : '▾' }}
-                </span>
-                <span class="text-xs font-bold text-gray-800 truncate">
-                  Epic Overview & Rules
-                </span>
-              </button>
-
-              <button
-                type="button"
-                (click)="toggleEpicOverviewCollapse()"
-                [attr.aria-label]="isEpicOverviewCollapsed() ? 'Expand epic overview' : 'Collapse epic overview'"
-                class="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 text-xs cursor-pointer">
-                {{ isEpicOverviewCollapsed() ? '+' : '−' }}
-              </button>
-            </header>
-
-            @if (!isEpicOverviewCollapsed()) {
-              <div class="p-3.5 flex flex-col gap-3 bg-gray-50/40">
-                <!-- Overarching Epic Goal (Locked by default; unlocked via Edit button) -->
-                <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
-                      Overarching Goal
-                    </span>
-                    @if (editable()) {
-                      <button
-                        type="button"
-                        (click)="toggleGoalEditing()"
-                        aria-label="Edit epic goal"
-                        class="px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer transition-colors"
-                        [ngClass]="isGoalEditing()
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'">
-                        {{ isGoalEditing() ? '✓ Done' : '✏️ Edit' }}
-                      </button>
-                    }
-                  </div>
-
-                  <p class="m-0 text-[11px] text-gray-500 leading-snug">
-                    Injected as grounding context into every worker, wave reviewer, and milestone summary, and used as the final squash commit title.
-                  </p>
-
-                  @if (editable() && isGoalEditing()) {
-                    <textarea
-                      rows="3"
-                      aria-label="Epic goal input"
-                      [value]="workingPlan().goal"
-                      (input)="onGoalInput($event)"
-                      class="w-full px-2.5 py-1.5 text-xs text-gray-900 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
-                    </textarea>
-                  } @else {
-                    <div class="p-2 rounded bg-gray-50 border border-gray-100 text-xs font-semibold text-gray-900 leading-relaxed whitespace-pre-wrap">
-                      {{ workingPlan().goal }}
-                    </div>
-                  }
-                </div>
-
-                <!-- Architectural Invariants & Wave Rules (Locked by default; unlocked via Edit button) -->
-                <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
-                      Architectural Invariants
-                    </span>
-                    @if (editable()) {
-                      <button
-                        type="button"
-                        (click)="toggleInvariantsEditing()"
-                        aria-label="Edit architectural invariants"
-                        class="px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer transition-colors"
-                        [ngClass]="isInvariantsEditing()
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'">
-                        {{ isInvariantsEditing() ? '✓ Done' : '✏️ Edit' }}
-                      </button>
-                    }
-                  </div>
-
-                  <p class="m-0 text-[11px] text-gray-500 leading-snug">
-                    Shared contracts and boundary rules enforced by sub-agent workers and audited by <code class="font-mono text-[10px]">wave_reviewer</code> at the end of every phase.
-                  </p>
-
-                  @if (editable() && isInvariantsEditing()) {
-                    <textarea
-                      rows="5"
-                      aria-label="Architectural invariants input"
-                      [value]="workingPlan().invariants"
-                      (input)="onInvariantsInput($event)"
-                      placeholder="e.g. Never import pb outside internal/api/facade..."
-                      class="w-full px-2.5 py-1.5 text-xs text-gray-900 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
-                    </textarea>
-                  } @else {
-                    <div class="p-2 rounded bg-gray-50 border border-gray-100 text-xs text-gray-800 leading-relaxed whitespace-pre-wrap">
-                      {{ workingPlan().invariants || 'No explicit invariants specified.' }}
-                    </div>
-                  }
-                </div>
-
-                <!-- Default Epic Fan-In Output Mode -->
-                <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2">
-                  <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
-                    Default Phase Fan-In Output
-                  </span>
-                  <p class="m-0 text-[11px] text-gray-500 leading-snug">
-                    Controls what each completed phase posts to the chat timeline unless overridden on a specific Phase or Package.
-                  </p>
-                  <div class="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setDefaultEpicFanInMode('timeline_review')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="epicDefaultFanInMode() === 'timeline_review'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
-                      📝 Timeline Review (Architect summary)
-                    </button>
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setDefaultEpicFanInMode('brief_receipt')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="epicDefaultFanInMode() === 'brief_receipt'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
-                      📋 Brief Receipt (Compact what-happened)
-                    </button>
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setDefaultEpicFanInMode('graph_only')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="epicDefaultFanInMode() === 'graph_only'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
-                      🕸️ Graph Only (Silent chat timeline)
-                    </button>
-                  </div>
-                </div>
-
-                <div class="px-2 py-1 text-[11px] text-gray-500 italic">
-                  Tip: Click any <strong>Phase header</strong> on the canvas to configure that phase, or click a <strong>Work Package card</strong> to tune its agents and files.
-                </div>
-              </div>
-            }
-          </section>
+          <llm-epic-overview-panel
+            class="shrink-0"
+            [plan]="workingPlan()"
+            [editable]="editable()"
+            [collapsed]="isEpicOverviewCollapsed()"
+            [isGoalEditing]="isGoalEditing()"
+            [isInvariantsEditing]="isInvariantsEditing()"
+            (collapseToggled)="toggleEpicOverviewCollapse()"
+            (goalEditToggled)="toggleGoalEditing()"
+            (invariantsEditToggled)="toggleInvariantsEditing()"
+            (goalChanged)="onGoalChanged($event)"
+            (invariantsChanged)="onInvariantsChanged($event)"
+            (defaultFanInModeChanged)="setDefaultEpicFanInMode($event)">
+          </llm-epic-overview-panel>
         }
 
-        <!-- LEVEL 2: PHASE OPTIONS -->
+        <!-- LEVEL 2: EPIC PHASE PANEL -->
         @if (sidebarFocus() === 'phase' && focusedWaveIndex() !== null) {
-          @let waveIdx = focusedWaveIndex() ?? 0;
-          <section class="shrink-0 bg-white border-b border-gray-200 flex flex-col">
-            <header class="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                (click)="togglePhaseOptionsCollapse()"
-                [attr.aria-expanded]="!isPhaseOptionsCollapsed()"
-                aria-label="Toggle phase options"
-                class="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer group">
-                <span class="text-xs text-gray-500 group-hover:text-gray-900 w-3.5 inline-flex justify-center">
-                  {{ isPhaseOptionsCollapsed() ? '▸' : '▾' }}
-                </span>
-                <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
-                  Phase {{ waveIdx + 1 }}
-                </span>
-                <span class="text-xs font-bold text-gray-800 truncate">
-                  Phase Options
-                </span>
-              </button>
-
-              <div class="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  (click)="togglePhaseOptionsCollapse()"
-                  [attr.aria-label]="isPhaseOptionsCollapsed() ? 'Expand phase options' : 'Collapse phase options'"
-                  class="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 text-xs cursor-pointer">
-                  {{ isPhaseOptionsCollapsed() ? '+' : '−' }}
-                </button>
-                <button
-                  type="button"
-                  (click)="closeSubSelectionToEpic()"
-                  aria-label="Back to epic overview"
-                  title="Return sidebar to Epic Overview"
-                  class="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:text-gray-800 hover:bg-gray-200/70 text-base leading-none cursor-pointer">
-                  ×
-                </button>
-              </div>
-            </header>
-
-            @if (!isPhaseOptionsCollapsed()) {
-              <div class="p-3.5 flex flex-col gap-3 bg-gray-50/40">
-                <div class="flex flex-col gap-1.5">
-                  <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
-                    Phase {{ waveIdx + 1 }} Fan-In Output
-                  </span>
-                  <div class="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setFocusedPhaseFanInMode('timeline_review')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="focusedPhaseFanInMode() === 'timeline_review'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
-                      📝 Timeline Review
-                    </button>
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setFocusedPhaseFanInMode('brief_receipt')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="focusedPhaseFanInMode() === 'brief_receipt'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
-                      📋 Brief Receipt (What happened)
-                    </button>
-                    <button
-                      type="button"
-                      [disabled]="!editable()"
-                      (click)="setFocusedPhaseFanInMode('graph_only')"
-                      class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                      [ngClass]="focusedPhaseFanInMode() === 'graph_only'
-                        ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
-                      🕸️ Graph Only
-                    </button>
-                  </div>
-                </div>
-
-                @if (editable()) {
-                  <label class="flex items-center gap-2 pt-2 border-t border-gray-200 text-xs font-semibold text-gray-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      class="accent-amber-600"
-                      [checked]="isFocusedPhaseGateEnabled()"
-                      (change)="toggleFocusedPhaseGate()" />
-                    <span>🔒 Pause after Phase {{ waveIdx + 1 }}</span>
-                  </label>
-                }
-
-                <div class="flex flex-col gap-1 pt-2 border-t border-gray-200">
-                  <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-0.5">
-                    Packages in Phase {{ waveIdx + 1 }} ({{ focusedPhasePackages().length }})
-                  </span>
-                  @for (p of focusedPhasePackages(); track p.id) {
-                    <button
-                      type="button"
-                      (click)="onSelectPackage(p)"
-                      class="px-2.5 py-1.5 rounded bg-white hover:bg-indigo-50 border border-gray-200 hover:border-indigo-300 text-left flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors">
-                      <span class="font-mono text-[11px] font-semibold text-indigo-700 truncate">{{ p.id }}</span>
-                      <span class="text-gray-700 truncate flex-1">{{ p.title }}</span>
-                      <span class="text-[10px] font-mono uppercase text-gray-500 shrink-0">{{ p.status }}</span>
-                    </button>
-                  }
-                </div>
-              </div>
-            }
-          </section>
+          <llm-epic-phase-panel
+            class="shrink-0"
+            [waveIndex]="focusedWaveIndex() ?? 0"
+            [lane]="focusedLane()"
+            [packages]="focusedPhasePackages()"
+            [fanInMode]="focusedPhaseFanInMode()"
+            [gateEnabled]="isFocusedPhaseGateEnabled()"
+            [editable]="editable()"
+            [collapsed]="isPhaseOptionsCollapsed()"
+            (collapseToggled)="togglePhaseOptionsCollapse()"
+            (closed)="selectOverview()"
+            (fanInModeChanged)="setFocusedPhaseFanInMode($event)"
+            (phaseGateToggled)="toggleFocusedPhaseGate()"
+            (packageSelected)="onSelectPackage($event)">
+          </llm-epic-phase-panel>
         }
 
-        <!-- LEVEL 3: WORK PACKAGE INSPECTOR -->
+        <!-- LEVEL 3: WORK PACKAGE INSPECTOR PANEL -->
         @if (sidebarFocus() === 'package' && selectedPackage(); as activePkg) {
           <llm-work-package-inspector
             class="shrink-0 border-b border-gray-200"
-            [pkg]="activePkg"
+            [item]="activePkg"
             [allPackages]="workingPlan().packages"
             [editable]="editable()"
             [collapsed]="isInspectorCollapsed()"
@@ -462,7 +245,7 @@
             (openExecutionTrace)="onRequestExecutionTrace($event)"
             (openSubGraph)="onRequestSubGraph($event)"
             (collapseToggled)="toggleInspectorCollapse()"
-            (closed)="closeSubSelectionToEpic()">
+            (closed)="selectOverview()">
           </llm-work-package-inspector>
         }
       </aside>
@@ -481,12 +264,12 @@
         (gateToggled)="onPackageUpdated($event)"
         (subGraphRequested)="onRequestSubGraph($event)"
         (phaseSelected)="onPhaseHeaderClicked($event)"
-        (backgroundClicked)="focusEpicOverview()"
+        (backgroundClicked)="selectOverview()"
         (layoutChanged)="onLayoutChanged($event)"
         (userViewportMoved)="onUserViewportMoved()">
       </llm-epic-graph>
 
-      <!-- End-of-Epic Full Resolution Control (Manual Review / Assisted Review / Adversarial Audit / Refine / Cancel) -->
+      <!-- End-of-Epic Full Resolution Control -->
       @if (!editable() && pendingFinalResolution(); as finalPrompt) {
         <div class="absolute bottom-4 left-4 right-16 z-20 max-w-3xl mx-auto">
           <div class="bg-white/95 backdrop-blur rounded-xl shadow-2xl border-2 border-indigo-300 p-4 flex flex-col gap-3">
@@ -547,7 +330,7 @@
         </div>
       }
 
-      <!-- Floating Undocked Progress & Phase Gate Monitor (For Large Screens) -->
+      <!-- Floating Undocked Progress & Phase Gate Monitor -->
       @if (!editable() && !isMonitorDocked()) {
         <div class="absolute bottom-4 left-4 right-16 z-20 max-w-2xl">
           <llm-epic-progress-monitor

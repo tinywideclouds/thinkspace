@@ -93,7 +93,6 @@
     <!-- Left/Main Column: Chat & Topology -->
     <main class="flex-1 flex flex-col min-w-0 border-r border-gray-200 relative">
 
-      <!-- Full-Panel Scrollable Workspace Area (Feed centers its own max-w-4xl content inside ScrollViewport) -->
       <div class="flex-1 overflow-hidden bg-gray-50 relative">
         @if (timelineFacade.viewMode() === 'linear') {
           <llm-linear-feed class="block h-full w-full"></llm-linear-feed>
@@ -148,18 +147,20 @@
     </llm-space-settings-modal>
   }
 
-  <!-- Pre-flight JIT Context Review Modal Gate -->
+  <!-- Pre-flight JIT Context Review Modal Gate (Top-Level Chat / Manager Turns ONLY; Worker reviews live on FlowCard + FlowGraph!) -->
   @if (cognitive.pendingContextReview(); as contextReview) {
-    <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
-      <div class="w-full max-w-4xl shadow-2xl">
-        <llm-context-inspector
-          [context]="contextReview"
-          (approve)="connection.submitContextApproval(true, $event.retainedFilePaths, $event.retainedHistoryIndices)"
-          (reviewCancelled)="connection.submitContextApproval(false)"
-          (copyFull)="cognitive.copyFullContextPreview($event)">
-        </llm-context-inspector>
+    @if (contextReview.stage !== ContextStage.WORKER) {
+      <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
+        <div class="w-full max-w-4xl shadow-2xl">
+          <llm-context-inspector
+            [context]="contextReview"
+            (approve)="connection.submitContextApproval(true, $event.retainedFilePaths, $event.retainedHistoryIndices)"
+            (reviewCancelled)="connection.submitContextApproval(false)"
+            (copyFull)="cognitive.copyFullContextPreview($event)">
+          </llm-context-inspector>
+        </div>
       </div>
-    </div>
+    }
   }
 
   <!-- Expanded Recipe Overlay Modal -->
@@ -222,8 +223,10 @@
                 Guided Epic Observatory
               } @else if (parentEpicGraphId()) {
                 Competitive Sub-Flow Graph
+              } @else if (cognitive.pendingContextReview()?.stage === ContextStage.WORKER) {
+                Flow Blueprint & Context Approval
               } @else {
-                DAG Inspection
+                Flow Diamond Observatory
               }
             </span>
             <span class="text-xs text-gray-500 font-mono">{{ graphId }}</span>
@@ -274,7 +277,10 @@
             (openSubGraph)="openChildSubGraph($event)">
           </llm-epic-graph-manager>
         } @else {
-          <llm-flow-graph-manager [flowId]="graphId"></llm-flow-graph-manager>
+          <llm-flow-graph-manager
+            [flowId]="graphId"
+            (blueprintClosed)="closeDagOverlay()">
+          </llm-flow-graph-manager>
         }
       </div>
     </div>

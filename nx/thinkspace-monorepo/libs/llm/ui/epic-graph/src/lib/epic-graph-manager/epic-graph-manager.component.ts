@@ -35,6 +35,7 @@ import {
   FileViewerComponent,
   PhaseGateDecisionEvent,
 } from '@org/llm-ui-core';
+import { WaveLaneColumn, resolveParentBaselineRef } from '@org/llm-ui-graph';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
 import { EpicWaveLayoutResult } from '../epic-graph.models';
 import {
@@ -43,6 +44,8 @@ import {
   setPhaseFanInModeInPlan,
   updateWorkPackageInPlan,
 } from '../epic-plan.helpers';
+import { EpicOverviewPanelComponent } from '../panels/epic-overview-panel/epic-overview-panel.component';
+import { EpicPhasePanelComponent } from '../panels/epic-phase-panel/epic-phase-panel.component';
 import { EpicGraphComponent } from '../epic-graph/epic-graph.component';
 import { EpicProgressMonitorComponent } from '../epic-progress-monitor/epic-progress-monitor.component';
 import { WorkPackageInspectorComponent } from '../work-package-inspector/work-package-inspector.component';
@@ -58,23 +61,13 @@ export type SidebarFocusMode = 'epic' | 'phase' | 'package';
 
 type HtmlContainerRef = ElementRef<HTMLElement>;
 
-function resolveParentBaselineRef(req: NodeInspectorFileRequest, fallbackBranch: string): string {
-  const trimmedRef = req.ref.trim();
-  if (
-    req.candidateId ||
-    trimmedRef.startsWith('candidate/') ||
-    trimmedRef.startsWith('proposal-')
-  ) {
-    return `${trimmedRef}~1`;
-  }
-  return req.baseRef || fallbackBranch || 'main';
-}
-
 @Component({
   selector: 'llm-epic-graph-manager',
   standalone: true,
   imports: [
     CommonModule,
+    EpicOverviewPanelComponent,
+    EpicPhasePanelComponent,
     EpicGraphComponent,
     EpicProgressMonitorComponent,
     WorkPackageInspectorComponent,
@@ -115,16 +108,15 @@ export class EpicGraphManagerComponent {
   public cameraMode = signal<EpicCameraMode>('auto');
   public reviewReason = signal<string>('');
 
-  // Explicit edit-unlock toggles for Epic-wide Goal & Invariants
   public isGoalEditing = signal<boolean>(false);
   public isInvariantsEditing = signal<boolean>(false);
 
-  // Sidebar collapse & docking state
   public isEpicOverviewCollapsed = signal<boolean>(false);
   public isPhaseOptionsCollapsed = signal<boolean>(false);
   public isMonitorDocked = signal<boolean>(true);
   public isMonitorCollapsed = signal<boolean>(false);
   public isInspectorCollapsed = signal<boolean>(false);
+  private isOverviewPinned = signal<boolean>(false);
 
   public latestLayout = signal<EpicWaveLayoutResult>({
     nodes: [],
@@ -201,10 +193,15 @@ export class EpicGraphManagerComponent {
     });
   }
 
+  public isOverviewActive = computed<boolean>(() => {
+    return this.sidebarFocus() === 'epic' && this.focusedWaveIndex() === null;
+  });
+
   public hasLeftSidebar = computed<boolean>(() => {
     const showDockedMonitor = !this.editable() && this.isMonitorDocked();
     const showEpicOverview =
-      this.sidebarFocus() === 'epic' && (this.editable() || this.isMonitorDocked());
+      this.sidebarFocus() === 'epic' &&
+      (this.editable() || this.isMonitorDocked() || this.isOverviewPinned());
     const showPhaseOptions =
       this.sidebarFocus() === 'phase' && this.focusedWaveIndex() !== null;
     const showPkgOptions =
@@ -214,6 +211,12 @@ export class EpicGraphManagerComponent {
 
   public epicDefaultFanInMode = computed<FanInMode>(() => {
     return this.workingPlan().defaultFanInMode ?? 'timeline_review';
+  });
+
+  public focusedLane = computed<WaveLaneColumn | null>(() => {
+    const waveIdx = this.focusedWaveIndex();
+    if (waveIdx === null) return null;
+    return this.latestLayout().lanes[waveIdx] ?? null;
   });
 
   public focusedPhasePackages = computed<WorkPackage[]>(() => {
@@ -260,8 +263,11 @@ export class EpicGraphManagerComponent {
   });
 
   public canStepNextWave = computed<boolean>(() => {
+    const total = this.latestLayout().lanes.length;
+    if (total === 0) return false;
     const idx = this.focusedWaveIndex();
-    return idx !== null && idx < this.latestLayout().lanes.length - 1;
+    if (idx === null) return true;
+    return idx < total - 1;
   });
 
   public selectedPackageChanges = computed<InspectedFileChange[]>(() => {
@@ -322,15 +328,28 @@ export class EpicGraphManagerComponent {
     return match ? match.blocks : [];
   });
 
-  public focusEpicOverview(): void {
+  /**
+   * Semantic Overview selector: zooms out to fit all phases AND opens the Epic Overview sidebar.
+   */
+  public selectOverview(animate = true): void {
+    this.focusedWaveIndex.set(null);
     this.selectedPackageId.set(null);
     this.sidebarFocus.set('epic');
     this.isEpicOverviewCollapsed.set(false);
+    this.isOverviewPinned.set(true);
+    this.fitGraphToViewport(animate);
+  }
+
+  public focusEpicOverview(): void {
+    this.selectOverview(true);
+  }
+
+  public fitAllWaves(): void {
+    this.selectOverview(true);
   }
 
   public closeSubSelectionToEpic(): void {
-    this.selectedPackageId.set(null);
-    this.sidebarFocus.set('epic');
+    this.selectOverview(true);
   }
 
   public toggleGoalEditing(): void {
@@ -348,7 +367,11 @@ export class EpicGraphManagerComponent {
   }
 
   public toggleMonitorDock(): void {
-    this.isMonitorDocked.update((d) => !d);
+    const nextDocked = !this.isMonitorDocked();
+    this.isMonitorDocked.set(nextDocked);
+    if (!nextDocked) {
+      this.isOverviewPinned.set(false);
+    }
   }
 
   public toggleMonitorCollapse(): void {
@@ -433,15 +456,8 @@ export class EpicGraphManagerComponent {
       this.lastAutoFollowedWave = activeIdx;
       this.zoomToWave(activeIdx, true, false);
     } else {
-      this.fitAllWaves();
+      this.selectOverview(true);
     }
-  }
-
-  public fitAllWaves(): void {
-    this.focusedWaveIndex.set(null);
-    this.selectedPackageId.set(null);
-    this.sidebarFocus.set('epic');
-    this.fitGraphToViewport(true);
   }
 
   public fitGraphToViewport(animate = false): void {
@@ -451,6 +467,15 @@ export class EpicGraphManagerComponent {
 
     const { width, height } = this.getViewportDimensions();
     canvas.fitBounds(bounds, width, height, 48, animate);
+  }
+
+  public activatePhaseNavigator(): void {
+    const total = this.latestLayout().lanes.length;
+    if (total === 0) return;
+    const current = this.focusedWaveIndex();
+    const targetIdx =
+      current !== null ? current : (this.latestLayout().activeWaveIndex ?? 0);
+    this.onPhaseHeaderClicked(targetIdx);
   }
 
   public onPhaseHeaderClicked(waveIndex: number): void {
@@ -487,6 +512,10 @@ export class EpicGraphManagerComponent {
       this.cameraMode.set('manual');
     }
     this.focusedWaveIndex.set(waveIndex);
+    if (this.selectedPackageId() === null) {
+      this.sidebarFocus.set('phase');
+      this.isPhaseOptionsCollapsed.set(false);
+    }
 
     const { width, height } = this.getViewportDimensions();
     const framedBounds = {
@@ -526,6 +555,10 @@ export class EpicGraphManagerComponent {
   }
 
   public onSelectPackage(pkg: WorkPackage): void {
+    const pkgNode = this.latestLayout().nodes.find((n) => n.id === pkg.id);
+    if (pkgNode) {
+      this.focusedWaveIndex.set(pkgNode.waveIndex);
+    }
     this.selectedPackageId.set(pkg.id);
     this.sidebarFocus.set('package');
     this.isInspectorCollapsed.set(false);
@@ -550,15 +583,13 @@ export class EpicGraphManagerComponent {
     }
   }
 
-  public onGoalInput(event: Event): void {
+  public onGoalChanged(goal: string): void {
     if (!this.editable()) return;
-    const goal = (event.target as HTMLTextAreaElement).value;
     this.workingPlan.update((cur) => ({ ...cur, goal }));
   }
 
-  public onInvariantsInput(event: Event): void {
+  public onInvariantsChanged(invariants: string): void {
     if (!this.editable()) return;
-    const invariants = (event.target as HTMLTextAreaElement).value;
     this.workingPlan.update((cur) => ({ ...cur, invariants }));
   }
 

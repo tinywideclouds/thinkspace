@@ -1,6 +1,7 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
+  ContextStage,
   DelegationStrategy,
   EpicFinalAction,
   EpicFinalResolutionPrompt,
@@ -59,6 +60,8 @@ export type DagOverlayTab = 'epic_plan' | 'execution_trace';
   },
 })
 export class ChatContainerComponent {
+  public readonly ContextStage = ContextStage;
+
   public connection = inject(ChatConnectionService);
   public flow = inject(FlowStore);
   public cognitive = inject(CognitiveStore);

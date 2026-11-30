@@ -120,6 +120,279 @@
         }
       }
     ],
+    "fanout-blueprint": [
+      {
+        "offsetMs": 100,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "main",
+            "event": {
+              "id": "bp-prompt-1",
+              "timestamp": "2026-11-30T12:00:00Z",
+              "tags": [
+                "backend",
+                "golang"
+              ],
+              "tombstoned": false,
+              "metadata": {},
+              "message": {
+                "type": "PROMPT",
+                "text": "Explore 2 competing approaches for extracting ProjectionEngine."
+              }
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 200,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "main",
+            "event": {
+              "id": "bp-mgr-1",
+              "timestamp": "2026-11-30T12:00:01Z",
+              "tags": [
+                "backend",
+                "golang"
+              ],
+              "tombstoned": false,
+              "edges": {
+                "parent_id": "bp-prompt-1"
+              },
+              "metadata": {
+                "context_recipe_id": "rec-manager-bp-1"
+              },
+              "message": {
+                "type": "MODEL",
+                "text": "Proposing a 2-branch competitive FanOut (`flow-bp-1`) to compare an isolated struct engine vs. a generic adapter."
+              }
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 200,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "main",
+            "event": {
+              "id": "bp-flow-card-1",
+              "timestamp": "2026-11-30T12:00:02Z",
+              "tags": [
+                "backend",
+                "golang"
+              ],
+              "tombstoned": false,
+              "edges": {
+                "parent_id": "bp-mgr-1"
+              },
+              "metadata": {},
+              "flowExecution": {
+                "flowId": "flow-bp-1",
+                "taskId": "chat-1",
+                "task": "Explore 2 competing approaches for extracting ProjectionEngine.",
+                "status": 1,
+                "error": "",
+                "summary": "Awaiting blueprint & context review...",
+                "agents": [
+                  {
+                    "agentId": "agent-1",
+                    "passed": false,
+                    "instruction": "[Approach: struct-engine] Extract pure ProjectionEngine into src/projection.go."
+                  },
+                  {
+                    "agentId": "agent-2",
+                    "passed": false,
+                    "instruction": "[Approach: reflection-adapter] Explore generic reflection adapter in src/reflect_proj.go."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 150,
+        "awaitAction": "approveContext",
+        "payload": {
+          "previewContext": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "previewId": "prev-worker-bp-1",
+            "stage": 2,
+            "managerSystemPrompt": "You are an isolated Go worker agent.",
+            "longTermMemory": [
+              "Architectural Invariant: Keep projection logic pure."
+            ],
+            "recentHistory": [
+              "[agent-1] Extract pure ProjectionEngine into src/projection.go.",
+              "[agent-2] Explore generic reflection adapter in src/reflect_proj.go."
+            ],
+            "fileContexts": [
+              {
+                "path": "src/main.go",
+                "level": "injected",
+                "tokenCount": 145
+              },
+              {
+                "path": "src/user.go",
+                "level": "injected",
+                "tokenCount": 95
+              },
+              {
+                "path": "src/go.mod",
+                "level": "structural",
+                "tokenCount": 18
+              }
+            ],
+            "focus": {
+              "primaryFocus": [
+                "backend",
+                "golang"
+              ],
+              "relatedContext": [
+                "ui"
+              ],
+              "dormantLenses": []
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 400,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "flow-bp-1",
+            "event": {
+              "id": "bp-out-1",
+              "timestamp": "2026-11-30T12:00:05Z",
+              "tags": [],
+              "tombstoned": false,
+              "edges": {
+                "parent_id": "bp-mgr-1"
+              },
+              "metadata": {
+                "agent_id": "agent-1"
+              },
+              "candidateResolution": {
+                "candidateId": "cand-proj-1",
+                "accepted": false,
+                "passed": true,
+                "verificationStatus": "verified",
+                "resolutionStatus": "pending",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-proj-1",
+                "reason": "[VERIFY] go test ./...: OK",
+                "files": [
+                  {
+                    "path": "src/projection.go",
+                    "status": "added",
+                    "additions": 6,
+                    "deletions": 0
+                  },
+                  {
+                    "path": "src/main.go",
+                    "status": "modified",
+                    "additions": 2,
+                    "deletions": 1
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 200,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "flow-bp-1",
+            "event": {
+              "id": "bp-out-2",
+              "timestamp": "2026-11-30T12:00:06Z",
+              "tags": [],
+              "tombstoned": false,
+              "edges": {
+                "parent_id": "bp-mgr-1"
+              },
+              "metadata": {
+                "agent_id": "agent-2"
+              },
+              "candidateResolution": {
+                "candidateId": "cand-proj-2",
+                "accepted": false,
+                "passed": false,
+                "verificationStatus": "verify_failed",
+                "resolutionStatus": "pending",
+                "baseRef": "main",
+                "targetRef": "candidate/cand-proj-2",
+                "reason": "[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
+                "files": [
+                  {
+                    "path": "src/reflect_proj.go",
+                    "status": "added",
+                    "additions": 5,
+                    "deletions": 0
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "offsetMs": 200,
+        "awaitAction": "selectStrategy",
+        "payload": {
+          "requestStrategy": {
+            "active": true,
+            "canChallenge": true
+          }
+        }
+      },
+      {
+        "offsetMs": 200,
+        "payload": {
+          "streamedGraphEvent": {
+            "spaceId": "project-alpha",
+            "chatId": "chat-1",
+            "projectionId": "main",
+            "event": {
+              "id": "bp-flow-card-1",
+              "timestamp": "2026-11-30T12:00:10Z",
+              "tags": [
+                "backend",
+                "golang"
+              ],
+              "tombstoned": false,
+              "edges": {
+                "parent_id": "bp-mgr-1"
+              },
+              "metadata": {},
+              "flowExecution": {
+                "flowId": "flow-bp-1",
+                "taskId": "chat-1",
+                "task": "Explore 2 competing approaches for extracting ProjectionEngine.",
+                "status": 2,
+                "error": "",
+                "summary": "Generated 2 candidate branches (1 passed verification).",
+                "agents": []
+              }
+            }
+          }
+        }
+      }
+    ],
     "linked-file": [
       {
         "offsetMs": 200,

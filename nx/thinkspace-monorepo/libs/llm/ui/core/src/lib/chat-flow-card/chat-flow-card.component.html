@@ -1,6 +1,6 @@
 <div
   class="my-2 p-3.5 rounded-xl border transition-all"
-  [ngClass]="isEpicAwaitingApproval()
+  [ngClass]="isAwaitingAnyBlueprintApproval()
     ? 'bg-indigo-50/70 border-2 border-indigo-300 shadow-sm'
     : isEpic()
       ? 'bg-slate-50 border-slate-300 shadow-2xs'
@@ -43,6 +43,18 @@
             </span>
           }
         </div>
+      } @else if (isFlowAwaitingBlueprintReview()) {
+        <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+          <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+            🗺️ Flow Blueprint & Context Ready
+          </span>
+          <span class="text-[11px] font-mono font-semibold text-gray-600">
+            {{ displayAgents().length || 1 }} {{ (displayAgents().length || 1) === 1 ? 'branch' : 'branches' }}
+            @if (workerContextTokens() > 0) {
+              · ~{{ workerContextTokens() }} file tokens
+            }
+          </span>
+        </div>
       }
 
       <div class="text-sm font-bold text-gray-900">
@@ -58,16 +70,16 @@
           class="px-3 py-1.5 rounded-md text-xs font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed whitespace-nowrap">
           ⏳ Preparing...
         </button>
-      } @else if (isEpicAwaitingApproval()) {
+      } @else if (isAwaitingAnyBlueprintApproval()) {
         <button
           type="button"
           (click)="viewGraph.emit(item().flowId)"
           class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-700 shadow-xs cursor-pointer whitespace-nowrap transition-colors">
-          ✏️ Edit Graph
+          {{ isEpic() ? '✏️ Edit Graph' : '✏️ Edit Graph & Context' }}
         </button>
         <button
           type="button"
-          (click)="approvePlan.emit()"
+          (click)="onQuickLaunch()"
           class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 cursor-pointer whitespace-nowrap transition-colors">
           🚀 Launch
         </button>
@@ -91,7 +103,7 @@
   </div>
 
   <!-- Live Ephemeral Agent State Overlay -->
-  @if ((displayStatus() === 'RUNNING' || (displayStatus() === 'FAILED' && item().status !== 'FAILED')) && displayAgents().length > 0) {
+  @if ((displayStatus() === 'RUNNING' || (displayStatus() === 'FAILED' && item().status !== 'FAILED')) && displayAgents().length > 0 && !isFlowAwaitingBlueprintReview()) {
     <div class="flex flex-col gap-1 p-2 bg-white rounded border border-dashed border-gray-400 mb-3">
       @for (agent of displayAgents(); track agent.agentId) {
         <div class="text-xs text-gray-700 font-mono">

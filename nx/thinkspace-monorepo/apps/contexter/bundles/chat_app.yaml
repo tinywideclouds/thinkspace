@@ -46,4 +46,7 @@ files:
   - tools/scripts/llm/data/files/cand-proj-2/src/reflect_proj.go
   - tools/scripts/llm/data/files/cand-proj-1/src/main.go
   - tools/scripts/llm/data/files/cand-proj-1/src/projection.go
+  - apps/llm/chat-app/src/app/mocks/turns/mock-epic-simulator.ts
+  - apps/llm/chat-app/src/app/mocks/turns/mock-fake-turn.ts
+  - apps/llm/chat-app/src/app/mocks/turns/mock-flow-simulator.ts
 last_context: chat_app.md

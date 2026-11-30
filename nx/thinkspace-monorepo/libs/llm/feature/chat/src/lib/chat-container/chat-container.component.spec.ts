@@ -61,6 +61,7 @@ class MockDeskComponent {
 @Component({ selector: 'llm-flow-graph-manager', standalone: true, template: '' })
 class MockFlowGraphManagerComponent {
   flowId = input<any>();
+  blueprintClosed = output<void>();
 }
 
 @Component({ selector: 'llm-epic-graph-manager', standalone: true, template: '' })
@@ -280,6 +281,47 @@ describe('ChatContainerComponent', () => {
     });
   });
 
+  it('mounts ContextInspector modal ONLY on ContextStage.MANAGER and suppresses modal on ContextStage.WORKER', () => {
+    // 1. Worker stage must NOT pop blocking full-screen modal (handled by FlowCard + FlowGraph blueprint)
+    mockCognitive.pendingContextReview.set({
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      previewId: 'prev-worker',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: [],
+      recentHistory: ['[agent-1] Do A'],
+      fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    fixture.detectChanges();
+    expect(fixture.debugElement.query(By.directive(ContextInspectorComponent))).toBeNull();
+
+    // 2. Manager stage still mounts the pre-flight chat ContextInspector modal
+    mockCognitive.pendingContextReview.set({
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      previewId: 'prev-123',
+      stage: ContextStage.MANAGER,
+      managerSystemPrompt: 'System rules',
+      longTermMemory: [],
+      recentHistory: ['[user] hello'],
+      fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    fixture.detectChanges();
+
+    const inspectorDebug = fixture.debugElement.query(By.directive(ContextInspectorComponent));
+    expect(inspectorDebug).toBeTruthy();
+
+    const inspector = inspectorDebug.componentInstance as ContextInspectorComponent;
+    inspector.onApprove();
+    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(true, ['src/main.go'], [0]);
+
+    inspector.reviewCancelled.emit();
+    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(false);
+  });
+
   it('does NOT abruptly open an overlay when pendingPlanReview arrives until user clicks Edit Graph, and stays open on Approve', () => {
     const samplePlan = {
       goal: 'Guided Refactor',
@@ -453,31 +495,6 @@ describe('ChatContainerComponent', () => {
 
     expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
     expect(component.parentEpicGraphId()).toBeNull();
-  });
-
-  it('should mount ContextInspector modal when pendingContextReview is set and forward approval/abort decisions', () => {
-    mockCognitive.pendingContextReview.set({
-      spaceId: 'space-1',
-      chatId: 'chat-1',
-      previewId: 'prev-123',
-      stage: ContextStage.MANAGER,
-      managerSystemPrompt: 'System rules',
-      longTermMemory: [],
-      recentHistory: ['[user] hello'],
-      fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
-      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
-    });
-    fixture.detectChanges();
-
-    const inspectorDebug = fixture.debugElement.query(By.directive(ContextInspectorComponent));
-    expect(inspectorDebug).toBeTruthy();
-
-    const inspector = inspectorDebug.componentInstance as ContextInspectorComponent;
-    inspector.onApprove();
-    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(true, ['src/main.go'], [0]);
-
-    inspector.reviewCancelled.emit();
-    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(false);
   });
 
   it('should open SpaceSettingsModal with supportsChallenge bound and persist saved settings', async () => {

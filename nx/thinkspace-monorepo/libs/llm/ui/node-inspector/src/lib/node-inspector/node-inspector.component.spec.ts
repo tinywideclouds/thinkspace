@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { DelegationStrategy } from '@org/llm-core-facade';
+import { DelegationStrategy, FlowStagePlanConfig } from '@org/llm-core-facade';
 import { ChatItem } from '@org/llm-state-chat';
 import { NodeInspectorComponent } from './node-inspector.component';
 
@@ -22,7 +22,7 @@ describe('NodeInspectorComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('routes worker JSON model nodes to ModelNodePanel and surfaces linked child failure traces', () => {
+  it('routes worker JSON model nodes to ModelNodePanel, surfaces linked failure traces, and opens inline Context accordion', () => {
     const modelNode: ChatItem = {
       id: 'model-synth-1',
       type: 'model',
@@ -65,10 +65,66 @@ describe('NodeInspectorComponent', () => {
       b.textContent.includes('Context')
     ) as HTMLButtonElement;
     ctxBtn.click();
+    fixture.detectChanges();
+
     expect(ctxSpy).toHaveBeenCalledWith('recipe-123');
+    expect(component.isContextAccordionOpen()).toBe(true);
+    expect(fixture.nativeElement.querySelector('llm-context-inspector')).toBeTruthy();
   });
 
-  it('embeds GateActionPanel when strategy or candidate roster review is pending and forwards choices', () => {
+  it('renders PlannedNodePanel when a virtual plannedStage is selected and routes candidate_proposal to ProposalNodePanel', () => {
+    const planCfg: FlowStagePlanConfig = {
+      fanInPreset: 'ask_at_gate',
+      autoAccept: false,
+      challengePreset: 'on_demand',
+      challengeRetention: '',
+      retainedFilePaths: ['src/a.go'],
+      branchInstructions: {},
+    };
+
+    componentRef.setInput('node', null);
+    componentRef.setInput('plannedStage', {
+      id: 'planned-fan-in',
+      kind: 'fan_in',
+      title: 'Fan-In Strategy Gate',
+      subtitle: 'Pause & Ask',
+    });
+    componentRef.setInput('stagePlanConfig', planCfg);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Planned Fan-In');
+    expect(fixture.nativeElement.querySelector('llm-planned-node-panel')).toBeTruthy();
+
+    const cfgSpy = vi.spyOn(component.stagePlanConfigChange, 'emit');
+    const autoRefineBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: any) => b.textContent?.includes('Auto-Refine')) as HTMLButtonElement;
+    autoRefineBtn.click();
+
+    expect(cfgSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ fanInPreset: 'refine' })
+    );
+
+    const proposalNode: ChatItem = {
+      id: 'prop-99',
+      type: 'candidate_proposal',
+      timestamp: ts(),
+      tombstoned: false,
+      content: 'Proposal content',
+      candidateId: 'cand-99',
+      description: 'Extract pure ProjectionEngine',
+      files: ['src/projection.go'],
+      diffSnippet: '',
+    };
+    componentRef.setInput('plannedStage', null);
+    componentRef.setInput('node', proposalNode);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-proposal-node-panel')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Extract pure ProjectionEngine');
+  });
+
+  it('embeds GateActionPanel with canChallenge when strategy or candidate roster review is pending and forwards choices', () => {
     const gateNode: ChatItem = {
       id: 'sys-gate-1',
       type: 'system',
@@ -79,9 +135,11 @@ describe('NodeInspectorComponent', () => {
 
     componentRef.setInput('node', gateNode);
     componentRef.setInput('pendingStrategy', true);
+    componentRef.setInput('pendingStrategyCanChallenge', true);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('Action Required');
+    expect(fixture.nativeElement.textContent).toContain('Adversarial Audit');
 
     const stratSpy = vi.spyOn(component.strategySelected, 'emit');
     const refineBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
@@ -93,7 +151,6 @@ describe('NodeInspectorComponent', () => {
       autoAccept: false,
     });
 
-    // Switch to pending candidate roster review and verify file badge click forwards to requestFileInspect
     componentRef.setInput('pendingStrategy', false);
     componentRef.setInput('pendingReview', {
       branch: 'candidate/cand-1',

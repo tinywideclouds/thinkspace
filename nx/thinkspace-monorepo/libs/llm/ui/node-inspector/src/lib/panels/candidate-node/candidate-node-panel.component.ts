@@ -6,6 +6,7 @@ import {
   parseVerificationTrace,
 } from '@org/llm-core-facade';
 import { CandidateResolutionChatItem } from '@org/llm-state-chat';
+import { DiagnosticNodePanel } from '../../node-inspector.models';
 
 @Component({
   selector: 'llm-candidate-node-panel',
@@ -13,9 +14,11 @@ import { CandidateResolutionChatItem } from '@org/llm-state-chat';
   imports: [CommonModule],
   templateUrl: './candidate-node-panel.component.html',
 })
-export class CandidateNodePanelComponent {
-  public item = input.required<CandidateResolutionChatItem>();
-  public failureTrace = input<string | null>(null);
+export class CandidateNodePanelComponent
+  implements DiagnosticNodePanel<CandidateResolutionChatItem>
+{
+  public readonly item = input.required<CandidateResolutionChatItem>();
+  public readonly failureTrace = input<string | null>(null);
 
   public statusSummary = computed<string>(() => {
     const cur = this.item();

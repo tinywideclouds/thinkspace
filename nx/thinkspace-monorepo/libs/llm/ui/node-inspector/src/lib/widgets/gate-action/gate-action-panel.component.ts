@@ -10,6 +10,7 @@ import {
   StrategySelectionEvent,
 } from '@org/llm-ui-core';
 import {
+  FileInspectablePanel,
   NodeInspectorFileRequest,
   PendingTransitionPrompt,
 } from '../../node-inspector.models';
@@ -25,16 +26,17 @@ import {
   ],
   templateUrl: './gate-action-panel.component.html',
 })
-export class GateActionPanelComponent {
-  public pendingStrategy = input<boolean>(false);
-  public hasVerificationFailure = input<boolean>(false);
-  public pendingReview = input<CandidateReviewRequest | null>(null);
-  public pendingTransition = input<PendingTransitionPrompt | null>(null);
+export class GateActionPanelComponent implements FileInspectablePanel {
+  public readonly pendingStrategy = input<boolean>(false);
+  public readonly canChallenge = input<boolean>(false);
+  public readonly hasVerificationFailure = input<boolean>(false);
+  public readonly pendingReview = input<CandidateReviewRequest | null>(null);
+  public readonly pendingTransition = input<PendingTransitionPrompt | null>(null);
 
-  public strategySelected = output<StrategySelectionEvent>();
-  public reviewDecided = output<ReviewDecisionEvent>();
-  public transitionDecided = output<boolean>();
-  public requestFileInspect = output<NodeInspectorFileRequest>();
+  public readonly strategySelected = output<StrategySelectionEvent>();
+  public readonly reviewDecided = output<ReviewDecisionEvent>();
+  public readonly transitionDecided = output<boolean>();
+  public readonly requestFileInspect = output<NodeInspectorFileRequest>();
 
   public hasActiveGate = computed<boolean>(
     () =>

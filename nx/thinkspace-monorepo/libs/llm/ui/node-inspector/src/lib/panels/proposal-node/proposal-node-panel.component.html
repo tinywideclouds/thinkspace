@@ -1,0 +1,20 @@
+<section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
+  <div class="flex items-center justify-between gap-2">
+    <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
+      Proposal Details
+    </h3>
+    @if (item().candidateId) {
+      <span class="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
+        {{ item().candidateId }}
+      </span>
+    }
+  </div>
+
+  <p class="m-0 text-xs text-gray-800 whitespace-pre-wrap leading-relaxed">
+    {{ item().description || item().content }}
+  </p>
+
+  @if (item().diffSnippet) {
+    <pre class="m-0 p-2 rounded bg-gray-900 text-gray-100 text-[11px] font-mono overflow-x-auto whitespace-pre-wrap">{{ item().diffSnippet }}</pre>
+  }
+</section>

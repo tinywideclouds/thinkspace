@@ -6,6 +6,7 @@ export interface DagNodeInput<T = unknown> {
   laneKey?: string;
   width?: number;
   height?: number;
+  dashedEdge?: boolean;
   data: T;
 }
 
@@ -24,6 +25,7 @@ export interface DagEdge {
   sourceId: string;
   targetId: string;
   pathData: string;
+  dashed?: boolean;
 }
 
 export interface DagLayoutOptions {
@@ -210,6 +212,7 @@ export function computeLayeredDagLayout<T = unknown>(
   const edges: DagEdge[] = [];
 
   for (const node of positionedNodes) {
+    const inputItem = byId.get(node.id);
     const parents = parentsMap.get(node.id) ?? [];
     for (const pid of parents) {
       const parent = nodeBoundsById.get(pid);
@@ -219,6 +222,7 @@ export function computeLayeredDagLayout<T = unknown>(
           sourceId: pid,
           targetId: node.id,
           pathData: buildConnectorPath(parent, node, orientation),
+          dashed: inputItem?.dashedEdge,
         });
       }
     }

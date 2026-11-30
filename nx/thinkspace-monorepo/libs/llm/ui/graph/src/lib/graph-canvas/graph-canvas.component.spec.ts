@@ -40,7 +40,8 @@ describe('GraphCanvasComponent', () => {
     expect(component.panY()).toBe(0);
   });
 
-  it('should begin dragging on mousedown with primary button and cancel active animations', () => {
+  it('should begin dragging on mousedown with primary button, cancel active animations, and emit userViewportMoved', () => {
+    const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
     component.fitBounds({ x: 0, y: 0, width: 800, height: 400 }, 800, 600, 40, true);
     expect(component.isAnimating()).toBe(true);
 
@@ -48,16 +49,19 @@ describe('GraphCanvasComponent', () => {
     component.onMouseDown(mouseEvent);
 
     expect(component.isAnimating()).toBe(false);
+    expect(movedSpy).toHaveBeenCalledTimes(1);
     expect((component as any).isDragging).toBe(true);
     expect((component as any).lastMouseX).toBe(50);
     expect((component as any).lastMouseY).toBe(100);
   });
 
   it('should ignore mousedown if not primary button', () => {
+    const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
     const mouseEvent = new MouseEvent('mousedown', { button: 2, clientX: 50, clientY: 100 });
     component.onMouseDown(mouseEvent);
 
     expect((component as any).isDragging).toBe(false);
+    expect(movedSpy).not.toHaveBeenCalled();
   });
 
   it('should update pan values on mousemove if dragging', () => {
@@ -83,7 +87,8 @@ describe('GraphCanvasComponent', () => {
     expect((component as any).isDragging).toBe(false);
   });
 
-  it('should calculate zoom and offset pan towards pointer on wheel event', () => {
+  it('should calculate zoom, offset pan towards pointer, and emit userViewportMoved on wheel event', () => {
+    const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
     const mockTarget = document.createElement('div');
     vi.spyOn(mockTarget, 'getBoundingClientRect').mockReturnValue({
       left: 0,
@@ -112,6 +117,7 @@ describe('GraphCanvasComponent', () => {
 
     component.onWheel(wheelEvent);
 
+    expect(movedSpy).toHaveBeenCalledTimes(1);
     expect(component.zoom()).toBeGreaterThan(1);
     expect(component.panX()).toBeLessThan(0);
     expect(component.panY()).toBeLessThan(0);

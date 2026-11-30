@@ -104,26 +104,40 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		flowUUID = execCtx.FlowAddress.GraphID.UUID
 	}
 
-	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
-	if err != nil {
-		if s.diamond != nil {
-			if startErr := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); startErr == nil {
-				_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), nil, s.sink)
-			}
-		}
-		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
+	// Pre-materialize EventFlowLifecycle + initial branch records BEFORE worker context review
+	// so the timeline FlowCard and FlowGraph blueprint are immediately inspectable!
+	initialRecords := make([]flows.AgentRecord, 0, len(directive.Tasks))
+	for _, task := range directive.Tasks {
+		initialRecords = append(initialRecords, flows.AgentRecord{
+			AgentID:     task.AgentID,
+			Instruction: task.Instruction,
+			Passed:      false,
+		})
 	}
-	if !approved {
-		return flows.StepOutcome{
-			StepID:  directive.StepID,
-			Aborted: true,
-		}, nil
-	}
-
 	if s.diamond != nil {
 		if err := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); err != nil {
 			return flows.StepOutcome{}, fmt.Errorf("failed to initialize flow anchor in graph: %w", err)
 		}
+		if effectiveGatekeeper != nil && execCtx.State.EpicPlan == nil {
+			_ = s.diamond.LifecycleNode().SetRunning(ctx, "Awaiting blueprint & context review...", leanAgentRecords(initialRecords), s.sink)
+		}
+	}
+
+	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, effectiveGatekeeper)
+	if err != nil {
+		if s.diamond != nil {
+			_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), leanAgentRecords(initialRecords), s.sink)
+		}
+		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
+	}
+	if !approved {
+		if s.diamond != nil {
+			_ = s.diamond.LifecycleNode().Fail(ctx, "Flow cancelled during blueprint & context review.", "", leanAgentRecords(initialRecords), s.sink)
+		}
+		return flows.StepOutcome{
+			StepID:  directive.StepID,
+			Aborted: true,
+		}, nil
 	}
 
 	if execCtx.Emitter != nil {

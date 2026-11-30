@@ -4,6 +4,15 @@ import { DEFAULT_SPACE_SETTINGS } from '@org/llm-state-chat';
 
 const MOCK_GOLANG_SHORTCUTS: ThinkStateShortcut[] = [
   {
+    id: 'explore_fanout',
+    label: 'Explore (2x)',
+    description: 'Pre-materialize a 2-branch FanOut blueprint with context & gate inspection',
+    role: 'manager',
+    flow: 'fanout',
+    prompt:
+      'Explore two competing approaches for extracting the pure projection layer in src/projection.go.',
+  },
+  {
     id: 'review_codebase',
     label: 'Review',
     description: 'Audit architecture, boundaries, and code quality',
@@ -40,8 +49,8 @@ export class MockThinkspaceStateService {
   public activeChatId = signal<string | null>('chat-1');
 
   public spaces = signal([
-    { id: 'project-alpha', name: 'Alpha Project (Mock)', isConfigured: true },
-    { id: 'project-beta', name: 'Beta Project (Mock)', isConfigured: false },
+    { id: 'project-alpha', name: 'Alpha Project (Go Mock)', isConfigured: true },
+    { id: 'project-beta', name: 'Beta Project (Concept Mock)', isConfigured: true },
   ]);
 
   public chats = signal([
@@ -60,6 +69,7 @@ export class MockThinkspaceStateService {
   public spaceSettings = signal<SpaceSettings>({ ...DEFAULT_SPACE_SETTINGS });
   public activeThinkState = signal<string>('golang');
   public hasChatRole = signal<boolean>(true);
+  public supportsChallenge = signal<boolean>(true);
   public shortcuts = signal<ThinkStateShortcut[]>(MOCK_GOLANG_SHORTCUTS);
 
   public loadSpaces(): void {
@@ -68,6 +78,9 @@ export class MockThinkspaceStateService {
 
   public loadChats(spaceId: string): void {
     this.activeSpaceId.set(spaceId);
+    const isConceptSpace = spaceId === 'project-beta';
+    this.activeThinkState.set(isConceptSpace ? 'concept' : 'golang');
+    this.supportsChallenge.set(!isConceptSpace);
     console.log(`[MockThinkspaceStateService] Intercepted loadChats(${spaceId})`);
   }
 
@@ -91,11 +104,15 @@ export class MockThinkspaceStateService {
     return this.spaceSettings();
   }
 
-  public async loadShortcuts(_options?: {
+  public async loadShortcuts(options?: {
     spaceId?: string;
     chatId?: string | null;
     thinkState?: string;
   }): Promise<ThinkStateShortcut[]> {
+    if (options?.thinkState) {
+      this.activeThinkState.set(options.thinkState);
+      this.supportsChallenge.set(options.thinkState === 'golang');
+    }
     return this.shortcuts();
   }
 }

@@ -1,3 +1,4 @@
+import type { InputSignal, OutputEmitterRef } from '@angular/core';
 import { ChangeKind } from '@org/core-file-utils';
 import { CandidateReviewRequest } from '@org/llm-core-facade';
 import { CandidateResolutionChatItem, ChatItem, normalizeCandidateId } from '@org/llm-state-chat';
@@ -11,6 +12,35 @@ export interface NodeInspectorFileRequest {
   ref: string;
   baseRef?: string;
   candidateId?: string;
+}
+
+/**
+ * Base Signal contract implemented by every `<kind>-node-panel` inside `panels/`.
+ */
+export interface InspectorNodePanel<TItem> {
+  readonly item: InputSignal<TItem>;
+}
+
+/**
+ * Extended contract for node panels that surface verification or patch failure diagnostics.
+ */
+export interface DiagnosticNodePanel<TItem> extends InspectorNodePanel<TItem> {
+  readonly failureTrace: InputSignal<string | null>;
+}
+
+/**
+ * Contract for any inspector panel, scope card, or widget that opens files in `FileViewerComponent`.
+ */
+export interface FileInspectablePanel {
+  readonly requestFileInspect: OutputEmitterRef<NodeInspectorFileRequest>;
+}
+
+/**
+ * Contract for collapsible graph sidebar scope panels (Overview, Progress Monitor, Package).
+ */
+export interface CollapsibleScopePanel {
+  readonly collapsed: InputSignal<boolean>;
+  readonly collapseToggled: OutputEmitterRef<void>;
 }
 
 export interface PendingTransitionPrompt {
@@ -150,7 +180,11 @@ export function isNodeActionRequired(
         (c) => normalizeCandidateId(c.candidateId || c.branchRef) === normItem
       );
     }
-    if (item.type === 'model' && !item.metadata?.['agent_id'] && state.pendingReview.candidates.some((c) => c.isSynthesis)) {
+    if (
+      item.type === 'model' &&
+      !item.metadata?.['agent_id'] &&
+      state.pendingReview.candidates.some((c) => c.isSynthesis)
+    ) {
       return true;
     }
   }

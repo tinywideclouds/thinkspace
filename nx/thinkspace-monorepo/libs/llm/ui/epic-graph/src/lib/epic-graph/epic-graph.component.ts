@@ -75,7 +75,6 @@ export class EpicGraphComponent {
   }
 
   public onCanvasMouseDown(event: MouseEvent): void {
-    this.userViewportMoved.emit();
     if (event.button === 0) {
       this.pointerDownPos = { x: event.clientX, y: event.clientY };
     }
@@ -88,11 +87,11 @@ export class EpicGraphComponent {
 
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
     if (moved > 5) {
-      return; // User dragged to pan — keep existing sidebar selection
+      return;
     }
 
     const targetEl = event.target as HTMLElement | null;
-    if (targetEl?.closest('[data-epic-interactive="true"]')) {
+    if (targetEl?.closest('button, [role="button"], [data-epic-interactive="true"]')) {
       return;
     }
     this.backgroundClicked.emit();

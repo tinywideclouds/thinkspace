@@ -20,6 +20,7 @@
     @if (pendingStrategy()) {
       <llm-chat-strategy-prompt
         [hasVerificationFailure]="hasVerificationFailure()"
+        [canChallenge]="canChallenge()"
         (strategySelected)="strategySelected.emit($event)">
       </llm-chat-strategy-prompt>
     }

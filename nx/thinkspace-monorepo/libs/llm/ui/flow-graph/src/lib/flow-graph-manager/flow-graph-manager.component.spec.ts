@@ -3,7 +3,12 @@ import { signal, WritableSignal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
-import { CandidateReviewRequest, DelegationStrategy } from '@org/llm-core-facade';
+import {
+  CandidateReviewRequest,
+  ContextStage,
+  DelegationStrategy,
+  PreviewContext,
+} from '@org/llm-core-facade';
 import { FlowGraphManagerComponent } from './flow-graph-manager.component';
 import {
   CachedCandidateDiff,
@@ -11,6 +16,7 @@ import {
   ChatConnectionService,
   ChatItem,
   CognitiveStore,
+  DEFAULT_SPACE_SETTINGS,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchFilePreview,
@@ -25,7 +31,9 @@ describe('FlowGraphManagerComponent', () => {
   let fixture: ComponentFixture<FlowGraphManagerComponent>;
   let nodesSignal: WritableSignal<ChatItemMap>;
   let projectionsSignal: WritableSignal<ProjectionMap>;
+  let pendingContextReviewSignal: WritableSignal<PreviewContext | null>;
   let pendingStrategySignal: WritableSignal<boolean>;
+  let pendingStrategyCanChallengeSignal: WritableSignal<boolean>;
   let pendingReviewSignal: WritableSignal<CandidateReviewRequest | null>;
   let pendingTransitionSignal: WritableSignal<{
     targetThinkState: string;
@@ -35,6 +43,7 @@ describe('FlowGraphManagerComponent', () => {
   let inspectFileSpy: Mock;
   let selectStrategySpy: Mock;
   let submitReviewSpy: Mock;
+  let submitContextApprovalSpy: Mock;
   let submitTransitionSpy: Mock;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
@@ -46,7 +55,9 @@ describe('FlowGraphManagerComponent', () => {
 
     nodesSignal = signal(new Map<string, ChatItem>());
     projectionsSignal = signal(new Map<string, string[]>());
+    pendingContextReviewSignal = signal<PreviewContext | null>(null);
     pendingStrategySignal = signal<boolean>(false);
+    pendingStrategyCanChallengeSignal = signal<boolean>(false);
     pendingReviewSignal = signal<CandidateReviewRequest | null>(null);
     pendingTransitionSignal = signal<{ targetThinkState: string; reasoning: string } | null>(null);
     cachedPreviews = new Map<string, WorkbenchFilePreview>();
@@ -67,6 +78,7 @@ describe('FlowGraphManagerComponent', () => {
     });
     selectStrategySpy = vi.fn();
     submitReviewSpy = vi.fn();
+    submitContextApprovalSpy = vi.fn();
     submitTransitionSpy = vi.fn();
 
     await TestBed.configureTestingModule({
@@ -99,12 +111,16 @@ describe('FlowGraphManagerComponent', () => {
           useValue: {
             activeSpaceId: signal('golang'),
             activeChatId: signal('chat-1'),
+            supportsChallenge: signal(true),
+            spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
           },
         },
         {
           provide: CognitiveStore,
           useValue: {
+            pendingContextReview: pendingContextReviewSignal,
             pendingStrategy: pendingStrategySignal,
+            pendingStrategyCanChallenge: pendingStrategyCanChallengeSignal,
             pendingReview: pendingReviewSignal,
             pendingTransition: pendingTransitionSignal,
           },
@@ -115,6 +131,7 @@ describe('FlowGraphManagerComponent', () => {
             loadSubGraph: vi.fn(),
             selectStrategy: selectStrategySpy,
             submitReview: submitReviewSpy,
+            submitContextApproval: submitContextApprovalSpy,
             submitTransitionDecision: submitTransitionSpy,
           },
         },
@@ -142,7 +159,11 @@ describe('FlowGraphManagerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('opens left-docked inspector on node click and fetches candidate parent (~1) for Old <-> New baseline', async () => {
+  it('opens with the left sidebar activated on Flow Overview, switches to NodeInspector on node click, and returns to Overview via semantic toolbar', async () => {
+    expect(component.isOverviewActive()).toBe(true);
+    expect(fixture.nativeElement.querySelector('llm-flow-overview-panel')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('llm-node-inspector')).toBeNull();
+
     const outcomeNode: ChatItem = {
       id: 'outcome-node-1',
       type: 'candidate_resolution',
@@ -170,10 +191,9 @@ describe('FlowGraphManagerComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
+    expect(component.isOverviewActive()).toBe(false);
     expect(fixture.nativeElement.querySelector('llm-node-inspector')).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeNull();
     expect(materializeDiffSpy).toHaveBeenCalledWith('cand-1', 'main');
-    expect(inspectFileSpy).not.toHaveBeenCalled();
 
     await component.onInspectFile({
       path: 'src/server.go',
@@ -192,9 +212,71 @@ describe('FlowGraphManagerComponent', () => {
     expect(component.openedBaselineContent()).toContain('candidate/cand-1~1');
 
     component.closeFileViewer();
+    component.selectOverview(false);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeNull();
-    expect(fixture.nativeElement.querySelector('llm-node-inspector')).toBeTruthy();
+
+    expect(component.isOverviewActive()).toBe(true);
+    expect(fixture.nativeElement.querySelector('llm-flow-overview-panel')).toBeTruthy();
+  });
+
+  it('activates Flow Blueprint mode on worker PreviewContext with Overview open, tunes files & fan-in preset, and launches via submitContextApproval', () => {
+    const flowCard: ChatItem = {
+      id: 'flow-card-1',
+      type: 'flow_execution',
+      flowId: 'flow-1',
+      taskId: 'chat-1',
+      task: 'Explore caching strategies',
+      status: 'RUNNING',
+      error: '',
+      content: 'Awaiting blueprint review...',
+      agents: [],
+      timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+      tombstoned: false,
+    };
+    nodesSignal.set(new Map([[flowCard.id, flowCard]]));
+
+    pendingContextReviewSignal.set({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: ['Digest'],
+      recentHistory: ['[agent-1] LRU cache', '[agent-2] LFU cache'],
+      fileContexts: [
+        { path: 'src/cache.go', level: 'injected', tokenCount: 140 },
+        { path: 'src/legacy.go', level: 'injected', tokenCount: 60 },
+      ],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    TestBed.flushEffects();
+    fixture.detectChanges();
+
+    expect(component.isBlueprintReviewActive()).toBe(true);
+    expect(component.isOverviewActive()).toBe(true);
+    expect(fixture.nativeElement.querySelector('llm-flow-overview-panel')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Flow Blueprint');
+    expect(fixture.nativeElement.textContent).toContain('Approve & Launch Flow');
+
+    component.onStagePlanConfigChange({
+      ...component.stagePlanConfig(),
+      retainedFilePaths: ['src/cache.go'],
+      fanInPreset: 'refine',
+      autoAccept: true,
+    });
+    fixture.detectChanges();
+    expect(component.isPlanModified()).toBe(true);
+
+    component.submitBlueprintLaunch(true);
+    expect(submitContextApprovalSpy).toHaveBeenCalledWith(true, ['src/cache.go'], [0, 1]);
+
+    pendingContextReviewSignal.set(null);
+    pendingStrategySignal.set(true);
+    TestBed.flushEffects();
+
+    expect(selectStrategySpy).toHaveBeenCalledWith({
+      strategy: DelegationStrategy.REFINE,
+      autoAccept: true,
+    });
   });
 
   it('auto-pans to the deepest newly added node even when cross-boundary parent appears later in array', () => {
@@ -205,6 +287,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'n-1',
           x: 0,
           y: 196,
+          isPlanned: false,
           data: {
             id: 'n-1',
             type: 'prompt',
@@ -217,6 +300,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'mgr-root',
           x: 0,
           y: 0,
+          isPlanned: false,
           data: {
             id: 'mgr-root',
             type: 'model',
@@ -241,6 +325,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'n-1',
           x: 0,
           y: 196,
+          isPlanned: false,
           data: {
             id: 'n-1',
             type: 'prompt',
@@ -253,6 +338,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'n-2',
           x: 330,
           y: 392,
+          isPlanned: false,
           data: {
             id: 'n-2',
             type: 'candidate_resolution',
@@ -271,6 +357,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'mgr-root',
           x: 165,
           y: 0,
+          isPlanned: false,
           data: {
             id: 'mgr-root',
             type: 'model',
@@ -298,6 +385,7 @@ describe('FlowGraphManagerComponent', () => {
           id: 'n-3',
           x: 330,
           y: 588,
+          isPlanned: false,
           data: {
             id: 'n-3',
             type: 'system',
@@ -329,7 +417,7 @@ describe('FlowGraphManagerComponent', () => {
     nodesSignal.set(new Map([[strategyGateNode.id, strategyGateNode]]));
     projectionsSignal.set(new Map([['golang:chat-1:flow-1', [strategyGateNode.id]]]));
     component.onLayoutChanged({
-      nodes: [{ id: strategyGateNode.id, x: 0, y: 200, data: strategyGateNode }],
+      nodes: [{ id: strategyGateNode.id, x: 0, y: 200, isPlanned: false, data: strategyGateNode }],
       edges: [],
     });
 
@@ -339,6 +427,7 @@ describe('FlowGraphManagerComponent', () => {
     await fixture.whenStable();
 
     expect(component.selectedNodeId()).toBe('gate-strategy-1');
+    expect(component.sidebarFocus()).toBe('node');
     expect(component.actionRequiredNodeIds().has('gate-strategy-1')).toBe(true);
 
     const inspectorEl = fixture.nativeElement.querySelector('llm-node-inspector') as HTMLElement;
@@ -357,7 +446,6 @@ describe('FlowGraphManagerComponent', () => {
       autoAccept: false,
     });
 
-    // Candidate roster review decision from inside the inspector
     pendingStrategySignal.set(false);
     pendingReviewSignal.set({
       branch: 'candidate/cand-1',

@@ -1,50 +1,40 @@
 import { Component, input, output, computed, inject, effect, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
+  FlowStagePlanConfig,
+  PlannedFlowStageNode,
+  PreviewContext,
+} from '@org/llm-core-facade';
+import {
   GraphStore,
   ChatConnectionService,
   ThinkspaceStateService,
   ChatItem,
   CandidateResolutionChatItem,
+  FlowExecutionChatItem,
 } from '@org/llm-state-chat';
-import { GraphCanvasComponent } from '@org/llm-ui-graph';
-
-export interface LayoutNode {
-  id: string;
-  x: number;
-  y: number;
-  data: ChatItem;
-}
-
-export interface LayoutEdge {
-  id: string;
-  pathData: string;
-}
-
-export interface GraphLayoutResult {
-  nodes: LayoutNode[];
-  edges: LayoutEdge[];
-}
-
-export interface CandidateNodeBadgeView {
-  verificationLabel: string;
-  verificationClass: string;
-  resolutionLabel: string;
-  resolutionClass: string;
-  fileCount: number;
-  additions: number;
-  deletions: number;
-}
-
-export type NodeIdSet = ReadonlySet<string>;
-
-export const FLOW_NODE_WIDTH = 280;
-export const FLOW_NODE_HEIGHT = 116;
+import {
+  DagEdgesComponent,
+  DagNodeInput,
+  GraphCanvasComponent,
+  GraphNodeDirective,
+  computeLayeredDagLayout,
+} from '@org/llm-ui-graph';
+import {
+  CandidateNodeBadgeView,
+  FLOW_NODE_HEIGHT,
+  FLOW_NODE_WIDTH,
+  FlowCanvasPayload,
+  GraphLayoutResult,
+  LayoutNode,
+  NodeIdSet,
+  buildPlannedDagInputs,
+} from '../flow-graph.models';
 
 @Component({
   selector: 'llm-flow-graph',
   standalone: true,
-  imports: [CommonModule, GraphCanvasComponent],
+  imports: [CommonModule, GraphCanvasComponent, DagEdgesComponent, GraphNodeDirective],
   templateUrl: './flow-graph.component.html',
   styleUrl: './flow-graph.component.scss',
   host: {
@@ -62,12 +52,18 @@ export class FlowGraphComponent {
   public selectedNodeId = input<string | null>(null);
   public actionRequiredNodeIds = input<NodeIdSet>(new Set<string>());
 
+  public stagePlanConfig = input<FlowStagePlanConfig | null>(null);
+  public workerPreview = input<PreviewContext | null>(null);
+  public flowItem = input<FlowExecutionChatItem | null>(null);
+  public supportsChallenge = input<boolean>(false);
+
   public nodeClicked = output<ChatItem>();
+  public plannedStageClicked = output<PlannedFlowStageNode>();
+  public backgroundClicked = output<void>();
   public layoutChanged = output<GraphLayoutResult>();
   public userViewportMoved = output<void>();
 
   private pointerDownPos: { x: number; y: number } | null = null;
-  private dragged = false;
 
   constructor() {
     effect(() => {
@@ -78,40 +74,59 @@ export class FlowGraphComponent {
     });
 
     effect(() => {
-      const currentLayout = this.layout();
-      this.layoutChanged.emit(currentLayout);
+      this.layoutChanged.emit(this.layout());
     });
+  }
+
+  public onCanvasMouseDown(event: MouseEvent): void {
+    if (event.button === 0) {
+      this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  public onCanvasClick(event: MouseEvent): void {
+    const start = this.pointerDownPos;
+    this.pointerDownPos = null;
+    if (!start) return;
+
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) {
+      return;
+    }
+
+    const targetEl = event.target as HTMLElement | null;
+    if (targetEl?.closest('button')) {
+      return;
+    }
+    this.backgroundClicked.emit();
   }
 
   public isActionRequired(nodeId: string): boolean {
     return this.actionRequiredNodeIds().has(nodeId);
   }
 
-  public onNodePointerDown(event: PointerEvent): void {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    this.pointerDownPos = { x: event.clientX, y: event.clientY };
-    this.dragged = false;
-  }
-
-  public onNodePointerMove(event: PointerEvent): void {
-    if (!this.pointerDownPos) return;
-    const dx = event.clientX - this.pointerDownPos.x;
-    const dy = event.clientY - this.pointerDownPos.y;
-    if (Math.hypot(dx, dy) > 5) {
-      this.dragged = true;
-    }
-  }
-
-  public onNodeClick(event: MouseEvent, nodeData: ChatItem): void {
-    event.stopPropagation();
-    if (this.dragged) {
-      this.dragged = false;
-      this.pointerDownPos = null;
+  public onCanvasNodeSelected(node: LayoutNode): void {
+    if (node.isPlanned && node.planned) {
+      this.plannedStageClicked.emit(node.planned);
       return;
     }
-    this.pointerDownPos = null;
-    this.nodeClicked.emit(nodeData);
+    if (node.data) {
+      this.nodeClicked.emit(node.data);
+    }
+  }
+
+  public getPlannedIcon(stage: PlannedFlowStageNode): string {
+    switch (stage.kind) {
+      case 'branch':
+        return '🤖';
+      case 'fan_in':
+        return '💎';
+      case 'synthesis':
+        return '✨';
+      case 'adversarial_audit':
+        return '🛡️';
+      case 'merge':
+        return '🏁';
+    }
   }
 
   public getNodeHeaderLabel(item: ChatItem): string {
@@ -129,6 +144,10 @@ export class FlowGraphComponent {
 
   public getAgentBadge(item: ChatItem): string | null {
     return item.metadata?.['agent_id'] || null;
+  }
+
+  public hasContextRecipe(item: ChatItem): boolean {
+    return Boolean(item.metadata?.['context_recipe_id']?.trim());
   }
 
   public getCandidateBadges(item: ChatItem): CandidateNodeBadgeView | null {
@@ -188,6 +207,9 @@ export class FlowGraphComponent {
     const targetFlowId = this.flowId();
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
+    const planCfg = this.stagePlanConfig();
+    const flowMeta = this.flowItem();
+    const preview = this.workerPreview();
 
     if (!spaceId || !chatId || !targetFlowId) {
       return { nodes: [], edges: [] };
@@ -200,10 +222,6 @@ export class FlowGraphComponent {
     const localNodes = pointers
       .map((id) => cache.get(id))
       .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
-
-    if (localNodes.length === 0) {
-      return { nodes: [], edges: [] };
-    }
 
     const flowNodesMap = new Map<string, ChatItem>(localNodes.map((n) => [n.id, n]));
 
@@ -242,159 +260,85 @@ export class FlowGraphComponent {
 
     const flowNodes = Array.from(flowNodesMap.values());
 
-    const childrenMap = new Map<string, string[]>();
-    const parentsMap = new Map<string, string[]>();
+    let dagInputs: DagNodeInput<FlowCanvasPayload>[];
 
-    for (const node of flowNodes) {
-      const edges = node.edges || {};
-      const validParents = Object.keys(edges)
-        .filter((k) => k.startsWith('parent'))
-        .map((k) => edges[k])
-        .filter((pid) => flowNodesMap.has(pid));
-
-      parentsMap.set(node.id, validParents);
-      for (const pid of validParents) {
-        const existingChildren = childrenMap.get(pid) ?? [];
-        existingChildren.push(node.id);
-        childrenMap.set(pid, existingChildren);
+    if (planCfg) {
+      let rootAnchor: ChatItem | null = null;
+      const mgrParentId = flowMeta?.edges?.['parent_id'];
+      if (mgrParentId && cache.has(mgrParentId)) {
+        const mgr = cache.get(mgrParentId)!;
+        if (!mgr.tombstoned) {
+          rootAnchor = mgr;
+        }
+      } else if (flowMeta && flowNodes.length === 0) {
+        rootAnchor = flowMeta;
       }
+
+      dagInputs = buildPlannedDagInputs({
+        liveNodes: flowNodes,
+        rootAnchorNode: rootAnchor,
+        flowItem: flowMeta,
+        workerPreview: preview,
+        config: planCfg,
+        supportsChallenge: this.supportsChallenge(),
+      });
+    } else {
+      if (flowNodes.length === 0) {
+        return { nodes: [], edges: [] };
+      }
+      dagInputs = flowNodes.map((node) => {
+        const edges = node.edges || {};
+        const parentIds = Object.keys(edges)
+          .filter((k) => k.startsWith('parent'))
+          .map((k) => edges[k])
+          .filter((pid) => flowNodesMap.has(pid));
+
+        return {
+          id: node.id,
+          parentIds,
+          laneKey: node.metadata?.['agent_id'] || '',
+          width: FLOW_NODE_WIDTH,
+          height: FLOW_NODE_HEIGHT,
+          dashedEdge: false,
+          data: { kind: 'live', item: node },
+        };
+      });
     }
 
-    const depthMap = new Map<string, number>();
-    const computing = new Set<string>();
+    if (dagInputs.length === 0) {
+      return { nodes: [], edges: [] };
+    }
 
-    const getDepth = (nodeId: string): number => {
-      const cachedDepth = depthMap.get(nodeId);
-      if (cachedDepth !== undefined) return cachedDepth;
-      if (computing.has(nodeId)) return 0;
+    const computedDag = computeLayeredDagLayout(dagInputs, {
+      orientation: 'TB',
+      nodeWidth: FLOW_NODE_WIDTH,
+      nodeHeight: FLOW_NODE_HEIGHT,
+      gapX: 50,
+      gapY: 80,
+    });
 
-      computing.add(nodeId);
-      const parents = parentsMap.get(nodeId) || [];
-      let depth = 0;
-      if (parents.length > 0) {
-        depth = Math.max(...parents.map((pid) => getDepth(pid))) + 1;
+    const nodes: LayoutNode[] = computedDag.nodes.map((n) => {
+      if (n.data.kind === 'planned') {
+        return {
+          id: n.id,
+          x: n.x,
+          y: n.y,
+          isPlanned: true,
+          planned: n.data.stage,
+        };
       }
-      computing.delete(nodeId);
-      depthMap.set(nodeId, depth);
-      return depth;
+      return {
+        id: n.id,
+        x: n.x,
+        y: n.y,
+        isPlanned: false,
+        data: n.data.item,
+      };
+    });
+
+    return {
+      nodes,
+      edges: computedDag.edges,
     };
-
-    for (const node of flowNodes) {
-      getDepth(node.id);
-    }
-
-    const GAP_X = 50;
-    const GAP_Y = 80;
-    const STEP_X = FLOW_NODE_WIDTH + GAP_X;
-
-    const layers = new Map<number, ChatItem[]>();
-    let maxDepth = 0;
-    for (const node of flowNodes) {
-      const d = depthMap.get(node.id) ?? 0;
-      if (d > maxDepth) maxDepth = d;
-      const layer = layers.get(d) ?? [];
-      layer.push(node);
-      layers.set(d, layer);
-    }
-
-    const xMap = new Map<string, number>();
-
-    for (let d = 0; d <= maxDepth; d++) {
-      const layerNodes = layers.get(d) || [];
-
-      const desired = layerNodes.map((node, index) => {
-        const parents = parentsMap.get(node.id) || [];
-        const parentXs = parents
-          .map((pid) => xMap.get(pid))
-          .filter((x): x is number => x !== undefined);
-
-        const targetX =
-          parentXs.length > 0
-            ? parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length
-            : index * STEP_X;
-
-        const agentTag = node.metadata?.['agent_id'] || '';
-        return { node, targetX, agentTag, index };
-      });
-
-      desired.sort((a, b) => {
-        if (Math.abs(a.targetX - b.targetX) > 1) {
-          return a.targetX - b.targetX;
-        }
-        if (a.agentTag !== b.agentTag) {
-          return a.agentTag.localeCompare(b.agentTag);
-        }
-        return a.index - b.index;
-      });
-
-      const positioned: { id: string; x: number }[] = [];
-      let nextMinX = -Infinity;
-      for (const item of desired) {
-        const x = Math.max(item.targetX, nextMinX);
-        positioned.push({ id: item.node.id, x });
-        nextMinX = x + STEP_X;
-      }
-
-      if (positioned.length > 0) {
-        const avgDesired = desired.reduce((s, i) => s + i.targetX, 0) / desired.length;
-        const avgActual = positioned.reduce((s, p) => s + p.x, 0) / positioned.length;
-        const shift = avgDesired - avgActual;
-        for (const p of positioned) {
-          xMap.set(p.id, p.x + shift);
-        }
-      }
-    }
-
-    for (let d = maxDepth - 1; d >= 0; d--) {
-      const layerNodes = layers.get(d) || [];
-      if (layerNodes.length === 1) {
-        const onlyNode = layerNodes[0];
-        const children = childrenMap.get(onlyNode.id) || [];
-        if (children.length > 1) {
-          const childXs = children
-            .map((cid) => xMap.get(cid))
-            .filter((x): x is number => x !== undefined);
-
-          if (childXs.length > 1) {
-            const minX = Math.min(...childXs);
-            const maxX = Math.max(...childXs);
-            xMap.set(onlyNode.id, (minX + maxX) / 2);
-          }
-        }
-      }
-    }
-
-    const allXs = Array.from(xMap.values());
-    const minCanvasX = allXs.length > 0 ? Math.min(...allXs) : 0;
-
-    const layoutNodes: LayoutNode[] = flowNodes.map((node) => ({
-      id: node.id,
-      x: (xMap.get(node.id) ?? 0) - minCanvasX,
-      y: (depthMap.get(node.id) ?? 0) * (FLOW_NODE_HEIGHT + GAP_Y),
-      data: node,
-    }));
-
-    const layoutNodeMap = new Map<string, LayoutNode>(layoutNodes.map((n) => [n.id, n]));
-
-    const layoutEdges: LayoutEdge[] = [];
-    for (const node of layoutNodes) {
-      const parents = parentsMap.get(node.id) || [];
-      for (const parentId of parents) {
-        const parentNode = layoutNodeMap.get(parentId);
-        if (parentNode) {
-          const startX = parentNode.x + FLOW_NODE_WIDTH / 2;
-          const startY = parentNode.y + FLOW_NODE_HEIGHT;
-          const endX = node.x + FLOW_NODE_WIDTH / 2;
-          const endY = node.y;
-
-          const controlY = startY + (endY - startY) / 2;
-          const pathData = `M ${startX} ${startY} C ${startX} ${controlY}, ${endX} ${controlY}, ${endX} ${endY}`;
-
-          layoutEdges.push({ id: `${parentId}->${node.id}`, pathData });
-        }
-      }
-    }
-
-    return { nodes: layoutNodes, edges: layoutEdges };
   });
 }

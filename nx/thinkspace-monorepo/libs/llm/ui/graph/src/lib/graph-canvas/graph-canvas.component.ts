@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
   RectBounds,
@@ -19,6 +19,8 @@ import {
 })
 export class GraphCanvasComponent {
   private destroyRef = inject(DestroyRef);
+
+  public userViewportMoved = output<void>();
 
   public zoom = signal<number>(1);
   public panX = signal<number>(0);
@@ -70,6 +72,7 @@ export class GraphCanvasComponent {
   public onWheel(event: WheelEvent): void {
     event.preventDefault();
     this.cancelAnimation();
+    this.userViewportMoved.emit();
 
     const targetElement = event.currentTarget as HTMLElement;
     const rect = targetElement.getBoundingClientRect();
@@ -92,6 +95,7 @@ export class GraphCanvasComponent {
   public onMouseDown(event: MouseEvent): void {
     if (event.button !== 0) return;
     this.cancelAnimation();
+    this.userViewportMoved.emit();
 
     this.isDragging = true;
     this.lastMouseX = event.clientX;

@@ -1,0 +1,119 @@
+@let waveIdx = waveIndex();
+@let activeLane = lane();
+
+<section class="shrink-0 bg-white border-b border-gray-200 flex flex-col font-sans">
+  <header class="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+    <button
+      type="button"
+      (click)="collapseToggled.emit()"
+      [attr.aria-expanded]="!collapsed()"
+      aria-label="Toggle phase options"
+      class="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer group">
+      <span class="text-xs text-gray-500 group-hover:text-gray-900 w-3.5 inline-flex justify-center">
+        {{ collapsed() ? '▸' : '▾' }}
+      </span>
+      <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 shrink-0">
+        Phase {{ waveIdx + 1 }}
+      </span>
+      <span class="text-xs font-bold text-gray-800 truncate">
+        {{ editable() ? 'Phase Options' : (activeLane?.badge || 'Phase Context') }}
+      </span>
+    </button>
+
+    <div class="flex items-center gap-1 shrink-0">
+      <button
+        type="button"
+        (click)="collapseToggled.emit()"
+        [attr.aria-label]="collapsed() ? 'Expand phase options' : 'Collapse phase options'"
+        class="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 text-xs cursor-pointer">
+        {{ collapsed() ? '+' : '−' }}
+      </button>
+      <button
+        type="button"
+        (click)="closed.emit()"
+        aria-label="Back to epic overview"
+        title="Return to Epic Overview"
+        class="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:text-gray-800 hover:bg-gray-200/70 text-base leading-none cursor-pointer">
+        ×
+      </button>
+    </div>
+  </header>
+
+  @if (!collapsed()) {
+    <div class="p-3.5 flex flex-col gap-3 bg-gray-50/40">
+      <!-- Phase Fan-In Output -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+          Phase {{ waveIdx + 1 }} Fan-In Output
+        </span>
+        <div class="flex flex-col gap-1.5">
+          <button
+            type="button"
+            [disabled]="!editable()"
+            (click)="selectFanInMode('timeline_review')"
+            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
+            [ngClass]="fanInMode() === 'timeline_review'
+              ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+            📝 Timeline Review
+          </button>
+          <button
+            type="button"
+            [disabled]="!editable()"
+            (click)="selectFanInMode('brief_receipt')"
+            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
+            [ngClass]="fanInMode() === 'brief_receipt'
+              ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+            📋 Brief Receipt (What happened)
+          </button>
+          <button
+            type="button"
+            [disabled]="!editable()"
+            (click)="selectFanInMode('graph_only')"
+            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
+            [ngClass]="fanInMode() === 'graph_only'
+              ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+            🕸️ Graph Only
+          </button>
+        </div>
+      </div>
+
+      @if (editable()) {
+        <label class="flex items-center gap-2 pt-2 border-t border-gray-200 text-xs font-semibold text-gray-800 cursor-pointer">
+          <input
+            type="checkbox"
+            class="accent-amber-600"
+            [checked]="gateEnabled()"
+            (change)="phaseGateToggled.emit()" />
+          <span>🔒 Pause after Phase {{ waveIdx + 1 }}</span>
+        </label>
+      }
+
+      <!-- Packages in This Phase -->
+      <div class="flex flex-col gap-1.5 pt-2 border-t border-gray-200">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+          Packages in Phase {{ waveIdx + 1 }} ({{ packages().length }})
+        </span>
+        @for (p of packages(); track p.id) {
+          <button
+            type="button"
+            (click)="packageSelected.emit(p)"
+            class="p-2 rounded-md bg-white hover:bg-indigo-50 border border-gray-200 hover:border-indigo-300 text-left flex flex-col gap-1 text-xs cursor-pointer transition-colors">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-[11px] font-semibold text-indigo-700 truncate">{{ p.id }}</span>
+              <span class="text-[10px] font-mono uppercase text-gray-500 shrink-0">
+                {{ p.status }} · {{ p.targetFiles.length }} {{ p.targetFiles.length === 1 ? 'file' : 'files' }}
+              </span>
+            </div>
+            <span class="text-gray-800 font-medium truncate">{{ p.title }}</span>
+            @if (p.recoveryGuidance) {
+              <span class="text-[11px] font-mono text-amber-800 truncate">💬 {{ p.recoveryGuidance }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  }
+</section>

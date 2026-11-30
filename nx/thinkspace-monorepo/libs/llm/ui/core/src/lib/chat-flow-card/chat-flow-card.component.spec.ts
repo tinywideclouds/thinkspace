@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ChatFlowCardComponent } from './chat-flow-card.component';
 import { ComponentRef } from '@angular/core';
 import { vi, describe, beforeEach, it, expect } from 'vitest';
+import { ContextStage } from '@org/llm-core-facade';
 import { FlowExecutionChatItem } from '@org/llm-state-chat';
 
 describe('ChatFlowCardComponent', () => {
@@ -115,6 +116,46 @@ describe('ChatFlowCardComponent', () => {
     expect(emitSpy).toHaveBeenCalledWith('flow-123');
   });
 
+  it('renders Flow Blueprint & Context Ready on simple flows awaiting worker review with Edit Graph & Context and Launch', () => {
+    componentRef.setInput('item', {
+      ...mockItem,
+      status: 'RUNNING',
+      content: 'Awaiting blueprint & context review...',
+      agents: [
+        { ...mockItem.agents[0], agentId: 'agent-1' },
+        { ...mockItem.agents[0], agentId: 'agent-2' },
+      ],
+    });
+    componentRef.setInput('pendingWorkerReview', {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Worker rules',
+      longTermMemory: [],
+      recentHistory: [],
+      fileContexts: [{ path: 'src/auth.go', level: 'injected', tokenCount: 240 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Flow Blueprint & Context Ready');
+    expect(text).toContain('2 branches');
+    expect(text).toContain('~240 file tokens');
+
+    const viewSpy = vi.spyOn(component.viewGraph, 'emit');
+    const approveWorkerSpy = vi.spyOn(component.approveWorkerReview, 'emit');
+
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    buttons.find((b) => b.textContent?.includes('Edit Graph & Context'))?.click();
+    expect(viewSpy).toHaveBeenCalledWith('flow-123');
+
+    buttons.find((b) => b.textContent?.includes('Launch'))?.click();
+    expect(approveWorkerSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('renders Preparing Epic -> Epic Ready for Approval (Edit Graph) -> View Graph once running', () => {
     const epicPreparing: FlowExecutionChatItem = {
       ...mockItem,
@@ -129,7 +170,6 @@ describe('ChatFlowCardComponent', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Preparing Epic...');
 
-    // Plan arrives for review
     const samplePlan = {
       goal: 'Guided Refactor',
       invariants: '',
@@ -163,7 +203,6 @@ describe('ChatFlowCardComponent', () => {
     editBtn.click();
     expect(viewSpy).toHaveBeenCalledWith('epic-0017-guided');
 
-    // Plan approved and running -> button switches to View Graph
     componentRef.setInput('pendingPlanReview', null);
     componentRef.setInput('item', {
       ...epicPreparing,

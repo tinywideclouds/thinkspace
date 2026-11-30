@@ -13,6 +13,7 @@ import { ThinkspaceStateService, UiSettingsService } from '@org/llm-state-chat';
 import { LoggerService } from '@org/core-logger';
 import rawMockGraph from './mock-graph.json';
 import { MockEpicSimulator } from './turns/mock-epic-simulator';
+import { MockFlowSimulator } from './turns/mock-flow-simulator';
 import { playMockFakeTurn, showMockToast } from './turns/mock-fake-turn';
 
 export interface MockScenarioStep {
@@ -60,8 +61,19 @@ export class MockTransportService {
     getActiveCoord: () => this.activeCoord(),
     getAutoContinueSeconds: () =>
       this.workspaceState.spaceSettings().guidedAutoContinueSeconds ?? 300,
+    getSupportsChallenge: () => this.workspaceState.supportsChallenge?.() ?? true,
     upsertSubgraphEvent: (graphId, evJson) => this.appendSubgraphEvent(graphId, evJson),
     setSubgraph: (graphId, eventsJson) => this.dynamicSubgraphs.set(graphId, eventsJson),
+    appendCompletedMainEvent: (evJson) => this.allEvents.push(evJson),
+    awaitClientAction: <T>(actionCase: string) => this.awaitClientAction<T>(actionCase),
+    nowIso: () => this.nowIso(),
+  });
+
+  private readonly flowSimulator = new MockFlowSimulator({
+    emit: (ev) => this.inbound$.next(ev),
+    getActiveCoord: () => this.activeCoord(),
+    getSupportsChallenge: () => this.workspaceState.supportsChallenge?.() ?? true,
+    upsertSubgraphEvent: (graphId, evJson) => this.appendSubgraphEvent(graphId, evJson),
     appendCompletedMainEvent: (evJson) => this.allEvents.push(evJson),
     awaitClientAction: <T>(actionCase: string) => this.awaitClientAction<T>(actionCase),
     nowIso: () => this.nowIso(),
@@ -106,7 +118,7 @@ export class MockTransportService {
   public connect(_url: string): Observable<WSEvent> {
     this.logger.info(
       'MockTransport',
-      '🔌 Connected. Send "/debug [name]" or "/guided" to trigger a scenario.'
+      '🔌 Connected. Send "/fanout", "/guided", or "/debug [name]" to trigger interactive flows.'
     );
     setTimeout(
       () => this.handleLoadHistory({ limit: this.uiSettings.pagination().size, cursor: '' }),
@@ -170,6 +182,10 @@ export class MockTransportService {
             'guided/epic_0017',
             mockGraph.epics
           );
+        } else if (scenarioName === 'blueprint' || scenarioName === 'fanout') {
+          void this.flowSimulator.playInteractiveFanOut(
+            'Explore 2 competing approaches for extracting ProjectionEngine'
+          );
         } else {
           void this.playScenario(scenarioName);
         }
@@ -193,6 +209,18 @@ export class MockTransportService {
           'guided/epic_0017',
           mockGraph.epics
         );
+        return;
+      }
+
+      if (
+        text.startsWith('/fanout') ||
+        text.startsWith('/flow') ||
+        submitVal.flowOverride === EscalationFlow.FANOUT
+      ) {
+        const cleanPrompt =
+          text.replace(/^\/(fanout|flow)\s*/i, '') ||
+          'Explore 2 competing approaches for extracting ProjectionEngine';
+        void this.flowSimulator.playInteractiveFanOut(cleanPrompt);
         return;
       }
 

@@ -1,3 +1,5 @@
+import { ChallengeRetention } from '../gates/gates.models';
+
 export type GraphEventType =
   | 'prompt'
   | 'model'
@@ -115,6 +117,37 @@ export interface EpicFinalResolutionPrompt {
   totalPackages: number;
   summary: string;
   canChallenge?: boolean;
+}
+
+export type PlannedFlowStageKind =
+  | 'branch'
+  | 'fan_in'
+  | 'synthesis'
+  | 'adversarial_audit'
+  | 'merge';
+
+export type FlowFanInPreset = 'ask_at_gate' | 'manual' | 'review' | 'refine';
+export type FlowChallengePreset = 'off' | 'on_demand' | 'auto';
+
+export interface FlowStagePlanConfig {
+  fanInPreset: FlowFanInPreset;
+  autoAccept: boolean;
+  challengePreset: FlowChallengePreset;
+  challengeRetention: ChallengeRetention | '';
+  retainedFilePaths: string[];
+  branchInstructions: Record<string, string>;
+}
+
+export interface PlannedFlowStageNode {
+  id: string;
+  kind: PlannedFlowStageKind;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  agentId?: string;
+  instruction?: string;
+  fileCount?: number;
+  tokenCount?: number;
 }
 
 export interface WorkPackage {

@@ -45,15 +45,16 @@ describe('GateActionPanelComponent', () => {
     expect(spy).toHaveBeenCalledWith(true);
   });
 
-  it('renders strategy prompt with verification warning and emits strategySelected', () => {
+  it('renders strategy prompt with verification warning and canChallenge and emits strategySelected', () => {
     const spy = vi.spyOn(component.strategySelected, 'emit');
     componentRef.setInput('pendingStrategy', true);
+    componentRef.setInput('canChallenge', true);
     componentRef.setInput('hasVerificationFailure', true);
     fixture.detectChanges();
 
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
-      'Sub-agent verification failed'
-    );
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Sub-agent verification failed');
+    expect(text).toContain('Adversarial Audit');
 
     const manualBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')

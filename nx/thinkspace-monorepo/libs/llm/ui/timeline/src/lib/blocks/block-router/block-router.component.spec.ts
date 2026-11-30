@@ -2,8 +2,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef, signal, WritableSignal } from '@angular/core';
 import { BlockRouterComponent } from './block-router.component';
 import { TimelineFacade } from '../../timeline.facade';
-import { PlanReviewRequest } from '@org/llm-core-facade';
-import { ChatItem, FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
+import { ContextStage, PlanReviewRequest, PreviewContext } from '@org/llm-core-facade';
+import { ChatConnectionService, ChatItem, FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -16,11 +16,12 @@ interface MockTimelineFacade {
   hoveredTag: WritableSignal<string | null>;
   selectedTag: WritableSignal<string | null>;
   setHoveredTag: Mock<(tag: string | null) => void>;
-  toggleSelectedTag: Mock<(tag: string) => void>;
+  toggleSelectedTag: Mock<(tag: string | null) => void>;
   inspectFlow: Mock<(item: FlowExecutionChatItem) => void>;
   viewGraph: Mock<(flowId: string) => void>;
   flowStates: WritableSignal<Map<string, FlowState>>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
+  pendingContextReview: WritableSignal<PreviewContext | null>;
   isDebugMode: WritableSignal<boolean>;
   isEditMode: WritableSignal<boolean>;
   getFileContent: Mock<(path: string, ref: string) => Promise<string>>;
@@ -31,8 +32,10 @@ describe('BlockRouterComponent', () => {
   let fixture: ComponentFixture<BlockRouterComponent>;
   let componentRef: ComponentRef<BlockRouterComponent>;
   let mockFacade: MockTimelineFacade;
+  let submitContextApprovalSpy: Mock;
 
   beforeEach(async () => {
+    submitContextApprovalSpy = vi.fn();
     mockFacade = {
       isItemDimmed: vi.fn(() => false),
       isItemCollapsed: vi.fn(() => false),
@@ -44,6 +47,7 @@ describe('BlockRouterComponent', () => {
       viewGraph: vi.fn(),
       flowStates: signal(new Map<string, FlowState>()),
       pendingPlanReview: signal(null),
+      pendingContextReview: signal(null),
       isDebugMode: signal(false),
       isEditMode: signal(false),
       getFileContent: vi.fn().mockResolvedValue(''),
@@ -53,6 +57,13 @@ describe('BlockRouterComponent', () => {
       imports: [BlockRouterComponent],
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
+        {
+          provide: ChatConnectionService,
+          useValue: {
+            submitContextApproval: submitContextApprovalSpy,
+            submitPlanReviewDecision: vi.fn(),
+          },
+        },
         provideHttpClient(),
         provideHttpClientTesting(),
       ],
@@ -126,7 +137,18 @@ describe('BlockRouterComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-file-delta-block')).toBeTruthy();
   });
 
-  it('should route to the flow execution card component', async () => {
+  it('should route to the flow execution card and forward worker blueprint quick-launch', async () => {
+    mockFacade.pendingContextReview.set({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Rules',
+      longTermMemory: [],
+      recentHistory: ['[agent-1] Do A'],
+      fileContexts: [{ path: 'src/a.go', level: 'injected', tokenCount: 100 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+
     componentRef.setInput('chatItem', {
       id: '5',
       type: 'flow_execution',
@@ -136,7 +158,7 @@ describe('BlockRouterComponent', () => {
       status: 'RUNNING',
       error: '',
       agents: [],
-      content: 'Running agent tests',
+      content: 'Awaiting blueprint & context review...',
       timestamp: Temporal.Now.instant(),
       tombstoned: false,
     } as ChatItem);
@@ -144,6 +166,15 @@ describe('BlockRouterComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('llm-chat-flow-card')).toBeTruthy();
+    const card = fixture.nativeElement.querySelector('llm-chat-flow-card') as HTMLElement;
+    expect(card).toBeTruthy();
+    expect(card.textContent).toContain('Edit Graph & Context');
+
+    const launchBtn = Array.from(card.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Launch')
+    ) as HTMLButtonElement;
+    launchBtn.click();
+
+    expect(submitContextApprovalSpy).toHaveBeenCalledWith(true, ['src/a.go'], [0]);
   });
 });

@@ -1,0 +1,278 @@
+@let item = flowItem();
+@let cfg = config();
+@let preview = workerPreview();
+@let badge = statusBadge();
+
+<section class="shrink-0 bg-white border-b border-gray-200 flex flex-col font-sans">
+  <!-- Collapsible Overview Header (Matches Epic Overview & Rules) -->
+  <header class="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+    <button
+      type="button"
+      (click)="collapseToggled.emit()"
+      [attr.aria-expanded]="!collapsed()"
+      aria-label="Toggle flow overview"
+      class="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer group">
+      <span class="text-xs text-gray-500 group-hover:text-gray-900 w-3.5 inline-flex justify-center">
+        {{ collapsed() ? '▸' : '▾' }}
+      </span>
+      <span class="text-xs font-bold text-gray-800 truncate">
+        Flow Overview & Pipeline
+      </span>
+      <span
+        class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
+        [ngClass]="badge.classes">
+        {{ badge.label }}
+      </span>
+    </button>
+
+    <button
+      type="button"
+      (click)="collapseToggled.emit()"
+      [attr.aria-label]="collapsed() ? 'Expand flow overview' : 'Collapse flow overview'"
+      class="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 text-xs cursor-pointer">
+      {{ collapsed() ? '+' : '−' }}
+    </button>
+  </header>
+
+  @if (!collapsed()) {
+    <div class="p-3.5 flex flex-col gap-3 bg-gray-50/40">
+
+      <!-- 1. Objective, Status & Root Architect Context Link -->
+      <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+          Objective
+        </span>
+        <div class="p-2 rounded bg-gray-50 border border-gray-100 text-xs font-semibold text-gray-900 leading-relaxed whitespace-pre-wrap">
+          {{ item?.task || flowId() }}
+        </div>
+
+        @if (item?.content) {
+          <p class="m-0 text-[11px] text-gray-600 leading-snug">
+            {{ item?.content }}
+          </p>
+        }
+
+        @if (item?.error) {
+          <pre class="m-0 p-2 rounded bg-gray-900 text-amber-200 text-[10px] font-mono overflow-x-auto whitespace-pre-wrap">{{ item?.error }}</pre>
+        }
+
+        @if (rootNode(); as root) {
+          <button
+            type="button"
+            (click)="rootNodeSelected.emit(root)"
+            class="mt-1 px-2.5 py-1.5 rounded-md bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-left flex items-center justify-between gap-2 text-xs font-semibold text-indigo-900 cursor-pointer transition-colors">
+            <span class="truncate">
+              {{ rootHasRecipe() ? '🧠 Inspect Architect Context Recipe' : '🏛️ Inspect Architect Proposal' }}
+            </span>
+            <span class="text-[10px] font-mono text-indigo-700 shrink-0">→</span>
+          </button>
+        }
+      </div>
+
+      <!-- 2. Shared Worker Context & Workbench Files (Pre-Flight Glass-Box) -->
+      @if (preview) {
+        <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              📦 Shared Worker Context ({{ injectedFiles().length }})
+            </span>
+            <span class="text-[10px] font-mono font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
+              ~{{ retainedTokens() }}t
+            </span>
+          </div>
+
+          @if (injectedFiles().length > 0) {
+            <div class="flex flex-col gap-1">
+              @for (file of injectedFiles(); track file.path) {
+                @let retained = isFileRetained(file.path);
+                <div
+                  class="px-2 py-1.5 rounded border flex items-center justify-between gap-2 transition-opacity"
+                  [ngClass]="retained ? 'bg-gray-50 border-gray-200' : 'bg-gray-50/50 border-gray-200 opacity-45'">
+                  <div class="flex items-center gap-2 min-w-0">
+                    @if (editable()) {
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 cursor-pointer shrink-0"
+                        [checked]="retained"
+                        (change)="toggleFile(file.path)" />
+                    }
+                    <button
+                      type="button"
+                      (click)="previewFile(file.path)"
+                      class="font-mono text-[11px] text-left text-blue-700 hover:underline truncate bg-transparent border-0 p-0 cursor-pointer">
+                      {{ file.path }}
+                    </button>
+                  </div>
+                  <span class="text-[10px] font-mono text-gray-500 shrink-0">~{{ file.tokenCount }}t</span>
+                </div>
+              }
+            </div>
+          }
+
+          @if (preview.longTermMemory.length > 0) {
+            <details class="rounded border border-gray-200 bg-gray-50/70 p-2">
+              <summary class="cursor-pointer text-[10px] font-bold uppercase tracking-wider text-orange-800">
+                Grounding Digest ({{ preview.longTermMemory.length }})
+              </summary>
+              <div class="mt-1.5 flex flex-col gap-1 text-[11px] text-gray-800 whitespace-pre-wrap">
+                @for (digest of preview.longTermMemory; track $index) {
+                  <div class="p-1.5 bg-white rounded border border-gray-200">{{ digest }}</div>
+                }
+              </div>
+            </details>
+          }
+        </div>
+      }
+
+      <!-- 3. Competing Branches Roster (Click to Focus Camera & Branch Inspector) -->
+      @if (branches().length > 0) {
+        <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+            Branches ({{ branches().length }})
+          </span>
+          <div class="flex flex-col gap-1.5">
+            @for (b of branches(); track b.agentId) {
+              <button
+                type="button"
+                (click)="branchSelected.emit(b.agentId)"
+                class="p-2 rounded-md bg-gray-50 hover:bg-indigo-50/70 border border-gray-200 hover:border-indigo-300 text-left flex flex-col gap-1 cursor-pointer transition-colors">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[11px] font-bold text-indigo-800 truncate">
+                    🤖 {{ b.agentId }}
+                  </span>
+                  <span
+                    class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
+                    [ngClass]="getBranchBadgeClass(b.status)">
+                    {{ b.status }}
+                  </span>
+                </div>
+                <span class="text-[11px] text-gray-600 line-clamp-2 leading-snug">
+                  {{ b.instruction }}
+                </span>
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- 4. Downstream Pipeline & Gate Presets -->
+      @if (!isTerminal()) {
+        <div class="bg-white border border-gray-200 rounded-lg p-3 shadow-2xs flex flex-col gap-2.5">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+            Downstream Gate Presets
+          </span>
+
+          <!-- Fan-In Strategy -->
+          <div class="flex flex-col gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+              💎 Fan-In Strategy
+            </span>
+            <div class="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                (click)="setFanInPreset('ask_at_gate')"
+                class="px-2 py-1.5 rounded text-[11px] border cursor-pointer transition-colors text-left truncate"
+                [ngClass]="cfg.fanInPreset === 'ask_at_gate'
+                  ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                ⏸️ Ask at Gate
+              </button>
+              <button
+                type="button"
+                (click)="setFanInPreset('refine')"
+                class="px-2 py-1.5 rounded text-[11px] border cursor-pointer transition-colors text-left truncate"
+                [ngClass]="cfg.fanInPreset === 'refine'
+                  ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                ✨ Auto-Refine
+              </button>
+              <button
+                type="button"
+                (click)="setFanInPreset('review')"
+                class="px-2 py-1.5 rounded text-[11px] border cursor-pointer transition-colors text-left truncate"
+                [ngClass]="cfg.fanInPreset === 'review'
+                  ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                💬 Assisted
+              </button>
+              <button
+                type="button"
+                (click)="setFanInPreset('manual')"
+                class="px-2 py-1.5 rounded text-[11px] border cursor-pointer transition-colors text-left truncate"
+                [ngClass]="cfg.fanInPreset === 'manual'
+                  ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                🔍 Manual
+              </button>
+            </div>
+          </div>
+
+          <!-- ThinkState-Neutral Adversarial Audit -->
+          @if (supportsChallenge()) {
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-gray-100">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                🛡️ Adversarial Audit
+              </span>
+              <div class="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  (click)="setChallengePreset('on_demand')"
+                  class="px-2 py-1 rounded text-[10px] border cursor-pointer transition-colors text-center font-semibold"
+                  [ngClass]="cfg.challengePreset === 'on_demand'
+                    ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  On-Demand
+                </button>
+                <button
+                  type="button"
+                  (click)="setChallengePreset('auto')"
+                  class="px-2 py-1 rounded text-[10px] border cursor-pointer transition-colors text-center font-semibold"
+                  [ngClass]="cfg.challengePreset === 'auto'
+                    ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  Auto-Run
+                </button>
+                <button
+                  type="button"
+                  (click)="setChallengePreset('off')"
+                  class="px-2 py-1 rounded text-[10px] border cursor-pointer transition-colors text-center font-semibold"
+                  [ngClass]="cfg.challengePreset === 'off'
+                    ? 'bg-gray-800 border-gray-800 text-white font-bold'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  Skip
+                </button>
+              </div>
+
+              @if (cfg.challengePreset !== 'off') {
+                <select
+                  aria-label="Overview adversarial retention"
+                  [value]="cfg.challengeRetention"
+                  (change)="onRetentionChange($event)"
+                  class="px-2 py-1 text-[11px] bg-gray-50 border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                  <option value="">Default retention</option>
+                  <option value="ephemeral">Probe & strip</option>
+                  <option value="keep_on_fix">Keep if bug found</option>
+                  <option value="keep_always">Always retain suite</option>
+                </select>
+              }
+            </div>
+          }
+
+          <!-- Final Merge Toggle -->
+          <label class="flex items-center gap-2 pt-2 border-t border-gray-100 text-xs font-semibold text-gray-800 cursor-pointer">
+            <input
+              type="checkbox"
+              class="accent-indigo-600"
+              [checked]="cfg.autoAccept"
+              (change)="toggleAutoAccept()" />
+            <span>🏁 Auto-accept verified synthesis</span>
+          </label>
+        </div>
+      }
+
+      <div class="px-1 text-[11px] text-gray-500 italic">
+        Click any node on the diamond or branch above to inspect its full prompt, context recipe, or file diffs.
+      </div>
+    </div>
+  }
+</section>

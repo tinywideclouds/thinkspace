@@ -46,7 +46,7 @@ describe('WorkPackageInspectorComponent', () => {
   });
 
   it('emits updated WorkPackage on edits and supports collapsing both the main header and sub-sections', () => {
-    componentRef.setInput('pkg', wp2);
+    componentRef.setInput('item', wp2);
     componentRef.setInput('allPackages', [wp1, wp2]);
     componentRef.setInput('editable', true);
     fixture.detectChanges();
@@ -63,13 +63,11 @@ describe('WorkPackageInspectorComponent', () => {
     component.toggleDependency('wp-1');
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'wp-2', dependsOn: [] }));
 
-    // Toggle an internal section card
     component.toggleSection('instruction');
     fixture.detectChanges();
     expect(component.isSectionCollapsed('instruction')).toBe(true);
     expect(fixture.nativeElement.querySelector('#wpInstructionInput')).toBeNull();
 
-    // Header collapse icon emits collapseToggled
     const headerCollapseBtn = fixture.nativeElement.querySelector(
       'button[aria-label="Collapse package inspector"]'
     ) as HTMLButtonElement;
@@ -78,7 +76,7 @@ describe('WorkPackageInspectorComponent', () => {
   });
 
   it('renders operational status, wave_reviewer guidance, drill-down button, and file inspection in read-only mode', () => {
-    componentRef.setInput('pkg', wp2);
+    componentRef.setInput('item', wp2);
     componentRef.setInput('editable', false);
     componentRef.setInput('canOpenExecutionTrace', true);
     fixture.detectChanges();

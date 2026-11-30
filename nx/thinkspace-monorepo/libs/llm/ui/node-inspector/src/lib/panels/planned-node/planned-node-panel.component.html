@@ -1,0 +1,284 @@
+@let it = item();
+@let cfg = config();
+@let preview = workerPreview();
+
+<div class="flex flex-col gap-3 font-sans">
+  @switch (it.kind) {
+    <!-- 1. PLANNED COMPETING BRANCH HEAD (Context Bundle + Instruction + File Toggles) -->
+    @case ('branch') {
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-800 m-0">
+            Branch Task ({{ it.agentId || it.title }})
+          </h3>
+          <span class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+            {{ editable() ? 'Editable Pre-Flight' : 'Planned' }}
+          </span>
+        </div>
+
+        @if (editable() && it.agentId) {
+          <textarea
+            rows="5"
+            aria-label="Branch instruction"
+            [value]="effectiveBranchInstruction()"
+            (input)="onBranchInstructionInput($event)"
+            class="w-full p-2.5 text-xs leading-relaxed font-mono text-gray-900 bg-gray-50 border border-indigo-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">
+          </textarea>
+        } @else {
+          <div class="p-2.5 rounded-md bg-gray-50 border border-gray-200 text-xs text-gray-800 font-mono whitespace-pre-wrap leading-relaxed">
+            {{ effectiveBranchInstruction() || it.subtitle }}
+          </div>
+        }
+      </section>
+
+      <!-- Pre-Flight Worker Context Glass-Box -->
+      @if (preview) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700 m-0">
+              📦 Injected Workbench Files ({{ injectedFiles().length }})
+            </h3>
+            <span class="text-[11px] font-mono font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
+              ~{{ retainedTokens() }} tokens
+            </span>
+          </div>
+
+          @if (injectedFiles().length === 0) {
+            <div class="text-xs text-gray-400 italic">
+              No existing files injected into this worker bundle.
+            </div>
+          } @else {
+            <div class="flex flex-col gap-1.5">
+              @for (file of injectedFiles(); track file.path) {
+                @let retained = isFileRetained(file.path);
+                <div
+                  class="px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 transition-opacity"
+                  [ngClass]="retained ? 'bg-gray-50 border-gray-200' : 'bg-gray-50/50 border-gray-200 opacity-45'">
+                  <div class="flex items-center gap-2 min-w-0">
+                    @if (editable()) {
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 cursor-pointer shrink-0"
+                        [attr.aria-label]="'Retain ' + file.path"
+                        [checked]="retained"
+                        (change)="toggleFile(file.path)" />
+                    }
+                    <button
+                      type="button"
+                      (click)="previewFile(file.path)"
+                      class="font-mono text-xs text-left text-blue-700 hover:underline truncate bg-transparent border-0 p-0 cursor-pointer"
+                      [title]="'Inspect ' + file.path">
+                      {{ file.path }}
+                    </button>
+                  </div>
+                  <span class="text-[11px] font-mono text-gray-500 shrink-0">
+                    ~{{ file.tokenCount }}t
+                  </span>
+                </div>
+              }
+            </div>
+          }
+
+          @if (preview.longTermMemory.length > 0) {
+            <details class="rounded-md border border-gray-200 bg-gray-50/70 p-2.5">
+              <summary class="cursor-pointer text-[11px] font-bold uppercase tracking-wider text-orange-800">
+                Grounding Context Digest ({{ preview.longTermMemory.length }})
+              </summary>
+              <div class="mt-2 flex flex-col gap-1.5 text-xs text-gray-800 whitespace-pre-wrap">
+                @for (digest of preview.longTermMemory; track $index) {
+                  <div class="p-2 bg-white rounded border border-gray-200">{{ digest }}</div>
+                }
+              </div>
+            </details>
+          }
+
+          @if (preview.managerSystemPrompt) {
+            <details class="rounded-md border border-gray-200 bg-gray-50/70 p-2.5">
+              <summary class="cursor-pointer text-[11px] font-bold uppercase tracking-wider text-gray-700">
+                Worker Persona & Patcher Schema
+              </summary>
+              <pre class="mt-2 mb-0 p-2 bg-white rounded border border-gray-200 text-[11px] text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto">{{ preview.managerSystemPrompt }}</pre>
+            </details>
+          }
+
+          @if (mapbookFiles().length > 0) {
+            <details class="rounded-md border border-gray-200 bg-gray-50/70 p-2.5">
+              <summary class="cursor-pointer text-[11px] font-bold uppercase tracking-wider text-gray-700">
+                Workspace Mapbook ({{ mapbookFiles().length }})
+              </summary>
+              <div class="mt-2 flex flex-col gap-1">
+                @for (mf of mapbookFiles(); track mf.path) {
+                  <div class="px-2 py-1 rounded bg-white border border-gray-200 flex items-center justify-between text-[11px] font-mono">
+                    <span class="text-gray-700 truncate">{{ mf.path }}</span>
+                    <span class="text-[9px] font-sans font-bold uppercase text-blue-700">{{ mf.level }}</span>
+                  </div>
+                }
+              </div>
+            </details>
+          }
+        </section>
+      }
+    }
+
+    <!-- 2. PLANNED FAN-IN STRATEGY STAGE -->
+    @case ('fan_in') {
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700 m-0">
+            💎 Fan-In Strategy Preset
+          </h3>
+          <p class="text-[11px] text-gray-500 mt-1 mb-0 leading-snug">
+            Choose whether this flow pauses at the Fan-In gate after sub-agents finish, or automatically advances into your preferred strategy.
+          </p>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <button
+            type="button"
+            (click)="setFanInPreset('ask_at_gate')"
+            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
+            [ngClass]="cfg.fanInPreset === 'ask_at_gate'
+              ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+            ⏸️ Pause & Ask at Gate (Default)
+          </button>
+
+          <button
+            type="button"
+            (click)="setFanInPreset('refine')"
+            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
+            [ngClass]="cfg.fanInPreset === 'refine'
+              ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+            ✨ Auto-Refine (Synthesize Best Candidate)
+          </button>
+
+          <button
+            type="button"
+            (click)="setFanInPreset('review')"
+            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
+            [ngClass]="cfg.fanInPreset === 'review'
+              ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+            💬 Assisted Review (Architect Comparison)
+          </button>
+
+          <button
+            type="button"
+            (click)="setFanInPreset('manual')"
+            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
+            [ngClass]="cfg.fanInPreset === 'manual'
+              ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+            🔍 Manual Candidate Roster Review
+          </button>
+        </div>
+      </section>
+    }
+
+    <!-- 3. PLANNED SYNTHESIS STAGE -->
+    @case ('synthesis') {
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-800 m-0">
+          ✨ Synthesis Stage
+        </h3>
+        <p class="text-xs text-gray-700 m-0 leading-relaxed">
+          Adopts clean, verified files verbatim via zero-token <code class="font-mono text-[11px]">adopt_files</code> and applies surgical patches only where candidates diverge or need defect fixes.
+        </p>
+      </section>
+    }
+
+    <!-- 4. PLANNED ADVERSARIAL BLACK-BOX AUDIT STAGE -->
+    @case ('adversarial_audit') {
+      @if (supportsChallenge()) {
+        <section class="bg-white border border-indigo-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-900 m-0">
+              🛡️ Adversarial Black-Box Audit
+            </h3>
+            <p class="text-[11px] text-gray-600 mt-1 mb-0 leading-snug">
+              Blindfolds the challenger model to implementation bodies so it probes exported contracts, boundary inputs, and concurrency races under <code class="font-mono text-[10px]">-race</code>.
+            </p>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Trigger for This Flow
+            </span>
+            <button
+              type="button"
+              (click)="setChallengePreset('on_demand')"
+              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
+              [ngClass]="cfg.challengePreset === 'on_demand'
+                ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              🔘 On-Demand at Gate
+            </button>
+            <button
+              type="button"
+              (click)="setChallengePreset('auto')"
+              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
+              [ngClass]="cfg.challengePreset === 'auto'
+                ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              ⚡ Auto-Run Before Final Review
+            </button>
+            <button
+              type="button"
+              (click)="setChallengePreset('off')"
+              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
+              [ngClass]="cfg.challengePreset === 'off'
+                ? 'bg-gray-800 border-gray-800 text-white font-bold'
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              ⏭️ Skip for This Flow
+            </button>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="flowStageRetentionSelect" class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Test Suite Retention
+            </label>
+            <select
+              id="flowStageRetentionSelect"
+              [value]="cfg.challengeRetention"
+              (change)="onRetentionChange($event)"
+              class="px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="">Space / ThinkState Default</option>
+              <option value="ephemeral">Probe & Strip (Fold fixes into local *_test.go)</option>
+              <option value="keep_on_fix">Keep Suite Only When Real Bugs Found</option>
+              <option value="keep_always">Always Retain Adversarial Suite</option>
+            </select>
+          </div>
+        </section>
+      }
+    }
+
+    <!-- 5. PLANNED FINAL MERGE RESOLUTION STAGE -->
+    @case ('merge') {
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700 m-0">
+            🏁 Final Merge Policy
+          </h3>
+          <p class="text-[11px] text-gray-500 mt-1 mb-0 leading-snug">
+            Controls whether a verified synthesis candidate merges automatically onto <code class="font-mono text-[10px]">{{ baseRef() }}</code> or waits at the candidate roster gate.
+          </p>
+        </div>
+
+        <label class="flex items-start gap-2.5 p-2.5 rounded-md bg-gray-50 border border-gray-200 cursor-pointer">
+          <input
+            type="checkbox"
+            class="mt-0.5 accent-indigo-600"
+            [checked]="cfg.autoAccept"
+            (change)="toggleAutoAccept()" />
+          <div class="flex flex-col">
+            <span class="text-xs font-bold text-gray-800">Auto-Accept Verified Synthesis</span>
+            <span class="text-[11px] text-gray-500 leading-snug">
+              When Auto-Refine passes build & test verification, merge onto {{ baseRef() }} without a second approval prompt.
+            </span>
+          </div>
+        </label>
+      </section>
+    }
+  }
+</div>

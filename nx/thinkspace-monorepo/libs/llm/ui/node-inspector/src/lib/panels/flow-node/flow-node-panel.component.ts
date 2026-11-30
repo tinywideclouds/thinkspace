@@ -8,6 +8,7 @@ import {
   summarizeTraceOrInstruction,
 } from '@org/llm-core-facade';
 import { FlowExecutionChatItem } from '@org/llm-state-chat';
+import { InspectorNodePanel } from '../../node-inspector.models';
 
 @Component({
   selector: 'llm-flow-node-panel',
@@ -15,11 +16,11 @@ import { FlowExecutionChatItem } from '@org/llm-state-chat';
   imports: [CommonModule],
   templateUrl: './flow-node-panel.component.html',
 })
-export class FlowNodePanelComponent {
-  public item = input.required<FlowExecutionChatItem>();
-  public selectedAgentId = input<string | null>(null);
+export class FlowNodePanelComponent implements InspectorNodePanel<FlowExecutionChatItem> {
+  public readonly item = input.required<FlowExecutionChatItem>();
+  public readonly selectedAgentId = input<string | null>(null);
 
-  public agentSelected = output<string>();
+  public readonly agentSelected = output<string>();
 
   public activeAgent = computed<AgentRecord | null>(() => {
     const agents = this.item().agents || [];

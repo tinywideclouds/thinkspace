@@ -92,18 +92,17 @@ describe('EpicGraphManagerComponent', () => {
     vi.useRealTimers();
   });
 
-  it('starts on Epic Overview with Goal & Invariants locked until Edit is clicked, and navigates Epic -> Phase -> Package -> Epic cleanly', () => {
+  it('starts on Overview with Goal & Invariants locked, steps into Phase 1 from the always-visible Phase Navigator, and returns via Overview', () => {
     componentRef.setInput('plan', samplePlan);
     componentRef.setInput('editable', true);
     fixture.detectChanges();
 
-    // Opens at Epic root scope with Goal and Invariants locked
+    expect(component.isOverviewActive()).toBe(true);
     expect(component.sidebarFocus()).toBe('epic');
     expect(component.selectedPackage()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Overview');
+    expect(fixture.nativeElement.textContent).toContain('Phases (2)');
     expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeNull();
-    expect(
-      fixture.nativeElement.querySelector('textarea[aria-label="Architectural invariants input"]')
-    ).toBeNull();
 
     // Unlock Goal via Edit icon
     const editGoalBtn = fixture.nativeElement.querySelector(
@@ -114,19 +113,25 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.isGoalEditing()).toBe(true);
     expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeTruthy();
 
-    // Navigate to Phase Options -> Package Options -> back to Epic via Fit All
-    component.onPhaseHeaderClicked(1);
+    // Step directly from Overview into Phase 1 using the Phase Navigator (▶)
+    expect(component.canStepNextWave()).toBe(true);
+    component.stepFocusedWave(1);
     fixture.detectChanges();
+    expect(component.focusedWaveIndex()).toBe(0);
     expect(component.sidebarFocus()).toBe('phase');
 
+    // Select package -> sidebar switches to Package options while keeping Phase 2 context in breadcrumb
     component.onSelectPackage(samplePlan.packages[1]);
     component.onPackageUpdated({ ...samplePlan.packages[1], agentCount: 1 });
     fixture.detectChanges();
     expect(component.sidebarFocus()).toBe('package');
+    expect(component.focusedWaveIndex()).toBe(1);
     expect(component.isModified()).toBe(true);
 
-    component.fitAllWaves();
+    // Semantic Overview button resets both camera focus and sidebar back to Overview
+    component.selectOverview();
     fixture.detectChanges();
+    expect(component.isOverviewActive()).toBe(true);
     expect(component.sidebarFocus()).toBe('epic');
     expect(component.selectedPackage()).toBeNull();
 
@@ -147,7 +152,7 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.cameraMode()).toBe('auto');
   });
 
-  it('docks EpicProgressMonitor in the left sidebar by default, supports collapsing, and undocks/docks cleanly', () => {
+  it('docks EpicProgressMonitor in the left sidebar by default, supports collapsing, and re-opens sidebar when Overview is clicked', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -169,16 +174,21 @@ describe('EpicGraphManagerComponent', () => {
     fixture.detectChanges();
     expect(component.isMonitorCollapsed()).toBe(true);
 
-    // Undock monitor when no package/phase is selected -> left <aside> closes for full-bleed canvas
+    // Undock monitor -> left <aside> closes for full-bleed canvas
     component.toggleMonitorDock();
     fixture.detectChanges();
     expect(component.isMonitorDocked()).toBe(false);
     expect(component.hasLeftSidebar()).toBe(false);
     expect(fixture.nativeElement.querySelector('aside')).toBeNull();
-    expect(fixture.nativeElement.querySelector('llm-epic-progress-monitor')).toBeTruthy();
+
+    // Clicking semantic Overview explicitly opens the Epic Overview sidebar even while monitor is undocked
+    component.selectOverview();
+    fixture.detectChanges();
+    expect(component.hasLeftSidebar()).toBe(true);
+    expect(fixture.nativeElement.querySelector('aside llm-epic-overview-panel')).toBeTruthy();
   });
 
-  it('starts zoomed out when opened mid-execution, animates onto active phase, and supports ◀ / ▶ stepping in the top bar', () => {
+  it('starts zoomed out when opened mid-execution, animates both camera and sidebar onto active phase, and supports ◀ / ▶ stepping', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -206,6 +216,7 @@ describe('EpicGraphManagerComponent', () => {
     vi.advanceTimersByTime(400);
     fixture.detectChanges();
     expect(component.focusedWaveIndex()).toBe(1);
+    expect(component.sidebarFocus()).toBe('phase');
 
     expect(component.canStepPrevWave()).toBe(true);
     expect(component.canStepNextWave()).toBe(false);
@@ -216,7 +227,7 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.sidebarFocus()).toBe('phase');
     expect(component.cameraMode()).toBe('manual');
 
-    component.fitAllWaves();
+    component.selectOverview();
     expect(component.focusedWaveIndex()).toBeNull();
     expect(component.sidebarFocus()).toBe('epic');
   });

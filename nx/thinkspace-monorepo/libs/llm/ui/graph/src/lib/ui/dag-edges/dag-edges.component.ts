@@ -12,12 +12,13 @@ import { DagEdge } from '../../math/dag-layout';
   template: `
     <svg class="w-full h-full overflow-visible">
       @for (edge of edges(); track edge.id) {
+        @let isDashed = edge.dashed ?? dashed();
         <path
           [attr.d]="edge.pathData"
           fill="none"
-          [attr.stroke]="edgeStroke()"
+          [attr.stroke]="isDashed ? dashedEdgeStroke() : edgeStroke()"
           [attr.stroke-width]="edgeStrokeWidth()"
-          [attr.stroke-dasharray]="dashed() ? '6 4' : null" />
+          [attr.stroke-dasharray]="isDashed ? '6 4' : null" />
       }
     </svg>
   `,
@@ -26,5 +27,6 @@ export class DagEdgesComponent {
   public edges = input.required<DagEdge[]>();
   public dashed = input<boolean>(false);
   public edgeStroke = input<string>('#cbd5e1');
+  public dashedEdgeStroke = input<string>('#94a3b8');
   public edgeStrokeWidth = input<number>(2);
 }

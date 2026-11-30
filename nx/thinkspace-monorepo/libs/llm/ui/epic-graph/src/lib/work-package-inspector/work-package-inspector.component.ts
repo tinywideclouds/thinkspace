@@ -2,7 +2,12 @@ import { Component, computed, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FanInMode, WorkPackage } from '@org/llm-core-facade';
 import { InspectedFileChange } from '@org/llm-state-chat';
-import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
+import {
+  CollapsibleScopePanel,
+  FileInspectablePanel,
+  InspectorNodePanel,
+  NodeInspectorFileRequest,
+} from '@org/llm-ui-node-inspector';
 import { cloneWorkPackage } from '../epic-plan.helpers';
 
 export type InspectorSectionKey =
@@ -23,40 +28,45 @@ export type InspectorSectionKey =
     class: 'block w-full',
   },
 })
-export class WorkPackageInspectorComponent {
-  public pkg = input.required<WorkPackage>();
-  public allPackages = input<WorkPackage[]>([]);
-  public editable = input<boolean>(false);
-  public collapsed = input<boolean>(false);
-  public defaultFanInMode = input<FanInMode>('timeline_review');
-  public candidateChanges = input<InspectedFileChange[]>([]);
-  public activeFilePath = input<string | null>(null);
-  public canOpenExecutionTrace = input<boolean>(false);
+export class WorkPackageInspectorComponent
+  implements
+    InspectorNodePanel<WorkPackage>,
+    CollapsibleScopePanel,
+    FileInspectablePanel
+{
+  public readonly item = input.required<WorkPackage>();
+  public readonly allPackages = input<WorkPackage[]>([]);
+  public readonly editable = input<boolean>(false);
+  public readonly collapsed = input<boolean>(false);
+  public readonly defaultFanInMode = input<FanInMode>('timeline_review');
+  public readonly candidateChanges = input<InspectedFileChange[]>([]);
+  public readonly activeFilePath = input<string | null>(null);
+  public readonly canOpenExecutionTrace = input<boolean>(false);
 
-  public packageUpdated = output<WorkPackage>();
-  public requestFileInspect = output<NodeInspectorFileRequest>();
-  public openExecutionTrace = output<string>();
-  public openSubGraph = output<WorkPackage>();
-  public collapseToggled = output<void>();
-  public closed = output<void>();
+  public readonly packageUpdated = output<WorkPackage>();
+  public readonly requestFileInspect = output<NodeInspectorFileRequest>();
+  public readonly openExecutionTrace = output<string>();
+  public readonly openSubGraph = output<WorkPackage>();
+  public readonly collapseToggled = output<void>();
+  public readonly closed = output<void>();
 
   public collapsedSections = signal<Set<InspectorSectionKey>>(new Set());
 
   public availableDependencies = computed<WorkPackage[]>(() => {
-    const currentId = this.pkg().id;
+    const currentId = this.item().id;
     return this.allPackages().filter((p) => p.id !== currentId);
   });
 
   public targetFilesText = computed<string>(() => {
-    return (this.pkg().targetFiles ?? []).join('\n');
+    return (this.item().targetFiles ?? []).join('\n');
   });
 
   public effectiveFanInMode = computed<FanInMode>(() => {
-    return this.pkg().fanInMode ?? this.defaultFanInMode();
+    return this.item().fanInMode ?? this.defaultFanInMode();
   });
 
   public hasSubGraph = computed<boolean>(() => {
-    const cur = this.pkg();
+    const cur = this.item();
     return Boolean(cur.subFlowId) || cur.agentCount > 1;
   });
 
@@ -77,38 +87,38 @@ export class WorkPackageInspectorComponent {
   }
 
   public hasDependency(depId: string): boolean {
-    return (this.pkg().dependsOn ?? []).includes(depId);
+    return (this.item().dependsOn ?? []).includes(depId);
   }
 
   public onTitleInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.title = value;
     this.packageUpdated.emit(next);
   }
 
   public onInstructionInput(event: Event): void {
     const value = (event.target as HTMLTextAreaElement).value;
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.instruction = value;
     this.packageUpdated.emit(next);
   }
 
   public setAgentCount(count: number): void {
     const clamped = Math.max(1, Math.min(3, Math.round(count)));
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.agentCount = clamped;
     this.packageUpdated.emit(next);
   }
 
   public toggleRequireGate(): void {
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.requireGate = !next.requireGate;
     this.packageUpdated.emit(next);
   }
 
   public setPackageFanInMode(mode: FanInMode | 'inherit'): void {
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.fanInMode = mode === 'inherit' ? undefined : mode;
     this.packageUpdated.emit(next);
   }
@@ -119,13 +129,13 @@ export class WorkPackageInspectorComponent {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     next.targetFiles = Array.from(new Set(lines));
     this.packageUpdated.emit(next);
   }
 
   public toggleDependency(depId: string): void {
-    const next = cloneWorkPackage(this.pkg());
+    const next = cloneWorkPackage(this.item());
     const set = new Set(next.dependsOn);
     if (set.has(depId)) {
       set.delete(depId);
@@ -153,7 +163,7 @@ export class WorkPackageInspectorComponent {
   }
 
   public inspectTargetFile(path: string): void {
-    const candId = this.pkg().candidateId;
+    const candId = this.item().candidateId;
     const ref = candId ? `candidate/${candId}` : 'main';
     this.requestFileInspect.emit({
       path,

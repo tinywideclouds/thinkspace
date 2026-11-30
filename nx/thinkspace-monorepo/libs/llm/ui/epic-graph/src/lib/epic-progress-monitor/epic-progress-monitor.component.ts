@@ -11,6 +11,7 @@ import {
   PhaseGateDecisionEvent,
 } from '@org/llm-ui-core';
 import { WaveLaneColumn } from '@org/llm-ui-graph';
+import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 
 export interface ActivePackageActivity {
   id: string;
@@ -28,19 +29,19 @@ export interface ActivePackageActivity {
     class: 'block w-full',
   },
 })
-export class EpicProgressMonitorComponent {
-  public plan = input.required<EpicGraphPlan>();
-  public lanes = input<WaveLaneColumn[]>([]);
-  public liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
-  public pendingPhaseGate = input<PhaseGateState | null>(null);
-  public docked = input<boolean>(true);
-  public collapsed = input<boolean>(false);
+export class EpicProgressMonitorComponent implements CollapsibleScopePanel {
+  public readonly plan = input.required<EpicGraphPlan>();
+  public readonly lanes = input<WaveLaneColumn[]>([]);
+  public readonly liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
+  public readonly pendingPhaseGate = input<PhaseGateState | null>(null);
+  public readonly docked = input<boolean>(true);
+  public readonly collapsed = input<boolean>(false);
 
-  public dockToggled = output<void>();
-  public collapseToggled = output<void>();
-  public phaseClicked = output<number>();
-  public phaseGateDecision = output<PhaseGateDecisionEvent>();
-  public phaseGatePauseToggled = output<boolean>();
+  public readonly dockToggled = output<void>();
+  public readonly collapseToggled = output<void>();
+  public readonly phaseClicked = output<number>();
+  public readonly phaseGateDecision = output<PhaseGateDecisionEvent>();
+  public readonly phaseGatePauseToggled = output<boolean>();
 
   public steerDraft = signal<string>('');
 
