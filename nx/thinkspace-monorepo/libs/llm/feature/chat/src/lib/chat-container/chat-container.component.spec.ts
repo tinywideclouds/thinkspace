@@ -16,6 +16,8 @@ import {
 import {
   PreviewContext,
   ContextStage,
+  DelegationStrategy,
+  EpicFinalResolutionPrompt,
   FileContextMetaData,
   AttentionFocus,
   PhaseGateState,
@@ -70,9 +72,11 @@ class MockEpicGraphManagerComponent {
   fileChanges = input<any>();
   liveFlow = input<any>();
   pendingPhaseGate = input<any>();
+  pendingFinalResolution = input<any>();
   planDecided = output<any>();
   phaseGateDecision = output<any>();
   phaseGatePauseToggled = output<any>();
+  finalResolutionDecided = output<any>();
   openExecutionTrace = output<any>();
   openSubGraph = output<any>();
 }
@@ -82,6 +86,7 @@ interface MockConnectionService {
   clearSession: Mock<() => void>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   submitPrompt: Mock<(input: unknown) => void>;
+  selectStrategy: Mock<(decision: unknown) => void>;
   submitPlanReviewDecision: Mock<(dec: unknown) => void>;
   submitPhaseGateDecision: Mock<(dec: unknown) => void>;
   setPhaseGatePaused: Mock<(paused: boolean) => void>;
@@ -97,6 +102,7 @@ interface MockFlowStore {
   inspectedGraphId: WritableSignal<string | null>;
   inspectedFileChanges: WritableSignal<InspectedFileChange[]>;
   manualClearLogs: Mock<() => void>;
+  appendSystemLog: Mock<(level: string, message: string) => void>;
 }
 
 interface MockCognitiveStore {
@@ -104,9 +110,11 @@ interface MockCognitiveStore {
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingTransition: WritableSignal<{ targetDomain: string; reasoning: string } | null>;
   pendingStrategy: WritableSignal<boolean>;
+  pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
+  pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
   copyFullContextPreview: Mock<(previewId: string) => void>;
 }
 
@@ -132,6 +140,7 @@ interface MockWorkspaceState {
   spaceSettings: WritableSignal<SpaceSettings>;
   shortcuts: WritableSignal<ThinkStateShortcut[]>;
   hasChatRole: WritableSignal<boolean>;
+  supportsChallenge: WritableSignal<boolean>;
   loadChats: Mock<(spaceId: string) => void>;
   createChat: Mock<(name: string) => void>;
   loadSpaceSettings: Mock<(spaceId?: string) => Promise<SpaceSettings>>;
@@ -155,6 +164,7 @@ describe('ChatContainerComponent', () => {
       clearSession: vi.fn(),
       submitContextApproval: vi.fn(),
       submitPrompt: vi.fn(),
+      selectStrategy: vi.fn(),
       submitPlanReviewDecision: vi.fn(),
       submitPhaseGateDecision: vi.fn(),
       setPhaseGatePaused: vi.fn(),
@@ -170,6 +180,7 @@ describe('ChatContainerComponent', () => {
       inspectedGraphId: signal<string | null>(null),
       inspectedFileChanges: signal<InspectedFileChange[]>([]),
       manualClearLogs: vi.fn(),
+      appendSystemLog: vi.fn(),
     };
 
     mockCognitive = {
@@ -177,9 +188,11 @@ describe('ChatContainerComponent', () => {
       pendingContextReview: signal<PreviewContext | null>(null),
       pendingTransition: signal<{ targetDomain: string; reasoning: string } | null>(null),
       pendingStrategy: signal(false),
+      pendingStrategyCanChallenge: signal(false),
       pendingReviewBranch: signal<string | null>(null),
       pendingPhaseGate: signal<PhaseGateState | null>(null),
       pendingPlanReview: signal<PlanReviewRequest | null>(null),
+      pendingEpicFinalResolution: signal<EpicFinalResolutionPrompt | null>(null),
       copyFullContextPreview: vi.fn(),
     };
 
@@ -211,6 +224,7 @@ describe('ChatContainerComponent', () => {
         { id: 'review', label: 'Review', role: 'manager', flow: 'auto', prompt: 'Review code' },
       ]),
       hasChatRole: signal(true),
+      supportsChallenge: signal(true),
       loadChats: vi.fn(),
       createChat: vi.fn(),
       loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
@@ -291,10 +305,8 @@ describe('ChatContainerComponent', () => {
     });
     fixture.detectChanges();
 
-    // No abrupt modal hijack!
     expect(fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent))).toBeNull();
 
-    // User clicks "Edit Graph" on timeline card -> sets inspectedGraphId
     mockFlow.inspectedLiveFlowItem.set({
       id: 'flow-ev-1',
       type: 'flow_execution',
@@ -317,7 +329,6 @@ describe('ChatContainerComponent', () => {
     const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
     expect(inst.editable()).toBe(true);
 
-    // User clicks Approve & Watch Epic -> pendingPlanReview clears, graph stays open in live mode!
     mockCognitive.pendingPlanReview.set(null);
     inst.planDecided.emit({
       approved: true,
@@ -333,6 +344,67 @@ describe('ChatContainerComponent', () => {
     });
     expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
     expect(inst.editable()).toBe(false);
+  });
+
+  it('surfaces Epic Final Resolution with canChallenge and routes adversarial_audit to selectStrategy(CHALLENGE)', () => {
+    const completedPlan = {
+      goal: 'Harden Parser',
+      invariants: 'No panics',
+      packages: [
+        {
+          id: 'wp-1',
+          title: 'Parser',
+          instruction: 'Implement parser',
+          dependsOn: [],
+          targetFiles: ['src/parser.go'],
+          agentCount: 1,
+          requireGate: false,
+          status: 'completed',
+          attempt: 1,
+        },
+      ],
+    };
+
+    mockFlow.inspectedLiveFlowItem.set({
+      id: 'flow-ev-final',
+      type: 'flow_execution',
+      timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
+      tombstoned: false,
+      content: 'All waves staged on candidate/epic-final',
+      flowId: 'epic-0017-guided',
+      taskId: 'epic-0017',
+      task: 'Harden Parser',
+      status: 'RUNNING',
+      error: '',
+      agents: [
+        {
+          agentId: 'epic',
+          candidateId: 'epic-final',
+          targetRef: 'candidate/epic-final',
+          passed: true,
+          instruction: 'feat(epic): Harden Parser',
+          rawPayload: '',
+          verificationTrace: '',
+          stateDelta: '',
+          files: [],
+        },
+      ],
+      epicPlan: completedPlan,
+    });
+    mockFlow.inspectedGraphId.set('epic-0017-guided');
+    mockCognitive.pendingStrategy.set(true);
+    mockCognitive.pendingStrategyCanChallenge.set(true);
+    fixture.detectChanges();
+
+    const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
+    const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
+    expect(inst.pendingFinalResolution()?.canChallenge).toBe(true);
+
+    inst.finalResolutionDecided.emit('adversarial_audit');
+    expect(mockConnection.selectStrategy).toHaveBeenCalledWith({
+      strategy: DelegationStrategy.CHALLENGE,
+      autoAccept: false,
+    });
   });
 
   it('supports drilling down from an Epic into a child competitive sub-flow and returning via breadcrumb', () => {
@@ -408,17 +480,22 @@ describe('ChatContainerComponent', () => {
     expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(false);
   });
 
-  it('should open SpaceSettingsModal and persist saved settings', async () => {
+  it('should open SpaceSettingsModal with supportsChallenge bound and persist saved settings', async () => {
     component.openSettings();
     fixture.detectChanges();
 
     const modalDebug = fixture.debugElement.query(By.directive(SpaceSettingsModalComponent));
     expect(modalDebug).toBeTruthy();
+    expect((modalDebug.componentInstance as SpaceSettingsModalComponent).supportsChallenge()).toBe(
+      true
+    );
 
     const updated: SpaceSettings = {
       ...DEFAULT_SPACE_SETTINGS,
       guidedAutoContinueSeconds: 120,
       allowAgenticEpic: true,
+      challengeTrigger: 'auto_before_review',
+      challengeRetention: 'keep_on_fix',
     };
     await component.onSettingsSaved(updated);
     fixture.detectChanges();

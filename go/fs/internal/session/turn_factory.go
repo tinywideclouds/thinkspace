@@ -132,6 +132,19 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
+	challengeStep := turn.NewChallengeStep(
+		f.logger,
+		f.session,
+		f.registry,
+		f.workspaceService,
+		f.bundleAssembler,
+		f.turnExecutor,
+		broadcaster,
+		tracker,
+		diamond,
+		sink,
+		gatekeeper,
+	)
 	synthesisStep := turn.NewSynthesisStep(
 		f.logger,
 		f.registry,
@@ -166,6 +179,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		manualReviewGateStep,
 		resolutionStep,
 		waveReviewStep,
+		challengeStep,
 		synthesisStep,
 		subFlowStep,
 	)

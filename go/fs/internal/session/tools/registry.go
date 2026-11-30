@@ -96,3 +96,12 @@ func (r *Registry) GetAdjudicateWave() (*AdjudicateWaveTool, bool) {
 	typed, ok := t.(*AdjudicateWaveTool)
 	return typed, ok
 }
+
+func (r *Registry) GetAdjudicateChallenge() (*AdjudicateChallengeTool, bool) {
+	t, ok := r.Get(string(AdjudicateChallenge))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*AdjudicateChallengeTool)
+	return typed, ok
+}

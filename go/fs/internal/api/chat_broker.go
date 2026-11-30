@@ -263,10 +263,15 @@ func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprova
 }
 
 func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
-	data, err := facade.MarshalRequestStrategy()
+	strategy, autoAccept, _ := b.ChooseNextStepWithOptions(false)
+	return strategy, autoAccept
+}
+
+func (b *ChatBroker) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	data, err := facade.MarshalRequestStrategy(canChallenge)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request strategy", "error", err)
-		return flows.StrategySkip, false
+		return flows.StrategySkip, false, ""
 	}
 	select {
 	case <-b.strategyChan:
@@ -277,9 +282,22 @@ func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
 
 	select {
 	case sel := <-b.strategyChan:
-		return sel.strategy, sel.autoAccept
+		return sel.strategy, sel.autoAccept, sel.challengeRetention
 	case <-b.ctx.Done():
-		return flows.StrategySkip, false
+		return flows.StrategySkip, false, ""
+	}
+}
+
+func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool, challengeRetention ...string) {
+	ret := ""
+	if len(challengeRetention) > 0 {
+		ret = challengeRetention[0]
+	}
+	select {
+	case b.strategyChan <- strategySelection{strategy: strategy, autoAccept: autoAccept, challengeRetention: ret}:
+	case <-b.ctx.Done():
+	default:
+		b.logger.WarnContext(b.ctx, "dropped unsolicited strategy selection")
 	}
 }
 
@@ -523,15 +541,6 @@ func (b *ChatBroker) SteerPhaseGateIfActive(guidance string) bool {
 		Guidance: trimmed,
 	})
 	return true
-}
-
-func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool) {
-	select {
-	case b.strategyChan <- strategySelection{strategy: strategy, autoAccept: autoAccept}:
-	case <-b.ctx.Done():
-	default:
-		b.logger.WarnContext(b.ctx, "dropped unsolicited strategy selection")
-	}
 }
 
 func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string) {

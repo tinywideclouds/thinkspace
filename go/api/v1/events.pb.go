@@ -30,6 +30,7 @@ const (
 	DelegationStrategy_DELEGATION_STRATEGY_MANUAL      DelegationStrategy = 2
 	DelegationStrategy_DELEGATION_STRATEGY_REVIEW      DelegationStrategy = 3
 	DelegationStrategy_DELEGATION_STRATEGY_REFINE      DelegationStrategy = 4
+	DelegationStrategy_DELEGATION_STRATEGY_CHALLENGE   DelegationStrategy = 5
 )
 
 // Enum value maps for DelegationStrategy.
@@ -40,6 +41,7 @@ var (
 		2: "DELEGATION_STRATEGY_MANUAL",
 		3: "DELEGATION_STRATEGY_REVIEW",
 		4: "DELEGATION_STRATEGY_REFINE",
+		5: "DELEGATION_STRATEGY_CHALLENGE",
 	}
 	DelegationStrategy_value = map[string]int32{
 		"DELEGATION_STRATEGY_UNSPECIFIED": 0,
@@ -47,6 +49,7 @@ var (
 		"DELEGATION_STRATEGY_MANUAL":      2,
 		"DELEGATION_STRATEGY_REVIEW":      3,
 		"DELEGATION_STRATEGY_REFINE":      4,
+		"DELEGATION_STRATEGY_CHALLENGE":   5,
 	}
 )
 
@@ -2535,6 +2538,7 @@ func (x *LoadSubGraph) GetGraphId() string {
 type RequestStrategy struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
+	CanChallenge  bool                   `protobuf:"varint,2,opt,name=can_challenge,json=canChallenge,proto3" json:"can_challenge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2572,6 +2576,13 @@ func (*RequestStrategy) Descriptor() ([]byte, []int) {
 func (x *RequestStrategy) GetActive() bool {
 	if x != nil {
 		return x.Active
+	}
+	return false
+}
+
+func (x *RequestStrategy) GetCanChallenge() bool {
+	if x != nil {
+		return x.CanChallenge
 	}
 	return false
 }
@@ -3785,11 +3796,12 @@ func (x *SubmitPrompt) GetAdditionalContext() string {
 }
 
 type SelectStrategy struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StrategyId    DelegationStrategy     `protobuf:"varint,1,opt,name=strategy_id,json=strategyId,proto3,enum=thinkspace.api.v1.DelegationStrategy" json:"strategy_id,omitempty"`
-	AutoAccept    bool                   `protobuf:"varint,2,opt,name=auto_accept,json=autoAccept,proto3" json:"auto_accept,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	StrategyId         DelegationStrategy     `protobuf:"varint,1,opt,name=strategy_id,json=strategyId,proto3,enum=thinkspace.api.v1.DelegationStrategy" json:"strategy_id,omitempty"`
+	AutoAccept         bool                   `protobuf:"varint,2,opt,name=auto_accept,json=autoAccept,proto3" json:"auto_accept,omitempty"`
+	ChallengeRetention string                 `protobuf:"bytes,3,opt,name=challenge_retention,json=challengeRetention,proto3" json:"challenge_retention,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *SelectStrategy) Reset() {
@@ -3834,6 +3846,13 @@ func (x *SelectStrategy) GetAutoAccept() bool {
 		return x.AutoAccept
 	}
 	return false
+}
+
+func (x *SelectStrategy) GetChallengeRetention() string {
+	if x != nil {
+		return x.ChallengeRetention
+	}
+	return ""
 }
 
 type ReviewDecision struct {
@@ -5395,9 +5414,10 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\fLoadSubGraph\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12\x19\n" +
-	"\bgraph_id\x18\x03 \x01(\tR\agraphId\")\n" +
+	"\bgraph_id\x18\x03 \x01(\tR\agraphId\"N\n" +
 	"\x0fRequestStrategy\x12\x16\n" +
-	"\x06active\x18\x01 \x01(\bR\x06active\"\x89\x01\n" +
+	"\x06active\x18\x01 \x01(\bR\x06active\x12#\n" +
+	"\rcan_challenge\x18\x02 \x01(\bR\fcanChallenge\"\x89\x01\n" +
 	"\rRequestReview\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12H\n" +
@@ -5497,12 +5517,13 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\achat_id\x18\x03 \x01(\tR\x06chatId\x12F\n" +
 	"\rflow_override\x18\x04 \x01(\x0e2!.thinkspace.api.v1.EscalationFlowR\fflowOverride\x12#\n" +
 	"\rrole_override\x18\x05 \x01(\tR\froleOverride\x12-\n" +
-	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\"y\n" +
+	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\"\xaa\x01\n" +
 	"\x0eSelectStrategy\x12F\n" +
 	"\vstrategy_id\x18\x01 \x01(\x0e2%.thinkspace.api.v1.DelegationStrategyR\n" +
 	"strategyId\x12\x1f\n" +
 	"\vauto_accept\x18\x02 \x01(\bR\n" +
-	"autoAccept\"\\\n" +
+	"autoAccept\x12/\n" +
+	"\x13challenge_retention\x18\x03 \x01(\tR\x12challengeRetention\"\\\n" +
 	"\x0eReviewDecision\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
@@ -5599,13 +5620,14 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\vinline_edit\x18\x19 \x01(\v2\x1d.thinkspace.api.v1.InlineEditH\x00R\n" +
 	"inlineEdit\x12F\n" +
 	"\rswitch_branch\x18\x1a \x01(\v2\x1f.thinkspace.api.v1.SwitchBranchH\x00R\fswitchBranchB\t\n" +
-	"\apayload*\xb7\x01\n" +
+	"\apayload*\xda\x01\n" +
 	"\x12DelegationStrategy\x12#\n" +
 	"\x1fDELEGATION_STRATEGY_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18DELEGATION_STRATEGY_SKIP\x10\x01\x12\x1e\n" +
 	"\x1aDELEGATION_STRATEGY_MANUAL\x10\x02\x12\x1e\n" +
 	"\x1aDELEGATION_STRATEGY_REVIEW\x10\x03\x12\x1e\n" +
-	"\x1aDELEGATION_STRATEGY_REFINE\x10\x04*\xa2\x01\n" +
+	"\x1aDELEGATION_STRATEGY_REFINE\x10\x04\x12!\n" +
+	"\x1dDELEGATION_STRATEGY_CHALLENGE\x10\x05*\xa2\x01\n" +
 	"\x0eEscalationFlow\x12\x1f\n" +
 	"\x1bESCALATION_FLOW_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ESCALATION_FLOW_AUTO\x10\x01\x12\x1a\n" +

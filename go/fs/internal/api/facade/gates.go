@@ -149,10 +149,14 @@ func unmarshalPlanReviewDecision(p *pb.PlanReviewDecision) *InboundEvent {
 	}
 }
 
-func MarshalRequestStrategy() ([]byte, error) {
+func MarshalRequestStrategy(canChallenge ...bool) ([]byte, error) {
+	allowChallenge := len(canChallenge) > 0 && canChallenge[0]
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_RequestStrategy{
-			RequestStrategy: &pb.RequestStrategy{Active: true},
+			RequestStrategy: &pb.RequestStrategy{
+				Active:       true,
+				CanChallenge: allowChallenge,
+			},
 		},
 	}
 	return protoMarshaler.Marshal(event)
@@ -275,14 +279,17 @@ func unmarshalSelectStrategy(p *pb.SelectStrategy) *InboundEvent {
 		strategy = flows.StrategyReview
 	case pb.DelegationStrategy_DELEGATION_STRATEGY_REFINE:
 		strategy = flows.StrategyRefine
+	case pb.DelegationStrategy_DELEGATION_STRATEGY_CHALLENGE:
+		strategy = flows.StrategyChallenge
 	default:
 		strategy = flows.StrategyManual
 	}
 	return &InboundEvent{
 		Type: "select_strategy",
 		SelectStrategy: &SelectStrategy{
-			StrategyID: strategy,
-			AutoAccept: p.AutoAccept,
+			StrategyID:         strategy,
+			AutoAccept:         p.AutoAccept,
+			ChallengeRetention: p.ChallengeRetention,
 		},
 	}
 }

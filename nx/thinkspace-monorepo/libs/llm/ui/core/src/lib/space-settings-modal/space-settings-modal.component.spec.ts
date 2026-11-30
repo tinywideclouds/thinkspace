@@ -30,10 +30,11 @@ describe('SpaceSettingsModalComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should hydrate controls from input settings and emit updated SpaceSettings on Save', () => {
+  it('should hydrate controls from input settings and hide adversarial options when supportsChallenge is false', () => {
     expect(component.guidedAutoContinueSeconds()).toBe(300);
     expect(component.allowGuidedEpic()).toBe(true);
     expect(component.allowAgenticEpic()).toBe(false);
+    expect(fixture.nativeElement.querySelector('#challengeTriggerSelect')).toBeNull();
 
     const saveSpy = vi.spyOn(component.saved, 'emit');
 
@@ -47,6 +48,37 @@ describe('SpaceSettingsModalComponent', () => {
       ...initialSettings,
       guidedAutoContinueSeconds: 60,
       allowAgenticEpic: true,
+      challengeTrigger: '',
+      challengeRetention: '',
+    });
+  });
+
+  it('should render and persist adversarial trigger and retention settings when supportsChallenge is true', () => {
+    componentRef.setInput('supportsChallenge', true);
+    fixture.detectChanges();
+
+    const triggerSelect = fixture.nativeElement.querySelector(
+      '#challengeTriggerSelect'
+    ) as HTMLSelectElement;
+    const retentionSelect = fixture.nativeElement.querySelector(
+      '#challengeRetentionSelect'
+    ) as HTMLSelectElement;
+    expect(triggerSelect).toBeTruthy();
+    expect(retentionSelect).toBeTruthy();
+
+    triggerSelect.value = 'auto_before_review';
+    triggerSelect.dispatchEvent(new Event('change'));
+    retentionSelect.value = 'ephemeral';
+    retentionSelect.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    const saveSpy = vi.spyOn(component.saved, 'emit');
+    component.onSave();
+
+    expect(saveSpy).toHaveBeenCalledWith({
+      ...initialSettings,
+      challengeTrigger: 'auto_before_review',
+      challengeRetention: 'ephemeral',
     });
   });
 });

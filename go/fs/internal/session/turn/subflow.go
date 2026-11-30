@@ -16,9 +16,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// epicFinalResolutionFlow drives the 4-way terminal Epic gate ([Manual Review] [Assisted Review]
-// [Refine] [Cancel]) against the parent baseBranch (e.g., "main") after all Epic waves have
-// been staged and squashed into a single deliverable candidate branch.
+// epicFinalResolutionFlow drives the terminal Epic gate ([Manual Review] [Assisted Review]
+// [Adversarial Audit] [Refine] [Cancel]) against the parent baseBranch (e.g., "main") after
+// all Epic waves have been staged and squashed into a single deliverable candidate branch.
 type epicFinalResolutionFlow struct {
 	candID               string
 	summary              string
@@ -27,9 +27,29 @@ type epicFinalResolutionFlow struct {
 }
 
 func (f *epicFinalResolutionFlow) Name() string  { return "EpicFinalResolutionFlow" }
-func (f *epicFinalResolutionFlow) MaxSteps() int { return 8 }
+func (f *epicFinalResolutionFlow) MaxSteps() int { return 10 }
+
+func (f *epicFinalResolutionFlow) activeCandidateID(state flows.FlowState) string {
+	if len(state.Candidates) > 0 && strings.TrimSpace(state.Candidates[0].ID) != "" {
+		return state.Candidates[0].ID
+	}
+	return f.candID
+}
 
 func (f *epicFinalResolutionFlow) Next(state flows.FlowState) flows.FlowDirective {
+	activeCandID := f.activeCandidateID(state)
+
+	if state.AutoChallengeBeforeReview && !state.ChallengeDone && state.UserStrategy == "" {
+		return flows.FlowDirective{
+			StepID: "epic_auto_challenge",
+			Action: flows.ActionChallenge,
+			Challenge: &flows.ChallengeSpec{
+				CandidateID: activeCandID,
+				Retention:   state.ChallengeRetention,
+			},
+		}
+	}
+
 	if state.UserStrategy == "" {
 		return flows.FlowDirective{
 			StepID: "epic_final_strategy",
@@ -38,13 +58,29 @@ func (f *epicFinalResolutionFlow) Next(state flows.FlowState) flows.FlowDirectiv
 	}
 
 	switch state.UserStrategy {
+	case flows.StrategyChallenge:
+		if !state.ChallengeDone {
+			return flows.FlowDirective{
+				StepID: "epic_final_challenge",
+				Action: flows.ActionChallenge,
+				Challenge: &flows.ChallengeSpec{
+					CandidateID: activeCandID,
+					Retention:   state.ChallengeRetention,
+				},
+			}
+		}
+		return flows.FlowDirective{
+			StepID: "epic_final_strategy_post_challenge",
+			Action: flows.ActionRequestStrategy,
+		}
+
 	case flows.StrategySkip:
 		if !state.ResolutionDone {
 			return flows.FlowDirective{
 				StepID: "epic_final_cancel",
 				Action: flows.ActionResolve,
 				Resolution: &flows.ResolutionSpec{
-					CandidateIDs: []string{f.candID},
+					CandidateIDs: []string{activeCandID},
 					Accept:       false,
 					Reason:       "Epic cancelled at final review",
 					FinalizeRest: true,
@@ -385,6 +421,10 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		if directive.SubFlowState != nil {
 			subState = *directive.SubFlowState
 		}
+		if isNestedInsideSubGraph {
+			// Never run final-gate adversarial testing on intermediate Epic work-package sub-flows
+			subState.AutoChallengeBeforeReview = false
+		}
 
 		childRunner := s.runnerFactory(parentAddr, flowAddress, tracker, diamond)
 		res, err := childRunner.Run(ctx, directive.SubFlow, subExec, subState)
@@ -524,7 +564,7 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}, nil
 	}
 
-	// 4. Run 4-way Final Epic Resolution ([Manual Review] [Assisted Review] [Refine] [Cancel]) against parentBaseBranch ("main")
+	// 4. Run Final Epic Resolution against parentBaseBranch ("main")
 	outcomeNodeID, outErr := diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
 		AgentID:      "epic",
 		ParentNodeID: res.State.PlanNodeID,
@@ -609,12 +649,17 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	}
 
 	finalInitialState := flows.FlowState{
-		Prompt:         subState.Prompt,
-		InitialTasks:   []flows.SubAgentTask{{AgentID: "epic", ContextDigest: epicDigest, TargetFiles: allTargets}},
-		Candidates:     []flows.Candidate{squashedCand},
-		AgentRecords:   []flows.AgentRecord{squashedRec},
-		LastJoinNodeID: joinID,
-		EpicPlan:       res.State.EpicPlan,
+		Prompt:                    subState.Prompt,
+		AutoChallengeBeforeReview: execCtx.State.AutoChallengeBeforeReview || subState.AutoChallengeBeforeReview,
+		ChallengeRetention:        subState.ChallengeRetention,
+		InitialTasks:              []flows.SubAgentTask{{AgentID: "epic", ContextDigest: epicDigest, TargetFiles: allTargets}},
+		Candidates:                []flows.Candidate{squashedCand},
+		AgentRecords:              []flows.AgentRecord{squashedRec},
+		LastJoinNodeID:            joinID,
+		EpicPlan:                  res.State.EpicPlan,
+	}
+	if finalInitialState.ChallengeRetention == "" {
+		finalInitialState.ChallengeRetention = execCtx.State.ChallengeRetention
 	}
 
 	mainRunner := s.runnerFactory(parentAddr, flowAddress, mainTracker, diamond)
@@ -637,8 +682,8 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		OptionsID:    finalRes.State.LastOptionsNodeID,
 		Strategy:     finalRes.State.UserStrategy,
 		AutoAccept:   finalRes.State.AutoAccept,
-		Approved:     res.State.PlanApproved,
-		Reason:       res.State.ApprovalReason,
+		Approved:     finalRes.State.PlanApproved,
+		Reason:       finalRes.State.ApprovalReason,
 		Synthesized:  finalRes.State.Synthesized,
 		Resolved:     finalRes.State.ResolutionDone,
 		Aborted:      finalRes.State.Aborted,

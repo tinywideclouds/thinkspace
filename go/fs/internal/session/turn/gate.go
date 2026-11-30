@@ -75,10 +75,22 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			}
 		}
 
+		canChallenge := false
+		if execCtx != nil && !execCtx.State.ChallengeDone && s.session != nil {
+			if capProv, ok := s.session.(ChallengeCapabilityProvider); ok {
+				canChallenge = capProv.CanChallenge(execCtx.ParentAddress)
+			}
+		}
+
 		strategy := flows.StrategySkip
 		autoAccept := false
+		challengeRetention := ""
 		if effectiveGatekeeper != nil {
-			strategy, autoAccept = effectiveGatekeeper.ChooseNextStep()
+			if sgk, ok := effectiveGatekeeper.(StrategyGatekeeper); ok {
+				strategy, autoAccept, challengeRetention = sgk.ChooseNextStepWithOptions(canChallenge)
+			} else {
+				strategy, autoAccept = effectiveGatekeeper.ChooseNextStep()
+			}
 		}
 
 		if s.diamond != nil {
@@ -88,10 +100,11 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 		}
 
 		return flows.StepOutcome{
-			StepID:     directive.StepID,
-			Strategy:   strategy,
-			AutoAccept: autoAccept,
-			OptionsID:  optionsID,
+			StepID:             directive.StepID,
+			Strategy:           strategy,
+			AutoAccept:         autoAccept,
+			ChallengeRetention: challengeRetention,
+			OptionsID:          optionsID,
 		}, nil
 
 	case flows.GateKindCandidateReview:
@@ -264,7 +277,6 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			}
 		}
 
-		// Persist user steering feedback onto the main timeline linked to the milestone summary node
 		var appendedSteerNodeID uuid.UUID
 		if decision.Action == flows.PhaseGateSteer && strings.TrimSpace(decision.Guidance) != "" && execCtx.ParentAddress != nil && s.diamond != nil {
 			steerEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, strings.TrimSpace(decision.Guidance))

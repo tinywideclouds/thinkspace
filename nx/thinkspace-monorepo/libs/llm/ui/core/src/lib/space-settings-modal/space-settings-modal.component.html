@@ -1,6 +1,6 @@
 <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
-  <div class="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden">
-    <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+  <div class="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden max-h-[90vh] flex flex-col">
+    <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50 shrink-0">
       <div>
         <h3 class="text-sm font-bold text-gray-900">Space Workflow Settings</h3>
         @if (spaceName()) {
@@ -15,7 +15,7 @@
       </button>
     </div>
 
-    <div class="p-5 flex flex-col gap-5 text-sm">
+    <div class="p-5 flex flex-col gap-5 text-sm overflow-y-auto">
       <!-- Guided Epic Auto-Continue Timer -->
       <div class="flex flex-col gap-2">
         <label for="guidedTimerInput" class="font-semibold text-gray-800">
@@ -78,9 +78,53 @@
           </span>
         </div>
       </label>
+
+      <!-- ThinkState-Neutral Adversarial Black-Box Testing Section (Shown ONLY when active ThinkState supports Challenger) -->
+      @if (supportsChallenge()) {
+        <div class="p-3.5 rounded-lg border border-indigo-200 bg-indigo-50/40 flex flex-col gap-3">
+          <div class="flex flex-col gap-0.5">
+            <span class="font-semibold text-indigo-950">🛡️ Adversarial Black-Box Testing</span>
+            <span class="text-xs text-indigo-900/75">
+              Blindfolds an adversarial test agent to the implementation bodies so it attacks only exported contracts, boundary inputs, and concurrency races.
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="challengeTriggerSelect" class="text-xs font-bold uppercase tracking-wider text-gray-700">
+              When to Run
+            </label>
+            <select
+              id="challengeTriggerSelect"
+              [value]="challengeTrigger()"
+              (change)="onTriggerChange($event)"
+              class="px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="">ThinkState Default (On-Demand at Final Gate)</option>
+              <option value="on_demand">On-Demand Button at Final Gate</option>
+              <option value="auto_before_review">Auto-Run Before Final Review Gate</option>
+              <option value="off">Disabled</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="challengeRetentionSelect" class="text-xs font-bold uppercase tracking-wider text-gray-700">
+              Adversarial Suite Retention
+            </label>
+            <select
+              id="challengeRetentionSelect"
+              [value]="challengeRetention()"
+              (change)="onRetentionChange($event)"
+              class="px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="">ThinkState Default (Keep Only When Bugs Found)</option>
+              <option value="ephemeral">Ephemeral Probe (Fix code & local tests, strip harness)</option>
+              <option value="keep_on_fix">Keep Suite Only When Real Bugs Caught</option>
+              <option value="keep_always">Always Retain Adversarial Regression Suite</option>
+            </select>
+          </div>
+        </div>
+      }
     </div>
 
-    <div class="px-5 py-3 border-t border-gray-200 bg-gray-50 flex justify-end gap-2">
+    <div class="px-5 py-3 border-t border-gray-200 bg-gray-50 flex justify-end gap-2 shrink-0">
       <button
         type="button"
         (click)="closed.emit()"

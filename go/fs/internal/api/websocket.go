@@ -14,8 +14,9 @@ import (
 )
 
 type strategySelection struct {
-	strategy   flows.FlowStrategy
-	autoAccept bool
+	strategy           flows.FlowStrategy
+	autoAccept         bool
+	challengeRetention string
 }
 
 // ConnectionManager maintains the long-lived WebSocket connection and serializes outbound writes.
@@ -113,10 +114,15 @@ func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.Contex
 }
 
 func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
-	data, err := facade.MarshalRequestStrategy()
+	strategy, autoAccept, _ := cm.ChooseNextStepWithOptions(false)
+	return strategy, autoAccept
+}
+
+func (cm *ConnectionManager) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	data, err := facade.MarshalRequestStrategy(canChallenge)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request strategy", "error", err)
-		return flows.StrategySkip, false
+		return flows.StrategySkip, false, ""
 	}
 	select {
 	case <-cm.strategyChan:
@@ -126,9 +132,9 @@ func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
 
 	select {
 	case sel := <-cm.strategyChan:
-		return sel.strategy, sel.autoAccept
+		return sel.strategy, sel.autoAccept, sel.challengeRetention
 	case <-cm.ctx.Done():
-		return flows.StrategySkip, false
+		return flows.StrategySkip, false, ""
 	}
 }
 
@@ -164,9 +170,13 @@ func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn
 	}
 }
 
-func (cm *ConnectionManager) PushStrategy(strategy flows.FlowStrategy, autoAccept bool) {
+func (cm *ConnectionManager) PushStrategy(strategy flows.FlowStrategy, autoAccept bool, challengeRetention ...string) {
+	ret := ""
+	if len(challengeRetention) > 0 {
+		ret = challengeRetention[0]
+	}
 	select {
-	case cm.strategyChan <- strategySelection{strategy: strategy, autoAccept: autoAccept}:
+	case cm.strategyChan <- strategySelection{strategy: strategy, autoAccept: autoAccept, challengeRetention: ret}:
 	case <-cm.ctx.Done():
 	default:
 		cm.logger.WarnContext(cm.ctx, "dropped unsolicited strategy selection")

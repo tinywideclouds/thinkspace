@@ -155,8 +155,10 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 				SubFlow:        targetFlow,
 				SubGraphPrefix: subGraphPrefixForFlow(override, targetFlow),
 				SubFlowState: &FlowState{
-					Prompt:       state.Prompt,
-					InitialTasks: append([]SubAgentTask(nil), state.InitialTasks...),
+					Prompt:                    state.Prompt,
+					InitialTasks:              append([]SubAgentTask(nil), state.InitialTasks...),
+					AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,
+					ChallengeRetention:        state.ChallengeRetention,
 				},
 			}
 		}
@@ -251,8 +253,10 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 
 		if !state.CompletedSteps["delegate"] {
 			subState := FlowState{
-				Prompt:       state.Prompt,
-				InitialTasks: mgrStep.YieldedTasks(),
+				Prompt:                    state.Prompt,
+				InitialTasks:              mgrStep.YieldedTasks(),
+				AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,
+				ChallengeRetention:        state.ChallengeRetention,
 			}
 			intention := strings.TrimSpace(mgrStep.Text)
 			return FlowDirective{

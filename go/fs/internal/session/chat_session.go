@@ -19,6 +19,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // TurnOptions configures explicit turn-level role/flow overrides and shortcut context notes.
@@ -314,18 +315,62 @@ func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, 
 	return graphData, err
 }
 
-func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddress) bool {
+func (s *ChatSession) resolveEffectiveRegistry(address *thinkgraph.ChatAddress) *config.Registry {
 	if s.registry == nil {
-		return false
+		return nil
 	}
-	effective := s.registry
 	if s.workspaceService != nil && address != nil {
 		if resolved, err := s.registry.ResolveForChat(s.workspaceService.WorkspaceRoot(), address.ProjectID, address.ChatID); err == nil && resolved != nil {
-			effective = resolved
+			return resolved
 		}
+	}
+	return s.registry
+}
+
+func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddress) bool {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false
 	}
 	cfg, ok := effective.GetConfig(s.ActiveThinkState())
 	return ok && cfg.HasChatRole()
+}
+
+// resolveChallengePolicy determines whether adversarial testing should auto-run before final review
+// and which retention policy applies, strictly returning (false, "") when the active ThinkState
+// does not implement thinkstate.Challenger (preserving ThinkState neutrality).
+func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (autoBeforeReview bool, retention string) {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false, ""
+	}
+	ts, ok := effective.GetThinkState(s.ActiveThinkState())
+	if !ok || thinkstate.ResolveChallenger(ts) == nil {
+		return false, ""
+	}
+
+	chalCfg := ts.Config().Challenge
+	trigger := chalCfg.DefaultTrigger
+	if trigger == "" {
+		trigger = thinkstate.ChallengeTriggerOnDemand
+	}
+	ret := chalCfg.DefaultRetention
+	if ret == "" {
+		ret = thinkstate.ChallengeRetentionKeepOnFix
+	}
+
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID); err == nil {
+			if overrideTrig := thinkstate.NormalizeChallengeTrigger(thinkstate.ChallengeTrigger(settings.ChallengeTrigger)); overrideTrig != "" {
+				trigger = overrideTrig
+			}
+			if overrideRet := thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(settings.ChallengeRetention)); overrideRet != "" {
+				ret = overrideRet
+			}
+		}
+	}
+
+	return trigger == thinkstate.ChallengeTriggerAutoBeforeReview, string(ret)
 }
 
 func parseSlashCommandOverride(promptText string, opts TurnOptions) (cleanPrompt string, effectiveOpts TurnOptions) {
@@ -421,6 +466,8 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
 		hasChatRole := s.activeThinkStateHasChatRole(address)
+		autoChallenge, challengeRetention := s.resolveChallengePolicy(address)
+
 		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow(), flowResolver).WithChatRole(hasChatRole)
 		runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
 		summary := cleanPrompt
@@ -440,10 +487,12 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 		}
 
 		res, runErr := runner.Run(ctx, convFlow, execCtx, flows.FlowState{
-			Prompt:            cleanPrompt,
-			RoleOverride:      effectiveOpts.RoleOverride,
-			FlowOverride:      effectiveOpts.FlowOverride,
-			AdditionalContext: effectiveOpts.AdditionalContext,
+			Prompt:                    cleanPrompt,
+			RoleOverride:              effectiveOpts.RoleOverride,
+			FlowOverride:              effectiveOpts.FlowOverride,
+			AdditionalContext:         effectiveOpts.AdditionalContext,
+			AutoChallengeBeforeReview: autoChallenge,
+			ChallengeRetention:        challengeRetention,
 		})
 		if runErr != nil {
 			return runErr
@@ -464,6 +513,27 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	}
 
 	return fmt.Errorf("turn exceeded maximum thinkstate transitions (%d)", maxTransitions)
+}
+
+// CanChallenge implements turn.ChallengeCapabilityProvider, returning true only when the active
+// ThinkState implements thinkstate.Challenger and has Challenge.Enabled=true (and SpaceSettings != "off").
+func (s *ChatSession) CanChallenge(address *thinkgraph.ChatAddress) bool {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false
+	}
+	ts, ok := effective.GetThinkState(s.ActiveThinkState())
+	if !ok || thinkstate.ResolveChallenger(ts) == nil {
+		return false
+	}
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID); err == nil {
+			if thinkstate.NormalizeChallengeTrigger(thinkstate.ChallengeTrigger(settings.ChallengeTrigger)) == thinkstate.ChallengeTriggerOff {
+				return false
+			}
+		}
+	}
+	return ts.Config().Challenge.DefaultTrigger != thinkstate.ChallengeTriggerOff
 }
 
 func (s *ChatSession) flushMetaLocked() error {

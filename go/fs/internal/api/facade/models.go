@@ -64,8 +64,9 @@ type SubmitPrompt struct {
 }
 
 type SelectStrategy struct {
-	StrategyID flows.FlowStrategy
-	AutoAccept bool
+	StrategyID         flows.FlowStrategy
+	AutoAccept         bool
+	ChallengeRetention string
 }
 
 type ReviewDecision struct {

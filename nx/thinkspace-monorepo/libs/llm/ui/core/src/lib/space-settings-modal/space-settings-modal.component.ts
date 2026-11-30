@@ -1,6 +1,10 @@
 import { Component, effect, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { SpaceSettings } from '@org/llm-core-facade';
+import {
+  ChallengeRetention,
+  ChallengeTrigger,
+  SpaceSettings,
+} from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-space-settings-modal',
@@ -11,6 +15,7 @@ import { SpaceSettings } from '@org/llm-core-facade';
 export class SpaceSettingsModalComponent {
   public spaceName = input<string>('');
   public settings = input.required<SpaceSettings>();
+  public supportsChallenge = input<boolean>(false);
 
   public saved = output<SpaceSettings>();
   public closed = output<void>();
@@ -18,6 +23,8 @@ export class SpaceSettingsModalComponent {
   public allowGuidedEpic = signal<boolean>(true);
   public allowAgenticEpic = signal<boolean>(false);
   public guidedAutoContinueSeconds = signal<number>(300);
+  public challengeTrigger = signal<ChallengeTrigger | ''>('');
+  public challengeRetention = signal<ChallengeRetention | ''>('');
 
   public readonly timerPresets = [
     { label: 'Manual (Off)', seconds: 0 },
@@ -32,12 +39,24 @@ export class SpaceSettingsModalComponent {
       this.allowGuidedEpic.set(s.allowGuidedEpic);
       this.allowAgenticEpic.set(s.allowAgenticEpic);
       this.guidedAutoContinueSeconds.set(s.guidedAutoContinueSeconds);
+      this.challengeTrigger.set(s.challengeTrigger || '');
+      this.challengeRetention.set(s.challengeRetention || '');
     });
   }
 
   public onTimerInput(event: Event): void {
     const val = Number((event.target as HTMLInputElement).value);
     this.guidedAutoContinueSeconds.set(Number.isFinite(val) && val >= 0 ? Math.round(val) : 0);
+  }
+
+  public onTriggerChange(event: Event): void {
+    this.challengeTrigger.set((event.target as HTMLSelectElement).value as ChallengeTrigger | '');
+  }
+
+  public onRetentionChange(event: Event): void {
+    this.challengeRetention.set(
+      (event.target as HTMLSelectElement).value as ChallengeRetention | ''
+    );
   }
 
   public onSave(): void {
@@ -47,6 +66,8 @@ export class SpaceSettingsModalComponent {
       allowGuidedEpic: this.allowGuidedEpic(),
       allowAgenticEpic: this.allowAgenticEpic(),
       guidedAutoContinueSeconds: Math.max(0, this.guidedAutoContinueSeconds()),
+      challengeTrigger: this.challengeTrigger(),
+      challengeRetention: this.challengeRetention(),
     });
   }
 }

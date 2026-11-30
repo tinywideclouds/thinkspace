@@ -104,6 +104,7 @@ export type EpicFinalAction =
   | 'manual_review'
   | 'assisted_review'
   | 'auto_refine'
+  | 'adversarial_audit'
   | 'cancel';
 
 export interface EpicFinalResolutionPrompt {
@@ -113,6 +114,7 @@ export interface EpicFinalResolutionPrompt {
   completedPackages: number;
   totalPackages: number;
   summary: string;
+  canChallenge?: boolean;
 }
 
 export interface WorkPackage {

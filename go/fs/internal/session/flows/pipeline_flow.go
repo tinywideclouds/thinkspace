@@ -12,11 +12,12 @@ import (
 type PipelineStepKind string
 
 const (
-	PipelineStepLLM     PipelineStepKind = "llm"
-	PipelineStepGate    PipelineStepKind = "gate"
-	PipelineStepWorkers PipelineStepKind = "workers"
-	PipelineStepResolve PipelineStepKind = "resolve"
-	PipelineStepFlow    PipelineStepKind = "flow"
+	PipelineStepLLM       PipelineStepKind = "llm"
+	PipelineStepGate      PipelineStepKind = "gate"
+	PipelineStepWorkers   PipelineStepKind = "workers"
+	PipelineStepChallenge PipelineStepKind = "challenge"
+	PipelineStepResolve   PipelineStepKind = "resolve"
+	PipelineStepFlow      PipelineStepKind = "flow"
 )
 
 // PipelineStep defines a single declarative step in a YAML-authored workflow.
@@ -33,6 +34,7 @@ type PipelineStep struct {
 	GateType             GateKind         `yaml:"gate_type"`
 	PromptFrom           string           `yaml:"prompt_from"`
 	RetryPrompt          string           `yaml:"retry_prompt"`
+	Retention            string           `yaml:"retention,omitempty"`
 	Accept               bool             `yaml:"accept"`
 	Reason               string           `yaml:"reason"`
 	FinalizeRest         bool             `yaml:"finalize_rest"`
@@ -234,6 +236,24 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 			StepID: stepID,
 			Action: ActionSpawnAgents,
 			Tasks:  tasks,
+		}
+
+	case PipelineStepChallenge:
+		prompt, err := renderPipelineTemplate(step.Prompt, state)
+		if err != nil {
+			return FlowDirective{StepID: stepID, Action: ActionError, Error: fmt.Errorf("step %q challenge prompt: %w", stepID, err)}
+		}
+		retention := strings.TrimSpace(step.Retention)
+		if retention == "" {
+			retention = state.ChallengeRetention
+		}
+		return FlowDirective{
+			StepID: stepID,
+			Action: ActionChallenge,
+			Challenge: &ChallengeSpec{
+				Retention: retention,
+				Prompt:    prompt,
+			},
 		}
 
 	case PipelineStepResolve:

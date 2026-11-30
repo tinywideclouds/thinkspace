@@ -486,9 +486,9 @@
         (userViewportMoved)="onUserViewportMoved()">
       </llm-epic-graph>
 
-      <!-- End-of-Epic Full Resolution Control (Manual Review / Assisted Review / Refine / Cancel) -->
+      <!-- End-of-Epic Full Resolution Control (Manual Review / Assisted Review / Adversarial Audit / Refine / Cancel) -->
       @if (!editable() && pendingFinalResolution(); as finalPrompt) {
-        <div class="absolute bottom-4 left-4 right-16 z-20 max-w-2xl mx-auto">
+        <div class="absolute bottom-4 left-4 right-16 z-20 max-w-3xl mx-auto">
           <div class="bg-white/95 backdrop-blur rounded-xl shadow-2xl border-2 border-indigo-300 p-4 flex flex-col gap-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-2">
@@ -508,7 +508,7 @@
               {{ finalPrompt.summary }}
             </p>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 (click)="finalResolutionDecided.emit('manual_review')"
@@ -521,6 +521,15 @@
                 class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 cursor-pointer transition-colors">
                 💬 Assisted Review
               </button>
+              @if (finalPrompt.canChallenge) {
+                <button
+                  type="button"
+                  (click)="finalResolutionDecided.emit('adversarial_audit')"
+                  title="Run blindfolded black-box adversarial tests against the squashed Epic candidate"
+                  class="px-3 py-2 rounded-lg text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 cursor-pointer transition-colors">
+                  🛡️ Adversarial Audit
+                </button>
+              }
               <button
                 type="button"
                 (click)="finalResolutionDecided.emit('auto_refine')"

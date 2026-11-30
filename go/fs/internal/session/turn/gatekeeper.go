@@ -136,6 +136,17 @@ func (p *PolicyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
 	return p.next.ChooseNextStep()
 }
 
+func (p *PolicyGatekeeper) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	if p.next == nil {
+		return flows.StrategySkip, false, ""
+	}
+	if sgk, ok := p.next.(StrategyGatekeeper); ok {
+		return sgk.ChooseNextStepWithOptions(canChallenge)
+	}
+	strat, auto := p.next.ChooseNextStep()
+	return strat, auto, ""
+}
+
 func (p *PolicyGatekeeper) ReviewCandidateRoster(prompt string, options []CandidateReviewOption) CandidateReviewSelection {
 	if p.next == nil {
 		return CandidateReviewSelection{Accepted: false}

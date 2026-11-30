@@ -1,3 +1,5 @@
+import { ChallengeRetention, ChallengeTrigger } from '../gates/gates.models';
+
 export interface SpaceInfo {
   id: string;
   name: string;
@@ -31,4 +33,6 @@ export interface SpaceSettings {
   allowGuidedEpic: boolean;
   allowAgenticEpic: boolean;
   guidedAutoContinueSeconds: number;
+  challengeTrigger?: ChallengeTrigger | '';
+  challengeRetention?: ChallengeRetention | '';
 }

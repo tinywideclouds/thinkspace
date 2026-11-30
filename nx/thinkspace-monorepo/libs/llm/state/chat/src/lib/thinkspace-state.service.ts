@@ -1,7 +1,12 @@
 import { Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-import { SpaceSettings, ThinkStateShortcut } from '@org/llm-core-facade';
+import {
+  ChallengeRetention,
+  ChallengeTrigger,
+  SpaceSettings,
+  ThinkStateShortcut,
+} from '@org/llm-core-facade';
 
 export interface Space {
   id: string;
@@ -33,11 +38,16 @@ interface SpaceSettingsDTO {
   allow_guided_epic: boolean;
   allow_agentic_epic: boolean;
   guided_auto_continue_seconds: number;
+  challenge_trigger?: ChallengeTrigger | '';
+  challenge_retention?: ChallengeRetention | '';
 }
 
 export interface SpaceShortcutsDTO {
   thinkState: string;
   hasChatRole: boolean;
+  supportsChallenge?: boolean;
+  defaultChallengeTrigger?: string;
+  defaultChallengeRetention?: string;
   shortcuts: ThinkStateShortcut[];
 }
 
@@ -48,6 +58,8 @@ export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
   allowGuidedEpic: true,
   allowAgenticEpic: false,
   guidedAutoContinueSeconds: 300,
+  challengeTrigger: '',
+  challengeRetention: '',
 };
 
 function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
@@ -71,6 +83,8 @@ function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
     allowGuidedEpic: dto.allow_guided_epic ?? true,
     allowAgenticEpic: Boolean(dto.allow_agentic_epic),
     guidedAutoContinueSeconds: Math.max(0, dto.guided_auto_continue_seconds ?? 300),
+    challengeTrigger: dto.challenge_trigger || '',
+    challengeRetention: dto.challenge_retention || '',
   };
 }
 
@@ -95,6 +109,8 @@ function toSpaceSettingsDTO(settings: SpaceSettings): SpaceSettingsDTO {
     allow_guided_epic: settings.allowGuidedEpic,
     allow_agentic_epic: settings.allowAgenticEpic,
     guided_auto_continue_seconds: Math.max(0, Math.round(settings.guidedAutoContinueSeconds)),
+    challenge_trigger: settings.challengeTrigger || undefined,
+    challenge_retention: settings.challengeRetention || undefined,
   };
 }
 
@@ -111,6 +127,7 @@ export class ThinkspaceStateService {
   public spaceSettings = signal<SpaceSettings>(DEFAULT_SPACE_SETTINGS);
   public activeThinkState = signal<string>('intake');
   public hasChatRole = signal<boolean>(false);
+  public supportsChallenge = signal<boolean>(false);
   public shortcuts = signal<ThinkStateShortcut[]>([]);
 
   constructor() {
@@ -220,6 +237,7 @@ export class ThinkspaceStateService {
     const targetSpace = options?.spaceId || this.activeSpaceId();
     if (!targetSpace) {
       this.shortcuts.set([]);
+      this.supportsChallenge.set(false);
       return [];
     }
 
@@ -241,6 +259,7 @@ export class ThinkspaceStateService {
       );
       this.activeThinkState.set(resp.thinkState || 'intake');
       this.hasChatRole.set(Boolean(resp.hasChatRole));
+      this.supportsChallenge.set(Boolean(resp.supportsChallenge));
       this.shortcuts.set(resp.shortcuts || []);
       return resp.shortcuts || [];
     } catch (error) {

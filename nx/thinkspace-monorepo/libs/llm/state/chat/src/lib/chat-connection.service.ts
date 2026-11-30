@@ -9,6 +9,7 @@ import { UiSettingsService } from './ui-settings.service';
 import {
   LlmFacade,
   AppEvent,
+  ChallengeRetention,
   ContextStage,
   DelegationStrategy,
   EpicGraphPlan,
@@ -170,10 +171,21 @@ export class ChatConnectionService {
     this.transport.send(LlmFacade.createApproveContext(approved, paths, indices));
   }
 
-  public selectStrategy(decision: { strategy: DelegationStrategy; autoAccept: boolean }): void {
+  public selectStrategy(decision: {
+    strategy: DelegationStrategy;
+    autoAccept: boolean;
+    challengeRetention?: ChallengeRetention | '';
+  }): void {
     this.flow.resetTurn();
     this.cognitive.pendingStrategy.set(false);
-    this.transport.send(LlmFacade.createSelectStrategy(decision.strategy, decision.autoAccept));
+    this.cognitive.pendingStrategyCanChallenge.set(false);
+    this.transport.send(
+      LlmFacade.createSelectStrategy(
+        decision.strategy,
+        decision.autoAccept,
+        decision.challengeRetention || ''
+      )
+    );
   }
 
   public submitReview(decision: {
@@ -377,6 +389,11 @@ export class ChatConnectionService {
             if (!isPaginatedAppend) {
               this.cognitive.activeFocus.set(event.focus);
               this.cognitive.activeDigests.set(event.digests);
+              // Refresh active ThinkState shortcuts/capabilities after history sync
+              void this.workspace.loadShortcuts({
+                spaceId: event.coordinate.spaceId,
+                chatId: event.coordinate.chatId,
+              });
             }
           }
         }
@@ -442,10 +459,18 @@ export class ChatConnectionService {
 
       case 'telemetry_event':
         this.flow.processTelemetry(event);
+        if (event.payload?.type === 'transition') {
+          void this.workspace.loadShortcuts({
+            thinkState: event.payload.targetThinkState,
+          });
+        }
         break;
 
       case 'request_strategy':
         this.cognitive.pendingStrategy.set(event.active);
+        this.cognitive.pendingStrategyCanChallenge.set(
+          event.active && Boolean(event.canChallenge)
+        );
         break;
       case 'request_review':
         this.cognitive.pendingReview.set({

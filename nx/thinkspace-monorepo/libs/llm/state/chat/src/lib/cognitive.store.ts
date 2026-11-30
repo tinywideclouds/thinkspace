@@ -24,6 +24,7 @@ export class CognitiveStore {
 
   public pendingContextReview = signal<PreviewContext | null>(null);
   public pendingStrategy = signal<boolean>(false);
+  public pendingStrategyCanChallenge = signal<boolean>(false);
   public pendingReview = signal<CandidateReviewRequest | null>(null);
   public pendingReviewBranch = computed<string | null>(() => this.pendingReview()?.branch ?? null);
   public pendingTransition = signal<{ targetThinkState: string; reasoning: string } | null>(null);
@@ -66,6 +67,7 @@ export class CognitiveStore {
   public resetTurn(): void {
     this.pendingContextReview.set(null);
     this.pendingStrategy.set(false);
+    this.pendingStrategyCanChallenge.set(false);
     this.pendingReview.set(null);
     this.pendingTransition.set(null);
     this.pendingPhaseGate.set(null);

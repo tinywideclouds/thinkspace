@@ -66,6 +66,7 @@
     @if (facade.pendingStrategy()) {
       <llm-chat-strategy-prompt
         [hasVerificationFailure]="latestFlowFailed()"
+        [canChallenge]="facade.pendingStrategyCanChallenge()"
         (strategySelected)="connection.selectStrategy($event)">
       </llm-chat-strategy-prompt>
     }

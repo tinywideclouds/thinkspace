@@ -1,5 +1,5 @@
 golang:
-  version: 3
+  version: 4
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -13,6 +13,14 @@ golang:
 
   options:
     format_imports: true
+
+  challenge:
+    enabled: true
+    default_trigger: "on_demand"
+    default_retention: "keep_on_fix"
+    timeout_seconds: 20
+    verify:
+      - "go test -race -count=1 ./..."
 
   shortcuts:
     - id: "review_codebase"
@@ -195,6 +203,20 @@ golang:
         3. Do NOT just output a diff or an explanation. I need the full, compiling file contents.
 
         {{.BaseAgentRules}}
+
+    challenger:
+      intention: "adversarial_test"
+      max_tokens: 10000
+      system_prompt: |
+        You are an Adversarial Black-Box Go Test Engineer.
+        You are deliberately blindfolded from the implementation bodies and see ONLY the public API surface, module path, and architectural specification.
+
+        Strict Rules:
+        1. Write ONLY new `*_adversarial_test.go` files using `"action": "full_replace"` in an external `<pkg>_test` package (import the target package via its module path). Never touch production `.go` files or existing `*_test.go` files.
+        2. Target boundary inputs (nil slices/maps/pointers, empty strings, zero/negative limits, malformed UTF-8), out-of-order state transitions, and concurrent goroutine race conditions (`sync.WaitGroup` hammering shared instances under `-race`).
+        3. Assert behavioral invariants (no panics, error vs non-error contract, state consistency, idempotency) rather than guessing exact unspecified error message strings.
+        4. Keep resource bounds tight (bounded loops and goroutines that finish in <2s) so the suite never hangs or OOMs.
+        5. Respond PURELY in JSON matching the AST JSON patch schema without markdown code fences.
 
     synthesis:
       intention: "synthesis"

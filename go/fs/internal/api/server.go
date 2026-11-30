@@ -548,9 +548,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "select_strategy":
 			if inbound.SelectStrategy != nil {
 				if activeBroker != nil {
-					activeBroker.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept)
+					activeBroker.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept, inbound.SelectStrategy.ChallengeRetention)
 				} else {
-					connectionManager.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept)
+					connectionManager.PushStrategy(inbound.SelectStrategy.StrategyID, inbound.SelectStrategy.AutoAccept, inbound.SelectStrategy.ChallengeRetention)
 				}
 			}
 

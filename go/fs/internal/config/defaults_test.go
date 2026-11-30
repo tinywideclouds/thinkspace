@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
@@ -122,6 +123,18 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 	wrkSpec := goCfg.RoleModelSpec("worker")
 	if wrkSpec.Name != "gemini-4-hydrogen" || wrkSpec.Thinking != "medium" {
 		t.Errorf("expected golang worker intention 'code_generation' to resolve to gemini-4-hydrogen (medium), got %+v", wrkSpec)
+	}
+	challengerSpec := goCfg.RoleModelSpec("challenger")
+	if challengerSpec.Name != "gemini-4-hydrogen" || challengerSpec.Thinking != "high" {
+		t.Errorf("expected golang challenger intention 'adversarial_test' to resolve to gemini-4-hydrogen (high), got %+v", challengerSpec)
+	}
+	goTS, _ := registry.GetThinkState("golang")
+	if thinkstate.ResolveChallenger(goTS) == nil {
+		t.Errorf("expected default golang ThinkState to expose a non-nil Challenger")
+	}
+	conceptTS, _ := registry.GetThinkState("concept")
+	if thinkstate.ResolveChallenger(conceptTS) != nil {
+		t.Errorf("expected default concept ThinkState to return nil Challenger")
 	}
 
 	var digestCfg struct {

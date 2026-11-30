@@ -65,14 +65,17 @@ describe('LlmFacade (WSEvent Router)', () => {
       expect(telEv?.type).toBe('telemetry_event');
     });
 
-    it('should route gate payloads (strategy, review, transition, phaseGate, planReview, previewContext)', () => {
+    it('should route gate payloads (strategy with canChallenge, review, transition, phaseGate, planReview, previewContext)', () => {
       expect(
         LlmFacade.toDomain(
           create(WSEventSchema, {
-            payload: { case: 'requestStrategy', value: { active: true } },
+            payload: {
+              case: 'requestStrategy',
+              value: { active: true, canChallenge: true },
+            },
           })
         )
-      ).toEqual({ type: 'request_strategy', active: true });
+      ).toEqual({ type: 'request_strategy', active: true, canChallenge: true });
 
       expect(
         LlmFacade.toDomain(
@@ -192,10 +195,15 @@ describe('LlmFacade (WSEvent Router)', () => {
         expect(submit.payload.value.flowOverride).toBe(ProtoEscalationFlow.GUIDED_EPIC);
       }
 
-      const strat = LlmFacade.createSelectStrategy(DelegationStrategy.REFINE, true);
+      const strat = LlmFacade.createSelectStrategy(
+        DelegationStrategy.CHALLENGE,
+        false,
+        'ephemeral'
+      );
       expect(strat.payload.case).toBe('selectStrategy');
       if (strat.payload.case === 'selectStrategy') {
-        expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
+        expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.CHALLENGE);
+        expect(strat.payload.value.challengeRetention).toBe('ephemeral');
       }
 
       const pg = LlmFacade.createPhaseGateDecision(PhaseGateAction.STOP);

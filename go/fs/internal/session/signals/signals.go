@@ -66,3 +66,11 @@ type SignalAdjudicateWave struct {
 }
 
 func (s *SignalAdjudicateWave) IsTerminal() bool { return true }
+
+// SignalAdjudicateChallenge carries the arbitrator's verdict classifying a failing adversarial
+// black-box test run as either a genuine defect ("real_bug") or "spec_ambiguity".
+type SignalAdjudicateChallenge struct {
+	Decision flows.ChallengeDecision
+}
+
+func (s *SignalAdjudicateChallenge) IsTerminal() bool { return true }

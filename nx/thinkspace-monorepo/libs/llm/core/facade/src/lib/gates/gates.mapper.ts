@@ -136,7 +136,8 @@ export function buildApproveContextEvent(
 
 export function buildSelectStrategyEvent(
   strategy: DelegationStrategy,
-  autoAccept = false
+  autoAccept = false,
+  challengeRetention = ''
 ): WSEvent {
   return create(WSEventSchema, {
     payload: {
@@ -144,6 +145,7 @@ export function buildSelectStrategyEvent(
       value: {
         strategyId: strategy as unknown as ProtoDelegationStrategy,
         autoAccept,
+        challengeRetention,
       },
     },
   });

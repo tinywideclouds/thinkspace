@@ -65,6 +65,16 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
+	if len(state.Candidates) > 0 && state.AutoChallengeBeforeReview && !state.ChallengeDone && state.UserStrategy == "" {
+		return FlowDirective{
+			StepID: "auto_challenge",
+			Action: ActionChallenge,
+			Challenge: &ChallengeSpec{
+				Retention: state.ChallengeRetention,
+			},
+		}
+	}
+
 	if len(state.Candidates) > 0 && state.UserStrategy == "" {
 		return FlowDirective{Action: ActionRequestStrategy}
 	}
@@ -75,6 +85,17 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 			return FlowDirective{Action: ActionFinish}
 		case StrategyManual, StrategyReview:
 			return FlowDirective{Action: ActionManualReview}
+		case StrategyChallenge:
+			if !state.ChallengeDone {
+				return FlowDirective{
+					StepID: "on_demand_challenge",
+					Action: ActionChallenge,
+					Challenge: &ChallengeSpec{
+						Retention: state.ChallengeRetention,
+					},
+				}
+			}
+			return FlowDirective{Action: ActionRequestStrategy}
 		case StrategyRefine:
 			return FlowDirective{
 				Action:     ActionSynthesize,

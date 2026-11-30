@@ -37,6 +37,7 @@ interface MockTimelineFacade {
 
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
+  pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
@@ -59,6 +60,7 @@ interface MockConnectionService {
   submitPrompt: Mock<(text: string) => void>;
   loadHistoryPage: Mock<() => void>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
+  selectStrategy: Mock<(decision: unknown) => void>;
   submitReview: Mock<
     (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
   >;
@@ -104,6 +106,7 @@ describe('LinearFeedComponent', () => {
 
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
+      pendingStrategyCanChallenge: signal(false),
       pendingReview: signal(null),
       pendingReviewBranch: signal(null),
       pendingTransition: signal(null),
@@ -126,6 +129,7 @@ describe('LinearFeedComponent', () => {
       submitPrompt: vi.fn(),
       loadHistoryPage: vi.fn(),
       submitContextApproval: vi.fn(),
+      selectStrategy: vi.fn(),
       submitReview: vi.fn(),
       submitPhaseGateDecision: vi.fn(),
       setPhaseGatePaused: vi.fn(),

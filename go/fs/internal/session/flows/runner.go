@@ -326,24 +326,25 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	}
 
 	res := StepResult{
-		StepID:        stepID,
-		Action:        directive.Action,
-		Text:          outcome.Text,
-		NodeID:        outcome.NodeID,
-		SubFlowID:     outcome.SubFlowID,
-		ToolYielded:   outcome.ToolYielded,
-		YieldedKind:   outcome.YieldedKind,
-		YieldedData:   outcome.YieldedData,
-		Candidates:    outcome.Candidates,
-		AgentRecords:  outcome.AgentRecords,
-		JoinNodeID:    outcome.JoinNodeID,
-		OptionsID:     outcome.OptionsID,
-		Reason:        outcome.Reason,
-		Strategy:      outcome.Strategy,
-		AutoAccept:    outcome.AutoAccept,
-		PhaseDecision: outcome.PhaseDecision,
-		WaveReview:    outcome.WaveReview,
-		Aborted:       outcome.Aborted,
+		StepID:            stepID,
+		Action:            directive.Action,
+		Text:              outcome.Text,
+		NodeID:            outcome.NodeID,
+		SubFlowID:         outcome.SubFlowID,
+		ToolYielded:       outcome.ToolYielded,
+		YieldedKind:       outcome.YieldedKind,
+		YieldedData:       outcome.YieldedData,
+		Candidates:        outcome.Candidates,
+		AgentRecords:      outcome.AgentRecords,
+		JoinNodeID:        outcome.JoinNodeID,
+		OptionsID:         outcome.OptionsID,
+		Reason:            outcome.Reason,
+		Strategy:          outcome.Strategy,
+		AutoAccept:        outcome.AutoAccept,
+		PhaseDecision:     outcome.PhaseDecision,
+		WaveReview:        outcome.WaveReview,
+		ChallengeDecision: outcome.ChallengeDecision,
+		Aborted:           outcome.Aborted,
 	}
 	if outcome.Approved != nil {
 		res.Approved = *outcome.Approved
@@ -384,6 +385,16 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	if outcome.Strategy != "" {
 		state.UserStrategy = outcome.Strategy
 		state.AutoAccept = outcome.AutoAccept
+	}
+	if outcome.ChallengeRetention != "" {
+		state.ChallengeRetention = outcome.ChallengeRetention
+	}
+	if directive.Action == ActionChallenge || outcome.ChallengeDone {
+		state.ChallengeDone = true
+		if state.UserStrategy == StrategyChallenge {
+			// Return to the strategy gate so the user can review/merge the audited or repaired candidate
+			state.UserStrategy = ""
+		}
 	}
 	if outcome.TunedPlan != nil {
 		state.EpicPlan = outcome.TunedPlan.Clone()

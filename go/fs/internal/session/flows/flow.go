@@ -12,11 +12,35 @@ import (
 type FlowStrategy string
 
 const (
-	StrategySkip   FlowStrategy = "skip"
-	StrategyManual FlowStrategy = "manual"
-	StrategyReview FlowStrategy = "review"
-	StrategyRefine FlowStrategy = "refine"
+	StrategySkip      FlowStrategy = "skip"
+	StrategyManual    FlowStrategy = "manual"
+	StrategyReview    FlowStrategy = "review"
+	StrategyRefine    FlowStrategy = "refine"
+	StrategyChallenge FlowStrategy = "challenge"
 )
+
+// ChallengeVerdict classifies whether a failing adversarial test exposed a real defect or spec ambiguity.
+type ChallengeVerdict string
+
+const (
+	ChallengeVerdictRealBug       ChallengeVerdict = "real_bug"
+	ChallengeVerdictSpecAmbiguity ChallengeVerdict = "spec_ambiguity"
+)
+
+// ChallengeDecision captures the structured verdict yielded by the arbitrator when adversarial tests fail.
+type ChallengeDecision struct {
+	Verdict     ChallengeVerdict `json:"verdict"`
+	Rationale   string           `json:"rationale"`
+	BugCritique string           `json:"bug_critique,omitempty"`
+	Summary     string           `json:"summary"`
+}
+
+// ChallengeSpec configures an ActionChallenge black-box adversarial audit step.
+type ChallengeSpec struct {
+	CandidateID string // Optional explicit candidate ID (defaults to best passing candidate in FlowState)
+	Retention   string // Optional override ("ephemeral" | "keep_on_fix" | "keep_always")
+	Prompt      string // Optional extra testing focus instructions
+}
 
 // EscalationFlow classifies the workflow scale recommended when escalating from the
 // conversational "chat" role to the Lead Architect ("manager") or overriding a turn's flow.
@@ -134,6 +158,7 @@ const (
 	ActionGate            FlowAction = "gate"
 	ActionResolve         FlowAction = "resolve"
 	ActionReviewWave      FlowAction = "review_wave"
+	ActionChallenge       FlowAction = "challenge"
 	ActionSubFlow         FlowAction = "sub_flow"
 	ActionRequestStrategy FlowAction = "request_strategy"
 	ActionSynthesize      FlowAction = "synthesize"
@@ -233,25 +258,26 @@ type ResolutionSpec struct {
 
 // StepResult captures the folded output of a completed step in FlowState.
 type StepResult struct {
-	StepID        string
-	SubFlowID     string
-	Action        FlowAction
-	Text          string
-	NodeID        uuid.UUID
-	ToolYielded   bool
-	YieldedKind   string
-	YieldedData   any
-	Candidates    []Candidate
-	AgentRecords  []AgentRecord
-	JoinNodeID    uuid.UUID
-	OptionsID     uuid.UUID
-	Approved      bool
-	Reason        string
-	Strategy      FlowStrategy
-	AutoAccept    bool
-	PhaseDecision *PhaseGateDecision
-	WaveReview    *WaveReviewDecision
-	Aborted       bool
+	StepID            string
+	SubFlowID         string
+	Action            FlowAction
+	Text              string
+	NodeID            uuid.UUID
+	ToolYielded       bool
+	YieldedKind       string
+	YieldedData       any
+	Candidates        []Candidate
+	AgentRecords      []AgentRecord
+	JoinNodeID        uuid.UUID
+	OptionsID         uuid.UUID
+	Approved          bool
+	Reason            string
+	Strategy          FlowStrategy
+	AutoAccept        bool
+	PhaseDecision     *PhaseGateDecision
+	WaveReview        *WaveReviewDecision
+	ChallengeDecision *ChallengeDecision
+	Aborted           bool
 }
 
 // StepOutcome is returned by a StepExecutor after executing a single FlowDirective.
@@ -270,6 +296,9 @@ type StepOutcome struct {
 	OptionsID           uuid.UUID
 	Strategy            FlowStrategy
 	AutoAccept          bool
+	ChallengeRetention  string
+	ChallengeDone       bool
+	ChallengeDecision   *ChallengeDecision
 	Approved            *bool
 	Reason              string
 	TunedPlan           *EpicGraphPlan
@@ -285,43 +314,46 @@ type StepOutcome struct {
 
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
 type FlowState struct {
-	Prompt               string
-	RoleOverride         string // Optional explicit starting role ("chat" or "manager")
-	FlowOverride         string // Optional explicit flow name (e.g. "guided_epic", "epic") bypassing Manager tool selection
-	AdditionalContext    string // Optional extra user notes attached to a shortcut prompt
-	InitialTasks         []SubAgentTask
-	Candidates           []Candidate
-	AgentRecords         []AgentRecord
-	UserStrategy         FlowStrategy
-	AutoAccept           bool
-	LastJoinNodeID       uuid.UUID
-	LastOptionsNodeID    uuid.UUID
-	StepHistory          []StepResult
-	StepOutputs          map[string]StepResult
-	LastStep             *StepResult
-	PlanApproved         *bool
-	ApprovalReason       string
-	Synthesized          *Candidate
-	SynthesisDone        bool
-	ResolutionDone       bool
-	Aborted              bool
-	CompletedSteps       map[string]bool
-	EpicPlan             *EpicGraphPlan
-	PlanNodeID           uuid.UUID
-	PlanParseAttempts    int
-	WaveIndex            int
-	ActivePackageIDs     []string
-	LastCompletedWaveIDs []string
-	PendingWaveReviewIDs []string
-	PendingWaveAcceptIDs []string
-	PendingWaveGate      bool
-	PendingWaveSummary   string
-	PendingGatePackageID string
-	RecoveryDecision     *NodeRecoveryDecision
-	PhaseDecision        *PhaseGateDecision
-	LastMilestoneNodeID  uuid.UUID
-	FinalSignOffDone     bool
-	DeferFinalSignOff    bool // True when SubFlowStep owns terminal main-branch resolution
+	Prompt                    string
+	RoleOverride              string // Optional explicit starting role ("chat" or "manager")
+	FlowOverride              string // Optional explicit flow name (e.g. "guided_epic", "epic") bypassing Manager tool selection
+	AdditionalContext         string // Optional extra user notes attached to a shortcut prompt
+	InitialTasks              []SubAgentTask
+	Candidates                []Candidate
+	AgentRecords              []AgentRecord
+	UserStrategy              FlowStrategy
+	AutoAccept                bool
+	AutoChallengeBeforeReview bool   // When true, runs ActionChallenge automatically before prompting for final strategy
+	ChallengeRetention        string // Optional retention override ("ephemeral" | "keep_on_fix" | "keep_always")
+	ChallengeDone             bool
+	LastJoinNodeID            uuid.UUID
+	LastOptionsNodeID         uuid.UUID
+	StepHistory               []StepResult
+	StepOutputs               map[string]StepResult
+	LastStep                  *StepResult
+	PlanApproved              *bool
+	ApprovalReason            string
+	Synthesized               *Candidate
+	SynthesisDone             bool
+	ResolutionDone            bool
+	Aborted                   bool
+	CompletedSteps            map[string]bool
+	EpicPlan                  *EpicGraphPlan
+	PlanNodeID                uuid.UUID
+	PlanParseAttempts         int
+	WaveIndex                 int
+	ActivePackageIDs          []string
+	LastCompletedWaveIDs      []string
+	PendingWaveReviewIDs      []string
+	PendingWaveAcceptIDs      []string
+	PendingWaveGate           bool
+	PendingWaveSummary        string
+	PendingGatePackageID      string
+	RecoveryDecision          *NodeRecoveryDecision
+	PhaseDecision             *PhaseGateDecision
+	LastMilestoneNodeID       uuid.UUID
+	FinalSignOffDone          bool
+	DeferFinalSignOff         bool // True when SubFlowStep owns terminal main-branch resolution
 }
 
 // FlowDirective is the command a Flow returns to direct FlowRunner.
@@ -335,6 +367,7 @@ type FlowDirective struct {
 	Gate             *GateSpec
 	Resolution       *ResolutionSpec
 	WaveReview       *WaveReviewSpec
+	Challenge        *ChallengeSpec
 	SubFlow          Flow
 	SubFlowState     *FlowState
 	SubGraphPrefix   thinkgraph.GraphPrefix // Optional subgraph prefix override (e.g., PrefixEpic -> epic-<uuid>)

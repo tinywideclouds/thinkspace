@@ -407,6 +407,22 @@ func defaultSpaceSettings() SpaceSettings {
 	}
 }
 
+func normalizeSpaceChallengeSettings(settings *SpaceSettings) {
+	switch strings.ToLower(strings.TrimSpace(settings.ChallengeTrigger)) {
+	case "off", "on_demand", "auto_before_review":
+		settings.ChallengeTrigger = strings.ToLower(strings.TrimSpace(settings.ChallengeTrigger))
+	default:
+		settings.ChallengeTrigger = ""
+	}
+
+	switch strings.ToLower(strings.TrimSpace(settings.ChallengeRetention)) {
+	case "ephemeral", "keep_on_fix", "keep_always":
+		settings.ChallengeRetention = strings.ToLower(strings.TrimSpace(settings.ChallengeRetention))
+	default:
+		settings.ChallengeRetention = ""
+	}
+}
+
 func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings, error) {
 	settings := defaultSpaceSettings()
 	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
@@ -423,16 +439,8 @@ func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings,
 	if settings.GuidedAutoContinueSeconds < 0 {
 		settings.GuidedAutoContinueSeconds = 0
 	}
+	normalizeSpaceChallengeSettings(&settings)
 	return settings, nil
-}
-
-func (sm *ServiceManager) GetSpaceSettings(spaceID string) (SpaceSettings, error) {
-	if err := validateID(spaceID); err != nil {
-		return SpaceSettings{}, err
-	}
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
-	return sm.getSpaceSettingsLocked(spaceID)
 }
 
 func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*SpaceSettings)) error {
@@ -451,6 +459,7 @@ func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*Spa
 	if settings.GuidedAutoContinueSeconds < 0 {
 		settings.GuidedAutoContinueSeconds = 0
 	}
+	normalizeSpaceChallengeSettings(&settings)
 
 	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
 	data, err := json.MarshalIndent(settings, "", "  ")
@@ -463,6 +472,15 @@ func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*Spa
 	}
 
 	return nil
+}
+
+func (sm *ServiceManager) GetSpaceSettings(spaceID string) (SpaceSettings, error) {
+	if err := validateID(spaceID); err != nil {
+		return SpaceSettings{}, err
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.getSpaceSettingsLocked(spaceID)
 }
 
 func (sm *ServiceManager) listChatsLocked(ctx context.Context, spaceID string) ([]ChatMeta, error) {

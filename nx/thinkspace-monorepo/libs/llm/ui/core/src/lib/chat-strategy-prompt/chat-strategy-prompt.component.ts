@@ -1,57 +1,83 @@
 import { Component, input, output, signal } from '@angular/core';
-import { DelegationStrategy } from '@org/llm-core-facade';
+import { CommonModule } from '@angular/common';
+import { ChallengeRetention, DelegationStrategy } from '@org/llm-core-facade';
 
 export interface StrategySelectionEvent {
   strategy: DelegationStrategy;
   autoAccept: boolean;
+  challengeRetention?: ChallengeRetention | '';
 }
 
 @Component({
   selector: 'llm-chat-strategy-prompt',
   standalone: true,
+  imports: [CommonModule],
   template: `
-    <div
-      style="background: #fff3cd; padding: 16px; border: 1px solid #ffe69c; border-radius: 4px; margin-top: 16px;"
-    >
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-        <div style="display: flex; flex-direction: column; gap: 4px;">
-          <strong>Select Next Step:</strong>
+    <div class="mt-4 p-4 rounded-xl border border-amber-200 bg-amber-50/80 shadow-2xs flex flex-col gap-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex flex-col gap-0.5">
+          <strong class="text-xs font-bold uppercase tracking-wider text-amber-950">Select Next Step</strong>
           @if (hasVerificationFailure()) {
-            <span style="font-size: 11px; color: #b91c1c; font-weight: bold;">⚠️ Sub-agent verification failed. Review required.</span>
+            <span class="text-xs text-red-700 font-bold">⚠️ Sub-agent verification failed. Review required.</span>
           }
         </div>
-        <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #664d03; cursor: pointer;">
+        <label class="flex items-center gap-1.5 text-xs text-amber-900 cursor-pointer">
           <input
             type="checkbox"
+            class="accent-amber-700"
             [checked]="autoAccept()"
             (change)="toggleAutoAccept($event)"
           />
-          Auto-accept synthesized result (skip final approval)
+          <span>Auto-accept synthesized result (skip final approval)</span>
         </label>
       </div>
-      <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap;">
+
+      <div class="flex flex-wrap items-center gap-2">
         <button
+          type="button"
           (click)="select(DelegationStrategy.MANUAL)"
-          style="padding: 6px 12px; cursor: pointer;"
-        >
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 cursor-pointer transition-colors">
           [1] Manual Review
         </button>
         <button
+          type="button"
           (click)="select(DelegationStrategy.REVIEW)"
-          style="padding: 6px 12px; cursor: pointer;"
-        >
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 cursor-pointer transition-colors">
           [2] Assisted Review
         </button>
         <button
+          type="button"
           (click)="select(DelegationStrategy.REFINE)"
-          style="padding: 6px 12px; cursor: pointer;"
-        >
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 cursor-pointer transition-colors">
           [3] Auto-Refine
         </button>
+
+        @if (canChallenge()) {
+          <div class="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 overflow-hidden">
+            <button
+              type="button"
+              (click)="select(DelegationStrategy.CHALLENGE)"
+              title="Run blindfolded black-box adversarial tests against the public API surface"
+              class="px-3 py-1.5 text-xs font-bold text-indigo-900 hover:bg-indigo-100 cursor-pointer transition-colors">
+              🛡️ Adversarial Audit
+            </button>
+            <select
+              aria-label="Adversarial test retention"
+              [value]="challengeRetention()"
+              (change)="onRetentionChange($event)"
+              class="px-2 py-1.5 text-[11px] font-semibold bg-white text-indigo-800 border-l border-indigo-200 focus:outline-none cursor-pointer">
+              <option value="">Default retention</option>
+              <option value="ephemeral">Probe & strip</option>
+              <option value="keep_on_fix">Keep if bug found</option>
+              <option value="keep_always">Keep suite</option>
+            </select>
+          </div>
+        }
+
         <button
+          type="button"
           (click)="select(DelegationStrategy.SKIP)"
-          style="padding: 6px 12px; cursor: pointer;"
-        >
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-200 cursor-pointer transition-colors">
           [0] Skip / Abort
         </button>
       </div>
@@ -59,20 +85,31 @@ export interface StrategySelectionEvent {
   `,
 })
 export class ChatStrategyPromptComponent {
-  DelegationStrategy = DelegationStrategy;
-  autoAccept = signal<boolean>(false);
-  hasVerificationFailure = input<boolean>(false);
-  strategySelected = output<StrategySelectionEvent>();
+  public readonly DelegationStrategy = DelegationStrategy;
+  public autoAccept = signal<boolean>(false);
+  public challengeRetention = signal<ChallengeRetention | ''>('');
+  public hasVerificationFailure = input<boolean>(false);
+  public canChallenge = input<boolean>(false);
+  public strategySelected = output<StrategySelectionEvent>();
 
-  toggleAutoAccept(event: Event): void {
+  public toggleAutoAccept(event: Event): void {
     const target = event.target as HTMLInputElement;
     this.autoAccept.set(target.checked);
   }
 
-  select(strategy: DelegationStrategy) {
-    this.strategySelected.emit({
+  public onRetentionChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as ChallengeRetention | '';
+    this.challengeRetention.set(val);
+  }
+
+  public select(strategy: DelegationStrategy): void {
+    const out: StrategySelectionEvent = {
       strategy,
       autoAccept: strategy === DelegationStrategy.REFINE ? this.autoAccept() : false,
-    });
+    };
+    if (strategy === DelegationStrategy.CHALLENGE && this.challengeRetention()) {
+      out.challengeRetention = this.challengeRetention();
+    }
+    this.strategySelected.emit(out);
   }
 }

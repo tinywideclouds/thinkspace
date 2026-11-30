@@ -10,6 +10,7 @@ enum DelegationStrategy {
   DELEGATION_STRATEGY_MANUAL = 2;
   DELEGATION_STRATEGY_REVIEW = 3;
   DELEGATION_STRATEGY_REFINE = 4;
+  DELEGATION_STRATEGY_CHALLENGE = 5;
 }
 
 enum EscalationFlow {
@@ -285,6 +286,7 @@ message LoadSubGraph {
 
 message RequestStrategy {
   bool active = 1;
+  bool can_challenge = 2;
 }
 
 message RequestReview {
@@ -416,6 +418,7 @@ message SubmitPrompt {
 message SelectStrategy {
   DelegationStrategy strategy_id = 1;
   bool auto_accept = 2;
+  string challenge_retention = 3;
 }
 
 message ReviewDecision {

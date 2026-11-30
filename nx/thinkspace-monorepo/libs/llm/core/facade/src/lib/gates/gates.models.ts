@@ -11,7 +11,11 @@ export enum DelegationStrategy {
   MANUAL = 2,
   REVIEW = 3,
   REFINE = 4,
+  CHALLENGE = 5,
 }
+
+export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
+export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
 
 export enum PhaseGateAction {
   UNSPECIFIED = 0,

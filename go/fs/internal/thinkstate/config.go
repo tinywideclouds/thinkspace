@@ -39,6 +39,7 @@ type Config struct {
 	Memory              MemoryConfig     `yaml:"memory"`
 	Options             map[string]any   `yaml:"options,omitempty"`
 	Toolchain           ToolchainConfig  `yaml:"toolchain"`
+	Challenge           ChallengeConfig  `yaml:"challenge,omitempty"`
 }
 
 type ToolchainConfig struct {
@@ -120,6 +121,7 @@ type RolesConfig struct {
 	Planner         RoleConfig            `yaml:"planner,omitempty"`
 	WaveReviewer    RoleConfig            `yaml:"wave_reviewer,omitempty"`
 	Worker          WorkerConfig          `yaml:"worker"`
+	Challenger      RoleConfig            `yaml:"challenger,omitempty"`
 	Synthesis       RoleConfig            `yaml:"synthesis,omitempty"`
 	MemoryDistiller RoleConfig            `yaml:"memory_distiller,omitempty"`
 	Extra           map[string]RoleConfig `yaml:",inline"`
@@ -285,6 +287,7 @@ func (c *Config) ApplyDefaults() {
 			c.Roles.Extra[name] = roleCfg
 		}
 	}
+	c.Challenge.ApplyDefaults()
 }
 
 func combinePrompts(rootPrompt string, rolePrompt string) string {
@@ -332,6 +335,11 @@ func (c Config) RoleSystemPrompt(role string) string {
 		}
 		return c.ManagerSystemPrompt()
 	case "worker":
+		return c.WorkerSystemPrompt()
+	case "challenger":
+		if strings.TrimSpace(c.Roles.Challenger.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.Challenger.SystemPrompt)
+		}
 		return c.WorkerSystemPrompt()
 	case "synthesis":
 		if strings.TrimSpace(c.Roles.Synthesis.SystemPrompt) != "" {
@@ -407,6 +415,8 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 		return inheritSpec(c.Roles.WaveReviewer.spec(), mgrSpec)
 	case "worker":
 		return wrkSpec
+	case "challenger":
+		return inheritSpec(c.Roles.Challenger.spec(), wrkSpec)
 	case "synthesis":
 		return inheritSpec(c.Roles.Synthesis.spec(), wrkSpec)
 	case "memory_distiller":

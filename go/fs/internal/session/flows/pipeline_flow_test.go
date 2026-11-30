@@ -120,7 +120,6 @@ func TestPipelineFlow_WhenGuardSkipsSubFlowOnRejection(t *testing.T) {
 		},
 	}
 
-	// Note: ActionSubFlow has no executor registered; because `when: "approve.approved"` is false, it is cleanly skipped
 	runner := flows.NewFlowRunner(nil, nil, llmExec, gateExec)
 	res, err := runner.Run(context.Background(), pipeline, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Migrate DB"})
 	if err != nil {
@@ -128,5 +127,43 @@ func TestPipelineFlow_WhenGuardSkipsSubFlowOnRejection(t *testing.T) {
 	}
 	if res.Steps != 2 || res.Summary != "Stopped: Too risky" {
 		t.Errorf("unexpected result: steps=%d summary=%q", res.Steps, res.Summary)
+	}
+}
+
+func TestPipelineFlow_ChallengeStepKind(t *testing.T) {
+	cfg := flows.PipelineConfig{
+		Name: "Worker + Challenge Pipeline",
+		Steps: []flows.PipelineStep{
+			{ID: "build", Kind: flows.PipelineStepWorkers, Prompt: "Implement {{ .Prompt }}"},
+			{ID: "audit", Kind: flows.PipelineStepChallenge, Retention: "keep_on_fix", Prompt: "Focus on races", When: "any_passed"},
+		},
+	}
+	pipeline := flows.NewPipelineFlow(nil, cfg, nil)
+
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Candidates: []flows.Candidate{{ID: "cand-1", Passed: true}}}, nil
+		},
+	}
+	var capturedChallenge *flows.ChallengeSpec
+	challengeExec := &stubStepExecutor{
+		action: flows.ActionChallenge,
+		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			capturedChallenge = directive.Challenge
+			return flows.StepOutcome{Text: "Adversarial audit passed", ChallengeDone: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, workersExec, challengeExec)
+	res, err := runner.Run(context.Background(), pipeline, &flows.ExecutionContext{}, flows.FlowState{Prompt: "token cache"})
+	if err != nil {
+		t.Fatalf("PipelineFlow(challenge) failed: %v", err)
+	}
+	if capturedChallenge == nil || capturedChallenge.Retention != "keep_on_fix" || capturedChallenge.Prompt != "Focus on races" {
+		t.Errorf("unexpected ChallengeSpec: %+v", capturedChallenge)
+	}
+	if !res.State.ChallengeDone || res.Summary != "Adversarial audit passed" {
+		t.Errorf("unexpected pipeline result: %+v", res)
 	}
 }

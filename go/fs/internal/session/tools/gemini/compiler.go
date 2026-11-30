@@ -40,6 +40,9 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 	if adjudicate, ok := registry.GetAdjudicateWave(); ok && adjudicate != nil {
 		declarations = append(declarations, CompileAdjudicateWave(adjudicate))
 	}
+	if adjudicateChallenge, ok := registry.GetAdjudicateChallenge(); ok && adjudicateChallenge != nil {
+		declarations = append(declarations, CompileAdjudicateChallenge(adjudicateChallenge))
+	}
 
 	if len(declarations) == 0 {
 		return nil

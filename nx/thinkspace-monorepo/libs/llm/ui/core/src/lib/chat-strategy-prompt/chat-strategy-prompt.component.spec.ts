@@ -17,8 +17,10 @@ describe('ChatStrategyPromptComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should emit the selected strategy with autoAccept false by default', () => {
+  it('should emit the selected strategy with autoAccept false by default and hide Adversarial Audit when canChallenge is false', () => {
     const emitSpy = vi.spyOn(component.strategySelected, 'emit');
+
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Adversarial Audit');
 
     component.select(DelegationStrategy.REFINE);
 
@@ -30,7 +32,9 @@ describe('ChatStrategyPromptComponent', () => {
 
   it('should emit autoAccept true when toggled before selecting REFINE', () => {
     const emitSpy = vi.spyOn(component.strategySelected, 'emit');
-    const checkbox = fixture.nativeElement.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const checkbox = fixture.nativeElement.querySelector(
+      'input[type="checkbox"]'
+    ) as HTMLInputElement;
 
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change'));
@@ -44,16 +48,43 @@ describe('ChatStrategyPromptComponent', () => {
     });
   });
 
+  it('should render Adversarial Audit only when canChallenge is true and emit selected retention override', () => {
+    const emitSpy = vi.spyOn(component.strategySelected, 'emit');
+
+    fixture.componentRef.setInput('canChallenge', true);
+    fixture.detectChanges();
+
+    const retentionSelect = fixture.nativeElement.querySelector(
+      'select[aria-label="Adversarial test retention"]'
+    ) as HTMLSelectElement;
+    expect(retentionSelect).toBeTruthy();
+
+    retentionSelect.value = 'ephemeral';
+    retentionSelect.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    const auditBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: any) => b.textContent?.includes('Adversarial Audit')) as HTMLButtonElement;
+    auditBtn.click();
+
+    expect(emitSpy).toHaveBeenCalledWith({
+      strategy: DelegationStrategy.CHALLENGE,
+      autoAccept: false,
+      challengeRetention: 'ephemeral',
+    });
+  });
+
   it('should display a verification warning when hasVerificationFailure is true', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain(
-      'Sub-agent verification failed',
+      'Sub-agent verification failed'
     );
 
     fixture.componentRef.setInput('hasVerificationFailure', true);
     fixture.detectChanges();
 
     expect((fixture.nativeElement as HTMLElement).textContent).toContain(
-      'Sub-agent verification failed. Review required.',
+      'Sub-agent verification failed. Review required.'
     );
   });
 });

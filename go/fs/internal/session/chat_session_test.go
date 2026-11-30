@@ -585,6 +585,123 @@ golang:
 	}
 }
 
+func TestChatSession_PropagatesChallengePolicyOnlyForChallengerThinkStates(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	spaceID := "space-challenge-policy"
+	chatID := "chat-challenge-policy-1"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
+	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
+		t.Fatalf("failed creating space dir: %v", err)
+	}
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+
+	registry := config.NewRegistry()
+	err = registry.LoadFS(fstest.MapFS{
+		"states.yaml": &fstest.MapFile{
+			Data: []byte(`
+golang:
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  challenge:
+    enabled: true
+    default_trigger: "on_demand"
+    default_retention: "keep_on_fix"
+  roles:
+    manager:
+      model: "test-manager"
+    worker:
+      model: "test-worker"
+
+concept:
+  type: "thinkstate"
+  driver: "concept"
+  name: "concept"
+  roles:
+    manager:
+      model: "test-manager"
+    worker:
+      model: "test-worker"
+
+audit_pipe:
+  type: "flow"
+  driver: "pipeline"
+  name: "Audit Pipeline"
+  steps:
+    - id: "chal"
+      kind: "challenge"
+`),
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("LoadFS failed: %v", err)
+	}
+
+	var capturedAuto bool
+	var capturedRetention string
+	registry.RegisterFlow("epic", &csRecordingFlow{
+		name: "EpicFlow",
+		onNext: func(state flows.FlowState) flows.FlowDirective {
+			capturedAuto = state.AutoChallengeBeforeReview
+			capturedRetention = state.ChallengeRetention
+			return flows.FlowDirective{Action: flows.ActionFinish, Summary: "Done"}
+		},
+	})
+
+	// Configure SpaceSettings override: auto_before_review + ephemeral
+	if err := svcManager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
+		s.ChallengeTrigger = "auto_before_review"
+		s.ChallengeRetention = "ephemeral"
+	}); err != nil {
+		t.Fatalf("UpdateSpaceSettings failed: %v", err)
+	}
+	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
+		t.Fatalf("UpdateSpaceState failed: %v", err)
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, &csStreamClient{}, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+
+	// 1. In golang (Challenger enabled), SpaceSettings overrides propagate into delegated flows
+	if err := chatSession.RunTurn(ctx, "/epic Harden parser", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunTurn(/epic in golang) failed: %v", err)
+	}
+	if !capturedAuto || capturedRetention != "ephemeral" {
+		t.Errorf("expected golang turn to propagate auto=true retention='ephemeral', got auto=%v retention=%q", capturedAuto, capturedRetention)
+	}
+
+	// 2. Also verify TurnRunnerFactory registered ChallengeStep (audit_pipe executes ActionChallenge without missing-executor error)
+	if err := chatSession.RunTurnWithOptions(ctx, "Audit", session.TurnOptions{FlowOverride: "audit_pipe"}, ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("expected ActionChallenge pipeline step to execute cleanly via TurnRunnerFactory, got: %v", err)
+	}
+
+	// 3. Switch session to concept (no Challenger): neutrality suppresses AutoChallengeBeforeReview even with SpaceSettings set
+	chatSession.Mu().Lock()
+	chatSession.Meta.ActiveThinkState = "concept"
+	chatSession.Mu().Unlock()
+
+	if err := chatSession.RunTurn(ctx, "/epic Draft spec suite", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunTurn(/epic in concept) failed: %v", err)
+	}
+	if capturedAuto || capturedRetention != "" {
+		t.Errorf("expected concept ThinkState neutrality to keep auto=false retention='', got auto=%v retention=%q", capturedAuto, capturedRetention)
+	}
+}
+
 type csRecordingFlow struct {
 	name   string
 	onNext func(state flows.FlowState) flows.FlowDirective

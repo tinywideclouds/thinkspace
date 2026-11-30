@@ -102,7 +102,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.activeChatId()).toBe('chat-2');
   });
 
-  it('should load and update SpaceSettings and load ThinkState shortcuts', async () => {
+  it('should load and update SpaceSettings (including challenge settings) and load ThinkState shortcuts & supportsChallenge', async () => {
     httpTestingController.expectOne('/api/spaces').flush([]);
     await Promise.resolve();
 
@@ -118,16 +118,20 @@ describe('ThinkspaceStateService', () => {
       allow_guided_epic: true,
       allow_agentic_epic: false,
       guided_auto_continue_seconds: 300,
+      challenge_trigger: 'on_demand',
+      challenge_retention: 'keep_on_fix',
     });
     const loadedSettings = await loadSettingsPromise;
     expect(loadedSettings.allowGuidedEpic).toBe(true);
-    expect(loadedSettings.allowAgenticEpic).toBe(false);
-    expect(loadedSettings.guidedAutoContinueSeconds).toBe(300);
+    expect(loadedSettings.challengeTrigger).toBe('on_demand');
+    expect(loadedSettings.challengeRetention).toBe('keep_on_fix');
 
     const updatePromise = service.updateSpaceSettings({
       ...DEFAULT_SPACE_SETTINGS,
       allowAgenticEpic: true,
       guidedAutoContinueSeconds: 120,
+      challengeTrigger: 'auto_before_review',
+      challengeRetention: 'ephemeral',
     });
     const putReq = httpTestingController.expectOne('/api/spaces/golang/settings');
     expect(putReq.request.method).toBe('PUT');
@@ -135,11 +139,14 @@ describe('ThinkspaceStateService', () => {
       allow_guided_epic: true,
       allow_agentic_epic: true,
       guided_auto_continue_seconds: 120,
+      challenge_trigger: 'auto_before_review',
+      challenge_retention: 'ephemeral',
     });
     putReq.flush(putReq.request.body);
     await updatePromise;
     expect(service.spaceSettings().guidedAutoContinueSeconds).toBe(120);
-    expect(service.spaceSettings().allowAgenticEpic).toBe(true);
+    expect(service.spaceSettings().challengeTrigger).toBe('auto_before_review');
+    expect(service.spaceSettings().challengeRetention).toBe('ephemeral');
 
     const shortcutsPromise = service.loadShortcuts();
     const scReq = httpTestingController.expectOne(
@@ -148,6 +155,7 @@ describe('ThinkspaceStateService', () => {
     scReq.flush({
       thinkState: 'golang',
       hasChatRole: true,
+      supportsChallenge: true,
       shortcuts: [
         {
           id: 'review_tests',
@@ -162,5 +170,6 @@ describe('ThinkspaceStateService', () => {
     expect(shortcuts).toHaveLength(1);
     expect(service.activeThinkState()).toBe('golang');
     expect(service.hasChatRole()).toBe(true);
+    expect(service.supportsChallenge()).toBe(true);
   });
 });

@@ -47,6 +47,7 @@ interface MockTimelineStore {
 interface MockThinkspaceStateService {
   activeSpaceId: WritableSignal<string | null>;
   activeChatId: WritableSignal<string | null>;
+  loadShortcuts: Mock<(opts?: unknown) => Promise<unknown>>;
 }
 
 interface MockFlowStore {
@@ -62,6 +63,7 @@ interface MockCognitiveStore {
   clearSession: Mock<() => void>;
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
+  pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: Signal<string | null>;
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
@@ -110,6 +112,7 @@ describe('ChatConnectionService', () => {
     workspaceMock = {
       activeSpaceId: signal('space-1'),
       activeChatId: signal('chat-1'),
+      loadShortcuts: vi.fn().mockResolvedValue([]),
     };
 
     flowMock = {
@@ -131,6 +134,7 @@ describe('ChatConnectionService', () => {
       clearSession: vi.fn(),
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
+      pendingStrategyCanChallenge: signal(false),
       pendingReview: pendingReviewSig,
       pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
       pendingTransition: signal(null),
@@ -154,8 +158,13 @@ describe('ChatConnectionService', () => {
         ({ kind: 'approve_context', approved, retainedFilePaths, retainedHistoryIndices }) as never
     );
     vi.spyOn(LlmFacade, 'createSelectStrategy').mockImplementation(
-      (strategyId: DelegationStrategy, autoAccept?: boolean) =>
-        ({ kind: 'select_strategy', strategyId, autoAccept: Boolean(autoAccept) }) as never
+      (strategyId: DelegationStrategy, autoAccept?: boolean, challengeRetention?: string) =>
+        ({
+          kind: 'select_strategy',
+          strategyId,
+          autoAccept: Boolean(autoAccept),
+          challengeRetention: challengeRetention || '',
+        }) as never
     );
     vi.spyOn(LlmFacade, 'createReviewDecision').mockImplementation(
       (branch: string, accepted: boolean, reason?: string) =>
@@ -210,6 +219,36 @@ describe('ChatConnectionService', () => {
       chatId: 'chat-1',
       cursor: '',
       limit: 50,
+    });
+  });
+
+  it('should route request_strategy with canChallenge and dispatch selectStrategy with challengeRetention', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'request_strategy',
+      active: true,
+      canChallenge: true,
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingStrategy()).toBe(true);
+    expect(cognitiveMock.pendingStrategyCanChallenge()).toBe(true);
+
+    service.selectStrategy({
+      strategy: DelegationStrategy.CHALLENGE,
+      autoAccept: false,
+      challengeRetention: 'ephemeral',
+    });
+
+    expect(cognitiveMock.pendingStrategy()).toBe(false);
+    expect(cognitiveMock.pendingStrategyCanChallenge()).toBe(false);
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'select_strategy',
+      strategyId: DelegationStrategy.CHALLENGE,
+      autoAccept: false,
+      challengeRetention: 'ephemeral',
     });
   });
 

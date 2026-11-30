@@ -83,6 +83,18 @@ type Gatekeeper interface {
 	ReviewCandidateRoster(prompt string, options []CandidateReviewOption) CandidateReviewSelection
 }
 
+// StrategyGatekeeper is optionally implemented by transports (e.g. ChatBroker, ConnectionManager)
+// to advertise ThinkState-neutral adversarial challenge availability and return any user retention override.
+type StrategyGatekeeper interface {
+	ChooseNextStepWithOptions(canChallenge bool) (strategy flows.FlowStrategy, autoAccept bool, challengeRetention string)
+}
+
+// ChallengeCapabilityProvider is optionally implemented by SessionState to report whether the
+// active ThinkState supports adversarial black-box testing at the current gate.
+type ChallengeCapabilityProvider interface {
+	CanChallenge(address *thinkgraph.ChatAddress) bool
+}
+
 // PlanReviewGatekeeper is optionally implemented by a Gatekeeper to support interactive
 // tuning of an EpicGraphPlan (adjusting agent counts, pinned gates, or instructions).
 type PlanReviewGatekeeper interface {

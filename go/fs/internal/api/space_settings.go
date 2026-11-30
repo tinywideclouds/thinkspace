@@ -9,11 +9,14 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SpaceShortcutsResponse exposes the active ThinkState's role configuration and UI composer shortcuts.
+// SpaceShortcutsResponse exposes the active ThinkState's role configuration, adversarial capability, and UI shortcuts.
 type SpaceShortcutsResponse struct {
-	ThinkState  string                      `json:"thinkState"`
-	HasChatRole bool                        `json:"hasChatRole"`
-	Shortcuts   []thinkstate.ShortcutConfig `json:"shortcuts"`
+	ThinkState                string                      `json:"thinkState"`
+	HasChatRole               bool                        `json:"hasChatRole"`
+	SupportsChallenge         bool                        `json:"supportsChallenge"`
+	DefaultChallengeTrigger   string                      `json:"defaultChallengeTrigger,omitempty"`
+	DefaultChallengeRetention string                      `json:"defaultChallengeRetention,omitempty"`
+	Shortcuts                 []thinkstate.ShortcutConfig `json:"shortcuts"`
 }
 
 func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +115,11 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 			if len(cfg.Shortcuts) > 0 {
 				resp.Shortcuts = append([]thinkstate.ShortcutConfig(nil), cfg.Shortcuts...)
 			}
+		}
+		if ts, ok := effectiveRegistry.GetThinkState(targetThinkState); ok && thinkstate.ResolveChallenger(ts) != nil {
+			resp.SupportsChallenge = true
+			resp.DefaultChallengeTrigger = string(ts.Config().Challenge.DefaultTrigger)
+			resp.DefaultChallengeRetention = string(ts.Config().Challenge.DefaultRetention)
 		}
 	}
 

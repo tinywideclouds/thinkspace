@@ -142,6 +142,7 @@
     <llm-space-settings-modal
       [spaceName]="workspaceState.activeSpaceId() || ''"
       [settings]="workspaceState.spaceSettings()"
+      [supportsChallenge]="workspaceState.supportsChallenge()"
       (saved)="onSettingsSaved($event)"
       (closed)="isSettingsOpen.set(false)">
     </llm-space-settings-modal>
@@ -264,7 +265,7 @@
             [fileChanges]="flow.inspectedFileChanges()"
             [liveFlow]="flow.flowStates().get(graphId)"
             [pendingPhaseGate]="cognitive.pendingPhaseGate()"
-            [pendingFinalResolution]="cognitive.pendingEpicFinalResolution()"
+            [pendingFinalResolution]="effectiveEpicFinalResolution()"
             (planDecided)="onPlanReviewDecided($event)"
             (phaseGateDecision)="onGraphPhaseGateDecision($event)"
             (phaseGatePauseToggled)="onGraphPhaseGatePauseToggled($event)"

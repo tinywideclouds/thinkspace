@@ -45,6 +45,35 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("AutoChallengeBeforeReview Runs ActionChallenge Before RequestStrategy", func(t *testing.T) {
+		state := FlowState{
+			Candidates:                []Candidate{{ID: "cand-1", Passed: true}},
+			AutoChallengeBeforeReview: true,
+			ChallengeRetention:        "ephemeral",
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionChallenge || directive.Challenge == nil || directive.Challenge.Retention != "ephemeral" {
+			t.Fatalf("Expected ActionChallenge with ephemeral retention, got %+v", directive)
+		}
+
+		state.ChallengeDone = true
+		nextDir := flow.Next(state)
+		if nextDir.Action != ActionRequestStrategy {
+			t.Errorf("Expected ActionRequestStrategy after ChallengeDone, got %s", nextDir.Action)
+		}
+	})
+
+	t.Run("On-Demand StrategyChallenge Emits ActionChallenge", func(t *testing.T) {
+		state := FlowState{
+			Candidates:   []Candidate{{ID: "cand-1", Passed: true}},
+			UserStrategy: StrategyChallenge,
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionChallenge {
+			t.Errorf("Expected ActionChallenge for StrategyChallenge, got %s", directive.Action)
+		}
+	})
+
 	t.Run("All Agents Failed -> Still Requests Strategy For User Review/Accept", func(t *testing.T) {
 		state := FlowState{
 			Candidates: []Candidate{

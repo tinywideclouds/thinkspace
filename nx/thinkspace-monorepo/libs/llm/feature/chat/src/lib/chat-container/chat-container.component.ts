@@ -1,6 +1,12 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { EpicFinalAction, EpicGraphPlan, SpaceSettings } from '@org/llm-core-facade';
+import {
+  DelegationStrategy,
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
+  EpicGraphPlan,
+  SpaceSettings,
+} from '@org/llm-core-facade';
 import {
   ChatConnectionService,
   FlowStore,
@@ -82,6 +88,39 @@ export class ChatContainerComponent {
     return this.cognitive.pendingPlanReview()?.prompt ?? '';
   });
 
+  public effectiveEpicFinalResolution = computed<EpicFinalResolutionPrompt | null>(() => {
+    const explicit = this.cognitive.pendingEpicFinalResolution();
+    if (explicit) {
+      return {
+        ...explicit,
+        canChallenge:
+          explicit.canChallenge ?? this.cognitive.pendingStrategyCanChallenge(),
+      };
+    }
+
+    const graphId = this.flow.inspectedGraphId();
+    const plan = this.inspectedEpicPlan();
+    if (!graphId || !graphId.startsWith('epic-') || !plan || !this.cognitive.pendingStrategy()) {
+      return null;
+    }
+
+    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    const targetRef = liveItem?.agents?.[0]?.targetRef || `candidate/${graphId}-final`;
+    const completed = plan.packages.filter((p) => p.status === 'completed').length;
+
+    return {
+      epicFlowId: graphId,
+      goal: plan.goal,
+      branchName: targetRef,
+      completedPackages: completed,
+      totalPackages: plan.packages.length,
+      summary:
+        liveItem?.content ||
+        `All waves staged on ${targetRef}. Choose how to resolve onto the main branch.`,
+      canChallenge: this.cognitive.pendingStrategyCanChallenge(),
+    };
+  });
+
   constructor() {
     effect(() => {
       const spaceId = this.workspaceState.activeSpaceId();
@@ -109,7 +148,7 @@ export class ChatContainerComponent {
   }
 
   public onSpaceSelected(spaceId: string): void {
-    this.workspaceState.loadChats(spaceId);
+    void this.workspaceState.loadChats(spaceId);
     this.connection.clearSession();
   }
 
@@ -121,15 +160,17 @@ export class ChatContainerComponent {
   public onNewChatRequested(): void {
     const name = prompt('Enter a name for the new chat (or leave blank for auto):');
     if (name !== null) {
-      this.workspaceState.createChat(name);
+      void this.workspaceState.createChat(name);
       this.connection.clearSession();
     }
   }
 
   public openSettings(): void {
     const spaceId = this.workspaceState.activeSpaceId();
+    const chatId = this.workspaceState.activeChatId();
     if (spaceId) {
       void this.workspaceState.loadSpaceSettings(spaceId);
+      void this.workspaceState.loadShortcuts({ spaceId, chatId });
     }
     this.isSettingsOpen.set(true);
   }
@@ -168,8 +209,45 @@ export class ChatContainerComponent {
   }
 
   public onFinalResolutionDecided(action: EpicFinalAction): void {
-    const prompt = this.cognitive.pendingEpicFinalResolution();
+    const prompt = this.effectiveEpicFinalResolution();
     this.cognitive.pendingEpicFinalResolution.set(null);
+
+    if (this.cognitive.pendingStrategy()) {
+      switch (action) {
+        case 'cancel':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.SKIP,
+            autoAccept: false,
+          });
+          this.closeDagOverlay();
+          return;
+        case 'assisted_review':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.REVIEW,
+            autoAccept: false,
+          });
+          return;
+        case 'adversarial_audit':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.CHALLENGE,
+            autoAccept: false,
+          });
+          return;
+        case 'auto_refine':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.REFINE,
+            autoAccept: false,
+          });
+          return;
+        case 'manual_review':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.MANUAL,
+            autoAccept: false,
+          });
+          this.dagOverlayTab.set('execution_trace');
+          return;
+      }
+    }
 
     const branchLabel = prompt?.branchName || 'staging branch';
     if (action === 'cancel') {
@@ -180,17 +258,29 @@ export class ChatContainerComponent {
 
     if (action === 'assisted_review') {
       this.flow.appendSystemLog('INFO', `Requested timeline review of ${branchLabel}.`);
-      this.connection.submitPrompt(`Review the completed changes on ${branchLabel} and summarize findings before merging to main.`);
+      this.connection.submitPrompt(
+        `Review the completed changes on ${branchLabel} and summarize findings before merging to main.`
+      );
+      return;
+    }
+
+    if (action === 'adversarial_audit') {
+      this.flow.appendSystemLog('INFO', `Requested adversarial black-box audit on ${branchLabel}.`);
+      this.connection.selectStrategy({
+        strategy: DelegationStrategy.CHALLENGE,
+        autoAccept: false,
+      });
       return;
     }
 
     if (action === 'auto_refine') {
       this.flow.appendSystemLog('INFO', `Running final refinement pass on ${branchLabel}.`);
-      this.connection.submitPrompt(`Run a final polish and test verification pass on ${branchLabel} before merging to main.`);
+      this.connection.submitPrompt(
+        `Run a final polish and test verification pass on ${branchLabel} before merging to main.`
+      );
       return;
     }
 
-    // manual_review: open execution trace / diff view so user can inspect and merge manually
     this.flow.appendSystemLog('INFO', `Opening manual review on ${branchLabel}.`);
     this.dagOverlayTab.set('execution_trace');
   }

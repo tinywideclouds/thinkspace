@@ -1,5 +1,5 @@
 models:
-  version: 3
+  version: 4
   type: "core"
   name: "Model Intentions"
   intentions:
@@ -27,6 +27,11 @@ models:
       family: "gemini"
       name: "gemini-4-hydrogen"
       thinking: "medium"
+
+    adversarial_test:
+      family: "gemini"
+      name: "gemini-4-hydrogen"
+      thinking: "high"
 
     synthesis:
       family: "gemini"

@@ -46,7 +46,7 @@ import { buildSubmitPromptEvent } from './turns/turns.mapper';
 
 export type AppEvent =
   | { type: 'chat_stream'; nodeId: string; text: string }
-  | { type: 'request_strategy'; active: boolean }
+  | { type: 'request_strategy'; active: boolean; canChallenge: boolean }
   | {
       type: 'request_review';
       branch: string;
@@ -86,7 +86,11 @@ export class LlmFacade {
         };
 
       case 'requestStrategy':
-        return { type: 'request_strategy', active: protocolBufferEvent.payload.value.active };
+        return {
+          type: 'request_strategy',
+          active: protocolBufferEvent.payload.value.active,
+          canChallenge: Boolean(protocolBufferEvent.payload.value.canChallenge),
+        };
 
       case 'requestReview':
         return {
@@ -187,8 +191,12 @@ export class LlmFacade {
     return buildApproveContextEvent(approved, retainedFilePaths, retainedHistoryIndices);
   }
 
-  static createSelectStrategy(strategy: DelegationStrategy, autoAccept = false): WSEvent {
-    return buildSelectStrategyEvent(strategy, autoAccept);
+  static createSelectStrategy(
+    strategy: DelegationStrategy,
+    autoAccept = false,
+    challengeRetention = ''
+  ): WSEvent {
+    return buildSelectStrategyEvent(strategy, autoAccept, challengeRetention);
   }
 
   static createReviewDecision(branch: string, accepted: boolean, reason = ''): WSEvent {
