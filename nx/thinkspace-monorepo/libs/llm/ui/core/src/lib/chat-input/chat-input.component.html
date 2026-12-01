@@ -1,134 +1,151 @@
 <div class="flex flex-col">
-  <!-- Animated Collapsible Shortcut Bar & Role Selector (Closed by Default) -->
+  <!-- Collapsible Slash Command & Shortcut Drawer -->
   @if (hasToolbarOptions()) {
-    <div
-      class="grid transition-[grid-template-rows,opacity] duration-200 ease-out"
-      [ngClass]="isToolbarOpen()
-        ? 'grid-rows-[1fr] opacity-100'
-        : 'grid-rows-[0fr] opacity-0 pointer-events-none'">
-      <div class="overflow-hidden">
-        <div class="pb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1.5">
-            @for (sc of shortcuts(); track sc.id) {
-              <button
-                type="button"
-                (click)="selectShortcut(sc)"
-                [title]="sc.description || sc.prompt"
-                class="px-2.5 py-1 text-[11px] font-semibold rounded-full border transition-colors cursor-pointer"
-                [ngClass]="activeShortcut()?.id === sc.id
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700'">
-                ⚡ {{ sc.label }}
-              </button>
+    <llm-slash-command-drawer
+      [commands]="effectiveCommands()"
+      [parentCommand]="activeSlashParent()"
+      [isOpen]="isDrawerVisible()"
+      [slashActive]="isSlashFiltering()"
+      [filterQuery]="slashFilterQuery()"
+      [highlightedIndex]="clampedHighlightedIndex()"
+      [activeCommandId]="activeCommand()?.id ?? null"
+      [hasChatRole]="hasChatRole()"
+      [selectedRole]="selectedRole()"
+      [showRoleToggle]="activeCommand() === null"
+      [listboxId]="listboxId"
+      (commandSelected)="selectCommand($event)"
+      (roleChanged)="selectedRole.set($event)"
+      (backToRootRequested)="returnToRootCommands()"
+      (dismissed)="dismissSlashFilter()">
+    </llm-slash-command-drawer>
+  }
+
+  <!-- Unified Staged Command Slot Above Textarea (Handles 'template' and 'mode' Kinds) -->
+  @if (activeCommand(); as cmd) {
+    @if (cmd.kind === 'template') {
+      <div class="mb-2 p-3 rounded-lg border border-indigo-200 bg-indigo-50/60 flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold text-indigo-900">⚡ {{ cmd.label }}</span>
+            <code class="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-white text-indigo-700 border border-indigo-200">
+              {{ cmd.slash }}
+            </code>
+            @if (cmd.role) {
+              <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-indigo-100 text-indigo-800">
+                role: {{ cmd.role }}
+              </span>
+            }
+            @if (cmd.flow && cmd.flow !== 'auto') {
+              <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
+                flow: {{ cmd.flow }}
+              </span>
             }
           </div>
 
-          @if (hasChatRole() && !activeShortcut()) {
-            <div class="flex items-center bg-gray-100 p-0.5 rounded-md border border-gray-200">
+          <div class="flex items-center gap-1.5">
+            @if (isShortcutModified()) {
               <button
                 type="button"
-                (click)="selectedRole.set('chat')"
-                class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer"
-                [ngClass]="selectedRole() === 'chat' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'">
-                Chat
+                (click)="resetShortcutPrompt()"
+                class="px-2 py-0.5 text-[10px] font-semibold text-gray-600 hover:text-gray-900 bg-white border border-gray-200 rounded cursor-pointer">
+                Reset
               </button>
-              <button
-                type="button"
-                (click)="selectedRole.set('manager')"
-                class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer"
-                [ngClass]="selectedRole() === 'manager' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'">
-                Architect
-              </button>
-            </div>
-          }
-        </div>
-      </div>
-    </div>
-  }
-
-  <!-- Embedded Shortcut Component inside the Composer -->
-  @if (activeShortcut(); as sc) {
-    <div class="mb-2 p-3 rounded-lg border border-indigo-200 bg-indigo-50/60 flex flex-col gap-2">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-xs font-bold text-indigo-900">⚡ {{ sc.label }}</span>
-          @if (sc.role) {
-            <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-indigo-100 text-indigo-800">
-              role: {{ sc.role }}
-            </span>
-          }
-          @if (sc.flow && sc.flow !== 'auto') {
-            <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
-              flow: {{ sc.flow }}
-            </span>
-          }
-        </div>
-
-        <div class="flex items-center gap-1.5">
-          @if (isShortcutModified()) {
+            }
             <button
               type="button"
-              (click)="resetShortcutPrompt()"
-              class="px-2 py-0.5 text-[10px] font-semibold text-gray-600 hover:text-gray-900 bg-white border border-gray-200 rounded cursor-pointer">
-              Reset
+              (click)="toggleEditShortcutPrompt()"
+              class="px-2 py-0.5 text-[10px] font-bold rounded border cursor-pointer transition-colors"
+              [ngClass]="isEditingShortcutPrompt()
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
+              {{ isEditingShortcutPrompt() ? 'Lock instruction' : 'Edit instruction' }}
             </button>
-          }
+            <button
+              type="button"
+              (click)="clearCommand()"
+              aria-label="Remove staged command"
+              title="Remove command"
+              class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
+              ×
+            </button>
+          </div>
+        </div>
+
+        @if (isEditingShortcutPrompt()) {
+          <textarea
+            rows="3"
+            [value]="shortcutPromptText()"
+            (input)="onShortcutPromptInput($event)"
+            class="w-full px-2.5 py-1.5 text-xs leading-5 text-gray-800 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+          ></textarea>
+        } @else {
+          <p class="m-0 text-xs text-indigo-900/80 leading-relaxed bg-white/70 border border-indigo-100 rounded px-2.5 py-1.5 select-text">
+            {{ shortcutPromptText() }}
+          </p>
+        }
+      </div>
+    } @else {
+      <div class="mb-2 px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 flex flex-col gap-1">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold text-emerald-950">🧭 {{ cmd.label }}</span>
+            <code class="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-white text-emerald-800 border border-emerald-200">
+              {{ cmd.slash }}
+            </code>
+            <span class="px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase rounded bg-emerald-100 text-emerald-800">
+              Mode
+            </span>
+            @if (cmd.role) {
+              <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-white text-gray-700 border border-gray-200">
+                role: {{ cmd.role }}
+              </span>
+            }
+            @if (cmd.flow) {
+              <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
+                flow: {{ cmd.flow }}
+              </span>
+            }
+          </div>
+
           <button
             type="button"
-            (click)="toggleEditShortcutPrompt()"
-            class="px-2 py-0.5 text-[10px] font-bold rounded border cursor-pointer transition-colors"
-            [ngClass]="isEditingShortcutPrompt()
-              ? 'bg-indigo-600 text-white border-indigo-600'
-              : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
-            {{ isEditingShortcutPrompt() ? 'Lock instruction' : 'Edit instruction' }}
-          </button>
-          <button
-            type="button"
-            (click)="clearShortcut()"
-            title="Remove shortcut"
+            (click)="clearCommand()"
+            aria-label="Remove staged command"
+            title="Remove mode"
             class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
             ×
           </button>
         </div>
-      </div>
 
-      @if (isEditingShortcutPrompt()) {
-        <textarea
-          rows="3"
-          [value]="shortcutPromptText()"
-          (input)="onShortcutPromptInput($event)"
-          class="w-full px-2.5 py-1.5 text-xs leading-5 text-gray-800 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
-        ></textarea>
-      } @else {
-        <p class="text-xs text-indigo-900/80 leading-relaxed bg-white/70 border border-indigo-100 rounded px-2.5 py-1.5 select-text">
-          {{ shortcutPromptText() }}
+        <p class="m-0 text-xs text-emerald-950/85 leading-snug">
+          {{ cmd.description }}
         </p>
-      }
-    </div>
+      </div>
+    }
   }
 
-  <!-- Primary / "Add to" Composer Row -->
+  <!-- Primary Composer Row -->
   <div class="flex items-end gap-2">
     @if (hasToolbarOptions()) {
       <button
         type="button"
         (click)="toggleToolbar()"
-        [attr.aria-expanded]="isToolbarOpen()"
+        [attr.aria-expanded]="isDrawerVisible()"
         aria-label="Toggle role and task shortcuts"
-        title="Show or hide Chat/Architect mode & task shortcuts"
+        title="Show or hide slash commands, roles & task shortcuts"
         class="relative h-10 px-2.5 shrink-0 rounded-md border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all"
-        [ngClass]="isToolbarOpen()
+        [ngClass]="isDrawerVisible()
           ? 'bg-indigo-50 text-indigo-700 border-indigo-300 shadow-2xs'
           : hasNonDefaultMode()
             ? 'bg-indigo-50/60 text-indigo-700 border-indigo-200 hover:bg-indigo-50'
             : 'bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900'">
         <span
           class="inline-block text-[11px] leading-none transition-transform duration-200"
-          [class.rotate-90]="isToolbarOpen()">
+          [class.rotate-90]="isDrawerVisible()">
           ▸
         </span>
         <span>⚡</span>
-        @if (!isToolbarOpen() && hasNonDefaultMode()) {
+        @if (!isDrawerVisible() && hasNonDefaultMode()) {
           <span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-white"></span>
         }
       </button>
@@ -137,6 +154,11 @@
     <textarea
       #promptInput
       rows="1"
+      [attr.role]="hasToolbarOptions() && !phaseGateActive() ? 'combobox' : null"
+      [attr.aria-autocomplete]="hasToolbarOptions() && !phaseGateActive() ? 'list' : null"
+      [attr.aria-expanded]="hasToolbarOptions() && !phaseGateActive() ? isDrawerVisible() : null"
+      [attr.aria-controls]="hasToolbarOptions() && !phaseGateActive() ? listboxId : null"
+      [attr.aria-activedescendant]="activeDescendantId()"
       (focus)="onFocus()"
       (input)="onAdditionalInput(promptInput)"
       (keydown)="onKeydown($event, promptInput)"

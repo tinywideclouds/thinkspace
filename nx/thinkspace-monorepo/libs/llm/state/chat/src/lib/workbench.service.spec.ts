@@ -42,8 +42,9 @@ describe('WorkbenchService', () => {
     const promise = service.fetchStatus('main');
 
     const req = httpTestingController.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/status' && r.params.get('base_branch') === 'main'
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/status' &&
+        request.params.get('base_branch') === 'main'
     );
     expect(req.request.method).toBe('GET');
 
@@ -68,10 +69,10 @@ describe('WorkbenchService', () => {
     const promise = service.fetchTree('proposal-cand-1', 'main');
 
     const req = httpTestingController.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/tree' &&
-        r.params.get('base_branch') === 'main' &&
-        r.params.get('ref') === 'proposal-cand-1'
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/tree' &&
+        request.params.get('base_branch') === 'main' &&
+        request.params.get('ref') === 'proposal-cand-1'
     );
     expect(req.request.method).toBe('GET');
 
@@ -119,18 +120,18 @@ describe('WorkbenchService', () => {
     );
   });
 
-  it('should select a file at the active candidate ref and update preview and content signals', async () => {
-    const promise = service.inspectCandidateFile('candidate/cand-9', 'src/handler.go');
+  it('should select a file at the active candidate ref and forward custom Epic staging baseBranch when provided', async () => {
+    const defaultBasePromise = service.inspectCandidateFile('candidate/cand-9', 'src/handler.go');
 
-    const req = httpTestingController.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/file' &&
-        r.params.get('base_branch') === 'main' &&
-        r.params.get('ref') === 'candidate/cand-9' &&
-        r.params.get('path') === 'src/handler.go'
+    const defaultReq = httpTestingController.expectOne(
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/file' &&
+        request.params.get('base_branch') === 'main' &&
+        request.params.get('ref') === 'candidate/cand-9' &&
+        request.params.get('path') === 'src/handler.go'
     );
-    expect(req.request.method).toBe('GET');
-    req.flush({
+    expect(defaultReq.request.method).toBe('GET');
+    defaultReq.flush({
       path: 'src/handler.go',
       ref: 'candidate/cand-9',
       content: 'package handler\n',
@@ -140,13 +141,39 @@ describe('WorkbenchService', () => {
       language: 'go',
     });
 
-    const content = await promise;
-    expect(content).toBe('package handler\n');
+    const defaultContent = await defaultBasePromise;
+    expect(defaultContent).toBe('package handler\n');
     expect(service.selectedRef()).toBe('candidate/cand-9');
+    expect(service.selectedFileBaseRef()).toBeNull();
     expect(service.selectedFilePath()).toBe('src/handler.go');
     expect(service.fileContent()).toBe('package handler\n');
     expect(service.filePreview()?.language).toBe('go');
     expect(service.isLoadingFile()).toBe(false);
+
+    const stagingPromise = service.inspectCandidateFile(
+      'candidate/cand-wp-2',
+      'src/wave2.go',
+      'candidate/epic-stage-99'
+    );
+    const stagingReq = httpTestingController.expectOne(
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/file' &&
+        request.params.get('base_branch') === 'candidate/epic-stage-99' &&
+        request.params.get('ref') === 'candidate/cand-wp-2' &&
+        request.params.get('path') === 'src/wave2.go'
+    );
+    stagingReq.flush({
+      path: 'src/wave2.go',
+      ref: 'candidate/cand-wp-2',
+      content: 'package wave2\n',
+      sizeBytes: 14,
+      truncated: false,
+      isBinary: false,
+      language: 'go',
+    });
+
+    expect(await stagingPromise).toBe('package wave2\n');
+    expect(service.selectedFileBaseRef()).toBe('candidate/epic-stage-99');
   });
 
   it('should lazily materialize candidate diffs, deduplicate concurrent requests, and expire after Temporal TTL', async () => {
@@ -155,16 +182,15 @@ describe('WorkbenchService', () => {
 
     service.configureDiffCache({ ttlMs: 5_000, maxEntries: 2 });
 
-    // Concurrent calls for `candidate/cand-42` and `proposal-cand-42` share one normalized HTTP request
-    const p1 = service.materializeCandidateDiff('candidate/cand-42');
-    const p2 = service.materializeCandidateDiff('proposal-cand-42');
+    const firstPromise = service.materializeCandidateDiff('candidate/cand-42');
+    const secondPromise = service.materializeCandidateDiff('proposal-cand-42');
     expect(service.isCandidateDiffLoading('cand-42')).toBe(true);
 
     const req = httpTestingController.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/diff' &&
-        r.params.get('base_branch') === 'main' &&
-        r.params.get('candidate_id') === 'cand-42'
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/diff' &&
+        request.params.get('base_branch') === 'main' &&
+        request.params.get('candidate_id') === 'cand-42'
     );
     req.flush({
       candidate_id: 'cand-42',
@@ -180,7 +206,7 @@ describe('WorkbenchService', () => {
       ].join('\n'),
     });
 
-    const [res1, res2] = await Promise.all([p1, p2]);
+    const [res1, res2] = await Promise.all([firstPromise, secondPromise]);
     expect(service.isCandidateDiffLoading('cand-42')).toBe(false);
     expect(res1).toEqual(res2);
     expect(res1).toHaveLength(1);
@@ -188,38 +214,39 @@ describe('WorkbenchService', () => {
     expect(res1[0].additions).toBe(2);
     expect(service.getCachedCandidateDiff('cand-42')).toHaveLength(1);
 
-    // Subsequent call within TTL returns cached blocks without HTTP traffic
     const cachedHit = await service.materializeCandidateDiff('cand-42');
     expect(cachedHit).toEqual(res1);
     httpTestingController.expectNone('/api/spaces/golang/workbench/diff');
 
-    // Advance Temporal clock past 5s TTL -> getCachedCandidateDiff returns null and next materialize re-fetches
     fakeNow = fakeNow.add({ milliseconds: 6_000 });
     expect(service.getCachedCandidateDiff('cand-42')).toBeNull();
 
-    const pRefetch = service.materializeCandidateDiff('cand-42');
+    const refetchPromise = service.materializeCandidateDiff('cand-42');
     const refetchReq = httpTestingController.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/diff' && r.params.get('candidate_id') === 'cand-42'
+      (request) =>
+        request.url === '/api/spaces/golang/workbench/diff' &&
+        request.params.get('candidate_id') === 'cand-42'
     );
     refetchReq.flush({ candidate_id: 'cand-42', base_branch: 'main', diff: '' });
-    expect(await pRefetch).toEqual([]);
+    expect(await refetchPromise).toEqual([]);
   });
 
   it('should enforce LRU maxEntries bound and evict cache on chat switch', async () => {
     service.configureDiffCache({ ttlMs: 60_000, maxEntries: 2 });
 
     for (const id of ['cand-1', 'cand-2', 'cand-3']) {
-      const p = service.materializeCandidateDiff(id);
+      const diffPromise = service.materializeCandidateDiff(id);
       const req = httpTestingController.expectOne(
-        (r) => r.url === '/api/spaces/golang/workbench/diff' && r.params.get('candidate_id') === id
+        (request) =>
+          request.url === '/api/spaces/golang/workbench/diff' &&
+          request.params.get('candidate_id') === id
       );
       req.flush({
         candidate_id: id,
         base_branch: 'main',
         diff: `diff --git a/${id}.go b/${id}.go\n--- /dev/null\n+++ b/${id}.go\n@@ -0,0 +1,1 @@\n+package main`,
       });
-      await p;
+      await diffPromise;
     }
 
     expect(service.getCachedCandidateDiff('cand-1')).toBeNull();

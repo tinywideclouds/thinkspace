@@ -34,8 +34,8 @@ export class ChatFlowCardComponent {
   public approveWorkerReview = output<void>();
 
   public isEpic = computed<boolean>(() => {
-    const it = this.item();
-    return it.flowId.startsWith('epic-') || it.epicPlan !== undefined;
+    const currentItem = this.item();
+    return currentItem.flowId.startsWith('epic-') || currentItem.epicPlan !== undefined;
   });
 
   public isLive = computed<boolean>(() => {
@@ -66,11 +66,11 @@ export class ChatFlowCardComponent {
   });
 
   public workerContextTokens = computed<number>(() => {
-    const rev = this.pendingWorkerReview();
-    if (!rev) return 0;
-    return (rev.fileContexts ?? [])
-      .filter((f) => f.level === 'injected')
-      .reduce((sum, f) => sum + (f.tokenCount || 0), 0);
+    const workerReview = this.pendingWorkerReview();
+    if (!workerReview) return 0;
+    return (workerReview.fileContexts ?? [])
+      .filter((fileItem) => fileItem.level === 'injected')
+      .reduce((sum, fileItem) => sum + (fileItem.tokenCount || 0), 0);
   });
 
   public effectivePlan = computed<EpicGraphPlan | undefined>(() => {
@@ -87,7 +87,19 @@ export class ChatFlowCardComponent {
 
   public completedPackages = computed<number>(() => {
     const pkgs = this.effectivePlan()?.packages ?? [];
-    return pkgs.filter((p) => p.status === 'completed').length;
+    return pkgs.filter((pkg) => pkg.status === 'completed').length;
+  });
+
+  public isEpicAwaitingFinalReview = computed<boolean>(() => {
+    if (!this.isEpic() || this.displayStatus() !== 'RUNNING' || this.isEpicAwaitingApproval()) {
+      return false;
+    }
+    const total = this.totalPackages();
+    if (total > 0 && this.completedPackages() === total) {
+      return true;
+    }
+    const text = (this.item().content || '').toLowerCase();
+    return text.includes('all waves verified') || text.includes('awaiting final resolution');
   });
 
   public isPreparingEpic = computed<boolean>(() => {
@@ -104,13 +116,22 @@ export class ChatFlowCardComponent {
     if (this.isLive() && live) {
       return Array.from(live.agents.values())
         .sort((a, b) => a.agentIndex - b.agentIndex)
-        .map((a) => ({
-          agentId: a.agentId,
-          passed: a.passed,
-          status: a.status,
+        .map((agent) => ({
+          agentId: agent.agentId,
+          passed: agent.passed,
+          status: agent.status,
         }));
     }
     return this.item().agents;
+  });
+
+  public plannedBranchCount = computed<number>(() => {
+    const agentCount = this.displayAgents().length;
+    if (agentCount > 0) {
+      return agentCount;
+    }
+    const previewCount = this.pendingWorkerReview()?.recentHistory?.length ?? 0;
+    return previewCount > 0 ? previewCount : 1;
   });
 
   public onQuickLaunch(): void {

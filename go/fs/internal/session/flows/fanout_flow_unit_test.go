@@ -3,31 +3,37 @@ package flows
 import (
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 )
 
 func TestFanOutFlow_StateTransitions(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	flow := NewFanOutFlow(logger, FanOutConfig{RefinePrompt: "Synthesize this"})
+	flow := NewFanOutFlow(logger, FanOutConfig{
+		RetryPrompt:  "Retry: {{.ErrorTrace}}",
+		ReviewPrompt: "Compare: {{ range .Branches }}{{ .CandidateID }} {{ end }}",
+		RefinePrompt: "Synthesize this",
+	})
 
-	t.Run("Initial State -> Spawn Agents", func(t *testing.T) {
+	t.Run("Initial State -> Spawn Agents Without Mutating Caller Slice", func(t *testing.T) {
+		orig := []SubAgentTask{{Instruction: "task 1"}}
 		state := FlowState{
-			InitialTasks: []SubAgentTask{{Instruction: "task 1"}},
+			InitialTasks: orig,
 		}
 		directive := flow.Next(state)
 		if directive.Action != ActionSpawnAgents {
 			t.Errorf("Expected ActionSpawnAgents, got %s", directive.Action)
 		}
-		if len(directive.Tasks) != 1 {
-			t.Errorf("Expected 1 task parsed, got %d", len(directive.Tasks))
+		if len(directive.Tasks) != 1 || directive.Tasks[0].RetryPrompt != "Retry: {{.ErrorTrace}}" {
+			t.Errorf("Expected cloned task with RetryPrompt, got %+v", directive.Tasks)
+		}
+		if orig[0].RetryPrompt != "" {
+			t.Errorf("Expected caller InitialTasks slice not to be mutated in-place")
 		}
 	})
 
 	t.Run("Missing Tasks -> Error", func(t *testing.T) {
-		state := FlowState{
-			InitialTasks: nil,
-		}
-		directive := flow.Next(state)
+		directive := flow.Next(FlowState{InitialTasks: nil})
 		if directive.Action != ActionError {
 			t.Errorf("Expected ActionError, got %s", directive.Action)
 		}
@@ -35,9 +41,7 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 
 	t.Run("Agents Finished Successfully -> Request Strategy", func(t *testing.T) {
 		state := FlowState{
-			Candidates: []Candidate{
-				{ID: "cand-1", Passed: true},
-			},
+			Candidates: []Candidate{{ID: "cand-1", Passed: true}},
 		}
 		directive := flow.Next(state)
 		if directive.Action != ActionRequestStrategy {
@@ -87,11 +91,30 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("User Chose Assisted Review -> Runs Milestone Summary Then Manual Review", func(t *testing.T) {
+		state := FlowState{
+			Candidates:     []Candidate{{ID: "cand-1", Passed: true}},
+			UserStrategy:   StrategyReview,
+			CompletedSteps: map[string]bool{},
+		}
+		step1 := flow.Next(state)
+		if step1.Action != ActionRunLLM || step1.StepID != "assisted_review" || step1.Cognition == nil {
+			t.Fatalf("Expected assisted_review LLM step, got %+v", step1)
+		}
+		if !strings.Contains(step1.Cognition.Prompt, "candidate/cand-1") {
+			t.Errorf("Expected rendered ReviewPrompt with candidate branch ref, got %q", step1.Cognition.Prompt)
+		}
+
+		state.CompletedSteps["assisted_review"] = true
+		step2 := flow.Next(state)
+		if step2.Action != ActionManualReview {
+			t.Errorf("Expected ActionManualReview after assisted_review completes, got %s", step2.Action)
+		}
+	})
+
 	t.Run("User Chose Manual Strategy -> Manual Review", func(t *testing.T) {
 		state := FlowState{
-			Candidates: []Candidate{
-				{ID: "cand-1", Passed: true},
-			},
+			Candidates:   []Candidate{{ID: "cand-1", Passed: true}},
 			UserStrategy: StrategyManual,
 		}
 		directive := flow.Next(state)
@@ -114,9 +137,7 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 
 	t.Run("User Chose Skip Strategy -> Finish", func(t *testing.T) {
 		state := FlowState{
-			Candidates: []Candidate{
-				{ID: "cand-1", Passed: true},
-			},
+			Candidates:   []Candidate{{ID: "cand-1", Passed: true}},
 			UserStrategy: StrategySkip,
 		}
 		directive := flow.Next(state)
@@ -127,9 +148,7 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 
 	t.Run("User Chose Refine Strategy -> Synthesize", func(t *testing.T) {
 		state := FlowState{
-			Candidates: []Candidate{
-				{ID: "cand-1", Passed: true},
-			},
+			Candidates:   []Candidate{{ID: "cand-1", Passed: true}},
 			UserStrategy: StrategyRefine,
 		}
 		directive := flow.Next(state)

@@ -24,6 +24,7 @@ import {
 } from '@org/llm-core-facade';
 import {
   CandidateDiffLookup,
+  ChatConnectionService,
   FlowAgentState,
   FlowState,
   InspectedFileChange,
@@ -80,6 +81,7 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
 })
 export class EpicGraphManagerComponent {
   private workbench = inject(WorkbenchService);
+  private connection = inject(ChatConnectionService, { optional: true });
   private destroyRef = inject(DestroyRef);
 
   public plan = input.required<EpicGraphPlan>();
@@ -147,6 +149,16 @@ export class EpicGraphManagerComponent {
     });
 
     effect(() => {
+      const id = this.flowId();
+      const isEditable = this.editable();
+      if (id && !isEditable) {
+        untracked(() => {
+          this.connection?.loadSubGraph(id);
+        });
+      }
+    });
+
+    effect(() => {
       const incoming = this.plan();
       const isEditable = this.editable();
 
@@ -159,7 +171,7 @@ export class EpicGraphManagerComponent {
         this.workingPlan.set(cloneEpicPlan(incoming));
 
         const currentSelected = this.selectedPackageId();
-        if (currentSelected && !incoming.packages.some((p) => p.id === currentSelected)) {
+        if (currentSelected && !incoming.packages.some((pkg) => pkg.id === currentSelected)) {
           this.selectedPackageId.set(null);
           if (this.sidebarFocus() === 'package') {
             this.sidebarFocus.set('epic');
@@ -182,6 +194,22 @@ export class EpicGraphManagerComponent {
           this.cameraMode.set('auto');
           this.lastAutoFollowedWave = 0;
           this.fitGraphToViewport(true);
+        }
+      });
+    });
+
+    effect(() => {
+      const pkg = this.selectedPackage();
+      const changes = this.selectedPackageChanges();
+      if (!pkg?.candidateId || this.editable()) {
+        return;
+      }
+      const inferredBaseRef = changes[0]?.baseRef;
+      untracked(() => {
+        if (typeof this.workbench.materializeCandidateDiff === 'function') {
+          void this.workbench
+            .materializeCandidateDiff(pkg.candidateId!, inferredBaseRef)
+            .catch(() => []);
         }
       });
     });
@@ -223,8 +251,8 @@ export class EpicGraphManagerComponent {
     const waveIdx = this.focusedWaveIndex();
     if (waveIdx === null) return [];
     return this.latestLayout()
-      .nodes.filter((n) => n.waveIndex === waveIdx)
-      .map((n) => n.data);
+      .nodes.filter((node) => node.waveIndex === waveIdx)
+      .map((node) => node.data);
   });
 
   public focusedPhaseFanInMode = computed<FanInMode>(() => {
@@ -235,7 +263,7 @@ export class EpicGraphManagerComponent {
 
   public isFocusedPhaseGateEnabled = computed<boolean>(() => {
     const pkgs = this.focusedPhasePackages();
-    return pkgs.length > 0 && pkgs.every((p) => p.requireGate);
+    return pkgs.length > 0 && pkgs.every((pkg) => pkg.requireGate);
   });
 
   public liveAgentMap = computed<ReadonlyMap<string, FlowAgentState>>(() => {
@@ -250,11 +278,11 @@ export class EpicGraphManagerComponent {
   public selectedPackage = computed<WorkPackage | null>(() => {
     const id = this.selectedPackageId();
     if (!id) return null;
-    return this.workingPlan().packages.find((p) => p.id === id) ?? null;
+    return this.workingPlan().packages.find((pkg) => pkg.id === id) ?? null;
   });
 
   public completedCount = computed<number>(() => {
-    return this.workingPlan().packages.filter((p) => p.status === 'completed').length;
+    return this.workingPlan().packages.filter((pkg) => pkg.status === 'completed').length;
   });
 
   public canStepPrevWave = computed<boolean>(() => {
@@ -274,11 +302,11 @@ export class EpicGraphManagerComponent {
     const pkg = this.selectedPackage();
     if (!pkg) return [];
     const normCand = pkg.candidateId ? normalizeCandidateId(pkg.candidateId) : '';
-    return this.fileChanges().filter((ch) => {
-      if (normCand && ch.candidateId && normalizeCandidateId(ch.candidateId) === normCand) {
+    return this.fileChanges().filter((change) => {
+      if (normCand && change.candidateId && normalizeCandidateId(change.candidateId) === normCand) {
         return true;
       }
-      if (ch.agentId && ch.agentId === pkg.id) {
+      if (change.agentId && change.agentId === pkg.id) {
         return true;
       }
       return false;
@@ -321,16 +349,13 @@ export class EpicGraphManagerComponent {
     const lookup = this.diffLookup();
     if (req.candidateId) {
       const records = lookup(req.candidateId, req.baseRef);
-      const hit = records?.find((r) => r.path === req.path);
+      const hit = records?.find((record) => record.path === req.path);
       if (hit) return hit.blocks;
     }
-    const match = this.selectedPackageChanges().find((c) => c.path === req.path);
+    const match = this.selectedPackageChanges().find((change) => change.path === req.path);
     return match ? match.blocks : [];
   });
 
-  /**
-   * Semantic Overview selector: zooms out to fit all phases AND opens the Epic Overview sidebar.
-   */
   public selectOverview(animate = true): void {
     this.focusedWaveIndex.set(null);
     this.selectedPackageId.set(null);
@@ -354,16 +379,16 @@ export class EpicGraphManagerComponent {
 
   public toggleGoalEditing(): void {
     if (!this.editable()) return;
-    this.isGoalEditing.update((v) => !v);
+    this.isGoalEditing.update((editing) => !editing);
   }
 
   public toggleInvariantsEditing(): void {
     if (!this.editable()) return;
-    this.isInvariantsEditing.update((v) => !v);
+    this.isInvariantsEditing.update((editing) => !editing);
   }
 
   public toggleEpicOverviewCollapse(): void {
-    this.isEpicOverviewCollapsed.update((c) => !c);
+    this.isEpicOverviewCollapsed.update((collapsed) => !collapsed);
   }
 
   public toggleMonitorDock(): void {
@@ -375,15 +400,15 @@ export class EpicGraphManagerComponent {
   }
 
   public toggleMonitorCollapse(): void {
-    this.isMonitorCollapsed.update((c) => !c);
+    this.isMonitorCollapsed.update((collapsed) => !collapsed);
   }
 
   public toggleInspectorCollapse(): void {
-    this.isInspectorCollapsed.update((c) => !c);
+    this.isInspectorCollapsed.update((collapsed) => !collapsed);
   }
 
   public togglePhaseOptionsCollapse(): void {
-    this.isPhaseOptionsCollapsed.update((c) => !c);
+    this.isPhaseOptionsCollapsed.update((collapsed) => !collapsed);
   }
 
   private getViewportDimensions(): { width: number; height: number } {
@@ -544,7 +569,7 @@ export class EpicGraphManagerComponent {
   public toggleFocusedPhaseGate(): void {
     const waveIdx = this.focusedWaveIndex();
     if (!this.editable() || waveIdx === null) return;
-    const targetIds = new Set(this.focusedPhasePackages().map((p) => p.id));
+    const targetIds = new Set(this.focusedPhasePackages().map((pkg) => pkg.id));
     const nextGate = !this.isFocusedPhaseGateEnabled();
     this.workingPlan.update((cur) => ({
       ...cur,
@@ -555,7 +580,7 @@ export class EpicGraphManagerComponent {
   }
 
   public onSelectPackage(pkg: WorkPackage): void {
-    const pkgNode = this.latestLayout().nodes.find((n) => n.id === pkg.id);
+    const pkgNode = this.latestLayout().nodes.find((node) => node.id === pkg.id);
     if (pkgNode) {
       this.focusedWaveIndex.set(pkgNode.waveIndex);
     }
@@ -570,9 +595,13 @@ export class EpicGraphManagerComponent {
   }
 
   public onRequestSubGraph(pkg: WorkPackage): void {
-    const targetGraphId = pkg.subFlowId || this.flowId();
-    if (targetGraphId) {
-      this.openSubGraph.emit(targetGraphId);
+    if (pkg.subFlowId) {
+      this.openSubGraph.emit(pkg.subFlowId);
+      return;
+    }
+    const fallbackFlowId = this.flowId();
+    if (fallbackFlowId) {
+      this.openExecutionTrace.emit(fallbackFlowId);
     }
   }
 

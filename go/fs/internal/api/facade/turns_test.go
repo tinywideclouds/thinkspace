@@ -25,6 +25,15 @@ func TestTurns_ChatStreamSubmitPromptAndInvalidEnvelope(t *testing.T) {
 		t.Errorf("unexpected chatStream payload: %+v", decoded)
 	}
 
+	customRaw := `{"submitPrompt":{"text":"Run race pipeline","spaceId":"s1","chatId":"c1","targetFlow":"audit_race"}}`
+	customInb, err := facade.UnmarshalInbound([]byte(customRaw))
+	if err != nil {
+		t.Fatalf("UnmarshalInbound(targetFlow) failed: %v", err)
+	}
+	if customInb.SubmitPrompt.TargetFlow != "audit_race" || customInb.SubmitPrompt.EffectiveTargetFlow() != "audit_race" {
+		t.Errorf("expected EffectiveTargetFlow 'audit_race', got %+v", customInb.SubmitPrompt)
+	}
+
 	for _, tc := range []struct {
 		val  int
 		want flows.EscalationFlow

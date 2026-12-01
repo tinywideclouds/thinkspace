@@ -8,6 +8,7 @@ export enum EscalationFlow {
 
 export interface SubmitPromptOptions {
   flowOverride?: EscalationFlow;
+  targetFlow?: string;
   roleOverride?: string;
   additionalContext?: string;
 }
@@ -25,5 +26,33 @@ export function parseShortcutEscalationFlow(raw?: string): EscalationFlow {
       return EscalationFlow.EPIC;
     default:
       return EscalationFlow.UNSPECIFIED;
+  }
+}
+
+export function resolveTargetFlowName(
+  rawTargetFlow?: string,
+  flowOverride?: EscalationFlow
+): string {
+  const trimmed = (rawTargetFlow || '').trim();
+  if (trimmed) {
+    const lower = trimmed.toLowerCase();
+    if (lower === 'auto') {
+      return '';
+    }
+    if (lower === 'guided') {
+      return 'guided_epic';
+    }
+    return trimmed;
+  }
+
+  switch (flowOverride) {
+    case EscalationFlow.FANOUT:
+      return 'fanout';
+    case EscalationFlow.GUIDED_EPIC:
+      return 'guided_epic';
+    case EscalationFlow.EPIC:
+      return 'epic';
+    default:
+      return '';
   }
 }

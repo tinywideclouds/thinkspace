@@ -135,6 +135,23 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
 		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
 	}
+
+	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
+		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
+	}
+	foundEpicCmd := false
+	foundGuidedCmd := false
+	for _, cmd := range shortcutsResp.Commands {
+		if cmd.Slash == "/epic" {
+			foundEpicCmd = true
+		}
+		if cmd.Slash == "/guided" {
+			foundGuidedCmd = true
+		}
+	}
+	if !foundEpicCmd || !foundGuidedCmd {
+		t.Errorf("expected /guided and /epic in commands when AllowAgenticEpic=true, got %+v", shortcutsResp.Commands)
+	}
 }
 
 func TestManagementAPI_GetSpaces(t *testing.T) {

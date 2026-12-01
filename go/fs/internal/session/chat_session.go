@@ -13,7 +13,9 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
@@ -39,12 +41,12 @@ type ChatSession struct {
 	registry           *config.Registry
 	workspaceManager   *thinkspace.ServiceManager
 	workspaceService   *thinkspace.Service
-	bundleAssembler    *turn.BundleAssembler
+	bundleAssembler    *bundle.BundleAssembler
 	subGraphs          *SubGraphResolver
 	turnFactory        *TurnRunnerFactory
 	systemEngine       *SystemEngine
-	reviewPolicy       turn.ContextReviewPolicy
-	workerReviewPolicy turn.ContextReviewPolicy
+	reviewPolicy       gate.ContextReviewPolicy
+	workerReviewPolicy gate.ContextReviewPolicy
 }
 
 func NewChatSession(
@@ -90,8 +92,8 @@ func NewChatSession(
 		registry:           registry,
 		workspaceManager:   workspaceManager,
 		workspaceService:   workspaceService,
-		reviewPolicy:       turn.NewTokenThresholdPolicy(),
-		workerReviewPolicy: turn.NewTokenThresholdPolicy(),
+		reviewPolicy:       gate.NewTokenThresholdPolicy(),
+		workerReviewPolicy: gate.NewTokenThresholdPolicy(),
 	}
 
 	resolver, err := NewSubGraphResolver(
@@ -123,7 +125,7 @@ func NewChatSession(
 		return nil, fmt.Errorf("initializing chat boundaries: %w", err)
 	}
 
-	assembler := turn.NewBundleAssembler(
+	assembler := bundle.NewBundleAssembler(
 		logger,
 		workspaceManager.GraphRepository(),
 		thinkgraph.NewContextProjecter(),
@@ -196,7 +198,6 @@ func (s *ChatSession) ActiveBranch() string {
 	return s.Meta.ActiveBranch
 }
 
-// AllowGuidedEpic implements turn.SessionState, checking SpaceSettings.AllowGuidedEpic (true by default).
 func (s *ChatSession) AllowGuidedEpic() bool {
 	if s.workspaceManager == nil || s.SpaceID == "" {
 		return true
@@ -211,7 +212,6 @@ func (s *ChatSession) AllowGuidedEpic() bool {
 	return settings.AllowGuidedEpic
 }
 
-// AllowAgenticEpic implements turn.SessionState, checking SpaceSettings.AllowAgenticEpic (false by default).
 func (s *ChatSession) AllowAgenticEpic() bool {
 	if s.workspaceManager == nil || s.SpaceID == "" {
 		return false
@@ -226,43 +226,43 @@ func (s *ChatSession) AllowAgenticEpic() bool {
 	return settings.AllowAgenticEpic
 }
 
-func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper turn.Gatekeeper) turn.Gatekeeper {
+func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper gate.Gatekeeper) gate.Gatekeeper {
 	if gatekeeper == nil {
 		return nil
 	}
-	if _, alreadyWrapped := gatekeeper.(*turn.PolicyGatekeeper); alreadyWrapped {
+	if _, alreadyWrapped := gatekeeper.(*gate.PolicyGatekeeper); alreadyWrapped {
 		return gatekeeper
 	}
 	s.mu.RLock()
 	managerPolicy := s.reviewPolicy
 	workerPolicy := s.workerReviewPolicy
 	s.mu.RUnlock()
-	return turn.NewPolicyGatekeeper(s.logger, s.workspaceManager, s.workspaceService, managerPolicy, workerPolicy, gatekeeper)
+	return gate.NewPolicyGatekeeper(s.logger, s.workspaceManager, s.workspaceService, managerPolicy, workerPolicy, gatekeeper)
 }
 
-func (s *ChatSession) SetReviewPolicy(policy turn.ContextReviewPolicy) {
+func (s *ChatSession) SetReviewPolicy(policy gate.ContextReviewPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if policy == nil {
-		policy = turn.NewTokenThresholdPolicy()
+		policy = gate.NewTokenThresholdPolicy()
 	}
 	s.reviewPolicy = policy
 }
 
-func (s *ChatSession) SetWorkerReviewPolicy(policy turn.ContextReviewPolicy) {
+func (s *ChatSession) SetWorkerReviewPolicy(policy gate.ContextReviewPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if policy == nil {
-		policy = turn.NewTokenThresholdPolicy()
+		policy = gate.NewTokenThresholdPolicy()
 	}
 	s.workerReviewPolicy = policy
 }
 
-func (s *ChatSession) WorkerReviewPolicy() turn.ContextReviewPolicy {
+func (s *ChatSession) WorkerReviewPolicy() gate.ContextReviewPolicy {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.workerReviewPolicy == nil {
-		return turn.NewTokenThresholdPolicy()
+		return gate.NewTokenThresholdPolicy()
 	}
 	return s.workerReviewPolicy
 }
@@ -336,9 +336,6 @@ func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddres
 	return ok && cfg.HasChatRole()
 }
 
-// resolveChallengePolicy determines whether adversarial testing should auto-run before final review
-// and which retention policy applies, strictly returning (false, "") when the active ThinkState
-// does not implement thinkstate.Challenger (preserving ThinkState neutrality).
 func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (autoBeforeReview bool, retention string) {
 	effective := s.resolveEffectiveRegistry(address)
 	if effective == nil {
@@ -416,20 +413,26 @@ func composePromptWithAdditionalContext(base string, additional string) string {
 	return fmt.Sprintf("%s\n\nAdditional Context:\n%s", strings.TrimSpace(base), extra)
 }
 
-func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) error {
+func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	return s.RunTurnWithOptions(ctx, promptText, TurnOptions{}, sink, gatekeeper, emitter)
 }
 
-func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string, opts TurnOptions, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) error {
+func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string, opts TurnOptions, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	address, err := s.subGraphs.ResolveBranch(s.ActiveBranch())
 	if err != nil {
 		return fmt.Errorf("resolving active address for turn: %w", err)
 	}
 
-	cleanPrompt, effectiveOpts := parseSlashCommandOverride(promptText, opts)
+	initialReg := s.resolveEffectiveRegistry(address)
+	var slashReg *flows.SlashRegistry
+	if initialReg != nil {
+		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
+	}
+
+	cleanPrompt, effectiveOpts := applySlashCommandFromRegistry(slashReg, promptText, opts)
 	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
 
-	persistedPrompt := composePromptWithAdditionalContext(promptText, effectiveOpts.AdditionalContext)
+	persistedPrompt := composePromptWithAdditionalContext(promptText, opts.AdditionalContext)
 	if strings.TrimSpace(persistedPrompt) == "" && effectiveOpts.FlowOverride != "" {
 		persistedPrompt = "/" + effectiveOpts.FlowOverride
 	}
@@ -458,17 +461,21 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	effectiveGatekeeper := s.WrapPolicyGatekeeper(gatekeeper)
 	turnID := uuid.NewV7()
 
-	var flowResolver flows.FlowResolver
-	if s.registry != nil {
-		flowResolver = s.registry.ResolveFlow
-	}
-
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
+		effectiveReg := s.resolveEffectiveRegistry(address)
+		var flowResolver flows.FlowResolver
+		if effectiveReg != nil {
+			flowResolver = effectiveReg.ResolveFlow
+		}
+
 		hasChatRole := s.activeThinkStateHasChatRole(address)
 		autoChallenge, challengeRetention := s.resolveChallengePolicy(address)
 
-		convFlow := flows.NewConversationalFlow(s.turnFactory.ResolveDelegateFlow(), flowResolver).WithChatRole(hasChatRole)
+		convFlow := flows.NewConversationalFlow(
+			s.turnFactory.ResolveDelegateFlowWithRegistry(effectiveReg),
+			flowResolver,
+		).WithChatRole(hasChatRole)
 		runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
 		summary := cleanPrompt
 		if summary == "" {
@@ -515,8 +522,6 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	return fmt.Errorf("turn exceeded maximum thinkstate transitions (%d)", maxTransitions)
 }
 
-// CanChallenge implements turn.ChallengeCapabilityProvider, returning true only when the active
-// ThinkState implements thinkstate.Challenger and has Challenge.Enabled=true (and SpaceSettings != "off").
 func (s *ChatSession) CanChallenge(address *thinkgraph.ChatAddress) bool {
 	effective := s.resolveEffectiveRegistry(address)
 	if effective == nil {
@@ -553,4 +558,43 @@ func (s *ChatSession) flushMetaLocked() error {
 		m.EvaluationHorizon = evaluationHorizon
 		m.BranchGraphIDs = branchGraphIDs
 	})
+}
+
+func applySlashCommandFromRegistry(
+	slashReg *flows.SlashRegistry,
+	promptText string,
+	opts TurnOptions,
+) (cleanPrompt string, effectiveOpts TurnOptions) {
+	effectiveOpts = opts
+	if effectiveOpts.FlowOverride != "" || effectiveOpts.RoleOverride != "" {
+		return promptText, effectiveOpts
+	}
+	if slashReg == nil {
+		slashReg = flows.DefaultSlashRegistry()
+	}
+
+	cmd, remainder, matched := slashReg.MatchInput(promptText)
+	if !matched {
+		return promptText, effectiveOpts
+	}
+
+	if cmd.FlowOverride != "" {
+		effectiveOpts.FlowOverride = cmd.FlowOverride
+	}
+	if cmd.RoleOverride != "" {
+		effectiveOpts.RoleOverride = cmd.RoleOverride
+	}
+
+	if cmd.Kind == flows.SlashKindTemplate {
+		if remainder != "" {
+			if strings.TrimSpace(effectiveOpts.AdditionalContext) != "" {
+				effectiveOpts.AdditionalContext = remainder + "\n" + strings.TrimSpace(effectiveOpts.AdditionalContext)
+			} else {
+				effectiveOpts.AdditionalContext = remainder
+			}
+		}
+		return cmd.Prompt, effectiveOpts
+	}
+
+	return remainder, effectiveOpts
 }

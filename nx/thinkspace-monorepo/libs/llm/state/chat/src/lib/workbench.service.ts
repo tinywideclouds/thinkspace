@@ -201,19 +201,22 @@ function hydrateCandidateDiffRecords(
   resp: WorkbenchCandidateDiffResponse | null | undefined
 ): FileChangeRecord[] {
   const parsedFromDiff = parseUnifiedDiffFiles(resp?.diff || '');
-  const byPath = new Map<string, FileChangeRecord>(parsedFromDiff.map((r) => [r.path, r]));
+  const byPath = new Map<string, FileChangeRecord>(parsedFromDiff.map((record) => [record.path, record]));
 
   if (resp?.files && resp.files.length > 0) {
-    return resp.files.map((f) => {
-      const fallback = byPath.get(f.path);
-      const blocks = f.blocks && f.blocks.length > 0 ? f.blocks : fallback?.blocks ?? [];
+    return resp.files.map((fileItem) => {
+      const fallback = byPath.get(fileItem.path);
+      const blocks =
+        fileItem.blocks && fileItem.blocks.length > 0
+          ? fileItem.blocks
+          : fallback?.blocks ?? [];
       return createFileChangeRecord({
-        path: f.path,
-        oldPath: f.oldPath || f.old_path || fallback?.oldPath,
-        status: (f.status as ChangeKind) || fallback?.status || 'modified',
+        path: fileItem.path,
+        oldPath: fileItem.oldPath || fileItem.old_path || fallback?.oldPath,
+        status: (fileItem.status as ChangeKind) || fallback?.status || 'modified',
         blocks,
-        additions: f.additions ?? fallback?.additions,
-        deletions: f.deletions ?? fallback?.deletions,
+        additions: fileItem.additions ?? fallback?.additions,
+        deletions: fileItem.deletions ?? fallback?.deletions,
       });
     });
   }
@@ -236,6 +239,7 @@ export class WorkbenchService {
   public branches = signal<string[]>(['main']);
   public baseRef = signal<string>('main');
   public selectedRef = signal<string>('');
+  public selectedFileBaseRef = signal<string | null>(null);
   public previewCandidateId = signal<string | null>(null);
 
   public currentDirectory = signal<string>('');
@@ -278,6 +282,7 @@ export class WorkbenchService {
   public reset(): void {
     this.baseRef.set('main');
     this.selectedRef.set('');
+    this.selectedFileBaseRef.set(null);
     this.previewCandidateId.set(null);
     this.currentDirectory.set('');
     this.entries.set([]);
@@ -297,6 +302,7 @@ export class WorkbenchService {
   public setBranch(branch: string): void {
     this.activeBranch.set(branch);
     this.baseRef.set(branch);
+    this.selectedFileBaseRef.set(null);
     if (!this.branches().includes(branch)) {
       this.branches.update((list) => [...list, branch]);
     }
@@ -391,9 +397,9 @@ export class WorkbenchService {
     const currentDiffs = this.materializedDiffs();
     let diffsMutated = false;
     const nextDiffs: CandidateDiffCacheMap = new Map();
-    for (const [k, v] of currentDiffs.entries()) {
-      if (isBeforeExpiry(now, v.expiresAt)) {
-        nextDiffs.set(k, v);
+    for (const [key, value] of currentDiffs.entries()) {
+      if (isBeforeExpiry(now, value.expiresAt)) {
+        nextDiffs.set(key, value);
       } else {
         diffsMutated = true;
       }
@@ -405,9 +411,9 @@ export class WorkbenchService {
     const currentFiles = this.materializedFiles();
     let filesMutated = false;
     const nextFiles: FilePreviewCacheMap = new Map();
-    for (const [k, v] of currentFiles.entries()) {
-      if (isBeforeExpiry(now, v.expiresAt)) {
-        nextFiles.set(k, v);
+    for (const [key, value] of currentFiles.entries()) {
+      if (isBeforeExpiry(now, value.expiresAt)) {
+        nextFiles.set(key, value);
       } else {
         filesMutated = true;
       }
@@ -419,9 +425,9 @@ export class WorkbenchService {
     const currentRecipes = this.materializedRecipes();
     let recipesMutated = false;
     const nextRecipes: ContextRecipeCacheMap = new Map();
-    for (const [k, v] of currentRecipes.entries()) {
-      if (isBeforeExpiry(now, v.expiresAt)) {
-        nextRecipes.set(k, v);
+    for (const [key, value] of currentRecipes.entries()) {
+      if (isBeforeExpiry(now, value.expiresAt)) {
+        nextRecipes.set(key, value);
       } else {
         recipesMutated = true;
       }
@@ -633,15 +639,21 @@ export class WorkbenchService {
     return entries;
   }
 
-  public async selectFile(path: string, ref?: string): Promise<string> {
+  public async selectFile(
+    path: string,
+    ref?: string,
+    baseBranch?: string
+  ): Promise<string> {
     const targetRef = ref ?? this.effectiveRef();
+    const normalizedBase = baseBranch?.trim() || null;
     this.selectedRef.set(targetRef);
+    this.selectedFileBaseRef.set(normalizedBase);
     this.selectedFilePath.set(path);
     this.fileError.set(null);
     this.isLoadingFile.set(true);
 
     try {
-      const preview = await this.inspectFile(path, targetRef);
+      const preview = await this.inspectFile(path, targetRef, normalizedBase ?? undefined);
       if (this.selectedFilePath() === path) {
         this.filePreview.set(preview);
         this.fileContent.set(preview.content);
@@ -659,9 +671,13 @@ export class WorkbenchService {
     }
   }
 
-  public async inspectCandidateFile(candidateId: string, path: string): Promise<string> {
+  public async inspectCandidateFile(
+    candidateId: string,
+    path: string,
+    baseBranch?: string
+  ): Promise<string> {
     this.selectedRef.set(candidateId);
-    return this.selectFile(path, candidateId);
+    return this.selectFile(path, candidateId, baseBranch);
   }
 
   public async inspectFile(
@@ -737,8 +753,12 @@ export class WorkbenchService {
     return requestPromise;
   }
 
-  public async getFileContent(path: string, ref: string): Promise<string> {
-    const preview = await this.inspectFile(path, ref);
+  public async getFileContent(
+    path: string,
+    ref: string,
+    baseBranch?: string
+  ): Promise<string> {
+    const preview = await this.inspectFile(path, ref, baseBranch);
     return preview.content;
   }
 }

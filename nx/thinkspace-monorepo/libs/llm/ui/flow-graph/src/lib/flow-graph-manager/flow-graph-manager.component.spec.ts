@@ -7,6 +7,7 @@ import {
   CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
+  FlowStagePlanConfig,
   PreviewContext,
 } from '@org/llm-core-facade';
 import { FlowGraphManagerComponent } from './flow-graph-manager.component';
@@ -17,6 +18,7 @@ import {
   ChatItem,
   CognitiveStore,
   DEFAULT_SPACE_SETTINGS,
+  FlowStore,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchFilePreview,
@@ -39,18 +41,21 @@ describe('FlowGraphManagerComponent', () => {
     targetThinkState: string;
     reasoning: string;
   } | null>;
+  let inspectedParentGraphIdSignal: WritableSignal<string | null>;
+  let activeFlowStagePlanSignal: WritableSignal<FlowStagePlanConfig | null>;
   let materializeDiffSpy: Mock;
   let inspectFileSpy: Mock;
   let selectStrategySpy: Mock;
   let submitReviewSpy: Mock;
   let submitContextApprovalSpy: Mock;
   let submitTransitionSpy: Mock;
+  let returnToParentGraphSpy: Mock;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
   beforeEach(async () => {
     vi.stubGlobal('Temporal', {
       Now: { instant: () => ({ toString: () => '2026-10-23T12:00:00Z' }) },
-      Instant: { from: (s: string) => ({ toString: () => s }) },
+      Instant: { from: (value: string) => ({ toString: () => value }) },
     });
 
     nodesSignal = signal(new Map<string, ChatItem>());
@@ -60,6 +65,8 @@ describe('FlowGraphManagerComponent', () => {
     pendingStrategyCanChallengeSignal = signal<boolean>(false);
     pendingReviewSignal = signal<CandidateReviewRequest | null>(null);
     pendingTransitionSignal = signal<{ targetThinkState: string; reasoning: string } | null>(null);
+    inspectedParentGraphIdSignal = signal<string | null>(null);
+    activeFlowStagePlanSignal = signal<FlowStagePlanConfig | null>(null);
     cachedPreviews = new Map<string, WorkbenchFilePreview>();
 
     materializeDiffSpy = vi.fn().mockResolvedValue([]);
@@ -80,6 +87,7 @@ describe('FlowGraphManagerComponent', () => {
     submitReviewSpy = vi.fn();
     submitContextApprovalSpy = vi.fn();
     submitTransitionSpy = vi.fn();
+    returnToParentGraphSpy = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [FlowGraphManagerComponent],
@@ -91,14 +99,14 @@ describe('FlowGraphManagerComponent', () => {
           useValue: {
             nodes: nodesSignal,
             projections: projectionsSignal,
-            getProjectionItems: (coord: {
+            getProjectionItems: (coordinate: {
               spaceId: string;
               chatId: string;
               projectionId: string;
             }) => {
               const ids =
                 projectionsSignal().get(
-                  `${coord.spaceId}:${coord.chatId}:${coord.projectionId}`
+                  `${coordinate.spaceId}:${coordinate.chatId}:${coordinate.projectionId}`
                 ) || [];
               return ids
                 .map((id) => nodesSignal().get(id))
@@ -112,6 +120,8 @@ describe('FlowGraphManagerComponent', () => {
             activeSpaceId: signal('golang'),
             activeChatId: signal('chat-1'),
             supportsChallenge: signal(true),
+            defaultChallengeTrigger: signal('on_demand'),
+            defaultChallengeRetention: signal('keep_on_fix'),
             spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
           },
         },
@@ -123,6 +133,17 @@ describe('FlowGraphManagerComponent', () => {
             pendingStrategyCanChallenge: pendingStrategyCanChallengeSignal,
             pendingReview: pendingReviewSignal,
             pendingTransition: pendingTransitionSignal,
+            activeFlowStagePlan: activeFlowStagePlanSignal,
+            setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) =>
+              activeFlowStagePlanSignal.set(plan)
+            ),
+          },
+        },
+        {
+          provide: FlowStore,
+          useValue: {
+            inspectedParentGraphId: inspectedParentGraphIdSignal,
+            returnToParentGraph: returnToParentGraphSpy,
           },
         },
         {
@@ -219,7 +240,7 @@ describe('FlowGraphManagerComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-flow-overview-panel')).toBeTruthy();
   });
 
-  it('activates Flow Blueprint mode on worker PreviewContext with Overview open, tunes files & fan-in preset, and launches via submitContextApproval', () => {
+  it('activates Flow Blueprint mode, forwards edited branchInstructions & stagePlanConfig on launch, and supports Back to Epic navigation', () => {
     const flowCard: ChatItem = {
       id: 'flow-card-1',
       type: 'flow_execution',
@@ -253,30 +274,56 @@ describe('FlowGraphManagerComponent', () => {
 
     expect(component.isBlueprintReviewActive()).toBe(true);
     expect(component.isOverviewActive()).toBe(true);
-    expect(fixture.nativeElement.querySelector('llm-flow-overview-panel')).toBeTruthy();
     expect(fixture.nativeElement.textContent).toContain('Flow Blueprint');
-    expect(fixture.nativeElement.textContent).toContain('Approve & Launch Flow');
 
-    component.onStagePlanConfigChange({
+    const nextPlan: FlowStagePlanConfig = {
       ...component.stagePlanConfig(),
       retainedFilePaths: ['src/cache.go'],
       fanInPreset: 'refine',
       autoAccept: true,
-    });
+      branchInstructions: {
+        ...component.stagePlanConfig().branchInstructions,
+        'agent-1': 'Thread-safe sharded LRU cache',
+      },
+    };
+    component.onStagePlanConfigChange(nextPlan);
     fixture.detectChanges();
     expect(component.isPlanModified()).toBe(true);
+    expect(activeFlowStagePlanSignal()).toEqual(nextPlan);
 
     component.submitBlueprintLaunch(true);
-    expect(submitContextApprovalSpy).toHaveBeenCalledWith(true, ['src/cache.go'], [0, 1]);
+    expect(submitContextApprovalSpy).toHaveBeenCalledWith(
+      true,
+      ['src/cache.go'],
+      [0, 1],
+      { 'agent-1': 'Thread-safe sharded LRU cache' },
+      nextPlan
+    );
 
     pendingContextReviewSignal.set(null);
     pendingStrategySignal.set(true);
     TestBed.flushEffects();
 
-    expect(selectStrategySpy).toHaveBeenCalledWith({
-      strategy: DelegationStrategy.REFINE,
-      autoAccept: true,
-    });
+    expect(selectStrategySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        strategy: DelegationStrategy.REFINE,
+        autoAccept: true,
+      })
+    );
+
+    // Drill-down parent navigation back to Epic
+    inspectedParentGraphIdSignal.set('epic-parent-1');
+    fixture.detectChanges();
+
+    const returnEmitSpy = vi.spyOn(component.returnToParent, 'emit');
+    const backBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((btn: any) => btn.textContent?.includes('Back to Epic')) as HTMLButtonElement;
+    expect(backBtn).toBeTruthy();
+    backBtn.click();
+
+    expect(returnToParentGraphSpy).toHaveBeenCalledTimes(1);
+    expect(returnEmitSpy).toHaveBeenCalledTimes(1);
   });
 
   it('auto-pans to the deepest newly added node even when cross-boundary parent appears later in array', () => {
@@ -433,8 +480,8 @@ describe('FlowGraphManagerComponent', () => {
     const inspectorEl = fixture.nativeElement.querySelector('llm-node-inspector') as HTMLElement;
     expect(inspectorEl).toBeTruthy();
 
-    const refineBtn = Array.from(inspectorEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Auto-Refine')
+    const refineBtn = Array.from(inspectorEl.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Auto-Refine')
     );
     if (!refineBtn) {
       throw new Error('Expected Auto-Refine button in inspector gate panel');
@@ -464,8 +511,8 @@ describe('FlowGraphManagerComponent', () => {
     });
     fixture.detectChanges();
 
-    const mergeBtn = Array.from(inspectorEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Merge Selected')
+    const mergeBtn = Array.from(inspectorEl.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Merge Selected')
     );
     if (!mergeBtn) {
       throw new Error('Expected Merge Selected button in inspector gate panel');

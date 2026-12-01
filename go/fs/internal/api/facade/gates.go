@@ -7,7 +7,7 @@ import (
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 )
 
 func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
@@ -223,18 +223,18 @@ func MarshalRequestPhaseGate(state PhaseGateState) ([]byte, error) {
 	return protoMarshaler.Marshal(event)
 }
 
-func marshalContextStage(stage turn.ContextStage) pb.ContextStage {
+func marshalContextStage(stage gate.ContextStage) pb.ContextStage {
 	switch stage {
-	case turn.ContextStageManager:
+	case gate.ContextStageManager:
 		return pb.ContextStage_CONTEXT_STAGE_MANAGER
-	case turn.ContextStageWorker:
+	case gate.ContextStageWorker:
 		return pb.ContextStage_CONTEXT_STAGE_WORKER
 	default:
 		return pb.ContextStage_CONTEXT_STAGE_UNSPECIFIED
 	}
 }
 
-func MarshalPreviewContext(ctxData turn.TurnContext) ([]byte, error) {
+func MarshalPreviewContext(ctxData gate.TurnContext) ([]byte, error) {
 	var fileContexts []*pb.FileContextMetaData
 	for _, fc := range ctxData.FileContexts {
 		fileContexts = append(fileContexts, &pb.FileContextMetaData{
@@ -310,12 +310,20 @@ func unmarshalApproveContext(p *pb.ApproveContext) *InboundEvent {
 	for _, idx := range p.RetainedHistoryIndices {
 		indices = append(indices, int(idx))
 	}
+	var branchInstructions map[string]string
+	if len(p.BranchInstructions) > 0 {
+		branchInstructions = make(map[string]string, len(p.BranchInstructions))
+		for k, v := range p.BranchInstructions {
+			branchInstructions[k] = v
+		}
+	}
 	return &InboundEvent{
 		Type: "approve_context",
 		ApproveContext: &ApproveContext{
 			Approved:               p.Approved,
 			RetainedFilePaths:      p.RetainedFilePaths,
 			RetainedHistoryIndices: indices,
+			BranchInstructions:     branchInstructions,
 		},
 	}
 }

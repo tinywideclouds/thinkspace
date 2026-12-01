@@ -39,8 +39,15 @@ func main() {
 	debugLLM := flag.Bool("debug-llm", false, "DEV SHORTCUT: Record full compiled ThinkBundle context to temp Markdown files on every LLM call")
 	flag.Parse()
 
+	explicitThinkState := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "thinkstate" {
+			explicitThinkState = true
+		}
+	})
+
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := run(context.Background(), logger, *spaceName, *chatName, *engineType, *thinkStateName, *debugLLM); err != nil {
+	if err := run(context.Background(), logger, *spaceName, *chatName, *engineType, *thinkStateName, explicitThinkState, *debugLLM); err != nil {
 		logger.Error("CLI execution failed", "error", err)
 		os.Exit(1)
 	}
@@ -89,15 +96,26 @@ func run(
 	chatName string,
 	engineType string,
 	thinkStateName string,
+	explicitThinkState bool,
 	debugLLM bool,
 ) error {
 	_ = godotenv.Load()
+
+	baseRegistry, err := config.NewDefaultRegistry()
+	if err != nil {
+		return fmt.Errorf("loading embedded default configurations: %w", err)
+	}
+
+	var geminiProviderCfg gemini.Config
+	if err := baseRegistry.DecodeProviderConfig("gemini", &geminiProviderCfg); err != nil {
+		logger.Warn("Failed to decode gemini provider config, using defaults", "error", err)
+	}
 
 	client, err := genai.NewClient(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("initializing GenAI client: %w", err)
 	}
-	var modelClient llm.ModelClient = gemini.NewAdapter(client)
+	var modelClient llm.ModelClient = gemini.NewAdapterWithConfig(client, geminiProviderCfg)
 	if debugLLM {
 		logger.Info("🔍 LLM debug recording enabled: compiled ThinkBundle contexts will be saved to temp files")
 		modelClient = llm.NewLoggingModelClient(logger, "", modelClient)
@@ -157,13 +175,10 @@ func run(
 	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
-	baseRegistry, err := config.NewDefaultRegistry()
-	if err != nil {
-		return fmt.Errorf("loading embedded default configurations: %w", err)
-	}
-
 	if err := serviceManager.UpdateSpaceState(spaceName, func(s *thinkspace.SpaceState) {
-		s.ThinkState = thinkStateName
+		if explicitThinkState || strings.TrimSpace(s.ThinkState) == "" {
+			s.ThinkState = thinkStateName
+		}
 	}); err != nil {
 		return fmt.Errorf("updating space state: %w", err)
 	}
@@ -175,7 +190,14 @@ func run(
 		fmt.Println("⚙️  Engine: go-git (GoGitEngine with Local Clones)")
 	}
 
-	meta, isNewChat, err := resolveOrCreateChat(ctx, serviceManager, spaceName, chatName, thinkStateName)
+	effectiveDefaultState := thinkStateName
+	if !explicitThinkState {
+		if state, stateErr := serviceManager.GetSpaceState(spaceName); stateErr == nil && state.ThinkState != "" {
+			effectiveDefaultState = state.ThinkState
+		}
+	}
+
+	meta, isNewChat, err := resolveOrCreateChat(ctx, serviceManager, spaceName, chatName, effectiveDefaultState)
 	if err != nil {
 		return err
 	}
@@ -188,7 +210,7 @@ func run(
 
 	var promptText string
 	if isNewChat {
-		fmt.Printf("🌱 Creating new exploration chat: %s (ThinkState: %s)\n", meta.ID, thinkStateName)
+		fmt.Printf("🌱 Creating new exploration chat: %s (ThinkState: %s)\n", meta.ID, meta.ActiveThinkState)
 		promptText = "Hello! Let's explore some concepts."
 		fmt.Printf("💬 Initial Prompt: %s\n", promptText)
 	} else {

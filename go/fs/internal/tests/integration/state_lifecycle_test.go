@@ -23,9 +23,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -90,9 +90,9 @@ type mockDeterministicLLM struct {
 func (m *mockDeterministicLLM) GenerateContentStream(
 	ctx context.Context,
 	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
+	b cognition.ThinkBundle,
 	registry *tools.Registry,
-	config thinkstate.Config,
+	cfg thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if m.callIndex < len(m.Responses) {
@@ -130,7 +130,7 @@ func (m *mockThinkState) GenerateLayers(ctx context.Context, workspaceRoot strin
 }
 func (m *mockThinkState) Patcher() workbench.Patcher                             { return nil }
 func (m *mockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *mockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (m *mockThinkState) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
 }
 
@@ -147,16 +147,16 @@ func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgr
 		ui.mu.Unlock()
 	}
 }
-func (ui *mockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
-	return turn.ContextApprovalDecision{Approved: true}
+func (ui *mockUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
+	return gate.ContextApprovalDecision{Approved: true}
 }
 func (ui *mockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, false }
-func (ui *mockUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+func (ui *mockUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	var selected string
 	if len(options) > 0 {
 		selected = options[0].BranchRef
 	}
-	return turn.CandidateReviewSelection{
+	return gate.CandidateReviewSelection{
 		SelectedBranch: selected,
 		Accepted:       len(options) > 0,
 		Reason:         "verified and accepted",

@@ -9,11 +9,10 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 )
 
 func TestGates_InboundAndOutboundCodecs(t *testing.T) {
-	// 1. Strategy enum mappings
 	for _, tc := range []struct {
 		val  int
 		want flows.FlowStrategy
@@ -36,7 +35,6 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("MarshalRequestStrategy failed: %s (err=%v)", string(stratBytes), err)
 	}
 
-	// 2. Candidate Review Roster
 	revBytes, err := facade.MarshalRequestReview("Pick winner", []facade.CandidateReviewOption{
 		{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
 	})
@@ -49,12 +47,11 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected ReviewDecision: %+v (err=%v)", revIn, err)
 	}
 
-	// 3. Context Preview & Approval
-	prevBytes, err := facade.MarshalPreviewContext(turn.TurnContext{
+	prevBytes, err := facade.MarshalPreviewContext(gate.TurnContext{
 		SpaceID:             "golang",
 		ChatID:              "chat-1",
 		PreviewID:           "prev-1",
-		Stage:               turn.ContextStageWorker,
+		Stage:               gate.ContextStageWorker,
 		ManagerSystemPrompt: "Rules",
 		LongTermMemory:      []string{"Digest"},
 	})
@@ -62,12 +59,15 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("MarshalPreviewContext failed: %s (err=%v)", string(prevBytes), err)
 	}
 
-	appIn, err := facade.UnmarshalInbound([]byte(`{"approveContext":{"approved":true,"retainedFilePaths":["src/a.go"],"retainedHistoryIndices":[0,2]}}`))
-	if err != nil || appIn.ApproveContext == nil || !appIn.ApproveContext.Approved || len(appIn.ApproveContext.RetainedHistoryIndices) != 2 {
+	appIn, err := facade.UnmarshalInbound([]byte(`{"approveContext":{"approved":true,"retainedFilePaths":["src/a.go"],"retainedHistoryIndices":[0,2],"branchInstructions":{"agent-1":"Updated worker task"}}}`))
+	if err != nil ||
+		appIn.ApproveContext == nil ||
+		!appIn.ApproveContext.Approved ||
+		len(appIn.ApproveContext.RetainedHistoryIndices) != 2 ||
+		appIn.ApproveContext.BranchInstructions["agent-1"] != "Updated worker task" {
 		t.Errorf("unexpected ApproveContext: %+v (err=%v)", appIn, err)
 	}
 
-	// 4. Transition Gate
 	transBytes, err := facade.MarshalRequestTransition("golang", "code task")
 	if err != nil || !strings.Contains(string(transBytes), "golang") {
 		t.Errorf("MarshalRequestTransition failed: %s (err=%v)", string(transBytes), err)
@@ -77,7 +77,6 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected TransitionDecision: %+v (err=%v)", transIn, err)
 	}
 
-	// 5. Guided Epic Timed Phase Gate
 	summaryID := uuid.NewV7()
 	pgBytes, err := facade.MarshalRequestPhaseGate(facade.PhaseGateState{
 		Request: flows.PhaseGateRequest{
@@ -112,7 +111,6 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected PausePhaseGate: %+v (err=%v)", pauseIn, err)
 	}
 
-	// 6. Epic Plan Review Gate (including SubFlowID and Phase/Package FanInModes)
 	leafUUID := uuid.NewV7()
 	samplePlan := &flows.EpicGraphPlan{
 		Goal:             "Decouple model intentions",

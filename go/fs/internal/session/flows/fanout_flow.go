@@ -1,8 +1,11 @@
 package flows
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
+	"strings"
+	"text/template"
 )
 
 type FanOutConfig struct {
@@ -10,6 +13,21 @@ type FanOutConfig struct {
 	RetryPrompt  string `yaml:"retry_prompt"`
 	ReviewPrompt string `yaml:"review_prompt"`
 	RefinePrompt string `yaml:"refine_prompt"`
+}
+
+type fanOutReviewBranchView struct {
+	CandidateID string
+	BareID      string
+	AgentID     string
+	Passed      bool
+	Trace       string
+	Diff        string
+	Instruction string
+}
+
+type fanOutReviewTemplateData struct {
+	Prompt   string
+	Branches []fanOutReviewBranchView
 }
 
 type FanOutFlow struct {
@@ -30,9 +48,41 @@ func (f *FanOutFlow) Name() string {
 
 func (f *FanOutFlow) MaxSteps() int {
 	if f.config.MaxSteps <= 0 {
-		return 15 // Safe fallback for a standard FanOut loop
+		return 15
 	}
 	return f.config.MaxSteps
+}
+
+func (f *FanOutFlow) renderAssistedReviewPrompt(state FlowState) string {
+	raw := strings.TrimSpace(f.config.ReviewPrompt)
+	if raw == "" {
+		return ""
+	}
+
+	branches := make([]fanOutReviewBranchView, 0, len(state.Candidates))
+	for _, c := range state.Candidates {
+		branches = append(branches, fanOutReviewBranchView{
+			CandidateID: c.BranchRef(),
+			BareID:      c.ID,
+			AgentID:     c.AgentID,
+			Passed:      c.Passed,
+			Trace:       c.Trace,
+			Diff:        c.Diff,
+			Instruction: c.Instruction,
+		})
+	}
+
+	tmpl, err := template.New("fanout_review").Parse(raw)
+	if err == nil {
+		var buf bytes.Buffer
+		if execErr := tmpl.Execute(&buf, fanOutReviewTemplateData{
+			Prompt:   state.Prompt,
+			Branches: branches,
+		}); execErr == nil && strings.TrimSpace(buf.String()) != "" {
+			return strings.TrimSpace(buf.String())
+		}
+	}
+	return raw
 }
 
 func (f *FanOutFlow) Next(state FlowState) FlowDirective {
@@ -55,13 +105,22 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 			}
 		}
 
-		for i := range state.InitialTasks {
-			state.InitialTasks[i].RetryPrompt = f.config.RetryPrompt
+		tasks := make([]SubAgentTask, len(state.InitialTasks))
+		for i, t := range state.InitialTasks {
+			tCopy := t
+			if t.TargetFiles != nil {
+				tCopy.TargetFiles = append([]string(nil), t.TargetFiles...)
+			}
+			if t.ParentNodeIDs != nil {
+				tCopy.ParentNodeIDs = append(tCopy.ParentNodeIDs[:0:0], t.ParentNodeIDs...)
+			}
+			tCopy.RetryPrompt = f.config.RetryPrompt
+			tasks[i] = tCopy
 		}
 
 		return FlowDirective{
 			Action: ActionSpawnAgents,
-			Tasks:  state.InitialTasks,
+			Tasks:  tasks,
 		}
 	}
 
@@ -83,8 +142,32 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		switch state.UserStrategy {
 		case StrategySkip:
 			return FlowDirective{Action: ActionFinish}
-		case StrategyManual, StrategyReview:
+
+		case StrategyReview:
+			if reviewPrompt := f.renderAssistedReviewPrompt(state); reviewPrompt != "" && !state.CompletedSteps["assisted_review"] {
+				var digest string
+				if len(state.InitialTasks) > 0 {
+					digest = state.InitialTasks[0].ContextDigest
+				}
+				return FlowDirective{
+					StepID: "assisted_review",
+					Action: ActionRunLLM,
+					Cognition: &CognitionSpec{
+						Role:               "milestone_summary",
+						Prompt:             reviewPrompt,
+						ContextDigest:      digest,
+						TargetSubGraph:     "parent",
+						ParentNodeID:       state.LastOptionsNodeID,
+						AnticipateResponse: true,
+						AllowTools:         false,
+					},
+				}
+			}
 			return FlowDirective{Action: ActionManualReview}
+
+		case StrategyManual:
+			return FlowDirective{Action: ActionManualReview}
+
 		case StrategyChallenge:
 			if !state.ChallengeDone {
 				return FlowDirective{
@@ -96,6 +179,7 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 				}
 			}
 			return FlowDirective{Action: ActionRequestStrategy}
+
 		case StrategyRefine:
 			return FlowDirective{
 				Action:     ActionSynthesize,
@@ -104,6 +188,7 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 					{Instruction: f.config.RefinePrompt},
 				},
 			}
+
 		default:
 			return FlowDirective{
 				Action: ActionError,

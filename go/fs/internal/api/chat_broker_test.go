@@ -15,7 +15,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -79,7 +79,6 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 
 	broker := api.NewChatBroker(ctx, nil)
 
-	// Detached calls must be safe no-ops and return nil chunk channel
 	if broker.GetChunkChannel() != nil {
 		t.Errorf("expected nil GetChunkChannel when no ConnectionManager is attached")
 	}
@@ -91,7 +90,6 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 		SubGraph:  thinkgraph.SubGraph{Name: "main"},
 	}, thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "offline node")})
 
-	// Attach a live connection and verify chunks, raw emits, and graph nodes stream through
 	chunkCh := make(chan thinkspace.NodeChunk, 4)
 	attached := make(chan *api.ConnectionManager, 1)
 	harness := newBrokerWSHarness(t, broker, chunkCh, attached)
@@ -130,11 +128,10 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("conn.Read failed: %v", err)
 	}
-	if !strings.Contains(string(rawBytes), "Hello broker") || !strings.Contains(string(rawBytes), `"projectionId":"main"`) && !strings.Contains(string(rawBytes), `"projectionId": "main"`) {
+	if !strings.Contains(string(rawBytes), "Hello broker") || (!strings.Contains(string(rawBytes), `"projectionId":"main"`) && !strings.Contains(string(rawBytes), `"projectionId": "main"`)) {
 		t.Errorf("unexpected streamed graph event JSON: %s", string(rawBytes))
 	}
 
-	// Detaching a different ConnectionManager must not clear the active one
 	otherCM := api.NewConnectionManager(ctx, nil, nil, nil)
 	broker.Detach(otherCM)
 	if broker.GetChunkChannel() != chunkCh {
@@ -162,7 +159,6 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	<-attached
 
-	// 1. ConfirmTransition
 	transDone := make(chan bool, 1)
 	go func() {
 		transDone <- broker.ConfirmTransition("golang", "switch domain")
@@ -175,21 +171,19 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		t.Errorf("expected ConfirmTransition to return true")
 	}
 
-	// 2. ReviewContext
-	ctxDone := make(chan turn.ContextApprovalDecision, 1)
+	ctxDone := make(chan gate.ContextApprovalDecision, 1)
 	go func() {
-		ctxDone <- broker.ReviewContext(turn.TurnContext{SpaceID: "s1", ChatID: "c1"})
+		ctxDone <- broker.ReviewContext(gate.TurnContext{SpaceID: "s1", ChatID: "c1"})
 	}()
 	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "previewContext") {
 		t.Fatalf("expected previewContext frame, got %q (err=%v)", string(msg), readErr)
 	}
-	broker.PushContextApproval(turn.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/a.go"}})
+	broker.PushContextApproval(gate.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/a.go"}})
 	dec := <-ctxDone
 	if !dec.Approved || len(dec.RetainedFilePaths) != 1 || dec.RetainedFilePaths[0] != "src/a.go" {
 		t.Errorf("unexpected ReviewContext decision: %+v", dec)
 	}
 
-	// 3. ChooseNextStep
 	stratDone := make(chan flows.FlowStrategy, 1)
 	go func() {
 		s, _ := broker.ChooseNextStep()
@@ -203,7 +197,6 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		t.Errorf("expected StrategyReview, got %v", got)
 	}
 
-	// 4. ReviewEpicPlan (turn.PlanReviewGatekeeper)
 	type planRevRes struct {
 		approved bool
 		plan     *flows.EpicGraphPlan
@@ -235,7 +228,6 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		t.Errorf("unexpected ReviewEpicPlan result: %+v", gotPlanRes)
 	}
 
-	// 5. Context cancellation unblocks all blocking Gatekeeper methods cleanly
 	cancelCtx, cancelNow := context.WithCancel(context.Background())
 	cancelledBroker := api.NewChatBroker(cancelCtx, nil)
 	unblocked := make(chan struct{})
@@ -246,10 +238,10 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		if cancelledBroker.ConfirmTransition("golang", "x") {
 			t.Errorf("expected false ConfirmTransition on cancelled broker")
 		}
-		if cancelledBroker.ReviewContext(turn.TurnContext{}).Approved {
+		if cancelledBroker.ReviewContext(gate.TurnContext{}).Approved {
 			t.Errorf("expected false ReviewContext on cancelled broker")
 		}
-		if cancelledBroker.ReviewCandidateRoster("pick", []turn.CandidateReviewOption{{CandidateID: "c1", BranchRef: "candidate/c1"}}).Accepted {
+		if cancelledBroker.ReviewCandidateRoster("pick", []gate.CandidateReviewOption{{CandidateID: "c1", BranchRef: "candidate/c1"}}).Accepted {
 			t.Errorf("expected false ReviewCandidateRoster on cancelled broker")
 		}
 		if ok, _, _ := cancelledBroker.ReviewEpicPlan(origPlan); ok {
@@ -295,7 +287,6 @@ func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) 
 			}, 120*time.Millisecond)
 		}()
 
-		// Initial unpaused frame
 		_, frame1, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatalf("read initial frame failed: %v", err)
@@ -308,7 +299,6 @@ func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) 
 			t.Errorf("expected active unpaused deadline in frame1, got %+v", env1["requestPhaseGate"])
 		}
 
-		// Pause after ~30ms
 		time.Sleep(30 * time.Millisecond)
 		broker.SetPhaseGatePaused(true)
 
@@ -324,7 +314,6 @@ func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) 
 			t.Errorf("expected paused=true and cleared autoContinueAt in frame2, got %+v", env2["requestPhaseGate"])
 		}
 
-		// Resume countdown -> should broadcast new autoContinueAt and auto-continue shortly after
 		broker.SetPhaseGatePaused(false)
 		_, frame3, err := conn.Read(ctx)
 		if err != nil {
@@ -359,7 +348,6 @@ func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) 
 		}()
 
 		time.Sleep(60 * time.Millisecond)
-		// Pausing a 0-second manual gate is a safe no-op
 		broker.SetPhaseGatePaused(true)
 
 		select {

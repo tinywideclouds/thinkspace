@@ -118,7 +118,7 @@ export class MockTransportService {
   public connect(_url: string): Observable<WSEvent> {
     this.logger.info(
       'MockTransport',
-      '🔌 Connected. Send "/fanout", "/guided", or "/debug [name]" to trigger interactive flows.'
+      '🔌 Connected. Type "/" for commands or "/d" to browse mock scenarios.'
     );
     setTimeout(
       () => this.handleLoadHistory({ limit: this.uiSettings.pagination().size, cursor: '' }),
@@ -165,36 +165,29 @@ export class MockTransportService {
     if (actionCase === 'submitPrompt') {
       const submitVal = message.payload.value;
       const text = submitVal.text.trim();
+      const targetFlow = (submitVal.targetFlow || '').trim();
 
       if (this.epicSimulator.handleSteerFromPrompt(text, submitVal.additionalContext)) {
         return;
       }
 
+      if (targetFlow.startsWith('debug:')) {
+        const scenarioName = targetFlow.slice('debug:'.length).trim();
+        this.launchScenarioByName(scenarioName);
+        return;
+      }
+
       if (text.startsWith('/debug ') || text.startsWith('/d ')) {
-        const scenarioName = text.replace('/d ', '').replace('/debug ', '').trim();
-        if (
-          scenarioName === 'guided-epic' ||
-          scenarioName === 'epic' ||
-          scenarioName === 'epic_0017'
-        ) {
-          void this.epicSimulator.playInteractiveGuidedEpic(
-            'Run Guided Epic refactor (epic_0017)',
-            'guided/epic_0017',
-            mockGraph.epics
-          );
-        } else if (scenarioName === 'blueprint' || scenarioName === 'fanout') {
-          void this.flowSimulator.playInteractiveFanOut(
-            'Explore 2 competing approaches for extracting ProjectionEngine'
-          );
-        } else {
-          void this.playScenario(scenarioName);
-        }
+        const scenarioName = text.replace(/^\/(debug|d)\s+/i, '').trim();
+        this.launchScenarioByName(scenarioName);
         return;
       }
 
       if (
         text.startsWith('/guided') ||
         text.startsWith('/epic') ||
+        targetFlow === 'guided_epic' ||
+        targetFlow === 'epic' ||
         submitVal.flowOverride === EscalationFlow.GUIDED_EPIC ||
         submitVal.flowOverride === EscalationFlow.EPIC
       ) {
@@ -215,18 +208,32 @@ export class MockTransportService {
       if (
         text.startsWith('/fanout') ||
         text.startsWith('/flow') ||
+        targetFlow === 'fanout' ||
         submitVal.flowOverride === EscalationFlow.FANOUT
       ) {
-        const cleanPrompt =
+        const cleanPrompt = [
           text.replace(/^\/(fanout|flow)\s*/i, '') ||
-          'Explore 2 competing approaches for extracting ProjectionEngine';
+            'Explore 2 competing approaches for extracting ProjectionEngine',
+          submitVal.additionalContext
+            ? `\n\nAdditional Context:\n${submitVal.additionalContext}`
+            : '',
+        ].join('');
         void this.flowSimulator.playInteractiveFanOut(cleanPrompt);
         return;
       }
 
+      const combinedPrompt = [
+        text,
+        submitVal.additionalContext
+          ? `Additional Context:\n${submitVal.additionalContext}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
       const { spaceId, chatId } = this.activeCoord();
       playMockFakeTurn({
-        promptText: text,
+        promptText: combinedPrompt,
         spaceId,
         chatId,
         nowIso: () => this.nowIso(),
@@ -237,6 +244,33 @@ export class MockTransportService {
 
   public disconnect(): void {
     this.inbound$.complete();
+  }
+
+  private launchScenarioByName(scenarioName: string): void {
+    if (
+      scenarioName === 'guided-epic' ||
+      scenarioName === 'epic' ||
+      scenarioName === 'epic_0017'
+    ) {
+      showMockToast(`🎬 Scenario: Guided Epic (epic_0017)`);
+      void this.epicSimulator.playInteractiveGuidedEpic(
+        'Run Guided Epic refactor (epic_0017)',
+        'guided/epic_0017',
+        mockGraph.epics
+      );
+      return;
+    }
+
+    if (scenarioName === 'blueprint' || scenarioName === 'fanout') {
+      showMockToast(`🎬 Scenario: Interactive 2-Branch FanOut`);
+      void this.flowSimulator.playInteractiveFanOut(
+        'Explore 2 competing approaches for extracting ProjectionEngine'
+      );
+      return;
+    }
+
+    showMockToast(`🎬 Scenario: ${scenarioName}`);
+    void this.playScenario(scenarioName);
   }
 
   private activeCoord(): { spaceId: string; chatId: string } {

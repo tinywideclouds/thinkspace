@@ -30,7 +30,7 @@ describe('LlmFacade (WSEvent Router)', () => {
         )
       ).toEqual({ type: 'chat_stream', nodeId: 'n-1', text: 'chunk' });
 
-      const spacesEv = LlmFacade.toDomain(
+      const spacesEvent = LlmFacade.toDomain(
         create(WSEventSchema, {
           payload: {
             case: 'availableSpaces',
@@ -38,9 +38,9 @@ describe('LlmFacade (WSEvent Router)', () => {
           },
         })
       );
-      expect(spacesEv?.type).toBe('available_spaces');
+      expect(spacesEvent?.type).toBe('available_spaces');
 
-      const telEv = LlmFacade.toDomain(
+      const telemetryEvent = LlmFacade.toDomain(
         create(WSEventSchema, {
           payload: {
             case: 'telemetryEvent',
@@ -62,7 +62,7 @@ describe('LlmFacade (WSEvent Router)', () => {
           },
         })
       );
-      expect(telEv?.type).toBe('telemetry_event');
+      expect(telemetryEvent?.type).toBe('telemetry_event');
     });
 
     it('should route gate payloads (strategy with canChallenge, review, transition, phaseGate, planReview, previewContext)', () => {
@@ -186,30 +186,46 @@ describe('LlmFacade (WSEvent Router)', () => {
 
   describe('outbound builders', () => {
     it('should delegate outbound WSEvent construction to slice mappers', () => {
-      const submit = LlmFacade.createSubmitPrompt('Hi', 'golang', 'c1', {
+      const submitEvent = LlmFacade.createSubmitPrompt('Hi', 'golang', 'c1', {
         flowOverride: EscalationFlow.GUIDED_EPIC,
         roleOverride: 'manager',
       });
-      expect(submit.payload.case).toBe('submitPrompt');
-      if (submit.payload.case === 'submitPrompt') {
-        expect(submit.payload.value.flowOverride).toBe(ProtoEscalationFlow.GUIDED_EPIC);
+      expect(submitEvent.payload.case).toBe('submitPrompt');
+      if (submitEvent.payload.case === 'submitPrompt') {
+        expect(submitEvent.payload.value.flowOverride).toBe(ProtoEscalationFlow.GUIDED_EPIC);
       }
 
-      const strat = LlmFacade.createSelectStrategy(
+      const strategyEvent = LlmFacade.createSelectStrategy(
         DelegationStrategy.CHALLENGE,
         false,
         'ephemeral'
       );
-      expect(strat.payload.case).toBe('selectStrategy');
-      if (strat.payload.case === 'selectStrategy') {
-        expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.CHALLENGE);
-        expect(strat.payload.value.challengeRetention).toBe('ephemeral');
+      expect(strategyEvent.payload.case).toBe('selectStrategy');
+      if (strategyEvent.payload.case === 'selectStrategy') {
+        expect(strategyEvent.payload.value.strategyId).toBe(ProtoDelegationStrategy.CHALLENGE);
+        expect(strategyEvent.payload.value.challengeRetention).toBe('ephemeral');
       }
 
-      const pg = LlmFacade.createPhaseGateDecision(PhaseGateAction.STOP);
-      expect(pg.payload.case).toBe('phaseGateDecision');
-      if (pg.payload.case === 'phaseGateDecision') {
-        expect(pg.payload.value.action).toBe(ProtoPhaseGateAction.STOP);
+      const phaseGateEvent = LlmFacade.createPhaseGateDecision(PhaseGateAction.STOP);
+      expect(phaseGateEvent.payload.case).toBe('phaseGateDecision');
+      if (phaseGateEvent.payload.case === 'phaseGateDecision') {
+        expect(phaseGateEvent.payload.value.action).toBe(ProtoPhaseGateAction.STOP);
+      }
+
+      const approveContextEvent = LlmFacade.createApproveContext(
+        true,
+        ['src/main.go'],
+        [0],
+        { 'agent-1': 'Refine handler' }
+      );
+      expect(approveContextEvent.payload.case).toBe('approveContext');
+      if (approveContextEvent.payload.case === 'approveContext') {
+        expect(approveContextEvent.payload.value.approved).toBe(true);
+        expect(approveContextEvent.payload.value.retainedFilePaths).toEqual(['src/main.go']);
+        expect(approveContextEvent.payload.value.retainedHistoryIndices).toEqual([0]);
+        expect(approveContextEvent.payload.value.branchInstructions).toEqual({
+          'agent-1': 'Refine handler',
+        });
       }
 
       expect(LlmFacade.createPausePhaseGate(true).payload.case).toBe('pausePhaseGate');
@@ -218,7 +234,6 @@ describe('LlmFacade (WSEvent Router)', () => {
           .payload.case
       ).toBe('planReviewDecision');
       expect(LlmFacade.createReviewDecision('candidate/1', true).payload.case).toBe('reviewDecision');
-      expect(LlmFacade.createApproveContext(true).payload.case).toBe('approveContext');
       expect(LlmFacade.createTransitionDecision(true).payload.case).toBe('transitionDecision');
       expect(LlmFacade.createLoadHistory('s', 'c', '', 50).payload.case).toBe('loadHistory');
       expect(LlmFacade.createLoadSubGraph('s', 'c', 'flow-1').payload.case).toBe('loadSubGraph');

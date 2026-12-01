@@ -9,7 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 )
 
 type tfStubSessionState struct {
@@ -21,7 +21,7 @@ func (s tfStubSessionState) DigestionHorizon() uuid.UUID                        
 func (s tfStubSessionState) ActiveBranch() string                                   { return "main" }
 func (s tfStubSessionState) AllowGuidedEpic() bool                                  { return true }
 func (s tfStubSessionState) AllowAgenticEpic() bool                                 { return false }
-func (s tfStubSessionState) WrapPolicyGatekeeper(g turn.Gatekeeper) turn.Gatekeeper { return g }
+func (s tfStubSessionState) WrapPolicyGatekeeper(g gate.Gatekeeper) gate.Gatekeeper { return g }
 func (s tfStubSessionState) EvictSubGraph(branch string)                            {}
 
 type tfNamedFlow struct{ name string }

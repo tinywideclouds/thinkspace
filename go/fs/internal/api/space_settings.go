@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SpaceShortcutsResponse exposes the active ThinkState's role configuration, adversarial capability, and UI shortcuts.
+// SpaceShortcutsResponse exposes the active ThinkState's role configuration, adversarial capability,
+// legacy shortcuts list, and unified slash command catalog.
 type SpaceShortcutsResponse struct {
 	ThinkState                string                      `json:"thinkState"`
 	HasChatRole               bool                        `json:"hasChatRole"`
@@ -17,6 +19,7 @@ type SpaceShortcutsResponse struct {
 	DefaultChallengeTrigger   string                      `json:"defaultChallengeTrigger,omitempty"`
 	DefaultChallengeRetention string                      `json:"defaultChallengeRetention,omitempty"`
 	Shortcuts                 []thinkstate.ShortcutConfig `json:"shortcuts"`
+	Commands                  []flows.SlashCommand        `json:"commands"`
 }
 
 func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +101,19 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 		targetThinkState = "intake"
 	}
 
+	allowGuidedEpic := true
+	allowAgenticEpic := false
+	challengeDisabledBySpace := false
+	if api.manager != nil {
+		if settings, err := api.manager.GetSpaceSettings(spaceID); err == nil {
+			allowGuidedEpic = settings.AllowGuidedEpic
+			allowAgenticEpic = settings.AllowAgenticEpic
+			challengeDisabledBySpace = thinkstate.NormalizeChallengeTrigger(
+				thinkstate.ChallengeTrigger(settings.ChallengeTrigger),
+			) == thinkstate.ChallengeTriggerOff
+		}
+	}
+
 	effectiveRegistry := api.registry
 	if effectiveRegistry != nil && api.manager != nil {
 		if resolved, err := effectiveRegistry.ResolveForChat(api.manager.WorkspaceRoot(), spaceID, chatID); err == nil && resolved != nil {
@@ -108,6 +124,7 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 	resp := SpaceShortcutsResponse{
 		ThinkState: targetThinkState,
 		Shortcuts:  []thinkstate.ShortcutConfig{},
+		Commands:   []flows.SlashCommand{},
 	}
 	if effectiveRegistry != nil {
 		if cfg, ok := effectiveRegistry.GetConfig(targetThinkState); ok {
@@ -121,6 +138,15 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 			resp.DefaultChallengeTrigger = string(ts.Config().Challenge.DefaultTrigger)
 			resp.DefaultChallengeRetention = string(ts.Config().Challenge.DefaultRetention)
 		}
+
+		slashReg := effectiveRegistry.SlashRegistryForThinkState(targetThinkState)
+		resp.Commands = slashReg.Available(flows.SlashGateContext{
+			ThinkState:        targetThinkState,
+			HasChatRole:       resp.HasChatRole,
+			SupportsChallenge: resp.SupportsChallenge && !challengeDisabledBySpace,
+			AllowGuidedEpic:   allowGuidedEpic,
+			AllowAgenticEpic:  allowAgenticEpic,
+		})
 	}
 
 	w.Header().Set("Content-Type", "application/json")

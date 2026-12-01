@@ -14,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -74,7 +75,7 @@ func TestExecuteParentMilestoneSummary_StreamsOnMainAndStripsWorkerConstraints(t
 		},
 	}
 	executor := turn.NewTurnExecutor(logger, client, svc)
-	assembler := turn.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), config.NewRegistry(), workspaceRoot)
+	assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), config.NewRegistry(), workspaceRoot)
 	ui := &teTestUI{}
 	parentID := uuid.NewV7()
 

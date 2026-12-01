@@ -9,6 +9,8 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -21,14 +23,14 @@ type ParentMilestoneSummaryRequest struct {
 	ParentAddress  *thinkgraph.ChatAddress
 	ParentNodeID   uuid.UUID
 	CatalystNodeID uuid.UUID
-	RecipeRole     string // e.g., "synthesis_review" or "milestone_summary"
+	RecipeRole     string
 	ThinkStateName string
 	Space          thinkstate.ThinkState
 	Provenance     config.ConfigProvenance
 	ContextDigest  string
 	Prompt         string
-	Sink           EventSink
-	Gatekeeper     Gatekeeper
+	Sink           gate.EventSink
+	Gatekeeper     gate.Gatekeeper
 	Emitter        telemetry.Emitter
 }
 
@@ -36,7 +38,7 @@ type ParentMilestoneSummaryRequest struct {
 // formatting constraints stripped) and streams an EventModel milestone report onto ParentAddress.
 func ExecuteParentMilestoneSummary(
 	ctx context.Context,
-	assembler *BundleAssembler,
+	assembler *bundle.BundleAssembler,
 	executor *TurnExecutor,
 	req ParentMilestoneSummaryRequest,
 ) (uuid.UUID, string, error) {
@@ -81,7 +83,7 @@ func ExecuteParentMilestoneSummary(
 		ConfigRawYAML:  req.Provenance.RawYAML,
 	})
 
-	mux := &streamMultiplexer{sink: req.Sink, streamTextChunks: true}
+	mux := NewStreamMultiplexer(req.Sink, true)
 	if _, err := executor.Execute(
 		reviewCtx,
 		req.ParentAddress,
@@ -99,5 +101,5 @@ func ExecuteParentMilestoneSummary(
 		return uuid.Nil(), "", fmt.Errorf("executing parent timeline milestone summary: %w", err)
 	}
 
-	return reviewNodeID, mux.buffer.String(), nil
+	return reviewNodeID, mux.Text(), nil
 }

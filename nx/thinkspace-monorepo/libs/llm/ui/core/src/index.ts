@@ -1,3 +1,5 @@
+export * from './lib/slash-command-drawer/slash-command-drawer.models';
+export * from './lib/slash-command-drawer/slash-command-drawer.component';
 export * from './lib/chat-input/chat-input.component';
 export * from './lib/chat-strategy-prompt/chat-strategy-prompt.component';
 export * from './lib/chat-review-prompt/chat-review-prompt.component';

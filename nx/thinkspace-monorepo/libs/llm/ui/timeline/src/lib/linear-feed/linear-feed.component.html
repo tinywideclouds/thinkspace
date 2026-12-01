@@ -1,7 +1,7 @@
 <div class="relative w-full h-full">
 
   @if (facade.isDebugMode()) {
-    <button 
+    <button
       (click)="facade.toggleDebugMode()"
       class="absolute top-2 left-1/2 -translate-x-1/2 z-50 bg-red-600 text-white font-bold text-[10px] px-3 py-1 rounded-full shadow-md hover:bg-red-700 transition-colors group"
       title="Visual bumpers are active to debug scroll intersection physics. Click to disable.">
@@ -19,7 +19,7 @@
     </llm-action-bar>
   }
 
-  <llm-scroll-viewport 
+  <llm-scroll-viewport
     #viewport
     [prefetchAnchor]="prefetchAnchorElement()"
     [isDebugMode]="facade.isDebugMode()"
@@ -46,9 +46,9 @@
         [isSelected]="facade.selectedTurnIds().has(turn.id)"
         [tags]="turn.tags"
         (selectionToggled)="facade.toggleTurnSelection(turn.id)">
-        
+
         <llm-block-router [chatItem]="turn.leader"></llm-block-router>
-        
+
         @for (block of turn.blocks; track block.id) {
           <llm-block-router [chatItem]="block"></llm-block-router>
         }
@@ -63,7 +63,73 @@
       </llm-chat-transition-prompt>
     }
 
-    @if (facade.pendingStrategy()) {
+    @if (facade.pendingEpicFinalResolution(); as epicFinal) {
+      <div class="rounded-xl border border-indigo-200 bg-indigo-50/80 p-4 shadow-sm flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-900">
+              🏁 Epic Ready for Final Resolution
+            </span>
+            @if (epicFinal.branchName) {
+              <code class="px-2 py-0.5 text-[11px] font-mono rounded bg-white text-indigo-800 border border-indigo-200">
+                {{ epicFinal.branchName }}
+              </code>
+            }
+            <span class="text-xs text-indigo-700 font-semibold">
+              ({{ epicFinal.completedPackages }}/{{ epicFinal.totalPackages }} packages staged)
+            </span>
+          </div>
+
+          <button
+            type="button"
+            (click)="facade.viewGraph(epicFinal.epicFlowId)"
+            class="px-2.5 py-1 text-[11px] font-bold rounded-md border border-indigo-300 bg-white text-indigo-700 hover:bg-indigo-100 cursor-pointer transition-colors">
+            🗺️ Open Epic Graph
+          </button>
+        </div>
+
+        @if (epicFinal.summary) {
+          <p class="m-0 text-xs text-indigo-950/85 leading-relaxed">
+            {{ epicFinal.summary }}
+          </p>
+        }
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            (click)="onEpicFinalResolution(epicFinal, 'manual_review')"
+            class="px-3 py-1.5 text-xs font-bold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer transition-colors">
+            Manual Review
+          </button>
+          <button
+            type="button"
+            (click)="onEpicFinalResolution(epicFinal, 'assisted_review')"
+            class="px-3 py-1.5 text-xs font-bold rounded-md bg-white text-indigo-800 border border-indigo-300 hover:bg-indigo-100 cursor-pointer transition-colors">
+            Assisted Summary
+          </button>
+          <button
+            type="button"
+            (click)="onEpicFinalResolution(epicFinal, 'auto_refine')"
+            class="px-3 py-1.5 text-xs font-bold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer transition-colors">
+            Synthesize & Auto-Merge
+          </button>
+          @if (epicFinal.canChallenge) {
+            <button
+              type="button"
+              (click)="onEpicFinalResolution(epicFinal, 'adversarial_audit')"
+              class="px-3 py-1.5 text-xs font-bold rounded-md bg-amber-600 text-white hover:bg-amber-700 cursor-pointer transition-colors">
+              Adversarial Audit
+            </button>
+          }
+          <button
+            type="button"
+            (click)="onEpicFinalResolution(epicFinal, 'cancel')"
+            class="px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-gray-600 border border-gray-300 hover:bg-gray-100 cursor-pointer transition-colors ml-auto">
+            Skip / Leave Branch
+          </button>
+        </div>
+      </div>
+    } @else if (facade.pendingStrategy()) {
       <llm-chat-strategy-prompt
         [hasVerificationFailure]="latestFlowFailed()"
         [canChallenge]="facade.pendingStrategyCanChallenge()"
@@ -93,7 +159,7 @@
   </llm-scroll-viewport>
 
   @if (viewport.scrollState() === 'manual') {
-    <button 
+    <button
       (click)="viewport.scrollToBottom('smooth')"
       class="absolute bottom-6 right-1/2 translate-x-1/2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-full shadow-lg transition-all z-50 flex items-center justify-center gap-2 border"
       [ngClass]="hasNewMessages() ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50 hover:text-gray-900'">
@@ -103,13 +169,5 @@
         ↓
       }
     </button>
-  }
-
-  <!-- Flow Inspector Modal Overlay -->
-  @if (facade.inspectedFlow(); as flowItem) {
-    <llm-flow-inspector
-      [flowItem]="flowItem"
-      (inspectorClosed)="facade.closeInspector()">
-    </llm-flow-inspector>
   }
 </div>

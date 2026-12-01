@@ -15,7 +15,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -201,9 +201,9 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for transition channel to unblock")
 	}
 
-	reviewDone := make(chan turn.CandidateReviewSelection)
+	reviewDone := make(chan gate.CandidateReviewSelection)
 	go func() {
-		reviewDone <- ui.ReviewCandidateRoster("Pick winner", []turn.CandidateReviewOption{
+		reviewDone <- ui.ReviewCandidateRoster("Pick winner", []gate.CandidateReviewOption{
 			{CandidateID: "cand-1", BranchRef: "candidate/cand-1", AgentID: "agent-1", Passed: true},
 			{CandidateID: "cand-2", BranchRef: "candidate/cand-2", AgentID: "agent-2", Passed: false},
 		})
@@ -227,16 +227,16 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for review channel to unblock")
 	}
 
-	ctxDone := make(chan turn.ContextApprovalDecision)
+	ctxDone := make(chan gate.ContextApprovalDecision)
 	go func() {
-		ctxDone <- ui.ReviewContext(turn.TurnContext{SpaceID: "space-1", ChatID: "chat-1"})
+		ctxDone <- ui.ReviewContext(gate.TurnContext{SpaceID: "space-1", ChatID: "chat-1"})
 	}()
 
 	_, data, err = conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("failed to read preview context request: %v", err)
 	}
-	connectionManager.PushContextApproval(turn.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/main.go"}})
+	connectionManager.PushContextApproval(gate.ContextApprovalDecision{Approved: true, RetainedFilePaths: []string{"src/main.go"}})
 
 	select {
 	case dec := <-ctxDone:
@@ -260,10 +260,10 @@ func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 		if approved := cm.ConfirmTransition("golang", "test"); approved {
 			t.Errorf("expected false on cancelled ConfirmTransition")
 		}
-		if sel := cm.ReviewCandidateRoster("Pick", []turn.CandidateReviewOption{{CandidateID: "x", BranchRef: "candidate/x"}}); sel.Accepted {
+		if sel := cm.ReviewCandidateRoster("Pick", []gate.CandidateReviewOption{{CandidateID: "x", BranchRef: "candidate/x"}}); sel.Accepted {
 			t.Errorf("expected Accepted=false on cancelled ReviewCandidateRoster")
 		}
-		if dec := cm.ReviewContext(turn.TurnContext{}); dec.Approved {
+		if dec := cm.ReviewContext(gate.TurnContext{}); dec.Approved {
 			t.Errorf("expected false on cancelled ReviewContext")
 		}
 		close(done)

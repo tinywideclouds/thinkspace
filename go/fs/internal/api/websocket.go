@@ -9,7 +9,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
@@ -26,8 +26,8 @@ type ConnectionManager struct {
 	writeMu        sync.Mutex
 	logger         *slog.Logger
 	strategyChan   chan strategySelection
-	reviewChan     chan turn.CandidateReviewSelection
-	approveChan    chan turn.ContextApprovalDecision
+	reviewChan     chan gate.CandidateReviewSelection
+	approveChan    chan gate.ContextApprovalDecision
 	transitionChan chan bool
 	chunkChan      chan<- thinkspace.NodeChunk
 }
@@ -41,8 +41,8 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan c
 		conn:           conn,
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan turn.CandidateReviewSelection, 1),
-		approveChan:    make(chan turn.ContextApprovalDecision, 1),
+		reviewChan:     make(chan gate.CandidateReviewSelection, 1),
+		approveChan:    make(chan gate.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 		chunkChan:      chunkChan,
 	}
@@ -93,11 +93,11 @@ func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasonin
 	}
 }
 
-func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
+func (cm *ConnectionManager) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
 	data, err := facade.MarshalPreviewContext(ctxData)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling preview context for review", "error", err)
-		return turn.ContextApprovalDecision{Approved: false}
+		return gate.ContextApprovalDecision{Approved: false}
 	}
 	select {
 	case <-cm.approveChan:
@@ -109,7 +109,7 @@ func (cm *ConnectionManager) ReviewContext(ctxData turn.TurnContext) turn.Contex
 	case decision := <-cm.approveChan:
 		return decision
 	case <-cm.ctx.Done():
-		return turn.ContextApprovalDecision{Approved: false}
+		return gate.ContextApprovalDecision{Approved: false}
 	}
 }
 
@@ -138,7 +138,7 @@ func (cm *ConnectionManager) ChooseNextStepWithOptions(canChallenge bool) (flows
 	}
 }
 
-func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	apiOpts := make([]facade.CandidateReviewOption, 0, len(options))
 	for _, o := range options {
 		apiOpts = append(apiOpts, facade.CandidateReviewOption{
@@ -154,7 +154,7 @@ func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn
 	data, err := facade.MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request review roster", "error", err)
-		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
+		return gate.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
 	}
 	select {
 	case <-cm.reviewChan:
@@ -166,7 +166,7 @@ func (cm *ConnectionManager) ReviewCandidateRoster(prompt string, options []turn
 	case sel := <-cm.reviewChan:
 		return sel
 	case <-cm.ctx.Done():
-		return turn.CandidateReviewSelection{Accepted: false, Reason: "Client disconnected during review"}
+		return gate.CandidateReviewSelection{Accepted: false, Reason: "Client disconnected during review"}
 	}
 }
 
@@ -185,14 +185,14 @@ func (cm *ConnectionManager) PushStrategy(strategy flows.FlowStrategy, autoAccep
 
 func (cm *ConnectionManager) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
 	select {
-	case cm.reviewChan <- turn.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
+	case cm.reviewChan <- gate.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
 	case <-cm.ctx.Done():
 	default:
 		cm.logger.WarnContext(cm.ctx, "dropped unsolicited review decision")
 	}
 }
 
-func (cm *ConnectionManager) PushContextApproval(decision turn.ContextApprovalDecision) {
+func (cm *ConnectionManager) PushContextApproval(decision gate.ContextApprovalDecision) {
 	select {
 	case cm.approveChan <- decision:
 	case <-cm.ctx.Done():

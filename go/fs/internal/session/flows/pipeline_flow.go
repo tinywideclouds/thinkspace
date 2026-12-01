@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"text/template"
 )
@@ -44,10 +45,12 @@ type PipelineStep struct {
 
 // PipelineConfig defines a YAML-authored multi-step workflow executed by PipelineFlow.
 type PipelineConfig struct {
-	Name          string         `yaml:"name"`
-	MaxSteps      int            `yaml:"max_steps"`
-	FinishSummary string         `yaml:"finish_summary"`
-	Steps         []PipelineStep `yaml:"steps"`
+	Name          string            `yaml:"name"`
+	Description   string            `yaml:"description,omitempty"`
+	SlashCommand  *SlashCommandSpec `yaml:"slash_command,omitempty"`
+	MaxSteps      int               `yaml:"max_steps"`
+	FinishSummary string            `yaml:"finish_summary"`
+	Steps         []PipelineStep    `yaml:"steps"`
 }
 
 // FlowResolver resolves named child flows (e.g. "fanout", "research") referenced by kind: "flow" steps.
@@ -320,6 +323,57 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 			Error:  fmt.Errorf("unknown pipeline step kind %q on step %q", step.Kind, stepID),
 		}
 	}
+}
+
+var _ SlashCommandProvider = (*PipelineFlow)(nil)
+
+func (f *PipelineFlow) SlashCommands() []SlashCommand {
+	if f == nil || f.config.SlashCommand == nil {
+		return nil
+	}
+	spec := f.config.SlashCommand
+	slash := NormalizeSlashToken(spec.Slash)
+	if slash == "" {
+		return nil
+	}
+
+	label := strings.TrimSpace(spec.Label)
+	if label == "" {
+		label = f.Name()
+	}
+	desc := strings.TrimSpace(spec.Description)
+	if desc == "" {
+		desc = strings.TrimSpace(f.config.Description)
+	}
+	if desc == "" {
+		desc = "Execute the " + label + " pipeline workflow."
+	}
+
+	requiresChallenge := false
+	for _, st := range f.config.Steps {
+		if st.Kind == PipelineStepChallenge {
+			requiresChallenge = true
+			break
+		}
+	}
+
+	var gateFn func(SlashGateContext) bool
+	if requiresChallenge {
+		gateFn = func(ctx SlashGateContext) bool {
+			return ctx.SupportsChallenge
+		}
+	}
+
+	return []SlashCommand{{
+		Slash:       slash,
+		Aliases:     slices.Clone(spec.Aliases),
+		Label:       label,
+		Description: desc,
+		Placeholder: strings.TrimSpace(spec.Placeholder),
+		Kind:        SlashKindMode,
+		RequireArg:  spec.RequireArg,
+		IsEnabled:   gateFn,
+	}}
 }
 
 func renderPipelineTemplate(raw string, state FlowState) (string, error) {

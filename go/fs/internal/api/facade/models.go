@@ -59,8 +59,16 @@ type SubmitPrompt struct {
 	SpaceID           string
 	ChatID            string
 	FlowOverride      flows.EscalationFlow
+	TargetFlow        string
 	RoleOverride      string
 	AdditionalContext string
+}
+
+func (s SubmitPrompt) EffectiveTargetFlow() string {
+	if trimmed := s.TargetFlow; trimmed != "" && trimmed != "auto" {
+		return trimmed
+	}
+	return s.FlowOverride.TargetFlowName()
 }
 
 type SelectStrategy struct {
@@ -79,6 +87,7 @@ type ApproveContext struct {
 	Approved               bool
 	RetainedFilePaths      []string
 	RetainedHistoryIndices []int
+	BranchInstructions     map[string]string
 }
 
 type TransitionDecision struct {

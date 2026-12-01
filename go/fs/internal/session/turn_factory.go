@@ -5,7 +5,11 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/steps"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -13,28 +17,28 @@ import (
 )
 
 // TurnRunnerFactory resolves the active ThinkState's delegation flow and constructs
-// a flows.FlowRunner wired with concrete turn StepExecutors.
+// a flows.FlowRunner wired with concrete steps StepExecutors.
 type TurnRunnerFactory struct {
 	logger           *slog.Logger
-	session          turn.SessionState
+	session          steps.SessionState
 	registry         *config.Registry
 	workspaceService *thinkspace.Service
-	bundleAssembler  *turn.BundleAssembler
+	bundleAssembler  *bundle.BundleAssembler
 	turnExecutor     *turn.TurnExecutor
-	digestCommitter  turn.DigestCommitter
-	digestionTrigger turn.DigestionTrigger
+	digestCommitter  steps.DigestCommitter
+	digestionTrigger steps.DigestionTrigger
 	fallbackFlow     flows.Flow
 }
 
 func NewTurnRunnerFactory(
 	logger *slog.Logger,
-	session turn.SessionState,
+	session steps.SessionState,
 	registry *config.Registry,
 	workspaceService *thinkspace.Service,
-	bundleAssembler *turn.BundleAssembler,
+	bundleAssembler *bundle.BundleAssembler,
 	turnExecutor *turn.TurnExecutor,
-	digestCommitter turn.DigestCommitter,
-	digestionTrigger turn.DigestionTrigger,
+	digestCommitter steps.DigestCommitter,
+	digestionTrigger steps.DigestionTrigger,
 	fallbackFlow flows.Flow,
 ) *TurnRunnerFactory {
 	return &TurnRunnerFactory{
@@ -50,13 +54,19 @@ func NewTurnRunnerFactory(
 	}
 }
 
-// ResolveDelegateFlow selects the sub-flow to invoke when the Manager delegates work,
-// preferring the active ThinkState's configured `default_flow` before falling back.
 func (f *TurnRunnerFactory) ResolveDelegateFlow() flows.Flow {
-	if f.session != nil && f.registry != nil {
+	return f.ResolveDelegateFlowWithRegistry(f.registry)
+}
+
+func (f *TurnRunnerFactory) ResolveDelegateFlowWithRegistry(reg *config.Registry) flows.Flow {
+	effectiveReg := reg
+	if effectiveReg == nil {
+		effectiveReg = f.registry
+	}
+	if f.session != nil && effectiveReg != nil {
 		activeState := f.session.ActiveThinkState()
-		if cfg, ok := f.registry.GetConfig(activeState); ok && strings.TrimSpace(cfg.DefaultFlow) != "" {
-			if resolved, err := f.registry.ResolveFlow(cfg.DefaultFlow); err == nil && resolved != nil {
+		if cfg, ok := effectiveReg.GetConfig(activeState); ok && strings.TrimSpace(cfg.DefaultFlow) != "" {
+			if resolved, err := effectiveReg.ResolveFlow(cfg.DefaultFlow); err == nil && resolved != nil {
 				return resolved
 			} else if err != nil && f.logger != nil {
 				f.logger.Warn("failed resolving thinkstate default_flow; falling back", "think_state", activeState, "default_flow", cfg.DefaultFlow, "error", err)
@@ -66,22 +76,21 @@ func (f *TurnRunnerFactory) ResolveDelegateFlow() flows.Flow {
 	if f.fallbackFlow != nil {
 		return f.fallbackFlow
 	}
-	if f.registry != nil {
-		if resolved, err := f.registry.ResolveFlow("fanout"); err == nil {
+	if effectiveReg != nil {
+		if resolved, err := effectiveReg.ResolveFlow("fanout"); err == nil {
 			return resolved
 		}
 	}
 	return nil
 }
 
-// NewRunner builds a FlowRunner scoped to parentAddress and optional child flowAddress.
 func (f *TurnRunnerFactory) NewRunner(
 	parentAddress *thinkgraph.ChatAddress,
 	flowAddress *thinkgraph.ChatAddress,
-	tracker *turn.CandidateTracker,
+	tracker *candidate.CandidateTracker,
 	diamond *topology.DiamondObserver,
-	sink turn.EventSink,
-	gatekeeper turn.Gatekeeper,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
 ) *flows.FlowRunner {
 	broadcaster := topology.NewBroadcasterFromService(f.logger, f.workspaceService)
 	subAgentRunner := turn.NewSubAgentRunner(f.logger, f.workspaceService, f.turnExecutor, f.bundleAssembler, broadcaster)
@@ -91,7 +100,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		observer = diamond
 	}
 
-	cognitionStep := turn.NewCognitionStep(
+	cognitionStep := steps.NewCognitionStep(
 		f.logger,
 		f.session,
 		f.registry,
@@ -103,7 +112,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	sandboxStep := turn.NewSandboxStep(
+	sandboxStep := steps.NewSandboxStep(
 		f.logger,
 		f.session,
 		f.registry,
@@ -115,11 +124,11 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	gateStep := turn.NewGateStep(flows.ActionGate, f.session, tracker, diamond, sink, gatekeeper)
-	strategyGateStep := turn.NewGateStep(flows.ActionRequestStrategy, f.session, tracker, diamond, sink, gatekeeper)
-	manualReviewGateStep := turn.NewGateStep(flows.ActionManualReview, f.session, tracker, diamond, sink, gatekeeper)
-	resolutionStep := turn.NewResolutionStepWithService(tracker, f.workspaceService)
-	waveReviewStep := turn.NewWaveReviewStep(
+	gateStep := steps.NewGateStep(flows.ActionGate, f.session, tracker, diamond, sink, gatekeeper)
+	strategyGateStep := steps.NewGateStep(flows.ActionRequestStrategy, f.session, tracker, diamond, sink, gatekeeper)
+	manualReviewGateStep := steps.NewGateStep(flows.ActionManualReview, f.session, tracker, diamond, sink, gatekeeper)
+	resolutionStep := steps.NewResolutionStepWithService(tracker, f.workspaceService)
+	waveReviewStep := steps.NewWaveReviewStep(
 		f.logger,
 		f.session,
 		f.registry,
@@ -132,7 +141,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	challengeStep := turn.NewChallengeStep(
+	challengeStep := steps.NewChallengeStep(
 		f.logger,
 		f.session,
 		f.registry,
@@ -145,7 +154,7 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	synthesisStep := turn.NewSynthesisStep(
+	synthesisStep := steps.NewSynthesisStep(
 		f.logger,
 		f.registry,
 		f.workspaceService,
@@ -159,12 +168,12 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	subFlowStep := turn.NewSubFlowStep(
+	subFlowStep := steps.NewSubFlowStep(
 		f.logger,
 		f.session,
 		f.workspaceService,
 		sink,
-		func(pAddr, fAddr *thinkgraph.ChatAddress, tr *turn.CandidateTracker, dm *topology.DiamondObserver) *flows.FlowRunner {
+		func(pAddr, fAddr *thinkgraph.ChatAddress, tr *candidate.CandidateTracker, dm *topology.DiamondObserver) *flows.FlowRunner {
 			return f.NewRunner(pAddr, fAddr, tr, dm, sink, gatekeeper)
 		},
 	)

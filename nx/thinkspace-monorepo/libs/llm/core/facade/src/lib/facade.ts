@@ -186,9 +186,15 @@ export class LlmFacade {
   static createApproveContext(
     approved: boolean,
     retainedFilePaths: string[] = [],
-    retainedHistoryIndices: number[] = []
+    retainedHistoryIndices: number[] = [],
+    branchInstructions: Record<string, string> = {}
   ): WSEvent {
-    return buildApproveContextEvent(approved, retainedFilePaths, retainedHistoryIndices);
+    return buildApproveContextEvent(
+      approved,
+      retainedFilePaths,
+      retainedHistoryIndices,
+      branchInstructions
+    );
   }
 
   static createSelectStrategy(

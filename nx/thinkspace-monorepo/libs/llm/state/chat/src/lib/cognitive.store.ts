@@ -7,11 +7,28 @@ import {
   DigestMeta,
   EpicFinalResolutionPrompt,
   FileContextMetaData,
+  FlowStagePlanConfig,
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
 } from '@org/llm-core-facade';
 import { ThinkspaceStateService } from './thinkspace-state.service';
+
+export function createDefaultFlowStagePlanConfig(params?: {
+  retainedFilePaths?: string[];
+  branchInstructions?: Record<string, string>;
+  supportsChallenge?: boolean;
+  defaultChallengeRetention?: FlowStagePlanConfig['challengeRetention'];
+}): FlowStagePlanConfig {
+  return {
+    fanInPreset: 'ask_at_gate',
+    autoAccept: false,
+    challengePreset: params?.supportsChallenge ? 'on_demand' : 'off',
+    challengeRetention: params?.defaultChallengeRetention ?? '',
+    retainedFilePaths: params?.retainedFilePaths ? [...params.retainedFilePaths] : [],
+    branchInstructions: params?.branchInstructions ? { ...params.branchInstructions } : {},
+  };
+}
 
 @Injectable({ providedIn: 'root' })
 export class CognitiveStore {
@@ -32,7 +49,65 @@ export class CognitiveStore {
   public pendingPlanReview = signal<PlanReviewRequest | null>(null);
   public pendingEpicFinalResolution = signal<EpicFinalResolutionPrompt | null>(null);
 
+  public activeFlowStagePlan = signal<FlowStagePlanConfig | null>(null);
+  public activeTurnAutoChallenged = signal<boolean>(false);
+
   public autoApproveContext = signal<boolean>(false);
+
+  public setFlowStagePlan(plan: FlowStagePlanConfig | null): void {
+    if (!plan) {
+      this.activeFlowStagePlan.set(null);
+      return;
+    }
+    this.activeFlowStagePlan.set({
+      ...plan,
+      retainedFilePaths: [...plan.retainedFilePaths],
+      branchInstructions: { ...plan.branchInstructions },
+    });
+  }
+
+  public updateFlowStagePlan(patch: Partial<FlowStagePlanConfig>): void {
+    const current =
+      this.activeFlowStagePlan() ??
+      createDefaultFlowStagePlanConfig({
+        supportsChallenge: this.thinkspace.supportsChallenge(),
+        defaultChallengeRetention:
+          this.thinkspace.spaceSettings().challengeRetention ||
+          this.thinkspace.defaultChallengeRetention(),
+      });
+
+    this.activeFlowStagePlan.set({
+      ...current,
+      ...patch,
+      retainedFilePaths: patch.retainedFilePaths
+        ? [...patch.retainedFilePaths]
+        : [...current.retainedFilePaths],
+      branchInstructions: patch.branchInstructions
+        ? { ...patch.branchInstructions }
+        : { ...current.branchInstructions },
+    });
+  }
+
+  public updateBranchInstruction(agentId: string, instruction: string): void {
+    if (!agentId) {
+      return;
+    }
+    const current =
+      this.activeFlowStagePlan() ??
+      createDefaultFlowStagePlanConfig({
+        supportsChallenge: this.thinkspace.supportsChallenge(),
+        defaultChallengeRetention:
+          this.thinkspace.spaceSettings().challengeRetention ||
+          this.thinkspace.defaultChallengeRetention(),
+      });
+
+    const updatedInstructions = { ...current.branchInstructions };
+    updatedInstructions[agentId] = instruction;
+    this.activeFlowStagePlan.set({
+      ...current,
+      branchInstructions: updatedInstructions,
+    });
+  }
 
   public async copyFullContextPreview(previewId: string): Promise<void> {
     const pending = this.pendingContextReview();
@@ -73,5 +148,7 @@ export class CognitiveStore {
     this.pendingPhaseGate.set(null);
     this.pendingPlanReview.set(null);
     this.pendingEpicFinalResolution.set(null);
+    this.activeFlowStagePlan.set(null);
+    this.activeTurnAutoChallenged.set(false);
   }
 }

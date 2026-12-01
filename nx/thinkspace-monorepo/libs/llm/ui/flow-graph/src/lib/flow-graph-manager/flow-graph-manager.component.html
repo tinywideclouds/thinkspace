@@ -1,31 +1,43 @@
 <div class="w-full h-full flex flex-col bg-gray-50 overflow-hidden font-sans">
 
-  <!-- Slim Top Bar: Clickable Root Flow Selector on Left + Semantic Toolbar on Right -->
+  <!-- Slim Top Bar: Optional Back-to-Epic Button + Root Flow Selector + Semantic Toolbar -->
   <header class="px-4 py-2 bg-white border-b border-gray-200 flex items-center justify-between gap-3 shrink-0 z-20 shadow-2xs flex-wrap">
-    <button
-      type="button"
-      (click)="selectOverview(true)"
-      title="Click to view full diamond and Flow Overview sidebar"
-      class="flex items-center gap-2 min-w-0 flex-1 text-left px-2 py-1 -ml-2 rounded-lg transition-colors cursor-pointer group"
-      [ngClass]="isOverviewActive()
-        ? 'bg-indigo-50/90 ring-1 ring-indigo-200'
-        : 'hover:bg-gray-100'">
-      <span
-        class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0"
-        [ngClass]="isBlueprintReviewActive()
-          ? 'bg-indigo-600 text-white'
-          : 'bg-blue-100 text-blue-900 border border-blue-200'">
-        {{ isBlueprintReviewActive() ? '🗺️ Flow Blueprint' : '⚡ Live Flow' }}
-      </span>
+    <div class="flex items-center gap-2 min-w-0 flex-1">
+      @if (effectiveParentGraphId()) {
+        <button
+          type="button"
+          (click)="onReturnToParentGraph()"
+          title="Return to parent Epic graph"
+          class="px-2.5 py-1 rounded-md text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 cursor-pointer transition-colors shrink-0">
+          ← Back to Epic
+        </button>
+      }
 
-      <h3 class="text-xs sm:text-sm font-bold text-gray-900 group-hover:text-indigo-900 m-0 truncate">
-        {{ activeFlowItem()?.task || flowId() }}
-      </h3>
+      <button
+        type="button"
+        (click)="selectOverview(true)"
+        title="Click to view full diamond and Flow Overview sidebar"
+        class="flex items-center gap-2 min-w-0 flex-1 text-left px-2 py-1 rounded-lg transition-colors cursor-pointer group"
+        [ngClass]="isOverviewActive()
+          ? 'bg-indigo-50/90 ring-1 ring-indigo-200'
+          : 'hover:bg-gray-100'">
+        <span
+          class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0"
+          [ngClass]="isBlueprintReviewActive()
+            ? 'bg-indigo-600 text-white'
+            : 'bg-blue-100 text-blue-900 border border-blue-200'">
+          {{ isBlueprintReviewActive() ? '🗺️ Flow Blueprint' : '⚡ Live Flow' }}
+        </span>
 
-      <span class="text-[10px] font-semibold text-indigo-600 shrink-0 hidden md:inline">
-        {{ isOverviewActive() ? '· Overview' : '· Inspecting Stage' }}
-      </span>
-    </button>
+        <h3 class="text-xs sm:text-sm font-bold text-gray-900 group-hover:text-indigo-900 m-0 truncate">
+          {{ activeFlowItem()?.task || flowId() }}
+        </h3>
+
+        <span class="text-[10px] font-semibold text-indigo-600 shrink-0 hidden md:inline">
+          {{ isOverviewActive() ? '· Overview' : '· Inspecting Stage' }}
+        </span>
+      </button>
+    </div>
 
     <!-- Semantic Navigation Toolbar -->
     <div class="flex items-center gap-1.5 shrink-0 flex-wrap text-xs">
@@ -65,8 +77,18 @@
   <!-- Main Workspace: Always-Activated Left Contextual Sidebar + Right TB Diamond Canvas -->
   <div class="flex-1 flex relative overflow-hidden">
     <aside class="w-96 max-w-[42%] h-full shrink-0 z-20 bg-gray-50/70 border-r border-gray-200 shadow-lg flex flex-col overflow-y-auto">
-      <!-- Scope Switcher Breadcrumb Pill Row (Matches EpicGraphManager) -->
-      <div class="px-3 py-2 bg-white border-b border-gray-200 flex items-center gap-1 text-[11px] shrink-0">
+      <!-- Scope Switcher Breadcrumb Pill Row -->
+      <div class="px-3 py-2 bg-white border-b border-gray-200 flex items-center gap-1 text-[11px] shrink-0 flex-wrap">
+        @if (effectiveParentGraphId()) {
+          <button
+            type="button"
+            (click)="onReturnToParentGraph()"
+            class="px-2 py-0.5 rounded font-bold text-purple-800 bg-purple-50 hover:bg-purple-100 cursor-pointer transition-colors">
+            Epic
+          </button>
+          <span class="text-gray-300">/</span>
+        }
+
         <button
           type="button"
           (click)="selectOverview(true)"
@@ -86,7 +108,6 @@
       </div>
 
       @if (isOverviewActive()) {
-        <!-- Active Gate Prompt surfaced at top of Overview when waiting -->
         @if (pendingStrategy() || pendingReview() || pendingTransition()) {
           <div class="p-3 bg-white border-b border-gray-200 shrink-0">
             <llm-gate-action-panel
@@ -172,7 +193,6 @@
         (userViewportMoved)="onUserViewportMoved()">
       </llm-flow-graph>
 
-      <!-- Bottom Pill when new nodes arrive in Manual mode -->
       @if (followMode() === 'manual' && hasUnseenNewNodes()) {
         <button
           type="button"
@@ -182,7 +202,6 @@
         </button>
       }
 
-      <!-- Graph-Area File Viewer Overlay -->
       @if (openedFileRequest(); as fileReq) {
         <div class="absolute inset-0 z-30 p-4 flex items-center justify-center">
           <button
@@ -212,7 +231,6 @@
         </div>
       }
 
-      <!-- Wide Expanded Context Recipe Comparison Modal (Triggered via ⤢ Expand in Sidebar) -->
       @if (expandedOverlayRecipeMode(); as overlayMode) {
         <div class="absolute inset-0 z-30 p-4 flex items-center justify-center overflow-y-auto">
           <button

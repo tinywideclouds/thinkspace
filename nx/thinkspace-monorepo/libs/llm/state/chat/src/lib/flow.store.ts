@@ -11,7 +11,11 @@ import {
   CandidateResolutionStatus,
   CandidateVerificationStatus,
   FileChangeSummary,
+  FlowStagePlanConfig,
+  PlannedFlowStageNode,
+  PreviewContext,
   TelemetryEvent,
+  WorkPackage,
   summarizeTraceOrInstruction,
 } from '@org/llm-core-facade';
 import {
@@ -354,38 +358,42 @@ export function extractNodeFileChanges(
 
   if (node.type === 'file_delta' || node.type === 'candidate_proposal') {
     return extractInspectedFileChanges(
-      [node, ...contextItems.filter((i) => i.type === 'candidate_resolution')],
+      [node, ...contextItems.filter((item) => item.type === 'candidate_resolution')],
       getCachedDiff
-    ).filter((c) =>
+    ).filter((change) =>
       node.type === 'file_delta'
-        ? c.path === node.path
-        : c.candidateId === normalizeCandidateId(node.candidateId)
+        ? change.path === node.path
+        : change.candidateId === normalizeCandidateId(node.candidateId)
     );
   }
 
   if (node.type === 'candidate_resolution') {
     const targetCand = normalizeCandidateId(node.candidateId || '');
     const matching = contextItems.filter(
-      (i) =>
-        (i.type === 'candidate_resolution' && normalizeCandidateId(i.candidateId) === targetCand) ||
-        (i.type === 'candidate_proposal' && normalizeCandidateId(i.candidateId) === targetCand) ||
-        (i.type === 'flow_execution' &&
-          i.agents.some((a) => a.candidateId && normalizeCandidateId(a.candidateId) === targetCand))
+      (item) =>
+        (item.type === 'candidate_resolution' &&
+          normalizeCandidateId(item.candidateId) === targetCand) ||
+        (item.type === 'candidate_proposal' &&
+          normalizeCandidateId(item.candidateId) === targetCand) ||
+        (item.type === 'flow_execution' &&
+          item.agents.some(
+            (agent) => agent.candidateId && normalizeCandidateId(agent.candidateId) === targetCand
+          ))
     );
     const changes = extractInspectedFileChanges([node, ...matching], getCachedDiff);
-    return targetCand ? changes.filter((c) => c.candidateId === targetCand) : changes;
+    return targetCand ? changes.filter((change) => change.candidateId === targetCand) : changes;
   }
 
   if (node.type === 'flow_execution') {
     const scopedNode: FlowExecutionChatItem =
-      selectedAgentId && node.agents.some((a) => a.agentId === selectedAgentId)
-        ? { ...node, agents: node.agents.filter((a) => a.agentId === selectedAgentId) }
+      selectedAgentId && node.agents.some((agent) => agent.agentId === selectedAgentId)
+        ? { ...node, agents: node.agents.filter((agent) => agent.agentId === selectedAgentId) }
         : node;
 
-    const agentIds = new Set(scopedNode.agents.map((a) => a.agentId));
+    const agentIds = new Set(scopedNode.agents.map((agent) => agent.agentId));
     const candIds = new Set(
       scopedNode.agents
-        .map((a) => (a.candidateId ? normalizeCandidateId(a.candidateId) : ''))
+        .map((agent) => (agent.candidateId ? normalizeCandidateId(agent.candidateId) : ''))
         .filter(Boolean)
     );
 
@@ -414,6 +422,138 @@ export function extractNodeFileChanges(
   return [];
 }
 
+/**
+ * Extracts file changes scoped to a specific Epic WorkPackage inside an Epic subgraph.
+ */
+export function extractWorkPackageFileChanges(
+  pkg: WorkPackage | null,
+  contextItems: ChatItem[],
+  getCachedDiff?: CandidateDiffLookup
+): InspectedFileChange[] {
+  if (!pkg) {
+    return [];
+  }
+  const targetCand = pkg.candidateId ? normalizeCandidateId(pkg.candidateId) : '';
+  const allChanges = extractInspectedFileChanges(contextItems, getCachedDiff);
+  return allChanges.filter((change) => {
+    if (targetCand && change.candidateId === targetCand) {
+      return true;
+    }
+    if (change.agentId === pkg.id) {
+      return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Builds the interactive pre-flight stage pipeline nodes for a Worker Context Preview
+ * so the user can inspect/tune branch instructions, synthesis, and adversarial audit before launch.
+ */
+export function buildPlannedFlowStageNodes(
+  previewContext: PreviewContext | null,
+  stagePlan: FlowStagePlanConfig | null,
+  runningFlow?: FlowExecutionChatItem | null
+): PlannedFlowStageNode[] {
+  if (!previewContext) {
+    return [];
+  }
+
+  const retainedPaths = stagePlan
+    ? stagePlan.retainedFilePaths
+    : previewContext.fileContexts
+        .filter((fileItem) => fileItem.level === 'injected')
+        .map((fileItem) => fileItem.path);
+  const retainedSet = new Set(retainedPaths);
+  const retainedTokenCount = previewContext.fileContexts
+    .filter((fileItem) => retainedSet.has(fileItem.path))
+    .reduce((sum, fileItem) => sum + (fileItem.tokenCount || 0), 0);
+
+  const branchEntries: Array<{ agentId: string; instruction: string }> = [];
+  if (stagePlan && Object.keys(stagePlan.branchInstructions).length > 0) {
+    for (const [agentId, instruction] of Object.entries(stagePlan.branchInstructions)) {
+      branchEntries.push({ agentId, instruction });
+    }
+  } else if (runningFlow && runningFlow.agents.length > 0) {
+    for (const agent of runningFlow.agents) {
+      branchEntries.push({ agentId: agent.agentId, instruction: agent.instruction });
+    }
+  } else {
+    branchEntries.push({
+      agentId: 'agent-1',
+      instruction: previewContext.recentHistory[0] || '',
+    });
+  }
+
+  const nodes: PlannedFlowStageNode[] = branchEntries.map((entry, idx) => ({
+    id: `branch-${entry.agentId}`,
+    kind: 'branch',
+    title: `Worker Branch ${idx + 1} (${entry.agentId})`,
+    subtitle: summarizeTraceOrInstruction(undefined, entry.instruction) || 'Isolated sandbox branch',
+    badge: `${retainedPaths.length} file(s)`,
+    agentId: entry.agentId,
+    instruction: entry.instruction,
+    fileCount: retainedPaths.length,
+    tokenCount: retainedTokenCount,
+  }));
+
+  const fanInPreset = stagePlan?.fanInPreset ?? 'ask_at_gate';
+  const fanInLabel =
+    fanInPreset === 'refine'
+      ? 'Auto-Synthesize (Refine)'
+      : fanInPreset === 'review'
+        ? 'Assisted Review'
+        : fanInPreset === 'manual'
+          ? 'Manual Roster Review'
+          : 'Pause at Strategy Gate';
+
+  nodes.push({
+    id: 'stage-fan-in',
+    kind: 'fan_in',
+    title: 'Diamond Fan-In & Verification',
+    subtitle: fanInLabel,
+    badge: fanInPreset,
+  });
+
+  if (fanInPreset === 'refine') {
+    nodes.push({
+      id: 'stage-synthesis',
+      kind: 'synthesis',
+      title: 'Synthesis Merge Worker',
+      subtitle: stagePlan?.autoAccept
+        ? 'Combine strongest patterns & auto-merge if verified'
+        : 'Combine strongest patterns & pause for review',
+      badge: stagePlan?.autoAccept ? 'auto-accept' : 'review',
+    });
+  }
+
+  const challengePreset = stagePlan?.challengePreset ?? 'off';
+  if (challengePreset !== 'off') {
+    nodes.push({
+      id: 'stage-adversarial',
+      kind: 'adversarial_audit',
+      title: 'Blindfolded Adversarial Audit',
+      subtitle:
+        challengePreset === 'auto'
+          ? 'Runs automatically against public API surface before sign-off'
+          : 'Available on-demand at strategy gate',
+      badge: stagePlan?.challengeRetention || challengePreset,
+    });
+  }
+
+  nodes.push({
+    id: 'stage-merge',
+    kind: 'merge',
+    title: 'Base Branch Resolution',
+    subtitle:
+      fanInPreset === 'refine' && stagePlan?.autoAccept
+        ? 'Auto-merge verified synthesis onto active branch'
+        : 'User sign-off before updating active branch',
+  });
+
+  return nodes;
+}
+
 @Injectable({ providedIn: 'root' })
 export class FlowStore {
   private graph = inject(GraphStore);
@@ -426,6 +566,7 @@ export class FlowStore {
 
   public inspectedFlow = signal<FlowExecutionChatItem | null>(null);
   public inspectedGraphId = signal<string | null>(null);
+  public inspectedParentGraphId = signal<string | null>(null);
 
   /**
    * Resolves the live FlowExecutionChatItem from GraphStore matching inspectedGraphId,
@@ -462,7 +603,7 @@ export class FlowStore {
     const flow = this.inspectedLiveFlowItem() || this.inspectedFlow();
     const combined =
       subItems.length > 0
-        ? flow && !subItems.some((i) => i.id === flow.id)
+        ? flow && !subItems.some((item) => item.id === flow.id)
           ? [flow, ...subItems]
           : subItems
         : flow
@@ -525,22 +666,33 @@ export class FlowStore {
 
       this.flowStates.update((map) => {
         const newMap = new Map(map);
-        const flow = newMap.get(payload.flowId);
-        if (!flow) return newMap;
-
-        const agents = new Map(flow.agents);
-        const existingAgent = agents.get(payload.agentId);
-
-        const agent: FlowAgentState = existingAgent || {
-          agentId: payload.agentId,
-          agentIndex: payload.agentIndex,
-          instruction: payload.instruction,
-          status: 'running',
-          attempt: 1,
-          trace: '',
-          passed: false,
-          timeline: [],
+        const existingFlow = newMap.get(payload.flowId) ?? {
+          flowId: payload.flowId,
+          taskId: this.workspace.activeChatId() || '',
+          agentCount: Math.max(1, payload.agentIndex || 1),
+          completedCount: 0,
+          status: 'running' as const,
+          agents: new Map<string, FlowAgentState>(),
         };
+
+        const agents = new Map(existingFlow.agents);
+        const previousAgent = agents.get(payload.agentId);
+
+        let nextStatus = previousAgent?.status ?? 'running';
+        let nextPassed = previousAgent?.passed ?? false;
+        let nextTrace = previousAgent?.trace ?? '';
+
+        if (event.eventType === 'agent_status' || event.eventType === 'flow_status') {
+          nextStatus = event.message || 'running';
+        } else if (event.eventType === 'agent_complete' || event.eventType === 'flow_complete') {
+          nextStatus = payload.passed ? 'completed' : 'failed';
+          nextPassed = payload.passed;
+          nextTrace = payload.trace;
+        } else if (event.eventType === 'agent_error' || event.eventType === 'flow_error') {
+          nextStatus = event.message || 'verification failed';
+          nextPassed = false;
+          nextTrace = payload.trace;
+        }
 
         const timelineEntry: TimelineEntry = {
           id: event.id || crypto.randomUUID(),
@@ -549,21 +701,32 @@ export class FlowStore {
           isError: event.eventType.includes('error') || event.eventType.includes('failed'),
         };
 
-        if (event.eventType === 'agent_status' || event.eventType === 'flow_status') {
-          agent.status = event.message || 'running';
-        } else if (event.eventType === 'agent_complete' || event.eventType === 'flow_complete') {
-          agent.status = payload.passed ? 'completed' : 'failed';
-          agent.passed = payload.passed;
-          agent.trace = payload.trace;
-        } else if (event.eventType === 'agent_error' || event.eventType === 'flow_error') {
-          agent.status = event.message || 'verification failed';
-          agent.passed = false;
-          agent.trace = payload.trace;
+        const updatedAgent: FlowAgentState = {
+          agentId: payload.agentId,
+          agentIndex: payload.agentIndex || previousAgent?.agentIndex || agents.size + 1,
+          instruction: payload.instruction || previousAgent?.instruction || '',
+          status: nextStatus,
+          attempt: payload.attempt > 0 ? payload.attempt : (previousAgent?.attempt ?? 1),
+          trace: nextTrace,
+          passed: nextPassed,
+          timeline: [...(previousAgent?.timeline ?? []), timelineEntry],
+        };
+
+        agents.set(payload.agentId, updatedAgent);
+
+        let completedCount = 0;
+        for (const candidateAgent of agents.values()) {
+          if (candidateAgent.status === 'completed' || candidateAgent.status === 'failed') {
+            completedCount++;
+          }
         }
 
-        agent.timeline = [...agent.timeline, timelineEntry];
-        agents.set(payload.agentId, agent);
-        newMap.set(payload.flowId, { ...flow, agents });
+        newMap.set(payload.flowId, {
+          ...existingFlow,
+          agentCount: Math.max(existingFlow.agentCount, agents.size),
+          completedCount,
+          agents,
+        });
 
         return newMap;
       });
@@ -571,8 +734,36 @@ export class FlowStore {
   }
 
   public inspectFlow(item: FlowExecutionChatItem): void {
+    this.inspectedParentGraphId.set(null);
     this.inspectedFlow.set(item);
     this.inspectedGraphId.set(item.flowId);
+  }
+
+  public drillIntoSubGraph(subFlowId: string): void {
+    const trimmed = subFlowId.trim();
+    if (!trimmed) {
+      return;
+    }
+    const currentGraphId = this.inspectedGraphId();
+    if (currentGraphId && currentGraphId !== trimmed && !this.inspectedParentGraphId()) {
+      this.inspectedParentGraphId.set(currentGraphId);
+    }
+    this.inspectedGraphId.set(trimmed);
+  }
+
+  public returnToParentGraph(): void {
+    const parentGraphId = this.inspectedParentGraphId();
+    if (!parentGraphId) {
+      return;
+    }
+    this.inspectedGraphId.set(parentGraphId);
+    this.inspectedParentGraphId.set(null);
+  }
+
+  public closeInspection(): void {
+    this.inspectedFlow.set(null);
+    this.inspectedGraphId.set(null);
+    this.inspectedParentGraphId.set(null);
   }
 
   public resetTurn(): void {
@@ -584,7 +775,6 @@ export class FlowStore {
   public clearSession(): void {
     this.flowStates.set(new Map<string, FlowState>());
     this.systemLogs.set([]);
-    this.inspectedFlow.set(null);
-    this.inspectedGraphId.set(null);
+    this.closeInspection();
   }
 }

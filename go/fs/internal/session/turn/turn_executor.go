@@ -12,6 +12,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
@@ -165,7 +166,7 @@ func (e *TurnExecutor) recordIterationRecipe(
 	return recipe.ID.String()
 }
 
-func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.ChatAddress, nodeID uuid.UUID, tags []string, sink EventSink) error {
+func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.ChatAddress, nodeID uuid.UUID, tags []string, sink gate.EventSink) error {
 	if nodeID == uuid.Nil() || len(tags) == 0 {
 		return nil
 	}
@@ -186,8 +187,8 @@ func (e *TurnExecutor) Execute(
 	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
 	registry *tools.Registry,
-	sink EventSink,
-	gatekeeper Gatekeeper,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, thinkState.Config().TurnTimeout())

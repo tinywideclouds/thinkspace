@@ -4,105 +4,161 @@
   (keydown.enter)="inspectorClosed.emit()" 
   tabindex="0" 
   role="button"
-  style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.5); z-index: 1000;"
+  class="fixed inset-0 bg-black/50 z-[1000]"
 ></div>
 
 <!-- Slide-out Pane -->
-<div style="position: fixed; top: 0; right: 0; bottom: 0; width: 75vw; max-width: 1200px; background: #fff; box-shadow: -5px 0 25px rgba(0, 0, 0, 0.1); z-index: 1001; display: flex; flex-direction: column; animation: slideIn 0.3s ease-out;">
+<div class="fixed top-0 right-0 bottom-0 w-[75vw] max-w-[1200px] bg-white shadow-2xl z-[1001] flex flex-col font-sans">
   
   <!-- Header -->
-  <div style="padding: 16px 24px; border-bottom: 1px solid #dee2e6; background: #f8f9fa; display: flex; justify-content: space-between; align-items: flex-start;">
-    <div>
-      <div style="font-size: 12px; color: #868e96; font-family: monospace; margin-bottom: 4px;">
+  <div class="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-start gap-4">
+    <div class="min-w-0">
+      <div class="text-xs text-gray-500 font-mono mb-1">
         {{ flowItem().flowId }}
       </div>
-      <h2 style="margin: 0 0 8px 0; font-size: 18px; color: #212529">
+      <h2 class="m-0 mb-1.5 text-lg font-bold text-gray-900">
         {{ flowItem().task || 'Orchestration Task' }}
       </h2>
-      <div style="font-size: 14px; color: #495057">
+      <div class="text-sm text-gray-600">
         {{ flowItem().content }}
       </div>
     </div>
-    <button (click)="inspectorClosed.emit()" style="background: none; border: none; font-size: 24px; color: #adb5bd; cursor: pointer; padding: 0; line-height: 1;">×</button>
+    <button
+      type="button"
+      (click)="inspectorClosed.emit()"
+      aria-label="Close flow inspector"
+      class="bg-transparent border-0 text-2xl text-gray-400 hover:text-gray-800 cursor-pointer p-0 leading-none">
+      ×
+    </button>
   </div>
 
   <!-- Agent Tabs -->
-  <div style="display: flex; gap: 8px; padding: 12px 24px; border-bottom: 1px solid #dee2e6; background: #fff;">
+  <div class="flex gap-2 px-6 py-3 border-b border-gray-200 bg-white overflow-x-auto">
     @for (agent of flowItem().agents; track agent.agentId) {
       <button
+        type="button"
         (click)="selectedAgentId.set(agent.agentId)"
-        [style.background]="selectedAgentId() === agent.agentId ? '#e7f5ff' : '#f8f9fa'"
-        [style.border]="selectedAgentId() === agent.agentId ? '1px solid #339af0' : '1px solid #dee2e6'"
-        [style.color]="selectedAgentId() === agent.agentId ? '#1971c2' : '#495057'"
-        style="padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: bold; display: flex; align-items: center; gap: 6px;"
-      >
-        {{ agent.passed ? '✅' : '❌' }} {{ agent.agentId }}
+        class="px-4 py-2 rounded text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors whitespace-nowrap"
+        [ngClass]="selectedAgentId() === agent.agentId
+          ? 'bg-blue-50 border-blue-400 text-blue-800'
+          : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+        <span>{{ agent.passed ? '✅' : '❌' }}</span>
+        <span>{{ agent.agentId }}</span>
       </button>
     }
   </div>
 
   <!-- Split View Area -->
-  @if (activeAgent()) {
-    <div style="display: flex; flex: 1; overflow: hidden; background: #f1f3f5">
-      <!-- Left Pane: Input & Output -->
-      <div style="flex: 1; display: flex; flex-direction: column; border-right: 1px solid #dee2e6; background: #fff; overflow-y: auto;">
-        <div style="padding: 16px">
-          <h4 style="margin: 0 0 12px 0; font-size: 12px; text-transform: uppercase; color: #868e96; letter-spacing: 0.5px;">Instruction</h4>
-          <div style="background: #f8f9fa; padding: 12px; border-radius: 6px; font-size: 13px; color: #212529; white-space: pre-wrap;">
-            {{ activeAgent()?.instruction }}
+  @if (activeAgent(); as agent) {
+    <div class="flex flex-1 overflow-hidden bg-gray-100">
+      <!-- Left Pane: Instruction, Diagnostics & Optional Raw Payload -->
+      <div class="flex-1 flex flex-col border-r border-gray-200 bg-white overflow-y-auto">
+        <div class="p-4">
+          <h4 class="m-0 mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+            Instruction
+          </h4>
+          <div class="bg-gray-50 p-3 rounded-md border border-gray-200 text-xs text-gray-900 whitespace-pre-wrap leading-relaxed">
+            {{ agent.instruction }}
           </div>
         </div>
-        <div style="padding: 16px; border-top: 1px solid #dee2e6">
-          <h4 style="margin: 0 0 12px 0; font-size: 12px; text-transform: uppercase; color: #868e96; letter-spacing: 0.5px;">Raw Payload</h4>
-          <pre style="background: #212529; color: #f8f9fa; padding: 16px; border-radius: 6px; font-size: 12px; overflow-x: auto; margin: 0;">{{ activeAgent()?.rawPayload }}</pre>
-        </div>
+
+        @if (flowItem().error) {
+          <div class="p-4 border-t border-gray-200">
+            <h4 class="m-0 mb-2.5 text-xs font-bold uppercase tracking-wider text-amber-800">
+              Flow Diagnostics
+            </h4>
+            <pre class="m-0 p-3 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-xs overflow-x-auto whitespace-pre-wrap">{{ flowItem().error }}</pre>
+          </div>
+        }
+
+        @if (agent.rawPayload) {
+          <div class="p-4 border-t border-gray-200">
+            <h4 class="m-0 mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+              Raw Payload
+            </h4>
+            <pre class="bg-gray-900 text-gray-100 p-4 rounded-md text-xs overflow-x-auto m-0 whitespace-pre-wrap">{{ agent.rawPayload }}</pre>
+          </div>
+        }
       </div>
 
-      <!-- Right Pane: Traces & Deltas -->
-      <div style="flex: 1; display: flex; flex-direction: column; background: #fff; overflow-y: auto;">
-        <div style="padding: 16px">
-          <h4 style="margin: 0 0 12px 0; font-size: 12px; text-transform: uppercase; color: #868e96; letter-spacing: 0.5px;">Verification Trace</h4>
+      <!-- Right Pane: Verification Traces & File Change Manifest / Patch -->
+      <div class="flex-1 flex flex-col bg-white overflow-y-auto">
+        <div class="p-4">
+          <h4 class="m-0 mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+            Verification Trace
+          </h4>
           @if (parsedTraceSteps().length > 0) {
-            <div style="display: flex; flex-direction: column; gap: 8px">
+            <div class="flex flex-col gap-2">
               @for (step of parsedTraceSteps(); track $index) {
                 @if (step.type === 'SYSTEM') {
-                  <pre style="background: #fff5f5; color: #e03131; border: 1px solid #ffa8a8; padding: 12px; border-radius: 6px; font-size: 12px; overflow-x: auto; margin: 0; white-space: pre-wrap;">{{ step.output }}</pre>
+                  <pre class="bg-red-50 text-red-700 border border-red-200 p-3 rounded-md text-xs overflow-x-auto m-0 whitespace-pre-wrap">{{ step.output }}</pre>
                 } @else {
-                  <div style="border: 1px solid #dee2e6; border-radius: 6px; overflow: hidden;">
-                    <div style="background: #f8f9fa; padding: 8px 12px; border-bottom: 1px solid #dee2e6; display: flex; justify-content: space-between; align-items: center;">
-                      <div style="display: flex; gap: 8px; align-items: center">
-                        <span [style.background]="step.isBestEffort ? '#fff3cd' : '#e7f5ff'" [style.color]="step.isBestEffort ? '#856404' : '#004085'" style="font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;">{{ step.type }}</span>
-                        <code style="font-size: 12px; color: #495057">{{ step.command }}</code>
+                  <div class="border border-gray-200 rounded-md overflow-hidden">
+                    <div class="bg-gray-50 px-3 py-2 border-b border-gray-200 flex justify-between items-center gap-2">
+                      <div class="flex gap-2 items-center min-w-0">
+                        <span
+                          class="text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0"
+                          [ngClass]="step.isBestEffort
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-blue-100 text-blue-900'">
+                          {{ step.type }}
+                        </span>
+                        <code class="text-xs text-gray-700 truncate">{{ step.command }}</code>
                       </div>
-                      <span [style.color]="step.status === 'SUCCESS' ? '#2b8a3e' : '#e03131'" style="font-weight: bold; font-size: 11px">{{ step.status }}</span>
+                      <span
+                        class="font-bold text-[11px] shrink-0"
+                        [ngClass]="step.status === 'SUCCESS' ? 'text-emerald-700' : 'text-red-700'">
+                        {{ step.status }}
+                      </span>
                     </div>
                     @if (step.output) {
-                      <pre style="margin: 0; padding: 8px; background: #212529; color: #adb5bd; font-size: 10px; overflow-x: auto; white-space: pre-wrap;">{{ step.output }}</pre>
+                      <pre class="m-0 p-2.5 bg-gray-900 text-gray-300 text-[11px] overflow-x-auto whitespace-pre-wrap">{{ step.output }}</pre>
                     }
                   </div>
                 }
               }
             </div>
           } @else {
-            <div style="color: #adb5bd; font-size: 13px; font-style: italic">No trace output.</div>
+            <div class="text-gray-400 text-xs italic">No trace output.</div>
           }
         </div>
-        <div style="padding: 16px; border-top: 1px solid #dee2e6; flex: 1">
-          <h4 style="margin: 0 0 12px 0; font-size: 12px; text-transform: uppercase; color: #868e96; letter-spacing: 0.5px;">State Delta (Git Patch)</h4>
-          @if (activeAgent()?.stateDelta) {
-            <pre style="background: #f4fce3; color: #2b8a3e; border: 1px solid #b2f2bb; padding: 12px; border-radius: 6px; font-size: 12px; overflow-x: auto; margin: 0;">{{ activeAgent()?.stateDelta }}</pre>
+
+        <div class="p-4 border-t border-gray-200 flex-1">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <h4 class="m-0 text-xs font-bold uppercase tracking-wider text-gray-500">
+              State Changes
+            </h4>
+            @if (agent.targetRef) {
+              <span class="font-mono text-[11px] text-gray-600 bg-gray-100 px-2 py-0.5 rounded border border-gray-200">
+                {{ agent.targetRef }}
+              </span>
+            }
+          </div>
+
+          @if (agent.stateDelta) {
+            <pre class="bg-emerald-50/70 text-emerald-900 border border-emerald-200 p-3 rounded-md text-xs overflow-x-auto m-0">{{ agent.stateDelta }}</pre>
+          } @else if (activeAgentFiles().length > 0) {
+            <div class="flex flex-col gap-1.5">
+              @for (file of activeAgentFiles(); track file.path) {
+                <div class="px-3 py-2 rounded-md bg-gray-50 border border-gray-200 flex items-center justify-between gap-2 text-xs font-mono">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-[10px] font-sans font-bold uppercase px-1.5 py-0.5 rounded bg-white text-gray-700 border border-gray-200 shrink-0">
+                      {{ file.status }}
+                    </span>
+                    <span class="text-gray-900 truncate" [title]="file.path">{{ file.path }}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-emerald-700 font-semibold">+{{ file.additions }}</span>
+                    <span class="text-red-700 font-semibold">-{{ file.deletions }}</span>
+                  </div>
+                </div>
+              }
+            </div>
           } @else {
-            <div style="color: #adb5bd; font-size: 13px; font-style: italic">No file changes proposed.</div>
+            <div class="text-gray-400 text-xs italic">No file changes proposed.</div>
           }
         </div>
       </div>
     </div>
   }
 </div>
-
-<style>
-  @keyframes slideIn {
-    from { transform: translateX(100%); }
-    to { transform: translateX(0); }
-  }
-</style>

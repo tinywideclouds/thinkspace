@@ -1,11 +1,23 @@
 import { Component, ElementRef, computed, input, output, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
+  ComposerCommand,
   EscalationFlow,
   SubmitPromptOptions,
   ThinkStateShortcut,
   parseShortcutEscalationFlow,
+  resolveTargetFlowName,
 } from '@org/llm-core-facade';
+import { SlashCommandDrawerComponent } from '../slash-command-drawer/slash-command-drawer.component';
+import {
+  SlashFilterContext,
+  buildComposerCommandsFromShortcuts,
+  filterComposerCommands,
+  matchAutoStageSlashInput,
+  matchSubmittedSlashCommand,
+  normalizeSlashCommandToken,
+  resolveSlashContext,
+} from '../slash-command-drawer/slash-command-drawer.models';
 
 export interface ChatComposerSubmission extends SubmitPromptOptions {
   text: string;
@@ -14,12 +26,14 @@ export interface ChatComposerSubmission extends SubmitPromptOptions {
 @Component({
   selector: 'llm-chat-input',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, SlashCommandDrawerComponent],
   templateUrl: './chat-input.component.html',
 })
 export class ChatInputComponent {
   private static readonly MAX_HEIGHT_REM = 13;
+  public readonly listboxId = 'llm-slash-command-listbox';
 
+  public commands = input<ComposerCommand[]>([]);
   public shortcuts = input<ThinkStateShortcut[]>([]);
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
@@ -30,58 +44,247 @@ export class ChatInputComponent {
 
   public isToolbarOpen = signal<boolean>(false);
   public selectedRole = signal<'chat' | 'manager'>('chat');
-  public activeShortcut = signal<ThinkStateShortcut | null>(null);
+  public activeCommand = signal<ComposerCommand | null>(null);
   public shortcutPromptText = signal<string>('');
   public isEditingShortcutPrompt = signal<boolean>(false);
   public additionalText = signal<string>('');
+  public highlightedIndex = signal<number>(0);
+  private slashDismissedText = signal<string | null>(null);
+
+  public effectiveCommands = computed<ComposerCommand[]>(() => {
+    const provided = this.commands();
+    if (provided.length > 0) {
+      return provided;
+    }
+    return buildComposerCommandsFromShortcuts(this.shortcuts(), this.hasChatRole());
+  });
+
+  public activeShortcut = computed<ThinkStateShortcut | null>(() => {
+    const cmd = this.activeCommand();
+    if (!cmd || cmd.kind !== 'template') {
+      return null;
+    }
+    const rawId = cmd.id.startsWith('shortcut:') ? cmd.id.slice('shortcut:'.length) : cmd.id;
+    return {
+      id: rawId,
+      slash: cmd.slash,
+      label: cmd.label,
+      description: cmd.description,
+      role: cmd.role,
+      flow: cmd.flow,
+      prompt: cmd.prompt || '',
+    };
+  });
+
+  public parsedSlashInput = computed<SlashFilterContext | null>(() => {
+    if (this.phaseGateActive()) {
+      return null;
+    }
+    const raw = this.additionalText();
+    if (this.slashDismissedText() === raw) {
+      return null;
+    }
+    return resolveSlashContext(this.effectiveCommands(), raw);
+  });
+
+  public activeSlashParent = computed<ComposerCommand | null>(() => {
+    return this.parsedSlashInput()?.parentCommand ?? null;
+  });
+
+  public isSlashFiltering = computed<boolean>(() => {
+    return this.parsedSlashInput() !== null && this.effectiveCommands().length > 0;
+  });
+
+  public slashFilterQuery = computed<string>(() => {
+    return this.parsedSlashInput()?.query ?? '';
+  });
+
+  public filteredCommands = computed<ComposerCommand[]>(() => {
+    const parent = this.activeSlashParent();
+    const pool =
+      parent?.subcommands && parent.subcommands.length > 0
+        ? parent.subcommands
+        : this.effectiveCommands();
+    return filterComposerCommands(pool, this.slashFilterQuery());
+  });
+
+  public clampedHighlightedIndex = computed<number>(() => {
+    const list = this.filteredCommands();
+    if (list.length === 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(this.highlightedIndex(), list.length - 1));
+  });
+
+  public isDrawerVisible = computed<boolean>(() => {
+    if (this.phaseGateActive()) {
+      return false;
+    }
+    return this.isToolbarOpen() || this.isSlashFiltering();
+  });
+
+  public activeDescendantId = computed<string | null>(() => {
+    if (!this.isSlashFiltering()) {
+      return null;
+    }
+    const list = this.filteredCommands();
+    const target = list[this.clampedHighlightedIndex()];
+    if (!target) {
+      return null;
+    }
+    const safeId = target.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+    return `${this.listboxId}-opt-${safeId}`;
+  });
 
   public hasToolbarOptions = computed<boolean>(() => {
-    return this.shortcuts().length > 0 || this.hasChatRole();
+    return this.effectiveCommands().length > 0 || this.hasChatRole();
   });
 
   public hasNonDefaultMode = computed<boolean>(() => {
     return (
-      this.activeShortcut() !== null ||
+      this.activeCommand() !== null ||
       (this.hasChatRole() && this.selectedRole() === 'manager')
     );
   });
 
   public isShortcutModified = computed<boolean>(() => {
-    const sc = this.activeShortcut();
-    return sc !== null && this.shortcutPromptText() !== sc.prompt;
+    const cmd = this.activeCommand();
+    return (
+      cmd !== null &&
+      cmd.kind === 'template' &&
+      this.shortcutPromptText() !== (cmd.prompt || '')
+    );
   });
 
   public placeholderText = computed<string>(() => {
     if (this.phaseGateActive()) {
       return 'Type steering instructions for the next phase... (Shift+Enter for new line)';
     }
-    if (this.activeShortcut()) {
-      return 'Add extra context, target files, or constraints... (optional)';
+    const cmd = this.activeCommand();
+    if (cmd) {
+      if (cmd.placeholder) {
+        return cmd.placeholder;
+      }
+      if (cmd.kind === 'template') {
+        return 'Add extra context, target files, or constraints... (optional)';
+      }
+      return `Type instructions for ${cmd.label}... (Shift+Enter for new line)`;
+    }
+    if (this.effectiveCommands().length > 0) {
+      return 'Type your message or / for commands... (Shift+Enter for new line)';
     }
     return 'Type your message... (Shift+Enter for new line)';
   });
 
   public toggleToolbar(): void {
+    if (this.isSlashFiltering() && !this.isToolbarOpen()) {
+      this.dismissSlashFilter();
+      return;
+    }
     this.isToolbarOpen.update((open) => !open);
     this.userActivity.emit();
   }
 
-  public selectShortcut(shortcut: ThinkStateShortcut): void {
-    this.activeShortcut.set(shortcut);
-    this.shortcutPromptText.set(shortcut.prompt);
-    this.isEditingShortcutPrompt.set(false);
+  public returnToRootCommands(): void {
+    const inputEl = this.promptInput()?.nativeElement;
+    this.slashDismissedText.set(null);
+    this.isToolbarOpen.set(false);
+    this.additionalText.set('/');
+    this.highlightedIndex.set(0);
+    if (inputEl) {
+      inputEl.value = '/';
+      inputEl.focus();
+    }
+    this.userActivity.emit();
+  }
+
+  public selectCommand(cmd: ComposerCommand, remainderText?: string): void {
+    const inputEl = this.promptInput()?.nativeElement;
+
+    if (cmd.subcommands && cmd.subcommands.length > 0) {
+      const drillPrefix = `${cmd.slash} `;
+      this.isToolbarOpen.set(false);
+      this.slashDismissedText.set(null);
+      this.additionalText.set(drillPrefix);
+      this.highlightedIndex.set(0);
+      if (inputEl) {
+        inputEl.value = drillPrefix;
+        inputEl.focus();
+      }
+      this.userActivity.emit();
+      return;
+    }
+
+    this.activeCommand.set(cmd);
+    if (cmd.kind === 'template') {
+      this.shortcutPromptText.set(cmd.prompt || '');
+      this.isEditingShortcutPrompt.set(false);
+    } else {
+      this.shortcutPromptText.set('');
+      this.isEditingShortcutPrompt.set(false);
+    }
+
+    this.isToolbarOpen.set(false);
+    this.slashDismissedText.set(null);
+    this.highlightedIndex.set(0);
     this.userActivity.emit();
 
-    const inputEl = this.promptInput()?.nativeElement;
+    if (remainderText !== undefined) {
+      this.additionalText.set(remainderText);
+      if (inputEl) {
+        inputEl.value = remainderText;
+        if (remainderText) {
+          this.autoResize(inputEl);
+        } else {
+          this.resetHeight(inputEl);
+        }
+      }
+    } else if (this.parsedSlashInput() !== null) {
+      this.additionalText.set('');
+      if (inputEl) {
+        inputEl.value = '';
+        this.resetHeight(inputEl);
+      }
+    }
+
     if (inputEl) {
       inputEl.focus();
     }
   }
 
-  public clearShortcut(): void {
-    this.activeShortcut.set(null);
+  public selectShortcut(shortcut: ThinkStateShortcut): void {
+    const slash =
+      normalizeSlashCommandToken(shortcut.slash || shortcut.id || shortcut.label) ||
+      `/${shortcut.id}`;
+    this.selectCommand({
+      id: `shortcut:${shortcut.id}`,
+      slash,
+      label: shortcut.label,
+      description: shortcut.description || shortcut.prompt,
+      placeholder: 'Add extra context, target files, or constraints... (optional)',
+      kind: 'template',
+      role: shortcut.role,
+      flow: shortcut.flow && shortcut.flow.toLowerCase() !== 'auto' ? shortcut.flow : undefined,
+      prompt: shortcut.prompt,
+    });
+  }
+
+  public clearCommand(): void {
+    this.activeCommand.set(null);
     this.shortcutPromptText.set('');
     this.isEditingShortcutPrompt.set(false);
+  }
+
+  public clearShortcut(): void {
+    this.clearCommand();
+  }
+
+  public dismissSlashFilter(): void {
+    const current = this.additionalText();
+    if (current) {
+      this.slashDismissedText.set(current);
+    }
+    this.isToolbarOpen.set(false);
   }
 
   public toggleEditShortcutPrompt(): void {
@@ -90,9 +293,9 @@ export class ChatInputComponent {
   }
 
   public resetShortcutPrompt(): void {
-    const sc = this.activeShortcut();
-    if (sc) {
-      this.shortcutPromptText.set(sc.prompt);
+    const cmd = this.activeCommand();
+    if (cmd && cmd.kind === 'template') {
+      this.shortcutPromptText.set(cmd.prompt || '');
     }
   }
 
@@ -103,7 +306,22 @@ export class ChatInputComponent {
   }
 
   public onAdditionalInput(textarea: HTMLTextAreaElement): void {
-    this.additionalText.set(textarea.value);
+    const raw = textarea.value;
+
+    if (!this.phaseGateActive() && this.slashDismissedText() !== raw) {
+      const stagedMatch = matchAutoStageSlashInput(this.effectiveCommands(), raw);
+      if (stagedMatch) {
+        this.selectCommand(stagedMatch.command, stagedMatch.remainder);
+        return;
+      }
+    }
+
+    if (this.slashDismissedText() !== null && this.slashDismissedText() !== raw) {
+      this.slashDismissedText.set(null);
+    }
+
+    this.additionalText.set(raw);
+    this.highlightedIndex.set(0);
     this.autoResize(textarea);
     this.userActivity.emit();
   }
@@ -113,6 +331,41 @@ export class ChatInputComponent {
   }
 
   public onKeydown(event: KeyboardEvent, textarea: HTMLTextAreaElement): void {
+    if (this.isSlashFiltering()) {
+      const matches = this.filteredCommands();
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.dismissSlashFilter();
+        return;
+      }
+
+      if (matches.length > 0) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          this.highlightedIndex.update((idx) => (idx + 1) % matches.length);
+          return;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          this.highlightedIndex.update((idx) => (idx - 1 + matches.length) % matches.length);
+          return;
+        }
+        if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+          event.preventDefault();
+          const chosen = matches[this.clampedHighlightedIndex()];
+          if (chosen) {
+            this.selectCommand(chosen, '');
+          }
+          return;
+        }
+      }
+    } else if (event.key === 'Escape' && this.isToolbarOpen()) {
+      event.preventDefault();
+      this.isToolbarOpen.set(false);
+      return;
+    }
+
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       this.submitAndReset(textarea);
@@ -126,27 +379,60 @@ export class ChatInputComponent {
     if (submitted) {
       textarea.value = '';
       this.additionalText.set('');
-      this.clearShortcut();
+      this.slashDismissedText.set(null);
+      this.clearCommand();
       this.resetHeight(textarea);
     }
   }
 
   public submit(rawText: string): boolean {
-    const shortcut = this.activeShortcut();
-    const extra = rawText.trim();
+    let staged = this.activeCommand();
+    let extra = rawText.trim();
 
-    if (shortcut) {
-      const coreText = this.shortcutPromptText().trim();
-      if (!coreText && !extra) {
+    if (!staged && !this.phaseGateActive() && extra.startsWith('/')) {
+      const matched = matchSubmittedSlashCommand(this.effectiveCommands(), extra);
+      if (matched) {
+        staged = matched.command;
+        extra = matched.remainder;
+        if (staged.kind === 'template') {
+          this.shortcutPromptText.set(staged.prompt || '');
+        }
+      }
+    }
+
+    if (staged) {
+      const flowOverride = parseShortcutEscalationFlow(staged.flow);
+      const targetFlow = resolveTargetFlowName(staged.flow, flowOverride);
+
+      if (staged.kind === 'template') {
+        const coreText = (
+          this.activeCommand()?.id === staged.id
+            ? this.shortcutPromptText()
+            : staged.prompt || ''
+        ).trim();
+        if (!coreText && !extra) {
+          return false;
+        }
+
+        this.sendPrompt.emit({
+          text: coreText,
+          additionalContext: extra || undefined,
+          roleOverride: staged.role || undefined,
+          flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
+          ...(targetFlow ? { targetFlow } : {}),
+        });
+        return true;
+      }
+
+      if ((staged.requireArg || !targetFlow) && !extra) {
         return false;
       }
 
-      const flowOverride = parseShortcutEscalationFlow(shortcut.flow);
       this.sendPrompt.emit({
-        text: coreText,
-        additionalContext: extra || undefined,
-        roleOverride: shortcut.role || undefined,
+        text: extra,
+        roleOverride: staged.role || undefined,
         flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
+        ...(targetFlow ? { targetFlow } : {}),
       });
       return true;
     }

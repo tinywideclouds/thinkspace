@@ -3,7 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { CognitiveStore } from './cognitive.store';
-import { ThinkspaceStateService } from './thinkspace-state.service';
+import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import {
   AttentionFocus,
@@ -18,12 +18,18 @@ describe('CognitiveStore', () => {
   let mockThinkspace: {
     activeSpaceId: ReturnType<typeof signal<string | null>>;
     activeChatId: ReturnType<typeof signal<string | null>>;
+    supportsChallenge: ReturnType<typeof signal<boolean>>;
+    defaultChallengeRetention: ReturnType<typeof signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>>;
+    spaceSettings: ReturnType<typeof signal<typeof DEFAULT_SPACE_SETTINGS>>;
   };
 
   beforeEach(() => {
     mockThinkspace = {
       activeSpaceId: signal<string | null>('golang'),
       activeChatId: signal<string | null>('chat-1'),
+      supportsChallenge: signal<boolean>(true),
+      defaultChallengeRetention: signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>('keep_on_fix'),
+      spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
     };
 
     TestBed.configureTestingModule({
@@ -60,10 +66,30 @@ describe('CognitiveStore', () => {
     expect(store.pendingTransition()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
+    expect(store.pendingEpicFinalResolution()).toBeNull();
+    expect(store.activeFlowStagePlan()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
   });
 
-  it('should reset turn-specific state on resetTurn()', () => {
+  it('should update FlowStagePlanConfig and per-branch instructions and clear them on resetTurn()', () => {
+    store.updateFlowStagePlan({
+      fanInPreset: 'refine',
+      autoAccept: true,
+      challengePreset: 'auto',
+      challengeRetention: 'ephemeral',
+      retainedFilePaths: ['src/server.go'],
+    });
+    store.updateBranchInstruction('agent-1', 'Use RWMutex for read-heavy cache');
+
+    expect(store.activeFlowStagePlan()).toEqual({
+      fanInPreset: 'refine',
+      autoAccept: true,
+      challengePreset: 'auto',
+      challengeRetention: 'ephemeral',
+      retainedFilePaths: ['src/server.go'],
+      branchInstructions: { 'agent-1': 'Use RWMutex for read-heavy cache' },
+    });
+
     store.pendingContextReview.set({ spaceId: 'golang' } as PreviewContext);
     store.pendingStrategy.set(true);
     store.pendingReview.set({
@@ -87,6 +113,15 @@ describe('CognitiveStore', () => {
       prompt: 'Review Epic Plan',
       plan: { goal: 'Refactor', invariants: '', packages: [] },
     });
+    store.pendingEpicFinalResolution.set({
+      epicFlowId: 'epic-1',
+      goal: 'Refactor',
+      branchName: 'candidate/epic-1-final',
+      completedPackages: 2,
+      totalPackages: 2,
+      summary: 'Ready',
+      canChallenge: true,
+    });
 
     expect(store.pendingReviewBranch()).toBe('candidate/123');
 
@@ -99,6 +134,9 @@ describe('CognitiveStore', () => {
     expect(store.pendingTransition()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
+    expect(store.pendingEpicFinalResolution()).toBeNull();
+    expect(store.activeFlowStagePlan()).toBeNull();
+    expect(store.activeTurnAutoChallenged()).toBe(false);
   });
 
   it('should clear all session state on clearSession()', () => {

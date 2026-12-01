@@ -7,6 +7,36 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
+func init() {
+	DefaultSlashRegistry().Register(SlashCommand{
+		ID:           "role:architect",
+		Slash:        "/architect",
+		Aliases:      []string{"/plan"},
+		Label:        "Architect",
+		Description:  "Route directly to the Lead Architect (manager) role to plan or delegate changes, skipping conversational triage.",
+		Placeholder:  "Describe what to plan, audit, or implement...",
+		Kind:         SlashKindMode,
+		RoleOverride: "manager",
+		RequireArg:   true,
+		IsEnabled: func(ctx SlashGateContext) bool {
+			return ctx.HasChatRole
+		},
+	})
+	DefaultSlashRegistry().Register(SlashCommand{
+		ID:           "role:chat",
+		Slash:        "/chat",
+		Label:        "Chat Advisor",
+		Description:  "Keep this turn in fast conversational ideation mode without invoking the Architect.",
+		Placeholder:  "Ask a question or explore trade-offs...",
+		Kind:         SlashKindMode,
+		RoleOverride: "chat",
+		RequireArg:   true,
+		IsEnabled: func(ctx SlashGateContext) bool {
+			return ctx.HasChatRole
+		},
+	})
+}
+
 // FlowNameCarrier is optionally implemented by yielded tool signals targeting a specific named flow.
 type FlowNameCarrier interface {
 	TargetFlowName() string

@@ -28,7 +28,7 @@ func (f *ResearchFlow) Name() string {
 
 func (f *ResearchFlow) MaxSteps() int {
 	if f.config.MaxSteps <= 0 {
-		return 10 // Safe fallback for research bounds
+		return 10
 	}
 	return f.config.MaxSteps
 }
@@ -53,17 +53,19 @@ func (f *ResearchFlow) Next(state FlowState) FlowDirective {
 			}
 		}
 
-		// Inject the research prompt wrapper into the provided tasks
-		for i := range state.InitialTasks {
-			if state.InitialTasks[i].AgentID == "" {
-				state.InitialTasks[i].AgentID = fmt.Sprintf("researcher-%d", i+1)
+		tasks := make([]SubAgentTask, len(state.InitialTasks))
+		for i, t := range state.InitialTasks {
+			tCopy := t
+			if tCopy.AgentID == "" {
+				tCopy.AgentID = fmt.Sprintf("researcher-%d", i+1)
 			}
-			state.InitialTasks[i].Instruction = fmt.Sprintf("%s\nTopic: %s", f.config.ResearchPrompt, state.InitialTasks[i].Instruction)
+			tCopy.Instruction = fmt.Sprintf("%s\nTopic: %s", f.config.ResearchPrompt, t.Instruction)
+			tasks[i] = tCopy
 		}
 
 		return FlowDirective{
 			Action: ActionSpawnAgents,
-			Tasks:  state.InitialTasks,
+			Tasks:  tasks,
 		}
 	}
 

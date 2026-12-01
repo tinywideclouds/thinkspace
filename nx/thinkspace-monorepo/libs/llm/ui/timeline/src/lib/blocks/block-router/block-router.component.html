@@ -11,7 +11,7 @@
           <llm-chat-flow-card
             [item]="item"
             [liveFlow]="facade.flowStates().get(item.flowId)"
-            [pendingPlanReview]="facade.pendingPlanReview()"
+            [pendingPlanReview]="pendingPlanReviewForItem(item)"
             [pendingWorkerReview]="pendingWorkerReviewForItem(item)"
             (inspect)="facade.inspectFlow($event)"
             (viewGraph)="facade.viewGraph($event)"

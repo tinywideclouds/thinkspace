@@ -3719,6 +3719,7 @@ type SubmitPrompt struct {
 	FlowOverride      EscalationFlow         `protobuf:"varint,4,opt,name=flow_override,json=flowOverride,proto3,enum=thinkspace.api.v1.EscalationFlow" json:"flow_override,omitempty"`
 	RoleOverride      string                 `protobuf:"bytes,5,opt,name=role_override,json=roleOverride,proto3" json:"role_override,omitempty"`
 	AdditionalContext string                 `protobuf:"bytes,6,opt,name=additional_context,json=additionalContext,proto3" json:"additional_context,omitempty"`
+	TargetFlow        string                 `protobuf:"bytes,7,opt,name=target_flow,json=targetFlow,proto3" json:"target_flow,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -3791,6 +3792,13 @@ func (x *SubmitPrompt) GetRoleOverride() string {
 func (x *SubmitPrompt) GetAdditionalContext() string {
 	if x != nil {
 		return x.AdditionalContext
+	}
+	return ""
+}
+
+func (x *SubmitPrompt) GetTargetFlow() string {
+	if x != nil {
+		return x.TargetFlow
 	}
 	return ""
 }
@@ -3920,6 +3928,7 @@ type ApproveContext struct {
 	Approved               bool                   `protobuf:"varint,1,opt,name=approved,proto3" json:"approved,omitempty"`
 	RetainedFilePaths      []string               `protobuf:"bytes,2,rep,name=retained_file_paths,json=retainedFilePaths,proto3" json:"retained_file_paths,omitempty"`
 	RetainedHistoryIndices []int32                `protobuf:"varint,3,rep,packed,name=retained_history_indices,json=retainedHistoryIndices,proto3" json:"retained_history_indices,omitempty"`
+	BranchInstructions     map[string]string      `protobuf:"bytes,4,rep,name=branch_instructions,json=branchInstructions,proto3" json:"branch_instructions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -3971,6 +3980,13 @@ func (x *ApproveContext) GetRetainedFilePaths() []string {
 func (x *ApproveContext) GetRetainedHistoryIndices() []int32 {
 	if x != nil {
 		return x.RetainedHistoryIndices
+	}
+	return nil
+}
+
+func (x *ApproveContext) GetBranchInstructions() map[string]string {
+	if x != nil {
+		return x.BranchInstructions
 	}
 	return nil
 }
@@ -5510,14 +5526,16 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06passed\x18\t \x01(\bR\x06passed\"=\n" +
 	"\aManager\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x1a\n" +
-	"\bstrategy\x18\x02 \x01(\tR\bstrategy\"\xf2\x01\n" +
+	"\bstrategy\x18\x02 \x01(\tR\bstrategy\"\x93\x02\n" +
 	"\fSubmitPrompt\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x03 \x01(\tR\x06chatId\x12F\n" +
 	"\rflow_override\x18\x04 \x01(\x0e2!.thinkspace.api.v1.EscalationFlowR\fflowOverride\x12#\n" +
 	"\rrole_override\x18\x05 \x01(\tR\froleOverride\x12-\n" +
-	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\"\xaa\x01\n" +
+	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\x12\x1f\n" +
+	"\vtarget_flow\x18\a \x01(\tR\n" +
+	"targetFlow\"\xaa\x01\n" +
 	"\x0eSelectStrategy\x12F\n" +
 	"\vstrategy_id\x18\x01 \x01(\x0e2%.thinkspace.api.v1.DelegationStrategyR\n" +
 	"strategyId\x12\x1f\n" +
@@ -5527,11 +5545,15 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x0eReviewDecision\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x96\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xc9\x02\n" +
 	"\x0eApproveContext\x12\x1a\n" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\x12.\n" +
 	"\x13retained_file_paths\x18\x02 \x03(\tR\x11retainedFilePaths\x128\n" +
-	"\x18retained_history_indices\x18\x03 \x03(\x05R\x16retainedHistoryIndices\"0\n" +
+	"\x18retained_history_indices\x18\x03 \x03(\x05R\x16retainedHistoryIndices\x12j\n" +
+	"\x13branch_instructions\x18\x04 \x03(\v29.thinkspace.api.v1.ApproveContext.BranchInstructionsEntryR\x12branchInstructions\x1aE\n" +
+	"\x17BranchInstructionsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"0\n" +
 	"\x12TransitionDecision\x12\x1a\n" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\"k\n" +
 	"\x11PhaseGateDecision\x12:\n" +
@@ -5670,7 +5692,7 @@ func file_src_thinkspace_api_v1_events_proto_rawDescGZIP() []byte {
 }
 
 var file_src_thinkspace_api_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_src_thinkspace_api_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
+var file_src_thinkspace_api_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
 var file_src_thinkspace_api_v1_events_proto_goTypes = []any{
 	(DelegationStrategy)(0),            // 0: thinkspace.api.v1.DelegationStrategy
 	(EscalationFlow)(0),                // 1: thinkspace.api.v1.EscalationFlow
@@ -5744,7 +5766,8 @@ var file_src_thinkspace_api_v1_events_proto_goTypes = []any{
 	nil,                                // 69: thinkspace.api.v1.GraphEvent.MetadataEntry
 	nil,                                // 70: thinkspace.api.v1.WorkbenchStatus.HeadsEntry
 	nil,                                // 71: thinkspace.api.v1.SyncHistory.DigestsEntry
-	nil,                                // 72: thinkspace.api.v1.Mapbook.MapsEntry
+	nil,                                // 72: thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
+	nil,                                // 73: thinkspace.api.v1.Mapbook.MapsEntry
 }
 var file_src_thinkspace_api_v1_events_proto_depIdxs = []int32{
 	3,  // 0: thinkspace.api.v1.Message.type:type_name -> thinkspace.api.v1.MessageType
@@ -5786,47 +5809,48 @@ var file_src_thinkspace_api_v1_events_proto_depIdxs = []int32{
 	45, // 36: thinkspace.api.v1.TelemetryEvent.event:type_name -> thinkspace.api.v1.TelemetryData
 	1,  // 37: thinkspace.api.v1.SubmitPrompt.flow_override:type_name -> thinkspace.api.v1.EscalationFlow
 	0,  // 38: thinkspace.api.v1.SelectStrategy.strategy_id:type_name -> thinkspace.api.v1.DelegationStrategy
-	2,  // 39: thinkspace.api.v1.PhaseGateDecision.action:type_name -> thinkspace.api.v1.PhaseGateAction
-	13, // 40: thinkspace.api.v1.PlanReviewDecision.tuned_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
-	72, // 41: thinkspace.api.v1.Mapbook.maps:type_name -> thinkspace.api.v1.Mapbook.MapsEntry
-	62, // 42: thinkspace.api.v1.Trajectory.working_memory:type_name -> thinkspace.api.v1.TrajectoryEvent
-	62, // 43: thinkspace.api.v1.Trajectory.catalyst:type_name -> thinkspace.api.v1.TrajectoryEvent
-	60, // 44: thinkspace.api.v1.ThinkBundle.rules:type_name -> thinkspace.api.v1.SystemRules
-	61, // 45: thinkspace.api.v1.ThinkBundle.mapbook:type_name -> thinkspace.api.v1.Mapbook
-	63, // 46: thinkspace.api.v1.ThinkBundle.trajectory:type_name -> thinkspace.api.v1.Trajectory
-	64, // 47: thinkspace.api.v1.ThinkBundle.workbench:type_name -> thinkspace.api.v1.WorkbenchItem
-	27, // 48: thinkspace.api.v1.WSEvent.chat_stream:type_name -> thinkspace.api.v1.ChatStream
-	46, // 49: thinkspace.api.v1.WSEvent.telemetry_event:type_name -> thinkspace.api.v1.TelemetryEvent
-	28, // 50: thinkspace.api.v1.WSEvent.streamed_graph_event:type_name -> thinkspace.api.v1.StreamedGraphEvent
-	33, // 51: thinkspace.api.v1.WSEvent.request_strategy:type_name -> thinkspace.api.v1.RequestStrategy
-	34, // 52: thinkspace.api.v1.WSEvent.request_review:type_name -> thinkspace.api.v1.RequestReview
-	35, // 53: thinkspace.api.v1.WSEvent.request_transition:type_name -> thinkspace.api.v1.RequestTransition
-	36, // 54: thinkspace.api.v1.WSEvent.request_phase_gate:type_name -> thinkspace.api.v1.RequestPhaseGate
-	37, // 55: thinkspace.api.v1.WSEvent.request_plan_review:type_name -> thinkspace.api.v1.RequestPlanReview
-	38, // 56: thinkspace.api.v1.WSEvent.available_spaces:type_name -> thinkspace.api.v1.AvailableSpaces
-	29, // 57: thinkspace.api.v1.WSEvent.sync_history:type_name -> thinkspace.api.v1.SyncHistory
-	30, // 58: thinkspace.api.v1.WSEvent.sync_sub_graph:type_name -> thinkspace.api.v1.SyncSubGraph
-	39, // 59: thinkspace.api.v1.WSEvent.preview_context:type_name -> thinkspace.api.v1.PreviewContext
-	65, // 60: thinkspace.api.v1.WSEvent.think_bundle:type_name -> thinkspace.api.v1.ThinkBundle
-	49, // 61: thinkspace.api.v1.WSEvent.submit_prompt:type_name -> thinkspace.api.v1.SubmitPrompt
-	50, // 62: thinkspace.api.v1.WSEvent.select_strategy:type_name -> thinkspace.api.v1.SelectStrategy
-	51, // 63: thinkspace.api.v1.WSEvent.review_decision:type_name -> thinkspace.api.v1.ReviewDecision
-	52, // 64: thinkspace.api.v1.WSEvent.approve_context:type_name -> thinkspace.api.v1.ApproveContext
-	53, // 65: thinkspace.api.v1.WSEvent.transition_decision:type_name -> thinkspace.api.v1.TransitionDecision
-	54, // 66: thinkspace.api.v1.WSEvent.phase_gate_decision:type_name -> thinkspace.api.v1.PhaseGateDecision
-	55, // 67: thinkspace.api.v1.WSEvent.pause_phase_gate:type_name -> thinkspace.api.v1.PausePhaseGate
-	56, // 68: thinkspace.api.v1.WSEvent.plan_review_decision:type_name -> thinkspace.api.v1.PlanReviewDecision
-	31, // 69: thinkspace.api.v1.WSEvent.load_history:type_name -> thinkspace.api.v1.LoadHistory
-	32, // 70: thinkspace.api.v1.WSEvent.load_sub_graph:type_name -> thinkspace.api.v1.LoadSubGraph
-	57, // 71: thinkspace.api.v1.WSEvent.fork_chat:type_name -> thinkspace.api.v1.ForkChat
-	58, // 72: thinkspace.api.v1.WSEvent.inline_edit:type_name -> thinkspace.api.v1.InlineEdit
-	59, // 73: thinkspace.api.v1.WSEvent.switch_branch:type_name -> thinkspace.api.v1.SwitchBranch
-	18, // 74: thinkspace.api.v1.SyncHistory.DigestsEntry.value:type_name -> thinkspace.api.v1.DigestMeta
-	75, // [75:75] is the sub-list for method output_type
-	75, // [75:75] is the sub-list for method input_type
-	75, // [75:75] is the sub-list for extension type_name
-	75, // [75:75] is the sub-list for extension extendee
-	0,  // [0:75] is the sub-list for field type_name
+	72, // 39: thinkspace.api.v1.ApproveContext.branch_instructions:type_name -> thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
+	2,  // 40: thinkspace.api.v1.PhaseGateDecision.action:type_name -> thinkspace.api.v1.PhaseGateAction
+	13, // 41: thinkspace.api.v1.PlanReviewDecision.tuned_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
+	73, // 42: thinkspace.api.v1.Mapbook.maps:type_name -> thinkspace.api.v1.Mapbook.MapsEntry
+	62, // 43: thinkspace.api.v1.Trajectory.working_memory:type_name -> thinkspace.api.v1.TrajectoryEvent
+	62, // 44: thinkspace.api.v1.Trajectory.catalyst:type_name -> thinkspace.api.v1.TrajectoryEvent
+	60, // 45: thinkspace.api.v1.ThinkBundle.rules:type_name -> thinkspace.api.v1.SystemRules
+	61, // 46: thinkspace.api.v1.ThinkBundle.mapbook:type_name -> thinkspace.api.v1.Mapbook
+	63, // 47: thinkspace.api.v1.ThinkBundle.trajectory:type_name -> thinkspace.api.v1.Trajectory
+	64, // 48: thinkspace.api.v1.ThinkBundle.workbench:type_name -> thinkspace.api.v1.WorkbenchItem
+	27, // 49: thinkspace.api.v1.WSEvent.chat_stream:type_name -> thinkspace.api.v1.ChatStream
+	46, // 50: thinkspace.api.v1.WSEvent.telemetry_event:type_name -> thinkspace.api.v1.TelemetryEvent
+	28, // 51: thinkspace.api.v1.WSEvent.streamed_graph_event:type_name -> thinkspace.api.v1.StreamedGraphEvent
+	33, // 52: thinkspace.api.v1.WSEvent.request_strategy:type_name -> thinkspace.api.v1.RequestStrategy
+	34, // 53: thinkspace.api.v1.WSEvent.request_review:type_name -> thinkspace.api.v1.RequestReview
+	35, // 54: thinkspace.api.v1.WSEvent.request_transition:type_name -> thinkspace.api.v1.RequestTransition
+	36, // 55: thinkspace.api.v1.WSEvent.request_phase_gate:type_name -> thinkspace.api.v1.RequestPhaseGate
+	37, // 56: thinkspace.api.v1.WSEvent.request_plan_review:type_name -> thinkspace.api.v1.RequestPlanReview
+	38, // 57: thinkspace.api.v1.WSEvent.available_spaces:type_name -> thinkspace.api.v1.AvailableSpaces
+	29, // 58: thinkspace.api.v1.WSEvent.sync_history:type_name -> thinkspace.api.v1.SyncHistory
+	30, // 59: thinkspace.api.v1.WSEvent.sync_sub_graph:type_name -> thinkspace.api.v1.SyncSubGraph
+	39, // 60: thinkspace.api.v1.WSEvent.preview_context:type_name -> thinkspace.api.v1.PreviewContext
+	65, // 61: thinkspace.api.v1.WSEvent.think_bundle:type_name -> thinkspace.api.v1.ThinkBundle
+	49, // 62: thinkspace.api.v1.WSEvent.submit_prompt:type_name -> thinkspace.api.v1.SubmitPrompt
+	50, // 63: thinkspace.api.v1.WSEvent.select_strategy:type_name -> thinkspace.api.v1.SelectStrategy
+	51, // 64: thinkspace.api.v1.WSEvent.review_decision:type_name -> thinkspace.api.v1.ReviewDecision
+	52, // 65: thinkspace.api.v1.WSEvent.approve_context:type_name -> thinkspace.api.v1.ApproveContext
+	53, // 66: thinkspace.api.v1.WSEvent.transition_decision:type_name -> thinkspace.api.v1.TransitionDecision
+	54, // 67: thinkspace.api.v1.WSEvent.phase_gate_decision:type_name -> thinkspace.api.v1.PhaseGateDecision
+	55, // 68: thinkspace.api.v1.WSEvent.pause_phase_gate:type_name -> thinkspace.api.v1.PausePhaseGate
+	56, // 69: thinkspace.api.v1.WSEvent.plan_review_decision:type_name -> thinkspace.api.v1.PlanReviewDecision
+	31, // 70: thinkspace.api.v1.WSEvent.load_history:type_name -> thinkspace.api.v1.LoadHistory
+	32, // 71: thinkspace.api.v1.WSEvent.load_sub_graph:type_name -> thinkspace.api.v1.LoadSubGraph
+	57, // 72: thinkspace.api.v1.WSEvent.fork_chat:type_name -> thinkspace.api.v1.ForkChat
+	58, // 73: thinkspace.api.v1.WSEvent.inline_edit:type_name -> thinkspace.api.v1.InlineEdit
+	59, // 74: thinkspace.api.v1.WSEvent.switch_branch:type_name -> thinkspace.api.v1.SwitchBranch
+	18, // 75: thinkspace.api.v1.SyncHistory.DigestsEntry.value:type_name -> thinkspace.api.v1.DigestMeta
+	76, // [76:76] is the sub-list for method output_type
+	76, // [76:76] is the sub-list for method input_type
+	76, // [76:76] is the sub-list for extension type_name
+	76, // [76:76] is the sub-list for extension extendee
+	0,  // [0:76] is the sub-list for field type_name
 }
 
 func init() { file_src_thinkspace_api_v1_events_proto_init() }
@@ -5881,7 +5905,7 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_src_thinkspace_api_v1_events_proto_rawDesc), len(file_src_thinkspace_api_v1_events_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   67,
+			NumMessages:   68,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

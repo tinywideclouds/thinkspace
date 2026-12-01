@@ -54,7 +54,7 @@ export class WorkPackageInspectorComponent
 
   public availableDependencies = computed<WorkPackage[]>(() => {
     const currentId = this.item().id;
-    return this.allPackages().filter((p) => p.id !== currentId);
+    return this.allPackages().filter((pkg) => pkg.id !== currentId);
   });
 
   public targetFilesText = computed<string>(() => {
@@ -66,8 +66,7 @@ export class WorkPackageInspectorComponent
   });
 
   public hasSubGraph = computed<boolean>(() => {
-    const cur = this.item();
-    return Boolean(cur.subFlowId) || cur.agentCount > 1;
+    return Boolean(this.item().subFlowId);
   });
 
   public isSectionCollapsed(key: InspectorSectionKey): boolean {
@@ -127,7 +126,7 @@ export class WorkPackageInspectorComponent
     const raw = (event.target as HTMLTextAreaElement).value;
     const lines = raw
       .split(/\r?\n/)
-      .map((l) => l.trim())
+      .map((line) => line.trim())
       .filter(Boolean);
     const next = cloneWorkPackage(this.item());
     next.targetFiles = Array.from(new Set(lines));
@@ -149,7 +148,7 @@ export class WorkPackageInspectorComponent
   public inspectChangedFile(change: InspectedFileChange): void {
     const ref =
       change.targetRef ||
-      (change.candidateId ? `candidate/${change.candidateId}` : 'main');
+      (change.candidateId ? `candidate/${change.candidateId}` : change.baseRef || 'main');
     this.requestFileInspect.emit({
       path: change.path,
       oldPath: change.oldPath,
@@ -163,12 +162,20 @@ export class WorkPackageInspectorComponent
   }
 
   public inspectTargetFile(path: string): void {
+    const matchedChange = this.candidateChanges().find((change) => change.path === path);
+    if (matchedChange) {
+      this.inspectChangedFile(matchedChange);
+      return;
+    }
+
     const candId = this.item().candidateId;
-    const ref = candId ? `candidate/${candId}` : 'main';
+    const fallbackBaseRef = this.candidateChanges()[0]?.baseRef;
+    const ref = candId ? `candidate/${candId}` : fallbackBaseRef || 'main';
     this.requestFileInspect.emit({
       path,
       status: 'modified',
       ref,
+      baseRef: fallbackBaseRef,
       candidateId: candId || undefined,
     });
   }

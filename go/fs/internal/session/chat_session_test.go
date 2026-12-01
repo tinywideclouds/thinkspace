@@ -19,8 +19,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -62,13 +62,13 @@ type csStreamClient struct {
 func (c *csStreamClient) GenerateContentStream(
 	ctx context.Context,
 	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
+	b cognition.ThinkBundle,
 	registry *tools.Registry,
-	config thinkstate.Config,
+	cfg thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedSpecs = append(c.capturedSpecs, model)
 	c.capturedModels = append(c.capturedModels, model.Name)
-	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
+	c.capturedPrompts = append(c.capturedPrompts, b.Trajectory.Catalyst.Content)
 	var names []string
 	if registry != nil {
 		if _, ok := registry.GetEscalateToArchitect(); ok {
@@ -100,16 +100,16 @@ type csTestUI struct {
 
 func (ui *csTestUI) OnTextChunk(chunk thinkspace.NodeChunk)                                 {}
 func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
-func (ui *csTestUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
-	return turn.ContextApprovalDecision{Approved: ui.reviewApproved}
+func (ui *csTestUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
+	return gate.ContextApprovalDecision{Approved: ui.reviewApproved}
 }
 func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyManual, true }
-func (ui *csTestUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+func (ui *csTestUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	var branch string
 	if len(options) > 0 {
 		branch = options[0].BranchRef
 	}
-	return turn.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
+	return gate.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
 }
 func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
 	return true
@@ -511,9 +511,7 @@ golang:
 
 	client := &csStreamClient{
 		responses: []llm.StreamChunk{
-			// Turn 1: Fast chat response with zero Architect invocation
 			{Text: "Let's clarify the module boundaries first."},
-			// Turn 2: User asks for a plan -> chat escalates -> Architect launches guided_epic
 			{
 				ToolCalls: []llm.ToolCall{{
 					Name: "escalate_to_architect",
@@ -535,7 +533,6 @@ golang:
 					},
 				}},
 			},
-			// Turn 3: Shortcut with RoleOverride="manager" + AdditionalContext skips chat model completely
 			{Text: "Codebase audit complete."},
 		},
 	}
@@ -546,7 +543,6 @@ golang:
 	}
 	ui := &csTestUI{reviewApproved: true}
 
-	// Turn 1: stays on neon-chat-model with thinking="low"
 	if err := chatSession.RunTurn(ctx, "How should we structure turn models?", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("Turn 1 failed: %v", err)
 	}
@@ -554,7 +550,6 @@ golang:
 		t.Fatalf("expected Turn 1 to use neon-chat-model (low), got %+v", client.capturedSpecs)
 	}
 
-	// Turn 2: neon-chat-model (low) escalates -> carbon-architect-model (high) -> GuidedEpicFlow
 	if err := chatSession.RunTurn(ctx, "Great, draft the refactor plan now.", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("Turn 2 failed: %v", err)
 	}
@@ -569,7 +564,6 @@ golang:
 		t.Errorf("expected GuidedEpicFlow to receive goal 'Phased turn refactor', got %q", launchedGuidedGoal)
 	}
 
-	// Turn 3: Shortcut TurnOptions routes straight to carbon-architect-model (high) with composed AdditionalContext
 	err = chatSession.RunTurnWithOptions(ctx, "Review architecture.", session.TurnOptions{
 		RoleOverride:      "manager",
 		AdditionalContext: "Focus specifically on internal/session/turn.",
@@ -658,7 +652,6 @@ audit_pipe:
 		},
 	})
 
-	// Configure SpaceSettings override: auto_before_review + ephemeral
 	if err := svcManager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ChallengeTrigger = "auto_before_review"
 		s.ChallengeRetention = "ephemeral"
@@ -676,7 +669,6 @@ audit_pipe:
 
 	ui := &csTestUI{reviewApproved: true}
 
-	// 1. In golang (Challenger enabled), SpaceSettings overrides propagate into delegated flows
 	if err := chatSession.RunTurn(ctx, "/epic Harden parser", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("RunTurn(/epic in golang) failed: %v", err)
 	}
@@ -684,12 +676,10 @@ audit_pipe:
 		t.Errorf("expected golang turn to propagate auto=true retention='ephemeral', got auto=%v retention=%q", capturedAuto, capturedRetention)
 	}
 
-	// 2. Also verify TurnRunnerFactory registered ChallengeStep (audit_pipe executes ActionChallenge without missing-executor error)
 	if err := chatSession.RunTurnWithOptions(ctx, "Audit", session.TurnOptions{FlowOverride: "audit_pipe"}, ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("expected ActionChallenge pipeline step to execute cleanly via TurnRunnerFactory, got: %v", err)
 	}
 
-	// 3. Switch session to concept (no Challenger): neutrality suppresses AutoChallengeBeforeReview even with SpaceSettings set
 	chatSession.Mu().Lock()
 	chatSession.Meta.ActiveThinkState = "concept"
 	chatSession.Mu().Unlock()

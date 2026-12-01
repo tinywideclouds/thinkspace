@@ -1,6 +1,11 @@
 import { Component, input, output, computed, signal, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { parseVerificationTrace, TraceStep, AgentRecord } from '@org/llm-core-facade';
+import {
+  parseVerificationTrace,
+  TraceStep,
+  AgentRecord,
+  FileChangeSummary,
+} from '@org/llm-core-facade';
 import { FlowExecutionChatItem } from '@org/llm-state-chat';
 
 @Component({
@@ -18,8 +23,14 @@ export class FlowInspectorComponent {
   constructor() {
     effect(() => {
       const item = this.flowItem();
-      if (item && item.agents && item.agents.length > 0 && !this.selectedAgentId()) {
-        this.selectedAgentId.set(item.agents[0].agentId);
+      const agents = item?.agents ?? [];
+      if (agents.length === 0) {
+        this.selectedAgentId.set(null);
+        return;
+      }
+      const currentId = this.selectedAgentId();
+      if (!currentId || !agents.some((agent) => agent.agentId === currentId)) {
+        this.selectedAgentId.set(agents[0].agentId);
       }
     });
   }
@@ -28,7 +39,11 @@ export class FlowInspectorComponent {
     const item = this.flowItem();
     const id = this.selectedAgentId();
     if (!item || !item.agents || !id) return null;
-    return item.agents.find((a) => a.agentId === id) || null;
+    return item.agents.find((agent) => agent.agentId === id) || null;
+  });
+
+  public activeAgentFiles = computed<FileChangeSummary[]>(() => {
+    return this.activeAgent()?.files ?? [];
   });
 
   public parsedTraceSteps = computed<TraceStep[]>(() => {

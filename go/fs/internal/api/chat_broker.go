@@ -10,7 +10,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -24,10 +24,9 @@ type activePhaseLease struct {
 	expiredCh chan struct{}
 }
 
-// ChatBroker implements turn.EventSink, turn.Gatekeeper, turn.PhaseGatekeeper, and turn.PlanReviewGatekeeper
+// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper
 // for a chat session, decoupling active turn execution and human-in-the-loop checkpoints from transient
-// WebSocket connection lifetimes. If a browser refreshes mid-turn, the new ConnectionManager attaches
-// to the broker and immediately receives any pending interactive checkpoint prompt.
+// WebSocket connection lifetimes.
 type ChatBroker struct {
 	ctx            context.Context
 	logger         *slog.Logger
@@ -37,8 +36,8 @@ type ChatBroker struct {
 	activeTurn     bool
 	phaseLease     *activePhaseLease
 	strategyChan   chan strategySelection
-	reviewChan     chan turn.CandidateReviewSelection
-	approveChan    chan turn.ContextApprovalDecision
+	reviewChan     chan gate.CandidateReviewSelection
+	approveChan    chan gate.ContextApprovalDecision
 	transitionChan chan bool
 	phaseGateChan  chan flows.PhaseGateDecision
 	planReviewChan chan facade.PlanReviewDecision
@@ -55,8 +54,8 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		ctx:            ctx,
 		logger:         logger,
 		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan turn.CandidateReviewSelection, 1),
-		approveChan:    make(chan turn.ContextApprovalDecision, 1),
+		reviewChan:     make(chan gate.CandidateReviewSelection, 1),
+		approveChan:    make(chan gate.ContextApprovalDecision, 1),
 		transitionChan: make(chan bool, 1),
 		phaseGateChan:  make(chan flows.PhaseGateDecision, 1),
 		planReviewChan: make(chan facade.PlanReviewDecision, 1),
@@ -241,11 +240,11 @@ func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string
 	}
 }
 
-func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprovalDecision {
+func (b *ChatBroker) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
 	data, err := facade.MarshalPreviewContext(ctxData)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling preview context for review", "error", err)
-		return turn.ContextApprovalDecision{Approved: false}
+		return gate.ContextApprovalDecision{Approved: false}
 	}
 	select {
 	case <-b.approveChan:
@@ -258,7 +257,7 @@ func (b *ChatBroker) ReviewContext(ctxData turn.TurnContext) turn.ContextApprova
 	case decision := <-b.approveChan:
 		return decision
 	case <-b.ctx.Done():
-		return turn.ContextApprovalDecision{Approved: false}
+		return gate.ContextApprovalDecision{Approved: false}
 	}
 }
 
@@ -301,7 +300,7 @@ func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool, 
 	}
 }
 
-func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	apiOpts := make([]facade.CandidateReviewOption, 0, len(options))
 	for _, o := range options {
 		apiOpts = append(apiOpts, facade.CandidateReviewOption{
@@ -317,7 +316,7 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.Candida
 	data, err := facade.MarshalRequestReview(prompt, apiOpts)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request review roster", "error", err)
-		return turn.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
+		return gate.CandidateReviewSelection{Accepted: false, Reason: "Failed to marshal review request"}
 	}
 	select {
 	case <-b.reviewChan:
@@ -330,7 +329,7 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []turn.Candida
 	case sel := <-b.reviewChan:
 		return sel
 	case <-b.ctx.Done():
-		return turn.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
+		return gate.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
 	}
 }
 
@@ -545,14 +544,14 @@ func (b *ChatBroker) SteerPhaseGateIfActive(guidance string) bool {
 
 func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
 	select {
-	case b.reviewChan <- turn.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
+	case b.reviewChan <- gate.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
 	case <-b.ctx.Done():
 	default:
 		b.logger.WarnContext(b.ctx, "dropped unsolicited review decision")
 	}
 }
 
-func (b *ChatBroker) PushContextApproval(decision turn.ContextApprovalDecision) {
+func (b *ChatBroker) PushContextApproval(decision gate.ContextApprovalDecision) {
 	select {
 	case b.approveChan <- decision:
 	case <-b.ctx.Done():

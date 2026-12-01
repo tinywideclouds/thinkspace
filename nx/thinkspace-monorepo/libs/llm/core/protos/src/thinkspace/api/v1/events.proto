@@ -413,6 +413,7 @@ message SubmitPrompt {
   EscalationFlow flow_override = 4;
   string role_override = 5;
   string additional_context = 6;
+  string target_flow = 7;
 }
 
 message SelectStrategy {
@@ -431,6 +432,7 @@ message ApproveContext {
   bool approved = 1;
   repeated string retained_file_paths = 2;
   repeated int32 retained_history_indices = 3;
+  map<string, string> branch_instructions = 4;
 }
 
 message TransitionDecision {

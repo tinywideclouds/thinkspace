@@ -28,6 +28,7 @@ import {
   CognitiveStore,
   ContextRecipeComparison,
   FlowExecutionChatItem,
+  FlowStore,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchFilePreview,
@@ -57,6 +58,7 @@ import {
   LayoutNode,
   NodeIdSet,
   buildFlowBranchSummaries,
+  extractPlannedBranches,
 } from '../flow-graph.models';
 import { FlowGraphComponent } from '../flow-graph/flow-graph.component';
 import { FlowOverviewPanelComponent } from '../flow-overview-panel/flow-overview-panel.component';
@@ -68,16 +70,25 @@ export type FlowSidebarFocusMode = 'overview' | 'node' | 'planned';
 type HtmlContainerRef = ElementRef<HTMLElement>;
 
 function createDefaultStagePlanConfig(params: {
+  flowItem: FlowExecutionChatItem | null;
   workerPreview: PreviewContext | null;
+  supportsChallenge: boolean;
   challengeTrigger?: string;
   challengeRetention?: string;
 }): FlowStagePlanConfig {
   const injectedPaths = (params.workerPreview?.fileContexts ?? [])
-    .filter((f) => f.level === 'injected')
-    .map((f) => f.path);
+    .filter((fileItem) => fileItem.level === 'injected')
+    .map((fileItem) => fileItem.path);
 
-  let challengePreset: FlowChallengePreset = 'on_demand';
-  if (params.challengeTrigger === 'off') {
+  const branchInstructions: Record<string, string> = {};
+  for (const seed of extractPlannedBranches(params.flowItem, params.workerPreview)) {
+    if (seed.agentId && seed.instruction) {
+      branchInstructions[seed.agentId] = seed.instruction;
+    }
+  }
+
+  let challengePreset: FlowChallengePreset = params.supportsChallenge ? 'on_demand' : 'off';
+  if (!params.supportsChallenge || params.challengeTrigger === 'off') {
     challengePreset = 'off';
   } else if (params.challengeTrigger === 'auto_before_review') {
     challengePreset = 'auto';
@@ -90,7 +101,7 @@ function createDefaultStagePlanConfig(params: {
     challengeRetention:
       (params.challengeRetention as FlowStagePlanConfig['challengeRetention']) || '',
     retainedFilePaths: injectedPaths,
-    branchInstructions: {},
+    branchInstructions,
   };
 }
 
@@ -118,9 +129,12 @@ export class FlowGraphManagerComponent {
   private workbench = inject(WorkbenchService);
   private cognitive = inject(CognitiveStore);
   private connection = inject(ChatConnectionService);
+  private flowStore = inject(FlowStore, { optional: true });
 
   public flowId = input.required<string>();
+  public parentFlowId = input<string | null>(null);
   public blueprintClosed = output<void>();
+  public returnToParent = output<void>();
 
   public viewportContainer = viewChild<HtmlContainerRef>('viewportContainer');
   public graphView = viewChild<FlowGraphComponent>('graphView');
@@ -170,6 +184,10 @@ export class FlowGraphManagerComponent {
     this.workspace.supportsChallenge?.() ?? false
   );
 
+  public effectiveParentGraphId = computed<string | null>(
+    () => this.parentFlowId() || this.flowStore?.inspectedParentGraphId?.() || null
+  );
+
   public baseRef = computed<string>(() => this.workbench.baseRef?.() || 'main');
 
   public isOverviewActive = computed<boolean>(() => this.sidebarFocus() === 'overview');
@@ -191,14 +209,17 @@ export class FlowGraphManagerComponent {
       if (hit && !hit.tombstoned) return hit;
     }
     const topLive = this.latestLayout().nodes.find(
-      (n) => !n.isPlanned && n.y === 0 && n.data
+      (node) => !node.isPlanned && node.y === 0 && node.data
     );
     return topLive?.data ?? null;
   });
 
   public pendingWorkerPreview = computed<PreviewContext | null>(() => {
-    const rev = this.cognitive.pendingContextReview?.() ?? null;
-    return rev?.stage === ContextStage.WORKER ? rev : null;
+    if (this.effectiveParentGraphId()) {
+      return null;
+    }
+    const review = this.cognitive.pendingContextReview?.() ?? null;
+    return review?.stage === ContextStage.WORKER ? review : null;
   });
 
   public isBlueprintReviewActive = computed<boolean>(() => {
@@ -216,10 +237,10 @@ export class FlowGraphManagerComponent {
 
   public hasVerificationFailureInContext = computed<boolean>(() =>
     this.subgraphNodes().some(
-      (i) =>
-        (i.type === 'candidate_resolution' &&
-          (i.verificationStatus === 'verify_failed' || i.passed === false)) ||
-        (i.type === 'flow_execution' && i.status === 'FAILED')
+      (item) =>
+        (item.type === 'candidate_resolution' &&
+          (item.verificationStatus === 'verify_failed' || item.passed === false)) ||
+        (item.type === 'flow_execution' && item.status === 'FAILED')
     )
   );
 
@@ -236,7 +257,7 @@ export class FlowGraphManagerComponent {
   public selectedPlannedStage = computed<PlannedFlowStageNode | null>(() => {
     const targetId = this.selectedPlannedStageId();
     if (!targetId) return null;
-    const hit = this.latestLayout().nodes.find((n) => n.isPlanned && n.id === targetId);
+    const hit = this.latestLayout().nodes.find((node) => node.isPlanned && node.id === targetId);
     return hit?.planned ?? null;
   });
 
@@ -247,8 +268,8 @@ export class FlowGraphManagerComponent {
     }
     const node = this.selectedNode();
     if (node) {
-      const ag = node.metadata?.['agent_id'];
-      return ag ? ag : node.id.slice(0, 8);
+      const agentId = node.metadata?.['agent_id'];
+      return agentId ? agentId : node.id.slice(0, 8);
     }
     return null;
   });
@@ -257,10 +278,10 @@ export class FlowGraphManagerComponent {
   public unseenCount = computed<number>(() => this.unseenNodeIds().size);
 
   public liveNodeCount = computed<number>(
-    () => this.latestLayout().nodes.filter((n) => !n.isPlanned).length
+    () => this.latestLayout().nodes.filter((node) => !node.isPlanned).length
   );
   public plannedNodeCount = computed<number>(
-    () => this.latestLayout().nodes.filter((n) => n.isPlanned).length
+    () => this.latestLayout().nodes.filter((node) => node.isPlanned).length
   );
 
   public subgraphNodes = computed<ChatItem[]>(() => {
@@ -270,8 +291,8 @@ export class FlowGraphManagerComponent {
     if (!spaceId || !chatId || !id) return [];
     const local = this.graphStore.getProjectionItems({ spaceId, chatId, projectionId: id });
     const layoutNodes = this.latestLayout()
-      .nodes.map((n) => n.data)
-      .filter((d): d is ChatItem => Boolean(d));
+      .nodes.map((node) => node.data)
+      .filter((item): item is ChatItem => Boolean(item));
     const merged = new Map<string, ChatItem>();
     for (const item of [...layoutNodes, ...local]) {
       merged.set(item.id, item);
@@ -289,16 +310,16 @@ export class FlowGraphManagerComponent {
       return set;
     }
 
-    for (const ln of this.latestLayout().nodes) {
+    for (const layoutNode of this.latestLayout().nodes) {
       if (
-        ln.data &&
-        isNodeActionRequired(ln.data, {
+        layoutNode.data &&
+        isNodeActionRequired(layoutNode.data, {
           pendingStrategy: strategy,
           pendingReview: review,
           pendingTransition: transition,
         })
       ) {
-        set.add(ln.id);
+        set.add(layoutNode.id);
       }
     }
     return set;
@@ -307,7 +328,7 @@ export class FlowGraphManagerComponent {
   public selectedNode = computed<ChatItem | null>(() => {
     const targetId = this.selectedNodeId();
     if (!targetId) return null;
-    const fromLayout = this.latestLayout().nodes.find((n) => n.id === targetId)?.data;
+    const fromLayout = this.latestLayout().nodes.find((node) => node.id === targetId)?.data;
     if (fromLayout) return fromLayout;
     return this.graphStore.nodes().get(targetId) ?? null;
   });
@@ -348,13 +369,13 @@ export class FlowGraphManagerComponent {
     const lookup = this.diffLookup();
     if (req.candidateId) {
       const records = lookup(req.candidateId, req.baseRef);
-      const hit = records?.find((r) => r.path === req.path);
+      const hit = records?.find((record) => record.path === req.path);
       if (hit) return hit.blocks;
     }
     const node = this.selectedNode();
     if (node) {
       const nodeChanges = extractNodeFileChanges(node, this.subgraphNodes(), lookup);
-      const match = nodeChanges.find((c) => c.path === req.path);
+      const match = nodeChanges.find((change) => change.path === req.path);
       if (match) return match.blocks;
     }
     return [];
@@ -381,14 +402,14 @@ export class FlowGraphManagerComponent {
         this.didAutoDispatchPresetForTurn = false;
         this.unseenNodeIds.set(new Set<string>());
 
-        const settings = this.workspace.spaceSettings?.();
-        const seeded = createDefaultStagePlanConfig({
-          workerPreview: this.pendingWorkerPreview(),
-          challengeTrigger: settings?.challengeTrigger,
-          challengeRetention: settings?.challengeRetention,
-        });
+        const existingGlobalPlan = this.cognitive.activeFlowStagePlan?.() ?? null;
+        const seeded = existingGlobalPlan ?? this.buildDefaultStagePlan(this.pendingWorkerPreview());
         this.stagePlanConfig.set(seeded);
-        this.baselinePlanConfig.set(seeded);
+        this.baselinePlanConfig.set({
+          ...seeded,
+          retainedFilePaths: [...seeded.retainedFilePaths],
+          branchInstructions: { ...seeded.branchInstructions },
+        });
       });
     });
 
@@ -396,14 +417,14 @@ export class FlowGraphManagerComponent {
       const preview = this.pendingWorkerPreview();
       if (!preview) return;
       untracked(() => {
-        const settings = this.workspace.spaceSettings?.();
-        const seeded = createDefaultStagePlanConfig({
-          workerPreview: preview,
-          challengeTrigger: settings?.challengeTrigger,
-          challengeRetention: settings?.challengeRetention,
-        });
+        const seeded = this.buildDefaultStagePlan(preview);
         this.stagePlanConfig.set(seeded);
-        this.baselinePlanConfig.set(seeded);
+        this.baselinePlanConfig.set({
+          ...seeded,
+          retainedFilePaths: [...seeded.retainedFilePaths],
+          branchInstructions: { ...seeded.branchInstructions },
+        });
+        this.cognitive.setFlowStagePlan?.(seeded);
       });
     });
 
@@ -421,7 +442,9 @@ export class FlowGraphManagerComponent {
       untracked(() => {
         if (cfg.challengePreset === 'auto' && canChal) {
           this.didAutoDispatchPresetForTurn = true;
-          this.stagePlanConfig.update((cur) => ({ ...cur, challengePreset: 'on_demand' }));
+          const downgraded: FlowStagePlanConfig = { ...cfg, challengePreset: 'on_demand' };
+          this.stagePlanConfig.set(downgraded);
+          this.cognitive.setFlowStagePlan?.(downgraded);
           this.connection.selectStrategy({
             strategy: DelegationStrategy.CHALLENGE,
             autoAccept: false,
@@ -441,6 +464,7 @@ export class FlowGraphManagerComponent {
           this.connection.selectStrategy({
             strategy: mapped,
             autoAccept: cfg.fanInPreset === 'refine' ? cfg.autoAccept : false,
+            ...(cfg.challengeRetention ? { challengeRetention: cfg.challengeRetention } : {}),
           });
         }
       });
@@ -465,7 +489,7 @@ export class FlowGraphManagerComponent {
         return;
       }
       const layoutNodes = this.latestLayout().nodes;
-      const matching = layoutNodes.filter((n) => actionIds.has(n.id));
+      const matching = layoutNodes.filter((node) => actionIds.has(node.id));
       if (matching.length === 0) {
         return;
       }
@@ -484,10 +508,10 @@ export class FlowGraphManagerComponent {
 
     effect(() => {
       const node = this.selectedNode();
-      const context = this.subgraphNodes();
+      const contextItems = this.subgraphNodes();
       if (!node) return;
       untracked(() => {
-        void this.hydrateNodeDiffRanges(node, context);
+        void this.hydrateNodeDiffRanges(node, contextItems);
       });
     });
 
@@ -495,6 +519,22 @@ export class FlowGraphManagerComponent {
       if (this.latestLayout().nodes.length > 0) {
         this.focusLatestNodes();
       }
+    });
+  }
+
+  private buildDefaultStagePlan(workerPreview: PreviewContext | null): FlowStagePlanConfig {
+    const settings = this.workspace.spaceSettings?.();
+    const challengeTrigger =
+      settings?.challengeTrigger || this.workspace.defaultChallengeTrigger?.();
+    const challengeRetention =
+      settings?.challengeRetention || this.workspace.defaultChallengeRetention?.();
+
+    return createDefaultStagePlanConfig({
+      flowItem: this.activeFlowItem(),
+      workerPreview,
+      supportsChallenge: this.supportsChallenge(),
+      challengeTrigger,
+      challengeRetention,
     });
   }
 
@@ -510,11 +550,11 @@ export class FlowGraphManagerComponent {
     };
   }
 
-  private async hydrateNodeDiffRanges(node: ChatItem, context: ChatItem[]): Promise<void> {
+  private async hydrateNodeDiffRanges(node: ChatItem, contextItems: ChatItem[]): Promise<void> {
     if (typeof this.workbench.materializeCandidateDiff !== 'function') {
       return;
     }
-    const changes = extractNodeFileChanges(node, context);
+    const changes = extractNodeFileChanges(node, contextItems);
     if (changes.length === 0) return;
 
     const candidatePairs = new Map<string, string | undefined>();
@@ -542,10 +582,11 @@ export class FlowGraphManagerComponent {
     }
   }
 
-  /**
-   * Semantic Overview selector: zooms the canvas to fit the entire diamond AND
-   * activates the Flow Overview card in the left sidebar.
-   */
+  public onReturnToParentGraph(): void {
+    this.flowStore?.returnToParentGraph?.();
+    this.returnToParent.emit();
+  }
+
   public selectOverview(animate = true): void {
     this.selectedNodeId.set(null);
     this.selectedPlannedStageId.set(null);
@@ -565,9 +606,9 @@ export class FlowGraphManagerComponent {
     if (!nodes.length || !canvas) return;
 
     const bounds = computeBounds(
-      nodes.map((n) => ({
-        x: n.x,
-        y: n.y,
+      nodes.map((node) => ({
+        x: node.x,
+        y: node.y,
         width: FLOW_NODE_WIDTH,
         height: FLOW_NODE_HEIGHT,
       }))
@@ -579,7 +620,7 @@ export class FlowGraphManagerComponent {
   }
 
   public toggleOverviewCollapse(): void {
-    this.isOverviewCollapsed.update((c) => !c);
+    this.isOverviewCollapsed.update((collapsed) => !collapsed);
   }
 
   public enableAutoFollow(): void {
@@ -640,7 +681,7 @@ export class FlowGraphManagerComponent {
   public onBranchSelectedFromOverview(agentId: string): void {
     const nodes = this.latestLayout().nodes;
     const plannedBranch = nodes.find(
-      (n) => n.isPlanned && n.planned?.kind === 'branch' && n.planned.agentId === agentId
+      (node) => node.isPlanned && node.planned?.kind === 'branch' && node.planned.agentId === agentId
     );
     if (plannedBranch?.planned) {
       this.onPlannedStageSelected(plannedBranch.planned);
@@ -649,7 +690,7 @@ export class FlowGraphManagerComponent {
     }
 
     const liveForAgent = nodes.filter(
-      (n) => !n.isPlanned && n.data?.metadata?.['agent_id'] === agentId
+      (node) => !node.isPlanned && node.data?.metadata?.['agent_id'] === agentId
     );
     if (liveForAgent.length > 0) {
       const target = liveForAgent.reduce((best, cur) => (cur.y >= best.y ? cur : best));
@@ -661,7 +702,7 @@ export class FlowGraphManagerComponent {
   }
 
   private centerLayoutNodeById(nodeId: string): void {
-    const hit = this.latestLayout().nodes.find((n) => n.id === nodeId);
+    const hit = this.latestLayout().nodes.find((node) => node.id === nodeId);
     const canvas = this.graphView()?.canvasRef();
     if (!hit || !canvas) return;
     this.followMode.set('manual');
@@ -676,29 +717,50 @@ export class FlowGraphManagerComponent {
 
   public onStagePlanConfigChange(next: FlowStagePlanConfig): void {
     this.stagePlanConfig.set(next);
+    this.cognitive.setFlowStagePlan?.(next);
   }
 
   public resetBlueprintEdits(): void {
     const base = this.baselinePlanConfig();
     if (base) {
-      this.stagePlanConfig.set({
+      const restored: FlowStagePlanConfig = {
         ...base,
         retainedFilePaths: [...base.retainedFilePaths],
         branchInstructions: { ...base.branchInstructions },
-      });
+      };
+      this.stagePlanConfig.set(restored);
+      this.cognitive.setFlowStagePlan?.(restored);
     }
   }
 
   public submitBlueprintLaunch(approved: boolean): void {
     const preview = this.pendingWorkerPreview();
     if (!approved) {
+      this.cognitive.setFlowStagePlan?.(null);
       this.connection.submitContextApproval?.(false);
       this.blueprintClosed.emit();
       return;
     }
+
     const cfg = this.stagePlanConfig();
+    const baselineInstructions = this.baselinePlanConfig()?.branchInstructions ?? {};
+    const editedBranchInstructions: Record<string, string> = {};
+    for (const [agentId, instruction] of Object.entries(cfg.branchInstructions)) {
+      const trimmed = instruction.trim();
+      if (trimmed && trimmed !== (baselineInstructions[agentId] || '').trim()) {
+        editedBranchInstructions[agentId] = trimmed;
+      }
+    }
+
     const allHistoryIndices = (preview?.recentHistory ?? []).map((_, idx) => idx);
-    this.connection.submitContextApproval?.(true, cfg.retainedFilePaths, allHistoryIndices);
+    this.cognitive.setFlowStagePlan?.(cfg);
+    this.connection.submitContextApproval?.(
+      true,
+      cfg.retainedFilePaths,
+      allHistoryIndices,
+      editedBranchInstructions,
+      cfg
+    );
     this.followMode.set('auto');
     this.followBehavior.set('pan');
   }
@@ -822,7 +884,7 @@ export class FlowGraphManagerComponent {
     this.latestLayout.set(layoutResult);
 
     const plannedId = this.selectedPlannedStageId();
-    if (plannedId && !layoutResult.nodes.some((n) => n.isPlanned && n.id === plannedId)) {
+    if (plannedId && !layoutResult.nodes.some((node) => node.isPlanned && node.id === plannedId)) {
       this.selectedPlannedStageId.set(null);
       if (this.sidebarFocus() === 'planned') {
         this.sidebarFocus.set('overview');
@@ -861,21 +923,21 @@ export class FlowGraphManagerComponent {
   }
 
   private resolveTargetNodes(nodes: LayoutNode[], candidateIds?: string[]): LayoutNode[] {
-    const liveOnly = nodes.filter((n) => !n.isPlanned);
+    const liveOnly = nodes.filter((node) => !node.isPlanned);
     const pool = liveOnly.length > 0 ? liveOnly : nodes;
 
     const ids = candidateIds && candidateIds.length > 0 ? candidateIds : this.lastAddedNodeIds;
     if (ids.length > 0) {
       const idSet = new Set(ids);
-      const matched = pool.filter((n) => idSet.has(n.id));
+      const matched = pool.filter((node) => idSet.has(node.id));
       if (matched.length > 0) {
-        const maxAddedY = Math.max(...matched.map((n) => n.y));
-        return matched.filter((n) => n.y === maxAddedY);
+        const maxAddedY = Math.max(...matched.map((node) => node.y));
+        return matched.filter((node) => node.y === maxAddedY);
       }
     }
 
-    const maxY = Math.max(...pool.map((n) => n.y));
-    return pool.filter((n) => n.y === maxY);
+    const maxY = Math.max(...pool.map((node) => node.y));
+    return pool.filter((node) => node.y === maxY);
   }
 
   public focusLatestNodes(addedIds?: string[]): void {
@@ -891,10 +953,10 @@ export class FlowGraphManagerComponent {
 
     const { width, height } = this.getViewportDimensions();
     const targets = this.resolveTargetNodes(nodes, addedIds);
-    const minTargetX = Math.min(...targets.map((n) => n.x));
-    const maxTargetX = Math.max(...targets.map((n) => n.x + FLOW_NODE_WIDTH));
-    const minTargetY = Math.min(...targets.map((n) => n.y));
-    const maxTargetY = Math.max(...targets.map((n) => n.y + FLOW_NODE_HEIGHT));
+    const minTargetX = Math.min(...targets.map((node) => node.x));
+    const maxTargetX = Math.max(...targets.map((node) => node.x + FLOW_NODE_WIDTH));
+    const minTargetY = Math.min(...targets.map((node) => node.y));
+    const maxTargetY = Math.max(...targets.map((node) => node.y + FLOW_NODE_HEIGHT));
 
     const zoom = canvas.zoom();
     const centerX = (minTargetX + maxTargetX) / 2;

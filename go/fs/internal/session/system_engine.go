@@ -10,9 +10,9 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -41,7 +41,7 @@ func NewSystemEngine(
 	}
 }
 
-func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink turn.EventSink, gatekeeper turn.Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
+func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddress, turnID uuid.UUID, catalystID uuid.UUID, signal signals.EngineSignal, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) (signals.EngineSignal, error) {
 	sig, ok := signal.(*signals.SignalTransition)
 	if !ok {
 		return nil, fmt.Errorf("SystemEngine expected SignalTransition, got %T", signal)

@@ -1,9 +1,12 @@
+import { CUSTOM_ELEMENTS_SCHEMA, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { AppComponent } from './app';
+import { ChatContainerComponent } from '@org/llm-feature-chat';
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
+import { AppComponent } from './app';
 
 interface MockConnectionService {
+  connected: WritableSignal<boolean>;
   connect: Mock<(url: string) => void>;
 }
 
@@ -13,16 +16,22 @@ describe('AppComponent', () => {
   let mockConnectionService: MockConnectionService;
 
   beforeEach(async () => {
-    mockConnectionService = { 
-      connect: vi.fn() 
+    mockConnectionService = {
+      connected: signal(false),
+      connect: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
       imports: [AppComponent],
       providers: [
-        { provide: ChatConnectionService, useValue: mockConnectionService }
-      ]
-    }).compileComponents();
+        { provide: ChatConnectionService, useValue: mockConnectionService },
+      ],
+    })
+      .overrideComponent(AppComponent, {
+        remove: { imports: [ChatContainerComponent] },
+        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
 
     fixture = TestBed.createComponent(AppComponent);
     component = fixture.componentInstance;
@@ -34,7 +43,7 @@ describe('AppComponent', () => {
 
   it('should connect to the websocket after next render', async () => {
     fixture.detectChanges();
-    await Promise.resolve();
+    await fixture.whenStable();
     expect(mockConnectionService.connect).toHaveBeenCalledWith('ws://localhost:8080/ws');
   });
 });

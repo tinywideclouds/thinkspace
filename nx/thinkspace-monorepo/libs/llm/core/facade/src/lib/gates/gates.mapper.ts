@@ -124,12 +124,18 @@ export function mapRequestPlanReview(val: RequestPlanReview): PlanReviewRequest 
 export function buildApproveContextEvent(
   approved: boolean,
   retainedFilePaths: string[] = [],
-  retainedHistoryIndices: number[] = []
+  retainedHistoryIndices: number[] = [],
+  branchInstructions: Record<string, string> = {}
 ): WSEvent {
   return create(WSEventSchema, {
     payload: {
       case: 'approveContext',
-      value: { approved, retainedFilePaths, retainedHistoryIndices },
+      value: {
+        approved,
+        retainedFilePaths,
+        retainedHistoryIndices,
+        branchInstructions,
+      },
     },
   });
 }

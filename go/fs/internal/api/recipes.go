@@ -14,7 +14,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -362,7 +362,7 @@ func (api *RecipeAPI) handleGetRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	compiler := turn.NewRecipeCompiler(api.logger, api.registry, svc, nil)
+	compiler := bundle.NewRecipeCompiler(api.logger, api.registry, svc, nil)
 
 	if mode == "sent" {
 		recipe, sentBundle, err := compiler.CompileAsSent(r.Context(), chatAddr, recipeID)
@@ -393,7 +393,6 @@ func (api *RecipeAPI) handleGetRecipe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Context recipe not found", http.StatusNotFound)
 			return
 		}
-		// If T_now simulation fails (e.g., deleted ThinkState), fall back gracefully to T_sent
 		recipe, sentBundle, sentErr := compiler.CompileAsSent(r.Context(), chatAddr, recipeID)
 		if sentErr != nil {
 			if errors.Is(sentErr, os.ErrNotExist) {

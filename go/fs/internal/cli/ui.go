@@ -10,9 +10,16 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+)
+
+var (
+	_ gate.EventSink            = (*TerminalUI)(nil)
+	_ gate.Gatekeeper           = (*TerminalUI)(nil)
+	_ gate.PlanReviewGatekeeper = (*TerminalUI)(nil)
+	_ gate.PhaseGatekeeper      = (*TerminalUI)(nil)
 )
 
 type TerminalUI struct {
@@ -69,8 +76,8 @@ func (ui *TerminalUI) ConfirmTransition(targetThinkState string, reasoning strin
 	return lower == "" || lower == "y" || lower == "yes"
 }
 
-func (ui *TerminalUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
-	return turn.ContextApprovalDecision{
+func (ui *TerminalUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
+	return gate.ContextApprovalDecision{
 		Approved: true,
 	}
 }
@@ -107,9 +114,9 @@ func (ui *TerminalUI) ChooseNextStep() (flows.FlowStrategy, bool) {
 	}
 }
 
-func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
+func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	if len(options) == 0 {
-		return turn.CandidateReviewSelection{Accepted: false}
+		return gate.CandidateReviewSelection{Accepted: false}
 	}
 
 	fmt.Printf("\n🔍 [ROSTER REVIEW] %s\n", prompt)
@@ -130,20 +137,20 @@ func (ui *TerminalUI) ReviewCandidateRoster(prompt string, options []turn.Candid
 	reader := ui.stdinReader()
 	input, ok := readLine(reader)
 	if !ok {
-		return turn.CandidateReviewSelection{Accepted: false}
+		return gate.CandidateReviewSelection{Accepted: false}
 	}
 
 	idx, err := strconv.Atoi(input)
 	if err != nil || idx < 1 || idx > len(options) {
 		fmt.Print("Optional rejection reason: ")
 		reason, _ := readLine(reader)
-		return turn.CandidateReviewSelection{Accepted: false, Reason: reason}
+		return gate.CandidateReviewSelection{Accepted: false, Reason: reason}
 	}
 
 	fmt.Print("Optional reason/comment: ")
 	reason, _ := readLine(reader)
 
-	return turn.CandidateReviewSelection{
+	return gate.CandidateReviewSelection{
 		SelectedBranch: options[idx-1].BranchRef,
 		Accepted:       true,
 		Reason:         reason,

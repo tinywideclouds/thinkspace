@@ -14,7 +14,7 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
       <llm-inline-edit-composer
         [initialText]="content()"
         (save)="onSave($event)"
-        (cancel)="isEditing.set(false)">
+        (exit)="isEditing.set(false)">
       </llm-inline-edit-composer>
     } @else {
       <div class="p-4 rounded-xl bg-blue-50 border border-blue-200 ml-8 shadow-sm relative group transition-all duration-200">
@@ -25,12 +25,14 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
           
           @if (facade.isEditMode()) {
             <div class="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button 
+              <button
+                type="button"
                 (click)="isEditing.set(true)"
                 class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm">
                 ✏️ Edit
               </button>
-              <button 
+              <button
+                type="button"
                 (click)="onFork()"
                 class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm">
                 🌿 Fork
@@ -52,16 +54,16 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
         }
       </div>
     }
-  `
+  `,
 })
 export class UserMessageBlockComponent {
   public id = input.required<string>();
   public content = input.required<string>();
   public metadata = input<Record<string, string>>({});
-  
+
   public facade = inject(TimelineFacade);
   public connection = inject(ChatConnectionService);
-  
+
   public isEditing = signal<boolean>(false);
 
   public onSave(newText: string): void {

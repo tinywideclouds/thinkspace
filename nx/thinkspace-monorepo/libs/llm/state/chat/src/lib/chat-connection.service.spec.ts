@@ -5,7 +5,7 @@ import { GraphStore } from './graph.store';
 import { TimelineStore } from './timeline.store';
 import { FlowStore } from './flow.store';
 import { CognitiveStore } from './cognitive.store';
-import { ThinkspaceStateService } from './thinkspace-state.service';
+import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
 import { UiSettingsService } from './ui-settings.service';
 import { Subject } from 'rxjs';
 import {
@@ -13,8 +13,10 @@ import {
   CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
+  EpicFinalResolutionPrompt,
   EpicGraphPlan,
   EscalationFlow,
+  FlowStagePlanConfig,
   LlmFacade,
   PhaseGateAction,
   PhaseGateState,
@@ -41,13 +43,16 @@ interface MockTimelineStore {
   hasMore: WritableSignal<boolean>;
   coreChat: Signal<ChatItem[]>;
   setHistoryMetadata: Mock<(cursor: string, more: boolean, branch: string) => void>;
-  isActiveView: Mock<(c: unknown) => boolean>;
+  isActiveView: Mock<(coordinate: unknown) => boolean>;
 }
 
 interface MockThinkspaceStateService {
   activeSpaceId: WritableSignal<string | null>;
   activeChatId: WritableSignal<string | null>;
-  loadShortcuts: Mock<(opts?: unknown) => Promise<unknown>>;
+  supportsChallenge: WritableSignal<boolean>;
+  defaultChallengeRetention: WritableSignal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>;
+  spaceSettings: WritableSignal<typeof DEFAULT_SPACE_SETTINGS>;
+  loadShortcuts: Mock<(options?: unknown) => Promise<unknown>>;
 }
 
 interface MockFlowStore {
@@ -69,6 +74,10 @@ interface MockCognitiveStore {
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
+  pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
+  activeFlowStagePlan: WritableSignal<FlowStagePlanConfig | null>;
+  activeTurnAutoChallenged: WritableSignal<boolean>;
+  setFlowStagePlan: Mock<(plan: FlowStagePlanConfig | null) => void>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
@@ -88,7 +97,7 @@ describe('ChatConnectionService', () => {
   beforeEach(() => {
     vi.stubGlobal('Temporal', {
       Now: { instant: () => ({ toString: () => '2026-10-23T12:00:00Z' }) },
-      Instant: { from: (s: string) => ({ toString: () => s }) },
+      Instant: { from: (value: string) => ({ toString: () => value }) },
     });
 
     wsSubject = new Subject<unknown>();
@@ -112,6 +121,9 @@ describe('ChatConnectionService', () => {
     workspaceMock = {
       activeSpaceId: signal('space-1'),
       activeChatId: signal('chat-1'),
+      supportsChallenge: signal(true),
+      defaultChallengeRetention: signal('keep_on_fix'),
+      spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
       loadShortcuts: vi.fn().mockResolvedValue([]),
     };
 
@@ -128,6 +140,7 @@ describe('ChatConnectionService', () => {
       prompt: 'Pick candidate',
       candidates: [],
     });
+    const activeStagePlanSig = signal<FlowStagePlanConfig | null>(null);
 
     cognitiveMock = {
       resetTurn: vi.fn(),
@@ -140,6 +153,10 @@ describe('ChatConnectionService', () => {
       pendingTransition: signal(null),
       pendingPhaseGate: signal(null),
       pendingPlanReview: signal(null),
+      pendingEpicFinalResolution: signal(null),
+      activeFlowStagePlan: activeStagePlanSig,
+      activeTurnAutoChallenged: signal(false),
+      setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) => activeStagePlanSig.set(plan)),
       activeFocus: signal(null),
       activeDigests: signal({}),
       activeWorkbench: signal([]),
@@ -154,8 +171,14 @@ describe('ChatConnectionService', () => {
       ({ kind: 'switch_branch', spaceId, chatId, targetBranch }) as never
     );
     vi.spyOn(LlmFacade, 'createApproveContext').mockImplementation(
-      (approved, retainedFilePaths, retainedHistoryIndices) =>
-        ({ kind: 'approve_context', approved, retainedFilePaths, retainedHistoryIndices }) as never
+      (approved, retainedFilePaths, retainedHistoryIndices, branchInstructions) =>
+        ({
+          kind: 'approve_context',
+          approved,
+          retainedFilePaths,
+          retainedHistoryIndices,
+          branchInstructions: branchInstructions || {},
+        }) as never
     );
     vi.spyOn(LlmFacade, 'createSelectStrategy').mockImplementation(
       (strategyId: DelegationStrategy, autoAccept?: boolean, challengeRetention?: string) =>
@@ -252,6 +275,166 @@ describe('ChatConnectionService', () => {
     });
   });
 
+  it('should forward edited branchInstructions on worker approveContext and auto-execute pre-flight FlowStagePlanConfig presets', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'preview_context',
+      context: {
+        spaceId: 'space-1',
+        chatId: 'chat-1',
+        previewId: 'prev-worker',
+        stage: ContextStage.WORKER,
+        managerSystemPrompt: 'Worker rules',
+        longTermMemory: ['Digest'],
+        recentHistory: ['[agent-1] Original approach 1', '[catalyst] Original approach 2'],
+        fileContexts: [{ path: 'src/auth.go', level: 'injected', tokenCount: 120 }],
+        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+      },
+    } satisfies AppEvent);
+
+    const configuredStagePlan: FlowStagePlanConfig = {
+      fanInPreset: 'refine',
+      autoAccept: true,
+      challengePreset: 'auto',
+      challengeRetention: 'ephemeral',
+      retainedFilePaths: ['src/auth.go'],
+      branchInstructions: {
+        'agent-1': 'Overridden approach 1 with mutex',
+        'agent-2': 'Original approach 2',
+      },
+    };
+
+    service.submitContextApproval(true, ['src/auth.go'], [0, 1], undefined, configuredStagePlan);
+
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'approve_context',
+      approved: true,
+      retainedFilePaths: ['src/auth.go'],
+      retainedHistoryIndices: [0, 1],
+      branchInstructions: {
+        'agent-1': 'Overridden approach 1 with mutex',
+      },
+    });
+
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'request_strategy',
+      active: true,
+      canChallenge: true,
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingStrategy()).toBe(false);
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'select_strategy',
+      strategyId: DelegationStrategy.CHALLENGE,
+      autoAccept: false,
+      challengeRetention: 'ephemeral',
+    });
+
+    transportMock.send.mockClear();
+
+    wsSubject.next({
+      type: 'request_strategy',
+      active: true,
+      canChallenge: false,
+    } satisfies AppEvent);
+
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'select_strategy',
+      strategyId: DelegationStrategy.REFINE,
+      autoAccept: true,
+      challengeRetention: 'ephemeral',
+    });
+    expect(cognitiveMock.activeFlowStagePlan()).toBeNull();
+  });
+
+  it('should route request_strategy to pendingEpicFinalResolution when an epic-* flow is running and dispatch submitEpicFinalResolution', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    const coordinate = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
+    wsSubject.next({
+      type: 'streamed_graph_event',
+      coordinate,
+      event: {
+        id: 'epic-node-1',
+        type: 'flow_execution',
+        timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+        tags: [],
+        tombstoned: false,
+        metadata: {},
+        edges: {},
+        content: 'All waves verified on candidate/epic-99-final',
+        flowId: 'epic-99',
+        taskId: 'chat-1',
+        task: 'Modularize session layer',
+        status: 'RUNNING',
+        error: '',
+        agents: [
+          {
+            agentId: 'epic',
+            candidateId: 'epic-99-final',
+            passed: true,
+            instruction: 'feat(epic): modularize',
+            rawPayload: '',
+            verificationTrace: '',
+            stateDelta: '',
+            targetRef: 'candidate/epic-99-final',
+            files: [],
+          },
+        ],
+        epicPlan: {
+          goal: 'Modularize session layer',
+          invariants: 'Pure contracts',
+          packages: [
+            {
+              id: 'wp-1',
+              title: 'Gate',
+              instruction: 'Extract gate',
+              dependsOn: [],
+              targetFiles: [],
+              agentCount: 1,
+              requireGate: false,
+              status: 'completed',
+              attempt: 1,
+            },
+          ],
+        },
+      },
+    } satisfies AppEvent);
+
+    wsSubject.next({
+      type: 'request_strategy',
+      active: true,
+      canChallenge: true,
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingStrategy()).toBe(false);
+    expect(cognitiveMock.pendingEpicFinalResolution()).toEqual({
+      epicFlowId: 'epic-99',
+      goal: 'Modularize session layer',
+      branchName: 'candidate/epic-99-final',
+      completedPackages: 1,
+      totalPackages: 1,
+      summary: 'All waves verified on candidate/epic-99-final',
+      canChallenge: true,
+    });
+
+    service.submitEpicFinalResolution('assisted_review');
+    expect(cognitiveMock.pendingEpicFinalResolution()).toBeNull();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'select_strategy',
+      strategyId: DelegationStrategy.REVIEW,
+      autoAccept: false,
+      challengeRetention: '',
+    });
+  });
+
   it('should re-trigger loadHistory when activeChatId changes', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
@@ -277,7 +460,7 @@ describe('ChatConnectionService', () => {
 
     service.connect('ws://localhost:8080/ws');
 
-    const event: AppEvent = {
+    wsSubject.next({
       type: 'sync_history',
       coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' },
       recentEvents: [
@@ -296,9 +479,7 @@ describe('ChatConnectionService', () => {
       hasMore: true,
       digests: {},
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
-    };
-
-    wsSubject.next(event);
+    } satisfies AppEvent);
 
     expect(spyUpsert).toHaveBeenCalled();
     expect(spyReset).toHaveBeenCalledWith(
@@ -311,7 +492,7 @@ describe('ChatConnectionService', () => {
 
   it('should prepend paginated sync_history pages without wiping subsequent entries or clearing focus/digests', () => {
     service.connect('ws://localhost:8080/ws');
-    const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
+    const coordinate = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
 
     const initialFocus: AttentionFocus = {
       primaryFocus: ['routing'],
@@ -324,7 +505,7 @@ describe('ChatConnectionService', () => {
 
     wsSubject.next({
       type: 'sync_history',
-      coordinate: coord,
+      coordinate,
       recentEvents: [
         {
           id: 'node-2',
@@ -360,7 +541,7 @@ describe('ChatConnectionService', () => {
 
     wsSubject.next({
       type: 'sync_history',
-      coordinate: coord,
+      coordinate,
       recentEvents: [
         {
           id: 'node-1',
@@ -379,8 +560,8 @@ describe('ChatConnectionService', () => {
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     } satisfies AppEvent);
 
-    const projected = graphStore.getProjectionItems(coord);
-    expect(projected.map((n) => n.id)).toEqual(['node-1', 'node-2', 'node-3']);
+    const projected = graphStore.getProjectionItems(coordinate);
+    expect(projected.map((node) => node.id)).toEqual(['node-1', 'node-2', 'node-3']);
     expect(cognitiveMock.activeFocus()).toEqual(initialFocus);
     expect(cognitiveMock.activeDigests()).toEqual(initialDigests);
   });
@@ -395,7 +576,7 @@ describe('ChatConnectionService', () => {
 
     service.connect('ws://localhost:8080/ws');
 
-    const workerPreview: AppEvent = {
+    wsSubject.next({
       type: 'preview_context',
       context: {
         spaceId: 'space-1',
@@ -408,9 +589,7 @@ describe('ChatConnectionService', () => {
         fileContexts: [{ path: 'src/auth.go', level: 'injected', tokenCount: 120 }],
         focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
       },
-    };
-
-    wsSubject.next(workerPreview);
+    } satisfies AppEvent);
 
     expect(cognitiveMock.activeFocus()).toEqual(existingFocus);
     expect(cognitiveMock.pendingContextReview()?.stage).toBe(ContextStage.WORKER);
@@ -433,13 +612,11 @@ describe('ChatConnectionService', () => {
   it('should handle request_transition mapping to targetThinkState', () => {
     service.connect('ws://localhost:8080/ws');
 
-    const event: AppEvent = {
+    wsSubject.next({
       type: 'request_transition',
       targetThinkState: 'golang',
       reasoning: 'test',
-    };
-
-    wsSubject.next(event);
+    } satisfies AppEvent);
 
     expect(cognitiveMock.pendingTransition()).toEqual({
       targetThinkState: 'golang',
@@ -452,7 +629,7 @@ describe('ChatConnectionService', () => {
 
     service.connect('ws://localhost:8080/ws');
 
-    const event: AppEvent = {
+    wsSubject.next({
       type: 'sync_subgraph',
       coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' },
       events: [
@@ -467,9 +644,7 @@ describe('ChatConnectionService', () => {
           content: 'data',
         },
       ],
-    };
-
-    wsSubject.next(event);
+    } satisfies AppEvent);
 
     expect(spyReset).toHaveBeenCalledWith(
       { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' },
@@ -482,7 +657,7 @@ describe('ChatConnectionService', () => {
 
     service.connect('ws://localhost:8080/ws');
 
-    const event: AppEvent = {
+    wsSubject.next({
       type: 'streamed_graph_event',
       coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
       event: {
@@ -495,9 +670,7 @@ describe('ChatConnectionService', () => {
         edges: {},
         content: 'live',
       },
-    };
-
-    wsSubject.next(event);
+    } satisfies AppEvent);
 
     expect(spyAppend).toHaveBeenCalledWith(
       { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
@@ -567,7 +740,7 @@ describe('ChatConnectionService', () => {
     });
   });
 
-  it('should route request_phase_gate, pause on activity, and dispatch phase gate decisions and structured prompts', () => {
+  it('should route request_phase_gate, pause on activity, and dispatch phase gate decisions and structured prompts including targetFlow', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
     transportMock.send.mockClear();
@@ -621,6 +794,24 @@ describe('ChatConnectionService', () => {
         roleOverride: 'manager',
         flowOverride: EscalationFlow.GUIDED_EPIC,
         additionalContext: 'Focus on turn package',
+      },
+    });
+
+    transportMock.send.mockClear();
+    service.submitPrompt({
+      text: 'Check concurrent cache safety',
+      targetFlow: 'audit_race',
+    });
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'submit_prompt',
+      text: 'Check concurrent cache safety',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      options: {
+        flowOverride: undefined,
+        roleOverride: undefined,
+        additionalContext: undefined,
+        targetFlow: 'audit_race',
       },
     });
   });

@@ -97,7 +97,7 @@ describe('ChatFlowCardComponent', () => {
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ) as HTMLButtonElement[];
-    const inspectButton = buttons.find((b) => b.textContent?.includes('Inspect Details'));
+    const inspectButton = buttons.find((button) => button.textContent?.includes('Inspect Details'));
 
     inspectButton?.click();
 
@@ -109,22 +109,19 @@ describe('ChatFlowCardComponent', () => {
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ) as HTMLButtonElement[];
-    const viewGraphButton = buttons.find((b) => b.textContent?.includes('View Graph'));
+    const viewGraphButton = buttons.find((button) => button.textContent?.includes('View Graph'));
 
     viewGraphButton?.click();
 
     expect(emitSpy).toHaveBeenCalledWith('flow-123');
   });
 
-  it('renders Flow Blueprint & Context Ready on simple flows awaiting worker review with Edit Graph & Context and Launch', () => {
+  it('renders Flow Blueprint & Context Ready using recentHistory branch count when agents are not yet spawned', () => {
     componentRef.setInput('item', {
       ...mockItem,
       status: 'RUNNING',
       content: 'Awaiting blueprint & context review...',
-      agents: [
-        { ...mockItem.agents[0], agentId: 'agent-1' },
-        { ...mockItem.agents[0], agentId: 'agent-2' },
-      ],
+      agents: [],
     });
     componentRef.setInput('pendingWorkerReview', {
       spaceId: 'golang',
@@ -132,7 +129,7 @@ describe('ChatFlowCardComponent', () => {
       stage: ContextStage.WORKER,
       managerSystemPrompt: 'Worker rules',
       longTermMemory: [],
-      recentHistory: [],
+      recentHistory: ['[agent-1] Approach A', '[agent-2] Approach B'],
       fileContexts: [{ path: 'src/auth.go', level: 'injected', tokenCount: 240 }],
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     });
@@ -149,14 +146,14 @@ describe('ChatFlowCardComponent', () => {
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ) as HTMLButtonElement[];
-    buttons.find((b) => b.textContent?.includes('Edit Graph & Context'))?.click();
+    buttons.find((button) => button.textContent?.includes('Edit Graph & Context'))?.click();
     expect(viewSpy).toHaveBeenCalledWith('flow-123');
 
-    buttons.find((b) => b.textContent?.includes('Launch'))?.click();
+    buttons.find((button) => button.textContent?.includes('Launch'))?.click();
     expect(approveWorkerSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('renders Preparing Epic -> Epic Ready for Approval (Edit Graph) -> View Graph once running', () => {
+  it('renders Preparing Epic -> Epic Ready for Approval -> Guided Epic Running -> Epic Ready for Final Review', () => {
     const epicPreparing: FlowExecutionChatItem = {
       ...mockItem,
       flowId: 'epic-0017-guided',
@@ -199,7 +196,7 @@ describe('ChatFlowCardComponent', () => {
     const viewSpy = vi.spyOn(component.viewGraph, 'emit');
     const editBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Edit Graph')) as HTMLButtonElement;
+    ).find((button: any) => button.textContent?.includes('Edit Graph')) as HTMLButtonElement;
     editBtn.click();
     expect(viewSpy).toHaveBeenCalledWith('epic-0017-guided');
 
@@ -213,6 +210,18 @@ describe('ChatFlowCardComponent', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Guided Epic Running');
     expect(fixture.nativeElement.textContent).toContain('View Graph');
-    expect(fixture.nativeElement.textContent).not.toContain('Edit Graph');
+
+    componentRef.setInput('item', {
+      ...epicPreparing,
+      content: 'All waves verified on candidate/epic-final — choose Manual Review or Refine.',
+      epicPlan: {
+        ...samplePlan,
+        packages: [{ ...samplePlan.packages[0], status: 'completed' }],
+      },
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Epic Ready for Final Review');
+    expect(fixture.nativeElement.textContent).toContain('1/1 packages merged');
   });
 });

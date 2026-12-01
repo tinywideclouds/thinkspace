@@ -15,6 +15,7 @@ import {
 } from '@org/llm-state-chat';
 import {
   PreviewContext,
+  ComposerCommand,
   ContextStage,
   DelegationStrategy,
   EpicFinalResolutionPrompt,
@@ -85,7 +86,14 @@ class MockEpicGraphManagerComponent {
 interface MockConnectionService {
   connected: WritableSignal<boolean>;
   clearSession: Mock<() => void>;
-  submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
+  submitContextApproval: Mock<
+    (
+      approved: boolean,
+      paths?: string[],
+      indices?: number[],
+      branchInstructions?: Record<string, string>
+    ) => void
+  >;
   submitPrompt: Mock<(input: unknown) => void>;
   selectStrategy: Mock<(decision: unknown) => void>;
   submitPlanReviewDecision: Mock<(dec: unknown) => void>;
@@ -140,6 +148,7 @@ interface MockWorkspaceState {
   activeChatId: WritableSignal<string | null>;
   spaceSettings: WritableSignal<SpaceSettings>;
   shortcuts: WritableSignal<ThinkStateShortcut[]>;
+  commands: WritableSignal<ComposerCommand[]>;
   hasChatRole: WritableSignal<boolean>;
   supportsChallenge: WritableSignal<boolean>;
   loadChats: Mock<(spaceId: string) => void>;
@@ -224,6 +233,16 @@ describe('ChatContainerComponent', () => {
       shortcuts: signal([
         { id: 'review', label: 'Review', role: 'manager', flow: 'auto', prompt: 'Review code' },
       ]),
+      commands: signal([
+        {
+          id: 'flow:guided_epic',
+          slash: '/guided',
+          label: 'Guided Epic',
+          description: 'Timeline-paced DAG',
+          kind: 'mode',
+          flow: 'guided_epic',
+        },
+      ]),
       hasChatRole: signal(true),
       supportsChallenge: signal(true),
       loadChats: vi.fn(),
@@ -272,17 +291,21 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the shell component and load space settings and shortcuts', () => {
+  it('should create the shell component, pass commands to ChatInputComponent, and load space settings and shortcuts', () => {
     expect(component).toBeTruthy();
     expect(mockWorkspace.loadSpaceSettings).toHaveBeenCalledWith('space-1');
     expect(mockWorkspace.loadShortcuts).toHaveBeenCalledWith({
       spaceId: 'space-1',
       chatId: 'chat-1',
     });
+
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    expect((inputDebug.componentInstance as ChatInputComponent).commands()).toEqual(
+      mockWorkspace.commands()
+    );
   });
 
   it('mounts ContextInspector modal ONLY on ContextStage.MANAGER and suppresses modal on ContextStage.WORKER', () => {
-    // 1. Worker stage must NOT pop blocking full-screen modal (handled by FlowCard + FlowGraph blueprint)
     mockCognitive.pendingContextReview.set({
       spaceId: 'space-1',
       chatId: 'chat-1',
@@ -297,7 +320,6 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
     expect(fixture.debugElement.query(By.directive(ContextInspectorComponent))).toBeNull();
 
-    // 2. Manager stage still mounts the pre-flight chat ContextInspector modal
     mockCognitive.pendingContextReview.set({
       spaceId: 'space-1',
       chatId: 'chat-1',
@@ -316,7 +338,12 @@ describe('ChatContainerComponent', () => {
 
     const inspector = inspectorDebug.componentInstance as ContextInspectorComponent;
     inspector.onApprove();
-    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(true, ['src/main.go'], [0]);
+    expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(
+      true,
+      ['src/main.go'],
+      [0],
+      undefined
+    );
 
     inspector.reviewCancelled.emit();
     expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(false);
@@ -388,7 +415,7 @@ describe('ChatContainerComponent', () => {
     expect(inst.editable()).toBe(false);
   });
 
-  it('surfaces Epic Final Resolution with canChallenge and routes adversarial_audit to selectStrategy(CHALLENGE)', () => {
+  it('surfaces Epic Final Resolution with canChallenge and routes decisions to selectStrategy even when pendingStrategy was cleared by pendingEpicFinalResolution', () => {
     const completedPlan = {
       goal: 'Harden Parser',
       invariants: 'No panics',
@@ -434,8 +461,16 @@ describe('ChatContainerComponent', () => {
       epicPlan: completedPlan,
     });
     mockFlow.inspectedGraphId.set('epic-0017-guided');
-    mockCognitive.pendingStrategy.set(true);
-    mockCognitive.pendingStrategyCanChallenge.set(true);
+    mockCognitive.pendingStrategy.set(false);
+    mockCognitive.pendingEpicFinalResolution.set({
+      epicFlowId: 'epic-0017-guided',
+      goal: 'Harden Parser',
+      branchName: 'candidate/epic-final',
+      completedPackages: 1,
+      totalPackages: 1,
+      summary: 'All waves staged on candidate/epic-final',
+      canChallenge: true,
+    });
     fixture.detectChanges();
 
     const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
@@ -497,7 +532,8 @@ describe('ChatContainerComponent', () => {
     expect(component.parentEpicGraphId()).toBeNull();
   });
 
-  it('should open SpaceSettingsModal with supportsChallenge bound and persist saved settings', async () => {
+  it('should open SpaceSettingsModal, persist saved settings, and reload shortcuts/commands', async () => {
+    mockWorkspace.loadShortcuts.mockClear();
     component.openSettings();
     fixture.detectChanges();
 
@@ -507,6 +543,7 @@ describe('ChatContainerComponent', () => {
       true
     );
 
+    mockWorkspace.loadShortcuts.mockClear();
     const updated: SpaceSettings = {
       ...DEFAULT_SPACE_SETTINGS,
       guidedAutoContinueSeconds: 120,
@@ -518,6 +555,10 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
 
     expect(mockWorkspace.updateSpaceSettings).toHaveBeenCalledWith(updated);
+    expect(mockWorkspace.loadShortcuts).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+    });
     expect(component.isSettingsOpen()).toBe(false);
   });
 

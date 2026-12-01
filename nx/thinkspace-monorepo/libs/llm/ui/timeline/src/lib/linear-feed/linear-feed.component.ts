@@ -9,6 +9,7 @@ import {
   effect,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { EpicFinalAction, EpicFinalResolutionPrompt } from '@org/llm-core-facade';
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
 import { TimelineFacade, Turn } from '../timeline.facade';
@@ -21,7 +22,6 @@ import {
   ChatReviewPromptComponent,
   ChatTransitionPromptComponent,
   ChatPhaseGatePromptComponent,
-  FlowInspectorComponent,
 } from '@org/llm-ui-core';
 
 function resolveTailItemId(turns: Turn[]): string | null {
@@ -47,7 +47,6 @@ function resolveTailItemId(turns: Turn[]): string | null {
     ChatReviewPromptComponent,
     ChatTransitionPromptComponent,
     ChatPhaseGatePromptComponent,
-    FlowInspectorComponent,
   ],
   host: { class: 'block h-full w-full' },
   templateUrl: './linear-feed.component.html',
@@ -144,6 +143,16 @@ export class LinearFeedComponent {
 
   public onUserScrolled(): void {
     this.activeAnchorTurnId = null;
+  }
+
+  public onEpicFinalResolution(
+    epicFinal: EpicFinalResolutionPrompt,
+    action: EpicFinalAction
+  ): void {
+    this.connection.submitEpicFinalResolution(action);
+    if (action === 'manual_review' && epicFinal.epicFlowId) {
+      this.facade.viewGraph(epicFinal.epicFlowId);
+    }
   }
 
   public handleBulkAction(action: 'tag' | 'tombstone' | 'fork'): void {

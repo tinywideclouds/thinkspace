@@ -180,6 +180,11 @@ export class ChatContainerComponent {
 
   public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
     await this.workspaceState.updateSpaceSettings(settings);
+    const spaceId = this.workspaceState.activeSpaceId();
+    const chatId = this.workspaceState.activeChatId();
+    if (spaceId) {
+      await this.workspaceState.loadShortcuts({ spaceId, chatId });
+    }
     this.isSettingsOpen.set(false);
   }
 
@@ -213,9 +218,12 @@ export class ChatContainerComponent {
 
   public onFinalResolutionDecided(action: EpicFinalAction): void {
     const prompt = this.effectiveEpicFinalResolution();
+    const hadActiveResolutionGate =
+      this.cognitive.pendingEpicFinalResolution() !== null ||
+      this.cognitive.pendingStrategy();
     this.cognitive.pendingEpicFinalResolution.set(null);
 
-    if (this.cognitive.pendingStrategy()) {
+    if (hadActiveResolutionGate) {
       switch (action) {
         case 'cancel':
           this.connection.selectStrategy({

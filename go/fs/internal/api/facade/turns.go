@@ -1,6 +1,8 @@
 package facade
 
 import (
+	"strings"
+
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -56,6 +58,7 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 			SpaceID:           p.SpaceId,
 			ChatID:            p.ChatId,
 			FlowOverride:      MapEscalationFlowFromProto(p.FlowOverride),
+			TargetFlow:        strings.TrimSpace(p.TargetFlow),
 			RoleOverride:      p.RoleOverride,
 			AdditionalContext: p.AdditionalContext,
 		},

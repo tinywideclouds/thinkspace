@@ -92,7 +92,7 @@
             }
 
             @if (pkg.agentCount > 1) {
-              @if (!editable() && (pkg.subFlowId || pkg.attempt > 0)) {
+              @if (!editable() && pkg.subFlowId) {
                 <button
                   type="button"
                   (mousedown)="$event.stopPropagation()"

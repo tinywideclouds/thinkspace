@@ -102,7 +102,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.activeChatId()).toBe('chat-2');
   });
 
-  it('should load and update SpaceSettings (including challenge settings) and load ThinkState shortcuts & supportsChallenge', async () => {
+  it('should load and update SpaceSettings and hydrate both server commands and fallback slash commands', async () => {
     httpTestingController.expectOne('/api/spaces').flush([]);
     await Promise.resolve();
 
@@ -148,6 +148,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.spaceSettings().challengeTrigger).toBe('auto_before_review');
     expect(service.spaceSettings().challengeRetention).toBe('ephemeral');
 
+    // 1. Server provides explicit unified commands array
     const shortcutsPromise = service.loadShortcuts();
     const scReq = httpTestingController.expectOne(
       (r) => r.url === '/api/spaces/golang/shortcuts' && r.params.get('chat_id') === 'chat-1'
@@ -156,6 +157,69 @@ describe('ThinkspaceStateService', () => {
       thinkState: 'golang',
       hasChatRole: true,
       supportsChallenge: true,
+      defaultChallengeTrigger: 'on_demand',
+      defaultChallengeRetention: 'keep_on_fix',
+      shortcuts: [
+        {
+          id: 'review_tests',
+          label: 'Review Tests',
+          role: 'manager',
+          flow: 'guided_epic',
+          prompt: 'Audit and expand unit tests.',
+        },
+      ],
+      commands: [
+        {
+          id: 'flow:guided_epic',
+          slash: '/guided',
+          label: 'Guided Epic',
+          description: 'Timeline-paced DAG',
+          kind: 'mode',
+          flow: 'guided_epic',
+        },
+        {
+          id: 'flow:audit_race',
+          slash: '/race-audit',
+          label: 'Race Audit',
+          description: 'Run black-box race pipeline',
+          kind: 'mode',
+          flow: 'audit_race',
+          requireArg: true,
+        },
+        {
+          id: 'shortcut:review_tests',
+          slash: '/review-tests',
+          label: 'Review Tests',
+          description: 'Audit and expand unit tests.',
+          kind: 'template',
+          role: 'manager',
+          flow: 'guided_epic',
+          prompt: 'Audit and expand unit tests.',
+        },
+      ],
+    });
+    const shortcuts = await shortcutsPromise;
+    expect(shortcuts).toHaveLength(1);
+    expect(service.commands().map((c) => c.slash)).toEqual([
+      '/guided',
+      '/race-audit',
+      '/review-tests',
+    ]);
+    expect(service.activeThinkState()).toBe('golang');
+    expect(service.hasChatRole()).toBe(true);
+    expect(service.supportsChallenge()).toBe(true);
+    expect(service.defaultChallengeTrigger()).toBe('on_demand');
+    expect(service.defaultChallengeRetention()).toBe('keep_on_fix');
+
+    // 2. Fallback synthesis when commands is omitted in legacy response
+    const fallbackPromise = service.loadShortcuts({ thinkState: 'golang' });
+    const fbReq = httpTestingController.expectOne(
+      (r) =>
+        r.url === '/api/spaces/golang/shortcuts' && r.params.get('think_state') === 'golang'
+    );
+    fbReq.flush({
+      thinkState: 'golang',
+      hasChatRole: true,
       shortcuts: [
         {
           id: 'review_tests',
@@ -166,10 +230,13 @@ describe('ThinkspaceStateService', () => {
         },
       ],
     });
-    const shortcuts = await shortcutsPromise;
-    expect(shortcuts).toHaveLength(1);
-    expect(service.activeThinkState()).toBe('golang');
-    expect(service.hasChatRole()).toBe(true);
-    expect(service.supportsChallenge()).toBe(true);
+    await fallbackPromise;
+    expect(service.commands().map((c) => c.slash)).toEqual([
+      '/guided',
+      '/epic',
+      '/architect',
+      '/chat',
+      '/review-tests',
+    ]);
   });
 });

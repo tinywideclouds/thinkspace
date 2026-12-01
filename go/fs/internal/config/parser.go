@@ -219,6 +219,9 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				if len(pipeCfg.Steps) == 0 {
 					return nil, fmt.Errorf("pipeline flow '%s' must define at least one step", id)
 				}
+				if pipeCfg.SlashCommand != nil && flows.NormalizeSlashToken(pipeCfg.SlashCommand.Slash) == "" {
+					return nil, fmt.Errorf("pipeline flow '%s' defines invalid slash_command.slash %q", id, pipeCfg.SlashCommand.Slash)
+				}
 			case "guided_epic":
 				var guidedCfg flows.GuidedEpicConfig
 				if err := node.Decode(&guidedCfg); err != nil {

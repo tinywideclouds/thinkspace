@@ -13,7 +13,10 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
@@ -28,7 +31,7 @@ import (
 type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
-	BaseBranch           string // Optional explicit fork branch (defaults to service.DefaultBranch())
+	BaseBranch           string
 	Space                thinkstate.ThinkState
 	Role                 string
 	SourceCandidates     []flows.Candidate
@@ -41,10 +44,10 @@ type SubAgentRunRequest struct {
 	PrebuiltSandbox      workbench.CandidateSandbox
 	PrebuiltBundle       *cognition.ThinkBundle
 	SkipContextReview    bool
-	WorkerReviewPolicy   ContextReviewPolicy
+	WorkerReviewPolicy   gate.ContextReviewPolicy
 	WorkerPolicySettings thinkspace.ReviewPolicySettings
-	Sink                 EventSink
-	Gatekeeper           Gatekeeper
+	Sink                 gate.EventSink
+	Gatekeeper           gate.Gatekeeper
 	Emitter              telemetry.Emitter
 }
 
@@ -71,7 +74,7 @@ type SubAgentRunner struct {
 	logger          *slog.Logger
 	service         *thinkspace.Service
 	turnExecutor    *TurnExecutor
-	bundleAssembler *BundleAssembler
+	bundleAssembler *bundle.BundleAssembler
 	broadcaster     *topology.Broadcaster
 }
 
@@ -79,14 +82,14 @@ func NewSubAgentRunner(
 	logger *slog.Logger,
 	service *thinkspace.Service,
 	turnExecutor *TurnExecutor,
-	bundleAssembler *BundleAssembler,
+	bundleAssembler *bundle.BundleAssembler,
 	broadcaster *topology.Broadcaster,
 ) *SubAgentRunner {
 	if broadcaster == nil {
 		broadcaster = topology.NewBroadcasterFromService(logger, service)
 	}
 	if bundleAssembler == nil && service != nil {
-		bundleAssembler = NewBundleAssembler(logger, service.Graph(), thinkgraph.NewContextProjecter(), nil, service.WorkspaceRoot())
+		bundleAssembler = bundle.NewBundleAssembler(logger, service.Graph(), thinkgraph.NewContextProjecter(), nil, service.WorkspaceRoot())
 	}
 	return &SubAgentRunner{
 		logger:          logger,
@@ -188,22 +191,22 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		}
 	}()
 
-	var bundle cognition.ThinkBundle
+	var workerBundle cognition.ThinkBundle
 	if req.PrebuiltBundle != nil {
-		bundle = *req.PrebuiltBundle
+		workerBundle = *req.PrebuiltBundle
 	} else {
-		existingFiles, resolveErr := ResolveExistingTargetFiles(ctx, r.logger, sandbox, req.Task.TargetFiles)
+		existingFiles, resolveErr := bundle.ResolveExistingTargetFiles(ctx, r.logger, sandbox, req.Task.TargetFiles)
 		if resolveErr != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: resolveErr}
 		}
 		req.Task.TargetFiles = existingFiles
 
-		workbenchItems, err := ReadFileContexts(ctx, sandbox, existingFiles)
+		workbenchItems, err := bundle.ReadFileContexts(ctx, sandbox, existingFiles)
 		if err != nil {
 			return SubAgentResult{CandidateID: candidateID, Err: err}
 		}
 
-		bundle = r.bundleAssembler.AssembleWorkerBundle(
+		workerBundle = r.bundleAssembler.AssembleWorkerBundle(
 			ctx,
 			req.ChatSession.ProjectID,
 			req.Space,
@@ -215,7 +218,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		if req.Space != nil {
 			roleModel := req.Space.Config().RoleModelSpec(role).Name
 			if patcher := thinkstate.ResolvePatcher(req.Space, roleModel); patcher != nil {
-				bundle.Rules.FormattingConstraints = patcher.SystemInstructions()
+				workerBundle.Rules.FormattingConstraints = patcher.SystemInstructions()
 			}
 		}
 	}
@@ -223,16 +226,16 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	var droppedFiles []string
 	if !req.SkipContextReview && req.WorkerPolicySettings.Active && req.Gatekeeper != nil {
 		gk := req.Gatekeeper
-		if _, alreadyWrapped := gk.(*PolicyGatekeeper); !alreadyWrapped {
-			gk = NewStaticPolicyGatekeeper(r.logger, r.service, req.WorkerReviewPolicy, req.WorkerPolicySettings, gk)
+		if _, alreadyWrapped := gk.(*gate.PolicyGatekeeper); !alreadyWrapped {
+			gk = gate.NewStaticPolicyGatekeeper(r.logger, r.service, req.WorkerReviewPolicy, req.WorkerPolicySettings, gk)
 		}
 		reviewID := uuid.NewV7()
-		turnContext := ProjectTurnContext(req.ChatSession.ProjectID, req.ChatSession.ChatID, reviewID, ContextStageWorker, &bundle, thinkgraph.AttentionFocus{})
+		turnContext := gate.ProjectTurnContext(req.ChatSession.ProjectID, req.ChatSession.ChatID, reviewID, gate.ContextStageWorker, &workerBundle, thinkgraph.AttentionFocus{})
 		previewTitle := fmt.Sprintf("Sub-Agent Context Preview (%s)", req.Task.AgentID)
-		turnContext.PreviewMarkdown = FormatBundlePreviewMarkdown(previewTitle, &bundle)
+		turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &workerBundle)
 
 		var approved bool
-		approved, _, droppedFiles = applyContextGateTracked(gk, turnContext, &bundle)
+		approved, _, droppedFiles = gate.ApplyContextGateTracked(gk, turnContext, &workerBundle)
 		if !approved {
 			return SubAgentResult{CandidateID: candidateID, Err: fmt.Errorf("sub-agent %s execution aborted by user during context review", req.Task.AgentID)}
 		}
@@ -264,7 +267,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	}
 	runCtx := WithRecipeMeta(ctx, existingMeta)
 
-	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, effectiveBase, role, diamond, sandbox, bundle, taskEventID, maxAttempts)
+	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, effectiveBase, role, diamond, sandbox, workerBundle, taskEventID, maxAttempts)
 	if loopErr != nil {
 		return SubAgentResult{CandidateID: candidateID, Err: loopErr}
 	}
@@ -376,7 +379,7 @@ func (r *SubAgentRunner) attemptLoop(
 	role string,
 	diamond *topology.DiamondObserver,
 	sandbox workbench.CandidateSandbox,
-	bundle cognition.ThinkBundle,
+	workerBundle cognition.ThinkBundle,
 	taskEventID uuid.UUID,
 	maxAttempts int,
 ) (bool, bool, string, string, uuid.UUID, error) {
@@ -397,7 +400,7 @@ func (r *SubAgentRunner) attemptLoop(
 	healer := llm.GetHealerForModel(workerSpec.Name)
 	patcher := thinkstate.ResolvePatcher(req.Space, workerSpec.Name)
 
-	bundle.Trajectory.Catalyst.ID = taskEventID
+	workerBundle.Trajectory.Catalyst.ID = taskEventID
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 && req.Task.RetryPrompt != "" {
@@ -416,7 +419,7 @@ func (r *SubAgentRunner) attemptLoop(
 						r.logger.WarnContext(ctx, "failed to execute retry template", "error", execErr)
 					}
 				} else {
-					bundle.Trajectory.Catalyst.Content = buf.String()
+					workerBundle.Trajectory.Catalyst.Content = buf.String()
 
 					retryParent := taskEventID
 					if genNodeID != uuid.Nil() {
@@ -427,7 +430,7 @@ func (r *SubAgentRunner) attemptLoop(
 						return false, false, "", "", uuid.Nil(), appendErr
 					}
 					taskEventID = retryID
-					bundle.Trajectory.Catalyst.ID = retryID
+					workerBundle.Trajectory.Catalyst.ID = retryID
 				}
 			}
 		}
@@ -447,19 +450,19 @@ func (r *SubAgentRunner) attemptLoop(
 			})
 		}
 
-		mux := &streamMultiplexer{sink: req.Sink, streamTextChunks: false}
+		mux := NewStreamMultiplexer(req.Sink, false)
 		taskResponseID := uuid.NewV7()
 
 		baseMeta, _ := recipeMetaFromContext(ctx)
 		baseMeta.CatalystNodeID = taskEventID
 		attemptCtx := WithRecipeMeta(ctx, baseMeta)
 
-		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerSpec, false, req.Space, bundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
+		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerSpec, false, req.Space, workerBundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
 		if err != nil {
 			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
 		}
 
-		lastPayload = mux.buffer.String()
+		lastPayload = mux.Text()
 		trimmedPayload := strings.TrimSpace(lastPayload)
 		if trimmedPayload == "" {
 			finalTrace = "Patch Error: worker model returned empty response"
@@ -504,9 +507,9 @@ func (r *SubAgentRunner) attemptLoop(
 			}
 		}
 
-		adoptedSelections, hasAdditionalPatches, hasAdopt := ParseAdoptFilesEnvelope(healedPayload)
+		adoptedSelections, hasAdditionalPatches, hasAdopt := candidate.ParseAdoptFilesEnvelope(healedPayload)
 		if hasAdopt {
-			if _, adoptErr := ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, r.service, req.ChatSession, effectiveBase, req.SourceCandidates, adoptedSelections); adoptErr != nil {
+			if _, adoptErr := candidate.ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, r.service, req.ChatSession, effectiveBase, req.SourceCandidates, adoptedSelections); adoptErr != nil {
 				finalTrace = fmt.Sprintf("Adopt Files Error: %v", adoptErr)
 				if req.Emitter != nil {
 					req.Emitter.Emit(req.Task.AgentID, telemetry.Event{

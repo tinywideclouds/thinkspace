@@ -4,7 +4,12 @@ import {
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
-import { EscalationFlow, SubmitPromptOptions } from './turns.models';
+import {
+  EscalationFlow,
+  SubmitPromptOptions,
+  parseShortcutEscalationFlow,
+  resolveTargetFlowName,
+} from './turns.models';
 
 export function mapEscalationFlowFromProto(flow: ProtoEscalationFlow): EscalationFlow {
   switch (flow) {
@@ -27,6 +32,13 @@ export function buildSubmitPromptEvent(
   chatId: string,
   options?: SubmitPromptOptions
 ): WSEvent {
+  const resolvedEnum =
+    options?.flowOverride ?? parseShortcutEscalationFlow(options?.targetFlow);
+  const resolvedTargetFlow = resolveTargetFlowName(
+    options?.targetFlow,
+    options?.flowOverride
+  );
+
   return create(WSEventSchema, {
     payload: {
       case: 'submitPrompt',
@@ -34,10 +46,10 @@ export function buildSubmitPromptEvent(
         text,
         spaceId,
         chatId,
-        flowOverride: (options?.flowOverride ??
-          EscalationFlow.UNSPECIFIED) as unknown as ProtoEscalationFlow,
+        flowOverride: resolvedEnum as unknown as ProtoEscalationFlow,
         roleOverride: options?.roleOverride || '',
         additionalContext: options?.additionalContext || '',
+        targetFlow: resolvedTargetFlow,
       },
     },
   });

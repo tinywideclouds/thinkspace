@@ -11,6 +11,8 @@ import {
   CandidateReviewRequest,
   PreviewContext,
   ContextStage,
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
   PhaseGateAction,
   PhaseGateState,
   PlanReviewRequest,
@@ -43,7 +45,9 @@ interface MockTimelineFacade {
   pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
+  pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
+  inspectedGraphId: WritableSignal<string | null>;
 
   isItemDimmed: Mock<(item: ChatItem) => boolean>;
   isItemCollapsed: Mock<(item: ChatItem) => boolean>;
@@ -51,6 +55,7 @@ interface MockTimelineFacade {
   toggleSelectedTag: Mock<(tag: string) => void>;
   toggleTurnSelection: Mock<(id: string) => void>;
   inspectFlow: Mock<(flowId: string) => void>;
+  viewGraph: Mock<(flowId: string) => void>;
   copyFullContextPreview: Mock<(previewId: string) => void>;
   toggleDebugMode: Mock<() => void>;
   toggleEditMode: Mock<() => void>;
@@ -61,6 +66,7 @@ interface MockConnectionService {
   loadHistoryPage: Mock<() => void>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   selectStrategy: Mock<(decision: unknown) => void>;
+  submitEpicFinalResolution: Mock<(action: EpicFinalAction) => void>;
   submitReview: Mock<
     (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
   >;
@@ -91,6 +97,7 @@ describe('LinearFeedComponent', () => {
             type: 'prompt',
             content: 'test',
             timestamp: Temporal.Now.instant(),
+            tombstoned: false,
           } as ChatItem,
           blocks: [],
           tags: [],
@@ -112,7 +119,9 @@ describe('LinearFeedComponent', () => {
       pendingTransition: signal(null),
       pendingPhaseGate: signal(null),
       pendingPlanReview: signal(null),
+      pendingEpicFinalResolution: signal(null),
       inspectedFlow: signal(null),
+      inspectedGraphId: signal(null),
 
       isItemDimmed: vi.fn(() => false),
       isItemCollapsed: vi.fn(() => false),
@@ -120,6 +129,7 @@ describe('LinearFeedComponent', () => {
       toggleSelectedTag: vi.fn(),
       toggleTurnSelection: vi.fn(),
       inspectFlow: vi.fn(),
+      viewGraph: vi.fn(),
       copyFullContextPreview: vi.fn(),
       toggleDebugMode: vi.fn(),
       toggleEditMode: vi.fn(),
@@ -130,6 +140,7 @@ describe('LinearFeedComponent', () => {
       loadHistoryPage: vi.fn(),
       submitContextApproval: vi.fn(),
       selectStrategy: vi.fn(),
+      submitEpicFinalResolution: vi.fn(),
       submitReview: vi.fn(),
       submitPhaseGateDecision: vi.fn(),
       setPhaseGatePaused: vi.fn(),
@@ -170,6 +181,7 @@ describe('LinearFeedComponent', () => {
           type: 'prompt',
           content: 'Explain streaming',
           timestamp: Temporal.Now.instant(),
+          tombstoned: false,
         } as ChatItem,
         blocks: [],
         tags: [],
@@ -187,7 +199,7 @@ describe('LinearFeedComponent', () => {
     expect(scrollToTopSpy).not.toHaveBeenCalled();
   });
 
-  it('should not render the shell-scoped context inspector inside the linear feed', async () => {
+  it('should not render shell-scoped context or flow inspector modals inside the linear feed', async () => {
     mockFacade.pendingContextReview.set({
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -198,12 +210,25 @@ describe('LinearFeedComponent', () => {
       fileContexts: [],
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     });
+    mockFacade.inspectedFlow.set({
+      id: 'flow-ev-1',
+      type: 'flow_execution',
+      flowId: 'flow-1',
+      taskId: 'chat-1',
+      task: 'Task',
+      status: 'COMPLETED',
+      error: '',
+      content: 'Done',
+      agents: [],
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+    });
 
     fixture.detectChanges();
     await fixture.whenStable();
 
-    const inspector = fixture.nativeElement.querySelector('llm-context-inspector');
-    expect(inspector).toBeNull();
+    expect(fixture.nativeElement.querySelector('llm-context-inspector')).toBeNull();
+    expect(fixture.nativeElement.querySelector('llm-flow-inspector')).toBeNull();
   });
 
   it('should display simple back-to-bottom arrow when in manual scroll state but no new messages exist', async () => {
@@ -239,6 +264,7 @@ describe('LinearFeedComponent', () => {
           type: 'prompt',
           content: 'test',
           timestamp: Temporal.Now.instant(),
+          tombstoned: false,
         } as ChatItem,
         blocks: [
           {
@@ -246,6 +272,7 @@ describe('LinearFeedComponent', () => {
             type: 'model',
             content: 'new message',
             timestamp: Temporal.Now.instant(),
+            tombstoned: false,
           } as ChatItem,
         ],
         tags: [],
@@ -312,9 +339,8 @@ describe('LinearFeedComponent', () => {
     expect(promptEl).toBeTruthy();
     expect(promptEl.textContent).toContain('candidate/cand-w1');
 
-    const mergeBtn = Array.from(promptEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Merge Selected')
-    ) as HTMLButtonElement;
+    const buttons = Array.from(promptEl.querySelectorAll('button')) as HTMLButtonElement[];
+    const mergeBtn = buttons.find((b) => b.textContent?.includes('Merge Selected'));
     mergeBtn?.click();
 
     expect(mockConnection.submitReview).toHaveBeenCalledWith({
@@ -352,5 +378,32 @@ describe('LinearFeedComponent', () => {
 
     buttons.find((b) => b.textContent?.includes('Resume Timer'))?.click();
     expect(mockConnection.setPhaseGatePaused).toHaveBeenCalledWith(false);
+  });
+
+  it('should render inline Epic Final Resolution card when pendingEpicFinalResolution is active and forward resolution actions', async () => {
+    mockFacade.pendingEpicFinalResolution.set({
+      epicFlowId: 'epic-99',
+      goal: 'Modularize session layer',
+      branchName: 'candidate/epic-99-final',
+      completedPackages: 4,
+      totalPackages: 4,
+      summary: 'All 4 packages verified on candidate/epic-99-final.',
+      canChallenge: true,
+    });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(fixture.nativeElement.textContent).toContain('Epic Ready for Final Resolution');
+    expect(fixture.nativeElement.textContent).toContain('candidate/epic-99-final');
+
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    const auditBtn = buttons.find((b) => b.textContent?.includes('Adversarial Audit'));
+    expect(auditBtn).toBeTruthy();
+    auditBtn!.click();
+
+    expect(mockConnection.submitEpicFinalResolution).toHaveBeenCalledWith('adversarial_audit');
   });
 });

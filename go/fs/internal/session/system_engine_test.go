@@ -17,8 +17,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -58,7 +58,7 @@ func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map
 }
 func (s *seMockThinkSpace) Patcher() workbench.Patcher                             { return nil }
 func (s *seMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *seMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *seMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
 	return nil
 }
 
@@ -70,12 +70,12 @@ func (ui *seMockUI) OnTextChunk(chunk thinkspace.NodeChunk) {
 	ui.textChunks = append(ui.textChunks, chunk.Text)
 }
 func (ui *seMockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
-func (ui *seMockUI) ReviewContext(turnContext turn.TurnContext) turn.ContextApprovalDecision {
-	return turn.ContextApprovalDecision{Approved: true}
+func (ui *seMockUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
+	return gate.ContextApprovalDecision{Approved: true}
 }
 func (u *seMockUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyRefine, true }
-func (u *seMockUI) ReviewCandidateRoster(prompt string, options []turn.CandidateReviewOption) turn.CandidateReviewSelection {
-	return turn.CandidateReviewSelection{Accepted: false}
+func (u *seMockUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
+	return gate.CandidateReviewSelection{Accepted: false}
 }
 func (ui *seMockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
 func (ui *seMockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }

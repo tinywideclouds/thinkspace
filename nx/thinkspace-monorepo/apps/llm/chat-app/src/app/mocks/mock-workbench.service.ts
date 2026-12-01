@@ -42,7 +42,10 @@ function splitNormalizedLines(content: string): string[] {
   return lines;
 }
 
-function computeBlocksFromSnapshots(oldContent: string | undefined, newContent: string): ChangeBlock[] {
+function computeBlocksFromSnapshots(
+  oldContent: string | undefined,
+  newContent: string
+): ChangeBlock[] {
   const newLines = splitNormalizedLines(newContent);
   if (oldContent === undefined) {
     return newLines.length > 0
@@ -107,6 +110,7 @@ export class MockWorkbenchService {
   public branches = signal<string[]>(['main', 'feature/auth']);
   public baseRef = signal<string>('main');
   public selectedRef = signal<string>('');
+  public selectedFileBaseRef = signal<string | null>(null);
   public previewCandidateId = signal<string | null>(null);
 
   public currentDirectory = signal<string>('');
@@ -145,6 +149,7 @@ export class MockWorkbenchService {
   public reset(): void {
     this.baseRef.set('main');
     this.selectedRef.set('');
+    this.selectedFileBaseRef.set(null);
     this.previewCandidateId.set(null);
     this.currentDirectory.set('');
     this.entries.set([]);
@@ -161,6 +166,7 @@ export class MockWorkbenchService {
   public setBranch(branch: string): void {
     this.activeBranch.set(branch);
     this.baseRef.set(branch);
+    this.selectedFileBaseRef.set(null);
     if (!this.branches().includes(branch)) {
       this.branches.update((list) => [...list, branch]);
     }
@@ -285,7 +291,7 @@ export class MockWorkbenchService {
       for (const [key, newContent] of Object.entries(allFiles)) {
         if (!key.startsWith(prefix)) continue;
         const filePath = key.slice(prefix.length);
-        const oldContent = allFiles[`${branch}:${filePath}`];
+        const oldContent = allFiles[`${branch}:${filePath}`] ?? allFiles[`main:${filePath}`];
         const blocks = computeBlocksFromSnapshots(oldContent, newContent);
         records.push(
           createFileChangeRecord({
@@ -458,15 +464,21 @@ export class MockWorkbenchService {
     return this.entries();
   }
 
-  public async selectFile(path: string, ref?: string): Promise<string> {
+  public async selectFile(
+    path: string,
+    ref?: string,
+    baseBranch?: string
+  ): Promise<string> {
     const targetRef = ref ?? this.effectiveRef();
+    const normalizedBase = baseBranch?.trim() || null;
     this.selectedRef.set(targetRef);
+    this.selectedFileBaseRef.set(normalizedBase);
     this.selectedFilePath.set(path);
     this.fileError.set(null);
     this.isLoadingFile.set(true);
 
     try {
-      const preview = await this.inspectFile(path, targetRef);
+      const preview = await this.inspectFile(path, targetRef, normalizedBase ?? undefined);
       if (this.selectedFilePath() === path) {
         this.filePreview.set(preview);
         this.fileContent.set(preview.content);
@@ -484,9 +496,13 @@ export class MockWorkbenchService {
     }
   }
 
-  public async inspectCandidateFile(candidateId: string, path: string): Promise<string> {
+  public async inspectCandidateFile(
+    candidateId: string,
+    path: string,
+    baseBranch?: string
+  ): Promise<string> {
     this.selectedRef.set(candidateId);
-    return this.selectFile(path, candidateId);
+    return this.selectFile(path, candidateId, baseBranch);
   }
 
   public async inspectFile(
@@ -510,10 +526,11 @@ export class MockWorkbenchService {
     const normRef = normalizeCandidateId(strippedRef) || strippedRef || branch;
 
     const content = isParentLookup
-      ? (files[`${branch}:${path}`] ?? files[path])
+      ? (files[`${branch}:${path}`] ?? files[`main:${path}`] ?? files[path])
       : (files[ref] ??
         files[`${normRef}:${path}`] ??
         files[`${branch}:${path}`] ??
+        files[`main:${path}`] ??
         files[normRef] ??
         files[path]);
 
@@ -547,8 +564,12 @@ export class MockWorkbenchService {
     return preview;
   }
 
-  public async getFileContent(path: string, ref: string): Promise<string> {
-    const preview = await this.inspectFile(path, ref);
+  public async getFileContent(
+    path: string,
+    ref: string,
+    baseBranch?: string
+  ): Promise<string> {
+    const preview = await this.inspectFile(path, ref, baseBranch);
     return preview.content;
   }
 }

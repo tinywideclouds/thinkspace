@@ -1,0 +1,53 @@
+package steps
+
+import (
+	"context"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+)
+
+// DigestCommitter persists a manual context digest produced during a CognitionStep.
+type DigestCommitter interface {
+	CommitDigest(
+		ctx context.Context,
+		address *thinkgraph.ChatAddress,
+		topicName string,
+		tags []string,
+		isSticky bool,
+		instruction string,
+		contextData string,
+		thinkBundle *cognition.ThinkBundle,
+	) error
+}
+
+// DigestionTrigger evaluates working memory growth after a manager turn and schedules background digestion.
+type DigestionTrigger interface {
+	EvaluateAndTrigger(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig)
+}
+
+// SessionState exposes minimal read/eviction hooks on an active session without coupling steps to ChatSession.
+type SessionState interface {
+	ActiveThinkState() string
+	DigestionHorizon() uuid.UUID
+	ActiveBranch() string
+	AllowGuidedEpic() bool
+	AllowAgenticEpic() bool
+	WrapPolicyGatekeeper(gatekeeper gate.Gatekeeper) gate.Gatekeeper
+	EvictSubGraph(branch string)
+}
+
+// RunnerFactory constructs a FlowRunner scoped to a child flow subgraph.
+type RunnerFactory func(
+	parentAddress *thinkgraph.ChatAddress,
+	flowAddress *thinkgraph.ChatAddress,
+	tracker *candidate.CandidateTracker,
+	diamond *topology.DiamondObserver,
+) *flows.FlowRunner

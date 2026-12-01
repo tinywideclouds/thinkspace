@@ -2,11 +2,16 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
-import { FlowStore } from './flow.store';
+import {
+  FlowStore,
+  buildPlannedFlowStageNodes,
+  extractWorkPackageFileChanges,
+} from './flow.store';
 import { GraphStore } from './graph.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { WorkbenchService } from './workbench.service';
-import { ChatItem } from './chat.models';
+import { ChatItem, FlowExecutionChatItem } from './chat.models';
+import { ContextStage } from '@org/llm-core-facade';
 import { describe, beforeEach, afterEach, it, expect } from 'vitest';
 
 describe('FlowStore', () => {
@@ -42,7 +47,7 @@ describe('FlowStore', () => {
     httpMock.verify();
   });
 
-  it('should process telemetry events and update flow and agent states across channels', () => {
+  it('should process telemetry events immutably, track retry attempts and completedCount, and auto-vivify Epic wave flows', () => {
     store.processTelemetry({
       type: 'telemetry_event',
       channel: 'manager',
@@ -78,10 +83,9 @@ describe('FlowStore', () => {
       },
     });
 
-    expect(store.flowStates().get('f1')?.agents.has('agent-1')).toBe(true);
-    expect(store.flowStates().get('f1')?.agents.get('agent-1')?.status).toBe(
-      'Executing instructions...'
-    );
+    const firstAgentSnapshot = store.flowStates().get('f1')?.agents.get('agent-1');
+    expect(firstAgentSnapshot?.status).toBe('Executing instructions...');
+    expect(firstAgentSnapshot?.attempt).toBe(1);
 
     store.processTelemetry({
       type: 'telemetry_event',
@@ -97,33 +101,48 @@ describe('FlowStore', () => {
         agentId: 'agent-1',
         agentIndex: 1,
         instruction: '',
-        attempt: 1,
+        attempt: 2,
         trace: '',
         candidateId: 'cand-1',
         passed: true,
       },
     });
 
-    const agentState = store.flowStates().get('f1')?.agents.get('agent-1');
-    expect(agentState?.status).toBe('completed');
-    expect(agentState?.passed).toBe(true);
+    const completedAgentSnapshot = store.flowStates().get('f1')?.agents.get('agent-1');
+    expect(completedAgentSnapshot).not.toBe(firstAgentSnapshot);
+    expect(completedAgentSnapshot?.status).toBe('completed');
+    expect(completedAgentSnapshot?.attempt).toBe(2);
+    expect(completedAgentSnapshot?.passed).toBe(true);
+    expect(store.flowStates().get('f1')?.completedCount).toBe(1);
 
+    // Agent telemetry arriving for an Epic subgraph without a prior flow_start is still recorded
     store.processTelemetry({
       type: 'telemetry_event',
-      channel: 'manager',
+      channel: 'wp-1',
       id: '4',
-      eventType: 'flow_complete',
+      eventType: 'flow_status',
       timestamp: Temporal.Now.instant(),
-      message: '',
+      message: 'Running tests and verification...',
       summary: '',
-      payload: { type: 'flow', flowId: 'f1', taskId: 't1', agentCount: 1 },
+      payload: {
+        type: 'agent',
+        flowId: 'epic-55',
+        agentId: 'wp-1',
+        agentIndex: 1,
+        instruction: 'Write interfaces',
+        attempt: 1,
+        trace: '',
+        candidateId: '',
+        passed: false,
+      },
     });
-
-    expect(store.flowStates().get('f1')?.status).toBe('completed');
+    expect(store.flowStates().get('epic-55')?.agents.get('wp-1')?.status).toBe(
+      'Running tests and verification...'
+    );
   });
 
   it('should project lean pointer manifests first and reactively upgrade blocks once WorkbenchService materializes the diff', async () => {
-    const coord = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-abc' };
+    const coordinate = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-abc' };
     const outcomeItem: ChatItem = {
       id: 'out-1',
       type: 'candidate_resolution',
@@ -143,10 +162,9 @@ describe('FlowStore', () => {
     };
 
     graphStore.upsert([outcomeItem]);
-    graphStore.resetProjection(coord, ['out-1']);
+    graphStore.resetProjection(coordinate, ['out-1']);
     store.inspectedGraphId.set('flow-abc');
 
-    // Before lazy diff fetch: pointer manifest renders immediately with empty blocks and hydrated=false
     expect(store.inspectedFileChanges()).toEqual([
       {
         path: 'src/auth.go',
@@ -168,14 +186,13 @@ describe('FlowStore', () => {
       },
     ]);
 
-    // Trigger lazy diff materialization via WorkbenchService
     const diffPromise = workbench.materializeCandidateDiff('cand-1', 'main');
-    const req = httpMock.expectOne(
-      (r) =>
-        r.url === '/api/spaces/golang/workbench/diff' &&
-        r.params.get('candidate_id') === 'cand-1'
+    const request = httpMock.expectOne(
+      (req) =>
+        req.url === '/api/spaces/golang/workbench/diff' &&
+        req.params.get('candidate_id') === 'cand-1'
     );
-    req.flush({
+    request.flush({
       candidate_id: 'cand-1',
       base_branch: 'main',
       diff: [
@@ -190,7 +207,6 @@ describe('FlowStore', () => {
     });
     await diffPromise;
 
-    // Signal automatically upgrades to hydrated=true with parsed ChangeBlocks
     const hydratedChanges = store.inspectedFileChanges();
     expect(hydratedChanges).toHaveLength(1);
     expect(hydratedChanges[0].hydrated).toBe(true);
@@ -209,6 +225,107 @@ describe('FlowStore', () => {
     store.clearSession();
     expect(store.inspectedSubGraphItems()).toEqual([]);
     expect(store.inspectedFileChanges()).toEqual([]);
+  });
+
+  it('should support Epic subgraph drill-down navigation, work-package file scoping, and pre-flight stage nodes', () => {
+    const epicFlowItem: FlowExecutionChatItem = {
+      id: 'epic-node-1',
+      type: 'flow_execution',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      content: 'Running Epic',
+      flowId: 'epic-1',
+      taskId: 'chat-1',
+      task: 'Build Epic',
+      status: 'RUNNING',
+      error: '',
+      agents: [],
+    };
+
+    store.inspectFlow(epicFlowItem);
+    expect(store.inspectedGraphId()).toBe('epic-1');
+    expect(store.inspectedParentGraphId()).toBeNull();
+
+    store.drillIntoSubGraph('flow-child-wp-2');
+    expect(store.inspectedGraphId()).toBe('flow-child-wp-2');
+    expect(store.inspectedParentGraphId()).toBe('epic-1');
+
+    store.returnToParentGraph();
+    expect(store.inspectedGraphId()).toBe('epic-1');
+    expect(store.inspectedParentGraphId()).toBeNull();
+
+    const pkgChanges = extractWorkPackageFileChanges(
+      {
+        id: 'wp-auth',
+        title: 'Auth',
+        instruction: 'Add auth',
+        dependsOn: [],
+        targetFiles: ['src/auth.go'],
+        agentCount: 1,
+        requireGate: false,
+        status: 'completed',
+        candidateId: 'cand-wp-auth',
+        attempt: 1,
+      },
+      [
+        {
+          id: 'res-auth',
+          type: 'candidate_resolution',
+          timestamp: Temporal.Now.instant(),
+          tombstoned: false,
+          content: 'Verified',
+          candidateId: 'cand-wp-auth',
+          accepted: false,
+          reason: '',
+          files: [{ path: 'src/auth.go', status: 'added', additions: 10, deletions: 0 }],
+        },
+        {
+          id: 'res-other',
+          type: 'candidate_resolution',
+          timestamp: Temporal.Now.instant(),
+          tombstoned: false,
+          content: 'Verified',
+          candidateId: 'cand-wp-other',
+          accepted: false,
+          reason: '',
+          files: [{ path: 'src/other.go', status: 'added', additions: 4, deletions: 0 }],
+        },
+      ]
+    );
+    expect(pkgChanges).toHaveLength(1);
+    expect(pkgChanges[0].path).toBe('src/auth.go');
+
+    const plannedNodes = buildPlannedFlowStageNodes(
+      {
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        stage: ContextStage.WORKER,
+        managerSystemPrompt: 'Rules',
+        longTermMemory: [],
+        recentHistory: ['[agent-1] Approach A'],
+        fileContexts: [{ path: 'src/a.go', level: 'injected', tokenCount: 80 }],
+        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+      },
+      {
+        fanInPreset: 'refine',
+        autoAccept: true,
+        challengePreset: 'auto',
+        challengeRetention: 'ephemeral',
+        retainedFilePaths: ['src/a.go'],
+        branchInstructions: {
+          'agent-1': 'Approach A',
+          'agent-2': 'Approach B',
+        },
+      }
+    );
+    expect(plannedNodes.map((node) => node.kind)).toEqual([
+      'branch',
+      'branch',
+      'fan_in',
+      'synthesis',
+      'adversarial_audit',
+      'merge',
+    ]);
   });
 
   it('should clear logs when resetTurn is called and retainLogs is false', () => {

@@ -17,6 +17,12 @@ import {
 
 export type ContextInspectionMode = 'sent' | 'now' | 'compare';
 
+export interface ContextApprovalEvent {
+  retainedFilePaths: string[];
+  retainedHistoryIndices: number[];
+  branchInstructions?: Record<string, string>;
+}
+
 export interface ContextRecipeTrajectoryEventView {
   id?: string;
   role: string;
@@ -140,10 +146,7 @@ export class ContextInspectorComponent {
   public showCloseButton = input<boolean>(false);
   public compact = input<boolean>(false);
 
-  public approve = output<{
-    retainedFilePaths: string[];
-    retainedHistoryIndices: number[];
-  }>();
+  public approve = output<ContextApprovalEvent>();
   public reviewCancelled = output<void>();
   public copyFull = output<string>();
   public modeChange = output<ContextInspectionMode>();
@@ -152,6 +155,8 @@ export class ContextInspectorComponent {
 
   public activeMode = signal<ContextInspectionMode>('compare');
   public copiedMarkdown = signal<boolean>(false);
+  public editedTaskInstructions = signal<Record<string, string>>({});
+  public editingTaskAgentIds = signal<Set<string>>(new Set());
 
   private copyTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -159,38 +164,45 @@ export class ContextInspectorComponent {
     effect(() => {
       this.activeMode.set(this.preferredMode());
     });
+
+    effect(() => {
+      this.context();
+      this.editedTaskInstructions.set({});
+      this.editingTaskAgentIds.set(new Set());
+    });
   }
 
   public isInspectionMode = computed<boolean>(() => this.inspection() !== null);
 
   public isWorkerStage = computed<boolean>(() => {
-    const insp = this.inspection();
-    if (insp) {
+    const recipeInspection = this.inspection();
+    if (recipeInspection) {
       return (
-        insp.recipe.role === 'worker' ||
-        insp.recipe.role === 'synthesis' ||
-        insp.recipe.role === 'synthesis_review'
+        recipeInspection.recipe.role === 'worker' ||
+        recipeInspection.recipe.role === 'synthesis' ||
+        recipeInspection.recipe.role === 'challenger' ||
+        recipeInspection.recipe.role === 'synthesis_review'
       );
     }
     return this.context()?.stage === ContextStage.WORKER;
   });
 
   public activeBundle = computed<CompiledContextBundleView | null>(() => {
-    const insp = this.inspection();
-    if (!insp) return null;
-    if (this.activeMode() === 'now' && insp.asNow) {
-      return insp.asNow;
+    const recipeInspection = this.inspection();
+    if (!recipeInspection) return null;
+    if (this.activeMode() === 'now' && recipeInspection.asNow) {
+      return recipeInspection.asNow;
     }
-    return insp.asSent;
+    return recipeInspection.asSent;
   });
 
   public activeFocusView = computed<AttentionFocus>(() => {
-    const insp = this.inspection();
-    if (insp) {
+    const recipeInspection = this.inspection();
+    if (recipeInspection) {
       return {
-        primaryFocus: insp.recipe.primaryFocus || [],
-        relatedContext: insp.recipe.relatedContext || [],
-        dormantLenses: insp.recipe.dormantLenses || [],
+        primaryFocus: recipeInspection.recipe.primaryFocus || [],
+        relatedContext: recipeInspection.recipe.relatedContext || [],
+        dormantLenses: recipeInspection.recipe.dormantLenses || [],
       };
     }
     return (
@@ -257,6 +269,38 @@ export class ContextInspectorComponent {
     });
   });
 
+  public isEditingWorkerTask(agentId: string): boolean {
+    return this.editingTaskAgentIds().has(agentId);
+  }
+
+  public toggleEditWorkerTask(agentId: string): void {
+    this.editingTaskAgentIds.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(agentId)) {
+        next.delete(agentId);
+      } else {
+        next.add(agentId);
+      }
+      return next;
+    });
+  }
+
+  public effectiveTaskInstruction(task: SubAgentTaskPreview): string {
+    const edits = this.editedTaskInstructions();
+    if (Object.prototype.hasOwnProperty.call(edits, task.agentId)) {
+      return edits[task.agentId];
+    }
+    return task.instruction;
+  }
+
+  public onWorkerTaskInput(agentId: string, event: Event): void {
+    const value = (event.target as HTMLTextAreaElement).value;
+    this.editedTaskInstructions.update((prev) => ({
+      ...prev,
+      [agentId]: value,
+    }));
+  }
+
   public historyEntries = computed<HistoryEntry[]>(() => {
     if (this.isWorkerStage()) {
       return [];
@@ -300,14 +344,14 @@ export class ContextInspectorComponent {
   public injectedFiles = computed<FileContextMetaData[]>(() => {
     const bundle = this.activeBundle();
     if (bundle) {
-      return (bundle.workbench || []).map((w) => ({
-        path: w.path,
+      return (bundle.workbench || []).map((workbenchItem) => ({
+        path: workbenchItem.path,
         level: 'injected',
-        tokenCount: w.tokenCount,
+        tokenCount: workbenchItem.tokenCount,
       }));
     }
     const files = this.context()?.fileContexts || [];
-    return files.filter((f) => f.level === 'injected');
+    return files.filter((fileItem) => fileItem.level === 'injected');
   });
 
   public mapbookFiles = computed<FileContextMetaData[]>(() => {
@@ -320,11 +364,13 @@ export class ContextInspectorComponent {
       }));
     }
     const files = this.context()?.fileContexts || [];
-    return files.filter((f) => f.level === 'skeleton' || f.level === 'structural');
+    return files.filter(
+      (fileItem) => fileItem.level === 'skeleton' || fileItem.level === 'structural'
+    );
   });
 
   public retainedFiles = linkedSignal<Set<string>>(() => {
-    return new Set(this.injectedFiles().map((f) => f.path));
+    return new Set(this.injectedFiles().map((fileItem) => fileItem.path));
   });
 
   public retainedHistory = linkedSignal<Set<number>>(() => {
@@ -332,12 +378,12 @@ export class ContextInspectorComponent {
   });
 
   public totalFileTokens = computed(() => {
-    const insp = this.inspection();
-    if (insp) {
+    const recipeInspection = this.inspection();
+    if (recipeInspection) {
       const summary =
-        this.activeMode() === 'now' && insp.asNow
-          ? this.computeBundleTokens(insp.asNow)
-          : insp.recipe.tokenSummary.totalTokens;
+        this.activeMode() === 'now' && recipeInspection.asNow
+          ? this.computeBundleTokens(recipeInspection.asNow)
+          : recipeInspection.recipe.tokenSummary.totalTokens;
       return summary;
     }
     const retained = this.retainedFiles();
@@ -346,13 +392,18 @@ export class ContextInspectorComponent {
     }, 0);
   });
 
-  private computeBundleTokens(b: CompiledContextBundleView): number {
-    const est = (s: string) => (s ? Math.max(1, Math.floor(s.length / 4)) : 0);
-    let total = est(b.persona) + est(b.formattingConstraints) + est(b.catalyst?.content || '');
-    for (const l of b.mapbookLayers || []) total += est(l.content);
-    for (const m of b.longTermMemory || []) total += est(m);
-    for (const w of b.workingMemory || []) total += est(w.content);
-    for (const f of b.workbench || []) total += f.tokenCount > 0 ? f.tokenCount : est(f.content);
+  private computeBundleTokens(bundle: CompiledContextBundleView): number {
+    const est = (text: string) => (text ? Math.max(1, Math.floor(text.length / 4)) : 0);
+    let total =
+      est(bundle.persona) +
+      est(bundle.formattingConstraints) +
+      est(bundle.catalyst?.content || '');
+    for (const layer of bundle.mapbookLayers || []) total += est(layer.content);
+    for (const mem of bundle.longTermMemory || []) total += est(mem);
+    for (const wm of bundle.workingMemory || []) total += est(wm.content);
+    for (const fileItem of bundle.workbench || []) {
+      total += fileItem.tokenCount > 0 ? fileItem.tokenCount : est(fileItem.content);
+    }
     return total;
   }
 
@@ -385,10 +436,25 @@ export class ContextInspectorComponent {
     const allHistory = this.context()?.recentHistory || [];
 
     if (this.isWorkerStage()) {
-      this.approve.emit({
+      const edits = this.editedTaskInstructions();
+      const modifiedInstructions: Record<string, string> = {};
+      for (const task of this.workerTasks()) {
+        if (Object.prototype.hasOwnProperty.call(edits, task.agentId)) {
+          const trimmed = edits[task.agentId].trim();
+          if (trimmed && trimmed !== task.instruction.trim()) {
+            modifiedInstructions[task.agentId] = trimmed;
+          }
+        }
+      }
+
+      const payload: ContextApprovalEvent = {
         retainedFilePaths: Array.from(this.retainedFiles()),
         retainedHistoryIndices: allHistory.map((_, index) => index),
-      });
+      };
+      if (Object.keys(modifiedInstructions).length > 0) {
+        payload.branchInstructions = modifiedInstructions;
+      }
+      this.approve.emit(payload);
       return;
     }
 
@@ -406,17 +472,19 @@ export class ContextInspectorComponent {
   }
 
   public async onCopyAction(): Promise<void> {
-    const insp = this.inspection();
-    if (!insp) {
+    const recipeInspection = this.inspection();
+    if (!recipeInspection) {
       this.copyFull.emit(this.context()?.previewId || '');
       return;
     }
 
     const targetBundle =
-      this.activeMode() === 'now' && insp.asNow ? insp.asNow : insp.asSent;
+      this.activeMode() === 'now' && recipeInspection.asNow
+        ? recipeInspection.asNow
+        : recipeInspection.asSent;
     const formatted = [
       `# Context Bundle (${this.activeMode().toUpperCase()})`,
-      `Role: ${insp.recipe.role} | ThinkState: ${insp.recipe.thinkState} | Model: ${insp.recipe.model}`,
+      `Role: ${recipeInspection.recipe.role} | ThinkState: ${recipeInspection.recipe.thinkState} | Model: ${recipeInspection.recipe.model}`,
       '',
       '## System Rules',
       targetBundle.persona,
@@ -438,6 +506,6 @@ export class ContextInspectorComponent {
         // Fallback when clipboard permission is unavailable
       }
     }
-    this.copyFull.emit(insp.recipe.id);
+    this.copyFull.emit(recipeInspection.recipe.id);
   }
 }

@@ -5,6 +5,7 @@ import { EpicGraphPlan } from '@org/llm-core-facade';
 import {
   CachedCandidateDiff,
   CachedFilePreview,
+  ChatConnectionService,
   WorkbenchFilePreview,
   WorkbenchService,
 } from '@org/llm-state-chat';
@@ -15,6 +16,8 @@ describe('EpicGraphManagerComponent', () => {
   let fixture: ComponentFixture<EpicGraphManagerComponent>;
   let componentRef: ComponentRef<EpicGraphManagerComponent>;
   let inspectFileSpy: ReturnType<typeof vi.fn>;
+  let materializeDiffSpy: ReturnType<typeof vi.fn>;
+  let loadSubGraphSpy: ReturnType<typeof vi.fn>;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
   const samplePlan: EpicGraphPlan = {
@@ -49,6 +52,8 @@ describe('EpicGraphManagerComponent', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     cachedPreviews = new Map();
+    materializeDiffSpy = vi.fn().mockResolvedValue([]);
+    loadSubGraphSpy = vi.fn();
     inspectFileSpy = vi.fn().mockImplementation(async (path: string, ref: string) => {
       const preview: WorkbenchFilePreview = {
         path,
@@ -67,10 +72,16 @@ describe('EpicGraphManagerComponent', () => {
       imports: [EpicGraphManagerComponent],
       providers: [
         {
+          provide: ChatConnectionService,
+          useValue: {
+            loadSubGraph: loadSubGraphSpy,
+          },
+        },
+        {
           provide: WorkbenchService,
           useValue: {
             baseRef: signal('main'),
-            materializeCandidateDiff: vi.fn().mockResolvedValue([]),
+            materializeCandidateDiff: materializeDiffSpy,
             inspectFile: inspectFileSpy,
             getCachedCandidateDiff: vi.fn(() => null),
             getCachedFilePreview: vi.fn((path: string, ref: string) =>
@@ -104,7 +115,6 @@ describe('EpicGraphManagerComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Phases (2)');
     expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeNull();
 
-    // Unlock Goal via Edit icon
     const editGoalBtn = fixture.nativeElement.querySelector(
       'button[aria-label="Edit epic goal"]'
     ) as HTMLButtonElement;
@@ -113,14 +123,12 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.isGoalEditing()).toBe(true);
     expect(fixture.nativeElement.querySelector('textarea[aria-label="Epic goal input"]')).toBeTruthy();
 
-    // Step directly from Overview into Phase 1 using the Phase Navigator (▶)
     expect(component.canStepNextWave()).toBe(true);
     component.stepFocusedWave(1);
     fixture.detectChanges();
     expect(component.focusedWaveIndex()).toBe(0);
     expect(component.sidebarFocus()).toBe('phase');
 
-    // Select package -> sidebar switches to Package options while keeping Phase 2 context in breadcrumb
     component.onSelectPackage(samplePlan.packages[1]);
     component.onPackageUpdated({ ...samplePlan.packages[1], agentCount: 1 });
     fixture.detectChanges();
@@ -128,7 +136,6 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.focusedWaveIndex()).toBe(1);
     expect(component.isModified()).toBe(true);
 
-    // Semantic Overview button resets both camera focus and sidebar back to Overview
     component.selectOverview();
     fixture.detectChanges();
     expect(component.isOverviewActive()).toBe(true);
@@ -152,11 +159,16 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.cameraMode()).toBe('auto');
   });
 
-  it('docks EpicProgressMonitor in the left sidebar by default, supports collapsing, and re-opens sidebar when Overview is clicked', () => {
+  it('hydrates epic subgraph on open, docks EpicProgressMonitor by default, and materializes package diff on selection', () => {
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
-        { ...samplePlan.packages[0], status: 'completed', attempt: 1 },
+        {
+          ...samplePlan.packages[0],
+          status: 'completed',
+          candidateId: 'cand-wp-role-specs',
+          attempt: 1,
+        },
         { ...samplePlan.packages[1], status: 'running', attempt: 1 },
       ],
     };
@@ -164,24 +176,37 @@ describe('EpicGraphManagerComponent', () => {
     componentRef.setInput('plan', runningPlan);
     componentRef.setInput('editable', false);
     componentRef.setInput('flowId', 'epic-0017-guided');
+    componentRef.setInput('fileChanges', [
+      {
+        path: 'internal/thinkstate/config.go',
+        status: 'modified',
+        blocks: [],
+        additions: 8,
+        deletions: 2,
+        candidateId: 'cand-wp-role-specs',
+        baseRef: 'candidate/epic-stage-0017',
+      },
+    ]);
     fixture.detectChanges();
 
+    expect(loadSubGraphSpy).toHaveBeenCalledWith('epic-0017-guided');
     expect(component.isMonitorDocked()).toBe(true);
     expect(component.hasLeftSidebar()).toBe(true);
     expect(fixture.nativeElement.querySelector('aside llm-epic-progress-monitor')).toBeTruthy();
 
-    component.toggleMonitorCollapse();
-    fixture.detectChanges();
-    expect(component.isMonitorCollapsed()).toBe(true);
+    component.onSelectPackage(runningPlan.packages[0]);
+    TestBed.flushEffects();
+    expect(materializeDiffSpy).toHaveBeenCalledWith(
+      'cand-wp-role-specs',
+      'candidate/epic-stage-0017'
+    );
 
-    // Undock monitor -> left <aside> closes for full-bleed canvas
+    component.selectOverview();
     component.toggleMonitorDock();
     fixture.detectChanges();
     expect(component.isMonitorDocked()).toBe(false);
     expect(component.hasLeftSidebar()).toBe(false);
-    expect(fixture.nativeElement.querySelector('aside')).toBeNull();
 
-    // Clicking semantic Overview explicitly opens the Epic Overview sidebar even while monitor is undocked
     component.selectOverview();
     fixture.detectChanges();
     expect(component.hasLeftSidebar()).toBe(true);

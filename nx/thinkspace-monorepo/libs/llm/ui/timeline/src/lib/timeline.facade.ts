@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal, effect } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   TimelineStore,
   FlowStore,
@@ -36,7 +36,7 @@ export class TimelineFacade {
   public activeChatId = this.thinkspaceState.activeChatId;
 
   public viewMode = signal<TimelineViewMode>('linear');
-  public isDebugMode = signal<boolean>(true);
+  public isDebugMode = signal<boolean>(false);
   public isEditMode = signal<boolean>(false);
 
   public hoveredTag = signal<string | null>(null);
@@ -58,7 +58,9 @@ export class TimelineFacade {
 
   // --- Exposed Interactive Prompt Signals ---
   public inspectedFlow = this.flow.inspectedFlow;
+  public inspectedGraphId = this.flow.inspectedGraphId;
   public pendingContextReview = this.cognitive.pendingContextReview;
+  public activeFlowStagePlan = this.cognitive.activeFlowStagePlan;
   public pendingStrategy = this.cognitive.pendingStrategy;
   public pendingStrategyCanChallenge = this.cognitive.pendingStrategyCanChallenge;
   public pendingReview = this.cognitive.pendingReview;
@@ -66,24 +68,7 @@ export class TimelineFacade {
   public pendingTransition = this.cognitive.pendingTransition;
   public pendingPhaseGate = this.cognitive.pendingPhaseGate;
   public pendingPlanReview = this.cognitive.pendingPlanReview;
-
-  constructor() {
-    effect(() => {
-      const raw = this.rawFeed();
-      const visible = this.visibleFeed();
-
-      console.log(`[TimelineFacade DEBUG] Projection Updated:`);
-      console.log(`  -> Raw Graph Nodes (main branch): ${raw.length}`);
-      console.log(`  -> Visible Turns Grouped: ${visible.length}`);
-
-      if (raw.length > 0) {
-        const lastNode = raw[raw.length - 1];
-        console.log(
-          `  -> Last Node ID: ${lastNode.id}, Type: ${lastNode.type}, Content Length: ${lastNode.content?.length || 0}`
-        );
-      }
-    });
-  }
+  public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
 
   public enhancedFeed = computed<EnrichedChatItem[]>(() => {
     const feed = this.rawFeed();
@@ -167,15 +152,15 @@ export class TimelineFacade {
   });
 
   public toggleViewMode(): void {
-    this.viewMode.update((m) => (m === 'linear' ? 'cognitive' : 'linear'));
+    this.viewMode.update((mode) => (mode === 'linear' ? 'cognitive' : 'linear'));
   }
 
   public toggleDebugMode(): void {
-    this.isDebugMode.update((m) => !m);
+    this.isDebugMode.update((enabled) => !enabled);
   }
 
   public toggleEditMode(): void {
-    this.isEditMode.update((m) => !m);
+    this.isEditMode.update((enabled) => !enabled);
     if (!this.isEditMode()) {
       this.selectedTurnIds.set(new Set());
     }
@@ -186,11 +171,16 @@ export class TimelineFacade {
   }
 
   public viewGraph(flowId: string): void {
+    this.flow.inspectedParentGraphId?.set(null);
     this.flow.inspectedGraphId.set(flowId);
   }
 
   public closeInspector(): void {
-    this.flow.inspectedFlow.set(null);
+    if (this.flow.closeInspection) {
+      this.flow.closeInspection();
+    } else {
+      this.flow.inspectedFlow.set(null);
+    }
   }
 
   public copyFullContextPreview(previewId: string): void {

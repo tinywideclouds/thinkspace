@@ -107,6 +107,7 @@
       <div class="p-4 bg-white border-t border-gray-200 shrink-0 z-20">
         <div class="max-w-4xl mx-auto w-full">
           <llm-chat-input
+            [commands]="workspaceState.commands()"
             [shortcuts]="workspaceState.shortcuts()"
             [hasChatRole]="workspaceState.hasChatRole()"
             [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
@@ -154,7 +155,7 @@
         <div class="w-full max-w-4xl shadow-2xl">
           <llm-context-inspector
             [context]="contextReview"
-            (approve)="connection.submitContextApproval(true, $event.retainedFilePaths, $event.retainedHistoryIndices)"
+            (approve)="connection.submitContextApproval(true, $event.retainedFilePaths, $event.retainedHistoryIndices, $event.branchInstructions)"
             (reviewCancelled)="connection.submitContextApproval(false)"
             (copyFull)="cognitive.copyFullContextPreview($event)">
           </llm-context-inspector>

@@ -9,26 +9,26 @@ describe('UserMessageBlockComponent', () => {
   let component: UserMessageBlockComponent;
   let fixture: ComponentFixture<UserMessageBlockComponent>;
   let componentRef: ComponentRef<UserMessageBlockComponent>;
-  let mockFacade: any;
-  let mockConnection: any;
+  let mockFacade: { isEditMode: ReturnType<typeof signal<boolean>>; toggleEditMode: ReturnType<typeof vi.fn> };
+  let mockConnection: { inlineEdit: ReturnType<typeof vi.fn>; forkChat: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     mockFacade = {
       isEditMode: signal(false),
-      toggleEditMode: vi.fn()
+      toggleEditMode: vi.fn(),
     };
-    
+
     mockConnection = {
       inlineEdit: vi.fn(),
-      forkChat: vi.fn()
+      forkChat: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
       imports: [UserMessageBlockComponent],
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
-        { provide: ChatConnectionService, useValue: mockConnection }
-      ]
+        { provide: ChatConnectionService, useValue: mockConnection },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(UserMessageBlockComponent);
@@ -37,7 +37,7 @@ describe('UserMessageBlockComponent', () => {
 
     componentRef.setInput('id', 'msg-123');
     componentRef.setInput('content', 'Hello World');
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
   });
@@ -64,24 +64,31 @@ describe('UserMessageBlockComponent', () => {
   it('should display edit and fork actions when edit mode is active', () => {
     mockFacade.isEditMode.set(true);
     fixture.detectChanges();
-    
+
     const buttons = fixture.nativeElement.querySelectorAll('button');
     expect(buttons.length).toBe(2);
     expect(buttons[0].textContent).toContain('Edit');
     expect(buttons[1].textContent).toContain('Fork');
   });
 
-  it('should swap to inline composer when Edit is clicked', () => {
+  it('should swap to inline composer on Edit and exit cleanly when Cancel is clicked', () => {
     mockFacade.isEditMode.set(true);
     fixture.detectChanges();
-    
+
     const editBtn = fixture.nativeElement.querySelectorAll('button')[0];
     editBtn.click();
     fixture.detectChanges();
 
     expect(component.isEditing()).toBe(true);
-    const composer = fixture.nativeElement.querySelector('llm-inline-edit-composer');
+    const composer = fixture.nativeElement.querySelector('llm-inline-edit-composer') as HTMLElement;
     expect(composer).toBeTruthy();
+
+    const cancelBtn = composer.querySelectorAll('button')[0] as HTMLButtonElement;
+    cancelBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isEditing()).toBe(false);
+    expect(fixture.nativeElement.querySelector('llm-inline-edit-composer')).toBeNull();
   });
 
   it('should execute inline edit and exit mode on save', () => {
@@ -89,7 +96,7 @@ describe('UserMessageBlockComponent', () => {
     fixture.detectChanges();
 
     component.onSave('Updated prompt');
-    
+
     expect(mockConnection.inlineEdit).toHaveBeenCalledWith('msg-123', 'Updated prompt');
     expect(component.isEditing()).toBe(false);
     expect(mockFacade.toggleEditMode).toHaveBeenCalled();

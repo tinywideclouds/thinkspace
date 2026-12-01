@@ -16,7 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -199,7 +199,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		switch inbound.Type {
 		case "submit_prompt":
 			payload := inbound.SubmitPrompt
-			if payload == nil || (payload.Text == "" && payload.AdditionalContext == "" && payload.FlowOverride == "") || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || (payload.Text == "" && payload.AdditionalContext == "" && payload.EffectiveTargetFlow() == "") || payload.SpaceID == "" || payload.ChatID == "" {
 				continue
 			}
 
@@ -230,15 +230,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			go func(req facade.SubmitPrompt, b *ChatBroker) {
 				defer b.FinishTurn()
+				targetFlow := req.EffectiveTargetFlow()
 				server.logger.Info("Starting RunTurn goroutine",
 					"space_id", req.SpaceID,
 					"chat_id", req.ChatID,
 					"role_override", req.RoleOverride,
-					"flow_override", req.FlowOverride,
+					"target_flow", targetFlow,
 				)
 
 				turnOpts := session.TurnOptions{
-					FlowOverride:      req.FlowOverride.TargetFlowName(),
+					FlowOverride:      targetFlow,
 					RoleOverride:      req.RoleOverride,
 					AdditionalContext: req.AdditionalContext,
 				}
@@ -565,10 +566,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "approve_context":
 			if inbound.ApproveContext != nil {
-				decision := turn.ContextApprovalDecision{
+				decision := gate.ContextApprovalDecision{
 					Approved:               inbound.ApproveContext.Approved,
 					RetainedFilePaths:      inbound.ApproveContext.RetainedFilePaths,
 					RetainedHistoryIndices: inbound.ApproveContext.RetainedHistoryIndices,
+					BranchInstructions:     inbound.ApproveContext.BranchInstructions,
 				}
 				if activeBroker != nil {
 					activeBroker.PushContextApproval(decision)

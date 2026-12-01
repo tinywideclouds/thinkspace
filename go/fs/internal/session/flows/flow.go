@@ -37,9 +37,9 @@ type ChallengeDecision struct {
 
 // ChallengeSpec configures an ActionChallenge black-box adversarial audit step.
 type ChallengeSpec struct {
-	CandidateID string // Optional explicit candidate ID (defaults to best passing candidate in FlowState)
-	Retention   string // Optional override ("ephemeral" | "keep_on_fix" | "keep_always")
-	Prompt      string // Optional extra testing focus instructions
+	CandidateID string
+	Retention   string
+	Prompt      string
 }
 
 // EscalationFlow classifies the workflow scale recommended when escalating from the
@@ -125,18 +125,18 @@ type WaveReviewSpec struct {
 	CandidateIDs           []string
 	NextPackages           []WorkPackage
 	Prompt                 string
-	StreamMilestoneSummary bool // True in GuidedEpicFlow to append MilestoneSummary onto ParentAddress
+	StreamMilestoneSummary bool
 }
 
 // Candidate encapsulates the canonical identity, file snapshots, and outcome of a candidate branch produced during a flow.
 type Candidate struct {
-	ID          string    // Bare canonical ID (e.g., "<chatID>-flow-<uuid>-agent-1")
-	AgentID     string    // Logical role label (e.g., "agent-1", "synthesis")
-	LeafNodeID  uuid.UUID // Tail graph node ID for this candidate's subgraph branch
+	ID          string
+	AgentID     string
+	LeafNodeID  uuid.UUID
 	Passed      bool
 	Trace       string
 	Diff        string
-	Files       map[string]string // Relative file path -> full file content on this candidate branch
+	Files       map[string]string
 	RawPayload  string
 	Instruction string
 }
@@ -226,15 +226,15 @@ type NodeRecoveryDecision struct {
 
 // CognitionSpec configures a single LLM execution step within a flow.
 type CognitionSpec struct {
-	Role                 string   // Role name in ThinkState RolesConfig (e.g., "chat", "manager", "worker", "planner", "wave_reviewer")
-	Prompt               string   // Catalyst prompt instruction for this step
-	ContextDigest        string   // Optional grounding digest injected into LongTermMemory
-	TargetFiles          []string // Optional workbench paths to materialize
-	TargetSubGraph       string   // "parent" or "flow" (defaults to "parent")
+	Role                 string
+	Prompt               string
+	ContextDigest        string
+	TargetFiles          []string
+	TargetSubGraph       string
 	ParentNodeID         uuid.UUID
 	AnticipateResponse   bool
 	AllowTools           bool
-	IncludeParentContext bool // When true on non-parent subgraphs, loads trajectory & digests from ParentAddress
+	IncludeParentContext bool
 }
 
 // GateSpec configures a checkpoint step within a flow.
@@ -251,6 +251,7 @@ type GateSpec struct {
 // ResolutionSpec configures how candidate branches are accepted or rejected.
 type ResolutionSpec struct {
 	CandidateIDs []string
+	PackageIDs   []string
 	Accept       bool
 	Reason       string
 	FinalizeRest bool
@@ -315,16 +316,16 @@ type StepOutcome struct {
 // FlowState holds the accumulated state passed to Flow.Next on each reducer step.
 type FlowState struct {
 	Prompt                    string
-	RoleOverride              string // Optional explicit starting role ("chat" or "manager")
-	FlowOverride              string // Optional explicit flow name (e.g. "guided_epic", "epic") bypassing Manager tool selection
-	AdditionalContext         string // Optional extra user notes attached to a shortcut prompt
+	RoleOverride              string
+	FlowOverride              string
+	AdditionalContext         string
 	InitialTasks              []SubAgentTask
 	Candidates                []Candidate
 	AgentRecords              []AgentRecord
 	UserStrategy              FlowStrategy
 	AutoAccept                bool
-	AutoChallengeBeforeReview bool   // When true, runs ActionChallenge automatically before prompting for final strategy
-	ChallengeRetention        string // Optional retention override ("ephemeral" | "keep_on_fix" | "keep_always")
+	AutoChallengeBeforeReview bool
+	ChallengeRetention        string
 	ChallengeDone             bool
 	LastJoinNodeID            uuid.UUID
 	LastOptionsNodeID         uuid.UUID
@@ -353,7 +354,7 @@ type FlowState struct {
 	PhaseDecision             *PhaseGateDecision
 	LastMilestoneNodeID       uuid.UUID
 	FinalSignOffDone          bool
-	DeferFinalSignOff         bool // True when SubFlowStep owns terminal main-branch resolution
+	DeferFinalSignOff         bool
 }
 
 // FlowDirective is the command a Flow returns to direct FlowRunner.
@@ -370,9 +371,9 @@ type FlowDirective struct {
 	Challenge        *ChallengeSpec
 	SubFlow          Flow
 	SubFlowState     *FlowState
-	SubGraphPrefix   thinkgraph.GraphPrefix // Optional subgraph prefix override (e.g., PrefixEpic -> epic-<uuid>)
-	Plan             *EpicGraphPlan         // Optional compiled or updated EpicGraphPlan to persist in FlowState
-	TargetPackageIDs []string               // Work package IDs dispatched in this directive
+	SubGraphPrefix   thinkgraph.GraphPrefix
+	Plan             *EpicGraphPlan
+	TargetPackageIDs []string
 	Error            error
 }
 
@@ -383,7 +384,7 @@ type SubAgentTask struct {
 	Instruction   string
 	TargetFiles   []string
 	RetryPrompt   string
-	ParentNodeIDs []uuid.UUID // Optional causal parent node IDs in the target subgraph
+	ParentNodeIDs []uuid.UUID
 }
 
 // FlowContext provides stable execution metadata to FlowRunner and StepExecutors.
@@ -399,4 +400,12 @@ type Flow interface {
 	Name() string
 	MaxSteps() int
 	Next(state FlowState) FlowDirective
+}
+
+// StatefulFlow is optionally implemented by flows with custom domain state transitions
+// that run before and after StepExecutor dispatch.
+type StatefulFlow interface {
+	Flow
+	ApplyDirective(state *FlowState, directive FlowDirective)
+	ReduceOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome)
 }

@@ -150,30 +150,46 @@ describe('gates.mapper', () => {
   });
 
   it('should build outbound gate decision WSEvents', () => {
-    const strat = buildSelectStrategyEvent(DelegationStrategy.REFINE, true);
-    expect(strat.payload.case).toBe('selectStrategy');
-    if (strat.payload.case === 'selectStrategy') {
-      expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
-      expect(strat.payload.value.autoAccept).toBe(true);
+    const strategyEvent = buildSelectStrategyEvent(DelegationStrategy.REFINE, true);
+    expect(strategyEvent.payload.case).toBe('selectStrategy');
+    if (strategyEvent.payload.case === 'selectStrategy') {
+      expect(strategyEvent.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
+      expect(strategyEvent.payload.value.autoAccept).toBe(true);
     }
 
-    const rev = buildReviewDecisionEvent('candidate/1', true, 'ship it');
-    expect(rev.payload.case).toBe('reviewDecision');
+    const reviewDecisionEvent = buildReviewDecisionEvent('candidate/1', true, 'ship it');
+    expect(reviewDecisionEvent.payload.case).toBe('reviewDecision');
 
-    const ctx = buildApproveContextEvent(true, ['src/a.go'], [0, 1]);
-    expect(ctx.payload.case).toBe('approveContext');
-
-    const trans = buildTransitionDecisionEvent(true);
-    expect(trans.payload.case).toBe('transitionDecision');
-
-    const pg = buildPhaseGateDecisionEvent(PhaseGateAction.STEER, 'Add helper tests');
-    expect(pg.payload.case).toBe('phaseGateDecision');
-    if (pg.payload.case === 'phaseGateDecision') {
-      expect(pg.payload.value.action).toBe(ProtoPhaseGateAction.STEER);
-      expect(pg.payload.value.guidance).toBe('Add helper tests');
+    const approveContextEvent = buildApproveContextEvent(
+      true,
+      ['src/a.go'],
+      [0, 1],
+      { 'agent-1': 'Use sync.Map for cache' }
+    );
+    expect(approveContextEvent.payload.case).toBe('approveContext');
+    if (approveContextEvent.payload.case === 'approveContext') {
+      expect(approveContextEvent.payload.value.approved).toBe(true);
+      expect(approveContextEvent.payload.value.retainedFilePaths).toEqual(['src/a.go']);
+      expect(approveContextEvent.payload.value.retainedHistoryIndices).toEqual([0, 1]);
+      expect(approveContextEvent.payload.value.branchInstructions).toEqual({
+        'agent-1': 'Use sync.Map for cache',
+      });
     }
 
-    const pause = buildPausePhaseGateEvent(true);
-    expect(pause.payload.case).toBe('pausePhaseGate');
+    const transitionEvent = buildTransitionDecisionEvent(true);
+    expect(transitionEvent.payload.case).toBe('transitionDecision');
+
+    const phaseGateEvent = buildPhaseGateDecisionEvent(
+      PhaseGateAction.STEER,
+      'Add helper tests'
+    );
+    expect(phaseGateEvent.payload.case).toBe('phaseGateDecision');
+    if (phaseGateEvent.payload.case === 'phaseGateDecision') {
+      expect(phaseGateEvent.payload.value.action).toBe(ProtoPhaseGateAction.STEER);
+      expect(phaseGateEvent.payload.value.guidance).toBe('Add helper tests');
+    }
+
+    const pauseEvent = buildPausePhaseGateEvent(true);
+    expect(pauseEvent.payload.case).toBe('pausePhaseGate');
   });
 });

@@ -42,6 +42,10 @@ type ConfigProvenance struct {
 // ThinkStateFactory instantiates a concrete thinkstate.ThinkState from its parsed YAML Config.
 type ThinkStateFactory func(cfg thinkstate.Config) thinkstate.ThinkState
 
+type yamlFlowMeta struct {
+	Description string `yaml:"description"`
+}
+
 // FlowFactory instantiates a concrete flows.Flow from its raw YAML node and a child flow resolver.
 type FlowFactory func(node yaml.Node, resolver flows.FlowResolver) (flows.Flow, error)
 
@@ -558,4 +562,139 @@ func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	rawBytes, _ := yaml.Marshal(map[string]thinkstate.Config{id: cfg})
 	r.provenance[id] = ConfigProvenance{Scope: ConfigScopeMemory, RawYAML: string(rawBytes)}
 	r.thinkStatesSummaries()
+}
+
+func (r *Registry) HasFlow(id string) bool {
+	key := strings.TrimSpace(id)
+	if key == "" || r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, ok := r.flowInstances[key]; ok {
+		return true
+	}
+	_, ok := r.flows[key]
+	return ok
+}
+
+// SlashRegistryForThinkState assembles the effective SlashRegistry for thinkStateID by combining:
+//  1. Self-registered built-in commands from flows.DefaultSlashRegistry() whose target flows exist in r.
+//  2. Custom flows in r implementing flows.SlashCommandProvider (e.g. YAML PipelineFlows with slash_command).
+//  3. ThinkState-scoped YAML Shortcuts mapped as SlashKindTemplate commands.
+func (r *Registry) SlashRegistryForThinkState(thinkStateID string) *flows.SlashRegistry {
+	out := flows.NewSlashRegistry()
+	if r == nil {
+		return flows.DefaultSlashRegistry().Clone()
+	}
+
+	for _, cmd := range flows.DefaultSlashRegistry().All() {
+		if cmd.FlowOverride != "" && !r.HasFlow(cmd.FlowOverride) {
+			continue
+		}
+		if cmd.FlowOverride != "" {
+			var meta yamlFlowMeta
+			if err := r.DecodeFlowConfig(cmd.FlowOverride, &meta); err == nil && strings.TrimSpace(meta.Description) != "" {
+				cmd.Description = strings.TrimSpace(meta.Description)
+			}
+		}
+		out.Register(cmd)
+	}
+
+	r.mu.RLock()
+	flowIDSet := make(map[string]bool, len(r.flows)+len(r.flowInstances))
+	for k := range r.flows {
+		flowIDSet[k] = true
+	}
+	for k := range r.flowInstances {
+		flowIDSet[k] = true
+	}
+	cfg, hasCfg := r.configs[strings.TrimSpace(thinkStateID)]
+	r.mu.RUnlock()
+
+	flowIDs := make([]string, 0, len(flowIDSet))
+	for k := range flowIDSet {
+		flowIDs = append(flowIDs, k)
+	}
+	sort.Strings(flowIDs)
+
+	for _, flowID := range flowIDs {
+		resolved, err := r.ResolveFlow(flowID)
+		if err != nil || resolved == nil {
+			continue
+		}
+		provider, ok := resolved.(flows.SlashCommandProvider)
+		if !ok {
+			continue
+		}
+		for _, customCmd := range provider.SlashCommands() {
+			if customCmd.ID == "" {
+				customCmd.ID = "flow:" + flowID
+			}
+			if customCmd.FlowOverride == "" {
+				customCmd.FlowOverride = flowID
+			}
+			out.Register(customCmd)
+		}
+	}
+
+	if hasCfg {
+		for _, sc := range cfg.Shortcuts {
+			rawSlug := strings.TrimSpace(sc.Slash)
+			if rawSlug == "" {
+				rawSlug = strings.TrimSpace(sc.ID)
+			}
+			if rawSlug == "" {
+				rawSlug = strings.TrimSpace(sc.Label)
+			}
+			slash := flows.NormalizeSlashToken(rawSlug)
+			if slash == "" {
+				continue
+			}
+
+			var aliases []string
+			if labelSlug := flows.NormalizeSlashToken(sc.Label); labelSlug != "" && labelSlug != slash && !strings.Contains(strings.TrimPrefix(labelSlug, "/"), "-") {
+				aliases = append(aliases, labelSlug)
+			}
+
+			flowKey := strings.TrimSpace(sc.Flow)
+			flowOverride := ""
+			if flowKey != "" && !strings.EqualFold(flowKey, "auto") {
+				if parsed := flows.ParseEscalationFlow(flowKey); parsed != flows.EscalationFlowUnspecified {
+					flowOverride = parsed.TargetFlowName()
+				} else {
+					flowOverride = flowKey
+				}
+			}
+
+			var gateFn func(flows.SlashGateContext) bool
+			switch flowOverride {
+			case "guided_epic":
+				gateFn = func(ctx flows.SlashGateContext) bool { return ctx.AllowGuidedEpic }
+			case "epic":
+				gateFn = func(ctx flows.SlashGateContext) bool { return ctx.AllowAgenticEpic }
+			}
+
+			desc := strings.TrimSpace(sc.Description)
+			if desc == "" {
+				desc = strings.TrimSpace(sc.Prompt)
+			}
+
+			out.Register(flows.SlashCommand{
+				ID:           "shortcut:" + sc.ID,
+				Slash:        slash,
+				Aliases:      aliases,
+				Label:        sc.Label,
+				Description:  desc,
+				Placeholder:  "Add extra context, target files, or constraints... (optional)",
+				Kind:         flows.SlashKindTemplate,
+				RoleOverride: strings.TrimSpace(sc.Role),
+				FlowOverride: flowOverride,
+				Prompt:       sc.Prompt,
+				IsEnabled:    gateFn,
+			})
+		}
+	}
+
+	return out
 }

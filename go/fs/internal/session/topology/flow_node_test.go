@@ -37,20 +37,31 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		t.Fatalf("SetRunning failed: %v", err)
 	}
 
+	// SyncEpicPlan must preserve live progress Summary ("Agents executing...") instead of clobbering with Goal
+	plan := &flows.EpicGraphPlan{
+		Goal: "Overarching Epic Goal",
+		Packages: []flows.WorkPackage{
+			{ID: "wp-1", Title: "Core", Instruction: "Write core", Status: flows.WorkPackageRunning},
+		},
+	}
+	if err := flowNode.SyncEpicPlan(ctx, plan, streamer); err != nil {
+		t.Fatalf("SyncEpicPlan failed: %v", err)
+	}
+
 	nodes, err := graphDB.GetNodes(ctx, parentAddr, []string{flowNodeID.String()})
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("GetNodes failed: %v (len=%d)", err, len(nodes))
 	}
 	if nodes[0].Content != "Original flow intention" {
-		t.Errorf("expected SetRunning to preserve original Content, got %q", nodes[0].Content)
+		t.Errorf("expected SetRunning/SyncEpicPlan to preserve original Content, got %q", nodes[0].Content)
 	}
 
 	var state flows.FlowExecutionState
 	if err := json.Unmarshal(nodes[0].MaterializedState, &state); err != nil {
 		t.Fatalf("unmarshal state failed: %v", err)
 	}
-	if state.Status != flows.FlowStatusRunning || state.Summary != "Agents executing..." || len(state.Agents) != 1 {
-		t.Errorf("unexpected running state: %+v", state)
+	if state.Status != flows.FlowStatusRunning || state.Summary != "Agents executing..." || len(state.Agents) != 1 || state.EpicPlan == nil {
+		t.Errorf("expected SyncEpicPlan to preserve running summary & agents while attaching EpicPlan, got %+v", state)
 	}
 
 	if err := flowNode.Complete(ctx, "Flow completed cleanly.", nil, streamer); err != nil {
@@ -103,8 +114,8 @@ func TestFlowNode_StateTransitionsAndContentPreservation(t *testing.T) {
 		t.Errorf("expected failed state with error trace, got %+v", state)
 	}
 
-	if len(streamer.records) != 4 {
-		t.Errorf("expected 4 streamed updates, got %d", len(streamer.records))
+	if len(streamer.records) != 5 {
+		t.Errorf("expected 5 streamed updates, got %d", len(streamer.records))
 	}
 }
 

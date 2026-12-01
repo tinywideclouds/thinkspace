@@ -49,4 +49,6 @@ files:
   - apps/llm/chat-app/src/app/mocks/turns/mock-epic-simulator.ts
   - apps/llm/chat-app/src/app/mocks/turns/mock-fake-turn.ts
   - apps/llm/chat-app/src/app/mocks/turns/mock-flow-simulator.ts
+  - tools/scripts/llm/data/scenarios/fanout-blueprint.json
+  - apps/llm/chat-app/src/app/mocks/mock-thinkspace-state.service.spec.ts
 last_context: chat_app.md

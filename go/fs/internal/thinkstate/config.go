@@ -18,6 +18,7 @@ type ModelSpec struct {
 // core instruction with explicit role/flow routing (e.g., routing straight to "manager" + "guided_epic").
 type ShortcutConfig struct {
 	ID          string `yaml:"id" json:"id"`
+	Slash       string `yaml:"slash,omitempty" json:"slash,omitempty"`
 	Label       string `yaml:"label" json:"label"`
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 	Role        string `yaml:"role,omitempty" json:"role,omitempty"`

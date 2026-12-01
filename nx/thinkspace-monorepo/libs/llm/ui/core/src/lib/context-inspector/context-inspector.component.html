@@ -1,5 +1,5 @@
-@let insp = inspection();
-@let ctxData = context();
+@let recipeInspection = inspection();
+@let previewContext = context();
 
 <div
   class="bg-gray-50 border border-gray-300 rounded-lg overflow-hidden flex flex-col font-sans shadow-sm"
@@ -9,8 +9,8 @@
   <div class="bg-gray-100 px-4 py-2.5 border-b border-gray-200 flex justify-between items-center gap-2 flex-wrap shrink-0">
     <div class="flex items-center gap-2 flex-wrap min-w-0">
       <strong class="text-gray-900 text-xs sm:text-sm font-bold truncate">
-        @if (insp) {
-          🧠 Context Recipe · {{ insp.recipe.role }} ({{ insp.recipe.thinkState }})
+        @if (recipeInspection) {
+          🧠 Context Recipe · {{ recipeInspection.recipe.role }} ({{ recipeInspection.recipe.thinkState }})
         } @else if (isWorkerStage()) {
           🤖 Sub-Agent Context Preview
         } @else {
@@ -22,7 +22,7 @@
         ~{{ totalFileTokens() }} tokens
       </span>
 
-      @if (insp?.delta; as headerDelta) {
+      @if (recipeInspection?.delta; as headerDelta) {
         @if (!headerDelta.identical) {
           <span
             class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0"
@@ -34,12 +34,12 @@
         }
       }
 
-      @if (insp?.recipe; as rec) {
+      @if (recipeInspection?.recipe; as rec) {
         @if (rec.configScope) {
           <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
             cfg:{{ rec.configScope }}
-            @if (insp?.delta?.configChanged && insp?.currentConfigScope) {
-              → {{ insp?.currentConfigScope }}
+            @if (recipeInspection?.delta?.configChanged && recipeInspection?.currentConfigScope) {
+              → {{ recipeInspection?.currentConfigScope }}
             }
           </span>
         }
@@ -47,7 +47,7 @@
     </div>
 
     <div class="flex items-center gap-1.5 flex-wrap shrink-0">
-      @if (insp) {
+      @if (recipeInspection) {
         <!-- Bitemporal Mode Switcher -->
         <div class="inline-flex rounded-md bg-white p-0.5 border border-gray-300">
           <button
@@ -59,7 +59,7 @@
               : 'text-gray-600 hover:text-gray-900'">
             As Sent
           </button>
-          @if (insp.asNow) {
+          @if (recipeInspection.asNow) {
             <button
               type="button"
               (click)="selectMode('now')"
@@ -70,7 +70,7 @@
               Simulate Now
             </button>
           }
-          @if (insp.delta) {
+          @if (recipeInspection.delta) {
             <button
               type="button"
               (click)="selectMode('compare')"
@@ -109,7 +109,7 @@
             ×
           </button>
         }
-      } @else if (ctxData) {
+      } @else if (previewContext) {
         <button
           type="button"
           (click)="onCopyAction()"
@@ -138,11 +138,11 @@
       <div class="py-8 text-center text-xs font-mono text-blue-600 animate-pulse">
         Reconstructing context recipe & simulating current state...
       </div>
-    } @else if (inspectionError() && !insp) {
+    } @else if (inspectionError() && !recipeInspection) {
       <div class="p-3 rounded-md bg-red-50 border border-red-200 text-xs font-mono text-red-700">
         {{ inspectionError() }}
       </div>
-    } @else if (insp && activeMode() === 'compare' && insp.delta; as delta) {
+    } @else if (recipeInspection && activeMode() === 'compare' && recipeInspection.delta; as delta) {
       <!-- Structured Sent <-> Now Delta Summary -->
       <div class="bg-white border border-gray-200 rounded-lg p-3.5 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -226,7 +226,7 @@
     }
 
     <!-- Stage-Specific Primary Task / Prompt -->
-    @if (!isLoadingInspection() && (ctxData || (insp && activeMode() !== 'compare'))) {
+    @if (!isLoadingInspection() && (previewContext || (recipeInspection && activeMode() !== 'compare'))) {
       @if (isWorkerStage()) {
         @if (workerTasks().length > 0) {
           <div class="flex flex-col gap-2">
@@ -234,12 +234,38 @@
               Sub-Agent Tasks ({{ workerTasks().length }})
             </div>
             <div class="flex flex-col gap-1.5">
-              @for (task of workerTasks(); track $index) {
-                <div class="bg-blue-50 border border-blue-200 rounded-md p-2.5 flex flex-col gap-1">
-                  <span class="text-[10px] font-bold font-mono text-blue-800 uppercase">
-                    {{ task.agentId }}
-                  </span>
-                  <div class="text-xs text-blue-950 whitespace-pre-wrap">{{ task.instruction }}</div>
+              @for (task of workerTasks(); track task.agentId) {
+                <div class="bg-blue-50 border border-blue-200 rounded-md p-2.5 flex flex-col gap-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-bold font-mono text-blue-800 uppercase">
+                      {{ task.agentId }}
+                    </span>
+
+                    @if (!recipeInspection) {
+                      <button
+                        type="button"
+                        (click)="toggleEditWorkerTask(task.agentId)"
+                        [attr.aria-label]="'Edit ' + task.agentId + ' instruction'"
+                        class="px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors"
+                        [ngClass]="isEditingWorkerTask(task.agentId)
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-blue-700 border-blue-200 hover:bg-blue-100'">
+                        {{ isEditingWorkerTask(task.agentId) ? '✓ Done' : '✏️ Edit' }}
+                      </button>
+                    }
+                  </div>
+
+                  @if (!recipeInspection && isEditingWorkerTask(task.agentId)) {
+                    <textarea
+                      rows="3"
+                      [attr.aria-label]="'Instruction for ' + task.agentId"
+                      [value]="effectiveTaskInstruction(task)"
+                      (input)="onWorkerTaskInput(task.agentId, $event)"
+                      class="w-full p-2 text-xs font-mono text-gray-900 bg-white border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y">
+                    </textarea>
+                  } @else {
+                    <div class="text-xs text-blue-950 whitespace-pre-wrap">{{ effectiveTaskInstruction(task) }}</div>
+                  }
                 </div>
               }
             </div>
@@ -250,9 +276,9 @@
           <div class="flex flex-col gap-1.5">
             <div class="flex justify-between items-center">
               <span class="text-xs font-bold text-blue-700 uppercase tracking-wider">
-                {{ insp ? 'Catalyst Prompt' : 'Prompt' }}
+                {{ recipeInspection ? 'Catalyst Prompt' : 'Prompt' }}
               </span>
-              @if (!insp) {
+              @if (!recipeInspection) {
                 <span class="text-[11px] text-gray-500">
                   Required — click Cancel Prompt above to abort
                 </span>
@@ -292,7 +318,7 @@
           @if (historyEntries().length > 0) {
             <div class="text-xs font-bold text-blue-700 mt-1">
               Recent Trajectory (Sliding Window):
-              @if (!insp) {
+              @if (!recipeInspection) {
                 <span class="font-normal text-[11px] text-gray-500 ml-1">
                   (Uncheck to omit from working memory)
                 </span>
@@ -300,7 +326,7 @@
             </div>
             <div class="bg-gray-100 rounded-md p-2 flex flex-col gap-1.5">
               @for (entry of historyEntries(); track entry.index) {
-                @if (insp) {
+                @if (recipeInspection) {
                   <div class="font-mono text-[11px] text-gray-700 whitespace-pre-wrap bg-white px-2.5 py-1.5 rounded border border-gray-200">
                     {{ entry.text }}
                   </div>
@@ -320,7 +346,7 @@
                 }
               }
             </div>
-          } @else if (!insp) {
+          } @else if (!recipeInspection) {
             <div class="text-[11px] text-gray-400 italic">
               No recent chat history.
             </div>
@@ -331,7 +357,7 @@
       <!-- Spatial Reality (Files & Mapbook) -->
       <div class="flex flex-col gap-2">
         <div class="text-xs font-bold text-gray-700 uppercase tracking-wider border-b border-gray-200 pb-1">
-          Spatial Reality ({{ insp ? 'Workbench & Mapbook' : 'Injected Files' }})
+          Spatial Reality ({{ recipeInspection ? 'Workbench & Mapbook' : 'Injected Files' }})
         </div>
 
         @if (injectedFiles().length === 0) {
@@ -341,7 +367,7 @@
         } @else {
           <div class="flex flex-col gap-1">
             @for (file of injectedFiles(); track file.path) {
-              @if (insp) {
+              @if (recipeInspection) {
                 <div class="flex justify-between items-center bg-white border border-gray-200 px-3 py-1.5 rounded text-xs">
                   <code class="text-gray-900 font-mono truncate">{{ file.path }}</code>
                   <span class="text-[11px] text-gray-500 font-mono shrink-0 ml-2">~{{ file.tokenCount }} t</span>

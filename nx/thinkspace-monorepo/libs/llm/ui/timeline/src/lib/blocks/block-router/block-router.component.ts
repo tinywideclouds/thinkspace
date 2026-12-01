@@ -1,6 +1,6 @@
 import { Component, input, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ContextStage, PreviewContext } from '@org/llm-core-facade';
+import { ContextStage, PlanReviewRequest, PreviewContext } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
   ChatItem,
@@ -34,12 +34,38 @@ export class BlockRouterComponent {
   public facade = inject(TimelineFacade);
   private connection = inject(ChatConnectionService, { optional: true });
 
-  public pendingWorkerReviewForItem(item: FlowExecutionChatItem): PreviewContext | null {
-    if (item.status !== 'RUNNING' || item.flowId.startsWith('epic-')) {
+  private isLatestRunningFlowCard(item: FlowExecutionChatItem, wantEpic: boolean): boolean {
+    if (item.status !== 'RUNNING' || item.flowId.startsWith('epic-') !== wantEpic) {
+      return false;
+    }
+    const feed = this.facade.rawFeed?.() ?? [];
+    for (let i = feed.length - 1; i >= 0; i--) {
+      const candidate = feed[i];
+      if (
+        candidate.type === 'flow_execution' &&
+        candidate.status === 'RUNNING' &&
+        candidate.flowId.startsWith('epic-') === wantEpic
+      ) {
+        return candidate.id === item.id;
+      }
+    }
+    return true;
+  }
+
+  public pendingPlanReviewForItem(item: FlowExecutionChatItem): PlanReviewRequest | null {
+    const planReview = this.facade.pendingPlanReview?.() ?? null;
+    if (!planReview || !this.isLatestRunningFlowCard(item, true)) {
       return null;
     }
-    const rev = this.facade.pendingContextReview?.() ?? null;
-    return rev?.stage === ContextStage.WORKER ? rev : null;
+    return planReview;
+  }
+
+  public pendingWorkerReviewForItem(item: FlowExecutionChatItem): PreviewContext | null {
+    if (!this.isLatestRunningFlowCard(item, false)) {
+      return null;
+    }
+    const review = this.facade.pendingContextReview?.() ?? null;
+    return review?.stage === ContextStage.WORKER ? review : null;
   }
 
   public onQuickApprovePlan(): void {
@@ -50,12 +76,15 @@ export class BlockRouterComponent {
   }
 
   public onQuickApproveWorkerReview(): void {
-    const rev = this.facade.pendingContextReview?.() ?? null;
-    if (!rev) return;
-    const retainedFiles = (rev.fileContexts ?? [])
-      .filter((f) => f.level === 'injected')
-      .map((f) => f.path);
-    const retainedHistory = (rev.recentHistory ?? []).map((_, idx) => idx);
+    const review = this.facade.pendingContextReview?.() ?? null;
+    if (!review) return;
+    const activeStagePlan = this.facade.activeFlowStagePlan?.() ?? null;
+    const retainedFiles = activeStagePlan
+      ? activeStagePlan.retainedFilePaths
+      : (review.fileContexts ?? [])
+          .filter((fileItem) => fileItem.level === 'injected')
+          .map((fileItem) => fileItem.path);
+    const retainedHistory = (review.recentHistory ?? []).map((_, idx) => idx);
     this.connection?.submitContextApproval(true, retainedFiles, retainedHistory);
   }
 

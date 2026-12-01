@@ -11,6 +11,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 declare const Temporal: { Now: { instant: () => unknown } };
 
 interface MockTimelineFacade {
+  rawFeed: WritableSignal<ChatItem[]>;
   isItemDimmed: Mock<(item: ChatItem) => boolean>;
   isItemCollapsed: Mock<(item: ChatItem) => boolean>;
   hoveredTag: WritableSignal<string | null>;
@@ -37,6 +38,7 @@ describe('BlockRouterComponent', () => {
   beforeEach(async () => {
     submitContextApprovalSpy = vi.fn();
     mockFacade = {
+      rawFeed: signal<ChatItem[]>([]),
       isItemDimmed: vi.fn(() => false),
       isItemCollapsed: vi.fn(() => false),
       hoveredTag: signal(null),
@@ -137,7 +139,11 @@ describe('BlockRouterComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-file-delta-block')).toBeTruthy();
   });
 
-  it('should route to the flow execution card and forward worker blueprint quick-launch', async () => {
+  it('should route to the flow execution card, scope pendingPlanReview only to running epic cards, and forward worker quick-launch', async () => {
+    mockFacade.pendingPlanReview.set({
+      prompt: 'Review Epic Blueprint',
+      plan: { goal: 'Epic Goal', invariants: '', packages: [] },
+    });
     mockFacade.pendingContextReview.set({
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -149,7 +155,7 @@ describe('BlockRouterComponent', () => {
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     });
 
-    componentRef.setInput('chatItem', {
+    const fanOutItem: FlowExecutionChatItem = {
       id: '5',
       type: 'flow_execution',
       flowId: 'flow-123',
@@ -159,19 +165,22 @@ describe('BlockRouterComponent', () => {
       error: '',
       agents: [],
       content: 'Awaiting blueprint & context review...',
-      timestamp: Temporal.Now.instant(),
+      timestamp: Temporal.Now.instant() as Temporal.Instant,
       tombstoned: false,
-    } as ChatItem);
+    };
+    componentRef.setInput('chatItem', fanOutItem);
 
     await fixture.whenStable();
     fixture.detectChanges();
+
+    expect(component.pendingPlanReviewForItem(fanOutItem)).toBeNull();
 
     const card = fixture.nativeElement.querySelector('llm-chat-flow-card') as HTMLElement;
     expect(card).toBeTruthy();
     expect(card.textContent).toContain('Edit Graph & Context');
 
-    const launchBtn = Array.from(card.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Launch')
+    const launchBtn = Array.from(card.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Launch')
     ) as HTMLButtonElement;
     launchBtn.click();
 

@@ -59,8 +59,8 @@ describe('ContextInspectorComponent', () => {
   it('should render mapbook file names inside a collapsed details block by default', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const detailsEls = Array.from(compiled.querySelectorAll('details'));
-    const mapbookDetails = detailsEls.find((d) =>
-      d.textContent?.includes('Workspace Mapbook (2)')
+    const mapbookDetails = detailsEls.find((el) =>
+      el.textContent?.includes('Workspace Mapbook (2)')
     );
     expect(mapbookDetails).toBeTruthy();
     expect(mapbookDetails?.open).toBe(false);
@@ -82,7 +82,7 @@ describe('ContextInspectorComponent', () => {
     fixture.detectChanges();
 
     const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
-    const approveBtn = buttons.find((b) => b.textContent?.includes('Approve & Send'));
+    const approveBtn = buttons.find((button) => button.textContent?.includes('Approve & Send'));
     approveBtn?.click();
 
     expect(emitSpy).toHaveBeenCalledWith({
@@ -94,7 +94,7 @@ describe('ContextInspectorComponent', () => {
   it('should emit reviewCancelled when Cancel Prompt is clicked', () => {
     const emitSpy = vi.spyOn(component.reviewCancelled, 'emit');
     const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
-    const cancelBtn = buttons.find((b) => b.textContent?.includes('Cancel Prompt'));
+    const cancelBtn = buttons.find((button) => button.textContent?.includes('Cancel Prompt'));
     cancelBtn?.click();
     expect(emitSpy).toHaveBeenCalled();
   });
@@ -102,12 +102,12 @@ describe('ContextInspectorComponent', () => {
   it('should emit copyFull with the previewId when Copy button is clicked', () => {
     const emitSpy = vi.spyOn(component.copyFull, 'emit');
     const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
-    const copyBtn = buttons.find((b) => b.textContent?.includes('Copy Full Payload'));
+    const copyBtn = buttons.find((button) => button.textContent?.includes('Copy Full Payload'));
     copyBtn?.click();
     expect(emitSpy).toHaveBeenCalledWith('prev-123');
   });
 
-  it('should render Sub-Agent Context Preview, Context Digest, and read-only Sub-Agent Tasks on Worker stage', () => {
+  it('should render Sub-Agent Context Preview, support unlocking per-branch task edits, and emit branchInstructions when edited', () => {
     componentRef.setInput('context', {
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -135,13 +135,38 @@ describe('ContextInspectorComponent', () => {
     expect(compiled.textContent).toContain('Abort Sub-Agents');
 
     const emitSpy = vi.spyOn(component.approve, 'emit');
-    const buttons = Array.from(compiled.querySelectorAll('button')) as HTMLButtonElement[];
-    const runBtn = buttons.find((b) => b.textContent?.includes('Approve & Run'));
-    runBtn?.click();
+    let buttons = Array.from(compiled.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons.find((button) => button.textContent?.includes('Approve & Run'))?.click();
 
     expect(emitSpy).toHaveBeenCalledWith({
       retainedFilePaths: ['src/main.go'],
       retainedHistoryIndices: [0, 1],
+    });
+
+    emitSpy.mockClear();
+
+    const editAgent1Btn = compiled.querySelector(
+      'button[aria-label="Edit agent-1 instruction"]'
+    ) as HTMLButtonElement;
+    editAgent1Btn.click();
+    fixture.detectChanges();
+
+    const textarea = compiled.querySelector(
+      'textarea[aria-label="Instruction for agent-1"]'
+    ) as HTMLTextAreaElement;
+    textarea.value = 'Iterative implementation with sync.Pool';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    buttons = Array.from(compiled.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons.find((button) => button.textContent?.includes('Approve & Run'))?.click();
+
+    expect(emitSpy).toHaveBeenCalledWith({
+      retainedFilePaths: ['src/main.go'],
+      retainedHistoryIndices: [0, 1],
+      branchInstructions: {
+        'agent-1': 'Iterative implementation with sync.Pool',
+      },
     });
   });
 
@@ -233,8 +258,8 @@ describe('ContextInspectorComponent', () => {
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Now catalyst');
 
-    const expandBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
-      b.textContent.includes('Expand')
+    const expandBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((button: any) =>
+      button.textContent.includes('Expand')
     ) as HTMLButtonElement;
     expandBtn.click();
     expect(expandSpy).toHaveBeenCalledWith('now');
