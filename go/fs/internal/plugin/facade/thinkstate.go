@@ -1,0 +1,291 @@
+package facade
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/plugin/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+)
+
+// PluginCapabilities mirrors pb.PluginCapabilities inside Go domain adapters without exposing pb types.
+type PluginCapabilities struct {
+	Name                       string
+	Extensions                 []string
+	MarkerFiles                []string
+	DefaultPatchFormat         string
+	DefaultPatcherInstructions string
+	ChallengeFileSuffix        string
+	SupportsInitialize         bool
+	SupportsMapbook            bool
+	SupportsEnrichBundle       bool
+	SupportsDocumentCodec      bool
+	SupportsApplyPatch         bool
+	SupportsProjectCandidate   bool
+	SupportsPublicSurface      bool
+	SupportsVerify             bool
+	SupportsChallenge          bool
+}
+
+// FileMutation describes a single file write or deletion returned by a ThinkState plugin RPC.
+type FileMutation struct {
+	Path    string
+	Content []byte
+	Deleted bool
+}
+
+func MapCapabilitiesToProto(c PluginCapabilities) *pb.PluginCapabilities {
+	return &pb.PluginCapabilities{
+		Name:                       c.Name,
+		Extensions:                 slices.Clone(c.Extensions),
+		MarkerFiles:                slices.Clone(c.MarkerFiles),
+		DefaultPatchFormat:         c.DefaultPatchFormat,
+		DefaultPatcherInstructions: c.DefaultPatcherInstructions,
+		ChallengeFileSuffix:        c.ChallengeFileSuffix,
+		SupportsInitialize:         c.SupportsInitialize,
+		SupportsMapbook:            c.SupportsMapbook,
+		SupportsEnrichBundle:       c.SupportsEnrichBundle,
+		SupportsDocumentCodec:      c.SupportsDocumentCodec,
+		SupportsApplyPatch:         c.SupportsApplyPatch,
+		SupportsProjectCandidate:   c.SupportsProjectCandidate,
+		SupportsPublicSurface:      c.SupportsPublicSurface,
+		SupportsVerify:             c.SupportsVerify,
+		SupportsChallenge:          c.SupportsChallenge,
+	}
+}
+
+func MapCapabilitiesFromProto(p *pb.PluginCapabilities) PluginCapabilities {
+	if p == nil {
+		return PluginCapabilities{}
+	}
+	return PluginCapabilities{
+		Name:                       p.Name,
+		Extensions:                 slices.Clone(p.Extensions),
+		MarkerFiles:                slices.Clone(p.MarkerFiles),
+		DefaultPatchFormat:         p.DefaultPatchFormat,
+		DefaultPatcherInstructions: p.DefaultPatcherInstructions,
+		ChallengeFileSuffix:        p.ChallengeFileSuffix,
+		SupportsInitialize:         p.SupportsInitialize,
+		SupportsMapbook:            p.SupportsMapbook,
+		SupportsEnrichBundle:       p.SupportsEnrichBundle,
+		SupportsDocumentCodec:      p.SupportsDocumentCodec,
+		SupportsApplyPatch:         p.SupportsApplyPatch,
+		SupportsProjectCandidate:   p.SupportsProjectCandidate,
+		SupportsPublicSurface:      p.SupportsPublicSurface,
+		SupportsVerify:             p.SupportsVerify,
+		SupportsChallenge:          p.SupportsChallenge,
+	}
+}
+
+// OptionsToStringMap deterministically encodes arbitrary YAML Config.Options values into string pairs.
+func OptionsToStringMap(raw map[string]any) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		switch typed := v.(type) {
+		case string:
+			out[k] = typed
+		case bool:
+			out[k] = strconv.FormatBool(typed)
+		case int:
+			out[k] = strconv.Itoa(typed)
+		case int64:
+			out[k] = strconv.FormatInt(typed, 10)
+		case float64:
+			out[k] = strconv.FormatFloat(typed, 'f', -1, 64)
+		default:
+			if encoded, err := json.Marshal(typed); err == nil {
+				out[k] = string(encoded)
+			} else {
+				out[k] = fmt.Sprintf("%v", typed)
+			}
+		}
+	}
+	return out
+}
+
+// OptionsFromStringMap restores scalar booleans/ints or JSON values from RPC string options.
+func OptionsFromStringMap(in map[string]string) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		if b, err := strconv.ParseBool(v); err == nil && (v == "true" || v == "false") {
+			out[k] = b
+			continue
+		}
+		if n, err := strconv.Atoi(v); err == nil {
+			out[k] = n
+			continue
+		}
+		var decoded any
+		if len(v) > 0 && (v[0] == '[' || v[0] == '{') && json.Unmarshal([]byte(v), &decoded) == nil {
+			out[k] = decoded
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func MapMapbookLayersToProto(layers map[thinkstate.MapbookLayer]string) map[string]string {
+	if len(layers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(layers))
+	for k, v := range layers {
+		out[string(k)] = v
+	}
+	return out
+}
+
+func MapMapbookLayersFromProto(layers map[string]string) map[thinkstate.MapbookLayer]string {
+	out := make(map[thinkstate.MapbookLayer]string, len(layers))
+	for k, v := range layers {
+		out[thinkstate.MapbookLayer(k)] = v
+	}
+	return out
+}
+
+func MapWorkbenchItemsToProto(items []cognition.WorkbenchItem) []*pb.FileSnapshot {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]*pb.FileSnapshot, 0, len(items))
+	for _, item := range items {
+		out = append(out, &pb.FileSnapshot{
+			Path:       item.Path,
+			Content:    []byte(item.Content),
+			TokenCount: int32(item.TokenCount),
+		})
+	}
+	return out
+}
+
+func MapWorkbenchItemsFromProto(snaps []*pb.FileSnapshot) []cognition.WorkbenchItem {
+	if len(snaps) == 0 {
+		return nil
+	}
+	out := make([]cognition.WorkbenchItem, 0, len(snaps))
+	for _, snap := range snaps {
+		if snap == nil {
+			continue
+		}
+		content := string(snap.Content)
+		tokens := int(snap.TokenCount)
+		if tokens <= 0 && content != "" {
+			tokens = cognition.EstimateTextTokens(content)
+		}
+		out = append(out, cognition.WorkbenchItem{
+			Path:       snap.Path,
+			Content:    content,
+			TokenCount: tokens,
+		})
+	}
+	return out
+}
+
+func MapStringFilesToProto(files map[string]string) []*pb.FileSnapshot {
+	if len(files) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+
+	out := make([]*pb.FileSnapshot, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, &pb.FileSnapshot{
+			Path:    p,
+			Content: []byte(files[p]),
+		})
+	}
+	return out
+}
+
+func MapStringFilesFromProto(snaps []*pb.FileSnapshot) map[string]string {
+	if len(snaps) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(snaps))
+	for _, snap := range snaps {
+		if snap != nil && snap.Path != "" {
+			out[snap.Path] = string(snap.Content)
+		}
+	}
+	return out
+}
+
+func MapByteFilesToProto(files map[string][]byte) []*pb.FileSnapshot {
+	if len(files) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+
+	out := make([]*pb.FileSnapshot, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, &pb.FileSnapshot{
+			Path:    p,
+			Content: slices.Clone(files[p]),
+		})
+	}
+	return out
+}
+
+func MapByteFilesFromProto(snaps []*pb.FileSnapshot) map[string][]byte {
+	if len(snaps) == 0 {
+		return nil
+	}
+	out := make(map[string][]byte, len(snaps))
+	for _, snap := range snaps {
+		if snap != nil && snap.Path != "" {
+			out[snap.Path] = slices.Clone(snap.Content)
+		}
+	}
+	return out
+}
+
+func MapFileMutationsToProto(muts []FileMutation) []*pb.FileMutation {
+	if len(muts) == 0 {
+		return nil
+	}
+	out := make([]*pb.FileMutation, 0, len(muts))
+	for _, m := range muts {
+		out = append(out, &pb.FileMutation{
+			Path:    m.Path,
+			Content: slices.Clone(m.Content),
+			Deleted: m.Deleted,
+		})
+	}
+	return out
+}
+
+func MapFileMutationsFromProto(pbMuts []*pb.FileMutation) []FileMutation {
+	if len(pbMuts) == 0 {
+		return nil
+	}
+	out := make([]FileMutation, 0, len(pbMuts))
+	for _, m := range pbMuts {
+		if m == nil {
+			continue
+		}
+		out = append(out, FileMutation{
+			Path:    m.Path,
+			Content: slices.Clone(m.Content),
+			Deleted: m.Deleted,
+		})
+	}
+	return out
+}

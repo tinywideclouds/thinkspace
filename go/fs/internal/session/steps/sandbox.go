@@ -66,6 +66,13 @@ func (s *SandboxStep) Action() flows.FlowAction {
 	return flows.ActionSpawnAgents
 }
 
+type resolvedWorkerDomain struct {
+	thinkStateName string
+	space          thinkstate.ThinkState
+	prov           config.ConfigProvenance
+	flowContext    flows.FlowContext
+}
+
 func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	if len(directive.Tasks) == 0 {
 		return flows.StepOutcome{}, fmt.Errorf("spawnAgents called with empty task list")
@@ -84,23 +91,47 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		return flows.StepOutcome{}, fmt.Errorf("configuration registry is nil")
 	}
 
-	space, exists := effectiveRegistry.GetThinkState(activeThinkState)
+	defaultSpace, exists := effectiveRegistry.GetThinkState(activeThinkState)
 	if !exists {
 		return flows.StepOutcome{}, fmt.Errorf("think state configuration not found: %s", activeThinkState)
 	}
-	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
 
 	effectiveGatekeeper := s.gatekeeper
 	if s.session != nil {
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
 	}
 
-	flowContext := execCtx.FlowContext
-	if flowContext.BaseAgentRules == "" {
-		flowContext.BaseAgentRules = space.Config().WorkerSystemPrompt()
+	baseFlowContext := execCtx.FlowContext
+	if baseFlowContext.FlowID == "" && execCtx.FlowAddress != nil {
+		baseFlowContext.FlowID = execCtx.FlowAddress.SubGraph.Name
 	}
-	if flowContext.FlowID == "" && execCtx.FlowAddress != nil {
-		flowContext.FlowID = execCtx.FlowAddress.SubGraph.Name
+
+	mounts := resolveSessionRepoMounts(s.session)
+	domains := make([]resolvedWorkerDomain, len(directive.Tasks))
+	tasksWithDomain := make([]flows.SubAgentTask, len(directive.Tasks))
+
+	for i, task := range directive.Tasks {
+		tsName, taskSpace, taskProv, domErr := ResolveTaskDomain(effectiveRegistry, activeThinkState, mounts, task)
+		if domErr != nil {
+			return flows.StepOutcome{}, domErr
+		}
+		task.ThinkState = tsName
+		tasksWithDomain[i] = task
+
+		taskFlowCtx := baseFlowContext
+		if tsName != activeThinkState || strings.TrimSpace(taskFlowCtx.BaseAgentRules) == "" {
+			taskFlowCtx.BaseAgentRules = taskSpace.Config().WorkerSystemPrompt()
+		}
+		domains[i] = resolvedWorkerDomain{
+			thinkStateName: tsName,
+			space:          taskSpace,
+			prov:           taskProv,
+			flowContext:    taskFlowCtx,
+		}
+	}
+
+	if baseFlowContext.BaseAgentRules == "" {
+		baseFlowContext.BaseAgentRules = defaultSpace.Config().WorkerSystemPrompt()
 	}
 
 	var flowUUID uuid.UUID
@@ -113,8 +144,8 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		(execCtx.FlowAddress != nil && execCtx.FlowAddress.GraphID.Prefix == thinkgraph.PrefixEpic) ||
 		execCtx.State.UserStrategy != ""
 
-	initialRecords := make([]flows.AgentRecord, 0, len(directive.Tasks))
-	for _, task := range directive.Tasks {
+	initialRecords := make([]flows.AgentRecord, 0, len(tasksWithDomain))
+	for _, task := range tasksWithDomain {
 		initialRecords = append(initialRecords, flows.AgentRecord{
 			AgentID:     task.AgentID,
 			Instruction: task.Instruction,
@@ -122,7 +153,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		})
 	}
 	if s.diamond != nil {
-		if err := s.diamond.StartFlow(ctx, execCtx.TurnID, flowContext, s.sink); err != nil {
+		if err := s.diamond.StartFlow(ctx, execCtx.TurnID, baseFlowContext, s.sink); err != nil {
 			return flows.StepOutcome{}, fmt.Errorf("failed to initialize flow anchor in graph: %w", err)
 		}
 		if !isEpicWaveOrSubFlow {
@@ -135,7 +166,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		reviewGatekeeper = effectiveGatekeeper
 	}
 
-	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, space, flowContext, directive.Tasks, reviewGatekeeper)
+	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, domains, tasksWithDomain, reviewGatekeeper)
 	if err != nil {
 		if s.diamond != nil {
 			_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), candidate.LeanAgentRecords(initialRecords), s.sink)
@@ -158,9 +189,9 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			Type:      "flow_start",
 			Timestamp: time.Now(),
 			Message:   "Starting Flow Execution",
-			Summary:   flowContext.FlowSummary,
+			Summary:   baseFlowContext.FlowSummary,
 			Payload: flows.FlowTelemetry{
-				FlowID:     flowContext.FlowID,
+				FlowID:     baseFlowContext.FlowID,
 				TaskID:     execCtx.ParentAddress.ChatID,
 				AgentCount: len(resolvedTasks),
 			},
@@ -191,20 +222,21 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	for i, task := range resolvedTasks {
 		bundlePtr := preparedBundles[i]
 		droppedPaths := droppedByWorker[i]
-		go func(agentIndex int, t flows.SubAgentTask, b *cognition.ThinkBundle, dropped []string) {
+		dom := domains[i]
+		go func(agentIndex int, t flows.SubAgentTask, d resolvedWorkerDomain, b *cognition.ThinkBundle, dropped []string) {
 			workerCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 				Role:             "worker",
-				ThinkState:       activeThinkState,
-				ConfigScope:      string(prov.Scope),
-				ConfigRawYAML:    prov.RawYAML,
+				ThinkState:       d.thinkStateName,
+				ConfigScope:      string(d.prov.Scope),
+				ConfigRawYAML:    d.prov.RawYAML,
 				DroppedFilePaths: dropped,
 			})
 			results <- s.runner.Run(workerCtx, turn.SubAgentRunRequest{
 				ChatSession:       execCtx.ParentAddress,
 				FlowAddress:       execCtx.FlowAddress,
 				BaseBranch:        execCtx.BaseBranch,
-				Space:             space,
-				FlowContext:       flowContext,
+				Space:             d.space,
+				FlowContext:       d.flowContext,
 				Task:              t,
 				AgentIndex:        agentIndex,
 				ParentNodeID:      execCtx.TurnID,
@@ -214,7 +246,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 				Gatekeeper:        effectiveGatekeeper,
 				Emitter:           execCtx.Emitter,
 			})
-		}(i+1, task, bundlePtr, droppedPaths)
+		}(i+1, task, dom, bundlePtr, droppedPaths)
 	}
 
 	for i := 0; i < len(resolvedTasks); i++ {
@@ -327,8 +359,7 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 	ctx context.Context,
 	chatSession *thinkgraph.ChatAddress,
 	flowID uuid.UUID,
-	space thinkstate.ThinkState,
-	flowContext flows.FlowContext,
+	domains []resolvedWorkerDomain,
 	tasks []flows.SubAgentTask,
 	gatekeeper gate.Gatekeeper,
 ) ([]*cognition.ThinkBundle, []flows.SubAgentTask, [][]string, bool, error) {
@@ -350,11 +381,12 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 			return nil, nil, nil, false, buildErr
 		}
 
+		dom := domains[i]
 		workerBundle := s.bundleAssembler.AssembleWorkerBundle(
 			ctx,
 			chatSession.ProjectID,
-			space,
-			flowContext.BaseAgentRules,
+			dom.space,
+			dom.flowContext.BaseAgentRules,
 			task.ContextDigest,
 			task.Instruction,
 			items,

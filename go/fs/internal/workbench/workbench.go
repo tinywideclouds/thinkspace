@@ -1,16 +1,23 @@
 package workbench
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
+)
+
+var (
+	_ WorkspaceFS         = (*Workbench)(nil)
+	_ ScopedCommandRunner = (*Workbench)(nil)
 )
 
 // Workbench manages contained filesystem operations within a project artifact or sandbox directory.
@@ -47,7 +54,24 @@ func (w *Workbench) resolveSafePath(targetPath string) (string, error) {
 	return fullPath, nil
 }
 
+func (w *Workbench) resolveSafeDir(relDir string) (string, error) {
+	if w == nil || w.rootDir == "" {
+		return "", fmt.Errorf("workbench root directory is not configured")
+	}
+	trimmed := strings.TrimSpace(relDir)
+	if trimmed == "" || trimmed == "." {
+		return w.rootDir, nil
+	}
+	return w.resolveSafePath(trimmed)
+}
+
 func (w *Workbench) ResolvePath(targetPath string) string {
+	if strings.TrimSpace(targetPath) == "." {
+		if w == nil {
+			return ""
+		}
+		return w.rootDir
+	}
 	fullPath, err := w.resolveSafePath(targetPath)
 	if err != nil {
 		return ""
@@ -82,6 +106,58 @@ func (w *Workbench) WriteFile(ctx context.Context, targetPath string, data []byt
 		return err
 	}
 	return os.WriteFile(fullPath, data, 0644)
+}
+
+func (w *Workbench) RemoveFile(ctx context.Context, targetPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(targetPath, "/") || strings.HasSuffix(targetPath, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot remove file", targetPath)
+	}
+	fullPath, err := w.resolveSafePath(targetPath)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(fullPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (w *Workbench) MkdirAll(ctx context.Context, targetDir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fullDir, err := w.resolveSafeDir(targetDir)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(fullDir, 0755)
+}
+
+func (w *Workbench) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	return w.ExecuteCommandInDir(ctx, ".", command, args...)
+}
+
+func (w *Workbench) ExecuteCommandInDir(ctx context.Context, relDir string, command string, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	workDir, err := w.resolveSafeDir(relDir)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Dir = workDir
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 // ListTree walks the live working directory on disk, skipping .git and temporary staging files.

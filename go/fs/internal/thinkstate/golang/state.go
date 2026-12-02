@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
+	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -22,7 +21,7 @@ type Options struct {
 
 func parseOptions(raw map[string]any) Options {
 	opts := Options{
-		FormatImports: true, // Enabled by default in Go ThinkStates
+		FormatImports: true,
 	}
 	if raw == nil {
 		return opts
@@ -78,10 +77,12 @@ func (s *ThinkState) PatcherForModel(workerModel string) workbench.Patcher {
 	return base
 }
 
-func (s *ThinkState) Initialize(ctx context.Context, directory string) error {
-	// If the workbench already contains one or more Go modules (e.g., mounted external repo
-	// or monorepo), preserve the existing module layout rather than scaffolding a root src/go.mod.
-	existingMods, err := thinkstate.DiscoverMarkerRoots(directory, "go.mod")
+func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	if workspace == nil {
+		return fmt.Errorf("workspace filesystem is nil")
+	}
+
+	existingMods, err := thinkstate.DiscoverMarkerRoots(ctx, workspace, "go.mod")
 	if err != nil {
 		return fmt.Errorf("discovering existing go.mod files: %w", err)
 	}
@@ -89,27 +90,32 @@ func (s *ThinkState) Initialize(ctx context.Context, directory string) error {
 		return nil
 	}
 
-	srcDir := filepath.Join(directory, "src")
-	if err := os.MkdirAll(srcDir, 0755); err != nil {
+	if err := workspace.MkdirAll(ctx, "src"); err != nil {
 		return fmt.Errorf("scaffolding src directory: %w", err)
 	}
 
-	goModPath := filepath.Join(srcDir, "go.mod")
-	if _, err := os.Stat(goModPath); errors.Is(err, os.ErrNotExist) {
-		cmd := exec.CommandContext(ctx, "go", "mod", "init", "thinkspace/app")
-		cmd.Dir = srcDir
-		if output, runErr := cmd.CombinedOutput(); runErr != nil {
-			return fmt.Errorf("initializing go module: %w (%s)", runErr, string(output))
-		}
-	} else if err != nil {
-		return fmt.Errorf("checking existing go.mod: %w", err)
+	if _, readErr := workspace.ReadFile(ctx, "src/go.mod"); readErr == nil {
+		return nil
+	} else if !errors.Is(readErr, os.ErrNotExist) && !strings.Contains(strings.ToLower(readErr.Error()), "not exist") && !strings.Contains(strings.ToLower(readErr.Error()), "not found") {
+		return fmt.Errorf("checking existing go.mod: %w", readErr)
 	}
-	return nil
+
+	if scoped, ok := workspace.(workbench.ScopedCommandRunner); ok {
+		if output, runErr := scoped.ExecuteCommandInDir(ctx, "src", "go", "mod", "init", "thinkspace/app"); runErr != nil {
+			return fmt.Errorf("initializing go module: %w (%s)", runErr, output)
+		}
+		return nil
+	}
+
+	return workspace.WriteFile(ctx, "src/go.mod", []byte("module thinkspace/app\n\ngo 1.24\n"))
 }
 
-func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
-	requiresDependencies := false
+func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
+	if workspace == nil {
+		return nil
+	}
 
+	requiresDependencies := false
 	for _, tag := range focus.PrimaryFocus {
 		if tag == "dependencies" || tag == "module" {
 			requiresDependencies = true
@@ -134,7 +140,7 @@ func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBu
 		loadedPaths[item.Path] = true
 	}
 
-	modRoots, err := thinkstate.DiscoverMarkerRoots(workspaceRoot, "go.mod", "go.work")
+	modRoots, err := thinkstate.DiscoverMarkerRoots(ctx, workspace, "go.mod", "go.work")
 	if err != nil {
 		return fmt.Errorf("discovering Go module roots for enrichment: %w", err)
 	}
@@ -154,10 +160,9 @@ func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBu
 				continue
 			}
 
-			fullPath := filepath.Join(workspaceRoot, filepath.FromSlash(relFile))
-			content, readErr := os.ReadFile(fullPath)
+			content, readErr := workspace.ReadFile(ctx, relFile)
 			if readErr != nil {
-				if errors.Is(readErr, os.ErrNotExist) {
+				if errors.Is(readErr, os.ErrNotExist) || strings.Contains(strings.ToLower(readErr.Error()), "not exist") || strings.Contains(strings.ToLower(readErr.Error()), "not found") {
 					continue
 				}
 				return fmt.Errorf("reading %s for bundle enrichment: %w", relFile, readErr)

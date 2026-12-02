@@ -3,6 +3,7 @@ package golang_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,9 @@ func (m *mockPatcherWorkspace) ResolvePath(path string) string {
 	if m.rootDir == "" {
 		return path
 	}
+	if path == "." {
+		return m.rootDir
+	}
 	return filepath.Join(m.rootDir, filepath.FromSlash(path))
 }
 
@@ -38,6 +42,16 @@ func (m *mockPatcherWorkspace) WriteFile(ctx context.Context, path string, data 
 			return err
 		}
 		return os.WriteFile(full, data, 0644)
+	}
+	return nil
+}
+
+func (m *mockPatcherWorkspace) RemoveFile(ctx context.Context, path string) error {
+	delete(m.files, path)
+	if m.rootDir != "" {
+		if err := os.Remove(m.ResolvePath(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -228,7 +242,6 @@ func TestGoASTPatcher_AddCodeAndValidationErrors(t *testing.T) {
 
 	patcher := golang.NewGoASTPatcher("mock instructions", false)
 
-	// add_code appends cleanly
 	addPayload, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/main.go", "action": "add_code", "code": "func helper() {}"},
@@ -241,7 +254,6 @@ func TestGoASTPatcher_AddCodeAndValidationErrors(t *testing.T) {
 		t.Errorf("expected helper() to be appended, got:\n%s", string(ws.files["src/main.go"]))
 	}
 
-	// Unsupported action must return an error instead of silently succeeding
 	unknownActionPayload, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/main.go", "action": "delete_everything", "code": ""},
@@ -251,7 +263,6 @@ func TestGoASTPatcher_AddCodeAndValidationErrors(t *testing.T) {
 		t.Errorf("expected error for unsupported patch action")
 	}
 
-	// Escaping path must return an error
 	traversalPayload, _ := json.Marshal(map[string]string{
 		"file": "../escape.go", "action": "full_replace", "code": "package main",
 	})

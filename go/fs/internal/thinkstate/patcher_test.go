@@ -21,6 +21,10 @@ func (s *stubFileWorkspace) WriteFile(ctx context.Context, path string, data []b
 	s.files[path] = data
 	return nil
 }
+func (s *stubFileWorkspace) RemoveFile(ctx context.Context, path string) error {
+	delete(s.files, path)
+	return nil
+}
 
 type stubPatcher struct {
 	instructions string

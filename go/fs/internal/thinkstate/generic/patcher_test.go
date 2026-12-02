@@ -11,6 +11,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type genericMockWorkspace struct {
@@ -31,10 +32,17 @@ func (m *genericMockWorkspace) ResolvePath(path string) string {
 	if m.rootDir == "" {
 		return path
 	}
+	if path == "." {
+		return m.rootDir
+	}
 	return filepath.Join(m.rootDir, filepath.FromSlash(path))
 }
 func (m *genericMockWorkspace) WriteFile(ctx context.Context, path string, data []byte) error {
 	m.files[path] = data
+	return nil
+}
+func (m *genericMockWorkspace) RemoveFile(ctx context.Context, path string) error {
+	delete(m.files, path)
 	return nil
 }
 func (m *genericMockWorkspace) ReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -44,6 +52,12 @@ func (m *genericMockWorkspace) ReadFile(ctx context.Context, path string) ([]byt
 	}
 	return data, nil
 }
+func (m *genericMockWorkspace) ListTree(ctx context.Context) ([]workbench.TreeEntry, error) {
+	if m.rootDir != "" {
+		return workbench.New(m.rootDir).ListTree(ctx)
+	}
+	return nil, nil
+}
 func (m *genericMockWorkspace) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
 	full := strings.TrimSpace(command + " " + strings.Join(args, " "))
 	m.executedCmds = append(m.executedCmds, full)
@@ -51,6 +65,12 @@ func (m *genericMockWorkspace) ExecuteCommand(ctx context.Context, command strin
 		return "cmd failed", err
 	}
 	return "ok", nil
+}
+func (m *genericMockWorkspace) ExecuteCommandInDir(ctx context.Context, relDir string, command string, args ...string) (string, error) {
+	if m.rootDir != "" {
+		return workbench.New(m.rootDir).ExecuteCommandInDir(ctx, relDir, command, args...)
+	}
+	return m.ExecuteCommand(ctx, command, args...)
 }
 
 func TestSearchReplacePatcher_CreateAndPatchFiles(t *testing.T) {
@@ -94,13 +114,11 @@ New updated paragraph.
 		t.Errorf("unexpected patched content:\n%s", got)
 	}
 
-	// Reject path traversal
 	traversalPatch := "### ../outside.md\n<<<< SEARCH\na\n====\nb\n>>>> REPLACE"
 	if err := patcher.Apply(ctx, ws, traversalPatch); err == nil {
 		t.Errorf("expected path traversal patch to fail")
 	}
 
-	// Reject empty SEARCH block
 	emptySearchPatch := "### docs/spec.md\n<<<< SEARCH\n   \n====\ninjected\n>>>> REPLACE"
 	if err := patcher.Apply(ctx, ws, emptySearchPatch); err == nil {
 		t.Errorf("expected empty SEARCH block to fail")
@@ -117,7 +135,6 @@ func TestCIVerifier_PreVerifyNonStrictAndStrictVerify(t *testing.T) {
 		Verify:    []string{"check-tool"},
 	}, 5*time.Second)
 
-	// Non-strict PreVerify failure should NOT block strict Verify from passing
 	if err := verifier.Verify(ctx, ws); err != nil {
 		t.Fatalf("expected non-strict PreVerify failure to be tolerated when Verify passes, got: %v", err)
 	}

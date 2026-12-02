@@ -25,6 +25,7 @@ import (
 
 type mockSandbox struct {
 	writeCalled    bool
+	removeCalled   bool
 	readCalled     bool
 	execCalled     bool
 	applyCalled    bool
@@ -46,6 +47,12 @@ func (m *mockSandbox) ResolvePath(path string) string {
 func (m *mockSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
 	m.writeCalled = true
 	m.files[path] = data
+	return nil
+}
+
+func (m *mockSandbox) RemoveFile(ctx context.Context, path string) error {
+	m.removeCalled = true
+	delete(m.files, path)
 	return nil
 }
 

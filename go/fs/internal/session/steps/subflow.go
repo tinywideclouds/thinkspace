@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 
 	"uuid"
@@ -120,17 +119,13 @@ func (s *SubFlowStep) squashStagingIntoDeliverableCandidate(
 		if ref.Status == "deleted" {
 			for _, delPath := range []string{ref.Path, ref.OldPath} {
 				if delPath != "" {
-					if full := sandbox.ResolvePath(delPath); full != "" {
-						_ = os.Remove(full)
-					}
+					_ = sandbox.RemoveFile(ctx, delPath)
 				}
 			}
 			continue
 		}
 		if ref.Status == "renamed" && ref.OldPath != "" && ref.OldPath != ref.Path {
-			if oldFull := sandbox.ResolvePath(ref.OldPath); oldFull != "" {
-				_ = os.Remove(oldFull)
-			}
+			_ = sandbox.RemoveFile(ctx, ref.OldPath)
 		}
 		if err := sandbox.WriteFile(ctx, ref.Path, stagedContents[ref.Path]); err != nil {
 			return flows.Candidate{}, flows.AgentRecord{}, false, fmt.Errorf("writing squashed file %s: %w", ref.Path, err)
@@ -532,7 +527,7 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		OptionsID:    finalRes.State.LastOptionsNodeID,
 		Strategy:     finalRes.State.UserStrategy,
 		AutoAccept:   finalRes.State.AutoAccept,
-		Approved:     res.State.PlanApproved,
+		Approved:     finalRes.State.PlanApproved,
 		Reason:       res.State.ApprovalReason,
 		Synthesized:  finalRes.State.Synthesized,
 		Resolved:     finalRes.State.ResolutionDone,

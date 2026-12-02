@@ -11,25 +11,32 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/joho/godotenv"
 	"google.golang.org/genai"
+	"google.golang.org/grpc"
 
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	"github.com/tinywideclouds.com/thinkspace/internal/docker"
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
 	gitchat "github.com/tinywideclouds.com/thinkspace/internal/gitfs/chat"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
+	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -41,16 +48,101 @@ func main() {
 	useSkeleton := flag.Bool("use-skeleton", false, "DEV SHORTCUT: Seed local directories using the internal skeleton configuration")
 	cleanDB := flag.Bool("clean", false, "DEV SHORTCUT: Wipe local BadgerDB graph index on startup for a fresh clean state")
 	debugLLM := flag.Bool("debug-llm", false, "DEV SHORTCUT: Record full compiled ThinkBundle context to temp Markdown files on every LLM call")
+	stopContainers := flag.Bool("stop-containers", false, "Stop and remove managed Docker plugin containers on server shutdown")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, logger, *port, *rootName, *engineType, *useSkeleton, *cleanDB, *debugLLM); err != nil {
+	if err := run(ctx, logger, *port, *rootName, *engineType, *useSkeleton, *cleanDB, *debugLLM, *stopContainers); err != nil {
 		logger.Error("Server terminated with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+func locateDevGoWorkspaceRoot() string {
+	candidates := []string{".", "..", "../.."}
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(candidates, exeDir, filepath.Join(exeDir, ".."), filepath.Join(exeDir, "../.."))
+	}
+	for _, cand := range candidates {
+		abs, err := filepath.Abs(cand)
+		if err != nil {
+			continue
+		}
+		if _, workErr := os.Stat(filepath.Join(abs, "go.work")); workErr == nil {
+			if _, dfErr := os.Stat(filepath.Join(abs, "docker", "workbench-server.Dockerfile")); dfErr == nil {
+				return abs
+			}
+		}
+	}
+	return ""
+}
+
+func spaceIDFromWorkbenchPath(baseRoot string, workbenchDir string) string {
+	rel, err := filepath.Rel(baseRoot, workbenchDir)
+	if err != nil {
+		return ""
+	}
+	slash := filepath.ToSlash(filepath.Clean(rel))
+	parts := strings.Split(slash, "/")
+	if len(parts) >= 1 && parts[0] != "" && parts[0] != "." && parts[0] != ".." {
+		return parts[0]
+	}
+	return ""
+}
+
+// spaceContainerRequirement inspects space.json AND active chat meta.json files in spaceID
+// so both initially-containerized spaces and chats that transitioned from `intake` -> `golang`
+// automatically activate the containerized workbench.
+func spaceContainerRequirement(
+	ctx context.Context,
+	baseRoot string,
+	spaceID string,
+	baseRegistry *config.Registry,
+	sm *thinkspace.ServiceManager,
+) (needsContainer bool, explicitWBEndpoint string) {
+	if spaceID == "" || sm == nil {
+		return false, ""
+	}
+	effReg, _ := baseRegistry.ResolveForChat(baseRoot, spaceID, "")
+	if effReg == nil {
+		effReg = baseRegistry
+	}
+
+	seen := make(map[string]bool)
+	var thinkStates []string
+	addState := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			thinkStates = append(thinkStates, trimmed)
+		}
+	}
+
+	if state, err := sm.GetSpaceState(spaceID); err == nil {
+		addState(state.ThinkState)
+		for _, r := range state.Repos {
+			addState(r.ThinkState)
+		}
+	}
+	if chats, err := sm.ListChats(ctx, spaceID); err == nil {
+		for _, ch := range chats {
+			addState(ch.ActiveThinkState)
+			for _, initTS := range ch.InitializedThinkStates {
+				addState(initTS)
+			}
+		}
+	}
+
+	for _, tsID := range thinkStates {
+		if cfg, ok := effReg.GetConfig(tsID); ok && cfg.EffectiveRuntime() == thinkstate.RuntimeContainer {
+			return true, cfg.Plugin.WorkbenchEndpoint
+		}
+	}
+	return false, ""
 }
 
 func run(
@@ -62,13 +154,65 @@ func run(
 	useSkeleton bool,
 	cleanDB bool,
 	debugLLM bool,
+	stopContainers bool,
 ) error {
 	_ = godotenv.Load()
+
+	grpcPool := plugin.NewConnectionPool()
+	defer func() { _ = grpcPool.Close() }()
+
+	var containerMgr *docker.ContainerManager
+	if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
+		imgMgr := docker.NewImageManager(dockerCli, nil)
+		if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
+			logger.Info("🐳 Detected local Go workspace root for on-demand Docker builds", "path", goRoot)
+			imgMgr.RegisterBuildSource(
+				docker.DefaultWorkbenchImage,
+				docker.NewDirectoryBuildSource(goRoot, "docker/workbench-server.Dockerfile"),
+			)
+			imgMgr.RegisterBuildSource(
+				docker.DefaultGolangImage,
+				docker.NewDirectoryBuildSource(goRoot, "docker/golang-plugin.Dockerfile"),
+			)
+		}
+		containerMgr = docker.NewContainerManager(logger, dockerCli, imgMgr)
+		containerMgr.SetStopOnClose(stopContainers)
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if closeErr := containerMgr.Close(stopCtx); closeErr != nil {
+				logger.Warn("Failed stopping managed Docker containers", "error", closeErr)
+			}
+		}()
+	} else {
+		logger.Warn("Docker client unavailable; containerized ThinkStates will require explicit endpoints", "error", dockerErr)
+	}
 
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		return fmt.Errorf("loading default embedded configurations: %w", err)
 	}
+
+	sysEmitter := telemetry.NewSlogEmitter(logger)
+
+	// Whenever a ThinkState has `runtime: container`, automatically look for a running plugin container
+	// in Docker (or pull/build and start one) and dial its loopback gRPC port.
+	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
+		return plugin.NewThinkStateClientWithDialer(cfg, func(endpoint string) (grpc.ClientConnInterface, error) {
+			target := strings.TrimSpace(endpoint)
+			if target == "" {
+				if containerMgr == nil {
+					return nil, fmt.Errorf("thinkstate %q requires runtime: container, but Docker is unavailable and plugin.endpoint is unset", cfg.Name)
+				}
+				startedEndpoint, startErr := containerMgr.EnsurePlugin(ctx, cfg, thinkspace.PullAlways, sysEmitter)
+				if startErr != nil {
+					return nil, startErr
+				}
+				target = startedEndpoint
+			}
+			return grpcPool.Dial(target)
+		})
+	})
 
 	var geminiProviderCfg gemini.Config
 	if err := registry.DecodeProviderConfig("gemini", &geminiProviderCfg); err != nil {
@@ -124,8 +268,54 @@ func run(
 		return gitwb.NewGoGitEngine(repoRoot, rootMode)
 	}
 
-	factory := func(workbenchRoot string) workbench.Versioner {
-		return gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
+	var serviceManager *thinkspace.ServiceManager
+	var routersMu sync.Mutex
+	routers := make(map[string]*plugin.WorkbenchRouter)
+
+	getOrCreateRouter := func(workbenchRoot string) *plugin.WorkbenchRouter {
+		routersMu.Lock()
+		defer routersMu.Unlock()
+
+		if existing, ok := routers[workbenchRoot]; ok {
+			return existing
+		}
+
+		spaceID := spaceIDFromWorkbenchPath(baseRoot, workbenchRoot)
+		localFS := workbench.New(workbenchRoot)
+		localVer := gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
+		localInsp := gitwb.NewGoGitInspector(workbenchRoot)
+
+		router := plugin.NewWorkbenchRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*plugin.WorkbenchClient, error) {
+			needsContainer, explicitEndpoint := spaceContainerRequirement(callCtx, baseRoot, spaceID, registry, serviceManager)
+			if !needsContainer {
+				return nil, nil
+			}
+
+			targetEndpoint := strings.TrimSpace(explicitEndpoint)
+			if targetEndpoint == "" {
+				if containerMgr == nil {
+					return nil, fmt.Errorf("space %q requires containerized workbench-server, but Docker is unavailable", spaceID)
+				}
+				policy := thinkspace.PullAlways
+				if settings, setErr := serviceManager.GetSpaceSettings(spaceID); setErr == nil {
+					policy = settings.EffectiveImagePolicy()
+				}
+				ep, ensureErr := containerMgr.EnsureWorkbenchServer(callCtx, policy, sysEmitter)
+				if ensureErr != nil {
+					return nil, ensureErr
+				}
+				targetEndpoint = ep
+			}
+
+			cc, dialErr := grpcPool.Dial(targetEndpoint)
+			if dialErr != nil {
+				return nil, dialErr
+			}
+			return plugin.NewWorkbenchClient(spaceID, cc), nil
+		})
+
+		routers[workbenchRoot] = router
+		return router
 	}
 
 	archiverFactory := func(chatsRoot string) thinkspace.LedgerArchiver {
@@ -135,9 +325,18 @@ func run(
 		return gitchat.NewGoGitLedgerArchiver(chatsRoot)
 	}
 
-	serviceManager := thinkspace.NewServiceManagerWithArchiver(logger, baseRoot, factory, archiverFactory, graphDB)
+	serviceManager = thinkspace.NewServiceManagerWithArchiver(
+		logger,
+		baseRoot,
+		func(workbenchRoot string) workbench.Versioner { return getOrCreateRouter(workbenchRoot) },
+		archiverFactory,
+		graphDB,
+	)
 	serviceManager.SetInspectorFactory(func(repoRoot string) workbench.Inspector {
-		return gitwb.NewGoGitInspector(repoRoot)
+		return getOrCreateRouter(repoRoot)
+	})
+	serviceManager.SetWorkspaceFSFactory(func(repoRoot string) workbench.WorkspaceFS {
+		return getOrCreateRouter(repoRoot)
 	})
 	serviceManager.SetConfigScaffolder(func(configsDir string) {
 		config.ScaffoldDefaults(logger, configsDir)

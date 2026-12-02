@@ -12,6 +12,9 @@ func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 	configuration := thinkstate.Config{}
 	configuration.ApplyDefaults()
 
+	if configuration.Runtime != thinkstate.RuntimeLocal {
+		t.Errorf("Expected default Runtime to be %q, got %q", thinkstate.RuntimeLocal, configuration.Runtime)
+	}
 	if configuration.Timeouts.TurnSeconds != 300 {
 		t.Errorf("Expected TurnTimeoutSeconds default to be 300, got %d", configuration.Timeouts.TurnSeconds)
 	}
@@ -28,6 +31,7 @@ func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 
 func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 	configuration := thinkstate.Config{
+		Runtime: thinkstate.RuntimeContainer,
 		Timeouts: thinkstate.TimeoutsConfig{
 			TurnSeconds:   500,
 			AgentSeconds:  120,
@@ -37,6 +41,9 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 
 	configuration.ApplyDefaults()
 
+	if configuration.Runtime != thinkstate.RuntimeContainer {
+		t.Errorf("Expected Runtime to remain %q, got %q", thinkstate.RuntimeContainer, configuration.Runtime)
+	}
 	if configuration.Timeouts.TurnSeconds != 500 {
 		t.Errorf("Expected TurnTimeoutSeconds to remain 500, got %d", configuration.Timeouts.TurnSeconds)
 	}
@@ -134,7 +141,6 @@ roles:
 	if synthSpec.Name != "gemini-4-hydrogen" || synthSpec.Thinking != "high" {
 		t.Errorf("unexpected synthesis ModelSpec: %+v", synthSpec)
 	}
-	// Synthesis without its own system_prompt inherits WorkerSystemPrompt
 	if got := cfg.RoleSystemPrompt("synthesis"); got != "Base rules.\n\nYou are the worker." {
 		t.Errorf("expected synthesis to inherit worker system prompt when omitted, got %q", got)
 	}
@@ -170,36 +176,49 @@ func TestThinkSpaceConfig_Timeouts(t *testing.T) {
 	}
 }
 
-func TestThinkSpaceConfig_DomainAgnosticOptionsAndToolDescriptions(t *testing.T) {
+func TestThinkSpaceConfig_RuntimeAndPluginTypedConfig(t *testing.T) {
 	rawYAML := `
-name: literary-critique
+name: typescript
+driver: plugin
+runtime: " CONTAINER "
+plugin:
+  endpoint: "  ts-typescript:50052  "
+  workbench_endpoint: " ts-workbenchd:50051 "
+  challenge_file_suffix: " .adversarial.spec.ts "
 options:
-  citation_style: chicago
-  strict_meter_check: true
+  strict_templates: true
+  framework: angular
 roles:
   manager:
     tools:
       propose_change:
-        description: "Delegate prose drafting"
-        intention_description: "Explain why drafting agents are being spawned"
+        description: "Delegate TypeScript changes"
+        intention_description: "Explain why workers are being spawned"
       propose_guided_epic:
-        description: "Launch a guided multi-document milestone plan"
+        description: "Launch a guided multi-package milestone plan"
 `
 	var cfg thinkstate.Config
 	if err := yaml.Unmarshal([]byte(rawYAML), &cfg); err != nil {
 		t.Fatalf("failed to unmarshal ThinkStateConfig: %v", err)
 	}
+	cfg.ApplyDefaults()
 
-	if cfg.Options["citation_style"] != "chicago" {
-		t.Errorf("expected citation_style 'chicago', got %v", cfg.Options["citation_style"])
+	if cfg.Driver != "plugin" {
+		t.Errorf("expected driver 'plugin', got %q", cfg.Driver)
 	}
-	if cfg.Options["strict_meter_check"] != true {
-		t.Errorf("expected strict_meter_check true, got %v", cfg.Options["strict_meter_check"])
+	if cfg.Runtime != thinkstate.RuntimeContainer || cfg.EffectiveRuntime() != thinkstate.RuntimeContainer {
+		t.Errorf("expected typed RuntimeContainer, got %q", cfg.Runtime)
 	}
-	if cfg.Roles.Manager.Tools.ProposeChange.IntentionDescription != "Explain why drafting agents are being spawned" {
-		t.Errorf("unexpected IntentionDescription: %q", cfg.Roles.Manager.Tools.ProposeChange.IntentionDescription)
+	if cfg.Plugin.Endpoint != "ts-typescript:50052" {
+		t.Errorf("expected trimmed Plugin.Endpoint 'ts-typescript:50052', got %q", cfg.Plugin.Endpoint)
 	}
-	if cfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "Launch a guided multi-document milestone plan" {
-		t.Errorf("unexpected ProposeGuidedEpic.Description: %q", cfg.Roles.Manager.Tools.ProposeGuidedEpic.Description)
+	if cfg.Plugin.WorkbenchEndpoint != "ts-workbenchd:50051" {
+		t.Errorf("expected trimmed Plugin.WorkbenchEndpoint 'ts-workbenchd:50051', got %q", cfg.Plugin.WorkbenchEndpoint)
+	}
+	if cfg.Plugin.ChallengeFileSuffix != ".adversarial.spec.ts" {
+		t.Errorf("expected trimmed ChallengeFileSuffix '.adversarial.spec.ts', got %q", cfg.Plugin.ChallengeFileSuffix)
+	}
+	if cfg.Options["framework"] != "angular" || cfg.Options["strict_templates"] != true {
+		t.Errorf("unexpected options: %+v", cfg.Options)
 	}
 }

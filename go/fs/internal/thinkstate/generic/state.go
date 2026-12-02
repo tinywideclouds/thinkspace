@@ -11,7 +11,7 @@ import (
 
 type Mapbook struct{}
 
-func (m *Mapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func (m *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	layers := make(map[thinkstate.MapbookLayer]string)
 	layers[thinkstate.LayerConceptual] = "Workspace Overview: Generic ThinkState."
 	return layers, nil
@@ -42,10 +42,10 @@ func (s *ThinkState) Patcher() workbench.Patcher {
 	return NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
 }
 
-func (s *ThinkState) Initialize(ctx context.Context, directory string) error {
-	return thinkstate.ScaffoldDirectories(directory, s.config.ScaffoldDirectories)
+func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return thinkstate.ScaffoldDirectories(ctx, workspace, s.config.ScaffoldDirectories)
 }
 
-func (s *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }

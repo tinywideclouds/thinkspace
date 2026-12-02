@@ -17,9 +17,16 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 const maxFallbackRecentDigests = 3
+
+// WorkspaceFSResolver resolves the live local or containerized WorkspaceFS for a project/space ID.
+type WorkspaceFSResolver func(projectID string) workbench.WorkspaceFS
+
+// RepoMountsResolver returns any configured repository mounts for a project/space ID.
+type RepoMountsResolver func(projectID string) []workbench.RepoMount
 
 // ResolveEffectiveRegistry overlays <spaceID>/chats/configs/ and optional <spaceID>/chats/<chatID>/configs/
 // onto base so mid-chat YAML edits take effect immediately without restarting the process.
@@ -35,13 +42,15 @@ func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, ad
 }
 
 // BundleAssembler compiles the active trajectory, knowledge graph digests,
-// and physical mapbook into a single ThinkBundle for the LLM.
+// and physical or containerized mapbook into a single ThinkBundle for the LLM.
 type BundleAssembler struct {
 	logger        *slog.Logger
 	graphRepo     thinkgraph.GraphRepository
 	projecter     *thinkgraph.ContextProjecter
 	registry      *config.Registry
 	workspaceRoot string
+	fsResolver    WorkspaceFSResolver
+	reposResolver RepoMountsResolver
 }
 
 func NewBundleAssembler(
@@ -50,6 +59,17 @@ func NewBundleAssembler(
 	projecter *thinkgraph.ContextProjecter,
 	registry *config.Registry,
 	workspaceRoot string,
+) *BundleAssembler {
+	return NewBundleAssemblerWithWorkspaceFS(logger, graphRepo, projecter, registry, workspaceRoot, nil)
+}
+
+func NewBundleAssemblerWithWorkspaceFS(
+	logger *slog.Logger,
+	graphRepo thinkgraph.GraphRepository,
+	projecter *thinkgraph.ContextProjecter,
+	registry *config.Registry,
+	workspaceRoot string,
+	fsResolver WorkspaceFSResolver,
 ) *BundleAssembler {
 	if projecter == nil {
 		projecter = thinkgraph.NewContextProjecter()
@@ -60,7 +80,108 @@ func NewBundleAssembler(
 		projecter:     projecter,
 		registry:      registry,
 		workspaceRoot: workspaceRoot,
+		fsResolver:    fsResolver,
 	}
+}
+
+// SetRepoMountsResolver enables polyglot read-only Mapbook merging across mounted repositories
+// for conversational/architect/planner bundles without blending worker execution domains.
+func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
+	if a != nil {
+		a.reposResolver = resolver
+	}
+}
+
+func (a *BundleAssembler) resolveWorkspaceFS(projectID string) workbench.WorkspaceFS {
+	if a != nil && a.fsResolver != nil {
+		if resolved := a.fsResolver(projectID); resolved != nil {
+			return resolved
+		}
+	}
+	if a == nil || a.workspaceRoot == "" || projectID == "" {
+		return workbench.New("")
+	}
+	return workbench.New(filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation))
+}
+
+func (a *BundleAssembler) generatePolyglotParentMapbook(
+	ctx context.Context,
+	projectID string,
+	wsFS workbench.WorkspaceFS,
+	activeThinkState string,
+	primary thinkstate.ThinkState,
+	reg *config.Registry,
+) (map[string]string, error) {
+	stringMaps := make(map[string]string)
+	if primary != nil && primary.Mapbook() != nil {
+		rawMapbook, mbErr := primary.Mapbook().GenerateLayers(ctx, wsFS)
+		if mbErr != nil {
+			return nil, mbErr
+		}
+		for k, v := range rawMapbook {
+			stringMaps[string(k)] = v
+		}
+	}
+
+	if a == nil || a.reposResolver == nil || reg == nil {
+		return stringMaps, nil
+	}
+
+	mounts := a.reposResolver(projectID)
+	if len(mounts) == 0 {
+		return stringMaps, nil
+	}
+
+	seenStates := map[string]bool{
+		strings.TrimSpace(activeThinkState): true,
+	}
+	var mountSummary []string
+	for _, m := range mounts {
+		tsName := strings.TrimSpace(m.ThinkState)
+		if m.Name != "" && tsName != "" {
+			mountSummary = append(mountSummary, fmt.Sprintf("%s/ -> %s", m.Name, tsName))
+		}
+		if tsName == "" || seenStates[tsName] {
+			continue
+		}
+		seenStates[tsName] = true
+
+		siblingTS, ok := reg.GetThinkState(tsName)
+		if !ok || siblingTS == nil || siblingTS.Mapbook() == nil {
+			continue
+		}
+		siblingLayers, err := siblingTS.Mapbook().GenerateLayers(ctx, wsFS)
+		if err != nil {
+			if a.logger != nil {
+				a.logger.WarnContext(ctx, "skipping sibling thinkstate mapbook in polyglot space", "think_state", tsName, "error", err)
+			}
+			continue
+		}
+		for k, v := range siblingLayers {
+			trimmed := strings.TrimSpace(v)
+			if trimmed == "" {
+				continue
+			}
+			key := string(k)
+			header := fmt.Sprintf("[%s]", tsName)
+			if existing := strings.TrimSpace(stringMaps[key]); existing != "" {
+				stringMaps[key] = fmt.Sprintf("%s\n\n%s\n%s", existing, header, trimmed)
+			} else {
+				stringMaps[key] = fmt.Sprintf("%s\n%s", header, trimmed)
+			}
+		}
+	}
+
+	if len(mountSummary) > 1 {
+		polyglotNote := fmt.Sprintf("Polyglot Domain Boundaries: [%s]. Never mix multiple ThinkStates inside a single WorkPackage or sub-agent task.", strings.Join(mountSummary, ", "))
+		if existing := strings.TrimSpace(stringMaps[string(thinkstate.LayerConceptual)]); existing != "" {
+			stringMaps[string(thinkstate.LayerConceptual)] = existing + "\n" + polyglotNote
+		} else {
+			stringMaps[string(thinkstate.LayerConceptual)] = polyglotNote
+		}
+	}
+
+	return stringMaps, nil
 }
 
 func (a *BundleAssembler) Assemble(
@@ -86,8 +207,6 @@ func (a *BundleAssembler) AssembleWithRegistry(
 	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", "manager", activeThinkState, thinkState, effectiveRegistry)
 }
 
-// AssembleForRoleWithRegistry compiles the parent-timeline ThinkBundle tailored to a specific
-// conversational role (such as "chat" or "manager").
 func (a *BundleAssembler) AssembleForRoleWithRegistry(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -101,9 +220,6 @@ func (a *BundleAssembler) AssembleForRoleWithRegistry(
 	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", role, activeThinkState, thinkState, effectiveRegistry)
 }
 
-// AssembleAsNowAtCatalyst re-evaluates a historical catalyst against current live graph mutations,
-// digests, ThinkState YAML, and workbench state while bounding the timeline walk at startCursor
-// so turns generated after the catalyst are not injected ahead of it.
 func (a *BundleAssembler) AssembleAsNowAtCatalyst(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -204,16 +320,15 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, graphData, nil
 	}
 
-	wbDir := filepath.Join(a.workspaceRoot, chat.ProjectID, thinkspace.WorkbenchLocation)
-	stringMaps := make(map[string]string)
-	if thinkState.Mapbook() != nil {
-		rawMapbook, mbErr := thinkState.Mapbook().GenerateLayers(ctx, wbDir)
-		if mbErr != nil {
-			return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
-		}
-		for k, v := range rawMapbook {
-			stringMaps[string(k)] = v
-		}
+	reg := effectiveRegistry
+	if reg == nil {
+		reg = a.registry
+	}
+
+	wsFS := a.resolveWorkspaceFS(chat.ProjectID)
+	stringMaps, mbErr := a.generatePolyglotParentMapbook(ctx, chat.ProjectID, wsFS, activeThinkState, thinkState, reg)
+	if mbErr != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
 	}
 
 	trajectoryRequest := thinkgraph.ContextRequest{
@@ -230,10 +345,6 @@ func (a *BundleAssembler) assembleInternal(
 
 	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
 	var availableSummary string
-	reg := effectiveRegistry
-	if reg == nil {
-		reg = a.registry
-	}
 	if reg != nil {
 		availableSummary = reg.AvailableThinkStatesSummary()
 	}
@@ -248,7 +359,7 @@ func (a *BundleAssembler) assembleInternal(
 		ActiveTags: focus.PrimaryFocus,
 	}
 
-	if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wbDir); err != nil {
+	if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
 	}
 
@@ -264,11 +375,11 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	instruction string,
 	workbenchItems []cognition.WorkbenchItem,
 ) cognition.ThinkBundle {
-	wbDir := filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation)
+	wsFS := a.resolveWorkspaceFS(projectID)
 	stringMaps := make(map[string]string)
 
 	if space != nil && space.Mapbook() != nil {
-		rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wbDir)
+		rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wsFS)
 		if err != nil {
 			if a.logger != nil {
 				a.logger.WarnContext(ctx, "failed to generate mapbook layers", "error", err)

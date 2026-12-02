@@ -56,7 +56,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
 
-	workbenchDir := e.workspaceService.WorkbenchDirectory(e.session.SpaceID)
+	workspaceFS := e.workspaceService.WorkspaceFS(e.session.SpaceID)
 
 	e.session.mu.Lock()
 	hasInitialized := false
@@ -68,7 +68,7 @@ func (e *SystemEngine) Execute(ctx context.Context, address *thinkgraph.ChatAddr
 	}
 
 	if !hasInitialized {
-		if initErr := targetSpace.Initialize(ctx, workbenchDir); initErr != nil {
+		if initErr := targetSpace.Initialize(ctx, workspaceFS); initErr != nil {
 			e.session.mu.Unlock()
 			return nil, fmt.Errorf("failed to initialize thinkstate %s: %w", targetThinkState, initErr)
 		}

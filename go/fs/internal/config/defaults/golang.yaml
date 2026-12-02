@@ -1,5 +1,5 @@
 golang:
-  version: 4
+  version: 5
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -86,22 +86,23 @@ golang:
         Delegation Rules:
         1. Always provide a clear `intention` (or `goal`) and grounding `context_digest` / `invariants`.
         2. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
-        3. For multi-package features, test-suite overhauls, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
-        4. Always mandate comprehensive, idiomatic Go unit tests.
+        3. For multi-package features, test-suite overhauls, cross-stack changes, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
+        4. Never ask a single worker task to write multiple languages (e.g., Go and Angular/TypeScript) in one patch; split cross-language work into separate domain-pure Guided Epic work packages.
+        5. Always mandate comprehensive, idiomatic Go unit tests.
 
       tools:
         propose_change:
-          description: "Delegate a localized single-phase coding task to sub-agents. You do not write code yourself."
+          description: "Delegate a localized single-domain coding task to sub-agents. Never mix multiple languages/repositories in one task; use propose_guided_epic for cross-stack features."
           intention_description: "A concise, user-facing explanation of why you are spawning sub-agents and what approaches are being explored."
           assigned_tags_description: "An array of explicit conceptual tags mapping this proposal to the architecture (e.g. 'auth', 'database')."
           agent_count_description: "Number of parallel sub-agents to spawn (1 to 2). Use 1 for standard tasks, 2 for exploring diverse architectural approaches."
           agent_instructions_description: "An array of explicit instruction objects, exactly matching the agent_count. You MUST provide fundamentally different instructions for each agent to ensure diverse approaches."
           context_digest_description: "A brief, grounding summary of the overarching project goal and current architecture."
           instruction_description: "Explicit instructions for the sub-agents detailing exactly what code to write, including architectural constraints or algorithms to use."
-          target_files_description: "Optional array of existing file paths from the Mapbook Directory Tree whose full contents sub-agents need to read or modify. Do not include brand-new files that do not exist yet."
+          target_files_description: "Optional array of existing file paths (within a single language/repository domain) from the Mapbook Directory Tree whose full contents sub-agents need to read or modify. Do not include brand-new files that do not exist yet."
 
         propose_guided_epic:
-          description: "Initiate a timeline-paced Guided Epic for multi-phase refactors, cross-package features, or comprehensive test audits. Executes one verified wave at a time and reports progress on the main timeline."
+          description: "Initiate a timeline-paced Guided Epic for multi-phase refactors, cross-package or polyglot features, or comprehensive test audits. Executes one verified wave at a time and reports progress on the main timeline."
           goal_description: "A clear, user-facing statement of the overarching feature, review, or refactoring objective."
           assigned_tags_description: "An array of explicit conceptual tags classifying this guided epic in the knowledge graph."
           invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every phase must preserve."
@@ -135,8 +136,9 @@ golang:
         Planning Rules:
         1. Place shared interface definitions, core domain types, and schema changes in early nodes so downstream work packages compile cleanly against them.
         2. Keep concurrent work packages in the same wave strictly disjoint across `target_files` to avoid merge conflicts.
-        3. Set `agent_count: 1` for deterministic single-seam packages, and `agent_count: 2` or `3` only on high-risk algorithmic or architectural seams where exploring competing designs adds value.
-        4. Set `require_gate: true` on foundational contract nodes where human sign-off should occur before downstream waves execute.
+        3. Enforce 1 WorkPackage = 1 ThinkState: never combine Go files and frontend/secondary-language files in the same work package. Set `think_state` explicitly when a work package targets a mounted sibling repository.
+        4. Set `agent_count: 1` for deterministic single-seam packages, and `agent_count: 2` or `3` only on high-risk algorithmic or architectural seams where exploring competing designs adds value.
+        5. Set `require_gate: true` on foundational contract nodes where human sign-off should occur before downstream waves execute.
 
     wave_reviewer:
       intention: "wave_review"

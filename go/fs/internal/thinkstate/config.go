@@ -5,6 +5,35 @@ import (
 	"time"
 )
 
+// Runtime identifies whether a ThinkState executes in-process on the host or inside an isolated container.
+type Runtime string
+
+const (
+	RuntimeUnspecified Runtime = ""
+	RuntimeLocal       Runtime = "local"
+	RuntimeContainer   Runtime = "container"
+)
+
+// NormalizeRuntime canonicalizes raw into RuntimeLocal or RuntimeContainer, returning RuntimeUnspecified if unrecognized.
+func NormalizeRuntime(raw Runtime) Runtime {
+	switch Runtime(strings.ToLower(strings.TrimSpace(string(raw)))) {
+	case RuntimeLocal:
+		return RuntimeLocal
+	case RuntimeContainer:
+		return RuntimeContainer
+	default:
+		return RuntimeUnspecified
+	}
+}
+
+// EffectiveRuntime resolves the active Runtime, defaulting to RuntimeLocal when unset.
+func (c Config) EffectiveRuntime() Runtime {
+	if norm := NormalizeRuntime(c.Runtime); norm != RuntimeUnspecified {
+		return norm
+	}
+	return RuntimeLocal
+}
+
 // ModelSpec describes the resolved model family, concrete model identifier, semantic intention,
 // and reasoning effort level for a cognitive role invocation.
 type ModelSpec struct {
@@ -26,10 +55,21 @@ type ShortcutConfig struct {
 	Prompt      string `yaml:"prompt" json:"prompt"`
 }
 
+// PluginConfig configures external gRPC & Docker settings when driver: "plugin" or runtime: "container".
+type PluginConfig struct {
+	Image               string  `yaml:"image,omitempty" json:"image,omitempty"`
+	Endpoint            string  `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	WorkbenchEndpoint   string  `yaml:"workbench_endpoint,omitempty" json:"workbench_endpoint,omitempty"`
+	ChallengeFileSuffix string  `yaml:"challenge_file_suffix,omitempty" json:"challenge_file_suffix,omitempty"`
+	MemoryMB            int64   `yaml:"memory_mb,omitempty" json:"memory_mb,omitempty"`
+	CPUs                float64 `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+}
+
 // Config represents the root YAML configuration for a ThinkState.
 type Config struct {
 	Type                string           `yaml:"type"`
 	Driver              string           `yaml:"driver,omitempty"`
+	Runtime             Runtime          `yaml:"runtime,omitempty"`
 	Name                string           `yaml:"name"`
 	DefaultFlow         string           `yaml:"default_flow,omitempty"`
 	SystemPrompt        string           `yaml:"system_prompt"`
@@ -39,6 +79,7 @@ type Config struct {
 	Roles               RolesConfig      `yaml:"roles"`
 	Memory              MemoryConfig     `yaml:"memory"`
 	Options             map[string]any   `yaml:"options,omitempty"`
+	Plugin              PluginConfig     `yaml:"plugin,omitempty"`
 	Toolchain           ToolchainConfig  `yaml:"toolchain"`
 	Challenge           ChallengeConfig  `yaml:"challenge,omitempty"`
 }
@@ -257,6 +298,12 @@ func (c *Config) ApplyDefaults() {
 	if len(c.ScaffoldDirectories) == 0 {
 		c.ScaffoldDirectories = []string{"docs"}
 	}
+	c.Runtime = c.EffectiveRuntime()
+	c.Plugin.Image = strings.TrimSpace(c.Plugin.Image)
+	c.Plugin.Endpoint = strings.TrimSpace(c.Plugin.Endpoint)
+	c.Plugin.WorkbenchEndpoint = strings.TrimSpace(c.Plugin.WorkbenchEndpoint)
+	c.Plugin.ChallengeFileSuffix = strings.TrimSpace(c.Plugin.ChallengeFileSuffix)
+
 	if strings.TrimSpace(c.Roles.Manager.Model) == "" && strings.TrimSpace(c.Roles.Manager.Intention) == "" {
 		c.Roles.Manager.Model = "default-manager-model"
 	}

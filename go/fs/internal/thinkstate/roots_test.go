@@ -1,15 +1,18 @@
 package thinkstate_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func TestDiscoverMarkerRoots_MultiRepoAndMonorepo(t *testing.T) {
+	ctx := context.Background()
 	root := t.TempDir()
 
 	files := []string{
@@ -30,7 +33,7 @@ func TestDiscoverMarkerRoots_MultiRepoAndMonorepo(t *testing.T) {
 		}
 	}
 
-	got, err := thinkstate.DiscoverMarkerRoots(root, "go.mod")
+	got, err := thinkstate.DiscoverMarkerRoots(ctx, workbench.New(root), "go.mod")
 	if err != nil {
 		t.Fatalf("DiscoverMarkerRoots failed: %v", err)
 	}

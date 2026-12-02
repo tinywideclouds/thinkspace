@@ -68,14 +68,36 @@ type FileReader interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 }
 
+// TreeLister provides read-only file reading and directory tree enumeration across a local or remote workbench.
+type TreeLister interface {
+	FileReader
+	ListTree(ctx context.Context) ([]TreeEntry, error)
+}
+
 type FileWorkspace interface {
 	FileReader
 	ResolvePath(path string) string
 	WriteFile(ctx context.Context, path string, data []byte) error
+	RemoveFile(ctx context.Context, path string) error
+}
+
+// WorkspaceFS abstracts live workbench filesystem and directory operations across local host folders
+// and remote containerized volumes.
+type WorkspaceFS interface {
+	FileWorkspace
+	ListTree(ctx context.Context) ([]TreeEntry, error)
+	MkdirAll(ctx context.Context, path string) error
 }
 
 type CommandRunner interface {
 	ExecuteCommand(ctx context.Context, command string, args ...string) (string, error)
+}
+
+// ScopedCommandRunner executes a command rooted at a relative subdirectory inside a workbench or sandbox
+// without exposing host OS paths to callers such as CIVerifier.
+type ScopedCommandRunner interface {
+	CommandRunner
+	ExecuteCommandInDir(ctx context.Context, relDir string, command string, args ...string) (string, error)
 }
 
 type CandidateSandbox interface {

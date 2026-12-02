@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
@@ -80,6 +81,7 @@ func NewRegistry() *Registry {
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
 	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
+	r.factories["plugin"] = plugin.NewRegistryFactory(nil)
 
 	r.flowFactories["fanout"] = func(node yaml.Node, _ flows.FlowResolver) (flows.Flow, error) {
 		var cfg flows.FanOutConfig
@@ -278,7 +280,9 @@ func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 
 func (r *Registry) buildThinkStateLocked(id string, resolvedCfg thinkstate.Config) thinkstate.ThinkState {
 	driver := strings.ToLower(strings.TrimSpace(resolvedCfg.Driver))
-	if driver == "" {
+	if resolvedCfg.EffectiveRuntime() == thinkstate.RuntimeContainer {
+		driver = "plugin"
+	} else if driver == "" {
 		driver = strings.ToLower(strings.TrimSpace(id))
 	}
 	if factory, ok := r.factories[driver]; ok {
@@ -578,10 +582,7 @@ func (r *Registry) HasFlow(id string) bool {
 	return ok
 }
 
-// SlashRegistryForThinkState assembles the effective SlashRegistry for thinkStateID by combining:
-//  1. Self-registered built-in commands from flows.DefaultSlashRegistry() whose target flows exist in r.
-//  2. Custom flows in r implementing flows.SlashCommandProvider (e.g. YAML PipelineFlows with slash_command).
-//  3. ThinkState-scoped YAML Shortcuts mapped as SlashKindTemplate commands.
+// SlashRegistryForThinkState assembles the effective SlashRegistry for thinkStateID.
 func (r *Registry) SlashRegistryForThinkState(thinkStateID string) *flows.SlashRegistry {
 	out := flows.NewSlashRegistry()
 	if r == nil {

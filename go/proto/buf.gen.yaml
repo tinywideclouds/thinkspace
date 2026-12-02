@@ -1,0 +1,10 @@
+version: v1
+plugins:
+  - plugin: go
+    opt:
+      - module=github.com/tinywideclouds.com/thinkspace/api
+    out: ../api
+  - plugin: go-grpc
+    opt:
+      - module=github.com/tinywideclouds.com/thinkspace/api
+    out: ../api

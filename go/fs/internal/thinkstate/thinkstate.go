@@ -33,8 +33,8 @@ type ThinkState interface {
 	Mapbook() Mapbook
 	Patcher() workbench.Patcher
 
-	Initialize(ctx context.Context, directory string) error
-	EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error
+	Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error
+	EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error
 }
 
 // ResolvePatcher returns a model-specific patcher if supported by ts, falling back to ts.Patcher().

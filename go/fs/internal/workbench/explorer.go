@@ -12,12 +12,12 @@ import (
 // Explorer provides unified read-only inspection across the live working directory
 // and historical/in-flight VCS refs without mutating disk.
 type Explorer struct {
-	fs        *Workbench
+	fs        TreeLister
 	inspector Inspector
 	versioner Versioner
 }
 
-func NewExplorer(fs *Workbench, inspector Inspector, versioner Versioner) *Explorer {
+func NewExplorer(fs TreeLister, inspector Inspector, versioner Versioner) *Explorer {
 	return &Explorer{
 		fs:        fs,
 		inspector: inspector,

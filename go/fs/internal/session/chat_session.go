@@ -22,6 +22,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 // TurnOptions configures explicit turn-level role/flow overrides and shortcut context notes.
@@ -125,13 +126,18 @@ func NewChatSession(
 		return nil, fmt.Errorf("initializing chat boundaries: %w", err)
 	}
 
-	assembler := bundle.NewBundleAssembler(
+	assembler := bundle.NewBundleAssemblerWithWorkspaceFS(
 		logger,
 		workspaceManager.GraphRepository(),
 		thinkgraph.NewContextProjecter(),
 		registry,
 		workspaceService.WorkspaceRoot(),
+		workspaceService.WorkspaceFS,
 	)
+	assembler.SetRepoMountsResolver(func(projectID string) []workbench.RepoMount {
+		repos, _ := workspaceManager.ListRepos(projectID)
+		return repos
+	})
 	session.bundleAssembler = assembler
 
 	turnExecutor := turn.NewTurnExecutor(logger, modelClient, workspaceService)
@@ -154,6 +160,17 @@ func NewChatSession(
 	session.systemEngine = NewSystemEngine(logger, session, registry, workspaceService)
 
 	return session, nil
+}
+
+func (s *ChatSession) RepoMounts() []workbench.RepoMount {
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		return nil
+	}
+	repos, err := s.workspaceManager.ListRepos(s.SpaceID)
+	if err != nil {
+		return nil
+	}
+	return repos
 }
 
 func (s *ChatSession) Mu() *sync.RWMutex {

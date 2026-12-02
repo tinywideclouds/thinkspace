@@ -20,12 +20,14 @@ type mockRegistryThinkSpace struct {
 	cfg thinkstate.Config
 }
 
-func (m *mockRegistryThinkSpace) Config() thinkstate.Config                              { return m.cfg }
-func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier                          { return nil }
-func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook                            { return nil }
-func (m *mockRegistryThinkSpace) Patcher() workbench.Patcher                             { return nil }
-func (m *mockRegistryThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (m *mockRegistryThinkSpace) Config() thinkstate.Config     { return m.cfg }
+func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier { return nil }
+func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook   { return nil }
+func (m *mockRegistryThinkSpace) Patcher() workbench.Patcher    { return nil }
+func (m *mockRegistryThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

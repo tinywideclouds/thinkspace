@@ -1,12 +1,12 @@
 package thinkstate
 
 import (
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"context"
+	"path"
 	"sort"
 	"strings"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 var skippedDiscoveryDirs = map[string]bool{
@@ -16,11 +16,22 @@ var skippedDiscoveryDirs = map[string]bool{
 	"vendor":       true,
 }
 
-// DiscoverMarkerRoots walks workspaceRoot and returns sorted slash-separated relative directory
+func hasIgnoredAncestor(slashPath string) bool {
+	parts := strings.Split(slashPath, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		seg := parts[i]
+		if skippedDiscoveryDirs[seg] || strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscoverMarkerRoots inspects lister and returns sorted slash-separated relative directory
 // paths (such as ".", "src", "go-server/src", or "services/billing") containing any of the given
 // marker filenames (e.g., "go.mod", "go.work", "package.json").
-func DiscoverMarkerRoots(workspaceRoot string, markers ...string) ([]string, error) {
-	if workspaceRoot == "" || len(markers) == 0 {
+func DiscoverMarkerRoots(ctx context.Context, lister workbench.TreeLister, markers ...string) ([]string, error) {
+	if lister == nil || len(markers) == 0 {
 		return nil, nil
 	}
 
@@ -34,36 +45,31 @@ func DiscoverMarkerRoots(workspaceRoot string, markers ...string) ([]string, err
 		return nil, nil
 	}
 
-	seen := make(map[string]bool)
-	err := filepath.WalkDir(workspaceRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if path == workspaceRoot && errors.Is(walkErr, os.ErrNotExist) {
-				return filepath.SkipAll
-			}
-			return walkErr
-		}
-
-		if d.IsDir() {
-			if path != workspaceRoot {
-				name := d.Name()
-				if skippedDiscoveryDirs[name] || strings.HasPrefix(name, ".") {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-
-		if markerSet[d.Name()] {
-			relDir, relErr := filepath.Rel(workspaceRoot, filepath.Dir(path))
-			if relErr != nil {
-				return relErr
-			}
-			seen[filepath.ToSlash(relDir)] = true
-		}
-		return nil
-	})
+	entries, err := lister.ListTree(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir {
+			continue
+		}
+		slashPath := strings.TrimPrefix(entry.Path, "./")
+		if hasIgnoredAncestor(slashPath) {
+			continue
+		}
+		base := entry.Name
+		if base == "" {
+			base = path.Base(slashPath)
+		}
+		if markerSet[base] {
+			relDir := path.Dir(slashPath)
+			if relDir == "" {
+				relDir = "."
+			}
+			seen[relDir] = true
+		}
 	}
 
 	roots := make([]string, 0, len(seen))

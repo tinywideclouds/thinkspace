@@ -79,15 +79,19 @@ func (s *baMockThinkSpace) Config() thinkstate.Config {
 }
 func (s *baMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (s *baMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
-func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
-	s.lastMapbookRoot = root
+func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+	if workspace != nil {
+		s.lastMapbookRoot = workspace.ResolvePath(".")
+	}
 	return map[thinkstate.MapbookLayer]string{
 		thinkstate.LayerStructural: "├── src/go.mod",
 	}, nil
 }
-func (s *baMockThinkSpace) Patcher() workbench.Patcher                             { return nil }
-func (s *baMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *baMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *baMockThinkSpace) Patcher() workbench.Patcher { return nil }
+func (s *baMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (s *baMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockSandbox struct {
@@ -28,11 +29,19 @@ func newMockSandbox() *mockSandbox {
 }
 
 func (m *mockSandbox) ResolvePath(path string) string {
+	if path == "." {
+		return ""
+	}
 	return path
 }
 
 func (m *mockSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
 	m.files[path] = data
+	return nil
+}
+
+func (m *mockSandbox) RemoveFile(ctx context.Context, path string) error {
+	delete(m.files, path)
 	return nil
 }
 
@@ -228,7 +237,7 @@ func TestGolangMapbook_GenerateLayers(t *testing.T) {
 	}
 
 	book := golang.NewMapbook()
-	layers, err := book.GenerateLayers(ctx, workspaceRoot)
+	layers, err := book.GenerateLayers(ctx, workbench.New(workspaceRoot))
 	if err != nil {
 		t.Fatalf("GenerateLayers failed: %v", err)
 	}
@@ -270,8 +279,9 @@ func TestGolangMapbook_MultiRepoAndMonorepoDiscovery(t *testing.T) {
 		}
 	}
 
+	wsFS := workbench.New(workspaceRoot)
 	book := golang.NewMapbook()
-	layers, err := book.GenerateLayers(ctx, workspaceRoot)
+	layers, err := book.GenerateLayers(ctx, wsFS)
 	if err != nil {
 		t.Fatalf("GenerateLayers failed: %v", err)
 	}
@@ -282,7 +292,7 @@ func TestGolangMapbook_MultiRepoAndMonorepoDiscovery(t *testing.T) {
 	}
 
 	ts := setupGoThinkState(t, 15)
-	if err := ts.Initialize(ctx, workspaceRoot); err != nil {
+	if err := ts.Initialize(ctx, wsFS); err != nil {
 		t.Fatalf("Initialize failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspaceRoot, "src", "go.mod")); err == nil {
@@ -290,7 +300,7 @@ func TestGolangMapbook_MultiRepoAndMonorepoDiscovery(t *testing.T) {
 	}
 
 	bundle := &cognition.ThinkBundle{}
-	err = ts.EnrichBundle(ctx, bundle, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, workspaceRoot)
+	err = ts.EnrichBundle(ctx, bundle, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, wsFS)
 	if err != nil {
 		t.Fatalf("EnrichBundle failed: %v", err)
 	}
@@ -304,7 +314,7 @@ func TestGolangMapbook_GenerateLayers_NoSrcDirectory(t *testing.T) {
 	workspaceRoot := t.TempDir()
 
 	book := golang.NewMapbook()
-	layers, err := book.GenerateLayers(ctx, workspaceRoot)
+	layers, err := book.GenerateLayers(ctx, workbench.New(workspaceRoot))
 	if err != nil {
 		t.Fatalf("GenerateLayers should gracefully handle missing src directory, but got: %v", err)
 	}
@@ -335,7 +345,6 @@ func TestGoThinkState_InterfaceContractsOptionsAndModelPatcher(t *testing.T) {
 		t.Errorf("expected FormatImports to be true")
 	}
 
-	// Verify CandidateProjector implementation on Go ThinkState (both raw payload and materialized files)
 	rawPatch := `{"thought":"Add greeting","patches":[{"file":"src/main.go","action":"full_replace","code":"package main\n\nfunc Greet(name string) string {\n\treturn name\n}\n"}]}`
 	proj, err := space.ProjectCandidate(context.Background(), thinkstate.CandidateSnapshot{RawPayload: rawPatch})
 	if err != nil {
@@ -357,7 +366,6 @@ func TestGoThinkState_InterfaceContractsOptionsAndModelPatcher(t *testing.T) {
 		t.Errorf("unexpected materialized file candidate projection:\n%s", fileProj)
 	}
 
-	// Verify model-specific patch format override still runs goimports post-processing
 	polyPatchSpace := golang.New(thinkstate.Config{
 		Name: "golang",
 		Options: map[string]any{
@@ -426,6 +434,7 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 		t.Fatalf("failed to write go.mod: %v", err)
 	}
 
+	wsFS := workbench.New(workspaceRoot)
 	space := setupGoThinkState(t, 15)
 
 	t.Run("Proactively Loads Dependencies", func(t *testing.T) {
@@ -434,7 +443,7 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 			PrimaryFocus: []string{"database", "dependencies"},
 		}
 
-		err := space.EnrichBundle(ctx, bundle, focus, workspaceRoot)
+		err := space.EnrichBundle(ctx, bundle, focus, wsFS)
 		if err != nil {
 			t.Fatalf("EnrichBundle failed: %v", err)
 		}
@@ -458,7 +467,7 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 			PrimaryFocus: []string{"ui", "css"},
 		}
 
-		err := space.EnrichBundle(ctx, bundle, focus, workspaceRoot)
+		err := space.EnrichBundle(ctx, bundle, focus, wsFS)
 		if err != nil {
 			t.Fatalf("EnrichBundle failed: %v", err)
 		}

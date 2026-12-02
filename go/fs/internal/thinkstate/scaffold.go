@@ -1,17 +1,20 @@
 package thinkstate
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// ScaffoldDirectories creates the baseline folder structure defined in the domain configuration,
-// ensuring shared initialization logic is not duplicated across ThinkState implementations.
-func ScaffoldDirectories(workspaceRoot string, dirs []string) error {
+// ScaffoldDirectories creates the baseline folder structure defined in the domain configuration
+// through WorkspaceFS, ensuring shared initialization works across local and containerized workbenches.
+func ScaffoldDirectories(ctx context.Context, workspace workbench.WorkspaceFS, dirs []string) error {
+	if workspace == nil {
+		return fmt.Errorf("workspace filesystem is nil")
+	}
 	for _, dir := range dirs {
-		targetPath := filepath.Join(workspaceRoot, filepath.FromSlash(dir))
-		if err := os.MkdirAll(targetPath, 0755); err != nil {
+		if err := workspace.MkdirAll(ctx, dir); err != nil {
 			return fmt.Errorf("scaffolding directory %s: %w", dir, err)
 		}
 	}

@@ -1,5 +1,5 @@
 guided_epic:
-  version: 2
+  version: 3
   type: "flow"
   driver: "guided_epic"
   name: "Timeline-Paced Guided Epic"
@@ -20,6 +20,7 @@ guided_epic:
         {
           "id": "wp-1",
           "title": "Short work package title",
+          "think_state": "",
           "instruction": "Self-contained implementation instructions including unit tests",
           "depends_on": [],
           "target_files": ["src/interfaces.go"],
@@ -33,6 +34,7 @@ guided_epic:
     Rules:
     - Place shared interfaces, core types, and schemas in early work packages with empty depends_on so downstream phases compile cleanly against them.
     - Keep concurrent work packages in the same phase strictly disjoint across target_files.
+    - Enforce strict single-language / single-plugin purity per work package: NEVER mix files from multiple languages or mounted repositories (e.g., Go backend vs. Angular/TypeScript frontend or Python notebooks) inside one work package. Split cross-stack features into separate domain-pure packages ordered by their shared contract, setting `think_state` to the owning domain when targeting a secondary mounted repo.
     - Group cohesive, human-reviewable milestones so each completed phase tells a clear story on the main conversation timeline.
     - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only on high-risk algorithmic or architectural seams where competitive exploration adds value.
 

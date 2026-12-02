@@ -28,6 +28,7 @@ type Service struct {
 	logger           *slog.Logger
 	engine           workbench.Versioner
 	inspector        workbench.Inspector
+	workspaceFS      workbench.WorkspaceFS
 	archiver         LedgerArchiver
 	configScaffolder ConfigScaffolder
 	workspaceRoot    string
@@ -45,10 +46,15 @@ func NewService(
 	if engineInsp, ok := engine.(workbench.Inspector); ok {
 		insp = engineInsp
 	}
+	var wsFS workbench.WorkspaceFS
+	if engineFS, ok := engine.(workbench.WorkspaceFS); ok {
+		wsFS = engineFS
+	}
 	return &Service{
 		logger:        logger,
 		engine:        engine,
 		inspector:     insp,
+		workspaceFS:   wsFS,
 		workspaceRoot: workspaceRoot,
 		dispatcher:    dispatcher,
 		defaultBranch: workbench.DefaultBaseBranch,
@@ -58,6 +64,12 @@ func NewService(
 func (s *Service) SetWorkbenchInspector(inspector workbench.Inspector) {
 	if s != nil {
 		s.inspector = inspector
+	}
+}
+
+func (s *Service) SetWorkspaceFS(fs workbench.WorkspaceFS) {
+	if s != nil {
+		s.workspaceFS = fs
 	}
 }
 
@@ -119,11 +131,20 @@ func (s *Service) Workbench(projectID string) *workbench.Workbench {
 	return workbench.New(s.WorkbenchDirectory(projectID))
 }
 
+// WorkspaceFS returns the configured WorkspaceFS (e.g. a remote container volume client)
+// or falls back to the local disk Workbench rooted at <workspaceRoot>/<projectID>/workbench.
+func (s *Service) WorkspaceFS(projectID string) workbench.WorkspaceFS {
+	if s != nil && s.workspaceFS != nil {
+		return s.workspaceFS
+	}
+	return s.Workbench(projectID)
+}
+
 func (s *Service) Explorer(projectID string) *workbench.Explorer {
 	if s == nil {
 		return workbench.NewExplorer(nil, nil, nil)
 	}
-	return workbench.NewExplorer(s.Workbench(projectID), s.inspector, s.engine)
+	return workbench.NewExplorer(s.WorkspaceFS(projectID), s.inspector, s.engine)
 }
 
 func (s *Service) RecipeStore(c *thinkgraph.ChatAddress) *cognition.FileRecipeStore {
@@ -851,11 +872,8 @@ func (s *Service) SaveLLMContextDump(ctx context.Context, c *thinkgraph.ChatAddr
 }
 
 func (s *Service) WorkbenchReader(c *thinkgraph.ChatAddress) workbench.FileReader {
-	if c == nil || c.ProjectID == "" {
+	if s == nil || c == nil || c.ProjectID == "" {
 		return &WorkbenchReader{}
 	}
-	return &WorkbenchReader{
-		projectDir: s.WorkbenchDirectory(c.ProjectID),
-		chatID:     c.ChatID,
-	}
+	return NewWorkbenchReader(s.WorkspaceFS(c.ProjectID), c.ChatID)
 }

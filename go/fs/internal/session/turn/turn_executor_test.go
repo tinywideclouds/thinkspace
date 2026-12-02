@@ -94,12 +94,14 @@ func (space *teTestThinkSpace) Config() thinkstate.Config {
 }
 func (space *teTestThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (space *teTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
-func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (space *teTestThinkSpace) Patcher() workbench.Patcher                             { return nil }
-func (space *teTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (space *teTestThinkSpace) Patcher() workbench.Patcher { return nil }
+func (space *teTestThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

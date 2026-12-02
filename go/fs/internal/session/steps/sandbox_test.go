@@ -76,10 +76,12 @@ type sbAlwaysPassOrFailSpace struct {
 	failAll bool
 }
 
-func (s *sbAlwaysPassOrFailSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *sbAlwaysPassOrFailSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
-func (s *sbAlwaysPassOrFailSpace) Patcher() workbench.Patcher                             { return &srMockPatcher{} }
-func (s *sbAlwaysPassOrFailSpace) Verifier() thinkstate.Verifier                          { return s }
+func (s *sbAlwaysPassOrFailSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (s *sbAlwaysPassOrFailSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
+func (s *sbAlwaysPassOrFailSpace) Patcher() workbench.Patcher    { return &srMockPatcher{} }
+func (s *sbAlwaysPassOrFailSpace) Verifier() thinkstate.Verifier { return s }
 func (s *sbAlwaysPassOrFailSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	if s.failAll {
 		return errors.New("[VERIFY] go test ./...: FAILED\nsrc/handler.go:4: broken")
@@ -87,10 +89,10 @@ func (s *sbAlwaysPassOrFailSpace) Verify(ctx context.Context, runner workbench.C
 	return nil
 }
 func (s *sbAlwaysPassOrFailSpace) Mapbook() thinkstate.Mapbook { return s }
-func (s *sbAlwaysPassOrFailSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+func (s *sbAlwaysPassOrFailSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *sbAlwaysPassOrFailSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *sbAlwaysPassOrFailSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

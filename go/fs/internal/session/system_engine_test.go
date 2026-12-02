@@ -53,12 +53,14 @@ type seMockThinkSpace struct{}
 func (s *seMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
 func (s *seMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (s *seMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
-func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+func (s *seMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *seMockThinkSpace) Patcher() workbench.Patcher                             { return nil }
-func (s *seMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *seMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *seMockThinkSpace) Patcher() workbench.Patcher { return nil }
+func (s *seMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (s *seMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

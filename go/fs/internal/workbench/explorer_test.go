@@ -183,7 +183,7 @@ func TestExplorer_LiveAndRefInspection(t *testing.T) {
 
 	refFile, err := exp.InspectFile(ctx, "main", "proposal-cand-0", "src/old.go")
 	if err != nil || refFile.Ref != "proposal-cand-0" || refFile.Content != "package main\n// v0\n" {
-		t.Fatalf("unexpected ref FilePreview: %+v", refFile, err)
+		t.Fatalf("unexpected ref FilePreview: %+v (err=%v)", refFile, err)
 	}
 
 	if _, err := exp.InspectFile(ctx, "main", "proposal-cand-0", "../escape.txt"); err == nil {

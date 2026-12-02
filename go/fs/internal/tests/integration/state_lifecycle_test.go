@@ -37,6 +37,7 @@ type mockSandbox struct{}
 
 func (m *mockSandbox) ResolvePath(path string) string                                { return path }
 func (m *mockSandbox) WriteFile(ctx context.Context, path string, data []byte) error { return nil }
+func (m *mockSandbox) RemoveFile(ctx context.Context, path string) error             { return nil }
 func (m *mockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	return []byte(`{"trace": "ok"}`), nil
 }
@@ -125,12 +126,14 @@ func (m *mockThinkState) Verify(ctx context.Context, runner workbench.CommandRun
 	return nil
 }
 func (m *mockThinkState) Mapbook() thinkstate.Mapbook { return m }
-func (m *mockThinkState) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func (m *mockThinkState) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (m *mockThinkState) Patcher() workbench.Patcher                             { return nil }
-func (m *mockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *mockThinkState) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (m *mockThinkState) Patcher() workbench.Patcher { return nil }
+func (m *mockThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (m *mockThinkState) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

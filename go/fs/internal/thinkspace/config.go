@@ -30,7 +30,8 @@ type BundleSettings struct {
 }
 
 // SpaceSettings stores user workflow and UI preferences for a physical ThinkSpace.
-// Empty ChallengeTrigger / ChallengeRetention values inherit the active ThinkState's YAML defaults.
+// Empty ChallengeTrigger / ChallengeRetention / ImagePolicy values are omitted on purely local spaces
+// and inherit safe defaults when needed.
 type SpaceSettings struct {
 	ReviewPolicy              ReviewPolicySettings `json:"review_policy"`
 	WorkerReviewPolicy        ReviewPolicySettings `json:"worker_review_policy"`
@@ -40,4 +41,5 @@ type SpaceSettings struct {
 	GuidedAutoContinueSeconds int                  `json:"guided_auto_continue_seconds"`
 	ChallengeTrigger          string               `json:"challenge_trigger,omitempty"`
 	ChallengeRetention        string               `json:"challenge_retention,omitempty"`
+	ImagePolicy               ImagePolicy          `json:"image_policy,omitempty"`
 }

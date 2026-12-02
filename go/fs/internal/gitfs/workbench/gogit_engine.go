@@ -19,10 +19,11 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// GoGitEngine implements thinkspace.WorkbenchVersioner using the pure Go go-git library.
+// GoGitEngine implements workbench.Versioner using the pure Go go-git library.
 type GoGitEngine struct {
 	mu             sync.Mutex
 	workbenchRoot  string
+	sandboxRoot    string
 	sharedCodebase bool
 }
 
@@ -31,6 +32,72 @@ func NewGoGitEngine(workbenchRoot string, sharedCodebase bool) *GoGitEngine {
 		workbenchRoot:  workbenchRoot,
 		sharedCodebase: sharedCodebase,
 	}
+}
+
+// SetSandboxRoot configures a deterministic parent directory (such as a shared Docker volume path)
+// where candidate sandboxes are materialized as <sandboxRoot>/<candidateID>.
+func (c *GoGitEngine) SetSandboxRoot(dir string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sandboxRoot = strings.TrimSpace(dir)
+}
+
+func (c *GoGitEngine) allocateSandboxDirLocked(candidateID string) (string, error) {
+	if c.sandboxRoot == "" {
+		return os.MkdirTemp("", fmt.Sprintf("sandbox-%s-*", candidateID))
+	}
+	if err := os.MkdirAll(c.sandboxRoot, 0755); err != nil {
+		return "", fmt.Errorf("creating sandbox root %s: %w", c.sandboxRoot, err)
+	}
+	dir := filepath.Join(c.sandboxRoot, candidateID)
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("creating deterministic sandbox dir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// OpenCandidateSandbox attaches a CandidateSandbox handle to an already-spawned deterministic
+// sandbox directory on a shared volume (used by separate language-plugin containers).
+func (c *GoGitEngine) OpenCandidateSandbox(baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	if err := gitfs.ValidateRefSegment(baseBranch); err != nil {
+		return nil, err
+	}
+	if err := gitfs.ValidateRefSegment(candidateID); err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	root := c.sandboxRoot
+	c.mu.Unlock()
+	if root == "" {
+		return nil, fmt.Errorf("sandboxRoot is not configured on GoGitEngine")
+	}
+
+	sandboxDirectory := filepath.Join(root, candidateID)
+	info, err := os.Stat(sandboxDirectory)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("existing sandbox directory %s not found: %w", sandboxDirectory, os.ErrNotExist)
+	}
+
+	var baseHash plumbing.Hash
+	if mainRepo, openErr := git.PlainOpen(c.workbenchRoot); openErr == nil {
+		if ref, refErr := mainRepo.Reference(plumbing.NewBranchReferenceName(baseBranch), true); refErr == nil {
+			baseHash = ref.Hash()
+		}
+	}
+
+	return &goGitSandbox{
+		repoMu:           &c.mu,
+		workbenchRoot:    c.workbenchRoot,
+		sandboxDirectory: sandboxDirectory,
+		scopedDirectory:  filepath.Join(sandboxDirectory, baseBranch),
+		baseBranch:       baseBranch,
+		baseHash:         baseHash,
+		candidateID:      candidateID,
+		sharedCodebase:   c.sharedCodebase,
+	}, nil
 }
 
 func (c *GoGitEngine) Head(ctx context.Context) (string, error) {
@@ -184,7 +251,7 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch stri
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	sandboxDirectory, err := os.MkdirTemp("", fmt.Sprintf("sandbox-%s-*", candidateID))
+	sandboxDirectory, err := c.allocateSandboxDirLocked(candidateID)
 	if err != nil {
 		return nil, fmt.Errorf("creating temp sandbox directory: %w", err)
 	}
@@ -211,7 +278,6 @@ func (c *GoGitEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch stri
 	if err := worktree.Checkout(&git.CheckoutOptions{
 		Branch: targetBranch,
 	}); err != nil {
-		// Non-HEAD branches in the origin repo are cloned under refs/remotes/origin/<baseBranch>
 		remoteRefName := plumbing.NewRemoteReferenceName("origin", baseBranch)
 		remoteRef, remoteErr := repository.Reference(remoteRefName, true)
 		if remoteErr != nil {
@@ -533,15 +599,19 @@ type goGitSandbox struct {
 	sharedCodebase   bool
 }
 
+func (s *goGitSandbox) effectiveRootDir() string {
+	if s.sharedCodebase {
+		return s.sandboxDirectory
+	}
+	return s.scopedDirectory
+}
+
 func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
 	if targetPath == "" {
 		return "", fmt.Errorf("target path cannot be empty")
 	}
 
-	baseDir := s.scopedDirectory
-	if s.sharedCodebase {
-		baseDir = s.sandboxDirectory
-	}
+	baseDir := s.effectiveRootDir()
 
 	cleaned := filepath.Clean(targetPath)
 	if filepath.IsAbs(cleaned) || strings.HasPrefix(filepath.ToSlash(cleaned), "/") {
@@ -553,6 +623,14 @@ func (s *goGitSandbox) resolveSafePath(targetPath string) (string, error) {
 		slashPath = "."
 	} else if strings.HasPrefix(slashPath, s.baseBranch+"/") {
 		slashPath = strings.TrimPrefix(slashPath, s.baseBranch+"/")
+	}
+
+	if slashPath == "." {
+		return baseDir, nil
+	}
+
+	if _, err := workbench.SanitizeRelativePath(slashPath); err != nil {
+		return "", err
 	}
 
 	fullPath := filepath.Join(baseDir, filepath.FromSlash(slashPath))
@@ -589,6 +667,26 @@ func (s *goGitSandbox) WriteFile(ctx context.Context, path string, data []byte) 
 	return os.WriteFile(fullPath, data, 0644)
 }
 
+func (s *goGitSandbox) RemoveFile(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot remove file", path)
+	}
+	fullPath, err := s.resolveSafePath(path)
+	if err != nil {
+		return err
+	}
+	if fullPath == s.effectiveRootDir() {
+		return fmt.Errorf("cannot remove sandbox root")
+	}
+	if err := os.Remove(fullPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (s *goGitSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -600,20 +698,39 @@ func (s *goGitSandbox) ReadFile(ctx context.Context, path string) ([]byte, error
 	return os.ReadFile(fullPath)
 }
 
-func (s *goGitSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, command, args...)
-	if s.sharedCodebase {
-		cmd.Dir = s.sandboxDirectory
-	} else {
-		cmd.Dir = s.scopedDirectory
+func (s *goGitSandbox) ListTree(ctx context.Context) ([]workbench.TreeEntry, error) {
+	return workbench.New(s.effectiveRootDir()).ListTree(ctx)
+}
+
+func (s *goGitSandbox) MkdirAll(ctx context.Context, relDir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	fullDir, err := s.resolveSafePath(relDir)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(fullDir, 0755)
+}
+
+func (s *goGitSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	return s.ExecuteCommandInDir(ctx, ".", command, args...)
+}
+
+func (s *goGitSandbox) ExecuteCommandInDir(ctx context.Context, relDir string, command string, args ...string) (string, error) {
+	targetDir, err := s.resolveSafePath(relDir)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Dir = targetDir
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, stderr.String())
+		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

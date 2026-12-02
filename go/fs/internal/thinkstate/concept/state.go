@@ -34,10 +34,10 @@ func (s *ThinkState) Patcher() workbench.Patcher {
 	return generic.NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
 }
 
-func (s *ThinkState) Initialize(ctx context.Context, directory string) error {
-	return thinkstate.ScaffoldDirectories(directory, s.config.ScaffoldDirectories)
+func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return thinkstate.ScaffoldDirectories(ctx, workspace, s.config.ScaffoldDirectories)
 }
 
-func (s *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }

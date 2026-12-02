@@ -57,6 +57,7 @@ type srMockSandbox struct {
 
 func (m *srMockSandbox) ResolvePath(path string) string                                { return path }
 func (m *srMockSandbox) WriteFile(ctx context.Context, path string, data []byte) error { return nil }
+func (m *srMockSandbox) RemoveFile(ctx context.Context, path string) error             { return nil }
 func (m *srMockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	return []byte("mock file content"), nil
 }
@@ -121,10 +122,12 @@ type srMockThinkSpace struct {
 	verifyCalls  int
 }
 
-func (m *srMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *srMockThinkSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
-func (m *srMockThinkSpace) Patcher() workbench.Patcher                             { return &srMockPatcher{} }
-func (m *srMockThinkSpace) Verifier() thinkstate.Verifier                          { return m }
+func (m *srMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (m *srMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
+func (m *srMockThinkSpace) Patcher() workbench.Patcher    { return &srMockPatcher{} }
+func (m *srMockThinkSpace) Verifier() thinkstate.Verifier { return m }
 func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	if m.verifyCalls < len(m.errsToReturn) {
 		err := m.errsToReturn[m.verifyCalls]
@@ -135,10 +138,10 @@ func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandR
 	return nil
 }
 func (m *srMockThinkSpace) Mapbook() thinkstate.Mapbook { return m }
-func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -396,15 +399,17 @@ type realPatchingSpace struct {
 	patcher workbench.Patcher
 }
 
-func (s *realPatchingSpace) Config() thinkstate.Config                              { return s.cfg }
-func (s *realPatchingSpace) Verifier() thinkstate.Verifier                          { return nil }
-func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook                            { return s }
-func (s *realPatchingSpace) Patcher() workbench.Patcher                             { return s.patcher }
-func (s *realPatchingSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func (s *realPatchingSpace) Config() thinkstate.Config     { return s.cfg }
+func (s *realPatchingSpace) Verifier() thinkstate.Verifier { return nil }
+func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook   { return s }
+func (s *realPatchingSpace) Patcher() workbench.Patcher    { return s.patcher }
+func (s *realPatchingSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *realPatchingSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (s *realPatchingSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -513,6 +518,9 @@ func newRecordingCandidateSandbox(rootDir string) *recordingCandidateSandbox {
 }
 
 func (s *recordingCandidateSandbox) ResolvePath(path string) string {
+	if path == "." {
+		return s.rootDir
+	}
 	return filepath.Join(s.rootDir, filepath.FromSlash(path))
 }
 func (s *recordingCandidateSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
@@ -522,6 +530,13 @@ func (s *recordingCandidateSandbox) WriteFile(ctx context.Context, path string, 
 		return err
 	}
 	return os.WriteFile(full, data, 0644)
+}
+func (s *recordingCandidateSandbox) RemoveFile(ctx context.Context, path string) error {
+	delete(s.files, path)
+	if err := os.Remove(s.ResolvePath(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 func (s *recordingCandidateSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if data, ok := s.files[path]; ok {

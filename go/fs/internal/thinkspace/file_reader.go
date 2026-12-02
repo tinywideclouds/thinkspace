@@ -5,42 +5,61 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+// WorkbenchReader implements workbench.FileReader over a WorkspaceFS, supporting both shared
+// project paths (e.g. "src/main.go") and chat-jailed paths ("chats/<chatID>/...").
 type WorkbenchReader struct {
-	projectDir string
-	chatID     string
+	fs     workbench.WorkspaceFS
+	chatID string
+}
+
+func NewWorkbenchReader(fs workbench.WorkspaceFS, chatID string) *WorkbenchReader {
+	return &WorkbenchReader{
+		fs:     fs,
+		chatID: chatID,
+	}
+}
+
+func isMissingFileError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "not exist") || strings.Contains(lower, "not found")
 }
 
 func (r *WorkbenchReader) ReadFile(ctx context.Context, targetPath string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if r.projectDir == "" {
-		return nil, fmt.Errorf("WorkbenchReader is unconfigured (empty project directory)")
+	if r == nil || r.fs == nil {
+		return nil, fmt.Errorf("WorkbenchReader is unconfigured (nil workspace filesystem)")
 	}
 
-	cleaned := filepath.Clean(targetPath)
-	if targetPath == "" || filepath.IsAbs(cleaned) || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("invalid target file path %q", targetPath)
+	cleanSlash, err := workbench.SanitizeRelativePath(targetPath)
+	if err != nil {
+		return nil, err
 	}
 
-	slashPath := filepath.ToSlash(cleaned)
 	if r.chatID != "" {
 		chatPrefix := fmt.Sprintf("chats/%s/", r.chatID)
-		if strings.HasPrefix(slashPath, chatPrefix) {
-			jailedRel := strings.TrimPrefix(slashPath, chatPrefix)
-			return workbench.New(filepath.Join(r.projectDir, "chats", r.chatID)).ReadFile(ctx, jailedRel)
+		if strings.HasPrefix(cleanSlash, chatPrefix) {
+			return r.fs.ReadFile(ctx, cleanSlash)
 		}
 	}
 
-	data, err := workbench.New(r.projectDir).ReadFile(ctx, slashPath)
-	if errors.Is(err, os.ErrNotExist) && r.chatID != "" {
-		if jailedData, jailedErr := workbench.New(filepath.Join(r.projectDir, "chats", r.chatID)).ReadFile(ctx, slashPath); jailedErr == nil {
+	data, err := r.fs.ReadFile(ctx, cleanSlash)
+	if isMissingFileError(err) && r.chatID != "" {
+		jailedPath := path.Join("chats", r.chatID, cleanSlash)
+		if jailedData, jailedErr := r.fs.ReadFile(ctx, jailedPath); jailedErr == nil {
 			return jailedData, nil
 		}
 	}

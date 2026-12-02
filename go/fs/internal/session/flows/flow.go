@@ -377,9 +377,10 @@ type FlowDirective struct {
 	Error            error
 }
 
-// SubAgentTask defines a single isolated work unit for a sub-agent.
+// SubAgentTask defines a single isolated work unit for a sub-agent bound to a single ThinkState.
 type SubAgentTask struct {
 	AgentID       string
+	ThinkState    string
 	ContextDigest string
 	Instruction   string
 	TargetFiles   []string

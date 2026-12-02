@@ -18,6 +18,7 @@ Respond with ONLY a valid JSON object matching this exact schema (no markdown fe
     {
       "id": "wp-1",
       "title": "Short work package title",
+      "think_state": "golang",
       "instruction": "Self-contained implementation instructions including unit tests",
       "depends_on": [],
       "target_files": ["src/interfaces.go"],
@@ -31,4 +32,5 @@ Respond with ONLY a valid JSON object matching this exact schema (no markdown fe
 Rules:
 - Put shared interfaces, core types, and schemas in early packages with empty depends_on.
 - Keep concurrent work packages in the same wave disjoint across target_files.
+- Enforce strict single-domain purity: NEVER mix multiple languages, plugins, or mounted repositories inside a single work package. Set "think_state" explicitly when targeting a mounted repository or secondary language domain, and split cross-stack features into separate domain-pure packages ordered by their shared contract.
 - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only for high-risk algorithmic or architectural seams.`

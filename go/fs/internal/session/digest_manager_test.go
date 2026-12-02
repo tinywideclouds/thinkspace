@@ -322,11 +322,13 @@ func (dmMockThinkState) Config() thinkstate.Config {
 		},
 	}
 }
-func (dmMockThinkState) Verifier() thinkstate.Verifier                          { return nil }
-func (dmMockThinkState) Mapbook() thinkstate.Mapbook                            { return nil }
-func (dmMockThinkState) Patcher() workbench.Patcher                             { return nil }
-func (dmMockThinkState) Initialize(ctx context.Context, directory string) error { return nil }
-func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (dmMockThinkState) Verifier() thinkstate.Verifier { return nil }
+func (dmMockThinkState) Mapbook() thinkstate.Mapbook   { return nil }
+func (dmMockThinkState) Patcher() workbench.Patcher    { return nil }
+func (dmMockThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -378,7 +380,7 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistille
 	store := &stubHorizonStore{thinkState: "golang"}
 
 	digestor := dm.ForSession(store, registry, svc)
-	digestor.SetRunner(func(fn func()) { fn() }) // Run synchronously for deterministic test
+	digestor.SetRunner(func(fn func()) { fn() })
 
 	digestor.EvaluateAndTrigger(ctx, addr, thinkstate.MemoryConfig{
 		TriggerThreshold: 4,

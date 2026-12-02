@@ -89,7 +89,14 @@ func NewSubAgentRunner(
 		broadcaster = topology.NewBroadcasterFromService(logger, service)
 	}
 	if bundleAssembler == nil && service != nil {
-		bundleAssembler = bundle.NewBundleAssembler(logger, service.Graph(), thinkgraph.NewContextProjecter(), nil, service.WorkspaceRoot())
+		bundleAssembler = bundle.NewBundleAssemblerWithWorkspaceFS(
+			logger,
+			service.Graph(),
+			thinkgraph.NewContextProjecter(),
+			nil,
+			service.WorkspaceRoot(),
+			service.WorkspaceFS,
+		)
 	}
 	return &SubAgentRunner{
 		logger:          logger,

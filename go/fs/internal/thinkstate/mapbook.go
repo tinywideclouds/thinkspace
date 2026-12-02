@@ -1,6 +1,10 @@
 package thinkstate
 
-import "context"
+import (
+	"context"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
 
 // MapbookLayer represents a distinct slice of the workspace context.
 type MapbookLayer string
@@ -11,8 +15,8 @@ const (
 	LayerMacroTemporal MapbookLayer = "MacroTemporal"
 )
 
-// Mapbook generates context layers. It is implemented by specific ThinkSpaces.
+// Mapbook generates context layers from a local or remote WorkspaceFS.
 type Mapbook interface {
 	// GenerateLayers returns a map of layer names to their compiled string representation.
-	GenerateLayers(ctx context.Context, workspaceRoot string) (map[MapbookLayer]string, error)
+	GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[MapbookLayer]string, error)
 }

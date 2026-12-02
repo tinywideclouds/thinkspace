@@ -18,13 +18,22 @@ import (
 
 type EngineFactory func(repoRoot string) wb.Versioner
 
+type sandboxRootConfigurable interface {
+	SetSandboxRoot(dir string)
+}
+
+type existingSandboxOpener interface {
+	OpenCandidateSandbox(baseBranch string, candidateID string) (wb.CandidateSandbox, error)
+}
+
 // CompositeVersioner implements workbench.Versioner across one or more external Git
-// repositories mounted under <spaceID>/workbench/<repoName>/[cite: 5].
+// repositories mounted under <spaceID>/workbench/<repoName>/.
 // When no repositories are explicitly mounted, it delegates seamlessly to defaultEngine
-// rooted at <spaceID>/workbench/ for single-repository backwards compatibility[cite: 5].
+// rooted at <spaceID>/workbench/ for single-repository backwards compatibility.
 type CompositeVersioner struct {
 	mu                  sync.Mutex
 	workbenchRoot       string
+	sandboxRoot         string
 	engineFactory       EngineFactory
 	defaultEngine       wb.Versioner
 	repos               map[string]wb.Versioner
@@ -45,8 +54,58 @@ func NewCompositeVersioner(workbenchRoot string, engineFactory EngineFactory) *C
 	}
 }
 
+// SetSandboxRoot configures deterministic shared-volume sandbox paths across defaultEngine and all mounted repos.
+func (c *CompositeVersioner) SetSandboxRoot(dir string) {
+	trimmed := strings.TrimSpace(dir)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sandboxRoot = trimmed
+	if cfg, ok := c.defaultEngine.(sandboxRootConfigurable); ok {
+		cfg.SetSandboxRoot(trimmed)
+	}
+	for name, eng := range c.repos {
+		if cfg, ok := eng.(sandboxRootConfigurable); ok {
+			if trimmed == "" {
+				cfg.SetSandboxRoot("")
+			} else {
+				cfg.SetSandboxRoot(filepath.Join(trimmed, name))
+			}
+		}
+	}
+}
+
+// OpenCandidateSandbox attaches to an existing deterministic candidate sandbox across single-repo or multi-repo layouts.
+func (c *CompositeVersioner) OpenCandidateSandbox(baseBranch string, candidateID string) (wb.CandidateSandbox, error) {
+	baseBranch = gitfs.NormalizeBaseBranch(baseBranch)
+	names, repos := c.snapshotRepos()
+	if len(names) == 0 {
+		opener, ok := c.defaultEngine.(existingSandboxOpener)
+		if !ok {
+			return nil, fmt.Errorf("default engine does not support OpenCandidateSandbox")
+		}
+		return opener.OpenCandidateSandbox(baseBranch, candidateID)
+	}
+
+	subSandboxes := make(map[string]wb.CandidateSandbox)
+	for _, name := range names {
+		if opener, ok := repos[name].(existingSandboxOpener); ok {
+			if sb, err := opener.OpenCandidateSandbox(baseBranch, candidateID); err == nil {
+				subSandboxes[name] = sb
+			}
+		}
+	}
+	return &compositeSandbox{
+		workbenchRoot: c.workbenchRoot,
+		baseBranch:    baseBranch,
+		candidateID:   candidateID,
+		repoNames:     names,
+		repos:         repos,
+		subSandboxes:  subSandboxes,
+	}, nil
+}
+
 // MountRepo registers an external repository mounted at <workbenchRoot>/<mount.Name>/
-// and initializes any already-active workbench branches on it[cite: 5].
+// and initializes any already-active workbench branches on it.
 func (c *CompositeVersioner) MountRepo(ctx context.Context, mount wb.RepoMount) error {
 	name := strings.TrimSpace(mount.Name)
 	if err := gitfs.ValidateRefSegment(name); err != nil {
@@ -65,6 +124,11 @@ func (c *CompositeVersioner) MountRepo(ctx context.Context, mount wb.RepoMount) 
 		return fmt.Errorf("engineFactory is nil")
 	}
 	engine := c.engineFactory(repoDir)
+	if c.sandboxRoot != "" {
+		if cfg, ok := engine.(sandboxRootConfigurable); ok {
+			cfg.SetSandboxRoot(filepath.Join(c.sandboxRoot, name))
+		}
+	}
 	c.repos[name] = engine
 
 	branches := make([]string, 0, len(c.initializedBranches))
@@ -204,9 +268,16 @@ func (c *CompositeVersioner) SpawnCandidateSandbox(ctx context.Context, baseBran
 		return c.defaultEngine.SpawnCandidateSandbox(ctx, baseBranch, candidateID)
 	}
 
-	stagingDir, err := os.MkdirTemp("", fmt.Sprintf("composite-sandbox-%s-*", candidateID))
-	if err != nil {
-		return nil, fmt.Errorf("creating composite sandbox staging dir: %w", err)
+	var stagingDir string
+	c.mu.Lock()
+	sbRoot := c.sandboxRoot
+	c.mu.Unlock()
+	if sbRoot == "" {
+		var err error
+		stagingDir, err = os.MkdirTemp("", fmt.Sprintf("composite-sandbox-%s-*", candidateID))
+		if err != nil {
+			return nil, fmt.Errorf("creating composite sandbox staging dir: %w", err)
+		}
 	}
 
 	return &compositeSandbox{
@@ -336,7 +407,7 @@ type compositeSandbox struct {
 }
 
 // routeRepoPath splits a workbench-relative path such as "go-server/src/main.go" into
-// the mounted repository name ("go-server") and the repo-relative path ("src/main.go")[cite: 5].
+// the mounted repository name ("go-server") and the repo-relative path ("src/main.go").
 func (s *compositeSandbox) routeRepoPath(targetPath string) (repoName string, relPath string, err error) {
 	if targetPath == "" {
 		return "", "", fmt.Errorf("target path cannot be empty")
@@ -387,6 +458,9 @@ func (s *compositeSandbox) getOrSpawnSubSandbox(ctx context.Context, repoName st
 }
 
 func (s *compositeSandbox) ResolvePath(targetPath string) string {
+	if strings.TrimSpace(targetPath) == "." {
+		return s.workbenchRoot
+	}
 	repoName, relPath, err := s.routeRepoPath(targetPath)
 	if err != nil {
 		return ""
@@ -426,6 +500,29 @@ func (s *compositeSandbox) WriteFile(ctx context.Context, targetPath string, dat
 	return sb.WriteFile(ctx, relPath, data)
 }
 
+func (s *compositeSandbox) RemoveFile(ctx context.Context, targetPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(targetPath, "/") || strings.HasSuffix(targetPath, string(filepath.Separator)) {
+		return fmt.Errorf("target path %q appears to be a directory, cannot remove file", targetPath)
+	}
+
+	repoName, relPath, err := s.routeRepoPath(targetPath)
+	if err != nil {
+		return err
+	}
+	if relPath == "." {
+		return fmt.Errorf("cannot remove repository root %q", targetPath)
+	}
+
+	sb, err := s.getOrSpawnSubSandbox(ctx, repoName)
+	if err != nil {
+		return err
+	}
+	return sb.RemoveFile(ctx, relPath)
+}
+
 func (s *compositeSandbox) ReadFile(ctx context.Context, targetPath string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -445,6 +542,49 @@ func (s *compositeSandbox) ReadFile(ctx context.Context, targetPath string) ([]b
 	}
 
 	return wb.New(filepath.Join(s.workbenchRoot, repoName)).ReadFile(ctx, relPath)
+}
+
+func (s *compositeSandbox) ListTree(ctx context.Context) ([]wb.TreeEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var combined []wb.TreeEntry
+	for _, repoName := range s.repoNames {
+		combined = append(combined, wb.TreeEntry{
+			Path:  repoName,
+			Name:  repoName,
+			IsDir: true,
+		})
+
+		s.mu.Lock()
+		sb, spawned := s.subSandboxes[repoName]
+		s.mu.Unlock()
+
+		var subEntries []wb.TreeEntry
+		var listErr error
+		if spawned {
+			if lister, ok := sb.(wb.TreeLister); ok {
+				subEntries, listErr = lister.ListTree(ctx)
+			}
+		} else {
+			subEntries, listErr = wb.New(filepath.Join(s.workbenchRoot, repoName)).ListTree(ctx)
+		}
+		if listErr != nil {
+			return nil, fmt.Errorf("listing tree for repo %s: %w", repoName, listErr)
+		}
+		for _, entry := range subEntries {
+			entry.Path = repoName + "/" + entry.Path
+			combined = append(combined, entry)
+		}
+	}
+
+	sort.Slice(combined, func(i, j int) bool {
+		return combined[i].Path < combined[j].Path
+	})
+	if combined == nil {
+		return []wb.TreeEntry{}, nil
+	}
+	return combined, nil
 }
 
 func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
@@ -487,9 +627,36 @@ func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, a
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, stderr.String())
+		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+func (s *compositeSandbox) ExecuteCommandInDir(ctx context.Context, relDir string, command string, args ...string) (string, error) {
+	trimmed := strings.TrimSpace(relDir)
+	if trimmed == "" || trimmed == "." {
+		return s.ExecuteCommand(ctx, command, args...)
+	}
+
+	repoName, subRelDir, err := s.routeRepoPath(trimmed)
+	if err != nil {
+		return "", err
+	}
+
+	s.mu.Lock()
+	sb, spawned := s.subSandboxes[repoName]
+	s.mu.Unlock()
+
+	if spawned {
+		if scoped, ok := sb.(wb.ScopedCommandRunner); ok {
+			return scoped.ExecuteCommandInDir(ctx, subRelDir, command, args...)
+		}
+		if subRelDir == "." {
+			return sb.ExecuteCommand(ctx, command, args...)
+		}
+	}
+
+	return wb.New(filepath.Join(s.workbenchRoot, repoName)).ExecuteCommandInDir(ctx, subRelDir, command, args...)
 }
 
 func (s *compositeSandbox) ApplyDraft(ctx context.Context, message string) error {

@@ -190,12 +190,14 @@ func (space *teTestThinkSpace) Config() thinkstate.Config {
 }
 func (space *teTestThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (space *teTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
-func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (space *teTestThinkSpace) Patcher() workbench.Patcher                             { return nil }
-func (space *teTestThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (space *teTestThinkSpace) Patcher() workbench.Patcher { return nil }
+func (space *teTestThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -253,6 +255,7 @@ type srMockSandbox struct {
 
 func (m *srMockSandbox) ResolvePath(path string) string                                { return path }
 func (m *srMockSandbox) WriteFile(ctx context.Context, path string, data []byte) error { return nil }
+func (m *srMockSandbox) RemoveFile(ctx context.Context, path string) error             { return nil }
 func (m *srMockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	return []byte("mock file content"), nil
 }
@@ -317,10 +320,12 @@ type srMockThinkSpace struct {
 	verifyCalls  int
 }
 
-func (m *srMockThinkSpace) Initialize(ctx context.Context, directory string) error { return nil }
-func (m *srMockThinkSpace) Config() thinkstate.Config                              { return thinkstate.Config{} }
-func (m *srMockThinkSpace) Patcher() workbench.Patcher                             { return &srMockPatcher{} }
-func (m *srMockThinkSpace) Verifier() thinkstate.Verifier                          { return m }
+func (m *srMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	return nil
+}
+func (m *srMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
+func (m *srMockThinkSpace) Patcher() workbench.Patcher    { return &srMockPatcher{} }
+func (m *srMockThinkSpace) Verifier() thinkstate.Verifier { return m }
 func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
 	if m.verifyCalls < len(m.errsToReturn) {
 		err := m.errsToReturn[m.verifyCalls]
@@ -331,10 +336,10 @@ func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandR
 	return nil
 }
 func (m *srMockThinkSpace) Mapbook() thinkstate.Mapbook { return m }
-func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, root string) (map[thinkstate.MapbookLayer]string, error) {
+func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspaceRoot string) error {
+func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
 	return nil
 }
 

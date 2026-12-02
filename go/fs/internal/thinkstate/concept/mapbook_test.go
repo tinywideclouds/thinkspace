@@ -9,13 +9,13 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func TestConceptMapbook_GenerateLayers(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 
-	// Create docs with and without frontmatter, plus a chats/ directory that must be skipped
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
@@ -41,7 +41,7 @@ tags: [zeta, alpha]
 	}
 
 	mb := concept.NewConceptMapbook()
-	layers, err := mb.GenerateLayers(ctx, root)
+	layers, err := mb.GenerateLayers(ctx, workbench.New(root))
 	if err != nil {
 		t.Fatalf("GenerateLayers failed: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestConceptMapbook_InvalidFrontmatterReturnsError(t *testing.T) {
 	}
 
 	mb := concept.NewConceptMapbook()
-	if _, err := mb.GenerateLayers(ctx, root); err == nil {
+	if _, err := mb.GenerateLayers(ctx, workbench.New(root)); err == nil {
 		t.Fatalf("expected error on malformed YAML frontmatter, got nil")
 	}
 }

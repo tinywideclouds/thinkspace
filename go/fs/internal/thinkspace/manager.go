@@ -26,6 +26,7 @@ const DefaultGuidedAutoContinueSeconds = 300
 
 type EngineFactory func(repoRoot string) workbench.Versioner
 type InspectorFactory func(repoRoot string) workbench.Inspector
+type WorkspaceFSFactory func(repoRoot string) workbench.WorkspaceFS
 type ArchiverFactory func(chatsRoot string) LedgerArchiver
 type ConfigScaffolder func(configsDir string)
 
@@ -35,16 +36,17 @@ type serviceEntry struct {
 }
 
 type ServiceManager struct {
-	logger           *slog.Logger
-	baseRoot         string
-	engineFactory    EngineFactory
-	inspectorFactory InspectorFactory
-	archiverFactory  ArchiverFactory
-	configScaffolder ConfigScaffolder
-	repoCloner       workbench.RepoCloner
-	graphRepo        thinkgraph.GraphRepository
-	services         map[string]*serviceEntry
-	mu               sync.RWMutex
+	logger             *slog.Logger
+	baseRoot           string
+	engineFactory      EngineFactory
+	inspectorFactory   InspectorFactory
+	workspaceFSFactory WorkspaceFSFactory
+	archiverFactory    ArchiverFactory
+	configScaffolder   ConfigScaffolder
+	repoCloner         workbench.RepoCloner
+	graphRepo          thinkgraph.GraphRepository
+	services           map[string]*serviceEntry
+	mu                 sync.RWMutex
 }
 
 func NewServiceManager(
@@ -78,6 +80,12 @@ func (sm *ServiceManager) SetInspectorFactory(factory InspectorFactory) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.inspectorFactory = factory
+}
+
+func (sm *ServiceManager) SetWorkspaceFSFactory(factory WorkspaceFSFactory) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.workspaceFSFactory = factory
 }
 
 func (sm *ServiceManager) SetArchiverFactory(factory ArchiverFactory) {
@@ -164,6 +172,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		return entry.service
 	}
 	inspectorFactory := sm.inspectorFactory
+	workspaceFSFactory := sm.workspaceFSFactory
 	archiverFactory := sm.archiverFactory
 	configScaffolder := sm.configScaffolder
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
@@ -192,6 +201,11 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		inspector = inspectorFactory(workbenchDirectory)
 	}
 
+	var wsFS workbench.WorkspaceFS
+	if workspaceFSFactory != nil {
+		wsFS = workspaceFSFactory(workbenchDirectory)
+	}
+
 	var archiver LedgerArchiver
 	if archiverFactory != nil {
 		archiver = archiverFactory(chatsDirectory)
@@ -207,6 +221,9 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	svc := NewService(sm.logger, engine, sm.baseRoot, dispatcher)
 	if inspector != nil {
 		svc.SetWorkbenchInspector(inspector)
+	}
+	if wsFS != nil {
+		svc.SetWorkspaceFS(wsFS)
 	}
 	svc.SetLedgerArchiver(archiver)
 	svc.SetConfigScaffolder(configScaffolder)
@@ -407,7 +424,7 @@ func defaultSpaceSettings() SpaceSettings {
 	}
 }
 
-func normalizeSpaceChallengeSettings(settings *SpaceSettings) {
+func normalizeSpaceSettings(settings *SpaceSettings) {
 	switch strings.ToLower(strings.TrimSpace(settings.ChallengeTrigger)) {
 	case "off", "on_demand", "auto_before_review":
 		settings.ChallengeTrigger = strings.ToLower(strings.TrimSpace(settings.ChallengeTrigger))
@@ -421,6 +438,8 @@ func normalizeSpaceChallengeSettings(settings *SpaceSettings) {
 	default:
 		settings.ChallengeRetention = ""
 	}
+
+	settings.ImagePolicy = NormalizeImagePolicy(settings.ImagePolicy)
 }
 
 func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings, error) {
@@ -439,7 +458,7 @@ func (sm *ServiceManager) getSpaceSettingsLocked(spaceID string) (SpaceSettings,
 	if settings.GuidedAutoContinueSeconds < 0 {
 		settings.GuidedAutoContinueSeconds = 0
 	}
-	normalizeSpaceChallengeSettings(&settings)
+	normalizeSpaceSettings(&settings)
 	return settings, nil
 }
 
@@ -459,7 +478,7 @@ func (sm *ServiceManager) UpdateSpaceSettings(spaceID string, updateFn func(*Spa
 	if settings.GuidedAutoContinueSeconds < 0 {
 		settings.GuidedAutoContinueSeconds = 0
 	}
-	normalizeSpaceChallengeSettings(&settings)
+	normalizeSpaceSettings(&settings)
 
 	path := filepath.Join(sm.baseRoot, spaceID, "settings.json")
 	data, err := json.MarshalIndent(settings, "", "  ")

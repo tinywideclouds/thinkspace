@@ -1,0 +1,8 @@
+version: v1
+name: buf.build/tinywideclouds/thinkspace-plugin
+lint:
+  use:
+    - DEFAULT
+breaking:
+  use:
+    - FILE

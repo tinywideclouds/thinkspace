@@ -1,0 +1,251 @@
+syntax = "proto3";
+
+package thinkspace.plugin.v1;
+
+option go_package = "github.com/tinywideclouds.com/thinkspace/api/plugin/v1;plugin_v1";
+
+// --- Shared Filesystem & VCS Messages ---
+
+message TreeEntry {
+  string path = 1;
+  string name = 2;
+  bool is_dir = 3;
+  int64 size_bytes = 4;
+}
+
+message RepoMount {
+  string name = 1;
+  string repo_url = 2;
+  string default_branch = 3;
+  string think_state = 4;
+}
+
+message ProposalRecord {
+  string candidate_id = 1;
+  string status = 2;
+  string message = 3;
+  string commit_sha = 4;
+}
+
+message WorkbenchStatus {
+  string base_branch = 1;
+  string current_ref = 2;
+  bool is_preview = 3;
+  string preview_candidate_id = 4;
+  repeated string branches = 5;
+  repeated string active_candidates = 6;
+  repeated ProposalRecord proposals = 7;
+  map<string, string> heads = 8;
+}
+
+// --- Live / Sandbox Filesystem & Command Execution ---
+// Empty sandbox_id targets the live space workbench; non-empty targets an active CandidateSandbox.
+
+message ReadFileRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string path = 3;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+}
+
+message WriteFileRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string path = 3;
+  bytes content = 4;
+}
+
+message WriteFileResponse {}
+
+message RemoveFileRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string path = 3;
+}
+
+message RemoveFileResponse {}
+
+message MkdirAllRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string path = 3;
+}
+
+message MkdirAllResponse {}
+
+message ListTreeRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+}
+
+message ListTreeResponse {
+  repeated TreeEntry entries = 1;
+}
+
+message ExecuteCommandRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string rel_dir = 3;
+  string command = 4;
+  repeated string args = 5;
+  int32 timeout_seconds = 6;
+}
+
+message ExecuteCommandResponse {
+  string output = 1;
+  int32 exit_code = 2;
+  string error = 3;
+}
+
+// --- Versioner, Sandbox Lifecycle, & Ref Inspector RPC Messages ---
+
+message InitWorkbenchRequest {
+  string space_id = 1;
+  string base_branch = 2;
+}
+
+message InitWorkbenchResponse {}
+
+message SnapshotRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string message = 3;
+}
+
+message SnapshotResponse {
+  string commit_sha = 1;
+}
+
+message SpawnSandboxRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string candidate_id = 3;
+}
+
+message SpawnSandboxResponse {
+  string sandbox_id = 1;
+}
+
+message ApplyDraftRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string message = 3;
+}
+
+message ApplyDraftResponse {}
+
+message DeliverSandboxRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+}
+
+message DeliverSandboxResponse {}
+
+message TearDownSandboxRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+}
+
+message TearDownSandboxResponse {}
+
+message PreviewCandidateRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string candidate_id = 3;
+}
+
+message PreviewCandidateResponse {}
+
+message ReadCandidateDiffRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string candidate_id = 3;
+}
+
+message ReadCandidateDiffResponse {
+  string diff = 1;
+}
+
+message ResolveCandidateRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string candidate_id = 3;
+  string reason = 4;
+}
+
+message ResolveCandidateResponse {}
+
+message HeadsRequest {
+  string space_id = 1;
+}
+
+message HeadsResponse {
+  map<string, string> heads = 1;
+}
+
+message MountRepoRequest {
+  string space_id = 1;
+  RepoMount mount = 2;
+}
+
+message MountRepoResponse {}
+
+message InspectWorkbenchRequest {
+  string space_id = 1;
+  string base_branch = 2;
+}
+
+message InspectWorkbenchResponse {
+  WorkbenchStatus status = 1;
+}
+
+message ReadFileAtRefRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string ref = 3;
+  string path = 4;
+}
+
+message ReadFileAtRefResponse {
+  bytes content = 1;
+}
+
+message ListTreeAtRefRequest {
+  string space_id = 1;
+  string base_branch = 2;
+  string ref = 3;
+}
+
+message ListTreeAtRefResponse {
+  repeated TreeEntry entries = 1;
+}
+
+service WorkbenchFSService {
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+  rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  rpc RemoveFile(RemoveFileRequest) returns (RemoveFileResponse);
+  rpc MkdirAll(MkdirAllRequest) returns (MkdirAllResponse);
+  rpc ListTree(ListTreeRequest) returns (ListTreeResponse);
+  rpc ExecuteCommand(ExecuteCommandRequest) returns (ExecuteCommandResponse);
+}
+
+service WorkbenchControlService {
+  rpc InitWorkbench(InitWorkbenchRequest) returns (InitWorkbenchResponse);
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  rpc SpawnCandidateSandbox(SpawnSandboxRequest) returns (SpawnSandboxResponse);
+  rpc ApplyDraft(ApplyDraftRequest) returns (ApplyDraftResponse);
+  rpc DeliverForReview(DeliverSandboxRequest) returns (DeliverSandboxResponse);
+  rpc TearDownSandbox(TearDownSandboxRequest) returns (TearDownSandboxResponse);
+  rpc PreviewCandidate(PreviewCandidateRequest) returns (PreviewCandidateResponse);
+  rpc ReadCandidateDiff(ReadCandidateDiffRequest) returns (ReadCandidateDiffResponse);
+  rpc Accept(ResolveCandidateRequest) returns (ResolveCandidateResponse);
+  rpc Reject(ResolveCandidateRequest) returns (ResolveCandidateResponse);
+  rpc Heads(HeadsRequest) returns (HeadsResponse);
+  rpc MountRepo(MountRepoRequest) returns (MountRepoResponse);
+  rpc InspectWorkbench(InspectWorkbenchRequest) returns (InspectWorkbenchResponse);
+  rpc ReadFileAtRef(ReadFileAtRefRequest) returns (ReadFileAtRefResponse);
+  rpc ListTreeAtRef(ListTreeAtRefRequest) returns (ListTreeAtRefResponse);
+}

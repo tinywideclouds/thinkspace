@@ -20,7 +20,29 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
+
+type multiVerifierSpace struct {
+	thinkstate.ThinkState
+	verifiers []thinkstate.Verifier
+}
+
+func (m *multiVerifierSpace) Verifier() thinkstate.Verifier {
+	return m
+}
+
+func (m *multiVerifierSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	for _, v := range m.verifiers {
+		if v != nil {
+			if err := v.Verify(ctx, runner); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 type WaveReviewStep struct {
 	logger          *slog.Logger
@@ -107,6 +129,67 @@ func (s *WaveReviewStep) resolveWaveCandidates(candidateIDs []string, stateCands
 	return out
 }
 
+func (s *WaveReviewStep) resolveCandidateSpaces(
+	effectiveRegistry *config.Registry,
+	defaultThinkState string,
+	defaultSpace thinkstate.ThinkState,
+	plan *flows.EpicGraphPlan,
+	waveCands []flows.Candidate,
+) ([]thinkstate.ThinkState, thinkstate.ThinkState) {
+	mounts := resolveSessionRepoMounts(s.session)
+	perCand := make([]thinkstate.ThinkState, len(waveCands))
+	seenNames := make(map[string]bool)
+	var verifiers []thinkstate.Verifier
+
+	for i, c := range waveCands {
+		candSpace := defaultSpace
+		candTSName := defaultThinkState
+
+		var targetFiles []string
+		var explicitTS string
+		if plan != nil {
+			if wp, ok := plan.FindPackage(c.AgentID); ok {
+				explicitTS = wp.ThinkState
+				targetFiles = wp.TargetFiles
+			}
+		}
+		if len(targetFiles) == 0 && len(c.Files) > 0 {
+			for p := range c.Files {
+				targetFiles = append(targetFiles, p)
+			}
+		}
+
+		if resolvedName, resolvedSpace, _, err := ResolveTaskDomain(
+			effectiveRegistry,
+			defaultThinkState,
+			mounts,
+			flows.SubAgentTask{AgentID: c.AgentID, ThinkState: explicitTS, TargetFiles: targetFiles},
+		); err == nil && resolvedSpace != nil {
+			candTSName = resolvedName
+			candSpace = resolvedSpace
+		}
+
+		perCand[i] = candSpace
+		if !seenNames[candTSName] {
+			seenNames[candTSName] = true
+			if candSpace != nil && candSpace.Verifier() != nil {
+				verifiers = append(verifiers, candSpace.Verifier())
+			}
+		}
+	}
+
+	combinedSpace := defaultSpace
+	if len(verifiers) > 1 {
+		combinedSpace = &multiVerifierSpace{
+			ThinkState: defaultSpace,
+			verifiers:  verifiers,
+		}
+	} else if len(perCand) == 1 && perCand[0] != nil {
+		combinedSpace = perCand[0]
+	}
+	return perCand, combinedSpace
+}
+
 func formatBriefWaveReceipt(waveIndex int, completedIDs []string, rework []flows.WaveReworkSpec, fileCount int, baseBranch string) string {
 	var parts []string
 	if len(completedIDs) > 0 {
@@ -172,6 +255,14 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		return flows.StepOutcome{StepID: directive.StepID}, nil
 	}
 
+	candSpaces, assemblyVerifySpace := s.resolveCandidateSpaces(
+		effectiveRegistry,
+		activeThinkState,
+		space,
+		execCtx.State.EpicPlan,
+		waveCands,
+	)
+
 	var assembledCand flows.Candidate
 	var assembledRec flows.AgentRecord
 	assembledNewBranch := false
@@ -202,7 +293,7 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			"wave_reviewer",
 			waveCands,
 			selections,
-			space,
+			assemblyVerifySpace,
 			fmt.Sprintf("chore(wave-%d): mechanical wave merge (%d packages)", spec.WaveIndex, len(waveCands)),
 		)
 		if err != nil {
@@ -231,9 +322,9 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	}
 
 	digestBuilder.WriteString("### Wave Candidate Projections\n")
-	for _, c := range waveCands {
+	for i, c := range waveCands {
 		fmt.Fprintf(&digestBuilder, "\n#### Package `%s` (candidate_id: `%s`)\n", c.AgentID, candidate.NormalizeID(c.ID))
-		digestBuilder.WriteString(candidate.ProjectCandidateForSpace(ctx, space, c))
+		digestBuilder.WriteString(candidate.ProjectCandidateForSpace(ctx, candSpaces[i], c))
 		digestBuilder.WriteString("\n")
 	}
 
@@ -344,7 +435,7 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			"wave_reviewer",
 			waveCands,
 			effectiveSelections,
-			space,
+			assemblyVerifySpace,
 			fmt.Sprintf("feat(wave-%d): wave_reviewer cherry-pick", spec.WaveIndex),
 		)
 		if cherryErr != nil {

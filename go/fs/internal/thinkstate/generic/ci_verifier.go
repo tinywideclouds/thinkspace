@@ -1,13 +1,9 @@
 package generic
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,8 +13,8 @@ import (
 
 // CIVerifier executes a YAML-defined list of commands inside the candidate workspace.
 // When ToolchainConfig.MarkerFiles is configured (e.g. ["go.mod"]), CIVerifier discovers
-// all matching module roots across single-repo, multi-repo, or monorepo workbenches and
-// runs verification scoped to each module root.
+// all matching module roots via TreeLister and executes verification through ScopedCommandRunner
+// without touching host OS paths directly.
 type CIVerifier struct {
 	toolchain thinkstate.ToolchainConfig
 	timeout   time.Duration
@@ -34,22 +30,13 @@ func NewCIVerifier(toolchain thinkstate.ToolchainConfig, timeout time.Duration) 
 	}
 }
 
-type dirCommandRunner struct {
-	dir string
+type subDirRunner struct {
+	scoped workbench.ScopedCommandRunner
+	relDir string
 }
 
-func (r *dirCommandRunner) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, command, args...)
-	cmd.Dir = r.dir
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
+func (r *subDirRunner) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	return r.scoped.ExecuteCommandInDir(ctx, r.relDir, command, args...)
 }
 
 type scopedRunner struct {
@@ -57,23 +44,37 @@ type scopedRunner struct {
 	runner workbench.CommandRunner
 }
 
-func (v *CIVerifier) resolveRunners(runner workbench.CommandRunner) []scopedRunner {
+func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.CommandRunner) []scopedRunner {
 	if len(v.toolchain.MarkerFiles) > 0 {
-		if fw, ok := runner.(workbench.FileWorkspace); ok {
-			rootDir := fw.ResolvePath(".")
-			if rootDir != "" {
-				if info, err := os.Stat(rootDir); err == nil && info.IsDir() {
-					if roots, discErr := thinkstate.DiscoverMarkerRoots(rootDir, v.toolchain.MarkerFiles...); discErr == nil && len(roots) > 0 {
-						runners := make([]scopedRunner, 0, len(roots))
-						for _, rel := range roots {
-							targetDir := filepath.Join(rootDir, filepath.FromSlash(rel))
-							runners = append(runners, scopedRunner{
-								label:  rel,
-								runner: &dirCommandRunner{dir: targetDir},
-							})
-						}
-						return runners
+		var lister workbench.TreeLister
+		if tl, ok := runner.(workbench.TreeLister); ok {
+			lister = tl
+		} else if fw, ok := runner.(workbench.FileWorkspace); ok {
+			if rootDir := fw.ResolvePath("."); rootDir != "" {
+				lister = workbench.New(rootDir)
+			}
+		}
+
+		if lister != nil {
+			if roots, err := thinkstate.DiscoverMarkerRoots(ctx, lister, v.toolchain.MarkerFiles...); err == nil && len(roots) > 0 {
+				var scopedExec workbench.ScopedCommandRunner
+				if sr, ok := runner.(workbench.ScopedCommandRunner); ok {
+					scopedExec = sr
+				} else if fw, ok := runner.(workbench.FileWorkspace); ok {
+					if rootDir := fw.ResolvePath("."); rootDir != "" {
+						scopedExec = workbench.New(rootDir)
 					}
+				}
+
+				if scopedExec != nil {
+					runners := make([]scopedRunner, 0, len(roots))
+					for _, rel := range roots {
+						runners = append(runners, scopedRunner{
+							label:  rel,
+							runner: &subDirRunner{scoped: scopedExec, relDir: rel},
+						})
+					}
+					return runners
 				}
 			}
 		}
@@ -88,7 +89,7 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 	var trace strings.Builder
 	hasError := false
 
-	targets := v.resolveRunners(runner)
+	targets := v.resolveRunners(verifyCtx, runner)
 
 	runPhase := func(target scopedRunner, phaseName string, commands []string, strict bool) {
 		scopePrefix := ""
@@ -98,7 +99,7 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 
 		for _, cmdStr := range commands {
 			if verifyCtx.Err() != nil {
-				trace.WriteString(fmt.Sprintf("[%s] %s%s: TIMEOUT\n", phaseName, scopePrefix, cmdStr))
+				fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n", phaseName, scopePrefix, cmdStr)
 				if strict {
 					hasError = true
 				}
@@ -116,30 +117,28 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 			output, err := target.runner.ExecuteCommand(verifyCtx, cmd, args...)
 			if err != nil {
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(verifyCtx.Err(), context.DeadlineExceeded) {
-					trace.WriteString(fmt.Sprintf("[%s] %s%s: TIMEOUT\n%s\n\n", phaseName, scopePrefix, cmdStr, output))
+					fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n%s\n\n", phaseName, scopePrefix, cmdStr, output)
 					if strict {
 						hasError = true
 					}
 					break
 				}
 
-				trace.WriteString(fmt.Sprintf("[%s] %s%s: FAILED\n%s\n%v\n\n", phaseName, scopePrefix, cmdStr, output, err))
+				fmt.Fprintf(&trace, "[%s] %s%s: FAILED\n%s\n%v\n\n", phaseName, scopePrefix, cmdStr, output, err)
 
 				if strict {
 					hasError = true
 					break
 				}
 			} else if output != "" {
-				trace.WriteString(fmt.Sprintf("[%s] %s%s: OK\n%s\n\n", phaseName, scopePrefix, cmdStr, output))
+				fmt.Fprintf(&trace, "[%s] %s%s: OK\n%s\n\n", phaseName, scopePrefix, cmdStr, output)
 			}
 		}
 	}
 
 	for _, target := range targets {
-		// Phase 1: Best-effort auto-fixing (Non-Strict)
 		runPhase(target, "PRE-VERIFY", v.toolchain.PreVerify, false)
 
-		// Phase 2: Actual Verification (Strict)
 		if verifyCtx.Err() == nil {
 			runPhase(target, "VERIFY", v.toolchain.Verify, true)
 		} else {

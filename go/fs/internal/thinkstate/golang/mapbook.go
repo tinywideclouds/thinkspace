@@ -2,14 +2,11 @@ package golang
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type Mapbook struct{}
@@ -18,61 +15,77 @@ func NewMapbook() *Mapbook {
 	return &Mapbook{}
 }
 
-func (g *Mapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func shouldIncludeInGoTree(slashPath string, root string) bool {
+	if root != "." {
+		if slashPath != root && !strings.HasPrefix(slashPath, root+"/") {
+			return false
+		}
+	}
+
+	relWithinRoot := slashPath
+	if root != "." {
+		if slashPath == root {
+			return true
+		}
+		relWithinRoot = strings.TrimPrefix(slashPath, root+"/")
+	}
+
+	parts := strings.Split(relWithinRoot, "/")
+	for _, seg := range parts {
+		if seg == "chats" || seg == "vendor" || seg == "node_modules" || strings.HasPrefix(seg, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	layers := make(map[thinkstate.MapbookLayer]string)
 
 	var treeBuilder strings.Builder
 	treeBuilder.WriteString("Directory Tree:\n")
 
-	moduleRoots, err := thinkstate.DiscoverMarkerRoots(workspaceRoot, "go.mod")
-	if err != nil {
-		return nil, fmt.Errorf("discovering Go module roots: %w", err)
-	}
+	var moduleRoots []string
+	var entries []workbench.TreeEntry
+	if workspace != nil {
+		var err error
+		entries, err = workspace.ListTree(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("listing workspace tree: %w", err)
+		}
 
-	// Fallback to standard greenfield src/ directory if no go.mod exists yet
-	if len(moduleRoots) == 0 {
-		if info, statErr := os.Stat(filepath.Join(workspaceRoot, "src")); statErr == nil && info.IsDir() {
-			moduleRoots = []string{"src"}
+		moduleRoots, err = thinkstate.DiscoverMarkerRoots(ctx, workspace, "go.mod")
+		if err != nil {
+			return nil, fmt.Errorf("discovering Go module roots: %w", err)
+		}
+
+		if len(moduleRoots) == 0 {
+			for _, entry := range entries {
+				if (entry.IsDir && entry.Path == "src") || strings.HasPrefix(entry.Path, "src/") {
+					moduleRoots = []string{"src"}
+					break
+				}
+			}
 		}
 	}
 
 	walked := make(map[string]bool)
 	for _, relRoot := range moduleRoots {
-		scanRoot := filepath.Join(workspaceRoot, filepath.FromSlash(relRoot))
-		walkErr := filepath.WalkDir(scanRoot, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				if path == scanRoot && errors.Is(err, os.ErrNotExist) {
-					return filepath.SkipAll
-				}
-				return err
+		for _, entry := range entries {
+			slashRel := entry.Path
+			if slashRel == "" || slashRel == "." || walked[slashRel] {
+				continue
 			}
-
-			if d.IsDir() && path != scanRoot {
-				name := d.Name()
-				if name == "chats" || name == "vendor" || name == "node_modules" || strings.HasPrefix(name, ".") {
-					return filepath.SkipDir
-				}
-			}
-
-			rel, relErr := filepath.Rel(workspaceRoot, path)
-			if relErr != nil {
-				return fmt.Errorf("computing relative path for %s: %w", path, relErr)
-			}
-			slashRel := filepath.ToSlash(rel)
-			if slashRel == "." || walked[slashRel] {
-				return nil
+			if !shouldIncludeInGoTree(slashRel, relRoot) {
+				continue
 			}
 			walked[slashRel] = true
 
-			if d.IsDir() {
-				treeBuilder.WriteString(fmt.Sprintf("- %s/\n", slashRel))
+			if entry.IsDir {
+				fmt.Fprintf(&treeBuilder, "- %s/\n", slashRel)
 			} else {
-				treeBuilder.WriteString(fmt.Sprintf("  - %s\n", slashRel))
+				fmt.Fprintf(&treeBuilder, "  - %s\n", slashRel)
 			}
-			return nil
-		})
-		if walkErr != nil {
-			return nil, fmt.Errorf("walking Go module tree %s: %w", relRoot, walkErr)
 		}
 	}
 

@@ -1,0 +1,733 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/plugin/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/plugin/facade"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+)
+
+var (
+	_ thinkstate.ThinkState           = (*ThinkStateClient)(nil)
+	_ thinkstate.ModelPatcherProvider = (*ThinkStateClient)(nil)
+	_ thinkstate.CandidateProjector   = (*ThinkStateClient)(nil)
+	_ thinkstate.Challenger           = (*ThinkStateClient)(nil)
+)
+
+// Dialer resolves or pools a gRPC ClientConnInterface for a plugin endpoint address.
+type Dialer func(endpoint string) (grpc.ClientConnInterface, error)
+
+// ConnectionPool caches lazy gRPC client connections keyed by endpoint string.
+type ConnectionPool struct {
+	mu    sync.Mutex
+	conns map[string]*grpc.ClientConn
+}
+
+func NewConnectionPool() *ConnectionPool {
+	return &ConnectionPool{
+		conns: make(map[string]*grpc.ClientConn),
+	}
+}
+
+func (p *ConnectionPool) Dial(endpoint string) (grpc.ClientConnInterface, error) {
+	target := strings.TrimSpace(endpoint)
+	if target == "" {
+		return nil, fmt.Errorf("plugin gRPC endpoint is empty")
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if cc, exists := p.conns[target]; exists {
+		return cc, nil
+	}
+
+	cc, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, fmt.Errorf("creating gRPC client for %s: %w", target, err)
+	}
+	p.conns[target] = cc
+	return cc, nil
+}
+
+func (p *ConnectionPool) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var firstErr error
+	for addr, cc := range p.conns {
+		if err := cc.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		delete(p.conns, addr)
+	}
+	return firstErr
+}
+
+// NewRegistryFactory returns a config.ThinkStateFactory for driver: "plugin" backed by dialer.
+func NewRegistryFactory(dialer Dialer) func(cfg thinkstate.Config) thinkstate.ThinkState {
+	if dialer == nil {
+		pool := NewConnectionPool()
+		dialer = pool.Dial
+	}
+	return func(cfg thinkstate.Config) thinkstate.ThinkState {
+		return NewThinkStateClientWithDialer(cfg, dialer)
+	}
+}
+
+// ThinkStateClient implements thinkstate.ThinkState (plus CandidateProjector and Challenger)
+// over gRPC, gracefully degrading to generic local helpers when optional RPCs are unimplemented.
+type ThinkStateClient struct {
+	config thinkstate.Config
+	dialer Dialer
+
+	mu     sync.Mutex
+	client pb.ThinkStatePluginServiceClient
+	caps   *facade.PluginCapabilities
+}
+
+func NewThinkStateClient(cfg thinkstate.Config, cc grpc.ClientConnInterface) *ThinkStateClient {
+	c := &ThinkStateClient{
+		config: cfg,
+	}
+	if cc != nil {
+		c.client = pb.NewThinkStatePluginServiceClient(cc)
+	}
+	return c
+}
+
+func NewThinkStateClientWithDialer(cfg thinkstate.Config, dialer Dialer) *ThinkStateClient {
+	return &ThinkStateClient{
+		config: cfg,
+		dialer: dialer,
+	}
+}
+
+func (c *ThinkStateClient) Config() thinkstate.Config {
+	return c.config
+}
+
+func (c *ThinkStateClient) rpcClient() (pb.ThinkStatePluginServiceClient, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.client != nil {
+		return c.client, nil
+	}
+	if c.dialer == nil {
+		return nil, fmt.Errorf("thinkstate plugin %q has no gRPC client or dialer configured", c.config.Name)
+	}
+	cc, err := c.dialer(c.config.Plugin.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	c.client = pb.NewThinkStatePluginServiceClient(cc)
+	return c.client, nil
+}
+
+func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapabilities, error) {
+	c.mu.Lock()
+	if c.caps != nil {
+		cached := *c.caps
+		c.mu.Unlock()
+		return cached, nil
+	}
+	c.mu.Unlock()
+
+	cli, err := c.rpcClient()
+	if err != nil {
+		return facade.PluginCapabilities{}, err
+	}
+	resp, err := cli.GetCapabilities(ctx, &pb.GetCapabilitiesRequest{
+		ThinkState: c.config.Name,
+		Options:    facade.OptionsToStringMap(c.config.Options),
+	})
+	if err != nil {
+		if status.Code(err) == codes.Unimplemented {
+			fallback := facade.PluginCapabilities{Name: c.config.Name}
+			return fallback, nil
+		}
+		return facade.PluginCapabilities{}, unwrapRPCError(err)
+	}
+
+	mapped := facade.MapCapabilitiesFromProto(resp.GetCapabilities())
+	c.mu.Lock()
+	c.caps = &mapped
+	c.mu.Unlock()
+	return mapped, nil
+}
+
+type spaceIDProvider interface {
+	SpaceID() string
+}
+
+type sandboxHandleProvider interface {
+	SpaceID() string
+	SandboxID() string
+}
+
+func extractSpaceID(v any) string {
+	if p, ok := v.(spaceIDProvider); ok {
+		return p.SpaceID()
+	}
+	return ""
+}
+
+func extractSandboxHandle(v any) (spaceID string, sandboxID string) {
+	if p, ok := v.(sandboxHandleProvider); ok {
+		return p.SpaceID(), p.SandboxID()
+	}
+	return "", ""
+}
+
+func snapshotSmallWorkspaceFiles(ctx context.Context, ws workbench.WorkspaceFS) []*pb.FileSnapshot {
+	if ws == nil {
+		return nil
+	}
+	entries, err := ws.ListTree(ctx)
+	if err != nil {
+		return nil
+	}
+	const maxInlineBytes = 256 * 1024
+	var snaps []*pb.FileSnapshot
+	for _, entry := range entries {
+		if entry.IsDir || entry.SizeBytes > maxInlineBytes {
+			continue
+		}
+		if raw, readErr := ws.ReadFile(ctx, entry.Path); readErr == nil && !workbench.IsBinaryPayload(raw) {
+			snaps = append(snaps, &pb.FileSnapshot{
+				Path:    entry.Path,
+				Content: raw,
+			})
+		}
+	}
+	return snaps
+}
+
+func (c *ThinkStateClient) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+	if workspace == nil {
+		return fmt.Errorf("workspace filesystem is nil")
+	}
+
+	cli, err := c.rpcClient()
+	if err != nil {
+		return thinkstate.ScaffoldDirectories(ctx, workspace, c.config.ScaffoldDirectories)
+	}
+
+	spaceID := extractSpaceID(workspace)
+	var existingTree []*pb.TreeEntry
+	if spaceID == "" {
+		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
+			existingTree = facade.MapTreeEntriesToProto(entries)
+		}
+	}
+
+	resp, rpcErr := cli.Initialize(ctx, &pb.InitializeRequest{
+		SpaceId:             spaceID,
+		ThinkState:          c.config.Name,
+		ScaffoldDirectories: c.config.ScaffoldDirectories,
+		ExistingTree:        existingTree,
+		Options:             facade.OptionsToStringMap(c.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return thinkstate.ScaffoldDirectories(ctx, workspace, c.config.ScaffoldDirectories)
+		}
+		return unwrapRPCError(rpcErr)
+	}
+
+	for _, dir := range resp.GetDirectoriesToCreate() {
+		if mkErr := workspace.MkdirAll(ctx, dir); mkErr != nil {
+			return mkErr
+		}
+	}
+	for _, mut := range facade.MapFileMutationsFromProto(resp.GetFilesToWrite()) {
+		if mut.Deleted {
+			if rmErr := workspace.RemoveFile(ctx, mut.Path); rmErr != nil {
+				return rmErr
+			}
+		} else {
+			if wrErr := workspace.WriteFile(ctx, mut.Path, mut.Content); wrErr != nil {
+				return wrErr
+			}
+		}
+	}
+	return nil
+}
+
+func (c *ThinkStateClient) Mapbook() thinkstate.Mapbook {
+	return &remoteMapbook{parent: c}
+}
+
+type remoteMapbook struct {
+	parent *ThinkStateClient
+}
+
+func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+	cli, err := m.parent.rpcClient()
+	if err != nil {
+		return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
+	}
+
+	spaceID := extractSpaceID(workspace)
+	var pbTree []*pb.TreeEntry
+	var pbFiles []*pb.FileSnapshot
+	if spaceID == "" && workspace != nil {
+		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
+			pbTree = facade.MapTreeEntriesToProto(entries)
+		}
+		pbFiles = snapshotSmallWorkspaceFiles(ctx, workspace)
+	}
+
+	resp, rpcErr := cli.GenerateMapbook(ctx, &pb.GenerateMapbookRequest{
+		SpaceId:    spaceID,
+		ThinkState: m.parent.config.Name,
+		Tree:       pbTree,
+		Files:      pbFiles,
+		Options:    facade.OptionsToStringMap(m.parent.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
+		}
+		return nil, unwrapRPCError(rpcErr)
+	}
+	return facade.MapMapbookLayersFromProto(resp.GetLayers()), nil
+}
+
+func (c *ThinkStateClient) EnrichBundle(
+	ctx context.Context,
+	bundle *cognition.ThinkBundle,
+	focus thinkgraph.AttentionFocus,
+	workspace workbench.WorkspaceFS,
+) error {
+	if bundle == nil || workspace == nil {
+		return nil
+	}
+	cli, err := c.rpcClient()
+	if err != nil {
+		return nil
+	}
+
+	spaceID := extractSpaceID(workspace)
+	var pbTree []*pb.TreeEntry
+	existingSnaps := facade.MapWorkbenchItemsToProto(bundle.Workbench)
+	if spaceID == "" {
+		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
+			pbTree = facade.MapTreeEntriesToProto(entries)
+		}
+		existingSnaps = append(existingSnaps, snapshotSmallWorkspaceFiles(ctx, workspace)...)
+	}
+
+	resp, rpcErr := cli.EnrichBundle(ctx, &pb.EnrichBundleRequest{
+		SpaceId:           spaceID,
+		ThinkState:        c.config.Name,
+		PrimaryFocus:      focus.PrimaryFocus,
+		RelatedContext:    focus.RelatedContext,
+		DormantLenses:     focus.DormantLenses,
+		Tree:              pbTree,
+		ExistingWorkbench: existingSnaps,
+		Options:           facade.OptionsToStringMap(c.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return nil
+		}
+		return unwrapRPCError(rpcErr)
+	}
+
+	loaded := make(map[string]bool, len(bundle.Workbench))
+	for _, item := range bundle.Workbench {
+		loaded[item.Path] = true
+	}
+
+	for _, reqPath := range resp.GetRequestedPaths() {
+		clean, sanErr := workbench.SanitizeRelativePath(reqPath)
+		if sanErr != nil || loaded[clean] {
+			continue
+		}
+		if raw, readErr := workspace.ReadFile(ctx, clean); readErr == nil {
+			text := string(raw)
+			bundle.Workbench = append(bundle.Workbench, cognition.WorkbenchItem{
+				Path:       clean,
+				Content:    text,
+				TokenCount: cognition.EstimateTextTokens(text),
+			})
+			loaded[clean] = true
+		}
+	}
+
+	for _, added := range facade.MapWorkbenchItemsFromProto(resp.GetAddedWorkbench()) {
+		if added.Path != "" && !loaded[added.Path] {
+			bundle.Workbench = append(bundle.Workbench, added)
+			loaded[added.Path] = true
+		}
+	}
+
+	return nil
+}
+
+// DecodeDocument transforms structured files (such as .ipynb) into virtual LLM text when supported by the plugin.
+func (c *ThinkStateClient) DecodeDocument(ctx context.Context, slashPath string, raw []byte) (string, bool, error) {
+	cli, err := c.rpcClient()
+	if err != nil {
+		return "", false, nil
+	}
+	resp, rpcErr := cli.DecodeDocument(ctx, &pb.DecodeDocumentRequest{
+		ThinkState: c.config.Name,
+		Path:       slashPath,
+		RawContent: raw,
+		Options:    facade.OptionsToStringMap(c.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return "", false, nil
+		}
+		return "", false, unwrapRPCError(rpcErr)
+	}
+	return resp.GetVirtualText(), resp.GetTransformed(), nil
+}
+
+func (c *ThinkStateClient) Patcher() workbench.Patcher {
+	return c.PatcherForModel(c.config.Roles.Worker.Model)
+}
+
+func (c *ThinkStateClient) PatcherForModel(workerModel string) workbench.Patcher {
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	return &remotePatcher{
+		parent:       c,
+		workerModel:  workerModel,
+		patchFormat:  format,
+		instructions: instructions,
+	}
+}
+
+type remotePatcher struct {
+	parent        *ThinkStateClient
+	workerModel   string
+	patchFormat   string
+	instructions  string
+	challengeMode bool
+	lockedPaths   []string
+}
+
+func (p *remotePatcher) SystemInstructions() string {
+	if p.instructions != "" {
+		return p.instructions
+	}
+	if caps, err := p.parent.Capabilities(context.Background()); err == nil && caps.DefaultPatcherInstructions != "" {
+		return caps.DefaultPatcherInstructions
+	}
+	return ""
+}
+
+func extractReferencedPathsFromLLMOutput(llmOutput string) []string {
+	seen := make(map[string]bool)
+	var paths []string
+	add := func(raw string) {
+		if clean, err := workbench.SanitizeRelativePath(raw); err == nil && !seen[clean] {
+			seen[clean] = true
+			paths = append(paths, clean)
+		}
+	}
+
+	cleaned := llmOutput
+	if healed, mod := llm.DefaultJSONHealer().Heal(llmOutput); mod {
+		cleaned = healed
+	}
+	var env struct {
+		Patches []struct {
+			File string `json:"file"`
+		} `json:"patches"`
+	}
+	if json.Unmarshal([]byte(cleaned), &env) == nil {
+		for _, entry := range env.Patches {
+			add(entry.File)
+		}
+	}
+
+	for _, line := range strings.Split(llmOutput, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "### ") {
+			add(strings.TrimSpace(strings.TrimPrefix(trimmed, "### ")))
+		}
+	}
+	return paths
+}
+
+func (p *remotePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
+	cli, err := p.parent.rpcClient()
+	if err != nil {
+		return generic.NewSearchReplacePatcher(p.instructions).Apply(ctx, fs, llmOutput)
+	}
+
+	spaceID, sandboxID := extractSandboxHandle(fs)
+	var baseFiles []*pb.FileSnapshot
+	if sandboxID == "" && fs != nil {
+		for _, refPath := range extractReferencedPathsFromLLMOutput(llmOutput) {
+			if raw, readErr := fs.ReadFile(ctx, refPath); readErr == nil {
+				baseFiles = append(baseFiles, &pb.FileSnapshot{
+					Path:    refPath,
+					Content: raw,
+				})
+			}
+		}
+		if lister, ok := fs.(workbench.TreeLister); ok {
+			if mods, mErr := thinkstate.DiscoverMarkerRoots(ctx, lister, "go.mod", "package.json", "pyproject.toml"); mErr == nil {
+				for _, root := range mods {
+					for _, marker := range []string{"go.mod", "package.json", "pyproject.toml"} {
+						rel := marker
+						if root != "." {
+							rel = root + "/" + marker
+						}
+						if raw, rErr := fs.ReadFile(ctx, rel); rErr == nil {
+							baseFiles = append(baseFiles, &pb.FileSnapshot{Path: rel, Content: raw})
+						}
+					}
+				}
+			}
+		}
+	}
+
+	resp, rpcErr := cli.ApplyPatch(ctx, &pb.ApplyPatchRequest{
+		SpaceId:              spaceID,
+		SandboxId:            sandboxID,
+		ThinkState:           p.parent.config.Name,
+		WorkerModel:          p.workerModel,
+		PatchFormat:          p.patchFormat,
+		LlmOutput:            llmOutput,
+		BaseFiles:            baseFiles,
+		ChallengeMode:        p.challengeMode,
+		LockedChallengePaths: p.lockedPaths,
+		Options:              facade.OptionsToStringMap(p.parent.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return generic.NewSearchReplacePatcher(p.instructions).Apply(ctx, fs, llmOutput)
+		}
+		return unwrapRPCError(rpcErr)
+	}
+
+	// When sandboxID == "", mutations were computed in-memory on the plugin and must be applied locally.
+	// When sandboxID != "", ThinkStateServer already wrote them if sharing the volume; applying idempotently
+	// guarantees consistency even when ThinkStateServer and WorkbenchServer run in separate containers.
+	for _, mut := range facade.MapFileMutationsFromProto(resp.GetMutations()) {
+		if mut.Deleted {
+			if rmErr := fs.RemoveFile(ctx, mut.Path); rmErr != nil {
+				return rmErr
+			}
+		} else {
+			if wrErr := fs.WriteFile(ctx, mut.Path, mut.Content); wrErr != nil {
+				return wrErr
+			}
+		}
+	}
+	return nil
+}
+
+func (c *ThinkStateClient) Verifier() thinkstate.Verifier {
+	return &remoteVerifier{parent: c, challengeMode: false}
+}
+
+type remoteVerifier struct {
+	parent        *ThinkStateClient
+	challengeMode bool
+}
+
+func (v *remoteVerifier) fallbackVerifier() thinkstate.Verifier {
+	if v.challengeMode {
+		verifyCmds := v.parent.config.Challenge.Verify
+		if len(verifyCmds) == 0 {
+			return generic.NewNoOpVerifier()
+		}
+		return generic.NewCIVerifier(thinkstate.ToolchainConfig{
+			MarkerFiles: v.parent.config.Toolchain.MarkerFiles,
+			Verify:      verifyCmds,
+		}, v.parent.config.Challenge.Timeout())
+	}
+	if len(v.parent.config.Toolchain.Verify) == 0 && len(v.parent.config.Toolchain.PreVerify) == 0 {
+		return generic.NewNoOpVerifier()
+	}
+	return generic.NewCIVerifier(v.parent.config.Toolchain, v.parent.config.VerifyTimeout())
+}
+
+func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	spaceID, sandboxID := extractSandboxHandle(runner)
+	if spaceID == "" {
+		spaceID = extractSpaceID(runner)
+	}
+
+	// If runner is a local or mock CommandRunner without a container handle, run CIVerifier directly against runner.
+	if spaceID == "" && sandboxID == "" {
+		return v.fallbackVerifier().Verify(ctx, runner)
+	}
+
+	cli, err := v.parent.rpcClient()
+	if err != nil {
+		return v.fallbackVerifier().Verify(ctx, runner)
+	}
+
+	verifyCmds := v.parent.config.Toolchain.Verify
+	timeoutSec := cTimeoutSeconds(int(v.parent.config.VerifyTimeout().Seconds()))
+	if v.challengeMode {
+		if len(v.parent.config.Challenge.Verify) > 0 {
+			verifyCmds = v.parent.config.Challenge.Verify
+		}
+		timeoutSec = cTimeoutSeconds(int(v.parent.config.Challenge.Timeout().Seconds()))
+	}
+
+	resp, rpcErr := cli.Verify(ctx, &pb.VerifyRequest{
+		SpaceId:        spaceID,
+		SandboxId:      sandboxID,
+		ThinkState:     v.parent.config.Name,
+		MarkerFiles:    v.parent.config.Toolchain.MarkerFiles,
+		PreVerify:      v.parent.config.Toolchain.PreVerify,
+		Verify:         verifyCmds,
+		TimeoutSeconds: int32(timeoutSec),
+		ChallengeMode:  v.challengeMode,
+		Options:        facade.OptionsToStringMap(v.parent.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented || status.Code(rpcErr) == codes.FailedPrecondition {
+			// Separate-container setup: ThinkState plugin has no shared volume mount, so execute
+			// toolchain commands directly through the remote workbench sandbox CommandRunner!
+			return v.fallbackVerifier().Verify(ctx, runner)
+		}
+		return unwrapRPCError(rpcErr)
+	}
+	if !resp.GetPassed() {
+		return fmt.Errorf("%s", strings.TrimSpace(resp.GetTrace()))
+	}
+	return nil
+}
+
+func cTimeoutSeconds(sec int) int {
+	if sec <= 0 {
+		return 15
+	}
+	return sec
+}
+
+// --- CandidateProjector ---
+
+func (c *ThinkStateClient) ProjectCandidate(ctx context.Context, candidate thinkstate.CandidateSnapshot) (string, error) {
+	cli, err := c.rpcClient()
+	if err != nil {
+		return "", err
+	}
+	resp, rpcErr := cli.ProjectCandidate(ctx, &pb.ProjectCandidateRequest{
+		ThinkState: c.config.Name,
+		Files:      facade.MapStringFilesToProto(candidate.Files),
+		RawPayload: candidate.RawPayload,
+		Diff:       candidate.Diff,
+		Options:    facade.OptionsToStringMap(c.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return "", nil
+		}
+		return "", unwrapRPCError(rpcErr)
+	}
+	return resp.GetProjection(), nil
+}
+
+// --- Challenger ---
+
+func (c *ThinkStateClient) challengeSuffix(ctx context.Context) string {
+	if s := strings.TrimSpace(c.config.Plugin.ChallengeFileSuffix); s != "" {
+		return s
+	}
+	if caps, err := c.Capabilities(ctx); err == nil && strings.TrimSpace(caps.ChallengeFileSuffix) != "" {
+		return strings.TrimSpace(caps.ChallengeFileSuffix)
+	}
+	return "_adversarial_test.go"
+}
+
+func (c *ThinkStateClient) IsChallengeFile(slashPath string) bool {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(slashPath)))
+	return strings.HasSuffix(clean, c.challengeSuffix(context.Background()))
+}
+
+func (c *ThinkStateClient) ExtractPublicSurface(
+	ctx context.Context,
+	reader workbench.FileReader,
+	targetPaths []string,
+) (string, error) {
+	if reader == nil {
+		return "", fmt.Errorf("workbench reader is nil")
+	}
+	cli, err := c.rpcClient()
+	if err != nil {
+		return "", err
+	}
+
+	files := make(map[string][]byte, len(targetPaths)+1)
+	for _, p := range targetPaths {
+		if clean, sanErr := workbench.SanitizeRelativePath(p); sanErr == nil {
+			if raw, rErr := reader.ReadFile(ctx, clean); rErr == nil {
+				files[clean] = raw
+			}
+		}
+	}
+	for _, modCandidate := range []string{"src/go.mod", "go.mod", "package.json", "pyproject.toml"} {
+		if _, already := files[modCandidate]; !already {
+			if raw, rErr := reader.ReadFile(ctx, modCandidate); rErr == nil {
+				files[modCandidate] = raw
+				targetPaths = append(targetPaths, modCandidate)
+			}
+		}
+	}
+
+	resp, rpcErr := cli.ExtractPublicSurface(ctx, &pb.ExtractPublicSurfaceRequest{
+		ThinkState:  c.config.Name,
+		TargetPaths: targetPaths,
+		Files:       facade.MapByteFilesToProto(files),
+		Options:     facade.OptionsToStringMap(c.config.Options),
+	})
+	if rpcErr != nil {
+		if status.Code(rpcErr) == codes.Unimplemented {
+			return "", nil
+		}
+		return "", unwrapRPCError(rpcErr)
+	}
+	return resp.GetPublicSurface(), nil
+}
+
+func (c *ThinkStateClient) ChallengePatcher(challengerModel string) workbench.Patcher {
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(challengerModel, thinkstate.PatchFormatSearchReplace)
+	return &remotePatcher{
+		parent:        c,
+		workerModel:   challengerModel,
+		patchFormat:   format,
+		instructions:  instructions,
+		challengeMode: true,
+	}
+}
+
+func (c *ThinkStateClient) LockedRepairPatcher(workerModel string, lockedChallengePaths []string) workbench.Patcher {
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	return &remotePatcher{
+		parent:       c,
+		workerModel:  workerModel,
+		patchFormat:  format,
+		instructions: instructions,
+		lockedPaths:  append([]string(nil), lockedChallengePaths...),
+	}
+}
+
+func (c *ThinkStateClient) ChallengeVerifier() thinkstate.Verifier {
+	return &remoteVerifier{parent: c, challengeMode: true}
+}

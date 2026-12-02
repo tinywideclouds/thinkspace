@@ -761,6 +761,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 			for i := 0; i < wp.AgentCount; i++ {
 				subTasks[i] = SubAgentTask{
 					AgentID:       fmt.Sprintf("%s-approach-%d", wp.ID, i+1),
+					ThinkState:    wp.ThinkState,
 					ContextDigest: planDigest,
 					Instruction:   fmt.Sprintf("[Approach %d of %d for %s]\n%s", i+1, wp.AgentCount, wp.Title, wp.EffectiveInstruction()),
 					TargetFiles:   wp.TargetFiles,
@@ -791,6 +792,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 			activeIDs = append(activeIDs, wp.ID)
 			tasks = append(tasks, SubAgentTask{
 				AgentID:       wp.ID,
+				ThinkState:    wp.ThinkState,
 				ContextDigest: planDigest,
 				Instruction:   wp.EffectiveInstruction(),
 				TargetFiles:   wp.TargetFiles,

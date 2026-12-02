@@ -1,5 +1,5 @@
 epic:
-  version: 2
+  version: 3
   type: "flow"
   driver: "epic"
   name: "Wave-Scheduled Epic"
@@ -20,6 +20,7 @@ epic:
         {
           "id": "wp-1",
           "title": "Short work package title",
+          "think_state": "",
           "instruction": "Self-contained implementation instructions including unit tests",
           "depends_on": [],
           "target_files": ["src/interfaces.go"],
@@ -33,6 +34,7 @@ epic:
     Rules:
     - Place shared interfaces, core types, and schemas in early work packages with empty depends_on so downstream waves compile cleanly against them.
     - Keep concurrent work packages in the same wave strictly disjoint across target_files.
+    - Enforce strict single-language / single-plugin purity per work package: NEVER mix files from multiple languages or mounted repositories (e.g., Go backend vs. Angular/TypeScript frontend or Python notebooks) inside one work package. Split cross-stack changes into separate domain-pure packages and set `think_state` to the owning domain (or leave empty when matching the active ThinkState).
     - Use agent_count: 1 for straightforward tasks, and agent_count: 2 or 3 only on high-risk algorithmic or architectural seams where competitive exploration adds value.
     - Set require_gate: true on foundational contract nodes where human sign-off should pause execution before downstream waves proceed.
 

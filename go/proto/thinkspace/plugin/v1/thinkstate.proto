@@ -1,0 +1,172 @@
+syntax = "proto3";
+
+package thinkspace.plugin.v1;
+
+option go_package = "github.com/tinywideclouds.com/thinkspace/api/plugin/v1;plugin_v1";
+
+import "thinkspace/plugin/v1/workbench.proto";
+
+message PluginCapabilities {
+  string name = 1;
+  repeated string extensions = 2;
+  repeated string marker_files = 3;
+  string default_patch_format = 4;
+  string default_patcher_instructions = 5;
+  string challenge_file_suffix = 6;
+  bool supports_initialize = 7;
+  bool supports_mapbook = 8;
+  bool supports_enrich_bundle = 9;
+  bool supports_document_codec = 10;
+  bool supports_apply_patch = 11;
+  bool supports_project_candidate = 12;
+  bool supports_public_surface = 13;
+  bool supports_verify = 14;
+  bool supports_challenge = 15;
+}
+
+message GetCapabilitiesRequest {
+  string think_state = 1;
+  map<string, string> options = 2;
+}
+
+message GetCapabilitiesResponse {
+  PluginCapabilities capabilities = 1;
+}
+
+message FileSnapshot {
+  string path = 1;
+  bytes content = 2;
+  int32 token_count = 3;
+}
+
+message FileMutation {
+  string path = 1;
+  bytes content = 2;
+  bool deleted = 3;
+}
+
+message InitializeRequest {
+  string space_id = 1;
+  string think_state = 2;
+  repeated string scaffold_directories = 3;
+  repeated TreeEntry existing_tree = 4;
+  map<string, string> options = 5;
+}
+
+message InitializeResponse {
+  repeated string directories_to_create = 1;
+  repeated FileMutation files_to_write = 2;
+}
+
+message GenerateMapbookRequest {
+  string space_id = 1;
+  string think_state = 2;
+  repeated TreeEntry tree = 3;
+  repeated FileSnapshot files = 4;
+  map<string, string> options = 5;
+}
+
+message GenerateMapbookResponse {
+  map<string, string> layers = 1;
+}
+
+message EnrichBundleRequest {
+  string space_id = 1;
+  string think_state = 2;
+  repeated string primary_focus = 3;
+  repeated string related_context = 4;
+  repeated string dormant_lenses = 5;
+  repeated TreeEntry tree = 6;
+  repeated FileSnapshot existing_workbench = 7;
+  map<string, string> options = 8;
+}
+
+message EnrichBundleResponse {
+  repeated string requested_paths = 1;
+  repeated FileSnapshot added_workbench = 2;
+}
+
+// DecodeDocument virtualizes structured files (e.g. .ipynb JSON -> clean literate cells)
+// before injecting them into a ThinkBundle.
+message DecodeDocumentRequest {
+  string think_state = 1;
+  string path = 2;
+  bytes raw_content = 3;
+  map<string, string> options = 4;
+}
+
+message DecodeDocumentResponse {
+  string virtual_text = 1;
+  bool transformed = 2;
+}
+
+// ApplyPatch parses an LLM worker payload (AST JSON, literate notebook cell ops, etc.)
+// against base_files and returns physical FileMutations (formatted/encoded bytes) to write.
+message ApplyPatchRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string think_state = 3;
+  string worker_model = 4;
+  string patch_format = 5;
+  string llm_output = 6;
+  repeated FileSnapshot base_files = 7;
+  bool challenge_mode = 8;
+  repeated string locked_challenge_paths = 9;
+  map<string, string> options = 10;
+}
+
+message ApplyPatchResponse {
+  repeated FileMutation mutations = 1;
+}
+
+message ProjectCandidateRequest {
+  string think_state = 1;
+  repeated FileSnapshot files = 2;
+  string raw_payload = 3;
+  string diff = 4;
+  map<string, string> options = 5;
+}
+
+message ProjectCandidateResponse {
+  string projection = 1;
+}
+
+message ExtractPublicSurfaceRequest {
+  string think_state = 1;
+  repeated string target_paths = 2;
+  repeated FileSnapshot files = 3;
+  map<string, string> options = 4;
+}
+
+message ExtractPublicSurfaceResponse {
+  string public_surface = 1;
+}
+
+message VerifyRequest {
+  string space_id = 1;
+  string sandbox_id = 2;
+  string think_state = 3;
+  repeated string marker_files = 4;
+  repeated string pre_verify = 5;
+  repeated string verify = 6;
+  int32 timeout_seconds = 7;
+  bool challenge_mode = 8;
+  map<string, string> options = 9;
+}
+
+message VerifyResponse {
+  bool passed = 1;
+  string trace = 2;
+}
+
+service ThinkStatePluginService {
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
+  rpc Initialize(InitializeRequest) returns (InitializeResponse);
+  rpc GenerateMapbook(GenerateMapbookRequest) returns (GenerateMapbookResponse);
+  rpc EnrichBundle(EnrichBundleRequest) returns (EnrichBundleResponse);
+  rpc DecodeDocument(DecodeDocumentRequest) returns (DecodeDocumentResponse);
+  rpc ApplyPatch(ApplyPatchRequest) returns (ApplyPatchResponse);
+  rpc ProjectCandidate(ProjectCandidateRequest) returns (ProjectCandidateResponse);
+  rpc ExtractPublicSurface(ExtractPublicSurfaceRequest) returns (ExtractPublicSurfaceResponse);
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+}

@@ -2,15 +2,13 @@ package concept
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 	"gopkg.in/yaml.v3"
 )
 
@@ -26,71 +24,69 @@ type Frontmatter struct {
 	Tags     []string `yaml:"tags"`
 }
 
-func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot string) (map[thinkstate.MapbookLayer]string, error) {
+func isIgnoredConceptPath(slashPath string) bool {
+	parts := strings.Split(slashPath, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		seg := parts[i]
+		if seg == "chats" || strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	base := parts[len(parts)-1]
+	return strings.HasPrefix(base, ".")
+}
+
+func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	layers := make(map[thinkstate.MapbookLayer]string)
 
 	var tocBuilder strings.Builder
 	tocBuilder.WriteString("Table of Contents:\n")
 
-	conceptIndex := make(map[string][]string) // tag -> list of files
+	conceptIndex := make(map[string][]string)
 
-	err := filepath.WalkDir(workspaceRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if path == workspaceRoot && errors.Is(walkErr, os.ErrNotExist) {
-				return filepath.SkipAll
+	if workspace != nil {
+		entries, err := workspace.ListTree(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("walking workspace for concept mapbook: %w", err)
+		}
+
+		for _, entry := range entries {
+			if entry.IsDir || !strings.HasSuffix(entry.Name, ".md") {
+				continue
 			}
-			return walkErr
-		}
-
-		if d.IsDir() {
-			if path != workspaceRoot && (d.Name() == "chats" || strings.HasPrefix(d.Name(), ".")) {
-				return filepath.SkipDir
+			slashPath := entry.Path
+			if isIgnoredConceptPath(slashPath) {
+				continue
 			}
-			return nil
-		}
 
-		if !strings.HasSuffix(d.Name(), ".md") {
-			return nil
-		}
-
-		relPath, relErr := filepath.Rel(workspaceRoot, path)
-		if relErr != nil {
-			return fmt.Errorf("computing relative path for %s: %w", path, relErr)
-		}
-
-		content, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return fmt.Errorf("reading markdown file %s: %w", relPath, readErr)
-		}
-
-		var fm Frontmatter
-		if fmData := m.extractFrontmatter(string(content)); fmData != "" {
-			if unmarshalErr := yaml.Unmarshal([]byte(fmData), &fm); unmarshalErr != nil {
-				return fmt.Errorf("parsing frontmatter in %s: %w", filepath.ToSlash(relPath), unmarshalErr)
+			content, readErr := workspace.ReadFile(ctx, slashPath)
+			if readErr != nil {
+				return nil, fmt.Errorf("reading markdown file %s: %w", slashPath, readErr)
 			}
-		}
 
-		title := fm.Title
-		if title == "" {
-			title = filepath.Base(relPath)
-		}
+			var fm Frontmatter
+			if fmData := m.extractFrontmatter(string(content)); fmData != "" {
+				if unmarshalErr := yaml.Unmarshal([]byte(fmData), &fm); unmarshalErr != nil {
+					return nil, fmt.Errorf("parsing frontmatter in %s: %w", slashPath, unmarshalErr)
+				}
+			}
 
-		slashPath := filepath.ToSlash(relPath)
-		tocBuilder.WriteString(fmt.Sprintf("- %s (%s)\n", slashPath, title))
-		if fm.Overview != "" {
-			tocBuilder.WriteString(fmt.Sprintf("  Overview: %s\n", fm.Overview))
-		}
+			title := fm.Title
+			if title == "" {
+				title = path.Base(slashPath)
+			}
 
-		for _, tag := range fm.Tags {
-			if trimmed := strings.TrimSpace(tag); trimmed != "" {
-				conceptIndex[trimmed] = append(conceptIndex[trimmed], slashPath)
+			fmt.Fprintf(&tocBuilder, "- %s (%s)\n", slashPath, title)
+			if fm.Overview != "" {
+				fmt.Fprintf(&tocBuilder, "  Overview: %s\n", fm.Overview)
+			}
+
+			for _, tag := range fm.Tags {
+				if trimmed := strings.TrimSpace(tag); trimmed != "" {
+					conceptIndex[trimmed] = append(conceptIndex[trimmed], slashPath)
+				}
 			}
 		}
-
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("walking workspace for concept mapbook: %w", err)
 	}
 
 	layers[thinkstate.LayerStructural] = tocBuilder.String()
@@ -106,7 +102,7 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspaceRoot strin
 		}
 		sort.Strings(tags)
 		for _, tag := range tags {
-			indexBuilder.WriteString(fmt.Sprintf("#%s -> %s\n", tag, strings.Join(conceptIndex[tag], ", ")))
+			fmt.Fprintf(&indexBuilder, "#%s -> %s\n", tag, strings.Join(conceptIndex[tag], ", "))
 		}
 	}
 	layers[thinkstate.LayerConceptual] = indexBuilder.String()

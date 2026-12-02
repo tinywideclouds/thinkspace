@@ -9,13 +9,20 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
+func TestWorkbench_ReadWriteRemoveMkdirAndContainment(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	wb := workbench.New(root)
 
 	if wb.Root() != root {
 		t.Errorf("expected Root() %q, got %q", root, wb.Root())
+	}
+
+	if err := wb.MkdirAll(ctx, "docs/specs"); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "docs", "specs")); err != nil || !info.IsDir() {
+		t.Fatalf("expected docs/specs directory to exist: %v", err)
 	}
 
 	if err := wb.WriteFile(ctx, "src/main.go", []byte("package main\n")); err != nil {
@@ -26,6 +33,9 @@ func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
 	if got := wb.ResolvePath("src/main.go"); got != expectedResolved {
 		t.Errorf("expected ResolvePath %q, got %q", expectedResolved, got)
 	}
+	if got := wb.ResolvePath("."); got != root {
+		t.Errorf("expected ResolvePath('.') %q, got %q", root, got)
+	}
 
 	data, err := wb.ReadFile(ctx, "src/main.go")
 	if err != nil {
@@ -35,9 +45,29 @@ func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
 		t.Errorf("expected 'package main\\n', got %q", string(data))
 	}
 
+	if err := wb.WriteFile(ctx, "src/temp.go", []byte("package main\n")); err != nil {
+		t.Fatalf("WriteFile(temp.go) failed: %v", err)
+	}
+	if err := wb.RemoveFile(ctx, "src/temp.go"); err != nil {
+		t.Fatalf("RemoveFile failed: %v", err)
+	}
+	if _, err := wb.ReadFile(ctx, "src/temp.go"); !os.IsNotExist(err) {
+		t.Errorf("expected removed file not to exist, got err=%v", err)
+	}
+	// Removing an already-absent file is idempotent
+	if err := wb.RemoveFile(ctx, "src/temp.go"); err != nil {
+		t.Errorf("expected idempotent RemoveFile on non-existent file, got %v", err)
+	}
+
 	t.Run("Rejects Path Traversal", func(t *testing.T) {
 		if err := wb.WriteFile(ctx, "../outside.txt", []byte("evil")); err == nil {
 			t.Errorf("expected WriteFile to reject path traversal")
+		}
+		if err := wb.RemoveFile(ctx, "../outside.txt"); err == nil {
+			t.Errorf("expected RemoveFile to reject path traversal")
+		}
+		if err := wb.MkdirAll(ctx, "../outside-dir"); err == nil {
+			t.Errorf("expected MkdirAll to reject path traversal")
 		}
 		if _, err := wb.ReadFile(ctx, "../outside.txt"); err == nil {
 			t.Errorf("expected ReadFile to reject path traversal")
@@ -60,6 +90,9 @@ func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
 		if err := wb.WriteFile(ctx, ".git/config", []byte("evil")); err == nil {
 			t.Errorf("expected WriteFile to reject .git paths")
 		}
+		if err := wb.RemoveFile(ctx, ".git/HEAD"); err == nil {
+			t.Errorf("expected RemoveFile to reject .git paths")
+		}
 		if _, err := wb.ReadFile(ctx, ".git/HEAD"); err == nil {
 			t.Errorf("expected ReadFile to reject .git paths")
 		}
@@ -81,9 +114,12 @@ func TestWorkbench_ReadWriteAndContainment(t *testing.T) {
 		}
 	})
 
-	t.Run("Rejects Directory Targets for File Writes", func(t *testing.T) {
+	t.Run("Rejects Directory Targets for File Writes and Removes", func(t *testing.T) {
 		if err := wb.WriteFile(ctx, "src/docs/", []byte("content")); err == nil {
 			t.Errorf("expected WriteFile to reject paths with trailing slashes")
+		}
+		if err := wb.RemoveFile(ctx, "src/docs/"); err == nil {
+			t.Errorf("expected RemoveFile to reject paths with trailing slashes")
 		}
 	})
 
@@ -125,7 +161,6 @@ func TestWorkbench_ListTree(t *testing.T) {
 		if err := wb.WriteFile(ctx, "README.md", []byte("# Docs\n")); err != nil {
 			t.Fatalf("WriteFile failed: %v", err)
 		}
-		// Ignored entries: .git, .tmp-* files, and top-level chats/
 		if err := os.MkdirAll(filepath.Join(root, ".git", "objects"), 0755); err != nil {
 			t.Fatalf("MkdirAll .git failed: %v", err)
 		}
@@ -147,7 +182,6 @@ func TestWorkbench_ListTree(t *testing.T) {
 			t.Fatalf("ListTree failed: %v", err)
 		}
 
-		// Sorted lexicographically: README.md, src, src/app.go
 		if len(entries) != 3 {
 			t.Fatalf("expected 3 filtered entries, got %+v", entries)
 		}

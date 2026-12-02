@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -198,15 +197,13 @@ func collectChallengeFilesFromSandbox(ctx context.Context, sb workbench.Candidat
 	return found
 }
 
-func removeChallengeFilesFromSandbox(sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) {
+func removeChallengeFilesFromSandbox(ctx context.Context, sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) {
 	for _, p := range paths {
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 		if clean == "" || !challenger.IsChallengeFile(clean) {
 			continue
 		}
-		if full := sb.ResolvePath(clean); full != "" {
-			_ = os.Remove(full)
-		}
+		_ = sb.RemoveFile(ctx, clean)
 	}
 }
 
@@ -636,7 +633,7 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	finalChallengeBytes := collectChallengeFilesFromSandbox(ctx, sb, challenger, lockedPaths)
 
 	if retention == thinkstate.ChallengeRetentionEphemeral {
-		removeChallengeFilesFromSandbox(sb, challenger, lockedPaths)
+		removeChallengeFilesFromSandbox(ctx, sb, challenger, lockedPaths)
 		if space.Verifier() != nil {
 			_ = space.Verifier().Verify(ctx, sb)
 		}

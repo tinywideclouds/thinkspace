@@ -46,12 +46,12 @@ func NormalizeFanInMode(raw FanInMode) FanInMode {
 	}
 }
 
-// WorkPackage defines a single dependency-ordered unit of work within an EpicGraphPlan.
-// It remains a pure plan specification until scheduled, at which point its execution
-// materializes into the epic-<uuid> subgraph.
+// WorkPackage defines a single dependency-ordered unit of work within an EpicGraphPlan,
+// strictly scoped to a single ThinkState (language/plugin domain).
 type WorkPackage struct {
 	ID               string            `json:"id" yaml:"id"`
 	Title            string            `json:"title" yaml:"title"`
+	ThinkState       string            `json:"think_state,omitempty" yaml:"think_state,omitempty"`
 	Instruction      string            `json:"instruction" yaml:"instruction"`
 	DependsOn        []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	TargetFiles      []string          `json:"target_files,omitempty" yaml:"target_files,omitempty"`
@@ -104,8 +104,6 @@ type EpicGraphPlan struct {
 }
 
 // EffectiveFanInMode resolves the fan-in output mode for a 0-based waveIndex and optional completed package IDs.
-// Package-level overrides take precedence when uniform; otherwise PhaseFanInModes[waveIndex], DefaultFanInMode,
-// and finally FanInTimelineReview apply.
 func (p *EpicGraphPlan) EffectiveFanInMode(waveIndex int, completedPackageIDs []string) FanInMode {
 	if p != nil {
 		for _, pkgID := range completedPackageIDs {
@@ -189,6 +187,7 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 		}
 		indexByID[wp.ID] = i
 
+		wp.ThinkState = strings.TrimSpace(wp.ThinkState)
 		if strings.TrimSpace(wp.Instruction) == "" {
 			return fmt.Errorf("work package %q is missing an instruction", wp.ID)
 		}
@@ -510,7 +509,11 @@ func (p *EpicGraphPlan) WorkerContextDigest() string {
 		if len(wp.DependsOn) > 0 {
 			deps = strings.Join(wp.DependsOn, ", ")
 		}
-		fmt.Fprintf(&sb, "- [%s] %s (%s) — depends_on: [%s]\n", wp.Status, wp.ID, wp.Title, deps)
+		domainMeta := ""
+		if strings.TrimSpace(wp.ThinkState) != "" {
+			domainMeta = fmt.Sprintf(", domain: %s", strings.TrimSpace(wp.ThinkState))
+		}
+		fmt.Fprintf(&sb, "- [%s] %s (%s) — depends_on: [%s]%s\n", wp.Status, wp.ID, wp.Title, deps, domainMeta)
 	}
 	return strings.TrimSpace(sb.String())
 }
@@ -531,11 +534,15 @@ func (p *EpicGraphPlan) SummaryMarkdown() string {
 		if len(wp.DependsOn) > 0 {
 			deps = strings.Join(wp.DependsOn, ", ")
 		}
+		domainBadge := ""
+		if strings.TrimSpace(wp.ThinkState) != "" {
+			domainBadge = fmt.Sprintf(" [%s]", strings.TrimSpace(wp.ThinkState))
+		}
 		gateBadge := ""
 		if wp.RequireGate {
 			gateBadge = " [GATE]"
 		}
-		fmt.Fprintf(&sb, "- `%s` (%s) — agents: %d, depends_on: [%s]%s\n", wp.ID, wp.Title, wp.AgentCount, deps, gateBadge)
+		fmt.Fprintf(&sb, "- `%s` (%s)%s — agents: %d, depends_on: [%s]%s\n", wp.ID, wp.Title, domainBadge, wp.AgentCount, deps, gateBadge)
 	}
 	return strings.TrimSpace(sb.String())
 }

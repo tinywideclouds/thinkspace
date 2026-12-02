@@ -44,7 +44,14 @@ func NewRecipeCompiler(
 	assembler *BundleAssembler,
 ) *RecipeCompiler {
 	if assembler == nil && service != nil {
-		assembler = NewBundleAssembler(logger, service.Graph(), thinkgraph.NewContextProjecter(), registry, service.WorkspaceRoot())
+		assembler = NewBundleAssemblerWithWorkspaceFS(
+			logger,
+			service.Graph(),
+			thinkgraph.NewContextProjecter(),
+			registry,
+			service.WorkspaceRoot(),
+			service.WorkspaceFS,
+		)
 	}
 	return &RecipeCompiler{
 		logger:    logger,
@@ -144,8 +151,6 @@ func (c *RecipeCompiler) SimulateAsNow(
 		asSent, _ = cognition.ReconstructBundleFromRecipe(store, recipe)
 	}
 
-	// Isolated worker, synthesis, challenger, wave_reviewer, and milestone bundles:
-	// re-evaluate current YAML role prompts, live Mapbook, and live HEAD files.
 	isParentSummary := recipe.Role == "synthesis_review" || recipe.Role == "milestone_summary"
 	isIsolatedRole := recipe.Role == "worker" ||
 		recipe.Role == "synthesis" ||
