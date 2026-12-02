@@ -16,13 +16,14 @@ import { CommonModule } from '@angular/common';
       
       <textarea
         #composerInput
-        class="w-full min-h-[100px] p-3 text-sm text-gray-800 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
+        style="font-size: calc(0.875rem * var(--llm-font-scale, 1))"
+        class="w-full min-h-[100px] p-3 text-gray-800 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
         [value]="editText()"
         (input)="updateText($event)"
         (keydown.escape)="exit.emit()"
         (keydown.control.enter)="onSave()">
       </textarea>
-      
+
       <div class="flex justify-end gap-2 mt-3">
         <button 
           (click)="exit.emit()"

@@ -13,6 +13,7 @@ import { EpicFinalAction, EpicFinalResolutionPrompt } from '@org/llm-core-facade
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
 import { TimelineFacade, Turn } from '../timeline.facade';
+import { TimelineSettingsMenuComponent } from '../timeline-settings-menu.component';
 import { BlockRouterComponent } from '../blocks/block-router/block-router.component';
 import { SkeletonBlockComponent } from '../blocks/skeleton-block.component';
 import { TurnGroupComponent } from './turn-group.component';
@@ -47,6 +48,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     ChatReviewPromptComponent,
     ChatTransitionPromptComponent,
     ChatPhaseGatePromptComponent,
+    TimelineSettingsMenuComponent,
   ],
   host: { class: 'block h-full w-full' },
   templateUrl: './linear-feed.component.html',

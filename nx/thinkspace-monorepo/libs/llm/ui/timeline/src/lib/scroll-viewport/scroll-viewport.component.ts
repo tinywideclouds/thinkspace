@@ -37,6 +37,8 @@ export class ScrollViewportComponent {
   public topContentAnchor = input<Element | null>(null);
   public prefetchAnchor = input<Element | null>(null);
   public isDebugMode = input<boolean>(false);
+  /** Target reading measure in characters; scales width with --llm-font-scale */
+  public maxMeasureCh = input<number>(88);
   
   public loadPreviousPage = output<void>();
   public scrolledToBottom = output<void>();

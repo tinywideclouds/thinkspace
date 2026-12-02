@@ -270,6 +270,7 @@ func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 	applyResolvedRoleConfig(&cfg.Roles.WaveReviewer, r.models)
 	applyResolvedRoleConfig(&cfg.Roles.Challenger, r.models)
 	applyResolvedRoleConfig(&cfg.Roles.Synthesis, r.models)
+	applyResolvedRoleConfig(&cfg.Roles.Scout, r.models)
 	applyResolvedRoleConfig(&cfg.Roles.MemoryDistiller, r.models)
 
 	for roleName, roleCfg := range cfg.Roles.Extra {

@@ -11,6 +11,7 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 	description := tool.DefaultDescription()
 	intention := "Concise, user-facing explanation of why you are spawning sub-agents and what approaches they will explore."
 	assignedTags := "Semantic tags categorizing this work (reuse existing tags from active context whenever applicable)."
+	thinkStateDesc := "Optional ThinkState domain to execute this task in (e.g. 'golang', 'concept') without switching workspace mode; leave empty to use the active ThinkState or mounted repo inference."
 	agentCount := "Number of parallel sub-agents to spawn."
 	agentInstructions := "An array of explicit instruction objects, exactly matching the agent_count."
 	contextDigest := "Contextual background explaining why this work is needed."
@@ -39,6 +40,14 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		targetFiles = config.Roles.Manager.Tools.ProposeChange.TargetFilesDescription
 	}
 
+	thinkStateSchema := &genai.Schema{
+		Type:        genai.TypeString,
+		Description: thinkStateDesc,
+	}
+	if valid := tool.ValidStates(); len(valid) > 0 {
+		thinkStateSchema.Enum = valid
+	}
+
 	return &genai.FunctionDeclaration{
 		Name:        tool.Name().String(),
 		Description: description,
@@ -54,6 +63,7 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 					Items:       &genai.Schema{Type: genai.TypeString},
 					Description: assignedTags,
 				},
+				tools.ActionThinkState: thinkStateSchema,
 				tools.Instruction: {
 					Type:        genai.TypeString,
 					Description: instruction,

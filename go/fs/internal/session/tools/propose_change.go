@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
@@ -25,6 +27,7 @@ const (
 	Instruction       = "instruction"
 	Intention         = "intention"
 	TargetFiles       = "target_files"
+	ActionThinkState  = "think_state"
 )
 
 type AgentInstruction struct {
@@ -35,6 +38,7 @@ type AgentInstruction struct {
 type ProposeChangeRequest struct {
 	Intention         string             `json:"intention"`
 	AssignedTags      []string           `json:"assigned_tags"`
+	ThinkState        string             `json:"think_state,omitempty"`
 	AgentCount        int                `json:"agent_count"`
 	AgentInstructions []AgentInstruction `json:"agent_instructions"`
 	ContextDigest     string             `json:"context_digest"`
@@ -60,10 +64,16 @@ func normalizeTags(raw []string) []string {
 	return out
 }
 
-type ProposeChangeTool struct{}
+type ProposeChangeTool struct {
+	validStates []string
+}
 
 func NewProposeChangeTool() *ProposeChangeTool {
 	return &ProposeChangeTool{}
+}
+
+func NewProposeChangeToolWithStates(validStates []string) *ProposeChangeTool {
+	return &ProposeChangeTool{validStates: validStates}
 }
 
 func (t *ProposeChangeTool) Name() ToolName {
@@ -74,13 +84,16 @@ func (t *ProposeChangeTool) DefaultDescription() string {
 	return "Delegate a task to sub-agents."
 }
 
+func (t *ProposeChangeTool) ValidStates() []string {
+	return t.validStates
+}
+
 func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (ToolResponse, error) {
 	argumentBytes, err := json.Marshal(ec.RawArguments)
 	if err != nil {
 		return ToolResponse{}, fmt.Errorf("marshaling propose_change arguments: %w", err)
 	}
 
-	// 1. RAW VISIBILITY: Log exactly what the LLM provided before we touch anything
 	if ec.Emitter != nil {
 		ec.Emitter.Emit("manager", telemetry.Event{
 			ID:        uuid.NewV7(),
@@ -93,6 +106,17 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 	var request ProposeChangeRequest
 	if err := json.Unmarshal(argumentBytes, &request); err != nil {
 		return ToolResponse{}, fmt.Errorf("invalid propose_change schema: %w", err)
+	}
+
+	explicitThinkState := strings.TrimSpace(request.ThinkState)
+	if explicitThinkState != "" && len(t.validStates) > 0 && !slices.Contains(t.validStates, explicitThinkState) {
+		if ec.Bundle != nil {
+			ec.Bundle.Trajectory.WorkingMemory = append(ec.Bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
+				Role:    "user",
+				Content: fmt.Sprintf("[System: Think state %q does not exist. Valid states are: %s.]", explicitThinkState, strings.Join(t.validStates, ", ")),
+			})
+		}
+		return ToolResponse{}, nil
 	}
 
 	if strings.TrimSpace(request.Instruction) == "" && len(request.AgentInstructions) == 0 {
@@ -109,7 +133,6 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 
 	var tasks []flows.SubAgentTask
 
-	// 2. Map Instructions cleanly without destroying the distinct approaches
 	if len(request.AgentInstructions) > 0 {
 		for i, item := range request.AgentInstructions {
 			body := strings.TrimSpace(item.Instruction)
@@ -128,13 +151,13 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 
 			tasks = append(tasks, flows.SubAgentTask{
 				AgentID:       fmt.Sprintf("agent-%d", i+1),
+				ThinkState:    explicitThinkState,
 				ContextDigest: request.ContextDigest,
 				Instruction:   finalInst.String(),
 				TargetFiles:   request.TargetFiles,
 			})
 		}
 	} else {
-		// Fallback: If LLM truly omitted the array, spawn identical clones based on AgentCount
 		count := request.AgentCount
 		if count < 1 || count > 5 {
 			count = 1
@@ -142,6 +165,7 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		for i := 0; i < count; i++ {
 			tasks = append(tasks, flows.SubAgentTask{
 				AgentID:       fmt.Sprintf("agent-%d", i+1),
+				ThinkState:    explicitThinkState,
 				ContextDigest: request.ContextDigest,
 				Instruction:   request.Instruction,
 				TargetFiles:   request.TargetFiles,

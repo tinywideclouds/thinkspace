@@ -37,6 +37,13 @@ interface MockTimelineFacade {
     bulkActionBarPosition: WritableSignal<'top' | 'bottom'>;
   };
 
+  fontScale: WritableSignal<number>;
+  minFontScale: number;
+  maxFontScale: number;
+  increaseFontScale: Mock<() => void>;
+  decreaseFontScale: Mock<() => void>;
+  resetFontScale: Mock<() => void>;
+
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
   pendingStrategyCanChallenge: WritableSignal<boolean>;
@@ -111,6 +118,13 @@ describe('LinearFeedComponent', () => {
         bulkActionBarPosition: signal('top'),
       },
 
+      fontScale: signal(100),
+      minFontScale: 80,
+      maxFontScale: 150,
+      increaseFontScale: vi.fn(),
+      decreaseFontScale: vi.fn(),
+      resetFontScale: vi.fn(),
+
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
       pendingStrategyCanChallenge: signal(false),
@@ -163,6 +177,28 @@ describe('LinearFeedComponent', () => {
 
   it('should create the component', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('should bind --llm-font-scale on the feed wrapper and wire the settings menu to facade font actions', () => {
+    const rootDiv = fixture.nativeElement.firstElementChild as HTMLElement;
+    expect(rootDiv.style.getPropertyValue('--llm-font-scale')).toBe('1');
+
+    mockFacade.fontScale.set(120);
+    fixture.detectChanges();
+    expect(rootDiv.style.getPropertyValue('--llm-font-scale')).toBe('1.2');
+
+    const settingsBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Timeline display settings"]'
+    ) as HTMLButtonElement;
+    expect(settingsBtn).toBeTruthy();
+    settingsBtn.click();
+    fixture.detectChanges();
+
+    const increaseBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Increase chat font size"]'
+    ) as HTMLButtonElement;
+    increaseBtn.click();
+    expect(mockFacade.increaseFontScale).toHaveBeenCalled();
   });
 
   it('should continue anchoring the latest prompt turn as model response content grows, until user scrolls', async () => {

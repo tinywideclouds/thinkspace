@@ -1,4 +1,16 @@
-<div class="relative w-full h-full">
+<div
+  class="relative w-full h-full"
+  [style.--llm-font-scale]="facade.fontScale() / 100">
+
+  <llm-timeline-settings-menu
+    class="absolute top-3 right-5 z-40"
+    [fontScale]="facade.fontScale()"
+    [minScale]="facade.minFontScale"
+    [maxScale]="facade.maxFontScale"
+    (increaseFont)="facade.increaseFontScale()"
+    (decreaseFont)="facade.decreaseFontScale()"
+    (resetFont)="facade.resetFontScale()">
+  </llm-timeline-settings-menu>
 
   @if (facade.isDebugMode()) {
     <button

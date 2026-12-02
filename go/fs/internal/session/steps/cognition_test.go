@@ -5,6 +5,7 @@ import (
 	"iter"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,7 @@ func (c *toolInspectingModelClient) GenerateContentStream(
 			tools.ProposeChange,
 			tools.ProposeGuidedEpic,
 			tools.ProposeEpic,
+			tools.InspectWorkspace,
 			tools.QueryLens,
 			tools.CreateDigest,
 		} {
@@ -285,6 +287,7 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 						ProposeChange:     thinkstate.ToolProposeChangeConfig{Description: "Propose change"},
 						ProposeGuidedEpic: thinkstate.ToolProposeEpicConfig{Description: "Propose guided epic"},
 						ProposeEpic:       thinkstate.ToolProposeEpicConfig{Description: "Propose autonomous epic"},
+						InspectWorkspace:  thinkstate.ToolInspectWorkspaceConfig{Description: "Inspect workspace"},
 						QueryLens:         thinkstate.ToolQueryLensConfig{Description: "Query lens"},
 					},
 				},
@@ -348,8 +351,10 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			t.Errorf("expected chat ModelSpec gemini-4-neon (low), got %+v", client.capturedSpecs[0])
 		}
 		chatTools := client.capturedTools[0]
-		if !slices.Contains(chatTools, "escalate_to_architect") || !slices.Contains(chatTools, "query_lens") {
-			t.Errorf("expected chat tools to include escalate_to_architect and query_lens, got %v", chatTools)
+		if !slices.Contains(chatTools, "escalate_to_architect") ||
+			!slices.Contains(chatTools, "inspect_workspace") ||
+			!slices.Contains(chatTools, "query_lens") {
+			t.Errorf("expected chat tools to include escalate_to_architect, inspect_workspace, and query_lens, got %v", chatTools)
 		}
 		if slices.Contains(chatTools, "propose_change") || slices.Contains(chatTools, "propose_guided_epic") || slices.Contains(chatTools, "propose_epic") {
 			t.Errorf("chat role must never receive propose_* tools, got %v", chatTools)
@@ -376,11 +381,116 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			t.Errorf("expected manager ModelSpec gemini-4-carbon (high), got %+v", client.capturedSpecs[1])
 		}
 		mgrTools := client.capturedTools[1]
-		if !slices.Contains(mgrTools, "propose_change") || !slices.Contains(mgrTools, "propose_guided_epic") {
-			t.Errorf("expected manager tools to include propose_change and propose_guided_epic, got %v", mgrTools)
+		if !slices.Contains(mgrTools, "propose_change") || !slices.Contains(mgrTools, "propose_guided_epic") || !slices.Contains(mgrTools, "inspect_workspace") {
+			t.Errorf("expected manager tools to include propose_change, propose_guided_epic, and inspect_workspace, got %v", mgrTools)
 		}
 		if slices.Contains(mgrTools, "propose_epic") || slices.Contains(mgrTools, "escalate_to_architect") {
 			t.Errorf("expected autonomous propose_epic and escalate_to_architect to be withheld on manager when AllowAgenticEpic=false, got %v", mgrTools)
+		}
+	})
+
+	t.Run("ChatRoleInspectWorkspaceRunsReadOnlyScoutOffMainTimeline", func(t *testing.T) {
+		wbDir := svc.WorkbenchDirectory("golang")
+		mainGoPath := filepath.Join(wbDir, "src", "cmd", "server", "main.go")
+		if err := os.MkdirAll(filepath.Dir(mainGoPath), 0755); err != nil {
+			t.Fatalf("MkdirAll failed: %v", err)
+		}
+		rawMainCode := "package main\n\nimport \"net/http\"\n\nconst SECRET_RAW_CODE_LINE = 1\n\nfunc main() { _ = http.ListenAndServe(\":8080\", nil) }\n"
+		if err := os.WriteFile(mainGoPath, []byte(rawMainCode), 0644); err != nil {
+			t.Fatalf("WriteFile(main.go) failed: %v", err)
+		}
+
+		cfg := thinkstate.Config{
+			Name:         "golang",
+			SystemPrompt: "Go environment.",
+			Roles: thinkstate.RolesConfig{
+				Chat: thinkstate.ChatConfig{
+					Family:   "gemini",
+					Model:    "gemini-4-neon",
+					Thinking: "low",
+					Tools: thinkstate.ToolsConfig{
+						EscalateToArchitect: thinkstate.ToolEscalateConfig{Description: "Escalate"},
+						InspectWorkspace:    thinkstate.ToolInspectWorkspaceConfig{Description: "Inspect files"},
+					},
+				},
+				Manager: thinkstate.ManagerConfig{
+					Family:   "gemini",
+					Model:    "gemini-4-carbon",
+					Thinking: "high",
+				},
+				Scout: thinkstate.RoleConfig{
+					Family:   "gemini",
+					Model:    "gemini-4-neon",
+					Thinking: "low",
+				},
+				Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
+			},
+		}
+		cfg.ApplyDefaults()
+		goSpace := golang.New(cfg)
+		registry.RegisterThinkState("golang", goSpace)
+		registry.RegisterConfig("golang", cfg)
+
+		client := &toolInspectingModelClient{
+			responses: []llm.StreamChunk{
+				// Call 1 (chat): invokes inspect_workspace on directory prefix src/cmd/server
+				{
+					ToolCalls: []llm.ToolCall{{
+						Name: "inspect_workspace",
+						Args: map[string]any{
+							"question": "Does cmd/server/main.go configure http.Server timeouts or graceful shutdown?",
+							"paths":    []any{"src/cmd/server"},
+						},
+					}},
+				},
+				// Call 2 (scout): inspects materialized main.go and returns concise factual brief
+				{
+					Text: "src/cmd/server/main.go calls bare http.ListenAndServe(\":8080\", nil) with no timeouts or signal handling.",
+				},
+				// Call 3 (chat continuation): answers user directly without hedging!
+				{
+					Text: "Right now src/cmd/server/main.go uses bare http.ListenAndServe(\":8080\", nil) without timeouts or graceful shutdown.",
+				},
+			},
+		}
+
+		executor := turn.NewTurnExecutor(logger, client, svc)
+		assembler := bundle.NewBundleAssemblerWithWorkspaceFS(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot, svc.WorkspaceFS)
+		sess := &stubSessionState{thinkState: "golang", branch: "main"}
+
+		step := steps.NewCognitionStep(logger, sess, registry, svc, assembler, nil, nil, executor, nil, nil)
+		out, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			TurnID:        uuid.NewV7(),
+		}, flows.FlowDirective{
+			StepID: "chat",
+			Action: flows.ActionRunLLM,
+			Cognition: &flows.CognitionSpec{
+				Role:               "chat",
+				TargetSubGraph:     "parent",
+				AnticipateResponse: true,
+				AllowTools:         true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CognitionStep(chat + inspect_workspace) failed: %v", err)
+		}
+		if out.ToolYielded || !strings.Contains(out.Text, "bare http.ListenAndServe") {
+			t.Fatalf("expected grounded final chat answer, got %+v", out)
+		}
+		if len(client.capturedBundles) != 3 {
+			t.Fatalf("expected 3 LLM calls (chat -> scout -> chat), got %d", len(client.capturedBundles))
+		}
+		// Scout bundle (index 1) received the actual materialized main.go file
+		if len(client.capturedBundles[1].Workbench) != 1 || !strings.Contains(client.capturedBundles[1].Workbench[0].Content, "SECRET_RAW_CODE_LINE") {
+			t.Errorf("expected scout bundle to materialize src/cmd/server/main.go, got %+v", client.capturedBundles[1].Workbench)
+		}
+		// Main timeline must NOT contain SECRET_RAW_CODE_LINE
+		mainNodes, _ := graphDB.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+		for _, n := range mainNodes {
+			if strings.Contains(n.Content, "SECRET_RAW_CODE_LINE") {
+				t.Errorf("raw source code leaked onto main timeline node: %+v", n)
+			}
 		}
 	})
 }

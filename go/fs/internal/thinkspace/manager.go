@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -23,6 +22,8 @@ const ConfigsLocation = "configs"
 // DefaultGuidedAutoContinueSeconds is the out-of-the-box server countdown (5 minutes)
 // before a paused Guided Epic phase automatically advances when no user activity occurs.
 const DefaultGuidedAutoContinueSeconds = 300
+
+const maxChatSlugLength = 48
 
 type EngineFactory func(repoRoot string) workbench.Versioner
 type InspectorFactory func(repoRoot string) workbench.Inspector
@@ -131,6 +132,38 @@ func validateRepoMountName(name string) error {
 		return fmt.Errorf("reserved repository mount name: %q", name)
 	}
 	return nil
+}
+
+// SlugifyChatID converts a human-readable chat name into a clean, filesystem- and Git-friendly
+// directory identifier (lowercase ASCII alphanumeric and single hyphens, capped at 48 chars).
+func SlugifyChatID(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	b.Grow(len(lower))
+	lastHyphen := false
+	for i := 0; i < len(lower); i++ {
+		ch := lower[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+			b.WriteByte(ch)
+			lastHyphen = false
+		} else if !lastHyphen && b.Len() > 0 {
+			b.WriteByte('-')
+			lastHyphen = true
+		}
+	}
+
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > maxChatSlugLength {
+		slug = strings.TrimRight(slug[:maxChatSlugLength], "-")
+	}
+	if slug == "" || slug == ConfigsLocation || strings.HasPrefix(slug, ".") {
+		return ""
+	}
+	return slug
 }
 
 func (sm *ServiceManager) WorkspaceRoot() string {
@@ -592,7 +625,30 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 		}
 	}
 
-	id := uuid.NewV7().String()
+	baseSlug := SlugifyChatID(name)
+	if baseSlug == "" {
+		baseSlug = "chat"
+	}
+
+	chatsDir := filepath.Join(sm.baseRoot, spaceID, "chats")
+	existingIDs := make(map[string]bool, len(chats))
+	for _, c := range chats {
+		existingIDs[c.ID] = true
+	}
+
+	idExists := func(candidate string) bool {
+		if existingIDs[candidate] {
+			return true
+		}
+		_, statErr := os.Stat(filepath.Join(chatsDir, candidate))
+		return statErr == nil
+	}
+
+	id := baseSlug
+	for idx := 1; idExists(id); idx++ {
+		id = fmt.Sprintf("%s_%02d", baseSlug, idx)
+	}
+
 	meta := ChatMeta{
 		ID:           id,
 		Name:         name,
@@ -600,7 +656,7 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 		ActiveBranch: thinkgraph.MainSubGraphName,
 	}
 
-	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", id, "meta.json")
+	metaPath := filepath.Join(chatsDir, id, "meta.json")
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		sm.mu.Unlock()

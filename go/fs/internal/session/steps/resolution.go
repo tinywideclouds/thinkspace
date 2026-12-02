@@ -124,7 +124,7 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				return flows.StepOutcome{}, fmt.Errorf("assembling multi-candidate wave: %w", err)
 			}
 
-			if err := s.service.ResolveCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, assembled.ID, true, reason); err != nil {
+			if err := s.service.ResolveCandidateOutcomeOnBranch(ctx, execCtx.ParentAddress, baseBranch, assembled.ID, assembled.Passed, true, reason); err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("accepting assembled wave branch %s: %w", assembled.ID, err)
 			}
 

@@ -1,7 +1,7 @@
 <div class="relative w-full h-full flex flex-col overflow-hidden bg-gray-50">
   
   @if (isDebugMode()) {
-    <div class="absolute top-2 right-2 bg-black/80 text-green-400 font-mono text-[10px] p-2 rounded z-50 pointer-events-none flex flex-col gap-1">
+    <div class="absolute top-12 right-5 bg-black/80 text-green-400 font-mono text-[10px] p-2 rounded z-50 pointer-events-none flex flex-col gap-1">
       <div>Top Content Visible: <span [class.text-white]="topContentVisible()">{{ topContentVisible() }}</span></div>
       <div>Scroll State: <span class="text-white">{{ scrollState() | uppercase }}</span></div>
     </div>
@@ -9,10 +9,14 @@
 
   <div 
     #scrollContainer
-    class="flex-1 overflow-y-auto w-full relative" 
+    class="flex-1 overflow-y-auto overflow-x-hidden w-full relative" 
     style="overflow-anchor: auto;">
     
-    <div #contentWrapper class="flex flex-col gap-4 p-6 min-h-full max-w-4xl mx-auto w-full">
+    <div
+      #contentWrapper
+      [style.font-size]="'calc(0.875rem * var(--llm-font-scale, 1))'"
+      [style.max-width]="'min(' + maxMeasureCh() + 'ch, 80rem, 100%)'"
+      class="flex flex-col gap-4 px-8 py-6 min-h-full mx-auto w-full transition-[max-width] duration-150">
       <!-- Internal top anchor bumper for content bounds debugging -->
       <div 
         class="w-full shrink-0 transition-all"

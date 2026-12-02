@@ -70,7 +70,9 @@ import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.comp
         </div>
 
         @if (content()) {
-          <div class="text-gray-800 text-sm leading-relaxed">
+          <div
+            class="text-gray-800 leading-relaxed"
+            style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
             <llm-markdown [content]="content()"></llm-markdown>
           </div>
         } @else {

@@ -31,6 +31,9 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 	if proposeEpic, ok := registry.GetProposeEpic(); ok && proposeEpic != nil {
 		declarations = append(declarations, CompileProposeEpic(proposeEpic, config))
 	}
+	if inspect, ok := registry.GetInspectWorkspace(); ok && inspect != nil {
+		declarations = append(declarations, CompileInspectWorkspace(inspect, config))
+	}
 	if query, ok := registry.GetQueryLens(); ok && query != nil {
 		declarations = append(declarations, CompileQueryLens(query, config))
 	}

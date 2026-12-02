@@ -34,11 +34,13 @@
 
   <!-- Pre-expand Snippet View -->
   @if (!isExpanded() && previewSnippet()) {
-    <div class="bg-gray-900 text-gray-400 font-mono text-[10px] px-4 py-2 border-t border-gray-200 opacity-90 overflow-hidden max-h-24 relative cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 z-10"
-         role="button"
-         tabindex="0"
-         (click)="toggleExpand()"
-         (keydown.enter)="toggleExpand()">
+    <div
+      style="font-size: calc(10px * var(--llm-font-scale, 1))"
+      class="bg-gray-900 text-gray-400 font-mono px-4 py-2 border-t border-gray-200 opacity-90 overflow-hidden max-h-24 relative cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 z-10"
+      role="button"
+      tabindex="0"
+      (click)="toggleExpand()"
+      (keydown.enter)="toggleExpand()">
       <pre class="whitespace-pre-wrap m-0">{{ previewSnippet() }}</pre>
       <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-gray-900 to-transparent"></div>
     </div>
@@ -46,7 +48,9 @@
 
   <!-- Expanded Zoom View -->
   @if (isExpanded()) {
-    <div class="relative z-10 border-t border-gray-200 bg-gray-900 text-gray-100 font-mono text-[11px] overflow-x-auto max-h-[60vh] overflow-y-auto">
+    <div
+      style="font-size: calc(11px * var(--llm-font-scale, 1))"
+      class="relative z-10 border-t border-gray-200 bg-gray-900 text-gray-100 font-mono overflow-x-auto max-h-[60vh] overflow-y-auto">
       <table class="w-full border-collapse">
         <tbody>
           @for (line of displayLines(); track $index) {

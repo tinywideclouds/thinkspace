@@ -158,12 +158,14 @@ func (t *CandidateTracker) ResolveCandidate(ctx context.Context, candidateID str
 		return nil
 	}
 
+	var passed bool
 	t.mu.Lock()
 	if tc, ok := t.candidates[id]; ok {
 		if tc.resolved {
 			t.mu.Unlock()
 			return nil
 		}
+		passed = tc.cand.Passed
 		tc.resolved = true
 	} else {
 		t.order = append(t.order, id)
@@ -177,7 +179,7 @@ func (t *CandidateTracker) ResolveCandidate(ctx context.Context, candidateID str
 	if t.service == nil {
 		return nil
 	}
-	return t.service.ResolveCandidateOnBranch(ctx, t.chatAddress, t.BaseBranch(), id, accept, reason)
+	return t.service.ResolveCandidateOutcomeOnBranch(ctx, t.chatAddress, t.BaseBranch(), id, passed, accept, reason)
 }
 
 func (t *CandidateTracker) RetireMergedCandidate(
@@ -191,12 +193,14 @@ func (t *CandidateTracker) RetireMergedCandidate(
 		return nil
 	}
 
+	var passed bool
 	t.mu.Lock()
 	if tc, ok := t.candidates[id]; ok {
 		if tc.resolved {
 			t.mu.Unlock()
 			return nil
 		}
+		passed = tc.cand.Passed
 		tc.resolved = true
 	} else {
 		t.order = append(t.order, id)
@@ -220,7 +224,7 @@ func (t *CandidateTracker) RetireMergedCandidate(
 	if err := t.service.CleanupCandidateOnBranch(ctx, t.chatAddress, branch, id, "Assembled into wave merge: "+reason); err != nil {
 		return err
 	}
-	return t.service.AppendResolutionWithFilesOnBranch(ctx, t.chatAddress, branch, id, true, reason, files)
+	return t.service.AppendResolutionOutcomeWithFilesOnBranch(ctx, t.chatAddress, branch, id, passed, true, reason, files)
 }
 
 func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) error {

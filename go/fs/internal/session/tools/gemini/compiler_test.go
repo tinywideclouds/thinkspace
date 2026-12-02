@@ -118,6 +118,9 @@ func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testin
 					EscalateToArchitect: thinkstate.ToolEscalateConfig{
 						Description: "Custom Escalate",
 					},
+					InspectWorkspace: thinkstate.ToolInspectWorkspaceConfig{
+						Description: "Custom Scout",
+					},
 				},
 			},
 			Manager: thinkstate.ManagerConfig{
@@ -130,21 +133,24 @@ func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testin
 		},
 	}
 
-	// 1. Chat registry only includes transition, escalate, and query_lens (no propose_* tools)
+	// 1. Chat registry includes transition, escalate, inspect_workspace, and query_lens (no propose_* tools)
 	chatReg := tools.NewRegistry()
 	chatReg.Register(tools.NewTransitionThinkStateTool([]string{"golang"}))
 	chatReg.Register(tools.NewEscalateToArchitectTool())
+	chatReg.Register(tools.NewInspectWorkspaceTool(nil, []string{"golang", "concept"}))
 	chatReg.Register(tools.NewQueryLensTool(nil))
 
 	chatCompiled := gemini.CompileRegistryTools(chatReg, cfg)
-	if len(chatCompiled) != 1 || len(chatCompiled[0].FunctionDeclarations) != 3 {
-		t.Fatalf("expected 3 chat declarations, got %+v", chatCompiled)
+	if len(chatCompiled) != 1 || len(chatCompiled[0].FunctionDeclarations) != 4 {
+		t.Fatalf("expected 4 chat declarations, got %+v", chatCompiled)
 	}
 	var chatNames []string
 	for _, d := range chatCompiled[0].FunctionDeclarations {
 		chatNames = append(chatNames, d.Name)
 	}
-	if !slices.Contains(chatNames, "escalate_to_architect") || slices.Contains(chatNames, "propose_change") {
+	if !slices.Contains(chatNames, "escalate_to_architect") ||
+		!slices.Contains(chatNames, "inspect_workspace") ||
+		slices.Contains(chatNames, "propose_change") {
 		t.Errorf("unexpected chat tool names: %v", chatNames)
 	}
 

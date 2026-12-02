@@ -70,6 +70,15 @@ func (r *Registry) GetProposeEpic() (*ProposeEpicTool, bool) {
 	return typed, ok
 }
 
+func (r *Registry) GetInspectWorkspace() (*InspectWorkspaceTool, bool) {
+	t, ok := r.Get(string(InspectWorkspace))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*InspectWorkspaceTool)
+	return typed, ok
+}
+
 func (r *Registry) GetQueryLens() (*QueryLensTool, bool) {
 	t, ok := r.Get(string(QueryLens))
 	if !ok {

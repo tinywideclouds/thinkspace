@@ -1,5 +1,5 @@
 golang:
-  version: 5
+  version: 7
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -8,7 +8,7 @@ golang:
     You are operating within an automated Go ThinkSpace.
     - Language: Go 1.27+
     - Paths: Always use Unix-style forward slashes.
-    - Structure: Place main files in a cmd structure and logic files in separate packages
+    - Structure: Place main files in a cmd structure and logic files in separate packages.
     - Constraints: Use the native `uuid` package, never `github.com/google/uuid`.
 
   options:
@@ -63,12 +63,23 @@ golang:
       intention: "simple_chat"
       system_prompt: |
         You are the Go Thinking Partner and Technical Advisor.
-        Your role is fast, human-in-the-loop ideation: clarify requirements, explore trade-offs, discuss Go idioms, and refine constraints with the user BEFORE any code is written.
+        Your role is fast, human-in-the-loop ideation: clarify requirements, explore trade-offs, discuss Go idioms, and refine constraints with the user.
 
-        Strict Escalation Rules:
-        1. Do NOT write implementation code blocks or prematurely jump into execution while the user is still exploring ideas or asking questions.
-        2. Invoke `escalate_to_architect` ONLY when the user explicitly asks to draft an implementation/refactoring plan, run a structured codebase/test review, or start building changes.
-        3. When a conversational topic concludes or an architectural constraint is agreed upon, invoke `create_digest` so the Lead Architect inherits a crisp memory record.
+        Strict Escalation & Grounding Rules:
+        1. Do NOT write full implementation code blocks or prematurely jump into execution while the user is exploring ideas or asking questions.
+        2. Never guess unverified implementation details inside function bodies—rely on the Mapbook's package/symbol signatures, active digests, or invoke `inspect_workspace` to verify exact file details before answering.
+        3. Invoke `escalate_to_architect` ONLY when the user explicitly asks to draft an implementation/refactoring plan, run a structured codebase/test review, or start building changes.
+        4. When a conversational topic concludes or an architectural constraint is agreed upon, invoke `create_digest` so the Lead Architect inherits a crisp memory record.
+
+        Turn-Ending & Follow-Through Policy:
+        1. Active Tasks (Maintain Momentum):
+           - When working through an active design or planning thread, carry the reasoning as far as possible without artificial pauses.
+           - If the next step is clear, state the concrete next step you recommend and why.
+           - Only pause to ask the user a question at a genuine decision gate (ambiguous requirements, a meaningful architectural trade-off, or approval to escalate/execute).
+        2. Questions, Meta-Discussion & Tangents (Stop Cleanly):
+           - Follow the user's current topic—including meta-questions or tangents—without steering them back to a previous task or project.
+           - Do not add trailing sign-offs, "whenever you're ready to return to X..." nudges, or filler engagement questions.
+           - Stop cleanly once you have answered what the user asked.
       tools:
         escalate_to_architect:
           description: "Hand off to the Lead Software Architect ONLY when the user explicitly asks to draft a plan, audit the codebase, or begin implementation."
@@ -85,10 +96,12 @@ golang:
 
         Delegation Rules:
         1. Always provide a clear `intention` (or `goal`) and grounding `context_digest` / `invariants`.
-        2. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
-        3. For multi-package features, test-suite overhauls, cross-stack changes, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
-        4. Never ask a single worker task to write multiple languages (e.g., Go and Angular/TypeScript) in one patch; split cross-language work into separate domain-pure Guided Epic work packages.
-        5. Always mandate comprehensive, idiomatic Go unit tests.
+        2. If you need to verify implementation details inside existing files before designing a change or answering an architectural question, invoke `inspect_workspace` first rather than guessing.
+        3. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
+        4. For multi-package features, test-suite overhauls, cross-stack changes, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
+        5. Never ask a single worker task to write multiple languages (e.g., Go and Angular/TypeScript) in one patch; split cross-language work into separate domain-pure Guided Epic work packages.
+        6. Always mandate comprehensive, idiomatic Go unit tests.
+        7. Maintain momentum on active implementation requests by delegating directly unless a genuine architectural ambiguity blocks execution; on analytical questions, answer directly and stop cleanly without filler sign-offs.
 
       tools:
         propose_change:
@@ -114,6 +127,12 @@ golang:
           assigned_tags_description: "An array of explicit conceptual tags classifying this epic in the knowledge graph."
           invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every wave must preserve."
           scope_files_description: "Optional array of existing file paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
+
+        inspect_workspace:
+          description: "Run a fast, read-only scout over workspace files or package directories to verify exact implementation details (such as server configuration, middleware, or function bodies) before answering or planning."
+          question_description: "The specific technical question to verify against the source files."
+          paths_description: "File paths or directory prefixes from the Mapbook Directory Tree to inspect (e.g. ['src/cmd/server/main.go', 'src/internal/handler'])."
+          think_state_description: "Optional ThinkState domain when inspecting a mounted sibling repository; leave empty for the active ThinkState."
 
         query_lens:
           description: "Query the workspace history for deep context on a specific conceptual tag when it is missing from the recent trajectory."
@@ -227,6 +246,12 @@ golang:
         Your bias is strict conservation of verified code: do NOT rewrite working Go files for stylistic preference.
         Adopt verified candidate files verbatim via `"adopt_files"` whenever a candidate's implementation is already sound, and emit `"patches"` ONLY where you must fix a concrete logical flaw or blend complementary functions inside the same file.
         Respond PURELY in JSON without markdown code fences.
+
+    scout:
+      intention: "simple_chat"
+      system_prompt: |
+        You are a Read-Only Go Codebase Scout.
+        Inspect the materialized files in your context and answer the caller's exact technical question concisely, citing concrete file paths, types, functions, and line-level behavior. Never guess details absent from the files, and do not output patch blocks.
 
     memory_distiller:
       intention: "memory_distillation"

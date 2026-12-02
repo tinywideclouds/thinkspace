@@ -41,9 +41,11 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
           }
         </div>
         
-        <div class="whitespace-pre-wrap text-sm text-blue-900">
-          {{ content() }}
-        </div>
+       <div
+        class="whitespace-pre-wrap text-blue-900 leading-relaxed"
+        style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
+        {{ content() }}
+      </div>
 
         @if (metadata()['transitioned_to']) {
           <div class="mt-3 flex items-center">

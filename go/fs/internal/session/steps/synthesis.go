@@ -139,7 +139,7 @@ func (s *SynthesisStep) resolveRosterSelection(
 			recordedReason = fmt.Sprintf("%s\n\n%s", resolutionReason, synthCand.Trace)
 		}
 		if s.diamond != nil {
-			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, true, recordedReason, s.sink); dErr != nil {
+			if _, dErr := s.diamond.RecordCandidateResolutionWithOutcome(ctx, "synthesis", synthOutcomeParent, synthCand.ID, synthCand.Passed, true, recordedReason, s.sink); dErr != nil {
 				return nil, false, "", "", dErr
 			}
 		}
@@ -168,7 +168,7 @@ func (s *SynthesisStep) resolveRosterSelection(
 			if !synthCand.Passed && strings.TrimSpace(synthCand.Trace) != "" {
 				synthRejectReason = fmt.Sprintf("%s\n\n%s", synthRejectReason, synthCand.Trace)
 			}
-			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, false, synthRejectReason, s.sink); dErr != nil {
+			if _, dErr := s.diamond.RecordCandidateResolutionWithOutcome(ctx, "synthesis", synthOutcomeParent, synthCand.ID, synthCand.Passed, false, synthRejectReason, s.sink); dErr != nil {
 				return nil, false, "", "", dErr
 			}
 		}
@@ -187,7 +187,7 @@ func (s *SynthesisStep) resolveRosterSelection(
 			if parent == uuid.Nil() {
 				parent = reviewNodeID
 			}
-			if _, dErr := s.diamond.RecordCandidateResolution(ctx, winnerCand.AgentID, parent, winnerCand.ID, true, resolutionReason, s.sink); dErr != nil {
+			if _, dErr := s.diamond.RecordCandidateResolutionWithOutcome(ctx, winnerCand.AgentID, parent, winnerCand.ID, winnerCand.Passed, true, resolutionReason, s.sink); dErr != nil {
 				return nil, false, "", "", dErr
 			}
 		}
@@ -211,7 +211,7 @@ func (s *SynthesisStep) resolveRosterSelection(
 			recordedReason = fmt.Sprintf("%s\n\n%s", resolutionReason, synthCand.Trace)
 		}
 		if s.diamond != nil {
-			if _, dErr := s.diamond.RecordCandidateResolution(ctx, "synthesis", synthOutcomeParent, synthCand.ID, false, recordedReason, s.sink); dErr != nil {
+			if _, dErr := s.diamond.RecordCandidateResolutionWithOutcome(ctx, "synthesis", synthOutcomeParent, synthCand.ID, synthCand.Passed, false, recordedReason, s.sink); dErr != nil {
 				return nil, false, "", "", dErr
 			}
 		}
@@ -598,7 +598,7 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 		if s.diamond != nil {
-			resNodeID, err := s.diamond.RecordCandidateResolution(ctx, "synthesis", outcomeNodeID, candidateID, true, resolutionReason, s.sink)
+			resNodeID, err := s.diamond.RecordCandidateResolutionWithOutcome(ctx, "synthesis", outcomeNodeID, candidateID, verified, true, resolutionReason, s.sink)
 			if err != nil {
 				return flows.StepOutcome{}, err
 			}

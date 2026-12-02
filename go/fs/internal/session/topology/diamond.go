@@ -423,6 +423,19 @@ func (d *DiamondObserver) RecordCandidateResolution(
 	reason string,
 	streamer GraphStreamer,
 ) (uuid.UUID, error) {
+	return d.RecordCandidateResolutionWithOutcome(ctx, agentID, parentNodeID, candidateID, false, accepted, reason, streamer)
+}
+
+func (d *DiamondObserver) RecordCandidateResolutionWithOutcome(
+	ctx context.Context,
+	agentID string,
+	parentNodeID uuid.UUID,
+	candidateID string,
+	passed bool,
+	accepted bool,
+	reason string,
+	streamer GraphStreamer,
+) (uuid.UUID, error) {
 	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
 	statusStr := "REJECTED"
 	resStatus := thinkspace.ResolutionRejected
@@ -452,12 +465,19 @@ func (d *DiamondObserver) RecordCandidateResolution(
 		targetRef = "proposal-" + trimmedID
 	}
 
+	verStatus := ""
+	if passed {
+		verStatus = thinkspace.VerificationVerified
+	}
+
 	resPayload := thinkspace.CandidateResolution{
-		CandidateID:      trimmedID,
-		ResolutionStatus: resStatus,
-		Accepted:         accepted,
-		TargetRef:        targetRef,
-		Reason:           reason,
+		CandidateID:        trimmedID,
+		Passed:             passed,
+		VerificationStatus: verStatus,
+		ResolutionStatus:   resStatus,
+		Accepted:           accepted,
+		TargetRef:          targetRef,
+		Reason:             reason,
 	}
 	resBytes, err := json.Marshal(resPayload)
 	if err != nil {

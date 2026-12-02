@@ -510,13 +510,25 @@ func (s *Service) ResolveCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 	return s.ResolveCandidateOnBranch(ctx, c, s.DefaultBranch(), candidateID, accept, reason)
 }
 
-// ResolveCandidateOnBranch accepts or rejects candidateID against an explicit baseBranch
-// (such as "main" or an Epic staging branch "candidate/epic-stage-<uuid>").
 func (s *Service) ResolveCandidateOnBranch(
 	ctx context.Context,
 	c *thinkgraph.ChatAddress,
 	baseBranch string,
 	candidateID string,
+	accept bool,
+	reason string,
+) error {
+	return s.ResolveCandidateOutcomeOnBranch(ctx, c, baseBranch, candidateID, false, accept, reason)
+}
+
+// ResolveCandidateOutcomeOnBranch accepts or rejects candidateID against baseBranch while
+// preserving the candidate's verification status (`passed`) on the recorded resolution event.
+func (s *Service) ResolveCandidateOutcomeOnBranch(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	baseBranch string,
+	candidateID string,
+	passed bool,
 	accept bool,
 	reason string,
 ) error {
@@ -545,7 +557,7 @@ func (s *Service) ResolveCandidateOnBranch(
 		}
 	}
 
-	if err := s.AppendResolutionWithFilesOnBranch(ctx, c, branch, trimmedID, accept, reason, files); err != nil {
+	if err := s.AppendResolutionOutcomeWithFilesOnBranch(ctx, c, branch, trimmedID, passed, accept, reason, files); err != nil {
 		return fmt.Errorf("appending candidate resolution: %w", err)
 	}
 
@@ -658,6 +670,19 @@ func (s *Service) AppendResolutionWithFilesOnBranch(
 	reason string,
 	files []FileChangeRef,
 ) error {
+	return s.AppendResolutionOutcomeWithFilesOnBranch(ctx, c, baseBranch, candidateID, false, accepted, reason, files)
+}
+
+func (s *Service) AppendResolutionOutcomeWithFilesOnBranch(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	baseBranch string,
+	candidateID string,
+	passed bool,
+	accepted bool,
+	reason string,
+	files []FileChangeRef,
+) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -680,14 +705,21 @@ func (s *Service) AppendResolutionWithFilesOnBranch(
 
 	event := thinkgraph.NewEvent(EventCandidateResolution, content)
 
+	verStatus := ""
+	if passed {
+		verStatus = VerificationVerified
+	}
+
 	payload := CandidateResolution{
-		CandidateID:      trimmedID,
-		ResolutionStatus: resStatus,
-		Accepted:         accepted,
-		BaseRef:          s.effectiveBranch(baseBranch),
-		TargetRef:        "proposal-" + trimmedID,
-		Files:            files,
-		Reason:           reason,
+		CandidateID:        trimmedID,
+		Passed:             passed,
+		VerificationStatus: verStatus,
+		ResolutionStatus:   resStatus,
+		Accepted:           accepted,
+		BaseRef:            s.effectiveBranch(baseBranch),
+		TargetRef:          "proposal-" + trimmedID,
+		Files:              files,
+		Reason:             reason,
 	}
 	dataBytes, err := json.Marshal(payload)
 	if err != nil {

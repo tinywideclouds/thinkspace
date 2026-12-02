@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"text/template"
 
 	"uuid"
@@ -27,6 +29,9 @@ type WorkspaceFSResolver func(projectID string) workbench.WorkspaceFS
 
 // RepoMountsResolver returns any configured repository mounts for a project/space ID.
 type RepoMountsResolver func(projectID string) []workbench.RepoMount
+
+// HeadSHAResolver returns the current VCS HEAD fingerprint for a project/space ID ("" if unversioned/dirty).
+type HeadSHAResolver func(ctx context.Context, projectID string) string
 
 // ResolveEffectiveRegistry overlays <spaceID>/chats/configs/ and optional <spaceID>/chats/<chatID>/configs/
 // onto base so mid-chat YAML edits take effect immediately without restarting the process.
@@ -51,6 +56,10 @@ type BundleAssembler struct {
 	workspaceRoot string
 	fsResolver    WorkspaceFSResolver
 	reposResolver RepoMountsResolver
+	headResolver  HeadSHAResolver
+
+	cacheMu      sync.RWMutex
+	mapbookCache map[string]map[string]string
 }
 
 func NewBundleAssembler(
@@ -81,6 +90,7 @@ func NewBundleAssemblerWithWorkspaceFS(
 		registry:      registry,
 		workspaceRoot: workspaceRoot,
 		fsResolver:    fsResolver,
+		mapbookCache:  make(map[string]map[string]string),
 	}
 }
 
@@ -89,6 +99,14 @@ func NewBundleAssemblerWithWorkspaceFS(
 func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
 	if a != nil {
 		a.reposResolver = resolver
+	}
+}
+
+// SetHeadResolver configures an optional VCS HEAD SHA resolver used to cache compiled Mapbook layers
+// across turns when the underlying repository HEAD has not changed.
+func (a *BundleAssembler) SetHeadResolver(resolver HeadSHAResolver) {
+	if a != nil {
+		a.headResolver = resolver
 	}
 }
 
@@ -104,6 +122,45 @@ func (a *BundleAssembler) resolveWorkspaceFS(projectID string) workbench.Workspa
 	return workbench.New(filepath.Join(a.workspaceRoot, projectID, thinkspace.WorkbenchLocation))
 }
 
+func (a *BundleAssembler) currentHeadKey(ctx context.Context, projectID string, wsFS workbench.WorkspaceFS) string {
+	if a != nil && a.headResolver != nil {
+		if sha := strings.TrimSpace(a.headResolver(ctx, projectID)); sha != "" {
+			return sha
+		}
+	}
+	if hi, ok := wsFS.(workbench.HeadInspector); ok {
+		if sha, err := hi.Head(ctx); err == nil && strings.TrimSpace(sha) != "" {
+			return strings.TrimSpace(sha)
+		}
+	}
+	return ""
+}
+
+func (a *BundleAssembler) lookupCachedMapbook(cacheKey string) (map[string]string, bool) {
+	if a == nil || cacheKey == "" {
+		return nil, false
+	}
+	a.cacheMu.RLock()
+	cached, ok := a.mapbookCache[cacheKey]
+	a.cacheMu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return maps.Clone(cached), true
+}
+
+func (a *BundleAssembler) storeCachedMapbook(cacheKey string, layers map[string]string) {
+	if a == nil || cacheKey == "" || len(layers) == 0 {
+		return
+	}
+	a.cacheMu.Lock()
+	if a.mapbookCache == nil {
+		a.mapbookCache = make(map[string]map[string]string)
+	}
+	a.mapbookCache[cacheKey] = maps.Clone(layers)
+	a.cacheMu.Unlock()
+}
+
 func (a *BundleAssembler) generatePolyglotParentMapbook(
 	ctx context.Context,
 	projectID string,
@@ -112,6 +169,23 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 	primary thinkstate.ThinkState,
 	reg *config.Registry,
 ) (map[string]string, error) {
+	var mounts []workbench.RepoMount
+	var mountKeyBuilder strings.Builder
+	if a != nil && a.reposResolver != nil {
+		mounts = a.reposResolver(projectID)
+		for _, m := range mounts {
+			fmt.Fprintf(&mountKeyBuilder, "|%s:%s", strings.TrimSpace(m.Name), strings.TrimSpace(m.ThinkState))
+		}
+	}
+
+	var cacheKey string
+	if headSHA := a.currentHeadKey(ctx, projectID, wsFS); headSHA != "" {
+		cacheKey = fmt.Sprintf("parent|%s|%s|%s%s", projectID, strings.TrimSpace(activeThinkState), headSHA, mountKeyBuilder.String())
+		if cached, ok := a.lookupCachedMapbook(cacheKey); ok {
+			return cached, nil
+		}
+	}
+
 	stringMaps := make(map[string]string)
 	if primary != nil && primary.Mapbook() != nil {
 		rawMapbook, mbErr := primary.Mapbook().GenerateLayers(ctx, wsFS)
@@ -123,12 +197,8 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 		}
 	}
 
-	if a == nil || a.reposResolver == nil || reg == nil {
-		return stringMaps, nil
-	}
-
-	mounts := a.reposResolver(projectID)
-	if len(mounts) == 0 {
+	if a == nil || len(mounts) == 0 || reg == nil {
+		a.storeCachedMapbook(cacheKey, stringMaps)
 		return stringMaps, nil
 	}
 
@@ -181,6 +251,7 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 		}
 	}
 
+	a.storeCachedMapbook(cacheKey, stringMaps)
 	return stringMaps, nil
 }
 
@@ -379,14 +450,24 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	stringMaps := make(map[string]string)
 
 	if space != nil && space.Mapbook() != nil {
-		rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wsFS)
-		if err != nil {
-			if a.logger != nil {
-				a.logger.WarnContext(ctx, "failed to generate mapbook layers", "error", err)
-			}
+		tsName := strings.TrimSpace(space.Config().Name)
+		var workerCacheKey string
+		if headSHA := a.currentHeadKey(ctx, projectID, wsFS); headSHA != "" && tsName != "" {
+			workerCacheKey = fmt.Sprintf("worker|%s|%s|%s", projectID, tsName, headSHA)
+		}
+		if cached, ok := a.lookupCachedMapbook(workerCacheKey); ok {
+			stringMaps = cached
 		} else {
-			for k, v := range rawMapbook {
-				stringMaps[string(k)] = v
+			rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wsFS)
+			if err != nil {
+				if a.logger != nil {
+					a.logger.WarnContext(ctx, "failed to generate mapbook layers", "error", err)
+				}
+			} else {
+				for k, v := range rawMapbook {
+					stringMaps[string(k)] = v
+				}
+				a.storeCachedMapbook(workerCacheKey, stringMaps)
 			}
 		}
 	}

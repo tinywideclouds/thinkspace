@@ -12,6 +12,12 @@ import {
 } from '@org/llm-state-chat';
 import { ContextInspectionMode } from '@org/llm-ui-core';
 
+export const TIMELINE_FONT_SCALE_STORAGE_KEY = 'llm.timeline.fontScale';
+export const MIN_TIMELINE_FONT_SCALE = 80;
+export const MAX_TIMELINE_FONT_SCALE = 150;
+export const TIMELINE_FONT_SCALE_STEP = 10;
+export const DEFAULT_TIMELINE_FONT_SCALE = 100;
+
 export type TimelineViewMode = 'linear' | 'cognitive';
 
 export interface Turn {
@@ -69,6 +75,53 @@ export class TimelineFacade {
   public pendingPhaseGate = this.cognitive.pendingPhaseGate;
   public pendingPlanReview = this.cognitive.pendingPlanReview;
   public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
+
+  public readonly minFontScale = MIN_TIMELINE_FONT_SCALE;
+  public readonly maxFontScale = MAX_TIMELINE_FONT_SCALE;
+  public fontScale = signal<number>(this.loadInitialFontScale());
+
+  public increaseFontScale(): void {
+    this.setFontScale(this.fontScale() + TIMELINE_FONT_SCALE_STEP);
+  }
+
+  public decreaseFontScale(): void {
+    this.setFontScale(this.fontScale() - TIMELINE_FONT_SCALE_STEP);
+  }
+
+  public resetFontScale(): void {
+    this.setFontScale(DEFAULT_TIMELINE_FONT_SCALE);
+  }
+
+  private setFontScale(next: number): void {
+    const clamped = Math.min(
+      MAX_TIMELINE_FONT_SCALE,
+      Math.max(MIN_TIMELINE_FONT_SCALE, next)
+    );
+    this.fontScale.set(clamped);
+    try {
+      globalThis.localStorage?.setItem(
+        TIMELINE_FONT_SCALE_STORAGE_KEY,
+        String(clamped)
+      );
+    } catch {
+      // Ignore storage failures in restricted/test environments
+    }
+  }
+
+  private loadInitialFontScale(): number {
+    try {
+      const raw = globalThis.localStorage?.getItem(TIMELINE_FONT_SCALE_STORAGE_KEY);
+      if (!raw) return DEFAULT_TIMELINE_FONT_SCALE;
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isNaN(parsed)) return DEFAULT_TIMELINE_FONT_SCALE;
+      return Math.min(
+        MAX_TIMELINE_FONT_SCALE,
+        Math.max(MIN_TIMELINE_FONT_SCALE, parsed)
+      );
+    } catch {
+      return DEFAULT_TIMELINE_FONT_SCALE;
+    }
+  }
 
   public enhancedFeed = computed<EnrichedChatItem[]>(() => {
     const feed = this.rawFeed();

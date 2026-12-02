@@ -371,6 +371,20 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		sort.Strings(validStates)
 		toolRegistry.Register(tools.NewTransitionThinkStateTool(validStates))
 
+		if tsCfg.EffectiveInspectWorkspaceTools(role).Description != "" && s.workspaceService != nil && s.bundleAssembler != nil && s.turnExecutor != nil {
+			scout := &workspaceScout{
+				logger:          s.logger,
+				session:         s.session,
+				baseRegistry:    s.registry,
+				effectiveReg:    effectiveRegistry,
+				service:         s.workspaceService,
+				bundleAssembler: s.bundleAssembler,
+				turnExecutor:    s.turnExecutor,
+				catalystNodeID:  thinkBundle.Trajectory.Catalyst.ID,
+			}
+			toolRegistry.Register(tools.NewInspectWorkspaceTool(scout, validStates))
+		}
+
 		if tsCfg.EffectiveQueryLensTools(role).Description != "" {
 			toolRegistry.Register(tools.NewQueryLensTool(s.workspaceService))
 		}
@@ -383,7 +397,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			toolRegistry.Register(tools.NewEscalateToArchitectTool())
 		} else {
 			if tsCfg.Roles.Manager.Tools.ProposeChange.Description != "" {
-				toolRegistry.Register(tools.NewProposeChangeTool())
+				toolRegistry.Register(tools.NewProposeChangeToolWithStates(validStates))
 			}
 			if allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
 				toolRegistry.Register(tools.NewProposeGuidedEpicTool())

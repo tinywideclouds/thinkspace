@@ -1,5 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { TimelineFacade } from './timeline.facade';
+import {
+  TimelineFacade,
+  TIMELINE_FONT_SCALE_STORAGE_KEY,
+  DEFAULT_TIMELINE_FONT_SCALE,
+  MIN_TIMELINE_FONT_SCALE,
+  MAX_TIMELINE_FONT_SCALE,
+} from './timeline.facade';
 import {
   TimelineStore,
   FlowStore,
@@ -50,6 +56,8 @@ describe('TimelineFacade', () => {
   let mockUiSettings: UiSettingsService;
 
   beforeEach(() => {
+    globalThis.localStorage?.removeItem(TIMELINE_FONT_SCALE_STORAGE_KEY);
+
     mockTimeline = {
       coreChat: signal([]),
       isLoadingHistory: signal(false),
@@ -149,5 +157,27 @@ describe('TimelineFacade', () => {
     const content = await facade.getFileContent('src/main.go', 'ref-123.go');
     expect(content).toBe('Mock file content');
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/main.go', 'ref-123.go');
+  });
+
+  it('should increase, decrease, clamp, persist, and reset fontScale', () => {
+    expect(facade.fontScale()).toBe(DEFAULT_TIMELINE_FONT_SCALE);
+
+    facade.increaseFontScale();
+    expect(facade.fontScale()).toBe(110);
+    expect(globalThis.localStorage?.getItem(TIMELINE_FONT_SCALE_STORAGE_KEY)).toBe('110');
+
+    for (let i = 0; i < 10; i++) {
+      facade.increaseFontScale();
+    }
+    expect(facade.fontScale()).toBe(MAX_TIMELINE_FONT_SCALE);
+
+    for (let i = 0; i < 15; i++) {
+      facade.decreaseFontScale();
+    }
+    expect(facade.fontScale()).toBe(MIN_TIMELINE_FONT_SCALE);
+
+    facade.resetFontScale();
+    expect(facade.fontScale()).toBe(DEFAULT_TIMELINE_FONT_SCALE);
+    expect(globalThis.localStorage?.getItem(TIMELINE_FONT_SCALE_STORAGE_KEY)).toBe('100');
   });
 });

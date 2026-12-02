@@ -170,6 +170,9 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateChat failed: %v", err)
 	}
+	if explicitMeta.ID != "architecture-discussion" {
+		t.Errorf("Expected slug ID 'architecture-discussion', got %q", explicitMeta.ID)
+	}
 	if explicitMeta.Name != "Architecture Discussion" {
 		t.Errorf("Expected explicit name, got %s", explicitMeta.Name)
 	}
@@ -177,34 +180,58 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 		t.Errorf("Expected ActiveBranch 'main', got %s", explicitMeta.ActiveBranch)
 	}
 
+	dupMeta1, err := manager.CreateChat(ctx, spaceID, "Architecture Discussion")
+	if err != nil {
+		t.Fatalf("CreateChat(dup1) failed: %v", err)
+	}
+	if dupMeta1.ID != "architecture-discussion_01" {
+		t.Errorf("Expected collision slug 'architecture-discussion_01', got %q", dupMeta1.ID)
+	}
+
+	dupMeta2, err := manager.CreateChat(ctx, spaceID, "Architecture Discussion")
+	if err != nil {
+		t.Fatalf("CreateChat(dup2) failed: %v", err)
+	}
+	if dupMeta2.ID != "architecture-discussion_02" {
+		t.Errorf("Expected collision slug 'architecture-discussion_02', got %q", dupMeta2.ID)
+	}
+
+	reservedMeta, err := manager.CreateChat(ctx, spaceID, "configs")
+	if err != nil {
+		t.Fatalf("CreateChat(configs) failed: %v", err)
+	}
+	if reservedMeta.ID != "chat" {
+		t.Errorf("Expected reserved name 'configs' to fall back to 'chat', got %q", reservedMeta.ID)
+	}
+
 	autoMeta1, err := manager.CreateChat(ctx, spaceID, "")
 	if err != nil {
 		t.Fatalf("CreateChat failed: %v", err)
 	}
-	if autoMeta1.Name != "New Conversation" {
-		t.Errorf("Expected 'New Conversation', got '%s'", autoMeta1.Name)
+	if autoMeta1.Name != "New Conversation" || autoMeta1.ID != "new-conversation" {
+		t.Errorf("Expected 'New Conversation' / 'new-conversation', got %q / %q", autoMeta1.Name, autoMeta1.ID)
 	}
 
 	autoMeta2, err := manager.CreateChat(ctx, spaceID, " ")
 	if err != nil {
 		t.Fatalf("CreateChat failed: %v", err)
 	}
-	if autoMeta2.Name != "New Conversation (1)" {
-		t.Errorf("Expected 'New Conversation (1)', got '%s'", autoMeta2.Name)
+	if autoMeta2.Name != "New Conversation (1)" || autoMeta2.ID != "new-conversation-1" {
+		t.Errorf("Expected 'New Conversation (1)' / 'new-conversation-1', got %q / %q", autoMeta2.Name, autoMeta2.ID)
 	}
 
 	chats, err := manager.ListChats(ctx, spaceID)
 	if err != nil {
 		t.Fatalf("ListChats failed: %v", err)
 	}
-	if len(chats) != 3 {
-		t.Fatalf("Expected 3 chats, got %d", len(chats))
+	if len(chats) != 6 {
+		t.Fatalf("Expected 6 chats, got %d", len(chats))
 	}
 
 	if chats[0].ID != autoMeta2.ID {
 		t.Errorf("Expected newest chat first in list")
 	}
-	if chats[2].ID != explicitMeta.ID {
+	if chats[len(chats)-1].ID != explicitMeta.ID {
 		t.Errorf("Expected oldest chat last in list")
 	}
 }
@@ -356,11 +383,16 @@ func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T
 		t.Fatalf("expected %d chats, got %d", numConcurrent, len(chats))
 	}
 	seenNames := make(map[string]bool)
+	seenIDs := make(map[string]bool)
 	for _, c := range chats {
 		if seenNames[c.Name] {
 			t.Errorf("duplicate auto-generated chat name %q created under concurrency", c.Name)
 		}
+		if seenIDs[c.ID] {
+			t.Errorf("duplicate chat slug ID %q created under concurrency", c.ID)
+		}
 		seenNames[c.Name] = true
+		seenIDs[c.ID] = true
 	}
 
 	targetChat := chats[0]

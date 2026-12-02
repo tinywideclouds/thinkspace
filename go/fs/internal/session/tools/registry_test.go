@@ -38,6 +38,9 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 	if _, ok := nilReg.GetProposeEpic(); ok {
 		t.Errorf("expected nil Registry.GetProposeEpic to return false")
 	}
+	if _, ok := nilReg.GetInspectWorkspace(); ok {
+		t.Errorf("expected nil Registry.GetInspectWorkspace to return false")
+	}
 	if _, ok := nilReg.GetQueryLens(); ok {
 		t.Errorf("expected nil Registry.GetQueryLens to return false")
 	}
@@ -56,10 +59,11 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 	propose := tools.NewProposeChangeTool()
 	guidedEpic := tools.NewProposeGuidedEpicTool()
 	epic := tools.NewProposeEpicTool()
+	inspect := tools.NewInspectWorkspaceTool(nil, []string{"golang"})
 	query := tools.NewQueryLensTool(nil)
 	digest := tools.NewCreateDigestTool(nil)
 
-	for _, tool := range []tools.Tool{transition, escalate, propose, guidedEpic, epic, query, digest} {
+	for _, tool := range []tools.Tool{transition, escalate, propose, guidedEpic, epic, inspect, query, digest} {
 		reg.Register(tool)
 	}
 
@@ -78,6 +82,9 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 	if got, ok := reg.GetProposeEpic(); !ok || got != epic {
 		t.Errorf("GetProposeEpic mismatch: got=%v ok=%v", got, ok)
 	}
+	if got, ok := reg.GetInspectWorkspace(); !ok || got != inspect {
+		t.Errorf("GetInspectWorkspace mismatch: got=%v ok=%v", got, ok)
+	}
 	if got, ok := reg.GetQueryLens(); !ok || got != query {
 		t.Errorf("GetQueryLens mismatch: got=%v ok=%v", got, ok)
 	}
@@ -85,8 +92,6 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 		t.Errorf("GetCreateDigest mismatch: got=%v ok=%v", got, ok)
 	}
 
-	// Re-registering under an existing ToolName replaces the stored tool;
-	// if the concrete type differs, typed getters fail safely without panicking.
 	reg.Register(stubCustomTool{name: tools.ProposeChange})
 	if raw, ok := reg.Get(string(tools.ProposeChange)); !ok || raw == nil {
 		t.Errorf("expected generic Get(propose_change) to return replacement tool")

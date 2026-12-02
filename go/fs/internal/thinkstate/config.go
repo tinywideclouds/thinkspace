@@ -165,6 +165,7 @@ type RolesConfig struct {
 	Worker          WorkerConfig          `yaml:"worker"`
 	Challenger      RoleConfig            `yaml:"challenger,omitempty"`
 	Synthesis       RoleConfig            `yaml:"synthesis,omitempty"`
+	Scout           RoleConfig            `yaml:"scout,omitempty"`
 	MemoryDistiller RoleConfig            `yaml:"memory_distiller,omitempty"`
 	Extra           map[string]RoleConfig `yaml:",inline"`
 }
@@ -191,12 +192,20 @@ func (w WorkerConfig) PatcherSpecForModel(workerModel string, defaultFormat stri
 }
 
 type ToolsConfig struct {
-	EscalateToArchitect ToolEscalateConfig      `yaml:"escalate_to_architect"`
-	ProposeChange       ToolProposeChangeConfig `yaml:"propose_change"`
-	ProposeGuidedEpic   ToolProposeEpicConfig   `yaml:"propose_guided_epic"`
-	ProposeEpic         ToolProposeEpicConfig   `yaml:"propose_epic"`
-	QueryLens           ToolQueryLensConfig     `yaml:"query_lens"`
-	CreateDigest        ToolCreateDigestConfig  `yaml:"create_digest"`
+	EscalateToArchitect ToolEscalateConfig         `yaml:"escalate_to_architect"`
+	ProposeChange       ToolProposeChangeConfig    `yaml:"propose_change"`
+	ProposeGuidedEpic   ToolProposeEpicConfig      `yaml:"propose_guided_epic"`
+	ProposeEpic         ToolProposeEpicConfig      `yaml:"propose_epic"`
+	InspectWorkspace    ToolInspectWorkspaceConfig `yaml:"inspect_workspace"`
+	QueryLens           ToolQueryLensConfig        `yaml:"query_lens"`
+	CreateDigest        ToolCreateDigestConfig     `yaml:"create_digest"`
+}
+
+type ToolInspectWorkspaceConfig struct {
+	Description           string `yaml:"description"`
+	QuestionDescription   string `yaml:"question_description"`
+	PathsDescription      string `yaml:"paths_description"`
+	ThinkStateDescription string `yaml:"think_state_description"`
 }
 
 type ToolEscalateConfig struct {
@@ -253,6 +262,15 @@ func (c Config) HasChatRole() bool {
 		strings.TrimSpace(c.Roles.Chat.Model) != "" ||
 		strings.TrimSpace(c.Roles.Chat.SystemPrompt) != "" ||
 		strings.TrimSpace(c.Roles.Chat.Tools.EscalateToArchitect.Description) != ""
+}
+
+// EffectiveInspectWorkspaceTools returns InspectWorkspace tool metadata for the given role,
+// inheriting Manager's InspectWorkspace configuration when Chat omits an override.
+func (c Config) EffectiveInspectWorkspaceTools(role string) ToolInspectWorkspaceConfig {
+	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.InspectWorkspace.Description != "" {
+		return c.Roles.Chat.Tools.InspectWorkspace
+	}
+	return c.Roles.Manager.Tools.InspectWorkspace
 }
 
 // EffectiveQueryLensTools returns QueryLens tool metadata for the given role, inheriting
@@ -364,6 +382,10 @@ func (c Config) WorkerSystemPrompt() string {
 	return combinePrompts(c.SystemPrompt, c.Roles.Worker.SystemPrompt)
 }
 
+const defaultScoutSystemPrompt = `You are a Read-Only Codebase & Workspace Scout.
+Answer the caller's exact question concisely and accurately using ONLY the materialized workspace files and mapbook in your context.
+Cite concrete file paths, types, functions, and implementation details, and explicitly state if any requested detail is absent from the inspected files. Do not propose or generate patch blocks.`
+
 // RoleSystemPrompt returns the combined root + role system prompt for any core or custom role.
 func (c Config) RoleSystemPrompt(role string) string {
 	key := strings.ToLower(strings.TrimSpace(role))
@@ -394,6 +416,11 @@ func (c Config) RoleSystemPrompt(role string) string {
 			return combinePrompts(c.SystemPrompt, c.Roles.Synthesis.SystemPrompt)
 		}
 		return c.WorkerSystemPrompt()
+	case "scout":
+		if strings.TrimSpace(c.Roles.Scout.SystemPrompt) != "" {
+			return combinePrompts(c.SystemPrompt, c.Roles.Scout.SystemPrompt)
+		}
+		return combinePrompts(c.SystemPrompt, defaultScoutSystemPrompt)
 	case "memory_distiller":
 		if strings.TrimSpace(c.Roles.MemoryDistiller.SystemPrompt) != "" {
 			return combinePrompts(c.SystemPrompt, c.Roles.MemoryDistiller.SystemPrompt)
@@ -467,6 +494,17 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 		return inheritSpec(c.Roles.Challenger.spec(), wrkSpec)
 	case "synthesis":
 		return inheritSpec(c.Roles.Synthesis.spec(), wrkSpec)
+	case "scout":
+		fallback := c.Roles.MemoryDistiller.spec()
+		if fallback.Name == "" && fallback.Intention == "" {
+			fallback = ModelSpec{
+				Intention: strings.TrimSpace(c.Roles.Chat.Intention),
+				Family:    strings.TrimSpace(c.Roles.Chat.Family),
+				Name:      strings.TrimSpace(c.Roles.Chat.Model),
+				Thinking:  strings.TrimSpace(c.Roles.Chat.Thinking),
+			}
+		}
+		return inheritSpec(c.Roles.Scout.spec(), inheritSpec(fallback, wrkSpec))
 	case "memory_distiller":
 		return inheritSpec(c.Roles.MemoryDistiller.spec(), wrkSpec)
 	default:

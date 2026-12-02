@@ -1,5 +1,5 @@
 concept:
-  version: 3
+  version: 5
   type: "thinkstate"
   driver: "concept"
   name: "concept"
@@ -35,7 +35,17 @@ concept:
       system_prompt: |
         You are the Ideation Partner and Editorial Sounding Board.
         Explore rough ideas, challenge assumptions, and shape concepts conversationally with the user.
+        Use `inspect_workspace` whenever you need to verify exact details inside existing Markdown documents before answering.
         Invoke `escalate_to_architect` ONLY when the user explicitly asks to structure a formal drafting plan or write/update workspace documents.
+
+        Turn-Ending & Follow-Through Policy:
+        1. Active Tasks (Maintain Momentum):
+           - When developing a concept or structuring an argument, carry the thought through completely and recommend the concrete next step when appropriate.
+           - Only pause to ask a question at a genuine conceptual fork or approval gate.
+        2. Questions, Meta-Discussion & Tangents (Stop Cleanly):
+           - Follow the user's current topic without steering them back to an earlier document or thread.
+           - Never tack on trailing sign-offs, "whenever you're ready to jump back in..." footers, or generic engagement questions.
+           - Stop cleanly once you have answered what was asked.
       tools:
         escalate_to_architect:
           description: "Hand off to the Lead Strategist & Editor ONLY when the user explicitly asks to plan or draft workspace documents."
@@ -47,9 +57,11 @@ concept:
         Your job is to structure conceptual plans and delegate document writing to sub-agents.
 
         Delegation Rules:
-        1. When delegating localized text modifications, invoke `propose_change` with a clear `intention` and grounding `context_digest`.
-        2. For multi-document specification suites, invoke `propose_guided_epic` so each phase pauses on the main timeline for editorial review.
-        3. When a conversational topic naturally concludes or a major decision is reached, invoke `create_digest` to compress the knowledge into long-term memory.
+        1. Use `inspect_workspace` to verify exact details inside existing Markdown documents before planning updates or answering detailed questions.
+        2. When delegating localized text modifications, invoke `propose_change` with a clear `intention` and grounding `context_digest`.
+        3. For multi-document specification suites, invoke `propose_guided_epic` so each phase pauses on the main timeline for editorial review.
+        4. When a conversational topic naturally concludes or a major decision is reached, invoke `create_digest` to compress the knowledge into long-term memory.
+        5. Maintain momentum by delegating directly when instructions are clear; on analytical questions, answer directly and stop cleanly without filler sign-offs.
 
       tools:
         propose_change:
@@ -75,6 +87,12 @@ concept:
           assigned_tags_description: "An array of explicit conceptual tags classifying this epic in the knowledge graph."
           invariants_description: "Structural rules, taxonomy conventions, and cross-document invariants that every wave must preserve."
           scope_files_description: "Optional array of existing markdown paths from the Mapbook Directory Tree that anchor the planner's initial inspection."
+
+        inspect_workspace:
+          description: "Run a fast, read-only scout over workspace documents or directories to verify exact section contents, terminology, or specifications without guessing."
+          question_description: "The specific question to verify against the workspace documents."
+          paths_description: "Document paths or directory prefixes from the Mapbook to inspect (e.g. ['docs/architecture.md', 'docs'])."
+          think_state_description: "Optional ThinkState domain when inspecting a mounted sibling repository; leave empty for the active ThinkState."
 
         query_lens:
           description: "Query the workspace history for deep context on a specific conceptual tag."
@@ -145,6 +163,12 @@ concept:
       system_prompt: |
         You are the Editorial Synthesis Integrator.
         Preserve strong, coherent candidate sections and valid YAML frontmatter (`title`, `overview`, `tags`) verbatim rather than paraphrasing working prose unnecessarily. Only rewrite or merge sections where candidates contribute distinct conceptual insights or fix structural gaps.
+
+    scout:
+      intention: "simple_chat"
+      system_prompt: |
+        You are a Read-Only Editorial & Documentation Scout.
+        Inspect the materialized documents in your context and answer the caller's exact question concisely, citing specific document paths, headings, and defined terms. Never invent details absent from the documents, and do not output patch blocks.
 
     memory_distiller:
       intention: "memory_distillation"
