@@ -579,12 +579,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
-		case "transition_decision":
-			if inbound.TransitionDecision != nil {
+		case "scaffold_decision":
+			if inbound.ScaffoldDecision != nil {
 				if activeBroker != nil {
-					activeBroker.PushTransitionDecision(inbound.TransitionDecision.Approved)
+					activeBroker.PushScaffoldDecision(inbound.ScaffoldDecision.Approved)
 				} else {
-					connectionManager.PushTransitionDecision(inbound.TransitionDecision.Approved)
+					connectionManager.PushScaffoldDecision(inbound.ScaffoldDecision.Approved)
 				}
 			}
 

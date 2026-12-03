@@ -16,6 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -166,39 +167,44 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatal("timed out waiting for strategy channel to unblock")
 	}
 
-	transitionChosen := make(chan bool)
+	scaffoldChosen := make(chan bool)
 	go func() {
-		transitionChosen <- ui.ConfirmTransition("golang", "need code")
+		scaffoldChosen <- ui.ConfirmScaffold(tools.ScaffoldApprovalRequest{
+			TargetThinkState: "golang",
+			Reasoning:        "need code",
+			Runtime:          "container",
+		})
 	}()
 
 	_, data, err = conn.Read(ctx)
 	if err != nil {
-		t.Fatalf("failed to read transition request: %v", err)
+		t.Fatalf("failed to read scaffold request: %v", err)
 	}
 
-	var transPayload struct {
-		RequestTransition struct {
+	var scaffPayload struct {
+		RequestScaffold struct {
 			TargetThinkState string `json:"targetThinkState"`
 			Reasoning        string `json:"reasoning"`
-		} `json:"requestTransition"`
+			Runtime          string `json:"runtime"`
+		} `json:"requestScaffold"`
 	}
 
-	if err := json.Unmarshal(data, &transPayload); err != nil {
-		t.Fatalf("failed to unmarshal transition request: %v", err)
+	if err := json.Unmarshal(data, &scaffPayload); err != nil {
+		t.Fatalf("failed to unmarshal scaffold request: %v", err)
 	}
-	if transPayload.RequestTransition.TargetThinkState != "golang" {
-		t.Errorf("expected golang, got %s", transPayload.RequestTransition.TargetThinkState)
+	if scaffPayload.RequestScaffold.TargetThinkState != "golang" || scaffPayload.RequestScaffold.Runtime != "container" {
+		t.Errorf("expected golang/container, got %+v", scaffPayload.RequestScaffold)
 	}
 
-	connectionManager.PushTransitionDecision(true)
+	connectionManager.PushScaffoldDecision(true)
 
 	select {
-	case decision := <-transitionChosen:
+	case decision := <-scaffoldChosen:
 		if !decision {
-			t.Errorf("expected transition decision true, got false")
+			t.Errorf("expected scaffold decision true, got false")
 		}
 	case <-time.After(1 * time.Second):
-		t.Fatal("timed out waiting for transition channel to unblock")
+		t.Fatal("timed out waiting for scaffold channel to unblock")
 	}
 
 	reviewDone := make(chan gate.CandidateReviewSelection)
@@ -257,8 +263,8 @@ func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 		if strategy, autoAccept := cm.ChooseNextStep(); strategy != flows.StrategySkip || autoAccept {
 			t.Errorf("expected StrategySkip on cancelled context, got %v (auto=%v)", strategy, autoAccept)
 		}
-		if approved := cm.ConfirmTransition("golang", "test"); approved {
-			t.Errorf("expected false on cancelled ConfirmTransition")
+		if approved := cm.ConfirmScaffold(tools.ScaffoldApprovalRequest{TargetThinkState: "golang", Reasoning: "test"}); approved {
+			t.Errorf("expected false on cancelled ConfirmScaffold")
 		}
 		if sel := cm.ReviewCandidateRoster("Pick", []gate.CandidateReviewOption{{CandidateID: "x", BranchRef: "candidate/x"}}); sel.Accepted {
 			t.Errorf("expected Accepted=false on cancelled ReviewCandidateRoster")

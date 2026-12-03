@@ -20,6 +20,7 @@ import {
   DEFAULT_SPACE_SETTINGS,
   FlowStore,
   GraphStore,
+  PendingScaffoldRequest,
   ThinkspaceStateService,
   WorkbenchFilePreview,
   WorkbenchService,
@@ -37,10 +38,7 @@ describe('FlowGraphManagerComponent', () => {
   let pendingStrategySignal: WritableSignal<boolean>;
   let pendingStrategyCanChallengeSignal: WritableSignal<boolean>;
   let pendingReviewSignal: WritableSignal<CandidateReviewRequest | null>;
-  let pendingTransitionSignal: WritableSignal<{
-    targetThinkState: string;
-    reasoning: string;
-  } | null>;
+  let pendingScaffoldSignal: WritableSignal<PendingScaffoldRequest | null>;
   let inspectedParentGraphIdSignal: WritableSignal<string | null>;
   let activeFlowStagePlanSignal: WritableSignal<FlowStagePlanConfig | null>;
   let materializeDiffSpy: Mock;
@@ -48,7 +46,7 @@ describe('FlowGraphManagerComponent', () => {
   let selectStrategySpy: Mock;
   let submitReviewSpy: Mock;
   let submitContextApprovalSpy: Mock;
-  let submitTransitionSpy: Mock;
+  let submitScaffoldSpy: Mock;
   let returnToParentGraphSpy: Mock;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
@@ -64,7 +62,7 @@ describe('FlowGraphManagerComponent', () => {
     pendingStrategySignal = signal<boolean>(false);
     pendingStrategyCanChallengeSignal = signal<boolean>(false);
     pendingReviewSignal = signal<CandidateReviewRequest | null>(null);
-    pendingTransitionSignal = signal<{ targetThinkState: string; reasoning: string } | null>(null);
+    pendingScaffoldSignal = signal<PendingScaffoldRequest | null>(null);
     inspectedParentGraphIdSignal = signal<string | null>(null);
     activeFlowStagePlanSignal = signal<FlowStagePlanConfig | null>(null);
     cachedPreviews = new Map<string, WorkbenchFilePreview>();
@@ -86,7 +84,7 @@ describe('FlowGraphManagerComponent', () => {
     selectStrategySpy = vi.fn();
     submitReviewSpy = vi.fn();
     submitContextApprovalSpy = vi.fn();
-    submitTransitionSpy = vi.fn();
+    submitScaffoldSpy = vi.fn();
     returnToParentGraphSpy = vi.fn();
 
     await TestBed.configureTestingModule({
@@ -132,7 +130,7 @@ describe('FlowGraphManagerComponent', () => {
             pendingStrategy: pendingStrategySignal,
             pendingStrategyCanChallenge: pendingStrategyCanChallengeSignal,
             pendingReview: pendingReviewSignal,
-            pendingTransition: pendingTransitionSignal,
+            pendingScaffold: pendingScaffoldSignal,
             activeFlowStagePlan: activeFlowStagePlanSignal,
             setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) =>
               activeFlowStagePlanSignal.set(plan)
@@ -153,7 +151,7 @@ describe('FlowGraphManagerComponent', () => {
             selectStrategy: selectStrategySpy,
             submitReview: submitReviewSpy,
             submitContextApproval: submitContextApprovalSpy,
-            submitTransitionDecision: submitTransitionSpy,
+            submitScaffoldDecision: submitScaffoldSpy,
           },
         },
         {

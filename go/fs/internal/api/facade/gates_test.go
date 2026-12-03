@@ -10,6 +10,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 )
 
 func TestGates_InboundAndOutboundCodecs(t *testing.T) {
@@ -68,13 +69,19 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected ApproveContext: %+v (err=%v)", appIn, err)
 	}
 
-	transBytes, err := facade.MarshalRequestTransition("golang", "code task")
-	if err != nil || !strings.Contains(string(transBytes), "golang") {
-		t.Errorf("MarshalRequestTransition failed: %s (err=%v)", string(transBytes), err)
+	scaffBytes, err := facade.MarshalRequestScaffold(tools.ScaffoldApprovalRequest{
+		TargetThinkState:    "golang",
+		Reasoning:           "code task",
+		Runtime:             "container",
+		Image:               "thinkspace/golang-plugin:latest",
+		ScaffoldDirectories: []string{"src"},
+	})
+	if err != nil || !strings.Contains(string(scaffBytes), "golang") || !strings.Contains(string(scaffBytes), "thinkspace/golang-plugin:latest") {
+		t.Errorf("MarshalRequestScaffold failed: %s (err=%v)", string(scaffBytes), err)
 	}
-	transIn, err := facade.UnmarshalInbound([]byte(`{"transitionDecision":{"approved":true}}`))
-	if err != nil || transIn.TransitionDecision == nil || !transIn.TransitionDecision.Approved {
-		t.Errorf("unexpected TransitionDecision: %+v (err=%v)", transIn, err)
+	scaffIn, err := facade.UnmarshalInbound([]byte(`{"scaffoldDecision":{"approved":true}}`))
+	if err != nil || scaffIn.ScaffoldDecision == nil || !scaffIn.ScaffoldDecision.Approved {
+		t.Errorf("unexpected ScaffoldDecision: %+v (err=%v)", scaffIn, err)
 	}
 
 	summaryID := uuid.NewV7()

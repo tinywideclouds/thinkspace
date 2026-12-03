@@ -206,6 +206,8 @@ export interface DigestMeta {
   id: string;
   summary: string;
   isSticky: boolean;
+  tags: string[];
+  summarizedEvents: string[];
 }
 
 export interface AttentionFocus {

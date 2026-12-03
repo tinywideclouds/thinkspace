@@ -15,6 +15,7 @@ import {
   FlowExecutionChatItem,
   InspectedFileChange,
   MessageChatItem,
+  PendingScaffoldRequest,
   extractNodeFileChanges,
 } from '@org/llm-state-chat';
 import {
@@ -26,7 +27,6 @@ import {
 import {
   FileInspectablePanel,
   NodeInspectorFileRequest,
-  PendingTransitionPrompt,
   resolveLinkedFailureTrace,
 } from '../node-inspector.models';
 import { GateActionPanelComponent } from '../widgets/gate-action/gate-action-panel.component';
@@ -76,7 +76,7 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   public readonly pendingStrategy = input<boolean>(false);
   public readonly pendingStrategyCanChallenge = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
-  public readonly pendingTransition = input<PendingTransitionPrompt | null>(null);
+  public readonly pendingScaffold = input<PendingScaffoldRequest | null>(null);
 
   public readonly inspectorClosed = output<void>();
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
@@ -88,7 +88,7 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   public readonly stagePlanConfigChange = output<FlowStagePlanConfig>();
   public readonly strategySelected = output<StrategySelectionEvent>();
   public readonly reviewDecided = output<ReviewDecisionEvent>();
-  public readonly transitionDecided = output<boolean>();
+  public readonly scaffoldDecided = output<boolean>();
 
   public selectedAgentId = signal<string | null>(null);
   public isContextAccordionOpen = signal<boolean>(false);

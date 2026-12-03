@@ -1,0 +1,83 @@
+<div
+  class="my-2.5 rounded-xl border transition-all font-sans overflow-hidden"
+  [ngClass]="digest().isSticky
+    ? 'bg-amber-50/60 border-amber-200 shadow-2xs'
+    : 'bg-slate-50/90 border-slate-200 shadow-2xs'">
+
+  <!-- Interactive Chapter Header -->
+  <div class="px-3.5 py-2.5 flex items-start justify-between gap-3">
+    <button
+      type="button"
+      (click)="onToggle()"
+      [disabled]="!canExpand()"
+      [attr.aria-expanded]="canExpand() ? expanded() : null"
+      class="flex-1 min-w-0 text-left bg-transparent border-0 p-0 flex items-start gap-2.5"
+      [ngClass]="canExpand() ? 'cursor-pointer group' : 'cursor-default'">
+
+      @if (canExpand()) {
+        <span
+          class="mt-0.5 inline-block text-xs text-slate-500 group-hover:text-indigo-700 transition-transform duration-150 shrink-0"
+          [class.rotate-90]="expanded()">
+          ▸
+        </span>
+      } @else {
+        <span class="mt-0.5 inline-block text-xs text-amber-600 shrink-0">📌</span>
+      }
+
+      <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+        <div class="flex items-center gap-2 flex-wrap">
+          @if (chapterNumber() !== null) {
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
+              Chapter {{ chapterNumber() }}
+            </span>
+          } @else if (digest().isSticky) {
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-200/70 text-amber-900">
+              Pinned Digest
+            </span>
+          } @else {
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
+              Digest
+            </span>
+          }
+
+          @if (turnCount() > 0) {
+            <span class="text-[11px] font-mono text-slate-500 group-hover:text-indigo-700 transition-colors">
+              {{ expanded() ? 'Hide' : 'Show' }} {{ turnCount() }} {{ turnCount() === 1 ? 'message' : 'messages' }}
+            </span>
+          }
+        </div>
+
+        <p class="m-0 text-xs sm:text-[13px] text-slate-800 leading-relaxed">
+          {{ digest().summary }}
+        </p>
+      </div>
+    </button>
+  </div>
+
+  <!-- Semantic Tag Pills -->
+  @if (digest().tags.length > 0) {
+    <div class="px-3.5 pb-2.5 pl-9 flex items-center gap-1.5 flex-wrap">
+      @for (tag of digest().tags; track tag) {
+        <button
+          type="button"
+          (click)="onTagClick($event, tag)"
+          class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 cursor-pointer transition-colors">
+          #{{ tag }}
+        </button>
+      }
+    </div>
+  }
+
+  <!-- Collapsible Raw Turns Slot -->
+  @if (expanded()) {
+    <div class="border-t border-slate-200 bg-white px-4 py-3 flex flex-col gap-2">
+      @if (loading()) {
+        <div class="py-3 text-center text-xs font-mono text-indigo-600 animate-pulse">
+          Loading archived turns for this chapter...
+        </div>
+      } @else {
+        <ng-content></ng-content>
+      }
+    </div>
+  }
+</div>

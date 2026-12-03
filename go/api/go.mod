@@ -2,6 +2,14 @@ module github.com/tinywideclouds.com/thinkspace/api
 
 go 1.27
 
-require google.golang.org/protobuf v1.36.9
+require (
+	google.golang.org/grpc v1.85.0
+	google.golang.org/protobuf v1.36.12
+)
 
-require github.com/google/go-cmp v0.7.0 // indirect
+require (
+	golang.org/x/net v0.61.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
+)

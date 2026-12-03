@@ -1,7 +1,12 @@
 import type { InputSignal, OutputEmitterRef } from '@angular/core';
 import { ChangeKind } from '@org/core-file-utils';
 import { CandidateReviewRequest } from '@org/llm-core-facade';
-import { CandidateResolutionChatItem, ChatItem, normalizeCandidateId } from '@org/llm-state-chat';
+import {
+  CandidateResolutionChatItem,
+  ChatItem,
+  PendingScaffoldRequest,
+  normalizeCandidateId,
+} from '@org/llm-state-chat';
 
 export interface NodeInspectorFileRequest {
   path: string;
@@ -41,11 +46,6 @@ export interface FileInspectablePanel {
 export interface CollapsibleScopePanel {
   readonly collapsed: InputSignal<boolean>;
   readonly collapseToggled: OutputEmitterRef<void>;
-}
-
-export interface PendingTransitionPrompt {
-  targetThinkState: string;
-  reasoning: string;
 }
 
 export interface ParsedWorkerProposal {
@@ -157,7 +157,7 @@ export function isNodeActionRequired(
   state: {
     pendingStrategy: boolean;
     pendingReview: CandidateReviewRequest | null;
-    pendingTransition: PendingTransitionPrompt | null;
+    pendingScaffold: PendingScaffoldRequest | null;
   }
 ): boolean {
   if (state.pendingStrategy) {
@@ -189,7 +189,7 @@ export function isNodeActionRequired(
     }
   }
 
-  if (state.pendingTransition && item.type === 'prompt' && !item.metadata?.['agent_id']) {
+  if (state.pendingScaffold && item.type === 'prompt' && !item.metadata?.['agent_id']) {
     return true;
   }
 

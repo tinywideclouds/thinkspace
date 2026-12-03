@@ -36,13 +36,13 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 		},
 	}
 
-	transitionTool := tools.NewTransitionThinkStateTool([]string{"golang", "concept"})
+	scaffoldTool := tools.NewScaffoldThinkStateTool([]string{"golang", "concept"})
 	proposeTool := tools.NewProposeChangeTool()
 	epicTool := tools.NewProposeEpicTool()
 	queryTool := tools.NewQueryLensTool(nil)
 	digestTool := tools.NewCreateDigestTool(nil)
 
-	genaiTools := gemini.CompileCoreToolsWithEpic(transitionTool, proposeTool, epicTool, queryTool, digestTool, cfg)
+	genaiTools := gemini.CompileCoreToolsWithEpic(scaffoldTool, proposeTool, epicTool, queryTool, digestTool, cfg)
 
 	if len(genaiTools) != 1 {
 		t.Fatalf("Expected 1 GenAI Tool object, got %d", len(genaiTools))
@@ -53,16 +53,16 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 		t.Fatalf("Expected 5 function declarations, got %d", len(decls))
 	}
 
-	transitionDecl := decls[0]
-	if transitionDecl.Name != "transition_workspace" {
-		t.Errorf("Expected 'transition_workspace', got %s", transitionDecl.Name)
+	scaffoldDecl := decls[0]
+	if scaffoldDecl.Name != "scaffold_thinkstate" {
+		t.Errorf("Expected 'scaffold_thinkstate', got %s", scaffoldDecl.Name)
 	}
-	targetProp := transitionDecl.Parameters.Properties[tools.TargetThinkState]
+	targetProp := scaffoldDecl.Parameters.Properties[tools.TargetThinkState]
 	if targetProp.Type != genai.TypeString {
 		t.Errorf("Schema lock failed: expected string type for target_think_state")
 	}
 	if len(targetProp.Enum) != 2 || targetProp.Enum[0] != "golang" {
-		t.Errorf("Enum injection failed for transition tool")
+		t.Errorf("Enum injection failed for scaffold_thinkstate tool")
 	}
 
 	proposeDecl := decls[1]
@@ -133,16 +133,15 @@ func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testin
 		},
 	}
 
-	// 1. Chat registry includes transition, escalate, inspect_workspace, and query_lens (no propose_* tools)
+	// 1. Chat registry includes escalate, inspect_workspace, and query_lens (no propose_* or scaffold_thinkstate)
 	chatReg := tools.NewRegistry()
-	chatReg.Register(tools.NewTransitionThinkStateTool([]string{"golang"}))
 	chatReg.Register(tools.NewEscalateToArchitectTool())
 	chatReg.Register(tools.NewInspectWorkspaceTool(nil, []string{"golang", "concept"}))
 	chatReg.Register(tools.NewQueryLensTool(nil))
 
 	chatCompiled := gemini.CompileRegistryTools(chatReg, cfg)
-	if len(chatCompiled) != 1 || len(chatCompiled[0].FunctionDeclarations) != 4 {
-		t.Fatalf("expected 4 chat declarations, got %+v", chatCompiled)
+	if len(chatCompiled) != 1 || len(chatCompiled[0].FunctionDeclarations) != 3 {
+		t.Fatalf("expected 3 chat declarations, got %+v", chatCompiled)
 	}
 	var chatNames []string
 	for _, d := range chatCompiled[0].FunctionDeclarations {
@@ -150,21 +149,26 @@ func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testin
 	}
 	if !slices.Contains(chatNames, "escalate_to_architect") ||
 		!slices.Contains(chatNames, "inspect_workspace") ||
-		slices.Contains(chatNames, "propose_change") {
+		slices.Contains(chatNames, "propose_change") ||
+		slices.Contains(chatNames, "scaffold_thinkstate") {
 		t.Errorf("unexpected chat tool names: %v", chatNames)
 	}
 
-	// 2. Manager registry includes propose_guided_epic without autonomous propose_epic
+	// 2. Manager registry includes scaffold_thinkstate, propose_change, and propose_guided_epic
 	mgrReg := tools.NewRegistry()
+	mgrReg.Register(tools.NewScaffoldThinkStateTool([]string{"golang"}))
 	mgrReg.Register(tools.NewProposeChangeTool())
 	mgrReg.Register(tools.NewProposeGuidedEpicTool())
 
 	mgrCompiled := gemini.CompileRegistryTools(mgrReg, cfg)
-	if len(mgrCompiled) != 1 || len(mgrCompiled[0].FunctionDeclarations) != 2 {
-		t.Fatalf("expected 2 manager declarations, got %+v", mgrCompiled)
+	if len(mgrCompiled) != 1 || len(mgrCompiled[0].FunctionDeclarations) != 3 {
+		t.Fatalf("expected 3 manager declarations, got %+v", mgrCompiled)
 	}
-	if mgrCompiled[0].FunctionDeclarations[1].Name != "propose_guided_epic" ||
-		mgrCompiled[0].FunctionDeclarations[1].Description != "Custom Guided Epic" {
-		t.Errorf("unexpected propose_guided_epic declaration: %+v", mgrCompiled[0].FunctionDeclarations[1])
+	if mgrCompiled[0].FunctionDeclarations[0].Name != "scaffold_thinkstate" {
+		t.Errorf("expected scaffold_thinkstate first, got %q", mgrCompiled[0].FunctionDeclarations[0].Name)
+	}
+	if mgrCompiled[0].FunctionDeclarations[2].Name != "propose_guided_epic" ||
+		mgrCompiled[0].FunctionDeclarations[2].Description != "Custom Guided Epic" {
+		t.Errorf("unexpected propose_guided_epic declaration: %+v", mgrCompiled[0].FunctionDeclarations[2])
 	}
 }

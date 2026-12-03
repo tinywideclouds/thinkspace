@@ -8,6 +8,7 @@ import (
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 )
 
 func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
@@ -186,12 +187,15 @@ func MarshalRequestReview(prompt string, options []CandidateReviewOption) ([]byt
 	return json.Marshal(env)
 }
 
-func MarshalRequestTransition(targetThinkState string, reasoning string) ([]byte, error) {
+func MarshalRequestScaffold(req tools.ScaffoldApprovalRequest) ([]byte, error) {
 	event := &pb.WSEvent{
-		Payload: &pb.WSEvent_RequestTransition{
-			RequestTransition: &pb.RequestTransition{
-				TargetThinkState: targetThinkState,
-				Reasoning:        reasoning,
+		Payload: &pb.WSEvent_RequestScaffold{
+			RequestScaffold: &pb.RequestScaffold{
+				TargetThinkState:    req.TargetThinkState,
+				Reasoning:           req.Reasoning,
+				Runtime:             req.Runtime,
+				Image:               req.Image,
+				ScaffoldDirectories: append([]string(nil), req.ScaffoldDirectories...),
 			},
 		},
 	}
@@ -328,10 +332,10 @@ func unmarshalApproveContext(p *pb.ApproveContext) *InboundEvent {
 	}
 }
 
-func unmarshalTransitionDecision(p *pb.TransitionDecision) *InboundEvent {
+func unmarshalScaffoldDecision(p *pb.ScaffoldDecision) *InboundEvent {
 	return &InboundEvent{
-		Type: "transition_decision",
-		TransitionDecision: &TransitionDecision{
+		Type: "scaffold_decision",
+		ScaffoldDecision: &ScaffoldDecision{
 			Approved: p.Approved,
 		},
 	}

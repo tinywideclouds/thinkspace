@@ -25,12 +25,12 @@ func (r *Registry) Get(name string) (Tool, bool) {
 	return tool, exists
 }
 
-func (r *Registry) GetTransitionThinkState() (*TransitionThinkStateTool, bool) {
-	t, ok := r.Get(string(TransitionThinkState))
+func (r *Registry) GetScaffoldThinkState() (*ScaffoldThinkStateTool, bool) {
+	t, ok := r.Get(string(ScaffoldThinkState))
 	if !ok {
 		return nil, false
 	}
-	typed, ok := t.(*TransitionThinkStateTool)
+	typed, ok := t.(*ScaffoldThinkStateTool)
 	return typed, ok
 }
 

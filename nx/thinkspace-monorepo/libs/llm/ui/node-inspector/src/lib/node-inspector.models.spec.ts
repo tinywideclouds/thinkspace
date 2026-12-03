@@ -113,7 +113,7 @@ describe('node-inspector.models', () => {
   });
 
   describe('isNodeActionRequired', () => {
-    it('flags strategy gate, manual review gate, matching candidate nodes, and transition prompts', () => {
+    it('flags strategy gate, manual review gate, matching candidate nodes, and scaffold prompts', () => {
       const strategySys: ChatItem = {
         id: 's-1',
         type: 'system',
@@ -143,7 +143,7 @@ describe('node-inspector.models', () => {
         isNodeActionRequired(strategySys, {
           pendingStrategy: true,
           pendingReview: null,
-          pendingTransition: null,
+          pendingScaffold: null,
         })
       ).toBe(true);
 
@@ -165,7 +165,7 @@ describe('node-inspector.models', () => {
               },
             ],
           },
-          pendingTransition: null,
+          pendingScaffold: null,
         })
       ).toBe(true);
 
@@ -173,7 +173,11 @@ describe('node-inspector.models', () => {
         isNodeActionRequired(userPrompt, {
           pendingStrategy: false,
           pendingReview: null,
-          pendingTransition: { targetThinkState: 'golang', reasoning: 'Need Go tools' },
+          pendingScaffold: {
+            targetThinkState: 'golang',
+            reasoning: 'Need Go tools',
+            runtime: 'container',
+          },
         })
       ).toBe(true);
     });

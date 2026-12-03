@@ -23,8 +23,8 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 	if _, ok := nilReg.Get("propose_change"); ok {
 		t.Errorf("expected nil Registry.Get to return false")
 	}
-	if _, ok := nilReg.GetTransitionThinkState(); ok {
-		t.Errorf("expected nil Registry.GetTransitionThinkState to return false")
+	if _, ok := nilReg.GetScaffoldThinkState(); ok {
+		t.Errorf("expected nil Registry.GetScaffoldThinkState to return false")
 	}
 	if _, ok := nilReg.GetEscalateToArchitect(); ok {
 		t.Errorf("expected nil Registry.GetEscalateToArchitect to return false")
@@ -54,7 +54,7 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 		t.Errorf("expected unknown tool lookup to return false")
 	}
 
-	transition := tools.NewTransitionThinkStateTool([]string{"golang"})
+	scaffold := tools.NewScaffoldThinkStateTool([]string{"golang"})
 	escalate := tools.NewEscalateToArchitectTool()
 	propose := tools.NewProposeChangeTool()
 	guidedEpic := tools.NewProposeGuidedEpicTool()
@@ -63,12 +63,12 @@ func TestRegistry_NilSafetyRegisterAndTypedGetters(t *testing.T) {
 	query := tools.NewQueryLensTool(nil)
 	digest := tools.NewCreateDigestTool(nil)
 
-	for _, tool := range []tools.Tool{transition, escalate, propose, guidedEpic, epic, inspect, query, digest} {
+	for _, tool := range []tools.Tool{scaffold, escalate, propose, guidedEpic, epic, inspect, query, digest} {
 		reg.Register(tool)
 	}
 
-	if got, ok := reg.GetTransitionThinkState(); !ok || got != transition {
-		t.Errorf("GetTransitionThinkState mismatch: got=%v ok=%v", got, ok)
+	if got, ok := reg.GetScaffoldThinkState(); !ok || got != scaffold {
+		t.Errorf("GetScaffoldThinkState mismatch: got=%v ok=%v", got, ok)
 	}
 	if got, ok := reg.GetEscalateToArchitect(); !ok || got != escalate {
 		t.Errorf("GetEscalateToArchitect mismatch: got=%v ok=%v", got, ok)

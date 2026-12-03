@@ -6,7 +6,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 )
 
-func CompileTransitionThinkState(tool *tools.TransitionThinkStateTool) *genai.FunctionDeclaration {
+func CompileScaffoldThinkState(tool *tools.ScaffoldThinkStateTool) *genai.FunctionDeclaration {
 	return &genai.FunctionDeclaration{
 		Name:        tool.Name().String(),
 		Description: tool.DefaultDescription(),
@@ -16,11 +16,11 @@ func CompileTransitionThinkState(tool *tools.TransitionThinkStateTool) *genai.Fu
 				tools.TargetThinkState: {
 					Type:        genai.TypeString,
 					Enum:        tool.ValidStates(),
-					Description: "The identifier of the target think state to enter.",
+					Description: "The identifier of the specialized ThinkState toolchain/environment to scaffold and initialize.",
 				},
 				tools.Reasoning: {
 					Type:        genai.TypeString,
-					Description: "The architectural rationale for requesting this transition.",
+					Description: "Concrete explanation of why provisioning this toolchain/container is required by the user's explicit build request.",
 				},
 			},
 			Required: []string{tools.TargetThinkState, tools.Reasoning},

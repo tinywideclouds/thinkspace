@@ -337,7 +337,9 @@ func TestBundleAssembler_FormatPersona(t *testing.T) {
 
 		result := formatPersona(nil, rawPrompt, available, "intake")
 
-		if !strings.Contains(result, available) || !strings.Contains(result, "operating in the 'intake' think state") {
+		if !strings.Contains(result, available) ||
+			!strings.Contains(result, "Active think state is 'intake'") ||
+			!strings.Contains(result, "scaffold_thinkstate") {
 			t.Errorf("Unexpected formatted persona:\n%s", result)
 		}
 	})

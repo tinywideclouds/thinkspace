@@ -23,8 +23,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalReviewDecision(payload.ReviewDecision), nil
 	case *pb.WSEvent_ApproveContext:
 		return unmarshalApproveContext(payload.ApproveContext), nil
-	case *pb.WSEvent_TransitionDecision:
-		return unmarshalTransitionDecision(payload.TransitionDecision), nil
+	case *pb.WSEvent_ScaffoldDecision:
+		return unmarshalScaffoldDecision(payload.ScaffoldDecision), nil
 	case *pb.WSEvent_PhaseGateDecision:
 		return unmarshalPhaseGateDecision(payload.PhaseGateDecision), nil
 	case *pb.WSEvent_PausePhaseGate:

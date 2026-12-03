@@ -1,4 +1,6 @@
 import { Injectable, signal, inject, effect, untracked } from '@angular/core';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
 import { TransportService } from '@org/llm-core-transport';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { TimelineStore } from './timeline.store';
@@ -25,6 +27,17 @@ import { ChatItem, FlowExecutionChatItem } from './chat.models';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
+}
+
+interface RawGraphNodeDTO {
+  id: string;
+  type: string;
+  timestamp: string;
+  content?: string;
+  tags?: string[];
+  tombstoned?: boolean;
+  metadata?: Record<string, string>;
+  edges?: Record<string, string>;
 }
 
 function extractWorkerInstructionsFromPreview(
@@ -63,6 +76,7 @@ function extractWorkerInstructionsFromPreview(
 
 @Injectable({ providedIn: 'root' })
 export class ChatConnectionService {
+  private httpClient = inject(HttpClient, { optional: true });
   private transport = inject(TransportService);
   private workspace = inject(ThinkspaceStateService);
   private timeline = inject(TimelineStore);
@@ -193,6 +207,75 @@ export class ChatConnectionService {
     );
   }
 
+  /**
+   * Toggles a Digest TOC chapter open/closed and lazily fetches any underlying raw chat
+   * events from `/api/spaces/{spaceId}/chats/{chatId}/events?ids=...` not yet in GraphStore.
+   */
+  public async toggleDigestChapter(digestId: string): Promise<ChatItem[]> {
+    const expanded = this.cognitive.toggleDigestChapter(digestId);
+    if (!expanded) {
+      return [];
+    }
+    return this.hydrateDigestEvents(digestId);
+  }
+
+  public async hydrateDigestEvents(digestId: string): Promise<ChatItem[]> {
+    const digest = this.cognitive.activeDigests()[digestId];
+    if (!digest || !digest.summarizedEvents || digest.summarizedEvents.length === 0) {
+      return [];
+    }
+
+    const cache = this.graphStore.nodes();
+    const missingIds = digest.summarizedEvents.filter((id) => id && !cache.has(id));
+
+    if (missingIds.length > 0 && this.httpClient) {
+      const spaceId = this.workspace.activeSpaceId();
+      const chatId = this.workspace.activeChatId();
+      if (spaceId && chatId) {
+        this.cognitive.loadingDigestIds?.update((set) => new Set(set).add(digestId));
+        try {
+          const params = new HttpParams().set('ids', missingIds.join(','));
+          const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+            chatId
+          )}/events`;
+          const rawNodes = await firstValueFrom(
+            this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
+          );
+          const mappedItems: ChatItem[] = (rawNodes || [])
+            .filter(
+              (n) => n && (n.type === 'prompt' || n.type === 'model' || n.type === 'system')
+            )
+            .map((n) => ({
+              id: n.id,
+              type: n.type as 'prompt' | 'model' | 'system',
+              timestamp: Temporal.Instant.from(n.timestamp),
+              content: n.content || '',
+              tags: n.tags || [],
+              tombstoned: Boolean(n.tombstoned),
+              metadata: n.metadata || {},
+              edges: n.edges || {},
+            }));
+          if (mappedItems.length > 0) {
+            this.graphStore.upsert(mappedItems);
+          }
+        } catch (error) {
+          console.error(`[ChatConnectionService] Failed hydrating digest ${digestId}`, error);
+        } finally {
+          this.cognitive.loadingDigestIds?.update((set) => {
+            const next = new Set(set);
+            next.delete(digestId);
+            return next;
+          });
+        }
+      }
+    }
+
+    const updatedCache = this.graphStore.nodes();
+    return digest.summarizedEvents
+      .map((id) => updatedCache.get(id))
+      .filter((item): item is ChatItem => item !== undefined && !item.tombstoned);
+  }
+
   public loadSubGraph(graphId: string): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -312,11 +395,14 @@ export class ChatConnectionService {
     );
   }
 
-  public submitTransitionDecision(approved: boolean): void {
+  public submitScaffoldDecision(approved: boolean): void {
     this.flow.resetTurn();
-    this.cognitive.pendingTransition.set(null);
-    this.flow.appendSystemLog('INFO', approved ? 'Transition approved.' : 'Transition aborted.');
-    this.transport.send(LlmFacade.createTransitionDecision(approved));
+    this.cognitive.pendingScaffold.set(null);
+    this.flow.appendSystemLog(
+      'INFO',
+      approved ? 'Environment scaffolding approved.' : 'Environment scaffolding denied.'
+    );
+    this.transport.send(LlmFacade.createScaffoldDecision(approved));
   }
 
   public submitPhaseGateDecision(decision: {
@@ -717,10 +803,13 @@ export class ChatConnectionService {
         });
         break;
 
-      case 'request_transition':
-        this.cognitive.pendingTransition.set({
+      case 'request_scaffold':
+        this.cognitive.pendingScaffold.set({
           targetThinkState: event.targetThinkState,
           reasoning: event.reasoning,
+          runtime: event.runtime,
+          image: event.image,
+          scaffoldDirectories: event.scaffoldDirectories,
         });
         break;
 

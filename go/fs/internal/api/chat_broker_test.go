@@ -16,6 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -159,16 +160,20 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	<-attached
 
-	transDone := make(chan bool, 1)
+	scaffDone := make(chan bool, 1)
 	go func() {
-		transDone <- broker.ConfirmTransition("golang", "switch domain")
+		scaffDone <- broker.ConfirmScaffold(tools.ScaffoldApprovalRequest{
+			TargetThinkState: "golang",
+			Reasoning:        "scaffold domain",
+			Runtime:          "container",
+		})
 	}()
-	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "requestTransition") {
-		t.Fatalf("expected requestTransition frame, got %q (err=%v)", string(msg), readErr)
+	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "requestScaffold") {
+		t.Fatalf("expected requestScaffold frame, got %q (err=%v)", string(msg), readErr)
 	}
-	broker.PushTransitionDecision(true)
-	if !<-transDone {
-		t.Errorf("expected ConfirmTransition to return true")
+	broker.PushScaffoldDecision(true)
+	if !<-scaffDone {
+		t.Errorf("expected ConfirmScaffold to return true")
 	}
 
 	ctxDone := make(chan gate.ContextApprovalDecision, 1)
@@ -235,8 +240,8 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 		if s, auto := cancelledBroker.ChooseNextStep(); s != flows.StrategySkip || auto {
 			t.Errorf("expected StrategySkip on cancelled broker, got %v", s)
 		}
-		if cancelledBroker.ConfirmTransition("golang", "x") {
-			t.Errorf("expected false ConfirmTransition on cancelled broker")
+		if cancelledBroker.ConfirmScaffold(tools.ScaffoldApprovalRequest{TargetThinkState: "golang", Reasoning: "x"}) {
+			t.Errorf("expected false ConfirmScaffold on cancelled broker")
 		}
 		if cancelledBroker.ReviewContext(gate.TurnContext{}).Approved {
 			t.Errorf("expected false ReviewContext on cancelled broker")

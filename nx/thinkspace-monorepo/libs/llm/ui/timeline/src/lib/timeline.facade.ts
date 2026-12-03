@@ -1,8 +1,10 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { DigestMeta } from '@org/llm-core-facade';
 import {
   TimelineStore,
   FlowStore,
   CognitiveStore,
+  GraphStore,
   ChatItem,
   ContextRecipeComparison,
   ThinkspaceStateService,
@@ -27,13 +29,90 @@ export interface Turn {
   tags: string[];
 }
 
+export interface DigestChapterView {
+  digest: DigestMeta;
+  chapterNumber: number | null;
+  expanded: boolean;
+  loading: boolean;
+  turns: Turn[];
+}
+
 export type EnrichedChatItem = ChatItem & { attachments: ChatItem[] };
+
+function bundleItemsIntoTurns(items: ChatItem[]): Turn[] {
+  const attachmentMap = new Map<string, ChatItem[]>();
+  const getParentId = (item: ChatItem): string | undefined =>
+    item.type === 'file_delta' ? item.parentId : undefined;
+
+  for (const item of items) {
+    const parentId = getParentId(item);
+    if (parentId) {
+      if (!attachmentMap.has(parentId)) {
+        attachmentMap.set(parentId, []);
+      }
+      attachmentMap.get(parentId)?.push(item);
+    }
+  }
+
+  const enriched: EnrichedChatItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (getParentId(item)) continue;
+
+    const enrichedItem: EnrichedChatItem = {
+      ...item,
+      attachments: attachmentMap.get(item.id) || [],
+    };
+
+    if (enrichedItem.type === 'prompt') {
+      const nextItem = items[i + 1];
+      if (
+        nextItem &&
+        (nextItem.type === 'model' || nextItem.type === 'system') &&
+        nextItem.tags
+      ) {
+        enrichedItem.tags = Array.from(
+          new Set([...(enrichedItem.tags || []), ...nextItem.tags])
+        );
+      }
+    }
+
+    enriched.push(enrichedItem);
+  }
+
+  const turns: Turn[] = [];
+  let currentTurn: Turn | null = null;
+
+  for (const item of enriched) {
+    if (item.type === 'prompt' || !currentTurn) {
+      if (currentTurn) turns.push(currentTurn);
+      currentTurn = {
+        id: item.id,
+        leader: item,
+        blocks: [],
+        tags: item.tags || [],
+      };
+      if (item.type !== 'prompt') {
+        currentTurn.blocks.push(item);
+      }
+    } else {
+      currentTurn.blocks.push(item);
+      if (item.tags) {
+        currentTurn.tags = Array.from(new Set([...currentTurn.tags, ...item.tags]));
+      }
+    }
+  }
+  if (currentTurn) turns.push(currentTurn);
+
+  return turns;
+}
 
 @Injectable({ providedIn: 'root' })
 export class TimelineFacade {
   private domainTimeline = inject(TimelineStore);
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
+  private graphStore = inject(GraphStore, { optional: true });
   private thinkspaceState = inject(ThinkspaceStateService);
   private workbench = inject(WorkbenchService);
   public uiSettings = inject(UiSettingsService);
@@ -48,8 +127,8 @@ export class TimelineFacade {
   public hoveredTag = signal<string | null>(null);
   public selectedTag = signal<string | null>(null);
 
-  public selectedTurnIds = signal<Set<string>>(new Set());
-  public activeTagFilters = signal<Set<string>>(new Set());
+  public selectedTurnIds = signal(new Set<string>());
+  public activeTagFilters = signal(new Set<string>());
 
   public modalRecipeInspection = signal<ContextRecipeComparison | null>(null);
   public modalRecipeMode = signal<ContextInspectionMode>('compare');
@@ -71,7 +150,7 @@ export class TimelineFacade {
   public pendingStrategyCanChallenge = this.cognitive.pendingStrategyCanChallenge;
   public pendingReview = this.cognitive.pendingReview;
   public pendingReviewBranch = this.cognitive.pendingReviewBranch;
-  public pendingTransition = this.cognitive.pendingTransition;
+  public pendingScaffold = this.cognitive.pendingScaffold;
   public pendingPhaseGate = this.cognitive.pendingPhaseGate;
   public pendingPlanReview = this.cognitive.pendingPlanReview;
   public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
@@ -123,8 +202,68 @@ export class TimelineFacade {
     }
   }
 
+  /**
+   * Chronological Table of Contents Digest chapters, filtering by visual #tag selection
+   * when active and projecting each expanded chapter's hydrated turns from GraphStore.
+   */
+  public visibleDigestChapters = computed<DigestChapterView[]>(() => {
+    const chapters =
+      this.cognitive.digestChapters?.() ??
+      Object.values(this.activeDigests() || {}).sort((a, b) => a.id.localeCompare(b.id));
+    if (chapters.length === 0) {
+      return [];
+    }
+
+    const expandedSet = this.cognitive.expandedDigestIds?.() ?? new Set<string>();
+    const loadingSet = this.cognitive.loadingDigestIds?.() ?? new Set<string>();
+    const nodeCache = this.graphStore?.nodes() ?? new Map<string, ChatItem>();
+    const filters = this.activeTagFilters();
+    const filterMode = this.uiSettings.tagFilterMode();
+
+    let chapterCounter = 0;
+    const views: DigestChapterView[] = [];
+
+    for (const digest of chapters) {
+      const isNumberedChapter = !digest.isSticky && (digest.summarizedEvents?.length ?? 0) > 0;
+      const chapterNumber = isNumberedChapter ? ++chapterCounter : null;
+
+      if (filterMode === 'visual' && filters.size > 0) {
+        const matchesFilter = (digest.tags || []).some((tag) => filters.has(tag));
+        if (!matchesFilter) {
+          continue;
+        }
+      }
+
+      const expanded = expandedSet.has(digest.id);
+      const loading = loadingSet.has(digest.id);
+      let turns: Turn[] = [];
+
+      if (expanded && digest.summarizedEvents && digest.summarizedEvents.length > 0) {
+        const rawItems = digest.summarizedEvents
+          .map((id) => nodeCache.get(id))
+          .filter((item): item is ChatItem => item !== undefined && !item.tombstoned);
+        turns = bundleItemsIntoTurns(rawItems);
+      }
+
+      views.push({
+        digest,
+        chapterNumber,
+        expanded,
+        loading,
+        turns,
+      });
+    }
+
+    return views;
+  });
+
   public enhancedFeed = computed<EnrichedChatItem[]>(() => {
-    const feed = this.rawFeed();
+    const summarizedMap = this.cognitive.summarizedEventToDigestMap?.() ?? new Map<string, string>();
+    const feed =
+      summarizedMap.size > 0
+        ? this.rawFeed().filter((item) => !summarizedMap.has(item.id))
+        : this.rawFeed();
+
     const bundledFeed: EnrichedChatItem[] = [];
     const attachmentMap = new Map<string, ChatItem[]>();
 

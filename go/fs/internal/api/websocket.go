@@ -10,6 +10,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
@@ -21,15 +22,15 @@ type strategySelection struct {
 
 // ConnectionManager maintains the long-lived WebSocket connection and serializes outbound writes.
 type ConnectionManager struct {
-	ctx            context.Context
-	conn           *websocket.Conn
-	writeMu        sync.Mutex
-	logger         *slog.Logger
-	strategyChan   chan strategySelection
-	reviewChan     chan gate.CandidateReviewSelection
-	approveChan    chan gate.ContextApprovalDecision
-	transitionChan chan bool
-	chunkChan      chan<- thinkspace.NodeChunk
+	ctx          context.Context
+	conn         *websocket.Conn
+	writeMu      sync.Mutex
+	logger       *slog.Logger
+	strategyChan chan strategySelection
+	reviewChan   chan gate.CandidateReviewSelection
+	approveChan  chan gate.ContextApprovalDecision
+	scaffoldChan chan bool
+	chunkChan    chan<- thinkspace.NodeChunk
 }
 
 func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan chan<- thinkspace.NodeChunk, logger *slog.Logger) *ConnectionManager {
@@ -37,14 +38,14 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan c
 		logger = slog.Default()
 	}
 	return &ConnectionManager{
-		ctx:            ctx,
-		conn:           conn,
-		logger:         logger,
-		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan gate.CandidateReviewSelection, 1),
-		approveChan:    make(chan gate.ContextApprovalDecision, 1),
-		transitionChan: make(chan bool, 1),
-		chunkChan:      chunkChan,
+		ctx:          ctx,
+		conn:         conn,
+		logger:       logger,
+		strategyChan: make(chan strategySelection, 1),
+		reviewChan:   make(chan gate.CandidateReviewSelection, 1),
+		approveChan:  make(chan gate.ContextApprovalDecision, 1),
+		scaffoldChan: make(chan bool, 1),
+		chunkChan:    chunkChan,
 	}
 }
 
@@ -74,19 +75,26 @@ func (cm *ConnectionManager) GetChunkChannel() chan<- thinkspace.NodeChunk {
 }
 
 func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	data, err := facade.MarshalRequestTransition(targetThinkState, reasoning)
+	return cm.ConfirmScaffold(tools.ScaffoldApprovalRequest{
+		TargetThinkState: targetThinkState,
+		Reasoning:        reasoning,
+	})
+}
+
+func (cm *ConnectionManager) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	data, err := facade.MarshalRequestScaffold(req)
 	if err != nil {
-		cm.logger.ErrorContext(cm.ctx, "failed marshaling request transition", "error", err)
+		cm.logger.ErrorContext(cm.ctx, "failed marshaling request scaffold", "error", err)
 		return false
 	}
 	select {
-	case <-cm.transitionChan:
+	case <-cm.scaffoldChan:
 	default:
 	}
 	cm.SendBytes(data)
 
 	select {
-	case approved := <-cm.transitionChan:
+	case approved := <-cm.scaffoldChan:
 		return approved
 	case <-cm.ctx.Done():
 		return false
@@ -201,11 +209,11 @@ func (cm *ConnectionManager) PushContextApproval(decision gate.ContextApprovalDe
 	}
 }
 
-func (cm *ConnectionManager) PushTransitionDecision(approved bool) {
+func (cm *ConnectionManager) PushScaffoldDecision(approved bool) {
 	select {
-	case cm.transitionChan <- approved:
+	case cm.scaffoldChan <- approved:
 	case <-cm.ctx.Done():
 	default:
-		cm.logger.WarnContext(cm.ctx, "dropped unsolicited transition decision")
+		cm.logger.WarnContext(cm.ctx, "dropped unsolicited scaffold decision")
 	}
 }

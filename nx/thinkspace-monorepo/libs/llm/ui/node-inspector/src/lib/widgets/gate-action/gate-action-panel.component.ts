@@ -1,10 +1,11 @@
 import { Component, computed, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { CandidateReviewRequest } from '@org/llm-core-facade';
+import { PendingScaffoldRequest } from '@org/llm-state-chat';
 import {
   ChatReviewPromptComponent,
+  ChatScaffoldPromptComponent,
   ChatStrategyPromptComponent,
-  ChatTransitionPromptComponent,
   ReviewDecisionEvent,
   ReviewFileInspectEvent,
   StrategySelectionEvent,
@@ -12,7 +13,6 @@ import {
 import {
   FileInspectablePanel,
   NodeInspectorFileRequest,
-  PendingTransitionPrompt,
 } from '../../node-inspector.models';
 
 @Component({
@@ -22,7 +22,7 @@ import {
     CommonModule,
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
-    ChatTransitionPromptComponent,
+    ChatScaffoldPromptComponent,
   ],
   templateUrl: './gate-action-panel.component.html',
 })
@@ -31,18 +31,18 @@ export class GateActionPanelComponent implements FileInspectablePanel {
   public readonly canChallenge = input<boolean>(false);
   public readonly hasVerificationFailure = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
-  public readonly pendingTransition = input<PendingTransitionPrompt | null>(null);
+  public readonly pendingScaffold = input<PendingScaffoldRequest | null>(null);
 
   public readonly strategySelected = output<StrategySelectionEvent>();
   public readonly reviewDecided = output<ReviewDecisionEvent>();
-  public readonly transitionDecided = output<boolean>();
+  public readonly scaffoldDecided = output<boolean>();
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
 
   public hasActiveGate = computed<boolean>(
     () =>
       this.pendingStrategy() ||
       this.pendingReview() !== null ||
-      this.pendingTransition() !== null
+      this.pendingScaffold() !== null
   );
 
   public onRosterFileClicked(ev: ReviewFileInspectEvent): void {

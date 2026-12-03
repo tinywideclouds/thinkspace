@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"uuid"
+
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -178,10 +180,18 @@ func MarshalSyncHistory(
 
 	pbDigests := make(map[string]*pb.DigestMeta)
 	for _, d := range digests {
+		summarized := make([]string, 0, len(d.SummarizedEvents))
+		for _, id := range d.SummarizedEvents {
+			if id != uuid.Nil() {
+				summarized = append(summarized, id.String())
+			}
+		}
 		pbDigests[d.ID.String()] = &pb.DigestMeta{
-			Id:       d.ID.String(),
-			Summary:  d.Summary,
-			IsSticky: d.IsSticky,
+			Id:               d.ID.String(),
+			Summary:          d.Summary,
+			IsSticky:         d.IsSticky,
+			Tags:             append([]string(nil), d.Tags...),
+			SummarizedEvents: summarized,
 		}
 	}
 

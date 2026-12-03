@@ -13,8 +13,8 @@ import {
   buildPhaseGateDecisionEvent,
   buildPlanReviewDecisionEvent,
   buildReviewDecisionEvent,
+  buildScaffoldDecisionEvent,
   buildSelectStrategyEvent,
-  buildTransitionDecisionEvent,
   mapPreviewContext,
   mapRequestPhaseGate,
   mapRequestPlanReview,
@@ -53,7 +53,14 @@ export type AppEvent =
       prompt: string;
       candidates: CandidateReviewOption[];
     }
-  | { type: 'request_transition'; targetThinkState: string; reasoning: string }
+  | {
+      type: 'request_scaffold';
+      targetThinkState: string;
+      reasoning: string;
+      runtime?: string;
+      image?: string;
+      scaffoldDirectories?: string[];
+    }
   | { type: 'request_phase_gate'; gate: PhaseGateState }
   | { type: 'request_plan_review'; review: PlanReviewRequest }
   | { type: 'available_spaces'; spaces: SpaceInfo[] }
@@ -98,12 +105,24 @@ export class LlmFacade {
           ...mapRequestReview(protocolBufferEvent.payload.value),
         };
 
-      case 'requestTransition':
-        return {
-          type: 'request_transition',
-          targetThinkState: protocolBufferEvent.payload.value.targetThinkState,
-          reasoning: protocolBufferEvent.payload.value.reasoning,
+      case 'requestScaffold': {
+        const val = protocolBufferEvent.payload.value;
+        const event: Extract<AppEvent, { type: 'request_scaffold' }> = {
+          type: 'request_scaffold',
+          targetThinkState: val.targetThinkState,
+          reasoning: val.reasoning,
         };
+        if (val.runtime) {
+          event.runtime = val.runtime;
+        }
+        if (val.image) {
+          event.image = val.image;
+        }
+        if (val.scaffoldDirectories && val.scaffoldDirectories.length > 0) {
+          event.scaffoldDirectories = [...val.scaffoldDirectories];
+        }
+        return event;
+      }
 
       case 'requestPhaseGate':
         return {
@@ -213,8 +232,8 @@ export class LlmFacade {
     return buildLoadSubGraphEvent(spaceId, chatId, graphId);
   }
 
-  static createTransitionDecision(approved: boolean): WSEvent {
-    return buildTransitionDecisionEvent(approved);
+  static createScaffoldDecision(approved: boolean): WSEvent {
+    return buildScaffoldDecisionEvent(approved);
   }
 
   static createPhaseGateDecision(action: PhaseGateAction, guidance = ''): WSEvent {

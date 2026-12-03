@@ -1,11 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LinearFeedComponent } from './linear-feed.component';
-import { TimelineFacade, Turn } from '../timeline.facade';
+import { DigestChapterView, TimelineFacade, Turn } from '../timeline.facade';
 import {
   ChatConnectionService,
   ChatItem,
   FlowState,
   FlowExecutionChatItem,
+  PendingScaffoldRequest,
 } from '@org/llm-state-chat';
 import {
   CandidateReviewRequest,
@@ -28,6 +29,7 @@ interface MockTimelineFacade {
   selectedTag: WritableSignal<string | null>;
   selectedTurnIds: WritableSignal<Set<string>>;
   activeTagFilters: WritableSignal<Set<string>>;
+  visibleDigestChapters: WritableSignal<DigestChapterView[]>;
   visibleFeed: WritableSignal<Turn[]>;
   flowStates: WritableSignal<Map<string, FlowState>>;
   isLoadingHistory: WritableSignal<boolean>;
@@ -49,7 +51,7 @@ interface MockTimelineFacade {
   pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: WritableSignal<string | null>;
-  pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
+  pendingScaffold: WritableSignal<PendingScaffoldRequest | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
@@ -60,6 +62,7 @@ interface MockTimelineFacade {
   isItemCollapsed: Mock<(item: ChatItem) => boolean>;
   setHoveredTag: Mock<(tag: string | null) => void>;
   toggleSelectedTag: Mock<(tag: string) => void>;
+  toggleTagFilter: Mock<(tag: string) => void>;
   toggleTurnSelection: Mock<(id: string) => void>;
   inspectFlow: Mock<(flowId: string) => void>;
   viewGraph: Mock<(flowId: string) => void>;
@@ -71,12 +74,14 @@ interface MockTimelineFacade {
 interface MockConnectionService {
   submitPrompt: Mock<(text: string) => void>;
   loadHistoryPage: Mock<() => void>;
+  toggleDigestChapter: Mock<(digestId: string) => Promise<ChatItem[]>>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   selectStrategy: Mock<(decision: unknown) => void>;
   submitEpicFinalResolution: Mock<(action: EpicFinalAction) => void>;
   submitReview: Mock<
     (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
   >;
+  submitScaffoldDecision: Mock<(approved: boolean) => void>;
   submitPhaseGateDecision: Mock<(decision: { action: PhaseGateAction; guidance?: string }) => void>;
   setPhaseGatePaused: Mock<(paused: boolean) => void>;
 }
@@ -96,6 +101,7 @@ describe('LinearFeedComponent', () => {
       selectedTag: signal<string | null>(null),
       selectedTurnIds: signal(new Set<string>()),
       activeTagFilters: signal(new Set<string>()),
+      visibleDigestChapters: signal([]),
       visibleFeed: signal([
         {
           id: 'turn-1',
@@ -130,7 +136,7 @@ describe('LinearFeedComponent', () => {
       pendingStrategyCanChallenge: signal(false),
       pendingReview: signal(null),
       pendingReviewBranch: signal(null),
-      pendingTransition: signal(null),
+      pendingScaffold: signal(null),
       pendingPhaseGate: signal(null),
       pendingPlanReview: signal(null),
       pendingEpicFinalResolution: signal(null),
@@ -141,6 +147,7 @@ describe('LinearFeedComponent', () => {
       isItemCollapsed: vi.fn(() => false),
       setHoveredTag: vi.fn(),
       toggleSelectedTag: vi.fn(),
+      toggleTagFilter: vi.fn(),
       toggleTurnSelection: vi.fn(),
       inspectFlow: vi.fn(),
       viewGraph: vi.fn(),
@@ -152,10 +159,12 @@ describe('LinearFeedComponent', () => {
     mockConnection = {
       submitPrompt: vi.fn(),
       loadHistoryPage: vi.fn(),
+      toggleDigestChapter: vi.fn().mockResolvedValue([]),
       submitContextApproval: vi.fn(),
       selectStrategy: vi.fn(),
       submitEpicFinalResolution: vi.fn(),
       submitReview: vi.fn(),
+      submitScaffoldDecision: vi.fn(),
       submitPhaseGateDecision: vi.fn(),
       setPhaseGatePaused: vi.fn(),
     };
@@ -177,6 +186,61 @@ describe('LinearFeedComponent', () => {
 
   it('should create the component', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('renders collapsible Digest TOC chapters and triggers lazy turn hydration on toggle', async () => {
+    mockFacade.visibleDigestChapters.set([
+      {
+        digest: {
+          id: 'd-hittites',
+          summary: 'Explored Hittite tablet archives outside Hattusa.',
+          isSticky: false,
+          tags: ['hittites', 'archives'],
+          summarizedEvents: ['ev-1', 'ev-2'],
+        },
+        chapterNumber: 1,
+        expanded: false,
+        loading: false,
+        turns: [],
+      },
+    ]);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const chapterEl = fixture.nativeElement.querySelector('llm-chat-digest-chapter') as HTMLElement;
+    expect(chapterEl).toBeTruthy();
+    expect(chapterEl.textContent).toContain('Chapter 1');
+    expect(chapterEl.textContent).toContain('Explored Hittite tablet archives');
+
+    const buttons = Array.from(chapterEl.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons[0].click();
+    expect(mockConnection.toggleDigestChapter).toHaveBeenCalledWith('d-hittites');
+
+    const tagBtn = buttons.find((b) => b.textContent?.includes('#archives'));
+    tagBtn?.click();
+    expect(mockFacade.toggleTagFilter).toHaveBeenCalledWith('archives');
+  });
+
+  it('renders ChatScaffoldPromptComponent when pendingScaffold is active and forwards submitScaffoldDecision', async () => {
+    mockFacade.pendingScaffold.set({
+      targetThinkState: 'golang',
+      reasoning: 'Initialize Go module',
+      runtime: 'container',
+      image: 'thinkspace/golang-plugin:latest',
+      scaffoldDirectories: ['src'],
+    });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const promptEl = fixture.nativeElement.querySelector('llm-chat-scaffold-prompt') as HTMLElement;
+    expect(promptEl).toBeTruthy();
+    expect(promptEl.textContent).toContain('thinkspace/golang-plugin:latest');
+
+    const buttons = Array.from(promptEl.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons.find((b) => b.textContent?.includes('Approve'))?.click();
+    expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith(true);
   });
 
   it('should bind --llm-font-scale on the feed wrapper and wire the settings menu to facade font actions', () => {

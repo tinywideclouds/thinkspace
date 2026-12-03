@@ -8,6 +8,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -159,6 +160,13 @@ func (p *PolicyGatekeeper) ConfirmTransition(targetThinkState string, reasoning 
 		return false
 	}
 	return p.next.ConfirmTransition(targetThinkState, reasoning)
+}
+
+func (p *PolicyGatekeeper) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	if p.next == nil {
+		return false
+	}
+	return tools.ConfirmThinkStateScaffold(p.next, req)
 }
 
 func (p *PolicyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {

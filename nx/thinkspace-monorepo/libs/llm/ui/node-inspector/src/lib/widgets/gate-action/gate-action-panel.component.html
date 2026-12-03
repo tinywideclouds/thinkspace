@@ -9,12 +9,11 @@
       </span>
     </div>
 
-    @if (pendingTransition(); as trans) {
-      <llm-chat-transition-prompt
-        [targetDomain]="trans.targetThinkState"
-        [reasoning]="trans.reasoning"
-        (transitionDecided)="transitionDecided.emit($event)">
-      </llm-chat-transition-prompt>
+    @if (pendingScaffold(); as scaffoldReq) {
+      <llm-chat-scaffold-prompt
+        [request]="scaffoldReq"
+        (scaffoldDecided)="scaffoldDecided.emit($event)">
+      </llm-chat-scaffold-prompt>
     }
 
     @if (pendingStrategy()) {

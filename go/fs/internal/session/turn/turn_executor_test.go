@@ -265,7 +265,7 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	client.responses = []llm.StreamChunk{
 		{
 			ToolCalls: []llm.ToolCall{{
-				Name: "transition_workspace",
+				Name: "scaffold_thinkstate",
 				Args: map[string]any{
 					"target_think_state": "concept",
 					"reasoning":          "Time to plan",
@@ -275,7 +275,7 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	}
 
 	registry := tools.NewRegistry()
-	registry.Register(tools.NewTransitionThinkStateTool([]string{"concept"}))
+	registry.Register(tools.NewScaffoldThinkStateTool([]string{"concept"}))
 
 	ui := &teTestUI{}
 	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)

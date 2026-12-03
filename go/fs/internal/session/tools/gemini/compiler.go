@@ -16,8 +16,8 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 
 	var declarations []*genai.FunctionDeclaration
 
-	if transition, ok := registry.GetTransitionThinkState(); ok && transition != nil {
-		declarations = append(declarations, CompileTransitionThinkState(transition))
+	if scaffold, ok := registry.GetScaffoldThinkState(); ok && scaffold != nil {
+		declarations = append(declarations, CompileScaffoldThinkState(scaffold))
 	}
 	if escalate, ok := registry.GetEscalateToArchitect(); ok && escalate != nil {
 		declarations = append(declarations, CompileEscalateToArchitect(escalate, config))
@@ -55,17 +55,17 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 }
 
 func CompileCoreTools(
-	transition *tools.TransitionThinkStateTool,
+	scaffold *tools.ScaffoldThinkStateTool,
 	propose *tools.ProposeChangeTool,
 	query *tools.QueryLensTool,
 	digest *tools.CreateDigestTool,
 	config thinkstate.Config,
 ) []*genai.Tool {
-	return CompileCoreToolsWithEpic(transition, propose, nil, query, digest, config)
+	return CompileCoreToolsWithEpic(scaffold, propose, nil, query, digest, config)
 }
 
 func CompileCoreToolsWithEpic(
-	transition *tools.TransitionThinkStateTool,
+	scaffold *tools.ScaffoldThinkStateTool,
 	propose *tools.ProposeChangeTool,
 	proposeEpic *tools.ProposeEpicTool,
 	query *tools.QueryLensTool,
@@ -73,8 +73,8 @@ func CompileCoreToolsWithEpic(
 	config thinkstate.Config,
 ) []*genai.Tool {
 	reg := tools.NewRegistry()
-	if transition != nil {
-		reg.Register(transition)
+	if scaffold != nil {
+		reg.Register(scaffold)
 	}
 	if propose != nil {
 		reg.Register(propose)

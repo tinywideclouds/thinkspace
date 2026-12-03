@@ -6,6 +6,7 @@ import {
   ChatConnectionService,
   FlowStore,
   CognitiveStore,
+  PendingScaffoldRequest,
   ThinkspaceStateService,
   FlowState,
   LogItem,
@@ -36,7 +37,10 @@ import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
 import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
-import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
+import {
+  EpicGraphManagerComponent,
+  EpicPlanDecisionEvent,
+} from '@org/llm-ui-epic-graph';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 
 @Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
@@ -117,7 +121,7 @@ interface MockFlowStore {
 interface MockCognitiveStore {
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
   pendingContextReview: WritableSignal<PreviewContext | null>;
-  pendingTransition: WritableSignal<{ targetDomain: string; reasoning: string } | null>;
+  pendingScaffold: WritableSignal<PendingScaffoldRequest | null>;
   pendingStrategy: WritableSignal<boolean>;
   pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReviewBranch: WritableSignal<string | null>;
@@ -196,7 +200,7 @@ describe('ChatContainerComponent', () => {
     mockCognitive = {
       activeWorkbench: signal<FileContextMetaData[]>([]),
       pendingContextReview: signal<PreviewContext | null>(null),
-      pendingTransition: signal<{ targetDomain: string; reasoning: string } | null>(null),
+      pendingScaffold: signal<PendingScaffoldRequest | null>(null),
       pendingStrategy: signal(false),
       pendingStrategyCanChallenge: signal(false),
       pendingReviewBranch: signal<string | null>(null),

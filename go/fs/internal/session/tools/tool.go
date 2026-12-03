@@ -21,9 +21,45 @@ func (n ToolName) String() string {
 	return string(n)
 }
 
-// TransitionGate approves or rejects a ThinkState transition requested by a tool.
+// ThinkStateProvisionSpec summarizes the infrastructure footprint of a ThinkState
+// so approval gates can warn users before scaffolding directories or starting containers.
+type ThinkStateProvisionSpec struct {
+	Runtime             string
+	Image               string
+	ScaffoldDirectories []string
+}
+
+// ScaffoldApprovalRequest carries the target ThinkState, rationale, and concrete side effects
+// for human-in-the-loop provisioning confirmation.
+type ScaffoldApprovalRequest struct {
+	TargetThinkState    string
+	Reasoning           string
+	Runtime             string
+	Image               string
+	ScaffoldDirectories []string
+}
+
+// TransitionGate is the base yes/no approval contract implemented by UI/CLI gatekeepers.
 type TransitionGate interface {
 	ConfirmTransition(targetThinkState string, reasoning string) bool
+}
+
+// ProvisioningGate is optionally implemented by transports (ChatBroker, ConnectionManager, PolicyGatekeeper)
+// to present rich runtime/container/directory details in the approval modal.
+type ProvisioningGate interface {
+	ConfirmScaffold(req ScaffoldApprovalRequest) bool
+}
+
+// ConfirmThinkStateScaffold routes req through ProvisioningGate when supported,
+// falling back to TransitionGate.ConfirmTransition.
+func ConfirmThinkStateScaffold(gate TransitionGate, req ScaffoldApprovalRequest) bool {
+	if gate == nil {
+		return false
+	}
+	if pg, ok := gate.(ProvisioningGate); ok {
+		return pg.ConfirmScaffold(req)
+	}
+	return gate.ConfirmTransition(req.TargetThinkState, req.Reasoning)
 }
 
 type Workspace interface {

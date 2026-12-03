@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -365,11 +366,23 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	if spec.AllowTools {
 		allConfigs := effectiveRegistry.GetAllThinkStates()
 		validStates := make([]string, 0, len(allConfigs))
-		for k := range allConfigs {
+		scaffoldStates := make([]string, 0, len(allConfigs))
+		provisionSpecs := make(map[string]tools.ThinkStateProvisionSpec, len(allConfigs))
+
+		for k, cfg := range allConfigs {
 			validStates = append(validStates, k)
+			if k == "intake" {
+				continue
+			}
+			scaffoldStates = append(scaffoldStates, k)
+			provisionSpecs[k] = tools.ThinkStateProvisionSpec{
+				Runtime:             string(cfg.EffectiveRuntime()),
+				Image:               cfg.Plugin.Image,
+				ScaffoldDirectories: slices.Clone(cfg.ScaffoldDirectories),
+			}
 		}
 		sort.Strings(validStates)
-		toolRegistry.Register(tools.NewTransitionThinkStateTool(validStates))
+		sort.Strings(scaffoldStates)
 
 		if tsCfg.EffectiveInspectWorkspaceTools(role).Description != "" && s.workspaceService != nil && s.bundleAssembler != nil && s.turnExecutor != nil {
 			scout := &workspaceScout{
@@ -394,8 +407,13 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 
 		if role == "chat" {
+			// Chat never receives scaffold_thinkstate or propose_* tools so casual conversation
+			// cannot trigger filesystem scaffolding or Docker image pulls.
 			toolRegistry.Register(tools.NewEscalateToArchitectTool())
 		} else {
+			if len(scaffoldStates) > 0 {
+				toolRegistry.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, provisionSpecs))
+			}
 			if tsCfg.Roles.Manager.Tools.ProposeChange.Description != "" {
 				toolRegistry.Register(tools.NewProposeChangeToolWithStates(validStates))
 			}

@@ -19,7 +19,9 @@ describe('CognitiveStore', () => {
     activeSpaceId: ReturnType<typeof signal<string | null>>;
     activeChatId: ReturnType<typeof signal<string | null>>;
     supportsChallenge: ReturnType<typeof signal<boolean>>;
-    defaultChallengeRetention: ReturnType<typeof signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>>;
+    defaultChallengeRetention: ReturnType<
+      typeof signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>
+    >;
     spaceSettings: ReturnType<typeof signal<typeof DEFAULT_SPACE_SETTINGS>>;
   };
 
@@ -28,7 +30,9 @@ describe('CognitiveStore', () => {
       activeSpaceId: signal<string | null>('golang'),
       activeChatId: signal<string | null>('chat-1'),
       supportsChallenge: signal<boolean>(true),
-      defaultChallengeRetention: signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>('keep_on_fix'),
+      defaultChallengeRetention: signal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>(
+        'keep_on_fix'
+      ),
       spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
     };
 
@@ -58,17 +62,47 @@ describe('CognitiveStore', () => {
   it('should initialize with default empty state', () => {
     expect(store.activeFocus()).toBeNull();
     expect(store.activeDigests()).toEqual({});
+    expect(store.digestChapters()).toEqual([]);
     expect(store.activeWorkbench()).toEqual([]);
     expect(store.pendingContextReview()).toBeNull();
     expect(store.pendingStrategy()).toBe(false);
     expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
-    expect(store.pendingTransition()).toBeNull();
+    expect(store.pendingScaffold()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
     expect(store.pendingEpicFinalResolution()).toBeNull();
     expect(store.activeFlowStagePlan()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
+  });
+
+  it('should sort digestChapters chronologically, map summarizedEvents, and toggle chapter expansion', () => {
+    store.activeDigests.set({
+      '01a2-second': {
+        id: '01a2-second',
+        summary: 'Chapter 2: Literature',
+        isSticky: false,
+        tags: ['hittites', 'literature'],
+        summarizedEvents: ['ev-3', 'ev-4'],
+      },
+      '01a1-first': {
+        id: '01a1-first',
+        summary: 'Chapter 1: Intro & Archives',
+        isSticky: false,
+        tags: ['hittites', 'archives'],
+        summarizedEvents: ['ev-1', 'ev-2'],
+      },
+    });
+
+    expect(store.digestChapters().map((d) => d.id)).toEqual(['01a1-first', '01a2-second']);
+    expect(store.summarizedEventToDigestMap().get('ev-1')).toBe('01a1-first');
+    expect(store.summarizedEventToDigestMap().get('ev-4')).toBe('01a2-second');
+
+    expect(store.isDigestExpanded('01a1-first')).toBe(false);
+    expect(store.toggleDigestChapter('01a1-first')).toBe(true);
+    expect(store.isDigestExpanded('01a1-first')).toBe(true);
+    expect(store.toggleDigestChapter('01a1-first')).toBe(false);
+    expect(store.isDigestExpanded('01a1-first')).toBe(false);
   });
 
   it('should update FlowStagePlanConfig and per-branch instructions and clear them on resetTurn()', () => {
@@ -97,7 +131,13 @@ describe('CognitiveStore', () => {
       prompt: 'Select candidate',
       candidates: [],
     });
-    store.pendingTransition.set({ targetThinkState: 'concept', reasoning: 'test' });
+    store.pendingScaffold.set({
+      targetThinkState: 'golang',
+      reasoning: 'Initialize Go module',
+      runtime: 'container',
+      image: 'thinkspace/golang-plugin:latest',
+      scaffoldDirectories: ['src'],
+    });
     store.pendingPhaseGate.set({
       phaseIndex: 1,
       totalPackages: 3,
@@ -131,7 +171,7 @@ describe('CognitiveStore', () => {
     expect(store.pendingStrategy()).toBe(false);
     expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
-    expect(store.pendingTransition()).toBeNull();
+    expect(store.pendingScaffold()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
     expect(store.pendingEpicFinalResolution()).toBeNull();
@@ -141,7 +181,16 @@ describe('CognitiveStore', () => {
 
   it('should clear all session state on clearSession()', () => {
     store.activeFocus.set({ primaryFocus: ['auth'] } as AttentionFocus);
-    store.activeDigests.set({ 'digest-1': {} as DigestMeta });
+    store.activeDigests.set({
+      'digest-1': {
+        id: 'digest-1',
+        summary: 'Summary',
+        isSticky: false,
+        tags: ['auth'],
+        summarizedEvents: ['ev-1'],
+      },
+    });
+    store.toggleDigestChapter('digest-1');
     store.activeWorkbench.set([{ path: 'src/main.go' } as FileContextMetaData]);
     store.pendingStrategy.set(true);
 
@@ -149,6 +198,7 @@ describe('CognitiveStore', () => {
 
     expect(store.activeFocus()).toBeNull();
     expect(store.activeDigests()).toEqual({});
+    expect(store.expandedDigestIds().size).toBe(0);
     expect(store.activeWorkbench()).toEqual([]);
     expect(store.pendingStrategy()).toBe(false);
   });

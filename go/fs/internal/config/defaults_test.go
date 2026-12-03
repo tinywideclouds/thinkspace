@@ -70,12 +70,16 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 	}
 
 	intakeCfg, _ := registry.GetConfig("intake")
-	if intakeCfg.HasChatRole() {
-		t.Errorf("expected intake not to define a separate chat role")
+	if !intakeCfg.HasChatRole() {
+		t.Errorf("expected intake to define a dedicated chat role")
+	}
+	intakeChat := intakeCfg.RoleModelSpec("chat")
+	if intakeChat.Name != "gemini-4-neon" || intakeChat.Thinking != "low" {
+		t.Errorf("expected intake chat intention 'simple_chat' to resolve to gemini-4-neon (low), got %+v", intakeChat)
 	}
 	intakeMgr := intakeCfg.RoleModelSpec("manager")
-	if intakeMgr.Family != "gemini" || intakeMgr.Name != "gemini-4-neon" || intakeMgr.Thinking != "low" {
-		t.Errorf("expected intake manager intention 'simple_chat' to resolve to gemini-4-neon (low), got %+v", intakeMgr)
+	if intakeMgr.Name != "gemini-4-carbon" || intakeMgr.Thinking != "high" {
+		t.Errorf("expected intake manager intention 'architect' to resolve to gemini-4-carbon (high), got %+v", intakeMgr)
 	}
 
 	for _, splitState := range []string{"golang", "concept"} {

@@ -19,9 +19,10 @@ import { SkeletonBlockComponent } from '../blocks/skeleton-block.component';
 import { TurnGroupComponent } from './turn-group.component';
 import { ActionBarComponent } from '../action-bar.component';
 import {
+  ChatDigestChapterComponent,
   ChatStrategyPromptComponent,
   ChatReviewPromptComponent,
-  ChatTransitionPromptComponent,
+  ChatScaffoldPromptComponent,
   ChatPhaseGatePromptComponent,
 } from '@org/llm-ui-core';
 
@@ -44,9 +45,10 @@ function resolveTailItemId(turns: Turn[]): string | null {
     SkeletonBlockComponent,
     TurnGroupComponent,
     ActionBarComponent,
+    ChatDigestChapterComponent,
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
-    ChatTransitionPromptComponent,
+    ChatScaffoldPromptComponent,
     ChatPhaseGatePromptComponent,
     TimelineSettingsMenuComponent,
   ],
@@ -124,6 +126,12 @@ export class LinearFeedComponent {
         this.lastSeenTailItemId = tailId;
       }
     });
+  }
+
+  public onToggleDigestChapter(digestId: string): void {
+    this.activeAnchorTurnId = null;
+    this.viewport()?.scrollState.set('manual');
+    void this.connection.toggleDigestChapter(digestId);
   }
 
   public onContentGrowth(): void {

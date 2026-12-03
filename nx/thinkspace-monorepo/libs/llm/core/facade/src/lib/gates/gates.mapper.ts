@@ -170,9 +170,9 @@ export function buildReviewDecisionEvent(
   });
 }
 
-export function buildTransitionDecisionEvent(approved: boolean): WSEvent {
+export function buildScaffoldDecisionEvent(approved: boolean): WSEvent {
   return create(WSEventSchema, {
-    payload: { case: 'transitionDecision', value: { approved } },
+    payload: { case: 'scaffoldDecision', value: { approved } },
   });
 }
 

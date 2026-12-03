@@ -11,6 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -38,7 +39,7 @@ type ChatBroker struct {
 	strategyChan   chan strategySelection
 	reviewChan     chan gate.CandidateReviewSelection
 	approveChan    chan gate.ContextApprovalDecision
-	transitionChan chan bool
+	scaffoldChan   chan bool
 	phaseGateChan  chan flows.PhaseGateDecision
 	planReviewChan chan facade.PlanReviewDecision
 }
@@ -56,7 +57,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		strategyChan:   make(chan strategySelection, 1),
 		reviewChan:     make(chan gate.CandidateReviewSelection, 1),
 		approveChan:    make(chan gate.ContextApprovalDecision, 1),
-		transitionChan: make(chan bool, 1),
+		scaffoldChan:   make(chan bool, 1),
 		phaseGateChan:  make(chan flows.PhaseGateDecision, 1),
 		planReviewChan: make(chan facade.PlanReviewDecision, 1),
 	}
@@ -220,20 +221,27 @@ func (b *ChatBroker) StreamGraphEvent(address *thinkgraph.ChatAddress, node thin
 }
 
 func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	data, err := facade.MarshalRequestTransition(targetThinkState, reasoning)
+	return b.ConfirmScaffold(tools.ScaffoldApprovalRequest{
+		TargetThinkState: targetThinkState,
+		Reasoning:        reasoning,
+	})
+}
+
+func (b *ChatBroker) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	data, err := facade.MarshalRequestScaffold(req)
 	if err != nil {
-		b.logger.ErrorContext(b.ctx, "failed marshaling request transition", "error", err)
+		b.logger.ErrorContext(b.ctx, "failed marshaling request scaffold", "error", err)
 		return false
 	}
 	select {
-	case <-b.transitionChan:
+	case <-b.scaffoldChan:
 	default:
 	}
 	b.setPendingAndSend(data)
 	defer b.clearPending()
 
 	select {
-	case approved := <-b.transitionChan:
+	case approved := <-b.scaffoldChan:
 		return approved
 	case <-b.ctx.Done():
 		return false
@@ -560,11 +568,11 @@ func (b *ChatBroker) PushContextApproval(decision gate.ContextApprovalDecision) 
 	}
 }
 
-func (b *ChatBroker) PushTransitionDecision(approved bool) {
+func (b *ChatBroker) PushScaffoldDecision(approved bool) {
 	select {
-	case b.transitionChan <- approved:
+	case b.scaffoldChan <- approved:
 	case <-b.ctx.Done():
 	default:
-		b.logger.WarnContext(b.ctx, "dropped unsolicited transition decision")
+		b.logger.WarnContext(b.ctx, "dropped unsolicited scaffold decision")
 	}
 }

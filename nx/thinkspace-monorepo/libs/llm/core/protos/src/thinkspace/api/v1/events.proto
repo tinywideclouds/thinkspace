@@ -177,6 +177,8 @@ message DigestMeta {
   string id = 1;
   string summary = 2;
   bool is_sticky = 3;
+  repeated string tags = 4;
+  repeated string summarized_events = 5;
 }
 
 message AttentionFocus {
@@ -295,9 +297,12 @@ message RequestReview {
   repeated CandidateReviewOption candidates = 3;
 }
 
-message RequestTransition {
+message RequestScaffold {
   string target_think_state = 1;
   string reasoning = 2;
+  string runtime = 3;
+  string image = 4;
+  repeated string scaffold_directories = 5;
 }
 
 message RequestPhaseGate {
@@ -435,7 +440,7 @@ message ApproveContext {
   map<string, string> branch_instructions = 4;
 }
 
-message TransitionDecision {
+message ScaffoldDecision {
   bool approved = 1;
 }
 
@@ -519,7 +524,7 @@ message WSEvent {
 
     RequestStrategy request_strategy = 8;
     RequestReview request_review = 9;
-    RequestTransition request_transition = 20;
+    RequestScaffold request_scaffold = 20;
     RequestPhaseGate request_phase_gate = 29;
     RequestPlanReview request_plan_review = 32;
 
@@ -534,7 +539,7 @@ message WSEvent {
     SelectStrategy select_strategy = 12;
     ReviewDecision review_decision = 13;
     ApproveContext approve_context = 17;
-    TransitionDecision transition_decision = 21;
+    ScaffoldDecision scaffold_decision = 21;
     PhaseGateDecision phase_gate_decision = 30;
     PausePhaseGate pause_phase_gate = 31;
     PlanReviewDecision plan_review_decision = 33;

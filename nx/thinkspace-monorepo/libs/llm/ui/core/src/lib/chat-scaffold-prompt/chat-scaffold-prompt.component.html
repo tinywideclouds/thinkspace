@@ -1,0 +1,77 @@
+<div class="my-4 p-4 rounded-xl border-2 border-amber-300 bg-amber-50/90 shadow-sm flex flex-col gap-3 font-sans">
+  <div class="flex items-center justify-between gap-2 flex-wrap">
+    <div class="flex items-center gap-2 flex-wrap">
+      <strong class="text-xs font-bold uppercase tracking-wider text-amber-950">
+        🏗️ Environment Scaffolding Requested
+      </strong>
+      <code class="px-2 py-0.5 text-xs font-mono font-bold rounded bg-white text-amber-900 border border-amber-300">
+        {{ request().targetThinkState }}
+      </code>
+    </div>
+
+    @if (isContainerRuntime()) {
+      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-indigo-100 text-indigo-900 border border-indigo-300">
+        🐳 Container Runtime
+      </span>
+    } @else if (request().runtime) {
+      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-white text-gray-700 border border-gray-300">
+        💻 {{ request().runtime }} Runtime
+      </span>
+    }
+  </div>
+
+  <p class="m-0 text-xs text-amber-950 leading-relaxed">
+    The Workspace Manager wants to initialize the
+    <strong class="font-semibold">{{ request().targetThinkState }}</strong>
+    environment in this space.
+  </p>
+
+  @if (request().reasoning) {
+    <div class="px-3 py-2 rounded-md bg-white/80 border border-amber-200 text-xs text-gray-800 italic">
+      "{{ request().reasoning }}"
+    </div>
+  }
+
+  @if (hasInfrastructureDetails()) {
+    <div class="p-2.5 rounded-md bg-white border border-amber-200 flex flex-col gap-1.5 text-xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+        Provisioning Side Effects
+      </span>
+
+      @if (request().image) {
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-semibold text-gray-700">Docker Image:</span>
+          <code class="px-1.5 py-0.5 text-[11px] font-mono rounded bg-slate-100 text-slate-800 border border-slate-200">
+            {{ request().image }}
+          </code>
+        </div>
+      }
+
+      @if (directories().length > 0) {
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-semibold text-gray-700">Scaffold Paths:</span>
+          @for (dir of directories(); track dir) {
+            <code class="px-1.5 py-0.5 text-[11px] font-mono rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+              {{ dir }}/
+            </code>
+          }
+        </div>
+      }
+    </div>
+  }
+
+  <div class="flex items-center gap-2 pt-1 flex-wrap">
+    <button
+      type="button"
+      (click)="decide(true)"
+      class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer transition-colors shadow-2xs">
+      Approve &amp; Scaffold
+    </button>
+    <button
+      type="button"
+      (click)="decide(false)"
+      class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-300 cursor-pointer transition-colors">
+      Deny (Keep Chat-Only)
+    </button>
+  </div>
+</div>

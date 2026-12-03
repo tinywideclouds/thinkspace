@@ -1,10 +1,12 @@
 import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ChatConnectionService } from './chat-connection.service';
 import { TransportService } from '@org/llm-core-transport';
 import { GraphStore } from './graph.store';
 import { TimelineStore } from './timeline.store';
 import { FlowStore } from './flow.store';
-import { CognitiveStore } from './cognitive.store';
+import { CognitiveStore, PendingScaffoldRequest } from './cognitive.store';
 import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
 import { UiSettingsService } from './ui-settings.service';
 import { Subject } from 'rxjs';
@@ -71,7 +73,7 @@ interface MockCognitiveStore {
   pendingStrategyCanChallenge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: Signal<string | null>;
-  pendingTransition: WritableSignal<{ targetThinkState: string; reasoning: string } | null>;
+  pendingScaffold: WritableSignal<PendingScaffoldRequest | null>;
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
@@ -80,6 +82,8 @@ interface MockCognitiveStore {
   setFlowStagePlan: Mock<(plan: FlowStagePlanConfig | null) => void>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
+  loadingDigestIds: WritableSignal<Set<string>>;
+  toggleDigestChapter: Mock<(digestId: string) => boolean>;
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
   autoApproveContext: WritableSignal<boolean>;
 }
@@ -92,6 +96,7 @@ describe('ChatConnectionService', () => {
   let flowMock: MockFlowStore;
   let cognitiveMock: MockCognitiveStore;
   let graphStore: GraphStore;
+  let httpMock: HttpTestingController;
   let wsSubject: Subject<unknown>;
 
   beforeEach(() => {
@@ -150,7 +155,7 @@ describe('ChatConnectionService', () => {
       pendingStrategyCanChallenge: signal(false),
       pendingReview: pendingReviewSig,
       pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
-      pendingTransition: signal(null),
+      pendingScaffold: signal(null),
       pendingPhaseGate: signal(null),
       pendingPlanReview: signal(null),
       pendingEpicFinalResolution: signal(null),
@@ -159,6 +164,8 @@ describe('ChatConnectionService', () => {
       setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) => activeStagePlanSig.set(plan)),
       activeFocus: signal(null),
       activeDigests: signal({}),
+      loadingDigestIds: signal(new Set()),
+      toggleDigestChapter: vi.fn(() => true),
       activeWorkbench: signal([]),
       autoApproveContext: signal(false),
     };
@@ -193,6 +200,9 @@ describe('ChatConnectionService', () => {
       (branch: string, accepted: boolean, reason?: string) =>
         ({ kind: 'review_decision', branch, accepted, reason: reason || '' }) as never
     );
+    vi.spyOn(LlmFacade, 'createScaffoldDecision').mockImplementation(
+      (approved: boolean) => ({ kind: 'scaffold_decision', approved }) as never
+    );
     vi.spyOn(LlmFacade, 'createSubmitPrompt').mockImplementation(
       (text, spaceId, chatId, options) =>
         ({ kind: 'submit_prompt', text, spaceId, chatId, options }) as never
@@ -213,6 +223,8 @@ describe('ChatConnectionService', () => {
       providers: [
         ChatConnectionService,
         GraphStore,
+        provideHttpClient(),
+        provideHttpClientTesting(),
         { provide: TransportService, useValue: transportMock },
         { provide: TimelineStore, useValue: timelineMock },
         { provide: ThinkspaceStateService, useValue: workspaceMock },
@@ -224,9 +236,11 @@ describe('ChatConnectionService', () => {
 
     service = TestBed.inject(ChatConnectionService);
     graphStore = TestBed.inject(GraphStore);
+    httpMock = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => {
+    httpMock.verify();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -456,7 +470,15 @@ describe('ChatConnectionService', () => {
   it('should route initial sync_history into GraphStore resetProjection and update digests/focus', () => {
     const spyUpsert = vi.spyOn(graphStore, 'upsert');
     const spyReset = vi.spyOn(graphStore, 'resetProjection');
-    cognitiveMock.activeDigests.set({ 'stale-1': { id: 'stale-1', summary: 'Old', isSticky: true } });
+    cognitiveMock.activeDigests.set({
+      'stale-1': {
+        id: 'stale-1',
+        summary: 'Old',
+        isSticky: true,
+        tags: [],
+        summarizedEvents: [],
+      },
+    });
 
     service.connect('ws://localhost:8080/ws');
 
@@ -500,7 +522,13 @@ describe('ChatConnectionService', () => {
       dormantLenses: [],
     };
     const initialDigests: Record<string, DigestMeta> = {
-      'd-1': { id: 'd-1', summary: 'Routing digest', isSticky: true },
+      'd-1': {
+        id: 'd-1',
+        summary: 'Routing digest',
+        isSticky: true,
+        tags: ['routing'],
+        summarizedEvents: ['node-0'],
+      },
     };
 
     wsSubject.next({
@@ -566,6 +594,46 @@ describe('ChatConnectionService', () => {
     expect(cognitiveMock.activeDigests()).toEqual(initialDigests);
   });
 
+  it('should lazily fetch missing raw chat events when expanding a Digest TOC chapter', async () => {
+    cognitiveMock.activeDigests.set({
+      'd-hittites': {
+        id: 'd-hittites',
+        summary: 'Hittite Archives Chapter',
+        isSticky: false,
+        tags: ['hittites', 'archives'],
+        summarizedEvents: ['ev-prompt-1', 'ev-model-1'],
+      },
+    });
+
+    const togglePromise = service.toggleDigestChapter('d-hittites');
+
+    const req = httpMock.expectOne(
+      (r) =>
+        r.url === '/api/spaces/space-1/chats/chat-1/events' &&
+        r.params.get('ids') === 'ev-prompt-1,ev-model-1'
+    );
+    expect(req.request.method).toBe('GET');
+    req.flush([
+      {
+        id: 'ev-prompt-1',
+        type: 'prompt',
+        timestamp: '2026-10-23T12:00:00Z',
+        content: 'What archives exist outside Hattusa?',
+      },
+      {
+        id: 'ev-model-1',
+        type: 'model',
+        timestamp: '2026-10-23T12:00:10Z',
+        content: 'Tapikka, Sapinuwa, and Sarissa.',
+      },
+    ]);
+
+    const items = await togglePromise;
+    expect(items).toHaveLength(2);
+    expect(items[0].content).toBe('What archives exist outside Hattusa?');
+    expect(graphStore.nodes().has('ev-model-1')).toBe(true);
+  });
+
   it('should preserve activeFocus during worker preview_context and not clear flow logs on approval', () => {
     const existingFocus: AttentionFocus = {
       primaryFocus: ['auth', 'middleware'],
@@ -609,18 +677,33 @@ describe('ChatConnectionService', () => {
     expect(transportMock.send).toHaveBeenCalled();
   });
 
-  it('should handle request_transition mapping to targetThinkState', () => {
+  it('should handle request_scaffold with container metadata and dispatch submitScaffoldDecision', () => {
     service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
 
     wsSubject.next({
-      type: 'request_transition',
+      type: 'request_scaffold',
       targetThinkState: 'golang',
-      reasoning: 'test',
+      reasoning: 'Initialize Go module',
+      runtime: 'container',
+      image: 'thinkspace/golang-plugin:latest',
+      scaffoldDirectories: ['src'],
     } satisfies AppEvent);
 
-    expect(cognitiveMock.pendingTransition()).toEqual({
+    expect(cognitiveMock.pendingScaffold()).toEqual({
       targetThinkState: 'golang',
-      reasoning: 'test',
+      reasoning: 'Initialize Go module',
+      runtime: 'container',
+      image: 'thinkspace/golang-plugin:latest',
+      scaffoldDirectories: ['src'],
+    });
+
+    service.submitScaffoldDecision(true);
+    expect(cognitiveMock.pendingScaffold()).toBeNull();
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'scaffold_decision',
+      approved: true,
     });
   });
 

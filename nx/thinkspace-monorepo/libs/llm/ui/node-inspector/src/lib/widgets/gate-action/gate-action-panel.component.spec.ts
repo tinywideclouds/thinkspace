@@ -25,21 +25,25 @@ describe('GateActionPanelComponent', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('section')).toBeNull();
   });
 
-  it('renders transition prompt and emits transitionDecided', () => {
-    const spy = vi.spyOn(component.transitionDecided, 'emit');
-    componentRef.setInput('pendingTransition', {
+  it('renders scaffold prompt with container metadata and emits scaffoldDecided', () => {
+    const spy = vi.spyOn(component.scaffoldDecided, 'emit');
+    componentRef.setInput('pendingScaffold', {
       targetThinkState: 'golang',
       reasoning: 'Requires Go toolchain',
+      runtime: 'container',
+      image: 'thinkspace/golang-plugin:latest',
+      scaffoldDirectories: ['src'],
     });
     fixture.detectChanges();
 
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('Action Required');
     expect(text).toContain('golang');
+    expect(text).toContain('thinkspace/golang-plugin:latest');
 
     const approveBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent.includes('Approve & Scaffold')) as HTMLButtonElement;
+    ).find((b: any) => b.textContent?.includes('Approve')) as HTMLButtonElement;
     approveBtn.click();
 
     expect(spy).toHaveBeenCalledWith(true);
@@ -58,7 +62,7 @@ describe('GateActionPanelComponent', () => {
 
     const manualBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent.includes('Manual Review')) as HTMLButtonElement;
+    ).find((b: any) => b.textContent?.includes('Manual Review')) as HTMLButtonElement;
     manualBtn.click();
 
     expect(spy).toHaveBeenCalledWith({

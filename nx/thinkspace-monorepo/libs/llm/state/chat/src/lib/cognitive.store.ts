@@ -14,6 +14,14 @@ import {
 } from '@org/llm-core-facade';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 
+export interface PendingScaffoldRequest {
+  targetThinkState: string;
+  reasoning: string;
+  runtime?: string;
+  image?: string;
+  scaffoldDirectories?: string[];
+}
+
 export function createDefaultFlowStagePlanConfig(params?: {
   retainedFilePaths?: string[];
   branchInstructions?: Record<string, string>;
@@ -37,14 +45,40 @@ export class CognitiveStore {
 
   public activeFocus = signal<AttentionFocus | null>(null);
   public activeDigests = signal<Record<string, DigestMeta>>({});
+  public expandedDigestIds = signal<Set<string>>(new Set());
+  public loadingDigestIds = signal<Set<string>>(new Set());
   public activeWorkbench = signal<FileContextMetaData[]>([]);
+
+  /**
+   * Chronologically ordered DigestMeta chapters (UUIDv7 lexical order) for rendering
+   * the interactive Table of Contents above or inline with recent working memory.
+   */
+  public digestChapters = computed<DigestMeta[]>(() =>
+    Object.values(this.activeDigests()).sort((a, b) => a.id.localeCompare(b.id))
+  );
+
+  /**
+   * Maps each summarized raw event ID to its owning DigestMeta ID so the timeline
+   * can collapse digested turns into expandable chapter cards by default.
+   */
+  public summarizedEventToDigestMap = computed(() => {
+    const map = new Map<string, string>();
+    for (const digest of this.digestChapters()) {
+      for (const eventId of digest.summarizedEvents || []) {
+        if (eventId && !map.has(eventId)) {
+          map.set(eventId, digest.id);
+        }
+      }
+    }
+    return map;
+  });
 
   public pendingContextReview = signal<PreviewContext | null>(null);
   public pendingStrategy = signal<boolean>(false);
   public pendingStrategyCanChallenge = signal<boolean>(false);
   public pendingReview = signal<CandidateReviewRequest | null>(null);
   public pendingReviewBranch = computed<string | null>(() => this.pendingReview()?.branch ?? null);
-  public pendingTransition = signal<{ targetThinkState: string; reasoning: string } | null>(null);
+  public pendingScaffold = signal<PendingScaffoldRequest | null>(null);
   public pendingPhaseGate = signal<PhaseGateState | null>(null);
   public pendingPlanReview = signal<PlanReviewRequest | null>(null);
   public pendingEpicFinalResolution = signal<EpicFinalResolutionPrompt | null>(null);
@@ -53,6 +87,26 @@ export class CognitiveStore {
   public activeTurnAutoChallenged = signal<boolean>(false);
 
   public autoApproveContext = signal<boolean>(false);
+
+  public isDigestExpanded(digestId: string): boolean {
+    return this.expandedDigestIds().has(digestId);
+  }
+
+  public toggleDigestChapter(digestId: string): boolean {
+    let nowExpanded = false;
+    this.expandedDigestIds.update((current) => {
+      const next = new Set(current);
+      if (next.has(digestId)) {
+        next.delete(digestId);
+        nowExpanded = false;
+      } else {
+        next.add(digestId);
+        nowExpanded = true;
+      }
+      return next;
+    });
+    return nowExpanded;
+  }
 
   public setFlowStagePlan(plan: FlowStagePlanConfig | null): void {
     if (!plan) {
@@ -135,6 +189,8 @@ export class CognitiveStore {
   public clearSession(): void {
     this.activeFocus.set(null);
     this.activeDigests.set({});
+    this.expandedDigestIds.set(new Set());
+    this.loadingDigestIds.set(new Set());
     this.activeWorkbench.set([]);
     this.resetTurn();
   }
@@ -144,7 +200,7 @@ export class CognitiveStore {
     this.pendingStrategy.set(false);
     this.pendingStrategyCanChallenge.set(false);
     this.pendingReview.set(null);
-    this.pendingTransition.set(null);
+    this.pendingScaffold.set(null);
     this.pendingPhaseGate.set(null);
     this.pendingPlanReview.set(null);
     this.pendingEpicFinalResolution.set(null);

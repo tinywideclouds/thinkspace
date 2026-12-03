@@ -65,7 +65,7 @@ describe('LlmFacade (WSEvent Router)', () => {
       expect(telemetryEvent?.type).toBe('telemetry_event');
     });
 
-    it('should route gate payloads (strategy with canChallenge, review, transition, phaseGate, planReview, previewContext)', () => {
+    it('should route gate payloads (strategy with canChallenge, review, scaffold, phaseGate, planReview, previewContext)', () => {
       expect(
         LlmFacade.toDomain(
           create(WSEventSchema, {
@@ -92,15 +92,24 @@ describe('LlmFacade (WSEvent Router)', () => {
         LlmFacade.toDomain(
           create(WSEventSchema, {
             payload: {
-              case: 'requestTransition',
-              value: { targetThinkState: 'golang', reasoning: 'Code' },
+              case: 'requestScaffold',
+              value: {
+                targetThinkState: 'golang',
+                reasoning: 'Code',
+                runtime: 'container',
+                image: 'thinkspace/golang-plugin:latest',
+                scaffoldDirectories: ['src'],
+              },
             },
           })
         )
       ).toEqual({
-        type: 'request_transition',
+        type: 'request_scaffold',
         targetThinkState: 'golang',
         reasoning: 'Code',
+        runtime: 'container',
+        image: 'thinkspace/golang-plugin:latest',
+        scaffoldDirectories: ['src'],
       });
 
       expect(
@@ -234,7 +243,7 @@ describe('LlmFacade (WSEvent Router)', () => {
           .payload.case
       ).toBe('planReviewDecision');
       expect(LlmFacade.createReviewDecision('candidate/1', true).payload.case).toBe('reviewDecision');
-      expect(LlmFacade.createTransitionDecision(true).payload.case).toBe('transitionDecision');
+      expect(LlmFacade.createScaffoldDecision(true).payload.case).toBe('scaffoldDecision');
       expect(LlmFacade.createLoadHistory('s', 'c', '', 50).payload.case).toBe('loadHistory');
       expect(LlmFacade.createLoadSubGraph('s', 'c', 'flow-1').payload.case).toBe('loadSubGraph');
       expect(LlmFacade.createForkChat('s', 'c', 'e1').payload.case).toBe('forkChat');

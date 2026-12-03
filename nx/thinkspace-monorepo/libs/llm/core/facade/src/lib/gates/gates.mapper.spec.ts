@@ -15,8 +15,8 @@ import {
   buildPhaseGateDecisionEvent,
   buildPlanReviewDecisionEvent,
   buildReviewDecisionEvent,
+  buildScaffoldDecisionEvent,
   buildSelectStrategyEvent,
-  buildTransitionDecisionEvent,
   mapPreviewContext,
   mapRequestPhaseGate,
   mapRequestPlanReview,
@@ -176,8 +176,8 @@ describe('gates.mapper', () => {
       });
     }
 
-    const transitionEvent = buildTransitionDecisionEvent(true);
-    expect(transitionEvent.payload.case).toBe('transitionDecision');
+    const scaffoldEvent = buildScaffoldDecisionEvent(true);
+    expect(scaffoldEvent.payload.case).toBe('scaffoldDecision');
 
     const phaseGateEvent = buildPhaseGateDecisionEvent(
       PhaseGateAction.STEER,

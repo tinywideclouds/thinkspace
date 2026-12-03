@@ -337,6 +337,8 @@ export function mapSyncHistory(payload: SyncHistory): {
           id: digest.id,
           summary: digest.summary,
           isSticky: digest.isSticky,
+          tags: digest.tags ? [...digest.tags] : [],
+          summarizedEvents: digest.summarizedEvents ? [...digest.summarizedEvents] : [],
         };
         return accumulator;
       },

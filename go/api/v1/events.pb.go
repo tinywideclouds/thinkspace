@@ -1508,12 +1508,14 @@ func (*GraphEvent_FlowExecution) isGraphEvent_Payload() {}
 func (*GraphEvent_FileDelta) isGraphEvent_Payload() {}
 
 type DigestMeta struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Summary       string                 `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
-	IsSticky      bool                   `protobuf:"varint,3,opt,name=is_sticky,json=isSticky,proto3" json:"is_sticky,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Summary          string                 `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
+	IsSticky         bool                   `protobuf:"varint,3,opt,name=is_sticky,json=isSticky,proto3" json:"is_sticky,omitempty"`
+	Tags             []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
+	SummarizedEvents []string               `protobuf:"bytes,5,rep,name=summarized_events,json=summarizedEvents,proto3" json:"summarized_events,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DigestMeta) Reset() {
@@ -1565,6 +1567,20 @@ func (x *DigestMeta) GetIsSticky() bool {
 		return x.IsSticky
 	}
 	return false
+}
+
+func (x *DigestMeta) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *DigestMeta) GetSummarizedEvents() []string {
+	if x != nil {
+		return x.SummarizedEvents
+	}
+	return nil
 }
 
 type AttentionFocus struct {
@@ -2647,28 +2663,31 @@ func (x *RequestReview) GetCandidates() []*CandidateReviewOption {
 	return nil
 }
 
-type RequestTransition struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	TargetThinkState string                 `protobuf:"bytes,1,opt,name=target_think_state,json=targetThinkState,proto3" json:"target_think_state,omitempty"`
-	Reasoning        string                 `protobuf:"bytes,2,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+type RequestScaffold struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	TargetThinkState    string                 `protobuf:"bytes,1,opt,name=target_think_state,json=targetThinkState,proto3" json:"target_think_state,omitempty"`
+	Reasoning           string                 `protobuf:"bytes,2,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Runtime             string                 `protobuf:"bytes,3,opt,name=runtime,proto3" json:"runtime,omitempty"`
+	Image               string                 `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	ScaffoldDirectories []string               `protobuf:"bytes,5,rep,name=scaffold_directories,json=scaffoldDirectories,proto3" json:"scaffold_directories,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
-func (x *RequestTransition) Reset() {
-	*x = RequestTransition{}
+func (x *RequestScaffold) Reset() {
+	*x = RequestScaffold{}
 	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RequestTransition) String() string {
+func (x *RequestScaffold) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RequestTransition) ProtoMessage() {}
+func (*RequestScaffold) ProtoMessage() {}
 
-func (x *RequestTransition) ProtoReflect() protoreflect.Message {
+func (x *RequestScaffold) ProtoReflect() protoreflect.Message {
 	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2680,23 +2699,44 @@ func (x *RequestTransition) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RequestTransition.ProtoReflect.Descriptor instead.
-func (*RequestTransition) Descriptor() ([]byte, []int) {
+// Deprecated: Use RequestScaffold.ProtoReflect.Descriptor instead.
+func (*RequestScaffold) Descriptor() ([]byte, []int) {
 	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{29}
 }
 
-func (x *RequestTransition) GetTargetThinkState() string {
+func (x *RequestScaffold) GetTargetThinkState() string {
 	if x != nil {
 		return x.TargetThinkState
 	}
 	return ""
 }
 
-func (x *RequestTransition) GetReasoning() string {
+func (x *RequestScaffold) GetReasoning() string {
 	if x != nil {
 		return x.Reasoning
 	}
 	return ""
+}
+
+func (x *RequestScaffold) GetRuntime() string {
+	if x != nil {
+		return x.Runtime
+	}
+	return ""
+}
+
+func (x *RequestScaffold) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *RequestScaffold) GetScaffoldDirectories() []string {
+	if x != nil {
+		return x.ScaffoldDirectories
+	}
+	return nil
 }
 
 type RequestPhaseGate struct {
@@ -3991,27 +4031,27 @@ func (x *ApproveContext) GetBranchInstructions() map[string]string {
 	return nil
 }
 
-type TransitionDecision struct {
+type ScaffoldDecision struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Approved      bool                   `protobuf:"varint,1,opt,name=approved,proto3" json:"approved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *TransitionDecision) Reset() {
-	*x = TransitionDecision{}
+func (x *ScaffoldDecision) Reset() {
+	*x = ScaffoldDecision{}
 	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TransitionDecision) String() string {
+func (x *ScaffoldDecision) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TransitionDecision) ProtoMessage() {}
+func (*ScaffoldDecision) ProtoMessage() {}
 
-func (x *TransitionDecision) ProtoReflect() protoreflect.Message {
+func (x *ScaffoldDecision) ProtoReflect() protoreflect.Message {
 	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4023,12 +4063,12 @@ func (x *TransitionDecision) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TransitionDecision.ProtoReflect.Descriptor instead.
-func (*TransitionDecision) Descriptor() ([]byte, []int) {
+// Deprecated: Use ScaffoldDecision.ProtoReflect.Descriptor instead.
+func (*ScaffoldDecision) Descriptor() ([]byte, []int) {
 	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{47}
 }
 
-func (x *TransitionDecision) GetApproved() bool {
+func (x *ScaffoldDecision) GetApproved() bool {
 	if x != nil {
 		return x.Approved
 	}
@@ -4750,7 +4790,7 @@ type WSEvent struct {
 	//	*WSEvent_StreamedGraphEvent
 	//	*WSEvent_RequestStrategy
 	//	*WSEvent_RequestReview
-	//	*WSEvent_RequestTransition
+	//	*WSEvent_RequestScaffold
 	//	*WSEvent_RequestPhaseGate
 	//	*WSEvent_RequestPlanReview
 	//	*WSEvent_AvailableSpaces
@@ -4762,7 +4802,7 @@ type WSEvent struct {
 	//	*WSEvent_SelectStrategy
 	//	*WSEvent_ReviewDecision
 	//	*WSEvent_ApproveContext
-	//	*WSEvent_TransitionDecision
+	//	*WSEvent_ScaffoldDecision
 	//	*WSEvent_PhaseGateDecision
 	//	*WSEvent_PausePhaseGate
 	//	*WSEvent_PlanReviewDecision
@@ -4858,10 +4898,10 @@ func (x *WSEvent) GetRequestReview() *RequestReview {
 	return nil
 }
 
-func (x *WSEvent) GetRequestTransition() *RequestTransition {
+func (x *WSEvent) GetRequestScaffold() *RequestScaffold {
 	if x != nil {
-		if x, ok := x.Payload.(*WSEvent_RequestTransition); ok {
-			return x.RequestTransition
+		if x, ok := x.Payload.(*WSEvent_RequestScaffold); ok {
+			return x.RequestScaffold
 		}
 	}
 	return nil
@@ -4966,10 +5006,10 @@ func (x *WSEvent) GetApproveContext() *ApproveContext {
 	return nil
 }
 
-func (x *WSEvent) GetTransitionDecision() *TransitionDecision {
+func (x *WSEvent) GetScaffoldDecision() *ScaffoldDecision {
 	if x != nil {
-		if x, ok := x.Payload.(*WSEvent_TransitionDecision); ok {
-			return x.TransitionDecision
+		if x, ok := x.Payload.(*WSEvent_ScaffoldDecision); ok {
+			return x.ScaffoldDecision
 		}
 	}
 	return nil
@@ -5071,8 +5111,8 @@ type WSEvent_RequestReview struct {
 	RequestReview *RequestReview `protobuf:"bytes,9,opt,name=request_review,json=requestReview,proto3,oneof"`
 }
 
-type WSEvent_RequestTransition struct {
-	RequestTransition *RequestTransition `protobuf:"bytes,20,opt,name=request_transition,json=requestTransition,proto3,oneof"`
+type WSEvent_RequestScaffold struct {
+	RequestScaffold *RequestScaffold `protobuf:"bytes,20,opt,name=request_scaffold,json=requestScaffold,proto3,oneof"`
 }
 
 type WSEvent_RequestPhaseGate struct {
@@ -5119,8 +5159,8 @@ type WSEvent_ApproveContext struct {
 	ApproveContext *ApproveContext `protobuf:"bytes,17,opt,name=approve_context,json=approveContext,proto3,oneof"`
 }
 
-type WSEvent_TransitionDecision struct {
-	TransitionDecision *TransitionDecision `protobuf:"bytes,21,opt,name=transition_decision,json=transitionDecision,proto3,oneof"`
+type WSEvent_ScaffoldDecision struct {
+	ScaffoldDecision *ScaffoldDecision `protobuf:"bytes,21,opt,name=scaffold_decision,json=scaffoldDecision,proto3,oneof"`
 }
 
 type WSEvent_PhaseGateDecision struct {
@@ -5165,7 +5205,7 @@ func (*WSEvent_RequestStrategy) isWSEvent_Payload() {}
 
 func (*WSEvent_RequestReview) isWSEvent_Payload() {}
 
-func (*WSEvent_RequestTransition) isWSEvent_Payload() {}
+func (*WSEvent_RequestScaffold) isWSEvent_Payload() {}
 
 func (*WSEvent_RequestPhaseGate) isWSEvent_Payload() {}
 
@@ -5189,7 +5229,7 @@ func (*WSEvent_ReviewDecision) isWSEvent_Payload() {}
 
 func (*WSEvent_ApproveContext) isWSEvent_Payload() {}
 
-func (*WSEvent_TransitionDecision) isWSEvent_Payload() {}
+func (*WSEvent_ScaffoldDecision) isWSEvent_Payload() {}
 
 func (*WSEvent_PhaseGateDecision) isWSEvent_Payload() {}
 
@@ -5337,12 +5377,14 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
-	"\apayload\"S\n" +
+	"\apayload\"\x94\x01\n" +
 	"\n" +
 	"DigestMeta\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12\x1b\n" +
-	"\tis_sticky\x18\x03 \x01(\bR\bisSticky\"\x85\x01\n" +
+	"\tis_sticky\x18\x03 \x01(\bR\bisSticky\x12\x12\n" +
+	"\x04tags\x18\x04 \x03(\tR\x04tags\x12+\n" +
+	"\x11summarized_events\x18\x05 \x03(\tR\x10summarizedEvents\"\x85\x01\n" +
 	"\x0eAttentionFocus\x12#\n" +
 	"\rprimary_focus\x18\x01 \x03(\tR\fprimaryFocus\x12'\n" +
 	"\x0frelated_context\x18\x02 \x03(\tR\x0erelatedContext\x12%\n" +
@@ -5439,10 +5481,13 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12H\n" +
 	"\n" +
 	"candidates\x18\x03 \x03(\v2(.thinkspace.api.v1.CandidateReviewOptionR\n" +
-	"candidates\"_\n" +
-	"\x11RequestTransition\x12,\n" +
+	"candidates\"\xc0\x01\n" +
+	"\x0fRequestScaffold\x12,\n" +
 	"\x12target_think_state\x18\x01 \x01(\tR\x10targetThinkState\x12\x1c\n" +
-	"\treasoning\x18\x02 \x01(\tR\treasoning\"\x96\x03\n" +
+	"\treasoning\x18\x02 \x01(\tR\treasoning\x12\x18\n" +
+	"\aruntime\x18\x03 \x01(\tR\aruntime\x12\x14\n" +
+	"\x05image\x18\x04 \x01(\tR\x05image\x121\n" +
+	"\x14scaffold_directories\x18\x05 \x03(\tR\x13scaffoldDirectories\"\x96\x03\n" +
 	"\x10RequestPhaseGate\x12\x1f\n" +
 	"\vphase_index\x18\x01 \x01(\x05R\n" +
 	"phaseIndex\x12%\n" +
@@ -5553,8 +5598,8 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x13branch_instructions\x18\x04 \x03(\v29.thinkspace.api.v1.ApproveContext.BranchInstructionsEntryR\x12branchInstructions\x1aE\n" +
 	"\x17BranchInstructionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"0\n" +
-	"\x12TransitionDecision\x12\x1a\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\".\n" +
+	"\x10ScaffoldDecision\x12\x1a\n" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\"k\n" +
 	"\x11PhaseGateDecision\x12:\n" +
 	"\x06action\x18\x01 \x01(\x0e2\".thinkspace.api.v1.PhaseGateActionR\x06action\x12\x1a\n" +
@@ -5611,15 +5656,15 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"trajectory\x18\x06 \x01(\v2\x1d.thinkspace.api.v1.TrajectoryR\n" +
 	"trajectory\x12>\n" +
-	"\tworkbench\x18\a \x03(\v2 .thinkspace.api.v1.WorkbenchItemR\tworkbench\"\xf3\x0f\n" +
+	"\tworkbench\x18\a \x03(\v2 .thinkspace.api.v1.WorkbenchItemR\tworkbench\"\xe7\x0f\n" +
 	"\aWSEvent\x12@\n" +
 	"\vchat_stream\x18\x01 \x01(\v2\x1d.thinkspace.api.v1.ChatStreamH\x00R\n" +
 	"chatStream\x12L\n" +
 	"\x0ftelemetry_event\x18\x02 \x01(\v2!.thinkspace.api.v1.TelemetryEventH\x00R\x0etelemetryEvent\x12Y\n" +
 	"\x14streamed_graph_event\x18\x17 \x01(\v2%.thinkspace.api.v1.StreamedGraphEventH\x00R\x12streamedGraphEvent\x12O\n" +
 	"\x10request_strategy\x18\b \x01(\v2\".thinkspace.api.v1.RequestStrategyH\x00R\x0frequestStrategy\x12I\n" +
-	"\x0erequest_review\x18\t \x01(\v2 .thinkspace.api.v1.RequestReviewH\x00R\rrequestReview\x12U\n" +
-	"\x12request_transition\x18\x14 \x01(\v2$.thinkspace.api.v1.RequestTransitionH\x00R\x11requestTransition\x12S\n" +
+	"\x0erequest_review\x18\t \x01(\v2 .thinkspace.api.v1.RequestReviewH\x00R\rrequestReview\x12O\n" +
+	"\x10request_scaffold\x18\x14 \x01(\v2\".thinkspace.api.v1.RequestScaffoldH\x00R\x0frequestScaffold\x12S\n" +
 	"\x12request_phase_gate\x18\x1d \x01(\v2#.thinkspace.api.v1.RequestPhaseGateH\x00R\x10requestPhaseGate\x12V\n" +
 	"\x13request_plan_review\x18  \x01(\v2$.thinkspace.api.v1.RequestPlanReviewH\x00R\x11requestPlanReview\x12O\n" +
 	"\x10available_spaces\x18\n" +
@@ -5631,8 +5676,8 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\rsubmit_prompt\x18\v \x01(\v2\x1f.thinkspace.api.v1.SubmitPromptH\x00R\fsubmitPrompt\x12L\n" +
 	"\x0fselect_strategy\x18\f \x01(\v2!.thinkspace.api.v1.SelectStrategyH\x00R\x0eselectStrategy\x12L\n" +
 	"\x0freview_decision\x18\r \x01(\v2!.thinkspace.api.v1.ReviewDecisionH\x00R\x0ereviewDecision\x12L\n" +
-	"\x0fapprove_context\x18\x11 \x01(\v2!.thinkspace.api.v1.ApproveContextH\x00R\x0eapproveContext\x12X\n" +
-	"\x13transition_decision\x18\x15 \x01(\v2%.thinkspace.api.v1.TransitionDecisionH\x00R\x12transitionDecision\x12V\n" +
+	"\x0fapprove_context\x18\x11 \x01(\v2!.thinkspace.api.v1.ApproveContextH\x00R\x0eapproveContext\x12R\n" +
+	"\x11scaffold_decision\x18\x15 \x01(\v2#.thinkspace.api.v1.ScaffoldDecisionH\x00R\x10scaffoldDecision\x12V\n" +
 	"\x13phase_gate_decision\x18\x1e \x01(\v2$.thinkspace.api.v1.PhaseGateDecisionH\x00R\x11phaseGateDecision\x12M\n" +
 	"\x10pause_phase_gate\x18\x1f \x01(\v2!.thinkspace.api.v1.PausePhaseGateH\x00R\x0epausePhaseGate\x12Y\n" +
 	"\x14plan_review_decision\x18! \x01(\v2%.thinkspace.api.v1.PlanReviewDecisionH\x00R\x12planReviewDecision\x12C\n" +
@@ -5729,7 +5774,7 @@ var file_src_thinkspace_api_v1_events_proto_goTypes = []any{
 	(*LoadSubGraph)(nil),               // 32: thinkspace.api.v1.LoadSubGraph
 	(*RequestStrategy)(nil),            // 33: thinkspace.api.v1.RequestStrategy
 	(*RequestReview)(nil),              // 34: thinkspace.api.v1.RequestReview
-	(*RequestTransition)(nil),          // 35: thinkspace.api.v1.RequestTransition
+	(*RequestScaffold)(nil),            // 35: thinkspace.api.v1.RequestScaffold
 	(*RequestPhaseGate)(nil),           // 36: thinkspace.api.v1.RequestPhaseGate
 	(*RequestPlanReview)(nil),          // 37: thinkspace.api.v1.RequestPlanReview
 	(*AvailableSpaces)(nil),            // 38: thinkspace.api.v1.AvailableSpaces
@@ -5747,7 +5792,7 @@ var file_src_thinkspace_api_v1_events_proto_goTypes = []any{
 	(*SelectStrategy)(nil),             // 50: thinkspace.api.v1.SelectStrategy
 	(*ReviewDecision)(nil),             // 51: thinkspace.api.v1.ReviewDecision
 	(*ApproveContext)(nil),             // 52: thinkspace.api.v1.ApproveContext
-	(*TransitionDecision)(nil),         // 53: thinkspace.api.v1.TransitionDecision
+	(*ScaffoldDecision)(nil),           // 53: thinkspace.api.v1.ScaffoldDecision
 	(*PhaseGateDecision)(nil),          // 54: thinkspace.api.v1.PhaseGateDecision
 	(*PausePhaseGate)(nil),             // 55: thinkspace.api.v1.PausePhaseGate
 	(*PlanReviewDecision)(nil),         // 56: thinkspace.api.v1.PlanReviewDecision
@@ -5824,7 +5869,7 @@ var file_src_thinkspace_api_v1_events_proto_depIdxs = []int32{
 	28, // 51: thinkspace.api.v1.WSEvent.streamed_graph_event:type_name -> thinkspace.api.v1.StreamedGraphEvent
 	33, // 52: thinkspace.api.v1.WSEvent.request_strategy:type_name -> thinkspace.api.v1.RequestStrategy
 	34, // 53: thinkspace.api.v1.WSEvent.request_review:type_name -> thinkspace.api.v1.RequestReview
-	35, // 54: thinkspace.api.v1.WSEvent.request_transition:type_name -> thinkspace.api.v1.RequestTransition
+	35, // 54: thinkspace.api.v1.WSEvent.request_scaffold:type_name -> thinkspace.api.v1.RequestScaffold
 	36, // 55: thinkspace.api.v1.WSEvent.request_phase_gate:type_name -> thinkspace.api.v1.RequestPhaseGate
 	37, // 56: thinkspace.api.v1.WSEvent.request_plan_review:type_name -> thinkspace.api.v1.RequestPlanReview
 	38, // 57: thinkspace.api.v1.WSEvent.available_spaces:type_name -> thinkspace.api.v1.AvailableSpaces
@@ -5836,7 +5881,7 @@ var file_src_thinkspace_api_v1_events_proto_depIdxs = []int32{
 	50, // 63: thinkspace.api.v1.WSEvent.select_strategy:type_name -> thinkspace.api.v1.SelectStrategy
 	51, // 64: thinkspace.api.v1.WSEvent.review_decision:type_name -> thinkspace.api.v1.ReviewDecision
 	52, // 65: thinkspace.api.v1.WSEvent.approve_context:type_name -> thinkspace.api.v1.ApproveContext
-	53, // 66: thinkspace.api.v1.WSEvent.transition_decision:type_name -> thinkspace.api.v1.TransitionDecision
+	53, // 66: thinkspace.api.v1.WSEvent.scaffold_decision:type_name -> thinkspace.api.v1.ScaffoldDecision
 	54, // 67: thinkspace.api.v1.WSEvent.phase_gate_decision:type_name -> thinkspace.api.v1.PhaseGateDecision
 	55, // 68: thinkspace.api.v1.WSEvent.pause_phase_gate:type_name -> thinkspace.api.v1.PausePhaseGate
 	56, // 69: thinkspace.api.v1.WSEvent.plan_review_decision:type_name -> thinkspace.api.v1.PlanReviewDecision
@@ -5877,7 +5922,7 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 		(*WSEvent_StreamedGraphEvent)(nil),
 		(*WSEvent_RequestStrategy)(nil),
 		(*WSEvent_RequestReview)(nil),
-		(*WSEvent_RequestTransition)(nil),
+		(*WSEvent_RequestScaffold)(nil),
 		(*WSEvent_RequestPhaseGate)(nil),
 		(*WSEvent_RequestPlanReview)(nil),
 		(*WSEvent_AvailableSpaces)(nil),
@@ -5889,7 +5934,7 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 		(*WSEvent_SelectStrategy)(nil),
 		(*WSEvent_ReviewDecision)(nil),
 		(*WSEvent_ApproveContext)(nil),
-		(*WSEvent_TransitionDecision)(nil),
+		(*WSEvent_ScaffoldDecision)(nil),
 		(*WSEvent_PhaseGateDecision)(nil),
 		(*WSEvent_PausePhaseGate)(nil),
 		(*WSEvent_PlanReviewDecision)(nil),

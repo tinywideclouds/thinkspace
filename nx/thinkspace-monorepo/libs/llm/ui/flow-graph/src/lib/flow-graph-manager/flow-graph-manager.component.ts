@@ -178,7 +178,7 @@ export class FlowGraphManagerComponent {
     this.cognitive.pendingStrategyCanChallenge?.() ?? false
   );
   public pendingReview = this.cognitive.pendingReview;
-  public pendingTransition = this.cognitive.pendingTransition;
+  public pendingScaffold = this.cognitive.pendingScaffold;
 
   public supportsChallenge = computed<boolean>(() =>
     this.workspace.supportsChallenge?.() ?? false
@@ -303,10 +303,10 @@ export class FlowGraphManagerComponent {
   public actionRequiredNodeIds = computed<NodeIdSet>(() => {
     const strategy = this.pendingStrategy();
     const review = this.pendingReview();
-    const transition = this.pendingTransition();
+    const scaffold = this.pendingScaffold();
 
     const set = new Set<string>();
-    if (!strategy && !review && !transition) {
+    if (!strategy && !review && !scaffold) {
       return set;
     }
 
@@ -316,7 +316,7 @@ export class FlowGraphManagerComponent {
         isNodeActionRequired(layoutNode.data, {
           pendingStrategy: strategy,
           pendingReview: review,
-          pendingTransition: transition,
+          pendingScaffold: scaffold,
         })
       ) {
         set.add(layoutNode.id);
@@ -773,8 +773,8 @@ export class FlowGraphManagerComponent {
     this.connection.submitReview(decision);
   }
 
-  public onTransitionDecided(approved: boolean): void {
-    this.connection.submitTransitionDecision(approved);
+  public onScaffoldDecided(approved: boolean): void {
+    this.connection.submitScaffoldDecision(approved);
   }
 
   public closeInspector(): void {

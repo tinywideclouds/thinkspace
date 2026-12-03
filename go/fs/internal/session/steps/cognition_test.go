@@ -80,7 +80,7 @@ func (c *toolInspectingModelClient) GenerateContentStream(
 	var names []string
 	if registry != nil {
 		for _, candidateTool := range []tools.ToolName{
-			tools.TransitionThinkState,
+			tools.ScaffoldThinkState,
 			tools.EscalateToArchitect,
 			tools.ProposeChange,
 			tools.ProposeGuidedEpic,
@@ -158,12 +158,12 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 	})
 
-	t.Run("Yields Transition Signal", func(t *testing.T) {
+	t.Run("Yields Scaffold Signal From Manager", func(t *testing.T) {
 		client := &teTestModelClient{
 			responses: []llm.StreamChunk{{
 				ToolCalls: []llm.ToolCall{{
-					Name: "transition_workspace",
-					Args: map[string]any{"target_think_state": "golang", "reasoning": "code"},
+					Name: "scaffold_thinkstate",
+					Args: map[string]any{"target_think_state": "golang", "reasoning": "Initialize Go module"},
 				}},
 			}},
 		}
@@ -179,13 +179,13 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		out, err := step.Execute(ctx, &flows.ExecutionContext{
 			ParentAddress: parentAddr,
 			TurnID:        uuid.NewV7(),
-			State:         flows.FlowState{Prompt: "Switch"},
+			State:         flows.FlowState{Prompt: "Scaffold Go"},
 		}, flows.FlowDirective{StepID: "mgr", Action: flows.ActionRunLLM})
 		if err != nil {
 			t.Fatalf("CognitionStep.Execute failed: %v", err)
 		}
 		if !out.ToolYielded || out.YieldedKind != "transition" {
-			t.Fatalf("expected transition tool yield, got %+v", out)
+			t.Fatalf("expected transition tool yield from scaffold_thinkstate, got %+v", out)
 		}
 		if _, ok := out.YieldedData.(*signals.SignalTransition); !ok {
 			t.Errorf("expected *signals.SignalTransition, got %T", out.YieldedData)
@@ -264,7 +264,7 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 	})
 
-	t.Run("Enforces Chat Vs Manager Tool Isolation And Yields SignalEscalate", func(t *testing.T) {
+	t.Run("Enforces Chat Vs Manager Tool Isolation Including Scaffold Exclusion On Chat", func(t *testing.T) {
 		cfg := thinkstate.Config{
 			Name:         "golang",
 			SystemPrompt: "Base Go rules.",
@@ -356,8 +356,11 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			!slices.Contains(chatTools, "query_lens") {
 			t.Errorf("expected chat tools to include escalate_to_architect, inspect_workspace, and query_lens, got %v", chatTools)
 		}
-		if slices.Contains(chatTools, "propose_change") || slices.Contains(chatTools, "propose_guided_epic") || slices.Contains(chatTools, "propose_epic") {
-			t.Errorf("chat role must never receive propose_* tools, got %v", chatTools)
+		if slices.Contains(chatTools, "scaffold_thinkstate") ||
+			slices.Contains(chatTools, "propose_change") ||
+			slices.Contains(chatTools, "propose_guided_epic") ||
+			slices.Contains(chatTools, "propose_epic") {
+			t.Errorf("chat role must never receive scaffold_thinkstate or propose_* tools, got %v", chatTools)
 		}
 
 		_, err = step.Execute(ctx, &flows.ExecutionContext{
@@ -381,8 +384,11 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 			t.Errorf("expected manager ModelSpec gemini-4-carbon (high), got %+v", client.capturedSpecs[1])
 		}
 		mgrTools := client.capturedTools[1]
-		if !slices.Contains(mgrTools, "propose_change") || !slices.Contains(mgrTools, "propose_guided_epic") || !slices.Contains(mgrTools, "inspect_workspace") {
-			t.Errorf("expected manager tools to include propose_change, propose_guided_epic, and inspect_workspace, got %v", mgrTools)
+		if !slices.Contains(mgrTools, "scaffold_thinkstate") ||
+			!slices.Contains(mgrTools, "propose_change") ||
+			!slices.Contains(mgrTools, "propose_guided_epic") ||
+			!slices.Contains(mgrTools, "inspect_workspace") {
+			t.Errorf("expected manager tools to include scaffold_thinkstate, propose_change, propose_guided_epic, and inspect_workspace, got %v", mgrTools)
 		}
 		if slices.Contains(mgrTools, "propose_epic") || slices.Contains(mgrTools, "escalate_to_architect") {
 			t.Errorf("expected autonomous propose_epic and escalate_to_architect to be withheld on manager when AllowAgenticEpic=false, got %v", mgrTools)
@@ -433,7 +439,6 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 
 		client := &toolInspectingModelClient{
 			responses: []llm.StreamChunk{
-				// Call 1 (chat): invokes inspect_workspace on directory prefix src/cmd/server
 				{
 					ToolCalls: []llm.ToolCall{{
 						Name: "inspect_workspace",
@@ -443,11 +448,9 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 						},
 					}},
 				},
-				// Call 2 (scout): inspects materialized main.go and returns concise factual brief
 				{
 					Text: "src/cmd/server/main.go calls bare http.ListenAndServe(\":8080\", nil) with no timeouts or signal handling.",
 				},
-				// Call 3 (chat continuation): answers user directly without hedging!
 				{
 					Text: "Right now src/cmd/server/main.go uses bare http.ListenAndServe(\":8080\", nil) without timeouts or graceful shutdown.",
 				},
@@ -481,11 +484,9 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		if len(client.capturedBundles) != 3 {
 			t.Fatalf("expected 3 LLM calls (chat -> scout -> chat), got %d", len(client.capturedBundles))
 		}
-		// Scout bundle (index 1) received the actual materialized main.go file
 		if len(client.capturedBundles[1].Workbench) != 1 || !strings.Contains(client.capturedBundles[1].Workbench[0].Content, "SECRET_RAW_CODE_LINE") {
 			t.Errorf("expected scout bundle to materialize src/cmd/server/main.go, got %+v", client.capturedBundles[1].Workbench)
 		}
-		// Main timeline must NOT contain SECRET_RAW_CODE_LINE
 		mainNodes, _ := graphDB.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
 		for _, n := range mainNodes {
 			if strings.Contains(n.Content, "SECRET_RAW_CODE_LINE") {

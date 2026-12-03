@@ -43,7 +43,7 @@ type InboundEvent struct {
 	SelectStrategy     *SelectStrategy
 	ReviewDecision     *ReviewDecision
 	ApproveContext     *ApproveContext
-	TransitionDecision *TransitionDecision
+	ScaffoldDecision   *ScaffoldDecision
 	PhaseGateDecision  *PhaseGateDecision
 	PausePhaseGate     *PausePhaseGate
 	PlanReviewDecision *PlanReviewDecision
@@ -90,7 +90,7 @@ type ApproveContext struct {
 	BranchInstructions     map[string]string
 }
 
-type TransitionDecision struct {
+type ScaffoldDecision struct {
 	Approved bool
 }
 

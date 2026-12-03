@@ -108,17 +108,17 @@
       </div>
 
       @if (isOverviewActive()) {
-        @if (pendingStrategy() || pendingReview() || pendingTransition()) {
+        @if (pendingStrategy() || pendingReview() || pendingScaffold()) {
           <div class="p-3 bg-white border-b border-gray-200 shrink-0">
             <llm-gate-action-panel
               [pendingStrategy]="pendingStrategy()"
               [canChallenge]="pendingStrategyCanChallenge()"
               [hasVerificationFailure]="hasVerificationFailureInContext()"
               [pendingReview]="pendingReview()"
-              [pendingTransition]="pendingTransition()"
+              [pendingScaffold]="pendingScaffold()"
               (strategySelected)="onStrategySelected($event)"
               (reviewDecided)="onReviewDecided($event)"
-              (transitionDecided)="onTransitionDecided($event)"
+              (scaffoldDecided)="onScaffoldDecided($event)"
               (requestFileInspect)="onInspectFile($event)">
             </llm-gate-action-panel>
           </div>
@@ -161,7 +161,7 @@
           [pendingStrategy]="pendingStrategy()"
           [pendingStrategyCanChallenge]="pendingStrategyCanChallenge()"
           [pendingReview]="pendingReview()"
-          [pendingTransition]="pendingTransition()"
+          [pendingScaffold]="pendingScaffold()"
           (inspectorClosed)="closeInspector()"
           (requestFileInspect)="onInspectFile($event)"
           (requestContextInspect)="onInspectRecipe($event)"
@@ -169,7 +169,7 @@
           (stagePlanConfigChange)="onStagePlanConfigChange($event)"
           (strategySelected)="onStrategySelected($event)"
           (reviewDecided)="onReviewDecided($event)"
-          (transitionDecided)="onTransitionDecided($event)">
+          (scaffoldDecided)="onScaffoldDecided($event)">
         </llm-node-inspector>
       }
     </aside>

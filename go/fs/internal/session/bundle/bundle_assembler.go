@@ -677,7 +677,7 @@ func formatPersona(logger *slog.Logger, rawPrompt string, availableSummary strin
 		}
 	}
 
-	rawPrompt += fmt.Sprintf("\n\n[GLOBAL SYSTEM RULE]: You are currently operating in the '%s' think state. You may use the `transition_workspace` tool to switch to a different think state if the user's task requires different tools or a different directory structure.", activeThinkState)
+	rawPrompt += fmt.Sprintf("\n\n[GLOBAL SYSTEM RULE]: Active think state is '%s'. Route individual actions via `think_state` on `inspect_workspace` or `propose_change` (e.g., `think_state: \"concept\"` for Markdown docs). Invoke `scaffold_thinkstate` ONLY when the user explicitly asks to initialize a heavy software toolchain or runtime.", activeThinkState)
 	rawPrompt += "\n[TAXONOMY RULE]: Use precise semantic tagging. Apply existing tags from the active context to maintain a cohesive knowledge graph over time."
 
 	return rawPrompt

@@ -84,16 +84,16 @@
           </llm-context-inspector>
         }
 
-        <!-- Live Interactive Gate Widget (Strategy / Candidate Roster / Transition) -->
+        <!-- Live Interactive Gate Widget (Strategy / Candidate Roster / Scaffold) -->
         <llm-gate-action-panel
           [pendingStrategy]="pendingStrategy()"
           [canChallenge]="pendingStrategyCanChallenge()"
           [hasVerificationFailure]="hasVerificationFailureInContext()"
           [pendingReview]="pendingReview()"
-          [pendingTransition]="pendingTransition()"
+          [pendingScaffold]="pendingScaffold()"
           (strategySelected)="strategySelected.emit($event)"
           (reviewDecided)="reviewDecided.emit($event)"
-          (transitionDecided)="transitionDecided.emit($event)"
+          (scaffoldDecided)="scaffoldDecided.emit($event)"
           (requestFileInspect)="requestFileInspect.emit($event)">
         </llm-gate-action-panel>
 
