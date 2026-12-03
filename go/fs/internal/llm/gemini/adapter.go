@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"google.golang.org/genai"
 
@@ -17,6 +19,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
+const DefaultResponseHeaderTimeout = 45 * time.Second
+
 // ModelOverride allows per-model overrides inside gemini.yaml (e.g., capping thinking levels
 // or overriding temperature on a specific Gemini model variant).
 type ModelOverride struct {
@@ -26,16 +30,25 @@ type ModelOverride struct {
 }
 
 // Config holds the YAML-loaded provider settings from gemini.yaml, keeping SDK-specific
-// ThinkingLevel wire strings and defaults decoupled from Go domain code.
+// ThinkingLevel wire strings and transport defaults decoupled from Go domain code.
 type Config struct {
-	Version            int                      `yaml:"version"`
-	Type               string                   `yaml:"type"`
-	Driver             string                   `yaml:"driver"`
-	Name               string                   `yaml:"name"`
-	DefaultTemperature *float32                 `yaml:"default_temperature,omitempty"`
-	IncludeThoughts    bool                     `yaml:"include_thoughts,omitempty"`
-	ThinkingLevels     map[string]string        `yaml:"thinking_levels"`
-	ModelOverrides     map[string]ModelOverride `yaml:"model_overrides,omitempty"`
+	Version                      int                      `yaml:"version"`
+	Type                         string                   `yaml:"type"`
+	Driver                       string                   `yaml:"driver"`
+	Name                         string                   `yaml:"name"`
+	DefaultTemperature           *float32                 `yaml:"default_temperature,omitempty"`
+	IncludeThoughts              bool                     `yaml:"include_thoughts,omitempty"`
+	ResponseHeaderTimeoutSeconds int                      `yaml:"response_header_timeout_seconds,omitempty"`
+	ThinkingLevels               map[string]string        `yaml:"thinking_levels"`
+	ModelOverrides               map[string]ModelOverride `yaml:"model_overrides,omitempty"`
+}
+
+// EffectiveResponseHeaderTimeout returns the configured header timeout, defaulting to 45s.
+func (c Config) EffectiveResponseHeaderTimeout() time.Duration {
+	if c.ResponseHeaderTimeoutSeconds > 0 {
+		return time.Duration(c.ResponseHeaderTimeoutSeconds) * time.Second
+	}
+	return DefaultResponseHeaderTimeout
 }
 
 // ResolveThinkingLevel translates a semantic thinking key (e.g., "low", "medium", "high", "max")
@@ -86,6 +99,24 @@ func (c Config) EffectiveIncludeThoughts(modelName string) bool {
 	return c.IncludeThoughts
 }
 
+// NewHTTPClient builds an *http.Client with a bounded ResponseHeaderTimeout so stalled
+// upstream connections fail fast, while keeping overall Client.Timeout at 0 for long SSE streams.
+func NewHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
+	if responseHeaderTimeout <= 0 {
+		responseHeaderTimeout = DefaultResponseHeaderTimeout
+	}
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	return &http.Client{
+		Transport: transport,
+	}
+}
+
 type Adapter struct {
 	client         *genai.Client
 	providerConfig Config
@@ -100,6 +131,35 @@ func NewAdapterWithConfig(client *genai.Client, providerConfig Config) *Adapter 
 		client:         client,
 		providerConfig: providerConfig,
 	}
+}
+
+// NewFromConfig initializes the underlying Google GenAI SDK client with provider-managed
+// HTTP transport timeouts and returns a ready-to-use Adapter.
+func NewFromConfig(ctx context.Context, providerConfig Config) (*Adapter, error) {
+	httpClient := NewHTTPClient(providerConfig.EffectiveResponseHeaderTimeout())
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+		HTTPClient: httpClient,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initializing GenAI client: %w", err)
+	}
+	return NewAdapterWithConfig(client, providerConfig), nil
+}
+
+func declaredToolNames(genaiTools []*genai.Tool) []string {
+	var names []string
+	for _, t := range genaiTools {
+		if t == nil {
+			continue
+		}
+		for _, fn := range t.FunctionDeclarations {
+			if fn != nil && fn.Name != "" {
+				names = append(names, fn.Name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // CompileGenerateContentConfig builds the Google GenAI request configuration from the ThinkBundle,
@@ -146,17 +206,38 @@ func (a *Adapter) GenerateContentStream(
 	modelName := strings.TrimSpace(model.Name)
 	genaiConfig := a.CompileGenerateContentConfig(model, bundle, registry, config)
 	history := a.compileHistory(bundle)
+	toolNames := declaredToolNames(genaiConfig.Tools)
+	startTime := time.Now()
+
+	slog.InfoContext(ctx, "gemini stream request started",
+		"model", modelName,
+		"thinking", model.Thinking,
+		"tools", toolNames,
+		"history_messages", len(history),
+	)
+
 	rawStream := a.client.Models.GenerateContentStream(ctx, modelName, history, genaiConfig)
 
 	return func(yield func(llm.StreamChunk, error) bool) {
 		chunkIndex := 0
 		for chunk, err := range rawStream {
 			if err != nil {
-				slog.ErrorContext(ctx, "gemini stream read error", "model", modelName, "error", err)
+				slog.ErrorContext(ctx, "gemini stream read error",
+					"model", modelName,
+					"duration_ms", time.Since(startTime).Milliseconds(),
+					"chunks_received", chunkIndex,
+					"error", err,
+				)
 				yield(llm.StreamChunk{}, err)
 				return
 			}
 			chunkIndex++
+			if chunkIndex == 1 {
+				slog.InfoContext(ctx, "gemini stream first chunk received",
+					"model", modelName,
+					"ttfb_ms", time.Since(startTime).Milliseconds(),
+				)
+			}
 
 			parsedChunk := llm.StreamChunk{}
 			if len(chunk.Candidates) > 0 {
@@ -210,7 +291,10 @@ func (a *Adapter) GenerateContentStream(
 		}
 
 		if chunkIndex == 0 {
-			slog.WarnContext(ctx, "gemini stream returned 0 chunks from API", "model", modelName)
+			slog.WarnContext(ctx, "gemini stream returned 0 chunks from API",
+				"model", modelName,
+				"duration_ms", time.Since(startTime).Milliseconds(),
+			)
 		}
 	}
 }

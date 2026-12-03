@@ -10,7 +10,7 @@ import {
 } from '@org/llm-state-chat';
 import { TimelineFacade, EnrichedChatItem } from '../../timeline.facade';
 import { UserMessageBlockComponent } from '../user-message-block.component';
-import { ModelMessageBlockComponent } from '../model-message-block.component';
+import { ModelMessageBlockComponent } from '../model-message-block/model-message-block.component';
 import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
 import { ChatFlowCardComponent } from '@org/llm-ui-core';

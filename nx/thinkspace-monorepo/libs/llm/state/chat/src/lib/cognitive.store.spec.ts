@@ -76,33 +76,44 @@ describe('CognitiveStore', () => {
     expect(store.autoApproveContext()).toBe(false);
   });
 
-  it('should sort digestChapters chronologically, map summarizedEvents, and toggle chapter expansion', () => {
+  it('sorts digestChapters chronologically and unions tags across multiple digests sharing an event window', () => {
     store.activeDigests.set({
-      '01a2-second': {
-        id: '01a2-second',
-        summary: 'Chapter 2: Literature',
+      '01a2-fables': {
+        id: '01a2-fables',
+        title: 'Song of Release Fables',
+        summary: 'Parables from Hurrian-Hittite bilingual.',
         isSticky: false,
         tags: ['hittites', 'literature'],
-        summarizedEvents: ['ev-3', 'ev-4'],
+        summarizedEvents: ['ev-10', 'ev-11'],
       },
-      '01a1-first': {
-        id: '01a1-first',
-        summary: 'Chapter 1: Intro & Archives',
+      '01a2-nesili': {
+        id: '01a2-nesili',
+        title: 'Nesili & PIE Cognates',
+        summary: 'Hrozny 1915 decipherment.',
         isSticky: false,
-        tags: ['hittites', 'archives'],
-        summarizedEvents: ['ev-1', 'ev-2'],
+        tags: ['hittites', 'linguistics'],
+        summarizedEvents: ['ev-10', 'ev-11'],
       },
     });
 
-    expect(store.digestChapters().map((d) => d.id)).toEqual(['01a1-first', '01a2-second']);
-    expect(store.summarizedEventToDigestMap().get('ev-1')).toBe('01a1-first');
-    expect(store.summarizedEventToDigestMap().get('ev-4')).toBe('01a2-second');
+    expect(store.digestChapters().map((d) => d.id)).toEqual(['01a2-fables', '01a2-nesili']);
+    expect(store.oldestDigestCursor()).toBe('01a2-fables');
+    expect(store.eventInheritedTags().get('ev-10')).toEqual([
+      'hittites',
+      'literature',
+      'linguistics',
+    ]);
 
-    expect(store.isDigestExpanded('01a1-first')).toBe(false);
-    expect(store.toggleDigestChapter('01a1-first')).toBe(true);
-    expect(store.isDigestExpanded('01a1-first')).toBe(true);
-    expect(store.toggleDigestChapter('01a1-first')).toBe(false);
-    expect(store.isDigestExpanded('01a1-first')).toBe(false);
+    expect(store.toggleDigestExpanded('01a2-fables')).toBe(true);
+    expect(store.isDigestExpanded('01a2-fables')).toBe(true);
+    expect(store.toggleDigestExpanded('01a2-fables')).toBe(false);
+    expect(store.isDigestExpanded('01a2-fables')).toBe(false);
+
+    expect(store.toggleDigestUiPin('01a2-fables')).toBe(true);
+    expect(store.pinnedDigestUiIds().has('01a2-fables')).toBe(true);
+
+    store.setTurnUiPin(['ev-10'], true);
+    expect(store.pinnedTurnUiIds().has('ev-10')).toBe(true);
   });
 
   it('should update FlowStagePlanConfig and per-branch instructions and clear them on resetTurn()', () => {
@@ -179,7 +190,7 @@ describe('CognitiveStore', () => {
     expect(store.activeTurnAutoChallenged()).toBe(false);
   });
 
-  it('should clear all session state on clearSession()', () => {
+  it('should clear all session state including pins and digest expansions on clearSession()', () => {
     store.activeFocus.set({ primaryFocus: ['auth'] } as AttentionFocus);
     store.activeDigests.set({
       'digest-1': {
@@ -190,7 +201,9 @@ describe('CognitiveStore', () => {
         summarizedEvents: ['ev-1'],
       },
     });
-    store.toggleDigestChapter('digest-1');
+    store.toggleDigestExpanded('digest-1');
+    store.toggleDigestUiPin('digest-1');
+    store.setTurnUiPin(['ev-1'], true);
     store.activeWorkbench.set([{ path: 'src/main.go' } as FileContextMetaData]);
     store.pendingStrategy.set(true);
 
@@ -199,6 +212,8 @@ describe('CognitiveStore', () => {
     expect(store.activeFocus()).toBeNull();
     expect(store.activeDigests()).toEqual({});
     expect(store.expandedDigestIds().size).toBe(0);
+    expect(store.pinnedDigestUiIds().size).toBe(0);
+    expect(store.pinnedTurnUiIds().size).toBe(0);
     expect(store.activeWorkbench()).toEqual([]);
     expect(store.pendingStrategy()).toBe(false);
   });

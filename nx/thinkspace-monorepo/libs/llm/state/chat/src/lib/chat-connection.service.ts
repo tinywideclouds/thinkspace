@@ -14,6 +14,7 @@ import {
   ChallengeRetention,
   ContextStage,
   DelegationStrategy,
+  DigestMeta,
   EpicFinalAction,
   EpicFinalResolutionPrompt,
   EpicGraphPlan,
@@ -23,7 +24,7 @@ import {
   PreviewContext,
   SubmitPromptOptions,
 } from '@org/llm-core-facade';
-import { ChatItem, FlowExecutionChatItem } from './chat.models';
+import { ChatItem, FlowExecutionChatItem, TimelineGapItem } from './chat.models';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
@@ -38,6 +39,44 @@ interface RawGraphNodeDTO {
   tombstoned?: boolean;
   metadata?: Record<string, string>;
   edges?: Record<string, string>;
+}
+
+interface RawDigestMetaDTO {
+  id: string;
+  title?: string;
+  summary: string;
+  is_sticky?: boolean;
+  isSticky?: boolean;
+  tags?: string[];
+  summarized_events?: string[];
+  summarizedEvents?: string[];
+}
+
+function mapRawNodeDTOToChatItem(n: RawGraphNodeDTO): ChatItem | null {
+  if (!n || (n.type !== 'prompt' && n.type !== 'model' && n.type !== 'system')) {
+    return null;
+  }
+  return {
+    id: n.id,
+    type: n.type,
+    timestamp: Temporal.Instant.from(n.timestamp),
+    content: n.content || '',
+    tags: n.tags || [],
+    tombstoned: Boolean(n.tombstoned),
+    metadata: n.metadata || {},
+    edges: n.edges || {},
+  };
+}
+
+function mapRawDigestDTO(d: RawDigestMetaDTO): DigestMeta {
+  return {
+    id: d.id,
+    ...(d.title ? { title: d.title } : {}),
+    summary: d.summary || '',
+    isSticky: Boolean(d.isSticky ?? d.is_sticky),
+    tags: d.tags ? [...d.tags] : [],
+    summarizedEvents: d.summarizedEvents ?? d.summarized_events ?? [],
+  };
 }
 
 function extractWorkerInstructionsFromPreview(
@@ -179,10 +218,17 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    const digestLimit = this.uiSettings.digestLimit?.() ?? 10;
     this.pendingPaginationChatKey = null;
     this.timeline.isLoadingHistory.set(true);
     this.transport.send(
-      LlmFacade.createLoadHistory(spaceId, chatId, '', this.uiSettings.pagination().size)
+      LlmFacade.createLoadHistory(
+        spaceId,
+        chatId,
+        '',
+        this.uiSettings.pagination().size,
+        digestLimit
+      )
     );
   }
 
@@ -208,72 +254,278 @@ export class ChatConnectionService {
   }
 
   /**
-   * Toggles a Digest TOC chapter open/closed and lazily fetches any underlying raw chat
-   * events from `/api/spaces/{spaceId}/chats/{chatId}/events?ids=...` not yet in GraphStore.
+   * Paginates older Digests into the Table of Contents drawer on demand.
    */
-  public async toggleDigestChapter(digestId: string): Promise<ChatItem[]> {
-    const expanded = this.cognitive.toggleDigestChapter(digestId);
-    if (!expanded) {
+  public async loadMoreDigests(): Promise<DigestMeta[]> {
+    if (!this.httpClient || this.cognitive.isLoadingMoreDigests?.()) {
       return [];
     }
-    return this.hydrateDigestEvents(digestId);
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const cursor = this.cognitive.oldestDigestCursor?.() || '';
+    if (!spaceId || !chatId || !cursor) {
+      return [];
+    }
+
+    const limit = this.uiSettings.digestLimit?.() ?? 10;
+    this.cognitive.isLoadingMoreDigests?.set(true);
+    try {
+      const params = new HttpParams()
+        .set('cursor', cursor)
+        .set('limit', String(limit));
+      const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+        chatId
+      )}/digests`;
+      const raw = await firstValueFrom(this.httpClient.get<RawDigestMetaDTO[]>(url, { params }));
+      const mapped = (raw || []).map(mapRawDigestDTO);
+      this.cognitive.upsertDigests?.(mapped);
+      this.cognitive.hasMoreDigests?.set(mapped.length >= limit);
+      return mapped;
+    } catch (error) {
+      console.error('[ChatConnectionService] Failed loading older digests', error);
+      return [];
+    } finally {
+      this.cognitive.isLoadingMoreDigests?.set(false);
+    }
   }
 
-  public async hydrateDigestEvents(digestId: string): Promise<ChatItem[]> {
+  /**
+   * Jumps to a Digest's summarized turns on the pure chat timeline:
+   * - If already mounted in the active projection, scrolls & highlights immediately.
+   * - Otherwise (when `digestClickLoadsBlocks` is enabled), fetches `?ids=...`, inserts a
+   *   sparse island segment separated by a `(...)` gap divider, enforces 2-layer eviction, and scrolls.
+   */
+  public async jumpToDigest(digestId: string): Promise<boolean> {
     const digest = this.cognitive.activeDigests()[digestId];
-    if (!digest || !digest.summarizedEvents || digest.summarizedEvents.length === 0) {
-      return [];
+    const eventIds = digest?.summarizedEvents ?? [];
+    if (eventIds.length === 0) {
+      return false;
     }
 
-    const cache = this.graphStore.nodes();
-    const missingIds = digest.summarizedEvents.filter((id) => id && !cache.has(id));
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const projectionId = this.timeline.activeProjectionId?.() || 'main';
+    if (!spaceId || !chatId) {
+      return false;
+    }
 
-    if (missingIds.length > 0 && this.httpClient) {
-      const spaceId = this.workspace.activeSpaceId();
-      const chatId = this.workspace.activeChatId();
-      if (spaceId && chatId) {
-        this.cognitive.loadingDigestIds?.update((set) => new Set(set).add(digestId));
-        try {
-          const params = new HttpParams().set('ids', missingIds.join(','));
-          const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-            chatId
-          )}/events`;
-          const rawNodes = await firstValueFrom(
-            this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
-          );
-          const mappedItems: ChatItem[] = (rawNodes || [])
-            .filter(
-              (n) => n && (n.type === 'prompt' || n.type === 'model' || n.type === 'system')
-            )
-            .map((n) => ({
-              id: n.id,
-              type: n.type as 'prompt' | 'model' | 'system',
-              timestamp: Temporal.Instant.from(n.timestamp),
-              content: n.content || '',
-              tags: n.tags || [],
-              tombstoned: Boolean(n.tombstoned),
-              metadata: n.metadata || {},
-              edges: n.edges || {},
-            }));
-          if (mappedItems.length > 0) {
-            this.graphStore.upsert(mappedItems);
-          }
-        } catch (error) {
-          console.error(`[ChatConnectionService] Failed hydrating digest ${digestId}`, error);
-        } finally {
-          this.cognitive.loadingDigestIds?.update((set) => {
-            const next = new Set(set);
-            next.delete(digestId);
-            return next;
-          });
+    const coordinate = { spaceId, chatId, projectionId };
+    const key = GraphStore.makeKey(coordinate);
+    const mountedSet = new Set(this.graphStore.projections().get(key) || []);
+    const firstId = eventIds[0];
+
+    if (mountedSet.has(firstId)) {
+      this.timeline.requestScrollToEvent?.(firstId, eventIds);
+      this.timeline.reportViewportAnchor?.(
+        firstId,
+        this.cognitive.pinnedTurnUiIds?.(),
+        true
+      );
+      return true;
+    }
+
+    const allowLoad = this.uiSettings.digestClickLoadsBlocks?.() ?? true;
+    if (!allowLoad || !this.httpClient) {
+      return false;
+    }
+
+    this.cognitive.loadingDigestIds?.update((set) => new Set(set).add(digestId));
+    try {
+      const cache = this.graphStore.nodes();
+      const missingIds = eventIds.filter((id) => id && !cache.has(id));
+
+      if (missingIds.length > 0) {
+        const params = new HttpParams().set('ids', missingIds.join(','));
+        const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+          chatId
+        )}/events`;
+        const rawNodes = await firstValueFrom(
+          this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
+        );
+        const mappedItems = (rawNodes || [])
+          .map(mapRawNodeDTOToChatItem)
+          .filter((item): item is ChatItem => item !== null);
+        if (mappedItems.length > 0) {
+          this.graphStore.upsert(mappedItems);
         }
       }
+
+      const chapters = this.cognitive.digestChapters?.() ?? [];
+      const isVeryFirstDigest =
+        chapters.length > 0 &&
+        chapters[0].id === digestId &&
+        !(this.cognitive.hasMoreDigests?.() ?? false);
+
+      this.graphStore.upsertIslandSegment(coordinate, eventIds, !isVeryFirstDigest);
+      this.timeline.reportViewportAnchor?.(
+        firstId,
+        this.cognitive.pinnedTurnUiIds?.(),
+        true
+      );
+      this.timeline.requestScrollToEvent?.(firstId, eventIds);
+      return true;
+    } catch (error) {
+      console.error(`[ChatConnectionService] Failed jumping to digest ${digestId}`, error);
+      return false;
+    } finally {
+      this.cognitive.loadingDigestIds?.update((set) => {
+        const next = new Set(set);
+        next.delete(digestId);
+        return next;
+      });
+    }
+  }
+
+  /**
+   * Hydrates a `(...)` gap divider on the timeline (`fillTimelineGap`).
+   * If `gap.isTrailing` is true, reloads the live tail; otherwise slices backwards from
+   * `gap.beforeEventId` down to `gap.afterEventId` and seals the two islands when complete.
+   */
+  public async fillTimelineGap(gap: TimelineGapItem): Promise<void> {
+    if (gap.isTrailing) {
+      this.loadInitialHistory();
+      return;
+    }
+    if (!this.httpClient || !gap.beforeEventId) {
+      return;
     }
 
-    const updatedCache = this.graphStore.nodes();
-    return digest.summarizedEvents
-      .map((id) => updatedCache.get(id))
-      .filter((item): item is ChatItem => item !== undefined && !item.tombstoned);
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const projectionId = this.timeline.activeProjectionId?.() || 'main';
+    if (!spaceId || !chatId) return;
+
+    const pageSize = this.uiSettings.pagination().size || 20;
+    let params = new HttpParams()
+      .set('cursor', gap.beforeEventId)
+      .set('limit', String(pageSize));
+    if (gap.afterEventId) {
+      params = params.set('after', gap.afterEventId);
+    }
+
+    const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+      chatId
+    )}/events`;
+
+    try {
+      const rawNodes = await firstValueFrom(
+        this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
+      );
+      const mapped = (rawNodes || [])
+        .map(mapRawNodeDTOToChatItem)
+        .filter((item): item is ChatItem => item !== null);
+
+      if (mapped.length > 0) {
+        this.graphStore.upsert(mapped);
+      }
+
+      const sealed = mapped.length < pageSize;
+      this.graphStore.resolveGapBefore(
+        { spaceId, chatId, projectionId },
+        gap.beforeEventId,
+        mapped.map((m) => m.id),
+        sealed
+      );
+    } catch (error) {
+      console.error('[ChatConnectionService] Failed filling timeline gap', error);
+    }
+  }
+
+  /**
+   * Updates `pinUI` (client eviction lock) and/or `pinContext` (backend LLM context lock)
+   * on one or more timeline event IDs.
+   */
+  public async setTurnPin(
+    eventIds: string[],
+    options: { pinUI?: boolean; pinContext?: boolean }
+  ): Promise<void> {
+    const cleanIds = eventIds.filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    const effectivePinUI =
+      options.pinContext === true ? true : options.pinUI;
+
+    if (effectivePinUI !== undefined) {
+      this.cognitive.setTurnUiPin?.(cleanIds, effectivePinUI);
+    }
+
+    const metaPatch: Record<string, string> = {};
+    if (effectivePinUI !== undefined) {
+      metaPatch['pinned_ui'] = effectivePinUI ? 'true' : '';
+    }
+    if (options.pinContext !== undefined) {
+      metaPatch['pinned_context'] = options.pinContext ? 'true' : '';
+    }
+
+    for (const id of cleanIds) {
+      this.graphStore.patchNodeMetadata(id, metaPatch);
+    }
+
+    if (!this.httpClient) return;
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) return;
+
+    const body: Record<string, boolean> = {};
+    if (effectivePinUI !== undefined) body['pin_ui'] = effectivePinUI;
+    if (options.pinContext !== undefined) body['pin_context'] = options.pinContext;
+
+    await Promise.all(
+      cleanIds.map((id) =>
+        firstValueFrom(
+          this.httpClient!.patch(
+            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+              chatId
+            )}/events/${encodeURIComponent(id)}/pin`,
+            body
+          )
+        ).catch((err) => console.error(`[ChatConnectionService] Failed pinning event ${id}`, err))
+      )
+    );
+  }
+
+  /**
+   * Updates `pinUI` (TOC top-strip pin) and/or `pinContext` (`DigestMeta.isSticky` in LLM LongTermMemory)
+   * on a Digest chapter.
+   */
+  public async setDigestPin(
+    digestId: string,
+    options: { pinUI?: boolean; pinContext?: boolean }
+  ): Promise<void> {
+    if (!digestId) return;
+
+    if (options.pinUI !== undefined) {
+      this.cognitive.toggleDigestUiPin?.(digestId, options.pinUI);
+    } else if (options.pinContext === true) {
+      this.cognitive.toggleDigestUiPin?.(digestId, true);
+    }
+
+    if (options.pinContext === undefined) {
+      return;
+    }
+
+    const existing = this.cognitive.activeDigests()[digestId];
+    if (existing) {
+      this.cognitive.upsertDigests?.([{ ...existing, isSticky: options.pinContext }]);
+    }
+
+    if (!this.httpClient) return;
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) return;
+
+    try {
+      await firstValueFrom(
+        this.httpClient.patch(
+          `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+            chatId
+          )}/digests/${encodeURIComponent(digestId)}`,
+          { is_sticky: options.pinContext }
+        )
+      );
+    } catch (error) {
+      console.error(`[ChatConnectionService] Failed updating sticky digest ${digestId}`, error);
+    }
   }
 
   public loadSubGraph(graphId: string): void {
@@ -665,9 +917,17 @@ export class ChatConnectionService {
           this.pendingPaginationChatKey = null;
 
           if (isPaginatedAppend) {
-            this.graphStore.prependToProjection(event.coordinate, historyIds);
+            this.graphStore.prependToProjection(
+              event.coordinate,
+              historyIds,
+              event.hasMore
+            );
           } else {
-            this.graphStore.resetProjection(event.coordinate, historyIds);
+            this.graphStore.resetProjection(
+              event.coordinate,
+              historyIds,
+              event.hasMore
+            );
           }
 
           if (this.timeline.isActiveView(event.coordinate)) {
@@ -677,8 +937,12 @@ export class ChatConnectionService {
               event.coordinate.projectionId
             );
             if (!isPaginatedAppend) {
+              const digestLimit = this.uiSettings.digestLimit?.() ?? 10;
               this.cognitive.activeFocus.set(event.focus);
               this.cognitive.activeDigests.set(event.digests);
+              this.cognitive.hasMoreDigests?.set(
+                Object.keys(event.digests).length >= digestLimit
+              );
               void this.workspace.loadShortcuts({
                 spaceId: event.coordinate.spaceId,
                 chatId: event.coordinate.chatId,
@@ -695,7 +959,7 @@ export class ChatConnectionService {
 
         if (event.coordinate) {
           const subGraphIds = event.events.map((e) => e.id);
-          this.graphStore.resetProjection(event.coordinate, subGraphIds);
+          this.graphStore.resetProjection(event.coordinate, subGraphIds, false);
         }
         break;
 

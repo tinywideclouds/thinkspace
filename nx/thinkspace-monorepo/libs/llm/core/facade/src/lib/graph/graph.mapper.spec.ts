@@ -19,6 +19,7 @@ import {
   mapSyncHistory,
   mapSyncSubGraph,
 } from './graph.mapper';
+import { deriveDigestHeading } from './graph.models';
 
 describe('graph.mapper', () => {
   it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents (including epicPlan subFlowId and fanInModes)', () => {
@@ -143,7 +144,7 @@ describe('graph.mapper', () => {
     expect(mapGraphEvent(create(GraphEventSchema, { id: 'empty' }))).toBeNull();
   });
 
-  it('should map SyncHistory and SyncSubGraph envelopes with projection coordinates', () => {
+  it('should map SyncHistory (including digest title) and SyncSubGraph envelopes with projection coordinates', () => {
     const syncHistory = create(SyncHistorySchema, {
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -151,7 +152,14 @@ describe('graph.mapper', () => {
       nextCursor: 'cur-2',
       hasMore: true,
       digests: {
-        'd-1': { id: 'd-1', summary: 'Core invariant', isSticky: true },
+        'd-1': {
+          id: 'd-1',
+          title: 'Core Architecture',
+          summary: 'Core invariant',
+          isSticky: true,
+          tags: ['api'],
+          summarizedEvents: ['ev-0'],
+        },
       },
       focus: { primaryFocus: ['api'], relatedContext: [], dormantLenses: [] },
       recentEvents: [
@@ -171,6 +179,7 @@ describe('graph.mapper', () => {
     });
     expect(mappedHist.recentEvents).toHaveLength(1);
     expect(mappedHist.digests['d-1'].isSticky).toBe(true);
+    expect(mappedHist.digests['d-1'].title).toBe('Core Architecture');
     expect(mappedHist.hasMore).toBe(true);
 
     const syncSub = create(SyncSubGraphSchema, {
@@ -185,8 +194,31 @@ describe('graph.mapper', () => {
     });
   });
 
-  it('should build graph navigation outbound WSEvents', () => {
-    expect(buildLoadHistoryEvent('s1', 'c1', 'cur', 20).payload.case).toBe('loadHistory');
+  it('derives clean TOC headings from explicit title or legacy digest summaries', () => {
+    expect(
+      deriveDigestHeading({
+        title: 'Hittite Decipherment',
+        summary: 'Discussed Bedrich Hrozny',
+        tags: ['hittites'],
+      })
+    ).toBe('Hittite Decipherment');
+
+    expect(
+      deriveDigestHeading({
+        summary:
+          "Discussed Bedřich Hrozný's 1915 decipherment of Hittite using Indo-European cognates.",
+        tags: ['hittites', 'linguistics'],
+      })
+    ).toBe("Bedřich Hrozný's 1915 decipherment of Hittite using…");
+  });
+
+  it('should build graph navigation outbound WSEvents including digestLimit on loadHistory', () => {
+    const loadHist = buildLoadHistoryEvent('s1', 'c1', 'cur', 20, 10);
+    expect(loadHist.payload.case).toBe('loadHistory');
+    if (loadHist.payload.case === 'loadHistory') {
+      expect(loadHist.payload.value.limit).toBe(20);
+      expect(loadHist.payload.value.digestLimit).toBe(10);
+    }
     expect(buildLoadSubGraphEvent('s1', 'c1', 'flow-1').payload.case).toBe('loadSubGraph');
     expect(buildForkChatEvent('s1', 'c1', 'ev-1').payload.case).toBe('forkChat');
     expect(buildInlineEditEvent('s1', 'c1', 'ev-1', 'new').payload.case).toBe('inlineEdit');

@@ -1514,6 +1514,7 @@ type DigestMeta struct {
 	IsSticky         bool                   `protobuf:"varint,3,opt,name=is_sticky,json=isSticky,proto3" json:"is_sticky,omitempty"`
 	Tags             []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
 	SummarizedEvents []string               `protobuf:"bytes,5,rep,name=summarized_events,json=summarizedEvents,proto3" json:"summarized_events,omitempty"`
+	Title            string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1581,6 +1582,13 @@ func (x *DigestMeta) GetSummarizedEvents() []string {
 		return x.SummarizedEvents
 	}
 	return nil
+}
+
+func (x *DigestMeta) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
 }
 
 type AttentionFocus struct {
@@ -2429,6 +2437,7 @@ type LoadHistory struct {
 	ChatId        string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
 	Cursor        string                 `protobuf:"bytes,3,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	DigestLimit   int32                  `protobuf:"varint,5,opt,name=digest_limit,json=digestLimit,proto3" json:"digest_limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2487,6 +2496,13 @@ func (x *LoadHistory) GetCursor() string {
 func (x *LoadHistory) GetLimit() int32 {
 	if x != nil {
 		return x.Limit
+	}
+	return 0
+}
+
+func (x *LoadHistory) GetDigestLimit() int32 {
+	if x != nil {
+		return x.DigestLimit
 	}
 	return 0
 }
@@ -5377,14 +5393,15 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
-	"\apayload\"\x94\x01\n" +
+	"\apayload\"\xaa\x01\n" +
 	"\n" +
 	"DigestMeta\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12\x1b\n" +
 	"\tis_sticky\x18\x03 \x01(\bR\bisSticky\x12\x12\n" +
 	"\x04tags\x18\x04 \x03(\tR\x04tags\x12+\n" +
-	"\x11summarized_events\x18\x05 \x03(\tR\x10summarizedEvents\"\x85\x01\n" +
+	"\x11summarized_events\x18\x05 \x03(\tR\x10summarizedEvents\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\"\x85\x01\n" +
 	"\x0eAttentionFocus\x12#\n" +
 	"\rprimary_focus\x18\x01 \x03(\tR\fprimaryFocus\x12'\n" +
 	"\x0frelated_context\x18\x02 \x03(\tR\x0erelatedContext\x12%\n" +
@@ -5463,12 +5480,13 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06events\x18\x01 \x03(\v2\x1d.thinkspace.api.v1.GraphEventR\x06events\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x03 \x01(\tR\x06chatId\x12#\n" +
-	"\rprojection_id\x18\x04 \x01(\tR\fprojectionId\"o\n" +
+	"\rprojection_id\x18\x04 \x01(\tR\fprojectionId\"\x92\x01\n" +
 	"\vLoadHistory\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12\x16\n" +
 	"\x06cursor\x18\x03 \x01(\tR\x06cursor\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"]\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12!\n" +
+	"\fdigest_limit\x18\x05 \x01(\x05R\vdigestLimit\"]\n" +
 	"\fLoadSubGraph\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12\x19\n" +

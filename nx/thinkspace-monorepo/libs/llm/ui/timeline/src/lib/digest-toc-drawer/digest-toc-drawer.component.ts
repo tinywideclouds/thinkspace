@@ -1,0 +1,74 @@
+import { Component, ElementRef, computed, inject, input, output } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
+import { TocDigestEntry } from '../timeline.facade';
+
+export interface DigestPinChangeEvent {
+  digestId: string;
+  pinUI?: boolean;
+  pinContext?: boolean;
+}
+
+@Component({
+  selector: 'llm-digest-toc-drawer',
+  standalone: true,
+  imports: [CommonModule, ScrollViewportComponent],
+  templateUrl: './digest-toc-drawer.component.html',
+})
+export class DigestTocDrawerComponent {
+  private hostEl = inject(ElementRef<HTMLElement>);
+
+  public isOpen = input<boolean>(false);
+  public followHud = input<boolean>(true);
+  public pinnedEntries = input<TocDigestEntry[]>([]);
+  public primaryEntries = input<TocDigestEntry[]>([]);
+  public otherEntries = input<TocDigestEntry[]>([]);
+  public hasMoreDigests = input<boolean>(false);
+  public isLoadingMore = input<boolean>(false);
+
+  public openToggled = output<void>();
+  public followHudToggled = output<void>();
+  public headingClicked = output<string>();
+  public jumpToDigestRequested = output<string>();
+  public tagClicked = output<string>();
+  public pinChanged = output<DigestPinChangeEvent>();
+  public loadPreviousDigests = output<void>();
+
+  public totalCount = computed<number>(
+    () =>
+      this.pinnedEntries().length +
+      this.primaryEntries().length +
+      this.otherEntries().length
+  );
+
+  public getPanelWidth(): number {
+    const aside = this.hostEl.nativeElement.querySelector('aside') as HTMLElement | null;
+    return aside?.offsetWidth || 0;
+  }
+
+  public onDigestBodyClick(entry: TocDigestEntry): void {
+    if (entry.digest.summarizedEvents.length === 0) return;
+    this.jumpToDigestRequested.emit(entry.digest.id);
+  }
+
+  public onTagClick(event: Event, tag: string): void {
+    event.stopPropagation();
+    this.tagClicked.emit(tag);
+  }
+
+  public onPinUiClick(event: Event, entry: TocDigestEntry): void {
+    event.stopPropagation();
+    this.pinChanged.emit({
+      digestId: entry.digest.id,
+      pinUI: !entry.pinnedUI,
+    });
+  }
+
+  public onPinContextClick(event: Event, entry: TocDigestEntry): void {
+    event.stopPropagation();
+    this.pinChanged.emit({
+      digestId: entry.digest.id,
+      pinContext: !entry.pinnedContext,
+    });
+  }
+}

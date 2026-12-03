@@ -94,16 +94,12 @@ func NewBundleAssemblerWithWorkspaceFS(
 	}
 }
 
-// SetRepoMountsResolver enables polyglot read-only Mapbook merging across mounted repositories
-// for conversational/architect/planner bundles without blending worker execution domains.
 func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
 	if a != nil {
 		a.reposResolver = resolver
 	}
 }
 
-// SetHeadResolver configures an optional VCS HEAD SHA resolver used to cache compiled Mapbook layers
-// across turns when the underlying repository HEAD has not changed.
 func (a *BundleAssembler) SetHeadResolver(resolver HeadSHAResolver) {
 	if a != nil {
 		a.headResolver = resolver
@@ -323,7 +319,7 @@ func (a *BundleAssembler) assembleInternal(
 	}
 
 	focusDepth := 3
-	if thinkState != nil {
+	if thinkState != nil && thinkState.Config().Memory.FocusDepth > 0 {
 		focusDepth = thinkState.Config().Memory.FocusDepth
 	}
 
@@ -341,6 +337,10 @@ func (a *BundleAssembler) assembleInternal(
 	if err != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching space contexts: %w", err)
 	}
+
+	// When the raw undigested tail carries no inline tags yet, carry forward focus from
+	// the most recent active background digests rather than dropping focus to empty.
+	seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
 
 	activeDigests, dormantLenses := selectActiveDigests(allDigests, primaryTags, relatedTags)
 	activeContexts := filterActiveContexts(allSpaceContexts, primaryTags, relatedTags)
@@ -513,31 +513,62 @@ func (a *BundleAssembler) gatherTimelineFrom(
 	var volatileEvents []thinkgraph.Node
 	primaryTags := make(map[string]bool)
 	relatedTags := make(map[string]bool)
+	pastHorizon := false
+	volatileCount := 0
+	taggedNodeCount := 0
 
 	err := traversalEngine.WalkTimelineReverseFrom(ctx, chatObj, startCursor, func(node thinkgraph.Node) bool {
 		if node.ID == digestionHorizon {
-			return false
+			pastHorizon = true
+			if node.Metadata["pinned_context"] != "true" {
+				return true
+			}
+		}
+
+		isPinnedContext := node.Metadata["pinned_context"] == "true"
+		if pastHorizon && !isPinnedContext {
+			return true
+		}
+		if !pastHorizon && volatileCount >= 50 && !isPinnedContext {
+			if digestionHorizon == uuid.Nil() {
+				pastHorizon = true
+				return true
+			}
+			return true
 		}
 
 		volatileEvents = append(volatileEvents, node)
+		if !pastHorizon {
+			volatileCount++
+		}
 
-		if len(volatileEvents) <= focusDepth {
-			for _, tag := range node.Tags {
-				if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
-					primaryTags[norm] = true
-				}
+		var normalizedNodeTags []string
+		for _, tag := range node.Tags {
+			if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
+				normalizedNodeTags = append(normalizedNodeTags, norm)
+			}
+		}
+		if len(normalizedNodeTags) == 0 {
+			return true
+		}
+
+		// Count *tagged* nodes rather than blank conversational turns so tags retain PrimaryFocus
+		// inertia across untagged follow-up turns until superseded or digested out of view.
+		if !pastHorizon {
+			taggedNodeCount++
+		}
+		if taggedNodeCount <= focusDepth || isPinnedContext {
+			for _, norm := range normalizedNodeTags {
+				primaryTags[norm] = true
 			}
 		} else {
-			for _, tag := range node.Tags {
-				if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
+			for _, norm := range normalizedNodeTags {
+				if !primaryTags[norm] {
 					relatedTags[norm] = true
 				}
 			}
 		}
 
-		if len(volatileEvents) >= 50 {
-			return false
-		}
 		return true
 	})
 
@@ -550,6 +581,47 @@ func (a *BundleAssembler) gatherTimelineFrom(
 	}
 
 	return volatileEvents, primaryTags, relatedTags, nil
+}
+
+// seedFocusFromRecentDigests carries forward cognitive focus from the most recent non-sticky
+// digests when the active volatile window has no inline event tags yet.
+func seedFocusFromRecentDigests(
+	allDigests []thinkgraph.DigestMeta,
+	primaryTags map[string]bool,
+	relatedTags map[string]bool,
+) {
+	if len(primaryTags) > 0 || len(relatedTags) > 0 || len(allDigests) == 0 {
+		return
+	}
+
+	sorted := append([]thinkgraph.DigestMeta(nil), allDigests...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ID.String() < sorted[j].ID.String()
+	})
+
+	var recentTagged []thinkgraph.DigestMeta
+	for i := len(sorted) - 1; i >= 0 && len(recentTagged) < maxFallbackRecentDigests; i-- {
+		if !sorted[i].IsSticky && len(sorted[i].Tags) > 0 {
+			recentTagged = append(recentTagged, sorted[i])
+		}
+	}
+	if len(recentTagged) == 0 {
+		return
+	}
+
+	for _, rawTag := range recentTagged[0].Tags {
+		if norm := strings.ToLower(strings.TrimSpace(rawTag)); norm != "" {
+			primaryTags[norm] = true
+		}
+	}
+	for _, older := range recentTagged[1:] {
+		for _, rawTag := range older.Tags {
+			norm := strings.ToLower(strings.TrimSpace(rawTag))
+			if norm != "" && !primaryTags[norm] {
+				relatedTags[norm] = true
+			}
+		}
+	}
 }
 
 func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relatedTags map[string]bool) ([]thinkgraph.DigestMeta, []string) {

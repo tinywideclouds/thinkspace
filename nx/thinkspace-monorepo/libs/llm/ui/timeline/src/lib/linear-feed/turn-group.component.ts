@@ -9,10 +9,11 @@ import { TagRibbonComponent } from '../tag-ribbon.component';
   host: { class: 'block w-full' },
   template: `
     <div 
-      class="relative flex w-full transition-all duration-300 rounded-xl"
+      class="group/turn relative flex w-full transition-all duration-300 rounded-xl"
       [ngClass]="{
         'ring-2 ring-blue-400 bg-blue-50/30 shadow-sm my-2 p-2': isEditMode(),
-        'opacity-50 grayscale': isEditMode() && !isSelected()
+        'opacity-50 grayscale': isEditMode() && !isSelected(),
+        'ring-2 ring-indigo-400 bg-indigo-50/35 p-1.5': isHighlighted() && !isEditMode()
       }">
       
       <!-- Selection Checkbox (Edit Mode Only) -->
@@ -26,24 +27,72 @@ import { TagRibbonComponent } from '../tag-ribbon.component';
         </div>
       }
 
+      <!-- Pin Badges (Top-Right Subtle Indicator When Pinned) -->
+      @if (pinnedUI() || pinnedContext()) {
+        <div
+          class="absolute right-2 -top-2.5 z-20 flex items-center gap-1 transition-opacity duration-150"
+          [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
+          @if (pinnedContext()) {
+            <span
+              title="Pinned in LLM Context & UI"
+              class="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
+              🧠 Pinned LLM
+            </span>
+          } @else {
+            <span
+              title="Pinned in UI (protected from DOM unload)"
+              class="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 shadow-2xs">
+              📌 Pinned UI
+            </span>
+          }
+        </div>
+      }
+
       <!-- Tag Ribbon Spine -->
       @if (tags().length > 0) {
-        <div class="absolute left-0 top-0 bottom-0 -ml-3 z-10">
+        <div
+          class="absolute left-0 top-0 bottom-0 -ml-3 z-10 transition-opacity duration-150"
+          [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
           <llm-tag-ribbon [tags]="tags()"></llm-tag-ribbon>
         </div>
       }
 
       <!-- Core Blocks Container -->
-      <div class="flex-1 flex flex-col w-full relative z-10 pl-2">
+      <div class="flex-1 flex flex-col gap-2 w-full relative z-10 pl-2">
         <ng-content></ng-content>
+
+        @if (showTurnTagFooter() && tags().length > 0) {
+          <div
+            class="flex gap-1.5 flex-wrap justify-end pt-0.5 transition-opacity duration-150"
+            [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
+            @for (tag of tags(); track tag) {
+              <button
+                type="button"
+                (mouseenter)="tagHover.emit(tag)"
+                (mouseleave)="tagHover.emit(null)"
+                (click)="tagClick.emit(tag)"
+                style="font-size: calc(0.64rem * var(--llm-font-scale, 1))"
+                class="px-2 py-0.5 font-mono font-semibold rounded-full border bg-white text-gray-500 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 cursor-pointer transition-colors">
+                #{{ tag }}
+              </button>
+            }
+          </div>
+        }
       </div>
     </div>
-  `
+  `,
 })
 export class TurnGroupComponent {
   public isEditMode = input.required<boolean>();
   public isSelected = input.required<boolean>();
   public tags = input<string[]>([]);
-  
+  public showTurnTagFooter = input<boolean>(false);
+  public isHighlighted = input<boolean>(false);
+  public pinnedUI = input<boolean>(false);
+  public pinnedContext = input<boolean>(false);
+  public isFocusMode = input<boolean>(false);
+
   public selectionToggled = output<void>();
+  public tagHover = output<string | null>();
+  public tagClick = output<string>();
 }

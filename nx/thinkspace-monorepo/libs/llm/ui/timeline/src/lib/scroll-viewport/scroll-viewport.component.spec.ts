@@ -9,30 +9,39 @@ import { By } from '@angular/platform-browser';
   imports: [ScrollViewportComponent],
   template: `
     <div style="height: 500px; width: 400px;">
-      <llm-scroll-viewport [topContentAnchor]="mockAnchor()" [prefetchAnchor]="prefetchMockAnchor()" (loadPreviousPage)="onLoadPrevious()">
+      <llm-scroll-viewport
+        [topContentAnchor]="mockAnchor()"
+        [prefetchAnchor]="prefetchMockAnchor()"
+        [initialScrollPosition]="initialPos()"
+        [compactPadding]="compact()"
+        (loadPreviousPage)="onLoadPrevious()">
         <div class="mock-message" style="height: 100px;">Message 1</div>
         <div class="mock-message" style="height: 100px;">Message 2</div>
       </llm-scroll-viewport>
     </div>
-  `
+  `,
 })
 class TestHostComponent {
   public mockAnchor = signal<HTMLElement | null>(null);
   public prefetchMockAnchor = signal<HTMLElement | null>(null);
+  public initialPos = signal<'bottom' | 'top'>('bottom');
+  public compact = signal<boolean>(false);
   public onLoadPrevious = vi.fn();
 }
 
 describe('ScrollViewportComponent', () => {
   let hostFixture: ComponentFixture<TestHostComponent>;
+  let hostComponent: TestHostComponent;
   let viewportComponent: ScrollViewportComponent;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [TestHostComponent, ScrollViewportComponent]
+      imports: [TestHostComponent, ScrollViewportComponent],
     }).compileComponents();
 
     hostFixture = TestBed.createComponent(TestHostComponent);
-    
+    hostComponent = hostFixture.componentInstance;
+
     const viewportDebug = hostFixture.debugElement.query(By.directive(ScrollViewportComponent));
     viewportComponent = viewportDebug.componentInstance;
 
@@ -40,10 +49,22 @@ describe('ScrollViewportComponent', () => {
     hostFixture.detectChanges();
   });
 
-  it('should create the component and bind its structural sentinels', () => {
+  it('should create the component and bind its structural sentinels in bottom auto-scroll mode', () => {
     expect(viewportComponent).toBeTruthy();
     expect(viewportComponent.containerRef()).toBeTruthy();
     expect(viewportComponent.bottomSentinelRef()).toBeTruthy();
     expect(viewportComponent.scrollState()).toBe('auto');
+  });
+
+  it('supports compactPadding and top scroll positioning for TOC drawers', () => {
+    hostComponent.compact.set(true);
+    hostFixture.detectChanges();
+
+    const wrapperEl = viewportComponent.contentWrapperRef().nativeElement;
+    expect(wrapperEl.className).toContain('px-3');
+    expect(wrapperEl.style.maxWidth).toBe('100%');
+
+    viewportComponent.scrollToTop('instant');
+    expect(viewportComponent.scrollState()).toBe('manual');
   });
 });

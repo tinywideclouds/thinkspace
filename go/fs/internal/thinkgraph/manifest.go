@@ -4,6 +4,7 @@ import "uuid"
 
 type DigestMeta struct {
 	ID               uuid.UUID   `json:"id"`
+	Title            string      `json:"title,omitempty"`
 	Summary          string      `json:"summary"`
 	Tags             []string    `json:"tags,omitempty"`
 	IsSticky         bool        `json:"is_sticky"`

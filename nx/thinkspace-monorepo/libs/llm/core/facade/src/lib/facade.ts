@@ -198,8 +198,14 @@ export class LlmFacade {
     return buildSubmitPromptEvent(text, spaceId, chatId, options);
   }
 
-  static createLoadHistory(spaceId: string, chatId: string, cursor: string, limit: number): WSEvent {
-    return buildLoadHistoryEvent(spaceId, chatId, cursor, limit);
+  static createLoadHistory(
+    spaceId: string,
+    chatId: string,
+    cursor: string,
+    limit: number,
+    digestLimit = 0
+  ): WSEvent {
+    return buildLoadHistoryEvent(spaceId, chatId, cursor, limit, digestLimit);
   }
 
   static createApproveContext(

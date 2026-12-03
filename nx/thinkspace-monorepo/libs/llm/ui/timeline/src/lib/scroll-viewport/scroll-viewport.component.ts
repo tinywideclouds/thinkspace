@@ -1,25 +1,28 @@
-import { 
-  Component, 
-  ElementRef, 
-  viewChild, 
-  afterNextRender, 
-  inject, 
-  DestroyRef, 
-  output, 
+import {
+  Component,
+  ElementRef,
+  viewChild,
+  afterNextRender,
+  inject,
+  DestroyRef,
+  output,
   signal,
   input,
-  effect
+  effect,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
 export type ScrollState = 'auto' | 'manual';
+export type InitialScrollPosition = 'bottom' | 'top';
+
+type DivElementRef = ElementRef<HTMLDivElement>;
 
 const DEBUG_PREFETCH_CLASSES = [
   'ring-4',
   'ring-orange-500',
   'ring-dashed',
   'bg-orange-500/10',
-  'relative'
+  'relative',
 ];
 
 @Component({
@@ -27,19 +30,25 @@ const DEBUG_PREFETCH_CLASSES = [
   standalone: true,
   imports: [CommonModule],
   host: { class: 'block h-full w-full' },
-  templateUrl: './scroll-viewport.component.html'
+  templateUrl: './scroll-viewport.component.html',
 })
 export class ScrollViewportComponent {
-  public containerRef = viewChild.required<ElementRef<HTMLDivElement>>('scrollContainer');
-  public contentWrapperRef = viewChild.required<ElementRef<HTMLDivElement>>('contentWrapper');
-  public bottomSentinelRef = viewChild.required<ElementRef<HTMLDivElement>>('bottomSentinel');
+  public containerRef = viewChild.required<DivElementRef>('scrollContainer');
+  public contentWrapperRef = viewChild.required<DivElementRef>('contentWrapper');
+  public bottomSentinelRef = viewChild.required<DivElementRef>('bottomSentinel');
 
   public topContentAnchor = input<Element | null>(null);
   public prefetchAnchor = input<Element | null>(null);
   public isDebugMode = input<boolean>(false);
   /** Target reading measure in characters; scales width with --llm-font-scale */
   public maxMeasureCh = input<number>(88);
-  
+  /** Controls initial scroll position ('bottom' for chat feeds, 'top' for TOC drawers) */
+  public initialScrollPosition = input<InitialScrollPosition>('bottom');
+  /** Uses compact drawer padding instead of full-page reading margins */
+  public compactPadding = input<boolean>(false);
+  /** Dynamic left offset (px) to nudge centered content into free right-side space */
+  public leftOffsetPx = input<number>(0);
+
   public loadPreviousPage = output<void>();
   public scrolledToBottom = output<void>();
   public contentGrowth = output<void>();
@@ -56,7 +65,6 @@ export class ScrollViewportComponent {
   private previousDebugPrefetchElement: Element | null = null;
 
   constructor() {
-    // Dynamic top content debug observer
     effect(() => {
       const topAnchor = this.topContentAnchor();
       const container = this.containerRef()?.nativeElement;
@@ -64,20 +72,22 @@ export class ScrollViewportComponent {
       if (!container) return;
 
       if (!this.debugObserver) {
-        this.debugObserver = new IntersectionObserver((entries) => {
-          entries.forEach(entry => {
-            if (entry.target === this.topContentAnchor()) {
-              this.topContentVisible.set(entry.isIntersecting);
-            }
-          });
-        }, { root: container, threshold: [0, 0.1, 0.5, 0.9, 1] });
+        this.debugObserver = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.target === this.topContentAnchor()) {
+                this.topContentVisible.set(entry.isIntersecting);
+              }
+            });
+          },
+          { root: container, threshold: [0, 0.1, 0.5, 0.9, 1] }
+        );
       }
 
       this.debugObserver.disconnect();
       if (topAnchor) this.debugObserver.observe(topAnchor);
     });
 
-    // Dynamic false-color debug styling
     effect(() => {
       const anchor = this.prefetchAnchor();
       const debugActive = this.isDebugMode();
@@ -98,7 +108,6 @@ export class ScrollViewportComponent {
       }
     });
 
-    // Dynamic prefetch IntersectionObserver (only re-binds when the actual DOM element changes)
     effect(() => {
       const anchor = this.prefetchAnchor();
       const container = this.containerRef()?.nativeElement;
@@ -106,11 +115,14 @@ export class ScrollViewportComponent {
       if (!container || anchor === this.observedPrefetchElement) return;
 
       if (!this.prefetchObserver) {
-        this.prefetchObserver = new IntersectionObserver(([entry]) => {
-          if (entry.isIntersecting) {
-            this.loadPreviousPage.emit();
-          }
-        }, { root: container, threshold: 0.1 });
+        this.prefetchObserver = new IntersectionObserver(
+          ([entry]) => {
+            if (entry.isIntersecting) {
+              this.loadPreviousPage.emit();
+            }
+          },
+          { root: container, threshold: 0.1 }
+        );
       }
 
       this.prefetchObserver.disconnect();
@@ -121,9 +133,19 @@ export class ScrollViewportComponent {
     });
 
     afterNextRender(() => {
-      this.scrollToBottom('instant');
+      if (this.initialScrollPosition() === 'top') {
+        this.scrollToTop('instant');
+      } else {
+        this.scrollToBottom('instant');
+      }
       this.setupObservers();
     });
+  }
+
+  public scrollToTop(behavior: ScrollBehavior = 'smooth'): void {
+    const container = this.containerRef().nativeElement;
+    container.scrollTo({ top: 0, behavior });
+    this.scrollState.set('manual');
   }
 
   public scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
@@ -141,14 +163,20 @@ export class ScrollViewportComponent {
     const container = this.containerRef().nativeElement;
     const wrapper = this.contentWrapperRef().nativeElement;
 
-    const bottomObserver = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        this.scrollState.set('auto');
-        this.scrolledToBottom.emit();
-      } else {
-        this.scrollState.set('manual');
-      }
-    }, { root: container, threshold: 0.1 });
+    const bottomObserver = new IntersectionObserver(
+      ([entry]) => {
+        if (this.initialScrollPosition() === 'top') {
+          return;
+        }
+        if (entry.isIntersecting) {
+          this.scrollState.set('auto');
+          this.scrolledToBottom.emit();
+        } else {
+          this.scrollState.set('manual');
+        }
+      },
+      { root: container, threshold: 0.1 }
+    );
     bottomObserver.observe(this.bottomSentinelRef().nativeElement);
 
     if (typeof ResizeObserver !== 'undefined') {

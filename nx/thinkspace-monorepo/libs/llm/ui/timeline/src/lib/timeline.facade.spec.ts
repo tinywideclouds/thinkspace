@@ -10,8 +10,9 @@ import {
   TimelineStore,
   FlowStore,
   CognitiveStore,
-  GraphStore,
+  DigestTagsByEventMap,
   ThinkspaceStateService,
+  TimelineStreamEntry,
   WorkbenchService,
   ChatItem,
   FlowState,
@@ -22,9 +23,13 @@ import { computed, signal, Signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import { AttentionFocus, DigestMeta } from '@org/llm-core-facade';
 
+type StringSet = Set<string>;
+
 interface MockTimelineStore {
   coreChat: WritableSignal<ChatItem[]>;
+  timelineEntries: Signal<TimelineStreamEntry[]>;
   isLoadingHistory: WritableSignal<boolean>;
+  scrollTargetRequest: WritableSignal<null>;
 }
 
 interface MockFlowStore {
@@ -36,9 +41,11 @@ interface MockFlowStore {
 interface MockCognitiveStore {
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
   digestChapters: Signal<DigestMeta[]>;
-  expandedDigestIds: WritableSignal<Set<string>>;
-  loadingDigestIds: WritableSignal<Set<string>>;
-  summarizedEventToDigestMap: Signal<Map<string, string>>;
+  expandedDigestIds: WritableSignal<StringSet>;
+  loadingDigestIds: WritableSignal<StringSet>;
+  pinnedDigestUiIds: WritableSignal<StringSet>;
+  pinnedTurnUiIds: WritableSignal<StringSet>;
+  eventInheritedTags: Signal<DigestTagsByEventMap>;
   activeFocus: WritableSignal<AttentionFocus | null>;
 }
 
@@ -53,20 +60,29 @@ interface MockWorkbenchService {
 
 describe('TimelineFacade', () => {
   let facade: TimelineFacade;
-  let graphStore: GraphStore;
   let mockTimeline: MockTimelineStore;
   let mockFlow: MockFlowStore;
   let mockCognitive: MockCognitiveStore;
   let mockThinkspaceState: MockThinkspaceStateService;
   let mockWorkbench: MockWorkbenchService;
   let mockUiSettings: UiSettingsService;
+  let customStreamSignal: WritableSignal<TimelineStreamEntry[] | null>;
 
   beforeEach(() => {
     globalThis.localStorage?.removeItem(TIMELINE_FONT_SCALE_STORAGE_KEY);
 
+    const coreChatSig = signal<ChatItem[]>([]);
+    customStreamSignal = signal<TimelineStreamEntry[] | null>(null);
+
     mockTimeline = {
-      coreChat: signal([]),
+      coreChat: coreChatSig,
+      timelineEntries: computed(
+        () =>
+          customStreamSignal() ??
+          coreChatSig().map((item) => ({ kind: 'item' as const, item }))
+      ),
       isLoadingHistory: signal(false),
+      scrollTargetRequest: signal(null),
     };
 
     mockFlow = {
@@ -79,11 +95,12 @@ describe('TimelineFacade', () => {
     const digestChaptersSig = computed(() =>
       Object.values(activeDigestsSig()).sort((a, b) => a.id.localeCompare(b.id))
     );
-    const summarizedMapSig = computed(() => {
-      const m = new Map<string, string>();
+    const inheritedTagsSig = computed(() => {
+      const m: DigestTagsByEventMap = new Map();
       for (const d of digestChaptersSig()) {
         for (const evId of d.summarizedEvents || []) {
-          m.set(evId, d.id);
+          const cur = m.get(evId) || [];
+          m.set(evId, Array.from(new Set([...cur, ...(d.tags || [])])));
         }
       }
       return m;
@@ -94,7 +111,9 @@ describe('TimelineFacade', () => {
       digestChapters: digestChaptersSig,
       expandedDigestIds: signal(new Set<string>()),
       loadingDigestIds: signal(new Set<string>()),
-      summarizedEventToDigestMap: summarizedMapSig,
+      pinnedDigestUiIds: signal(new Set<string>()),
+      pinnedTurnUiIds: signal(new Set<string>()),
+      eventInheritedTags: inheritedTagsSig,
       activeFocus: signal(null),
     };
 
@@ -110,7 +129,6 @@ describe('TimelineFacade', () => {
     TestBed.configureTestingModule({
       providers: [
         TimelineFacade,
-        GraphStore,
         UiSettingsService,
         { provide: TimelineStore, useValue: mockTimeline },
         { provide: FlowStore, useValue: mockFlow },
@@ -121,7 +139,6 @@ describe('TimelineFacade', () => {
     });
 
     facade = TestBed.inject(TimelineFacade);
-    graphStore = TestBed.inject(GraphStore);
     mockUiSettings = TestBed.inject(UiSettingsService);
   });
 
@@ -141,39 +158,66 @@ describe('TimelineFacade', () => {
     expect(feed[1].leader.id).toBe('3');
   });
 
-  it('collapses digested events out of visibleFeed and projects hydrated turns inside expanded visibleDigestChapters', () => {
+  it('keeps pure chat turns in visibleFeed, enriches turns with inherited digest tags, and preserves (...) gap blocks in visibleEntries', () => {
     const timestamp = Temporal.Now.instant();
-    const ev1 = { id: 'ev-1', type: 'prompt', content: 'Intro to Hittites', timestamp, tombstoned: false } as ChatItem;
-    const ev2 = { id: 'ev-2', type: 'model', content: 'Bronze Age Anatolia', timestamp, tombstoned: false } as ChatItem;
-    const ev3 = { id: 'ev-3', type: 'prompt', content: 'Recent labyrinth question', timestamp, tombstoned: false } as ChatItem;
+    const ev1 = { id: 'ev-1', type: 'prompt', content: 'Where were tablets found?', timestamp, tombstoned: false } as ChatItem;
+    const ev2 = { id: 'ev-2', type: 'model', content: 'Tapikka and Sapinuwa.', timestamp, tombstoned: false } as ChatItem;
+    const ev9 = { id: 'ev-9', type: 'prompt', content: 'Latest turn', timestamp, tombstoned: false } as ChatItem;
 
-    graphStore.upsert([ev1, ev2, ev3]);
-    mockTimeline.coreChat.set([ev1, ev2, ev3]);
     mockCognitive.activeDigests.set({
       'd-1': {
         id: 'd-1',
-        summary: 'Hittite introduction chapter',
+        title: 'Provincial Archives',
+        summary: 'Tapikka and Sapinuwa archives.',
         isSticky: false,
-        tags: ['hittites', 'bronze-age'],
+        tags: ['hittites', 'archives'],
         summarizedEvents: ['ev-1', 'ev-2'],
+      },
+      'd-2': {
+        id: 'd-2',
+        title: 'Kadesh Diplomacy',
+        summary: 'Treaty of Kadesh.',
+        isSticky: false,
+        tags: ['diplomacy'],
+        summarizedEvents: ['ev-5'],
       },
     });
 
-    // Digested turns are collapsed out of visibleFeed while recent working-memory turns remain
-    expect(facade.visibleFeed().map((t) => t.id)).toEqual(['ev-3']);
-    expect(facade.visibleDigestChapters()).toHaveLength(1);
-    expect(facade.visibleDigestChapters()[0].chapterNumber).toBe(1);
-    expect(facade.visibleDigestChapters()[0].turns).toEqual([]);
+    customStreamSignal.set([
+      { kind: 'item', item: ev1 },
+      { kind: 'item', item: ev2 },
+      {
+        kind: 'timeline_gap',
+        id: 'gap:ev-2:ev-9',
+        afterEventId: 'ev-2',
+        beforeEventId: 'ev-9',
+      },
+      { kind: 'item', item: ev9 },
+    ]);
 
-    // Expanding chapter d-1 projects ev-1 + ev-2 as a structured Turn inside the chapter
-    mockCognitive.expandedDigestIds.set(new Set(['d-1']));
-    expect(facade.visibleDigestChapters()[0].expanded).toBe(true);
-    expect(facade.visibleDigestChapters()[0].turns).toHaveLength(1);
-    expect(facade.visibleDigestChapters()[0].turns[0].leader.id).toBe('ev-1');
-    expect(facade.visibleDigestChapters()[0].turns[0].blocks[0].id).toBe('ev-2');
+    expect(facade.visibleEntries().map((b) => b.kind)).toEqual(['turn', 'gap', 'turn']);
+    expect(facade.visibleFeed()[0].tags).toEqual(['hittites', 'archives']);
+
+    // Follow HUD groups HUD-relevant chapters ahead of other chapters without re-sorting on hover
+    mockCognitive.activeFocus.set({
+      primaryFocus: ['diplomacy'],
+      relatedContext: [],
+      dormantLenses: [],
+    });
+    mockUiSettings.tocFollowHud.set(true);
+    facade.setHoveredTag('archives');
+
+    expect(facade.hudRelevantTocEntries().map((e) => e.digest.id)).toEqual(['d-2']);
+    expect(facade.otherTocEntries().map((e) => e.digest.id)).toEqual(['d-1']);
+    expect(facade.otherTocEntries()[0].hoverMatch).toBe(true);
+
+    // Turning Follow HUD off restores pure chronological list
+    facade.toggleTocFollowHud();
+    expect(facade.hudRelevantTocEntries().map((e) => e.digest.id)).toEqual(['d-1', 'd-2']);
+    expect(facade.otherTocEntries()).toEqual([]);
   });
 
-  it('should apply visual tag filtering across both visibleDigestChapters and visibleFeed', () => {
+  it('should apply visual tag filtering correctly', () => {
     const timestamp = Temporal.Now.instant();
     mockTimeline.coreChat.set([
       { id: '1', type: 'prompt', content: 'auth logic', timestamp } as ChatItem,
@@ -181,22 +225,6 @@ describe('TimelineFacade', () => {
       { id: '3', type: 'prompt', content: 'db logic', timestamp } as ChatItem,
       { id: '4', type: 'model', content: 'db reply', tags: ['database'], timestamp } as ChatItem,
     ]);
-    mockCognitive.activeDigests.set({
-      'd-arch': {
-        id: 'd-arch',
-        summary: 'Archives digest',
-        isSticky: false,
-        tags: ['archives'],
-        summarizedEvents: ['old-1'],
-      },
-      'd-auth': {
-        id: 'd-auth',
-        summary: 'Auth digest',
-        isSticky: false,
-        tags: ['auth'],
-        summarizedEvents: ['old-2'],
-      },
-    });
 
     mockUiSettings.tagFilterMode.set('visual');
     facade.toggleTagFilter('auth');
@@ -204,7 +232,6 @@ describe('TimelineFacade', () => {
     const feed = facade.visibleFeed();
     expect(feed.length).toBe(1);
     expect(feed[0].tags).toContain('auth');
-    expect(facade.visibleDigestChapters().map((c) => c.digest.id)).toEqual(['d-auth']);
   });
 
   it('should dispatch focus when toggling a tag in context mode', () => {

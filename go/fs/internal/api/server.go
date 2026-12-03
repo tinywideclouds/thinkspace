@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,38 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
+
+func selectDigestsForHistorySync(all []thinkgraph.DigestMeta, digestLimit int) []thinkgraph.DigestMeta {
+	if len(all) == 0 {
+		return nil
+	}
+	sorted := append([]thinkgraph.DigestMeta(nil), all...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ID.String() < sorted[j].ID.String()
+	})
+	if digestLimit <= 0 || len(sorted) <= digestLimit {
+		return sorted
+	}
+
+	// Always retain sticky/pinned digests, plus the latest non-sticky chapters up to digestLimit.
+	selectedIDs := make(map[uuid.UUID]bool, len(sorted))
+	for _, d := range sorted {
+		if d.IsSticky {
+			selectedIDs[d.ID] = true
+		}
+	}
+	for i := len(sorted) - 1; i >= 0 && len(selectedIDs) < digestLimit; i-- {
+		selectedIDs[sorted[i].ID] = true
+	}
+
+	out := make([]thinkgraph.DigestMeta, 0, len(selectedIDs))
+	for _, d := range sorted {
+		if selectedIDs[d.ID] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 type Server struct {
 	ctx         context.Context
@@ -285,10 +318,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			limit := payload.Limit
 			if limit <= 0 {
-				limit = 50
+				limit = 20
 			}
 
-			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
+			digestLimit := payload.DigestLimit
+			if digestLimit <= 0 {
+				digestLimit = 10
+			}
+
+			graphRepo := server.manager.GraphRepository()
+			engine := thinkgraph.NewTraversalEngine(graphRepo)
 			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, payload.Cursor, limit)
 			if err != nil {
 				server.logger.Error("Failed to fetch timeline page", "error", err)
@@ -299,11 +338,19 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var focus thinkgraph.AttentionFocus
 
 			if payload.Cursor == "" {
-				if graphData, err := chatSession.GetGraphData(connCtx); err == nil {
-					digests = graphData.Digests
+				if graphData, gErr := chatSession.GetGraphData(connCtx); gErr == nil {
 					focus = graphData.Focus
+					digests = graphData.Digests
 				} else {
-					server.logger.Warn("Failed getting graph data for initial history load", "error", err)
+					server.logger.Warn("Failed getting graph data for initial history load", "error", gErr)
+				}
+
+				if graphRepo != nil {
+					if allDigests, dErr := graphRepo.GetDigests(connCtx, chatAddress); dErr == nil {
+						digests = selectDigestsForHistorySync(allDigests, digestLimit)
+					} else {
+						server.logger.Warn("Failed loading digests for TOC sync", "error", dErr)
+					}
 				}
 			}
 
@@ -434,7 +481,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 50)
+			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 20)
 			if err != nil {
 				server.logger.Error("Failed to get timeline after fork", "error", err)
 			} else {
@@ -533,7 +580,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
 
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 50)
+			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 20)
 			if err != nil {
 				server.logger.Error("Failed getting timeline on switch branch", "error", err)
 			} else {

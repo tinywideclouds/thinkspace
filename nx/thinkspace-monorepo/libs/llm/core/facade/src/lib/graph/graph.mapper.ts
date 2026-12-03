@@ -333,13 +333,17 @@ export function mapSyncHistory(payload: SyncHistory): {
     recentEvents: validEvents,
     digests: Object.entries(payload.digests).reduce(
       (accumulator, [key, digest]) => {
-        accumulator[key] = {
+        const mappedDigest: DigestMeta = {
           id: digest.id,
           summary: digest.summary,
           isSticky: digest.isSticky,
           tags: digest.tags ? [...digest.tags] : [],
           summarizedEvents: digest.summarizedEvents ? [...digest.summarizedEvents] : [],
         };
+        if (digest.title) {
+          mappedDigest.title = digest.title;
+        }
+        accumulator[key] = mappedDigest;
         return accumulator;
       },
       {} as Record<string, DigestMeta>
@@ -381,10 +385,14 @@ export function buildLoadHistoryEvent(
   spaceId: string,
   chatId: string,
   cursor: string,
-  limit: number
+  limit: number,
+  digestLimit = 0
 ): WSEvent {
   return create(WSEventSchema, {
-    payload: { case: 'loadHistory', value: { spaceId, chatId, cursor, limit } },
+    payload: {
+      case: 'loadHistory',
+      value: { spaceId, chatId, cursor, limit, digestLimit },
+    },
   });
 }
 

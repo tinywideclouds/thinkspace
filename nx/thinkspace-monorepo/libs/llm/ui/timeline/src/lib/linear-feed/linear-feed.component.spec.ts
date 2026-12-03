@@ -1,12 +1,18 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LinearFeedComponent } from './linear-feed.component';
-import { DigestChapterView, TimelineFacade, Turn } from '../timeline.facade';
+import {
+  TimelineFacade,
+  TocDigestEntry,
+  Turn,
+  VisibleTimelineBlock,
+} from '../timeline.facade';
 import {
   ChatConnectionService,
   ChatItem,
   FlowState,
   FlowExecutionChatItem,
   PendingScaffoldRequest,
+  TimelineGapItem,
 } from '@org/llm-state-chat';
 import {
   CandidateReviewRequest,
@@ -18,25 +24,35 @@ import {
   PhaseGateState,
   PlanReviewRequest,
 } from '@org/llm-core-facade';
-import { signal, WritableSignal } from '@angular/core';
+import { computed, signal, Signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
+
+type StringSet = Set<string>;
 
 interface MockTimelineFacade {
   viewMode: WritableSignal<'linear' | 'cognitive'>;
   isDebugMode: WritableSignal<boolean>;
   isEditMode: WritableSignal<boolean>;
+  isTocOpen: WritableSignal<boolean>;
   hoveredTag: WritableSignal<string | null>;
   selectedTag: WritableSignal<string | null>;
-  selectedTurnIds: WritableSignal<Set<string>>;
-  activeTagFilters: WritableSignal<Set<string>>;
-  visibleDigestChapters: WritableSignal<DigestChapterView[]>;
+  selectedTurnIds: WritableSignal<StringSet>;
+  activeTagFilters: WritableSignal<StringSet>;
+  pinnedTocEntries: WritableSignal<TocDigestEntry[]>;
+  hudRelevantTocEntries: WritableSignal<TocDigestEntry[]>;
+  otherTocEntries: WritableSignal<TocDigestEntry[]>;
+  hasMoreDigests: WritableSignal<boolean>;
+  isLoadingMoreDigests: WritableSignal<boolean>;
   visibleFeed: WritableSignal<Turn[]>;
+  visibleEntries: Signal<VisibleTimelineBlock[]>;
+  
   flowStates: WritableSignal<Map<string, FlowState>>;
   isLoadingHistory: WritableSignal<boolean>;
   paginationSettings: WritableSignal<{ size: number; prefetchIndex: number }>;
   uiSettings: {
     tagFilterMode: WritableSignal<'visual' | 'context'>;
     bulkActionBarPosition: WritableSignal<'top' | 'bottom'>;
+    tocFollowHud: WritableSignal<boolean>;
   };
 
   fontScale: WritableSignal<number>;
@@ -60,10 +76,15 @@ interface MockTimelineFacade {
 
   isItemDimmed: Mock<(item: ChatItem) => boolean>;
   isItemCollapsed: Mock<(item: ChatItem) => boolean>;
+  isTurnHighlighted: Mock<(turn: Turn) => boolean>;
   setHoveredTag: Mock<(tag: string | null) => void>;
   toggleSelectedTag: Mock<(tag: string) => void>;
   toggleTagFilter: Mock<(tag: string) => void>;
   toggleTurnSelection: Mock<(id: string) => void>;
+  toggleToc: Mock<() => void>;
+  toggleTocFollowHud: Mock<() => void>;
+  toggleDigestExpanded: Mock<(id: string) => boolean>;
+  resolveSelectedEventIds: Mock<() => string[]>;
   inspectFlow: Mock<(flowId: string) => void>;
   viewGraph: Mock<(flowId: string) => void>;
   copyFullContextPreview: Mock<(previewId: string) => void>;
@@ -74,7 +95,11 @@ interface MockTimelineFacade {
 interface MockConnectionService {
   submitPrompt: Mock<(text: string) => void>;
   loadHistoryPage: Mock<() => void>;
-  toggleDigestChapter: Mock<(digestId: string) => Promise<ChatItem[]>>;
+  loadMoreDigests: Mock<() => Promise<unknown>>;
+  jumpToDigest: Mock<(digestId: string) => Promise<boolean>>;
+  fillTimelineGap: Mock<(gap: TimelineGapItem) => Promise<void>>;
+  setTurnPin: Mock<(ids: string[], opts: unknown) => Promise<void>>;
+  setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   selectStrategy: Mock<(decision: unknown) => void>;
   submitEpicFinalResolution: Mock<(action: EpicFinalAction) => void>;
@@ -91,37 +116,52 @@ describe('LinearFeedComponent', () => {
   let fixture: ComponentFixture<LinearFeedComponent>;
   let mockFacade: MockTimelineFacade;
   let mockConnection: MockConnectionService;
+  let customVisibleEntries: WritableSignal<VisibleTimelineBlock[] | null>;
 
   beforeEach(async () => {
+    const visibleFeedSig = signal<Turn[]>([
+      {
+        id: 'turn-1',
+        leader: {
+          id: '1',
+          type: 'prompt',
+          content: 'test',
+          timestamp: Temporal.Now.instant(),
+          tombstoned: false,
+        } as ChatItem,
+        blocks: [],
+        tags: [],
+      },
+    ]);
+    customVisibleEntries = signal<VisibleTimelineBlock[] | null>(null);
+
     mockFacade = {
       viewMode: signal('linear'),
       isDebugMode: signal(false),
       isEditMode: signal(false),
+      isTocOpen: signal(false),
       hoveredTag: signal<string | null>(null),
       selectedTag: signal<string | null>(null),
       selectedTurnIds: signal(new Set<string>()),
       activeTagFilters: signal(new Set<string>()),
-      visibleDigestChapters: signal([]),
-      visibleFeed: signal([
-        {
-          id: 'turn-1',
-          leader: {
-            id: '1',
-            type: 'prompt',
-            content: 'test',
-            timestamp: Temporal.Now.instant(),
-            tombstoned: false,
-          } as ChatItem,
-          blocks: [],
-          tags: [],
-        },
-      ]),
+      pinnedTocEntries: signal([]),
+      hudRelevantTocEntries: signal([]),
+      otherTocEntries: signal([]),
+      hasMoreDigests: signal(false),
+      isLoadingMoreDigests: signal(false),
+      visibleFeed: visibleFeedSig,
+      visibleEntries: computed(
+        () =>
+          customVisibleEntries() ??
+          visibleFeedSig().map((turn) => ({ kind: 'turn' as const, turn }))
+      ),
       flowStates: signal(new Map()),
       isLoadingHistory: signal(false),
       paginationSettings: signal({ size: 20, prefetchIndex: 4 }),
       uiSettings: {
         tagFilterMode: signal('visual'),
         bulkActionBarPosition: signal('top'),
+        tocFollowHud: signal(true),
       },
 
       fontScale: signal(100),
@@ -145,10 +185,15 @@ describe('LinearFeedComponent', () => {
 
       isItemDimmed: vi.fn(() => false),
       isItemCollapsed: vi.fn(() => false),
+      isTurnHighlighted: vi.fn(() => false),
       setHoveredTag: vi.fn(),
       toggleSelectedTag: vi.fn(),
       toggleTagFilter: vi.fn(),
       toggleTurnSelection: vi.fn(),
+      toggleToc: vi.fn(),
+      toggleTocFollowHud: vi.fn(),
+      toggleDigestExpanded: vi.fn(() => true),
+      resolveSelectedEventIds: vi.fn(() => ['1']),
       inspectFlow: vi.fn(),
       viewGraph: vi.fn(),
       copyFullContextPreview: vi.fn(),
@@ -159,7 +204,11 @@ describe('LinearFeedComponent', () => {
     mockConnection = {
       submitPrompt: vi.fn(),
       loadHistoryPage: vi.fn(),
-      toggleDigestChapter: vi.fn().mockResolvedValue([]),
+      loadMoreDigests: vi.fn().mockResolvedValue([]),
+      jumpToDigest: vi.fn().mockResolvedValue(true),
+      fillTimelineGap: vi.fn().mockResolvedValue(undefined),
+      setTurnPin: vi.fn().mockResolvedValue(undefined),
+      setDigestPin: vi.fn().mockResolvedValue(undefined),
       submitContextApproval: vi.fn(),
       selectStrategy: vi.fn(),
       submitEpicFinalResolution: vi.fn(),
@@ -188,38 +237,74 @@ describe('LinearFeedComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('renders collapsible Digest TOC chapters and triggers lazy turn hydration on toggle', async () => {
-    mockFacade.visibleDigestChapters.set([
+  it('mounts Left Slide-Over DigestTocDrawer, triggers jumpToDigest, renders (...) gap blocks, and pins turns from ActionBar', async () => {
+    mockFacade.isTocOpen.set(true);
+    mockFacade.hudRelevantTocEntries.set([
       {
         digest: {
           id: 'd-hittites',
-          summary: 'Explored Hittite tablet archives outside Hattusa.',
+          title: 'Hittite Archives',
+          summary: 'Tapikka and Sapinuwa.',
           isSticky: false,
-          tags: ['hittites', 'archives'],
+          tags: ['hittites'],
           summarizedEvents: ['ev-1', 'ev-2'],
         },
+        heading: 'Hittite Archives',
         chapterNumber: 1,
-        expanded: false,
+        expanded: true,
         loading: false,
-        turns: [],
+        pinnedUI: false,
+        pinnedContext: false,
+        matchesHud: true,
+        hoverMatch: false,
+        turnCount: 1,
       },
+    ]);
+    customVisibleEntries.set([
+      {
+        kind: 'gap',
+        gap: {
+          kind: 'timeline_gap',
+          id: 'gap:ev-2:1',
+          afterEventId: 'ev-2',
+          beforeEventId: '1',
+        },
+      },
+      { kind: 'turn', turn: mockFacade.visibleFeed()[0] },
     ]);
 
     fixture.detectChanges();
     await fixture.whenStable();
 
-    const chapterEl = fixture.nativeElement.querySelector('llm-chat-digest-chapter') as HTMLElement;
-    expect(chapterEl).toBeTruthy();
-    expect(chapterEl.textContent).toContain('Chapter 1');
-    expect(chapterEl.textContent).toContain('Explored Hittite tablet archives');
+    const tocEl = fixture.nativeElement.querySelector('llm-digest-toc-drawer') as HTMLElement;
+    expect(tocEl.textContent).toContain('Hittite Archives');
 
-    const buttons = Array.from(chapterEl.querySelectorAll('button')) as HTMLButtonElement[];
-    buttons[0].click();
-    expect(mockConnection.toggleDigestChapter).toHaveBeenCalledWith('d-hittites');
+    const jumpBtn = Array.from(tocEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Jump to chat turns')
+    ) as HTMLButtonElement;
+    jumpBtn.click();
+    expect(mockConnection.jumpToDigest).toHaveBeenCalledWith('d-hittites');
 
-    const tagBtn = buttons.find((b) => b.textContent?.includes('#archives'));
-    tagBtn?.click();
-    expect(mockFacade.toggleTagFilter).toHaveBeenCalledWith('archives');
+    const gapEl = fixture.nativeElement.querySelector('llm-timeline-gap-block') as HTMLElement;
+    expect(gapEl).toBeTruthy();
+    (gapEl.querySelector('button') as HTMLButtonElement).click();
+    expect(mockConnection.fillTimelineGap).toHaveBeenCalledWith(
+      expect.objectContaining({ beforeEventId: '1', afterEventId: 'ev-2' })
+    );
+
+    mockFacade.isEditMode.set(true);
+    mockFacade.selectedTurnIds.set(new Set(['turn-1']));
+    fixture.detectChanges();
+
+    const actionBarEl = fixture.nativeElement.querySelector('llm-action-bar') as HTMLElement;
+    const pinLlmBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Pin LLM')
+    ) as HTMLButtonElement;
+    pinLlmBtn.click();
+    expect(mockConnection.setTurnPin).toHaveBeenCalledWith(['1'], {
+      pinUI: true,
+      pinContext: true,
+    });
   });
 
   it('renders ChatScaffoldPromptComponent when pendingScaffold is active and forwards submitScaffoldDecision', async () => {

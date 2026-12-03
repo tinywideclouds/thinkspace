@@ -110,10 +110,11 @@ type PlanReviewDecision struct {
 }
 
 type LoadHistory struct {
-	SpaceID string
-	ChatID  string
-	Cursor  string
-	Limit   int
+	SpaceID     string
+	ChatID      string
+	Cursor      string
+	Limit       int
+	DigestLimit int
 }
 
 type LoadSubGraph struct {

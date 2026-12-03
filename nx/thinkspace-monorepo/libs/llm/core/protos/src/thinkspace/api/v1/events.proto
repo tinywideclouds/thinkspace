@@ -179,6 +179,7 @@ message DigestMeta {
   bool is_sticky = 3;
   repeated string tags = 4;
   repeated string summarized_events = 5;
+  string title = 6;
 }
 
 message AttentionFocus {
@@ -278,6 +279,7 @@ message LoadHistory {
   string chat_id = 2;
   string cursor = 3;
   int32 limit = 4;
+  int32 digest_limit = 5;
 }
 
 message LoadSubGraph {

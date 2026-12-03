@@ -1,19 +1,56 @@
 <div
-  class="relative w-full h-full"
+  #feedRoot
+  class="relative w-full h-full overflow-hidden"
   [style.--llm-font-scale]="facade.fontScale() / 100">
 
-  <llm-timeline-settings-menu
-    class="absolute top-3 right-5 z-40"
-    [fontScale]="facade.fontScale()"
-    [minScale]="facade.minFontScale"
-    [maxScale]="facade.maxFontScale"
-    (increaseFont)="facade.increaseFontScale()"
-    (decreaseFont)="facade.decreaseFontScale()"
-    (resetFont)="facade.resetFontScale()">
-  </llm-timeline-settings-menu>
+  <!-- Left Slide-Over Table of Contents Drawer (Suppressed in Full Focus Mode) -->
+  @if (!facade.isFocusMode()) {
+    <llm-digest-toc-drawer
+      #tocDrawer
+      [isOpen]="facade.isTocOpen()"
+      [followHud]="facade.uiSettings.tocFollowHud()"
+      [pinnedEntries]="facade.pinnedTocEntries()"
+      [primaryEntries]="facade.hudRelevantTocEntries()"
+      [otherEntries]="facade.otherTocEntries()"
+      [hasMoreDigests]="facade.hasMoreDigests()"
+      [isLoadingMore]="facade.isLoadingMoreDigests()"
+      (openToggled)="facade.toggleToc()"
+      (followHudToggled)="facade.toggleTocFollowHud()"
+      (headingClicked)="facade.toggleDigestExpanded($event)"
+      (jumpToDigestRequested)="onJumpToDigest($event)"
+      (tagClicked)="facade.toggleTagFilter($event)"
+      (pinChanged)="onDigestPinChanged($event)"
+      (loadMoreDigests)="connection.loadMoreDigests()">
+    </llm-digest-toc-drawer>
+  }
+
+  <!-- Top-Right Floating Controls (Exit Focus Pill + Font Scale Menu) -->
+  <div class="absolute top-3 right-5 z-40 flex items-center gap-2">
+    @if (facade.isFocusMode()) {
+      <button
+        type="button"
+        (click)="facade.toggleFocusMode()"
+        aria-label="Exit Full Focus mode"
+        title="Exit Full Focus mode (Esc or Ctrl+\)"
+        class="h-8 px-3 rounded-lg bg-white/85 hover:bg-white backdrop-blur-sm border border-gray-200 hover:border-indigo-300 text-[11px] font-bold text-gray-600 hover:text-indigo-700 shadow-sm cursor-pointer transition-all flex items-center gap-1.5">
+        <span>⤢ Exit Focus</span>
+        <kbd class="hidden sm:inline px-1 py-0.5 text-[9px] font-mono bg-gray-100 border border-gray-200 rounded text-gray-500">Esc</kbd>
+      </button>
+    }
+
+    <llm-timeline-settings-menu
+      [fontScale]="facade.fontScale()"
+      [minScale]="facade.minFontScale"
+      [maxScale]="facade.maxFontScale"
+      (increaseFont)="facade.increaseFontScale()"
+      (decreaseFont)="facade.decreaseFontScale()"
+      (resetFont)="facade.resetFontScale()">
+    </llm-timeline-settings-menu>
+  </div>
 
   @if (facade.isDebugMode()) {
     <button
+      type="button"
       (click)="facade.toggleDebugMode()"
       class="absolute top-2 left-1/2 -translate-x-1/2 z-50 bg-red-600 text-white font-bold text-[10px] px-3 py-1 rounded-full shadow-md hover:bg-red-700 transition-colors group"
       title="Visual bumpers are active to debug scroll intersection physics. Click to disable.">
@@ -33,9 +70,12 @@
 
   <llm-scroll-viewport
     #viewport
+    (pointerdown)="onViewportPointerDown()"
+    [leftOffsetPx]="tocNudgePx()"
     [prefetchAnchor]="prefetchAnchorElement()"
     [isDebugMode]="facade.isDebugMode()"
     (loadPreviousPage)="connection.loadHistoryPage()"
+    (scrolledToBottom)="onReachedBottom()"
     (contentGrowth)="onContentGrowth()"
     (userScrolled)="onUserScrolled()">
 
@@ -44,54 +84,43 @@
     }
 
     <!-- Empty State for Visual Filtering -->
-    @if (facade.uiSettings.tagFilterMode() === 'visual' && facade.activeTagFilters().size > 0 && facade.visibleFeed().length === 0 && facade.visibleDigestChapters().length === 0 && !facade.isLoadingHistory()) {
+    @if (facade.uiSettings.tagFilterMode() === 'visual' && facade.activeTagFilters().size > 0 && facade.visibleFeed().length === 0 && !facade.isLoadingHistory()) {
       <div class="flex flex-col items-center justify-center h-48 text-gray-400 font-mono text-sm">
         <span class="text-2xl mb-2">📭</span>
         No context matches the active visual filters.
       </div>
     }
 
-    <!-- Collapsible Digest Table of Contents Chapters -->
-    @if (facade.visibleDigestChapters().length > 0) {
-      <div class="flex flex-col gap-1 mb-2">
-        @for (chapter of facade.visibleDigestChapters(); track chapter.digest.id) {
-          <llm-chat-digest-chapter
-            [digest]="chapter.digest"
-            [chapterNumber]="chapter.chapterNumber"
-            [expanded]="chapter.expanded"
-            [loading]="chapter.loading"
-            (toggled)="onToggleDigestChapter($event)"
-            (tagClicked)="facade.toggleTagFilter($event)">
-            @for (turn of chapter.turns; track turn.id) {
-              <llm-turn-group
-                [isEditMode]="false"
-                [isSelected]="false"
-                [tags]="turn.tags">
-                <llm-block-router [chatItem]="turn.leader"></llm-block-router>
-                @for (block of turn.blocks; track block.id) {
-                  <llm-block-router [chatItem]="block"></llm-block-router>
-                }
-              </llm-turn-group>
-            }
-          </llm-chat-digest-chapter>
-        }
-      </div>
-    }
+    <!-- Pure Chat Turns Interleaved With Sparse (...) Gap Dividers -->
+    @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.turn.id) {
+      @if (entry.kind === 'gap') {
+        <llm-timeline-gap-block
+          [gap]="entry.gap"
+          (loadGap)="onFillGap($event)">
+        </llm-timeline-gap-block>
+      } @else {
+        @let turn = entry.turn;
+        <llm-turn-group
+          [attr.data-turn-id]="turn.id"
+          [isEditMode]="facade.isEditMode()"
+          [isSelected]="facade.selectedTurnIds().has(turn.id)"
+          [isHighlighted]="facade.isTurnHighlighted(turn)"
+          [pinnedUI]="!!turn.pinnedUI"
+          [pinnedContext]="!!turn.pinnedContext"
+          [isFocusMode]="facade.isFocusMode()"
+          [tags]="turn.tags"
+          [showTurnTagFooter]="!hasModelBlock(turn)"
+          (tagHover)="facade.setHoveredTag($event)"
+          (tagClick)="facade.toggleSelectedTag($event)"
+          (selectionToggled)="facade.toggleTurnSelection(turn.id)">
 
-    <!-- Strict tracking by ID prevents DOM thrashing during Flow Execution upserts -->
-    @for (turn of facade.visibleFeed(); track turn.id) {
-      <llm-turn-group
-        [isEditMode]="facade.isEditMode()"
-        [isSelected]="facade.selectedTurnIds().has(turn.id)"
-        [tags]="turn.tags"
-        (selectionToggled)="facade.toggleTurnSelection(turn.id)">
+          <llm-block-router [chatItem]="turn.leader"></llm-block-router>
 
-        <llm-block-router [chatItem]="turn.leader"></llm-block-router>
-
-        @for (block of turn.blocks; track block.id) {
-          <llm-block-router [chatItem]="block"></llm-block-router>
-        }
-      </llm-turn-group>
+          @for (block of turn.blocks; track block.id) {
+            <llm-block-router [chatItem]="block"></llm-block-router>
+          }
+        </llm-turn-group>
+      }
     }
 
     @if (facade.pendingScaffold(); as scaffoldReq) {
@@ -198,6 +227,7 @@
 
   @if (viewport.scrollState() === 'manual') {
     <button
+      type="button"
       (click)="viewport.scrollToBottom('smooth')"
       class="absolute bottom-6 right-1/2 translate-x-1/2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-full shadow-lg transition-all z-50 flex items-center justify-center gap-2 border"
       [ngClass]="hasNewMessages() ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50 hover:text-gray-900'">

@@ -1,7 +1,9 @@
 package gemini_test
 
 import (
+	"net/http"
 	"testing"
+	"time"
 
 	"google.golang.org/genai"
 
@@ -73,5 +75,22 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 	)
 	if unspecified.ThinkingConfig != nil {
 		t.Errorf("expected nil ThinkingConfig when Thinking is empty, got %+v", unspecified.ThinkingConfig)
+	}
+}
+
+func TestNewHTTPClient_SetsResponseHeaderTimeoutWithoutOverallStreamTimeout(t *testing.T) {
+	defaultCfg := gemini.Config{}
+	if got := defaultCfg.EffectiveResponseHeaderTimeout(); got != gemini.DefaultResponseHeaderTimeout {
+		t.Fatalf("expected default timeout %v, got %v", gemini.DefaultResponseHeaderTimeout, got)
+	}
+
+	customCfg := gemini.Config{ResponseHeaderTimeoutSeconds: 30}
+	httpClient := gemini.NewHTTPClient(customCfg.EffectiveResponseHeaderTimeout())
+	if httpClient.Timeout != 0 {
+		t.Errorf("expected http.Client.Timeout to remain 0 for long SSE streams, got %v", httpClient.Timeout)
+	}
+	tr, ok := httpClient.Transport.(*http.Transport)
+	if !ok || tr.ResponseHeaderTimeout != 30*time.Second {
+		t.Fatalf("expected Transport.ResponseHeaderTimeout 30s, got %+v", httpClient.Transport)
 	}
 }

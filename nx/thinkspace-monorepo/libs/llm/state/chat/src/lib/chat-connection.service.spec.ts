@@ -32,6 +32,9 @@ import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 import { signal, computed, Signal, WritableSignal } from '@angular/core';
 import { ChatItem } from './chat.models';
 
+type StringSet = Set<string>;
+type ReadonlyStringSet = ReadonlySet<string>;
+
 interface MockTransportService {
   connect: Mock<(url: string) => Subject<unknown>>;
   disconnect: Mock<() => void>;
@@ -46,6 +49,8 @@ interface MockTimelineStore {
   coreChat: Signal<ChatItem[]>;
   setHistoryMetadata: Mock<(cursor: string, more: boolean, branch: string) => void>;
   isActiveView: Mock<(coordinate: unknown) => boolean>;
+  requestScrollToEvent: Mock<(eventId: string, highlightIds?: string[]) => void>;
+  reportViewportAnchor: Mock<(anchorId: string, pinned?: ReadonlyStringSet, force?: boolean) => void>;
 }
 
 interface MockThinkspaceStateService {
@@ -82,8 +87,15 @@ interface MockCognitiveStore {
   setFlowStagePlan: Mock<(plan: FlowStagePlanConfig | null) => void>;
   activeFocus: WritableSignal<AttentionFocus | null>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
-  loadingDigestIds: WritableSignal<Set<string>>;
-  toggleDigestChapter: Mock<(digestId: string) => boolean>;
+  digestChapters: Signal<DigestMeta[]>;
+  oldestDigestCursor: Signal<string>;
+  loadingDigestIds: WritableSignal<StringSet>;
+  hasMoreDigests: WritableSignal<boolean>;
+  isLoadingMoreDigests: WritableSignal<boolean>;
+  pinnedTurnUiIds: WritableSignal<StringSet>;
+  setTurnUiPin: Mock<(ids: string[], pinned: boolean) => void>;
+  toggleDigestUiPin: Mock<(id: string, force?: boolean) => boolean>;
+  upsertDigests: Mock<(digests: DigestMeta[]) => void>;
   activeWorkbench: WritableSignal<FileContextMetaData[]>;
   autoApproveContext: WritableSignal<boolean>;
 }
@@ -121,6 +133,8 @@ describe('ChatConnectionService', () => {
       coreChat: computed(() => []),
       setHistoryMetadata: vi.fn(),
       isActiveView: vi.fn(() => true),
+      requestScrollToEvent: vi.fn(),
+      reportViewportAnchor: vi.fn(),
     };
 
     workspaceMock = {
@@ -146,6 +160,10 @@ describe('ChatConnectionService', () => {
       candidates: [],
     });
     const activeStagePlanSig = signal<FlowStagePlanConfig | null>(null);
+    const activeDigestsSig = signal<Record<string, DigestMeta>>({});
+    const digestChaptersSig = computed(() =>
+      Object.values(activeDigestsSig()).sort((a, b) => a.id.localeCompare(b.id))
+    );
 
     cognitiveMock = {
       resetTurn: vi.fn(),
@@ -163,16 +181,32 @@ describe('ChatConnectionService', () => {
       activeTurnAutoChallenged: signal(false),
       setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) => activeStagePlanSig.set(plan)),
       activeFocus: signal(null),
-      activeDigests: signal({}),
-      loadingDigestIds: signal(new Set()),
-      toggleDigestChapter: vi.fn(() => true),
+      activeDigests: activeDigestsSig,
+      digestChapters: digestChaptersSig,
+      oldestDigestCursor: computed(() =>
+        digestChaptersSig().length > 0 ? digestChaptersSig()[0].id : ''
+      ),
+      loadingDigestIds: signal(new Set<string>()),
+      hasMoreDigests: signal(false),
+      isLoadingMoreDigests: signal(false),
+      pinnedTurnUiIds: signal(new Set<string>()),
+      setTurnUiPin: vi.fn(),
+      toggleDigestUiPin: vi.fn(() => true),
+      upsertDigests: vi.fn((digests: DigestMeta[]) => {
+        activeDigestsSig.update((cur) => {
+          const next = { ...cur };
+          for (const d of digests) next[d.id] = d;
+          return next;
+        });
+      }),
       activeWorkbench: signal([]),
       autoApproveContext: signal(false),
     };
 
     vi.spyOn(LlmFacade, 'toDomain').mockImplementation((ev: unknown) => ev as AppEvent);
-    vi.spyOn(LlmFacade, 'createLoadHistory').mockImplementation((spaceId, chatId, cursor, limit) =>
-      ({ kind: 'load_history', spaceId, chatId, cursor, limit }) as never
+    vi.spyOn(LlmFacade, 'createLoadHistory').mockImplementation(
+      (spaceId, chatId, cursor, limit, digestLimit = 0) =>
+        ({ kind: 'load_history', spaceId, chatId, cursor, limit, digestLimit }) as never
     );
     vi.spyOn(LlmFacade, 'createSwitchBranch').mockImplementation((spaceId, chatId, targetBranch) =>
       ({ kind: 'switch_branch', spaceId, chatId, targetBranch }) as never
@@ -223,6 +257,7 @@ describe('ChatConnectionService', () => {
       providers: [
         ChatConnectionService,
         GraphStore,
+        UiSettingsService,
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: TransportService, useValue: transportMock },
@@ -230,7 +265,6 @@ describe('ChatConnectionService', () => {
         { provide: ThinkspaceStateService, useValue: workspaceMock },
         { provide: FlowStore, useValue: flowMock },
         { provide: CognitiveStore, useValue: cognitiveMock },
-        { provide: UiSettingsService, useValue: { pagination: signal({ size: 50 }) } },
       ],
     });
 
@@ -245,7 +279,7 @@ describe('ChatConnectionService', () => {
     vi.unstubAllGlobals();
   });
 
-  it('should automatically request initial loadHistory when connected with an active space and chat', () => {
+  it('should automatically request initial loadHistory with 20 chat blocks and 10 digests when connected', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
 
@@ -255,7 +289,8 @@ describe('ChatConnectionService', () => {
       spaceId: 'space-1',
       chatId: 'chat-1',
       cursor: '',
-      limit: 50,
+      limit: 20,
+      digestLimit: 10,
     });
   });
 
@@ -463,7 +498,8 @@ describe('ChatConnectionService', () => {
       spaceId: 'space-1',
       chatId: 'chat-2',
       cursor: '',
-      limit: 50,
+      limit: 20,
+      digestLimit: 10,
     });
   });
 
@@ -506,7 +542,8 @@ describe('ChatConnectionService', () => {
     expect(spyUpsert).toHaveBeenCalled();
     expect(spyReset).toHaveBeenCalledWith(
       { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'feature-A' },
-      ['1']
+      ['1'],
+      true
     );
     expect(timelineMock.setHistoryMetadata).toHaveBeenCalledWith('cursor-123', true, 'feature-A');
     expect(cognitiveMock.activeDigests()).toEqual({});
@@ -524,6 +561,7 @@ describe('ChatConnectionService', () => {
     const initialDigests: Record<string, DigestMeta> = {
       'd-1': {
         id: 'd-1',
+        title: 'Routing Digest',
         summary: 'Routing digest',
         isSticky: true,
         tags: ['routing'],
@@ -594,44 +632,98 @@ describe('ChatConnectionService', () => {
     expect(cognitiveMock.activeDigests()).toEqual(initialDigests);
   });
 
-  it('should lazily fetch missing raw chat events when expanding a Digest TOC chapter', async () => {
+  it('inserts a sparse island with a (...) gap divider on jumpToDigest and seals the gap via fillTimelineGap', async () => {
+    const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
+    graphStore.upsert([
+      {
+        id: 'ev-80',
+        type: 'prompt',
+        timestamp: Temporal.Instant.from('2026-10-23T12:10:00Z'),
+        tombstoned: false,
+        content: 'Recent prompt',
+      },
+    ]);
+    graphStore.resetProjection(coord, ['ev-80'], true);
+
     cognitiveMock.activeDigests.set({
-      'd-hittites': {
-        id: 'd-hittites',
-        summary: 'Hittite Archives Chapter',
+      'd-early': {
+        id: 'd-early',
+        title: 'Hittite Archives',
+        summary: 'Tapikka and Sapinuwa',
         isSticky: false,
         tags: ['hittites', 'archives'],
-        summarizedEvents: ['ev-prompt-1', 'ev-model-1'],
+        summarizedEvents: ['ev-10', 'ev-11'],
       },
     });
 
-    const togglePromise = service.toggleDigestChapter('d-hittites');
-
-    const req = httpMock.expectOne(
+    const jumpPromise = service.jumpToDigest('d-early');
+    const fetchReq = httpMock.expectOne(
       (r) =>
         r.url === '/api/spaces/space-1/chats/chat-1/events' &&
-        r.params.get('ids') === 'ev-prompt-1,ev-model-1'
+        r.params.get('ids') === 'ev-10,ev-11'
     );
-    expect(req.request.method).toBe('GET');
-    req.flush([
+    fetchReq.flush([
+      { id: 'ev-10', type: 'prompt', timestamp: '2026-10-23T12:00:00Z', content: 'Where?' },
+      { id: 'ev-11', type: 'model', timestamp: '2026-10-23T12:00:05Z', content: 'Sapinuwa.' },
+    ]);
+
+    expect(await jumpPromise).toBe(true);
+    expect(timelineMock.requestScrollToEvent).toHaveBeenCalledWith('ev-10', ['ev-10', 'ev-11']);
+
+    const entries = graphStore.getProjectionStreamEntries(coord);
+    const gapEntry = entries.find((e) => e.kind === 'timeline_gap');
+    expect(gapEntry).toBeTruthy();
+
+    if (gapEntry && gapEntry.kind === 'timeline_gap') {
+      const fillPromise = service.fillTimelineGap(gapEntry);
+      const gapReq = httpMock.expectOne(
+        (r) =>
+          r.url === '/api/spaces/space-1/chats/chat-1/events' &&
+          r.params.get('cursor') === 'ev-80' &&
+          r.params.get('after') === 'ev-11'
+      );
+      gapReq.flush([
+        { id: 'ev-40', type: 'prompt', timestamp: '2026-10-23T12:05:00Z', content: 'Middle' },
+      ]);
+      await fillPromise;
+    }
+
+    const sealed = graphStore.getProjectionStreamEntries(coord);
+    expect(sealed.some((e) => e.kind === 'timeline_gap')).toBe(false);
+    expect(sealed.map((e) => (e.kind === 'item' ? e.item.id : ''))).toEqual([
+      'ev-10',
+      'ev-11',
+      'ev-40',
+      'ev-80',
+    ]);
+  });
+
+  it('persists turn pinContext metadata and digest sticky pins via PATCH endpoints', async () => {
+    graphStore.upsert([
       {
-        id: 'ev-prompt-1',
+        id: 'ev-1',
         type: 'prompt',
-        timestamp: '2026-10-23T12:00:00Z',
-        content: 'What archives exist outside Hattusa?',
-      },
-      {
-        id: 'ev-model-1',
-        type: 'model',
-        timestamp: '2026-10-23T12:00:10Z',
-        content: 'Tapikka, Sapinuwa, and Sarissa.',
+        timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+        tombstoned: false,
+        content: 'Important invariant',
       },
     ]);
 
-    const items = await togglePromise;
-    expect(items).toHaveLength(2);
-    expect(items[0].content).toBe('What archives exist outside Hattusa?');
-    expect(graphStore.nodes().has('ev-model-1')).toBe(true);
+    const pinTurnPromise = service.setTurnPin(['ev-1'], { pinContext: true });
+    const turnReq = httpMock.expectOne('/api/spaces/space-1/chats/chat-1/events/ev-1/pin');
+    expect(turnReq.request.method).toBe('PATCH');
+    expect(turnReq.request.body).toEqual({ pin_ui: true, pin_context: true });
+    turnReq.flush(null, { status: 204, statusText: 'No Content' });
+    await pinTurnPromise;
+
+    expect(graphStore.nodes().get('ev-1')?.metadata?.['pinned_context']).toBe('true');
+
+    const pinDigestPromise = service.setDigestPin('d-1', { pinContext: true });
+    const digestReq = httpMock.expectOne('/api/spaces/space-1/chats/chat-1/digests/d-1');
+    expect(digestReq.request.method).toBe('PATCH');
+    expect(digestReq.request.body).toEqual({ is_sticky: true });
+    digestReq.flush({ id: 'd-1', summary: 'S', is_sticky: true });
+    await pinDigestPromise;
   });
 
   it('should preserve activeFocus during worker preview_context and not clear flow logs on approval', () => {
@@ -731,7 +823,8 @@ describe('ChatConnectionService', () => {
 
     expect(spyReset).toHaveBeenCalledWith(
       { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'flow-xyz' },
-      ['sub-node']
+      ['sub-node'],
+      false
     );
   });
 

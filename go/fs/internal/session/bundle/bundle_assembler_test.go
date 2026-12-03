@@ -284,6 +284,111 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 	}
 }
 
+func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testing.T) {
+	ctx := context.Background()
+	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-inertia", ProjectID: "space-1"}
+	space := &baMockThinkSpace{}
+
+	// Case 1: Tagged node 4 turns (8 events) ago followed by 3 untagged conversational turns
+	// must stay in PrimaryFocus rather than decaying on blank turns.
+	taggedEarly := thinkgraph.Node{
+		Event: thinkgraph.Event{
+			ID:        uuid.NewV7(),
+			Type:      thinkgraph.EventPrompt,
+			Content:   "Explore Hittite archives",
+			Tags:      []string{"hittites", "archives"},
+			Timestamp: time.Now().Add(-10 * time.Minute),
+		},
+	}
+	nodes := []thinkgraph.Node{taggedEarly}
+	for i := 0; i < 7; i++ {
+		evType := thinkgraph.EventModel
+		if i%2 == 1 {
+			evType = thinkgraph.EventPrompt
+		}
+		nodes = append(nodes, thinkgraph.Node{
+			Event: thinkgraph.Event{
+				ID:        uuid.NewV7(),
+				Type:      evType,
+				Content:   "Untagged follow-up message",
+				Timestamp: time.Now().Add(time.Duration(i-7) * time.Minute),
+			},
+		})
+	}
+
+	repo := &baMockGraphRepo{nodes: nodes}
+	assembler := NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
+
+	_, graphData1, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble(case 1) failed: %v", err)
+	}
+	if !slices.Equal(graphData1.Focus.PrimaryFocus, []string{"archives", "hittites"}) {
+		t.Errorf("expected PrimaryFocus [archives hittites] to persist across untagged turns, got %v", graphData1.Focus.PrimaryFocus)
+	}
+
+	// Case 2: Once digestionHorizon advances past taggedEarly so only untagged ActiveBuffer turns
+	// remain, focus smoothly inherits from the most recent background digests.
+	earlyArchivesDigest := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Title:   "Early Provincial Archives",
+		Summary: "Tapikka and Sapinuwa tablets",
+		Tags:    []string{"archives"},
+	}
+	time.Sleep(2 * time.Millisecond)
+	unrelatedDiplomacy := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Title:   "Kadesh Treaty",
+		Summary: "Egyptian treaty",
+		Tags:    []string{"diplomacy"},
+	}
+	time.Sleep(2 * time.Millisecond)
+	recent1 := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Title:   "Recent Archives Followup",
+		Summary: "Ortakoy archive notes",
+		Tags:    []string{"archives", "geography"},
+	}
+	time.Sleep(2 * time.Millisecond)
+	recent2 := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Title:   "Song of Release",
+		Summary: "Hurrian-Hittite parables",
+		Tags:    []string{"literature"},
+	}
+	time.Sleep(2 * time.Millisecond)
+	recent3 := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Title:   "Nesili Cognates",
+		Summary: "Hrozny decipherment",
+		Tags:    []string{"hittites", "linguistics"},
+	}
+
+	repo.digests = []thinkgraph.DigestMeta{
+		earlyArchivesDigest,
+		unrelatedDiplomacy,
+		recent1,
+		recent2,
+		recent3,
+	}
+
+	// Set digestionHorizon to taggedEarly.ID so all remaining volatile nodes have empty Tags
+	_, graphData2, err := assembler.Assemble(ctx, chatObj, taggedEarly.ID, uuid.Nil(), "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble(case 2) failed: %v", err)
+	}
+
+	if !slices.Equal(graphData2.Focus.PrimaryFocus, []string{"hittites", "linguistics"}) {
+		t.Errorf("expected PrimaryFocus from newest digest [hittites linguistics], got %v", graphData2.Focus.PrimaryFocus)
+	}
+	if !slices.Equal(graphData2.Focus.RelatedContext, []string{"archives", "geography", "literature"}) {
+		t.Errorf("expected RelatedContext from recent buffer digests [archives geography literature], got %v", graphData2.Focus.RelatedContext)
+	}
+	if !slices.Equal(graphData2.Focus.DormantLenses, []string{"diplomacy"}) {
+		t.Errorf("expected DormantLenses [diplomacy], got %v", graphData2.Focus.DormantLenses)
+	}
+}
+
 func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
 	primaryTags := map[string]bool{"backend": true, "database": true}
 	relatedTags := map[string]bool{"ui": true}

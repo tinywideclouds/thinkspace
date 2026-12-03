@@ -188,6 +188,7 @@ func MarshalSyncHistory(
 		}
 		pbDigests[d.ID.String()] = &pb.DigestMeta{
 			Id:               d.ID.String(),
+			Title:            d.Title,
 			Summary:          d.Summary,
 			IsSticky:         d.IsSticky,
 			Tags:             append([]string(nil), d.Tags...),
@@ -257,10 +258,11 @@ func unmarshalLoadHistory(p *pb.LoadHistory) *InboundEvent {
 	return &InboundEvent{
 		Type: "load_history",
 		LoadHistory: &LoadHistory{
-			SpaceID: p.SpaceId,
-			ChatID:  p.ChatId,
-			Cursor:  p.Cursor,
-			Limit:   int(p.Limit),
+			SpaceID:     p.SpaceId,
+			ChatID:      p.ChatId,
+			Cursor:      p.Cursor,
+			Limit:       int(p.Limit),
+			DigestLimit: int(p.DigestLimit),
 		},
 	}
 }

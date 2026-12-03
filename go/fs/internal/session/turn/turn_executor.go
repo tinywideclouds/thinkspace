@@ -250,6 +250,7 @@ func (e *TurnExecutor) Execute(
 			)
 		}
 
+		streamStart := time.Now()
 		stream := e.modelClient.GenerateContentStream(
 			timeoutCtx,
 			targetSpec,
@@ -264,7 +265,7 @@ func (e *TurnExecutor) Execute(
 
 		for chunk, err := range stream {
 			if err != nil {
-				return nil, fmt.Errorf("generation stream failed: %w", err)
+				return nil, fmt.Errorf("generation stream failed after %s: %w", time.Since(streamStart).Round(time.Millisecond), err)
 			}
 			if chunk.Text != "" {
 				if sink != nil {
@@ -281,11 +282,17 @@ func (e *TurnExecutor) Execute(
 		}
 
 		if e.logger != nil {
+			toolNames := make([]string, 0, len(interceptedTools))
+			for _, tc := range interceptedTools {
+				toolNames = append(toolNames, tc.Name)
+			}
 			e.logger.InfoContext(ctx, "TurnExecutor LLM generation complete",
 				"model", targetSpec.Name,
 				"thinking", targetSpec.Thinking,
+				"duration_ms", time.Since(streamStart).Milliseconds(),
 				"text_length", fullModelResponse.Len(),
 				"tool_count", len(interceptedTools),
+				"tools", toolNames,
 				"response_id", responseID,
 			)
 		}

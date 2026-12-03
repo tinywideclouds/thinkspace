@@ -330,7 +330,7 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 	if err := svc.AppendUserPrompt(ctx, chat, "Prompt written only to disk"); err == nil {
 		t.Fatalf("expected AppendUserPrompt to surface GraphStore write failure")
 	}
-	if err := svc.AppendDigest(ctx, chat, "Digest written only to disk", []string{"arch"}, true, nil); err == nil {
+	if err := svc.AppendDigest(ctx, chat, "Arch Title", "Digest written only to disk", []string{"arch"}, true, nil); err == nil {
 		t.Fatalf("expected AppendDigest to surface GraphStore write failure")
 	}
 
@@ -344,8 +344,8 @@ func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
 		t.Fatalf("expected SyncGraphContext to recover missing event, got %+v (err=%v)", timeline, err)
 	}
 	digests, err := baseGraphDB.GetDigests(ctx, chat)
-	if err != nil || len(digests) != 1 || digests[0].Summary != "Digest written only to disk" {
-		t.Fatalf("expected SyncGraphContext to recover missing digest, got %+v (err=%v)", digests, err)
+	if err != nil || len(digests) != 1 || digests[0].Title != "Arch Title" || digests[0].Summary != "Digest written only to disk" {
+		t.Fatalf("expected SyncGraphContext to recover missing digest with Title, got %+v (err=%v)", digests, err)
 	}
 	if dispatcher.NeedsRebuild(chat) || dispatcher.NeedsSubGraphSync(chat) {
 		t.Errorf("expected dirty flags to be cleared after successful SyncGraphContext")
@@ -520,7 +520,7 @@ func TestService_AppendDigest(t *testing.T) {
 
 	id := uuid.NewV7()
 	summarized := []uuid.UUID{id}
-	if err := svc.AppendDigest(ctx, chat, "HTTP server architecture", []string{"golang", "http"}, true, summarized); err != nil {
+	if err := svc.AppendDigest(ctx, chat, "HTTP Architecture", "HTTP server architecture", []string{"golang", "http"}, true, summarized); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 
@@ -531,7 +531,7 @@ func TestService_AppendDigest(t *testing.T) {
 	if len(digests) != 1 {
 		t.Fatalf("expected 1 digest, got %d", len(digests))
 	}
-	if digests[0].Summary != "HTTP server architecture" || !digests[0].IsSticky {
+	if digests[0].Title != "HTTP Architecture" || digests[0].Summary != "HTTP server architecture" || !digests[0].IsSticky {
 		t.Errorf("unexpected digest metadata: %+v", digests[0])
 	}
 }
@@ -647,7 +647,7 @@ func TestService_NilDependencyGuards(t *testing.T) {
 	if err := svc.AppendUserPrompt(ctx, chat, "hi"); err == nil {
 		t.Errorf("expected error when dispatcher is nil")
 	}
-	if err := svc.AppendDigest(ctx, chat, "sum", nil, false, nil); err == nil {
+	if err := svc.AppendDigest(ctx, chat, "title", "sum", nil, false, nil); err == nil {
 		t.Errorf("expected error when dispatcher is nil")
 	}
 }

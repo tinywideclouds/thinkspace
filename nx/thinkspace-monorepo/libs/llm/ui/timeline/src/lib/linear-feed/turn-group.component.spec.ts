@@ -20,7 +20,7 @@ describe('TurnGroupComponent', () => {
     componentRef.setInput('isEditMode', false);
     componentRef.setInput('isSelected', false);
     componentRef.setInput('tags', []);
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
   });
@@ -36,7 +36,7 @@ describe('TurnGroupComponent', () => {
 
     const checkbox = fixture.nativeElement.querySelector('input[type="checkbox"]');
     expect(checkbox).toBeTruthy();
-    
+
     const wrapper = fixture.nativeElement.firstElementChild as HTMLElement;
     expect(wrapper.className).toContain('ring-2');
   });
@@ -47,7 +47,7 @@ describe('TurnGroupComponent', () => {
 
     const emitSpy = vi.spyOn(component.selectionToggled, 'emit');
     const checkbox = fixture.nativeElement.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    
+
     checkbox.dispatchEvent(new Event('change'));
     expect(emitSpy).toHaveBeenCalled();
   });
@@ -58,6 +58,36 @@ describe('TurnGroupComponent', () => {
 
     const ribbon = fixture.nativeElement.querySelector('llm-tag-ribbon');
     expect(ribbon).toBeTruthy();
+  });
+
+  it('renders Pinned UI / Pinned LLM badges, highlight ring, and fallback tag pills when showTurnTagFooter is true', () => {
+    const hoverSpy = vi.spyOn(component.tagHover, 'emit');
+    const clickSpy = vi.spyOn(component.tagClick, 'emit');
+
+    componentRef.setInput('pinnedUI', true);
+    componentRef.setInput('isHighlighted', true);
+    componentRef.setInput('tags', ['hittites', 'archives']);
+    componentRef.setInput('showTurnTagFooter', true);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Pinned UI');
+    expect((el.firstElementChild as HTMLElement).className).toContain('ring-indigo-400');
+
+    const pill = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('#archives')
+    ) as HTMLButtonElement;
+    expect(pill).toBeTruthy();
+
+    pill.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(hoverSpy).toHaveBeenCalledWith('archives');
+
+    pill.click();
+    expect(clickSpy).toHaveBeenCalledWith('archives');
+
+    componentRef.setInput('pinnedContext', true);
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Pinned LLM');
   });
 
   it('should apply dimming classes if in edit mode but not selected', () => {

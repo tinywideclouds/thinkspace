@@ -19,54 +19,44 @@ describe('ActionBarComponent', () => {
 
     componentRef.setInput('selectedCount', 3);
     componentRef.setInput('position', 'bottom');
-    
+
     await fixture.whenStable();
     fixture.detectChanges();
   });
 
-  it('should display the selected turn count', () => {
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.textContent).toContain('3');
-    expect(compiled.textContent).toContain('Turns Selected');
-  });
-
-  it('should apply the correct position class', () => {
+  it('should display the selected turn count and apply the position class', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const container = compiled.firstElementChild as HTMLElement;
-    
+
+    expect(compiled.textContent).toContain('3');
+    expect(compiled.textContent).toContain('Turns Selected');
     expect(container.className).toContain('bottom-6');
     expect(container.className).not.toContain('top-6');
   });
 
-  it('should emit actionRequested with "tag" when Tag Context is clicked', () => {
+  it('should emit tag, tombstone, fork, pin_ui, pin_context, and cancelRequested actions', () => {
     const emitSpy = vi.spyOn(component.actionRequested, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    
-    buttons[0].click(); // Tag Context button
+    const cancelSpy = vi.spyOn(component.cancelRequested, 'emit');
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+
+    buttons.find((b) => b.textContent?.includes('Tag Context'))?.click();
     expect(emitSpy).toHaveBeenCalledWith('tag');
-  });
 
-  it('should emit actionRequested with "tombstone" when Tombstone is clicked', () => {
-    const emitSpy = vi.spyOn(component.actionRequested, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    
-    buttons[1].click(); // Tombstone button
+    buttons.find((b) => b.textContent?.includes('Tombstone'))?.click();
     expect(emitSpy).toHaveBeenCalledWith('tombstone');
-  });
 
-  it('should emit actionRequested with "fork" when Fork Branch is clicked', () => {
-    const emitSpy = vi.spyOn(component.actionRequested, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    
-    buttons[2].click(); // Fork Branch button
+    buttons.find((b) => b.textContent?.includes('Fork Branch'))?.click();
     expect(emitSpy).toHaveBeenCalledWith('fork');
-  });
 
-  it('should emit cancelRequested when Cancel is clicked', () => {
-    const emitSpy = vi.spyOn(component.cancelRequested, 'emit');
-    const buttons = fixture.nativeElement.querySelectorAll('button');
-    
-    buttons[3].click(); // Cancel button
-    expect(emitSpy).toHaveBeenCalled();
+    buttons.find((b) => b.textContent?.includes('Pin UI'))?.click();
+    expect(emitSpy).toHaveBeenCalledWith('pin_ui');
+
+    buttons.find((b) => b.textContent?.includes('Pin LLM'))?.click();
+    expect(emitSpy).toHaveBeenCalledWith('pin_context');
+
+    buttons.find((b) => b.textContent?.includes('Cancel'))?.click();
+    expect(cancelSpy).toHaveBeenCalled();
   });
 });

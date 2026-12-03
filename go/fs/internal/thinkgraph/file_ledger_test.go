@@ -50,7 +50,6 @@ func TestFileLedger_ShardRolloverAndLargePayloadRecovery(t *testing.T) {
 		},
 	}
 
-	// Write 3 events with MaxEventsPerShard=2, including a >128KB payload to exercise large line scanning
 	largeContent := strings.Repeat("x", 128*1024)
 	ev1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "event-1")
 	ev2 := thinkgraph.NewEvent(thinkgraph.EventModel, largeContent)
@@ -70,7 +69,6 @@ func TestFileLedger_ShardRolloverAndLargePayloadRecovery(t *testing.T) {
 		t.Errorf("expected rolled-over shard 00001.jsonl to exist: %v", err)
 	}
 
-	// Delete manifest.json and verify RebuildManifest handles >64KB lines without truncation
 	manifestPath := filepath.Join(logsDir, "manifest.json")
 	if err := os.Remove(manifestPath); err != nil {
 		t.Fatalf("failed removing manifest.json: %v", err)
@@ -84,7 +82,6 @@ func TestFileLedger_ShardRolloverAndLargePayloadRecovery(t *testing.T) {
 		t.Errorf("unexpected rebuilt manifest: %+v", rebuilt)
 	}
 
-	// Verify Rehydrator.Rebuild recovers all 3 events including the 128KB event
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
 	graphDB, err := db.NewBadgerGraph(opts)
 	if err != nil {
@@ -173,6 +170,7 @@ func TestFileLedger_DigestAndSpaceContextRoundTrip(t *testing.T) {
 	sumID2 := uuid.NewV7()
 	digest := thinkgraph.DigestMeta{
 		ID:               uuid.NewV7(),
+		Title:            "Hittite Tablet Archives",
 		Summary:          "Multi-line\ndigest summary",
 		Tags:             []string{"arch", "go"},
 		IsSticky:         true,
@@ -207,7 +205,11 @@ func TestFileLedger_DigestAndSpaceContextRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetDigests failed: %v", err)
 	}
-	if len(digests) != 1 || digests[0].ID != digest.ID || !digests[0].IsSticky || len(digests[0].SummarizedEvents) != 2 {
+	if len(digests) != 1 ||
+		digests[0].ID != digest.ID ||
+		digests[0].Title != "Hittite Tablet Archives" ||
+		!digests[0].IsSticky ||
+		len(digests[0].SummarizedEvents) != 2 {
 		t.Errorf("unexpected rehydrated digest: %+v", digests)
 	}
 

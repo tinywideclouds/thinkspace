@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,8 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
 	mux.HandleFunc("POST /api/spaces/{space_id}/chats", api.handleCreateChat)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/events", api.handleGetEvents)
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/digests", api.handleGetDigests)
+	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/digests/{id}", api.handlePatchDigest)
 
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleGetContexts)
 	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleCreateContext)
@@ -52,6 +55,7 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleTombstoneEvent)
 	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/restore", api.handleRestoreEvent)
 	mux.HandleFunc("PUT /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleUpdateEvent)
+	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/events/{id}/pin", api.handlePinEvent)
 }
 
 func (api *ManagementAPI) handleGetConfig(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +252,8 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 		if l, parseErr := strconv.Atoi(r.URL.Query().Get("limit")); parseErr == nil && l > 0 {
 			limit = l
 		}
-		cursor := r.URL.Query().Get("cursor")
+		cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+		after := strings.TrimSpace(r.URL.Query().Get("after"))
 
 		var timeline []thinkgraph.Node
 		engine := thinkgraph.NewTraversalEngine(api.manager.GraphRepository())
@@ -265,9 +270,19 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 				}
 			}
 
+			minStartIdx := 0
+			if after != "" {
+				for i, n := range timeline {
+					if n.ID.String() == after {
+						minStartIdx = i + 1
+						break
+					}
+				}
+			}
+
 			startIdx := endIdx - limit
-			if startIdx < 0 {
-				startIdx = 0
+			if startIdx < minStartIdx {
+				startIdx = minStartIdx
 			}
 
 			if startIdx < endIdx {
@@ -287,6 +302,196 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 	if err := json.NewEncoder(w).Encode(events); err != nil {
 		http.Error(w, "Failed to encode events", http.StatusInternalServerError)
 	}
+}
+
+func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	chatID := r.PathValue("chat_id")
+	if spaceID == "" || chatID == "" {
+		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+		return
+	}
+	if api.manager.GraphRepository() == nil {
+		http.Error(w, "Graph database is not initialized", http.StatusInternalServerError)
+		return
+	}
+
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	digests, err := api.manager.GraphRepository().GetDigests(r.Context(), chat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	sort.Slice(digests, func(i, j int) bool {
+		return digests[i].ID.String() < digests[j].ID.String()
+	})
+
+	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	endIdx := len(digests)
+	if cursor != "" {
+		for i, d := range digests {
+			if d.ID.String() == cursor {
+				endIdx = i
+				break
+			}
+		}
+	}
+
+	startIdx := 0
+	if l, parseErr := strconv.Atoi(r.URL.Query().Get("limit")); parseErr == nil && l > 0 && endIdx-l > 0 {
+		startIdx = endIdx - l
+	}
+
+	var slice []thinkgraph.DigestMeta
+	if startIdx < endIdx {
+		slice = digests[startIdx:endIdx]
+	} else {
+		slice = []thinkgraph.DigestMeta{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(slice); err != nil {
+		http.Error(w, "Failed to encode digests", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	chatID := r.PathValue("chat_id")
+	digestIDStr := r.PathValue("id")
+	if spaceID == "" || chatID == "" || digestIDStr == "" {
+		http.Error(w, "Missing space_id, chat_id, or id parameter", http.StatusBadRequest)
+		return
+	}
+
+	digestID, err := uuid.Parse(digestIDStr)
+	if err != nil {
+		http.Error(w, "Invalid digest ID", http.StatusBadRequest)
+		return
+	}
+
+	var payload struct {
+		IsSticky *bool   `json:"is_sticky,omitempty"`
+		Title    *string `json:"title,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	svc := api.manager.GetService(spaceID)
+	if svc == nil || svc.Graph() == nil || svc.Dispatcher() == nil {
+		http.Error(w, "Workspace service or graph unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	digests, err := svc.Graph().GetDigests(r.Context(), chat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var target *thinkgraph.DigestMeta
+	for i := range digests {
+		if digests[i].ID == digestID {
+			found := digests[i]
+			target = &found
+			break
+		}
+	}
+	if target == nil {
+		http.Error(w, "Digest not found", http.StatusNotFound)
+		return
+	}
+
+	if payload.IsSticky != nil {
+		target.IsSticky = *payload.IsSticky
+	}
+	if payload.Title != nil {
+		target.Title = strings.TrimSpace(*payload.Title)
+	}
+
+	if err := svc.Dispatcher().SaveDigest(r.Context(), chat, *target); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(target); err != nil {
+		http.Error(w, "Failed to encode updated digest", http.StatusInternalServerError)
+	}
+}
+
+func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	chatID := r.PathValue("chat_id")
+	targetIDStr := r.PathValue("id")
+
+	if spaceID == "" || chatID == "" {
+		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+		return
+	}
+
+	targetID, err := uuid.Parse(targetIDStr)
+	if err != nil {
+		http.Error(w, "Invalid target ID", http.StatusBadRequest)
+		return
+	}
+
+	var payload struct {
+		PinUI      *bool `json:"pin_ui,omitempty"`
+		PinContext *bool `json:"pin_context,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+
+	metaPatch := make(map[string]string, 2)
+	if payload.PinUI != nil {
+		if *payload.PinUI {
+			metaPatch["pinned_ui"] = "true"
+		} else {
+			metaPatch["pinned_ui"] = ""
+		}
+	}
+	if payload.PinContext != nil {
+		if *payload.PinContext {
+			metaPatch["pinned_context"] = "true"
+			metaPatch["pinned_ui"] = "true"
+		} else {
+			metaPatch["pinned_context"] = ""
+		}
+	}
+	if len(metaPatch) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	mut := thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  targetID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: metaPatch,
+	}
+
+	if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (api *ManagementAPI) handleGetContexts(w http.ResponseWriter, r *http.Request) {

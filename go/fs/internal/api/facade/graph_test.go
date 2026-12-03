@@ -2,6 +2,7 @@ package facade_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -150,14 +151,14 @@ func TestGraphSyncStreamAndNavigationCommands(t *testing.T) {
 
 	histBytes, err := facade.MarshalSyncHistory(
 		[]thinkgraph.Node{node},
-		[]thinkgraph.DigestMeta{{ID: uuid.NewV7(), Summary: "Sticky", IsSticky: true}},
+		[]thinkgraph.DigestMeta{{ID: uuid.NewV7(), Title: "Core Rules", Summary: "Sticky", IsSticky: true}},
 		thinkgraph.AttentionFocus{PrimaryFocus: []string{"go"}},
 		"cur-1",
 		true,
 		coord,
 	)
-	if err != nil || len(histBytes) == 0 {
-		t.Fatalf("MarshalSyncHistory failed: %v", err)
+	if err != nil || len(histBytes) == 0 || !strings.Contains(string(histBytes), "Core Rules") {
+		t.Fatalf("MarshalSyncHistory failed: %v (%s)", err, string(histBytes))
 	}
 
 	subBytes, err := facade.MarshalSyncSubGraph([]thinkgraph.Node{node}, facade.ProjectionCoordinate{
@@ -167,11 +168,15 @@ func TestGraphSyncStreamAndNavigationCommands(t *testing.T) {
 		t.Fatalf("MarshalSyncSubGraph failed: %v", err)
 	}
 
+	inbHist, err := facade.UnmarshalInbound([]byte(`{"loadHistory":{"spaceId":"s1","chatId":"c1","cursor":"cur","limit":20,"digestLimit":10}}`))
+	if err != nil || inbHist.LoadHistory == nil || inbHist.LoadHistory.Limit != 20 || inbHist.LoadHistory.DigestLimit != 10 {
+		t.Fatalf("unexpected LoadHistory decode: %+v (err=%v)", inbHist, err)
+	}
+
 	for _, tc := range []struct {
 		raw      string
 		wantType string
 	}{
-		{`{"loadHistory":{"spaceId":"s1","chatId":"c1","cursor":"cur","limit":25}}`, "load_history"},
 		{`{"loadSubGraph":{"spaceId":"s1","chatId":"c1","graphId":"flow-1"}}`, "load_sub_graph"},
 		{`{"forkChat":{"spaceId":"s1","chatId":"c1","targetEventId":"ev-1"}}`, "fork_chat"},
 		{`{"inlineEdit":{"spaceId":"s1","chatId":"c1","targetEventId":"ev-1","newText":"edited"}}`, "inline_edit"},

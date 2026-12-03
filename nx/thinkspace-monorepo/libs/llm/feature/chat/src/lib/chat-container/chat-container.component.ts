@@ -33,7 +33,18 @@ import {
   EpicPlanDecisionEvent,
 } from '@org/llm-ui-epic-graph';
 
+export const RIGHT_PANEL_STORAGE_KEY = 'llm.shell.rightPanelOpen';
 export type DagOverlayTab = 'epic_plan' | 'execution_trace';
+
+function loadInitialRightPanelOpen(): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem(RIGHT_PANEL_STORAGE_KEY);
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 @Component({
   selector: 'llm-chat-container',
@@ -57,6 +68,7 @@ export type DagOverlayTab = 'epic_plan' | 'execution_trace';
   styleUrl: './chat-container.component.scss',
   host: {
     class: 'block h-full w-full relative',
+    '(document:keydown)': 'onDocumentKeydown($event)',
   },
 })
 export class ChatContainerComponent {
@@ -68,9 +80,19 @@ export class ChatContainerComponent {
   public workspaceState = inject(ThinkspaceStateService);
   public timelineFacade = inject(TimelineFacade);
 
+  public isRightPanelOpen = signal<boolean>(loadInitialRightPanelOpen());
   public isSettingsOpen = signal<boolean>(false);
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
   public parentEpicGraphId = signal<string | null>(null);
+
+  private fallbackFocusMode = signal<boolean>(false);
+
+  public isFocusMode = computed<boolean>(
+    () =>
+      this.timelineFacade.isFocusMode?.() ??
+      this.timelineFacade.uiSettings?.isFocusMode?.() ??
+      this.fallbackFocusMode()
+  );
 
   public isEditingEpicBlueprint = computed<boolean>(() => {
     const graphId = this.flow.inspectedGraphId();
@@ -148,6 +170,58 @@ export class ChatContainerComponent {
         this.dagOverlayTab.set(hasPlan ? 'epic_plan' : 'execution_trace');
       });
     });
+  }
+
+  public toggleRightPanel(): void {
+    const next = !this.isRightPanelOpen();
+    this.isRightPanelOpen.set(next);
+    try {
+      globalThis.localStorage?.setItem(RIGHT_PANEL_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }
+
+  public toggleFocusMode(): void {
+    const next = !this.isFocusMode();
+    if (this.timelineFacade.setFocusMode) {
+      this.timelineFacade.setFocusMode(next);
+    } else if (this.timelineFacade.uiSettings?.isFocusMode) {
+      this.timelineFacade.uiSettings.isFocusMode.set(next);
+      if (next) {
+        this.timelineFacade.viewMode.set('linear');
+      }
+    } else {
+      this.fallbackFocusMode.set(next);
+    }
+  }
+
+  public onDocumentKeydown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key === '\\') {
+      event.preventDefault();
+      this.toggleFocusMode();
+      return;
+    }
+
+    if (event.key === 'Escape' && !event.defaultPrevented && this.isFocusMode()) {
+      const target = event.target as HTMLElement | null;
+      const tagName = target?.tagName?.toLowerCase();
+      if (tagName === 'textarea' || tagName === 'input' || tagName === 'select') {
+        return;
+      }
+      if (
+        this.isSettingsOpen() ||
+        this.flow.inspectedGraphId() !== null ||
+        this.flow.inspectedFlow() !== null ||
+        this.timelineFacade.modalRecipeInspection() !== null ||
+        (this.cognitive.pendingContextReview() !== null &&
+          this.cognitive.pendingContextReview()?.stage !== ContextStage.WORKER)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      this.toggleFocusMode();
+    }
   }
 
   public onSpaceSelected(spaceId: string): void {

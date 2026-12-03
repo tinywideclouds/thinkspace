@@ -1,13 +1,13 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
-import { DigestMeta } from '@org/llm-core-facade';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DigestMeta, deriveDigestHeading } from '@org/llm-core-facade';
 import {
   TimelineStore,
   FlowStore,
   CognitiveStore,
-  GraphStore,
   ChatItem,
   ContextRecipeComparison,
   ThinkspaceStateService,
+  TimelineGapItem,
   WorkbenchService,
   UiSettingsService,
   FlowExecutionChatItem,
@@ -27,19 +27,49 @@ export interface Turn {
   leader: ChatItem;
   blocks: ChatItem[];
   tags: string[];
+  pinnedUI?: boolean;
+  pinnedContext?: boolean;
 }
 
-export interface DigestChapterView {
+export type VisibleTimelineBlock =
+  | { kind: 'turn'; turn: Turn }
+  | { kind: 'gap'; gap: TimelineGapItem };
+
+export interface TocDigestEntry {
   digest: DigestMeta;
+  heading: string;
   chapterNumber: number | null;
   expanded: boolean;
   loading: boolean;
-  turns: Turn[];
+  pinnedUI: boolean;
+  pinnedContext: boolean;
+  matchesHud: boolean;
+  hoverMatch: boolean;
+  turnCount: number;
 }
 
 export type EnrichedChatItem = ChatItem & { attachments: ChatItem[] };
+type StringSet = Set<string>;
 
-function bundleItemsIntoTurns(items: ChatItem[]): Turn[] {
+function mergeUniqueStrings(a: string[] | undefined, b: string[] | undefined): string[] {
+  if (!a?.length && !b?.length) return [];
+  return Array.from(new Set([...(a || []), ...(b || [])]));
+}
+
+function resolveInheritedTagsForItem(
+  item: ChatItem,
+  inheritedTagsMap: Map<string, string[]>
+): string[] {
+  const direct = inheritedTagsMap.get(item.id);
+  const parentId = item.edges?.['parent_id'];
+  const fromParent = parentId ? inheritedTagsMap.get(parentId) : undefined;
+  return mergeUniqueStrings(direct, fromParent);
+}
+
+function enrichSegmentItems(
+  items: ChatItem[],
+  inheritedTagsMap: Map<string, string[]>
+): EnrichedChatItem[] {
   const attachmentMap = new Map<string, ChatItem[]>();
   const getParentId = (item: ChatItem): string | undefined =>
     item.type === 'file_delta' ? item.parentId : undefined;
@@ -59,29 +89,51 @@ function bundleItemsIntoTurns(items: ChatItem[]): Turn[] {
     const item = items[i];
     if (getParentId(item)) continue;
 
+    const mergedItemTags = mergeUniqueStrings(
+      item.tags,
+      resolveInheritedTagsForItem(item, inheritedTagsMap)
+    );
+
     const enrichedItem: EnrichedChatItem = {
       ...item,
+      tags: mergedItemTags,
       attachments: attachmentMap.get(item.id) || [],
     };
 
     if (enrichedItem.type === 'prompt') {
       const nextItem = items[i + 1];
-      if (
-        nextItem &&
-        (nextItem.type === 'model' || nextItem.type === 'system') &&
-        nextItem.tags
-      ) {
-        enrichedItem.tags = Array.from(
-          new Set([...(enrichedItem.tags || []), ...nextItem.tags])
+      if (nextItem && (nextItem.type === 'model' || nextItem.type === 'system')) {
+        const nextCombined = mergeUniqueStrings(
+          nextItem.tags,
+          resolveInheritedTagsForItem(nextItem, inheritedTagsMap)
         );
+        if (nextCombined.length > 0) {
+          enrichedItem.tags = mergeUniqueStrings(enrichedItem.tags, nextCombined);
+        }
       }
     }
 
     enriched.push(enrichedItem);
   }
 
+  return enriched;
+}
+
+function bundleSegmentItemsIntoTurns(
+  items: ChatItem[],
+  inheritedTagsMap: Map<string, string[]>,
+  pinnedUiSet: ReadonlySet<string>
+): Turn[] {
+  const enriched = enrichSegmentItems(items, inheritedTagsMap);
   const turns: Turn[] = [];
   let currentTurn: Turn | null = null;
+
+  const isNodePinnedContext = (it: ChatItem): boolean =>
+    it.metadata?.['pinned_context'] === 'true';
+  const isNodePinnedUI = (it: ChatItem): boolean =>
+    isNodePinnedContext(it) ||
+    it.metadata?.['pinned_ui'] === 'true' ||
+    pinnedUiSet.has(it.id);
 
   for (const item of enriched) {
     if (item.type === 'prompt' || !currentTurn) {
@@ -91,28 +143,49 @@ function bundleItemsIntoTurns(items: ChatItem[]): Turn[] {
         leader: item,
         blocks: [],
         tags: item.tags || [],
+        pinnedUI: isNodePinnedUI(item),
+        pinnedContext: isNodePinnedContext(item),
       };
       if (item.type !== 'prompt') {
         currentTurn.blocks.push(item);
       }
     } else {
       currentTurn.blocks.push(item);
-      if (item.tags) {
-        currentTurn.tags = Array.from(new Set([...currentTurn.tags, ...item.tags]));
+      if (item.tags && item.tags.length > 0) {
+        currentTurn.tags = mergeUniqueStrings(currentTurn.tags, item.tags);
+      }
+      if (isNodePinnedUI(item)) currentTurn.pinnedUI = true;
+      if (isNodePinnedContext(item)) {
+        currentTurn.pinnedContext = true;
+        currentTurn.pinnedUI = true;
       }
     }
   }
   if (currentTurn) turns.push(currentTurn);
+
+  // Ensure unified turn tags are reflected on both leader and model blocks so #tag pills render
+  for (const turn of turns) {
+    if (turn.tags.length === 0) continue;
+    turn.leader = {
+      ...turn.leader,
+      tags: mergeUniqueStrings(turn.leader.tags, turn.tags),
+    };
+    turn.blocks = turn.blocks.map((block) =>
+      block.type === 'model'
+        ? { ...block, tags: mergeUniqueStrings(block.tags, turn.tags) }
+        : block
+    );
+  }
 
   return turns;
 }
 
 @Injectable({ providedIn: 'root' })
 export class TimelineFacade {
+  private destroyRef = inject(DestroyRef);
   private domainTimeline = inject(TimelineStore);
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
-  private graphStore = inject(GraphStore, { optional: true });
   private thinkspaceState = inject(ThinkspaceStateService);
   private workbench = inject(WorkbenchService);
   public uiSettings = inject(UiSettingsService);
@@ -123,12 +196,14 @@ export class TimelineFacade {
   public viewMode = signal<TimelineViewMode>('linear');
   public isDebugMode = signal<boolean>(false);
   public isEditMode = signal<boolean>(false);
+  public isTocOpen = signal<boolean>(false);
+  public highlightedEventIds = signal<StringSet>(new Set());
 
   public hoveredTag = signal<string | null>(null);
   public selectedTag = signal<string | null>(null);
 
-  public selectedTurnIds = signal(new Set<string>());
-  public activeTagFilters = signal(new Set<string>());
+  public selectedTurnIds = signal<StringSet>(new Set());
+  public activeTagFilters = signal<StringSet>(new Set());
 
   public modalRecipeInspection = signal<ContextRecipeComparison | null>(null);
   public modalRecipeMode = signal<ContextInspectionMode>('compare');
@@ -137,11 +212,11 @@ export class TimelineFacade {
   public rawFeed = this.domainTimeline.coreChat;
   public activeDigests = this.cognitive.activeDigests;
   public activeFocus = this.cognitive.activeFocus;
+  public scrollTargetRequest = this.domainTimeline.scrollTargetRequest;
 
   public isLoadingHistory = this.domainTimeline.isLoadingHistory;
   public paginationSettings = this.uiSettings.pagination;
 
-  // --- Exposed Interactive Prompt Signals ---
   public inspectedFlow = this.flow.inspectedFlow;
   public inspectedGraphId = this.flow.inspectedGraphId;
   public pendingContextReview = this.cognitive.pendingContextReview;
@@ -155,9 +230,41 @@ export class TimelineFacade {
   public pendingPlanReview = this.cognitive.pendingPlanReview;
   public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
 
+  public hasMoreDigests = computed<boolean>(() => this.cognitive.hasMoreDigests?.() ?? false);
+  public isLoadingMoreDigests = computed<boolean>(
+    () => this.cognitive.isLoadingMoreDigests?.() ?? false
+  );
+
+  public isFocusMode = computed<boolean>(() => this.uiSettings.isFocusMode?.() ?? false);
+
+  public setFocusMode(enabled: boolean): void {
+    this.uiSettings.isFocusMode?.set(enabled);
+    if (enabled) {
+      this.viewMode.set('linear');
+      this.isTocOpen.set(false);
+      if (this.isEditMode()) {
+        this.toggleEditMode();
+      }
+    }
+  }
+
+  public toggleFocusMode(): void {
+    this.setFocusMode(!this.isFocusMode());
+  }
+
   public readonly minFontScale = MIN_TIMELINE_FONT_SCALE;
   public readonly maxFontScale = MAX_TIMELINE_FONT_SCALE;
   public fontScale = signal<number>(this.loadInitialFontScale());
+
+  private highlightClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      if (this.highlightClearTimer) {
+        clearTimeout(this.highlightClearTimer);
+      }
+    });
+  }
 
   public increaseFontScale(): void {
     this.setFontScale(this.fontScale() + TIMELINE_FONT_SCALE_STEP);
@@ -202,11 +309,18 @@ export class TimelineFacade {
     }
   }
 
-  /**
-   * Chronological Table of Contents Digest chapters, filtering by visual #tag selection
-   * when active and projecting each expanded chapter's hydrated turns from GraphStore.
-   */
-  public visibleDigestChapters = computed<DigestChapterView[]>(() => {
+  public committedHudTags = computed<StringSet>(() => {
+    const set = new Set<string>();
+    const focus = this.activeFocus();
+    for (const t of focus?.primaryFocus || []) set.add(t);
+    for (const t of focus?.relatedContext || []) set.add(t);
+    for (const t of this.activeTagFilters()) set.add(t);
+    const sel = this.selectedTag();
+    if (sel) set.add(sel);
+    return set;
+  });
+
+  public tocEntries = computed<TocDigestEntry[]>(() => {
     const chapters =
       this.cognitive.digestChapters?.() ??
       Object.values(this.activeDigests() || {}).sort((a, b) => a.id.localeCompare(b.id));
@@ -216,132 +330,174 @@ export class TimelineFacade {
 
     const expandedSet = this.cognitive.expandedDigestIds?.() ?? new Set<string>();
     const loadingSet = this.cognitive.loadingDigestIds?.() ?? new Set<string>();
-    const nodeCache = this.graphStore?.nodes() ?? new Map<string, ChatItem>();
-    const filters = this.activeTagFilters();
-    const filterMode = this.uiSettings.tagFilterMode();
+    const pinnedUiSet = this.cognitive.pinnedDigestUiIds?.() ?? new Set<string>();
+    const hudTags = this.committedHudTags();
+    const hover = this.hoveredTag();
 
     let chapterCounter = 0;
-    const views: DigestChapterView[] = [];
+    return chapters.map((digest) => {
+      const turnCount = Math.max(
+        0,
+        Math.ceil((digest.summarizedEvents?.length ?? 0) / 2)
+      );
+      const isNumbered = (digest.summarizedEvents?.length ?? 0) > 0;
+      const chapterNumber = isNumbered ? ++chapterCounter : null;
+      const pinnedContext = Boolean(digest.isSticky);
+      const pinnedUI = pinnedContext || pinnedUiSet.has(digest.id);
+      const tags = digest.tags || [];
+      const matchesHud =
+        hudTags.size > 0 && tags.some((t) => hudTags.has(t));
+      const hoverMatch = Boolean(hover && tags.includes(hover));
 
-    for (const digest of chapters) {
-      const isNumberedChapter = !digest.isSticky && (digest.summarizedEvents?.length ?? 0) > 0;
-      const chapterNumber = isNumberedChapter ? ++chapterCounter : null;
-
-      if (filterMode === 'visual' && filters.size > 0) {
-        const matchesFilter = (digest.tags || []).some((tag) => filters.has(tag));
-        if (!matchesFilter) {
-          continue;
-        }
-      }
-
-      const expanded = expandedSet.has(digest.id);
-      const loading = loadingSet.has(digest.id);
-      let turns: Turn[] = [];
-
-      if (expanded && digest.summarizedEvents && digest.summarizedEvents.length > 0) {
-        const rawItems = digest.summarizedEvents
-          .map((id) => nodeCache.get(id))
-          .filter((item): item is ChatItem => item !== undefined && !item.tombstoned);
-        turns = bundleItemsIntoTurns(rawItems);
-      }
-
-      views.push({
+      return {
         digest,
+        heading: deriveDigestHeading(digest),
         chapterNumber,
-        expanded,
-        loading,
-        turns,
-      });
-    }
-
-    return views;
-  });
-
-  public enhancedFeed = computed<EnrichedChatItem[]>(() => {
-    const summarizedMap = this.cognitive.summarizedEventToDigestMap?.() ?? new Map<string, string>();
-    const feed =
-      summarizedMap.size > 0
-        ? this.rawFeed().filter((item) => !summarizedMap.has(item.id))
-        : this.rawFeed();
-
-    const bundledFeed: EnrichedChatItem[] = [];
-    const attachmentMap = new Map<string, ChatItem[]>();
-
-    const getParentId = (item: ChatItem): string | undefined => {
-      return item.type === 'file_delta' ? item.parentId : undefined;
-    };
-
-    for (const item of feed) {
-      const parentId = getParentId(item);
-      if (parentId) {
-        if (!attachmentMap.has(parentId)) attachmentMap.set(parentId, []);
-        attachmentMap.get(parentId)?.push(item);
-      }
-    }
-
-    for (let i = 0; i < feed.length; i++) {
-      const item = feed[i];
-      if (getParentId(item)) continue;
-
-      const enrichedItem: EnrichedChatItem = {
-        ...item,
-        attachments: attachmentMap.get(item.id) || [],
+        expanded: expandedSet.has(digest.id),
+        loading: loadingSet.has(digest.id),
+        pinnedUI,
+        pinnedContext,
+        matchesHud,
+        hoverMatch,
+        turnCount: turnCount || (digest.summarizedEvents?.length ? 1 : 0),
       };
-
-      if (enrichedItem.type === 'prompt') {
-        const nextItem = feed[i + 1];
-        if (
-          nextItem &&
-          (nextItem.type === 'model' || nextItem.type === 'system') &&
-          nextItem.tags
-        ) {
-          enrichedItem.tags = Array.from(
-            new Set([...(enrichedItem.tags || []), ...nextItem.tags])
-          );
-        }
-      }
-
-      bundledFeed.push(enrichedItem);
-    }
-
-    return bundledFeed;
+    });
   });
 
-  public visibleFeed = computed<Turn[]>(() => {
-    const feed = this.enhancedFeed();
+  public pinnedTocEntries = computed<TocDigestEntry[]>(() =>
+    this.tocEntries().filter((e) => e.pinnedUI)
+  );
+
+  public hudRelevantTocEntries = computed<TocDigestEntry[]>(() => {
+    const followHud = this.uiSettings.tocFollowHud?.() ?? true;
+    const hudTags = this.committedHudTags();
+    const unpinned = this.tocEntries().filter((e) => !e.pinnedUI);
+    if (!followHud || hudTags.size === 0) {
+      return unpinned;
+    }
+    return unpinned.filter((e) => e.matchesHud);
+  });
+
+  public otherTocEntries = computed<TocDigestEntry[]>(() => {
+    const followHud = this.uiSettings.tocFollowHud?.() ?? true;
+    const hudTags = this.committedHudTags();
+    if (!followHud || hudTags.size === 0) {
+      return [];
+    }
+    return this.tocEntries().filter((e) => !e.pinnedUI && !e.matchesHud);
+  });
+
+  public enhancedFeed = computed<EnrichedChatItem[]>(() =>
+    enrichSegmentItems(
+      this.rawFeed(),
+      this.cognitive.eventInheritedTags?.() ?? new Map<string, string[]>()
+    )
+  );
+
+  public visibleEntries = computed<VisibleTimelineBlock[]>(() => {
+    const rawEntries =
+      this.domainTimeline.timelineEntries?.() ??
+      this.rawFeed().map((item) => ({ kind: 'item' as const, item }));
+
+    const inheritedTagsMap =
+      this.cognitive.eventInheritedTags?.() ?? new Map<string, string[]>();
+    const pinnedUiSet = this.cognitive.pinnedTurnUiIds?.() ?? new Set<string>();
     const filters = this.activeTagFilters();
     const filterMode = this.uiSettings.tagFilterMode();
+    const applyVisualFilter = filterMode === 'visual' && filters.size > 0;
 
-    const turns: Turn[] = [];
-    let currentTurn: Turn | null = null;
+    const result: VisibleTimelineBlock[] = [];
+    let segmentBuffer: ChatItem[] = [];
 
-    for (const item of feed) {
-      if (item.type === 'prompt' || !currentTurn) {
-        if (currentTurn) turns.push(currentTurn);
-        currentTurn = {
-          id: item.id,
-          leader: item,
-          blocks: [],
-          tags: item.tags || [],
-        };
-        if (item.type !== 'prompt') {
-          currentTurn.blocks.push(item);
+    const flushSegment = () => {
+      if (segmentBuffer.length === 0) return;
+      let turns = bundleSegmentItemsIntoTurns(
+        segmentBuffer,
+        inheritedTagsMap,
+        pinnedUiSet
+      );
+      if (applyVisualFilter) {
+        turns = turns.filter((turn) => turn.tags.some((tag) => filters.has(tag)));
+      }
+      for (const turn of turns) {
+        result.push({ kind: 'turn', turn });
+      }
+      segmentBuffer = [];
+    };
+
+    for (const entry of rawEntries) {
+      if (entry.kind === 'timeline_gap') {
+        flushSegment();
+        if (!applyVisualFilter) {
+          result.push({ kind: 'gap', gap: entry });
         }
       } else {
-        currentTurn.blocks.push(item);
-        if (item.tags) {
-          currentTurn.tags = Array.from(new Set([...currentTurn.tags, ...item.tags]));
+        segmentBuffer.push(entry.item);
+      }
+    }
+    flushSegment();
+
+    return result;
+  });
+
+  public visibleFeed = computed<Turn[]>(() =>
+    this.visibleEntries()
+      .filter((b): b is { kind: 'turn'; turn: Turn } => b.kind === 'turn')
+      .map((b) => b.turn)
+  );
+
+  public toggleToc(): void {
+    this.isTocOpen.update((open) => !open);
+  }
+
+  public toggleTocFollowHud(): void {
+    this.uiSettings.tocFollowHud?.update((enabled) => !enabled);
+  }
+
+  public toggleDigestExpanded(digestId: string): boolean {
+    return this.cognitive.toggleDigestExpanded?.(digestId) ?? false;
+  }
+
+  public flashHighlightedEvents(eventIds: string[]): void {
+    if (this.highlightClearTimer) {
+      clearTimeout(this.highlightClearTimer);
+    }
+    this.highlightedEventIds.set(new Set(eventIds));
+    this.highlightClearTimer = setTimeout(() => {
+      this.highlightedEventIds.set(new Set());
+      this.highlightClearTimer = null;
+    }, 2600);
+  }
+
+  public isTurnHighlighted(turn: Turn): boolean {
+    const highlighted = this.highlightedEventIds();
+    if (highlighted.size === 0) return false;
+    if (highlighted.has(turn.id) || highlighted.has(turn.leader.id)) return true;
+    return turn.blocks.some((b) => highlighted.has(b.id));
+  }
+
+  public reportViewportAnchor(anchorEventId: string): void {
+    this.domainTimeline.reportViewportAnchor?.(
+      anchorEventId,
+      this.cognitive.pinnedTurnUiIds?.()
+    );
+  }
+
+  public resolveSelectedEventIds(): string[] {
+    const selectedIds = this.selectedTurnIds();
+    if (selectedIds.size === 0) return [];
+    const out: string[] = [];
+    for (const turn of this.visibleFeed()) {
+      if (!selectedIds.has(turn.id)) continue;
+      out.push(turn.leader.id);
+      for (const b of turn.blocks) {
+        if (b.id !== turn.leader.id) {
+          out.push(b.id);
         }
       }
     }
-    if (currentTurn) turns.push(currentTurn);
-
-    if (filterMode === 'visual' && filters.size > 0) {
-      return turns.filter((turn) => turn.tags.some((tag) => filters.has(tag)));
-    }
-
-    return turns;
-  });
+    return Array.from(new Set(out));
+  }
 
   public toggleViewMode(): void {
     this.viewMode.update((mode) => (mode === 'linear' ? 'cognitive' : 'linear'));
@@ -422,16 +578,26 @@ export class TimelineFacade {
     const activeTag = this.hoveredTag() || this.selectedTag();
     if (!activeTag) return false;
 
-    if (!item.tags || item.tags.length === 0) return true;
-    return !item.tags.includes(activeTag);
+    const inherited = resolveInheritedTagsForItem(
+      item,
+      this.cognitive.eventInheritedTags?.() ?? new Map<string, string[]>()
+    );
+    const effectiveTags = mergeUniqueStrings(item.tags, inherited);
+    if (effectiveTags.length === 0) return true;
+    return !effectiveTags.includes(activeTag);
   }
 
   public isItemCollapsed(item: ChatItem): boolean {
     const selected = this.selectedTag();
     if (!selected) return false;
 
-    if (!item.tags || item.tags.length === 0) return true;
-    return !item.tags.includes(selected);
+    const inherited = resolveInheritedTagsForItem(
+      item,
+      this.cognitive.eventInheritedTags?.() ?? new Map<string, string[]>()
+    );
+    const effectiveTags = mergeUniqueStrings(item.tags, inherited);
+    if (effectiveTags.length === 0) return true;
+    return !effectiveTags.includes(selected);
   }
 
   public getFileContent(path: string, ref: string): Promise<string> {

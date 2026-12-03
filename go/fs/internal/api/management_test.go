@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
@@ -132,10 +134,6 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 	if err := json.NewDecoder(shortcutsRR.Body).Decode(&shortcutsResp); err != nil {
 		t.Fatalf("decode shortcuts failed: %v", err)
 	}
-	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
-		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
-	}
-
 	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
 		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
 	}
@@ -269,7 +267,7 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 	}
 }
 
-func TestManagementAPI_GetEvents(t *testing.T) {
+func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 	mux, manager := setupManagementAPI(t)
 	spaceID := "sandbox"
 	chatID := "chat-1"
@@ -312,8 +310,12 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 		}
 	})
 
-	t.Run("Paginate Timeline Limit Only", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/events?limit=2", nil)
+	t.Run("Gap Slice Between Cursor And After Stop Boundary", func(t *testing.T) {
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/spaces/"+spaceID+"/chats/"+chatID+"/events?limit=20&cursor="+event3.ID.String()+"&after="+event1.ID.String(),
+			nil,
+		)
 		rr := httptest.NewRecorder()
 		mux.ServeHTTP(rr, req)
 
@@ -324,27 +326,51 @@ func TestManagementAPI_GetEvents(t *testing.T) {
 		var nodes []thinkgraph.Node
 		_ = json.NewDecoder(rr.Body).Decode(&nodes)
 
-		if len(nodes) != 2 {
-			t.Fatalf("Expected exactly 2 events limited, got %d", len(nodes))
-		}
-		if nodes[0].ID != event2.ID || nodes[1].ID != event3.ID {
-			t.Errorf("Expected most recent events (event2, event3)")
+		if len(nodes) != 1 || nodes[0].ID != event2.ID {
+			t.Fatalf("expected exact gap slice [event2] strictly between event1 and event3, got %+v", nodes)
 		}
 	})
 
-	t.Run("Paginate Timeline With Cursor", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/events?limit=2&cursor="+event3.ID.String(), nil)
-		rr := httptest.NewRecorder()
-		mux.ServeHTTP(rr, req)
-
-		var nodes []thinkgraph.Node
-		_ = json.NewDecoder(rr.Body).Decode(&nodes)
-
-		if len(nodes) != 2 {
-			t.Fatalf("Expected exactly 2 events limited before cursor, got %d", len(nodes))
+	t.Run("Pin Event And Patch Digest Sticky State", func(t *testing.T) {
+		pinReq := httptest.NewRequest(
+			http.MethodPatch,
+			"/api/spaces/"+spaceID+"/chats/"+chatID+"/events/"+event1.ID.String()+"/pin",
+			bytes.NewBufferString(`{"pin_context":true}`),
+		)
+		pinRR := httptest.NewRecorder()
+		mux.ServeHTTP(pinRR, pinReq)
+		if pinRR.Code != http.StatusNoContent {
+			t.Fatalf("expected 204 No Content on pin event, got %d", pinRR.Code)
 		}
-		if nodes[0].ID != event1.ID || nodes[1].ID != event2.ID {
-			t.Errorf("Expected events before cursor (event1, event2)")
+
+		nodes, _ := manager.GraphRepository().GetNodes(context.Background(), chat, []string{event1.ID.String()})
+		if len(nodes) != 1 || nodes[0].Metadata["pinned_context"] != "true" || nodes[0].Metadata["pinned_ui"] != "true" {
+			t.Errorf("expected pinned_context and pinned_ui metadata on event1, got %+v", nodes)
+		}
+
+		digestID := uuid.NewV7()
+		svc := manager.GetService(spaceID)
+		_ = svc.Dispatcher().SaveDigest(context.Background(), chat, thinkgraph.DigestMeta{
+			ID:       digestID,
+			Title:    "Initial Title",
+			Summary:  "Summary body",
+			IsSticky: false,
+		})
+
+		patchDigestReq := httptest.NewRequest(
+			http.MethodPatch,
+			"/api/spaces/"+spaceID+"/chats/"+chatID+"/digests/"+digestID.String(),
+			bytes.NewBufferString(`{"is_sticky":true,"title":"Pinned Chapter"}`),
+		)
+		patchDigestRR := httptest.NewRecorder()
+		mux.ServeHTTP(patchDigestRR, patchDigestReq)
+		if patchDigestRR.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK on patch digest, got %d (%s)", patchDigestRR.Code, patchDigestRR.Body.String())
+		}
+
+		digests, _ := manager.GraphRepository().GetDigests(context.Background(), chat)
+		if len(digests) != 1 || !digests[0].IsSticky || digests[0].Title != "Pinned Chapter" {
+			t.Errorf("unexpected patched digest: %+v", digests)
 		}
 	})
 

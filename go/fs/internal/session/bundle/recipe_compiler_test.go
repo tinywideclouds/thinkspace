@@ -250,7 +250,7 @@ func TestRecipeCompiler_EndToEndCaptureAsSentAndSimulateAsNowWithChatYAMLOverrid
 		t.Fatalf("SaveMutation failed: %v", err)
 	}
 
-	if err := svc.AppendDigest(ctx, chatAddr, "New architectural invariant added later", []string{"dependencies"}, true, nil); err != nil {
+	if err := svc.AppendDigest(ctx, chatAddr, "Dependencies Invariant", "New architectural invariant added later", []string{"dependencies"}, true, nil); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 

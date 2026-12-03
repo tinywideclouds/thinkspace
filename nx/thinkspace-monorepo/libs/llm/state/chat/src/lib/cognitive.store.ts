@@ -22,6 +22,9 @@ export interface PendingScaffoldRequest {
   scaffoldDirectories?: string[];
 }
 
+export type DigestTagsByEventMap = Map<string, string[]>;
+type StringSet = Set<string>;
+
 export function createDefaultFlowStagePlanConfig(params?: {
   retainedFilePaths?: string[];
   branchInstructions?: Record<string, string>;
@@ -45,28 +48,50 @@ export class CognitiveStore {
 
   public activeFocus = signal<AttentionFocus | null>(null);
   public activeDigests = signal<Record<string, DigestMeta>>({});
-  public expandedDigestIds = signal<Set<string>>(new Set());
-  public loadingDigestIds = signal<Set<string>>(new Set());
+  public expandedDigestIds = signal<StringSet>(new Set());
+  public loadingDigestIds = signal<StringSet>(new Set());
+  public hasMoreDigests = signal<boolean>(false);
+  public isLoadingMoreDigests = signal<boolean>(false);
+
+  /** UI-pinned digest IDs (kept in TOC top strip / immune to HUD hiding without costing LLM tokens) */
+  public pinnedDigestUiIds = signal<StringSet>(new Set());
+  /** UI-pinned chat event IDs (immune to 2-layer DOM/memory eviction without costing LLM tokens) */
+  public pinnedTurnUiIds = signal<StringSet>(new Set());
+
   public activeWorkbench = signal<FileContextMetaData[]>([]);
 
   /**
-   * Chronologically ordered DigestMeta chapters (UUIDv7 lexical order) for rendering
-   * the interactive Table of Contents above or inline with recent working memory.
+   * Chronologically ordered DigestMeta entries (UUIDv7 lexical order) for the left Slide-Over TOC.
    */
   public digestChapters = computed<DigestMeta[]>(() =>
     Object.values(this.activeDigests()).sort((a, b) => a.id.localeCompare(b.id))
   );
 
+  public oldestDigestCursor = computed<string>(() => {
+    const chapters = this.digestChapters();
+    return chapters.length > 0 ? chapters[0].id : '';
+  });
+
   /**
-   * Maps each summarized raw event ID to its owning DigestMeta ID so the timeline
-   * can collapse digested turns into expandable chapter cards by default.
+   * Reactive signal mapping each summarized event ID to the union of `#tags` from all
+   * Digests that summarize it, so raw chat blocks automatically inherit rich digest tags.
    */
-  public summarizedEventToDigestMap = computed(() => {
-    const map = new Map<string, string>();
+  public eventInheritedTags = computed<DigestTagsByEventMap>(() => {
+    const map: DigestTagsByEventMap = new Map();
     for (const digest of this.digestChapters()) {
+      const tags = digest.tags || [];
+      if (tags.length === 0) continue;
       for (const eventId of digest.summarizedEvents || []) {
-        if (eventId && !map.has(eventId)) {
-          map.set(eventId, digest.id);
+        if (!eventId) continue;
+        const existing = map.get(eventId);
+        if (!existing) {
+          map.set(eventId, [...tags]);
+        } else {
+          for (const t of tags) {
+            if (!existing.includes(t)) {
+              existing.push(t);
+            }
+          }
         }
       }
     }
@@ -92,7 +117,7 @@ export class CognitiveStore {
     return this.expandedDigestIds().has(digestId);
   }
 
-  public toggleDigestChapter(digestId: string): boolean {
+  public toggleDigestExpanded(digestId: string): boolean {
     let nowExpanded = false;
     this.expandedDigestIds.update((current) => {
       const next = new Set(current);
@@ -106,6 +131,46 @@ export class CognitiveStore {
       return next;
     });
     return nowExpanded;
+  }
+
+  public toggleDigestUiPin(digestId: string, force?: boolean): boolean {
+    let pinned = false;
+    this.pinnedDigestUiIds.update((current) => {
+      const next = new Set(current);
+      const shouldPin = force !== undefined ? force : !next.has(digestId);
+      if (shouldPin) {
+        next.add(digestId);
+        pinned = true;
+      } else {
+        next.delete(digestId);
+        pinned = false;
+      }
+      return next;
+    });
+    return pinned;
+  }
+
+  public setTurnUiPin(eventIds: string[], pinned: boolean): void {
+    this.pinnedTurnUiIds.update((current) => {
+      const next = new Set(current);
+      for (const id of eventIds) {
+        if (!id) continue;
+        if (pinned) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  public upsertDigests(digests: DigestMeta[]): void {
+    if (!digests || digests.length === 0) return;
+    this.activeDigests.update((curr) => {
+      const next = { ...curr };
+      for (const d of digests) {
+        next[d.id] = d;
+      }
+      return next;
+    });
   }
 
   public setFlowStagePlan(plan: FlowStagePlanConfig | null): void {
@@ -191,6 +256,10 @@ export class CognitiveStore {
     this.activeDigests.set({});
     this.expandedDigestIds.set(new Set());
     this.loadingDigestIds.set(new Set());
+    this.hasMoreDigests.set(false);
+    this.isLoadingMoreDigests.set(false);
+    this.pinnedDigestUiIds.set(new Set());
+    this.pinnedTurnUiIds.set(new Set());
     this.activeWorkbench.set([]);
     this.resetTurn();
   }

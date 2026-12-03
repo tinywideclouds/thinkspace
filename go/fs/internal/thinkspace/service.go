@@ -826,7 +826,15 @@ func (s *Service) GetContextPreview(ctx context.Context, c *thinkgraph.ChatAddre
 	return os.ReadFile(path)
 }
 
-func (s *Service) AppendDigest(ctx context.Context, c *thinkgraph.ChatAddress, summary string, tags []string, isSticky bool, summarized []uuid.UUID) error {
+func (s *Service) AppendDigest(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	title string,
+	summary string,
+	tags []string,
+	isSticky bool,
+	summarized []uuid.UUID,
+) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -837,6 +845,7 @@ func (s *Service) AppendDigest(ctx context.Context, c *thinkgraph.ChatAddress, s
 
 	return s.dispatcher.SaveDigest(ctx, c, thinkgraph.DigestMeta{
 		ID:               id,
+		Title:            strings.TrimSpace(title),
 		Summary:          summary,
 		Tags:             tags,
 		IsSticky:         isSticky,

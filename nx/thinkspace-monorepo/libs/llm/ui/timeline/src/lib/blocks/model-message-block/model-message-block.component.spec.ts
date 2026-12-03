@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { ModelMessageBlockComponent } from './model-message-block.component';
-import { TimelineFacade } from '../timeline.facade';
+import { TimelineFacade } from '../../timeline.facade';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 
 describe('ModelMessageBlockComponent', () => {

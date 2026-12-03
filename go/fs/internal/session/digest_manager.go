@@ -373,7 +373,7 @@ func (m *DigestManager) CreateManualDigest(
 		return fmt.Errorf("manual digest generation returned empty string")
 	}
 
-	if err := svc.AppendDigest(ctx, chatSession, summary, normalizeDigestTags(tags), isSticky, nil); err != nil {
+	if err := svc.AppendDigest(ctx, chatSession, topicName, summary, normalizeDigestTags(tags), isSticky, nil); err != nil {
 		return err
 	}
 
@@ -508,7 +508,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 		if strings.TrimSpace(d.Summary) == "" {
 			continue
 		}
-		if err := svc.AppendDigest(ctx, chatSession, d.Summary, normalizeDigestTags(d.Tags), false, targetIDs); err != nil {
+		if err := svc.AppendDigest(ctx, chatSession, d.TopicName, d.Summary, normalizeDigestTags(d.Tags), false, targetIDs); err != nil {
 			return count, fmt.Errorf("failed to append background digest: %w", err)
 		}
 		count++

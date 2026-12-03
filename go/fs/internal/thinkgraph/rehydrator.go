@@ -290,6 +290,7 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 			body := parts[1]
 
 			var fm struct {
+				Title      string   `yaml:"title"`
 				Sticky     bool     `yaml:"sticky"`
 				Tags       []string `yaml:"tags"`
 				Summarizes []string `yaml:"summarizes"`
@@ -298,6 +299,7 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
 				return DigestMeta{}, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
 			}
+			meta.Title = strings.TrimSpace(fm.Title)
 			meta.IsSticky = fm.Sticky
 			meta.Tags = fm.Tags
 			meta.Tombstoned = fm.Tombstoned

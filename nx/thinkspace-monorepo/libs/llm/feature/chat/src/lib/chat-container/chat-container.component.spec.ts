@@ -291,6 +291,7 @@ describe('ChatContainerComponent', () => {
       .compileComponents();
 
     fixture = TestBed.createComponent(ChatContainerComponent);
+    globalThis.localStorage?.removeItem('llm.shell.rightPanelOpen');
     component = fixture.componentInstance;
     fixture.detectChanges();
   });
@@ -307,6 +308,85 @@ describe('ChatContainerComponent', () => {
     expect((inputDebug.componentInstance as ChatInputComponent).commands()).toEqual(
       mockWorkspace.commands()
     );
+  });
+
+  it('toggles the full-height right Workbench & Logs push panel on and off', () => {
+    expect(component.isRightPanelOpen()).toBe(true);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
+
+    const toggleBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Toggle Workbench and Logs panel"]'
+    ) as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+
+    toggleBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isRightPanelOpen()).toBe(false);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
+
+    toggleBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isRightPanelOpen()).toBe(true);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
+  });
+
+  it('toggles the right Workbench & Logs push panel from the reclaimed HUD bar button while keeping the top header full-width', () => {
+    expect(component.isRightPanelOpen()).toBe(true);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
+
+    const toggleBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Toggle Workbench and Logs panel"]'
+    ) as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+
+    toggleBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isRightPanelOpen()).toBe(false);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
+    expect(fixture.nativeElement.querySelector('header')).toBeTruthy();
+
+    toggleBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isRightPanelOpen()).toBe(true);
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
+  });
+
+  it('enters Full Focus mode via button or Ctrl+\\ and exits cleanly on Escape without stealing Escape from inputs', () => {
+    const focusBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Enter Full Focus mode"]'
+    ) as HTMLButtonElement;
+    expect(focusBtn).toBeTruthy();
+
+    focusBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isFocusMode()).toBe(true);
+    expect(fixture.nativeElement.querySelector('header')).toBeNull();
+    expect(fixture.debugElement.query(By.directive(MockFocusHudComponent))).toBeNull();
+    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
+
+    // Pressing Escape inside a textarea must NOT exit Full Focus mode
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(component.isFocusMode()).toBe(true);
+
+    // Pressing Escape on document body exits Full Focus mode
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(component.isFocusMode()).toBe(false);
+    expect(fixture.nativeElement.querySelector('header')).toBeTruthy();
+
+    // Ctrl+\ toggles Full Focus mode back on
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, bubbles: true })
+    );
+    fixture.detectChanges();
+    expect(component.isFocusMode()).toBe(true);
   });
 
   it('mounts ContextInspector modal ONLY on ContextStage.MANAGER and suppresses modal on ContextStage.WORKER', () => {

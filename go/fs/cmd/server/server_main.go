@@ -18,7 +18,6 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/joho/godotenv"
-	"google.golang.org/genai"
 	"google.golang.org/grpc"
 
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
@@ -219,12 +218,11 @@ func run(
 		logger.Warn("Failed to decode gemini provider config, using defaults", "error", err)
 	}
 
-	client, err := genai.NewClient(ctx, nil)
+	var modelClient llm.ModelClient
+	modelClient, err = gemini.NewFromConfig(ctx, geminiProviderCfg)
 	if err != nil {
-		return fmt.Errorf("initializing GenAI client: %w", err)
+		return err
 	}
-
-	var modelClient llm.ModelClient = gemini.NewAdapterWithConfig(client, geminiProviderCfg)
 	if debugLLM {
 		logger.Info("🔍 LLM debug recording enabled: compiled ThinkBundle contexts will be saved to temp files")
 		modelClient = llm.NewLoggingModelClient(logger, "", modelClient)

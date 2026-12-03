@@ -83,6 +83,24 @@ export type ChatItem =
   | CandidateResolutionChatItem;
 
 /**
+ * Represents an unloaded history gap (`(...)`) between two non-contiguous timeline segments
+ * or below an archived island when the live tail has been evicted from the DOM.
+ */
+export interface TimelineGapItem {
+  kind: 'timeline_gap';
+  id: string;
+  /** First event ID of the newer segment below this gap ('' when isTrailing is true) */
+  beforeEventId: string;
+  /** Last event ID of the older segment above this gap ('' when at top of timeline) */
+  afterEventId: string;
+  isTrailing?: boolean;
+}
+
+export type TimelineStreamEntry =
+  | { kind: 'item'; item: ChatItem }
+  | TimelineGapItem;
+
+/**
  * Enriches a generic FileChangeRecord with LLM candidate/agent attribution
  * and lazy-hydration status for flow graphs and NodeInspectorComponent.
  */

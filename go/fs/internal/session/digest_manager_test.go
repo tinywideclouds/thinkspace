@@ -163,6 +163,9 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	}
 
 	contentStr := string(content)
+	if !strings.Contains(contentStr, "title: Topic A") {
+		t.Errorf("expected title: Topic A in markdown frontmatter, got:\n%s", contentStr)
+	}
 	if !strings.Contains(contentStr, "Manual summary content") {
 		t.Errorf("expected content match in markdown file, got:\n%s", contentStr)
 	}
@@ -202,7 +205,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	if err := svc.AppendDigest(context.Background(), chatAddress, "Prior auth setup", []string{"auth", "http"}, false, nil); err != nil {
+	if err := svc.AppendDigest(context.Background(), chatAddress, "Prior Auth", "Prior auth setup", []string{"auth", "http"}, false, nil); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 
@@ -210,7 +213,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 	{
 		"thought": "I will summarize",
 		"digests": [
-			{"topic_name": "Auth", "tags": ["Security", "#auth"], "summary": "Added login"}
+			{"topic_name": "Auth Login Flow", "tags": ["Security", "#auth"], "summary": "Added login"}
 		]
 	}`
 
@@ -269,6 +272,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 			}
 
 			var fm struct {
+				Title      string   `yaml:"title"`
 				Sticky     bool     `yaml:"sticky"`
 				Tags       []string `yaml:"tags"`
 				Summarizes []string `yaml:"summarizes"`
@@ -277,6 +281,9 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 				t.Fatalf("failed to unmarshal digest frontmatter: %v", unmarshalErr)
 			}
 
+			if fm.Title != "Auth Login Flow" {
+				t.Errorf("expected title 'Auth Login Flow', got %q", fm.Title)
+			}
 			if len(fm.Summarizes) != 2 || fm.Summarizes[0] != ev1.ID.String() || fm.Summarizes[1] != ev2.ID.String() {
 				t.Errorf("expected summarizes [%s, %s], got %v", ev1.ID, ev2.ID, fm.Summarizes)
 			}

@@ -119,12 +119,14 @@ func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest Dige
 
 	fm := struct {
 		ID         string   `yaml:"id"`
+		Title      string   `yaml:"title,omitempty"`
 		Sticky     bool     `yaml:"sticky"`
 		Tags       []string `yaml:"tags,omitempty"`
 		Summarizes []string `yaml:"summarizes,omitempty"`
 		Tombstoned bool     `yaml:"tombstoned"`
 	}{
 		ID:         digest.ID.String(),
+		Title:      strings.TrimSpace(digest.Title),
 		Sticky:     digest.IsSticky,
 		Tags:       digest.Tags,
 		Tombstoned: digest.Tombstoned,

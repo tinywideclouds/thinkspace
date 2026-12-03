@@ -204,6 +204,7 @@ export interface ProjectionCoordinate {
 
 export interface DigestMeta {
   id: string;
+  title?: string;
   summary: string;
   isSticky: boolean;
   tags: string[];
@@ -214,4 +215,39 @@ export interface AttentionFocus {
   primaryFocus: string[];
   relatedContext: string[];
   dormantLenses: string[];
+}
+
+const LEADING_DIGEST_VERB_REGEX =
+  /^(?:discussed|explored|clarified|covered|examined|analyzed|reviewed|summarized|introduced|established|outlined|detailed|investigated|explained|noted)\s+(?:how\s+|that\s+|the\s+)?/i;
+
+/**
+ * Returns the persisted `title` on a DigestMeta when present, or derives a concise
+ * Table of Contents heading from the opening clause of `summary` for legacy digests.
+ */
+export function deriveDigestHeading(digest: Pick<DigestMeta, 'title' | 'summary' | 'tags'>): string {
+  const explicit = digest.title?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  const rawSummary = (digest.summary || '').trim();
+  if (rawSummary) {
+    const firstSentence = rawSummary.split(/(?<=[.!?])\s+|\r?\n/)[0].trim();
+    const stripped = firstSentence.replace(LEADING_DIGEST_VERB_REGEX, '').trim();
+    const candidate = stripped || firstSentence;
+    const words = candidate.split(/\s+/);
+    const clipped = words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : candidate.replace(/[.]+$/, '');
+    if (clipped) {
+      return clipped.charAt(0).toUpperCase() + clipped.slice(1);
+    }
+  }
+
+  if (digest.tags && digest.tags.length > 0) {
+    return digest.tags
+      .slice(0, 2)
+      .map((t) => t.charAt(0).toUpperCase() + t.slice(1))
+      .join(' · ');
+  }
+
+  return 'Untitled Digest';
 }
