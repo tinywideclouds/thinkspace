@@ -35,6 +35,9 @@ func TestDefaultRegistry_IntakeGeneralChatAndDigestsAsTOC(t *testing.T) {
 	if cfg.Roles.Manager.Tools.ProposeChange.Description == "" {
 		t.Errorf("expected intake manager role to configure propose_change for action-routed docs")
 	}
+	if cfg.Roles.Manager.Tools.ProposeChange.MaxAgents != 1 {
+		t.Errorf("expected intake manager propose_change max_agents == 1, got %d", cfg.Roles.Manager.Tools.ProposeChange.MaxAgents)
+	}
 	if cfg.Roles.Manager.Tools.ProposeGuidedEpic.Description == "" {
 		t.Errorf("expected intake manager role to configure propose_guided_epic")
 	}

@@ -1,11 +1,11 @@
 gemini:
-  version: 3
+  version: 4
   type: "provider"
   driver: "gemini"
   name: "Google Gemini Provider"
   default_temperature: 0.2
-  include_thoughts: false
-  response_header_timeout_seconds: 25
+  include_thoughts: true
+  response_header_timeout_seconds: 90
   max_retries: 0
   initial_backoff_ms: 800
   thinking_levels:

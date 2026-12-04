@@ -88,6 +88,21 @@ func mergeUniqueTags(groups ...[]string) []string {
 	return out
 }
 
+func summarizeThoughtChunk(raw string) string {
+	for _, line := range strings.Split(raw, "\n") {
+		clean := strings.TrimSpace(line)
+		clean = strings.Trim(clean, "*#_` ")
+		if clean == "" {
+			continue
+		}
+		if len(clean) > 120 {
+			return clean[:117] + "..."
+		}
+		return clean
+	}
+	return ""
+}
+
 func inspectBundleContext(bundle cognition.ThinkBundle) (workbenchFiles []string, mapbookLayers []string, mapbookLayerBytes map[string]int, hasGolangAST bool) {
 	workbenchFiles = make([]string, 0, len(bundle.Workbench))
 	for _, item := range bundle.Workbench {
@@ -199,6 +214,7 @@ func (e *TurnExecutor) streamModelAttempt(
 	registry *tools.Registry,
 	cfg thinkstate.Config,
 	sink gate.EventSink,
+	emitter telemetry.Emitter,
 ) (string, []llm.ToolCall, *llm.UsageMetadata, time.Duration, error) {
 	streamStart := time.Now()
 	stream := e.modelClient.GenerateContentStream(
@@ -217,6 +233,17 @@ func (e *TurnExecutor) streamModelAttempt(
 		if err != nil {
 			elapsed := time.Since(streamStart)
 			return fullModelResponse.String(), interceptedTools, finalUsage, elapsed, fmt.Errorf("generation stream failed after %s: %w", elapsed.Round(time.Millisecond), err)
+		}
+		if chunk.Thought != "" && emitter != nil {
+			if summary := summarizeThoughtChunk(chunk.Thought); summary != "" {
+				emitter.Emit("manager", telemetry.Event{
+					ID:        uuid.NewV7(),
+					Type:      "thought",
+					Timestamp: time.Now(),
+					Message:   fmt.Sprintf("Thinking (%s): %s", spec.Name, summary),
+					Summary:   summary,
+				})
+			}
 		}
 		if chunk.Text != "" {
 			if sink != nil {
@@ -249,8 +276,7 @@ func (e *TurnExecutor) Execute(
 	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
-	timeoutCtx, cancel := context.WithTimeout(ctx, thinkState.Config().TurnTimeout())
-	defer cancel()
+	turnTimeout := thinkState.Config().TurnTimeout()
 
 	targetSpec := model
 	targetSpec.Name = strings.TrimSpace(targetSpec.Name)
@@ -259,6 +285,13 @@ func (e *TurnExecutor) Execute(
 	}
 	if strings.TrimSpace(targetSpec.Family) == "" {
 		targetSpec.Family = "gemini"
+	}
+
+	meta, _ := recipeMetaFromContext(ctx)
+	var spaceID, chatID string
+	if address != nil {
+		spaceID = address.ProjectID
+		chatID = address.ChatID
 	}
 
 	maxIterations := 3
@@ -291,19 +324,91 @@ func (e *TurnExecutor) Execute(
 			)
 		}
 
-		effectiveSpec := targetSpec
-		responseText, interceptedTools, finalUsage, streamElapsed, streamErr := e.streamModelAttempt(
-			timeoutCtx,
-			effectiveSpec,
-			responseID,
-			bundle,
-			registry,
-			thinkState.Config(),
-			sink,
-		)
+		runSingleAttempt := func(spec thinkstate.ModelSpec) (string, []llm.ToolCall, *llm.UsageMetadata, time.Duration, error) {
+			attemptCtx, attemptCancel := context.WithTimeout(ctx, turnTimeout)
+			defer attemptCancel()
+			return e.streamModelAttempt(
+				attemptCtx,
+				spec,
+				responseID,
+				bundle,
+				registry,
+				thinkState.Config(),
+				sink,
+				emitter,
+			)
+		}
 
-		if streamErr != nil && len(responseText) == 0 && len(interceptedTools) == 0 && timeoutCtx.Err() == nil && !isFallbackDisabled(ctx) {
-			if fallbackSpec, hasFallback := targetSpec.FallbackSpec(); hasFallback {
+		effectiveSpec := targetSpec
+		responseText, interceptedTools, finalUsage, streamElapsed, streamErr := runSingleAttempt(effectiveSpec)
+
+		for streamErr != nil && len(responseText) == 0 && len(interceptedTools) == 0 && ctx.Err() == nil && !isFallbackDisabled(ctx) {
+			fallbackSpec, hasFallback := targetSpec.FallbackSpec()
+
+			if mfg, ok := gatekeeper.(gate.ModelFallbackGatekeeper); ok {
+				var fbName string
+				if hasFallback {
+					fbName = fallbackSpec.Name
+				}
+				decision := mfg.ResolveModelFallback(gate.ModelFallbackRequest{
+					SpaceID:       spaceID,
+					ChatID:        chatID,
+					Role:          meta.Role,
+					PrimaryModel:  effectiveSpec.Name,
+					FallbackModel: fbName,
+					Reason:        streamErr.Error(),
+				})
+
+				switch decision.Action {
+				case gate.ModelFallbackRetryPrimary:
+					if emitter != nil {
+						emitter.Emit("manager", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "log",
+							Timestamp: time.Now(),
+							Message:   fmt.Sprintf("Retrying %s...", targetSpec.Name),
+						})
+					}
+					effectiveSpec = targetSpec
+					responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
+					continue
+
+				case gate.ModelFallbackUseFallback:
+					if !hasFallback {
+						break
+					}
+					if e.logger != nil {
+						e.logger.WarnContext(ctx, "Switching to fallback model after pre-chunk failure",
+							"primary_model", targetSpec.Name,
+							"fallback_model", fallbackSpec.Name,
+							"auto_resolved", decision.AutoResolved,
+							"lease", decision.LeaseSummary,
+							"primary_error", streamErr,
+						)
+					}
+					if emitter != nil {
+						leaseSuffix := ""
+						if decision.LeaseSummary != "" {
+							leaseSuffix = fmt.Sprintf(" [fallback active: %s]", decision.LeaseSummary)
+						}
+						emitter.Emit("manager", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "log",
+							Timestamp: time.Now(),
+							Message:   fmt.Sprintf("Using fallback model (%s)%s...", fallbackSpec.Name, leaseSuffix),
+						})
+					}
+					effectiveSpec = fallbackSpec
+					responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
+					if streamErr == nil {
+						targetSpec = fallbackSpec
+					}
+				}
+				break
+			}
+
+			// Headless / test Gatekeepers without ModelFallbackGatekeeper fall back once automatically
+			if hasFallback {
 				if e.logger != nil {
 					e.logger.WarnContext(ctx, "Primary model failed pre-chunk; attempting configured fallback model",
 						"primary_model", targetSpec.Name,
@@ -320,16 +425,9 @@ func (e *TurnExecutor) Execute(
 					})
 				}
 				effectiveSpec = fallbackSpec
-				responseText, interceptedTools, finalUsage, streamElapsed, streamErr = e.streamModelAttempt(
-					timeoutCtx,
-					effectiveSpec,
-					responseID,
-					bundle,
-					registry,
-					thinkState.Config(),
-					sink,
-				)
+				responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
 			}
+			break
 		}
 
 		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, effectiveSpec, iteration, thinkState, bundle)
@@ -370,7 +468,7 @@ func (e *TurnExecutor) Execute(
 				extraMeta = map[string]string{"context_recipe_id": recipeID}
 			}
 
-			if err := e.workspaceService.AppendModelResponseWithMeta(timeoutCtx, address, responseID, responseText, usage, parentID, extraMeta); err != nil {
+			if err := e.workspaceService.AppendModelResponseWithMeta(ctx, address, responseID, responseText, usage, parentID, extraMeta); err != nil {
 				return nil, fmt.Errorf("persisting model response: %w", err)
 			}
 
@@ -425,7 +523,9 @@ func (e *TurnExecutor) Execute(
 				RawArguments: call.Args,
 			}
 
-			tr, err := tool.Execute(timeoutCtx, ec)
+			toolCtx, toolCancel := context.WithTimeout(ctx, turnTimeout)
+			tr, err := tool.Execute(toolCtx, ec)
+			toolCancel()
 			if err != nil {
 				return nil, err
 			}
@@ -446,12 +546,18 @@ func (e *TurnExecutor) Execute(
 					dispatchTags = dispatchSig.Tags
 					if mergedDispatch == nil {
 						mergedDispatch = &signals.SignalDispatchFlow{
-							FlowName:   dispatchSig.FlowName,
-							Goal:       dispatchSig.Goal,
-							Invariants: dispatchSig.Invariants,
+							FlowName:      dispatchSig.FlowName,
+							Goal:          dispatchSig.Goal,
+							Invariants:    dispatchSig.Invariants,
+							ExecutionMode: dispatchSig.ExecutionMode,
 						}
-					} else if mergedDispatch.FlowName == "" && dispatchSig.FlowName != "" {
-						mergedDispatch.FlowName = dispatchSig.FlowName
+					} else {
+						if mergedDispatch.FlowName == "" && dispatchSig.FlowName != "" {
+							mergedDispatch.FlowName = dispatchSig.FlowName
+						}
+						if mergedDispatch.ExecutionMode == "" && dispatchSig.ExecutionMode != "" {
+							mergedDispatch.ExecutionMode = dispatchSig.ExecutionMode
+						}
 					}
 					if dispatchSig.Intention != "" {
 						if mergedDispatch.Intention == "" {

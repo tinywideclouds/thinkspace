@@ -502,6 +502,11 @@ message RetryTurn {
   string target_flow = 5;
 }
 
+message CancelTurn {
+  string space_id = 1;
+  string chat_id = 2;
+}
+
 // --- Internal Debug / Core Logic (Optional) ---
 message SystemRules {
   string persona = 1;
@@ -576,5 +581,6 @@ message WSEvent {
     InlineEdit inline_edit = 25;
     SwitchBranch switch_branch = 26;
     RetryTurn retry_turn = 34;
+    CancelTurn cancel_turn = 37;
   }
 }

@@ -79,3 +79,15 @@ export function buildRetryTurnEvent(
     },
   });
 }
+
+export function buildCancelTurnEvent(spaceId: string, chatId: string): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'cancelTurn',
+      value: {
+        spaceId,
+        chatId,
+      },
+    },
+  });
+}

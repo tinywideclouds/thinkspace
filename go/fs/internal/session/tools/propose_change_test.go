@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 )
@@ -51,6 +52,9 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 		t.Fatalf("expected SignalDispatchFlow, got %T", result.Signal)
 	}
 
+	if signal.ExecutionMode != flows.ExecutionModeCompetitive {
+		t.Errorf("expected overlapping target_files across 2 agents to resolve to %q, got %q", flows.ExecutionModeCompetitive, signal.ExecutionMode)
+	}
 	if signal.Intention != "Compare iterative vs recursive traversal performance" {
 		t.Errorf("expected SignalDispatchFlow.Intention to be preserved, got %q", signal.Intention)
 	}
@@ -89,6 +93,104 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 	}
 }
 
+func TestProposeChangeTool_ExecutionModesAndMaxAgentsGuardrail(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Disjoint Per-Task TargetFiles Resolves To Collaborative Mode", func(t *testing.T) {
+		tool := tools.NewProposeChangeToolWithStates([]string{"concept"})
+		res, err := tool.Execute(ctx, tools.ExecutionContext{
+			RawArguments: map[string]any{
+				tools.Intention:        "Write two independent Hurrian parables",
+				tools.AssignedTags:     []any{"hittites"},
+				tools.ActionThinkState: "concept",
+				tools.ContextDigest:    "Bilingual parables",
+				tools.AgentInstructions: []any{
+					map[string]any{
+						tools.Approach:    "deer",
+						tools.Instruction: "Write deer parable",
+						tools.TargetFiles: []any{"song-of-release/deer.md"},
+					},
+					map[string]any{
+						tools.Approach:    "tower",
+						tools.Instruction: "Write tower parable",
+						tools.TargetFiles: []any{"song-of-release/tower.md"},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Execute failed: %v", err)
+		}
+		sig := res.Signal.(*signals.SignalDispatchFlow)
+		if sig.ExecutionMode != flows.ExecutionModeCollaborative {
+			t.Errorf("expected ExecutionModeCollaborative for disjoint target_files, got %q", sig.ExecutionMode)
+		}
+		if !strings.HasPrefix(res.Content, "Collaborating across 2 file tasks:") {
+			t.Errorf("unexpected collaborative summary: %q", res.Content)
+		}
+	})
+
+	t.Run("Explicit Collaborative With Overlapping TargetFiles Downgrades Safely To Competitive", func(t *testing.T) {
+		tool := tools.NewProposeChangeTool()
+		res, err := tool.Execute(ctx, tools.ExecutionContext{
+			RawArguments: map[string]any{
+				tools.Intention:        "Edit same file",
+				tools.ExecutionModeArg: "collaborative",
+				tools.ContextDigest:    "Context",
+				tools.AgentInstructions: []any{
+					map[string]any{
+						tools.Approach:    "a",
+						tools.Instruction: "Edit server",
+						tools.TargetFiles: []any{"src/server.go"},
+					},
+					map[string]any{
+						tools.Approach:    "b",
+						tools.Instruction: "Also edit server",
+						tools.TargetFiles: []any{"src/server.go"},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Execute failed: %v", err)
+		}
+		sig := res.Signal.(*signals.SignalDispatchFlow)
+		if sig.ExecutionMode != flows.ExecutionModeCompetitive {
+			t.Errorf("expected overlapping collaborative request to fall back to %q, got %q", flows.ExecutionModeCompetitive, sig.ExecutionMode)
+		}
+	})
+
+	t.Run("MaxAgents=1 Collapses Multi-Agent Instructions Into Single Direct Task", func(t *testing.T) {
+		intakeTool := tools.NewProposeChangeToolWithStates([]string{"concept"}).WithMaxAgents(1)
+		res, err := intakeTool.Execute(ctx, tools.ExecutionContext{
+			RawArguments: map[string]any{
+				tools.Intention:        "Save three Song of Release parables",
+				tools.AssignedTags:     []any{"hittites"},
+				tools.ActionThinkState: "concept",
+				tools.AgentCount:       float64(3),
+				tools.ContextDigest:    "Exact translations",
+				tools.AgentInstructions: []any{
+					map[string]any{tools.Approach: "Mountain & Deer", tools.Instruction: "Write song-of-release/deer.md"},
+					map[string]any{tools.Approach: "Coppersmith", tools.Instruction: "Write song-of-release/coppersmith.md"},
+					map[string]any{tools.Approach: "Builder", tools.Instruction: "Write song-of-release/tower.md"},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Execute(maxAgents=1) failed: %v", err)
+		}
+		sig := res.Signal.(*signals.SignalDispatchFlow)
+		if len(sig.Tasks) != 1 || sig.ExecutionMode != flows.ExecutionModeDirect {
+			t.Fatalf("expected 1 direct task when maxAgents=1, got mode=%q tasks=%d", sig.ExecutionMode, len(sig.Tasks))
+		}
+		for _, want := range []string{"deer.md", "coppersmith.md", "tower.md"} {
+			if !strings.Contains(sig.Tasks[0].Instruction, want) {
+				t.Errorf("expected combined instruction to preserve %q, got:\n%s", want, sig.Tasks[0].Instruction)
+			}
+		}
+	})
+}
+
 func TestProposeChangeTool_Execute_AgentInstructionsAuthoritative(t *testing.T) {
 	tool := tools.NewProposeChangeTool()
 	emitter := &mockToolEmitter{}
@@ -123,8 +225,8 @@ func TestProposeChangeTool_Execute_AgentInstructionsAuthoritative(t *testing.T) 
 		t.Fatalf("expected SignalDispatchFlow, got %T", result.Signal)
 	}
 
-	if len(signal.Tasks) != 1 {
-		t.Fatalf("expected 1 task matching len(agent_instructions), got %d", len(signal.Tasks))
+	if len(signal.Tasks) != 1 || signal.ExecutionMode != flows.ExecutionModeDirect {
+		t.Fatalf("expected 1 direct task matching len(agent_instructions), got count=%d mode=%q", len(signal.Tasks), signal.ExecutionMode)
 	}
 }
 

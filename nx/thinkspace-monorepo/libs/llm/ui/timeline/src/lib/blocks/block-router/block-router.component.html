@@ -16,7 +16,8 @@
             (inspect)="facade.inspectFlow($event)"
             (viewGraph)="facade.viewGraph($event)"
             (approvePlan)="onQuickApprovePlan()"
-            (approveWorkerReview)="onQuickApproveWorkerReview()">
+            (approveWorkerReview)="onQuickApproveWorkerReview()"
+            (cancelFlow)="onCancelFlow($event)">
           </llm-chat-flow-card>
         }
       </div>

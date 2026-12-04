@@ -133,9 +133,29 @@ func (ui *teTestUI) ReviewContext(ctxData gate.TurnContext) gate.ContextApproval
 }
 func (ui *teTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
-type teTestEmitter struct{}
+type teInteractiveFallbackUI struct {
+	teTestUI
+	decisions    []gate.ModelFallbackDecision
+	capturedReqs []gate.ModelFallbackRequest
+}
 
-func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {}
+func (ui *teInteractiveFallbackUI) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	ui.capturedReqs = append(ui.capturedReqs, req)
+	if len(ui.decisions) == 0 {
+		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+	}
+	next := ui.decisions[0]
+	ui.decisions = ui.decisions[1:]
+	return next
+}
+
+type teTestEmitter struct {
+	events []telemetry.Event
+}
+
+func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {
+	emitter.events = append(emitter.events, event)
+}
 
 func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor, *thinkspace.Service, *teTestModelClient) {
 	t.Helper()
@@ -196,6 +216,53 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 
 	if client.capturedSpec != wantSpec {
 		t.Errorf("expected TurnExecutor to dispatch %+v, got %+v", wantSpec, client.capturedSpec)
+	}
+}
+
+func TestTurnExecutor_StreamsThoughtsToTelemetryWithoutPersistingToResponse(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	executor, wsService, client := setupExecutorTest(t, "golang", "test-thoughts")
+	responseID := uuid.NewV7()
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-thoughts",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+
+	client.responses = []llm.StreamChunk{
+		{Thought: "**Checking package boundaries**\nReviewing interfaces."},
+		{Text: "Clean response."},
+	}
+
+	ui := &teTestUI{}
+	emitter := &teTestEmitter{}
+	_, err := executor.Execute(ctx, address, responseID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-carbon"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, emitter)
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+
+	foundThought := false
+	for _, ev := range emitter.events {
+		if ev.Type == "thought" && strings.Contains(ev.Message, "Checking package boundaries") {
+			foundThought = true
+		}
+	}
+	if !foundThought {
+		t.Errorf("expected thought telemetry event in emitter, got %+v", emitter.events)
+	}
+
+	if len(ui.chunks) != 1 || ui.chunks[0].Text != "Clean response." {
+		t.Errorf("expected only answer text streamed to UI chunks, got %+v", ui.chunks)
+	}
+
+	timeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
+	if err != nil || len(timeline) != 1 || timeline[0].Content != "Clean response." {
+		t.Errorf("expected persisted model node to exclude thoughts, got %+v (err=%v)", timeline, err)
 	}
 }
 
@@ -282,7 +349,6 @@ func TestTurnExecutor_Execute_RoutesToToolWithoutOrphanShellNode(t *testing.T) {
 	registry.Register(tools.NewScaffoldThinkStateTool([]string{"concept"}))
 
 	ui := &teTestUI{}
-	// Even with anticipateResponse=true (like chat -> escalate_to_architect), zero fake shell nodes are streamed!
 	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Expected nil error, got %v", err)
@@ -473,5 +539,85 @@ func TestTurnExecutor_FallsBackToSecondaryModelOnPreChunkFailureAndRecordsActual
 	}
 	if loadedRecipe.Model != "gemini-4-hydrogen" {
 		t.Errorf("expected ContextRecipe to record actual fallback model 'gemini-4-hydrogen', got %q", loadedRecipe.Model)
+	}
+}
+
+func TestTurnExecutor_InteractiveModelFallbackGate_RetryPrimaryThenSwitchToFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, wsService, _ := setupExecutorTest(t, "golang", "test-interactive-fb")
+	fbClient := &fallbackMockClient{
+		failModel:     "gemini-4-carbon",
+		fallbackReply: "Fallback model completed architect step",
+	}
+	executor := turn.NewTurnExecutor(nil, fbClient, wsService)
+
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-interactive-fb",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := wsService.InitializeChat(ctx, address); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	spec := thinkstate.ModelSpec{
+		Intention:        "architect",
+		Family:           "gemini",
+		Name:             "gemini-4-carbon",
+		Thinking:         "high",
+		FallbackFamily:   "gemini",
+		FallbackName:     "gemini-4-hydrogen",
+		FallbackThinking: "high",
+	}
+
+	ui := &teInteractiveFallbackUI{
+		decisions: []gate.ModelFallbackDecision{
+			{Action: gate.ModelFallbackRetryPrimary, Scope: gate.FallbackScopeAsk},
+			{Action: gate.ModelFallbackUseFallback, Scope: gate.FallbackScopeNextHour},
+		},
+	}
+
+	respID := uuid.NewV7()
+	_, err := executor.Execute(
+		turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{Role: "manager"}),
+		address,
+		respID,
+		uuid.Nil(),
+		spec,
+		true,
+		&teTestThinkSpace{},
+		cognition.ThinkBundle{},
+		tools.NewRegistry(),
+		ui,
+		ui,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("expected interactive retry -> fallback to succeed, got: %v", err)
+	}
+
+	if len(ui.capturedReqs) != 2 || ui.capturedReqs[0].PrimaryModel != "gemini-4-carbon" || ui.capturedReqs[0].FallbackModel != "gemini-4-hydrogen" {
+		t.Fatalf("expected 2 interactive fallback requests, got %+v", ui.capturedReqs)
+	}
+	if len(fbClient.seenSpecs) != 3 ||
+		fbClient.seenSpecs[0].Name != "gemini-4-carbon" ||
+		fbClient.seenSpecs[1].Name != "gemini-4-carbon" ||
+		fbClient.seenSpecs[2].Name != "gemini-4-hydrogen" {
+		t.Fatalf("expected model attempts [carbon, carbon, hydrogen], got %+v", fbClient.seenSpecs)
+	}
+
+	// Verify user clicking Cancel surfaces the primary failure cleanly
+	cancelUI := &teInteractiveFallbackUI{
+		decisions: []gate.ModelFallbackDecision{
+			{Action: gate.ModelFallbackCancel},
+		},
+	}
+	if _, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), spec, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), cancelUI, cancelUI, nil); err == nil {
+		t.Errorf("expected error when user cancels at model fallback prompt")
 	}
 }

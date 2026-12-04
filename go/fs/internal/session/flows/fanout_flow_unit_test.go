@@ -39,6 +39,60 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("Direct Single-Agent Mode Skips Strategy Gate And Routes Straight To Manual Review", func(t *testing.T) {
+		state := FlowState{
+			ExecutionMode: ExecutionModeDirect,
+			InitialTasks:  []SubAgentTask{{AgentID: "agent-1", Instruction: "Write tales"}},
+			Candidates:    []Candidate{{ID: "cand-direct-1", AgentID: "agent-1", Passed: true}},
+		}
+		directive := flow.Next(state)
+		if directive.Action != ActionManualReview {
+			t.Fatalf("Expected ActionManualReview for direct mode, got %s", directive.Action)
+		}
+
+		// Implicit 1-task / 1-candidate state also resolves to Direct
+		implicitDirect := flow.Next(FlowState{
+			InitialTasks: []SubAgentTask{{AgentID: "agent-1", Instruction: "Write tales"}},
+			Candidates:   []Candidate{{ID: "cand-direct-1", AgentID: "agent-1", Passed: true}},
+		})
+		if implicitDirect.Action != ActionManualReview {
+			t.Errorf("Expected implicit single-agent FanOut to skip Strategy Gate, got %s", implicitDirect.Action)
+		}
+	})
+
+	t.Run("Collaborative Mode Mechanically Assembles Disjoint Candidates Then Routes To Manual Review", func(t *testing.T) {
+		state := FlowState{
+			ExecutionMode: ExecutionModeCollaborative,
+			InitialTasks: []SubAgentTask{
+				{AgentID: "agent-1", TargetFiles: []string{"docs/a.md"}},
+				{AgentID: "agent-2", TargetFiles: []string{"docs/b.md"}},
+			},
+			Candidates: []Candidate{
+				{ID: "cand-1", AgentID: "agent-1", Passed: true},
+				{ID: "cand-2", AgentID: "agent-2", Passed: true},
+			},
+		}
+
+		step1 := flow.Next(state)
+		if step1.Action != ActionResolve || step1.Resolution == nil {
+			t.Fatalf("Expected mechanical ActionResolve assembly step, got %+v", step1)
+		}
+		if !step1.Resolution.AssembleNewBranch || step1.Resolution.Accept || !step1.Resolution.FinalizeRest {
+			t.Errorf("Expected AssembleNewBranch=true, Accept=false, FinalizeRest=true, got %+v", step1.Resolution)
+		}
+		if len(step1.Resolution.CandidateIDs) != 2 || step1.Resolution.CandidateIDs[0] != "cand-1" || step1.Resolution.CandidateIDs[1] != "cand-2" {
+			t.Errorf("Unexpected CandidateIDs in collaborative assembly: %v", step1.Resolution.CandidateIDs)
+		}
+
+		// Once assembled into 1 combined candidate, next step skips Strategy Gate & Synthesis -> ManualReview
+		state.CollaborativeAssembled = true
+		state.Candidates = []Candidate{{ID: "cand-collab-combined", AgentID: "collaborative", Passed: true}}
+		step2 := flow.Next(state)
+		if step2.Action != ActionManualReview {
+			t.Errorf("Expected ActionManualReview after collaborative assembly, got %s", step2.Action)
+		}
+	})
+
 	t.Run("Agents Finished Successfully -> Request Strategy", func(t *testing.T) {
 		state := FlowState{
 			Candidates: []Candidate{{ID: "cand-1", Passed: true}},

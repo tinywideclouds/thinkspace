@@ -255,6 +255,22 @@ export class ChatConnectionService {
     );
   }
 
+  /**
+   * Cancels the currently running turn/flow blueprint on the backend and resets turn UI state.
+   */
+  public cancelTurn(): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    this.baselineWorkerInstructions = {};
+    this.markTurnIdle();
+    this.cognitive.resetTurn();
+    this.flow.appendSystemLog('INFO', 'Turn cancellation requested.');
+
+    if (spaceId && chatId) {
+      this.transport.send(LlmFacade.createCancelTurn(spaceId, chatId));
+    }
+  }
+
   public loadInitialHistory(): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -1266,7 +1282,9 @@ export class ChatConnectionService {
 
       case 'telemetry_event':
         this.flow.processTelemetry(event);
-        if (event.channel === 'system' && event.eventType === 'error') {
+        if (event.eventType === 'turn_cancelled') {
+          this.markTurnIdle();
+        } else if (event.channel === 'system' && event.eventType === 'error') {
           this.markTurnIdle();
         } else if (
           this.isTurnRunning() &&

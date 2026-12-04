@@ -66,13 +66,13 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-center gap-2 shrink-0 flex-wrap">
       @if (isPreparingEpic()) {
         <button
           type="button"
-          disabled
-          class="px-3 py-1.5 rounded-md text-xs font-bold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed whitespace-nowrap">
-          ⏳ Preparing...
+          (click)="cancelFlow.emit(item())"
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-300 cursor-pointer whitespace-nowrap transition-colors">
+          ✕ Cancel
         </button>
       } @else if (isAwaitingAnyBlueprintApproval()) {
         <button
@@ -87,7 +87,21 @@
           class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 cursor-pointer whitespace-nowrap transition-colors">
           🚀 Launch
         </button>
+        <button
+          type="button"
+          (click)="cancelFlow.emit(item())"
+          class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-300 cursor-pointer whitespace-nowrap transition-colors">
+          ✕ Cancel
+        </button>
       } @else {
+        @if (displayStatus() === 'RUNNING') {
+          <button
+            type="button"
+            (click)="cancelFlow.emit(item())"
+            class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-300 cursor-pointer whitespace-nowrap transition-colors">
+            ✕ Cancel
+          </button>
+        }
         <button
           type="button"
           (click)="viewGraph.emit(item().flowId)"

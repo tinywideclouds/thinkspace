@@ -1,179 +1,185 @@
-<div class="flex flex-col">
-  <!-- Unanswered / Failed Tail Prompt Hint Banner -->
-  @if (unansweredPromptActive() && !phaseGateActive()) {
-    <div
-      style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
-      class="mb-2 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 text-amber-900 flex items-center justify-between gap-2 flex-wrap">
-      <span>
-        <strong>!</strong> Last message has no response — click <strong>Retry</strong>, or send a message below to append to it.
-      </span>
-      <button
-        type="button"
-        (click)="retryLastPrompt.emit()"
-        style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
-        class="px-2.5 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 font-bold uppercase tracking-wider text-amber-900 cursor-pointer transition-colors shrink-0">
-        ↻ Retry
-      </button>
-    </div>
-  }
+<div
+  class="grid w-full gap-x-2"
+  style="font-size: calc(0.875rem * var(--llm-font-scale, 1)); grid-template-columns: minmax(auto, 1fr) minmax(0, min(88ch, 80rem)) minmax(auto, 1fr);">
 
-  <!-- Collapsible Slash Command & Shortcut Drawer -->
-  @if (hasToolbarOptions()) {
-    <llm-slash-command-drawer
-      [commands]="effectiveCommands()"
-      [parentCommand]="activeSlashParent()"
-      [isOpen]="isDrawerVisible()"
-      [slashActive]="isSlashFiltering()"
-      [filterQuery]="slashFilterQuery()"
-      [highlightedIndex]="clampedHighlightedIndex()"
-      [activeCommandId]="activeCommand()?.id ?? null"
-      [hasChatRole]="hasChatRole()"
-      [selectedRole]="selectedRole()"
-      [showRoleToggle]="activeCommand() === null"
-      [listboxId]="listboxId"
-      (commandSelected)="selectCommand($event)"
-      (roleChanged)="selectedRole.set($event)"
-      (backToRootRequested)="returnToRootCommands()"
-      (dismissed)="dismissSlashFilter()">
-    </llm-slash-command-drawer>
-  }
+  <!-- Center Column: Retry Banner, Slash Drawer, & Staged Command Card (Aligned with Textarea Measure) -->
+  <div class="col-start-2 min-w-0 flex flex-col">
+    <!-- Unanswered / Failed Tail Prompt Hint Banner -->
+    @if (unansweredPromptActive() && !phaseGateActive()) {
+      <div
+        style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
+        class="mb-2 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+        <span>
+          <strong>!</strong> Last message has no response — click <strong>Retry</strong>, or send a message below to append to it.
+        </span>
+        <button
+          type="button"
+          (click)="retryLastPrompt.emit()"
+          style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+          class="px-2.5 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 font-bold uppercase tracking-wider text-amber-900 cursor-pointer transition-colors shrink-0">
+          ↻ Retry
+        </button>
+      </div>
+    }
 
-  <!-- Unified Staged Command Slot Above Textarea (Handles 'template' and 'mode' Kinds) -->
-  @if (activeCommand(); as cmd) {
-    @if (cmd.kind === 'template') {
-      <div class="mb-2 p-3 rounded-lg border border-indigo-200 bg-indigo-50/60 flex flex-col gap-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span
-              style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-              class="font-bold text-indigo-900">
-              ⚡ {{ cmd.label }}
-            </span>
-            <code
-              style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-              class="px-1.5 py-0.5 font-mono font-semibold rounded bg-white text-indigo-700 border border-indigo-200">
-              {{ cmd.slash }}
-            </code>
-            @if (cmd.role) {
+    <!-- Collapsible Slash Command & Shortcut Drawer -->
+    @if (hasToolbarOptions()) {
+      <llm-slash-command-drawer
+        [commands]="effectiveCommands()"
+        [parentCommand]="activeSlashParent()"
+        [isOpen]="isDrawerVisible()"
+        [slashActive]="isSlashFiltering()"
+        [filterQuery]="slashFilterQuery()"
+        [highlightedIndex]="clampedHighlightedIndex()"
+        [activeCommandId]="activeCommand()?.id ?? null"
+        [hasChatRole]="hasChatRole()"
+        [selectedRole]="selectedRole()"
+        [showRoleToggle]="activeCommand() === null"
+        [listboxId]="listboxId"
+        (commandSelected)="selectCommand($event)"
+        (roleChanged)="selectedRole.set($event)"
+        (backToRootRequested)="returnToRootCommands()"
+        (dismissed)="dismissSlashFilter()">
+      </llm-slash-command-drawer>
+    }
+
+    <!-- Unified Staged Command Slot Above Textarea (Handles 'template' and 'mode' Kinds) -->
+    @if (activeCommand(); as cmd) {
+      @if (cmd.kind === 'template') {
+        <div class="mb-2 p-3 rounded-lg border border-indigo-200 bg-indigo-50/60 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
               <span
-                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-                class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-indigo-100 text-indigo-800">
-                role: {{ cmd.role }}
+                style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+                class="font-bold text-indigo-900">
+                ⚡ {{ cmd.label }}
               </span>
-            }
-            @if (cmd.flow && cmd.flow !== 'auto') {
-              <span
+              <code
                 style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-                class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
-                flow: {{ cmd.flow }}
-              </span>
-            }
-          </div>
+                class="px-1.5 py-0.5 font-mono font-semibold rounded bg-white text-indigo-700 border border-indigo-200">
+                {{ cmd.slash }}
+              </code>
+              @if (cmd.role) {
+                <span
+                  style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                  class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-indigo-100 text-indigo-800">
+                  role: {{ cmd.role }}
+                </span>
+              }
+              @if (cmd.flow && cmd.flow !== 'auto') {
+                <span
+                  style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                  class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
+                  flow: {{ cmd.flow }}
+                </span>
+              }
+            </div>
 
-          <div class="flex items-center gap-1.5">
-            @if (isShortcutModified()) {
+            <div class="flex items-center gap-1.5">
+              @if (isShortcutModified()) {
+                <button
+                  type="button"
+                  (click)="resetShortcutPrompt()"
+                  style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                  class="px-2 py-0.5 font-semibold text-gray-600 hover:text-gray-900 bg-white border border-gray-200 rounded cursor-pointer">
+                  Reset
+                </button>
+              }
               <button
                 type="button"
-                (click)="resetShortcutPrompt()"
+                (click)="toggleEditShortcutPrompt()"
                 style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-                class="px-2 py-0.5 font-semibold text-gray-600 hover:text-gray-900 bg-white border border-gray-200 rounded cursor-pointer">
-                Reset
+                class="px-2 py-0.5 font-bold rounded border cursor-pointer transition-colors"
+                [ngClass]="isEditingShortcutPrompt()
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
+                {{ isEditingShortcutPrompt() ? 'Lock instruction' : 'Edit instruction' }}
               </button>
-            }
-            <button
-              type="button"
-              (click)="toggleEditShortcutPrompt()"
-              style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-              class="px-2 py-0.5 font-bold rounded border cursor-pointer transition-colors"
-              [ngClass]="isEditingShortcutPrompt()
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
-              {{ isEditingShortcutPrompt() ? 'Lock instruction' : 'Edit instruction' }}
-            </button>
+              <button
+                type="button"
+                (click)="clearCommand()"
+                aria-label="Remove staged command"
+                title="Remove command"
+                class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
+                ×
+              </button>
+            </div>
+          </div>
+
+          @if (isEditingShortcutPrompt()) {
+            <textarea
+              rows="3"
+              [value]="shortcutPromptText()"
+              (input)="onShortcutPromptInput($event)"
+              style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+              class="w-full px-2.5 py-1.5 leading-relaxed text-gray-800 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+            ></textarea>
+          } @else {
+            <p
+              style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+              class="m-0 text-indigo-900/80 leading-relaxed bg-white/70 border border-indigo-100 rounded px-2.5 py-1.5 select-text">
+              {{ shortcutPromptText() }}
+            </p>
+          }
+        </div>
+      } @else {
+        <div class="mb-2 px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 flex flex-col gap-1">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span
+                style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+                class="font-bold text-emerald-950">
+                🧭 {{ cmd.label }}
+              </span>
+              <code
+                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                class="px-1.5 py-0.5 font-mono font-semibold rounded bg-white text-emerald-800 border border-emerald-200">
+                {{ cmd.slash }}
+              </code>
+              <span
+                style="font-size: calc(0.58rem * var(--llm-font-scale, 1))"
+                class="px-1.5 py-0.5 font-mono font-bold uppercase rounded bg-emerald-100 text-emerald-800">
+                Mode
+              </span>
+              @if (cmd.role) {
+                <span
+                  style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                  class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-white text-gray-700 border border-gray-200">
+                  role: {{ cmd.role }}
+                </span>
+              }
+              @if (cmd.flow) {
+                <span
+                  style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                  class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
+                  flow: {{ cmd.flow }}
+                </span>
+              }
+            </div>
+
             <button
               type="button"
               (click)="clearCommand()"
               aria-label="Remove staged command"
-              title="Remove command"
+              title="Remove mode"
               class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
               ×
             </button>
           </div>
-        </div>
 
-        @if (isEditingShortcutPrompt()) {
-          <textarea
-            rows="3"
-            [value]="shortcutPromptText()"
-            (input)="onShortcutPromptInput($event)"
-            style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-            class="w-full px-2.5 py-1.5 leading-relaxed text-gray-800 bg-white border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
-          ></textarea>
-        } @else {
           <p
             style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-            class="m-0 text-indigo-900/80 leading-relaxed bg-white/70 border border-indigo-100 rounded px-2.5 py-1.5 select-text">
-            {{ shortcutPromptText() }}
+            class="m-0 text-emerald-950/85 leading-snug">
+            {{ cmd.description }}
           </p>
-        }
-      </div>
-    } @else {
-      <div class="mb-2 px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 flex flex-col gap-1">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span
-              style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-              class="font-bold text-emerald-950">
-              🧭 {{ cmd.label }}
-            </span>
-            <code
-              style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-              class="px-1.5 py-0.5 font-mono font-semibold rounded bg-white text-emerald-800 border border-emerald-200">
-              {{ cmd.slash }}
-            </code>
-            <span
-              style="font-size: calc(0.58rem * var(--llm-font-scale, 1))"
-              class="px-1.5 py-0.5 font-mono font-bold uppercase rounded bg-emerald-100 text-emerald-800">
-              Mode
-            </span>
-            @if (cmd.role) {
-              <span
-                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-                class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-white text-gray-700 border border-gray-200">
-                role: {{ cmd.role }}
-              </span>
-            }
-            @if (cmd.flow) {
-              <span
-                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-                class="px-1.5 py-0.5 font-mono font-semibold uppercase rounded bg-purple-100 text-purple-800">
-                flow: {{ cmd.flow }}
-              </span>
-            }
-          </div>
-
-          <button
-            type="button"
-            (click)="clearCommand()"
-            aria-label="Remove staged command"
-            title="Remove mode"
-            class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
-            ×
-          </button>
         </div>
-
-        <p
-          style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-          class="m-0 text-emerald-950/85 leading-snug">
-          {{ cmd.description }}
-        </p>
-      </div>
+      }
     }
-  }
+  </div>
 
-  <!-- Primary Composer Row -->
-  <div class="flex items-end gap-2">
-    @if (hasToolbarOptions()) {
+  <!-- Primary Composer Row: Left Button (Outer Left Margin), Textarea (Center Reading Measure), Right Button (Outer Right Margin) -->
+  @if (hasToolbarOptions()) {
+    <div class="col-start-1 self-end justify-self-end">
       <button
         type="button"
         (click)="toggleToolbar()"
@@ -197,23 +203,26 @@
           <span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-white"></span>
         }
       </button>
-    }
+    </div>
+  }
 
-    <textarea
-      #promptInput
-      rows="1"
-      style="font-size: calc(0.8125rem * var(--llm-font-scale, 1)); min-height: calc(2.35rem * var(--llm-font-scale, 1)); max-height: calc(13rem * var(--llm-font-scale, 1))"
-      [attr.role]="hasToolbarOptions() && !phaseGateActive() ? 'combobox' : null"
-      [attr.aria-autocomplete]="hasToolbarOptions() && !phaseGateActive() ? 'list' : null"
-      [attr.aria-expanded]="hasToolbarOptions() && !phaseGateActive() ? isDrawerVisible() : null"
-      [attr.aria-controls]="hasToolbarOptions() && !phaseGateActive() ? listboxId : null"
-      [attr.aria-activedescendant]="activeDescendantId()"
-      (focus)="onFocus()"
-      (input)="onAdditionalInput(promptInput)"
-      (keydown)="onKeydown($event, promptInput)"
-      [placeholder]="placeholderText()"
-      class="flex-1 px-3 py-2 leading-relaxed border border-gray-300 rounded-md resize-none overflow-y-hidden focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-    ></textarea>
+  <textarea
+    #promptInput
+    rows="1"
+    style="font-size: calc(0.8125rem * var(--llm-font-scale, 1)); min-height: calc(2.35rem * var(--llm-font-scale, 1)); max-height: calc(13rem * var(--llm-font-scale, 1))"
+    [attr.role]="hasToolbarOptions() && !phaseGateActive() ? 'combobox' : null"
+    [attr.aria-autocomplete]="hasToolbarOptions() && !phaseGateActive() ? 'list' : null"
+    [attr.aria-expanded]="hasToolbarOptions() && !phaseGateActive() ? isDrawerVisible() : null"
+    [attr.aria-controls]="hasToolbarOptions() && !phaseGateActive() ? listboxId : null"
+    [attr.aria-activedescendant]="activeDescendantId()"
+    (focus)="onFocus()"
+    (input)="onAdditionalInput(promptInput)"
+    (keydown)="onKeydown($event, promptInput)"
+    [placeholder]="placeholderText()"
+    class="col-start-2 w-full min-w-0 px-3 py-2 leading-relaxed border border-gray-300 rounded-md resize-none overflow-y-hidden focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+  ></textarea>
+
+  <div class="col-start-3 self-end justify-self-start">
     <button
       type="button"
       (click)="submitAndReset(promptInput)"

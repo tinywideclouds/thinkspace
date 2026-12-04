@@ -53,23 +53,52 @@ func newBrokerWSHarness(t *testing.T, broker *api.ChatBroker, chunkChan chan<- t
 	}
 }
 
-func TestChatBroker_TurnConcurrencyLockAndFinishCleanup(t *testing.T) {
+func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	broker := api.NewChatBroker(ctx, nil)
 
-	if !broker.TryStartTurn() {
-		t.Fatalf("expected first TryStartTurn() to succeed")
+	turnCtx, ok := broker.TryStartTurnContext()
+	if !ok || turnCtx == nil {
+		t.Fatalf("expected first TryStartTurnContext() to succeed")
 	}
 	if broker.TryStartTurn() {
 		t.Fatalf("expected concurrent TryStartTurn() while active to return false")
 	}
 
+	// Gate blocked during active turn must unblock as soon as CancelActiveTurn() fires
+	gateRes := make(chan bool, 1)
+	go func() {
+		approved, _, _ := broker.ReviewEpicPlan(&flows.EpicGraphPlan{
+			Goal:     "Cancel mid-blueprint",
+			Packages: []flows.WorkPackage{{ID: "wp-1", Instruction: "Do A"}},
+		})
+		gateRes <- approved
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	if !broker.CancelActiveTurn() {
+		t.Errorf("expected CancelActiveTurn() to report active turn cancelled")
+	}
+	if err := turnCtx.Err(); err != context.Canceled {
+		t.Errorf("expected per-turn context to be Canceled, got %v", err)
+	}
+	select {
+	case approved := <-gateRes:
+		if approved {
+			t.Errorf("expected cancelled ReviewEpicPlan to return approved=false")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("ReviewEpicPlan remained blocked after CancelActiveTurn()")
+	}
+
 	broker.FinishTurn()
 
-	if !broker.TryStartTurn() {
-		t.Fatalf("expected TryStartTurn() to succeed again after FinishTurn()")
+	// Next turn on the same broker must get a fresh non-cancelled context
+	turnCtx2, ok2 := broker.TryStartTurnContext()
+	if !ok2 || turnCtx2.Err() != nil {
+		t.Fatalf("expected subsequent turn on same broker to start cleanly, ok=%v err=%v", ok2, turnCtx2.Err())
 	}
 	broker.FinishTurn()
 }
@@ -145,7 +174,7 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	}
 }
 
-func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
+func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -159,6 +188,29 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	<-attached
+
+	fbDone := make(chan gate.ModelFallbackDecision, 1)
+	go func() {
+		fbDone <- broker.ResolveModelFallback(gate.ModelFallbackRequest{
+			SpaceID:       "s1",
+			ChatID:        "c1",
+			Role:          "manager",
+			PrimaryModel:  "gemini-4-carbon",
+			FallbackModel: "gemini-4-hydrogen",
+			Reason:        "503 overloaded",
+		})
+	}()
+	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "requestModelFallback") {
+		t.Fatalf("expected requestModelFallback frame, got %q (err=%v)", string(msg), readErr)
+	}
+	broker.PushModelFallbackDecision(gate.ModelFallbackDecision{
+		Action: gate.ModelFallbackUseFallback,
+		Scope:  gate.FallbackScopeToday,
+	})
+	gotFB := <-fbDone
+	if gotFB.Action != gate.ModelFallbackUseFallback || gotFB.Scope != gate.FallbackScopeToday {
+		t.Errorf("unexpected ResolveModelFallback decision: %+v", gotFB)
+	}
 
 	scaffDone := make(chan bool, 1)
 	go func() {
@@ -239,6 +291,9 @@ func TestChatBroker_GatekeeperMethodsAndContextCancelUnblock(t *testing.T) {
 	go func() {
 		if s, auto := cancelledBroker.ChooseNextStep(); s != flows.StrategySkip || auto {
 			t.Errorf("expected StrategySkip on cancelled broker, got %v", s)
+		}
+		if fbDec := cancelledBroker.ResolveModelFallback(gate.ModelFallbackRequest{PrimaryModel: "m1"}); fbDec.Action != gate.ModelFallbackCancel {
+			t.Errorf("expected ModelFallbackCancel on cancelled broker, got %+v", fbDec)
 		}
 		if cancelledBroker.ConfirmScaffold(tools.ScaffoldApprovalRequest{TargetThinkState: "golang", Reasoning: "x"}) {
 			t.Errorf("expected false ConfirmScaffold on cancelled broker")

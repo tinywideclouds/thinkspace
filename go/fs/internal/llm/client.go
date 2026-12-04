@@ -17,6 +17,7 @@ type UsageMetadata struct {
 
 type StreamChunk struct {
 	Text      string
+	Thought   string
 	ToolCalls []ToolCall
 	Usage     *UsageMetadata
 }

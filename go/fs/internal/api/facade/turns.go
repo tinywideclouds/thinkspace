@@ -77,3 +77,13 @@ func unmarshalRetryTurn(p *pb.RetryTurn) *InboundEvent {
 		},
 	}
 }
+
+func unmarshalCancelTurn(p *pb.CancelTurn) *InboundEvent {
+	return &InboundEvent{
+		Type: "cancel_turn",
+		CancelTurn: &CancelTurn{
+			SpaceID: strings.TrimSpace(p.SpaceId),
+			ChatID:  strings.TrimSpace(p.ChatId),
+		},
+	}
+}

@@ -35,6 +35,8 @@ type ChatBroker struct {
 	activeConn        *ConnectionManager
 	pendingPrompt     []byte
 	activeTurn        bool
+	turnCtx           context.Context
+	turnCancel        context.CancelFunc
 	phaseLease        *activePhaseLease
 	strategyChan      chan strategySelection
 	reviewChan        chan gate.CandidateReviewSelection
@@ -137,24 +139,69 @@ func (b *ChatBroker) Detach(cm *ConnectionManager) {
 }
 
 func (b *ChatBroker) TryStartTurn() bool {
+	_, ok := b.TryStartTurnContext()
+	return ok
+}
+
+// TryStartTurnContext acquires the single-turn lock and returns a cancellable per-turn context.
+func (b *ChatBroker) TryStartTurnContext() (context.Context, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.activeTurn {
+		return nil, false
+	}
+	tCtx, cancel := context.WithCancel(b.ctx)
+	b.activeTurn = true
+	b.turnCtx = tCtx
+	b.turnCancel = cancel
+	return tCtx, true
+}
+
+// CancelActiveTurn cancels any in-flight turn context and unblocks any waiting gate on this broker.
+func (b *ChatBroker) CancelActiveTurn() bool {
+	if b == nil {
 		return false
 	}
-	b.activeTurn = true
-	return true
+	b.mu.Lock()
+	wasActive := b.activeTurn
+	cancel := b.turnCancel
+	b.pendingPrompt = nil
+	if b.phaseLease != nil && b.phaseLease.timer != nil {
+		b.phaseLease.timer.Stop()
+	}
+	b.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	return wasActive
 }
 
 func (b *ChatBroker) FinishTurn() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	cancel := b.turnCancel
 	b.activeTurn = false
+	b.turnCtx = nil
+	b.turnCancel = nil
 	b.pendingPrompt = nil
 	if b.phaseLease != nil && b.phaseLease.timer != nil {
 		b.phaseLease.timer.Stop()
 	}
 	b.phaseLease = nil
+	b.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (b *ChatBroker) activeGateContext() context.Context {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.turnCtx != nil {
+		return b.turnCtx
+	}
+	return b.ctx
 }
 
 func (b *ChatBroker) getActiveConn() *ConnectionManager {
@@ -230,6 +277,7 @@ func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string
 }
 
 func (b *ChatBroker) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	gateCtx := b.activeGateContext()
 	data, err := facade.MarshalRequestScaffold(req)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request scaffold", "error", err)
@@ -245,12 +293,13 @@ func (b *ChatBroker) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
 	select {
 	case approved := <-b.scaffoldChan:
 		return approved
-	case <-b.ctx.Done():
+	case <-gateCtx.Done():
 		return false
 	}
 }
 
 func (b *ChatBroker) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
+	gateCtx := b.activeGateContext()
 	data, err := facade.MarshalPreviewContext(ctxData)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling preview context for review", "error", err)
@@ -266,12 +315,13 @@ func (b *ChatBroker) ReviewContext(ctxData gate.TurnContext) gate.ContextApprova
 	select {
 	case decision := <-b.approveChan:
 		return decision
-	case <-b.ctx.Done():
+	case <-gateCtx.Done():
 		return gate.ContextApprovalDecision{Approved: false}
 	}
 }
 
 func (b *ChatBroker) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	gateCtx := b.activeGateContext()
 	data, err := facade.MarshalRequestModelFallback(req)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request model fallback", "error", err)
@@ -287,7 +337,7 @@ func (b *ChatBroker) ResolveModelFallback(req gate.ModelFallbackRequest) gate.Mo
 	select {
 	case decision := <-b.modelFallbackChan:
 		return decision
-	case <-b.ctx.Done():
+	case <-gateCtx.Done():
 		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
 	}
 }
@@ -310,6 +360,7 @@ func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
 }
 
 func (b *ChatBroker) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	gateCtx := b.activeGateContext()
 	data, err := facade.MarshalRequestStrategy(canChallenge)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request strategy", "error", err)
@@ -325,7 +376,7 @@ func (b *ChatBroker) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStr
 	select {
 	case sel := <-b.strategyChan:
 		return sel.strategy, sel.autoAccept, sel.challengeRetention
-	case <-b.ctx.Done():
+	case <-gateCtx.Done():
 		return flows.StrategySkip, false, ""
 	}
 }
@@ -344,6 +395,7 @@ func (b *ChatBroker) PushStrategy(strategy flows.FlowStrategy, autoAccept bool, 
 }
 
 func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
+	gateCtx := b.activeGateContext()
 	apiOpts := make([]facade.CandidateReviewOption, 0, len(options))
 	for _, o := range options {
 		apiOpts = append(apiOpts, facade.CandidateReviewOption{
@@ -371,12 +423,13 @@ func (b *ChatBroker) ReviewCandidateRoster(prompt string, options []gate.Candida
 	select {
 	case sel := <-b.reviewChan:
 		return sel
-	case <-b.ctx.Done():
-		return gate.CandidateReviewSelection{Accepted: false, Reason: "Server shutting down during review"}
+	case <-gateCtx.Done():
+		return gate.CandidateReviewSelection{Accepted: false, Reason: "Cancelled by user"}
 	}
 }
 
 func (b *ChatBroker) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
+	gateCtx := b.activeGateContext()
 	summary := ""
 	if plan != nil {
 		summary = plan.SummaryMarkdown()
@@ -399,8 +452,8 @@ func (b *ChatBroker) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.Epi
 			dec.TunedPlan = plan
 		}
 		return dec.Approved, dec.TunedPlan, dec.Reason
-	case <-b.ctx.Done():
-		return false, nil, "Server shutting down during plan review"
+	case <-gateCtx.Done():
+		return false, nil, "Cancelled by user"
 	}
 }
 
@@ -421,6 +474,7 @@ func (b *ChatBroker) AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeco
 }
 
 func (b *ChatBroker) AwaitPhaseGateWithDuration(req flows.PhaseGateRequest, autoContinueDuration time.Duration) flows.PhaseGateDecision {
+	gateCtx := b.activeGateContext()
 	select {
 	case <-b.phaseGateChan:
 	default:
@@ -484,10 +538,10 @@ func (b *ChatBroker) AwaitPhaseGateWithDuration(req flows.PhaseGateRequest, auto
 			Action:        flows.PhaseGateContinue,
 			AutoContinued: true,
 		}
-	case <-b.ctx.Done():
+	case <-gateCtx.Done():
 		return flows.PhaseGateDecision{
 			Action:   flows.PhaseGateStop,
-			Guidance: "Server shutting down during phase gate",
+			Guidance: "Cancelled by user",
 		}
 	}
 }

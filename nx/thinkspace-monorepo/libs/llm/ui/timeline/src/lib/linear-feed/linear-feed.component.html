@@ -130,9 +130,17 @@
         role="status"
         aria-live="polite"
         style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-        class="px-4 py-2.5 rounded-xl bg-white/85 border border-blue-200/80 shadow-2xs flex items-center gap-2.5 text-blue-700 font-mono animate-pulse select-none">
-        <span class="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
-        <span class="truncate">{{ statusText }}</span>
+        class="px-4 py-2 rounded-xl bg-white/85 border border-blue-200/80 shadow-2xs flex items-center justify-between gap-2.5 text-blue-700 font-mono">
+        <div class="flex items-center gap-2.5 min-w-0 animate-pulse select-none">
+          <span class="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+          <span class="truncate">{{ statusText }}</span>
+        </div>
+        <button
+          type="button"
+          (click)="connection.cancelTurn()"
+          class="px-2.5 py-0.5 rounded bg-white hover:bg-red-50 text-red-700 border border-red-200 font-sans text-[11px] font-bold cursor-pointer transition-colors shrink-0">
+          Stop
+        </button>
       </div>
     }
 

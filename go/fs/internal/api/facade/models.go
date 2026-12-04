@@ -42,6 +42,7 @@ type InboundEvent struct {
 	Type                  string
 	SubmitPrompt          *SubmitPrompt
 	RetryTurn             *RetryTurn
+	CancelTurn            *CancelTurn
 	SelectStrategy        *SelectStrategy
 	ReviewDecision        *ReviewDecision
 	ApproveContext        *ApproveContext
@@ -80,6 +81,11 @@ type RetryTurn struct {
 	TargetEventID string
 	RoleOverride  string
 	TargetFlow    string
+}
+
+type CancelTurn struct {
+	SpaceID string
+	ChatID  string
 }
 
 type SelectStrategy struct {

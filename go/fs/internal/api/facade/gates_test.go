@@ -84,6 +84,26 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected ScaffoldDecision: %+v (err=%v)", scaffIn, err)
 	}
 
+	fbBytes, err := facade.MarshalRequestModelFallback(gate.ModelFallbackRequest{
+		SpaceID:       "golang",
+		ChatID:        "chat-1",
+		Role:          "manager",
+		PrimaryModel:  "gemini-4-carbon",
+		FallbackModel: "gemini-4-hydrogen",
+		Reason:        "503 Service Unavailable",
+	})
+	if err != nil || !strings.Contains(string(fbBytes), "requestModelFallback") || !strings.Contains(string(fbBytes), "gemini-4-hydrogen") {
+		t.Fatalf("MarshalRequestModelFallback failed: %s (err=%v)", string(fbBytes), err)
+	}
+
+	fbIn, err := facade.UnmarshalInbound([]byte(`{"modelFallbackDecision":{"action":"use_fallback","scope":"next_hour"}}`))
+	if err != nil || fbIn.Type != "model_fallback_decision" || fbIn.ModelFallbackDecision == nil {
+		t.Fatalf("unexpected ModelFallbackDecision decode: %+v (err=%v)", fbIn, err)
+	}
+	if fbIn.ModelFallbackDecision.Action != gate.ModelFallbackUseFallback || fbIn.ModelFallbackDecision.Scope != gate.FallbackScopeNextHour {
+		t.Errorf("unexpected ModelFallbackDecision fields: %+v", fbIn.ModelFallbackDecision)
+	}
+
 	summaryID := uuid.NewV7()
 	pgBytes, err := facade.MarshalRequestPhaseGate(facade.PhaseGateState{
 		Request: flows.PhaseGateRequest{

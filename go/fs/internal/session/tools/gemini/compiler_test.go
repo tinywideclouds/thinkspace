@@ -86,6 +86,10 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 	if !slices.Contains(proposeDecl.Parameters.Required, tools.Intention) || !slices.Contains(proposeDecl.Parameters.Required, tools.AssignedTags) {
 		t.Errorf("Expected 'intention' and 'assigned_tags' to be in ProposeChange required parameters, got %v", proposeDecl.Parameters.Required)
 	}
+	execModeProp, hasExecMode := proposeDecl.Parameters.Properties[tools.ExecutionModeArg]
+	if !hasExecMode || !slices.Equal(execModeProp.Enum, []string{"direct", "collaborative", "competitive"}) {
+		t.Errorf("Expected execution_mode enum [direct collaborative competitive] on standard ProposeChange, got %+v", execModeProp)
+	}
 	instructionProp := proposeDecl.Parameters.Properties[tools.Instruction]
 	if instructionProp.Description != "Custom Instruction" {
 		t.Errorf("YAML config failed to override property description")
@@ -107,6 +111,30 @@ func TestCompileCoreTools_OverridesDescriptionsNotSchema(t *testing.T) {
 	digestDecl := decls[4]
 	if digestDecl.Description != "Custom Digest" {
 		t.Errorf("YAML config failed to override CreateDigest description")
+	}
+}
+
+func TestCompileProposeChange_MaxAgentsOneStripsMultiAgentFieldsAndRequiresInstruction(t *testing.T) {
+	intakeCfg := thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{
+				Tools: thinkstate.ToolsConfig{
+					ProposeChange: thinkstate.ToolProposeChangeConfig{
+						MaxAgents: 1,
+					},
+				},
+			},
+		},
+	}
+
+	decl := gemini.CompileProposeChange(tools.NewProposeChangeToolWithStates([]string{"concept"}), intakeCfg)
+	for _, forbidden := range []string{tools.ExecutionModeArg, tools.AgentCount, tools.AgentInstructions} {
+		if _, exists := decl.Parameters.Properties[forbidden]; exists {
+			t.Errorf("expected %q to be stripped from Gemini schema when max_agents == 1", forbidden)
+		}
+	}
+	if !slices.Contains(decl.Parameters.Required, tools.Instruction) {
+		t.Errorf("expected 'instruction' to be required when max_agents == 1, got %v", decl.Parameters.Required)
 	}
 }
 

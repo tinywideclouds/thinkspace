@@ -88,6 +88,21 @@ export class BlockRouterComponent {
     this.connection?.submitContextApproval(true, retainedFiles, retainedHistory);
   }
 
+  public onCancelFlow(item: FlowExecutionChatItem): void {
+    if (this.pendingPlanReviewForItem(item)) {
+      this.connection?.submitPlanReviewDecision({
+        approved: false,
+        reason: 'Cancelled from timeline card',
+      });
+      return;
+    }
+    if (this.pendingWorkerReviewForItem(item)) {
+      this.connection?.submitContextApproval(false);
+      return;
+    }
+    this.connection?.cancelTurn?.();
+  }
+
   public asFlowExecution(item: ChatItem): FlowExecutionChatItem {
     return item as FlowExecutionChatItem;
   }

@@ -94,9 +94,8 @@ describe('ChatFlowCardComponent', () => {
 
   it('should emit inspect event with the full flow item on click of Inspect Details', () => {
     const emitSpy = vi.spyOn(component.inspect, 'emit');
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
+    const host = fixture.nativeElement as HTMLElement;
+    const buttons = Array.from(host.querySelectorAll('button'));
     const inspectButton = buttons.find((button) => button.textContent?.includes('Inspect Details'));
 
     inspectButton?.click();
@@ -106,9 +105,8 @@ describe('ChatFlowCardComponent', () => {
 
   it('should emit viewGraph event with the flowId on click of View Graph', () => {
     const emitSpy = vi.spyOn(component.viewGraph, 'emit');
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
+    const host = fixture.nativeElement as HTMLElement;
+    const buttons = Array.from(host.querySelectorAll('button'));
     const viewGraphButton = buttons.find((button) => button.textContent?.includes('View Graph'));
 
     viewGraphButton?.click();
@@ -116,7 +114,7 @@ describe('ChatFlowCardComponent', () => {
     expect(emitSpy).toHaveBeenCalledWith('flow-123');
   });
 
-  it('renders Flow Blueprint & Context Ready using recentHistory branch count when agents are not yet spawned', () => {
+  it('renders Flow Blueprint & Context Ready using recentHistory branch count and supports Launch and Cancel', () => {
     componentRef.setInput('item', {
       ...mockItem,
       status: 'RUNNING',
@@ -135,25 +133,30 @@ describe('ChatFlowCardComponent', () => {
     });
     fixture.detectChanges();
 
-    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    const host = fixture.nativeElement as HTMLElement;
+    const text = host.textContent || '';
     expect(text).toContain('Flow Blueprint & Context Ready');
     expect(text).toContain('2 branches');
     expect(text).toContain('~240 file tokens');
 
     const viewSpy = vi.spyOn(component.viewGraph, 'emit');
     const approveWorkerSpy = vi.spyOn(component.approveWorkerReview, 'emit');
+    const cancelSpy = vi.spyOn(component.cancelFlow, 'emit');
 
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
+    const buttons = Array.from(host.querySelectorAll('button'));
     buttons.find((button) => button.textContent?.includes('Edit Graph & Context'))?.click();
     expect(viewSpy).toHaveBeenCalledWith('flow-123');
 
     buttons.find((button) => button.textContent?.includes('Launch'))?.click();
     expect(approveWorkerSpy).toHaveBeenCalledTimes(1);
+
+    buttons.find((button) => button.textContent?.includes('Cancel'))?.click();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('renders Preparing Epic -> Epic Ready for Approval -> Guided Epic Running -> Epic Ready for Final Review', () => {
+  it('renders Preparing Epic with Cancel -> Epic Ready for Approval -> Guided Epic Running -> Epic Ready for Final Review', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    const cancelSpy = vi.spyOn(component.cancelFlow, 'emit');
     const epicPreparing: FlowExecutionChatItem = {
       ...mockItem,
       flowId: 'epic-0017-guided',
@@ -165,7 +168,12 @@ describe('ChatFlowCardComponent', () => {
     componentRef.setInput('item', epicPreparing);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Preparing Epic...');
+    expect(host.textContent).toContain('Preparing Epic...');
+    const prepCancelBtn = Array.from(host.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Cancel')
+    );
+    prepCancelBtn?.click();
+    expect(cancelSpy).toHaveBeenCalledWith(epicPreparing);
 
     const samplePlan = {
       goal: 'Guided Refactor',
@@ -190,14 +198,14 @@ describe('ChatFlowCardComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Epic Ready for Approval');
-    expect(fixture.nativeElement.textContent).toContain('Edit Graph');
+    expect(host.textContent).toContain('Epic Ready for Approval');
+    expect(host.textContent).toContain('Edit Graph');
 
     const viewSpy = vi.spyOn(component.viewGraph, 'emit');
-    const editBtn = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ).find((button: any) => button.textContent?.includes('Edit Graph')) as HTMLButtonElement;
-    editBtn.click();
+    const editBtn = Array.from(host.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Edit Graph')
+    );
+    editBtn?.click();
     expect(viewSpy).toHaveBeenCalledWith('epic-0017-guided');
 
     componentRef.setInput('pendingPlanReview', null);
@@ -208,8 +216,8 @@ describe('ChatFlowCardComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Guided Epic Running');
-    expect(fixture.nativeElement.textContent).toContain('View Graph');
+    expect(host.textContent).toContain('Guided Epic Running');
+    expect(host.textContent).toContain('View Graph');
 
     componentRef.setInput('item', {
       ...epicPreparing,
@@ -221,7 +229,7 @@ describe('ChatFlowCardComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Epic Ready for Final Review');
-    expect(fixture.nativeElement.textContent).toContain('1/1 packages merged');
+    expect(host.textContent).toContain('Epic Ready for Final Review');
+    expect(host.textContent).toContain('1/1 packages merged');
   });
 });

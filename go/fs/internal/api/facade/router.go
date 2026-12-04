@@ -45,6 +45,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalInlineEdit(payload.InlineEdit), nil
 	case *pb.WSEvent_SwitchBranch:
 		return unmarshalSwitchBranch(payload.SwitchBranch), nil
+	case *pb.WSEvent_CancelTurn:
+		return unmarshalCancelTurn(payload.CancelTurn), nil
 	default:
 		return nil, errors.New("unsupported or unknown inbound event type")
 	}

@@ -65,7 +65,7 @@ describe('LlmFacade (WSEvent Router)', () => {
       expect(telemetryEvent?.type).toBe('telemetry_event');
     });
 
-    it('should route gate payloads (strategy with canChallenge, review, scaffold, phaseGate, planReview, previewContext)', () => {
+    it('should route gate payloads (strategy, review, scaffold, phaseGate, planReview, modelFallback, previewContext)', () => {
       expect(
         LlmFacade.toDomain(
           create(WSEventSchema, {
@@ -110,6 +110,34 @@ describe('LlmFacade (WSEvent Router)', () => {
         runtime: 'container',
         image: 'thinkspace/golang-plugin:latest',
         scaffoldDirectories: ['src'],
+      });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'requestModelFallback',
+              value: {
+                spaceId: 'golang',
+                chatId: 'c1',
+                role: 'manager',
+                primaryModel: 'gemini-4-carbon',
+                fallbackModel: 'gemini-4-hydrogen',
+                reason: '503 overloaded',
+              },
+            },
+          })
+        )
+      ).toEqual({
+        type: 'request_model_fallback',
+        request: {
+          spaceId: 'golang',
+          chatId: 'c1',
+          role: 'manager',
+          primaryModel: 'gemini-4-carbon',
+          fallbackModel: 'gemini-4-hydrogen',
+          reason: '503 overloaded',
+        },
       });
 
       expect(
@@ -194,7 +222,7 @@ describe('LlmFacade (WSEvent Router)', () => {
   });
 
   describe('outbound builders', () => {
-    it('should delegate outbound WSEvent construction to slice mappers', () => {
+    it('should delegate outbound WSEvent construction to slice mappers including fallback, retry, and cancel', () => {
       const submitEvent = LlmFacade.createSubmitPrompt('Hi', 'golang', 'c1', {
         flowOverride: EscalationFlow.GUIDED_EPIC,
         roleOverride: 'manager',
@@ -214,6 +242,30 @@ describe('LlmFacade (WSEvent Router)', () => {
         expect(strategyEvent.payload.value.strategyId).toBe(ProtoDelegationStrategy.CHALLENGE);
         expect(strategyEvent.payload.value.challengeRetention).toBe('ephemeral');
       }
+
+      const fallbackDecisionEvent = LlmFacade.createModelFallbackDecision(
+        'use_fallback',
+        'next_hour'
+      );
+      expect(fallbackDecisionEvent.payload.case).toBe('modelFallbackDecision');
+      if (fallbackDecisionEvent.payload.case === 'modelFallbackDecision') {
+        expect(fallbackDecisionEvent.payload.value.action).toBe('use_fallback');
+        expect(fallbackDecisionEvent.payload.value.scope).toBe('next_hour');
+      }
+
+      const cancelTurnEvent = LlmFacade.createCancelTurn('golang', 'c1');
+      expect(cancelTurnEvent.payload.case).toBe('cancelTurn');
+      if (cancelTurnEvent.payload.case === 'cancelTurn') {
+        expect(cancelTurnEvent.payload.value).toMatchObject({
+          spaceId: 'golang',
+          chatId: 'c1',
+        });
+      }
+
+      const retryTurnEvent = LlmFacade.createRetryTurn('golang', 'c1', 'ev-99', {
+        roleOverride: 'manager',
+      });
+      expect(retryTurnEvent.payload.case).toBe('retryTurn');
 
       const phaseGateEvent = LlmFacade.createPhaseGateDecision(PhaseGateAction.STOP);
       expect(phaseGateEvent.payload.case).toBe('phaseGateDecision');

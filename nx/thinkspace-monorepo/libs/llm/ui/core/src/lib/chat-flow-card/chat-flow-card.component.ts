@@ -32,6 +32,7 @@ export class ChatFlowCardComponent {
   public viewGraph = output<string>();
   public approvePlan = output<void>();
   public approveWorkerReview = output<void>();
+  public cancelFlow = output<FlowExecutionChatItem>();
 
   public isEpic = computed<boolean>(() => {
     const currentItem = this.item();

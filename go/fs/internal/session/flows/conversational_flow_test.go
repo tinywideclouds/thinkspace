@@ -10,6 +10,7 @@ import (
 
 type stubTaskSignal struct {
 	flowName string
+	mode     flows.ExecutionMode
 	tasks    []flows.SubAgentTask
 }
 
@@ -19,6 +20,10 @@ func (s stubTaskSignal) SubAgentTasks() []flows.SubAgentTask {
 
 func (s stubTaskSignal) TargetFlowName() string {
 	return s.flowName
+}
+
+func (s stubTaskSignal) TargetExecutionMode() flows.ExecutionMode {
+	return s.mode
 }
 
 type stubEscalateSignal struct {
@@ -90,18 +95,24 @@ func TestConversationalFlow_Transitions(t *testing.T) {
 		}
 	})
 
-	t.Run("Dispatch Flow Yield Delegates To SubFlow Then Finishes", func(t *testing.T) {
-		tasks := []flows.SubAgentTask{{AgentID: "agent-1", Instruction: "Write code"}}
+	t.Run("Dispatch Flow Yield Propagates ExecutionMode And Tasks To SubFlow Then Finishes", func(t *testing.T) {
+		tasks := []flows.SubAgentTask{
+			{AgentID: "agent-1", Instruction: "Write doc A", TargetFiles: []string{"docs/a.md"}},
+			{AgentID: "agent-2", Instruction: "Write doc B", TargetFiles: []string{"docs/b.md"}},
+		}
 		state := flows.FlowState{
-			Prompt:         "Write code",
+			Prompt:         "Write docs",
 			CompletedSteps: map[string]bool{"manager": true},
 			StepOutputs: map[string]flows.StepResult{
 				"manager": {
 					StepID:      "manager",
-					Text:        "Implementing feature",
+					Text:        "Collaborating on docs",
 					ToolYielded: true,
 					YieldedKind: "dispatch_flow",
-					YieldedData: stubTaskSignal{tasks: tasks},
+					YieldedData: stubTaskSignal{
+						mode:  flows.ExecutionModeCollaborative,
+						tasks: tasks,
+					},
 				},
 			},
 		}
@@ -112,8 +123,11 @@ func TestConversationalFlow_Transitions(t *testing.T) {
 		if dir.SubGraphPrefix != thinkgraph.PrefixFlow {
 			t.Errorf("expected PrefixFlow for standard fanout, got %q", dir.SubGraphPrefix)
 		}
-		if dir.SubFlowState == nil || len(dir.SubFlowState.InitialTasks) != 1 {
-			t.Fatalf("expected SubFlowState to carry initial tasks, got %+v", dir.SubFlowState)
+		if dir.SubFlowState == nil || len(dir.SubFlowState.InitialTasks) != 2 {
+			t.Fatalf("expected SubFlowState to carry 2 initial tasks, got %+v", dir.SubFlowState)
+		}
+		if dir.SubFlowState.ExecutionMode != flows.ExecutionModeCollaborative {
+			t.Errorf("expected SubFlowState.ExecutionMode=%q, got %q", flows.ExecutionModeCollaborative, dir.SubFlowState.ExecutionMode)
 		}
 
 		state.CompletedSteps["delegate"] = true

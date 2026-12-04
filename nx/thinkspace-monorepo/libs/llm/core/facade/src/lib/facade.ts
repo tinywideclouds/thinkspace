@@ -47,7 +47,11 @@ import { mapAvailableSpaces } from './spaces/spaces.mapper';
 import { TelemetryEvent } from './telemetry/telemetry.models';
 import { mapTelemetryEvent } from './telemetry/telemetry.mapper';
 import { SubmitPromptOptions } from './turns/turns.models';
-import { buildRetryTurnEvent, buildSubmitPromptEvent } from './turns/turns.mapper';
+import {
+  buildCancelTurnEvent,
+  buildRetryTurnEvent,
+  buildSubmitPromptEvent,
+} from './turns/turns.mapper';
 
 export type AppEvent =
   | { type: 'chat_stream'; nodeId: string; text: string }
@@ -301,5 +305,9 @@ export class LlmFacade {
     options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
   ): WSEvent {
     return buildRetryTurnEvent(spaceId, chatId, targetEventId, options);
+  }
+
+  static createCancelTurn(spaceId: string, chatId: string): WSEvent {
+    return buildCancelTurnEvent(spaceId, chatId);
   }
 }

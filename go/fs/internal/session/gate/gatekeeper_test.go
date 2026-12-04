@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
@@ -25,6 +27,10 @@ type spyGatekeeper struct {
 	lastRosterPrompt string
 	lastRoster       []gate.CandidateReviewOption
 	transitionAccept bool
+
+	fallbackCalls    int
+	lastFallbackReq  gate.ModelFallbackRequest
+	fallbackDecision gate.ModelFallbackDecision
 }
 
 func (s *spyGatekeeper) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
@@ -58,6 +64,12 @@ func (s *spyGatekeeper) ReviewCandidateRoster(prompt string, options []gate.Cand
 
 func (s *spyGatekeeper) ConfirmTransition(targetThinkState string, reasoning string) bool {
 	return s.transitionAccept
+}
+
+func (s *spyGatekeeper) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	s.fallbackCalls++
+	s.lastFallbackReq = req
+	return s.fallbackDecision
 }
 
 func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
@@ -148,5 +160,83 @@ func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 	}
 	if !gk.ConfirmTransition("golang", "code") {
 		t.Errorf("expected ConfirmTransition to forward true")
+	}
+}
+
+func TestPolicyGatekeeper_ModelFallbackPoliciesAndLeases(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	baseRoot := t.TempDir()
+	mgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, nil)
+	svc := mgr.GetService("space-fb")
+
+	spy := &spyGatekeeper{
+		fallbackDecision: gate.ModelFallbackDecision{
+			Action: gate.ModelFallbackUseFallback,
+			Scope:  gate.FallbackScopeNextHour,
+		},
+	}
+	gk := gate.NewPolicyGatekeeper(logger, mgr, svc, nil, nil, spy)
+
+	req := gate.ModelFallbackRequest{
+		SpaceID:       "space-fb",
+		ChatID:        "chat-1",
+		Role:          "manager",
+		PrimaryModel:  "gemini-4-carbon",
+		FallbackModel: "gemini-4-hydrogen",
+		Reason:        "503 Service Unavailable",
+	}
+
+	// 1. Default unset policy prompts inner gatekeeper and persists the chosen 1-hour lease
+	dec1 := gk.ResolveModelFallback(req)
+	if spy.fallbackCalls != 1 || dec1.Action != gate.ModelFallbackUseFallback {
+		t.Fatalf("expected interactive ResolveModelFallback call, got calls=%d dec=%+v", spy.fallbackCalls, dec1)
+	}
+
+	saved, err := mgr.GetSpaceSettings("space-fb")
+	if err != nil {
+		t.Fatalf("GetSpaceSettings failed: %v", err)
+	}
+	if saved.LLMFallback.Policy != "lease" || saved.LLMFallback.Until == "" {
+		t.Fatalf("expected persisted LLMFallback lease, got %+v", saved.LLMFallback)
+	}
+
+	// 2. Subsequent failure while lease is active auto-resolves WITHOUT prompting inner gatekeeper
+	dec2 := gk.ResolveModelFallback(req)
+	if spy.fallbackCalls != 1 {
+		t.Fatalf("expected active lease to bypass inner gatekeeper, got calls=%d", spy.fallbackCalls)
+	}
+	if dec2.Action != gate.ModelFallbackUseFallback || !dec2.AutoResolved || !strings.HasPrefix(dec2.LeaseSummary, "until ") {
+		t.Errorf("unexpected auto-resolved lease decision: %+v", dec2)
+	}
+
+	// 3. Expired lease automatically reverts to interactive prompt
+	past := time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339)
+	if err := mgr.UpdateSpaceSettings("space-fb", func(s *thinkspace.SpaceSettings) {
+		s.LLMFallback = thinkspace.LLMFallbackSettings{
+			Policy: "lease",
+			Until:  past,
+		}
+	}); err != nil {
+		t.Fatalf("UpdateSpaceSettings(expired) failed: %v", err)
+	}
+
+	spy.fallbackDecision = gate.ModelFallbackDecision{
+		Action: gate.ModelFallbackRetryPrimary,
+		Scope:  gate.FallbackScopeAsk,
+	}
+	dec3 := gk.ResolveModelFallback(req)
+	if spy.fallbackCalls != 2 || dec3.Action != gate.ModelFallbackRetryPrimary {
+		t.Fatalf("expected expired lease to prompt inner gatekeeper again, calls=%d dec=%+v", spy.fallbackCalls, dec3)
+	}
+
+	// 4. Disabled policy cancels fallback immediately without prompting
+	if err := mgr.UpdateSpaceSettings("space-fb", func(s *thinkspace.SpaceSettings) {
+		s.LLMFallback = thinkspace.LLMFallbackSettings{Disabled: true, Policy: "disabled"}
+	}); err != nil {
+		t.Fatalf("UpdateSpaceSettings(disabled) failed: %v", err)
+	}
+	dec4 := gk.ResolveModelFallback(req)
+	if spy.fallbackCalls != 2 || dec4.Action != gate.ModelFallbackCancel || !dec4.AutoResolved {
+		t.Errorf("expected disabled fallback to auto-cancel without prompting, calls=%d dec=%+v", spy.fallbackCalls, dec4)
 	}
 }

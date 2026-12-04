@@ -33,15 +33,15 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		Rules: cognition.SystemRules{Persona: "Architect rules"},
 	}
 
-	// 1. Gemini 4 Neon with "low" thinking -> maps to "LOW" from gemini.yaml
+	// 1. Gemini 4 Neon with "low" thinking -> maps to "LOW" and enables IncludeThoughts from gemini.yaml
 	neonLow := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-neon", Thinking: "low"},
 		bundle,
 		tools.NewRegistry(),
 		thinkstate.Config{},
 	)
-	if neonLow.ThinkingConfig == nil || neonLow.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("LOW") {
-		t.Fatalf("expected ThinkingLevel 'LOW' for gemini-4-neon (low), got %+v", neonLow.ThinkingConfig)
+	if neonLow.ThinkingConfig == nil || neonLow.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("LOW") || !neonLow.ThinkingConfig.IncludeThoughts {
+		t.Fatalf("expected ThinkingLevel 'LOW' with IncludeThoughts=true for gemini-4-neon (low), got %+v", neonLow.ThinkingConfig)
 	}
 	if neonLow.Temperature == nil || *neonLow.Temperature != float32(0.2) {
 		t.Errorf("expected default temperature 0.2, got %v", neonLow.Temperature)
@@ -78,6 +78,58 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 	)
 	if unspecified.ThinkingConfig != nil {
 		t.Errorf("expected nil ThinkingConfig when Thinking is empty, got %+v", unspecified.ThinkingConfig)
+	}
+}
+
+func TestAdapter_SeparatesThoughtPartsFromTextParts(t *testing.T) {
+	ctx := context.Background()
+	adapter := gemini.NewAdapterWithStreamFunc(
+		gemini.Config{IncludeThoughts: true},
+		func(_ context.Context, _ string, _ []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				if !yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{
+							Parts: []*genai.Part{
+								{Text: "**Evaluating context**\nChecking mapbook layers.", Thought: true},
+							},
+						},
+					}},
+				}, nil) {
+					return
+				}
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{
+							Parts: []*genai.Part{
+								{Text: "Final answer text.", Thought: false},
+							},
+						},
+					}},
+				}, nil)
+			}
+		},
+		nil,
+	)
+
+	var thoughts, texts []string
+	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon", Thinking: "high"}, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("unexpected stream error: %v", err)
+		}
+		if chunk.Thought != "" {
+			thoughts = append(thoughts, chunk.Thought)
+		}
+		if chunk.Text != "" {
+			texts = append(texts, chunk.Text)
+		}
+	}
+
+	if len(thoughts) != 1 || thoughts[0] != "**Evaluating context**\nChecking mapbook layers." {
+		t.Errorf("expected isolated thought chunk, got %v", thoughts)
+	}
+	if len(texts) != 1 || texts[0] != "Final answer text." {
+		t.Errorf("expected isolated text chunk without thought leakage, got %v", texts)
 	}
 }
 

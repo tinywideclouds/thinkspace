@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -253,14 +254,15 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if !broker.TryStartTurn() {
+			turnCtx, started := broker.TryStartTurnContext()
+			if !started {
 				server.logger.Warn("Ignored prompt submission while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
 				continue
 			}
 
 			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 
-			go func(req facade.SubmitPrompt, b *ChatBroker) {
+			go func(req facade.SubmitPrompt, tCtx context.Context, b *ChatBroker) {
 				defer b.FinishTurn()
 				targetFlow := req.EffectiveTargetFlow()
 				server.logger.Info("Starting RunTurn goroutine",
@@ -275,18 +277,28 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					RoleOverride:      req.RoleOverride,
 					AdditionalContext: req.AdditionalContext,
 				}
-				if err := server.turnManager.RunTurnWithOptions(server.ctx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter); err != nil {
-					server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
-					emitter.Emit("system", telemetry.Event{
-						ID:        uuid.NewV7(),
-						Type:      "error",
-						Timestamp: time.Now(),
-						Message:   fmt.Sprintf("System Error: %v", err),
-					})
+				if err := server.turnManager.RunTurnWithOptions(tCtx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter); err != nil {
+					if errors.Is(err, context.Canceled) {
+						server.logger.Info("Turn cancelled by user", "space_id", req.SpaceID, "chat_id", req.ChatID)
+						emitter.Emit("manager", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "turn_cancelled",
+							Timestamp: time.Now(),
+							Message:   "Turn cancelled by user.",
+						})
+					} else {
+						server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
+						emitter.Emit("system", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "error",
+							Timestamp: time.Now(),
+							Message:   fmt.Sprintf("System Error: %v", err),
+						})
+					}
 				} else {
 					server.logger.Info("Finished RunTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
 				}
-			}(*payload, broker)
+			}(*payload, turnCtx, broker)
 
 		case "retry_turn":
 			payload := inbound.RetryTurn
@@ -300,14 +312,15 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			broker := bindBroker(payload.SpaceID, payload.ChatID)
-			if !broker.TryStartTurn() {
+			turnCtx, started := broker.TryStartTurnContext()
+			if !started {
 				server.logger.Warn("Ignored retry_turn while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
 				continue
 			}
 
 			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 
-			go func(req facade.RetryTurn, targetID uuid.UUID, b *ChatBroker) {
+			go func(req facade.RetryTurn, targetID uuid.UUID, tCtx context.Context, b *ChatBroker) {
 				defer b.FinishTurn()
 				server.logger.Info("Starting RetryTurn goroutine",
 					"space_id", req.SpaceID,
@@ -321,18 +334,39 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					FlowOverride: req.TargetFlow,
 					RoleOverride: req.RoleOverride,
 				}
-				if err := server.turnManager.RetryTurn(server.ctx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter); err != nil {
-					server.logger.Error("retry turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
-					emitter.Emit("system", telemetry.Event{
-						ID:        uuid.NewV7(),
-						Type:      "error",
-						Timestamp: time.Now(),
-						Message:   fmt.Sprintf("System Error: %v", err),
-					})
+				if err := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter); err != nil {
+					if errors.Is(err, context.Canceled) {
+						server.logger.Info("Retry turn cancelled by user", "space_id", req.SpaceID, "chat_id", req.ChatID)
+						emitter.Emit("manager", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "turn_cancelled",
+							Timestamp: time.Now(),
+							Message:   "Turn cancelled by user.",
+						})
+					} else {
+						server.logger.Error("retry turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
+						emitter.Emit("system", telemetry.Event{
+							ID:        uuid.NewV7(),
+							Type:      "error",
+							Timestamp: time.Now(),
+							Message:   fmt.Sprintf("System Error: %v", err),
+						})
+					}
 				} else {
 					server.logger.Info("Finished RetryTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
 				}
-			}(*payload, catalystID, broker)
+			}(*payload, catalystID, turnCtx, broker)
+
+		case "cancel_turn":
+			var targetBroker *ChatBroker
+			if inbound.CancelTurn != nil && inbound.CancelTurn.SpaceID != "" && inbound.CancelTurn.ChatID != "" {
+				targetBroker = server.getOrCreateBroker(inbound.CancelTurn.SpaceID, inbound.CancelTurn.ChatID)
+			} else {
+				targetBroker = activeBroker
+			}
+			if targetBroker != nil && targetBroker.CancelActiveTurn() {
+				server.logger.Info("Cancelled active turn on client request")
+			}
 
 		case "load_history":
 			payload := inbound.LoadHistory

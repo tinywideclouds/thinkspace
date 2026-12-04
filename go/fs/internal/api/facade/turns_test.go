@@ -11,7 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-func TestTurns_ChatStreamSubmitPromptAndInvalidEnvelope(t *testing.T) {
+func TestTurns_ChatStreamSubmitPromptRetryCancelAndInvalidEnvelope(t *testing.T) {
 	chunk := thinkspace.NodeChunk{NodeID: uuid.NewV7(), Text: "delta"}
 	data, err := facade.MarshalChatStream(chunk)
 	if err != nil {
@@ -32,6 +32,24 @@ func TestTurns_ChatStreamSubmitPromptAndInvalidEnvelope(t *testing.T) {
 	}
 	if customInb.SubmitPrompt.TargetFlow != "audit_race" || customInb.SubmitPrompt.EffectiveTargetFlow() != "audit_race" {
 		t.Errorf("expected EffectiveTargetFlow 'audit_race', got %+v", customInb.SubmitPrompt)
+	}
+
+	retryRaw := `{"retryTurn":{"spaceId":"s1","chatId":"c1","targetEventId":"ev-99","roleOverride":"manager","targetFlow":"guided_epic"}}`
+	retryInb, err := facade.UnmarshalInbound([]byte(retryRaw))
+	if err != nil || retryInb.Type != "retry_turn" || retryInb.RetryTurn == nil {
+		t.Fatalf("UnmarshalInbound(retryTurn) failed: %+v (err=%v)", retryInb, err)
+	}
+	if retryInb.RetryTurn.TargetEventID != "ev-99" || retryInb.RetryTurn.TargetFlow != "guided_epic" {
+		t.Errorf("unexpected RetryTurn payload: %+v", retryInb.RetryTurn)
+	}
+
+	cancelRaw := `{"cancelTurn":{"spaceId":"s1","chatId":"c1"}}`
+	cancelInb, err := facade.UnmarshalInbound([]byte(cancelRaw))
+	if err != nil || cancelInb.Type != "cancel_turn" || cancelInb.CancelTurn == nil {
+		t.Fatalf("UnmarshalInbound(cancelTurn) failed: %+v (err=%v)", cancelInb, err)
+	}
+	if cancelInb.CancelTurn.SpaceID != "s1" || cancelInb.CancelTurn.ChatID != "c1" {
+		t.Errorf("unexpected CancelTurn payload: %+v", cancelInb.CancelTurn)
 	}
 
 	for _, tc := range []struct {
