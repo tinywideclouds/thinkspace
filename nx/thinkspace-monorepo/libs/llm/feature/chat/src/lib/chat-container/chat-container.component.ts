@@ -394,4 +394,19 @@ export class ChatContainerComponent {
     this.flow.inspectedGraphId.set(parentId);
     this.dagOverlayTab.set('epic_plan');
   }
+
+  public fontScaleRatio(): number {
+    return (this.timelineFacade.fontScale?.() ?? 100) / 100;
+  }
+
+  public hasUnansweredTailPrompt(): boolean {
+    return (this.timelineFacade.unansweredTailPromptId?.() ?? null) !== null;
+  }
+
+  public onRetryUnansweredTail(): void {
+    const promptId = this.timelineFacade.unansweredTailPromptId?.();
+    if (promptId) {
+      this.connection.retryTurn?.(promptId);
+    }
+  }
 }

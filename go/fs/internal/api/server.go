@@ -35,7 +35,6 @@ func selectDigestsForHistorySync(all []thinkgraph.DigestMeta, digestLimit int) [
 		return sorted
 	}
 
-	// Always retain sticky/pinned digests, plus the latest non-sticky chapters up to digestLimit.
 	selectedIDs := make(map[uuid.UUID]bool, len(sorted))
 	for _, d := range sorted {
 		if d.IsSticky {
@@ -288,6 +287,52 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					server.logger.Info("Finished RunTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
 				}
 			}(*payload, broker)
+
+		case "retry_turn":
+			payload := inbound.RetryTurn
+			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.TargetEventID == "" {
+				continue
+			}
+			catalystID, parseErr := uuid.Parse(payload.TargetEventID)
+			if parseErr != nil {
+				server.logger.Warn("Invalid target_event_id for retry_turn", "target_event_id", payload.TargetEventID, "error", parseErr)
+				continue
+			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if !broker.TryStartTurn() {
+				server.logger.Warn("Ignored retry_turn while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
+				continue
+			}
+
+			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
+
+			go func(req facade.RetryTurn, targetID uuid.UUID, b *ChatBroker) {
+				defer b.FinishTurn()
+				server.logger.Info("Starting RetryTurn goroutine",
+					"space_id", req.SpaceID,
+					"chat_id", req.ChatID,
+					"target_event_id", targetID,
+					"role_override", req.RoleOverride,
+					"target_flow", req.TargetFlow,
+				)
+
+				turnOpts := session.TurnOptions{
+					FlowOverride: req.TargetFlow,
+					RoleOverride: req.RoleOverride,
+				}
+				if err := server.turnManager.RetryTurn(server.ctx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter); err != nil {
+					server.logger.Error("retry turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
+					emitter.Emit("system", telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "error",
+						Timestamp: time.Now(),
+						Message:   fmt.Sprintf("System Error: %v", err),
+					})
+				} else {
+					server.logger.Info("Finished RetryTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
+				}
+			}(*payload, catalystID, broker)
 
 		case "load_history":
 			payload := inbound.LoadHistory
@@ -651,6 +696,14 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "plan_review_decision":
 			if inbound.PlanReviewDecision != nil && activeBroker != nil {
 				activeBroker.PushPlanReviewDecision(*inbound.PlanReviewDecision)
+			}
+
+		case "model_fallback_decision":
+			if inbound.ModelFallbackDecision != nil && activeBroker != nil {
+				activeBroker.PushModelFallbackDecision(gate.ModelFallbackDecision{
+					Action: inbound.ModelFallbackDecision.Action,
+					Scope:  inbound.ModelFallbackDecision.Scope,
+				})
 			}
 		}
 	}

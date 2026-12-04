@@ -54,3 +54,28 @@ export function buildSubmitPromptEvent(
     },
   });
 }
+
+export function buildRetryTurnEvent(
+  spaceId: string,
+  chatId: string,
+  targetEventId: string,
+  options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+): WSEvent {
+  const resolvedTargetFlow = resolveTargetFlowName(
+    options?.targetFlow,
+    options?.flowOverride
+  );
+
+  return create(WSEventSchema, {
+    payload: {
+      case: 'retryTurn',
+      value: {
+        spaceId,
+        chatId,
+        targetEventId,
+        roleOverride: options?.roleOverride || '',
+        targetFlow: resolvedTargetFlow,
+      },
+    },
+  });
+}

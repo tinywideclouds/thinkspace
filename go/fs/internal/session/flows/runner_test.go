@@ -193,14 +193,14 @@ func TestFlowRunner_NestedSubFlowExecution(t *testing.T) {
 			}, nil
 		},
 	}
-	strategyExec := &stubStepExecutor{
-		action: flows.ActionRequestStrategy,
+	manualReviewExec := &stubStepExecutor{
+		action: flows.ActionManualReview,
 		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
-			return flows.StepOutcome{Strategy: flows.StrategySkip}, nil
+			return flows.StepOutcome{Resolved: true}, nil
 		},
 	}
 
-	runner := flows.NewFlowRunner(nil, observer, workersExec, strategyExec)
+	runner := flows.NewFlowRunner(nil, observer, workersExec, manualReviewExec)
 	execCtx := &flows.ExecutionContext{EmitLifecycle: true}
 
 	res, err := runner.Run(ctx, parentFlow, execCtx, flows.FlowState{

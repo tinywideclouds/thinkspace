@@ -33,7 +33,9 @@ interface MockTimelineFacade {
   viewMode: WritableSignal<'linear' | 'cognitive'>;
   isDebugMode: WritableSignal<boolean>;
   isEditMode: WritableSignal<boolean>;
+  isFocusMode: WritableSignal<boolean>;
   isTocOpen: WritableSignal<boolean>;
+  unansweredTailPromptId: WritableSignal<string | null>;
   hoveredTag: WritableSignal<string | null>;
   selectedTag: WritableSignal<string | null>;
   selectedTurnIds: WritableSignal<StringSet>;
@@ -45,7 +47,7 @@ interface MockTimelineFacade {
   isLoadingMoreDigests: WritableSignal<boolean>;
   visibleFeed: WritableSignal<Turn[]>;
   visibleEntries: Signal<VisibleTimelineBlock[]>;
-  
+
   flowStates: WritableSignal<Map<string, FlowState>>;
   isLoadingHistory: WritableSignal<boolean>;
   paginationSettings: WritableSignal<{ size: number; prefetchIndex: number }>;
@@ -83,6 +85,7 @@ interface MockTimelineFacade {
   toggleTurnSelection: Mock<(id: string) => void>;
   toggleToc: Mock<() => void>;
   toggleTocFollowHud: Mock<() => void>;
+  toggleFocusMode: Mock<() => void>;
   toggleDigestExpanded: Mock<(id: string) => boolean>;
   resolveSelectedEventIds: Mock<() => string[]>;
   inspectFlow: Mock<(flowId: string) => void>;
@@ -94,10 +97,13 @@ interface MockTimelineFacade {
 
 interface MockConnectionService {
   submitPrompt: Mock<(text: string) => void>;
+  retryTurn: Mock<(targetEventId: string) => void>;
   loadHistoryPage: Mock<() => void>;
-  loadMoreDigests: Mock<() => Promise<unknown>>;
+  loadPreviousDigests: Mock<() => Promise<unknown>>;
   jumpToDigest: Mock<(digestId: string) => Promise<boolean>>;
   fillTimelineGap: Mock<(gap: TimelineGapItem) => Promise<void>>;
+  tombstoneTurns: Mock<(ids: string[]) => Promise<void>>;
+  detachTurns: Mock<(ids: string[]) => Promise<void>>;
   setTurnPin: Mock<(ids: string[], opts: unknown) => Promise<void>>;
   setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
@@ -139,7 +145,9 @@ describe('LinearFeedComponent', () => {
       viewMode: signal('linear'),
       isDebugMode: signal(false),
       isEditMode: signal(false),
+      isFocusMode: signal(false),
       isTocOpen: signal(false),
+      unansweredTailPromptId: signal<string | null>(null),
       hoveredTag: signal<string | null>(null),
       selectedTag: signal<string | null>(null),
       selectedTurnIds: signal(new Set<string>()),
@@ -192,6 +200,7 @@ describe('LinearFeedComponent', () => {
       toggleTurnSelection: vi.fn(),
       toggleToc: vi.fn(),
       toggleTocFollowHud: vi.fn(),
+      toggleFocusMode: vi.fn(),
       toggleDigestExpanded: vi.fn(() => true),
       resolveSelectedEventIds: vi.fn(() => ['1']),
       inspectFlow: vi.fn(),
@@ -203,10 +212,13 @@ describe('LinearFeedComponent', () => {
 
     mockConnection = {
       submitPrompt: vi.fn(),
+      retryTurn: vi.fn(),
       loadHistoryPage: vi.fn(),
-      loadMoreDigests: vi.fn().mockResolvedValue([]),
+      loadPreviousDigests: vi.fn().mockResolvedValue([]),
       jumpToDigest: vi.fn().mockResolvedValue(true),
       fillTimelineGap: vi.fn().mockResolvedValue(undefined),
+      tombstoneTurns: vi.fn().mockResolvedValue(undefined),
+      detachTurns: vi.fn().mockResolvedValue(undefined),
       setTurnPin: vi.fn().mockResolvedValue(undefined),
       setDigestPin: vi.fn().mockResolvedValue(undefined),
       submitContextApproval: vi.fn(),
@@ -237,7 +249,7 @@ describe('LinearFeedComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('mounts Left Slide-Over DigestTocDrawer, triggers jumpToDigest, renders (...) gap blocks, and pins turns from ActionBar', async () => {
+  it('mounts Left Slide-Over DigestTocDrawer, triggers jumpToDigest, renders (...) gap blocks, and wires ActionBar pin/detach actions', async () => {
     mockFacade.isTocOpen.set(true);
     mockFacade.hudRelevantTocEntries.set([
       {
@@ -279,8 +291,10 @@ describe('LinearFeedComponent', () => {
     const tocEl = fixture.nativeElement.querySelector('llm-digest-toc-drawer') as HTMLElement;
     expect(tocEl.textContent).toContain('Hittite Archives');
 
-    const jumpBtn = Array.from(tocEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Jump to chat turns')
+    const jumpBtn = Array.from(tocEl.querySelectorAll('button')).find(
+      (b) =>
+        b.textContent?.includes('Show in timeline') ||
+        b.textContent?.includes('Jump to chat turns')
     ) as HTMLButtonElement;
     jumpBtn.click();
     expect(mockConnection.jumpToDigest).toHaveBeenCalledWith('d-hittites');
@@ -305,7 +319,55 @@ describe('LinearFeedComponent', () => {
       pinUI: true,
       pinContext: true,
     });
+
+    const detachBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Detach')
+    ) as HTMLButtonElement;
+    detachBtn.click();
+    expect(mockConnection.detachTurns).toHaveBeenCalledWith(['1']);
   });
+
+  it('nudges chat into available right-side margin, never closes on TOC clicks, and closes on viewport click only when overlapping', () => {
+    const vp = component.viewport();
+    if (!vp) {
+      throw new Error('Expected the viewport to be initialized');
+    }
+    const containerEl = vp.containerRef().nativeElement;
+    const wrapperEl = vp.contentWrapperRef().nativeElement;
+    const tocAsideEl = fixture.nativeElement.querySelector(
+      'llm-digest-toc-drawer aside'
+    ) as HTMLElement;
+
+    Object.defineProperty(containerEl, 'clientWidth', { value: 1400, configurable: true });
+    Object.defineProperty(wrapperEl, 'offsetWidth', { value: 760, configurable: true });
+    Object.defineProperty(tocAsideEl, 'offsetWidth', { value: 352, configurable: true });
+
+    mockFacade.isTocOpen.set(true);
+    fixture.detectChanges();
+    component.recomputeTocGeometry();
+    expect(component.tocNudgePx()).toBe(352);
+    expect(component.isTocOverlappingChat()).toBe(false);
+
+    // Clicking viewport when NOT overlapping keeps TOC open
+    const viewportHost = fixture.nativeElement.querySelector('llm-scroll-viewport') as HTMLElement;
+    viewportHost.click();
+    expect(mockFacade.isTocOpen()).toBe(true);
+
+    // Narrower viewport: 900px container, 760px text, 352px TOC -> 140px nudge, overlapping = true
+    component.tocNudgePx.set(0);
+    Object.defineProperty(containerEl, 'clientWidth', { value: 900, configurable: true });
+    component.recomputeTocGeometry();
+    expect(component.tocNudgePx()).toBe(140);
+    expect(component.isTocOverlappingChat()).toBe(true);
+
+    // Clicking inside the TOC drawer itself must NOT close the TOC
+    tocAsideEl.click();
+    expect(mockFacade.isTocOpen()).toBe(true);
+
+    // Clicking on the scroll viewport outside the TOC closes it when overlapping
+    viewportHost.click();
+    expect(mockFacade.isTocOpen()).toBe(false);
+    });
 
   it('renders ChatScaffoldPromptComponent when pendingScaffold is active and forwards submitScaffoldDecision', async () => {
     mockFacade.pendingScaffold.set({
@@ -587,7 +649,8 @@ describe('LinearFeedComponent', () => {
     ) as HTMLButtonElement[];
     const auditBtn = buttons.find((b) => b.textContent?.includes('Adversarial Audit'));
     expect(auditBtn).toBeTruthy();
-    auditBtn!.click();
+    if (!auditBtn) throw new Error('Expected to find Adversarial Audit button');
+    auditBtn.click();
 
     expect(mockConnection.submitEpicFinalResolution).toHaveBeenCalledWith('adversarial_audit');
   });

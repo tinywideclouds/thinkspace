@@ -63,6 +63,44 @@ type CandidateReviewSelection struct {
 	Reason         string `json:"reason,omitempty"`
 }
 
+// ModelFallbackAction identifies how a pre-chunk primary model failure should be handled.
+type ModelFallbackAction string
+
+const (
+	ModelFallbackRetryPrimary ModelFallbackAction = "retry_primary"
+	ModelFallbackUseFallback  ModelFallbackAction = "use_fallback"
+	ModelFallbackCancel       ModelFallbackAction = "cancel"
+)
+
+// ModelFallbackScope controls how long a user's fallback choice applies before prompting again.
+type ModelFallbackScope string
+
+const (
+	FallbackScopeUnspecified ModelFallbackScope = ""
+	FallbackScopeAsk         ModelFallbackScope = "ask"
+	FallbackScopeNextHour    ModelFallbackScope = "next_hour"
+	FallbackScopeToday       ModelFallbackScope = "today"
+	FallbackScopeAlways      ModelFallbackScope = "always"
+)
+
+// ModelFallbackRequest describes a pre-chunk primary model failure presented to the user or policy gate.
+type ModelFallbackRequest struct {
+	SpaceID       string `json:"space_id"`
+	ChatID        string `json:"chat_id,omitempty"`
+	Role          string `json:"role,omitempty"`
+	PrimaryModel  string `json:"primary_model"`
+	FallbackModel string `json:"fallback_model"`
+	Reason        string `json:"reason"`
+}
+
+// ModelFallbackDecision captures the resolved action (and optional lease scope) for a pre-chunk failure.
+type ModelFallbackDecision struct {
+	Action       ModelFallbackAction `json:"action"`
+	Scope        ModelFallbackScope  `json:"scope,omitempty"`
+	AutoResolved bool                `json:"auto_resolved,omitempty"`
+	LeaseSummary string              `json:"lease_summary,omitempty"`
+}
+
 // EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
 type EventSink interface {
 	OnTextChunk(chunk thinkspace.NodeChunk)
@@ -76,6 +114,12 @@ type Gatekeeper interface {
 	ReviewContext(turnContext TurnContext) ContextApprovalDecision
 	ChooseNextStep() (flows.FlowStrategy, bool)
 	ReviewCandidateRoster(prompt string, options []CandidateReviewOption) CandidateReviewSelection
+}
+
+// ModelFallbackGatekeeper is optionally implemented by transports (ChatBroker, PolicyGatekeeper)
+// to resolve pre-chunk primary LLM failures interactively or via time-bounded policy leases.
+type ModelFallbackGatekeeper interface {
+	ResolveModelFallback(req ModelFallbackRequest) ModelFallbackDecision
 }
 
 // StrategyGatekeeper is optionally implemented by transports (e.g. ChatBroker, ConnectionManager)

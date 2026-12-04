@@ -16,12 +16,20 @@ type ConfigHeader struct {
 	Driver string `yaml:"driver,omitempty"`
 }
 
-// IntentionSpec binds a semantic intention (such as "simple_chat", "architect", or "wave_review")
-// to a concrete model family, model name, and semantic thinking level.
-type IntentionSpec struct {
-	Family   string `yaml:"family"`
+// FallbackModelSpec configures an optional secondary model when the primary model fails pre-chunk (e.g. 503).
+type FallbackModelSpec struct {
+	Family   string `yaml:"family,omitempty"`
 	Name     string `yaml:"name"`
 	Thinking string `yaml:"thinking,omitempty"`
+}
+
+// IntentionSpec binds a semantic intention (such as "simple_chat", "architect", or "wave_review")
+// to a concrete model family, model name, semantic thinking level, and optional fallback model.
+type IntentionSpec struct {
+	Family   string             `yaml:"family"`
+	Name     string             `yaml:"name"`
+	Thinking string             `yaml:"thinking,omitempty"`
+	Fallback *FallbackModelSpec `yaml:"fallback,omitempty"`
 }
 
 // ModelsConfig maps semantic intentions in YAML templates to structured IntentionSpecs.
@@ -38,12 +46,15 @@ func (c ModelsConfig) Validate() error {
 		if strings.TrimSpace(spec.Family) == "" || strings.TrimSpace(spec.Name) == "" {
 			return fmt.Errorf("models config intention %q requires non-empty 'family' and 'name'", key)
 		}
+		if spec.Fallback != nil && strings.TrimSpace(spec.Fallback.Name) == "" {
+			return fmt.Errorf("models config intention %q fallback requires non-empty 'name'", key)
+		}
 	}
 	return nil
 }
 
 // ResolveSpec resolves a role's configured intention (or explicit model name) against ModelsConfig,
-// preserving any role-level family or thinking overrides.
+// preserving any role-level family, thinking, or fallback overrides.
 func (c ModelsConfig) ResolveSpec(intention, explicitModel, explicitFamily, explicitThinking string) thinkstate.ModelSpec {
 	lookupKey := strings.TrimSpace(intention)
 	if lookupKey == "" {
@@ -67,11 +78,28 @@ func (c ModelsConfig) ResolveSpec(intention, explicitModel, explicitFamily, expl
 			if strings.TrimSpace(intention) != "" && strings.TrimSpace(explicitModel) != "" && strings.TrimSpace(explicitModel) != lookupKey {
 				name = strings.TrimSpace(explicitModel)
 			}
+
+			var fbFamily, fbName, fbThinking string
+			if mapped.Fallback != nil && strings.TrimSpace(mapped.Fallback.Name) != "" {
+				fbName = strings.TrimSpace(mapped.Fallback.Name)
+				fbFamily = strings.TrimSpace(mapped.Fallback.Family)
+				if fbFamily == "" {
+					fbFamily = family
+				}
+				fbThinking = strings.TrimSpace(mapped.Fallback.Thinking)
+				if fbThinking == "" {
+					fbThinking = thinking
+				}
+			}
+
 			return thinkstate.ModelSpec{
-				Intention: lookupKey,
-				Family:    family,
-				Name:      name,
-				Thinking:  thinking,
+				Intention:        lookupKey,
+				Family:           family,
+				Name:             name,
+				Thinking:         thinking,
+				FallbackFamily:   fbFamily,
+				FallbackName:     fbName,
+				FallbackThinking: fbThinking,
 			}
 		}
 	}

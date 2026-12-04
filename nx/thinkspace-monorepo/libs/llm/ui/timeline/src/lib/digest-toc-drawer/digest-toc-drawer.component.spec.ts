@@ -64,7 +64,7 @@ describe('DigestTocDrawerComponent', () => {
     buttons.find((b) => b.textContent?.includes('Hittite Archives'))?.click();
     expect(headingSpy).toHaveBeenCalledWith('d-1');
 
-    buttons.find((b) => b.textContent?.includes('Jump to chat turns'))?.click();
+    buttons.find((b) => b.textContent?.includes('Show in timeline'))?.click();
     expect(jumpSpy).toHaveBeenCalledWith('d-1');
 
     buttons.find((b) => b.textContent?.trim() === '🧠')?.click();

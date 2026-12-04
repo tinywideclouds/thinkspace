@@ -64,3 +64,16 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 		},
 	}
 }
+
+func unmarshalRetryTurn(p *pb.RetryTurn) *InboundEvent {
+	return &InboundEvent{
+		Type: "retry_turn",
+		RetryTurn: &RetryTurn{
+			SpaceID:       strings.TrimSpace(p.SpaceId),
+			ChatID:        strings.TrimSpace(p.ChatId),
+			TargetEventID: strings.TrimSpace(p.TargetEventId),
+			RoleOverride:  strings.TrimSpace(p.RoleOverride),
+			TargetFlow:    strings.TrimSpace(p.TargetFlow),
+		},
+	}
+}

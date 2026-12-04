@@ -20,7 +20,7 @@
       (jumpToDigestRequested)="onJumpToDigest($event)"
       (tagClicked)="facade.toggleTagFilter($event)"
       (pinChanged)="onDigestPinChanged($event)"
-      (loadMoreDigests)="connection.loadMoreDigests()">
+      (loadPreviousDigests)="connection.loadPreviousDigests()">
     </llm-digest-toc-drawer>
   }
 
@@ -71,6 +71,7 @@
   <llm-scroll-viewport
     #viewport
     (pointerdown)="onViewportPointerDown()"
+    (click)="onViewportPointerDown()"
     [leftOffsetPx]="tocNudgePx()"
     [prefetchAnchor]="prefetchAnchorElement()"
     [isDebugMode]="facade.isDebugMode()"
@@ -121,6 +122,25 @@
           }
         </llm-turn-group>
       }
+    }
+
+    <!-- Ephemeral Live Service Status (Never Stored in GraphStore or Ledger) -->
+    @if (activeTurnStatus(); as statusText) {
+      <div
+        role="status"
+        aria-live="polite"
+        style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+        class="px-4 py-2.5 rounded-xl bg-white/85 border border-blue-200/80 shadow-2xs flex items-center gap-2.5 text-blue-700 font-mono animate-pulse select-none">
+        <span class="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+        <span class="truncate">{{ statusText }}</span>
+      </div>
+    }
+
+    @if (pendingModelFallback(); as fallbackReq) {
+      <llm-chat-fallback-prompt
+        [request]="fallbackReq"
+        (fallbackDecided)="connection.submitModelFallbackDecision($event)">
+      </llm-chat-fallback-prompt>
     }
 
     @if (facade.pendingScaffold(); as scaffoldReq) {

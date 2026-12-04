@@ -54,10 +54,19 @@ export interface BundleConfig {
   includeMapbookOnBoot: boolean;
 }
 
+export type LLMFallbackPolicy = '' | 'ask' | 'always' | 'lease' | 'disabled';
+
+export interface LLMFallbackConfig {
+  disabled?: boolean;
+  policy?: LLMFallbackPolicy;
+  until?: string;
+}
+
 export interface SpaceSettings {
   reviewPolicy: ReviewPolicyConfig;
   workerReviewPolicy: ReviewPolicyConfig;
   bundle?: BundleConfig;
+  llmFallback?: LLMFallbackConfig;
   allowGuidedEpic: boolean;
   allowAgenticEpic: boolean;
   guidedAutoContinueSeconds: number;

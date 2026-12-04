@@ -46,8 +46,8 @@ func TestSubFlowStep_CreatesScopedSubGraphAndEvictsOnExit(t *testing.T) {
 			&inlineExecutor{action: flows.ActionSpawnAgents, fn: func(ctx context.Context, execCtx *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
 				return flows.StepOutcome{Candidates: []flows.Candidate{{ID: "cand-unmerged", Passed: true}}}, nil
 			}},
-			&inlineExecutor{action: flows.ActionRequestStrategy, fn: func(ctx context.Context, execCtx *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
-				return flows.StepOutcome{Strategy: flows.StrategySkip}, nil
+			&inlineExecutor{action: flows.ActionManualReview, fn: func(ctx context.Context, execCtx *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+				return flows.StepOutcome{Resolved: true}, nil
 			}},
 		)
 	})
@@ -76,8 +76,8 @@ func TestSubFlowStep_CreatesScopedSubGraphAndEvictsOnExit(t *testing.T) {
 	if versioner.rejected["cand-unmerged"] != "Superseded by synthesis" {
 		t.Errorf("expected unresolved candidate to be finalized/rejected on SubFlowStep exit, got %+v", versioner.rejected)
 	}
-	if out.Strategy != flows.StrategySkip {
-		t.Errorf("expected child flow strategy to propagate to SubFlowStep outcome, got %v", out.Strategy)
+	if !out.Resolved {
+		t.Errorf("expected direct single-agent child flow resolution to propagate to SubFlowStep outcome")
 	}
 }
 

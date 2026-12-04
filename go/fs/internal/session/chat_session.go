@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"uuid"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -46,6 +48,7 @@ type ChatSession struct {
 	subGraphs          *SubGraphResolver
 	turnFactory        *TurnRunnerFactory
 	systemEngine       *SystemEngine
+	broadcaster        *topology.Broadcaster
 	reviewPolicy       gate.ContextReviewPolicy
 	workerReviewPolicy gate.ContextReviewPolicy
 }
@@ -93,6 +96,7 @@ func NewChatSession(
 		registry:           registry,
 		workspaceManager:   workspaceManager,
 		workspaceService:   workspaceService,
+		broadcaster:        topology.NewBroadcasterFromService(logger, workspaceService),
 		reviewPolicy:       gate.NewTokenThresholdPolicy(),
 		workerReviewPolicy: gate.NewTokenThresholdPolicy(),
 	}
@@ -387,38 +391,6 @@ func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (a
 	return trigger == thinkstate.ChallengeTriggerAutoBeforeReview, string(ret)
 }
 
-func parseSlashCommandOverride(promptText string, opts TurnOptions) (cleanPrompt string, effectiveOpts TurnOptions) {
-	effectiveOpts = opts
-	trimmed := strings.TrimSpace(promptText)
-	if effectiveOpts.FlowOverride == "" {
-		switch {
-		case trimmed == "/epic":
-			effectiveOpts.FlowOverride = "epic"
-			return "", effectiveOpts
-		case strings.HasPrefix(trimmed, "/epic "):
-			effectiveOpts.FlowOverride = "epic"
-			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/epic ")), effectiveOpts
-		case trimmed == "/guided":
-			effectiveOpts.FlowOverride = "guided_epic"
-			return "", effectiveOpts
-		case strings.HasPrefix(trimmed, "/guided "):
-			effectiveOpts.FlowOverride = "guided_epic"
-			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/guided ")), effectiveOpts
-		}
-	}
-	if effectiveOpts.RoleOverride == "" {
-		switch {
-		case strings.HasPrefix(trimmed, "/architect "):
-			effectiveOpts.RoleOverride = "manager"
-			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/architect ")), effectiveOpts
-		case strings.HasPrefix(trimmed, "/plan "):
-			effectiveOpts.RoleOverride = "manager"
-			return strings.TrimSpace(strings.TrimPrefix(trimmed, "/plan ")), effectiveOpts
-		}
-	}
-	return promptText, effectiveOpts
-}
-
 func composePromptWithAdditionalContext(base string, additional string) string {
 	extra := strings.TrimSpace(additional)
 	if extra == "" {
@@ -430,6 +402,99 @@ func composePromptWithAdditionalContext(base string, additional string) string {
 	return fmt.Sprintf("%s\n\nAdditional Context:\n%s", strings.TrimSpace(base), extra)
 }
 
+func summarizeDeliveryError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	if len(msg) > 280 {
+		return msg[:280] + "…"
+	}
+	return msg
+}
+
+func (s *ChatSession) setPromptDeliveryMetadata(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	promptID uuid.UUID,
+	status string,
+	errMsg string,
+	sink gate.EventSink,
+) {
+	if s.broadcaster == nil || address == nil || promptID == uuid.Nil() {
+		return
+	}
+	mut := thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  promptID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: map[string]string{
+			"delivery_status": status,
+			"delivery_error":  errMsg,
+		},
+	}
+	if err := s.broadcaster.MutateAndStream(ctx, address, mut, promptID, sink); err != nil && s.logger != nil {
+		s.logger.WarnContext(ctx, "failed updating prompt delivery metadata", "prompt_id", promptID, "error", err)
+	}
+}
+
+func (s *ChatSession) clearRecentFailedPrompts(ctx context.Context, address *thinkgraph.ChatAddress, sink gate.EventSink) {
+	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
+		return
+	}
+	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
+	checked := 0
+	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
+		checked++
+		if checked > 6 {
+			return false
+		}
+		if n.Type == thinkgraph.EventPrompt && n.Metadata["delivery_status"] == "failed" {
+			s.setPromptDeliveryMetadata(ctx, address, n.ID, "", "", sink)
+		}
+		return true
+	})
+}
+
+func (s *ChatSession) isPromptStillTail(ctx context.Context, address *thinkgraph.ChatAddress, catalystID uuid.UUID) bool {
+	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
+		return false
+	}
+	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
+	nodes, _, _, err := engine.GetTimelinePage(ctx, address, "", 1)
+	if err != nil || len(nodes) == 0 {
+		return false
+	}
+	return nodes[len(nodes)-1].ID == catalystID
+}
+
+func (s *ChatSession) recordUnansweredTurnFailure(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	catalystID uuid.UUID,
+	runErr error,
+	sink gate.EventSink,
+) {
+	errSummary := summarizeDeliveryError(runErr)
+
+	// 1. Append durable audit record to the isolated "system" subgraph so failures have full
+	// ledger visibility without polluting the main LLM working memory.
+	if sysAddr := s.GetSystemAddress(); sysAddr != nil && s.broadcaster != nil {
+		sysEv := thinkgraph.NewEvent(thinkgraph.EventSystem, fmt.Sprintf("Turn failed before response: %s", errSummary))
+		sysEv.Edges = map[string]string{"parent_id": catalystID.String()}
+		sysEv.Metadata["think_state"] = s.ActiveThinkState()
+		sysEv.Metadata["branch"] = address.SubGraph.Name
+		if appendErr := s.broadcaster.AppendAndStream(context.Background(), sysAddr, sysEv, nil); appendErr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "failed recording turn failure in system subgraph", "error", appendErr)
+		}
+	}
+
+	// 2. Stamp delivery_status="failed" on the unanswered EventPrompt and stream to connected UI.
+	s.setPromptDeliveryMetadata(context.Background(), address, catalystID, "failed", errSummary, sink)
+}
+
 func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	return s.RunTurnWithOptions(ctx, promptText, TurnOptions{}, sink, gatekeeper, emitter)
 }
@@ -439,6 +504,10 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	if err != nil {
 		return fmt.Errorf("resolving active address for turn: %w", err)
 	}
+
+	// If the user sends a follow-on message after a failed unanswered prompt, clear the failed badge
+	// on the previous prompt so both prompts collapse cleanly into the new turn's user trajectory.
+	s.clearRecentFailedPrompts(ctx, address, sink)
 
 	initialReg := s.resolveEffectiveRegistry(address)
 	var slashReg *flows.SlashRegistry
@@ -474,6 +543,73 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 		sink.StreamGraphEvent(address, timeline[0])
 	}
 	catalystID := timeline[0].ID
+
+	return s.executeTurnOnCatalyst(ctx, address, catalystID, cleanPrompt, persistedPrompt, effectiveOpts, sink, gatekeeper, emitter)
+}
+
+// RetryTurn re-executes an existing unanswered EventPrompt node in-place without appending a
+// duplicate prompt to the ledger (works both after a live 503 failure and after a server restart).
+func (s *ChatSession) RetryTurn(
+	ctx context.Context,
+	catalystID uuid.UUID,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	address, err := s.subGraphs.ResolveBranch(s.ActiveBranch())
+	if err != nil {
+		return fmt.Errorf("resolving active address for retry: %w", err)
+	}
+	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil {
+		return fmt.Errorf("graph repository unavailable for retry")
+	}
+
+	nodes, err := s.workspaceManager.GraphRepository().GetNodes(ctx, address, []string{catalystID.String()})
+	if err != nil {
+		return fmt.Errorf("loading target prompt %s for retry: %w", catalystID, err)
+	}
+	if len(nodes) == 0 {
+		return fmt.Errorf("target prompt %s not found on active graph", catalystID)
+	}
+	targetNode := nodes[0]
+	if targetNode.Type != thinkgraph.EventPrompt {
+		return fmt.Errorf("cannot retry non-prompt event %s (type=%s)", catalystID, targetNode.Type)
+	}
+
+	// Clear any previous delivery_status="failed" badge immediately when retry starts
+	if targetNode.Metadata["delivery_status"] != "" || targetNode.Metadata["delivery_error"] != "" {
+		s.setPromptDeliveryMetadata(ctx, address, catalystID, "", "", sink)
+	}
+
+	initialReg := s.resolveEffectiveRegistry(address)
+	var slashReg *flows.SlashRegistry
+	if initialReg != nil {
+		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
+	}
+
+	cleanPrompt, effectiveOpts := applySlashCommandFromRegistry(slashReg, targetNode.Content, opts)
+	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
+
+	return s.executeTurnOnCatalyst(ctx, address, catalystID, cleanPrompt, targetNode.Content, effectiveOpts, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) executeTurnOnCatalyst(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	catalystID uuid.UUID,
+	cleanPrompt string,
+	persistedPrompt string,
+	effectiveOpts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, sErr := s.workspaceManager.GetSpaceSettings(s.SpaceID); sErr == nil && settings.LLMFallback.Disabled {
+			ctx = turn.WithFallbackDisabled(ctx, true)
+		}
+	}
 
 	effectiveGatekeeper := s.WrapPolicyGatekeeper(gatekeeper)
 	turnID := uuid.NewV7()
@@ -519,6 +655,9 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 			ChallengeRetention:        challengeRetention,
 		})
 		if runErr != nil {
+			if s.isPromptStillTail(context.Background(), address, catalystID) {
+				s.recordUnansweredTurnFailure(ctx, address, catalystID, runErr, sink)
+			}
 			return runErr
 		}
 

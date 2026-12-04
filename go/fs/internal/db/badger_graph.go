@@ -53,6 +53,24 @@ func syncStateKey(c *thinkgraph.ChatAddress) []byte {
 	return fmt.Appendf(nil, "%s:%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID, dirName)
 }
 
+func timelineIndexKey(c *thinkgraph.ChatAddress, node thinkgraph.Node) []byte {
+	graphIDStr := node.GraphID.String()
+	if node.GraphID.IsZero() {
+		graphIDStr = "c:legacy"
+	}
+	return fmt.Appendf(nil, "%s:%s:%s:%s:%019d:%s", nsTimeline, c.ProjectID, c.ChatID, graphIDStr, node.Timestamp.UnixNano(), node.ID.String())
+}
+
+func deleteLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags []string) error {
+	for _, tag := range tags {
+		lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, id)
+		if err := txn.Delete(lensKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+			return fmt.Errorf("deleting lens index %s: %w", string(lensKey), err)
+		}
+	}
+	return nil
+}
+
 func scanPrefix[T tombstonable](ctx context.Context, txn *badger.Txn, prefix []byte, filter func(T) bool) ([]T, error) {
 	var results []T
 	it := txn.NewIterator(badger.DefaultIteratorOptions)
@@ -87,13 +105,7 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 	}
 
 	nodeKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsEvent, c.ProjectID, c.ChatID, node.ID.String())
-
-	graphIDStr := node.GraphID.String()
-	if node.GraphID.IsZero() {
-		graphIDStr = "c:legacy"
-	}
-
-	timelineKey := fmt.Appendf(nil, "%s:%s:%s:%s:%019d:%s", nsTimeline, c.ProjectID, c.ChatID, graphIDStr, node.Timestamp.UnixNano(), node.ID.String())
+	timelineKey := timelineIndexKey(c, node)
 
 	nodeData, err := json.Marshal(node)
 	if err != nil {
@@ -114,13 +126,15 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
 		}
-		if err := txn.Set(timelineKey, nil); err != nil {
-			return err
-		}
-		for _, tag := range node.Tags {
-			lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
-			if err := txn.Set(lensKey, nil); err != nil {
+		if !node.Detached {
+			if err := txn.Set(timelineKey, nil); err != nil {
 				return err
+			}
+			for _, tag := range node.Tags {
+				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
+				if err := txn.Set(lensKey, nil); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -171,10 +185,12 @@ func (g *BadgerGraph) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress,
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
 		}
-		for _, tag := range digest.Tags {
-			lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, digest.ID.String())
-			if err := txn.Set(lensKey, nil); err != nil {
-				return err
+		if !digest.Detached {
+			for _, tag := range digest.Tags {
+				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, digest.ID.String())
+				if err := txn.Set(lensKey, nil); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -198,10 +214,12 @@ func (g *BadgerGraph) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAd
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
 		}
-		for _, tag := range spaceCtx.Tags {
-			lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, spaceCtx.ID.String())
-			if err := txn.Set(lensKey, nil); err != nil {
-				return err
+		if !spaceCtx.Detached {
+			for _, tag := range spaceCtx.Tags {
+				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, spaceCtx.ID.String())
+				if err := txn.Set(lensKey, nil); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -228,8 +246,25 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 				switch m := mutation.(type) {
 				case thinkgraph.TombstoneMutation:
 					node.Tombstoned = true
+				case thinkgraph.DetachMutation:
+					node.Detached = true
+					if m.Reason != "" {
+						if node.Metadata == nil {
+							node.Metadata = make(map[string]string)
+						}
+						node.Metadata["detach_reason"] = m.Reason
+					}
+					tlKey := timelineIndexKey(c, node)
+					if delErr := txn.Delete(tlKey); delErr != nil && !errors.Is(delErr, badger.ErrKeyNotFound) {
+						return fmt.Errorf("deleting timeline index %s: %w", string(tlKey), delErr)
+					}
+					if delErr := deleteLensKeys(txn, c, node.ID.String(), node.Tags); delErr != nil {
+						return delErr
+					}
 				case thinkgraph.RestoreMutation:
-					node.Tombstoned = false
+					if !node.Detached {
+						node.Tombstoned = false
+					}
 				case thinkgraph.ContentMutation:
 					node.Content = m.Content
 				case thinkgraph.StateMutation:
@@ -245,17 +280,16 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 						node.Metadata[k] = v
 					}
 				case thinkgraph.TagsMutation:
-					for _, oldTag := range node.Tags {
-						oldLensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, oldTag, node.ID.String())
-						if delErr := txn.Delete(oldLensKey); delErr != nil && !errors.Is(delErr, badger.ErrKeyNotFound) {
-							return fmt.Errorf("deleting stale lens index %s: %w", string(oldLensKey), delErr)
-						}
+					if delErr := deleteLensKeys(txn, c, node.ID.String(), node.Tags); delErr != nil {
+						return delErr
 					}
 					node.Tags = append([]string(nil), m.Tags...)
-					for _, tag := range node.Tags {
-						lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
-						if setErr := txn.Set(lensKey, nil); setErr != nil {
-							return fmt.Errorf("setting lens index %s: %w", string(lensKey), setErr)
+					if !node.Detached {
+						for _, tag := range node.Tags {
+							lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
+							if setErr := txn.Set(lensKey, nil); setErr != nil {
+								return fmt.Errorf("setting lens index %s: %w", string(lensKey), setErr)
+							}
 						}
 					}
 				}
@@ -283,8 +317,15 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 				switch m := mutation.(type) {
 				case thinkgraph.TombstoneMutation:
 					d.Tombstoned = true
+				case thinkgraph.DetachMutation:
+					d.Detached = true
+					if delErr := deleteLensKeys(txn, c, d.ID.String(), d.Tags); delErr != nil {
+						return delErr
+					}
 				case thinkgraph.RestoreMutation:
-					d.Tombstoned = false
+					if !d.Detached {
+						d.Tombstoned = false
+					}
 				case thinkgraph.ContentMutation:
 					d.Summary = m.Content
 				}
@@ -312,8 +353,15 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 				switch m := mutation.(type) {
 				case thinkgraph.TombstoneMutation:
 					sc.Tombstoned = true
+				case thinkgraph.DetachMutation:
+					sc.Detached = true
+					if delErr := deleteLensKeys(txn, c, sc.ID.String(), sc.Tags); delErr != nil {
+						return delErr
+					}
 				case thinkgraph.RestoreMutation:
-					sc.Tombstoned = false
+					if !sc.Detached {
+						sc.Tombstoned = false
+					}
 				case thinkgraph.ContentMutation:
 					sc.Content = m.Content
 				}
@@ -397,7 +445,7 @@ func (g *BadgerGraph) GetSubGraphTimeline(ctx context.Context, c *thinkgraph.Cha
 				if unmarshalErr := json.Unmarshal(val, &node); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling timeline node %s: %w", eventID, unmarshalErr)
 				}
-				if !node.Tombstoned {
+				if !node.IsHidden() {
 					nodes = append(nodes, node)
 				}
 				return nil
@@ -484,7 +532,7 @@ func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph
 				if unmarshalErr := json.Unmarshal(val, &node); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling timeline page node %s: %w", eventID, unmarshalErr)
 				}
-				if !node.Tombstoned {
+				if !node.IsHidden() {
 					nodes = append(nodes, node)
 					count++
 				}
@@ -499,7 +547,6 @@ func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph
 		return nil, "", false, err
 	}
 
-	// Reverse into chronological order in-place (O(N) vs O(N^2) head-prepending)
 	for i, j := 0, len(nodes)-1; i < j; i, j = i+1, j-1 {
 		nodes[i], nodes[j] = nodes[j], nodes[i]
 	}
@@ -570,7 +617,7 @@ func (g *BadgerGraph) WalkSubGraphReverse(ctx context.Context, c *thinkgraph.Cha
 				return fmt.Errorf("unmarshaling walked node %s: %w", eventID, valErr)
 			}
 
-			if !node.Tombstoned {
+			if !node.IsHidden() {
 				if !fn(node) {
 					break
 				}
@@ -609,7 +656,7 @@ func (g *BadgerGraph) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress, 
 					if unmarshalErr := json.Unmarshal(val, &node); unmarshalErr != nil {
 						return fmt.Errorf("unmarshaling lens node %s: %w", eventID, unmarshalErr)
 					}
-					if !node.Tombstoned {
+					if !node.IsHidden() {
 						result.Nodes = append(result.Nodes, node)
 					}
 					return nil
@@ -628,7 +675,7 @@ func (g *BadgerGraph) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress, 
 					if unmarshalErr := json.Unmarshal(val, &d); unmarshalErr != nil {
 						return fmt.Errorf("unmarshaling lens digest %s: %w", eventID, unmarshalErr)
 					}
-					if !d.Tombstoned {
+					if !d.IsTombstoned() {
 						result.Digests = append(result.Digests, d)
 					}
 					return nil
@@ -647,7 +694,7 @@ func (g *BadgerGraph) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress, 
 					if unmarshalErr := json.Unmarshal(val, &sc); unmarshalErr != nil {
 						return fmt.Errorf("unmarshaling lens space context %s: %w", eventID, unmarshalErr)
 					}
-					if !sc.Tombstoned {
+					if !sc.IsTombstoned() {
 						result.SpaceContexts = append(result.SpaceContexts, sc)
 					}
 					return nil
@@ -734,7 +781,7 @@ func (g *BadgerGraph) GetNodes(ctx context.Context, c *thinkgraph.ChatAddress, i
 				if unmarshalErr := json.Unmarshal(val, &node); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling node %s: %w", id, unmarshalErr)
 				}
-				if !node.Tombstoned {
+				if !node.IsHidden() {
 					nodes = append(nodes, node)
 				}
 				return nil

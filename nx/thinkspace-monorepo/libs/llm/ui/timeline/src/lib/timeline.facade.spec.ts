@@ -282,4 +282,23 @@ describe('TimelineFacade', () => {
     expect(facade.fontScale()).toBe(DEFAULT_TIMELINE_FONT_SCALE);
     expect(globalThis.localStorage?.getItem(TIMELINE_FONT_SCALE_STORAGE_KEY)).toBe('100');
   });
+
+  it('detects an unanswered tail user prompt after chat reload and clears once answered', () => {
+    const timestamp = Temporal.Now.instant();
+    mockTimeline.coreChat.set([
+      { id: 'p-1', type: 'prompt', content: 'Earlier question', timestamp } as ChatItem,
+      { id: 'm-1', type: 'model', content: 'Earlier answer', timestamp } as ChatItem,
+      { id: 'p-tail', type: 'prompt', content: 'Output Song of Release tales', timestamp } as ChatItem,
+    ]);
+
+    expect(facade.unansweredTailPromptId()).toBe('p-tail');
+    expect(facade.isPromptUnanswered('p-tail')).toBe(true);
+    expect(facade.isPromptUnanswered('p-1')).toBe(false);
+
+    mockTimeline.coreChat.update((items) => [
+      ...items,
+      { id: 'm-tail', type: 'model', content: 'Here are the tales...', timestamp } as ChatItem,
+    ]);
+    expect(facade.unansweredTailPromptId()).toBeNull();
+  });
 });

@@ -29,13 +29,20 @@ type BundleSettings struct {
 	IncludeMapbookOnBoot   bool `json:"include_mapbook_on_boot"`
 }
 
+// LLMFallbackSettings stores persisted model fallback preferences and active lease bounds.
+type LLMFallbackSettings struct {
+	Disabled bool   `json:"disabled,omitempty"`
+	Policy   string `json:"policy,omitempty"`
+	Until    string `json:"until,omitempty"`
+}
+
 // SpaceSettings stores user workflow and UI preferences for a physical ThinkSpace.
-// Empty ChallengeTrigger / ChallengeRetention / ImagePolicy values are omitted on purely local spaces
-// and inherit safe defaults when needed.
+// Empty optional structs/strings are omitted on disk and inherit safe defaults when needed.
 type SpaceSettings struct {
 	ReviewPolicy              ReviewPolicySettings `json:"review_policy"`
 	WorkerReviewPolicy        ReviewPolicySettings `json:"worker_review_policy"`
 	Bundle                    BundleSettings       `json:"bundle,omitempty"`
+	LLMFallback               LLMFallbackSettings  `json:"llm_fallback,omitempty"`
 	AllowGuidedEpic           bool                 `json:"allow_guided_epic"`
 	AllowAgenticEpic          bool                 `json:"allow_agentic_epic"`
 	GuidedAutoContinueSeconds int                  `json:"guided_auto_continue_seconds"`

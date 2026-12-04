@@ -25,23 +25,24 @@ type activePhaseLease struct {
 	expiredCh chan struct{}
 }
 
-// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper
-// for a chat session, decoupling active turn execution and human-in-the-loop checkpoints from transient
-// WebSocket connection lifetimes.
+// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.ModelFallbackGatekeeper,
+// gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper for a chat session, decoupling active
+// turn execution and human-in-the-loop checkpoints from transient WebSocket connection lifetimes.
 type ChatBroker struct {
-	ctx            context.Context
-	logger         *slog.Logger
-	mu             sync.Mutex
-	activeConn     *ConnectionManager
-	pendingPrompt  []byte
-	activeTurn     bool
-	phaseLease     *activePhaseLease
-	strategyChan   chan strategySelection
-	reviewChan     chan gate.CandidateReviewSelection
-	approveChan    chan gate.ContextApprovalDecision
-	scaffoldChan   chan bool
-	phaseGateChan  chan flows.PhaseGateDecision
-	planReviewChan chan facade.PlanReviewDecision
+	ctx               context.Context
+	logger            *slog.Logger
+	mu                sync.Mutex
+	activeConn        *ConnectionManager
+	pendingPrompt     []byte
+	activeTurn        bool
+	phaseLease        *activePhaseLease
+	strategyChan      chan strategySelection
+	reviewChan        chan gate.CandidateReviewSelection
+	approveChan       chan gate.ContextApprovalDecision
+	scaffoldChan      chan bool
+	phaseGateChan     chan flows.PhaseGateDecision
+	planReviewChan    chan facade.PlanReviewDecision
+	modelFallbackChan chan gate.ModelFallbackDecision
 }
 
 func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
@@ -52,14 +53,15 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		logger = slog.Default()
 	}
 	return &ChatBroker{
-		ctx:            ctx,
-		logger:         logger,
-		strategyChan:   make(chan strategySelection, 1),
-		reviewChan:     make(chan gate.CandidateReviewSelection, 1),
-		approveChan:    make(chan gate.ContextApprovalDecision, 1),
-		scaffoldChan:   make(chan bool, 1),
-		phaseGateChan:  make(chan flows.PhaseGateDecision, 1),
-		planReviewChan: make(chan facade.PlanReviewDecision, 1),
+		ctx:               ctx,
+		logger:            logger,
+		strategyChan:      make(chan strategySelection, 1),
+		reviewChan:        make(chan gate.CandidateReviewSelection, 1),
+		approveChan:       make(chan gate.ContextApprovalDecision, 1),
+		scaffoldChan:      make(chan bool, 1),
+		phaseGateChan:     make(chan flows.PhaseGateDecision, 1),
+		planReviewChan:    make(chan facade.PlanReviewDecision, 1),
+		modelFallbackChan: make(chan gate.ModelFallbackDecision, 1),
 	}
 }
 
@@ -266,6 +268,39 @@ func (b *ChatBroker) ReviewContext(ctxData gate.TurnContext) gate.ContextApprova
 		return decision
 	case <-b.ctx.Done():
 		return gate.ContextApprovalDecision{Approved: false}
+	}
+}
+
+func (b *ChatBroker) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	data, err := facade.MarshalRequestModelFallback(req)
+	if err != nil {
+		b.logger.ErrorContext(b.ctx, "failed marshaling request model fallback", "error", err)
+		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+	}
+	select {
+	case <-b.modelFallbackChan:
+	default:
+	}
+	b.setPendingAndSend(data)
+	defer b.clearPending()
+
+	select {
+	case decision := <-b.modelFallbackChan:
+		return decision
+	case <-b.ctx.Done():
+		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+	}
+}
+
+func (b *ChatBroker) PushModelFallbackDecision(decision gate.ModelFallbackDecision) {
+	if b == nil {
+		return
+	}
+	select {
+	case b.modelFallbackChan <- decision:
+	case <-b.ctx.Done():
+	default:
+		b.logger.WarnContext(b.ctx, "dropped unsolicited model fallback decision")
 	}
 }
 

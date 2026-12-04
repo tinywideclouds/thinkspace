@@ -4,6 +4,7 @@ import {
   DelegationStrategy as ProtoDelegationStrategy,
   PhaseGateAction as ProtoPhaseGateAction,
   PreviewContext as ProtoPreviewContext,
+  RequestModelFallback,
   RequestPhaseGate,
   RequestPlanReview,
   RequestReview,
@@ -21,6 +22,9 @@ import {
   CandidateReviewRequest,
   ContextStage,
   DelegationStrategy,
+  ModelFallbackAction,
+  ModelFallbackRequest,
+  ModelFallbackScope,
   PhaseGateAction,
   PhaseGateState,
   PlanReviewRequest,
@@ -121,6 +125,17 @@ export function mapRequestPlanReview(val: RequestPlanReview): PlanReviewRequest 
   };
 }
 
+export function mapRequestModelFallback(val: RequestModelFallback): ModelFallbackRequest {
+  return {
+    spaceId: val.spaceId || '',
+    chatId: val.chatId || '',
+    role: val.role || '',
+    primaryModel: val.primaryModel || '',
+    fallbackModel: val.fallbackModel || '',
+    reason: val.reason || '',
+  };
+}
+
 export function buildApproveContextEvent(
   approved: boolean,
   retainedFilePaths: string[] = [],
@@ -212,6 +227,21 @@ export function buildPlanReviewDecisionEvent(
         approved,
         tunedPlan: mapEpicPlanToProto(tunedPlan),
         reason,
+      },
+    },
+  });
+}
+
+export function buildModelFallbackDecisionEvent(
+  action: ModelFallbackAction,
+  scope: ModelFallbackScope | '' = ''
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'modelFallbackDecision',
+      value: {
+        action,
+        scope,
       },
     },
   });

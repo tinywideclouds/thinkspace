@@ -17,6 +17,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 	switch payload := pbEvent.Payload.(type) {
 	case *pb.WSEvent_SubmitPrompt:
 		return unmarshalSubmitPrompt(payload.SubmitPrompt), nil
+	case *pb.WSEvent_RetryTurn:
+		return unmarshalRetryTurn(payload.RetryTurn), nil
 	case *pb.WSEvent_SelectStrategy:
 		return unmarshalSelectStrategy(payload.SelectStrategy), nil
 	case *pb.WSEvent_ReviewDecision:
@@ -31,6 +33,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalPausePhaseGate(payload.PausePhaseGate), nil
 	case *pb.WSEvent_PlanReviewDecision:
 		return unmarshalPlanReviewDecision(payload.PlanReviewDecision), nil
+	case *pb.WSEvent_ModelFallbackDecision:
+		return unmarshalModelFallbackDecision(payload.ModelFallbackDecision), nil
 	case *pb.WSEvent_LoadHistory:
 		return unmarshalLoadHistory(payload.LoadHistory), nil
 	case *pb.WSEvent_LoadSubGraph:

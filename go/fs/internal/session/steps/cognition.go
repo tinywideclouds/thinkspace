@@ -407,15 +407,16 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 
 		if role == "chat" {
-			// Chat never receives scaffold_thinkstate or propose_* tools so casual conversation
-			// cannot trigger filesystem scaffolding or Docker image pulls.
 			toolRegistry.Register(tools.NewEscalateToArchitectTool())
 		} else {
 			if len(scaffoldStates) > 0 {
 				toolRegistry.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, provisionSpecs))
 			}
-			if tsCfg.Roles.Manager.Tools.ProposeChange.Description != "" {
-				toolRegistry.Register(tools.NewProposeChangeToolWithStates(validStates))
+			pcCfg := tsCfg.Roles.Manager.Tools.ProposeChange
+			if pcCfg.Description != "" {
+				toolRegistry.Register(
+					tools.NewProposeChangeToolWithStates(validStates).WithMaxAgents(pcCfg.MaxAgents),
+				)
 			}
 			if allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
 				toolRegistry.Register(tools.NewProposeGuidedEpicTool())

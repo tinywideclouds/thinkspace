@@ -47,6 +47,11 @@ type TaskCarrier interface {
 	SubAgentTasks() []SubAgentTask
 }
 
+// ExecutionModeCarrier is optionally implemented by yielded tool signals carrying an ExecutionMode.
+type ExecutionModeCarrier interface {
+	TargetExecutionMode() ExecutionMode
+}
+
 func (r StepResult) YieldedTasks() []SubAgentTask {
 	if carrier, ok := r.YieldedData.(TaskCarrier); ok {
 		return carrier.SubAgentTasks()
@@ -59,6 +64,13 @@ func (r StepResult) YieldedFlowName() string {
 		return strings.TrimSpace(carrier.TargetFlowName())
 	}
 	return ""
+}
+
+func (r StepResult) YieldedExecutionMode() ExecutionMode {
+	if carrier, ok := r.YieldedData.(ExecutionModeCarrier); ok {
+		return carrier.TargetExecutionMode()
+	}
+	return ExecutionModeDefault
 }
 
 // EscalationBriefExtractor formats a grounding digest for the Lead Architect ("manager")
@@ -186,6 +198,7 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 				SubGraphPrefix: subGraphPrefixForFlow(override, targetFlow),
 				SubFlowState: &FlowState{
 					Prompt:                    state.Prompt,
+					ExecutionMode:             state.ExecutionMode,
 					InitialTasks:              append([]SubAgentTask(nil), state.InitialTasks...),
 					AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,
 					ChallengeRetention:        state.ChallengeRetention,
@@ -284,6 +297,7 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 		if !state.CompletedSteps["delegate"] {
 			subState := FlowState{
 				Prompt:                    state.Prompt,
+				ExecutionMode:             mgrStep.YieldedExecutionMode(),
 				InitialTasks:              mgrStep.YieldedTasks(),
 				AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,
 				ChallengeRetention:        state.ChallengeRetention,

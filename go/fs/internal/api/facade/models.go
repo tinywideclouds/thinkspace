@@ -2,6 +2,7 @@ package facade
 
 import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -38,20 +39,22 @@ type PhaseGateState struct {
 }
 
 type InboundEvent struct {
-	Type               string
-	SubmitPrompt       *SubmitPrompt
-	SelectStrategy     *SelectStrategy
-	ReviewDecision     *ReviewDecision
-	ApproveContext     *ApproveContext
-	ScaffoldDecision   *ScaffoldDecision
-	PhaseGateDecision  *PhaseGateDecision
-	PausePhaseGate     *PausePhaseGate
-	PlanReviewDecision *PlanReviewDecision
-	LoadHistory        *LoadHistory
-	LoadSubGraph       *LoadSubGraph
-	ForkChat           *ForkChat
-	InlineEdit         *InlineEdit
-	SwitchBranch       *SwitchBranch
+	Type                  string
+	SubmitPrompt          *SubmitPrompt
+	RetryTurn             *RetryTurn
+	SelectStrategy        *SelectStrategy
+	ReviewDecision        *ReviewDecision
+	ApproveContext        *ApproveContext
+	ScaffoldDecision      *ScaffoldDecision
+	PhaseGateDecision     *PhaseGateDecision
+	PausePhaseGate        *PausePhaseGate
+	PlanReviewDecision    *PlanReviewDecision
+	ModelFallbackDecision *ModelFallbackDecision
+	LoadHistory           *LoadHistory
+	LoadSubGraph          *LoadSubGraph
+	ForkChat              *ForkChat
+	InlineEdit            *InlineEdit
+	SwitchBranch          *SwitchBranch
 }
 
 type SubmitPrompt struct {
@@ -69,6 +72,14 @@ func (s SubmitPrompt) EffectiveTargetFlow() string {
 		return trimmed
 	}
 	return s.FlowOverride.TargetFlowName()
+}
+
+type RetryTurn struct {
+	SpaceID       string
+	ChatID        string
+	TargetEventID string
+	RoleOverride  string
+	TargetFlow    string
 }
 
 type SelectStrategy struct {
@@ -107,6 +118,11 @@ type PlanReviewDecision struct {
 	Approved  bool
 	TunedPlan *flows.EpicGraphPlan
 	Reason    string
+}
+
+type ModelFallbackDecision struct {
+	Action gate.ModelFallbackAction
+	Scope  gate.ModelFallbackScope
 }
 
 type LoadHistory struct {

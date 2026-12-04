@@ -52,10 +52,12 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleCreateContext)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/lenses/{tag}", api.handleGetLenses)
 
-	mux.HandleFunc("DELETE /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleTombstoneEvent)
-	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/restore", api.handleRestoreEvent)
 	mux.HandleFunc("PUT /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleUpdateEvent)
 	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/events/{id}/pin", api.handlePinEvent)
+
+	mux.HandleFunc("DELETE /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleTombstoneEvent)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/detach", api.handleDetachEvent)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/restore", api.handleRestoreEvent)
 }
 
 func (api *ManagementAPI) handleGetConfig(w http.ResponseWriter, r *http.Request) {
@@ -710,6 +712,53 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 			Timestamp: time.Now().UTC(),
 		},
 		Content: payload.Content,
+	}
+
+	if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	chatID := r.PathValue("chat_id")
+	targetIDStr := r.PathValue("id")
+
+	if spaceID == "" || chatID == "" {
+		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+		return
+	}
+
+	targetID, err := uuid.Parse(targetIDStr)
+	if err != nil {
+		http.Error(w, "Invalid target ID", http.StatusBadRequest)
+		return
+	}
+
+	var payload struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+	}
+
+	svc := api.manager.GetService(spaceID)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+
+	mut := thinkgraph.DetachMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  targetID,
+			Type:      thinkgraph.MutationDetach,
+			Timestamp: time.Now().UTC(),
+		},
+		Reason: strings.TrimSpace(payload.Reason),
 	}
 
 	if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {

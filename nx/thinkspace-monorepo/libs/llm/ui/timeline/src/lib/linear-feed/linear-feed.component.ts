@@ -11,7 +11,11 @@ import {
   effect,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { EpicFinalAction, EpicFinalResolutionPrompt } from '@org/llm-core-facade';
+import {
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
+  ModelFallbackRequest,
+} from '@org/llm-core-facade';
 import { ChatConnectionService, TimelineGapItem } from '@org/llm-state-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
 import { TimelineFacade, Turn, VisibleTimelineBlock } from '../timeline.facade';
@@ -26,6 +30,7 @@ import {
   DigestTocDrawerComponent,
 } from '../digest-toc-drawer/digest-toc-drawer.component';
 import {
+  ChatFallbackPromptComponent,
   ChatStrategyPromptComponent,
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,
@@ -55,6 +60,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     ActionBarComponent,
     TimelineGapBlockComponent,
     DigestTocDrawerComponent,
+    ChatFallbackPromptComponent,
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
     ChatScaffoldPromptComponent,
@@ -208,6 +214,14 @@ export class LinearFeedComponent {
     });
   }
 
+  public activeTurnStatus(): string | null {
+    return this.facade.activeTurnStatus?.() ?? null;
+  }
+
+  public pendingModelFallback(): ModelFallbackRequest | null {
+    return this.facade.pendingModelFallback?.() ?? null;
+  }
+
   public recomputeTocGeometry(): void {
     const isTocVisible = this.facade.isTocOpen() && !this.facade.isFocusMode();
     if (!isTocVisible) {
@@ -239,10 +253,6 @@ export class LinearFeedComponent {
     this.isTocOverlappingChat.set(drawerWidth > freeHorizontalSpace + 4);
   }
 
-  /**
-   * Bound directly on <llm-scroll-viewport> so clicks inside <llm-digest-toc-drawer>
-   * never reach it; dismisses the TOC only when the drawer overlaps the chat column.
-   */
   public onViewportPointerDown(): void {
     if (this.facade.isTocOpen() && this.isTocOverlappingChat()) {
       this.facade.isTocOpen.set(false);
@@ -340,10 +350,18 @@ export class LinearFeedComponent {
 
   public handleBulkAction(action: TimelineBulkAction): void {
     const eventIds = this.facade.resolveSelectedEventIds?.() ?? [];
-    if (action === 'pin_ui' && eventIds.length > 0) {
-      void this.connection.setTurnPin?.(eventIds, { pinUI: true });
-    } else if (action === 'pin_context' && eventIds.length > 0) {
-      void this.connection.setTurnPin?.(eventIds, { pinUI: true, pinContext: true });
+    if (eventIds.length > 0) {
+      if (action === 'pin_ui') {
+        void this.connection.setTurnPin?.(eventIds, { pinUI: true });
+      } else if (action === 'pin_context') {
+        void this.connection.setTurnPin?.(eventIds, { pinUI: true, pinContext: true });
+      } else if (action === 'tombstone') {
+        void this.connection.tombstoneTurns?.(eventIds);
+      } else if (action === 'detach') {
+        void this.connection.detachTurns?.(eventIds);
+      } else if (action === 'fork') {
+        this.connection.forkChat?.(eventIds[eventIds.length - 1]);
+      }
     }
     this.facade.toggleEditMode();
   }

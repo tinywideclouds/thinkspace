@@ -19,6 +19,31 @@ const (
 	StrategyChallenge FlowStrategy = "challenge"
 )
 
+// ExecutionMode distinguishes single-worker direct work, disjoint parallel collaborative assembly
+// (mini-epic without LLM synthesis), and multi-branch competitive exploration.
+type ExecutionMode string
+
+const (
+	ExecutionModeDefault       ExecutionMode = ""
+	ExecutionModeDirect        ExecutionMode = "direct"
+	ExecutionModeCollaborative ExecutionMode = "collaborative"
+	ExecutionModeCompetitive   ExecutionMode = "competitive"
+)
+
+// NormalizeExecutionMode normalizes raw execution mode strings into a canonical ExecutionMode.
+func NormalizeExecutionMode(raw string) ExecutionMode {
+	switch ExecutionMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case ExecutionModeDirect, "single":
+		return ExecutionModeDirect
+	case ExecutionModeCollaborative, "collaborate", "parallel", "mini_epic", "disjoint":
+		return ExecutionModeCollaborative
+	case ExecutionModeCompetitive, "compete", "fanout":
+		return ExecutionModeCompetitive
+	default:
+		return ExecutionModeDefault
+	}
+}
+
 // ChallengeVerdict classifies whether a failing adversarial test exposed a real defect or spec ambiguity.
 type ChallengeVerdict string
 
@@ -248,13 +273,14 @@ type GateSpec struct {
 	Phase          *PhaseGateRequest
 }
 
-// ResolutionSpec configures how candidate branches are accepted or rejected.
+// ResolutionSpec configures how candidate branches are assembled, accepted, or rejected.
 type ResolutionSpec struct {
-	CandidateIDs []string
-	PackageIDs   []string
-	Accept       bool
-	Reason       string
-	FinalizeRest bool
+	CandidateIDs      []string
+	PackageIDs        []string
+	Accept            bool
+	AssembleNewBranch bool
+	Reason            string
+	FinalizeRest      bool
 }
 
 // StepResult captures the folded output of a completed step in FlowState.
@@ -319,6 +345,7 @@ type FlowState struct {
 	RoleOverride              string
 	FlowOverride              string
 	AdditionalContext         string
+	ExecutionMode             ExecutionMode
 	InitialTasks              []SubAgentTask
 	Candidates                []Candidate
 	AgentRecords              []AgentRecord
@@ -327,6 +354,7 @@ type FlowState struct {
 	AutoChallengeBeforeReview bool
 	ChallengeRetention        string
 	ChallengeDone             bool
+	CollaborativeAssembled    bool
 	LastJoinNodeID            uuid.UUID
 	LastOptionsNodeID         uuid.UUID
 	StepHistory               []StepResult

@@ -123,8 +123,8 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 				continue
 			}
 		}
-		// Reset Tombstoned to false before replaying timestamped mutations up to asOfUnixNano
 		meta.Tombstoned = false
+		meta.Detached = false
 		digestsByID[meta.ID] = meta
 	}
 
@@ -152,6 +152,7 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 			}
 		}
 		sc.Tombstoned = false
+		sc.Detached = false
 		contextsByID[sc.ID] = sc
 	}
 
@@ -190,7 +191,7 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 
 	var digests []DigestMeta
 	for _, d := range digestsByID {
-		if !d.Tombstoned {
+		if !d.IsTombstoned() {
 			digests = append(digests, d)
 		}
 	}
@@ -200,7 +201,7 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 
 	var spaceContexts []SpaceContext
 	for _, sc := range contextsByID {
-		if !sc.Tombstoned {
+		if !sc.IsTombstoned() {
 			spaceContexts = append(spaceContexts, sc)
 		}
 	}
@@ -270,8 +271,18 @@ func applyMutationInMemory(
 		switch m := mutation.(type) {
 		case TombstoneMutation:
 			node.Tombstoned = true
+		case DetachMutation:
+			node.Detached = true
+			if m.Reason != "" {
+				if node.Metadata == nil {
+					node.Metadata = make(map[string]string)
+				}
+				node.Metadata["detach_reason"] = m.Reason
+			}
 		case RestoreMutation:
-			node.Tombstoned = false
+			if !node.Detached {
+				node.Tombstoned = false
+			}
 		case ContentMutation:
 			node.Content = m.Content
 		case StateMutation:
@@ -297,8 +308,12 @@ func applyMutationInMemory(
 		switch m := mutation.(type) {
 		case TombstoneMutation:
 			d.Tombstoned = true
+		case DetachMutation:
+			d.Detached = true
 		case RestoreMutation:
-			d.Tombstoned = false
+			if !d.Detached {
+				d.Tombstoned = false
+			}
 		case ContentMutation:
 			d.Summary = m.Content
 		}
@@ -310,8 +325,12 @@ func applyMutationInMemory(
 		switch m := mutation.(type) {
 		case TombstoneMutation:
 			sc.Tombstoned = true
+		case DetachMutation:
+			sc.Detached = true
 		case RestoreMutation:
-			sc.Tombstoned = false
+			if !sc.Detached {
+				sc.Tombstoned = false
+			}
 		case ContentMutation:
 			sc.Content = m.Content
 		}
@@ -362,7 +381,7 @@ func stitchBranchTimelineAsOf(
 				nextParent = ResolveLogDirName(anchor.ParentBranch)
 				nextFork = anchor.ForkPoint
 			}
-			if !node.Tombstoned {
+			if !node.IsHidden() {
 				reversed = append(reversed, node)
 			}
 		}

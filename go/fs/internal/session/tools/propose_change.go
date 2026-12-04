@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ const (
 	Approach          = "approach"
 	AssignedTags      = "assigned_tags"
 	ContextDigest     = "context_digest"
+	ExecutionModeArg  = "execution_mode"
 	Instruction       = "instruction"
 	Intention         = "intention"
 	TargetFiles       = "target_files"
@@ -31,14 +33,16 @@ const (
 )
 
 type AgentInstruction struct {
-	Approach    string `json:"approach"`
-	Instruction string `json:"instruction"`
+	Approach    string   `json:"approach"`
+	Instruction string   `json:"instruction"`
+	TargetFiles []string `json:"target_files,omitempty"`
 }
 
 type ProposeChangeRequest struct {
 	Intention         string             `json:"intention"`
 	AssignedTags      []string           `json:"assigned_tags"`
 	ThinkState        string             `json:"think_state,omitempty"`
+	ExecutionMode     string             `json:"execution_mode,omitempty"`
 	AgentCount        int                `json:"agent_count"`
 	AgentInstructions []AgentInstruction `json:"agent_instructions"`
 	ContextDigest     string             `json:"context_digest"`
@@ -64,8 +68,45 @@ func normalizeTags(raw []string) []string {
 	return out
 }
 
+func normalizeCleanPaths(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	var out []string
+	for _, p := range raw {
+		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
+		if clean == "" || clean == "." || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+func tasksHaveDisjointTargetFiles(tasks []flows.SubAgentTask) bool {
+	if len(tasks) <= 1 {
+		return true
+	}
+	claimed := make(map[string]bool)
+	for _, t := range tasks {
+		if len(t.TargetFiles) == 0 {
+			return false
+		}
+		for _, f := range t.TargetFiles {
+			if claimed[f] {
+				return false
+			}
+			claimed[f] = true
+		}
+	}
+	return true
+}
+
 type ProposeChangeTool struct {
 	validStates []string
+	maxAgents   int
 }
 
 func NewProposeChangeTool() *ProposeChangeTool {
@@ -76,12 +117,27 @@ func NewProposeChangeToolWithStates(validStates []string) *ProposeChangeTool {
 	return &ProposeChangeTool{validStates: validStates}
 }
 
+// WithMaxAgents caps how many sub-agents propose_change may spawn (e.g. 1 in intake).
+func (t *ProposeChangeTool) WithMaxAgents(maxAgents int) *ProposeChangeTool {
+	if t != nil && maxAgents > 0 {
+		t.maxAgents = maxAgents
+	}
+	return t
+}
+
+func (t *ProposeChangeTool) MaxAgents() int {
+	if t == nil {
+		return 0
+	}
+	return t.maxAgents
+}
+
 func (t *ProposeChangeTool) Name() ToolName {
 	return ProposeChange
 }
 
 func (t *ProposeChangeTool) DefaultDescription() string {
-	return "Delegate a task to sub-agents."
+	return "Delegate a task to sub-agents using direct (1 agent), collaborative (disjoint parallel files with mechanical merge), or competitive (competing approaches with strategy/synthesis) execution."
 }
 
 func (t *ProposeChangeTool) ValidStates() []string {
@@ -131,10 +187,43 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		return ToolResponse{}, fmt.Errorf("manager provided empty instruction")
 	}
 
+	sharedTargets := normalizeCleanPaths(request.TargetFiles)
+	requestedMode := flows.NormalizeExecutionMode(request.ExecutionMode)
+
 	var tasks []flows.SubAgentTask
 
-	if len(request.AgentInstructions) > 0 {
-		for i, item := range request.AgentInstructions {
+	if t.maxAgents == 1 {
+		var combined strings.Builder
+		if base := strings.TrimSpace(request.Instruction); base != "" {
+			combined.WriteString(base)
+		}
+		for _, item := range request.AgentInstructions {
+			body := strings.TrimSpace(item.Instruction)
+			if body == "" {
+				continue
+			}
+			if combined.Len() > 0 {
+				combined.WriteString("\n\n")
+			}
+			if app := strings.TrimSpace(item.Approach); app != "" && len(request.AgentInstructions) > 1 {
+				fmt.Fprintf(&combined, "### %s\n", app)
+			}
+			combined.WriteString(body)
+		}
+		tasks = []flows.SubAgentTask{{
+			AgentID:       "agent-1",
+			ThinkState:    explicitThinkState,
+			ContextDigest: request.ContextDigest,
+			Instruction:   strings.TrimSpace(combined.String()),
+			TargetFiles:   sharedTargets,
+		}}
+	} else if len(request.AgentInstructions) > 0 {
+		limit := len(request.AgentInstructions)
+		if t.maxAgents > 0 && limit > t.maxAgents {
+			limit = t.maxAgents
+		}
+		for i := 0; i < limit; i++ {
+			item := request.AgentInstructions[i]
 			body := strings.TrimSpace(item.Instruction)
 			if body == "" {
 				body = strings.TrimSpace(request.Instruction)
@@ -143,8 +232,13 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 				return ToolResponse{}, fmt.Errorf("agent_instructions[%d] is missing an instruction", i)
 			}
 
+			taskTargets := normalizeCleanPaths(item.TargetFiles)
+			if len(taskTargets) == 0 {
+				taskTargets = slices.Clone(sharedTargets)
+			}
+
 			var finalInst strings.Builder
-			if strings.TrimSpace(item.Approach) != "" {
+			if strings.TrimSpace(item.Approach) != "" && limit > 1 {
 				finalInst.WriteString(fmt.Sprintf("[Approach: %s]\n", strings.TrimSpace(item.Approach)))
 			}
 			finalInst.WriteString(body)
@@ -154,7 +248,7 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 				ThinkState:    explicitThinkState,
 				ContextDigest: request.ContextDigest,
 				Instruction:   finalInst.String(),
-				TargetFiles:   request.TargetFiles,
+				TargetFiles:   taskTargets,
 			})
 		}
 	} else {
@@ -162,15 +256,33 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		if count < 1 || count > 5 {
 			count = 1
 		}
+		if t.maxAgents > 0 && count > t.maxAgents {
+			count = t.maxAgents
+		}
 		for i := 0; i < count; i++ {
 			tasks = append(tasks, flows.SubAgentTask{
 				AgentID:       fmt.Sprintf("agent-%d", i+1),
 				ThinkState:    explicitThinkState,
 				ContextDigest: request.ContextDigest,
 				Instruction:   request.Instruction,
-				TargetFiles:   request.TargetFiles,
+				TargetFiles:   slices.Clone(sharedTargets),
 			})
 		}
+	}
+
+	effectiveMode := requestedMode
+	if len(tasks) == 1 {
+		effectiveMode = flows.ExecutionModeDirect
+	} else if effectiveMode == flows.ExecutionModeDefault {
+		if tasksHaveDisjointTargetFiles(tasks) {
+			effectiveMode = flows.ExecutionModeCollaborative
+		} else {
+			effectiveMode = flows.ExecutionModeCompetitive
+		}
+	} else if effectiveMode == flows.ExecutionModeCollaborative && !tasksHaveDisjointTargetFiles(tasks) {
+		// Collaborative assembly requires disjoint target_files per task; fall back to competitive
+		// so overlapping edits are never silently clobbered during mechanical assembly.
+		effectiveMode = flows.ExecutionModeCompetitive
 	}
 
 	intention := strings.TrimSpace(request.Intention)
@@ -182,7 +294,15 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		leadSummary = strings.TrimSpace(request.AgentInstructions[0].Instruction)
 	}
 
-	content := fmt.Sprintf("Executing %d agent(s): %s", len(tasks), leadSummary)
+	var content string
+	switch effectiveMode {
+	case flows.ExecutionModeDirect:
+		content = fmt.Sprintf("Delegating task: %s", leadSummary)
+	case flows.ExecutionModeCollaborative:
+		content = fmt.Sprintf("Collaborating across %d file tasks: %s", len(tasks), leadSummary)
+	default:
+		content = fmt.Sprintf("Exploring %d competing approaches: %s", len(tasks), leadSummary)
+	}
 	if len(content) > 160 {
 		content = content[:157] + "..."
 	}
@@ -192,7 +312,7 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 			ID:        uuid.NewV7(),
 			Type:      "flow_dispatch",
 			Timestamp: time.Now(),
-			Message:   fmt.Sprintf("Dispatching Flow: %s", content),
+			Message:   fmt.Sprintf("Dispatching Flow (%s): %s", effectiveMode, content),
 		})
 	}
 
@@ -203,9 +323,10 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 
 	return ToolResponse{
 		Signal: &signals.SignalDispatchFlow{
-			Intention: intention,
-			Tags:      normalizeTags(request.AssignedTags),
-			Tasks:     tasks,
+			Intention:     intention,
+			ExecutionMode: effectiveMode,
+			Tags:          normalizeTags(request.AssignedTags),
+			Tasks:         tasks,
 		},
 		Content: content,
 		Payload: payload,

@@ -85,6 +85,29 @@ func (f *FanOutFlow) renderAssistedReviewPrompt(state FlowState) string {
 	return raw
 }
 
+func resolveEffectiveFanOutMode(state FlowState) ExecutionMode {
+	if norm := NormalizeExecutionMode(string(state.ExecutionMode)); norm != ExecutionModeDefault {
+		if norm == ExecutionModeCompetitive && len(state.InitialTasks) <= 1 && len(state.Candidates) <= 1 {
+			return ExecutionModeDirect
+		}
+		return norm
+	}
+	if len(state.InitialTasks) == 1 && len(state.Candidates) == 1 {
+		return ExecutionModeDirect
+	}
+	return ExecutionModeCompetitive
+}
+
+func collectPassedCandidateIDs(candidates []Candidate) []string {
+	var ids []string
+	for _, c := range candidates {
+		if c.Passed && strings.TrimSpace(c.ID) != "" {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
 func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	if state.ResolutionDone || state.SynthesisDone || state.Aborted {
 		summary := ""
@@ -124,6 +147,27 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
+	mode := resolveEffectiveFanOutMode(state)
+
+	// Collaborative ("mini-epic") mode: parallel disjoint workers mechanically assemble onto one
+	// combined candidate branch (zero LLM synthesis) and then route straight to candidate review.
+	if mode == ExecutionModeCollaborative && !state.CollaborativeAssembled && state.UserStrategy == "" {
+		passedIDs := collectPassedCandidateIDs(state.Candidates)
+		if len(passedIDs) > 1 {
+			return FlowDirective{
+				StepID: "assemble_collaborative",
+				Action: ActionResolve,
+				Resolution: &ResolutionSpec{
+					CandidateIDs:      passedIDs,
+					Accept:            false,
+					AssembleNewBranch: true,
+					Reason:            "Assembled collaborative parallel worker outputs",
+					FinalizeRest:      true,
+				},
+			}
+		}
+	}
+
 	if len(state.Candidates) > 0 && state.AutoChallengeBeforeReview && !state.ChallengeDone && state.UserStrategy == "" {
 		return FlowDirective{
 			StepID: "auto_challenge",
@@ -135,6 +179,11 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	}
 
 	if len(state.Candidates) > 0 && state.UserStrategy == "" {
+		// Direct (1 agent) and Collaborative (disjoint parallel workers mechanically assembled)
+		// have no competing branches to compare or synthesize—go straight to candidate review.
+		if mode == ExecutionModeDirect || mode == ExecutionModeCollaborative {
+			return FlowDirective{Action: ActionManualReview}
+		}
 		return FlowDirective{Action: ActionRequestStrategy}
 	}
 
@@ -177,6 +226,9 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 						Retention: state.ChallengeRetention,
 					},
 				}
+			}
+			if mode == ExecutionModeDirect || mode == ExecutionModeCollaborative {
+				return FlowDirective{Action: ActionManualReview}
 			}
 			return FlowDirective{Action: ActionRequestStrategy}
 

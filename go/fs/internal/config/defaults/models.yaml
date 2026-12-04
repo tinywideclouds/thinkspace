@@ -1,5 +1,5 @@
 models:
-  version: 4
+  version: 5
   type: "core"
   name: "Model Intentions"
   intentions:
@@ -7,26 +7,46 @@ models:
       family: "gemini"
       name: "gemini-4-neon"
       thinking: "low"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-hydrogen"
+        thinking: "low"
 
     architect:
       family: "gemini"
       name: "gemini-4-carbon"
       thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-hydrogen"
+        thinking: "high"
 
     code_planning:
       family: "gemini"
       name: "gemini-4-carbon"
       thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-hydrogen"
+        thinking: "high"
 
     wave_review:
       family: "gemini"
       name: "gemini-4-carbon"
       thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-hydrogen"
+        thinking: "high"
 
     code_generation:
       family: "gemini"
       name: "gemini-4-hydrogen"
       thinking: "medium"
+      fallback:
+        family: "gemini"
+        name: "gemini-3.8-flash"
+        thinking: "medium"
 
     adversarial_test:
       family: "gemini"
@@ -42,3 +62,7 @@ models:
       family: "gemini"
       name: "gemini-4-neon"
       thinking: "low"
+      fallback:
+        family: "gemini"
+        name: "gemini-3.8-flash"
+        thinking: "low"

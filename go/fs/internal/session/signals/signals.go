@@ -40,17 +40,19 @@ func (s *SignalEscalate) EscalationRecommendedFlow() flows.EscalationFlow { retu
 
 // SignalDispatchFlow indicates the Manager wants to delegate tasks to a sub-flow.
 type SignalDispatchFlow struct {
-	FlowName   string // Optional target flow name (e.g. "guided_epic", "epic", "fanout"); empty uses ThinkState default_flow
-	Intention  string
-	Goal       string
-	Invariants string
-	Tags       []string
-	Tasks      []flows.SubAgentTask
+	FlowName      string // Optional target flow name (e.g. "guided_epic", "epic", "fanout"); empty uses ThinkState default_flow
+	Intention     string
+	Goal          string
+	Invariants    string
+	ExecutionMode flows.ExecutionMode
+	Tags          []string
+	Tasks         []flows.SubAgentTask
 }
 
-func (s *SignalDispatchFlow) IsTerminal() bool                    { return false }
-func (s *SignalDispatchFlow) SubAgentTasks() []flows.SubAgentTask { return s.Tasks }
-func (s *SignalDispatchFlow) TargetFlowName() string              { return s.FlowName }
+func (s *SignalDispatchFlow) IsTerminal() bool                         { return false }
+func (s *SignalDispatchFlow) SubAgentTasks() []flows.SubAgentTask      { return s.Tasks }
+func (s *SignalDispatchFlow) TargetFlowName() string                   { return s.FlowName }
+func (s *SignalDispatchFlow) TargetExecutionMode() flows.ExecutionMode { return s.ExecutionMode }
 
 // SignalTransition indicates the LLM wants to reboot the workspace into a new ThinkState.
 type SignalTransition struct {

@@ -32,6 +32,8 @@ import { GraphStore } from './graph.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { WorkbenchService, normalizeCandidateId } from './workbench.service';
 
+export type FlowExecutionMode = 'direct' | 'collaborative' | 'competitive';
+
 export type CandidateDiffLookup = (
   candidateIdOrRef: string,
   baseBranch?: string
@@ -447,13 +449,16 @@ export function extractWorkPackageFileChanges(
 }
 
 /**
- * Builds the interactive pre-flight stage pipeline nodes for a Worker Context Preview
- * so the user can inspect/tune branch instructions, synthesis, and adversarial audit before launch.
+ * Builds the interactive pre-flight stage pipeline nodes for a Worker Context Preview:
+ * - direct (1 branch): [Worker Draft] -> ([Adversarial Audit]) -> [Base Branch Resolution]
+ * - collaborative (2+ disjoint branches): [Worker Branches] -> [Mechanical Assembly] -> ([Adversarial Audit]) -> [Base Branch Resolution]
+ * - competitive (2+ competing branches): [Worker Branches] -> [Diamond Fan-In] -> ([Synthesis]) -> ([Adversarial Audit]) -> [Base Branch Resolution]
  */
 export function buildPlannedFlowStageNodes(
   previewContext: PreviewContext | null,
   stagePlan: FlowStagePlanConfig | null,
-  runningFlow?: FlowExecutionChatItem | null
+  runningFlow?: FlowExecutionChatItem | null,
+  executionMode?: FlowExecutionMode
 ): PlannedFlowStageNode[] {
   if (!previewContext) {
     return [];
@@ -485,10 +490,20 @@ export function buildPlannedFlowStageNodes(
     });
   }
 
+  const effectiveMode: FlowExecutionMode =
+    branchEntries.length <= 1
+      ? 'direct'
+      : executionMode === 'collaborative'
+        ? 'collaborative'
+        : 'competitive';
+
   const nodes: PlannedFlowStageNode[] = branchEntries.map((entry, idx) => ({
     id: `branch-${entry.agentId}`,
     kind: 'branch',
-    title: `Worker Branch ${idx + 1} (${entry.agentId})`,
+    title:
+      effectiveMode === 'direct'
+        ? `Worker Draft (${entry.agentId})`
+        : `Worker Branch ${idx + 1} (${entry.agentId})`,
     subtitle: summarizeTraceOrInstruction(undefined, entry.instruction) || 'Isolated sandbox branch',
     badge: `${retainedPaths.length} file(s)`,
     agentId: entry.agentId,
@@ -498,33 +513,44 @@ export function buildPlannedFlowStageNodes(
   }));
 
   const fanInPreset = stagePlan?.fanInPreset ?? 'ask_at_gate';
-  const fanInLabel =
-    fanInPreset === 'refine'
-      ? 'Auto-Synthesize (Refine)'
-      : fanInPreset === 'review'
-        ? 'Assisted Review'
-        : fanInPreset === 'manual'
-          ? 'Manual Roster Review'
-          : 'Pause at Strategy Gate';
 
-  nodes.push({
-    id: 'stage-fan-in',
-    kind: 'fan_in',
-    title: 'Diamond Fan-In & Verification',
-    subtitle: fanInLabel,
-    badge: fanInPreset,
-  });
-
-  if (fanInPreset === 'refine') {
+  if (effectiveMode === 'collaborative') {
     nodes.push({
-      id: 'stage-synthesis',
-      kind: 'synthesis',
-      title: 'Synthesis Merge Worker',
-      subtitle: stagePlan?.autoAccept
-        ? 'Combine strongest patterns & auto-merge if verified'
-        : 'Combine strongest patterns & pause for review',
-      badge: stagePlan?.autoAccept ? 'auto-accept' : 'review',
+      id: 'stage-fan-in',
+      kind: 'fan_in',
+      title: 'Mechanical Branch Assembly',
+      subtitle: 'Combine disjoint worker files onto one candidate branch (0 synthesis tokens)',
+      badge: 'collaborative',
     });
+  } else if (effectiveMode === 'competitive') {
+    const fanInLabel =
+      fanInPreset === 'refine'
+        ? 'Auto-Synthesize (Refine)'
+        : fanInPreset === 'review'
+          ? 'Assisted Review'
+          : fanInPreset === 'manual'
+            ? 'Manual Roster Review'
+            : 'Pause at Strategy Gate';
+
+    nodes.push({
+      id: 'stage-fan-in',
+      kind: 'fan_in',
+      title: 'Diamond Fan-In & Verification',
+      subtitle: fanInLabel,
+      badge: fanInPreset,
+    });
+
+    if (fanInPreset === 'refine') {
+      nodes.push({
+        id: 'stage-synthesis',
+        kind: 'synthesis',
+        title: 'Synthesis Merge Worker',
+        subtitle: stagePlan?.autoAccept
+          ? 'Combine strongest patterns & auto-merge if verified'
+          : 'Combine strongest patterns & pause for review',
+        badge: stagePlan?.autoAccept ? 'auto-accept' : 'review',
+      });
+    }
   }
 
   const challengePreset = stagePlan?.challengePreset ?? 'off';
@@ -536,7 +562,9 @@ export function buildPlannedFlowStageNodes(
       subtitle:
         challengePreset === 'auto'
           ? 'Runs automatically against public API surface before sign-off'
-          : 'Available on-demand at strategy gate',
+          : effectiveMode === 'competitive'
+            ? 'Available on-demand at strategy gate'
+            : 'Available on-demand before sign-off',
       badge: stagePlan?.challengeRetention || challengePreset,
     });
   }
@@ -546,9 +574,9 @@ export function buildPlannedFlowStageNodes(
     kind: 'merge',
     title: 'Base Branch Resolution',
     subtitle:
-      fanInPreset === 'refine' && stagePlan?.autoAccept
+      effectiveMode === 'competitive' && fanInPreset === 'refine' && stagePlan?.autoAccept
         ? 'Auto-merge verified synthesis onto active branch'
-        : 'User sign-off before updating active branch',
+        : 'Review diff & approve before updating active branch',
   });
 
   return nodes;

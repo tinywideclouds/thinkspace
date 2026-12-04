@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { DigestMeta, deriveDigestHeading } from '@org/llm-core-facade';
 import {
+  ChatConnectionService,
   TimelineStore,
   FlowStore,
   CognitiveStore,
@@ -163,7 +164,6 @@ function bundleSegmentItemsIntoTurns(
   }
   if (currentTurn) turns.push(currentTurn);
 
-  // Ensure unified turn tags are reflected on both leader and model blocks so #tag pills render
   for (const turn of turns) {
     if (turn.tags.length === 0) continue;
     turn.leader = {
@@ -188,6 +188,7 @@ export class TimelineFacade {
   private cognitive = inject(CognitiveStore);
   private thinkspaceState = inject(ThinkspaceStateService);
   private workbench = inject(WorkbenchService);
+  private connection = inject(ChatConnectionService, { optional: true });
   public uiSettings = inject(UiSettingsService);
 
   public activeSpaceId = this.thinkspaceState.activeSpaceId;
@@ -229,6 +230,7 @@ export class TimelineFacade {
   public pendingPhaseGate = this.cognitive.pendingPhaseGate;
   public pendingPlanReview = this.cognitive.pendingPlanReview;
   public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
+  public pendingModelFallback = this.cognitive.pendingModelFallback;
 
   public hasMoreDigests = computed<boolean>(() => this.cognitive.hasMoreDigests?.() ?? false);
   public isLoadingMoreDigests = computed<boolean>(
@@ -445,6 +447,101 @@ export class TimelineFacade {
       .filter((b): b is { kind: 'turn'; turn: Turn } => b.kind === 'turn')
       .map((b) => b.turn)
   );
+
+  /**
+   * Detects when the latest turn on the timeline is an unanswered user prompt—whether
+   * stamped `delivery_status: "failed"` from a live 503 or reloaded from disk after a server restart.
+   */
+  public unansweredTailPromptId = computed<string | null>(() => {
+    if (this.isLoadingHistory()) {
+      return null;
+    }
+
+    const entries = this.visibleEntries();
+    if (entries.length === 0) {
+      return null;
+    }
+
+    const lastEntry = entries[entries.length - 1];
+    if (lastEntry.kind === 'gap') {
+      return null;
+    }
+
+    const tailTurn = lastEntry.turn;
+    if (tailTurn.leader.type !== 'prompt') {
+      return null;
+    }
+
+    if (tailTurn.leader.metadata?.['delivery_status'] === 'failed') {
+      return tailTurn.leader.id;
+    }
+
+    const hasSubstantiveResponse = tailTurn.blocks.some((block) => {
+      if (block.type === 'system') {
+        return false;
+      }
+      if (block.type === 'model') {
+        return block.content.trim().length > 0 || Boolean(block.metadata?.['context_recipe_id']);
+      }
+      return true;
+    });
+
+    if (hasSubstantiveResponse) {
+      return null;
+    }
+
+    const turnInFlight =
+      Boolean(this.connection?.isTurnRunning?.()) ||
+      Boolean(this.pendingContextReview?.()) ||
+      Boolean(this.pendingScaffold?.()) ||
+      Boolean(this.pendingModelFallback?.()) ||
+      Boolean(this.pendingStrategy?.()) ||
+      Boolean(this.pendingReview?.()) ||
+      Boolean(this.pendingPhaseGate?.()) ||
+      Boolean(this.pendingPlanReview?.());
+
+    return turnInFlight ? null : tailTurn.leader.id;
+  });
+
+  public isPromptUnanswered(promptId: string): boolean {
+    return this.unansweredTailPromptId() === promptId;
+  }
+
+  /**
+   * Ephemeral live turn status displayed at the bottom of the timeline while the service
+   * is thinking, recalling memory, or escalating—never stored as a node in GraphStore.
+   */
+  public activeTurnStatus = computed<string | null>(() => {
+    if (!this.connection?.isTurnRunning?.()) {
+      return null;
+    }
+    if (
+      Boolean(this.pendingContextReview?.()) ||
+      Boolean(this.pendingScaffold?.()) ||
+      Boolean(this.pendingModelFallback?.()) ||
+      Boolean(this.pendingStrategy?.()) ||
+      Boolean(this.pendingReview?.()) ||
+      Boolean(this.pendingPhaseGate?.()) ||
+      Boolean(this.pendingPlanReview?.()) ||
+      Boolean(this.pendingEpicFinalResolution?.())
+    ) {
+      return null;
+    }
+
+    const feed = this.visibleFeed();
+    if (feed.length > 0) {
+      const lastTurn = feed[feed.length - 1];
+      const hasRunningFlowCard = lastTurn.blocks.some(
+        (b) => b.type === 'flow_execution' && b.status === 'RUNNING'
+      );
+      if (hasRunningFlowCard) {
+        return null;
+      }
+    }
+
+    const msg = this.connection.turnActivityMessage?.()?.trim() ?? '';
+    return msg || null;
+  });
 
   public toggleToc(): void {
     this.isTocOpen.update((open) => !open);

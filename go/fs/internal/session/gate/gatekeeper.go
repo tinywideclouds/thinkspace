@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"uuid"
 
@@ -14,8 +15,8 @@ import (
 )
 
 // PolicyGatekeeper wraps an interactive Gatekeeper (such as WebSocket ChatBroker or CLI TerminalUI)
-// and resolves context-review checkpoints automatically when space policies allow proceeding without
-// human interruption, persisting preview markdown only when interactive review is triggered.
+// and resolves context-review and model-fallback checkpoints automatically when space policies
+// allow proceeding without human interruption.
 type PolicyGatekeeper struct {
 	next                 Gatekeeper
 	logger               *slog.Logger
@@ -128,6 +129,40 @@ func (p *PolicyGatekeeper) ReviewContext(turnContext TurnContext) ContextApprova
 	}
 
 	return p.next.ReviewContext(turnContext)
+}
+
+func (p *PolicyGatekeeper) ResolveModelFallback(req ModelFallbackRequest) ModelFallbackDecision {
+	now := time.Now()
+
+	if p.workspaceManager != nil && req.SpaceID != "" {
+		if settings, err := p.workspaceManager.GetSpaceSettings(req.SpaceID); err == nil {
+			if autoDecision, handled := EvaluateFallbackSettings(settings.LLMFallback, req.FallbackModel, now); handled {
+				return autoDecision
+			}
+		}
+	}
+
+	if p.next != nil {
+		if mfg, ok := p.next.(ModelFallbackGatekeeper); ok {
+			decision := mfg.ResolveModelFallback(req)
+			if p.workspaceManager != nil && req.SpaceID != "" {
+				if updatedFallback, shouldSave := BuildFallbackSettings(decision.Scope, time.Now()); shouldSave {
+					_ = p.workspaceManager.UpdateSpaceSettings(req.SpaceID, func(s *thinkspace.SpaceSettings) {
+						s.LLMFallback = updatedFallback
+					})
+				}
+			}
+			return decision
+		}
+	}
+
+	if req.FallbackModel != "" {
+		return ModelFallbackDecision{
+			Action:       ModelFallbackUseFallback,
+			AutoResolved: true,
+		}
+	}
+	return ModelFallbackDecision{Action: ModelFallbackCancel}
 }
 
 func (p *PolicyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {

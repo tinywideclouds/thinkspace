@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"log/slog"
 	"os"
@@ -198,7 +199,7 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 	}
 }
 
-func TestTurnExecutor_Execute_StandardResponse_OpenNodeHandshake(t *testing.T) {
+func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -232,23 +233,26 @@ func TestTurnExecutor_Execute_StandardResponse_OpenNodeHandshake(t *testing.T) {
 		t.Errorf("Expected SignalTerminal for standard response, got %T", signal)
 	}
 
-	if len(ui.streamedNodes) != 2 {
-		t.Fatalf("Expected exactly 2 node streams (Shell Open, Final Lock), got %d", len(ui.streamedNodes))
+	if len(ui.chunks) != 2 || ui.chunks[0].Text != "Hello " || ui.chunks[1].Text != "world" {
+		t.Fatalf("Expected 2 live text chunks ('Hello ', 'world'), got %+v", ui.chunks)
 	}
 
-	shellNode := ui.streamedNodes[0]
-	finalNode := ui.streamedNodes[1]
-	if finalNode.ID != shellNode.ID || finalNode.Content != "Hello world" {
+	if len(ui.streamedNodes) != 1 {
+		t.Fatalf("Expected exactly 1 durable node stream (no fake shell node), got %d", len(ui.streamedNodes))
+	}
+
+	finalNode := ui.streamedNodes[0]
+	if finalNode.ID != responseID || finalNode.Content != "Hello world" {
 		t.Errorf("Unexpected final node: %+v", finalNode)
 	}
 
 	timeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
-	if err != nil || len(timeline) == 0 || timeline[len(timeline)-1].ID != shellNode.ID {
-		t.Errorf("Expected persisted node ID to match pre-allocated ID (err=%v)", err)
+	if err != nil || len(timeline) == 0 || timeline[len(timeline)-1].ID != responseID {
+		t.Errorf("Expected persisted node ID to match responseID (err=%v)", err)
 	}
 }
 
-func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
+func TestTurnExecutor_Execute_RoutesToToolWithoutOrphanShellNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -278,7 +282,8 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	registry.Register(tools.NewScaffoldThinkStateTool([]string{"concept"}))
 
 	ui := &teTestUI{}
-	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
+	// Even with anticipateResponse=true (like chat -> escalate_to_architect), zero fake shell nodes are streamed!
+	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
 	if err != nil {
 		t.Fatalf("Expected nil error, got %v", err)
 	}
@@ -286,6 +291,10 @@ func TestTurnExecutor_Execute_RoutesToTool(t *testing.T) {
 	tr, ok := signal.(*signals.SignalTransition)
 	if !ok || tr.TargetThinkState != "concept" {
 		t.Fatalf("Expected SignalTransition to concept, got %+v", signal)
+	}
+
+	if len(ui.streamedNodes) != 0 {
+		t.Errorf("Expected zero streamed UI graph nodes on silent tool yield, got %d", len(ui.streamedNodes))
 	}
 
 	timeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
@@ -383,5 +392,86 @@ func TestTurnExecutor_StampsAssignedTagsOnPromptAndModelNodes(t *testing.T) {
 	dispatchSig, ok := sig.(*signals.SignalDispatchFlow)
 	if !ok || len(dispatchSig.Tags) != 2 || dispatchSig.Tags[0] != "auth" {
 		t.Fatalf("expected SignalDispatchFlow with [auth middleware], got %+v", sig)
+	}
+}
+
+type fallbackMockClient struct {
+	failModel     string
+	seenSpecs     []thinkstate.ModelSpec
+	fallbackReply string
+}
+
+func (c *fallbackMockClient) GenerateContentStream(
+	_ context.Context,
+	model thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	c.seenSpecs = append(c.seenSpecs, model)
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if model.Name == c.failModel {
+			yield(llm.StreamChunk{}, errors.New("Error 503: high demand"))
+			return
+		}
+		yield(llm.StreamChunk{Text: c.fallbackReply}, nil)
+	}
+}
+
+func TestTurnExecutor_FallsBackToSecondaryModelOnPreChunkFailureAndRecordsActualModelInRecipe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, wsService, _ := setupExecutorTest(t, "golang", "test-fallback")
+	fbClient := &fallbackMockClient{
+		failModel:     "gemini-4-neon",
+		fallbackReply: "Answered cleanly by fallback model",
+	}
+	executor := turn.NewTurnExecutor(nil, fbClient, wsService)
+
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-fallback",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := wsService.InitializeChat(ctx, address); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	specWithFallback := thinkstate.ModelSpec{
+		Intention:        "simple_chat",
+		Family:           "gemini",
+		Name:             "gemini-4-neon",
+		Thinking:         "low",
+		FallbackFamily:   "gemini",
+		FallbackName:     "gemini-4-hydrogen",
+		FallbackThinking: "low",
+	}
+
+	ui := &teTestUI{}
+	respID := uuid.NewV7()
+	_, err := executor.Execute(ctx, address, respID, uuid.Nil(), specWithFallback, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, nil)
+	if err != nil {
+		t.Fatalf("expected fallback model to rescue pre-chunk 503, got error: %v", err)
+	}
+
+	if len(fbClient.seenSpecs) != 2 || fbClient.seenSpecs[0].Name != "gemini-4-neon" || fbClient.seenSpecs[1].Name != "gemini-4-hydrogen" {
+		t.Fatalf("expected [gemini-4-neon -> gemini-4-hydrogen], got %+v", fbClient.seenSpecs)
+	}
+
+	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+	recID := nodes[0].Metadata["context_recipe_id"]
+	loadedRecipe, err := wsService.RecipeStore(address).LoadRecipe(recID)
+	if err != nil {
+		t.Fatalf("LoadRecipe(%q) failed: %v", recID, err)
+	}
+	if loadedRecipe.Model != "gemini-4-hydrogen" {
+		t.Errorf("expected ContextRecipe to record actual fallback model 'gemini-4-hydrogen', got %q", loadedRecipe.Model)
 	}
 }

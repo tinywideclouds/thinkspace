@@ -20,6 +20,8 @@ import {
   EpicGraphPlan,
   FlowStagePlanConfig,
   GraphEvent,
+  ModelFallbackAction,
+  ModelFallbackScope,
   PhaseGateAction,
   PreviewContext,
   SubmitPromptOptions,
@@ -125,6 +127,8 @@ export class ChatConnectionService {
   private uiSettings = inject(UiSettingsService);
 
   public connected = signal<boolean>(false);
+  public isTurnRunning = signal<boolean>(false);
+  public turnActivityMessage = signal<string>('');
   private lastHydratedCoordinate = '';
   private pendingPaginationChatKey: string | null = null;
   private baselineWorkerInstructions: Record<string, string> = {};
@@ -153,6 +157,11 @@ export class ChatConnectionService {
     });
   }
 
+  private markTurnIdle(): void {
+    this.isTurnRunning.set(false);
+    this.turnActivityMessage.set('');
+  }
+
   public connect(url: string): void {
     this.transport.connect(url).subscribe({
       next: (protocolBufferEvent) => {
@@ -168,10 +177,12 @@ export class ChatConnectionService {
       },
       error: (err) => {
         this.flow.appendSystemLog('ERROR', `Connection error: ${err}`);
+        this.markTurnIdle();
         this.connected.set(false);
       },
       complete: () => {
         this.flow.appendSystemLog('INFO', 'Connection closed.');
+        this.markTurnIdle();
         this.connected.set(false);
       },
     });
@@ -180,12 +191,14 @@ export class ChatConnectionService {
 
   public disconnect(): void {
     this.transport.disconnect();
+    this.markTurnIdle();
     this.connected.set(false);
   }
 
   public clearSession(): void {
     this.pendingPaginationChatKey = null;
     this.baselineWorkerInstructions = {};
+    this.markTurnIdle();
     this.graphStore.clear();
     this.flow.manualClearLogs();
     this.cognitive.clearSession();
@@ -200,6 +213,8 @@ export class ChatConnectionService {
     const req: SubmitPromptInput = typeof input === 'string' ? { text: input } : input;
 
     this.baselineWorkerInstructions = {};
+    this.isTurnRunning.set(true);
+    this.turnActivityMessage.set('Thinking...');
     this.flow.resetTurn();
     this.cognitive.resetTurn();
 
@@ -211,6 +226,33 @@ export class ChatConnectionService {
     };
 
     this.transport.send(LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, submitOptions));
+  }
+
+  /**
+   * Re-runs an unanswered or failed prompt node in-place without appending a duplicate prompt.
+   */
+  public retryTurn(
+    targetEventId: string,
+    options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+  ): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId || !targetEventId) return;
+
+    this.baselineWorkerInstructions = {};
+    this.isTurnRunning.set(true);
+    this.turnActivityMessage.set('Thinking...');
+    this.flow.resetTurn();
+    this.cognitive.resetTurn();
+
+    this.graphStore.patchNodeMetadata(targetEventId, {
+      delivery_status: '',
+      delivery_error: '',
+    });
+
+    this.transport.send(
+      LlmFacade.createRetryTurn(spaceId, chatId, targetEventId, options)
+    );
   }
 
   public loadInitialHistory(): void {
@@ -254,9 +296,9 @@ export class ChatConnectionService {
   }
 
   /**
-   * Paginates older Digests into the Table of Contents drawer on demand.
+   * Paginates previous Digests (earlier in chronological order) into the top of the TOC drawer.
    */
-  public async loadMoreDigests(): Promise<DigestMeta[]> {
+  public async loadPreviousDigests(): Promise<DigestMeta[]> {
     if (!this.httpClient || this.cognitive.isLoadingMoreDigests?.()) {
       return [];
     }
@@ -282,7 +324,7 @@ export class ChatConnectionService {
       this.cognitive.hasMoreDigests?.set(mapped.length >= limit);
       return mapped;
     } catch (error) {
-      console.error('[ChatConnectionService] Failed loading older digests', error);
+      console.error('[ChatConnectionService] Failed loading previous digests', error);
       return [];
     } finally {
       this.cognitive.isLoadingMoreDigests?.set(false);
@@ -290,11 +332,12 @@ export class ChatConnectionService {
   }
 
   /**
-   * Jumps to a Digest's summarized turns on the pure chat timeline:
-   * - If already mounted in the active projection, scrolls & highlights immediately.
-   * - Otherwise (when `digestClickLoadsBlocks` is enabled), fetches `?ids=...`, inserts a
-   *   sparse island segment separated by a `(...)` gap divider, enforces 2-layer eviction, and scrolls.
+   * Alias retained for backward compatibility with older template/test callers.
    */
+  public loadMoreDigests(): Promise<DigestMeta[]> {
+    return this.loadPreviousDigests();
+  }
+
   public async jumpToDigest(digestId: string): Promise<boolean> {
     const digest = this.cognitive.activeDigests()[digestId];
     const eventIds = digest?.summarizedEvents ?? [];
@@ -376,11 +419,6 @@ export class ChatConnectionService {
     }
   }
 
-  /**
-   * Hydrates a `(...)` gap divider on the timeline (`fillTimelineGap`).
-   * If `gap.isTrailing` is true, reloads the live tail; otherwise slices backwards from
-   * `gap.beforeEventId` down to `gap.afterEventId` and seals the two islands when complete.
-   */
   public async fillTimelineGap(gap: TimelineGapItem): Promise<void> {
     if (gap.isTrailing) {
       this.loadInitialHistory();
@@ -432,9 +470,79 @@ export class ChatConnectionService {
   }
 
   /**
-   * Updates `pinUI` (client eviction lock) and/or `pinContext` (backend LLM context lock)
-   * on one or more timeline event IDs.
+   * Soft-hides selected event IDs via `TombstoneMutation` (reversible via `/restore`, indexes kept).
    */
+  public async tombstoneTurns(eventIds: string[]): Promise<void> {
+    const cleanIds = eventIds.filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    this.markNodesHiddenLocally(cleanIds);
+
+    if (!this.httpClient) return;
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) return;
+
+    await Promise.all(
+      cleanIds.map((id) =>
+        firstValueFrom(
+          this.httpClient!.delete(
+            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+              chatId
+            )}/events/${encodeURIComponent(id)}`
+          )
+        ).catch((err) =>
+          console.error(`[ChatConnectionService] Failed tombstoning event ${id}`, err)
+        )
+      )
+    );
+  }
+
+  /**
+   * Permanently excises selected event IDs from BadgerDB timeline & lens indexes via `DetachMutation`
+   * while preserving the physical ledger audit trail on disk.
+   */
+  public async detachTurns(eventIds: string[], reason = 'Detached from timeline'): Promise<void> {
+    const cleanIds = eventIds.filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    this.markNodesHiddenLocally(cleanIds);
+
+    if (!this.httpClient) return;
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) return;
+
+    await Promise.all(
+      cleanIds.map((id) =>
+        firstValueFrom(
+          this.httpClient!.post(
+            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+              chatId
+            )}/events/${encodeURIComponent(id)}/detach`,
+            { reason }
+          )
+        ).catch((err) =>
+          console.error(`[ChatConnectionService] Failed detaching event ${id}`, err)
+        )
+      )
+    );
+  }
+
+  private markNodesHiddenLocally(eventIds: string[]): void {
+    const idSet = new Set(eventIds);
+    this.graphStore.nodes.update((map) => {
+      const next = new Map(map);
+      for (const id of idSet) {
+        const existing = next.get(id);
+        if (existing) {
+          next.set(id, { ...existing, tombstoned: true });
+        }
+      }
+      return next;
+    });
+  }
+
   public async setTurnPin(
     eventIds: string[],
     options: { pinUI?: boolean; pinContext?: boolean }
@@ -484,10 +592,6 @@ export class ChatConnectionService {
     );
   }
 
-  /**
-   * Updates `pinUI` (TOC top-strip pin) and/or `pinContext` (`DigestMeta.isSticky` in LLM LongTermMemory)
-   * on a Digest chapter.
-   */
   public async setDigestPin(
     digestId: string,
     options: { pinUI?: boolean; pinContext?: boolean }
@@ -568,8 +672,14 @@ export class ChatConnectionService {
     this.baselineWorkerInstructions = {};
 
     if (!approved) {
+      this.markTurnIdle();
       this.cognitive.activeFlowStagePlan?.set(null);
       this.flow.appendSystemLog('INFO', 'Context review cancelled by user.');
+    } else {
+      this.isTurnRunning.set(true);
+      this.turnActivityMessage.set(
+        isWorkerStage ? 'Running worker branches...' : 'Thinking...'
+      );
     }
 
     this.transport.send(
@@ -586,6 +696,12 @@ export class ChatConnectionService {
     this.cognitive.pendingStrategy.set(false);
     this.cognitive.pendingStrategyCanChallenge.set(false);
     this.cognitive.pendingEpicFinalResolution?.set(null);
+    if (decision.strategy === DelegationStrategy.SKIP || decision.strategy === DelegationStrategy.MANUAL) {
+      this.markTurnIdle();
+    } else {
+      this.isTurnRunning.set(true);
+      this.turnActivityMessage.set('Synthesizing & verifying candidates...');
+    }
     if (decision.strategy !== DelegationStrategy.CHALLENGE) {
       this.cognitive.activeFlowStagePlan?.set(null);
     }
@@ -637,6 +753,7 @@ export class ChatConnectionService {
     const activeReview = this.cognitive.pendingReview();
     this.cognitive.pendingReview.set(null);
     this.cognitive.pendingEpicFinalResolution?.set(null);
+    this.markTurnIdle();
 
     const targetBranch = decision.accepted
       ? decision.selectedBranch || activeReview?.branch || ''
@@ -650,6 +767,12 @@ export class ChatConnectionService {
   public submitScaffoldDecision(approved: boolean): void {
     this.flow.resetTurn();
     this.cognitive.pendingScaffold.set(null);
+    if (!approved) {
+      this.markTurnIdle();
+    } else {
+      this.isTurnRunning.set(true);
+      this.turnActivityMessage.set('Provisioning environment...');
+    }
     this.flow.appendSystemLog(
       'INFO',
       approved ? 'Environment scaffolding approved.' : 'Environment scaffolding denied.'
@@ -663,6 +786,12 @@ export class ChatConnectionService {
   }): void {
     this.flow.resetTurn();
     this.cognitive.pendingPhaseGate.set(null);
+    if (decision.action === PhaseGateAction.STOP) {
+      this.markTurnIdle();
+    } else {
+      this.isTurnRunning.set(true);
+      this.turnActivityMessage.set('Advancing to next phase...');
+    }
     this.transport.send(
       LlmFacade.createPhaseGateDecision(decision.action, decision.guidance || '')
     );
@@ -675,6 +804,12 @@ export class ChatConnectionService {
   }): void {
     const fallbackPlan = this.cognitive.pendingPlanReview()?.plan;
     this.cognitive.pendingPlanReview.set(null);
+    if (!decision.approved) {
+      this.markTurnIdle();
+    } else {
+      this.isTurnRunning.set(true);
+      this.turnActivityMessage.set('Executing planned waves...');
+    }
     this.flow.appendSystemLog(
       'INFO',
       decision.approved ? 'Epic blueprint approved.' : 'Epic blueprint cancelled.'
@@ -686,6 +821,33 @@ export class ChatConnectionService {
         decision.reason || ''
       )
     );
+  }
+
+  public submitModelFallbackDecision(decision: {
+    action: ModelFallbackAction;
+    scope?: ModelFallbackScope | '';
+  }): void {
+    const pending = this.cognitive.pendingModelFallback?.() ?? null;
+    this.cognitive.pendingModelFallback?.set(null);
+
+    if (decision.action === 'cancel') {
+      this.markTurnIdle();
+    } else {
+      this.isTurnRunning.set(true);
+      const chosenModel =
+        decision.action === 'use_fallback'
+          ? pending?.fallbackModel || 'fallback model'
+          : pending?.primaryModel || 'primary model';
+      this.turnActivityMessage.set(`Thinking (${chosenModel})...`);
+    }
+
+    this.transport.send(
+      LlmFacade.createModelFallbackDecision(decision.action, decision.scope || '')
+    );
+
+    if (decision.scope && decision.scope !== 'ask') {
+      void this.workspace.loadSpaceSettings?.();
+    }
   }
 
   public setPhaseGatePaused(paused: boolean): void {
@@ -727,6 +889,7 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     this.pendingPaginationChatKey = null;
+    this.markTurnIdle();
     this.graphStore.clear();
     this.timeline.isLoadingHistory.set(true);
 
@@ -923,6 +1086,7 @@ export class ChatConnectionService {
               event.hasMore
             );
           } else {
+            this.markTurnIdle();
             this.graphStore.resetProjection(
               event.coordinate,
               historyIds,
@@ -973,6 +1137,31 @@ export class ChatConnectionService {
           this.cognitive.pendingEpicFinalResolution?.()?.epicFlowId === event.event.flowId
         ) {
           this.cognitive.pendingEpicFinalResolution?.set(null);
+        }
+
+        const activeProj = this.timeline.activeProjectionId() || 'main';
+        if (event.coordinate.projectionId === activeProj) {
+          if (
+            event.event.type === 'model' &&
+            event.event.content.length > 0 &&
+            !event.event.content.startsWith('Delegating ') &&
+            !event.event.content.startsWith('Collaborating ') &&
+            !event.event.content.startsWith('Exploring ') &&
+            !event.event.content.startsWith('Executing ') &&
+            !event.event.content.startsWith('Planning ')
+          ) {
+            this.markTurnIdle();
+          } else if (
+            event.event.type === 'prompt' &&
+            event.event.metadata?.['delivery_status'] === 'failed'
+          ) {
+            this.markTurnIdle();
+          } else if (
+            event.event.type === 'flow_execution' &&
+            (event.event.status === 'COMPLETED' || event.event.status === 'FAILED')
+          ) {
+            this.markTurnIdle();
+          }
         }
 
         this.graphStore.upsert([this.mapGraphEventToChatItem(event.event)]);
@@ -1031,23 +1220,62 @@ export class ChatConnectionService {
         break;
       }
 
-      case 'chat_stream':
-        this.graphStore.nodes.update((map) => {
-          const next = new Map(map);
-          const node = next.get(event.nodeId);
-
-          if (node) {
-            next.set(event.nodeId, {
-              ...node,
-              content: (node.content || '') + event.text,
-            });
+      case 'chat_stream': {
+        if (!event.text) {
+          break;
+        }
+        const existing = this.graphStore.nodes().get(event.nodeId);
+        if (existing) {
+          this.graphStore.nodes.update((map) => {
+            const next = new Map(map);
+            const cur = next.get(event.nodeId);
+            if (cur) {
+              next.set(event.nodeId, {
+                ...cur,
+                content: (cur.content || '') + event.text,
+              });
+            }
+            return next;
+          });
+        } else {
+          const spaceId = this.workspace.activeSpaceId();
+          const chatId = this.workspace.activeChatId();
+          const projectionId = this.timeline.activeProjectionId() || 'main';
+          this.graphStore.upsert([
+            {
+              id: event.nodeId,
+              type: 'model',
+              timestamp: Temporal.Now.instant(),
+              tombstoned: false,
+              tags: [],
+              metadata: {},
+              edges: {},
+              content: event.text,
+            },
+          ]);
+          if (spaceId && chatId) {
+            this.graphStore.appendToProjection(
+              { spaceId, chatId, projectionId },
+              [event.nodeId]
+            );
           }
-          return next;
-        });
+        }
+        this.turnActivityMessage.set('');
         break;
+      }
 
       case 'telemetry_event':
         this.flow.processTelemetry(event);
+        if (event.channel === 'system' && event.eventType === 'error') {
+          this.markTurnIdle();
+        } else if (
+          this.isTurnRunning() &&
+          event.channel === 'manager' &&
+          event.message &&
+          !event.message.startsWith('Raw propose_change payload:')
+        ) {
+          this.turnActivityMessage.set(event.message);
+        }
         if (event.payload?.type === 'transition') {
           void this.workspace.loadShortcuts({
             thinkState: event.payload.targetThinkState,
@@ -1083,6 +1311,10 @@ export class ChatConnectionService {
 
       case 'request_plan_review':
         this.cognitive.pendingPlanReview.set(event.review);
+        break;
+
+      case 'request_model_fallback':
+        this.cognitive.pendingModelFallback?.set(event.request);
         break;
     }
   }

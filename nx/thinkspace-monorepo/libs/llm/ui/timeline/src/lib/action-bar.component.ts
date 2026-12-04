@@ -1,7 +1,13 @@
 import { Component, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
-export type TimelineBulkAction = 'tag' | 'tombstone' | 'fork' | 'pin_ui' | 'pin_context';
+export type TimelineBulkAction =
+  | 'tag'
+  | 'tombstone'
+  | 'detach'
+  | 'fork'
+  | 'pin_ui'
+  | 'pin_context';
 
 @Component({
   selector: 'llm-action-bar',
@@ -29,8 +35,16 @@ export type TimelineBulkAction = 'tag' | 'tombstone' | 'fork' | 'pin_ui' | 'pin_
         <button 
           type="button"
           (click)="actionRequested.emit('tombstone')"
-          class="px-3 py-1.5 bg-gray-800 hover:bg-red-900/50 hover:text-red-300 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap">
+          title="Soft-hide turns (reversible via Restore; keeps graph index)"
+          class="px-3 py-1.5 bg-gray-800 hover:bg-amber-900/50 hover:text-amber-200 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap">
           🪦 Tombstone
+        </button>
+        <button 
+          type="button"
+          (click)="actionRequested.emit('detach')"
+          title="Permanently excise turns from graph & lens indexes while preserving disk audit trail"
+          class="px-3 py-1.5 bg-gray-800 hover:bg-red-900/60 hover:text-red-300 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap">
+          ✂️ Detach
         </button>
         <button 
           type="button"

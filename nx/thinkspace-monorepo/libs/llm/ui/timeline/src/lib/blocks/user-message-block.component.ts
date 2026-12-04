@@ -1,4 +1,4 @@
-import { Component, input, inject, signal } from '@angular/core';
+import { Component, computed, input, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { TimelineFacade } from '../timeline.facade';
 import { ChatConnectionService } from '@org/llm-state-chat';
@@ -17,35 +17,72 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
         (exit)="isEditing.set(false)">
       </llm-inline-edit-composer>
     } @else {
-      <div class="p-4 rounded-xl bg-blue-50 border border-blue-200 ml-8 shadow-sm relative group transition-all duration-200">
-        <div class="flex justify-between items-start mb-2">
-          <strong class="block text-[11px] font-bold uppercase tracking-wider text-blue-700">
-            User
-          </strong>
-          
-          @if (facade.isEditMode()) {
-            <div class="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+      <div
+        class="p-4 rounded-xl border ml-8 shadow-sm relative group transition-all duration-200"
+        [ngClass]="showRetryBanner()
+          ? 'bg-amber-50/60 border-amber-300'
+          : 'bg-blue-50 border-blue-200'">
+        <div class="flex justify-between items-start gap-2 mb-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <strong
+              class="block text-[11px] font-bold uppercase tracking-wider"
+              [ngClass]="showRetryBanner() ? 'text-amber-800' : 'text-blue-700'">
+              User
+            </strong>
+
+            @if (showRetryBanner()) {
+              <span
+                [title]="deliveryError() || 'This prompt has no model response yet.'"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                <span>!</span>
+                <span>{{ isExplicitFailure() ? 'Not delivered' : 'No response' }}</span>
+              </span>
+            }
+          </div>
+
+          <div class="flex items-center gap-2">
+            @if (showRetryBanner()) {
               <button
                 type="button"
-                (click)="isEditing.set(true)"
-                class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm">
-                ✏️ Edit
+                (click)="onRetry()"
+                aria-label="Retry unanswered prompt"
+                [title]="deliveryError() || 'Retry this prompt without duplicating it'"
+                class="px-2.5 py-1 rounded-md bg-white hover:bg-amber-100 border border-amber-300 text-[10px] font-bold uppercase tracking-wider text-amber-900 shadow-2xs cursor-pointer transition-colors flex items-center gap-1">
+                <span>↻ Retry</span>
               </button>
-              <button
-                type="button"
-                (click)="onFork()"
-                class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm">
-                🌿 Fork
-              </button>
-            </div>
-          }
+            }
+
+            @if (facade.isEditMode()) {
+              <div class="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  (click)="isEditing.set(true)"
+                  class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm cursor-pointer">
+                  ✏️ Edit
+                </button>
+                <button
+                  type="button"
+                  (click)="onFork()"
+                  class="px-2 py-1 bg-white border border-blue-200 rounded text-[10px] font-bold text-blue-600 hover:bg-blue-100 transition-colors shadow-sm cursor-pointer">
+                  🌿 Fork
+                </button>
+              </div>
+            }
+          </div>
         </div>
-        
-       <div
-        class="whitespace-pre-wrap text-blue-900 leading-relaxed"
-        style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
-        {{ content() }}
-      </div>
+
+        <div
+          class="whitespace-pre-wrap leading-relaxed"
+          [ngClass]="showRetryBanner() ? 'text-amber-950' : 'text-blue-900'"
+          style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
+          {{ content() }}
+        </div>
+
+        @if (deliveryError()) {
+          <div class="mt-2.5 text-[11px] font-mono text-amber-800/90 bg-white/75 border border-amber-200/80 rounded-md px-2.5 py-1.5 line-clamp-2">
+            {{ deliveryError() }}
+          </div>
+        }
 
         @if (metadata()['transitioned_to']) {
           <div class="mt-3 flex items-center">
@@ -67,6 +104,29 @@ export class UserMessageBlockComponent {
   public connection = inject(ChatConnectionService);
 
   public isEditing = signal<boolean>(false);
+
+  public isExplicitFailure = computed<boolean>(
+    () => this.metadata()?.['delivery_status'] === 'failed'
+  );
+
+  public deliveryError = computed<string>(
+    () => (this.metadata()?.['delivery_error'] || '').trim()
+  );
+
+  public showRetryBanner = computed<boolean>(() => {
+    if (this.isExplicitFailure()) {
+      return true;
+    }
+    const unansweredId = this.facade.unansweredTailPromptId?.() ?? null;
+    if (unansweredId !== null) {
+      return unansweredId === this.id();
+    }
+    return Boolean(this.facade.isPromptUnanswered?.(this.id()));
+  });
+
+  public onRetry(): void {
+    this.connection.retryTurn?.(this.id());
+  }
 
   public onSave(newText: string): void {
     this.connection.inlineEdit(this.id(), newText);

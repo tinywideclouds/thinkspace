@@ -8,6 +8,7 @@ import {
   EpicFinalResolutionPrompt,
   FileContextMetaData,
   FlowStagePlanConfig,
+  ModelFallbackRequest,
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
@@ -107,6 +108,7 @@ export class CognitiveStore {
   public pendingPhaseGate = signal<PhaseGateState | null>(null);
   public pendingPlanReview = signal<PlanReviewRequest | null>(null);
   public pendingEpicFinalResolution = signal<EpicFinalResolutionPrompt | null>(null);
+  public pendingModelFallback = signal<ModelFallbackRequest | null>(null);
 
   public activeFlowStagePlan = signal<FlowStagePlanConfig | null>(null);
   public activeTurnAutoChallenged = signal<boolean>(false);
@@ -273,6 +275,7 @@ export class CognitiveStore {
     this.pendingPhaseGate.set(null);
     this.pendingPlanReview.set(null);
     this.pendingEpicFinalResolution.set(null);
+    this.pendingModelFallback.set(null);
     this.activeFlowStagePlan.set(null);
     this.activeTurnAutoChallenged.set(false);
   }

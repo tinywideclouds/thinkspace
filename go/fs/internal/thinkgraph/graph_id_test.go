@@ -52,10 +52,12 @@ func TestUnmarshalMutation_AllVariantsAndErrors(t *testing.T) {
 
 	variants := []thinkgraph.Mutator{
 		thinkgraph.TombstoneMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationTombstone}},
+		thinkgraph.DetachMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationDetach}, Reason: "excised noise"},
 		thinkgraph.RestoreMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationRestore}},
 		thinkgraph.ContentMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationContent}, Content: "edited"},
 		thinkgraph.StateMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationState}, State: json.RawMessage(`{"ok":true}`)},
 		thinkgraph.MetadataMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationMetadata}, Metadata: map[string]string{"k": "v"}},
+		thinkgraph.TagsMutation{BaseMutation: thinkgraph.BaseMutation{TargetID: base.TargetID, Type: thinkgraph.MutationTags}, Tags: []string{"hittites"}},
 	}
 
 	for _, v := range variants {

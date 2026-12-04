@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ComponentRef, signal } from '@angular/core';
+import { ComponentRef, signal, WritableSignal } from '@angular/core';
 import { UserMessageBlockComponent } from './user-message-block.component';
 import { TimelineFacade } from '../timeline.facade';
 import { ChatConnectionService } from '@org/llm-state-chat';
@@ -9,18 +9,28 @@ describe('UserMessageBlockComponent', () => {
   let component: UserMessageBlockComponent;
   let fixture: ComponentFixture<UserMessageBlockComponent>;
   let componentRef: ComponentRef<UserMessageBlockComponent>;
-  let mockFacade: { isEditMode: ReturnType<typeof signal<boolean>>; toggleEditMode: ReturnType<typeof vi.fn> };
-  let mockConnection: { inlineEdit: ReturnType<typeof vi.fn>; forkChat: ReturnType<typeof vi.fn> };
+  let mockFacade: {
+    isEditMode: WritableSignal<boolean>;
+    unansweredTailPromptId: WritableSignal<string | null>;
+    toggleEditMode: ReturnType<typeof vi.fn>;
+  };
+  let mockConnection: {
+    inlineEdit: ReturnType<typeof vi.fn>;
+    forkChat: ReturnType<typeof vi.fn>;
+    retryTurn: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
     mockFacade = {
       isEditMode: signal(false),
+      unansweredTailPromptId: signal<string | null>(null),
       toggleEditMode: vi.fn(),
     };
 
     mockConnection = {
       inlineEdit: vi.fn(),
       forkChat: vi.fn(),
+      retryTurn: vi.fn(),
     };
 
     await TestBed.configureTestingModule({
@@ -56,7 +66,32 @@ describe('UserMessageBlockComponent', () => {
     expect(compiled.textContent).toContain('⚡ Transitioned to: golang');
   });
 
-  it('should not display edit actions when edit mode is false', () => {
+  it('should render (!) Retry action on failed metadata or reloaded unanswered tail prompt and call retryTurn', () => {
+    componentRef.setInput('metadata', {
+      delivery_status: 'failed',
+      delivery_error: 'Error 503: high demand',
+    });
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('Not delivered');
+    expect(compiled.textContent).toContain('Error 503: high demand');
+
+    const retryBtn = compiled.querySelector(
+      'button[aria-label="Retry unanswered prompt"]'
+    ) as HTMLButtonElement;
+    expect(retryBtn).toBeTruthy();
+    retryBtn.click();
+    expect(mockConnection.retryTurn).toHaveBeenCalledWith('msg-123');
+
+    // Reloaded unanswered tail prompt without metadata also shows Retry reactively
+    componentRef.setInput('metadata', {});
+    mockFacade.unansweredTailPromptId.set('msg-123');
+    fixture.detectChanges();
+    expect(compiled.textContent).toContain('No response');
+  });
+
+  it('should not display edit actions when edit mode is false and prompt is answered', () => {
     const buttons = fixture.nativeElement.querySelectorAll('button');
     expect(buttons.length).toBe(0);
   });

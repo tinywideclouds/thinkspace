@@ -2,6 +2,7 @@ package facade
 
 import (
 	"encoding/json"
+	"strings"
 
 	"uuid"
 
@@ -146,6 +147,58 @@ func unmarshalPlanReviewDecision(p *pb.PlanReviewDecision) *InboundEvent {
 			Approved:  p.Approved,
 			TunedPlan: MapEpicPlanFromProto(p.TunedPlan),
 			Reason:    p.Reason,
+		},
+	}
+}
+
+func MarshalRequestModelFallback(req gate.ModelFallbackRequest) ([]byte, error) {
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_RequestModelFallback{
+			RequestModelFallback: &pb.RequestModelFallback{
+				SpaceId:       req.SpaceID,
+				ChatId:        req.ChatID,
+				Role:          req.Role,
+				PrimaryModel:  req.PrimaryModel,
+				FallbackModel: req.FallbackModel,
+				Reason:        req.Reason,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func normalizeInboundFallbackAction(raw string) gate.ModelFallbackAction {
+	switch gate.ModelFallbackAction(strings.ToLower(strings.TrimSpace(raw))) {
+	case gate.ModelFallbackRetryPrimary:
+		return gate.ModelFallbackRetryPrimary
+	case gate.ModelFallbackUseFallback:
+		return gate.ModelFallbackUseFallback
+	default:
+		return gate.ModelFallbackCancel
+	}
+}
+
+func normalizeInboundFallbackScope(raw string) gate.ModelFallbackScope {
+	switch gate.ModelFallbackScope(strings.ToLower(strings.TrimSpace(raw))) {
+	case gate.FallbackScopeAsk:
+		return gate.FallbackScopeAsk
+	case gate.FallbackScopeNextHour:
+		return gate.FallbackScopeNextHour
+	case gate.FallbackScopeToday:
+		return gate.FallbackScopeToday
+	case gate.FallbackScopeAlways:
+		return gate.FallbackScopeAlways
+	default:
+		return gate.FallbackScopeUnspecified
+	}
+}
+
+func unmarshalModelFallbackDecision(p *pb.ModelFallbackDecision) *InboundEvent {
+	return &InboundEvent{
+		Type: "model_fallback_decision",
+		ModelFallbackDecision: &ModelFallbackDecision{
+			Action: normalizeInboundFallbackAction(p.Action),
+			Scope:  normalizeInboundFallbackScope(p.Scope),
 		},
 	}
 }

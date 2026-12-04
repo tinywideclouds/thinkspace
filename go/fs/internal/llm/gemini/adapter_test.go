@@ -1,6 +1,9 @@
 package gemini_test
 
 import (
+	"context"
+	"errors"
+	"iter"
 	"net/http"
 	"testing"
 	"time"
@@ -92,5 +95,81 @@ func TestNewHTTPClient_SetsResponseHeaderTimeoutWithoutOverallStreamTimeout(t *t
 	tr, ok := httpClient.Transport.(*http.Transport)
 	if !ok || tr.ResponseHeaderTimeout != 30*time.Second {
 		t.Fatalf("expected Transport.ResponseHeaderTimeout 30s, got %+v", httpClient.Transport)
+	}
+}
+
+func TestAdapter_PreChunk503RetriesAndNeverRetriesAfterFirstChunk(t *testing.T) {
+	ctx := context.Background()
+	retries := 2
+	cfg := gemini.Config{
+		MaxRetries:       &retries,
+		InitialBackoffMs: 5,
+	}
+
+	// 1. Two 503 failures before chunk 1 -> succeeds on attempt 3
+	attempts := 0
+	var sleeps []time.Duration
+	adapter := gemini.NewAdapterWithStreamFunc(
+		cfg,
+		func(_ context.Context, _ string, _ []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			attempts++
+			currentAttempt := attempts
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				if currentAttempt <= 2 {
+					yield(nil, errors.New("Error 503, Message: This model is currently experiencing high demand., Status: UNAVAILABLE"))
+					return
+				}
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{Parts: []*genai.Part{{Text: "Recovered Song of Release"}}},
+					}},
+				}, nil)
+			}
+		},
+		func(_ context.Context, d time.Duration) error {
+			sleeps = append(sleeps, d)
+			return nil
+		},
+	)
+
+	var text string
+	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-neon"}, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("expected pre-chunk 503s to recover, got error: %v", err)
+		}
+		text += chunk.Text
+	}
+	if attempts != 3 || len(sleeps) != 2 || text != "Recovered Song of Release" {
+		t.Fatalf("expected 3 attempts, 2 sleeps, and recovered text, got attempts=%d sleeps=%d text=%q", attempts, len(sleeps), text)
+	}
+
+	// 2. Mid-stream 503 AFTER chunk 1 was yielded must NOT retry (prevents duplicate text)
+	midStreamCalls := 0
+	midAdapter := gemini.NewAdapterWithStreamFunc(
+		cfg,
+		func(_ context.Context, _ string, _ []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			midStreamCalls++
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				if !yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{Parts: []*genai.Part{{Text: "Partial "}}},
+					}},
+				}, nil) {
+					return
+				}
+				yield(nil, errors.New("Error 503, Status: UNAVAILABLE"))
+			}
+		},
+		func(_ context.Context, _ time.Duration) error { return nil },
+	)
+
+	var gotMidErr error
+	for _, err := range midAdapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-neon"}, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+		if err != nil {
+			gotMidErr = err
+		}
+	}
+	if gotMidErr == nil || midStreamCalls != 1 {
+		t.Fatalf("expected mid-stream error not to retry (calls=1), got calls=%d err=%v", midStreamCalls, gotMidErr)
 	}
 }

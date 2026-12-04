@@ -325,6 +325,15 @@ message RequestPlanReview {
   string prompt = 2;
 }
 
+message RequestModelFallback {
+  string space_id = 1;
+  string chat_id = 2;
+  string role = 3;
+  string primary_model = 4;
+  string fallback_model = 5;
+  string reason = 6;
+}
+
 message AvailableSpaces {
   repeated SpaceInfo spaces = 1;
 }
@@ -461,6 +470,11 @@ message PlanReviewDecision {
   string reason = 3;
 }
 
+message ModelFallbackDecision {
+  string action = 1;
+  string scope = 2;
+}
+
 message ForkChat {
   string space_id = 1;
   string chat_id = 2;
@@ -478,6 +492,14 @@ message SwitchBranch {
   string space_id = 1;
   string chat_id = 2;
   string target_branch = 3;
+}
+
+message RetryTurn {
+  string space_id = 1;
+  string chat_id = 2;
+  string target_event_id = 3;
+  string role_override = 4;
+  string target_flow = 5;
 }
 
 // --- Internal Debug / Core Logic (Optional) ---
@@ -529,6 +551,7 @@ message WSEvent {
     RequestScaffold request_scaffold = 20;
     RequestPhaseGate request_phase_gate = 29;
     RequestPlanReview request_plan_review = 32;
+    RequestModelFallback request_model_fallback = 35;
 
     AvailableSpaces available_spaces = 10;
     SyncHistory sync_history = 15;
@@ -545,11 +568,13 @@ message WSEvent {
     PhaseGateDecision phase_gate_decision = 30;
     PausePhaseGate pause_phase_gate = 31;
     PlanReviewDecision plan_review_decision = 33;
+    ModelFallbackDecision model_fallback_decision = 36;
     LoadHistory load_history = 22;
     LoadSubGraph load_sub_graph = 28;
 
     ForkChat fork_chat = 24;
     InlineEdit inline_edit = 25;
     SwitchBranch switch_branch = 26;
+    RetryTurn retry_turn = 34;
   }
 }

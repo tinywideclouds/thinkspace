@@ -37,6 +37,8 @@ export class ChatInputComponent {
   public shortcuts = input<ThinkStateShortcut[]>([]);
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
+  public unansweredPromptActive = input<boolean>(false);
+  public retryLastPrompt = output<void>();
 
   public promptInput = viewChild<ElementRef<HTMLTextAreaElement>>('promptInput');
   public sendPrompt = output<ChatComposerSubmission>();
@@ -169,6 +171,9 @@ export class ChatInputComponent {
         return 'Add extra context, target files, or constraints... (optional)';
       }
       return `Type instructions for ${cmd.label}... (Shift+Enter for new line)`;
+    }
+    if (this.unansweredPromptActive()) {
+      return 'Append follow-up text to your unanswered prompt, or click Retry...';
     }
     if (this.effectiveCommands().length > 0) {
       return 'Type your message or / for commands... (Shift+Enter for new line)';
@@ -451,9 +456,10 @@ export class ChatInputComponent {
     return true;
   }
 
-  public autoResize(textarea: HTMLTextAreaElement): void {
+ public autoResize(textarea: HTMLTextAreaElement): void {
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const maxHeightPx = ChatInputComponent.MAX_HEIGHT_REM * rootFontSize;
+    const rawScale = parseFloat(getComputedStyle(textarea).getPropertyValue('--llm-font-scale')) || 1;
+    const maxHeightPx = ChatInputComponent.MAX_HEIGHT_REM * rootFontSize * rawScale;
 
     textarea.style.height = 'auto';
     const nextRem = Math.min(textarea.scrollHeight, maxHeightPx) / rootFontSize;

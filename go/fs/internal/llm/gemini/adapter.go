@@ -2,9 +2,11 @@ package gemini
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
@@ -19,7 +21,11 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-const DefaultResponseHeaderTimeout = 45 * time.Second
+const (
+	DefaultResponseHeaderTimeout = 45 * time.Second
+	DefaultMaxRetries            = 2
+	DefaultInitialBackoff        = 800 * time.Millisecond
+)
 
 // ModelOverride allows per-model overrides inside gemini.yaml (e.g., capping thinking levels
 // or overriding temperature on a specific Gemini model variant).
@@ -30,7 +36,7 @@ type ModelOverride struct {
 }
 
 // Config holds the YAML-loaded provider settings from gemini.yaml, keeping SDK-specific
-// ThinkingLevel wire strings and transport defaults decoupled from Go domain code.
+// ThinkingLevel wire strings, retry policy, and transport defaults decoupled from Go domain code.
 type Config struct {
 	Version                      int                      `yaml:"version"`
 	Type                         string                   `yaml:"type"`
@@ -39,6 +45,8 @@ type Config struct {
 	DefaultTemperature           *float32                 `yaml:"default_temperature,omitempty"`
 	IncludeThoughts              bool                     `yaml:"include_thoughts,omitempty"`
 	ResponseHeaderTimeoutSeconds int                      `yaml:"response_header_timeout_seconds,omitempty"`
+	MaxRetries                   *int                     `yaml:"max_retries,omitempty"`
+	InitialBackoffMs             int                      `yaml:"initial_backoff_ms,omitempty"`
 	ThinkingLevels               map[string]string        `yaml:"thinking_levels"`
 	ModelOverrides               map[string]ModelOverride `yaml:"model_overrides,omitempty"`
 }
@@ -49,6 +57,25 @@ func (c Config) EffectiveResponseHeaderTimeout() time.Duration {
 		return time.Duration(c.ResponseHeaderTimeoutSeconds) * time.Second
 	}
 	return DefaultResponseHeaderTimeout
+}
+
+// EffectiveMaxRetries returns the configured pre-chunk transient retry count, defaulting to 2.
+func (c Config) EffectiveMaxRetries() int {
+	if c.MaxRetries != nil {
+		if *c.MaxRetries < 0 {
+			return 0
+		}
+		return *c.MaxRetries
+	}
+	return DefaultMaxRetries
+}
+
+// EffectiveInitialBackoff returns the base retry delay before exponential doubling, defaulting to 800ms.
+func (c Config) EffectiveInitialBackoff() time.Duration {
+	if c.InitialBackoffMs > 0 {
+		return time.Duration(c.InitialBackoffMs) * time.Millisecond
+	}
+	return DefaultInitialBackoff
 }
 
 // ResolveThinkingLevel translates a semantic thinking key (e.g., "low", "medium", "high", "max")
@@ -99,6 +126,51 @@ func (c Config) EffectiveIncludeThoughts(modelName string) bool {
 	return c.IncludeThoughts
 }
 
+// IsTransientStreamError reports whether err is a retryable upstream capacity, rate-limit,
+// or connection/header stall error (and NOT a caller-initiated context cancellation).
+func IsTransientStreamError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+
+	var apiErr genai.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case http.StatusTooManyRequests,
+			http.StatusInternalServerError,
+			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
+			http.StatusGatewayTimeout:
+			return true
+		}
+	}
+
+	lower := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"error 503",
+		"error 429",
+		"error 502",
+		"error 504",
+		"status: unavailable",
+		"resource_exhausted",
+		"high demand",
+		"awaiting response headers",
+		"connection reset by peer",
+		"unexpected eof",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // NewHTTPClient builds an *http.Client with a bounded ResponseHeaderTimeout so stalled
 // upstream connections fail fast, while keeping overall Client.Timeout at 0 for long SSE streams.
 func NewHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
@@ -117,19 +189,56 @@ func NewHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
 	}
 }
 
+type rawStreamProducer func(
+	ctx context.Context,
+	modelName string,
+	history []*genai.Content,
+	cfg *genai.GenerateContentConfig,
+) iter.Seq2[*genai.GenerateContentResponse, error]
+
 type Adapter struct {
 	client         *genai.Client
 	providerConfig Config
+	streamFn       rawStreamProducer
+	sleepFn        func(ctx context.Context, d time.Duration) error
+}
+
+func defaultSleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func NewAdapter(client *genai.Client) *Adapter {
-	return &Adapter{client: client}
+	return NewAdapterWithConfig(client, Config{})
 }
 
 func NewAdapterWithConfig(client *genai.Client, providerConfig Config) *Adapter {
 	return &Adapter{
 		client:         client,
 		providerConfig: providerConfig,
+		sleepFn:        defaultSleepWithContext,
+	}
+}
+
+// NewAdapterWithStreamFunc constructs an Adapter with an injected raw stream producer and sleep hook for unit testing.
+func NewAdapterWithStreamFunc(
+	providerConfig Config,
+	streamFn rawStreamProducer,
+	sleepFn func(ctx context.Context, d time.Duration) error,
+) *Adapter {
+	if sleepFn == nil {
+		sleepFn = defaultSleepWithContext
+	}
+	return &Adapter{
+		providerConfig: providerConfig,
+		streamFn:       streamFn,
+		sleepFn:        sleepFn,
 	}
 }
 
@@ -190,6 +299,18 @@ func (a *Adapter) CompileGenerateContentConfig(
 	return genaiConfig
 }
 
+func (a *Adapter) openRawStream(
+	ctx context.Context,
+	modelName string,
+	history []*genai.Content,
+	genaiConfig *genai.GenerateContentConfig,
+) iter.Seq2[*genai.GenerateContentResponse, error] {
+	if a.streamFn != nil {
+		return a.streamFn(ctx, modelName, history, genaiConfig)
+	}
+	return a.client.Models.GenerateContentStream(ctx, modelName, history, genaiConfig)
+}
+
 func (a *Adapter) GenerateContentStream(
 	ctx context.Context,
 	model thinkstate.ModelSpec,
@@ -197,7 +318,7 @@ func (a *Adapter) GenerateContentStream(
 	registry *tools.Registry,
 	config thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	if a == nil || a.client == nil {
+	if a == nil || (a.client == nil && a.streamFn == nil) {
 		return func(yield func(llm.StreamChunk, error) bool) {
 			yield(llm.StreamChunk{}, fmt.Errorf("gemini client is not initialized"))
 		}
@@ -207,94 +328,131 @@ func (a *Adapter) GenerateContentStream(
 	genaiConfig := a.CompileGenerateContentConfig(model, bundle, registry, config)
 	history := a.compileHistory(bundle)
 	toolNames := declaredToolNames(genaiConfig.Tools)
-	startTime := time.Now()
-
-	slog.InfoContext(ctx, "gemini stream request started",
-		"model", modelName,
-		"thinking", model.Thinking,
-		"tools", toolNames,
-		"history_messages", len(history),
-	)
-
-	rawStream := a.client.Models.GenerateContentStream(ctx, modelName, history, genaiConfig)
+	maxRetries := a.providerConfig.EffectiveMaxRetries()
+	baseBackoff := a.providerConfig.EffectiveInitialBackoff()
 
 	return func(yield func(llm.StreamChunk, error) bool) {
-		chunkIndex := 0
-		for chunk, err := range rawStream {
-			if err != nil {
-				slog.ErrorContext(ctx, "gemini stream read error",
-					"model", modelName,
-					"duration_ms", time.Since(startTime).Milliseconds(),
-					"chunks_received", chunkIndex,
-					"error", err,
-				)
-				yield(llm.StreamChunk{}, err)
-				return
-			}
-			chunkIndex++
-			if chunkIndex == 1 {
-				slog.InfoContext(ctx, "gemini stream first chunk received",
-					"model", modelName,
-					"ttfb_ms", time.Since(startTime).Milliseconds(),
-				)
-			}
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			startTime := time.Now()
+			slog.InfoContext(ctx, "gemini stream request started",
+				"model", modelName,
+				"thinking", model.Thinking,
+				"attempt", attempt+1,
+				"max_attempts", maxRetries+1,
+				"tools", toolNames,
+				"history_messages", len(history),
+			)
 
-			parsedChunk := llm.StreamChunk{}
-			if len(chunk.Candidates) > 0 {
-				candidate := chunk.Candidates[0]
-				if candidate.FinishReason != "" && candidate.FinishReason != genai.FinishReasonStop {
-					slog.WarnContext(ctx, "gemini non-standard finish reason",
+			rawStream := a.openRawStream(ctx, modelName, history, genaiConfig)
+			chunkIndex := 0
+			var streamErr error
+
+			for chunk, err := range rawStream {
+				if err != nil {
+					streamErr = err
+					break
+				}
+				chunkIndex++
+				if chunkIndex == 1 {
+					slog.InfoContext(ctx, "gemini stream first chunk received",
 						"model", modelName,
-						"finish_reason", candidate.FinishReason,
+						"attempt", attempt+1,
+						"ttfb_ms", time.Since(startTime).Milliseconds(),
 					)
 				}
 
-				if candidate.Content != nil {
-					for _, part := range candidate.Content.Parts {
-						if part.Thought {
-							continue
-						}
-						if part.Text != "" {
-							parsedChunk.Text += part.Text
-						}
-						if part.FunctionCall != nil {
-							argKeys := make([]string, 0, len(part.FunctionCall.Args))
-							for k := range part.FunctionCall.Args {
-								argKeys = append(argKeys, k)
+				parsedChunk := llm.StreamChunk{}
+				if len(chunk.Candidates) > 0 {
+					candidate := chunk.Candidates[0]
+					if candidate.FinishReason != "" && candidate.FinishReason != genai.FinishReasonStop {
+						slog.WarnContext(ctx, "gemini non-standard finish reason",
+							"model", modelName,
+							"finish_reason", candidate.FinishReason,
+						)
+					}
+
+					if candidate.Content != nil {
+						for _, part := range candidate.Content.Parts {
+							if part.Thought {
+								continue
 							}
-							sort.Strings(argKeys)
-							slog.InfoContext(ctx, "gemini stream yielded function call",
-								"model", modelName,
-								"tool_name", part.FunctionCall.Name,
-								"args", argKeys,
-							)
-							parsedChunk.ToolCalls = append(parsedChunk.ToolCalls, llm.ToolCall{
-								Name: part.FunctionCall.Name,
-								Args: part.FunctionCall.Args,
-							})
+							if part.Text != "" {
+								parsedChunk.Text += part.Text
+							}
+							if part.FunctionCall != nil {
+								argKeys := make([]string, 0, len(part.FunctionCall.Args))
+								for k := range part.FunctionCall.Args {
+									argKeys = append(argKeys, k)
+								}
+								sort.Strings(argKeys)
+								slog.InfoContext(ctx, "gemini stream yielded function call",
+									"model", modelName,
+									"tool_name", part.FunctionCall.Name,
+									"args", argKeys,
+								)
+								parsedChunk.ToolCalls = append(parsedChunk.ToolCalls, llm.ToolCall{
+									Name: part.FunctionCall.Name,
+									Args: part.FunctionCall.Args,
+								})
+							}
 						}
 					}
 				}
-			}
 
-			if chunk.UsageMetadata != nil {
-				parsedChunk.Usage = &llm.UsageMetadata{
-					PromptTokens:    int(chunk.UsageMetadata.PromptTokenCount),
-					CandidateTokens: int(chunk.UsageMetadata.CandidatesTokenCount),
-					TotalTokens:     int(chunk.UsageMetadata.TotalTokenCount),
+				if chunk.UsageMetadata != nil {
+					parsedChunk.Usage = &llm.UsageMetadata{
+						PromptTokens:    int(chunk.UsageMetadata.PromptTokenCount),
+						CandidateTokens: int(chunk.UsageMetadata.CandidatesTokenCount),
+						TotalTokens:     int(chunk.UsageMetadata.TotalTokenCount),
+					}
+				}
+
+				if !yield(parsedChunk, nil) {
+					return
 				}
 			}
 
-			if !yield(parsedChunk, nil) {
+			if streamErr == nil {
+				if chunkIndex == 0 {
+					slog.WarnContext(ctx, "gemini stream returned 0 chunks from API",
+						"model", modelName,
+						"duration_ms", time.Since(startTime).Milliseconds(),
+					)
+				}
 				return
 			}
-		}
 
-		if chunkIndex == 0 {
-			slog.WarnContext(ctx, "gemini stream returned 0 chunks from API",
+			// Retry ONLY when zero chunks were emitted and the error is transient (503/429/header stall)
+			if chunkIndex == 0 && attempt < maxRetries && IsTransientStreamError(ctx, streamErr) {
+				backoff := baseBackoff * time.Duration(1<<attempt)
+				jitter := time.Duration(rand.Int64N(int64(baseBackoff)/4 + 1))
+				wait := backoff + jitter
+				slog.WarnContext(ctx, "gemini transient error before first chunk; backing off and retrying",
+					"model", modelName,
+					"attempt", attempt+1,
+					"next_backoff_ms", wait.Milliseconds(),
+					"error", streamErr,
+				)
+				sleepFn := a.sleepFn
+				if sleepFn == nil {
+					sleepFn = defaultSleepWithContext
+				}
+				if sleepErr := sleepFn(ctx, wait); sleepErr != nil {
+					yield(llm.StreamChunk{}, sleepErr)
+					return
+				}
+				continue
+			}
+
+			slog.ErrorContext(ctx, "gemini stream read error",
 				"model", modelName,
+				"attempt", attempt+1,
 				"duration_ms", time.Since(startTime).Milliseconds(),
+				"chunks_received", chunkIndex,
+				"error", streamErr,
 			)
+			yield(llm.StreamChunk{}, streamErr)
+			return
 		}
 	}
 }

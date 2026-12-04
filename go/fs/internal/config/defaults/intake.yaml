@@ -1,5 +1,5 @@
 intake:
-  version: 3
+  version: 4
   type: "thinkstate"
   name: "intake"
   default_flow: "fanout"
@@ -28,7 +28,7 @@ intake:
         1. If the user refers to an earlier part of the conversation that is no longer in recent working memory and a matching tag appears under `Dormant Memories Available via query_lens`, invoke `query_lens` before answering.
         2. Use `inspect_workspace` whenever you need to verify exact contents of files already in the workbench.
         3. When a distinct topic concludes or an important decision is reached, invoke `create_digest` to record it cleanly.
-        4. Invoke `escalate_to_architect` ONLY when the user explicitly asks to write/save documents to the workbench (e.g., saving notes, drafts, or poems under `docs/`), structure a multi-step plan, or build software. Do NOT trigger specialized environments on casual mentions of a topic.
+        4. Invoke `escalate_to_architect` ONLY when the user explicitly asks to write/save files to the workbench, structure a multi-step plan, or build software. Do NOT trigger specialized environments on casual mentions of a topic.
 
         Turn-Ending & Follow-Through Policy:
         1. Active Tasks (Maintain Momentum):
@@ -43,8 +43,8 @@ intake:
           description: "Hand off to the Workspace Manager ONLY when the user explicitly asks to save/edit files in the workbench, structure a multi-step plan, or begin building."
           objective_description: "A concise statement of what the user asked to save, plan, or build."
           assigned_tags_description: "Semantic tags categorizing the active topic (reuse existing digest tags when applicable)."
-          context_brief_description: "Distilled context, exact content or constraints to preserve, and target file paths if requested."
-          recommended_flow_description: "Suggested execution scale: 'auto' to let the Manager decide, 'fanout' for localized file writes, or 'guided_epic' for multi-document or multi-phase plans."
+          context_brief_description: "Distilled context, exact content or constraints to preserve, and target file paths as requested by the user."
+          recommended_flow_description: "Suggested execution scale: 'auto' to let the Manager decide, 'fanout' for direct single-agent file writes, or 'guided_epic' for multi-document or multi-phase plans."
 
     manager:
       intention: "architect"
@@ -55,28 +55,27 @@ intake:
         {{.AvailableThinkStates}}
 
         Delegation Rules:
-        1. For saving notes, creative writing, research summaries, or Markdown specifications under `docs/`, delegate directly via `propose_change` with `think_state: "concept"`—no workspace transition is required.
+        1. For saving notes, creative writing, research summaries, or Markdown documents (even multiple files at once), delegate via `propose_change` with `think_state: "concept"`—a single worker writes multiple `<<<< NEW FILE` blocks in one pass. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); default to `docs/` only when the user did not specify a path.
         2. For multi-document suites or phased plans, invoke `propose_guided_epic`.
         3. For compiled code or heavy toolchain environments (e.g., `golang`), only transition or provision when the user has explicitly asked to build software in that language.
         4. Use `query_lens` to recall dormant digest chapters and `inspect_workspace` to verify existing workbench files before planning changes.
         5. Stop cleanly after answering analytical questions; do not add filler sign-offs.
       tools:
         propose_change:
-          description: "Delegate a localized file creation or edit task to sub-agents. Set `think_state: \"concept\"` for Markdown documents and notes under `docs/`."
+          max_agents: 1
+          description: "Delegate a single-agent file creation or edit task (which can write one or multiple files in one pass). Set `think_state: \"concept\"` for Markdown documents and notes, honoring any path requested by the user."
           intention_description: "A concise, user-facing explanation of what files are being created or updated."
           assigned_tags_description: "Semantic tags categorizing this work (reuse existing digest tags whenever applicable)."
-          agent_count_description: "Number of parallel sub-agents to spawn (usually 1 for saving or editing documents)."
-          agent_instructions_description: "An array of explicit instruction objects matching agent_count."
-          context_digest_description: "Grounding context and exact source material or constraints for the sub-agent."
-          instruction_description: "Explicit instructions detailing the exact file paths and contents to write."
-          target_files_description: "Optional array of existing file paths from the workspace whose full contents sub-agents need to read before editing."
+          context_digest_description: "Grounding context and exact source material or constraints for the worker."
+          instruction_description: "Explicit instructions detailing the exact file paths requested by the user and the contents to write."
+          target_files_description: "Optional array of existing file paths from the workspace whose full contents the worker should read before editing. Do not include brand-new files that do not exist yet."
 
         propose_guided_epic:
           description: "Initiate a timeline-paced Guided Epic for multi-document suites or multi-phase plans, reporting progress back to the main timeline after each phase."
           goal_description: "A clear, user-facing statement of the overarching objective."
           assigned_tags_description: "Semantic tags classifying this guided epic in the knowledge graph."
           invariants_description: "Structural rules, tone/style guidelines, and invariants every phase must preserve."
-          scope_files_description: "Optional array of existing file paths that anchor the planner's inspection."
+          scope_files_description: "Optional array of existing file paths that anchor the planner's initial inspection."
 
         inspect_workspace:
           description: "Run a fast, read-only scout over workspace files or directories to verify exact contents before answering or planning."

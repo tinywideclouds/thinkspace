@@ -13,7 +13,7 @@ import (
 )
 
 // ResolutionStep executes ActionResolve directives against candidate.CandidateTracker,
-// assembling multi-candidate waves into a single combined branch commit on the active BaseBranch.
+// assembling multi-candidate waves or collaborative disjoint branches into a single branch commit.
 type ResolutionStep struct {
 	tracker *candidate.CandidateTracker
 	service *thinkspace.Service
@@ -44,14 +44,21 @@ func (s *ResolutionStep) resolveBaseBranch(execCtx *flows.ExecutionContext) stri
 	return "main"
 }
 
-func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([]flows.Candidate, bool) {
-	if s.tracker == nil || s.service == nil || len(candidateIDs) <= 1 {
+func (s *ResolutionStep) matchCandidatesByID(candidateIDs []string, fallbackPool []flows.Candidate) ([]flows.Candidate, bool) {
+	if len(candidateIDs) == 0 {
 		return nil, false
 	}
-	all := s.tracker.Candidates()
-	byID := make(map[string]flows.Candidate, len(all))
-	for _, c := range all {
-		byID[candidate.NormalizeID(c.ID)] = c
+	byID := make(map[string]flows.Candidate)
+	if s.tracker != nil {
+		for _, c := range s.tracker.Candidates() {
+			byID[candidate.NormalizeID(c.ID)] = c
+		}
+	}
+	for _, c := range fallbackPool {
+		norm := candidate.NormalizeID(c.ID)
+		if _, exists := byID[norm]; !exists {
+			byID[norm] = c
+		}
 	}
 
 	matched := make([]flows.Candidate, 0, len(candidateIDs))
@@ -70,6 +77,13 @@ func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([
 	return matched, materializedCount == len(candidateIDs)
 }
 
+func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([]flows.Candidate, bool) {
+	if s.tracker == nil || s.service == nil || len(candidateIDs) <= 1 {
+		return nil, false
+	}
+	return s.matchCandidatesByID(candidateIDs, nil)
+}
+
 func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	if directive.Resolution == nil {
 		if s.tracker != nil {
@@ -82,6 +96,63 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 
 	spec := directive.Resolution
 	baseBranch := s.resolveBaseBranch(execCtx)
+
+	// Collaborative ("mini-epic") mechanical assembly: merge disjoint worker branches into one
+	// reviewable candidate branch without running an LLM synthesis pass.
+	if spec.AssembleNewBranch && len(spec.CandidateIDs) > 1 && execCtx != nil && execCtx.ParentAddress != nil && s.service != nil && s.tracker != nil {
+		var fallbackPool []flows.Candidate
+		fallbackPool = append(fallbackPool, execCtx.State.Candidates...)
+		if execCtx.State.LastStep != nil {
+			fallbackPool = append(fallbackPool, execCtx.State.LastStep.Candidates...)
+		}
+		matchedCands, allMaterialized := s.matchCandidatesByID(spec.CandidateIDs, fallbackPool)
+		if allMaterialized && len(matchedCands) > 1 {
+			selections := make([]flows.CandidateFileSelection, 0, len(matchedCands))
+			for _, c := range matchedCands {
+				selections = append(selections, flows.CandidateFileSelection{
+					CandidateID: c.ID,
+					Paths:       []string{"*"},
+				})
+			}
+
+			shortID := uuid.NewV7().String()[:8]
+			combinedID := fmt.Sprintf("%s-collab-%s", execCtx.ParentAddress.ChatID, shortID)
+			reason := strings.TrimSpace(spec.Reason)
+			if reason == "" {
+				reason = fmt.Sprintf("Assembled %d collaborative worker outputs", len(matchedCands))
+			}
+
+			assembled, assembledRec, err := candidate.AssembleCandidatesIntoBranchOnRef(
+				ctx,
+				s.service,
+				execCtx.ParentAddress,
+				baseBranch,
+				combinedID,
+				"collaborative",
+				matchedCands,
+				selections,
+				nil,
+				reason,
+			)
+			if err != nil {
+				return flows.StepOutcome{}, fmt.Errorf("assembling collaborative worker branches: %w", err)
+			}
+
+			s.tracker.RegisterCandidate(assembled)
+			for _, c := range matchedCands {
+				if err := s.tracker.RetireMergedCandidate(ctx, c.ID, reason, nil); err != nil {
+					return flows.StepOutcome{}, err
+				}
+			}
+
+			return flows.StepOutcome{
+				StepID:       directive.StepID,
+				Candidates:   []flows.Candidate{assembled},
+				AgentRecords: []flows.AgentRecord{assembledRec},
+				LeafNodeIDs:  []uuid.UUID{assembled.LeafNodeID},
+			}, nil
+		}
+	}
 
 	if spec.Accept && execCtx != nil && execCtx.State.EpicPlan != nil && s.service != nil && execCtx.ParentAddress != nil {
 		checkpointReason := spec.Reason

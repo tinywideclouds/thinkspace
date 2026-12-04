@@ -243,6 +243,11 @@ func applyResolvedRoleConfig(rc *thinkstate.RoleConfig, models ModelsConfig) {
 	rc.Family = spec.Family
 	rc.Model = spec.Name
 	rc.Thinking = spec.Thinking
+	if strings.TrimSpace(rc.FallbackModel) == "" {
+		rc.FallbackFamily = spec.FallbackFamily
+		rc.FallbackModel = spec.FallbackName
+		rc.FallbackThinking = spec.FallbackThinking
+	}
 }
 
 func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
@@ -252,6 +257,11 @@ func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 		cfg.Roles.Chat.Family = spec.Family
 		cfg.Roles.Chat.Model = spec.Name
 		cfg.Roles.Chat.Thinking = spec.Thinking
+		if strings.TrimSpace(cfg.Roles.Chat.FallbackModel) == "" {
+			cfg.Roles.Chat.FallbackFamily = spec.FallbackFamily
+			cfg.Roles.Chat.FallbackModel = spec.FallbackName
+			cfg.Roles.Chat.FallbackThinking = spec.FallbackThinking
+		}
 	}
 
 	mgrSpec := r.models.ResolveSpec(cfg.Roles.Manager.Intention, cfg.Roles.Manager.Model, cfg.Roles.Manager.Family, cfg.Roles.Manager.Thinking)
@@ -259,12 +269,22 @@ func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
 	cfg.Roles.Manager.Family = mgrSpec.Family
 	cfg.Roles.Manager.Model = mgrSpec.Name
 	cfg.Roles.Manager.Thinking = mgrSpec.Thinking
+	if strings.TrimSpace(cfg.Roles.Manager.FallbackModel) == "" {
+		cfg.Roles.Manager.FallbackFamily = mgrSpec.FallbackFamily
+		cfg.Roles.Manager.FallbackModel = mgrSpec.FallbackName
+		cfg.Roles.Manager.FallbackThinking = mgrSpec.FallbackThinking
+	}
 
 	wrkSpec := r.models.ResolveSpec(cfg.Roles.Worker.Intention, cfg.Roles.Worker.Model, cfg.Roles.Worker.Family, cfg.Roles.Worker.Thinking)
 	cfg.Roles.Worker.Intention = wrkSpec.Intention
 	cfg.Roles.Worker.Family = wrkSpec.Family
 	cfg.Roles.Worker.Model = wrkSpec.Name
 	cfg.Roles.Worker.Thinking = wrkSpec.Thinking
+	if strings.TrimSpace(cfg.Roles.Worker.FallbackModel) == "" {
+		cfg.Roles.Worker.FallbackFamily = wrkSpec.FallbackFamily
+		cfg.Roles.Worker.FallbackModel = wrkSpec.FallbackName
+		cfg.Roles.Worker.FallbackThinking = wrkSpec.FallbackThinking
+	}
 
 	applyResolvedRoleConfig(&cfg.Roles.Planner, r.models)
 	applyResolvedRoleConfig(&cfg.Roles.WaveReviewer, r.models)

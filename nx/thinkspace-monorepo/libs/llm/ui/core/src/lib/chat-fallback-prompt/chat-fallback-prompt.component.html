@@ -1,0 +1,75 @@
+<div class="my-3 p-4 rounded-xl border-2 border-amber-300 bg-amber-50/90 shadow-sm flex flex-col gap-3 font-sans">
+  <div class="flex items-center justify-between gap-2 flex-wrap">
+    <div class="flex items-center gap-2 flex-wrap">
+      <strong class="text-xs font-bold uppercase tracking-wider text-amber-950">
+        ⚠️ Model Unavailable
+      </strong>
+      <code class="px-2 py-0.5 text-xs font-mono font-bold rounded bg-white text-amber-900 border border-amber-300">
+        {{ request().primaryModel }}
+      </code>
+      @if (request().role) {
+        <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-white text-gray-600 border border-gray-200">
+          role: {{ request().role }}
+        </span>
+      }
+    </div>
+  </div>
+
+  @if (request().reason) {
+    <div class="px-3 py-2 rounded-md bg-white/85 border border-amber-200 text-[11px] font-mono text-amber-900 line-clamp-2" [title]="request().reason">
+      {{ request().reason }}
+    </div>
+  }
+
+  @if (hasFallbackModel()) {
+    <div class="flex flex-col gap-1.5 pt-0.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+        Fallback Lease Preference
+      </span>
+      <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Fallback lease duration">
+        @for (opt of scopeOptions; track opt.value) {
+          <label
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer transition-colors"
+            [ngClass]="selectedScope() === opt.value
+              ? 'bg-amber-900 text-white border-amber-900 shadow-2xs'
+              : 'bg-white text-gray-700 border-amber-200 hover:border-amber-400'">
+            <input
+              type="radio"
+              name="modelFallbackLeaseScope"
+              class="sr-only"
+              [value]="opt.value"
+              [checked]="selectedScope() === opt.value"
+              (change)="selectedScope.set(opt.value)" />
+            <span>{{ selectedScope() === opt.value ? '☑' : '☐' }}</span>
+            <span>{{ opt.label }}</span>
+          </label>
+        }
+      </div>
+    </div>
+  }
+
+  <div class="flex flex-wrap items-center gap-2 pt-1">
+    <button
+      type="button"
+      (click)="choose('retry_primary')"
+      class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 cursor-pointer transition-colors shadow-2xs">
+      ↻ Retry {{ request().primaryModel }}
+    </button>
+
+    @if (hasFallbackModel()) {
+      <button
+        type="button"
+        (click)="choose('use_fallback')"
+        class="px-3.5 py-1.5 rounded-md text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-700 cursor-pointer transition-colors shadow-2xs">
+        ⚡ Try fallback {{ request().fallbackModel }}
+      </button>
+    }
+
+    <button
+      type="button"
+      (click)="choose('cancel')"
+      class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-200 cursor-pointer transition-colors ml-auto">
+      Cancel Turn
+    </button>
+  </div>
+</div>

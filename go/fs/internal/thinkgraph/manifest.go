@@ -10,10 +10,11 @@ type DigestMeta struct {
 	IsSticky         bool        `json:"is_sticky"`
 	SummarizedEvents []uuid.UUID `json:"summarized_events,omitempty"`
 	Tombstoned       bool        `json:"tombstoned"`
+	Detached         bool        `json:"detached,omitempty"`
 }
 
 func (d DigestMeta) IsTombstoned() bool {
-	return d.Tombstoned
+	return d.Tombstoned || d.Detached
 }
 
 type SpaceContext struct {
@@ -21,10 +22,11 @@ type SpaceContext struct {
 	Content    string    `json:"content"`
 	Tags       []string  `json:"tags,omitempty"`
 	Tombstoned bool      `json:"tombstoned"`
+	Detached   bool      `json:"detached,omitempty"`
 }
 
 func (s SpaceContext) IsTombstoned() bool {
-	return s.Tombstoned
+	return s.Tombstoned || s.Detached
 }
 
 type ChatManifest struct {

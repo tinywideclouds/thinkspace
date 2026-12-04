@@ -472,6 +472,8 @@ func normalizeSpaceSettings(settings *SpaceSettings) {
 		settings.ChallengeRetention = ""
 	}
 
+	settings.LLMFallback.Policy = strings.ToLower(strings.TrimSpace(settings.LLMFallback.Policy))
+	settings.LLMFallback.Until = strings.TrimSpace(settings.LLMFallback.Until)
 	settings.ImagePolicy = NormalizeImagePolicy(settings.ImagePolicy)
 }
 

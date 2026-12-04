@@ -49,6 +49,28 @@
         </div>
       </div>
 
+      <!-- Model Fallback Policy & Active Lease -->
+      <div class="p-3.5 rounded-lg border border-gray-200 bg-gray-50/70 flex flex-col gap-2">
+        <label for="fallbackPolicySelect" class="font-semibold text-gray-800">
+          Model Fallback Policy (503 / Timeout)
+        </label>
+        <p class="text-xs text-gray-500 m-0">
+          Controls what happens when a primary model fails before streaming its first chunk.
+        </p>
+        <select
+          id="fallbackPolicySelect"
+          [value]="fallbackPolicy()"
+          (change)="onFallbackPolicyChange($event)"
+          class="px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <option value="ask">Ask every time (Default)</option>
+          @if (fallbackUntil()) {
+            <option value="lease">Active temporary lease (until {{ fallbackUntil() }})</option>
+          }
+          <option value="always">Always switch to fallback model automatically</option>
+          <option value="disabled">Never use fallback models</option>
+        </select>
+      </div>
+
       <!-- Guided Epic Toggle -->
       <label class="flex items-start gap-3 p-3 rounded-lg border border-gray-200 bg-gray-50/70 cursor-pointer">
         <input

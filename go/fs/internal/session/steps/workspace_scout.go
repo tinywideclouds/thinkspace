@@ -115,6 +115,27 @@ func expandScoutTargetFiles(
 	return items, nil
 }
 
+func workspaceHasAnyFile(ctx context.Context, wsFS workbench.WorkspaceFS) bool {
+	if wsFS == nil {
+		return false
+	}
+	entries, err := wsFS.ListTree(ctx)
+	if err != nil {
+		return true
+	}
+	for _, e := range entries {
+		if e.IsDir {
+			continue
+		}
+		clean := strings.TrimPrefix(filepath.ToSlash(e.Path), "./")
+		if clean == "" || strings.HasPrefix(clean, ".") || strings.HasPrefix(clean, "chats/") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func (w *workspaceScout) InspectWorkspace(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -154,6 +175,10 @@ func (w *workspaceScout) InspectWorkspace(
 	}
 
 	wsFS := w.service.WorkspaceFS(address.ProjectID)
+	if !workspaceHasAnyFile(ctx, wsFS) {
+		return fmt.Sprintf("Workspace %q currently has no files.", address.ProjectID), nil
+	}
+
 	reader := w.service.WorkbenchReader(address)
 	items, err := expandScoutTargetFiles(ctx, wsFS, reader, paths)
 	if err != nil {

@@ -4,6 +4,7 @@ export * from './lib/chat-input/chat-input.component';
 export * from './lib/chat-strategy-prompt/chat-strategy-prompt.component';
 export * from './lib/chat-review-prompt/chat-review-prompt.component';
 export * from './lib/chat-scaffold-prompt/chat-scaffold-prompt.component';
+export * from './lib/chat-fallback-prompt/chat-fallback-prompt.component';
 export * from './lib/chat-phase-gate-prompt/chat-phase-gate-prompt.component';
 export * from './lib/space-settings-modal/space-settings-modal.component';
 export * from './lib/flow-tracker/flow-tracker.component';

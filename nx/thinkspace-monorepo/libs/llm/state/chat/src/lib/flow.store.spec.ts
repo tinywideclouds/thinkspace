@@ -11,7 +11,7 @@ import { GraphStore } from './graph.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { WorkbenchService } from './workbench.service';
 import { ChatItem, FlowExecutionChatItem } from './chat.models';
-import { ContextStage } from '@org/llm-core-facade';
+import { ContextStage, PreviewContext } from '@org/llm-core-facade';
 import { describe, beforeEach, afterEach, it, expect } from 'vitest';
 
 describe('FlowStore', () => {
@@ -227,7 +227,7 @@ describe('FlowStore', () => {
     expect(store.inspectedFileChanges()).toEqual([]);
   });
 
-  it('should support Epic subgraph drill-down navigation, work-package file scoping, and pre-flight stage nodes', () => {
+  it('should support Epic subgraph drill-down navigation, work-package file scoping, and direct/collaborative/competitive stage nodes', () => {
     const epicFlowItem: FlowExecutionChatItem = {
       id: 'epic-node-1',
       type: 'flow_execution',
@@ -295,30 +295,59 @@ describe('FlowStore', () => {
     expect(pkgChanges).toHaveLength(1);
     expect(pkgChanges[0].path).toBe('src/auth.go');
 
-    const plannedNodes = buildPlannedFlowStageNodes(
-      {
-        spaceId: 'golang',
-        chatId: 'chat-1',
-        stage: ContextStage.WORKER,
-        managerSystemPrompt: 'Rules',
-        longTermMemory: [],
-        recentHistory: ['[agent-1] Approach A'],
-        fileContexts: [{ path: 'src/a.go', level: 'injected', tokenCount: 80 }],
-        focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
-      },
+    const basePreview: PreviewContext = {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      stage: ContextStage.WORKER,
+      managerSystemPrompt: 'Rules',
+      longTermMemory: [],
+      recentHistory: ['[agent-1] Approach A'],
+      fileContexts: [{ path: 'src/a.go', level: 'injected', tokenCount: 80 }],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    };
+
+    // 1. Direct (1 branch): strips fan_in and synthesis
+    const directNodes = buildPlannedFlowStageNodes(basePreview, {
+      fanInPreset: 'refine',
+      autoAccept: true,
+      challengePreset: 'off',
+      challengeRetention: '',
+      retainedFilePaths: ['src/a.go'],
+      branchInstructions: { 'agent-1': 'Write tales' },
+    });
+    expect(directNodes.map((n) => n.kind)).toEqual(['branch', 'merge']);
+    expect(directNodes[0].title).toBe('Worker Draft (agent-1)');
+
+    // 2. Collaborative (2+ disjoint branches): mechanical assembly, no LLM synthesis
+    const collabNodes = buildPlannedFlowStageNodes(
+      basePreview,
       {
         fanInPreset: 'refine',
         autoAccept: true,
-        challengePreset: 'auto',
-        challengeRetention: 'ephemeral',
+        challengePreset: 'off',
+        challengeRetention: '',
         retainedFilePaths: ['src/a.go'],
-        branchInstructions: {
-          'agent-1': 'Approach A',
-          'agent-2': 'Approach B',
-        },
-      }
+        branchInstructions: { 'agent-1': 'File 1', 'agent-2': 'File 2' },
+      },
+      null,
+      'collaborative'
     );
-    expect(plannedNodes.map((node) => node.kind)).toEqual([
+    expect(collabNodes.map((n) => n.kind)).toEqual(['branch', 'branch', 'fan_in', 'merge']);
+    expect(collabNodes[2].title).toBe('Mechanical Branch Assembly');
+
+    // 3. Competitive (2+ competing branches): full Diamond + Synthesis + Audit + Merge
+    const competitiveNodes = buildPlannedFlowStageNodes(basePreview, {
+      fanInPreset: 'refine',
+      autoAccept: true,
+      challengePreset: 'auto',
+      challengeRetention: 'ephemeral',
+      retainedFilePaths: ['src/a.go'],
+      branchInstructions: {
+        'agent-1': 'Approach A',
+        'agent-2': 'Approach B',
+      },
+    });
+    expect(competitiveNodes.map((node) => node.kind)).toEqual([
       'branch',
       'branch',
       'fan_in',

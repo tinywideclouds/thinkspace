@@ -23,6 +23,7 @@ import (
 )
 
 type recipeMetaKey struct{}
+type disableFallbackKey struct{}
 
 // WithRecipeMeta attaches turn-level ContextRecipe provenance onto ctx for TurnExecutor.Execute.
 func WithRecipeMeta(ctx context.Context, meta cognition.RecipeTurnMeta) context.Context {
@@ -35,6 +36,19 @@ func recipeMetaFromContext(ctx context.Context) (cognition.RecipeTurnMeta, bool)
 	}
 	meta, ok := ctx.Value(recipeMetaKey{}).(cognition.RecipeTurnMeta)
 	return meta, ok
+}
+
+// WithFallbackDisabled marks ctx so TurnExecutor skips secondary fallback models when disabled in SpaceSettings.
+func WithFallbackDisabled(ctx context.Context, disabled bool) context.Context {
+	return context.WithValue(ctx, disableFallbackKey{}, disabled)
+}
+
+func isFallbackDisabled(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	disabled, _ := ctx.Value(disableFallbackKey{}).(bool)
+	return disabled
 }
 
 type TurnExecutor struct {
@@ -177,6 +191,50 @@ func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.Ch
 	return e.broadcaster.MutateAndStream(ctx, address, mut, nodeID, sink)
 }
 
+func (e *TurnExecutor) streamModelAttempt(
+	timeoutCtx context.Context,
+	spec thinkstate.ModelSpec,
+	responseID uuid.UUID,
+	bundle cognition.ThinkBundle,
+	registry *tools.Registry,
+	cfg thinkstate.Config,
+	sink gate.EventSink,
+) (string, []llm.ToolCall, *llm.UsageMetadata, time.Duration, error) {
+	streamStart := time.Now()
+	stream := e.modelClient.GenerateContentStream(
+		timeoutCtx,
+		spec,
+		bundle,
+		registry,
+		cfg,
+	)
+
+	var fullModelResponse strings.Builder
+	var interceptedTools []llm.ToolCall
+	var finalUsage *llm.UsageMetadata
+
+	for chunk, err := range stream {
+		if err != nil {
+			elapsed := time.Since(streamStart)
+			return fullModelResponse.String(), interceptedTools, finalUsage, elapsed, fmt.Errorf("generation stream failed after %s: %w", elapsed.Round(time.Millisecond), err)
+		}
+		if chunk.Text != "" {
+			if sink != nil {
+				sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
+			}
+			fullModelResponse.WriteString(chunk.Text)
+		}
+		if len(chunk.ToolCalls) > 0 {
+			interceptedTools = append(interceptedTools, chunk.ToolCalls...)
+		}
+		if chunk.Usage != nil {
+			finalUsage = chunk.Usage
+		}
+	}
+
+	return fullModelResponse.String(), interceptedTools, finalUsage, time.Since(streamStart), nil
+}
+
 func (e *TurnExecutor) Execute(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -211,26 +269,9 @@ func (e *TurnExecutor) Execute(
 				ID:        uuid.NewV7(),
 				Type:      "log",
 				Timestamp: time.Now(),
-				Message:   "Analyzing context and formulating a plan...",
+				Message:   fmt.Sprintf("Thinking (%s)...", targetSpec.Name),
 			})
 		}
-
-		if anticipateResponse {
-			shellEvent := thinkgraph.NewEvent(thinkgraph.EventModel, "")
-			shellEvent.ID = responseID
-			if address != nil && !address.GraphID.IsZero() {
-				shellEvent.GraphID = address.GraphID
-			}
-			if parentID != uuid.Nil() {
-				shellEvent.Edges = map[string]string{"parent_id": parentID.String()}
-			}
-
-			if sink != nil {
-				sink.StreamGraphEvent(address, thinkgraph.Node{Event: shellEvent})
-			}
-		}
-
-		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, targetSpec, iteration, thinkState, bundle)
 
 		if e.logger != nil {
 			wbFiles, mbLayers, mbBytes, hasGoAST := inspectBundleContext(bundle)
@@ -238,8 +279,8 @@ func (e *TurnExecutor) Execute(
 				"family", targetSpec.Family,
 				"model", targetSpec.Name,
 				"thinking", targetSpec.Thinking,
+				"fallback_model", targetSpec.FallbackName,
 				"iteration", iteration,
-				"context_recipe_id", recipeID,
 				"workbench_file_count", len(wbFiles),
 				"workbench_files", wbFiles,
 				"mapbook_layers", mbLayers,
@@ -250,35 +291,51 @@ func (e *TurnExecutor) Execute(
 			)
 		}
 
-		streamStart := time.Now()
-		stream := e.modelClient.GenerateContentStream(
+		effectiveSpec := targetSpec
+		responseText, interceptedTools, finalUsage, streamElapsed, streamErr := e.streamModelAttempt(
 			timeoutCtx,
-			targetSpec,
+			effectiveSpec,
+			responseID,
 			bundle,
 			registry,
 			thinkState.Config(),
+			sink,
 		)
 
-		var fullModelResponse strings.Builder
-		var interceptedTools []llm.ToolCall
-		var finalUsage *llm.UsageMetadata
-
-		for chunk, err := range stream {
-			if err != nil {
-				return nil, fmt.Errorf("generation stream failed after %s: %w", time.Since(streamStart).Round(time.Millisecond), err)
-			}
-			if chunk.Text != "" {
-				if sink != nil {
-					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
+		if streamErr != nil && len(responseText) == 0 && len(interceptedTools) == 0 && timeoutCtx.Err() == nil && !isFallbackDisabled(ctx) {
+			if fallbackSpec, hasFallback := targetSpec.FallbackSpec(); hasFallback {
+				if e.logger != nil {
+					e.logger.WarnContext(ctx, "Primary model failed pre-chunk; attempting configured fallback model",
+						"primary_model", targetSpec.Name,
+						"fallback_model", fallbackSpec.Name,
+						"primary_error", streamErr,
+					)
 				}
-				fullModelResponse.WriteString(chunk.Text)
+				if emitter != nil {
+					emitter.Emit("manager", telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "log",
+						Timestamp: time.Now(),
+						Message:   fmt.Sprintf("Primary model (%s) unavailable; retrying with fallback (%s)...", targetSpec.Name, fallbackSpec.Name),
+					})
+				}
+				effectiveSpec = fallbackSpec
+				responseText, interceptedTools, finalUsage, streamElapsed, streamErr = e.streamModelAttempt(
+					timeoutCtx,
+					effectiveSpec,
+					responseID,
+					bundle,
+					registry,
+					thinkState.Config(),
+					sink,
+				)
 			}
-			if len(chunk.ToolCalls) > 0 {
-				interceptedTools = append(interceptedTools, chunk.ToolCalls...)
-			}
-			if chunk.Usage != nil {
-				finalUsage = chunk.Usage
-			}
+		}
+
+		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, effectiveSpec, iteration, thinkState, bundle)
+
+		if streamErr != nil {
+			return nil, streamErr
 		}
 
 		if e.logger != nil {
@@ -287,17 +344,18 @@ func (e *TurnExecutor) Execute(
 				toolNames = append(toolNames, tc.Name)
 			}
 			e.logger.InfoContext(ctx, "TurnExecutor LLM generation complete",
-				"model", targetSpec.Name,
-				"thinking", targetSpec.Thinking,
-				"duration_ms", time.Since(streamStart).Milliseconds(),
-				"text_length", fullModelResponse.Len(),
+				"model", effectiveSpec.Name,
+				"thinking", effectiveSpec.Thinking,
+				"context_recipe_id", recipeID,
+				"duration_ms", streamElapsed.Milliseconds(),
+				"text_length", len(responseText),
 				"tool_count", len(interceptedTools),
 				"tools", toolNames,
 				"response_id", responseID,
 			)
 		}
 
-		if fullModelResponse.Len() > 0 {
+		if len(responseText) > 0 {
 			var usage *telemetry.TokenUsage
 			if finalUsage != nil {
 				usage = &telemetry.TokenUsage{
@@ -312,7 +370,7 @@ func (e *TurnExecutor) Execute(
 				extraMeta = map[string]string{"context_recipe_id": recipeID}
 			}
 
-			if err := e.workspaceService.AppendModelResponseWithMeta(timeoutCtx, address, responseID, fullModelResponse.String(), usage, parentID, extraMeta); err != nil {
+			if err := e.workspaceService.AppendModelResponseWithMeta(timeoutCtx, address, responseID, responseText, usage, parentID, extraMeta); err != nil {
 				return nil, fmt.Errorf("persisting model response: %w", err)
 			}
 
@@ -325,7 +383,7 @@ func (e *TurnExecutor) Execute(
 			bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
 				ID:      responseID,
 				Role:    "model",
-				Content: fullModelResponse.String(),
+				Content: responseText,
 			})
 
 			e.broadcaster.StreamNode(ctx, address, responseID, sink)
@@ -417,7 +475,7 @@ func (e *TurnExecutor) Execute(
 
 			if tr.Payload != nil || tr.Content != "" {
 				toolNodeID := responseID
-				if fullModelResponse.Len() > 0 {
+				if len(responseText) > 0 {
 					toolNodeID = uuid.NewV7()
 				}
 
@@ -446,7 +504,7 @@ func (e *TurnExecutor) Execute(
 					ev.Edges = map[string]string{"parent_id": parentID.String()}
 				}
 
-				if sink != nil && fullModelResponse.Len() == 0 && tr.Content != "" {
+				if sink != nil && len(responseText) == 0 && tr.Content != "" {
 					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: tr.Content})
 				}
 

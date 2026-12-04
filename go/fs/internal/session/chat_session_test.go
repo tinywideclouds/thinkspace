@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -689,6 +690,97 @@ audit_pipe:
 	}
 	if capturedAuto || capturedRetention != "" {
 		t.Errorf("expected concept ThinkState neutrality to keep auto=false retention='', got auto=%v retention=%q", capturedAuto, capturedRetention)
+	}
+}
+
+type csFlakyClient struct {
+	failFirst bool
+	reply     string
+}
+
+func (c *csFlakyClient) GenerateContentStream(
+	_ context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if c.failFirst {
+			c.failFirst = false
+			yield(llm.StreamChunk{}, errors.New("Error 503: high demand"))
+			return
+		}
+		yield(llm.StreamChunk{Text: c.reply}, nil)
+	}
+}
+
+func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryTurnRecoversInPlace(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	spaceID := "space-retry"
+	chatID := "chat-retry-1"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
+	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	flaky := &csFlakyClient{failFirst: true, reply: "Song of Release output"}
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, flaky, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Output Song of Release tales", ui, ui, &csTestEmitter{}); err == nil {
+		t.Fatalf("expected first RunTurn to fail with 503")
+	}
+
+	// 1. Main timeline has ONLY the prompt node (marked delivery_status="failed"), zero zombie model nodes
+	mainAddr := chatSession.GetActiveAddress()
+	mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(mainTimeline) != 1 {
+		t.Fatalf("expected 1 unanswered prompt on main timeline, got %d (err=%v)", len(mainTimeline), err)
+	}
+	promptID := mainTimeline[0].ID
+	if mainTimeline[0].Metadata["delivery_status"] != "failed" || !strings.Contains(mainTimeline[0].Metadata["delivery_error"], "503") {
+		t.Errorf("expected delivery_status=failed with 503 error on prompt, got %+v", mainTimeline[0].Metadata)
+	}
+
+	// 2. System subgraph recorded the failure audit linked via parent_id
+	sysAddr := chatSession.GetSystemAddress()
+	sysTimeline, err := graphDB.GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
+	if err != nil || len(sysTimeline) == 0 || sysTimeline[len(sysTimeline)-1].Edges["parent_id"] != promptID.String() {
+		t.Errorf("expected system subgraph failure audit linked to prompt %s, got %+v (err=%v)", promptID, sysTimeline, err)
+	}
+
+	// 3. RetryTurn recovers against the exact same promptID without duplicating the prompt
+	if err := chatSession.RetryTurn(ctx, promptID, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RetryTurn failed: %v", err)
+	}
+
+	afterRetry, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(afterRetry) != 2 {
+		t.Fatalf("expected 2 nodes [prompt, model] after RetryTurn without duplicate prompt, got %d", len(afterRetry))
+	}
+	if afterRetry[0].ID != promptID || afterRetry[0].Metadata["delivery_status"] != "" {
+		t.Errorf("expected failed badge to clear on retried prompt, got %+v", afterRetry[0].Metadata)
+	}
+	if afterRetry[1].Type != thinkgraph.EventModel || afterRetry[1].Content != "Song of Release output" {
+		t.Errorf("unexpected model response after RetryTurn: %+v", afterRetry[1])
 	}
 }
 

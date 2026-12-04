@@ -3,41 +3,44 @@ package gemini
 import (
 	"google.golang.org/genai"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Config) *genai.FunctionDeclaration {
 	description := tool.DefaultDescription()
-	intention := "Concise, user-facing explanation of why you are spawning sub-agents and what approaches they will explore."
+	intention := "Concise, user-facing explanation of what work is being delegated."
 	assignedTags := "Semantic tags categorizing this work (reuse existing tags from active context whenever applicable)."
 	thinkStateDesc := "Optional ThinkState domain to execute this task in (e.g. 'golang', 'concept') without switching workspace mode; leave empty to use the active ThinkState or mounted repo inference."
-	agentCount := "Number of parallel sub-agents to spawn."
-	agentInstructions := "An array of explicit instruction objects, exactly matching the agent_count."
-	contextDigest := "Contextual background explaining why this work is needed."
-	instruction := "Clear instructions detailing what changes or work to execute."
+	executionModeDesc := "How sub-agents relate: 'direct' (1 agent, single or multiple files, skips fan-in/synthesis), 'collaborative' (2+ agents on disjoint target_files mechanically merged without LLM synthesis), or 'competitive' (2+ agents exploring competing approaches to the same problem with strategy/synthesis)."
+	agentCount := "Number of sub-agents (1 for 'direct'; 2 or more for 'collaborative' or 'competitive')."
+	agentInstructions := "Optional per-agent instructions (include per-task target_files when using 'collaborative' on disjoint files, or distinct approaches when using 'competitive')."
+	contextDigest := "Contextual background, exact source material, and constraints the worker needs."
+	instruction := "Self-contained instructions detailing the work and exact file paths to create or update."
 	targetFiles := "Optional list of existing file paths from the Mapbook whose full contents the worker should read before making changes."
 
-	if config.Roles.Manager.Tools.ProposeChange.Description != "" {
-		description = config.Roles.Manager.Tools.ProposeChange.Description
+	pcCfg := config.Roles.Manager.Tools.ProposeChange
+	if pcCfg.Description != "" {
+		description = pcCfg.Description
 	}
-	if config.Roles.Manager.Tools.ProposeChange.IntentionDescription != "" {
-		intention = config.Roles.Manager.Tools.ProposeChange.IntentionDescription
+	if pcCfg.IntentionDescription != "" {
+		intention = pcCfg.IntentionDescription
 	}
-	if config.Roles.Manager.Tools.ProposeChange.AssignedTagsDescription != "" {
-		assignedTags = config.Roles.Manager.Tools.ProposeChange.AssignedTagsDescription
+	if pcCfg.AssignedTagsDescription != "" {
+		assignedTags = pcCfg.AssignedTagsDescription
 	}
-	if config.Roles.Manager.Tools.ProposeChange.AgentCountDescription != "" {
-		agentCount = config.Roles.Manager.Tools.ProposeChange.AgentCountDescription
+	if pcCfg.AgentCountDescription != "" {
+		agentCount = pcCfg.AgentCountDescription
 	}
-	if config.Roles.Manager.Tools.ProposeChange.ContextDigestDescription != "" {
-		contextDigest = config.Roles.Manager.Tools.ProposeChange.ContextDigestDescription
+	if pcCfg.ContextDigestDescription != "" {
+		contextDigest = pcCfg.ContextDigestDescription
 	}
-	if config.Roles.Manager.Tools.ProposeChange.InstructionDescription != "" {
-		instruction = config.Roles.Manager.Tools.ProposeChange.InstructionDescription
+	if pcCfg.InstructionDescription != "" {
+		instruction = pcCfg.InstructionDescription
 	}
-	if config.Roles.Manager.Tools.ProposeChange.TargetFilesDescription != "" {
-		targetFiles = config.Roles.Manager.Tools.ProposeChange.TargetFilesDescription
+	if pcCfg.TargetFilesDescription != "" {
+		targetFiles = pcCfg.TargetFilesDescription
 	}
 
 	thinkStateSchema := &genai.Schema{
@@ -48,59 +51,95 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		thinkStateSchema.Enum = valid
 	}
 
-	return &genai.FunctionDeclaration{
-		Name:        tool.Name().String(),
-		Description: description,
-		Parameters: &genai.Schema{
+	maxAgents := pcCfg.MaxAgents
+	if tool != nil && tool.MaxAgents() > 0 {
+		maxAgents = tool.MaxAgents()
+	}
+
+	props := map[string]*genai.Schema{
+		tools.Intention: {
+			Type:        genai.TypeString,
+			Description: intention,
+		},
+		tools.AssignedTags: {
+			Type:        genai.TypeArray,
+			Items:       &genai.Schema{Type: genai.TypeString},
+			Description: assignedTags,
+		},
+		tools.ActionThinkState: thinkStateSchema,
+		tools.Instruction: {
+			Type:        genai.TypeString,
+			Description: instruction,
+		},
+		tools.ContextDigest: {
+			Type:        genai.TypeString,
+			Description: contextDigest,
+		},
+		tools.TargetFiles: {
+			Type:        genai.TypeArray,
+			Items:       &genai.Schema{Type: genai.TypeString},
+			Description: targetFiles,
+		},
+	}
+
+	// When max_agents == 1 (e.g. intake), omit multi-agent/mode fields so the model cannot
+	// spawn parallel agents or trigger fan-in/synthesis in a single-agent desk.
+	if maxAgents == 1 {
+		return &genai.FunctionDeclaration{
+			Name:        tool.Name().String(),
+			Description: description,
+			Parameters: &genai.Schema{
+				Type:       genai.TypeObject,
+				Properties: props,
+				Required:   []string{tools.Intention, tools.AssignedTags, tools.ContextDigest, tools.Instruction},
+			},
+		}
+	}
+
+	props[tools.ExecutionModeArg] = &genai.Schema{
+		Type: genai.TypeString,
+		Enum: []string{
+			string(flows.ExecutionModeDirect),
+			string(flows.ExecutionModeCollaborative),
+			string(flows.ExecutionModeCompetitive),
+		},
+		Description: executionModeDesc,
+	}
+	props[tools.AgentCount] = &genai.Schema{
+		Type:        genai.TypeInteger,
+		Description: agentCount,
+	}
+	props[tools.AgentInstructions] = &genai.Schema{
+		Type:        genai.TypeArray,
+		Description: agentInstructions,
+		Items: &genai.Schema{
 			Type: genai.TypeObject,
 			Properties: map[string]*genai.Schema{
-				tools.Intention: {
+				tools.Approach: {
 					Type:        genai.TypeString,
-					Description: intention,
+					Description: "Short label identifying this task or approach.",
 				},
-				tools.AssignedTags: {
-					Type:        genai.TypeArray,
-					Items:       &genai.Schema{Type: genai.TypeString},
-					Description: assignedTags,
-				},
-				tools.ActionThinkState: thinkStateSchema,
 				tools.Instruction: {
 					Type:        genai.TypeString,
-					Description: instruction,
-				},
-				tools.ContextDigest: {
-					Type:        genai.TypeString,
-					Description: contextDigest,
+					Description: "Self-contained instructions for this worker.",
 				},
 				tools.TargetFiles: {
 					Type:        genai.TypeArray,
 					Items:       &genai.Schema{Type: genai.TypeString},
-					Description: targetFiles,
-				},
-				tools.AgentCount: {
-					Type:        genai.TypeInteger,
-					Description: agentCount,
-				},
-				tools.AgentInstructions: {
-					Type:        genai.TypeArray,
-					Description: agentInstructions,
-					Items: &genai.Schema{
-						Type: genai.TypeObject,
-						Properties: map[string]*genai.Schema{
-							tools.Approach: {
-								Type:        genai.TypeString,
-								Description: "Short label identifying this architectural or algorithmic approach.",
-							},
-							tools.Instruction: {
-								Type:        genai.TypeString,
-								Description: "Distinct, self-contained implementation instructions for this sub-agent.",
-							},
-						},
-						Required: []string{tools.Approach, tools.Instruction},
-					},
+					Description: "Optional disjoint target file paths assigned specifically to this worker.",
 				},
 			},
-			Required: []string{tools.Intention, tools.AssignedTags, tools.ContextDigest, tools.AgentCount, tools.AgentInstructions},
+			Required: []string{tools.Approach, tools.Instruction},
+		},
+	}
+
+	return &genai.FunctionDeclaration{
+		Name:        tool.Name().String(),
+		Description: description,
+		Parameters: &genai.Schema{
+			Type:       genai.TypeObject,
+			Properties: props,
+			Required:   []string{tools.Intention, tools.AssignedTags, tools.ContextDigest},
 		},
 	}
 }

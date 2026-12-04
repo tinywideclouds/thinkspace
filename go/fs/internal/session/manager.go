@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -89,4 +91,12 @@ func (m *Manager) RunTurnWithOptions(ctx context.Context, spaceID, chatID, promp
 		return err
 	}
 	return s.RunTurnWithOptions(ctx, prompt, opts, sink, gatekeeper, emitter)
+}
+
+func (m *Manager) RetryTurn(ctx context.Context, spaceID, chatID string, catalystID uuid.UUID, opts TurnOptions, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return err
+	}
+	return s.RetryTurn(ctx, catalystID, opts, sink, gatekeeper, emitter)
 }

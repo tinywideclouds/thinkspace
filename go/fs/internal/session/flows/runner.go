@@ -375,6 +375,9 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 
 	if len(outcome.Candidates) > 0 {
 		state.Candidates = append([]Candidate(nil), outcome.Candidates...)
+		if directive.Action == ActionResolve && directive.Resolution != nil && directive.Resolution.AssembleNewBranch {
+			state.CollaborativeAssembled = true
+		}
 	}
 	if len(outcome.AgentRecords) > 0 {
 		state.AgentRecords = append([]AgentRecord(nil), outcome.AgentRecords...)

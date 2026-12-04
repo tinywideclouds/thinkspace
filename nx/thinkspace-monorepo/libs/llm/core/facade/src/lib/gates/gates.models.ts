@@ -17,6 +17,18 @@ export enum DelegationStrategy {
 export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
 export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
 
+export type ModelFallbackAction = 'retry_primary' | 'use_fallback' | 'cancel';
+export type ModelFallbackScope = 'ask' | 'next_hour' | 'today' | 'always';
+
+export interface ModelFallbackRequest {
+  spaceId: string;
+  chatId: string;
+  role: string;
+  primaryModel: string;
+  fallbackModel: string;
+  reason: string;
+}
+
 export enum PhaseGateAction {
   UNSPECIFIED = 0,
   CONTINUE = 1,

@@ -11,6 +11,7 @@ import (
 type Node struct {
 	Event
 	Tombstoned bool `json:"tombstoned"`
+	Detached   bool `json:"detached,omitempty"`
 
 	// MaterializedState acts as a projection data cache held directly on the graph for speed.
 	// It stores heavy, enriched artifacts (such as parsed Git diffs or structural states)
@@ -19,10 +20,16 @@ type Node struct {
 	MaterializedState json.RawMessage `json:"materialized_state,omitempty"`
 }
 
+// IsHidden reports whether the node has been soft-tombstoned or hard-detached from active views.
+func (n Node) IsHidden() bool {
+	return n.Tombstoned || n.Detached
+}
+
 type MutationType string
 
 const (
 	MutationTombstone MutationType = "tombstone"
+	MutationDetach    MutationType = "detach"
 	MutationRestore   MutationType = "restore"
 	MutationContent   MutationType = "content"
 	MutationState     MutationType = "state"
@@ -47,12 +54,19 @@ func (b BaseMutation) Target() uuid.UUID       { return b.TargetID }
 func (b BaseMutation) EventType() MutationType { return b.Type }
 func (b BaseMutation) Time() time.Time         { return b.Timestamp }
 
-// TombstoneMutation marks a node as deleted without removing it from the ledger.
+// TombstoneMutation soft-hides a node without removing its timeline or lens indexes (reversible via RestoreMutation).
 type TombstoneMutation struct {
 	BaseMutation
 }
 
-// RestoreMutation un-marks a node as deleted.
+// DetachMutation permanently excises a node from timeline and lens traversal indexes while preserving
+// its audit record in the append-only ledger.
+type DetachMutation struct {
+	BaseMutation
+	Reason string `json:"reason,omitempty"`
+}
+
+// RestoreMutation un-marks a soft-tombstoned node (no-op on hard-detached nodes).
 type RestoreMutation struct {
 	BaseMutation
 }
@@ -70,7 +84,7 @@ type StateMutation struct {
 	State   json.RawMessage `json:"state"`
 }
 
-// MetadataMutation explicitly targets the key-value metadata map (e.g., for transition badges).
+// MetadataMutation explicitly targets the key-value metadata map (e.g., for transition or delivery badges).
 type MetadataMutation struct {
 	BaseMutation
 	Metadata map[string]string `json:"metadata"`
@@ -92,6 +106,10 @@ func UnmarshalMutation(data []byte) (Mutator, error) {
 	switch base.Type {
 	case MutationTombstone:
 		var m TombstoneMutation
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case MutationDetach:
+		var m DetachMutation
 		err := json.Unmarshal(data, &m)
 		return m, err
 	case MutationRestore:

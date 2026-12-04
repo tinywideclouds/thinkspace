@@ -2,6 +2,9 @@ import { WSEvent } from '@org/llm-core-protos';
 import {
   CandidateReviewOption,
   DelegationStrategy,
+  ModelFallbackAction,
+  ModelFallbackRequest,
+  ModelFallbackScope,
   PhaseGateAction,
   PhaseGateState,
   PlanReviewRequest,
@@ -9,6 +12,7 @@ import {
 } from './gates/gates.models';
 import {
   buildApproveContextEvent,
+  buildModelFallbackDecisionEvent,
   buildPausePhaseGateEvent,
   buildPhaseGateDecisionEvent,
   buildPlanReviewDecisionEvent,
@@ -16,6 +20,7 @@ import {
   buildScaffoldDecisionEvent,
   buildSelectStrategyEvent,
   mapPreviewContext,
+  mapRequestModelFallback,
   mapRequestPhaseGate,
   mapRequestPlanReview,
   mapRequestReview,
@@ -42,7 +47,7 @@ import { mapAvailableSpaces } from './spaces/spaces.mapper';
 import { TelemetryEvent } from './telemetry/telemetry.models';
 import { mapTelemetryEvent } from './telemetry/telemetry.mapper';
 import { SubmitPromptOptions } from './turns/turns.models';
-import { buildSubmitPromptEvent } from './turns/turns.mapper';
+import { buildRetryTurnEvent, buildSubmitPromptEvent } from './turns/turns.mapper';
 
 export type AppEvent =
   | { type: 'chat_stream'; nodeId: string; text: string }
@@ -63,6 +68,7 @@ export type AppEvent =
     }
   | { type: 'request_phase_gate'; gate: PhaseGateState }
   | { type: 'request_plan_review'; review: PlanReviewRequest }
+  | { type: 'request_model_fallback'; request: ModelFallbackRequest }
   | { type: 'available_spaces'; spaces: SpaceInfo[] }
   | {
       type: 'sync_history';
@@ -134,6 +140,12 @@ export class LlmFacade {
         return {
           type: 'request_plan_review',
           review: mapRequestPlanReview(protocolBufferEvent.payload.value),
+        };
+
+      case 'requestModelFallback':
+        return {
+          type: 'request_model_fallback',
+          request: mapRequestModelFallback(protocolBufferEvent.payload.value),
         };
 
       case 'availableSpaces':
@@ -258,6 +270,13 @@ export class LlmFacade {
     return buildPlanReviewDecisionEvent(approved, tunedPlan, reason);
   }
 
+  static createModelFallbackDecision(
+    action: ModelFallbackAction,
+    scope: ModelFallbackScope | '' = ''
+  ): WSEvent {
+    return buildModelFallbackDecisionEvent(action, scope);
+  }
+
   static createForkChat(spaceId: string, chatId: string, targetEventId: string): WSEvent {
     return buildForkChatEvent(spaceId, chatId, targetEventId);
   }
@@ -273,5 +292,14 @@ export class LlmFacade {
 
   static createSwitchBranch(spaceId: string, chatId: string, targetBranch: string): WSEvent {
     return buildSwitchBranchEvent(spaceId, chatId, targetBranch);
+  }
+
+  static createRetryTurn(
+    spaceId: string,
+    chatId: string,
+    targetEventId: string,
+    options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+  ): WSEvent {
+    return buildRetryTurnEvent(spaceId, chatId, targetEventId, options);
   }
 }

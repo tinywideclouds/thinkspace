@@ -513,3 +513,98 @@ func TestBadgerGraph_Mutations_TagsAndLensReindex(t *testing.T) {
 		t.Errorf("expected stale 'setup' lens entry to be removed, got %+v (err=%v)", staleLens, err)
 	}
 }
+
+func TestBadgerGraph_DetachExcisesIndexesPreservesCursorAndSurvivesRebuild(t *testing.T) {
+	ctx := context.Background()
+	workspaceRoot := t.TempDir()
+	graph := setupTestGraph(t)
+	store := thinkgraph.NewGraphStore(graph, nil)
+	ledger := thinkgraph.NewFileLedger(100, workspaceRoot)
+	dispatcher := thinkgraph.NewDispatcher(nil, store, ledger)
+
+	graphID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	chat := &thinkgraph.ChatAddress{
+		ChatID:    "chat-detach",
+		ProjectID: "test-space",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: graphID,
+		},
+	}
+
+	ev1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 1")
+	ev1.Tags = []string{"keep"}
+	ev1.GraphID = graphID
+	time.Sleep(2 * time.Millisecond)
+
+	evMid := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 2 (will be detached)")
+	evMid.Tags = []string{"noise"}
+	evMid.GraphID = graphID
+	time.Sleep(2 * time.Millisecond)
+
+	ev3 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 3")
+	ev3.Tags = []string{"keep"}
+	ev3.GraphID = graphID
+
+	for _, ev := range []thinkgraph.Event{ev1, evMid, ev3} {
+		if err := dispatcher.AppendEvent(ctx, chat, ev); err != nil {
+			t.Fatalf("AppendEvent failed: %v", err)
+		}
+	}
+
+	// Hard-detach evMid via Dispatcher (dual-writes to mutations/ + BadgerDB)
+	detachMut := thinkgraph.DetachMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  evMid.ID,
+			Type:      thinkgraph.MutationDetach,
+			Timestamp: time.Now().UTC(),
+		},
+		Reason: "aborted experiment",
+	}
+	if err := dispatcher.SaveMutation(ctx, chat, detachMut); err != nil {
+		t.Fatalf("SaveMutation(DetachMutation) failed: %v", err)
+	}
+
+	// RestoreMutation must NOT revive a hard-detached node
+	restoreMut := thinkgraph.RestoreMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  evMid.ID,
+			Type:      thinkgraph.MutationRestore,
+			Timestamp: time.Now().UTC().Add(time.Millisecond),
+		},
+	}
+	if err := dispatcher.SaveMutation(ctx, chat, restoreMut); err != nil {
+		t.Fatalf("SaveMutation(RestoreMutation) failed: %v", err)
+	}
+
+	// 1. Timeline, GetNodes, and Lens crawls completely exclude evMid
+	tl, err := graph.GetSubGraphTimeline(ctx, chat, graphID)
+	if err != nil || len(tl) != 2 || tl[0].ID != ev1.ID || tl[1].ID != ev3.ID {
+		t.Fatalf("expected [ev1, ev3] after detach, got %+v (err=%v)", tl, err)
+	}
+	lensNoise, err := graph.GetLenses(ctx, chat, "noise")
+	if err != nil || len(lensNoise.Nodes) != 0 {
+		t.Errorf("expected 'noise' lens index to be excised, got %+v (err=%v)", lensNoise, err)
+	}
+	directLookup, err := graph.GetNodes(ctx, chat, []string{evMid.ID.String()})
+	if err != nil || len(directLookup) != 0 {
+		t.Errorf("expected GetNodes to omit detached node, got %+v (err=%v)", directLookup, err)
+	}
+
+	// 2. Seeking from a cursor pointing to the detached node still paginates older turns cleanly
+	pageFromDetachedCursor, _, _, err := graph.GetSubGraphTimelinePage(ctx, chat, graphID, evMid.ID.String(), 5)
+	if err != nil || len(pageFromDetachedCursor) != 1 || pageFromDetachedCursor[0].ID != ev1.ID {
+		t.Errorf("expected cursor seek at detached node to return older ev1 cleanly, got %+v (err=%v)", pageFromDetachedCursor, err)
+	}
+
+	// 3. Rehydrator.Rebuild replays DetachMutation deterministically from disk
+	rehydrator := thinkgraph.NewRehydrator(store, workspaceRoot)
+	if err := rehydrator.Rebuild(ctx, chat); err != nil {
+		t.Fatalf("Rehydrator.Rebuild failed: %v", err)
+	}
+
+	rebuiltTL, err := graph.GetSubGraphTimeline(ctx, chat, graphID)
+	if err != nil || len(rebuiltTL) != 2 || rebuiltTL[0].ID != ev1.ID || rebuiltTL[1].ID != ev3.ID {
+		t.Fatalf("expected rebuilt timeline [ev1, ev3], got %+v (err=%v)", rebuiltTL, err)
+	}
+}

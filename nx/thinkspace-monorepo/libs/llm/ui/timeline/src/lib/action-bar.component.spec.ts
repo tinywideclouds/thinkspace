@@ -58,5 +58,8 @@ describe('ActionBarComponent', () => {
 
     buttons.find((b) => b.textContent?.includes('Cancel'))?.click();
     expect(cancelSpy).toHaveBeenCalled();
+
+    buttons.find((b) => b.textContent?.includes('Detach'))?.click();
+    expect(emitSpy).toHaveBeenCalledWith('detach');
   });
 });

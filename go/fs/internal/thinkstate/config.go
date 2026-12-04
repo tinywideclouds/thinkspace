@@ -35,12 +35,41 @@ func (c Config) EffectiveRuntime() Runtime {
 }
 
 // ModelSpec describes the resolved model family, concrete model identifier, semantic intention,
-// and reasoning effort level for a cognitive role invocation.
+// reasoning effort level, and optional pre-chunk fallback model for a cognitive role invocation.
+// All fields are flat value types so ModelSpec remains directly comparable with `==`.
 type ModelSpec struct {
-	Intention string `yaml:"intention,omitempty" json:"intention,omitempty"`
-	Family    string `yaml:"family" json:"family"`
-	Name      string `yaml:"name" json:"name"`
-	Thinking  string `yaml:"thinking,omitempty" json:"thinking,omitempty"`
+	Intention        string `yaml:"intention,omitempty" json:"intention,omitempty"`
+	Family           string `yaml:"family" json:"family"`
+	Name             string `yaml:"name" json:"name"`
+	Thinking         string `yaml:"thinking,omitempty" json:"thinking,omitempty"`
+	FallbackFamily   string `yaml:"fallback_family,omitempty" json:"fallback_family,omitempty"`
+	FallbackName     string `yaml:"fallback_name,omitempty" json:"fallback_name,omitempty"`
+	FallbackThinking string `yaml:"fallback_thinking,omitempty" json:"fallback_thinking,omitempty"`
+}
+
+// FallbackSpec returns the secondary ModelSpec to try when the primary model fails before streaming any chunks.
+func (m ModelSpec) FallbackSpec() (ModelSpec, bool) {
+	fbName := strings.TrimSpace(m.FallbackName)
+	if fbName == "" || fbName == strings.TrimSpace(m.Name) {
+		return ModelSpec{}, false
+	}
+	fbFamily := strings.TrimSpace(m.FallbackFamily)
+	if fbFamily == "" {
+		fbFamily = strings.TrimSpace(m.Family)
+	}
+	if fbFamily == "" {
+		fbFamily = "gemini"
+	}
+	fbThinking := strings.TrimSpace(m.FallbackThinking)
+	if fbThinking == "" {
+		fbThinking = strings.TrimSpace(m.Thinking)
+	}
+	return ModelSpec{
+		Intention: m.Intention,
+		Family:    fbFamily,
+		Name:      fbName,
+		Thinking:  fbThinking,
+	}, true
 }
 
 // ShortcutConfig defines a ThinkState-scoped UI composer shortcut that pairs a canned
@@ -98,12 +127,15 @@ type TimeoutsConfig struct {
 
 // RoleConfig defines the model intention/spec and persona for a specialized cognitive role.
 type RoleConfig struct {
-	Intention    string `yaml:"intention,omitempty"`
-	Family       string `yaml:"family,omitempty"`
-	Model        string `yaml:"model,omitempty"`
-	Thinking     string `yaml:"thinking,omitempty"`
-	MaxTokens    int    `yaml:"max_tokens,omitempty"`
-	SystemPrompt string `yaml:"system_prompt,omitempty"`
+	Intention        string `yaml:"intention,omitempty"`
+	Family           string `yaml:"family,omitempty"`
+	Model            string `yaml:"model,omitempty"`
+	Thinking         string `yaml:"thinking,omitempty"`
+	FallbackFamily   string `yaml:"fallback_family,omitempty"`
+	FallbackModel    string `yaml:"fallback_model,omitempty"`
+	FallbackThinking string `yaml:"fallback_thinking,omitempty"`
+	MaxTokens        int    `yaml:"max_tokens,omitempty"`
+	SystemPrompt     string `yaml:"system_prompt,omitempty"`
 }
 
 func (r RoleConfig) isConfigured() bool {
@@ -114,32 +146,41 @@ func (r RoleConfig) isConfigured() bool {
 
 func (r RoleConfig) spec() ModelSpec {
 	return ModelSpec{
-		Intention: strings.TrimSpace(r.Intention),
-		Family:    strings.TrimSpace(r.Family),
-		Name:      strings.TrimSpace(r.Model),
-		Thinking:  strings.TrimSpace(r.Thinking),
+		Intention:        strings.TrimSpace(r.Intention),
+		Family:           strings.TrimSpace(r.Family),
+		Name:             strings.TrimSpace(r.Model),
+		Thinking:         strings.TrimSpace(r.Thinking),
+		FallbackFamily:   strings.TrimSpace(r.FallbackFamily),
+		FallbackName:     strings.TrimSpace(r.FallbackModel),
+		FallbackThinking: strings.TrimSpace(r.FallbackThinking),
 	}
 }
 
 // ChatConfig defines the fast conversational partner role used for ideation and exploration
 // before escalating to the Lead Architect (Manager).
 type ChatConfig struct {
-	Intention    string      `yaml:"intention,omitempty"`
-	Family       string      `yaml:"family,omitempty"`
-	Model        string      `yaml:"model,omitempty"`
-	Thinking     string      `yaml:"thinking,omitempty"`
-	MaxTokens    int         `yaml:"max_tokens,omitempty"`
-	SystemPrompt string      `yaml:"system_prompt,omitempty"`
-	Tools        ToolsConfig `yaml:"tools"`
+	Intention        string      `yaml:"intention,omitempty"`
+	Family           string      `yaml:"family,omitempty"`
+	Model            string      `yaml:"model,omitempty"`
+	Thinking         string      `yaml:"thinking,omitempty"`
+	FallbackFamily   string      `yaml:"fallback_family,omitempty"`
+	FallbackModel    string      `yaml:"fallback_model,omitempty"`
+	FallbackThinking string      `yaml:"fallback_thinking,omitempty"`
+	MaxTokens        int         `yaml:"max_tokens,omitempty"`
+	SystemPrompt     string      `yaml:"system_prompt,omitempty"`
+	Tools            ToolsConfig `yaml:"tools"`
 }
 
 type ManagerConfig struct {
-	Intention    string      `yaml:"intention,omitempty"`
-	Family       string      `yaml:"family,omitempty"`
-	Model        string      `yaml:"model,omitempty"`
-	Thinking     string      `yaml:"thinking,omitempty"`
-	SystemPrompt string      `yaml:"system_prompt,omitempty"`
-	Tools        ToolsConfig `yaml:"tools"`
+	Intention        string      `yaml:"intention,omitempty"`
+	Family           string      `yaml:"family,omitempty"`
+	Model            string      `yaml:"model,omitempty"`
+	Thinking         string      `yaml:"thinking,omitempty"`
+	FallbackFamily   string      `yaml:"fallback_family,omitempty"`
+	FallbackModel    string      `yaml:"fallback_model,omitempty"`
+	FallbackThinking string      `yaml:"fallback_thinking,omitempty"`
+	SystemPrompt     string      `yaml:"system_prompt,omitempty"`
+	Tools            ToolsConfig `yaml:"tools"`
 }
 
 type WorkerConfig struct {
@@ -147,6 +188,9 @@ type WorkerConfig struct {
 	Family                   string            `yaml:"family,omitempty"`
 	Model                    string            `yaml:"model,omitempty"`
 	Thinking                 string            `yaml:"thinking,omitempty"`
+	FallbackFamily           string            `yaml:"fallback_family,omitempty"`
+	FallbackModel            string            `yaml:"fallback_model,omitempty"`
+	FallbackThinking         string            `yaml:"fallback_thinking,omitempty"`
 	MaxTokens                int               `yaml:"max_tokens,omitempty"`
 	SystemPrompt             string            `yaml:"system_prompt,omitempty"`
 	PatchFormat              string            `yaml:"patch_format,omitempty"`
@@ -225,6 +269,7 @@ type ToolCreateDigestConfig struct {
 }
 
 type ToolProposeChangeConfig struct {
+	MaxAgents                int    `yaml:"max_agents,omitempty"`
 	Description              string `yaml:"description"`
 	IntentionDescription     string `yaml:"intention_description"`
 	AssignedTagsDescription  string `yaml:"assigned_tags_description"`
@@ -338,6 +383,9 @@ func (c *Config) ApplyDefaults() {
 		c.Roles.Chat.Intention = c.Roles.Manager.Intention
 		c.Roles.Chat.Family = c.Roles.Manager.Family
 		c.Roles.Chat.Model = c.Roles.Manager.Model
+		c.Roles.Chat.FallbackFamily = c.Roles.Manager.FallbackFamily
+		c.Roles.Chat.FallbackModel = c.Roles.Manager.FallbackModel
+		c.Roles.Chat.FallbackThinking = c.Roles.Manager.FallbackThinking
 		if strings.TrimSpace(c.Roles.Chat.Thinking) == "" {
 			c.Roles.Chat.Thinking = c.Roles.Manager.Thinking
 		}
@@ -347,6 +395,9 @@ func (c *Config) ApplyDefaults() {
 			roleCfg.Intention = c.Roles.Manager.Intention
 			roleCfg.Family = c.Roles.Manager.Family
 			roleCfg.Model = c.Roles.Manager.Model
+			roleCfg.FallbackFamily = c.Roles.Manager.FallbackFamily
+			roleCfg.FallbackModel = c.Roles.Manager.FallbackModel
+			roleCfg.FallbackThinking = c.Roles.Manager.FallbackThinking
 			if strings.TrimSpace(roleCfg.Thinking) == "" {
 				roleCfg.Thinking = c.Roles.Manager.Thinking
 			}
@@ -448,29 +499,50 @@ func inheritSpec(candidate ModelSpec, fallback ModelSpec) ModelSpec {
 	if out.Thinking == "" && out.Intention == "" && out.Name == fallback.Name {
 		out.Thinking = fallback.Thinking
 	}
+	if out.FallbackName == "" && out.Name == fallback.Name {
+		out.FallbackFamily = fallback.FallbackFamily
+		out.FallbackName = fallback.FallbackName
+		out.FallbackThinking = fallback.FallbackThinking
+	}
 	return out
 }
 
-// RoleModelSpec returns the resolved ModelSpec (Intention, Family, Name, Thinking) for any role.
+// RoleModelSpec returns the resolved ModelSpec (Intention, Family, Name, Thinking, and Fallback) for any role.
 func (c Config) RoleModelSpec(role string) ModelSpec {
 	mgrSpec := ModelSpec{
-		Intention: strings.TrimSpace(c.Roles.Manager.Intention),
-		Family:    strings.TrimSpace(c.Roles.Manager.Family),
-		Name:      strings.TrimSpace(c.Roles.Manager.Model),
-		Thinking:  strings.TrimSpace(c.Roles.Manager.Thinking),
+		Intention:        strings.TrimSpace(c.Roles.Manager.Intention),
+		Family:           strings.TrimSpace(c.Roles.Manager.Family),
+		Name:             strings.TrimSpace(c.Roles.Manager.Model),
+		Thinking:         strings.TrimSpace(c.Roles.Manager.Thinking),
+		FallbackFamily:   strings.TrimSpace(c.Roles.Manager.FallbackFamily),
+		FallbackName:     strings.TrimSpace(c.Roles.Manager.FallbackModel),
+		FallbackThinking: strings.TrimSpace(c.Roles.Manager.FallbackThinking),
 	}
 	if mgrSpec.Family == "" {
 		mgrSpec.Family = "gemini"
 	}
 
 	wrkSpec := ModelSpec{
-		Intention: strings.TrimSpace(c.Roles.Worker.Intention),
-		Family:    strings.TrimSpace(c.Roles.Worker.Family),
-		Name:      strings.TrimSpace(c.Roles.Worker.Model),
-		Thinking:  strings.TrimSpace(c.Roles.Worker.Thinking),
+		Intention:        strings.TrimSpace(c.Roles.Worker.Intention),
+		Family:           strings.TrimSpace(c.Roles.Worker.Family),
+		Name:             strings.TrimSpace(c.Roles.Worker.Model),
+		Thinking:         strings.TrimSpace(c.Roles.Worker.Thinking),
+		FallbackFamily:   strings.TrimSpace(c.Roles.Worker.FallbackFamily),
+		FallbackName:     strings.TrimSpace(c.Roles.Worker.FallbackModel),
+		FallbackThinking: strings.TrimSpace(c.Roles.Worker.FallbackThinking),
 	}
 	if wrkSpec.Family == "" {
 		wrkSpec.Family = "gemini"
+	}
+
+	chatSpec := ModelSpec{
+		Intention:        strings.TrimSpace(c.Roles.Chat.Intention),
+		Family:           strings.TrimSpace(c.Roles.Chat.Family),
+		Name:             strings.TrimSpace(c.Roles.Chat.Model),
+		Thinking:         strings.TrimSpace(c.Roles.Chat.Thinking),
+		FallbackFamily:   strings.TrimSpace(c.Roles.Chat.FallbackFamily),
+		FallbackName:     strings.TrimSpace(c.Roles.Chat.FallbackModel),
+		FallbackThinking: strings.TrimSpace(c.Roles.Chat.FallbackThinking),
 	}
 
 	key := strings.ToLower(strings.TrimSpace(role))
@@ -478,12 +550,7 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 	case "", "manager", "milestone_summary", "synthesis_review":
 		return mgrSpec
 	case "chat":
-		return inheritSpec(ModelSpec{
-			Intention: strings.TrimSpace(c.Roles.Chat.Intention),
-			Family:    strings.TrimSpace(c.Roles.Chat.Family),
-			Name:      strings.TrimSpace(c.Roles.Chat.Model),
-			Thinking:  strings.TrimSpace(c.Roles.Chat.Thinking),
-		}, mgrSpec)
+		return inheritSpec(chatSpec, mgrSpec)
 	case "planner":
 		return inheritSpec(c.Roles.Planner.spec(), mgrSpec)
 	case "wave_reviewer":
@@ -497,12 +564,7 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 	case "scout":
 		fallback := c.Roles.MemoryDistiller.spec()
 		if fallback.Name == "" && fallback.Intention == "" {
-			fallback = ModelSpec{
-				Intention: strings.TrimSpace(c.Roles.Chat.Intention),
-				Family:    strings.TrimSpace(c.Roles.Chat.Family),
-				Name:      strings.TrimSpace(c.Roles.Chat.Model),
-				Thinking:  strings.TrimSpace(c.Roles.Chat.Thinking),
-			}
+			fallback = chatSpec
 		}
 		return inheritSpec(c.Roles.Scout.spec(), inheritSpec(fallback, wrkSpec))
 	case "memory_distiller":

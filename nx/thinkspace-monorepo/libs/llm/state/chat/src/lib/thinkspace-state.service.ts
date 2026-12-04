@@ -5,6 +5,8 @@ import {
   ChallengeRetention,
   ChallengeTrigger,
   ComposerCommand,
+  LLMFallbackConfig,
+  LLMFallbackPolicy,
   SpaceSettings,
   ThinkStateShortcut,
 } from '@org/llm-core-facade';
@@ -32,10 +34,17 @@ interface BundleSettingsDTO {
   include_mapbook_on_boot: boolean;
 }
 
+interface LLMFallbackSettingsDTO {
+  disabled?: boolean;
+  policy?: string;
+  until?: string;
+}
+
 interface SpaceSettingsDTO {
   review_policy: ReviewPolicySettingsDTO;
   worker_review_policy: ReviewPolicySettingsDTO;
   bundle?: BundleSettingsDTO;
+  llm_fallback?: LLMFallbackSettingsDTO;
   allow_guided_epic: boolean;
   allow_agentic_epic: boolean;
   guided_auto_continue_seconds: number;
@@ -167,7 +176,60 @@ function buildFallbackCommandsFromShortcuts(params: {
   return commands;
 }
 
+function normalizeFallbackPolicy(raw?: string): LLMFallbackPolicy {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'ask':
+      return 'ask';
+    case 'always':
+    case 'auto':
+      return 'always';
+    case 'lease':
+      return 'lease';
+    case 'disabled':
+    case 'off':
+    case 'never':
+      return 'disabled';
+    default:
+      return '';
+  }
+}
+
+function mapFromLLMFallbackDTO(dto?: LLMFallbackSettingsDTO): LLMFallbackConfig | undefined {
+  if (!dto) {
+    return undefined;
+  }
+  const policy = normalizeFallbackPolicy(dto.policy);
+  const until = (dto.until || '').trim();
+  const disabled = Boolean(dto.disabled);
+  if (!disabled && !policy && !until) {
+    return undefined;
+  }
+  return {
+    ...(disabled ? { disabled: true } : {}),
+    ...(policy ? { policy } : {}),
+    ...(until ? { until } : {}),
+  };
+}
+
+function mapToLLMFallbackDTO(cfg?: LLMFallbackConfig): LLMFallbackSettingsDTO | undefined {
+  if (!cfg) {
+    return undefined;
+  }
+  const policy = normalizeFallbackPolicy(cfg.policy);
+  const until = (cfg.until || '').trim();
+  const disabled = Boolean(cfg.disabled);
+  if (!disabled && !policy && !until) {
+    return undefined;
+  }
+  return {
+    ...(disabled ? { disabled: true } : {}),
+    ...(policy ? { policy } : {}),
+    ...(until ? { until } : {}),
+  };
+}
+
 function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
+  const llmFallback = mapFromLLMFallbackDTO(dto.llm_fallback);
   return {
     reviewPolicy: {
       active: Boolean(dto.review_policy?.active),
@@ -185,6 +247,7 @@ function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
           includeMapbookOnBoot: Boolean(dto.bundle.include_mapbook_on_boot),
         }
       : undefined,
+    ...(llmFallback ? { llmFallback } : {}),
     allowGuidedEpic: dto.allow_guided_epic ?? true,
     allowAgenticEpic: Boolean(dto.allow_agentic_epic),
     guidedAutoContinueSeconds: Math.max(0, dto.guided_auto_continue_seconds ?? 300),
@@ -194,6 +257,7 @@ function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
 }
 
 function toSpaceSettingsDTO(settings: SpaceSettings): SpaceSettingsDTO {
+  const llmFallbackDto = mapToLLMFallbackDTO(settings.llmFallback);
   return {
     review_policy: {
       active: settings.reviewPolicy.active,
@@ -211,6 +275,7 @@ function toSpaceSettingsDTO(settings: SpaceSettings): SpaceSettingsDTO {
           include_mapbook_on_boot: settings.bundle.includeMapbookOnBoot,
         }
       : undefined,
+    ...(llmFallbackDto ? { llm_fallback: llmFallbackDto } : {}),
     allow_guided_epic: settings.allowGuidedEpic,
     allow_agentic_epic: settings.allowAgenticEpic,
     guided_auto_continue_seconds: Math.max(0, Math.round(settings.guidedAutoContinueSeconds)),
