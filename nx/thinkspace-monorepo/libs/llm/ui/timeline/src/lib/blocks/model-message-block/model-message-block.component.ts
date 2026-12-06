@@ -1,9 +1,17 @@
 import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
+  CitationSpan,
+  UrlSourceStatus,
+  parseCitationsMetadata,
+  parseUrlSourcesMetadata,
+} from '@org/llm-core-facade';
+import {
   ContextInspectionMode,
   ContextInspectorComponent,
   MarkdownComponent,
+  NumberedCitationSource,
+  buildNumberedCitationSources,
 } from '@org/llm-ui-core';
 import {
   ChatItem,
@@ -49,6 +57,7 @@ export class ModelMessageBlockComponent {
   public recipeError = signal<string | null>(null);
   public recipeData = signal<ContextRecipeComparison | null>(null);
   public accordionMode = signal<ContextInspectionMode>('compare');
+  public hoveredSourceIndex = signal<number | null>(null);
 
   public isFocusMode = computed<boolean>(() => this.facade?.isFocusMode?.() ?? false);
 
@@ -56,6 +65,37 @@ export class ModelMessageBlockComponent {
     const id = this.metadata()?.['context_recipe_id']?.trim();
     return id ? id : null;
   });
+
+  public isInterrupted = computed<boolean>(
+    () => this.metadata()?.['stream_interrupted'] === 'true'
+  );
+
+  public streamError = computed<string>(() =>
+    (this.metadata()?.['stream_error'] || '').trim()
+  );
+
+  public urlSources = computed<UrlSourceStatus[]>(() =>
+    parseUrlSourcesMetadata(this.metadata())
+  );
+
+  public citations = computed<CitationSpan[]>(() =>
+    parseCitationsMetadata(this.metadata())
+  );
+
+  public numberedSources = computed<NumberedCitationSource[]>(() =>
+    buildNumberedCitationSources(this.urlSources(), this.citations())
+  );
+
+  public isSourceRetrievedOk(src: NumberedCitationSource): boolean {
+    if (!src.status) {
+      return true;
+    }
+    return src.status.toUpperCase().includes('SUCCESS');
+  }
+
+  public setHoveredSource(index: number | null): void {
+    this.hoveredSourceIndex.set(index);
+  }
 
   public asFileDelta(item: ChatItem): FileDeltaChatItem {
     return item as FileDeltaChatItem;

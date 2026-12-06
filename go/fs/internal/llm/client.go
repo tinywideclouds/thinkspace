@@ -15,11 +15,28 @@ type UsageMetadata struct {
 	TotalTokens     int
 }
 
+// URLSourceStatus records the retrieval status reported by URLContextMetadata or GroundingChunks.
+type URLSourceStatus struct {
+	URL    string `json:"url"`
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
+// CitationSpan maps a UTF-8 byte range [StartIndex, EndIndex) in the generated response text to a source URL.
+type CitationSpan struct {
+	StartIndex int    `json:"startIndex"`
+	EndIndex   int    `json:"endIndex"`
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+}
+
 type StreamChunk struct {
-	Text      string
-	Thought   string
-	ToolCalls []ToolCall
-	Usage     *UsageMetadata
+	Text       string
+	Thought    string
+	ToolCalls  []ToolCall
+	Usage      *UsageMetadata
+	URLSources []URLSourceStatus
+	Citations  []CitationSpan
 }
 
 type ToolCall struct {

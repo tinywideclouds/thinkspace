@@ -2,10 +2,13 @@ package turn
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"uuid"
@@ -103,6 +106,112 @@ func summarizeThoughtChunk(raw string) string {
 	return ""
 }
 
+func formatStreamInterruptionReason(ctx context.Context, streamErr error) string {
+	if errors.Is(streamErr, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return "Stopped by user before completion."
+	}
+	if streamErr == nil {
+		return "Stream interrupted before completion."
+	}
+	msg := strings.TrimSpace(streamErr.Error())
+	if len(msg) > 280 {
+		return msg[:280] + "…"
+	}
+	return msg
+}
+
+// mergeGroundingMetadata reconciles provider-returned URLs (which may be RetrievalURLs) back to
+// the canonical URL and Title supplied on the ThinkBundle's ContextSources.
+func mergeGroundingMetadata(
+	attached []cognition.ContextSource,
+	rawSources []llm.URLSourceStatus,
+	rawCitations []llm.CitationSpan,
+) ([]llm.URLSourceStatus, []llm.CitationSpan) {
+	canonicalByRetrieval := make(map[string]string, len(attached))
+	titleByURL := make(map[string]string, len(attached)*2)
+	for _, a := range attached {
+		canon := strings.TrimSpace(a.URL)
+		ret := strings.TrimSpace(a.RetrievalURL)
+		title := strings.TrimSpace(a.Title)
+		if canon != "" && ret != "" {
+			canonicalByRetrieval[ret] = canon
+		}
+		if canon != "" && title != "" {
+			titleByURL[canon] = title
+		}
+		if ret != "" && title != "" {
+			titleByURL[ret] = title
+		}
+	}
+
+	resolveCanonicalURL := func(raw string) string {
+		trimmed := strings.TrimSpace(raw)
+		if mapped, ok := canonicalByRetrieval[trimmed]; ok {
+			return mapped
+		}
+		return trimmed
+	}
+
+	var sources []llm.URLSourceStatus
+	idxByURL := make(map[string]int)
+	for _, src := range rawSources {
+		u := resolveCanonicalURL(src.URL)
+		if u == "" {
+			continue
+		}
+		title := strings.TrimSpace(src.Title)
+		if title == "" {
+			title = titleByURL[u]
+		}
+		if idx, exists := idxByURL[u]; exists {
+			if sources[idx].Title == "" && title != "" {
+				sources[idx].Title = title
+			}
+			if sources[idx].Status == "" && src.Status != "" {
+				sources[idx].Status = src.Status
+			}
+			continue
+		}
+		idxByURL[u] = len(sources)
+		sources = append(sources, llm.URLSourceStatus{
+			URL:    u,
+			Title:  title,
+			Status: src.Status,
+		})
+	}
+
+	type spanKey struct {
+		start int
+		end   int
+		url   string
+	}
+	seenSpans := make(map[spanKey]bool, len(rawCitations))
+	var citations []llm.CitationSpan
+	for _, cit := range rawCitations {
+		u := resolveCanonicalURL(cit.URL)
+		if u == "" || cit.EndIndex <= 0 || cit.EndIndex < cit.StartIndex {
+			continue
+		}
+		key := spanKey{start: cit.StartIndex, end: cit.EndIndex, url: u}
+		if seenSpans[key] {
+			continue
+		}
+		seenSpans[key] = true
+		title := strings.TrimSpace(cit.Title)
+		if title == "" {
+			title = titleByURL[u]
+		}
+		citations = append(citations, llm.CitationSpan{
+			StartIndex: cit.StartIndex,
+			EndIndex:   cit.EndIndex,
+			URL:        u,
+			Title:      title,
+		})
+	}
+
+	return sources, citations
+}
+
 func inspectBundleContext(bundle cognition.ThinkBundle) (workbenchFiles []string, mapbookLayers []string, mapbookLayerBytes map[string]int, hasGolangAST bool) {
 	workbenchFiles = make([]string, 0, len(bundle.Workbench))
 	for _, item := range bundle.Workbench {
@@ -175,7 +284,7 @@ func (e *TurnExecutor) recordIterationRecipe(
 		meta.ThinkState = thinkState.Config().Name
 	}
 	if len(meta.WorkbenchHeads) == 0 {
-		meta.WorkbenchHeads = e.workspaceService.WorkbenchHeadsMap(ctx)
+		meta.WorkbenchHeads = e.workspaceService.WorkbenchHeadsMap(context.Background())
 	}
 	meta.AsOfUnixNano = time.Now().UTC().UnixNano()
 
@@ -206,8 +315,81 @@ func (e *TurnExecutor) applyNodeTags(ctx context.Context, address *thinkgraph.Ch
 	return e.broadcaster.MutateAndStream(ctx, address, mut, nodeID, sink)
 }
 
+type modelAttemptResult struct {
+	text       string
+	toolCalls  []llm.ToolCall
+	usage      *llm.UsageMetadata
+	urlSources []llm.URLSourceStatus
+	citations  []llm.CitationSpan
+	elapsed    time.Duration
+}
+
+// withSlidingIdleTimeout wraps parent with both an outer safety ceiling (maxDuration) and a
+// sliding inactivity timer (idleDuration) that resets every time touch() is called on a stream chunk.
+func withSlidingIdleTimeout(
+	parent context.Context,
+	maxDuration time.Duration,
+	idleDuration time.Duration,
+) (ctx context.Context, touch func(), timedOutByIdle func() bool, cancel func()) {
+	outerCtx, outerCancel := context.WithTimeout(parent, maxDuration)
+	if idleDuration <= 0 || idleDuration >= maxDuration {
+		return outerCtx, func() {}, func() bool { return false }, outerCancel
+	}
+
+	streamCtx, streamCancel := context.WithCancel(outerCtx)
+	var idleTriggered atomic.Bool
+	resetCh := make(chan struct{}, 1)
+	doneCh := make(chan struct{})
+
+	timer := time.NewTimer(idleDuration)
+	go func() {
+		defer timer.Stop()
+		for {
+			select {
+			case <-doneCh:
+				return
+			case <-outerCtx.Done():
+				return
+			case <-resetCh:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(idleDuration)
+			case <-timer.C:
+				idleTriggered.Store(true)
+				streamCancel()
+				return
+			}
+		}
+	}()
+
+	touchFn := func() {
+		select {
+		case resetCh <- struct{}{}:
+		default:
+		}
+	}
+
+	cleanupFn := func() {
+		select {
+		case <-doneCh:
+		default:
+			close(doneCh)
+		}
+		streamCancel()
+		outerCancel()
+	}
+
+	return streamCtx, touchFn, idleTriggered.Load, cleanupFn
+}
+
 func (e *TurnExecutor) streamModelAttempt(
-	timeoutCtx context.Context,
+	parentCtx context.Context,
+	maxTimeout time.Duration,
+	idleTimeout time.Duration,
 	spec thinkstate.ModelSpec,
 	responseID uuid.UUID,
 	bundle cognition.ThinkBundle,
@@ -215,10 +397,13 @@ func (e *TurnExecutor) streamModelAttempt(
 	cfg thinkstate.Config,
 	sink gate.EventSink,
 	emitter telemetry.Emitter,
-) (string, []llm.ToolCall, *llm.UsageMetadata, time.Duration, error) {
+) (modelAttemptResult, error) {
 	streamStart := time.Now()
+	streamCtx, touchLiveness, wasIdleTimeout, cancelStream := withSlidingIdleTimeout(parentCtx, maxTimeout, idleTimeout)
+	defer cancelStream()
+
 	stream := e.modelClient.GenerateContentStream(
-		timeoutCtx,
+		streamCtx,
 		spec,
 		bundle,
 		registry,
@@ -228,12 +413,29 @@ func (e *TurnExecutor) streamModelAttempt(
 	var fullModelResponse strings.Builder
 	var interceptedTools []llm.ToolCall
 	var finalUsage *llm.UsageMetadata
+	var rawSources []llm.URLSourceStatus
+	var rawCitations []llm.CitationSpan
 
 	for chunk, err := range stream {
 		if err != nil {
 			elapsed := time.Since(streamStart)
-			return fullModelResponse.String(), interceptedTools, finalUsage, elapsed, fmt.Errorf("generation stream failed after %s: %w", elapsed.Round(time.Millisecond), err)
+			mergedSources, mergedCitations := mergeGroundingMetadata(bundle.ContextSources, rawSources, rawCitations)
+			partial := modelAttemptResult{
+				text:       fullModelResponse.String(),
+				toolCalls:  interceptedTools,
+				usage:      finalUsage,
+				urlSources: mergedSources,
+				citations:  mergedCitations,
+				elapsed:    elapsed,
+			}
+			if wasIdleTimeout() && parentCtx.Err() == nil {
+				return partial, fmt.Errorf("generation stream stalled with no chunks for %s (after %s): %w", idleTimeout, elapsed.Round(time.Millisecond), context.DeadlineExceeded)
+			}
+			return partial, fmt.Errorf("generation stream failed after %s: %w", elapsed.Round(time.Millisecond), err)
 		}
+
+		touchLiveness()
+
 		if chunk.Thought != "" && emitter != nil {
 			if summary := summarizeThoughtChunk(chunk.Thought); summary != "" {
 				emitter.Emit("manager", telemetry.Event{
@@ -257,9 +459,89 @@ func (e *TurnExecutor) streamModelAttempt(
 		if chunk.Usage != nil {
 			finalUsage = chunk.Usage
 		}
+		if len(chunk.URLSources) > 0 {
+			rawSources = append(rawSources, chunk.URLSources...)
+		}
+		if len(chunk.Citations) > 0 {
+			rawCitations = append(rawCitations, chunk.Citations...)
+		}
 	}
 
-	return fullModelResponse.String(), interceptedTools, finalUsage, time.Since(streamStart), nil
+	mergedSources, mergedCitations := mergeGroundingMetadata(bundle.ContextSources, rawSources, rawCitations)
+	return modelAttemptResult{
+		text:       fullModelResponse.String(),
+		toolCalls:  interceptedTools,
+		usage:      finalUsage,
+		urlSources: mergedSources,
+		citations:  mergedCitations,
+		elapsed:    time.Since(streamStart),
+	}, nil
+}
+
+func (e *TurnExecutor) persistModelProse(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	responseID uuid.UUID,
+	parentID uuid.UUID,
+	anticipateResponse bool,
+	activeTags []string,
+	recipeID string,
+	attemptRes modelAttemptResult,
+	interruptionReason string,
+	sink gate.EventSink,
+) error {
+	if e.workspaceService == nil || address == nil || len(attemptRes.text) == 0 {
+		return nil
+	}
+
+	var usage *telemetry.TokenUsage
+	if attemptRes.usage != nil {
+		usage = &telemetry.TokenUsage{
+			PromptTokens:    attemptRes.usage.PromptTokens,
+			CandidateTokens: attemptRes.usage.CandidateTokens,
+			TotalTokens:     attemptRes.usage.TotalTokens,
+		}
+	}
+
+	extraMeta := make(map[string]string)
+	if recipeID != "" {
+		extraMeta["context_recipe_id"] = recipeID
+	}
+	if interruptionReason != "" {
+		extraMeta["stream_interrupted"] = "true"
+		extraMeta["stream_error"] = interruptionReason
+	}
+	if len(attemptRes.urlSources) > 0 {
+		if rawSrc, mErr := json.Marshal(attemptRes.urlSources); mErr == nil {
+			extraMeta["url_sources"] = string(rawSrc)
+		}
+	}
+	if len(attemptRes.citations) > 0 {
+		if rawCit, mErr := json.Marshal(attemptRes.citations); mErr == nil {
+			extraMeta["citations"] = string(rawCit)
+		}
+	}
+	if len(extraMeta) == 0 {
+		extraMeta = nil
+	}
+
+	writeCtx := ctx
+	if writeCtx == nil || writeCtx.Err() != nil {
+		writeCtx = context.Background()
+	}
+
+	if err := e.workspaceService.AppendModelResponseWithMeta(writeCtx, address, responseID, attemptRes.text, usage, parentID, extraMeta); err != nil {
+		return fmt.Errorf("persisting model response: %w", err)
+	}
+
+	if anticipateResponse && len(activeTags) > 0 {
+		if tagErr := e.applyNodeTags(writeCtx, address, responseID, activeTags, nil); tagErr != nil && e.logger != nil {
+			e.logger.WarnContext(writeCtx, "failed applying inherited focus tags to model response", "error", tagErr)
+		}
+	}
+
+	e.broadcaster.StreamNode(writeCtx, address, responseID, sink)
+	return nil
 }
 
 func (e *TurnExecutor) Execute(
@@ -276,12 +558,14 @@ func (e *TurnExecutor) Execute(
 	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
-	turnTimeout := thinkState.Config().TurnTimeout()
+	tsCfg := thinkState.Config()
+	turnTimeout := tsCfg.TurnTimeout()
+	idleTimeout := tsCfg.IdleTimeout()
 
 	targetSpec := model
 	targetSpec.Name = strings.TrimSpace(targetSpec.Name)
 	if targetSpec.Name == "" {
-		targetSpec = thinkState.Config().RoleModelSpec("manager")
+		targetSpec = tsCfg.RoleModelSpec("manager")
 	}
 	if strings.TrimSpace(targetSpec.Family) == "" {
 		targetSpec.Family = "gemini"
@@ -295,8 +579,15 @@ func (e *TurnExecutor) Execute(
 	}
 
 	maxIterations := 3
+	responseIDUsed := false
+	currentParentID := parentID
 
 	for iteration := 0; iteration < maxIterations; iteration++ {
+		iterResponseID := responseID
+		if responseIDUsed {
+			iterResponseID = uuid.NewV7()
+		}
+
 		if emitter != nil {
 			emitter.Emit("manager", telemetry.Event{
 				ID:        uuid.NewV7(),
@@ -316,6 +607,7 @@ func (e *TurnExecutor) Execute(
 				"iteration", iteration,
 				"workbench_file_count", len(wbFiles),
 				"workbench_files", wbFiles,
+				"context_sources_count", len(bundle.ContextSources),
 				"mapbook_layers", mbLayers,
 				"mapbook_layer_bytes", mbBytes,
 				"has_golang_ast", hasGoAST,
@@ -324,25 +616,25 @@ func (e *TurnExecutor) Execute(
 			)
 		}
 
-		runSingleAttempt := func(spec thinkstate.ModelSpec) (string, []llm.ToolCall, *llm.UsageMetadata, time.Duration, error) {
-			attemptCtx, attemptCancel := context.WithTimeout(ctx, turnTimeout)
-			defer attemptCancel()
+		runSingleAttempt := func(spec thinkstate.ModelSpec) (modelAttemptResult, error) {
 			return e.streamModelAttempt(
-				attemptCtx,
+				ctx,
+				turnTimeout,
+				idleTimeout,
 				spec,
-				responseID,
+				iterResponseID,
 				bundle,
 				registry,
-				thinkState.Config(),
+				tsCfg,
 				sink,
 				emitter,
 			)
 		}
 
 		effectiveSpec := targetSpec
-		responseText, interceptedTools, finalUsage, streamElapsed, streamErr := runSingleAttempt(effectiveSpec)
+		attemptRes, streamErr := runSingleAttempt(effectiveSpec)
 
-		for streamErr != nil && len(responseText) == 0 && len(interceptedTools) == 0 && ctx.Err() == nil && !isFallbackDisabled(ctx) {
+		for streamErr != nil && len(attemptRes.text) == 0 && len(attemptRes.toolCalls) == 0 && ctx.Err() == nil && !isFallbackDisabled(ctx) {
 			fallbackSpec, hasFallback := targetSpec.FallbackSpec()
 
 			if mfg, ok := gatekeeper.(gate.ModelFallbackGatekeeper); ok {
@@ -370,7 +662,7 @@ func (e *TurnExecutor) Execute(
 						})
 					}
 					effectiveSpec = targetSpec
-					responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
+					attemptRes, streamErr = runSingleAttempt(effectiveSpec)
 					continue
 
 				case gate.ModelFallbackUseFallback:
@@ -399,7 +691,7 @@ func (e *TurnExecutor) Execute(
 						})
 					}
 					effectiveSpec = fallbackSpec
-					responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
+					attemptRes, streamErr = runSingleAttempt(effectiveSpec)
 					if streamErr == nil {
 						targetSpec = fallbackSpec
 					}
@@ -407,7 +699,6 @@ func (e *TurnExecutor) Execute(
 				break
 			}
 
-			// Headless / test Gatekeepers without ModelFallbackGatekeeper fall back once automatically
 			if hasFallback {
 				if e.logger != nil {
 					e.logger.WarnContext(ctx, "Primary model failed pre-chunk; attempting configured fallback model",
@@ -425,16 +716,27 @@ func (e *TurnExecutor) Execute(
 					})
 				}
 				effectiveSpec = fallbackSpec
-				responseText, interceptedTools, finalUsage, streamElapsed, streamErr = runSingleAttempt(effectiveSpec)
+				attemptRes, streamErr = runSingleAttempt(effectiveSpec)
 			}
 			break
 		}
 
-		recipeID := e.recordIterationRecipe(ctx, address, responseID, parentID, effectiveSpec, iteration, thinkState, bundle)
+		recipeID := e.recordIterationRecipe(ctx, address, iterResponseID, currentParentID, effectiveSpec, iteration, thinkState, bundle)
 
 		if streamErr != nil {
+			// Persist any prose already streamed to the timeline (whether interrupted by timeout,
+			// upstream error, or user Stop/cancellation) so the ledger and UI never lose model output.
+			if anticipateResponse && len(strings.TrimSpace(attemptRes.text)) > 0 {
+				reason := formatStreamInterruptionReason(ctx, streamErr)
+				if pErr := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.ActiveTags, recipeID, attemptRes, reason, sink); pErr != nil && e.logger != nil {
+					e.logger.WarnContext(ctx, "failed persisting partial streamed prose after stream interruption", "error", pErr)
+				}
+			}
 			return nil, streamErr
 		}
+
+		responseText := attemptRes.text
+		interceptedTools := attemptRes.toolCalls
 
 		if e.logger != nil {
 			toolNames := make([]string, 0, len(interceptedTools))
@@ -445,46 +747,28 @@ func (e *TurnExecutor) Execute(
 				"model", effectiveSpec.Name,
 				"thinking", effectiveSpec.Thinking,
 				"context_recipe_id", recipeID,
-				"duration_ms", streamElapsed.Milliseconds(),
+				"duration_ms", attemptRes.elapsed.Milliseconds(),
 				"text_length", len(responseText),
 				"tool_count", len(interceptedTools),
 				"tools", toolNames,
-				"response_id", responseID,
+				"url_sources_count", len(attemptRes.urlSources),
+				"citations_count", len(attemptRes.citations),
+				"response_id", iterResponseID,
 			)
 		}
 
 		if len(responseText) > 0 {
-			var usage *telemetry.TokenUsage
-			if finalUsage != nil {
-				usage = &telemetry.TokenUsage{
-					PromptTokens:    finalUsage.PromptTokens,
-					CandidateTokens: finalUsage.CandidateTokens,
-					TotalTokens:     finalUsage.TotalTokens,
-				}
+			if err := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.ActiveTags, recipeID, attemptRes, "", sink); err != nil {
+				return nil, err
 			}
-
-			var extraMeta map[string]string
-			if recipeID != "" {
-				extraMeta = map[string]string{"context_recipe_id": recipeID}
-			}
-
-			if err := e.workspaceService.AppendModelResponseWithMeta(ctx, address, responseID, responseText, usage, parentID, extraMeta); err != nil {
-				return nil, fmt.Errorf("persisting model response: %w", err)
-			}
-
-			if anticipateResponse && len(bundle.ActiveTags) > 0 {
-				if tagErr := e.applyNodeTags(ctx, address, responseID, bundle.ActiveTags, nil); tagErr != nil && e.logger != nil {
-					e.logger.WarnContext(ctx, "failed applying inherited focus tags to model response", "error", tagErr)
-				}
-			}
+			responseIDUsed = true
+			currentParentID = iterResponseID
 
 			bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
-				ID:      responseID,
+				ID:      iterResponseID,
 				Role:    "model",
 				Content: responseText,
 			})
-
-			e.broadcaster.StreamNode(ctx, address, responseID, sink)
 		}
 
 		if len(interceptedTools) == 0 {
@@ -580,9 +864,11 @@ func (e *TurnExecutor) Execute(
 			}
 
 			if tr.Payload != nil || tr.Content != "" {
-				toolNodeID := responseID
-				if len(responseText) > 0 {
+				toolNodeID := iterResponseID
+				if responseIDUsed {
 					toolNodeID = uuid.NewV7()
+				} else {
+					responseIDUsed = true
 				}
 
 				ev := thinkgraph.NewEvent(thinkgraph.EventModel, tr.Content)
@@ -604,14 +890,13 @@ func (e *TurnExecutor) Execute(
 					ev.Data = data
 				}
 
-				if toolNodeID != responseID {
-					ev.Edges = map[string]string{"parent_id": responseID.String()}
-				} else if parentID != uuid.Nil() {
-					ev.Edges = map[string]string{"parent_id": parentID.String()}
+				if currentParentID != uuid.Nil() {
+					ev.Edges = map[string]string{"parent_id": currentParentID.String()}
 				}
+				currentParentID = toolNodeID
 
 				if sink != nil && len(responseText) == 0 && tr.Content != "" {
-					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: tr.Content})
+					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: toolNodeID, Text: tr.Content})
 				}
 
 				if err := e.broadcaster.AppendAndStream(ctx, address, ev, sink); err != nil {

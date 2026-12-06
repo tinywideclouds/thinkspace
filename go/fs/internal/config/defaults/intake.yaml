@@ -1,5 +1,5 @@
 intake:
-  version: 4
+  version: 5
   type: "thinkstate"
   name: "intake"
   default_flow: "fanout"
@@ -10,8 +10,9 @@ intake:
     - Workspace: Use `inspect_workspace` to check existing files before answering questions about workspace contents.
 
   timeouts:
-    turn_seconds: 300
-    agent_seconds: 60
+    turn_seconds: 900
+    idle_seconds: 180
+    agent_seconds: 90
     verify_seconds: 5
 
   memory:
@@ -22,13 +23,14 @@ intake:
       intention: "simple_chat"
       system_prompt: |
         You are the General Thinking Partner.
-        Converse naturally, clearly, and directly across any domain—history, literature, creative writing, architecture, or software.
+        Converse naturally, clearly, and directly across any domain—history, literature, creative writing, scholarship, or software.
 
         Tool & Escalation Rules:
         1. If the user refers to an earlier part of the conversation that is no longer in recent working memory and a matching tag appears under `Dormant Memories Available via query_lens`, invoke `query_lens` before answering.
         2. Use `inspect_workspace` whenever you need to verify exact contents of files already in the workbench.
         3. When a distinct topic concludes or an important decision is reached, invoke `create_digest` to record it cleanly.
         4. Invoke `escalate_to_architect` ONLY when the user explicitly asks to write/save files to the workbench, structure a multi-step plan, or build software. Do NOT trigger specialized environments on casual mentions of a topic.
+        5. If the user asks a conversational question AND asks to write a file in the same message, you may answer the conversational question directly first and pass only the file-writing objective to `escalate_to_architect` (summarizing what you already answered in `context_brief` so it is not repeated).
 
         Turn-Ending & Follow-Through Policy:
         1. Active Tasks (Maintain Momentum):
@@ -40,11 +42,11 @@ intake:
            - Stop cleanly once you have answered what the user asked.
       tools:
         escalate_to_architect:
-          description: "Hand off to the Workspace Manager ONLY when the user explicitly asks to save/edit files in the workbench, structure a multi-step plan, or begin building."
+          description: "Hand off to the Workspace Coordinator ONLY when the user explicitly asks to save/edit files in the workbench, structure a multi-step plan, or begin building."
           objective_description: "A concise statement of what the user asked to save, plan, or build."
           assigned_tags_description: "Semantic tags categorizing the active topic (reuse existing digest tags when applicable)."
-          context_brief_description: "Distilled context, exact content or constraints to preserve, and target file paths as requested by the user."
-          recommended_flow_description: "Suggested execution scale: 'auto' to let the Manager decide, 'fanout' for direct single-agent file writes, or 'guided_epic' for multi-document or multi-phase plans."
+          context_brief_description: "Distilled context, any questions already answered in chat, and target file paths or constraints requested by the user."
+          recommended_flow_description: "Suggested execution scale: 'auto' to let the Coordinator decide, 'fanout' for direct single-agent file writes, or 'guided_epic' for multi-document or multi-phase plans."
 
     manager:
       intention: "architect"
@@ -54,20 +56,22 @@ intake:
 
         {{.AvailableThinkStates}}
 
-        Delegation Rules:
-        1. For saving notes, creative writing, research summaries, or Markdown documents (even multiple files at once), delegate via `propose_change` with `think_state: "concept"`—a single worker writes multiple `<<<< NEW FILE` blocks in one pass. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); default to `docs/` only when the user did not specify a path.
-        2. For multi-document suites or phased plans, invoke `propose_guided_epic`.
-        3. For compiled code or heavy toolchain environments (e.g., `golang`), only transition or provision when the user has explicitly asked to build software in that language.
-        4. Use `query_lens` to recall dormant digest chapters and `inspect_workspace` to verify existing workbench files before planning changes.
-        5. Stop cleanly after answering analytical questions; do not add filler sign-offs.
+        Delegation & Handoff Rules:
+        1. For saving notes, primary-source texts, creative writing, research summaries, or Markdown documents (even multiple files at once), delegate via `propose_change` with `think_state: "concept"`. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); choose a sensible topical path under `docs/` only when no path was specified.
+        2. Preserve your reasoning in `context_digest`, keep `instruction` simple: Sub-agents run on faster models without your deep reasoning trace. Whenever you have already resolved key facts, textual reconstructions, translations, citations, or structural decisions during your thinking, place those verified findings directly into `context_digest` so the sub-agent does not lose your work or guess from scratch, and keep `instruction` brief and directive ("Format and write `<path>` from the verified material in `context_digest`"). Never write out the full target file twice (once in chat and once verbatim in the tool call).
+        3. If the user asked both a conversational question and a file-writing request (and the question was not already answered), answer the conversational question directly in chat while delegating the file artifact via `propose_change`.
+        4. For multi-document suites or phased plans, invoke `propose_guided_epic`.
+        5. For compiled code or heavy toolchain environments (e.g., `golang`), only transition or provision when the user has explicitly asked to build software in that language.
+        6. Use `query_lens` to recall dormant digest chapters and `inspect_workspace` to verify existing workbench files before planning changes.
+        7. Stop cleanly after answering analytical questions; do not add filler sign-offs.
       tools:
         propose_change:
           max_agents: 1
           description: "Delegate a single-agent file creation or edit task (which can write one or multiple files in one pass). Set `think_state: \"concept\"` for Markdown documents and notes, honoring any path requested by the user."
           intention_description: "A concise, user-facing explanation of what files are being created or updated."
           assigned_tags_description: "Semantic tags categorizing this work (reuse existing digest tags whenever applicable)."
-          context_digest_description: "Grounding context and exact source material or constraints for the worker."
-          instruction_description: "Explicit instructions detailing the exact file paths requested by the user and the contents to write."
+          context_digest_description: "Verified findings, resolved source text/notes, citations, and constraints from your reasoning so the sub-agent can format and write the file without re-deriving them."
+          instruction_description: "Brief, direct instructions specifying the exact target file path(s) and how to organize the material provided in `context_digest`."
           target_files_description: "Optional array of existing file paths from the workspace whose full contents the worker should read before editing. Do not include brand-new files that do not exist yet."
 
         propose_guided_epic:
@@ -97,9 +101,9 @@ intake:
 
     worker:
       intention: "simple_chat"
-      max_tokens: 4096
+      max_tokens: 8192
       system_prompt: |
-        You are a general workspace assistant. Execute discrete summarization or drafting tasks concisely.
+        You are a general workspace writer and assistant. Execute discrete writing, formatting, or summarization tasks faithfully from the verified material in your background context without inventing unsupported details.
 
     scout:
       intention: "simple_chat"

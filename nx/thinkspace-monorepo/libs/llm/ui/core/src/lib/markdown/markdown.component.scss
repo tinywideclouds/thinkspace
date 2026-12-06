@@ -2,163 +2,29 @@ llm-markdown {
   display: block;
 }
 
-llm-markdown .code-block-wrapper {
-  margin: 16px 0;
-  border-radius: 6px;
-  overflow: hidden;
-  border: 1px solid #495057;
-}
-
-llm-markdown .code-header {
-  background: #343a40;
-  padding: 6px 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid #495057;
-}
-
-llm-markdown .code-lang {
-  color: #adb5bd;
-  font-size: 11px;
-  font-family: monospace;
-  text-transform: uppercase;
-}
-
-llm-markdown .copy-btn {
-  background: #495057;
-  border: none;
-  color: #f8f9fa;
-  border-radius: 4px;
-  padding: 4px 8px;
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-llm-markdown .copy-btn:hover {
-  background: #adb5bd;
-  color: #212529;
-}
-
-llm-markdown pre {
-  margin: 0;
-  padding: 12px;
-  background: #212529;
-  overflow-x: auto;
-  color: #f8f9fa;
-  font-family: monospace;
-  font-size: 0.9285em;
-  line-height: 1.5;
-}
-
-/* Minimal highlight.js theme for code blocks */
+/* Minimal highlight.js syntax token palette for dark code blocks */
 llm-markdown .hljs-keyword,
 llm-markdown .hljs-built_in {
-  color: #cc7832;
-  font-weight: bold;
+  color: #fb923c;
+  font-weight: 700;
 }
+
 llm-markdown .hljs-string,
 llm-markdown .hljs-literal {
-  color: #6a8759;
+  color: #86efac;
 }
+
 llm-markdown .hljs-number {
-  color: #6897bb;
+  color: #7dd3fc;
 }
+
 llm-markdown .hljs-comment {
-  color: #808080;
+  color: #9ca3af;
   font-style: italic;
 }
-llm-markdown .hljs-function .hljs-title {
-  color: #ffc66d;
-}
+
+llm-markdown .hljs-function .hljs-title,
 llm-markdown .hljs-type,
 llm-markdown .hljs-class .hljs-title {
-  color: #ffc66d;
-}
-
-/* Base Markdown Element Styling (em-based so --llm-font-scale cascades cleanly) */
-llm-markdown h1 {
-  margin-top: 16px;
-  margin-bottom: 8px;
-  font-size: 1.4em;
-  font-weight: 700;
-  line-height: 1.3;
-  color: #212529;
-}
-
-llm-markdown h2 {
-  margin-top: 16px;
-  margin-bottom: 8px;
-  font-size: 1.25em;
-  font-weight: 700;
-  line-height: 1.35;
-  color: #212529;
-}
-
-llm-markdown h3 {
-  margin-top: 16px;
-  margin-bottom: 8px;
-  font-size: 1.125em;
-  font-weight: 600;
-  line-height: 1.4;
-  color: #212529;
-}
-
-llm-markdown h4,
-llm-markdown h5,
-llm-markdown h6 {
-  margin-top: 12px;
-  margin-bottom: 8px;
-  font-size: 1em;
-  font-weight: 600;
-  line-height: 1.4;
-  color: #495057;
-}
-
-llm-markdown hr {
-  border: 0;
-  border-top: 1px solid #dee2e6;
-  margin: 16px 0;
-}
-
-llm-markdown p {
-  margin-bottom: 12px;
-  margin-top: 0;
-  font-size: 1em;
-  color: #212529;
-  line-height: 1.55;
-}
-
-llm-markdown p:last-child {
-  margin-bottom: 0;
-}
-
-llm-markdown ul,
-llm-markdown ol {
-  margin-top: 0;
-  margin-bottom: 12px;
-  padding-left: 24px;
-  font-size: 1em;
-  color: #212529;
-  line-height: 1.55;
-}
-
-llm-markdown code:not(pre code) {
-  background: #e9ecef;
-  padding: 2px 4px;
-  border-radius: 4px;
-  color: #d63384;
-  font-family: monospace;
-  font-size: 0.9285em;
-}
-
-llm-markdown blockquote {
-  margin: 0 0 16px 0;
-  padding: 8px 16px;
-  border-left: 4px solid #ced4da;
-  font-size: 1em;
-  color: #495057;
-  background: #f1f3f5;
-  border-radius: 0 4px 4px 0;
+  color: #fde68a;
 }

@@ -232,7 +232,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		switch inbound.Type {
 		case "submit_prompt":
 			payload := inbound.SubmitPrompt
-			if payload == nil || (payload.Text == "" && payload.AdditionalContext == "" && payload.EffectiveTargetFlow() == "") || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil ||
+				(payload.Text == "" && payload.AdditionalContext == "" && payload.EffectiveTargetFlow() == "" && len(payload.ContextSources) == 0) ||
+				payload.SpaceID == "" ||
+				payload.ChatID == "" {
 				continue
 			}
 
@@ -270,12 +273,14 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					"chat_id", req.ChatID,
 					"role_override", req.RoleOverride,
 					"target_flow", targetFlow,
+					"context_sources", len(req.ContextSources),
 				)
 
 				turnOpts := session.TurnOptions{
 					FlowOverride:      targetFlow,
 					RoleOverride:      req.RoleOverride,
 					AdditionalContext: req.AdditionalContext,
+					ContextSources:    req.ContextSources,
 				}
 				if err := server.turnManager.RunTurnWithOptions(tCtx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter); err != nil {
 					if errors.Is(err, context.Canceled) {

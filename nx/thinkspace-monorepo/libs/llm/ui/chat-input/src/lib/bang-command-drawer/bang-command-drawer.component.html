@@ -1,0 +1,124 @@
+<div class="mb-2.5 rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 shadow-2xs flex flex-col gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2 flex-wrap">
+      @if (activeProvider(); as provider) {
+        <button
+          type="button"
+          (mousedown)="$event.preventDefault()"
+          (click)="backToProvidersRequested.emit()"
+          aria-label="Back to context sources"
+          class="px-2 py-0.5 rounded border border-sky-200 bg-white text-[10px] font-bold text-sky-800 hover:bg-sky-100 cursor-pointer transition-colors">
+          ← Sources
+        </button>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-950 flex items-center gap-1.5">
+          <code class="font-mono px-1.5 py-0.5 rounded bg-white text-sky-800 border border-sky-200">{{ provider.bang }}</code>
+          <span>{{ provider.label }} Search</span>
+        </span>
+      } @else {
+        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-950">
+          🌐 Attach External Context (<code class="font-mono text-sky-800">!</code>)
+        </span>
+      }
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-sky-700/70">
+        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">↑↓</kbd>
+        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">Tab/Enter</kbd>
+        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">Esc</kbd>
+      </span>
+      <button
+        type="button"
+        (mousedown)="$event.preventDefault()"
+        (click)="dismissed.emit()"
+        aria-label="Dismiss context search"
+        class="px-1.5 py-0.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer">
+        ×
+      </button>
+    </div>
+  </div>
+
+  <div [id]="listboxId()" role="listbox" aria-label="External context suggestions" class="flex flex-col gap-1.5">
+    @if (activeProvider(); as provider) {
+      @if (!trimmedQuery()) {
+        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-sky-900/80">
+          {{ provider.placeholder }}
+        </div>
+      } @else if (isLoading() && suggestions().length === 0) {
+        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-sky-200 text-xs font-mono text-sky-700 animate-pulse">
+          Searching {{ provider.label }} for "{{ trimmedQuery() }}"...
+        </div>
+      } @else if (suggestions().length === 0) {
+        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-gray-500">
+          No {{ provider.label }} articles matching <code class="font-mono text-gray-700">{{ trimmedQuery() }}</code>.
+        </div>
+      } @else {
+        <div class="flex flex-col gap-1 max-h-56 overflow-y-auto pr-0.5">
+          @for (item of suggestions(); track item.id; let idx = $index) {
+            @let highlighted = clampedIndex() === idx;
+            <button
+              type="button"
+              role="option"
+              [id]="optionDomId(item)"
+              [attr.aria-selected]="highlighted"
+              (mousedown)="$event.preventDefault()"
+              (mouseenter)="highlightedIndexChange.emit(idx)"
+              (click)="suggestionSelected.emit(item)"
+              class="w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5"
+              [ngClass]="highlighted
+                ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
+                : 'bg-white text-gray-800 border-sky-100 hover:border-sky-300 hover:bg-sky-50/50'">
+              <span
+                class="w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border"
+                [ngClass]="highlighted
+                  ? 'bg-sky-700 text-white border-sky-500'
+                  : 'bg-sky-50 text-sky-900 border-sky-200'">
+                {{ provider.badge || 'W' }}
+              </span>
+              <div class="min-w-0 flex-1 flex flex-col">
+                <span class="text-xs font-bold truncate">{{ item.title }}</span>
+                @if (item.description) {
+                  <span
+                    class="text-[11px] truncate"
+                    [ngClass]="highlighted ? 'text-sky-100' : 'text-gray-500'">
+                    {{ item.description }}
+                  </span>
+                }
+              </div>
+            </button>
+          }
+        </div>
+      }
+    } @else {
+      @if (providers().length === 0) {
+        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-gray-500">
+          No context provider matching <code class="font-mono text-gray-700">!{{ query() }}</code> — press <strong>Esc</strong> to dismiss.
+        </div>
+      } @else {
+        <div class="flex flex-wrap items-center gap-1.5">
+          @for (prov of providers(); track prov.id; let idx = $index) {
+            @let highlighted = clampedIndex() === idx;
+            <button
+              type="button"
+              role="option"
+              [id]="listboxId() + '-prov-' + prov.id"
+              [attr.aria-selected]="highlighted"
+              [title]="prov.description"
+              (mousedown)="$event.preventDefault()"
+              (mouseenter)="highlightedIndexChange.emit(idx)"
+              (click)="providerSelected.emit(prov)"
+              class="px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5"
+              [ngClass]="highlighted
+                ? 'bg-sky-600 text-white border-sky-600 font-bold shadow-2xs'
+                : 'bg-white text-gray-700 border-sky-200 hover:bg-sky-50 hover:border-sky-300 font-semibold'">
+              <code class="font-mono text-[11px]">{{ prov.bang }}</code>
+              <span class="opacity-40">·</span>
+              <span>{{ prov.label }}</span>
+              <span class="text-[10px] opacity-75">▸</span>
+            </button>
+          }
+        </div>
+      }
+    }
+  </div>
+</div>

@@ -3,7 +3,10 @@ import { EscalationFlow as ProtoEscalationFlow } from '@org/llm-core-protos';
 import { buildSubmitPromptEvent, mapEscalationFlowFromProto } from './turns.mapper';
 import {
   EscalationFlow,
+  parseCitationsMetadata,
+  parseContextSourcesMetadata,
   parseShortcutEscalationFlow,
+  parseUrlSourcesMetadata,
   resolveTargetFlowName,
 } from './turns.models';
 
@@ -35,7 +38,7 @@ describe('turns.mapper', () => {
     expect(resolveTargetFlowName(undefined, EscalationFlow.EPIC)).toBe('epic');
   });
 
-  it('should build SubmitPrompt WSEvent with defaults, enum overrides, and custom targetFlow overrides', () => {
+  it('should build SubmitPrompt WSEvent with defaults, overrides, and bang contextSources', () => {
     const basic = buildSubmitPromptEvent('Hello', 'golang', 'chat-1');
     expect(basic.payload.case).toBe('submitPrompt');
     if (basic.payload.case === 'submitPrompt') {
@@ -46,12 +49,22 @@ describe('turns.mapper', () => {
       expect(basic.payload.value.targetFlow).toBe('');
       expect(basic.payload.value.roleOverride).toBe('');
       expect(basic.payload.value.additionalContext).toBe('');
+      expect(basic.payload.value.contextSources).toEqual([]);
     }
 
     const overridden = buildSubmitPromptEvent('Audit tests', 'golang', 'chat-1', {
       flowOverride: EscalationFlow.GUIDED_EPIC,
       roleOverride: 'manager',
       additionalContext: 'Focus on turn package',
+      contextSources: [
+        {
+          kind: 'wikipedia',
+          title: 'Epic of Gilgamesh',
+          url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          retrievalUrl: 'https://en.wikipedia.org/api/rest_v1/page/html/Epic_of_Gilgamesh',
+          description: 'Epic poem from ancient Mesopotamia',
+        },
+      ],
     });
     expect(overridden.payload.case).toBe('submitPrompt');
     if (overridden.payload.case === 'submitPrompt') {
@@ -59,15 +72,70 @@ describe('turns.mapper', () => {
       expect(overridden.payload.value.targetFlow).toBe('guided_epic');
       expect(overridden.payload.value.roleOverride).toBe('manager');
       expect(overridden.payload.value.additionalContext).toBe('Focus on turn package');
+      expect(overridden.payload.value.contextSources).toHaveLength(1);
+      expect(overridden.payload.value.contextSources[0]).toMatchObject({
+        kind: 'wikipedia',
+        title: 'Epic of Gilgamesh',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+        retrievalUrl: 'https://en.wikipedia.org/api/rest_v1/page/html/Epic_of_Gilgamesh',
+      });
     }
+  });
 
-    const customFlow = buildSubmitPromptEvent('Check concurrency', 'golang', 'chat-1', {
-      targetFlow: 'audit_race',
-    });
-    expect(customFlow.payload.case).toBe('submitPrompt');
-    if (customFlow.payload.case === 'submitPrompt') {
-      expect(customFlow.payload.value.flowOverride).toBe(ProtoEscalationFlow.UNSPECIFIED);
-      expect(customFlow.payload.value.targetFlow).toBe('audit_race');
-    }
+  it('parses context_sources (defaulting retrievalUrl to url), url_sources, and citations metadata safely', () => {
+    expect(
+      parseContextSourcesMetadata({
+        context_sources: JSON.stringify([
+          {
+            kind: 'wikipedia',
+            title: 'Epic of Gilgamesh',
+            url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          },
+        ]),
+      })
+    ).toEqual([
+      {
+        kind: 'wikipedia',
+        title: 'Epic of Gilgamesh',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+        retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      },
+    ]);
+
+    expect(
+      parseUrlSourcesMetadata({
+        url_sources: JSON.stringify([
+          {
+            url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+            title: 'Epic of Gilgamesh',
+            status: 'URL_RETRIEVAL_STATUS_SUCCESS',
+          },
+        ]),
+      })
+    ).toHaveLength(1);
+
+    expect(
+      parseCitationsMetadata({
+        citations: JSON.stringify([
+          {
+            startIndex: 0,
+            endIndex: 31,
+            url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+            title: 'Epic of Gilgamesh',
+          },
+        ]),
+      })
+    ).toEqual([
+      {
+        startIndex: 0,
+        endIndex: 31,
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+        title: 'Epic of Gilgamesh',
+      },
+    ]);
+
+    expect(parseContextSourcesMetadata({ context_sources: '{corrupt' })).toEqual([]);
+    expect(parseUrlSourcesMetadata(undefined)).toEqual([]);
+    expect(parseCitationsMetadata({})).toEqual([]);
   });
 });

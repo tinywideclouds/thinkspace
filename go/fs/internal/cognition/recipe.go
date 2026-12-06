@@ -121,6 +121,7 @@ type ContextRecipe struct {
 	Catalyst       RecipeTrajectoryItem   `json:"catalyst"`
 
 	WorkbenchFiles   []RecipeFileItem `json:"workbench_files,omitempty"`
+	ContextSources   []ContextSource  `json:"context_sources,omitempty"`
 	DroppedNodeIDs   []uuid.UUID      `json:"dropped_node_ids,omitempty"`
 	DroppedFilePaths []string         `json:"dropped_file_paths,omitempty"`
 
@@ -151,6 +152,7 @@ type ContextDelta struct {
 	WorkingMemoryNewCount int                `json:"working_memory_new_count"`
 	WorkingMemoryChanged  bool               `json:"working_memory_changed"`
 	CatalystChanged       bool               `json:"catalyst_changed"`
+	ContextSourcesChanged bool               `json:"context_sources_changed,omitempty"`
 	FileDeltas            []FileContextDelta `json:"file_deltas,omitempty"`
 	TokenDelta            int                `json:"token_delta"`
 }
@@ -513,6 +515,7 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		WorkingMemory:    workingMem,
 		Catalyst:         catalystRef,
 		WorkbenchFiles:   wbFiles,
+		ContextSources:   slices.Clone(bundle.ContextSources),
 		DroppedNodeIDs:   slices.Clone(meta.DroppedNodeIDs),
 		DroppedFilePaths: slices.Clone(meta.DroppedFilePaths),
 		TokenSummary: RecipeTokenSummary{
@@ -606,8 +609,9 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 				Content: catText,
 			},
 		},
-		Workbench:  wb,
-		ActiveTags: slices.Clone(recipe.ActiveTags),
+		Workbench:      wb,
+		ContextSources: slices.Clone(recipe.ContextSources),
+		ActiveTags:     slices.Clone(recipe.ActiveTags),
 	}, nil
 }
 
@@ -641,6 +645,7 @@ func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
 		WorkingMemoryOldCount: len(asSent.Trajectory.WorkingMemory),
 		WorkingMemoryNewCount: len(asNow.Trajectory.WorkingMemory),
 		CatalystChanged:       asSent.Trajectory.Catalyst.Content != asNow.Trajectory.Catalyst.Content || asSent.Trajectory.Catalyst.Role != asNow.Trajectory.Catalyst.Role,
+		ContextSourcesChanged: !slices.Equal(asSent.ContextSources, asNow.ContextSources),
 		TokenDelta:            totalBundleTokens(asNow) - totalBundleTokens(asSent),
 	}
 
@@ -747,6 +752,7 @@ func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
 		delta.RemovedLongTermCount == 0 &&
 		!delta.WorkingMemoryChanged &&
 		!delta.CatalystChanged &&
+		!delta.ContextSourcesChanged &&
 		len(delta.FileDeltas) == 0
 
 	return delta

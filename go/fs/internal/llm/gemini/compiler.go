@@ -19,6 +19,9 @@ func declaredToolNames(genaiTools []*genai.Tool) []string {
 		if t == nil {
 			continue
 		}
+		if t.URLContext != nil {
+			names = append(names, "url_context")
+		}
 		for _, fn := range t.FunctionDeclarations {
 			if fn != nil && fn.Name != "" {
 				names = append(names, fn.Name)
@@ -38,6 +41,10 @@ func (a *Adapter) CompileGenerateContentConfig(
 	config thinkstate.Config,
 ) *genai.GenerateContentConfig {
 	genaiTools := geminitools.CompileRegistryTools(registry, config)
+	if len(genaiTools) == 0 && len(bundle.ContextSources) > 0 {
+		genaiTools = []*genai.Tool{{URLContext: &genai.URLContext{}}}
+	}
+
 	sysPrompt := a.compileSystemInstruction(bundle)
 	temp := a.providerConfig.EffectiveTemperature(spec.Name)
 
@@ -105,6 +112,22 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 		catalyst.WriteString("### Materialized Workbench\n")
 		for _, item := range bundle.Workbench {
 			catalyst.WriteString(fmt.Sprintf("\n--- %s ---\n```\n%s\n```\n", item.Path, item.Content))
+		}
+		catalyst.WriteString("\n")
+	}
+	if len(bundle.ContextSources) > 0 {
+		catalyst.WriteString("### Attached Reference URLs (Ground your response in these sources)\n")
+		for _, src := range bundle.ContextSources {
+			fetchURL := strings.TrimSpace(src.RetrievalURL)
+			if fetchURL == "" {
+				continue
+			}
+			title := strings.TrimSpace(src.Title)
+			if title != "" {
+				fmt.Fprintf(&catalyst, "- %s: %s\n", title, fetchURL)
+			} else {
+				fmt.Fprintf(&catalyst, "- %s\n", fetchURL)
+			}
 		}
 		catalyst.WriteString("\n")
 	}

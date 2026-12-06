@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
@@ -51,6 +52,25 @@ func MarshalChatStream(chunk thinkspace.NodeChunk) ([]byte, error) {
 }
 
 func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
+	var sources []cognition.ContextSource
+	for _, s := range p.ContextSources {
+		if s == nil || strings.TrimSpace(s.Url) == "" {
+			continue
+		}
+		urlStr := strings.TrimSpace(s.Url)
+		retrievalURL := strings.TrimSpace(s.RetrievalUrl)
+		if retrievalURL == "" {
+			retrievalURL = urlStr
+		}
+		sources = append(sources, cognition.ContextSource{
+			Kind:         strings.TrimSpace(s.Kind),
+			Title:        strings.TrimSpace(s.Title),
+			URL:          urlStr,
+			RetrievalURL: retrievalURL,
+			Description:  strings.TrimSpace(s.Description),
+		})
+	}
+
 	return &InboundEvent{
 		Type: "submit_prompt",
 		SubmitPrompt: &SubmitPrompt{
@@ -61,6 +81,7 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 			TargetFlow:        strings.TrimSpace(p.TargetFlow),
 			RoleOverride:      p.RoleOverride,
 			AdditionalContext: p.AdditionalContext,
+			ContextSources:    sources,
 		},
 	}
 }

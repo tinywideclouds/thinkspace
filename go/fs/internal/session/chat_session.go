@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"sync"
-	"time"
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
@@ -27,11 +26,12 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// TurnOptions configures explicit turn-level role/flow overrides and shortcut context notes.
+// TurnOptions configures explicit turn-level role/flow overrides, shortcut context notes, and bang-attached web sources.
 type TurnOptions struct {
 	FlowOverride      string
 	RoleOverride      string
 	AdditionalContext string
+	ContextSources    []cognition.ContextSource
 }
 
 type ChatSession struct {
@@ -391,110 +391,6 @@ func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (a
 	return trigger == thinkstate.ChallengeTriggerAutoBeforeReview, string(ret)
 }
 
-func composePromptWithAdditionalContext(base string, additional string) string {
-	extra := strings.TrimSpace(additional)
-	if extra == "" {
-		return base
-	}
-	if strings.TrimSpace(base) == "" {
-		return extra
-	}
-	return fmt.Sprintf("%s\n\nAdditional Context:\n%s", strings.TrimSpace(base), extra)
-}
-
-func summarizeDeliveryError(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.TrimSpace(err.Error())
-	if len(msg) > 280 {
-		return msg[:280] + "…"
-	}
-	return msg
-}
-
-func (s *ChatSession) setPromptDeliveryMetadata(
-	ctx context.Context,
-	address *thinkgraph.ChatAddress,
-	promptID uuid.UUID,
-	status string,
-	errMsg string,
-	sink gate.EventSink,
-) {
-	if s.broadcaster == nil || address == nil || promptID == uuid.Nil() {
-		return
-	}
-	mut := thinkgraph.MetadataMutation{
-		BaseMutation: thinkgraph.BaseMutation{
-			TargetID:  promptID,
-			Type:      thinkgraph.MutationMetadata,
-			Timestamp: time.Now().UTC(),
-		},
-		Metadata: map[string]string{
-			"delivery_status": status,
-			"delivery_error":  errMsg,
-		},
-	}
-	if err := s.broadcaster.MutateAndStream(ctx, address, mut, promptID, sink); err != nil && s.logger != nil {
-		s.logger.WarnContext(ctx, "failed updating prompt delivery metadata", "prompt_id", promptID, "error", err)
-	}
-}
-
-func (s *ChatSession) clearRecentFailedPrompts(ctx context.Context, address *thinkgraph.ChatAddress, sink gate.EventSink) {
-	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
-		return
-	}
-	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
-	checked := 0
-	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
-		checked++
-		if checked > 6 {
-			return false
-		}
-		if n.Type == thinkgraph.EventPrompt && n.Metadata["delivery_status"] == "failed" {
-			s.setPromptDeliveryMetadata(ctx, address, n.ID, "", "", sink)
-		}
-		return true
-	})
-}
-
-func (s *ChatSession) isPromptStillTail(ctx context.Context, address *thinkgraph.ChatAddress, catalystID uuid.UUID) bool {
-	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
-		return false
-	}
-	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
-	nodes, _, _, err := engine.GetTimelinePage(ctx, address, "", 1)
-	if err != nil || len(nodes) == 0 {
-		return false
-	}
-	return nodes[len(nodes)-1].ID == catalystID
-}
-
-func (s *ChatSession) recordUnansweredTurnFailure(
-	ctx context.Context,
-	address *thinkgraph.ChatAddress,
-	catalystID uuid.UUID,
-	runErr error,
-	sink gate.EventSink,
-) {
-	errSummary := summarizeDeliveryError(runErr)
-
-	// 1. Append durable audit record to the isolated "system" subgraph so failures have full
-	// ledger visibility without polluting the main LLM working memory.
-	if sysAddr := s.GetSystemAddress(); sysAddr != nil && s.broadcaster != nil {
-		sysEv := thinkgraph.NewEvent(thinkgraph.EventSystem, fmt.Sprintf("Turn failed before response: %s", errSummary))
-		sysEv.Edges = map[string]string{"parent_id": catalystID.String()}
-		sysEv.Metadata["think_state"] = s.ActiveThinkState()
-		sysEv.Metadata["branch"] = address.SubGraph.Name
-		if appendErr := s.broadcaster.AppendAndStream(context.Background(), sysAddr, sysEv, nil); appendErr != nil && s.logger != nil {
-			s.logger.WarnContext(ctx, "failed recording turn failure in system subgraph", "error", appendErr)
-		}
-	}
-
-	// 2. Stamp delivery_status="failed" on the unanswered EventPrompt and stream to connected UI.
-	s.setPromptDeliveryMetadata(context.Background(), address, catalystID, "failed", errSummary, sink)
-}
-
 func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	return s.RunTurnWithOptions(ctx, promptText, TurnOptions{}, sink, gatekeeper, emitter)
 }
@@ -505,8 +401,6 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 		return fmt.Errorf("resolving active address for turn: %w", err)
 	}
 
-	// If the user sends a follow-on message after a failed unanswered prompt, clear the failed badge
-	// on the previous prompt so both prompts collapse cleanly into the new turn's user trajectory.
 	s.clearRecentFailedPrompts(ctx, address, sink)
 
 	initialReg := s.resolveEffectiveRegistry(address)
@@ -515,15 +409,9 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
 	}
 
-	cleanPrompt, effectiveOpts := applySlashCommandFromRegistry(slashReg, promptText, opts)
-	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
+	prep := prepareTurnPrompt(slashReg, promptText, opts)
 
-	persistedPrompt := composePromptWithAdditionalContext(promptText, opts.AdditionalContext)
-	if strings.TrimSpace(persistedPrompt) == "" && effectiveOpts.FlowOverride != "" {
-		persistedPrompt = "/" + effectiveOpts.FlowOverride
-	}
-
-	if err := s.workspaceService.AppendUserPrompt(ctx, address, persistedPrompt); err != nil {
+	if err := s.workspaceService.AppendUserPromptWithMeta(ctx, address, prep.persistedPrompt, prep.promptMeta); err != nil {
 		if s.logger != nil {
 			s.logger.ErrorContext(ctx, "failed appending user prompt to ledger", "chat_id", s.ChatID, "error", err)
 		}
@@ -544,11 +432,9 @@ func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string,
 	}
 	catalystID := timeline[0].ID
 
-	return s.executeTurnOnCatalyst(ctx, address, catalystID, cleanPrompt, persistedPrompt, effectiveOpts, sink, gatekeeper, emitter)
+	return s.executeTurnOnCatalyst(ctx, address, catalystID, prep.cleanPrompt, prep.persistedPrompt, prep.effectiveOpts, sink, gatekeeper, emitter)
 }
 
-// RetryTurn re-executes an existing unanswered EventPrompt node in-place without appending a
-// duplicate prompt to the ledger (works both after a live 503 failure and after a server restart).
 func (s *ChatSession) RetryTurn(
 	ctx context.Context,
 	catalystID uuid.UUID,
@@ -577,7 +463,6 @@ func (s *ChatSession) RetryTurn(
 		return fmt.Errorf("cannot retry non-prompt event %s (type=%s)", catalystID, targetNode.Type)
 	}
 
-	// Clear any previous delivery_status="failed" badge immediately when retry starts
 	if targetNode.Metadata["delivery_status"] != "" || targetNode.Metadata["delivery_error"] != "" {
 		s.setPromptDeliveryMetadata(ctx, address, catalystID, "", "", sink)
 	}
@@ -655,9 +540,7 @@ func (s *ChatSession) executeTurnOnCatalyst(
 			ChallengeRetention:        challengeRetention,
 		})
 		if runErr != nil {
-			if s.isPromptStillTail(context.Background(), address, catalystID) {
-				s.recordUnansweredTurnFailure(ctx, address, catalystID, runErr, sink)
-			}
+			s.recordTurnFailure(ctx, address, catalystID, runErr, sink)
 			return runErr
 		}
 
@@ -714,43 +597,4 @@ func (s *ChatSession) flushMetaLocked() error {
 		m.EvaluationHorizon = evaluationHorizon
 		m.BranchGraphIDs = branchGraphIDs
 	})
-}
-
-func applySlashCommandFromRegistry(
-	slashReg *flows.SlashRegistry,
-	promptText string,
-	opts TurnOptions,
-) (cleanPrompt string, effectiveOpts TurnOptions) {
-	effectiveOpts = opts
-	if effectiveOpts.FlowOverride != "" || effectiveOpts.RoleOverride != "" {
-		return promptText, effectiveOpts
-	}
-	if slashReg == nil {
-		slashReg = flows.DefaultSlashRegistry()
-	}
-
-	cmd, remainder, matched := slashReg.MatchInput(promptText)
-	if !matched {
-		return promptText, effectiveOpts
-	}
-
-	if cmd.FlowOverride != "" {
-		effectiveOpts.FlowOverride = cmd.FlowOverride
-	}
-	if cmd.RoleOverride != "" {
-		effectiveOpts.RoleOverride = cmd.RoleOverride
-	}
-
-	if cmd.Kind == flows.SlashKindTemplate {
-		if remainder != "" {
-			if strings.TrimSpace(effectiveOpts.AdditionalContext) != "" {
-				effectiveOpts.AdditionalContext = remainder + "\n" + strings.TrimSpace(effectiveOpts.AdditionalContext)
-			} else {
-				effectiveOpts.AdditionalContext = remainder
-			}
-		}
-		return cmd.Prompt, effectiveOpts
-	}
-
-	return remainder, effectiveOpts
 }

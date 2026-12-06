@@ -72,7 +72,7 @@ func (m ModelSpec) FallbackSpec() (ModelSpec, bool) {
 	}, true
 }
 
-// ShortcutConfig defines a ThinkState-scoped UI composer shortcut that pairs a canned
+// ShortcutConfig defines a ThinkState-scoped UI shortcut that pairs a canned
 // core instruction with explicit role/flow routing (e.g., routing straight to "manager" + "guided_epic").
 type ShortcutConfig struct {
 	ID          string `yaml:"id" json:"id"`
@@ -121,6 +121,7 @@ type ToolchainConfig struct {
 
 type TimeoutsConfig struct {
 	TurnSeconds   int `yaml:"turn_seconds"`
+	IdleSeconds   int `yaml:"idle_seconds,omitempty"`
 	AgentSeconds  int `yaml:"agent_seconds"`
 	VerifySeconds int `yaml:"verify_seconds"`
 }
@@ -157,7 +158,7 @@ func (r RoleConfig) spec() ModelSpec {
 }
 
 // ChatConfig defines the fast conversational partner role used for ideation and exploration
-// before escalating to the Lead Architect (Manager).
+// before escalating to the Lead Architect / Manager.
 type ChatConfig struct {
 	Intention        string      `yaml:"intention,omitempty"`
 	Family           string      `yaml:"family,omitempty"`
@@ -338,7 +339,10 @@ func (c Config) EffectiveCreateDigestTools(role string) ToolCreateDigestConfig {
 
 func (c *Config) ApplyDefaults() {
 	if c.Timeouts.TurnSeconds <= 0 {
-		c.Timeouts.TurnSeconds = 300
+		c.Timeouts.TurnSeconds = 900
+	}
+	if c.Timeouts.IdleSeconds <= 0 {
+		c.Timeouts.IdleSeconds = 180
 	}
 	if c.Timeouts.AgentSeconds <= 0 {
 		c.Timeouts.AgentSeconds = 60
@@ -587,7 +591,24 @@ func (c Config) RoleModel(role string) string {
 }
 
 func (c Config) TurnTimeout() time.Duration {
+	if c.Timeouts.TurnSeconds <= 0 {
+		return 900 * time.Second
+	}
 	return time.Duration(c.Timeouts.TurnSeconds) * time.Second
+}
+
+// IdleTimeout returns the maximum silence permitted between consecutive stream chunks
+// (Thought, Text, or ToolCalls) before an LLM stream is considered stalled.
+func (c Config) IdleTimeout() time.Duration {
+	idle := c.Timeouts.IdleSeconds
+	if idle <= 0 {
+		idle = 180
+	}
+	d := time.Duration(idle) * time.Second
+	if maxTurn := c.TurnTimeout(); maxTurn > 0 && d > maxTurn {
+		return maxTurn
+	}
+	return d
 }
 
 func (c Config) AgentTimeout() time.Duration {

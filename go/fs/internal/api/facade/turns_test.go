@@ -11,7 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-func TestTurns_ChatStreamSubmitPromptRetryCancelAndInvalidEnvelope(t *testing.T) {
+func TestTurns_ChatStreamSubmitPromptContextSourcesRetryCancelAndInvalidEnvelope(t *testing.T) {
 	chunk := thinkspace.NodeChunk{NodeID: uuid.NewV7(), Text: "delta"}
 	data, err := facade.MarshalChatStream(chunk)
 	if err != nil {
@@ -25,13 +25,18 @@ func TestTurns_ChatStreamSubmitPromptRetryCancelAndInvalidEnvelope(t *testing.T)
 		t.Errorf("unexpected chatStream payload: %+v", decoded)
 	}
 
-	customRaw := `{"submitPrompt":{"text":"Run race pipeline","spaceId":"s1","chatId":"c1","targetFlow":"audit_race"}}`
+	customRaw := `{"submitPrompt":{"text":"Run race pipeline","spaceId":"s1","chatId":"c1","targetFlow":"audit_race","contextSources":[{"kind":"wikipedia","title":"Epic of Gilgamesh","url":"https://en.wikipedia.org/wiki/Epic_of_Gilgamesh","description":"Mesopotamian epic"}]}}`
 	customInb, err := facade.UnmarshalInbound([]byte(customRaw))
 	if err != nil {
-		t.Fatalf("UnmarshalInbound(targetFlow) failed: %v", err)
+		t.Fatalf("UnmarshalInbound(targetFlow + contextSources) failed: %v", err)
 	}
 	if customInb.SubmitPrompt.TargetFlow != "audit_race" || customInb.SubmitPrompt.EffectiveTargetFlow() != "audit_race" {
 		t.Errorf("expected EffectiveTargetFlow 'audit_race', got %+v", customInb.SubmitPrompt)
+	}
+	if len(customInb.SubmitPrompt.ContextSources) != 1 ||
+		customInb.SubmitPrompt.ContextSources[0].Title != "Epic of Gilgamesh" ||
+		customInb.SubmitPrompt.ContextSources[0].URL != "https://en.wikipedia.org/wiki/Epic_of_Gilgamesh" {
+		t.Errorf("unexpected ContextSources: %+v", customInb.SubmitPrompt.ContextSources)
 	}
 
 	retryRaw := `{"retryTurn":{"spaceId":"s1","chatId":"c1","targetEventId":"ev-99","roleOverride":"manager","targetFlow":"guided_epic"}}`

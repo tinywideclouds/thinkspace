@@ -609,6 +609,10 @@ func (s *Service) CheckpointOnBranch(ctx context.Context, c *thinkgraph.ChatAddr
 }
 
 func (s *Service) AppendUserPrompt(ctx context.Context, c *thinkgraph.ChatAddress, content string) error {
+	return s.AppendUserPromptWithMeta(ctx, c, content, nil)
+}
+
+func (s *Service) AppendUserPromptWithMeta(ctx context.Context, c *thinkgraph.ChatAddress, content string, extraMeta map[string]string) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
 	}
@@ -616,6 +620,9 @@ func (s *Service) AppendUserPrompt(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("dispatcher is not initialized")
 	}
 	event := thinkgraph.NewEvent(thinkgraph.EventPrompt, content)
+	if extraMeta != nil {
+		maps.Copy(event.Metadata, extraMeta)
+	}
 	return s.dispatcher.AppendEvent(ctx, c, event)
 }
 

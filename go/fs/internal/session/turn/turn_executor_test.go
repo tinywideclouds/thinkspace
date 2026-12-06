@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"iter"
 	"log/slog"
@@ -80,15 +81,21 @@ func (engine *teTestChatEngine) ReadCandidateDiff(ctx context.Context, chatID, c
 	return "+ mock diff", nil
 }
 
-type teTestThinkSpace struct{}
+type teTestThinkSpace struct {
+	customTimeouts *thinkstate.TimeoutsConfig
+}
 
 func (space *teTestThinkSpace) Config() thinkstate.Config {
+	timeouts := thinkstate.TimeoutsConfig{TurnSeconds: 300, IdleSeconds: 60}
+	if space.customTimeouts != nil {
+		timeouts = *space.customTimeouts
+	}
 	cfg := thinkstate.Config{
 		Roles: thinkstate.RolesConfig{
 			Manager: thinkstate.ManagerConfig{Model: "test-manager"},
 			Worker:  thinkstate.WorkerConfig{Model: "test-worker"},
 		},
-		Timeouts: thinkstate.TimeoutsConfig{TurnSeconds: 300},
+		Timeouts: timeouts,
 	}
 	cfg.ApplyDefaults()
 	return cfg
@@ -186,6 +193,113 @@ func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor
 	return executor, workspaceService, client
 }
 
+type teScriptedStreamClient struct {
+	fn func(ctx context.Context, yield func(llm.StreamChunk, error) bool)
+}
+
+func (c *teScriptedStreamClient) GenerateContentStream(
+	ctx context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	return func(yield func(llm.StreamChunk, error) bool) {
+		c.fn(ctx, yield)
+	}
+}
+
+func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t *testing.T) {
+	ctx := context.Background()
+	_, wsService, _ := setupExecutorTest(t, "intake", "test-liveness")
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-liveness",
+		ProjectID: "intake",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := wsService.InitializeChat(ctx, address); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	// 1. Active thinking resets 1s IdleSeconds timer across 1.35s, then stalls after prose -> partial prose saved with stream_error!
+	scripted := &teScriptedStreamClient{
+		fn: func(streamCtx context.Context, yield func(llm.StreamChunk, error) bool) {
+			for i := 0; i < 3; i++ {
+				time.Sleep(450 * time.Millisecond)
+				if streamCtx.Err() != nil {
+					yield(llm.StreamChunk{}, streamCtx.Err())
+					return
+				}
+				if !yield(llm.StreamChunk{Thought: "**Verifying Hurrian intervals**"}, nil) {
+					return
+				}
+			}
+			if !yield(llm.StreamChunk{Text: "Hurrian Hymn No. 6 was played on a 9-stringed sammûm lyre."}, nil) {
+				return
+			}
+			<-streamCtx.Done()
+			yield(llm.StreamChunk{}, streamCtx.Err())
+		},
+	}
+
+	executor := turn.NewTurnExecutor(nil, scripted, wsService)
+	space := &teTestThinkSpace{
+		customTimeouts: &thinkstate.TimeoutsConfig{
+			TurnSeconds: 10,
+			IdleSeconds: 1,
+		},
+	}
+
+	respID := uuid.NewV7()
+	ui := &teTestUI{}
+	_, err := executor.Execute(ctx, address, respID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-carbon"}, true, space, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, &teTestEmitter{})
+	if err == nil || !strings.Contains(err.Error(), "stalled with no chunks") {
+		t.Fatalf("expected idle stall error after trailing silence, got: %v", err)
+	}
+
+	nodes, getErr := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	if getErr != nil || len(nodes) != 1 {
+		t.Fatalf("expected streamed prose persisted on timeout, got nodes=%d err=%v", len(nodes), getErr)
+	}
+	if !strings.Contains(nodes[0].Content, "9-stringed sammûm lyre") ||
+		nodes[0].Metadata["stream_interrupted"] != "true" ||
+		!strings.Contains(nodes[0].Metadata["stream_error"], "stalled with no chunks") {
+		t.Errorf("unexpected persisted partial node on timeout: %+v", nodes[0])
+	}
+
+	// 2. User Stop (context.Canceled) mid-stream ALSO saves partial prose with stream_error="Stopped by user before completion."
+	cancelCtx, cancelTurn := context.WithCancel(ctx)
+	cancelClient := &teScriptedStreamClient{
+		fn: func(streamCtx context.Context, yield func(llm.StreamChunk, error) bool) {
+			if !yield(llm.StreamChunk{Text: "Partial text before user clicked Stop."}, nil) {
+				return
+			}
+			cancelTurn()
+			<-streamCtx.Done()
+			yield(llm.StreamChunk{}, streamCtx.Err())
+		},
+	}
+	cancelExec := turn.NewTurnExecutor(nil, cancelClient, wsService)
+	cancelRespID := uuid.NewV7()
+	_, cancelErr := cancelExec.Execute(cancelCtx, address, cancelRespID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-carbon"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), &teTestUI{}, &teTestUI{}, nil)
+	if !errors.Is(cancelErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled error, got: %v", cancelErr)
+	}
+
+	cancelNodes, getCancelErr := wsService.Graph().GetNodes(ctx, address, []string{cancelRespID.String()})
+	if getCancelErr != nil || len(cancelNodes) != 1 {
+		t.Fatalf("expected cancelled partial prose to be saved, got nodes=%d err=%v", len(cancelNodes), getCancelErr)
+	}
+	if cancelNodes[0].Content != "Partial text before user clicked Stop." ||
+		cancelNodes[0].Metadata["stream_interrupted"] != "true" ||
+		cancelNodes[0].Metadata["stream_error"] != "Stopped by user before completion." {
+		t.Errorf("unexpected persisted node after user cancel: %+v", cancelNodes[0])
+	}
+}
+
 func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -216,6 +330,72 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 
 	if client.capturedSpec != wantSpec {
 		t.Errorf("expected TurnExecutor to dispatch %+v, got %+v", wantSpec, client.capturedSpec)
+	}
+}
+
+func TestTurnExecutor_PersistsURLSourcesAndCitationSpansOnModelNode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	executor, wsService, client := setupExecutorTest(t, "intake", "test-wiki-grounding")
+	responseID := uuid.NewV7()
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-wiki-grounding",
+		ProjectID: "intake",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+
+	wikiURL := "https://en.wikipedia.org/wiki/Epic_of_Gilgamesh"
+	client.responses = []llm.StreamChunk{{
+		Text: "Gilgamesh was the king of Uruk.",
+		URLSources: []llm.URLSourceStatus{{
+			URL:    wikiURL,
+			Status: "URL_RETRIEVAL_STATUS_SUCCESS",
+		}},
+		Citations: []llm.CitationSpan{{
+			StartIndex: 0,
+			EndIndex:   31,
+			URL:        wikiURL,
+		}},
+	}}
+
+	bundle := cognition.ThinkBundle{
+		ContextSources: []cognition.ContextSource{{
+			Kind:         "wikipedia",
+			Title:        "Epic of Gilgamesh",
+			URL:          wikiURL,
+			RetrievalURL: wikiURL,
+		}},
+	}
+
+	ui := &teTestUI{}
+	_, err := executor.Execute(ctx, address, responseID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-neon"}, true, &teTestThinkSpace{}, bundle, tools.NewRegistry(), ui, ui, nil)
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+
+	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{responseID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+
+	var savedSources []llm.URLSourceStatus
+	if err := json.Unmarshal([]byte(nodes[0].Metadata["url_sources"]), &savedSources); err != nil {
+		t.Fatalf("unmarshal url_sources metadata failed: %v", err)
+	}
+	if len(savedSources) != 1 || savedSources[0].Title != "Epic of Gilgamesh" || savedSources[0].Status != "URL_RETRIEVAL_STATUS_SUCCESS" {
+		t.Errorf("expected attached title merged onto retrieved url_sources, got %+v", savedSources)
+	}
+
+	var savedCitations []llm.CitationSpan
+	if err := json.Unmarshal([]byte(nodes[0].Metadata["citations"]), &savedCitations); err != nil {
+		t.Fatalf("unmarshal citations metadata failed: %v", err)
+	}
+	if len(savedCitations) != 1 || savedCitations[0].EndIndex != 31 || savedCitations[0].Title != "Epic of Gilgamesh" {
+		t.Errorf("unexpected persisted citations metadata: %+v", savedCitations)
 	}
 }
 
@@ -611,7 +791,6 @@ func TestTurnExecutor_InteractiveModelFallbackGate_RetryPrimaryThenSwitchToFallb
 		t.Fatalf("expected model attempts [carbon, carbon, hydrogen], got %+v", fbClient.seenSpecs)
 	}
 
-	// Verify user clicking Cancel surfaces the primary failure cleanly
 	cancelUI := &teInteractiveFallbackUI{
 		decisions: []gate.ModelFallbackDecision{
 			{Action: gate.ModelFallbackCancel},

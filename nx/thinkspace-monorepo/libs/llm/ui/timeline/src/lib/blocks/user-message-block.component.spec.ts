@@ -66,6 +66,30 @@ describe('UserMessageBlockComponent', () => {
     expect(compiled.textContent).toContain('⚡ Transitioned to: golang');
   });
 
+  it('renders attached Wikipedia context chips in the region directly under the user bubble', () => {
+    componentRef.setInput('metadata', {
+      context_sources: JSON.stringify([
+        {
+          kind: 'wikipedia',
+          title: 'Epic of Gilgamesh',
+          url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          description: 'Epic poem from ancient Mesopotamia',
+        },
+      ]),
+    });
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const region = compiled.querySelector('[aria-label="Attached context sources"]') as HTMLElement;
+    expect(region).toBeTruthy();
+
+    const link = region.querySelector('a') as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    expect(link.getAttribute('href')).toBe('https://en.wikipedia.org/wiki/Epic_of_Gilgamesh');
+    expect(link.textContent).toContain('W');
+    expect(link.textContent).toContain('Epic of Gilgamesh');
+  });
+
   it('should render (!) Retry action on failed metadata or reloaded unanswered tail prompt and call retryTurn', () => {
     componentRef.setInput('metadata', {
       delivery_status: 'failed',
@@ -84,7 +108,6 @@ describe('UserMessageBlockComponent', () => {
     retryBtn.click();
     expect(mockConnection.retryTurn).toHaveBeenCalledWith('msg-123');
 
-    // Reloaded unanswered tail prompt without metadata also shows Retry reactively
     componentRef.setInput('metadata', {});
     mockFacade.unansweredTailPromptId.set('msg-123');
     fixture.detectChanges();

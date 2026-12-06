@@ -155,6 +155,9 @@
             [hasChatRole]="workspaceState.hasChatRole()"
             [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
             [unansweredPromptActive]="hasUnansweredTailPrompt()"
+            [bangSuggestions]="bangSuggestions()"
+            [isBangLoading]="isBangLoading()"
+            (bangQueryChanged)="onBangQueryChanged($event)"
             (retryLastPrompt)="onRetryUnansweredTail()"
             (userActivity)="connection.pausePhaseGateOnActivity()"
             (sendPrompt)="connection.submitPrompt($event)">

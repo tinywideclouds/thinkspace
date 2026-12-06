@@ -44,7 +44,9 @@
       "@org/llm-ui-node-inspector": [
         "./libs/llm/ui/node-inspector/src/index.ts"
       ],
-      "@org/llm-ui-epic-graph": ["./libs/llm/ui/epic-graph/src/index.ts"]
+      "@org/llm-ui-epic-graph": ["./libs/llm/ui/epic-graph/src/index.ts"],
+      "@org/core-wiki-client": ["./libs/core/wiki-client/src/index.ts"],
+      "@org/llm-ui-chat-input": ["./libs/llm/ui/chat-input/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

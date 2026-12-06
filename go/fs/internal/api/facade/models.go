@@ -1,6 +1,7 @@
 package facade
 
 import (
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -66,6 +67,7 @@ type SubmitPrompt struct {
 	TargetFlow        string
 	RoleOverride      string
 	AdditionalContext string
+	ContextSources    []cognition.ContextSource
 }
 
 func (s SubmitPrompt) EffectiveTargetFlow() string {

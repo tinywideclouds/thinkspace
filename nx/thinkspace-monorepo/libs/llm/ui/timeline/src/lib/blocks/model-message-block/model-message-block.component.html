@@ -1,7 +1,8 @@
 <div
   class="group rounded-xl border shadow-sm transition-all duration-300 overflow-hidden"
   [ngClass]="{
-    'bg-gray-50 border-gray-200 p-4 hover:shadow-md': !isCollapsed(),
+    'bg-amber-50/35 border-amber-300 p-4 hover:shadow-md': !isCollapsed() && isInterrupted(),
+    'bg-gray-50 border-gray-200 p-4 hover:shadow-md': !isCollapsed() && !isInterrupted(),
     'bg-gray-100 border-transparent p-1 h-2 opacity-40 cursor-pointer': isCollapsed(),
     'opacity-30 scale-[0.98]': isDimmed() && !isCollapsed(),
     'opacity-100 scale-100 ring-2 ring-blue-300': !isDimmed() && hasActiveTag()
@@ -9,10 +10,19 @@
 
   @if (!isCollapsed()) {
     <div class="flex justify-between items-start gap-2 mb-3">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <strong class="text-[11px] font-bold uppercase tracking-wider text-gray-500">
           {{ source() }}
         </strong>
+
+        @if (isInterrupted()) {
+          <span
+            [title]="streamError() || 'Stream was interrupted before completion.'"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+            <span>⚠</span>
+            <span>Incomplete</span>
+          </span>
+        }
 
         @if (recipeId()) {
           <button
@@ -62,13 +72,85 @@
       <div
         class="text-gray-800 leading-relaxed"
         style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
-        <llm-markdown [content]="content()"></llm-markdown>
+        <llm-markdown
+          [content]="content()"
+          [citations]="citations()"
+          [urlSources]="urlSources()"
+          [highlightedSourceIndex]="hoveredSourceIndex()">
+        </llm-markdown>
       </div>
-    } @else {
+    } @else if (!isInterrupted()) {
       <!-- Empty Model Node indicates an in-flight tool call or pending response -->
       <div class="flex items-center gap-2 text-blue-600 font-mono text-[10px] font-bold uppercase tracking-widest animate-pulse my-2">
         <div class="w-2 h-2 bg-blue-500 rounded-full"></div>
         <span>Thinking...</span>
+      </div>
+    }
+
+    <!-- Partial / Interrupted Stream Warning Footer -->
+    @if (isInterrupted()) {
+      <div
+        role="alert"
+        aria-label="Incomplete model response"
+        class="mt-3 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 flex flex-col gap-1">
+        <span
+          style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
+          class="font-bold">
+          ⚠ Partial response saved — turn was interrupted before completion (including any pending tool call).
+        </span>
+        @if (streamError()) {
+          <span
+            style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+            class="font-mono text-amber-800/90 break-words">
+            {{ streamError() }}
+          </span>
+        }
+      </div>
+    }
+
+    <!-- Grounded URLContext & Citation Sources Footer -->
+    @if (numberedSources().length > 0) {
+      <div
+        aria-label="Grounded sources"
+        class="mt-3 pt-2.5 border-t border-gray-200/80 flex items-center gap-1.5 flex-wrap">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 mr-1 select-none">
+          Sources
+        </span>
+        @for (src of numberedSources(); track src.url) {
+          @let ok = isSourceRetrievedOk(src);
+          <a
+            [href]="src.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            [title]="src.status ? (src.title + ' (' + src.status + ')') : src.url"
+            (mouseenter)="setHoveredSource(src.index)"
+            (mouseleave)="setHoveredSource(null)"
+            style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border no-underline transition-all max-w-full"
+            [ngClass]="hoveredSourceIndex() === src.index
+              ? 'bg-sky-600 text-white border-sky-600 shadow-2xs font-bold'
+              : ok
+                ? 'bg-white hover:bg-sky-50 text-sky-900 border-sky-200 hover:border-sky-300 font-semibold'
+                : 'bg-amber-50 text-amber-900 border-amber-200 font-semibold'">
+            <span
+              class="font-mono text-[10px] font-bold"
+              [ngClass]="hoveredSourceIndex() === src.index ? 'text-sky-100' : 'text-sky-700'">
+              [{{ src.index }}]
+            </span>
+            <span class="truncate max-w-[28ch]">{{ src.title }}</span>
+            @if (src.status) {
+              <span
+                class="text-[10px] shrink-0"
+                [ngClass]="hoveredSourceIndex() === src.index
+                  ? 'text-white'
+                  : ok
+                    ? 'text-emerald-600'
+                    : 'text-amber-600'">
+                {{ ok ? '✓' : '⚠' }}
+              </span>
+            }
+          </a>
+        }
       </div>
     }
 

@@ -57,6 +57,7 @@ type csStreamClient struct {
 	capturedSpecs     []thinkstate.ModelSpec
 	capturedModels    []string
 	capturedPrompts   []string
+	capturedBundles   []cognition.ThinkBundle
 	capturedToolNames [][]string
 }
 
@@ -70,6 +71,7 @@ func (c *csStreamClient) GenerateContentStream(
 	c.capturedSpecs = append(c.capturedSpecs, model)
 	c.capturedModels = append(c.capturedModels, model.Name)
 	c.capturedPrompts = append(c.capturedPrompts, b.Trajectory.Catalyst.Content)
+	c.capturedBundles = append(c.capturedBundles, b)
 	var names []string
 	if registry != nil {
 		if _, ok := registry.GetEscalateToArchitect(); ok {
@@ -208,6 +210,207 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 	chatSession.EvictSubGraph("flow-ephemeral-123")
 	if chatSession.GetActiveAddress().GraphID != originalGraphID {
 		t.Errorf("EvictSubGraph must not evict active 'main' GraphID")
+	}
+}
+
+type csPartialTimeoutClient struct{}
+
+func (csPartialTimeoutClient) GenerateContentStream(
+	_ context.Context,
+	model thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if model.Name == "gemini-4-neon" {
+			yield(llm.StreamChunk{
+				ToolCalls: []llm.ToolCall{{
+					Name: "escalate_to_architect",
+					Args: map[string]any{
+						"objective":     "Write Hurrian Hymn No. 6 to docs/hurrians/hurrian-hymn-no-6.md",
+						"assigned_tags": []any{"hurrian", "music"},
+						"context_brief": "Answer music question and write file",
+					},
+				}},
+			}, nil)
+			return
+		}
+		if !yield(llm.StreamChunk{Text: "Played on a 9-stringed sammûm box lyre in nīd qabli tuning."}, nil) {
+			return
+		}
+		yield(llm.StreamChunk{}, context.DeadlineExceeded)
+	}
+}
+
+func TestChatSession_PartialStreamTimeoutSavesModelNodeToDiskLedgerAndRecordsSystemAudit(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	spaceID := "epic-nodes"
+	chatID := "chat-hurrian-partial"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
+	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, csPartialTimeoutClient{}, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+	runErr := chatSession.RunTurn(ctx, "What did Hurrian Hymn No. 6 sound like? Write it to a file.", ui, ui, &csTestEmitter{})
+	if runErr == nil || !errors.Is(runErr, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got: %v", runErr)
+	}
+
+	// 1. Main timeline saved BOTH the prompt AND the partial EventModel with stream_interrupted="true"
+	mainAddr := chatSession.GetActiveAddress()
+	mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(mainTimeline) != 2 {
+		t.Fatalf("expected 2 nodes [prompt, partial model] on main timeline, got %d (err=%v)", len(mainTimeline), err)
+	}
+	promptNode := mainTimeline[0]
+	partialModelNode := mainTimeline[1]
+	if promptNode.Metadata["delivery_status"] != "" {
+		t.Errorf("expected prompt not marked unanswered when partial model response was saved, got %+v", promptNode.Metadata)
+	}
+	if !strings.Contains(partialModelNode.Content, "9-stringed sammûm box lyre") {
+		t.Errorf("expected partial prose preserved on model node, got %q", partialModelNode.Content)
+	}
+	if partialModelNode.Metadata["stream_interrupted"] != "true" || !strings.Contains(partialModelNode.Metadata["stream_error"], "context deadline exceeded") {
+		t.Errorf("expected stream_interrupted=true and stream_error on partial model node, got %+v", partialModelNode.Metadata)
+	}
+
+	// 2. Physical .jsonl ledger shard on disk contains the persisted partial model response
+	mainLogDir := filepath.Join(
+		workspaceRoot,
+		spaceID,
+		"chats",
+		chatID,
+		"ledger",
+		"logs",
+		thinkgraph.ResolveLogDirName(thinkgraph.MainSubGraphName),
+	)
+	entries, dirErr := os.ReadDir(mainLogDir)
+	if dirErr != nil || len(entries) == 0 {
+		t.Fatalf("expected main ledger shards in %s: %v", mainLogDir, dirErr)
+	}
+	var combinedShards strings.Builder
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
+			rawBytes, rErr := os.ReadFile(filepath.Join(mainLogDir, entry.Name()))
+			if rErr != nil {
+				t.Fatalf("ReadFile(%s) failed: %v", entry.Name(), rErr)
+			}
+			combinedShards.Write(rawBytes)
+		}
+	}
+	if !strings.Contains(combinedShards.String(), "9-stringed sammûm box lyre") ||
+		!strings.Contains(combinedShards.String(), `"stream_interrupted":"true"`) {
+		t.Errorf("expected physical ledger shard to contain partial model node + stream_interrupted metadata, got:\n%s", combinedShards.String())
+	}
+
+	// 3. System subgraph recorded the explicit partial-interruption error record linked to catalystID
+	sysAddr := chatSession.GetSystemAddress()
+	sysTimeline, err := graphDB.GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
+	if err != nil || len(sysTimeline) == 0 {
+		t.Fatalf("expected system subgraph audit entry for interrupted turn, got %d (err=%v)", len(sysTimeline), err)
+	}
+	lastSys := sysTimeline[len(sysTimeline)-1]
+	if lastSys.Edges["parent_id"] != promptNode.ID.String() ||
+		lastSys.Metadata["partial_response"] != "true" ||
+		!strings.Contains(lastSys.Content, "Turn interrupted after partial response") {
+		t.Errorf("unexpected system subgraph audit node: %+v", lastSys)
+	}
+}
+
+func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTurn(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+	spaceID := "space-wiki"
+	chatID := "chat-wiki-1"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("failed to init badger: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
+	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	client := &csStreamClient{
+		responses: []llm.StreamChunk{
+			{Text: "Grounded answer 1"},
+			{Text: "Grounded answer on retry"},
+		},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &csTestUI{reviewApproved: true}
+	wikiURL := "https://en.wikipedia.org/wiki/Epic_of_Gilgamesh"
+
+	err = chatSession.RunTurnWithOptions(ctx, "Compare Enkidu and Humbaba", session.TurnOptions{
+		ContextSources: []cognition.ContextSource{{
+			Kind:         "wikipedia",
+			Title:        "Epic of Gilgamesh",
+			URL:          wikiURL,
+			RetrievalURL: wikiURL,
+			Description:  "Epic poem from ancient Mesopotamia",
+		}},
+	}, ui, ui, &csTestEmitter{})
+	if err != nil {
+		t.Fatalf("RunTurnWithOptions(ContextSources) failed: %v", err)
+	}
+
+	mainAddr := chatSession.GetActiveAddress()
+	timeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(timeline) != 2 {
+		t.Fatalf("expected [prompt, model] on timeline, got %d (err=%v)", len(timeline), err)
+	}
+	promptNode := timeline[0]
+	if !strings.Contains(promptNode.Metadata["context_sources"], wikiURL) {
+		t.Fatalf("expected context_sources metadata on prompt node, got %+v", promptNode.Metadata)
+	}
+
+	if len(client.capturedBundles) != 1 || len(client.capturedBundles[0].ContextSources) != 1 || client.capturedBundles[0].ContextSources[0].URL != wikiURL {
+		t.Fatalf("expected hydrated ContextSources on bundle, got %+v", client.capturedBundles)
+	}
+	if len(client.capturedToolNames[0]) != 0 {
+		t.Errorf("expected custom FunctionDeclarations suppressed on !w grounded turn, got %v", client.capturedToolNames[0])
+	}
+
+	if err := chatSession.RetryTurn(ctx, promptNode.ID, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RetryTurn failed: %v", err)
+	}
+	if len(client.capturedBundles) != 2 || len(client.capturedBundles[1].ContextSources) != 1 || client.capturedBundles[1].ContextSources[0].Title != "Epic of Gilgamesh" {
+		t.Errorf("expected RetryTurn to preserve ContextSources from persisted prompt metadata, got %+v", client.capturedBundles[1].ContextSources)
 	}
 }
 
@@ -749,7 +952,6 @@ func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryT
 		t.Fatalf("expected first RunTurn to fail with 503")
 	}
 
-	// 1. Main timeline has ONLY the prompt node (marked delivery_status="failed"), zero zombie model nodes
 	mainAddr := chatSession.GetActiveAddress()
 	mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
 	if err != nil || len(mainTimeline) != 1 {
@@ -760,14 +962,12 @@ func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryT
 		t.Errorf("expected delivery_status=failed with 503 error on prompt, got %+v", mainTimeline[0].Metadata)
 	}
 
-	// 2. System subgraph recorded the failure audit linked via parent_id
 	sysAddr := chatSession.GetSystemAddress()
 	sysTimeline, err := graphDB.GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
 	if err != nil || len(sysTimeline) == 0 || sysTimeline[len(sysTimeline)-1].Edges["parent_id"] != promptID.String() {
 		t.Errorf("expected system subgraph failure audit linked to prompt %s, got %+v (err=%v)", promptID, sysTimeline, err)
 	}
 
-	// 3. RetryTurn recovers against the exact same promptID without duplicating the prompt
 	if err := chatSession.RetryTurn(ctx, promptID, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("RetryTurn failed: %v", err)
 	}

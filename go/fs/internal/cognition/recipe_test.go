@@ -46,6 +46,14 @@ func TestFileRecipeStore_DeduplicatesBlobsAndReconstructsBitForBit(t *testing.T)
 		Workbench: []cognition.WorkbenchItem{
 			{Path: "src/main.go", Content: "package main\nfunc main() {}\n", TokenCount: 7},
 		},
+		ContextSources: []cognition.ContextSource{
+			{
+				Kind:        "wikipedia",
+				Title:       "Epic of Gilgamesh",
+				URL:         "https://en.wikipedia.org/wiki/Epic_of_Gilgamesh",
+				Description: "Epic poem from ancient Mesopotamia",
+			},
+		},
 		ActiveTags: []string{"http", "golang"},
 	}
 

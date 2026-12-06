@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -24,17 +25,10 @@ import (
 
 const maxFallbackRecentDigests = 3
 
-// WorkspaceFSResolver resolves the live local or containerized WorkspaceFS for a project/space ID.
 type WorkspaceFSResolver func(projectID string) workbench.WorkspaceFS
-
-// RepoMountsResolver returns any configured repository mounts for a project/space ID.
 type RepoMountsResolver func(projectID string) []workbench.RepoMount
-
-// HeadSHAResolver returns the current VCS HEAD fingerprint for a project/space ID ("" if unversioned/dirty).
 type HeadSHAResolver func(ctx context.Context, projectID string) string
 
-// ResolveEffectiveRegistry overlays <spaceID>/chats/configs/ and optional <spaceID>/chats/<chatID>/configs/
-// onto base so mid-chat YAML edits take effect immediately without restarting the process.
 func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, addr *thinkgraph.ChatAddress) *config.Registry {
 	if base == nil || svc == nil || addr == nil {
 		return base
@@ -46,8 +40,6 @@ func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, ad
 	return resolved
 }
 
-// BundleAssembler compiles the active trajectory, knowledge graph digests,
-// and physical or containerized mapbook into a single ThinkBundle for the LLM.
 type BundleAssembler struct {
 	logger        *slog.Logger
 	graphRepo     thinkgraph.GraphRepository
@@ -300,6 +292,28 @@ func (a *BundleAssembler) AssembleAsNowAtCatalyst(
 	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, "manager", activeThinkState, thinkState, effectiveRegistry)
 }
 
+func extractContextSourcesFromNode(node *thinkgraph.Node) []cognition.ContextSource {
+	if node == nil || len(node.Metadata) == 0 {
+		return nil
+	}
+	raw := strings.TrimSpace(node.Metadata["context_sources"])
+	if raw == "" {
+		return nil
+	}
+	var sources []cognition.ContextSource
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return nil
+	}
+	for i := range sources {
+		sources[i].URL = strings.TrimSpace(sources[i].URL)
+		sources[i].RetrievalURL = strings.TrimSpace(sources[i].RetrievalURL)
+		if sources[i].RetrievalURL == "" {
+			sources[i].RetrievalURL = sources[i].URL
+		}
+	}
+	return sources
+}
+
 func (a *BundleAssembler) assembleInternal(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -338,8 +352,6 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching space contexts: %w", err)
 	}
 
-	// When the raw undigested tail carries no inline tags yet, carry forward focus from
-	// the most recent active background digests rather than dropping focus to empty.
 	seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
 
 	activeDigests, dormantLenses := selectActiveDigests(allDigests, primaryTags, relatedTags)
@@ -423,11 +435,12 @@ func (a *BundleAssembler) assembleInternal(
 	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState)
 
 	outBundle := cognition.ThinkBundle{
-		Rules:      cognition.SystemRules{Persona: finalSystemPrompt},
-		Mapbook:    cognition.Mapbook{Maps: stringMaps},
-		Trajectory: trajectory,
-		Workbench:  []cognition.WorkbenchItem{},
-		ActiveTags: focus.PrimaryFocus,
+		Rules:          cognition.SystemRules{Persona: finalSystemPrompt},
+		Mapbook:        cognition.Mapbook{Maps: stringMaps},
+		Trajectory:     trajectory,
+		Workbench:      []cognition.WorkbenchItem{},
+		ContextSources: extractContextSourcesFromNode(catalystNode),
+		ActiveTags:     focus.PrimaryFocus,
 	}
 
 	if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
@@ -552,8 +565,6 @@ func (a *BundleAssembler) gatherTimelineFrom(
 			return true
 		}
 
-		// Count *tagged* nodes rather than blank conversational turns so tags retain PrimaryFocus
-		// inertia across untagged follow-up turns until superseded or digested out of view.
 		if !pastHorizon {
 			taggedNodeCount++
 		}
@@ -583,8 +594,6 @@ func (a *BundleAssembler) gatherTimelineFrom(
 	return volatileEvents, primaryTags, relatedTags, nil
 }
 
-// seedFocusFromRecentDigests carries forward cognitive focus from the most recent non-sticky
-// digests when the active volatile window has no inline event tags yet.
 func seedFocusFromRecentDigests(
 	allDigests []thinkgraph.DigestMeta,
 	primaryTags map[string]bool,

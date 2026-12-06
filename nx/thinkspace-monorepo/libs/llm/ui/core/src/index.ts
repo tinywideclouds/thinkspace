@@ -1,6 +1,3 @@
-export * from './lib/slash-command-drawer/slash-command-drawer.models';
-export * from './lib/slash-command-drawer/slash-command-drawer.component';
-export * from './lib/chat-input/chat-input.component';
 export * from './lib/chat-strategy-prompt/chat-strategy-prompt.component';
 export * from './lib/chat-review-prompt/chat-review-prompt.component';
 export * from './lib/chat-scaffold-prompt/chat-scaffold-prompt.component';
@@ -15,3 +12,4 @@ export * from './lib/markdown/markdown.component';
 export * from './lib/chat-header/chat-header.component';
 export * from './lib/file-viewer/file-viewer.component';
 export * from './lib/context-inspector/context-inspector.component';
+export * from './lib/markdown/citation-formatter';

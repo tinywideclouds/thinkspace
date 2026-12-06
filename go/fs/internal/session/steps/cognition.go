@@ -363,7 +363,10 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	tsCfg := thinkState.Config()
 	toolRegistry := tools.NewRegistry()
-	if spec.AllowTools {
+
+	// When bang-attached ContextSources (e.g. !w Wikipedia URLs) are present, omit custom
+	// FunctionDeclarations so Gemini's built-in URLContext grounding tool runs cleanly.
+	if spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
 		allConfigs := effectiveRegistry.GetAllThinkStates()
 		validStates := make([]string, 0, len(allConfigs))
 		scaffoldStates := make([]string, 0, len(allConfigs))

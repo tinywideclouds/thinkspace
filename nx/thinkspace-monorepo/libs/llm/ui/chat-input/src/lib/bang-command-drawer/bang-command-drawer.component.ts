@@ -1,0 +1,45 @@
+import { Component, computed, input, output } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import {
+  BangAutocompleteItem,
+  BangProviderSpec,
+  buildBangOptionDomId,
+} from './bang-command-drawer.models';
+
+@Component({
+  selector: 'llm-bang-command-drawer',
+  standalone: true,
+  imports: [CommonModule],
+  templateUrl: './bang-command-drawer.component.html',
+})
+export class BangCommandDrawerComponent {
+  public activeProvider = input<BangProviderSpec | null>(null);
+  public providers = input<ReadonlyArray<BangProviderSpec>>([]);
+  public suggestions = input<ReadonlyArray<BangAutocompleteItem>>([]);
+  public query = input<string>('');
+  public isLoading = input<boolean>(false);
+  public highlightedIndex = input<number>(0);
+  public listboxId = input<string>('llm-bang-context-listbox');
+
+  public providerSelected = output<BangProviderSpec>();
+  public suggestionSelected = output<BangAutocompleteItem>();
+  public highlightedIndexChange = output<number>();
+  public backToProvidersRequested = output<void>();
+  public dismissed = output<void>();
+
+  public trimmedQuery = computed<string>(() => this.query().trim());
+
+  public clampedIndex = computed<number>(() => {
+    const len = this.activeProvider()
+      ? this.suggestions().length
+      : this.providers().length;
+    if (len === 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(this.highlightedIndex(), len - 1));
+  });
+
+  public optionDomId(item: BangAutocompleteItem): string {
+    return buildBangOptionDomId(this.listboxId(), item);
+  }
+}

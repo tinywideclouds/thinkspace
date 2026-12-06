@@ -1,5 +1,5 @@
 golang:
-  version: 7
+  version: 8
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -51,8 +51,9 @@ golang:
       - "go clean"
 
   timeouts:
-    turn_seconds: 300
-    agent_seconds: 60
+    turn_seconds: 900
+    idle_seconds: 180
+    agent_seconds: 90
     verify_seconds: 15
 
   memory:
@@ -95,7 +96,7 @@ golang:
         You do NOT write code directly. Your job is to turn clear requirements into sound architecture and delegate implementation cleanly.
 
         Delegation Rules:
-        1. Always provide a clear `intention` (or `goal`) and grounding `context_digest` / `invariants`.
+        1. Pass resolved design decisions, exact type/function signatures, and edge-case invariants in `context_digest` so workers do not have to re-derive them, and keep `instruction` / `agent_instructions` concise and directive without pre-writing full source files inside the tool call.
         2. If you need to verify implementation details inside existing files before designing a change or answering an architectural question, invoke `inspect_workspace` first rather than guessing.
         3. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
         4. For multi-package features, test-suite overhauls, cross-stack changes, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
@@ -109,9 +110,9 @@ golang:
           intention_description: "A concise, user-facing explanation of why you are spawning sub-agents and what approaches are being explored."
           assigned_tags_description: "An array of explicit conceptual tags mapping this proposal to the architecture (e.g. 'auth', 'database')."
           agent_count_description: "Number of parallel sub-agents to spawn (1 to 2). Use 1 for standard tasks, 2 for exploring diverse architectural approaches."
-          agent_instructions_description: "An array of explicit instruction objects, exactly matching the agent_count. You MUST provide fundamentally different instructions for each agent to ensure diverse approaches."
-          context_digest_description: "A brief, grounding summary of the overarching project goal and current architecture."
-          instruction_description: "Explicit instructions for the sub-agents detailing exactly what code to write, including architectural constraints or algorithms to use."
+          agent_instructions_description: "An array of explicit instruction objects, exactly matching the agent_count. Provide distinct instructions when exploring competing approaches."
+          context_digest_description: "Resolved architectural decisions, exact interface/signature contracts, and constraints from your reasoning so workers can implement directly."
+          instruction_description: "Concise, directive instructions detailing which files/functions to write or update (do not pre-write full source files here)."
           target_files_description: "Optional array of existing file paths (within a single language/repository domain) from the Mapbook Directory Tree whose full contents sub-agents need to read or modify. Do not include brand-new files that do not exist yet."
 
         propose_guided_epic:

@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Component, input, output, signal, WritableSignal } from '@angular/core';
 import { By } from '@angular/platform-browser';
+import { of } from 'rxjs';
+import { WikipediaClientService } from '@org/core-wiki-client';
 import { ChatContainerComponent } from './chat-container.component';
 import {
   ChatConnectionService,
@@ -37,11 +39,8 @@ import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
 import { DeskComponent } from '@org/llm-ui-workbench';
 import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
-import {
-  EpicGraphManagerComponent,
-  EpicPlanDecisionEvent,
-} from '@org/llm-ui-epic-graph';
-import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
+import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
+import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 
 @Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
 class MockLinearFeedComponent {}
@@ -171,8 +170,27 @@ describe('ChatContainerComponent', () => {
   let mockCognitive: MockCognitiveStore;
   let mockWorkspace: MockWorkspaceState;
   let mockTimelineFacade: MockTimelineFacade;
+  let mockWikiClient: { searchTitles: Mock };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   beforeEach(async () => {
+    mockWikiClient = {
+      searchTitles: vi.fn(() =>
+        of([
+          {
+            pageId: 101,
+            title: 'Epic of Gilgamesh',
+            url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+            retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+            description: 'Epic poem from ancient Mesopotamia',
+          },
+        ])
+      ),
+    };
+
     mockConnection = {
       connected: signal(true),
       clearSession: vi.fn(),
@@ -264,6 +282,7 @@ describe('ChatContainerComponent', () => {
         { provide: CognitiveStore, useValue: mockCognitive },
         { provide: ThinkspaceStateService, useValue: mockWorkspace },
         { provide: TimelineFacade, useValue: mockTimelineFacade },
+        { provide: WikipediaClientService, useValue: mockWikiClient },
       ],
     })
       .overrideComponent(ChatContainerComponent, {
@@ -308,6 +327,46 @@ describe('ChatContainerComponent', () => {
     expect((inputDebug.componentInstance as ChatInputComponent).commands()).toEqual(
       mockWorkspace.commands()
     );
+  });
+
+  it('queries WikipediaClientService on !w input, populates bangSuggestions, and forwards contextSources with retrievalUrl on submit', () => {
+    vi.useFakeTimers();
+
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+    const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    textarea.value = '!w the epic of';
+    chatInput.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    vi.advanceTimersByTime(200);
+    fixture.detectChanges();
+
+    expect(mockWikiClient.searchTitles).toHaveBeenCalledWith('the epic of', { limit: 8 });
+    expect(component.bangSuggestions()).toHaveLength(1);
+    expect(component.bangSuggestions()[0].title).toBe('Epic of Gilgamesh');
+
+    chatInput.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    textarea.value = 'Summarize Tablet XI';
+    chatInput.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(mockConnection.submitPrompt).toHaveBeenCalledWith({
+      text: 'Summarize Tablet XI',
+      roleOverride: undefined,
+      contextSources: [
+        {
+          kind: 'wikipedia',
+          title: 'Epic of Gilgamesh',
+          url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          description: 'Epic poem from ancient Mesopotamia',
+        },
+      ],
+    });
   });
 
   it('toggles the full-height right Workbench & Logs push panel on and off', () => {
@@ -369,19 +428,16 @@ describe('ChatContainerComponent', () => {
     expect(fixture.debugElement.query(By.directive(MockFocusHudComponent))).toBeNull();
     expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
 
-    // Pressing Escape inside a textarea must NOT exit Full Focus mode
     const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     fixture.detectChanges();
     expect(component.isFocusMode()).toBe(true);
 
-    // Pressing Escape on document body exits Full Focus mode
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     fixture.detectChanges();
     expect(component.isFocusMode()).toBe(false);
     expect(fixture.nativeElement.querySelector('header')).toBeTruthy();
 
-    // Ctrl+\ toggles Full Focus mode back on
     document.dispatchEvent(
       new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, bubbles: true })
     );

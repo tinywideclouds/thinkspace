@@ -15,8 +15,11 @@ func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
 	if configuration.Runtime != thinkstate.RuntimeLocal {
 		t.Errorf("Expected default Runtime to be %q, got %q", thinkstate.RuntimeLocal, configuration.Runtime)
 	}
-	if configuration.Timeouts.TurnSeconds != 300 {
-		t.Errorf("Expected TurnTimeoutSeconds default to be 300, got %d", configuration.Timeouts.TurnSeconds)
+	if configuration.Timeouts.TurnSeconds != 900 {
+		t.Errorf("Expected TurnTimeoutSeconds default to be 900, got %d", configuration.Timeouts.TurnSeconds)
+	}
+	if configuration.Timeouts.IdleSeconds != 180 {
+		t.Errorf("Expected IdleSeconds default to be 180, got %d", configuration.Timeouts.IdleSeconds)
 	}
 	if configuration.Timeouts.AgentSeconds != 60 {
 		t.Errorf("Expected AgentTimeoutSeconds default to be 60, got %d", configuration.Timeouts.AgentSeconds)
@@ -34,6 +37,7 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 		Runtime: thinkstate.RuntimeContainer,
 		Timeouts: thinkstate.TimeoutsConfig{
 			TurnSeconds:   500,
+			IdleSeconds:   90,
 			AgentSeconds:  120,
 			VerifySeconds: 45,
 		},
@@ -46,6 +50,9 @@ func TestThinkSpaceConfig_DoNotOverrideExplicitValues(t *testing.T) {
 	}
 	if configuration.Timeouts.TurnSeconds != 500 {
 		t.Errorf("Expected TurnTimeoutSeconds to remain 500, got %d", configuration.Timeouts.TurnSeconds)
+	}
+	if configuration.Timeouts.IdleSeconds != 90 {
+		t.Errorf("Expected IdleSeconds to remain 90, got %d", configuration.Timeouts.IdleSeconds)
 	}
 	if configuration.Timeouts.AgentSeconds != 120 {
 		t.Errorf("Expected AgentTimeoutSeconds to remain 120, got %d", configuration.Timeouts.AgentSeconds)
@@ -160,6 +167,7 @@ func TestThinkSpaceConfig_Timeouts(t *testing.T) {
 	configuration := thinkstate.Config{
 		Timeouts: thinkstate.TimeoutsConfig{
 			TurnSeconds:   10,
+			IdleSeconds:   25,
 			AgentSeconds:  20,
 			VerifySeconds: 30,
 		},
@@ -167,6 +175,10 @@ func TestThinkSpaceConfig_Timeouts(t *testing.T) {
 
 	if configuration.TurnTimeout() != 10*time.Second {
 		t.Errorf("Expected 10s TurnTimeout, got %v", configuration.TurnTimeout())
+	}
+	// IdleTimeout clamps to TurnTimeout when IdleSeconds > TurnSeconds
+	if configuration.IdleTimeout() != 10*time.Second {
+		t.Errorf("Expected IdleTimeout clamped to 10s TurnTimeout, got %v", configuration.IdleTimeout())
 	}
 	if configuration.AgentTimeout() != 20*time.Second {
 		t.Errorf("Expected 20s AgentTimeout, got %v", configuration.AgentTimeout())

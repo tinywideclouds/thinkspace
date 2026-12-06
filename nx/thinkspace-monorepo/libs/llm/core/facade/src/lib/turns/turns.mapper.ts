@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  ContextSourceSchema,
   EscalationFlow as ProtoEscalationFlow,
   WSEvent,
   WSEventSchema,
@@ -38,6 +39,19 @@ export function buildSubmitPromptEvent(
     options?.targetFlow,
     options?.flowOverride
   );
+  const protoSources = (options?.contextSources || [])
+    .filter((s) => Boolean(s && s.url?.trim()))
+    .map((s) => {
+      const url = s.url.trim();
+      const retrievalUrl = s.retrievalUrl?.trim() || url;
+      return create(ContextSourceSchema, {
+        kind: (s.kind || 'web').trim(),
+        title: (s.title || '').trim(),
+        url,
+        retrievalUrl,
+        description: (s.description || '').trim(),
+      });
+    });
 
   return create(WSEventSchema, {
     payload: {
@@ -50,6 +64,7 @@ export function buildSubmitPromptEvent(
         roleOverride: options?.roleOverride || '',
         additionalContext: options?.additionalContext || '',
         targetFlow: resolvedTargetFlow,
+        contextSources: protoSources,
       },
     },
   });

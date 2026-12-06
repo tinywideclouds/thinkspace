@@ -223,6 +223,9 @@ export class ChatConnectionService {
       roleOverride: req.roleOverride,
       additionalContext: req.additionalContext,
       ...(req.targetFlow !== undefined ? { targetFlow: req.targetFlow } : {}),
+      ...(req.contextSources && req.contextSources.length > 0
+        ? { contextSources: req.contextSources }
+        : {}),
     };
 
     this.transport.send(LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, submitOptions));

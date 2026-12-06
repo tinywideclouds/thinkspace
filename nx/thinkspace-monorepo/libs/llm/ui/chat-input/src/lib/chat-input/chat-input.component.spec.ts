@@ -114,7 +114,7 @@ describe('ChatInputComponent', () => {
     });
   });
 
-  it('should not emit if input is empty and no command is active', () => {
+  it('should not emit if input is empty and no command or context chip is active', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
 
     component.submit('   ');
@@ -200,6 +200,104 @@ describe('ChatInputComponent', () => {
     expect(component.isSlashFiltering()).toBe(false);
   });
 
+  it('supports !w Wikipedia autocomplete, stages multiple removable chips, and emits contextSources with retrievalUrl defaulted to url', () => {
+    const querySpy = vi.spyOn(component.bangQueryChanged, 'emit');
+    const sendSpy = vi.spyOn(component.sendPrompt, 'emit');
+    const host = fixture.nativeElement as HTMLElement;
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+
+    textarea.value = '!';
+    component.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    expect(component.isBangActive()).toBe(true);
+    expect(component.activeBangProvider()).toBeNull();
+    expect(host.textContent).toContain('!w');
+    expect(host.textContent).toContain('Wikipedia');
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(textarea.value).toBe('!w ');
+    expect(component.activeBangProvider()?.id).toBe('wikipedia');
+
+    textarea.value = '!w the epic of';
+    component.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    expect(querySpy).toHaveBeenLastCalledWith({
+      providerId: 'wikipedia',
+      query: 'the epic of',
+    });
+
+    componentRef.setInput('bangSuggestions', [
+      {
+        id: 'wiki-101',
+        kind: 'wikipedia',
+        title: 'Epic of Gilgamesh',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+        description: 'Epic poem from ancient Mesopotamia',
+      },
+      {
+        id: 'wiki-202',
+        kind: 'wikipedia',
+        title: 'The Epic of Manas',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Manas',
+        description: 'Traditional epic poem',
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(host.textContent).toContain('Epic of Gilgamesh');
+    expect(host.textContent).toContain('Epic poem from ancient Mesopotamia');
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(textarea.value).toBe('');
+    expect(component.stagedSources()).toHaveLength(1);
+    expect(component.stagedSources()[0].title).toBe('Epic of Gilgamesh');
+    expect(component.stagedSources()[0].retrievalUrl).toBe(
+      'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh'
+    );
+
+    component.selectBangSuggestion({
+      id: 'wiki-303',
+      kind: 'wikipedia',
+      title: 'Song of Kumarbi',
+      url: 'https://en.wikipedia.org/wiki/Song_of_Kumarbi',
+    });
+    fixture.detectChanges();
+    expect(component.stagedSources()).toHaveLength(2);
+
+    const removeKumarbiBtn = host.querySelector(
+      'button[aria-label="Remove Song of Kumarbi"]'
+    ) as HTMLButtonElement;
+    expect(removeKumarbiBtn).toBeTruthy();
+    removeKumarbiBtn.click();
+    fixture.detectChanges();
+    expect(component.stagedSources()).toHaveLength(1);
+
+    textarea.value = 'Compare Enkidu and Humbaba';
+    component.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(sendSpy).toHaveBeenCalledWith({
+      text: 'Compare Enkidu and Humbaba',
+      roleOverride: undefined,
+      contextSources: [
+        {
+          kind: 'wikipedia',
+          title: 'Epic of Gilgamesh',
+          url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+          description: 'Epic poem from ancient Mesopotamia',
+        },
+      ],
+    });
+    expect(component.stagedSources()).toEqual([]);
+  });
+
   it('drills into subcommands when a parent command is typed or clicked and stages/executes the chosen subcommand', () => {
     componentRef.setInput('commands', sampleCommands);
     fixture.detectChanges();
@@ -207,7 +305,6 @@ describe('ChatInputComponent', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
     const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
-    // 1. Typing "/sub" immediately drills into /sub's subcommands
     textarea.value = '/sub';
     component.onAdditionalInput(textarea);
     fixture.detectChanges();
@@ -218,14 +315,12 @@ describe('ChatInputComponent', () => {
       '/sub two',
     ]);
 
-    // 2. Typing "/sub tw" narrows subcommands
     textarea.value = '/sub tw';
     component.onAdditionalInput(textarea);
     fixture.detectChanges();
 
     expect(component.filteredCommands().map((c) => c.slash)).toEqual(['/sub two']);
 
-    // 3. Pressing Enter stages the subcommand; second Enter dispatches its targetFlow
     component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
     fixture.detectChanges();
 
@@ -258,7 +353,9 @@ describe('ChatInputComponent', () => {
     ) as HTMLButtonElement[];
     const chipBtn = options.find((b) => b.textContent?.includes('Review Tests'));
     expect(chipBtn).toBeTruthy();
-    chipBtn!.click();
+    if (chipBtn) {
+      chipBtn.click();
+    }
     fixture.detectChanges();
 
     expect(component.activeShortcut()?.id).toBe('review_tests');
@@ -270,7 +367,9 @@ describe('ChatInputComponent', () => {
     ) as HTMLButtonElement[];
     const editBtn = buttons.find((b) => b.textContent?.includes('Edit instruction'));
     expect(editBtn).toBeTruthy();
-    editBtn!.click();
+    if (editBtn) {
+      editBtn.click();
+    }
     fixture.detectChanges();
 
     expect(component.isEditingShortcutPrompt()).toBe(true);

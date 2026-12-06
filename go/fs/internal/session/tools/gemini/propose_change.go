@@ -16,8 +16,8 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 	executionModeDesc := "How sub-agents relate: 'direct' (1 agent, single or multiple files, skips fan-in/synthesis), 'collaborative' (2+ agents on disjoint target_files mechanically merged without LLM synthesis), or 'competitive' (2+ agents exploring competing approaches to the same problem with strategy/synthesis)."
 	agentCount := "Number of sub-agents (1 for 'direct'; 2 or more for 'collaborative' or 'competitive')."
 	agentInstructions := "Optional per-agent instructions (include per-task target_files when using 'collaborative' on disjoint files, or distinct approaches when using 'competitive')."
-	contextDigest := "Contextual background, exact source material, and constraints the worker needs."
-	instruction := "Self-contained instructions detailing the work and exact file paths to create or update."
+	contextDigest := "Distilled background, verified findings, source material, and constraints from your reasoning so the sub-agent can execute directly without re-deriving them."
+	instruction := "Concise, directive instructions specifying the exact file path(s) and how to structure or apply the material in context_digest (do not repeat the full target file verbatim here)."
 	targetFiles := "Optional list of existing file paths from the Mapbook whose full contents the worker should read before making changes."
 
 	pcCfg := config.Roles.Manager.Tools.ProposeChange
@@ -82,8 +82,6 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		},
 	}
 
-	// When max_agents == 1 (e.g. intake), omit multi-agent/mode fields so the model cannot
-	// spawn parallel agents or trigger fan-in/synthesis in a single-agent desk.
 	if maxAgents == 1 {
 		return &genai.FunctionDeclaration{
 			Name:        tool.Name().String(),
@@ -121,7 +119,7 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 				},
 				tools.Instruction: {
 					Type:        genai.TypeString,
-					Description: "Self-contained instructions for this worker.",
+					Description: "Concise, directive instructions for this worker.",
 				},
 				tools.TargetFiles: {
 					Type:        genai.TypeArray,

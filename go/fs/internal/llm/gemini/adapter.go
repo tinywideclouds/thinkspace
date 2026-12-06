@@ -143,6 +143,113 @@ func (a *Adapter) openRawStream(
 	return a.client.Models.GenerateContentStream(ctx, modelName, history, genaiConfig)
 }
 
+func extractCandidateGrounding(ctx context.Context, modelName string, candidate *genai.Candidate) ([]llm.URLSourceStatus, []llm.CitationSpan) {
+	if candidate == nil {
+		return nil, nil
+	}
+
+	var sources []llm.URLSourceStatus
+	sourceIdxByURL := make(map[string]int)
+	upsertSource := func(rawURL, title, status string) {
+		u := strings.TrimSpace(rawURL)
+		if u == "" {
+			return
+		}
+		if idx, exists := sourceIdxByURL[u]; exists {
+			if sources[idx].Title == "" && strings.TrimSpace(title) != "" {
+				sources[idx].Title = strings.TrimSpace(title)
+			}
+			if sources[idx].Status == "" && strings.TrimSpace(status) != "" {
+				sources[idx].Status = strings.TrimSpace(status)
+			}
+			return
+		}
+		sourceIdxByURL[u] = len(sources)
+		sources = append(sources, llm.URLSourceStatus{
+			URL:    u,
+			Title:  strings.TrimSpace(title),
+			Status: strings.TrimSpace(status),
+		})
+	}
+
+	if candidate.URLContextMetadata != nil {
+		for _, meta := range candidate.URLContextMetadata.URLMetadata {
+			if meta == nil {
+				continue
+			}
+			slog.InfoContext(ctx, "gemini url_context retrieval status",
+				"model", modelName,
+				"retrieved_url", meta.RetrievedURL,
+				"status", meta.URLRetrievalStatus,
+			)
+			upsertSource(meta.RetrievedURL, "", string(meta.URLRetrievalStatus))
+		}
+	}
+
+	var citations []llm.CitationSpan
+	if gm := candidate.GroundingMetadata; gm != nil {
+		type chunkRef struct {
+			url   string
+			title string
+		}
+		chunks := make([]chunkRef, len(gm.GroundingChunks))
+		for i, ch := range gm.GroundingChunks {
+			if ch != nil && ch.Web != nil {
+				chunks[i] = chunkRef{
+					url:   strings.TrimSpace(ch.Web.URI),
+					title: strings.TrimSpace(ch.Web.Title),
+				}
+				upsertSource(ch.Web.URI, ch.Web.Title, "")
+			}
+		}
+
+		for _, sup := range gm.GroundingSupports {
+			if sup == nil || sup.Segment == nil {
+				continue
+			}
+			start := int(sup.Segment.StartIndex)
+			end := int(sup.Segment.EndIndex)
+			if end <= 0 || end < start {
+				continue
+			}
+			for _, rawIdx := range sup.GroundingChunkIndices {
+				idx := int(rawIdx)
+				if idx < 0 || idx >= len(chunks) || chunks[idx].url == "" {
+					continue
+				}
+				citations = append(citations, llm.CitationSpan{
+					StartIndex: start,
+					EndIndex:   end,
+					URL:        chunks[idx].url,
+					Title:      chunks[idx].title,
+				})
+			}
+		}
+	}
+
+	if cm := candidate.CitationMetadata; cm != nil {
+		for _, cit := range cm.Citations {
+			if cit == nil || strings.TrimSpace(cit.URI) == "" {
+				continue
+			}
+			end := int(cit.EndIndex)
+			start := int(cit.StartIndex)
+			if end <= 0 || end < start {
+				continue
+			}
+			upsertSource(cit.URI, cit.Title, "")
+			citations = append(citations, llm.CitationSpan{
+				StartIndex: start,
+				EndIndex:   end,
+				URL:        strings.TrimSpace(cit.URI),
+				Title:      strings.TrimSpace(cit.Title),
+			})
+		}
+	}
+
+	return sources, citations
+}
+
 func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.GenerateContentResponse) llm.StreamChunk {
 	parsed := llm.StreamChunk{}
 	if chunk == nil {
@@ -190,6 +297,8 @@ func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.Gene
 				}
 			}
 		}
+
+		parsed.URLSources, parsed.Citations = extractCandidateGrounding(ctx, modelName, candidate)
 	}
 
 	if chunk.UsageMetadata != nil {
@@ -269,7 +378,6 @@ func (a *Adapter) GenerateContentStream(
 				return
 			}
 
-			// Retry ONLY when zero chunks were emitted and the error is transient (503/429/header stall)
 			if chunkIndex == 0 && attempt < maxRetries && IsTransientStreamError(ctx, streamErr) {
 				backoff := baseBackoff * time.Duration(1<<attempt)
 				jitter := time.Duration(rand.Int64N(int64(baseBackoff)/4 + 1))

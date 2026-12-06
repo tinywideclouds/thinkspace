@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -33,7 +35,6 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		Rules: cognition.SystemRules{Persona: "Architect rules"},
 	}
 
-	// 1. Gemini 4 Neon with "low" thinking -> maps to "LOW" and enables IncludeThoughts from gemini.yaml
 	neonLow := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-neon", Thinking: "low"},
 		bundle,
@@ -47,7 +48,6 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		t.Errorf("expected default temperature 0.2, got %v", neonLow.Temperature)
 	}
 
-	// 2. Gemini 4 Carbon with "max" thinking -> maps to "XHIGH"
 	carbonMax := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-carbon", Thinking: "max"},
 		bundle,
@@ -58,7 +58,6 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		t.Fatalf("expected ThinkingLevel 'XHIGH' for gemini-4-carbon (max), got %+v", carbonMax.ThinkingConfig)
 	}
 
-	// 3. Per-model override in gemini.yaml: gemini-3.8-flash caps "max" to "HIGH"
 	flashMax := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-3.8-flash", Thinking: "max"},
 		bundle,
@@ -69,7 +68,6 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		t.Fatalf("expected model_overrides to cap gemini-3.8-flash (max) to 'HIGH', got %+v", flashMax.ThinkingConfig)
 	}
 
-	// 4. Empty thinking leaves ThinkingConfig nil so non-thinking / default behavior is preserved
 	unspecified := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-hydrogen"},
 		bundle,
@@ -78,6 +76,95 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 	)
 	if unspecified.ThinkingConfig != nil {
 		t.Errorf("expected nil ThinkingConfig when Thinking is empty, got %+v", unspecified.ThinkingConfig)
+	}
+}
+
+func TestAdapter_URLContextUsesGenericEffectiveRetrievalURLAndExtractsGrounding(t *testing.T) {
+	ctx := context.Background()
+
+	canonicalURL := "https://docs.example.com/articles/raft"
+	retrievalURL := "https://api.example.com/v1/clean-html/raft"
+
+	var capturedCfg *genai.GenerateContentConfig
+	var capturedHistory []*genai.Content
+	adapter := gemini.NewAdapterWithStreamFunc(
+		gemini.Config{},
+		func(_ context.Context, _ string, history []*genai.Content, cfg *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			capturedCfg = cfg
+			capturedHistory = history
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{
+							Parts: []*genai.Part{
+								{Text: "Raft elects a single leader per term."},
+							},
+						},
+						URLContextMetadata: &genai.URLContextMetadata{
+							URLMetadata: []*genai.URLMetadata{{
+								RetrievedURL:       retrievalURL,
+								URLRetrievalStatus: genai.URLRetrievalStatusSuccess,
+							}},
+						},
+						GroundingMetadata: &genai.GroundingMetadata{
+							GroundingChunks: []*genai.GroundingChunk{{
+								Web: &genai.GroundingChunkWeb{
+									URI:   retrievalURL,
+									Title: "Raft Consensus",
+								},
+							}},
+							GroundingSupports: []*genai.GroundingSupport{{
+								Segment: &genai.Segment{
+									StartIndex: 0,
+									EndIndex:   37,
+									Text:       "Raft elects a single leader per term.",
+								},
+								GroundingChunkIndices: []int32{0},
+							}},
+						},
+					}},
+				}, nil)
+			}
+		},
+		nil,
+	)
+
+	bundle := cognition.ThinkBundle{
+		ContextSources: []cognition.ContextSource{{
+			Kind:         "web",
+			Title:        "Raft Consensus",
+			URL:          canonicalURL,
+			RetrievalURL: retrievalURL,
+		}},
+		Trajectory: cognition.Trajectory{
+			Catalyst: cognition.TrajectoryEvent{
+				Role:    "user",
+				Content: "How does leader election work?",
+			},
+		},
+	}
+
+	var gotSources []llm.URLSourceStatus
+	var gotCitations []llm.CitationSpan
+	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-neon"}, bundle, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("unexpected stream error: %v", err)
+		}
+		gotSources = append(gotSources, chunk.URLSources...)
+		gotCitations = append(gotCitations, chunk.Citations...)
+	}
+
+	if capturedCfg == nil || len(capturedCfg.Tools) != 1 || capturedCfg.Tools[0].URLContext == nil {
+		t.Fatalf("expected URLContext tool to be enabled on tool-free grounded request, got %+v", capturedCfg)
+	}
+	if len(capturedHistory) != 1 || !strings.Contains(capturedHistory[0].Parts[0].Text, retrievalURL) || strings.Contains(capturedHistory[0].Parts[0].Text, canonicalURL) {
+		t.Fatalf("expected generic RetrievalURL %q injected into catalyst part, got %+v", retrievalURL, capturedHistory)
+	}
+	if len(gotSources) != 1 || gotSources[0].URL != retrievalURL || gotSources[0].Status != string(genai.URLRetrievalStatusSuccess) {
+		t.Errorf("unexpected extracted URLSources: %+v", gotSources)
+	}
+	if len(gotCitations) != 1 || gotCitations[0].EndIndex != 37 || gotCitations[0].URL != retrievalURL {
+		t.Errorf("unexpected extracted Citations: %+v", gotCitations)
 	}
 }
 
@@ -158,7 +245,6 @@ func TestAdapter_PreChunk503RetriesAndNeverRetriesAfterFirstChunk(t *testing.T) 
 		InitialBackoffMs: 5,
 	}
 
-	// 1. Two 503 failures before chunk 1 -> succeeds on attempt 3
 	attempts := 0
 	var sleeps []time.Duration
 	adapter := gemini.NewAdapterWithStreamFunc(
@@ -195,7 +281,6 @@ func TestAdapter_PreChunk503RetriesAndNeverRetriesAfterFirstChunk(t *testing.T) 
 		t.Fatalf("expected 3 attempts, 2 sleeps, and recovered text, got attempts=%d sleeps=%d text=%q", attempts, len(sleeps), text)
 	}
 
-	// 2. Mid-stream 503 AFTER chunk 1 was yielded must NOT retry (prevents duplicate text)
 	midStreamCalls := 0
 	midAdapter := gemini.NewAdapterWithStreamFunc(
 		cfg,

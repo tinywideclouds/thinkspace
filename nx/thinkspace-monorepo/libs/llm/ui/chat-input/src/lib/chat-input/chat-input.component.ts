@@ -1,12 +1,17 @@
-import { Component, ElementRef, computed, input, output, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  computed,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
   ComposerCommand,
-  EscalationFlow,
-  SubmitPromptOptions,
+  ContextSource,
   ThinkStateShortcut,
-  parseShortcutEscalationFlow,
-  resolveTargetFlowName,
 } from '@org/llm-core-facade';
 import { SlashCommandDrawerComponent } from '../slash-command-drawer/slash-command-drawer.component';
 import {
@@ -14,44 +19,92 @@ import {
   buildComposerCommandsFromShortcuts,
   filterComposerCommands,
   matchAutoStageSlashInput,
-  matchSubmittedSlashCommand,
   normalizeSlashCommandToken,
   resolveSlashContext,
 } from '../slash-command-drawer/slash-command-drawer.models';
-
-export interface ChatComposerSubmission extends SubmitPromptOptions {
-  text: string;
-}
+import { BangCommandDrawerComponent } from '../bang-command-drawer/bang-command-drawer.component';
+import {
+  BangAutocompleteItem,
+  BangFilterContext,
+  BangProviderSpec,
+  BangQueryEvent,
+  DEFAULT_BANG_PROVIDERS,
+  buildBangOptionDomId,
+  filterBangProviders,
+  resolveBangContext,
+  toContextSource,
+} from '../bang-command-drawer/bang-command-drawer.models';
+import { StagedCommandCardComponent } from '../staged-command-card/staged-command-card.component';
+import {
+  ChatInputSubmission,
+  buildChatInputSubmission,
+} from './chat-input.models';
 
 @Component({
   selector: 'llm-chat-input',
   standalone: true,
-  imports: [CommonModule, SlashCommandDrawerComponent],
+  imports: [
+    CommonModule,
+    SlashCommandDrawerComponent,
+    BangCommandDrawerComponent,
+    StagedCommandCardComponent,
+  ],
   templateUrl: './chat-input.component.html',
 })
 export class ChatInputComponent {
   private static readonly MAX_HEIGHT_REM = 13;
   public readonly listboxId = 'llm-slash-command-listbox';
+  public readonly bangListboxId = 'llm-bang-context-listbox';
 
   public commands = input<ComposerCommand[]>([]);
   public shortcuts = input<ThinkStateShortcut[]>([]);
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
   public unansweredPromptActive = input<boolean>(false);
+
+  public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);
+  public bangSuggestions = input<BangAutocompleteItem[]>([]);
+  public isBangLoading = input<boolean>(false);
+
   public retryLastPrompt = output<void>();
+  public bangQueryChanged = output<BangQueryEvent | null>();
 
   public promptInput = viewChild<ElementRef<HTMLTextAreaElement>>('promptInput');
-  public sendPrompt = output<ChatComposerSubmission>();
+  public sendPrompt = output<ChatInputSubmission>();
   public userActivity = output<void>();
 
   public isToolbarOpen = signal<boolean>(false);
   public selectedRole = signal<'chat' | 'manager'>('chat');
   public activeCommand = signal<ComposerCommand | null>(null);
+  public stagedSources = signal<ContextSource[]>([]);
   public shortcutPromptText = signal<string>('');
   public isEditingShortcutPrompt = signal<boolean>(false);
   public additionalText = signal<string>('');
   public highlightedIndex = signal<number>(0);
+  public bangHighlightedIndex = signal<number>(0);
+
   private slashDismissedText = signal<string | null>(null);
+  private bangDismissedText = signal<string | null>(null);
+  private lastEmittedBangKey: string | null = null;
+
+  private syncBangQueryOutput(): void {
+    const ctx = this.parsedBangInput();
+    const provider = ctx?.provider ?? null;
+    if (provider) {
+      const query = ctx?.query ?? '';
+      const key = `${provider.id}:${query}`;
+      if (this.lastEmittedBangKey !== key) {
+        this.lastEmittedBangKey = key;
+        this.bangQueryChanged.emit({ providerId: provider.id, query });
+      }
+      return;
+    }
+
+    if (this.lastEmittedBangKey !== null) {
+      this.lastEmittedBangKey = null;
+      this.bangQueryChanged.emit(null);
+    }
+  }
 
   public effectiveCommands = computed<ComposerCommand[]>(() => {
     const provided = this.commands();
@@ -89,6 +142,48 @@ export class ChatInputComponent {
     return resolveSlashContext(this.effectiveCommands(), raw);
   });
 
+  public parsedBangInput = computed<BangFilterContext | null>(() => {
+    if (this.phaseGateActive()) {
+      return null;
+    }
+    const raw = this.additionalText();
+    if (this.bangDismissedText() === raw) {
+      return null;
+    }
+    return resolveBangContext(this.bangProviders(), raw);
+  });
+
+  public isBangActive = computed<boolean>(() => {
+    return this.parsedBangInput() !== null && this.bangProviders().length > 0;
+  });
+
+  public activeBangProvider = computed<BangProviderSpec | null>(() => {
+    return this.parsedBangInput()?.provider ?? null;
+  });
+
+  public bangQuery = computed<string>(() => {
+    return this.parsedBangInput()?.query ?? '';
+  });
+
+  public filteredBangProviders = computed<BangProviderSpec[]>(() => {
+    const ctx = this.parsedBangInput();
+    if (!ctx || ctx.provider !== null) {
+      return [];
+    }
+    return filterBangProviders(this.bangProviders(), ctx.query);
+  });
+
+  public clampedBangIndex = computed<number>(() => {
+    const provider = this.activeBangProvider();
+    const len = provider
+      ? this.bangSuggestions().length
+      : this.filteredBangProviders().length;
+    if (len === 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(this.bangHighlightedIndex(), len - 1));
+  });
+
   public activeSlashParent = computed<ComposerCommand | null>(() => {
     return this.parsedSlashInput()?.parentCommand ?? null;
   });
@@ -119,13 +214,23 @@ export class ChatInputComponent {
   });
 
   public isDrawerVisible = computed<boolean>(() => {
-    if (this.phaseGateActive()) {
+    if (this.phaseGateActive() || this.isBangActive()) {
       return false;
     }
     return this.isToolbarOpen() || this.isSlashFiltering();
   });
 
   public activeDescendantId = computed<string | null>(() => {
+    if (this.isBangActive()) {
+      const provider = this.activeBangProvider();
+      if (provider) {
+        const target = this.bangSuggestions()[this.clampedBangIndex()];
+        return target ? buildBangOptionDomId(this.bangListboxId, target) : null;
+      }
+      const targetProv = this.filteredBangProviders()[this.clampedBangIndex()];
+      return targetProv ? `${this.bangListboxId}-prov-${targetProv.id}` : null;
+    }
+
     if (!this.isSlashFiltering()) {
       return null;
     }
@@ -145,6 +250,7 @@ export class ChatInputComponent {
   public hasNonDefaultMode = computed<boolean>(() => {
     return (
       this.activeCommand() !== null ||
+      this.stagedSources().length > 0 ||
       (this.hasChatRole() && this.selectedRole() === 'manager')
     );
   });
@@ -172,16 +278,85 @@ export class ChatInputComponent {
       }
       return `Type instructions for ${cmd.label}... (Shift+Enter for new line)`;
     }
+    if (this.stagedSources().length > 0) {
+      return 'Ask about your attached context, or type !w for another source...';
+    }
     if (this.unansweredPromptActive()) {
       return 'Append follow-up text to your unanswered prompt, or click Retry...';
     }
     if (this.effectiveCommands().length > 0) {
-      return 'Type your message or / for commands... (Shift+Enter for new line)';
+      return 'Type your message, / for commands, or !w for Wikipedia... (Shift+Enter for new line)';
     }
-    return 'Type your message... (Shift+Enter for new line)';
+    return 'Type your message or !w for Wikipedia... (Shift+Enter for new line)';
   });
 
+  public selectBangProvider(provider: BangProviderSpec): void {
+    const inputEl = this.promptInput()?.nativeElement;
+    const prefix = `${provider.bang} `;
+    this.isToolbarOpen.set(false);
+    this.bangDismissedText.set(null);
+    this.additionalText.set(prefix);
+    this.bangHighlightedIndex.set(0);
+    if (inputEl) {
+      inputEl.value = prefix;
+      inputEl.focus();
+    }
+    this.syncBangQueryOutput();
+    this.userActivity.emit();
+  }
+
+  public returnToBangProviders(): void {
+    const inputEl = this.promptInput()?.nativeElement;
+    this.bangDismissedText.set(null);
+    this.additionalText.set('!');
+    this.bangHighlightedIndex.set(0);
+    if (inputEl) {
+      inputEl.value = '!';
+      inputEl.focus();
+    }
+    this.syncBangQueryOutput();
+    this.userActivity.emit();
+  }
+
+  public selectBangSuggestion(item: BangAutocompleteItem): void {
+    const source = toContextSource(item);
+    this.stagedSources.update((current) => {
+      if (current.some((s) => s.url === source.url)) {
+        return current;
+      }
+      return [...current, source];
+    });
+
+    const inputEl = this.promptInput()?.nativeElement;
+    this.additionalText.set('');
+    this.bangDismissedText.set(null);
+    this.bangHighlightedIndex.set(0);
+    if (inputEl) {
+      inputEl.value = '';
+      this.resetHeight(inputEl);
+      inputEl.focus();
+    }
+    this.syncBangQueryOutput();
+    this.userActivity.emit();
+  }
+
+  public removeStagedSource(url: string): void {
+    this.stagedSources.update((current) => current.filter((s) => s.url !== url));
+    this.userActivity.emit();
+  }
+
+  public dismissBangFilter(): void {
+    const current = this.additionalText();
+    if (current) {
+      this.bangDismissedText.set(current);
+    }
+    this.syncBangQueryOutput();
+  }
+
   public toggleToolbar(): void {
+    if (this.isBangActive()) {
+      this.dismissBangFilter();
+    }
     if (this.isSlashFiltering() && !this.isToolbarOpen()) {
       this.dismissSlashFilter();
       return;
@@ -200,6 +375,7 @@ export class ChatInputComponent {
       inputEl.value = '/';
       inputEl.focus();
     }
+    this.syncBangQueryOutput();
     this.userActivity.emit();
   }
 
@@ -216,18 +392,14 @@ export class ChatInputComponent {
         inputEl.value = drillPrefix;
         inputEl.focus();
       }
+      this.syncBangQueryOutput();
       this.userActivity.emit();
       return;
     }
 
     this.activeCommand.set(cmd);
-    if (cmd.kind === 'template') {
-      this.shortcutPromptText.set(cmd.prompt || '');
-      this.isEditingShortcutPrompt.set(false);
-    } else {
-      this.shortcutPromptText.set('');
-      this.isEditingShortcutPrompt.set(false);
-    }
+    this.shortcutPromptText.set(cmd.kind === 'template' ? cmd.prompt || '' : '');
+    this.isEditingShortcutPrompt.set(false);
 
     this.isToolbarOpen.set(false);
     this.slashDismissedText.set(null);
@@ -252,6 +424,7 @@ export class ChatInputComponent {
       }
     }
 
+    this.syncBangQueryOutput();
     if (inputEl) {
       inputEl.focus();
     }
@@ -304,9 +477,8 @@ export class ChatInputComponent {
     }
   }
 
-  public onShortcutPromptInput(event: Event): void {
-    const target = event.target as HTMLTextAreaElement;
-    this.shortcutPromptText.set(target.value);
+  public onShortcutPromptChange(nextText: string): void {
+    this.shortcutPromptText.set(nextText);
     this.userActivity.emit();
   }
 
@@ -324,9 +496,14 @@ export class ChatInputComponent {
     if (this.slashDismissedText() !== null && this.slashDismissedText() !== raw) {
       this.slashDismissedText.set(null);
     }
+    if (this.bangDismissedText() !== null && this.bangDismissedText() !== raw) {
+      this.bangDismissedText.set(null);
+    }
 
     this.additionalText.set(raw);
     this.highlightedIndex.set(0);
+    this.bangHighlightedIndex.set(0);
+    this.syncBangQueryOutput();
     this.autoResize(textarea);
     this.userActivity.emit();
   }
@@ -335,35 +512,106 @@ export class ChatInputComponent {
     this.userActivity.emit();
   }
 
-  public onKeydown(event: KeyboardEvent, textarea: HTMLTextAreaElement): void {
-    if (this.isSlashFiltering()) {
-      const matches = this.filteredCommands();
+  private handleBangKeydown(event: KeyboardEvent): boolean {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.dismissBangFilter();
+      return true;
+    }
 
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.dismissSlashFilter();
-        return;
-      }
-
-      if (matches.length > 0) {
+    const activeProvider = this.activeBangProvider();
+    if (activeProvider) {
+      const items = this.bangSuggestions();
+      if (items.length > 0) {
         if (event.key === 'ArrowDown') {
           event.preventDefault();
-          this.highlightedIndex.update((idx) => (idx + 1) % matches.length);
-          return;
+          this.bangHighlightedIndex.update((idx) => (idx + 1) % items.length);
+          return true;
         }
         if (event.key === 'ArrowUp') {
           event.preventDefault();
-          this.highlightedIndex.update((idx) => (idx - 1 + matches.length) % matches.length);
-          return;
+          this.bangHighlightedIndex.update((idx) => (idx - 1 + items.length) % items.length);
+          return true;
         }
         if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
           event.preventDefault();
-          const chosen = matches[this.clampedHighlightedIndex()];
+          const chosen = items[this.clampedBangIndex()];
           if (chosen) {
-            this.selectCommand(chosen, '');
+            this.selectBangSuggestion(chosen);
           }
-          return;
+          return true;
         }
+      } else if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        return true;
+      }
+      return false;
+    }
+
+    const providers = this.filteredBangProviders();
+    if (providers.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        this.bangHighlightedIndex.update((idx) => (idx + 1) % providers.length);
+        return true;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.bangHighlightedIndex.update((idx) => (idx - 1 + providers.length) % providers.length);
+        return true;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault();
+        const chosenProv = providers[this.clampedBangIndex()];
+        if (chosenProv) {
+          this.selectBangProvider(chosenProv);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private handleSlashKeydown(event: KeyboardEvent): boolean {
+    const matches = this.filteredCommands();
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.dismissSlashFilter();
+      return true;
+    }
+
+    if (matches.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        this.highlightedIndex.update((idx) => (idx + 1) % matches.length);
+        return true;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.highlightedIndex.update((idx) => (idx - 1 + matches.length) % matches.length);
+        return true;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault();
+        const chosen = matches[this.clampedHighlightedIndex()];
+        if (chosen) {
+          this.selectCommand(chosen, '');
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public onKeydown(event: KeyboardEvent, textarea: HTMLTextAreaElement): void {
+    if (this.isBangActive() && this.handleBangKeydown(event)) {
+      return;
+    }
+
+    if (this.isSlashFiltering()) {
+      if (this.handleSlashKeydown(event)) {
+        return;
       }
     } else if (event.key === 'Escape' && this.isToolbarOpen()) {
       event.preventDefault();
@@ -385,80 +633,41 @@ export class ChatInputComponent {
       textarea.value = '';
       this.additionalText.set('');
       this.slashDismissedText.set(null);
+      this.bangDismissedText.set(null);
+      this.stagedSources.set([]);
       this.clearCommand();
+      this.syncBangQueryOutput();
       this.resetHeight(textarea);
     }
   }
 
   public submit(rawText: string): boolean {
-    let staged = this.activeCommand();
-    let extra = rawText.trim();
+    const { submission, matchedInlineTemplatePrompt } = buildChatInputSubmission({
+      rawText,
+      activeCommand: this.activeCommand(),
+      shortcutPromptText: this.shortcutPromptText(),
+      effectiveCommands: this.effectiveCommands(),
+      phaseGateActive: this.phaseGateActive(),
+      hasChatRole: this.hasChatRole(),
+      selectedRole: this.selectedRole(),
+      stagedSources: this.stagedSources(),
+    });
 
-    if (!staged && !this.phaseGateActive() && extra.startsWith('/')) {
-      const matched = matchSubmittedSlashCommand(this.effectiveCommands(), extra);
-      if (matched) {
-        staged = matched.command;
-        extra = matched.remainder;
-        if (staged.kind === 'template') {
-          this.shortcutPromptText.set(staged.prompt || '');
-        }
-      }
+    if (matchedInlineTemplatePrompt !== undefined) {
+      this.shortcutPromptText.set(matchedInlineTemplatePrompt);
     }
-
-    if (staged) {
-      const flowOverride = parseShortcutEscalationFlow(staged.flow);
-      const targetFlow = resolveTargetFlowName(staged.flow, flowOverride);
-
-      if (staged.kind === 'template') {
-        const coreText = (
-          this.activeCommand()?.id === staged.id
-            ? this.shortcutPromptText()
-            : staged.prompt || ''
-        ).trim();
-        if (!coreText && !extra) {
-          return false;
-        }
-
-        this.sendPrompt.emit({
-          text: coreText,
-          additionalContext: extra || undefined,
-          roleOverride: staged.role || undefined,
-          flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
-          ...(targetFlow ? { targetFlow } : {}),
-        });
-        return true;
-      }
-
-      if ((staged.requireArg || !targetFlow) && !extra) {
-        return false;
-      }
-
-      this.sendPrompt.emit({
-        text: extra,
-        roleOverride: staged.role || undefined,
-        flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
-        ...(targetFlow ? { targetFlow } : {}),
-      });
-      return true;
-    }
-
-    if (!extra) {
+    if (!submission) {
       return false;
     }
 
-    const roleOverride =
-      this.hasChatRole() && this.selectedRole() === 'manager' ? 'manager' : undefined;
-
-    this.sendPrompt.emit({
-      text: extra,
-      roleOverride,
-    });
+    this.sendPrompt.emit(submission);
     return true;
   }
 
- public autoResize(textarea: HTMLTextAreaElement): void {
+  public autoResize(textarea: HTMLTextAreaElement): void {
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const rawScale = parseFloat(getComputedStyle(textarea).getPropertyValue('--llm-font-scale')) || 1;
+    const rawScale =
+      parseFloat(getComputedStyle(textarea).getPropertyValue('--llm-font-scale')) || 1;
     const maxHeightPx = ChatInputComponent.MAX_HEIGHT_REM * rootFontSize * rawScale;
 
     textarea.style.height = 'auto';

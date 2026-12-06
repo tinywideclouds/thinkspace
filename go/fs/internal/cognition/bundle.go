@@ -34,11 +34,23 @@ type WorkbenchItem struct {
 	TokenCount int
 }
 
+// ContextSource represents an external reference attached via a bang command.
+// URL is the canonical human-facing URL; RetrievalURL is always populated (equal to URL
+// unless the source client supplied a dedicated machine/API endpoint for LLM retrieval).
+type ContextSource struct {
+	Kind         string `json:"kind"`
+	Title        string `json:"title"`
+	URL          string `json:"url"`
+	RetrievalURL string `json:"retrievalUrl"`
+	Description  string `json:"description,omitempty"`
+}
+
 // ThinkBundle is the finalized, structured state ready for LLM compilation or UI inspection.
 type ThinkBundle struct {
-	Rules      SystemRules
-	Mapbook    Mapbook
-	Trajectory Trajectory
-	Workbench  []WorkbenchItem
-	ActiveTags []string
+	Rules          SystemRules
+	Mapbook        Mapbook
+	Trajectory     Trajectory
+	Workbench      []WorkbenchItem
+	ContextSources []ContextSource
+	ActiveTags     []string
 }

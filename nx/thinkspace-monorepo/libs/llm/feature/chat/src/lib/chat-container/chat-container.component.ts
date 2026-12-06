@@ -1,5 +1,23 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subject, of } from 'rxjs';
+import {
+  debounceTime,
+  distinctUntilChanged,
+  finalize,
+  map,
+  switchMap,
+} from 'rxjs/operators';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { WikipediaClientService, WikiSuggestion } from '@org/core-wiki-client';
 import {
   ContextStage,
   DelegationStrategy,
@@ -15,7 +33,6 @@ import {
   ThinkspaceStateService,
 } from '@org/llm-state-chat';
 import {
-  ChatInputComponent,
   FlowTrackerComponent,
   FlowInspectorComponent,
   ContextInspectorComponent,
@@ -23,6 +40,7 @@ import {
   PhaseGateDecisionEvent,
   SpaceSettingsModalComponent,
 } from '@org/llm-ui-core';
+import { ChatInputComponent, BangAutocompleteItem, BangQueryEvent } from '@org/llm-ui-chat-input';
 import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
@@ -44,6 +62,18 @@ function loadInitialRightPanelOpen(): boolean {
   } catch {
     return true;
   }
+}
+
+function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocompleteItem {
+  return {
+    id: `wiki-${item.pageId}`,
+    kind: 'wikipedia',
+    title: item.title,
+    url: item.url,
+    ...(item.retrievalUrl ? { retrievalUrl: item.retrievalUrl } : {}),
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.thumbnailUrl ? { thumbnailUrl: item.thumbnailUrl } : {}),
+  };
 }
 
 @Component({
@@ -74,6 +104,9 @@ function loadInitialRightPanelOpen(): boolean {
 export class ChatContainerComponent {
   public readonly ContextStage = ContextStage;
 
+  private destroyRef = inject(DestroyRef);
+  private wikiClient = inject(WikipediaClientService, { optional: true });
+
   public connection = inject(ChatConnectionService);
   public flow = inject(FlowStore);
   public cognitive = inject(CognitiveStore);
@@ -84,6 +117,10 @@ export class ChatContainerComponent {
   public isSettingsOpen = signal<boolean>(false);
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
   public parentEpicGraphId = signal<string | null>(null);
+
+  public bangSuggestions = signal<BangAutocompleteItem[]>([]);
+  public isBangLoading = signal<boolean>(false);
+  private bangQuery$ = new Subject<BangQueryEvent | null>();
 
   private fallbackFocusMode = signal<boolean>(false);
 
@@ -147,6 +184,33 @@ export class ChatContainerComponent {
   });
 
   constructor() {
+    this.bangQuery$
+      .pipe(
+        map((ev) => {
+          if (!ev || ev.providerId !== 'wikipedia') {
+            return '';
+          }
+          return ev.query.trim();
+        }),
+        distinctUntilChanged(),
+        debounceTime(180),
+        switchMap((query) => {
+          if (!query || !this.wikiClient) {
+            this.isBangLoading.set(false);
+            return of<BangAutocompleteItem[]>([]);
+          }
+          this.isBangLoading.set(true);
+          return this.wikiClient.searchTitles(query, { limit: 8 }).pipe(
+            map((items) => items.map(mapWikiSuggestionToAutocompleteItem)),
+            finalize(() => this.isBangLoading.set(false))
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((results) => {
+        this.bangSuggestions.set(results);
+      });
+
     effect(() => {
       const spaceId = this.workspaceState.activeSpaceId();
       const chatId = this.workspaceState.activeChatId();
@@ -170,6 +234,14 @@ export class ChatContainerComponent {
         this.dagOverlayTab.set(hasPlan ? 'epic_plan' : 'execution_trace');
       });
     });
+  }
+
+  public onBangQueryChanged(event: BangQueryEvent | null): void {
+    if (!event || !event.query.trim()) {
+      this.bangSuggestions.set([]);
+      this.isBangLoading.set(false);
+    }
+    this.bangQuery$.next(event);
   }
 
   public toggleRightPanel(): void {
