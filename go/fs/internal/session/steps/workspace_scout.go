@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"uuid"
@@ -22,8 +24,9 @@ import (
 )
 
 const (
-	maxScoutFiles      = 12
-	maxScoutTotalBytes = 128 * 1024
+	maxScoutFiles       = 12
+	maxScoutTotalBytes  = 128 * 1024
+	maxSummaryDirSample = 20
 )
 
 type workspaceScout struct {
@@ -37,9 +40,68 @@ type workspaceScout struct {
 	catalystNodeID  uuid.UUID
 }
 
+func isIgnoredScoutPath(rawPath string) bool {
+	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rawPath)), "./")
+	if clean == "" || clean == "." {
+		return true
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == "" || seg == "chats" || seg == "node_modules" || seg == "vendor" || strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func listVisibleWorkspaceFiles(ctx context.Context, wsFS workbench.WorkspaceFS) ([]workbench.TreeEntry, error) {
+	if wsFS == nil {
+		return nil, nil
+	}
+	entries, err := wsFS.ListTree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]workbench.TreeEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir {
+			continue
+		}
+		clean := strings.TrimPrefix(filepath.ToSlash(e.Path), "./")
+		if isIgnoredScoutPath(clean) {
+			continue
+		}
+		e.Path = clean
+		visible = append(visible, e)
+	}
+	sort.Slice(visible, func(i, j int) bool {
+		return visible[i].Path < visible[j].Path
+	})
+	return visible, nil
+}
+
+func summarizeWorkspaceDirectories(visibleFiles []workbench.TreeEntry) []string {
+	dirSet := make(map[string]bool)
+	for _, f := range visibleFiles {
+		dir := path.Dir(f.Path)
+		for dir != "" && dir != "." && dir != "/" {
+			dirSet[dir] = true
+			dir = path.Dir(dir)
+		}
+	}
+	dirs := make([]string, 0, len(dirSet))
+	for d := range dirSet {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	if len(dirs) > maxSummaryDirSample {
+		dirs = dirs[:maxSummaryDirSample]
+	}
+	return dirs
+}
+
 func expandScoutTargetFiles(
 	ctx context.Context,
-	wsFS workbench.WorkspaceFS,
+	visibleFiles []workbench.TreeEntry,
 	reader workbench.FileReader,
 	requestedPaths []string,
 ) ([]cognition.WorkbenchItem, error) {
@@ -47,16 +109,11 @@ func expandScoutTargetFiles(
 		return nil, nil
 	}
 
-	var treeEntries []workbench.TreeEntry
-	if wsFS != nil {
-		treeEntries, _ = wsFS.ListTree(ctx)
-	}
-
 	seen := make(map[string]bool)
 	var candidateFiles []string
 	addFile := func(slash string) {
 		clean, err := workbench.SanitizeRelativePath(slash)
-		if err != nil || clean == "" || seen[clean] {
+		if err != nil || clean == "" || isIgnoredScoutPath(clean) || seen[clean] {
 			return
 		}
 		seen[clean] = true
@@ -64,10 +121,10 @@ func expandScoutTargetFiles(
 	}
 
 	for _, raw := range requestedPaths {
-		trimmed := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(raw)), "/")
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(raw)), "./"), "/")
 		if trimmed == "" || trimmed == "." {
-			for _, e := range treeEntries {
-				if !e.IsDir && !strings.HasSuffix(e.Path, "_test.go") {
+			for _, e := range visibleFiles {
+				if !strings.HasSuffix(e.Path, "_test.go") {
 					addFile(e.Path)
 				}
 			}
@@ -75,10 +132,7 @@ func expandScoutTargetFiles(
 		}
 
 		matchedPrefix := false
-		for _, e := range treeEntries {
-			if e.IsDir {
-				continue
-			}
+		for _, e := range visibleFiles {
 			if e.Path == trimmed {
 				addFile(e.Path)
 				matchedPrefix = true
@@ -94,11 +148,11 @@ func expandScoutTargetFiles(
 
 	var items []cognition.WorkbenchItem
 	totalBytes := 0
-	for _, path := range candidateFiles {
+	for _, filePath := range candidateFiles {
 		if len(items) >= maxScoutFiles || totalBytes >= maxScoutTotalBytes {
 			break
 		}
-		data, err := reader.ReadFile(ctx, path)
+		data, err := reader.ReadFile(ctx, filePath)
 		if err != nil || len(data) == 0 {
 			continue
 		}
@@ -107,7 +161,7 @@ func expandScoutTargetFiles(
 		}
 		totalBytes += len(data)
 		items = append(items, cognition.WorkbenchItem{
-			Path:       path,
+			Path:       filePath,
 			Content:    string(data),
 			TokenCount: (len(data) + 3) / 4,
 		})
@@ -115,25 +169,20 @@ func expandScoutTargetFiles(
 	return items, nil
 }
 
-func workspaceHasAnyFile(ctx context.Context, wsFS workbench.WorkspaceFS) bool {
-	if wsFS == nil {
-		return false
-	}
-	entries, err := wsFS.ListTree(ctx)
-	if err != nil {
-		return true
-	}
-	for _, e := range entries {
-		if e.IsDir {
-			continue
+func resolveScoutAuditAddress(session SessionState, parent *thinkgraph.ChatAddress) *thinkgraph.ChatAddress {
+	if provider, ok := session.(SystemAddressProvider); ok {
+		if sysAddr := provider.GetSystemAddress(); sysAddr != nil {
+			return sysAddr
 		}
-		clean := strings.TrimPrefix(filepath.ToSlash(e.Path), "./")
-		if clean == "" || strings.HasPrefix(clean, ".") || strings.HasPrefix(clean, "chats/") {
-			continue
-		}
-		return true
 	}
-	return false
+	return &thinkgraph.ChatAddress{
+		ProjectID: parent.ProjectID,
+		ChatID:    parent.ChatID,
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.SystemSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixSystem),
+		},
+	}
 }
 
 func (w *workspaceScout) InspectWorkspace(
@@ -175,51 +224,49 @@ func (w *workspaceScout) InspectWorkspace(
 	}
 
 	wsFS := w.service.WorkspaceFS(address.ProjectID)
-	if !workspaceHasAnyFile(ctx, wsFS) {
+	visibleFiles, listErr := listVisibleWorkspaceFiles(ctx, wsFS)
+	if listErr == nil && len(visibleFiles) == 0 {
 		return fmt.Sprintf("Workspace %q currently has no files.", address.ProjectID), nil
 	}
 
 	reader := w.service.WorkbenchReader(address)
-	items, err := expandScoutTargetFiles(ctx, wsFS, reader, paths)
+	items, err := expandScoutTargetFiles(ctx, visibleFiles, reader, paths)
 	if err != nil {
 		return "", err
+	}
+
+	// Short-circuit deterministically with 0 LLM calls when explicit paths match no readable files.
+	if len(paths) > 0 && len(items) == 0 {
+		dirs := summarizeWorkspaceDirectories(visibleFiles)
+		if len(dirs) > 0 {
+			return fmt.Sprintf(
+				"Requested paths %v do not exist in workspace %q. Existing directories: [%s].",
+				paths,
+				address.ProjectID,
+				strings.Join(dirs, ", "),
+			), nil
+		}
+		return fmt.Sprintf("Requested paths %v do not match any readable files in workspace %q.", paths, address.ProjectID), nil
 	}
 
 	tsCfg := targetSpace.Config()
 	scoutPersona := tsCfg.RoleSystemPrompt("scout")
 	scoutSpec := tsCfg.RoleModelSpec("scout")
 
-	var digestNote string
-	if len(paths) > 0 && len(items) == 0 {
-		digestNote = fmt.Sprintf("Requested paths %v did not match any readable files in workspace %q.", paths, address.ProjectID)
-	}
-
 	scoutBundle := w.bundleAssembler.AssembleWorkerBundle(
 		ctx,
 		address.ProjectID,
 		targetSpace,
 		scoutPersona,
-		digestNote,
+		"",
 		question,
 		items,
 	)
 	scoutBundle.Rules.FormattingConstraints = ""
 
-	// Record scout execution on an isolated system subgraph so raw inspected files never enter main
-	scoutGraphID := uuid.NewV7()
-	scoutAddr := &thinkgraph.ChatAddress{
-		ProjectID: address.ProjectID,
-		ChatID:    address.ChatID,
-		SubGraph: thinkgraph.SubGraph{
-			Name:    "scout-" + scoutGraphID.String(),
-			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixSystem, UUID: scoutGraphID},
-		},
-	}
-	defer func() {
-		if w.session != nil {
-			w.session.EvictSubGraph(scoutAddr.SubGraph.Name)
-		}
-	}()
+	// Record scout audit nodes on the canonical "system" subgraph so raw files stay off main
+	// without leaving behind orphan per-call scout-<uuid> directories on disk.
+	scoutAddr := resolveScoutAuditAddress(w.session, address)
 
 	nodeID := uuid.NewV7()
 	scoutCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{

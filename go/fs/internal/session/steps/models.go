@@ -44,6 +44,12 @@ type SessionState interface {
 	EvictSubGraph(branch string)
 }
 
+// SystemAddressProvider is optionally implemented by SessionState (such as ChatSession)
+// to supply the session's canonical "system" audit subgraph address.
+type SystemAddressProvider interface {
+	GetSystemAddress() *thinkgraph.ChatAddress
+}
+
 // RunnerFactory constructs a FlowRunner scoped to a child flow subgraph.
 type RunnerFactory func(
 	parentAddress *thinkgraph.ChatAddress,

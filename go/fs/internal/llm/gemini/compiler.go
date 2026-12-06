@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -85,6 +87,57 @@ func (a *Adapter) compileSystemInstruction(bundle cognition.ThinkBundle) string 
 	return b.String()
 }
 
+func compileInTurnPart(ev cognition.TrajectoryEvent) (role string, part *genai.Part) {
+	if ev.ToolCall != nil {
+		argsCopy := map[string]any{}
+		if ev.ToolCall.Args != nil {
+			argsCopy = maps.Clone(ev.ToolCall.Args)
+		}
+		return "model", &genai.Part{
+			FunctionCall: &genai.FunctionCall{
+				ID:   ev.ToolCall.ID,
+				Name: ev.ToolCall.Name,
+				Args: argsCopy,
+			},
+			ThoughtSignature: slices.Clone(ev.ToolCall.ThoughtSignature),
+		}
+	}
+	if ev.ToolResponse != nil {
+		return "user", &genai.Part{
+			FunctionResponse: &genai.FunctionResponse{
+				ID:   ev.ToolResponse.ID,
+				Name: ev.ToolResponse.Name,
+				Response: map[string]any{
+					"output": ev.ToolResponse.Output,
+				},
+			},
+		}
+	}
+	r := ev.Role
+	if r != "model" {
+		r = "user"
+	}
+	return r, &genai.Part{Text: ev.Content}
+}
+
+// appendCoalescedContent appends part to history, merging consecutive parts that share the same
+// role (e.g. model text followed by model FunctionCall, or parallel FunctionCalls/FunctionResponses)
+// so Gemini strict user/model turn alternation is always preserved.
+func appendCoalescedContent(history []*genai.Content, role string, part *genai.Part) []*genai.Content {
+	if part == nil {
+		return history
+	}
+	if len(history) > 0 && history[len(history)-1].Role == role {
+		last := history[len(history)-1]
+		last.Parts = append(last.Parts, part)
+		return history
+	}
+	return append(history, &genai.Content{
+		Role:  role,
+		Parts: []*genai.Part{part},
+	})
+}
+
 func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content {
 	var history []*genai.Content
 	for _, memory := range bundle.Trajectory.LongTermMemory {
@@ -102,11 +155,9 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 		if role != "model" {
 			role = "user"
 		}
-		history = append(history, &genai.Content{
-			Role:  role,
-			Parts: []*genai.Part{{Text: event.Content}},
-		})
+		history = appendCoalescedContent(history, role, &genai.Part{Text: event.Content})
 	}
+
 	var catalyst strings.Builder
 	if len(bundle.Workbench) > 0 {
 		catalyst.WriteString("### Materialized Workbench\n")
@@ -136,9 +187,14 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 	if catalystRole != "model" {
 		catalystRole = "user"
 	}
-	history = append(history, &genai.Content{
-		Role:  catalystRole,
-		Parts: []*genai.Part{{Text: catalyst.String()}},
-	})
+	history = appendCoalescedContent(history, catalystRole, &genai.Part{Text: catalyst.String()})
+
+	// Compile post-catalyst tool calls and tool responses using native FunctionCall / FunctionResponse
+	// wire parts (including ThoughtSignature and ID) with strict role alternation.
+	for _, ev := range bundle.Trajectory.InTurnEvents {
+		role, part := compileInTurnPart(ev)
+		history = appendCoalescedContent(history, role, part)
+	}
+
 	return history
 }

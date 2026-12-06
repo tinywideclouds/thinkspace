@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -118,6 +120,71 @@ func formatStreamInterruptionReason(ctx context.Context, streamErr error) string
 		return msg[:280] + "…"
 	}
 	return msg
+}
+
+func buildToolCallEvent(call llm.ToolCall) cognition.TrajectoryEvent {
+	var argsCopy map[string]any
+	if call.Args != nil {
+		argsCopy = maps.Clone(call.Args)
+	}
+	argBytes, _ := json.Marshal(argsCopy)
+	return cognition.TrajectoryEvent{
+		Role:    "model",
+		Content: fmt.Sprintf("ToolCall %s(%s)", call.Name, string(argBytes)),
+		ToolCall: &cognition.ToolCallRecord{
+			ID:               call.ID,
+			Name:             call.Name,
+			Args:             argsCopy,
+			ThoughtSignature: slices.Clone(call.ThoughtSignature),
+		},
+	}
+}
+
+func buildToolResponseEvent(call llm.ToolCall, output string) cognition.TrajectoryEvent {
+	trimmed := strings.TrimSpace(output)
+	return cognition.TrajectoryEvent{
+		Role:    "user",
+		Content: trimmed,
+		ToolResponse: &cognition.ToolResponseRecord{
+			ID:     call.ID,
+			Name:   call.Name,
+			Output: trimmed,
+		},
+	}
+}
+
+// stripReadOnlyToolsForFinalPass clones reg without non-yielding read-only lookup tools
+// (inspect_workspace, query_lens) so the final iteration must synthesize an answer or dispatch an action.
+func stripReadOnlyToolsForFinalPass(reg *tools.Registry) *tools.Registry {
+	if reg == nil {
+		return nil
+	}
+	out := tools.NewRegistry()
+	if t, ok := reg.GetScaffoldThinkState(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetEscalateToArchitect(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetProposeChange(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetProposeGuidedEpic(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetProposeEpic(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetCreateDigest(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetAdjudicateWave(); ok && t != nil {
+		out.Register(t)
+	}
+	if t, ok := reg.GetAdjudicateChallenge(); ok && t != nil {
+		out.Register(t)
+	}
+	return out
 }
 
 // mergeGroundingMetadata reconciles provider-returned URLs (which may be RetrievalURLs) back to
@@ -578,7 +645,7 @@ func (e *TurnExecutor) Execute(
 		chatID = address.ChatID
 	}
 
-	maxIterations := 3
+	const maxIterations = 5
 	responseIDUsed := false
 	currentParentID := parentID
 
@@ -586,6 +653,11 @@ func (e *TurnExecutor) Execute(
 		iterResponseID := responseID
 		if responseIDUsed {
 			iterResponseID = uuid.NewV7()
+		}
+
+		activeRegistry := registry
+		if iteration == maxIterations-1 && registry != nil {
+			activeRegistry = stripReadOnlyToolsForFinalPass(registry)
 		}
 
 		if emitter != nil {
@@ -612,6 +684,7 @@ func (e *TurnExecutor) Execute(
 				"mapbook_layer_bytes", mbBytes,
 				"has_golang_ast", hasGoAST,
 				"working_memory_events", len(bundle.Trajectory.WorkingMemory),
+				"in_turn_events", len(bundle.Trajectory.InTurnEvents),
 				"long_term_memory_items", len(bundle.Trajectory.LongTermMemory),
 			)
 		}
@@ -624,7 +697,7 @@ func (e *TurnExecutor) Execute(
 				spec,
 				iterResponseID,
 				bundle,
-				registry,
+				activeRegistry,
 				tsCfg,
 				sink,
 				emitter,
@@ -724,8 +797,6 @@ func (e *TurnExecutor) Execute(
 		recipeID := e.recordIterationRecipe(ctx, address, iterResponseID, currentParentID, effectiveSpec, iteration, thinkState, bundle)
 
 		if streamErr != nil {
-			// Persist any prose already streamed to the timeline (whether interrupted by timeout,
-			// upstream error, or user Stop/cancellation) so the ledger and UI never lose model output.
 			if anticipateResponse && len(strings.TrimSpace(attemptRes.text)) > 0 {
 				reason := formatStreamInterruptionReason(ctx, streamErr)
 				if pErr := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.ActiveTags, recipeID, attemptRes, reason, sink); pErr != nil && e.logger != nil {
@@ -764,7 +835,7 @@ func (e *TurnExecutor) Execute(
 			responseIDUsed = true
 			currentParentID = iterResponseID
 
-			bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
+			bundle.Trajectory.InTurnEvents = append(bundle.Trajectory.InTurnEvents, cognition.TrajectoryEvent{
 				ID:      iterResponseID,
 				Role:    "model",
 				Content: responseText,
@@ -778,6 +849,11 @@ func (e *TurnExecutor) Execute(
 		var yieldedSignal signals.EngineSignal
 		var mergedDispatch *signals.SignalDispatchFlow
 
+		// Record all FunctionCalls first, then all FunctionResponses, so parallel tool calls in a
+		// single iteration coalesce into one model turn followed by one user turn on the wire.
+		var pendingCallEvents []cognition.TrajectoryEvent
+		var pendingRespEvents []cognition.TrajectoryEvent
+
 		for _, call := range interceptedTools {
 			if e.logger != nil {
 				e.logger.InfoContext(ctx, "tool call intercepted", "tool", call.Name)
@@ -785,19 +861,19 @@ func (e *TurnExecutor) Execute(
 
 			var tool tools.Tool
 			var exists bool
-			if registry != nil {
-				tool, exists = registry.Get(call.Name)
+			if activeRegistry != nil {
+				tool, exists = activeRegistry.Get(call.Name)
 			}
 			if !exists {
 				if e.logger != nil {
 					e.logger.WarnContext(ctx, "unknown tool call intercepted", "tool", call.Name)
 				}
-				bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
-					Role:    "user",
-					Content: fmt.Sprintf("[System Error: Tool '%s' is not available in the current environment.]", call.Name),
-				})
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, fmt.Sprintf("Error: Tool '%s' is not available in the current environment.", call.Name)))
 				continue
 			}
+
+			wmBefore := len(bundle.Trajectory.WorkingMemory)
 
 			ec := tools.ExecutionContext{
 				Address:      address,
@@ -814,11 +890,23 @@ func (e *TurnExecutor) Execute(
 				return nil, err
 			}
 
-			if tr.Content != "" {
-				bundle.Trajectory.WorkingMemory = append(bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
-					Role:    "model",
-					Content: tr.Content,
-				})
+			if len(bundle.Trajectory.WorkingMemory) > wmBefore {
+				added := append([]cognition.TrajectoryEvent(nil), bundle.Trajectory.WorkingMemory[wmBefore:]...)
+				bundle.Trajectory.WorkingMemory = bundle.Trajectory.WorkingMemory[:wmBefore]
+
+				var combinedOut strings.Builder
+				for _, item := range added {
+					if combinedOut.Len() > 0 {
+						combinedOut.WriteString("\n\n")
+					}
+					combinedOut.WriteString(strings.TrimSpace(item.Content))
+				}
+
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, combinedOut.String()))
+			} else if tr.Content != "" && tr.Signal == nil {
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, tr.Content))
 			}
 
 			var dispatchTags []string
@@ -904,6 +992,9 @@ func (e *TurnExecutor) Execute(
 				}
 			}
 		}
+
+		bundle.Trajectory.InTurnEvents = append(bundle.Trajectory.InTurnEvents, pendingCallEvents...)
+		bundle.Trajectory.InTurnEvents = append(bundle.Trajectory.InTurnEvents, pendingRespEvents...)
 
 		if yieldedSignal != nil {
 			if anticipateResponse && parentID != uuid.Nil() {

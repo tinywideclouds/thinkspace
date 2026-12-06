@@ -13,18 +13,38 @@ type Mapbook struct {
 	Maps map[string]string // e.g., "Structural", "Conceptual", "DigestRouter"
 }
 
-// TrajectoryEvent is a single beat in the working memory.
-type TrajectoryEvent struct {
-	ID      uuid.UUID
-	Role    string // "user", "model", "system"
-	Content string
+// ToolCallRecord captures a structured model tool invocation within an in-turn exchange,
+// preserving optional provider call IDs and cryptographic thought signatures across iterations.
+type ToolCallRecord struct {
+	ID               string
+	Name             string
+	Args             map[string]any
+	ThoughtSignature []byte
 }
 
-// Trajectory represents the temporal working memory and its immediate catalyst.
+// ToolResponseRecord captures the structured output returned to the model for a ToolCallRecord.
+type ToolResponseRecord struct {
+	ID     string
+	Name   string
+	Output string
+}
+
+// TrajectoryEvent is a single beat in the working memory or in-turn tool exchange.
+type TrajectoryEvent struct {
+	ID           uuid.UUID
+	Role         string // "user", "model", "system"
+	Content      string
+	ToolCall     *ToolCallRecord
+	ToolResponse *ToolResponseRecord
+}
+
+// Trajectory represents the temporal working memory, its immediate catalyst,
+// and any in-turn tool call/response exchanges executed after the catalyst.
 type Trajectory struct {
 	LongTermMemory []string          // Background context routed in by the Mapbook
-	WorkingMemory  []TrajectoryEvent // The cohesive back-and-forth of recent turns
-	Catalyst       TrajectoryEvent   // The triggering prompt/instruction
+	WorkingMemory  []TrajectoryEvent // Historical turns prior to Catalyst
+	Catalyst       TrajectoryEvent   // The triggering user prompt/instruction
+	InTurnEvents   []TrajectoryEvent // Chronological tool calls & tool responses after Catalyst
 }
 
 // WorkbenchItem represents a materialized focus element placed on the desk.

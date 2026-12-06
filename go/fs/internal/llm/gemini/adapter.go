@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -288,11 +290,19 @@ func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.Gene
 					slog.InfoContext(ctx, "gemini stream yielded function call",
 						"model", modelName,
 						"tool_name", part.FunctionCall.Name,
+						"call_id", part.FunctionCall.ID,
+						"has_thought_signature", len(part.ThoughtSignature) > 0,
 						"args", argKeys,
 					)
+					var argsCopy map[string]any
+					if part.FunctionCall.Args != nil {
+						argsCopy = maps.Clone(part.FunctionCall.Args)
+					}
 					parsed.ToolCalls = append(parsed.ToolCalls, llm.ToolCall{
-						Name: part.FunctionCall.Name,
-						Args: part.FunctionCall.Args,
+						ID:               part.FunctionCall.ID,
+						Name:             part.FunctionCall.Name,
+						Args:             argsCopy,
+						ThoughtSignature: slices.Clone(part.ThoughtSignature),
 					})
 				}
 			}

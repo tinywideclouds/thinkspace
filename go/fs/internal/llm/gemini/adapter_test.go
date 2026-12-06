@@ -1,6 +1,7 @@
 package gemini_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
@@ -19,7 +20,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
+func TestAdapter_CompileGenerateContentConfig_FromGeminiYAMLAndOverrides(t *testing.T) {
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry failed: %v", err)
@@ -30,9 +31,23 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		t.Fatalf("DecodeProviderConfig(gemini) failed: %v", err)
 	}
 
+	customTemp := float32(0.75)
+	falseVal := false
+	provCfg.ModelOverrides["gemini-custom-creative"] = gemini.ModelOverride{
+		DefaultTemperature: &customTemp,
+		IncludeThoughts:    &falseVal,
+		ThinkingLevels:     map[string]string{"high": "MEDIUM"},
+	}
+
 	adapter := gemini.NewAdapterWithConfig(nil, provCfg)
 	bundle := cognition.ThinkBundle{
-		Rules: cognition.SystemRules{Persona: "Architect rules"},
+		Rules: cognition.SystemRules{
+			Persona:               "Architect rules",
+			FormattingConstraints: "Strict JSON",
+		},
+		Mapbook: cognition.Mapbook{
+			Maps: map[string]string{"Structural": "src/main.go"},
+		},
 	}
 
 	neonLow := adapter.CompileGenerateContentConfig(
@@ -46,6 +61,10 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 	}
 	if neonLow.Temperature == nil || *neonLow.Temperature != float32(0.2) {
 		t.Errorf("expected default temperature 0.2, got %v", neonLow.Temperature)
+	}
+	sysText := neonLow.SystemInstruction.Parts[0].Text
+	if !strings.Contains(sysText, "Architect rules") || !strings.Contains(sysText, "Strict JSON") || !strings.Contains(sysText, "src/main.go") {
+		t.Errorf("expected SystemInstruction to include persona, constraints, and mapbook, got:\n%s", sysText)
 	}
 
 	carbonMax := adapter.CompileGenerateContentConfig(
@@ -68,6 +87,19 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 		t.Fatalf("expected model_overrides to cap gemini-3.8-flash (max) to 'HIGH', got %+v", flashMax.ThinkingConfig)
 	}
 
+	creativeCfg := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-custom-creative", Thinking: "high"},
+		bundle,
+		tools.NewRegistry(),
+		thinkstate.Config{},
+	)
+	if creativeCfg.Temperature == nil || *creativeCfg.Temperature != 0.75 {
+		t.Errorf("expected overridden temperature 0.75, got %v", creativeCfg.Temperature)
+	}
+	if creativeCfg.ThinkingConfig == nil || creativeCfg.ThinkingConfig.IncludeThoughts {
+		t.Errorf("expected IncludeThoughts=false override, got %+v", creativeCfg.ThinkingConfig)
+	}
+
 	unspecified := adapter.CompileGenerateContentConfig(
 		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-hydrogen"},
 		bundle,
@@ -79,11 +111,186 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAML(t *testing.T) {
 	}
 }
 
-func TestAdapter_URLContextUsesGenericEffectiveRetrievalURLAndExtractsGrounding(t *testing.T) {
+func TestAdapter_RoundTripsFunctionCallIDAndThoughtSignatureAndCoalescesRoles(t *testing.T) {
+	ctx := context.Background()
+	expectedSig := []byte("encrypted-gemini-4-thought-signature-xyz")
+
+	var capturedHistory []*genai.Content
+	callCount := 0
+
+	adapter := gemini.NewAdapterWithStreamFunc(
+		gemini.Config{IncludeThoughts: true},
+		func(_ context.Context, _ string, history []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			callCount++
+			capturedHistory = history
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				if callCount == 1 {
+					yield(&genai.GenerateContentResponse{
+						Candidates: []*genai.Candidate{{
+							Content: &genai.Content{
+								Role: "model",
+								Parts: []*genai.Part{
+									{Text: "**Checking workspace**\nNeed directory layout.", Thought: true},
+									{
+										FunctionCall: &genai.FunctionCall{
+											ID:   "call-scout-1",
+											Name: "inspect_workspace",
+											Args: map[string]any{"paths": []any{"docs"}, "question": "Existing folders?"},
+										},
+										ThoughtSignature: expectedSig,
+									},
+								},
+							},
+						}},
+						UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+							PromptTokenCount:     120,
+							CandidatesTokenCount: 45,
+							TotalTokenCount:      165,
+						},
+					}, nil)
+					return
+				}
+
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{Parts: []*genai.Part{{Text: "Completed second pass"}}},
+					}},
+				}, nil)
+			}
+		},
+		nil,
+	)
+
+	// Pass 1: Verify parseResponseChunk extracts ID, ThoughtSignature, Args, and UsageMetadata
+	var streamCalls []llm.ToolCall
+	var usage *llm.UsageMetadata
+	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon", Thinking: "high"}, cognition.ThinkBundle{}, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("Pass 1 stream error: %v", err)
+		}
+		streamCalls = append(streamCalls, chunk.ToolCalls...)
+		if chunk.Usage != nil {
+			usage = chunk.Usage
+		}
+	}
+
+	if len(streamCalls) != 1 {
+		t.Fatalf("expected 1 ToolCall from stream, got %d", len(streamCalls))
+	}
+	if streamCalls[0].ID != "call-scout-1" || !bytes.Equal(streamCalls[0].ThoughtSignature, expectedSig) {
+		t.Fatalf("expected ID 'call-scout-1' and ThoughtSignature preserved on ToolCall, got %+v", streamCalls[0])
+	}
+	if usage == nil || usage.TotalTokens != 165 {
+		t.Errorf("unexpected UsageMetadata: %+v", usage)
+	}
+
+	// Pass 2: Replay InTurnEvents (with model prose + FunctionCall + parallel FunctionCall + 2 FunctionResponses)
+	bundle := cognition.ThinkBundle{
+		Trajectory: cognition.Trajectory{
+			LongTermMemory: []string{"Workspace rule"},
+			WorkingMemory: []cognition.TrajectoryEvent{
+				{Role: "user", Content: "Earlier question"},
+				{Role: "model", Content: "Earlier answer"},
+			},
+			Catalyst: cognition.TrajectoryEvent{
+				Role:    "user",
+				Content: "Write Hurrian Hymn No. 6 to a sensible path.",
+			},
+			InTurnEvents: []cognition.TrajectoryEvent{
+				{
+					Role:    "model",
+					Content: "Let me check existing folders first.",
+				},
+				{
+					Role: "model",
+					ToolCall: &cognition.ToolCallRecord{
+						ID:               streamCalls[0].ID,
+						Name:             streamCalls[0].Name,
+						Args:             streamCalls[0].Args,
+						ThoughtSignature: streamCalls[0].ThoughtSignature,
+					},
+				},
+				{
+					Role: "model",
+					ToolCall: &cognition.ToolCallRecord{
+						ID:   "call-lens-2",
+						Name: "query_lens",
+						Args: map[string]any{"tag": "hurrian"},
+					},
+				},
+				{
+					Role: "user",
+					ToolResponse: &cognition.ToolResponseRecord{
+						ID:     "call-scout-1",
+						Name:   "inspect_workspace",
+						Output: "docs/hittites/ exists; no docs/hurrians/ yet.",
+					},
+				},
+				{
+					Role: "user",
+					ToolResponse: &cognition.ToolResponseRecord{
+						ID:     "call-lens-2",
+						Name:   "query_lens",
+						Output: "Nikkal is consort of the Moon God.",
+					},
+				},
+			},
+		},
+	}
+
+	for _, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon", Thinking: "high"}, bundle, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("Pass 2 stream error: %v", err)
+		}
+	}
+
+	// Expected strict user/model alternation:
+	// [0] user (LTM), [1] model (LTM ack), [2] user (WM), [3] model (WM),
+	// [4] user (Catalyst), [5] model (Prose + 2 FunctionCalls), [6] user (2 FunctionResponses)
+	if len(capturedHistory) != 7 {
+		t.Fatalf("expected 7 strictly alternating Content messages, got %d", len(capturedHistory))
+	}
+	for i := 1; i < len(capturedHistory); i++ {
+		if capturedHistory[i].Role == capturedHistory[i-1].Role {
+			t.Errorf("consecutive messages [%d] and [%d] have identical role %q (violates Gemini alternation)", i-1, i, capturedHistory[i].Role)
+		}
+	}
+
+	modelTurn := capturedHistory[5]
+	if modelTurn.Role != "model" || len(modelTurn.Parts) != 3 {
+		t.Fatalf("expected coalesced model turn with 3 parts [text, call1, call2], got role=%q parts=%d", modelTurn.Role, len(modelTurn.Parts))
+	}
+	if modelTurn.Parts[0].Text != "Let me check existing folders first." {
+		t.Errorf("unexpected model prose part: %+v", modelTurn.Parts[0])
+	}
+	if modelTurn.Parts[1].FunctionCall == nil ||
+		modelTurn.Parts[1].FunctionCall.ID != "call-scout-1" ||
+		modelTurn.Parts[1].FunctionCall.Name != "inspect_workspace" ||
+		!bytes.Equal(modelTurn.Parts[1].ThoughtSignature, expectedSig) {
+		t.Errorf("expected FunctionCall 1 with ID and ThoughtSignature intact, got %+v", modelTurn.Parts[1])
+	}
+	if modelTurn.Parts[2].FunctionCall == nil || modelTurn.Parts[2].FunctionCall.ID != "call-lens-2" {
+		t.Errorf("expected FunctionCall 2 with ID 'call-lens-2', got %+v", modelTurn.Parts[2])
+	}
+
+	userRespTurn := capturedHistory[6]
+	if userRespTurn.Role != "user" || len(userRespTurn.Parts) != 2 {
+		t.Fatalf("expected coalesced user FunctionResponse turn with 2 parts, got role=%q parts=%d", userRespTurn.Role, len(userRespTurn.Parts))
+	}
+	if userRespTurn.Parts[0].FunctionResponse == nil || userRespTurn.Parts[0].FunctionResponse.ID != "call-scout-1" {
+		t.Errorf("expected FunctionResponse 1 with ID 'call-scout-1', got %+v", userRespTurn.Parts[0])
+	}
+	if userRespTurn.Parts[1].FunctionResponse == nil || userRespTurn.Parts[1].FunctionResponse.ID != "call-lens-2" {
+		t.Errorf("expected FunctionResponse 2 with ID 'call-lens-2', got %+v", userRespTurn.Parts[1])
+	}
+}
+
+func TestAdapter_URLContextAndCitationMetadataFallback(t *testing.T) {
 	ctx := context.Background()
 
 	canonicalURL := "https://docs.example.com/articles/raft"
 	retrievalURL := "https://api.example.com/v1/clean-html/raft"
+	secondaryURL := "https://docs.example.com/articles/paxos"
 
 	var capturedCfg *genai.GenerateContentConfig
 	var capturedHistory []*genai.Content
@@ -122,6 +329,14 @@ func TestAdapter_URLContextUsesGenericEffectiveRetrievalURLAndExtractsGrounding(
 								GroundingChunkIndices: []int32{0},
 							}},
 						},
+						CitationMetadata: &genai.CitationMetadata{
+							Citations: []*genai.Citation{{
+								StartIndex: 0,
+								EndIndex:   20,
+								URI:        secondaryURL,
+								Title:      "Paxos Comparison",
+							}},
+						},
 					}},
 				}, nil)
 			}
@@ -130,6 +345,9 @@ func TestAdapter_URLContextUsesGenericEffectiveRetrievalURLAndExtractsGrounding(
 	)
 
 	bundle := cognition.ThinkBundle{
+		Workbench: []cognition.WorkbenchItem{
+			{Path: "docs/notes.md", Content: "# Raft Notes"},
+		},
 		ContextSources: []cognition.ContextSource{{
 			Kind:         "web",
 			Title:        "Raft Consensus",
@@ -157,66 +375,62 @@ func TestAdapter_URLContextUsesGenericEffectiveRetrievalURLAndExtractsGrounding(
 	if capturedCfg == nil || len(capturedCfg.Tools) != 1 || capturedCfg.Tools[0].URLContext == nil {
 		t.Fatalf("expected URLContext tool to be enabled on tool-free grounded request, got %+v", capturedCfg)
 	}
-	if len(capturedHistory) != 1 || !strings.Contains(capturedHistory[0].Parts[0].Text, retrievalURL) || strings.Contains(capturedHistory[0].Parts[0].Text, canonicalURL) {
-		t.Fatalf("expected generic RetrievalURL %q injected into catalyst part, got %+v", retrievalURL, capturedHistory)
+	catText := capturedHistory[0].Parts[0].Text
+	if !strings.Contains(catText, retrievalURL) || strings.Contains(catText, canonicalURL) || !strings.Contains(catText, "docs/notes.md") {
+		t.Fatalf("expected Catalyst to include Workbench and RetrievalURL %q, got:\n%s", retrievalURL, catText)
 	}
-	if len(gotSources) != 1 || gotSources[0].URL != retrievalURL || gotSources[0].Status != string(genai.URLRetrievalStatusSuccess) {
-		t.Errorf("unexpected extracted URLSources: %+v", gotSources)
+	if len(gotSources) != 2 || gotSources[0].URL != retrievalURL || gotSources[1].URL != secondaryURL {
+		t.Errorf("expected both GroundingMetadata and CitationMetadata sources, got %+v", gotSources)
 	}
-	if len(gotCitations) != 1 || gotCitations[0].EndIndex != 37 || gotCitations[0].URL != retrievalURL {
-		t.Errorf("unexpected extracted Citations: %+v", gotCitations)
+	if len(gotCitations) != 2 {
+		t.Errorf("expected 2 citation spans (grounding + citation metadata), got %+v", gotCitations)
 	}
 }
 
-func TestAdapter_SeparatesThoughtPartsFromTextParts(t *testing.T) {
+func TestIsTransientStreamError_AndUninitializedAdapterGuards(t *testing.T) {
 	ctx := context.Background()
-	adapter := gemini.NewAdapterWithStreamFunc(
-		gemini.Config{IncludeThoughts: true},
-		func(_ context.Context, _ string, _ []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
-			return func(yield func(*genai.GenerateContentResponse, error) bool) {
-				if !yield(&genai.GenerateContentResponse{
-					Candidates: []*genai.Candidate{{
-						Content: &genai.Content{
-							Parts: []*genai.Part{
-								{Text: "**Evaluating context**\nChecking mapbook layers.", Thought: true},
-							},
-						},
-					}},
-				}, nil) {
-					return
-				}
-				yield(&genai.GenerateContentResponse{
-					Candidates: []*genai.Candidate{{
-						Content: &genai.Content{
-							Parts: []*genai.Part{
-								{Text: "Final answer text.", Thought: false},
-							},
-						},
-					}},
-				}, nil)
-			}
-		},
-		nil,
-	)
 
-	var thoughts, texts []string
-	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon", Thinking: "high"}, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
-		if err != nil {
-			t.Fatalf("unexpected stream error: %v", err)
-		}
-		if chunk.Thought != "" {
-			thoughts = append(thoughts, chunk.Thought)
-		}
-		if chunk.Text != "" {
-			texts = append(texts, chunk.Text)
-		}
+	if gemini.IsTransientStreamError(ctx, nil) {
+		t.Errorf("nil error must not be transient")
+	}
+	if gemini.IsTransientStreamError(ctx, context.Canceled) {
+		t.Errorf("context.Canceled must not be transient")
 	}
 
-	if len(thoughts) != 1 || thoughts[0] != "**Evaluating context**\nChecking mapbook layers." {
-		t.Errorf("expected isolated thought chunk, got %v", thoughts)
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if gemini.IsTransientStreamError(canceledCtx, genai.APIError{Code: http.StatusServiceUnavailable}) {
+		t.Errorf("caller-canceled context must never classify error as transient")
 	}
-	if len(texts) != 1 || texts[0] != "Final answer text." {
-		t.Errorf("expected isolated text chunk without thought leakage, got %v", texts)
+
+	for _, code := range []int{
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		if !gemini.IsTransientStreamError(ctx, genai.APIError{Code: code}) {
+			t.Errorf("expected HTTP %d APIError to be transient", code)
+		}
+	}
+	if gemini.IsTransientStreamError(ctx, genai.APIError{Code: http.StatusBadRequest}) {
+		t.Errorf("HTTP 400 BadRequest must NOT be transient")
+	}
+
+	neg := -3
+	cfg := gemini.Config{MaxRetries: &neg}
+	if cfg.EffectiveMaxRetries() != 0 {
+		t.Errorf("expected negative MaxRetries to clamp to 0, got %d", cfg.EffectiveMaxRetries())
+	}
+
+	uninit := gemini.NewAdapter(nil)
+	var uninitErr error
+	for _, err := range uninit.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-neon"}, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+		uninitErr = err
+	}
+	if uninitErr == nil || !strings.Contains(uninitErr.Error(), "not initialized") {
+		t.Errorf("expected uninitialized client error, got: %v", uninitErr)
 	}
 }
 

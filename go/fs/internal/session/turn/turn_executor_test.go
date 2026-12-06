@@ -31,11 +31,16 @@ import (
 )
 
 type teTestModelClient struct {
-	responses      []llm.StreamChunk
-	callIndex      int
-	capturedSpec   thinkstate.ModelSpec
-	capturedModel  string
-	capturedBundle cognition.ThinkBundle
+	// responses streams all chunks in a single GenerateContentStream call (multi-chunk streaming tests).
+	responses []llm.StreamChunk
+	// turns streams one []llm.StreamChunk slice per GenerateContentStream call (multi-iteration tool-loop tests).
+	turns           [][]llm.StreamChunk
+	callIndex       int
+	turnIndex       int
+	capturedSpec    thinkstate.ModelSpec
+	capturedModel   string
+	capturedBundle  cognition.ThinkBundle
+	capturedHasInsp []bool
 }
 
 func (client *teTestModelClient) GenerateContentStream(
@@ -48,6 +53,24 @@ func (client *teTestModelClient) GenerateContentStream(
 	client.capturedSpec = model
 	client.capturedModel = model.Name
 	client.capturedBundle = bundle
+	_, hasInsp := registry.GetInspectWorkspace()
+	client.capturedHasInsp = append(client.capturedHasInsp, hasInsp)
+
+	if len(client.turns) > 0 {
+		idx := client.turnIndex
+		client.turnIndex++
+		return func(yield func(llm.StreamChunk, error) bool) {
+			if idx >= len(client.turns) {
+				return
+			}
+			for _, chunk := range client.turns[idx] {
+				if !yield(chunk, nil) {
+					return
+				}
+			}
+		}
+	}
+
 	return func(yield func(llm.StreamChunk, error) bool) {
 		for client.callIndex < len(client.responses) {
 			resp := client.responses[client.callIndex]
@@ -209,6 +232,14 @@ func (c *teScriptedStreamClient) GenerateContentStream(
 	}
 }
 
+type teStubInspector struct {
+	reply string
+}
+
+func (s teStubInspector) InspectWorkspace(context.Context, *thinkgraph.ChatAddress, string, string, []string, telemetry.Emitter) (string, error) {
+	return s.reply, nil
+}
+
 func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t *testing.T) {
 	ctx := context.Background()
 	_, wsService, _ := setupExecutorTest(t, "intake", "test-liveness")
@@ -224,7 +255,6 @@ func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t 
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	// 1. Active thinking resets 1s IdleSeconds timer across 1.35s, then stalls after prose -> partial prose saved with stream_error!
 	scripted := &teScriptedStreamClient{
 		fn: func(streamCtx context.Context, yield func(llm.StreamChunk, error) bool) {
 			for i := 0; i < 3; i++ {
@@ -270,7 +300,6 @@ func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t 
 		t.Errorf("unexpected persisted partial node on timeout: %+v", nodes[0])
 	}
 
-	// 2. User Stop (context.Canceled) mid-stream ALSO saves partial prose with stream_error="Stopped by user before completion."
 	cancelCtx, cancelTurn := context.WithCancel(ctx)
 	cancelClient := &teScriptedStreamClient{
 		fn: func(streamCtx context.Context, yield func(llm.StreamChunk, error) bool) {
@@ -549,7 +578,7 @@ func TestTurnExecutor_Execute_RoutesToToolWithoutOrphanShellNode(t *testing.T) {
 	}
 }
 
-func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) {
+func TestTurnExecutor_Execute_InTurnToolFeedbackAndFinalPassStripsReadOnlyScoutTools(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -563,27 +592,44 @@ func TestTurnExecutor_Execute_UnknownToolFeedbackAndMaxIterations(t *testing.T) 
 		},
 	}
 
-	client.responses = []llm.StreamChunk{
-		{ToolCalls: []llm.ToolCall{{Name: "hallucinated_tool"}}},
-		{Text: "Recovered after tool error"},
+	sigBytes := []byte("sig-1")
+	client.turns = [][]llm.StreamChunk{
+		{{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "inspect_workspace", Args: map[string]any{"question": "Q1"}, ThoughtSignature: sigBytes}}}},
+		{{ToolCalls: []llm.ToolCall{{ID: "c2", Name: "inspect_workspace", Args: map[string]any{"question": "Q2"}, ThoughtSignature: sigBytes}}}},
+		{{ToolCalls: []llm.ToolCall{{ID: "c3", Name: "inspect_workspace", Args: map[string]any{"question": "Q3"}, ThoughtSignature: sigBytes}}}},
+		{{ToolCalls: []llm.ToolCall{{ID: "c4", Name: "inspect_workspace", Args: map[string]any{"question": "Q4"}, ThoughtSignature: sigBytes}}}},
+		{{Text: "Synthesized answer on final pass"}},
 	}
 
+	reg := tools.NewRegistry()
+	reg.Register(tools.NewInspectWorkspaceTool(teStubInspector{reply: "Scout findings"}, []string{"concept"}))
+	reg.Register(tools.NewProposeChangeTool())
+
 	ui := &teTestUI{}
-	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, nil)
+	signal, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "test-manager"}, false, &teTestThinkSpace{}, cognition.ThinkBundle{}, reg, ui, ui, nil)
 	if err != nil {
-		t.Fatalf("expected recovery after unknown tool feedback, got error: %v", err)
+		t.Fatalf("expected clean final synthesis pass rather than iteration crash, got error: %v", err)
 	}
 	if _, ok := signal.(*signals.SignalTerminal); !ok {
 		t.Errorf("expected SignalTerminal, got %T", signal)
 	}
-	foundToolFeedback := false
-	for _, ev := range client.capturedBundle.Trajectory.WorkingMemory {
-		if strings.Contains(ev.Content, "hallucinated_tool") && strings.Contains(ev.Content, "not available") {
-			foundToolFeedback = true
-		}
+
+	if len(client.capturedHasInsp) != 5 || !client.capturedHasInsp[0] || !client.capturedHasInsp[3] || client.capturedHasInsp[4] {
+		t.Errorf("expected inspect_workspace stripped on final iteration, got %v", client.capturedHasInsp)
 	}
-	if !foundToolFeedback {
-		t.Errorf("expected system error feedback for unknown tool in WorkingMemory")
+
+	if len(client.capturedBundle.Trajectory.WorkingMemory) != 0 {
+		t.Errorf("expected pre-catalyst WorkingMemory to stay clean, got %+v", client.capturedBundle.Trajectory.WorkingMemory)
+	}
+	inTurn := client.capturedBundle.Trajectory.InTurnEvents
+	if len(inTurn) != 8 {
+		t.Fatalf("expected 8 chronological InTurnEvents (4 tool calls + 4 tool responses), got %d", len(inTurn))
+	}
+	if inTurn[0].ToolCall == nil || inTurn[0].ToolCall.ID != "c1" || string(inTurn[0].ToolCall.ThoughtSignature) != "sig-1" {
+		t.Errorf("expected structured ToolCall with ID and ThoughtSignature, got %+v", inTurn[0])
+	}
+	if inTurn[1].ToolResponse == nil || inTurn[1].ToolResponse.ID != "c1" {
+		t.Errorf("expected structured ToolResponse with matching ID 'c1', got %+v", inTurn[1])
 	}
 }
 

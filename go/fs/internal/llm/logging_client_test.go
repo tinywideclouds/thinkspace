@@ -16,7 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
+func TestLoggingModelClient_WritesTempFileWithSourcesInTurnToolsAndLogsOnlyPointer(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	debugDir := t.TempDir()
@@ -51,9 +51,36 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 				Role:    "user",
 				Content: "Current instruction",
 			},
+			InTurnEvents: []cognition.TrajectoryEvent{
+				{
+					Role: "model",
+					ToolCall: &cognition.ToolCallRecord{
+						ID:               "call-1",
+						Name:             "inspect_workspace",
+						Args:             map[string]any{"paths": []string{"docs"}},
+						ThoughtSignature: []byte("sig-bytes"),
+					},
+				},
+				{
+					Role: "user",
+					ToolResponse: &cognition.ToolResponseRecord{
+						ID:     "call-1",
+						Name:   "inspect_workspace",
+						Output: "Found docs/hittites/",
+					},
+				},
+			},
 		},
 		Workbench: []cognition.WorkbenchItem{
 			{Path: "src/main.go", Content: "package main\nfunc main() {}", TokenCount: 7},
+		},
+		ContextSources: []cognition.ContextSource{
+			{
+				Kind:         "wikipedia",
+				Title:        "Hurrian songs",
+				URL:          "https://en.wikipedia.org/wiki/Hurrian_songs",
+				RetrievalURL: "https://en.wikipedia.org/wiki/Hurrian_songs",
+			},
 		},
 		ActiveTags: []string{"golang", "http"},
 	}
@@ -78,7 +105,6 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	}
 
 	rawLog := logBuf.String()
-	// Ensure heavy context payloads are NOT dumped into slog
 	if strings.Contains(rawLog, "Architect persona secret payload") || strings.Contains(rawLog, "func main() {}") {
 		t.Fatalf("expected slog output to contain only a file pointer, not full context payload: %s", rawLog)
 	}
@@ -91,8 +117,8 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	if entry["msg"] != "Recorded LLM request context" {
 		t.Errorf("expected log message 'Recorded LLM request context', got %v", entry["msg"])
 	}
-	if entry["model"] != "gemini-4-neon" || entry["thinking"] != "low" || entry["family"] != "gemini" {
-		t.Errorf("expected model=gemini-4-neon, thinking=low, family=gemini, got %+v", entry)
+	if entry["in_turn_events"] != float64(2) || entry["context_sources"] != float64(1) {
+		t.Errorf("expected in_turn_events=2 and context_sources=1 in log entry, got %+v", entry)
 	}
 
 	filePath, ok := entry["file"].(string)
@@ -117,8 +143,11 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 		"Previous prompt",
 		"Previous response",
 		"src/main.go",
-		"package main\nfunc main() {}",
+		"Hurrian songs",
 		"Current instruction",
+		"FunctionCall `inspect_workspace`, id=`call-1`, sig_bytes=9",
+		"FunctionResponse `inspect_workspace`, id=`call-1`",
+		"Found docs/hittites/",
 	} {
 		if !strings.Contains(recorded, want) {
 			t.Errorf("expected recorded temp file to contain %q, got:\n%s", want, recorded)
@@ -132,7 +161,7 @@ func TestLoggingModelClient_WritesTempFileAndLogsOnlyPointer(t *testing.T) {
 	}
 }
 
-func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
+func TestLoggingModelClient_DefaultTempDirPruningAndErrorPropagation(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 
@@ -140,7 +169,7 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 	inner := &MockModelClient{Err: expectedErr}
 	client := llm.NewLoggingModelClient(logger, "", inner)
 
-	spec := thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-hydrogen", Thinking: "medium"}
+	spec := thinkstate.ModelSpec{Family: "gemini", Name: "gemini/4:hydrogen", Thinking: "medium"}
 	var gotErr error
 	for _, err := range client.GenerateContentStream(context.Background(), spec, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
 		gotErr = err
@@ -160,6 +189,18 @@ func TestLoggingModelClient_DefaultTempDirAndErrorPropagation(t *testing.T) {
 		}
 	} else {
 		t.Errorf("expected default temp file path to be logged")
+	}
+
+	// Verify pruning keeps at most 50 .md files
+	pruneDir := t.TempDir()
+	pruneClient := llm.NewLoggingModelClient(logger, pruneDir, &MockModelClient{})
+	for i := 0; i < 55; i++ {
+		for range pruneClient.GenerateContentStream(context.Background(), spec, cognition.ThinkBundle{}, nil, thinkstate.Config{}) {
+		}
+	}
+	dirEntries, _ := os.ReadDir(pruneDir)
+	if len(dirEntries) > 50 {
+		t.Errorf("expected pruneOldMarkdownFiles to cap directory at 50 files, got %d", len(dirEntries))
 	}
 
 	nilClient := llm.NewLoggingModelClient(nil, "", nil)

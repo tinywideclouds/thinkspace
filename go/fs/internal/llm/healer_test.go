@@ -81,10 +81,37 @@ func TestCompositeHealer_ModelAgnosticAndBackslashSpace(t *testing.T) {
 	}
 }
 
+func TestCompositeHealer_PreservesInnerTripleBackticksAndStringBraces(t *testing.T) {
+	healer := llm.DefaultJSONHealer()
+
+	// Outer ```json fence + inner ```go fence inside JSON string + unbalanced '{' inside string + trailing {note}
+	raw := "Here is the patch:\n```json\n" +
+		`{"thought":"Update README","patches":[{"file":"docs/guide.md","action":"full_replace","code":"# Guide\n` + "```go\\nfunc demo() {\\n```" + `\nliteral brace: {"}]}` +
+		"\n```\nHope that helps {let me know}!"
+
+	healed, modified := healer.Heal(raw)
+	if !modified {
+		t.Fatalf("expected healer to strip outer fences and trailing prose")
+	}
+
+	var parsed struct {
+		Thought string `json:"thought"`
+		Patches []struct {
+			File string `json:"file"`
+			Code string `json:"code"`
+		} `json:"patches"`
+	}
+	if err := json.Unmarshal([]byte(healed), &parsed); err != nil {
+		t.Fatalf("expected healed JSON with inner backticks and unbalanced string braces to unmarshal cleanly, got: %v\nhealed:\n%s", err, healed)
+	}
+	if len(parsed.Patches) != 1 || !strings.Contains(parsed.Patches[0].Code, "```go") || !strings.Contains(parsed.Patches[0].Code, "literal brace: {") {
+		t.Errorf("inner code string was corrupted during healing: %+v", parsed.Patches)
+	}
+}
+
 func TestGoEscapeSanitizer_PreservesValidEscapedBackslashes(t *testing.T) {
 	sanitizer := &llm.GoEscapeSanitizer{}
 
-	// Valid JSON containing an escaped backslash followed by ')' (represents literal `\)` in Go regex)
 	validJSON := `{"pattern":"\\)","unicode":"\u0041","newline":"\n"}`
 	healed, modified := sanitizer.Heal(validJSON)
 	if modified {

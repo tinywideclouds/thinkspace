@@ -39,9 +39,14 @@ type StreamChunk struct {
 	Citations  []CitationSpan
 }
 
+// ToolCall represents a structured tool invocation emitted by the model.
+// ID and ThoughtSignature preserve provider-level call correlation and reasoning signatures
+// required when replaying multi-step in-turn tool exchanges back to the model.
 type ToolCall struct {
-	Name string
-	Args map[string]any
+	ID               string
+	Name             string
+	Args             map[string]any
+	ThoughtSignature []byte
 }
 
 type ModelClient interface {

@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -123,7 +124,32 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		}
 	}
 
-	fmt.Fprintf(&b, "## 7. Catalyst (`%s`)\n\n```text\n%s\n```\n", bundle.Trajectory.Catalyst.Role, bundle.Trajectory.Catalyst.Content)
+	if len(bundle.ContextSources) > 0 {
+		fmt.Fprintf(&b, "## 7. Attached Context Sources (%d)\n\n", len(bundle.ContextSources))
+		for _, src := range bundle.ContextSources {
+			fmt.Fprintf(&b, "- **%s** (`%s`): %s (retrieval: %s)\n", src.Title, src.Kind, src.URL, src.RetrievalURL)
+		}
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "## 8. Catalyst (`%s`)\n\n```text\n%s\n```\n", bundle.Trajectory.Catalyst.Role, bundle.Trajectory.Catalyst.Content)
+
+	if len(bundle.Trajectory.InTurnEvents) > 0 {
+		fmt.Fprintf(&b, "\n## 9. In-Turn Tool Exchanges (%d events)\n\n", len(bundle.Trajectory.InTurnEvents))
+		for i, ev := range bundle.Trajectory.InTurnEvents {
+			if ev.ToolCall != nil {
+				rawArgs, _ := json.Marshal(ev.ToolCall.Args)
+				fmt.Fprintf(&b, "### In-Turn %d (`model` FunctionCall `%s`, id=`%s`, sig_bytes=%d)\n\n```json\n%s\n```\n\n",
+					i+1, ev.ToolCall.Name, ev.ToolCall.ID, len(ev.ToolCall.ThoughtSignature), string(rawArgs))
+			} else if ev.ToolResponse != nil {
+				fmt.Fprintf(&b, "### In-Turn %d (`user` FunctionResponse `%s`, id=`%s`)\n\n```text\n%s\n```\n\n",
+					i+1, ev.ToolResponse.Name, ev.ToolResponse.ID, ev.ToolResponse.Output)
+			} else {
+				fmt.Fprintf(&b, "### In-Turn %d (`%s`)\n\n```text\n%s\n```\n\n", i+1, ev.Role, ev.Content)
+			}
+		}
+	}
+
 	return b.String()
 }
 
@@ -133,15 +159,14 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 		return fmt.Errorf("reading directory for pruning: %w", err)
 	}
 
-	if len(entries) <= maxKeep {
-		return nil
-	}
-
 	var files []string
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
 			files = append(files, entry.Name())
 		}
+	}
+	if len(files) <= maxKeep {
+		return nil
 	}
 	sort.Strings(files)
 
@@ -177,7 +202,6 @@ func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, spec thin
 		return "", fmt.Errorf("closing llm debug temp file: %w", closeErr)
 	}
 
-	// Clean up old temporary debug files to prevent bounded disk leak
 	_ = pruneOldMarkdownFiles(ctx, c.logger, c.debugDir, 50)
 
 	return tmpPath, nil
@@ -216,7 +240,9 @@ func (c *LoggingModelClient) GenerateContentStream(
 			"file", filePath,
 			"active_tags", bundle.ActiveTags,
 			"workbench_files", len(bundle.Workbench),
+			"context_sources", len(bundle.ContextSources),
 			"working_memory_events", len(bundle.Trajectory.WorkingMemory),
+			"in_turn_events", len(bundle.Trajectory.InTurnEvents),
 		)
 	}
 
