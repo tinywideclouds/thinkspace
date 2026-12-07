@@ -4,7 +4,7 @@ import {
   PreviewContext,
 } from '@org/llm-core-facade';
 import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
-import { DagEdge, DagNodeInput } from '@org/llm-ui-graph';
+import { DagEdge, DagNodeInput } from '@org/core-ui-graph';
 
 export const FLOW_NODE_WIDTH = 280;
 export const FLOW_NODE_HEIGHT = 116;

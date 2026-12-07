@@ -1,1 +1,1 @@
-
+export * from './lib/workbench-viewer/workbench-viewer.component';

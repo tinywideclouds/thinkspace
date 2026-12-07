@@ -39,11 +39,15 @@ import {
 import {
   ContextInspectionMode,
   ContextInspectorComponent,
+} from '@org/llm-ui-core';
+import {
   FileViewerComponent,
+} from '@org/core-ui';
+import {
   ReviewDecisionEvent,
   StrategySelectionEvent,
-} from '@org/llm-ui-core';
-import { computeBounds, resolveParentBaselineRef } from '@org/llm-ui-graph';
+} from '@org/llm-ui-chat';
+import { computeBounds, resolveParentBaselineRef } from '@org/core-ui-graph';
 import {
   GateActionPanelComponent,
   NodeInspectorComponent,

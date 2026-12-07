@@ -6,7 +6,8 @@ import {
   SpaceSettings,
   ThinkStateShortcut,
 } from '@org/llm-core-facade';
-import { DEFAULT_SPACE_SETTINGS, Space, ChatMeta } from '@org/llm-state-chat';
+import { DEFAULT_SPACE_SETTINGS, Space } from '@org/llm-state-chat';
+import { ChatMeta } from '@org/llm-core-facade';
 import rawMockGraph from './mock-graph.json';
 
 interface MockGraphScenariosShape {

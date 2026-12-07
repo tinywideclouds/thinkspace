@@ -48,6 +48,7 @@ export default [
               // Optionally exclude 'type:protos' here if you want to be extra safe,
               // but the type-based rules above usually supersede effectively if applied correctly.
             },
+            { sourceTag: 'scope:core', onlyDependOnLibsWithTags: ['scope:core', 'scope:shared'] },
             {
               sourceTag: 'scope:shared',
               onlyDependOnLibsWithTags: ['scope:shared'],

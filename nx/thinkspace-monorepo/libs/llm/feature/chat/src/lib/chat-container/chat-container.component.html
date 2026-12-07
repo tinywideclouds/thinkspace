@@ -1,111 +1,12 @@
 <div class="flex flex-col h-full w-full bg-white overflow-hidden font-sans relative">
-
-  <!-- Top Full-Width Header Area (Hidden in Full Focus Mode) -->
-  @if (!isFocusMode()) {
-    <header class="flex flex-col z-20 bg-white shadow-sm shrink-0 border-b border-gray-200">
-      <div class="p-4 flex justify-between items-center gap-4 flex-wrap">
-        <llm-chat-header
-          class="flex-1 min-w-[260px] mr-4"
-          [spaces]="workspaceState.spaces()"
-          [activeSpaceId]="workspaceState.activeSpaceId()"
-          [chats]="workspaceState.chats()"
-          [activeChatId]="workspaceState.activeChatId()"
-          (spaceSelected)="onSpaceSelected($event)"
-          (chatSelected)="onChatSelected($event)"
-          (newChatRequested)="onNewChatRequested()">
-        </llm-chat-header>
-
-        <div class="flex items-center gap-5 flex-wrap">
-
-          <!-- Tag Filter Mode Toggle -->
-          <div class="flex items-center gap-2 border-r border-gray-200 pr-5">
-            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Tag Mode</span>
-            <div class="flex bg-gray-100 p-0.5 rounded shadow-inner">
-              <button
-                type="button"
-                (click)="timelineFacade.uiSettings.tagFilterMode.set('visual')"
-                class="px-3 py-1 text-[10px] font-bold uppercase rounded transition-all cursor-pointer"
-                [ngClass]="timelineFacade.uiSettings.tagFilterMode() === 'visual' ? 'bg-white text-gray-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'">
-                Visual
-              </button>
-              <button
-                type="button"
-                (click)="timelineFacade.uiSettings.tagFilterMode.set('context')"
-                class="px-3 py-1 text-[10px] font-bold uppercase rounded transition-all cursor-pointer"
-                [ngClass]="timelineFacade.uiSettings.tagFilterMode() === 'context' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
-                title="Dispatch tag selections to the backend Context Engine">
-                Context
-              </button>
-            </div>
-          </div>
-
-          <!-- Timeline View Toggles -->
-          <div class="flex items-center gap-2 border-r border-gray-200 pr-5">
-            <div class="flex bg-gray-100 p-1 rounded-lg">
-              <button
-                type="button"
-                (click)="timelineFacade.viewMode.set('linear')"
-                class="px-4 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 cursor-pointer"
-                [ngClass]="timelineFacade.viewMode() === 'linear' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'">
-                Linear
-              </button>
-              <button
-                type="button"
-                (click)="timelineFacade.viewMode.set('cognitive')"
-                class="px-4 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 cursor-pointer"
-                [ngClass]="timelineFacade.viewMode() === 'cognitive' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'">
-                Graph
-              </button>
-            </div>
-          </div>
-
-          <!-- Space Workflow Settings Button -->
-          <button
-            type="button"
-            (click)="openSettings()"
-            class="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg border bg-white text-gray-600 border-gray-300 hover:bg-gray-50 transition-colors shadow-sm cursor-pointer"
-            title="Configure Guided Epic timer and workflow settings">
-            <span>⚙️ Settings</span>
-          </button>
-
-          <!-- Full Focus (Zen) Mode Button -->
-          <button
-            type="button"
-            (click)="toggleFocusMode()"
-            aria-label="Enter Full Focus mode"
-            title="Full Focus mode — hide all panels and chrome (Ctrl+\)"
-            class="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg border bg-white text-gray-600 border-gray-300 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 transition-colors shadow-sm cursor-pointer">
-            <span>🎯 Focus</span>
-          </button>
-
-          <!-- Global Edit Toggle -->
-          <button
-            type="button"
-            (click)="timelineFacade.toggleEditMode()"
-            class="flex items-center gap-2 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg border transition-colors shadow-sm cursor-pointer"
-            [ngClass]="timelineFacade.isEditMode() ? 'bg-blue-600 text-white border-blue-700 hover:bg-blue-700' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'">
-            <span>{{ timelineFacade.isEditMode() ? 'Exit Edit' : 'Edit Timeline' }}</span>
-            <span class="text-[14px] leading-none">{{ timelineFacade.isEditMode() ? '×' : '✏️' }}</span>
-          </button>
-
-          <div class="text-[11px] font-bold uppercase tracking-wider" [class.text-green-600]="connection.connected()" [class.text-red-500]="!connection.connected()">
-            {{ connection.connected() ? '🟢' : '🔴' }}
-          </div>
-        </div>
-      </div>
-    </header>
-  }
-
-  <!-- Bottom Split Content Area -->
+  <!-- Main Split Content Area -->
   <div class="flex flex-1 overflow-hidden">
-
     <!-- Left/Main Column: Scoped HUD Row + Chat/Topology + Input Footer -->
     <main
       class="flex-1 flex flex-col min-w-0 relative"
       [class.border-r]="!isFocusMode() && isRightPanelOpen()"
       [class.border-gray-200]="!isFocusMode() && isRightPanelOpen()">
 
-      <!-- Scoped Cognitive Focus HUD + Reclaimed Right-Panel Push Toggle -->
       @if (!isFocusMode()) {
         <div class="flex items-stretch bg-white border-b border-gray-200 shrink-0 z-20">
           <llm-focus-hud
@@ -135,7 +36,10 @@
 
       <div class="flex-1 overflow-hidden bg-gray-50 relative">
         @if (timelineFacade.viewMode() === 'linear' || isFocusMode()) {
-          <llm-linear-feed class="block h-full w-full"></llm-linear-feed>
+          <llm-linear-feed
+            class="block h-full w-full"
+            [suppressBuiltinToc]="suppressBuiltinToc()">
+          </llm-linear-feed>
         } @else {
           <div class="w-full h-full">
             <llm-cognitive-graph></llm-cognitive-graph>
@@ -143,7 +47,6 @@
         }
       </div>
 
-      <!-- Input Footer (Full Width So Outer Grid Margins Hold Side Buttons Outside the Reading Measure) -->
       <div
         class="bg-white shrink-0 z-20 transition-all"
         [style.--llm-font-scale]="fontScaleRatio()"
@@ -166,13 +69,15 @@
       </div>
     </main>
 
-    <!-- Right Push Panel: Workbench & Flow Tracker (Full Height Below Top Header) -->
     @if (!isFocusMode() && isRightPanelOpen()) {
       <aside
         aria-label="Workbench and Manager Logs"
         class="w-80 h-full flex flex-col shrink-0 bg-white z-30 relative shadow-[-4px_0_15px_rgba(0,0,0,0.03)]">
         <div class="h-1/2 min-h-[280px] border-b border-gray-200">
-          <llm-desk [items]="cognitive.activeWorkbench()"></llm-desk>
+          <llm-desk
+            [items]="cognitive.activeWorkbench()"
+            (fileSelected)="onDeskFileSelected($event)">
+          </llm-desk>
         </div>
 
         <div class="flex-1 overflow-hidden bg-gray-50">
@@ -186,21 +91,9 @@
         </div>
       </aside>
     }
-
   </div>
 
-  <!-- Space Workflow Settings Modal -->
-  @if (isSettingsOpen()) {
-    <llm-space-settings-modal
-      [spaceName]="workspaceState.activeSpaceId() || ''"
-      [settings]="workspaceState.spaceSettings()"
-      [supportsChallenge]="workspaceState.supportsChallenge()"
-      (saved)="onSettingsSaved($event)"
-      (closed)="isSettingsOpen.set(false)">
-    </llm-space-settings-modal>
-  }
-
-  <!-- Pre-flight JIT Context Review Modal Gate (Top-Level Chat / Manager Turns ONLY; Worker reviews live on FlowCard + FlowGraph!) -->
+  <!-- Pre-flight JIT Context Review Modal Gate (Top-Level Chat / Manager Turns ONLY) -->
   @if (cognitive.pendingContextReview(); as contextReview) {
     @if (contextReview.stage !== ContextStage.WORKER) {
       <div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
@@ -230,7 +123,7 @@
     </div>
   }
 
-  <!-- Modals -->
+  <!-- Flow Details Slide-Out -->
   @if (flow.inspectedFlow(); as flowItem) {
     @if (!flow.inspectedGraphId()) {
       <llm-flow-inspector
@@ -245,7 +138,6 @@
     @let epicPlan = inspectedEpicPlan();
     @let editingBlueprint = isEditingEpicBlueprint();
     <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl transition-opacity">
-      <!-- Overlay Header -->
       <header class="h-14 border-b border-gray-200 flex items-center px-4 bg-gray-50 shrink-0 justify-between shadow-sm z-20">
         <div class="flex items-center gap-3">
           <button
@@ -310,7 +202,6 @@
         }
       </header>
 
-      <!-- The Graph Viewport -->
       <div class="flex-grow overflow-hidden relative bg-gray-100 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
         @if (epicPlan && (editingBlueprint || dagOverlayTab() === 'epic_plan')) {
           <llm-epic-graph-manager

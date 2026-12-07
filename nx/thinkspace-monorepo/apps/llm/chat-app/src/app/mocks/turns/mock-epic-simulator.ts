@@ -10,7 +10,7 @@ import {
 } from '@org/llm-core-protos';
 import { FanInMode } from '@org/llm-core-facade';
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
-import { scheduleKahnWaves } from '@org/llm-ui-graph';
+import { scheduleKahnWaves } from '@org/core-ui-graph';
 
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
 

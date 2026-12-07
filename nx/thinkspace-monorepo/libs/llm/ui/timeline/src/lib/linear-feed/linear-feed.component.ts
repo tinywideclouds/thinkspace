@@ -36,7 +36,7 @@ import {
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,
   ChatPhaseGatePromptComponent,
-} from '@org/llm-ui-core';
+} from '@org/llm-ui-chat';
 
 type DivElementRef = ElementRef<HTMLDivElement>;
 

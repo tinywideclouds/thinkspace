@@ -39,7 +39,7 @@ describe('ModelMessageBlockComponent', () => {
 
   it('should render markdown content inside a font-scalable container', () => {
     const compiled = fixture.nativeElement as HTMLElement;
-    const markdownEl = compiled.querySelector('llm-markdown') as HTMLElement;
+    const markdownEl = compiled.querySelector('ui-markdown') as HTMLElement;
 
     expect(markdownEl).toBeTruthy();
     expect(markdownEl.textContent).toContain('Hello Markdown');
@@ -52,7 +52,7 @@ describe('ModelMessageBlockComponent', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Thinking...');
-    expect(compiled.querySelector('llm-markdown')).toBeNull();
+    expect(compiled.querySelector('ui-markdown')).toBeNull();
   });
 
   it('should emit tagHover and tagClick events when tags are interacted with', () => {

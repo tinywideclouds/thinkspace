@@ -9,18 +9,13 @@ import {
   LLMFallbackPolicy,
   SpaceSettings,
   ThinkStateShortcut,
+  ChatMeta,
 } from '@org/llm-core-facade';
 
 export interface Space {
   id: string;
   name: string;
   isConfigured: boolean;
-}
-
-export interface ChatMeta {
-  id: string;
-  name: string;
-  createdAt: string;
 }
 
 interface ReviewPolicySettingsDTO {

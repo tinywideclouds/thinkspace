@@ -9,8 +9,8 @@ import { FlowAgentState } from '@org/llm-state-chat';
 import {
   ChatPhaseGatePromptComponent,
   PhaseGateDecisionEvent,
-} from '@org/llm-ui-core';
-import { WaveLaneColumn } from '@org/llm-ui-graph';
+} from '@org/llm-ui-chat';
+import { WaveLaneColumn } from '@org/core-ui-graph';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 
 export interface ActivePackageActivity {

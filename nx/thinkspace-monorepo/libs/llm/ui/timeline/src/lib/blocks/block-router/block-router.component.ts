@@ -13,7 +13,7 @@ import { UserMessageBlockComponent } from '../user-message-block.component';
 import { ModelMessageBlockComponent } from '../model-message-block/model-message-block.component';
 import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
-import { ChatFlowCardComponent } from '@org/llm-ui-core';
+import { ChatFlowCardComponent } from '@org/llm-ui-chat';
 
 @Component({
   selector: 'llm-block-router',

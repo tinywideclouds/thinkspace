@@ -2,9 +2,9 @@
   "name": "llm-feature-chat",
   "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "libs/llm/feature/chat/src",
-  "prefix": "lib",
+  "prefix": "feature",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:feature"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

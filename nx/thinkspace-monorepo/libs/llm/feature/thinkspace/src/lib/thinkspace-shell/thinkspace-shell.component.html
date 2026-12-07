@@ -1,6 +1,6 @@
 <div
   class="flex flex-col h-full w-full bg-white overflow-hidden font-sans relative"
-  [style.--llm-font-scale]="(timeline.fontScale?.() ?? 100) / 100">
+  [style.--llm-font-scale]="timeline.fontScale() / 100">
 
   <!-- Slim 44px Unified Top Action Bar (Hidden in Chat Full Focus Mode) -->
   @if (!isFocusMode()) {
@@ -135,7 +135,7 @@
   <div class="flex-1 min-h-0 overflow-hidden relative">
     @if (activeSurface() === 'chat') {
       @if (!isFocusMode()) {
-        <llm-left-drawer
+        <ui-left-drawer
           [activeTabId]="activeDrawerPanel()"
           [edgeTabs]="leftDrawerTabs()"
           ariaLabel="Chat Navigation Drawer"
@@ -166,14 +166,13 @@
               (loadPreviousDigests)="connection.loadPreviousDigests()">
             </llm-digest-toc-drawer>
           }
-        </llm-left-drawer>
+        </ui-left-drawer>
       }
 
-      <llm-chat-container
-        [showHeader]="false"
+      <feature-chat
         [suppressBuiltinToc]="true"
         (workbenchFileRequested)="openFileInWorkbench($event)">
-      </llm-chat-container>
+      </feature-chat>
     } @else {
       <feature-workbench
         [initialFilePath]="deepLinkedFilePath()"
@@ -182,6 +181,7 @@
     }
   </div>
 
+  <!-- ThinkSpace Selector Overlay -->
   @if (isSpacePickerOpen()) {
     <div class="fixed inset-0 z-50 flex items-start justify-start pt-12 pl-3">
       <button
@@ -237,6 +237,7 @@
     </div>
   }
 
+  <!-- Shared Space Workflow Settings Modal -->
   @if (isSettingsOpen()) {
     <llm-space-settings-modal
       [spaceName]="workspace.activeSpaceId() || ''"

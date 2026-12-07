@@ -24,3 +24,14 @@ npx nx g @nx/angular:library --name=llm-feature-workbench --directory=libs/llm/f
 
 npx nx g @nx/angular:library --name=core-ui --directory=libs/core/ui
 
+
+npx nx g @nx/workspace:move --project=llm-ui-graph --destination=libs/core/ui-graph
+
+npx nx g @nx/angular:library libs/core/ui --directory=libs/core/ui --name=core-ui --importPath=@org/core-ui --prefix=ui  --tags="scope:core,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+npx nx g @nx/angular:library --directory=libs/llm/ui/chat --name=llm-ui-chat --importPath=@org/llm-ui-chat --prefix=llm  --tags="scope:llm,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/ui/flow --name=llm-ui-flow --importPath=@org/llm-ui-flow --prefix=llm  --tags="scope:llm,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/ui/thinkspace --name=llm-ui-thinkspace --importPath=@org/llm-ui-thinkspace --prefix=llm  --tags="scope:llm,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive

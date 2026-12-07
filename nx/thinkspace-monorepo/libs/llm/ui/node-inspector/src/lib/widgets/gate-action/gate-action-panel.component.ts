@@ -9,7 +9,7 @@ import {
   ReviewDecisionEvent,
   ReviewFileInspectEvent,
   StrategySelectionEvent,
-} from '@org/llm-ui-core';
+} from '@org/llm-ui-chat';
 import {
   FileInspectablePanel,
   NodeInspectorFileRequest,

@@ -212,7 +212,7 @@
           </button>
 
           <div class="relative z-10 w-full h-full max-w-5xl max-h-full">
-            <llm-file-viewer
+            <ui-file-viewer
               [path]="fileReq.path"
               [oldPath]="fileReq.oldPath"
               [status]="fileReq.status || 'modified'"
@@ -226,7 +226,7 @@
               [isLoading]="isLoadingOpenedFile()"
               [error]="openedFileError()"
               (closed)="closeFileViewer()">
-            </llm-file-viewer>
+            </ui-file-viewer>
           </div>
         </div>
       }

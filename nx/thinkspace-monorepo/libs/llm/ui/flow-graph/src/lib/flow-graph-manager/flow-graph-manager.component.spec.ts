@@ -225,7 +225,7 @@ describe('FlowGraphManagerComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelector('llm-file-viewer')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('ui-file-viewer')).toBeTruthy();
     expect(inspectFileSpy).toHaveBeenCalledWith('src/server.go', 'candidate/cand-1', 'main');
     expect(inspectFileSpy).toHaveBeenCalledWith('src/server.go', 'candidate/cand-1~1', 'main');
     expect(component.openedBaselineContent()).toContain('candidate/cand-1~1');

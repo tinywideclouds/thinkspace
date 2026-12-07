@@ -62,7 +62,7 @@ describe('ModelNodePanelComponent', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Full Response');
-    expect(el.querySelector('llm-markdown')).toBeTruthy();
+    expect(el.querySelector('ui-markdown')).toBeTruthy();
     expect(el.innerHTML).toContain('<strong>passed</strong>');
   });
 });

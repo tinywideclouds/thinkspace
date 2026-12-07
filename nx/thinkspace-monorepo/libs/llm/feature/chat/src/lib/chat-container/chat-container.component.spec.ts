@@ -29,11 +29,8 @@ import {
   SpaceSettings,
   ThinkStateShortcut,
 } from '@org/llm-core-facade';
-import {
-  ChatInputComponent,
-  ContextInspectorComponent,
-  SpaceSettingsModalComponent,
-} from '@org/llm-ui-core';
+import { ContextInspectorComponent } from '@org/llm-ui-core';
+import { ChatInputComponent } from '@org/llm-ui-chat-input';
 import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
@@ -43,7 +40,9 @@ import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 
 @Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
-class MockLinearFeedComponent {}
+class MockLinearFeedComponent {
+  suppressBuiltinToc = input<boolean>(false);
+}
 
 @Component({ selector: 'llm-cognitive-graph', standalone: true, template: '' })
 class MockCognitiveGraphComponent {}
@@ -59,7 +58,7 @@ class MockFocusHudComponent {
 @Component({ selector: 'llm-desk', standalone: true, template: '' })
 class MockDeskComponent {
   items = input<any>();
-  fileSelected = output<any>();
+  fileSelected = output<string>();
 }
 
 @Component({ selector: 'llm-flow-graph-manager', standalone: true, template: '' })
@@ -315,7 +314,7 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the shell component, pass commands to ChatInputComponent, and load space settings and shortcuts', () => {
+  it('creates the chat surface, passes commands to ChatInputComponent, and forwards Desk file clicks to workbenchFileRequested', () => {
     expect(component).toBeTruthy();
     expect(mockWorkspace.loadSpaceSettings).toHaveBeenCalledWith('space-1');
     expect(mockWorkspace.loadShortcuts).toHaveBeenCalledWith({
@@ -327,6 +326,11 @@ describe('ChatContainerComponent', () => {
     expect((inputDebug.componentInstance as ChatInputComponent).commands()).toEqual(
       mockWorkspace.commands()
     );
+
+    const fileSpy = vi.spyOn(component.workbenchFileRequested, 'emit');
+    const deskDebug = fixture.debugElement.query(By.directive(MockDeskComponent));
+    (deskDebug.componentInstance as MockDeskComponent).fileSelected.emit('docs/hymn.md');
+    expect(fileSpy).toHaveBeenCalledWith('docs/hymn.md');
   });
 
   it('queries WikipediaClientService on !w input, populates bangSuggestions, and forwards contextSources with retrievalUrl on submit', () => {
@@ -369,15 +373,13 @@ describe('ChatContainerComponent', () => {
     });
   });
 
-  it('toggles the full-height right Workbench & Logs push panel on and off', () => {
+  it('toggles the right Workbench & Logs push panel on and off', () => {
     expect(component.isRightPanelOpen()).toBe(true);
     expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
 
     const toggleBtn = fixture.nativeElement.querySelector(
       'button[aria-label="Toggle Workbench and Logs panel"]'
     ) as HTMLButtonElement;
-    expect(toggleBtn).toBeTruthy();
-
     toggleBtn.click();
     fixture.detectChanges();
 
@@ -391,40 +393,13 @@ describe('ChatContainerComponent', () => {
     expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
   });
 
-  it('toggles the right Workbench & Logs push panel from the reclaimed HUD bar button while keeping the top header full-width', () => {
-    expect(component.isRightPanelOpen()).toBe(true);
-    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
-
-    const toggleBtn = fixture.nativeElement.querySelector(
-      'button[aria-label="Toggle Workbench and Logs panel"]'
-    ) as HTMLButtonElement;
-    expect(toggleBtn).toBeTruthy();
-
-    toggleBtn.click();
-    fixture.detectChanges();
-
-    expect(component.isRightPanelOpen()).toBe(false);
-    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
-    expect(fixture.nativeElement.querySelector('header')).toBeTruthy();
-
-    toggleBtn.click();
-    fixture.detectChanges();
-
-    expect(component.isRightPanelOpen()).toBe(true);
-    expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeTruthy();
-  });
-
-  it('enters Full Focus mode via button or Ctrl+\\ and exits cleanly on Escape without stealing Escape from inputs', () => {
-    const focusBtn = fixture.nativeElement.querySelector(
-      'button[aria-label="Enter Full Focus mode"]'
-    ) as HTMLButtonElement;
-    expect(focusBtn).toBeTruthy();
-
-    focusBtn.click();
+  it('toggles Full Focus mode via Ctrl+\\ and exits cleanly on Escape without stealing Escape from inputs', () => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, bubbles: true })
+    );
     fixture.detectChanges();
 
     expect(component.isFocusMode()).toBe(true);
-    expect(fixture.nativeElement.querySelector('header')).toBeNull();
     expect(fixture.debugElement.query(By.directive(MockFocusHudComponent))).toBeNull();
     expect(fixture.debugElement.query(By.directive(MockDeskComponent))).toBeNull();
 
@@ -436,13 +411,6 @@ describe('ChatContainerComponent', () => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     fixture.detectChanges();
     expect(component.isFocusMode()).toBe(false);
-    expect(fixture.nativeElement.querySelector('header')).toBeTruthy();
-
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, bubbles: true })
-    );
-    fixture.detectChanges();
-    expect(component.isFocusMode()).toBe(true);
   });
 
   it('mounts ContextInspector modal ONLY on ContextStage.MANAGER and suppresses modal on ContextStage.WORKER', () => {
@@ -489,73 +457,7 @@ describe('ChatContainerComponent', () => {
     expect(mockConnection.submitContextApproval).toHaveBeenCalledWith(false);
   });
 
-  it('does NOT abruptly open an overlay when pendingPlanReview arrives until user clicks Edit Graph, and stays open on Approve', () => {
-    const samplePlan = {
-      goal: 'Guided Refactor',
-      invariants: 'Disjoint files',
-      packages: [
-        {
-          id: 'wp-1',
-          title: 'Core',
-          instruction: 'Add ModelSpec',
-          dependsOn: [],
-          targetFiles: ['a.go'],
-          agentCount: 1,
-          requireGate: true,
-          status: 'pending',
-          attempt: 0,
-        },
-      ],
-    };
-
-    mockCognitive.pendingPlanReview.set({
-      plan: samplePlan,
-      prompt: 'Review blueprint',
-    });
-    fixture.detectChanges();
-
-    expect(fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent))).toBeNull();
-
-    mockFlow.inspectedLiveFlowItem.set({
-      id: 'flow-ev-1',
-      type: 'flow_execution',
-      timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
-      tombstoned: false,
-      content: 'Epic ready for approval',
-      flowId: 'epic-0017-guided',
-      taskId: 'epic-0017',
-      task: 'Guided Refactor',
-      status: 'RUNNING',
-      error: '',
-      agents: [],
-      epicPlan: samplePlan,
-    });
-    mockFlow.inspectedGraphId.set('epic-0017-guided');
-    fixture.detectChanges();
-
-    const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
-    expect(epicDebug).toBeTruthy();
-    const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
-    expect(inst.editable()).toBe(true);
-
-    mockCognitive.pendingPlanReview.set(null);
-    inst.planDecided.emit({
-      approved: true,
-      tunedPlan: samplePlan,
-      reason: 'Ship it',
-    });
-    fixture.detectChanges();
-
-    expect(mockConnection.submitPlanReviewDecision).toHaveBeenCalledWith({
-      approved: true,
-      tunedPlan: samplePlan,
-      reason: 'Ship it',
-    });
-    expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
-    expect(inst.editable()).toBe(false);
-  });
-
-  it('surfaces Epic Final Resolution with canChallenge and routes decisions to selectStrategy even when pendingStrategy was cleared by pendingEpicFinalResolution', () => {
+  it('opens EpicGraphManager on inspectedGraphId, routes Final Resolution to selectStrategy, and supports drilling into child sub-flows', () => {
     const completedPlan = {
       goal: 'Harden Parser',
       invariants: 'No panics',
@@ -570,6 +472,7 @@ describe('ChatContainerComponent', () => {
           requireGate: false,
           status: 'completed',
           attempt: 1,
+          subFlowId: 'flow-sub-1',
         },
       ],
     };
@@ -585,23 +488,10 @@ describe('ChatContainerComponent', () => {
       task: 'Harden Parser',
       status: 'RUNNING',
       error: '',
-      agents: [
-        {
-          agentId: 'epic',
-          candidateId: 'epic-final',
-          targetRef: 'candidate/epic-final',
-          passed: true,
-          instruction: 'feat(epic): Harden Parser',
-          rawPayload: '',
-          verificationTrace: '',
-          stateDelta: '',
-          files: [],
-        },
-      ],
+      agents: [],
       epicPlan: completedPlan,
     });
     mockFlow.inspectedGraphId.set('epic-0017-guided');
-    mockCognitive.pendingStrategy.set(false);
     mockCognitive.pendingEpicFinalResolution.set({
       epicFlowId: 'epic-0017-guided',
       goal: 'Harden Parser',
@@ -615,97 +505,25 @@ describe('ChatContainerComponent', () => {
 
     const epicDebug = fixture.debugElement.query(By.directive(MockEpicGraphManagerComponent));
     const inst = epicDebug.componentInstance as MockEpicGraphManagerComponent;
-    expect(inst.pendingFinalResolution()?.canChallenge).toBe(true);
-
     inst.finalResolutionDecided.emit('adversarial_audit');
     expect(mockConnection.selectStrategy).toHaveBeenCalledWith({
       strategy: DelegationStrategy.CHALLENGE,
       autoAccept: false,
     });
-  });
 
-  it('supports drilling down from an Epic into a child competitive sub-flow and returning via breadcrumb', () => {
-    mockFlow.inspectedLiveFlowItem.set({
-      id: 'flow-ev-1',
-      type: 'flow_execution',
-      timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
-      tombstoned: false,
-      content: 'Running Wave 3',
-      flowId: 'epic-0017-guided',
-      taskId: 'epic-0017',
-      task: 'Refactor',
-      status: 'RUNNING',
-      error: '',
-      agents: [],
-      epicPlan: {
-        goal: 'Refactor',
-        invariants: '',
-        packages: [
-          {
-            id: 'wp-assembler',
-            title: 'Assembler',
-            instruction: 'Do assembler',
-            dependsOn: [],
-            targetFiles: ['a.go'],
-            agentCount: 2,
-            requireGate: false,
-            status: 'completed',
-            attempt: 1,
-            subFlowId: 'flow-sub-assembler',
-          },
-        ],
-      },
-    });
-    mockFlow.inspectedGraphId.set('epic-0017-guided');
+    component.openChildSubGraph('flow-sub-1');
     fixture.detectChanges();
-
-    component.openChildSubGraph('flow-sub-assembler');
-    fixture.detectChanges();
-
-    expect(mockFlow.inspectedGraphId()).toBe('flow-sub-assembler');
+    expect(mockFlow.inspectedGraphId()).toBe('flow-sub-1');
     expect(component.parentEpicGraphId()).toBe('epic-0017-guided');
 
     component.returnToParentEpic();
     fixture.detectChanges();
-
     expect(mockFlow.inspectedGraphId()).toBe('epic-0017-guided');
     expect(component.parentEpicGraphId()).toBeNull();
   });
 
-  it('should open SpaceSettingsModal, persist saved settings, and reload shortcuts/commands', async () => {
-    mockWorkspace.loadShortcuts.mockClear();
-    component.openSettings();
-    fixture.detectChanges();
-
-    const modalDebug = fixture.debugElement.query(By.directive(SpaceSettingsModalComponent));
-    expect(modalDebug).toBeTruthy();
-    expect((modalDebug.componentInstance as SpaceSettingsModalComponent).supportsChallenge()).toBe(
-      true
-    );
-
-    mockWorkspace.loadShortcuts.mockClear();
-    const updated: SpaceSettings = {
-      ...DEFAULT_SPACE_SETTINGS,
-      guidedAutoContinueSeconds: 120,
-      allowAgenticEpic: true,
-      challengeTrigger: 'auto_before_review',
-      challengeRetention: 'keep_on_fix',
-    };
-    await component.onSettingsSaved(updated);
-    fixture.detectChanges();
-
-    expect(mockWorkspace.updateSpaceSettings).toHaveBeenCalledWith(updated);
-    expect(mockWorkspace.loadShortcuts).toHaveBeenCalledWith({
-      spaceId: 'space-1',
-      chatId: 'chat-1',
-    });
-    expect(component.isSettingsOpen()).toBe(false);
-  });
-
-  it('should pause active phase gate timer when user interacts with ChatInputComponent', () => {
+  it('pauses active phase gate timer when user interacts with ChatInputComponent', () => {
     const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
-    expect(inputDebug).toBeTruthy();
-
     (inputDebug.componentInstance as ChatInputComponent).userActivity.emit();
     expect(mockConnection.pausePhaseGateOnActivity).toHaveBeenCalled();
   });

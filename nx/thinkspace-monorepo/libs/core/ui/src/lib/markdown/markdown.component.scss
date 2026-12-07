@@ -1,0 +1,30 @@
+ui-markdown {
+  display: block;
+}
+
+/* Minimal highlight.js syntax token palette for dark code blocks */
+ui-markdown .hljs-keyword,
+ui-markdown .hljs-built_in {
+  color: #fb923c;
+  font-weight: 700;
+}
+
+ui-markdown .hljs-string,
+ui-markdown .hljs-literal {
+  color: #86efac;
+}
+
+ui-markdown .hljs-number {
+  color: #7dd3fc;
+}
+
+ui-markdown .hljs-comment {
+  color: #9ca3af;
+  font-style: italic;
+}
+
+ui-markdown .hljs-function .hljs-title,
+ui-markdown .hljs-type,
+ui-markdown .hljs-class .hljs-title {
+  color: #fde68a;
+}

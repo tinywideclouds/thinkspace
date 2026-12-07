@@ -1,10 +1,10 @@
-<llm-graph-canvas
+<ui-graph-canvas
   class="w-full h-full block bg-gray-50"
   (mousedown)="onCanvasMouseDown($event)"
   (click)="onCanvasClick($event)"
   (userViewportMoved)="userViewportMoved.emit()">
 
-  <llm-dag-edges [edges]="layout().edges"></llm-dag-edges>
+  <ui-dag-edges [edges]="layout().edges"></ui-dag-edges>
 
   <div class="absolute top-0 left-0 w-full h-full z-10 pointer-events-none">
     @for (node of layout().nodes; track node.id) {
@@ -20,7 +20,7 @@
               ? 'border-purple-300 bg-purple-50/40 hover:border-purple-400 hover:bg-white'
               : 'border-slate-300 bg-white/80 hover:border-indigo-400 hover:bg-white'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
-          [llmGraphNode]="node"
+          [uiGraphNode]="node"
           (nodeSelect)="onCanvasNodeSelected($event)">
 
           <div class="flex items-center justify-between gap-2">
@@ -59,7 +59,7 @@
               ? 'border-2 border-amber-400 ring-2 ring-amber-200 shadow-md bg-amber-50/30'
               : 'border border-gray-200 hover:border-blue-300 hover:shadow-md'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
-          [llmGraphNode]="node"
+          [uiGraphNode]="node"
           (nodeSelect)="onCanvasNodeSelected($event)">
 
           <div class="flex items-center justify-between gap-2">
@@ -124,4 +124,4 @@
     }
   </div>
 
-</llm-graph-canvas>
+</ui-graph-canvas>

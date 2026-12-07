@@ -1,0 +1,373 @@
+<div
+  class="file-viewer-dialog flex flex-col bg-gray-950 text-gray-100 border border-gray-800 shadow-2xl overflow-hidden font-sans transition-all"
+  [ngClass]="isFullScreen()
+    ? 'fixed inset-0 z-[1200] w-screen h-screen rounded-none'
+    : 'w-full h-full rounded-xl'"
+  [style.--file-viewer-font-scale]="effectiveFontScaleRatio()"
+  role="dialog"
+  [attr.aria-label]="'File viewer for ' + path()">
+
+  <!-- Single-Row Top Toolbar -->
+  <header class="h-11 px-3 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-2 shrink-0 flex-nowrap">
+    <!-- Left Cluster: Left-Ellipsis Filename + Hover Full Copyable Path Popover + Compact Badges -->
+    <div class="flex items-center gap-2 min-w-0 flex-nowrap">
+      <div class="relative group/path min-w-0">
+        <button
+          type="button"
+          (click)="copyPathToClipboard($event)"
+          [attr.aria-label]="'Copy path ' + path()"
+          class="px-2 py-1 rounded bg-gray-950/70 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 font-mono text-xs font-bold text-white whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5">
+          <span>{{ compactDisplayPath() }}</span>
+          @if (copiedPath()) {
+            <span class="text-[10px] font-sans font-bold text-emerald-400">✓</span>
+          }
+        </button>
+
+        <!-- Hover Rollover Card: Full Copyable Path & Ref -->
+        <div
+          class="hidden group-hover/path:flex group-focus-within/path:flex absolute left-0 top-full pt-1.5 z-50 pointer-events-auto">
+          <div class="px-2.5 py-1.5 rounded-lg bg-gray-900 border border-gray-700 shadow-xl flex items-center gap-2 whitespace-nowrap text-[11px]">
+            <code class="font-mono text-gray-100 select-all">{{ path() }}</code>
+            @if (oldPath() && oldPath() !== path()) {
+              <span class="font-mono text-gray-400">← {{ oldPath() }}</span>
+            }
+            @if (refLabel()) {
+              <span class="px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 font-mono text-[10px] border border-gray-700">
+                @ {{ refLabel() }}
+              </span>
+            }
+            <button
+              type="button"
+              (click)="copyPathToClipboard($event)"
+              class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-sans font-bold text-[10px] cursor-pointer">
+              {{ copiedPath() ? 'Copied!' : 'Copy path' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <span
+        class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0"
+        [ngClass]="statusBadgeClass()">
+        {{ status() }}
+      </span>
+
+      @if (additions() > 0 || deletions() > 0) {
+        <span class="text-[11px] font-mono hidden sm:inline-flex items-center gap-1 shrink-0">
+          <span class="text-emerald-400">+{{ additions() }}</span>
+          <span class="text-red-400">-{{ deletions() }}</span>
+        </span>
+      }
+    </div>
+
+    <!-- Right Cluster: Mode Toggle + (Full-Screen Only: Font A-/A+ & Width Zoom -/+) + Full Screen + Copy + Close -->
+    <div class="flex items-center gap-1.5 shrink-0 flex-nowrap">
+      <!-- Mode Selector (Preview appears ONLY in Full Screen for Markdown files) -->
+      <div class="inline-flex rounded-md bg-gray-950 p-0.5 border border-gray-800 shrink-0">
+        @if (isFullScreen() && isMarkdown()) {
+          <button
+            type="button"
+            (click)="setMode('preview')"
+            class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
+            [ngClass]="viewMode() === 'preview'
+              ? 'bg-indigo-600 text-white'
+              : 'text-gray-400 hover:text-gray-200'">
+            Preview
+          </button>
+        }
+        <button
+          type="button"
+          (click)="setMode('new')"
+          class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
+          [ngClass]="viewMode() === 'new'
+            ? 'bg-blue-600 text-white'
+            : 'text-gray-400 hover:text-gray-200'">
+          {{ isFullScreen() && isMarkdown() ? 'Source' : 'File' }}
+        </button>
+        <button
+          type="button"
+          (click)="setMode('split')"
+          class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
+          [ngClass]="viewMode() === 'split'
+            ? 'bg-blue-600 text-white'
+            : 'text-gray-400 hover:text-gray-200'">
+          Old ↔ New
+        </button>
+      </div>
+
+      @if (isFullScreen()) {
+        <!-- Font Scale Controls (A- / A+: scales text while preserving panel width) -->
+        <div
+          class="inline-flex items-center rounded-md bg-gray-950 border border-gray-800 overflow-hidden shrink-0"
+          role="group"
+          aria-label="File font size controls">
+          <button
+            type="button"
+            (click)="decreaseFontScale()"
+            [disabled]="fontScale() <= minFontScale"
+            aria-label="Decrease font size"
+            title="Decrease font size (preserves column width)"
+            class="px-2 py-0.5 text-[11px] font-bold text-gray-300 hover:text-white hover:bg-gray-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+            A−
+          </button>
+          <button
+            type="button"
+            (click)="resetFontScale()"
+            aria-label="Reset font size"
+            title="Reset font size to 100%"
+            class="px-1.5 py-0.5 text-[10px] font-mono text-gray-400 hover:text-white hover:bg-gray-800 border-x border-gray-800 cursor-pointer transition-colors min-w-[2.9rem] text-center">
+            {{ fontScale() }}%
+          </button>
+          <button
+            type="button"
+            (click)="increaseFontScale()"
+            [disabled]="fontScale() >= maxFontScale"
+            aria-label="Increase font size"
+            title="Increase font size (preserves column width)"
+            class="px-2 py-0.5 text-[11px] font-bold text-gray-300 hover:text-white hover:bg-gray-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+            A+
+          </button>
+        </div>
+
+        <!-- Panel & View Zoom Controls (🔍 - / +: widens preview reading panel & scales view) -->
+        <div
+          class="inline-flex items-center rounded-md bg-gray-950 border border-gray-800 overflow-hidden shrink-0"
+          role="group"
+          aria-label="Panel width and zoom controls">
+          <button
+            type="button"
+            (click)="decreasePanelZoom()"
+            [disabled]="panelZoom() <= minPanelZoom"
+            aria-label="Zoom out panel"
+            title="Zoom out (narrower panel & text)"
+            class="px-2 py-0.5 text-[11px] font-bold text-gray-300 hover:text-white hover:bg-gray-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+            🔍−
+          </button>
+          <button
+            type="button"
+            (click)="resetPanelZoom()"
+            aria-label="Reset panel zoom"
+            title="Reset panel width & zoom to 100%"
+            class="px-1.5 py-0.5 text-[10px] font-mono text-gray-400 hover:text-white hover:bg-gray-800 border-x border-gray-800 cursor-pointer transition-colors min-w-[2.9rem] text-center">
+            {{ panelZoom() }}%
+          </button>
+          <button
+            type="button"
+            (click)="increasePanelZoom()"
+            [disabled]="panelZoom() >= maxPanelZoom"
+            aria-label="Zoom in panel"
+            title="Zoom in (expands panel width & text)"
+            class="px-2 py-0.5 text-[11px] font-bold text-gray-300 hover:text-white hover:bg-gray-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
+            🔍+
+          </button>
+        </div>
+      }
+
+      <!-- Full Screen Toggle -->
+      <button
+        type="button"
+        (click)="toggleFullScreen()"
+        [attr.aria-label]="isFullScreen() ? 'Exit full screen' : 'Full screen'"
+        [title]="isFullScreen() ? 'Exit full screen (Esc)' : 'Full screen (enables Markdown Preview, A±, and Zoom)'"
+        class="px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0"
+        [ngClass]="isFullScreen()
+          ? 'bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
+          : 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'">
+        {{ isFullScreen() ? '⤡ Exit' : '⤢ Full' }}
+      </button>
+
+      <!-- Copy Content Button -->
+      <button
+        type="button"
+        (click)="copyToClipboard()"
+        [disabled]="!content()"
+        class="px-2 py-0.5 text-[11px] font-bold rounded border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors whitespace-nowrap shrink-0">
+        {{ copied() ? '✓' : 'Copy' }}
+      </button>
+
+      <!-- Close [x] Button -->
+      <button
+        type="button"
+        (click)="closed.emit()"
+        aria-label="Close file viewer"
+        class="w-6 h-6 flex items-center justify-center rounded-md text-gray-400 hover:text-white hover:bg-gray-800 text-base leading-none cursor-pointer transition-colors shrink-0">
+        ×
+      </button>
+    </div>
+  </header>
+
+  <!-- Body -->
+  <div
+    #scrollContainer
+    class="flex-1 overflow-auto relative"
+    [ngClass]="isFullScreen() && viewMode() === 'preview' && isMarkdown()
+      ? 'bg-gray-100 text-gray-900'
+      : 'bg-gray-950'">
+    @if (isLoading() && !content() && !baselineContent()) {
+      <div class="w-full h-full flex items-center justify-center text-xs font-mono text-blue-400 animate-pulse p-8">
+        Loading file snapshot...
+      </div>
+    } @else if (error() && !content() && !baselineContent()) {
+      <div class="w-full h-full flex items-center justify-center text-xs font-mono text-red-400 p-8">
+        {{ error() }}
+      </div>
+    } @else if (isFullScreen() && viewMode() === 'preview' && isMarkdown()) {
+      <!-- Full-Screen Rendered Markdown Reading Surface (Width scales with panelZoom; Font scales with fontScale * panelZoom) -->
+      @if (isDeletedFile()) {
+        <div class="p-8 text-center text-xs font-mono text-gray-500">
+          This Markdown document was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
+        </div>
+      } @else {
+        @let md = parsedMarkdown();
+        <div
+          class="mx-auto w-full px-6 py-8 sm:px-10 transition-[max-width] duration-150"
+          [style.max-width.rem]="previewPanelMaxWidthRem()"
+          style="font-size: calc(0.9375rem * var(--file-viewer-font-scale, 1))">
+          <article class="bg-white border border-gray-200 rounded-xl shadow-xs p-6 sm:p-10">
+            @if (md.title || md.overview || md.tags.length > 0) {
+              <header class="mb-6 pb-5 border-b border-gray-200 flex flex-col gap-2">
+                @if (md.title) {
+                  <h1 class="m-0 text-[1.55em] font-bold text-gray-900 leading-tight">
+                    {{ md.title }}
+                  </h1>
+                }
+                @if (md.overview) {
+                  <p class="m-0 text-[0.95em] text-gray-600 leading-relaxed">
+                    {{ md.overview }}
+                  </p>
+                }
+                @if (md.tags.length > 0) {
+                  <div class="pt-1 flex items-center gap-1.5 flex-wrap">
+                    @for (tag of md.tags; track tag) {
+                      <span class="px-2 py-0.5 rounded-full text-[0.72em] font-mono font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        #{{ tag }}
+                      </span>
+                    }
+                  </div>
+                }
+              </header>
+            }
+
+            <ui-markdown [content]="md.body"></ui-markdown>
+          </article>
+        </div>
+      }
+    } @else if (viewMode() === 'new') {
+      <!-- Single-Pane Full Updated File -->
+      @if (isDeletedFile()) {
+        <div class="p-8 text-center text-xs font-mono text-gray-400">
+          This file was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
+        </div>
+      } @else {
+        <table
+          class="w-full border-collapse font-mono"
+          style="font-size: calc(0.75rem * var(--file-viewer-font-scale, 1)); line-height: 1.65">
+          <tbody>
+            @for (line of newLines(); track line.lineNumber) {
+              <tr
+                [class.bg-emerald-950/35]="line.highlightKind === 'added' && !isAddedFile()"
+                [class.bg-blue-950/35]="line.highlightKind === 'replaced'">
+                <td
+                  class="px-3 py-0.5 text-right select-none w-14 border-r border-gray-800 text-gray-500 shrink-0"
+                  [class.border-l-2]="line.highlightKind !== null"
+                  [class.border-l-emerald-500]="line.highlightKind === 'added'"
+                  [class.border-l-blue-400]="line.highlightKind === 'replaced'">
+                  {{ line.lineNumber }}
+                </td>
+                <td
+                  class="px-4 py-0.5 whitespace-pre text-gray-100"
+                  [class.text-emerald-200]="line.highlightKind === 'added' && !isAddedFile()"
+                  [class.text-blue-200]="line.highlightKind === 'replaced'">
+                  {{ line.text || ' ' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    } @else {
+      <!-- Side-by-Side Old <-> New Full-File Comparison -->
+      <div class="grid grid-cols-2 min-h-full divide-x divide-gray-800">
+        <!-- Left Column: Baseline (Old) -->
+        <div class="min-w-0 overflow-x-auto">
+          <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+            Baseline (Before)
+          </div>
+          @if (isAddedFile()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              New file — did not exist prior to this candidate.
+            </div>
+          } @else if (!hasBaselineSnapshot()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              {{ isLoading() ? 'Loading baseline snapshot...' : 'Baseline snapshot unavailable for this revision.' }}
+            </div>
+          } @else {
+            <table
+              class="w-full border-collapse font-mono"
+              style="font-size: calc(0.75rem * var(--file-viewer-font-scale, 1)); line-height: 1.65">
+              <tbody>
+                @for (line of oldLines(); track line.lineNumber) {
+                  <tr
+                    [class.bg-red-950/40]="line.highlightKind === 'removed'"
+                    [class.bg-amber-950/35]="line.highlightKind === 'replaced'">
+                    <td
+                      class="px-2.5 py-0.5 text-right select-none w-12 border-r border-gray-800 text-gray-500"
+                      [class.border-l-2]="line.highlightKind !== null"
+                      [class.border-l-red-500]="line.highlightKind === 'removed'"
+                      [class.border-l-amber-400]="line.highlightKind === 'replaced'">
+                      {{ line.lineNumber }}
+                    </td>
+                    <td
+                      class="px-3 py-0.5 whitespace-pre text-gray-300"
+                      [class.text-red-200]="line.highlightKind === 'removed'"
+                      [class.text-amber-200]="line.highlightKind === 'replaced'">
+                      {{ line.text || ' ' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+
+        <!-- Right Column: Updated (New) -->
+        <div class="min-w-0 overflow-x-auto">
+          <div class="sticky top-0 z-10 px-3 py-1 bg-gray-900/95 border-b border-gray-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+            Updated (After)
+          </div>
+          @if (isDeletedFile()) {
+            <div class="p-6 text-xs font-mono text-gray-500 italic">
+              File deleted in this candidate.
+            </div>
+          } @else {
+            <table
+              class="w-full border-collapse font-mono"
+              style="font-size: calc(0.75rem * var(--file-viewer-font-scale, 1)); line-height: 1.65">
+              <tbody>
+                @for (line of newLines(); track line.lineNumber) {
+                  <tr
+                    [class.bg-emerald-950/35]="line.highlightKind === 'added' && !isAddedFile()"
+                    [class.bg-blue-950/35]="line.highlightKind === 'replaced'">
+                    <td
+                      class="px-2.5 py-0.5 text-right select-none w-12 border-r border-gray-800 text-gray-500"
+                      [class.border-l-2]="line.highlightKind !== null"
+                      [class.border-l-emerald-500]="line.highlightKind === 'added'"
+                      [class.border-l-blue-400]="line.highlightKind === 'replaced'">
+                      {{ line.lineNumber }}
+                    </td>
+                    <td
+                      class="px-3 py-0.5 whitespace-pre text-gray-100"
+                      [class.text-emerald-200]="line.highlightKind === 'added' && !isAddedFile()"
+                      [class.text-blue-200]="line.highlightKind === 'replaced'">
+                      {{ line.text || ' ' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</div>

@@ -7,7 +7,7 @@ import {
   GraphCanvasComponent,
   GraphNodeDirective,
   WaveLanesComponent,
-} from '@org/llm-ui-graph';
+} from '@org/core-ui-graph';
 import { EpicWaveLayoutResult } from '../epic-graph.models';
 import { buildEpicWaveLayout } from '../epic-wave-layout';
 

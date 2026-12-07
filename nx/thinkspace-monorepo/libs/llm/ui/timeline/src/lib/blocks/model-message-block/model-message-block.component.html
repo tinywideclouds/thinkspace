@@ -72,12 +72,12 @@
       <div
         class="text-gray-800 leading-relaxed"
         style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
-        <llm-markdown
+        <ui-markdown
           [content]="content()"
           [citations]="citations()"
           [urlSources]="urlSources()"
           [highlightedSourceIndex]="hoveredSourceIndex()">
-        </llm-markdown>
+        </ui-markdown>
       </div>
     } @else if (!isInterrupted()) {
       <!-- Empty Model Node indicates an in-flight tool call or pending response -->

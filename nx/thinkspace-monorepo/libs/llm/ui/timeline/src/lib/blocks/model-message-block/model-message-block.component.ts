@@ -9,10 +9,12 @@ import {
 import {
   ContextInspectionMode,
   ContextInspectorComponent,
+} from '@org/llm-ui-core';
+import { 
   MarkdownComponent,
   NumberedCitationSource,
   buildNumberedCitationSources,
-} from '@org/llm-ui-core';
+} from '@org/core-ui';
 import {
   ChatItem,
   ContextRecipeComparison,

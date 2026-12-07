@@ -4,6 +4,8 @@ import {
   computed,
   effect,
   inject,
+  input,
+  output,
   signal,
   untracked,
 } from '@angular/core';
@@ -24,7 +26,6 @@ import {
   EpicFinalAction,
   EpicFinalResolutionPrompt,
   EpicGraphPlan,
-  SpaceSettings,
 } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
@@ -32,14 +33,9 @@ import {
   CognitiveStore,
   ThinkspaceStateService,
 } from '@org/llm-state-chat';
-import {
-  FlowTrackerComponent,
-  FlowInspectorComponent,
-  ContextInspectorComponent,
-  ChatHeaderComponent,
-  PhaseGateDecisionEvent,
-  SpaceSettingsModalComponent,
-} from '@org/llm-ui-core';
+import { ContextInspectorComponent } from '@org/llm-ui-core';
+import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
+import { FlowTrackerComponent, FlowInspectorComponent } from '@org/llm-ui-flow';
 import { ChatInputComponent, BangAutocompleteItem, BangQueryEvent } from '@org/llm-ui-chat-input';
 import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
@@ -77,7 +73,7 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
 }
 
 @Component({
-  selector: 'llm-chat-container',
+  selector: 'feature-chat',
   standalone: true,
   imports: [
     CommonModule,
@@ -85,8 +81,6 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
     FlowTrackerComponent,
     FlowInspectorComponent,
     ContextInspectorComponent,
-    ChatHeaderComponent,
-    SpaceSettingsModalComponent,
     LinearFeedComponent,
     CognitiveGraphComponent,
     FocusHudComponent,
@@ -104,6 +98,9 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
 export class ChatContainerComponent {
   public readonly ContextStage = ContextStage;
 
+  public suppressBuiltinToc = input<boolean>(false);
+  public workbenchFileRequested = output<string>();
+
   private destroyRef = inject(DestroyRef);
   private wikiClient = inject(WikipediaClientService, { optional: true });
 
@@ -114,7 +111,6 @@ export class ChatContainerComponent {
   public timelineFacade = inject(TimelineFacade);
 
   public isRightPanelOpen = signal<boolean>(loadInitialRightPanelOpen());
-  public isSettingsOpen = signal<boolean>(false);
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
   public parentEpicGraphId = signal<string | null>(null);
 
@@ -236,6 +232,12 @@ export class ChatContainerComponent {
     });
   }
 
+  public onDeskFileSelected(path: string): void {
+    if (path) {
+      this.workbenchFileRequested.emit(path);
+    }
+  }
+
   public onBangQueryChanged(event: BangQueryEvent | null): void {
     if (!event || !event.query.trim()) {
       this.bangSuggestions.set([]);
@@ -282,7 +284,6 @@ export class ChatContainerComponent {
         return;
       }
       if (
-        this.isSettingsOpen() ||
         this.flow.inspectedGraphId() !== null ||
         this.flow.inspectedFlow() !== null ||
         this.timelineFacade.modalRecipeInspection() !== null ||
@@ -294,44 +295,6 @@ export class ChatContainerComponent {
       event.preventDefault();
       this.toggleFocusMode();
     }
-  }
-
-  public onSpaceSelected(spaceId: string): void {
-    void this.workspaceState.loadChats(spaceId);
-    this.connection.clearSession();
-  }
-
-  public onChatSelected(chatId: string): void {
-    this.workspaceState.activeChatId.set(chatId);
-    this.connection.clearSession();
-  }
-
-  public onNewChatRequested(): void {
-    const name = prompt('Enter a name for the new chat (or leave blank for auto):');
-    if (name !== null) {
-      void this.workspaceState.createChat(name);
-      this.connection.clearSession();
-    }
-  }
-
-  public openSettings(): void {
-    const spaceId = this.workspaceState.activeSpaceId();
-    const chatId = this.workspaceState.activeChatId();
-    if (spaceId) {
-      void this.workspaceState.loadSpaceSettings(spaceId);
-      void this.workspaceState.loadShortcuts({ spaceId, chatId });
-    }
-    this.isSettingsOpen.set(true);
-  }
-
-  public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
-    await this.workspaceState.updateSpaceSettings(settings);
-    const spaceId = this.workspaceState.activeSpaceId();
-    const chatId = this.workspaceState.activeChatId();
-    if (spaceId) {
-      await this.workspaceState.loadShortcuts({ spaceId, chatId });
-    }
-    this.isSettingsOpen.set(false);
   }
 
   public closeDagOverlay(): void {
@@ -408,7 +371,10 @@ export class ChatContainerComponent {
 
     const branchLabel = prompt?.branchName || 'staging branch';
     if (action === 'cancel') {
-      this.flow.appendSystemLog('INFO', `Epic cancelled on ${branchLabel}; main branch left untouched.`);
+      this.flow.appendSystemLog(
+        'INFO',
+        `Epic cancelled on ${branchLabel}; main branch left untouched.`
+      );
       this.closeDagOverlay();
       return;
     }
@@ -422,7 +388,10 @@ export class ChatContainerComponent {
     }
 
     if (action === 'adversarial_audit') {
-      this.flow.appendSystemLog('INFO', `Requested adversarial black-box audit on ${branchLabel}.`);
+      this.flow.appendSystemLog(
+        'INFO',
+        `Requested adversarial black-box audit on ${branchLabel}.`
+      );
       this.connection.selectStrategy({
         strategy: DelegationStrategy.CHALLENGE,
         autoAccept: false,

@@ -7,12 +7,9 @@ import {
   ThinkspaceStateService,
   WorkbenchService,
 } from '@org/llm-state-chat';
-import {
-  ChatListPanelComponent,
-  LeftDrawerComponent,
-  LeftDrawerEdgeTab,
-  SpaceSettingsModalComponent,
-} from '@org/llm-ui-core';
+import { LeftDrawerComponent, LeftDrawerEdgeTab } from '@org/core-ui';
+import { ChatListPanelComponent } from '@org/llm-ui-chat';
+import { SpaceSettingsModalComponent } from '@org/llm-ui-thinkspace';
 import {
   DigestPinChangeEvent,
   DigestTocDrawerComponent,

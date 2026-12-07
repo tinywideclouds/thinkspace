@@ -7,7 +7,7 @@ import {
   buildConnectorPath,
   computeBounds,
   scheduleKahnWaves,
-} from '@org/llm-ui-graph';
+} from '@org/core-ui-graph';
 import {
   EPIC_HEADER_OFFSET_Y,
   EPIC_LANE_PADDING_X,

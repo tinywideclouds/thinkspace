@@ -1,7 +1,7 @@
 import { Component, computed, input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MessageChatItem } from '@org/llm-state-chat';
-import { MarkdownComponent } from '@org/llm-ui-core';
+import { MarkdownComponent } from '@org/core-ui';
 import {
   DiagnosticNodePanel,
   ParsedWorkerProposal,

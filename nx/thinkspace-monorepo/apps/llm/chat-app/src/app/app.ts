@@ -1,12 +1,12 @@
 import { Component, inject, afterNextRender } from '@angular/core';
 import { ChatConnectionService } from '@org/llm-state-chat';
-import { ChatContainerComponent } from '@org/llm-feature-chat';
+import { ThinkspaceShellComponent } from '@org/llm-feature-thinkspace';
 import { LoggerService } from '@org/core-logger';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [ChatContainerComponent],
+  imports: [ThinkspaceShellComponent],
   templateUrl: './app.html',
   styleUrls: ['./app.css'],
 })

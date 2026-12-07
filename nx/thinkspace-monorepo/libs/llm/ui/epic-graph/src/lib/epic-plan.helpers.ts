@@ -1,5 +1,5 @@
 import { EpicGraphPlan, FanInMode, WorkPackage } from '@org/llm-core-facade';
-import { normalizeGraphFilePath } from '@org/llm-ui-graph';
+import { normalizeGraphFilePath } from '@org/core-ui-graph';
 import { EpicFileOverlapNotice } from './epic-graph.models';
 
 export function cloneWorkPackage(pkg: WorkPackage): WorkPackage {

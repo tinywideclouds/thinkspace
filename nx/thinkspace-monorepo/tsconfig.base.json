@@ -38,7 +38,7 @@
         "./libs/llm/ui/cognitive-graph/src/index.ts"
       ],
       "@org/core-logger": ["./libs/core/logger/src/index.ts"],
-      "@org/llm-ui-graph": ["./libs/llm/ui/graph/src/index.ts"],
+      "@org/core-ui-graph": ["./libs/core/ui-graph/src/index.ts"],
       "@org/llm-ui-flow-graph": ["./libs/llm/ui/flow-graph/src/index.ts"],
       "@org/core-file-utils": ["./libs/core/file-utils/src/index.ts"],
       "@org/llm-ui-node-inspector": [
@@ -52,7 +52,11 @@
       ],
       "@org/llm-feature-thinkspace": [
         "./libs/llm/feature/thinkspace/src/index.ts"
-      ]
+      ],
+      "@org/core-ui": ["./libs/core/ui/src/index.ts"],
+      "@org/llm-ui-chat": ["./libs/llm/ui/chat/src/index.ts"],
+      "@org/llm-ui-flow": ["./libs/llm/ui/flow/src/index.ts"],
+      "@org/llm-ui-thinkspace": ["./libs/llm/ui/thinkspace/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

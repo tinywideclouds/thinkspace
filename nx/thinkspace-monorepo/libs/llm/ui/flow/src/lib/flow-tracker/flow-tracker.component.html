@@ -1,0 +1,126 @@
+<div class="flex flex-col h-full bg-white border-t border-gray-200 font-sans">
+  <!-- Tab Header -->
+  <div class="flex gap-1 px-3 pt-2 bg-gray-50 border-b border-gray-200 overflow-x-auto shrink-0">
+    <button
+      type="button"
+      (click)="activeTab.set('manager')"
+      class="px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+      [ngClass]="activeTab() === 'manager'
+        ? 'border-blue-500 text-blue-700'
+        : 'border-transparent text-gray-600 hover:text-gray-900'">
+      🧠 Manager Logs
+    </button>
+
+    @for (flow of flowsArray(); track flow.flowId) {
+      @for (agent of flow.agentsArray; track agent.agentId) {
+        <button
+          type="button"
+          (click)="activeTab.set(agent.agentId)"
+          class="px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+          [ngClass]="activeTab() === agent.agentId
+            ? 'border-blue-500 text-blue-700'
+            : 'border-transparent text-gray-600 hover:text-gray-900'">
+          🤖 Agent {{ agent.agentIndex }} -
+          <span class="capitalize">{{ agent.status.split('_').join(' ') }}</span>
+          {{ agent.passed ? '✅' : agent.trace ? '❌' : '⏳' }}
+        </button>
+      }
+    }
+  </div>
+
+  <!-- Tab Content Area -->
+  <div class="flex-1 overflow-y-auto p-3 bg-gray-950 font-mono text-xs text-gray-100">
+    @if (activeTab() === 'manager') {
+      <div class="flex justify-between items-center pb-2 mb-2 border-b border-gray-800">
+        <label class="text-[11px] flex items-center gap-1.5 cursor-pointer text-gray-400 hover:text-gray-200 select-none">
+          <input
+            type="checkbox"
+            class="accent-blue-500 cursor-pointer"
+            [checked]="retainLogs()"
+            (change)="toggleRetainLogs.emit()" />
+          <span>Retain Logs Between Actions</span>
+        </label>
+        <button
+          type="button"
+          (click)="manualClearLogs.emit()"
+          class="bg-transparent border border-gray-700 hover:border-gray-500 text-gray-400 hover:text-gray-100 rounded px-2 py-0.5 text-[11px] cursor-pointer transition-colors">
+          Clear
+        </button>
+      </div>
+
+      @if (systemLogs().length === 0) {
+        <div class="text-gray-500 italic mt-3">
+          Awaiting manager activity for this turn...
+        </div>
+      }
+
+      @for (log of systemLogs(); track log.id) {
+        <div class="mb-1 break-words leading-relaxed">
+          <span class="text-gray-500 mr-2">[{{ log.timestamp | date: 'HH:mm:ss' }}]</span>
+          <span
+            class="font-bold mr-2"
+            [ngClass]="log.level === 'ERROR'
+              ? 'text-red-400'
+              : log.level === 'WARN'
+                ? 'text-amber-300'
+                : 'text-emerald-300'">
+            [{{ log.level }}]
+          </span>
+          <span>{{ log.message }}</span>
+        </div>
+      }
+    } @else {
+      @if (activeAgentData(); as data) {
+        <div class="pb-2 mb-3 border-b border-dashed border-gray-800 text-gray-400 whitespace-pre-wrap text-[11px] leading-relaxed">
+          {{ data.instruction }}
+        </div>
+
+        @for (entry of data.timeline; track entry.id) {
+          <div class="mb-3">
+            <div
+              class="mb-1 break-words leading-relaxed"
+              [ngClass]="entry.isError ? 'text-red-400' : 'text-emerald-300'">
+              <span class="text-gray-500 mr-2">[{{ entry.timestamp | date: 'HH:mm:ss' }}]</span>
+              <span [class.font-bold]="entry.isError">
+                @if (entry.isError && hasStructuredTrace(entry.message)) {
+                  {{ extractAttemptPrefix(entry.message) }} System Verification Failed (See details below)
+                } @else {
+                  {{ entry.message }}
+                }
+              </span>
+            </div>
+
+            @if (entry.isError && hasStructuredTrace(entry.message)) {
+              <div class="ml-6 flex flex-col gap-2 mt-2">
+                @for (step of parseTrace(entry.message); track $index) {
+                  @if (step.type !== 'SYSTEM') {
+                    <div class="border border-gray-700 rounded-md overflow-hidden">
+                      <div class="bg-gray-900 px-2.5 py-1.5 border-b border-gray-700 flex justify-between items-center gap-2">
+                        <div class="flex gap-2 items-center min-w-0">
+                          <span
+                            class="text-gray-950 text-[9px] font-sans font-bold px-1.5 py-0.5 rounded shrink-0"
+                            [ngClass]="step.isBestEffort ? 'bg-amber-400' : 'bg-blue-400'">
+                            {{ step.type }}
+                          </span>
+                          <code class="text-[11px] text-gray-100 truncate">{{ step.command }}</code>
+                        </div>
+                        <span
+                          class="font-bold text-[10px] shrink-0"
+                          [ngClass]="step.status === 'SUCCESS' ? 'text-emerald-400' : 'text-red-400'">
+                          {{ step.status }}
+                        </span>
+                      </div>
+                      @if (step.output) {
+                        <pre class="m-0 p-2 bg-gray-950 text-gray-400 text-[10px] overflow-x-auto whitespace-pre-wrap">{{ step.output }}</pre>
+                      }
+                    </div>
+                  }
+                }
+              </div>
+            }
+          </div>
+        }
+      }
+    }
+  </div>
+</div>

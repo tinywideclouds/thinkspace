@@ -4,7 +4,7 @@
   "sourceRoot": "libs/llm/feature/workbench/src",
   "prefix": "feature",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm","type:feature"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

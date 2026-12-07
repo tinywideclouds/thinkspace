@@ -8,15 +8,14 @@ import {
   ThinkspaceStateService,
   WorkbenchService,
 } from '@org/llm-state-chat';
-import { ChatListPanelComponent } from '@org/llm-ui-core';
+import { ChatListPanelComponent } from '@org/llm-ui-chat';
 import { DigestTocDrawerComponent, TimelineFacade } from '@org/llm-ui-timeline';
 import { ChatContainerComponent } from '@org/llm-feature-chat';
 import { WorkbenchViewerComponent } from '@org/llm-feature-workbench';
 import { ThinkspaceShellComponent } from './thinkspace-shell.component';
 
-@Component({ selector: 'llm-chat-container', standalone: true, template: '' })
+@Component({ selector: 'feature-chat', standalone: true, template: '' })
 class MockChatContainerComponent {
-  showHeader = input<boolean>(true);
   suppressBuiltinToc = input<boolean>(false);
   workbenchFileRequested = output<string>();
 }
@@ -137,7 +136,6 @@ describe('ThinkspaceShellComponent', () => {
   it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer and deep-links Desk files into Workbench', () => {
     const host = fixture.nativeElement as HTMLElement;
 
-    // 1. Clicking active chat breadcrumb mounts ChatListPanelComponent (NOT DigestTocDrawerComponent)
     const chatBreadcrumb = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Hurrian Hymn No. 6')
     ) as HTMLButtonElement;
@@ -148,7 +146,6 @@ describe('ThinkspaceShellComponent', () => {
     expect(fixture.debugElement.query(By.directive(ChatListPanelComponent))).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(DigestTocDrawerComponent))).toBeNull();
 
-    // 2. Switching to 'toc' mounts DigestTocDrawerComponent (NOT ChatListPanelComponent)
     component.onDrawerTabSelected('toc');
     fixture.detectChanges();
 
@@ -156,7 +153,6 @@ describe('ThinkspaceShellComponent', () => {
     expect(fixture.debugElement.query(By.directive(DigestTocDrawerComponent))).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(ChatListPanelComponent))).toBeNull();
 
-    // 3. Deep-link from Chat Desk opens WorkbenchViewerComponent
     const chatDebug = fixture.debugElement.query(By.directive(MockChatContainerComponent));
     (chatDebug.componentInstance as MockChatContainerComponent).workbenchFileRequested.emit(
       'docs/hurrians/hurrian-hymn-6.md'

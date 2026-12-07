@@ -1,7 +1,7 @@
 import { Component, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FanInMode, WorkPackage } from '@org/llm-core-facade';
-import { WaveLaneColumn } from '@org/llm-ui-graph';
+import { WaveLaneColumn } from '@org/core-ui-graph';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 
 @Component({

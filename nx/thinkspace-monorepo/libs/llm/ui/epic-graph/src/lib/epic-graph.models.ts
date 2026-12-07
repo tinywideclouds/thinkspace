@@ -1,5 +1,5 @@
 import { WorkPackage } from '@org/llm-core-facade';
-import { DagEdge, RectBounds, WaveLaneColumn } from '@org/llm-ui-graph';
+import { DagEdge, RectBounds, WaveLaneColumn } from '@org/core-ui-graph';
 
 export const EPIC_NODE_WIDTH = 292;
 export const EPIC_NODE_HEIGHT = 148;

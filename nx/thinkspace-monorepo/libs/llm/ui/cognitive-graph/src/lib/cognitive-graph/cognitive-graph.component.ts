@@ -1,6 +1,7 @@
 import { Component, inject, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ChatFlowCardComponent, MarkdownComponent } from '@org/llm-ui-core';
+import { ChatFlowCardComponent } from '@org/llm-ui-chat';
+import { MarkdownComponent } from '@org/core-ui';
 import { CognitiveGraphFacade } from '../cognitive-graph.facade';
 import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
 
@@ -37,7 +38,7 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
                 <span class="text-[9px] font-mono text-orange-400/70">{{ node.id.split('-')[0] }}</span>
               </div>
               <div class="text-sm text-gray-800">
-                <llm-markdown [content]="node.summary"></llm-markdown>
+                <ui-markdown [content]="node.summary"></ui-markdown>
               </div>
             </div>
           }
@@ -75,7 +76,7 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
                 <span class="text-[10px] px-2 py-0.5 bg-gray-100 rounded-full text-gray-600 font-mono">{{ node.id.split('-')[0] }}</span>
               </div>
               <div class="text-sm text-gray-700">
-                <llm-markdown [content]="node.summary"></llm-markdown>
+                <ui-markdown [content]="node.summary"></ui-markdown>
               </div>
             </div>
           }
@@ -113,7 +114,7 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
                     {{ item.type === 'prompt' ? 'User Prompt' : 'Manager Output' }}
                   </strong>
                   <div class="text-sm text-gray-800 leading-relaxed">
-                    <llm-markdown [content]="item.content"></llm-markdown>
+                    <ui-markdown [content]="item.content"></ui-markdown>
                   </div>
                 </div>
               }

@@ -34,9 +34,11 @@ import {
 } from '@org/llm-state-chat';
 import {
   FileViewerComponent,
+} from '@org/core-ui';
+import {
   PhaseGateDecisionEvent,
-} from '@org/llm-ui-core';
-import { WaveLaneColumn, resolveParentBaselineRef } from '@org/llm-ui-graph';
+} from '@org/llm-ui-chat';
+import { WaveLaneColumn, resolveParentBaselineRef } from '@org/core-ui-graph';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
 import { EpicWaveLayoutResult } from '../epic-graph.models';
 import {

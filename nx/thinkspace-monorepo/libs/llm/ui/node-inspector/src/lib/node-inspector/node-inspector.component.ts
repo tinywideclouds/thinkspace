@@ -21,9 +21,11 @@ import {
 import {
   ContextInspectionMode,
   ContextInspectorComponent,
+} from '@org/llm-ui-core';
+import {
   ReviewDecisionEvent,
   StrategySelectionEvent,
-} from '@org/llm-ui-core';
+} from '@org/llm-ui-chat';
 import {
   FileInspectablePanel,
   NodeInspectorFileRequest,

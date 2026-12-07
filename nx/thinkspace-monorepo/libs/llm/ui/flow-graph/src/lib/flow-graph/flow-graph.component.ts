@@ -19,7 +19,7 @@ import {
   GraphCanvasComponent,
   GraphNodeDirective,
   computeLayeredDagLayout,
-} from '@org/llm-ui-graph';
+} from '@org/core-ui-graph';
 import {
   CandidateNodeBadgeView,
   FLOW_NODE_HEIGHT,

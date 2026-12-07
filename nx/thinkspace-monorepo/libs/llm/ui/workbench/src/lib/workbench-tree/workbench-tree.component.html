@@ -1,0 +1,93 @@
+<div class="h-full w-full flex flex-col bg-white font-sans select-none">
+  <div class="p-2.5 border-b border-gray-200 bg-gray-50/70 flex flex-col gap-2 shrink-0">
+    <div class="relative flex items-center">
+      <input
+        type="text"
+        aria-label="Filter workbench files"
+        [value]="filterQuery()"
+        (input)="onFilterInput($event)"
+        placeholder="Filter files..."
+        class="w-full pl-2.5 pr-7 py-1 text-xs font-mono bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      @if (filterQuery()) {
+        <button
+          type="button"
+          (click)="clearFilter()"
+          aria-label="Clear file filter"
+          class="absolute right-1.5 text-xs font-bold text-gray-400 hover:text-gray-700 cursor-pointer px-1">
+          ×
+        </button>
+      }
+    </div>
+
+    @if (hasCandidateChanges()) {
+      <button
+        type="button"
+        (click)="toggleChangedOnly()"
+        class="px-2 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors flex items-center justify-between"
+        [ngClass]="showChangedOnly()
+          ? 'bg-indigo-600 text-white border-indigo-600'
+          : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'">
+        <span>Changed files only</span>
+        <span class="font-mono text-[10px]">{{ changesByPath().size }}</span>
+      </button>
+    }
+  </div>
+
+  <div class="flex-1 overflow-y-auto py-1.5 px-1.5">
+    @if (isLoading() && entries().length === 0) {
+      <div class="p-6 text-center text-xs font-mono text-indigo-600 animate-pulse">
+        Loading workbench tree...
+      </div>
+    } @else if (rows().length === 0) {
+      <div class="p-6 text-center text-xs text-gray-400 italic">
+        {{ filterQuery() ? 'No files match filter.' : 'No files in workbench yet.' }}
+      </div>
+    } @else {
+      <div class="flex flex-col gap-0.5" role="tree" aria-label="Workbench files">
+        @for (row of rows(); track row.path) {
+          @let isSelected = !row.isDir && selectedPath() === row.path;
+          <button
+            type="button"
+            role="treeitem"
+            [attr.aria-expanded]="row.isDir ? row.expanded : null"
+            [attr.aria-selected]="!row.isDir ? isSelected : null"
+            [title]="row.path"
+            (click)="onRowClick(row)"
+            [style.padding-left.px]="8 + row.depth * 14"
+            class="w-full text-left pr-2 py-1 rounded-md text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-colors"
+            [ngClass]="isSelected
+              ? 'bg-indigo-50 text-indigo-900 font-bold ring-1 ring-indigo-200'
+              : row.isDir
+                ? 'text-gray-700 hover:bg-gray-100 font-semibold'
+                : 'text-gray-700 hover:bg-gray-100 font-normal'">
+            <div class="flex items-center gap-1.5 min-w-0">
+              @if (row.isDir) {
+                <span class="w-3 text-[10px] text-gray-400 inline-flex justify-center shrink-0">
+                  {{ row.expanded ? '▾' : '▸' }}
+                </span>
+                <span class="text-xs shrink-0">📁</span>
+              } @else {
+                <span class="w-3 shrink-0"></span>
+                <span class="text-xs shrink-0">
+                  {{ row.name.endsWith('.md') ? '📝' : '📄' }}
+                </span>
+              }
+              <span class="font-mono text-[11.5px] truncate">{{ row.name }}</span>
+            </div>
+
+            @if (row.changeStatus) {
+              <div class="flex items-center gap-1 text-[10px] font-mono shrink-0">
+                @if ((row.additions ?? 0) > 0) {
+                  <span class="text-emerald-700 font-semibold">+{{ row.additions }}</span>
+                }
+                @if ((row.deletions ?? 0) > 0) {
+                  <span class="text-red-700 font-semibold">-{{ row.deletions }}</span>
+                }
+              </div>
+            }
+          </button>
+        }
+      </div>
+    }
+  </div>
+</div>
