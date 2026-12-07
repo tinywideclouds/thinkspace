@@ -3,6 +3,7 @@ import {
   DestroyRef,
   afterNextRender,
   inject,
+  input,
   computed,
   signal,
   viewChild,
@@ -75,6 +76,9 @@ export class LinearFeedComponent {
   public facade = inject(TimelineFacade);
   public connection = inject(ChatConnectionService);
 
+  /** When true, an outer container hosts the shared <llm-left-drawer> */
+  public suppressBuiltinToc = input<boolean>(false);
+
   public feedRoot = viewChild<DivElementRef>('feedRoot');
   public tocDrawer = viewChild(DigestTocDrawerComponent);
   public viewport = viewChild(ScrollViewportComponent);
@@ -126,6 +130,7 @@ export class LinearFeedComponent {
 
     effect(() => {
       this.facade.isTocOpen();
+      this.facade.externalLeftDrawerOpen?.();
       this.facade.isFocusMode();
       this.facade.fontScale();
       this.recomputeTocGeometry();
@@ -222,9 +227,16 @@ export class LinearFeedComponent {
     return this.facade.pendingModelFallback?.() ?? null;
   }
 
+  private isAnyLeftDrawerOpen(): boolean {
+    return (
+      this.facade.isTocOpen() ||
+      Boolean(this.facade.externalLeftDrawerOpen?.())
+    );
+  }
+
   public recomputeTocGeometry(): void {
-    const isTocVisible = this.facade.isTocOpen() && !this.facade.isFocusMode();
-    if (!isTocVisible) {
+    const isDrawerVisible = this.isAnyLeftDrawerOpen() && !this.facade.isFocusMode();
+    if (!isDrawerVisible) {
       this.tocNudgePx.set(0);
       this.isTocOverlappingChat.set(false);
       return;
@@ -254,8 +266,9 @@ export class LinearFeedComponent {
   }
 
   public onViewportPointerDown(): void {
-    if (this.facade.isTocOpen() && this.isTocOverlappingChat()) {
+    if (this.isAnyLeftDrawerOpen() && this.isTocOverlappingChat()) {
       this.facade.isTocOpen.set(false);
+      this.facade.externalLeftDrawerOpen?.set(false);
     }
   }
 

@@ -1,0 +1,215 @@
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { SpaceSettings } from '@org/llm-core-facade';
+import {
+  ChatConnectionService,
+  Space,
+  ThinkspaceStateService,
+  WorkbenchService,
+} from '@org/llm-state-chat';
+import {
+  ChatListPanelComponent,
+  LeftDrawerComponent,
+  LeftDrawerEdgeTab,
+  SpaceSettingsModalComponent,
+} from '@org/llm-ui-core';
+import {
+  DigestPinChangeEvent,
+  DigestTocDrawerComponent,
+  TimelineFacade,
+} from '@org/llm-ui-timeline';
+import { ChatContainerComponent } from '@org/llm-feature-chat';
+import { WorkbenchViewerComponent } from '@org/llm-feature-workbench';
+
+export type ThinkspaceSurfaceMode = 'chat' | 'workbench';
+export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
+
+@Component({
+  selector: 'feature-thinkspace',
+  standalone: true,
+  imports: [
+    CommonModule,
+    ChatContainerComponent,
+    WorkbenchViewerComponent,
+    LeftDrawerComponent,
+    ChatListPanelComponent,
+    DigestTocDrawerComponent,
+    SpaceSettingsModalComponent,
+  ],
+  templateUrl: './thinkspace-shell.component.html',
+  host: {
+    class: 'block h-full w-full overflow-hidden',
+    '(document:keydown.escape)': 'onEscapeKey()',
+  },
+})
+export class ThinkspaceShellComponent {
+  public workspace = inject(ThinkspaceStateService);
+  public connection = inject(ChatConnectionService);
+  public timeline = inject(TimelineFacade);
+  public workbench = inject(WorkbenchService);
+
+  public activeSurface = signal<ThinkspaceSurfaceMode>('chat');
+  public activeDrawerPanel = signal<ChatLeftDrawerPanel>(null);
+  public isSpacePickerOpen = signal<boolean>(false);
+  public isSettingsOpen = signal<boolean>(false);
+  public spaceFilterQuery = signal<string>('');
+  public deepLinkedFilePath = signal<string | null>(null);
+
+  public activeSpace = computed<Space | null>(() => {
+    const id = this.workspace.activeSpaceId();
+    return this.workspace.spaces().find((s) => s.id === id) ?? null;
+  });
+
+  public activeSpaceLabel = computed<string>(() => {
+    const sp = this.activeSpace();
+    return sp?.name || this.workspace.activeSpaceId() || 'Select ThinkSpace';
+  });
+
+  public activeChatLabel = computed<string>(() => {
+    const id = this.workspace.activeChatId();
+    if (!id) return 'Conversations';
+    const hit = this.workspace.chats().find((c) => c.id === id);
+    return hit?.name || id;
+  });
+
+  public totalDigestCount = computed<number>(
+    () =>
+      (this.timeline.pinnedTocEntries?.()?.length ?? 0) +
+      (this.timeline.hudRelevantTocEntries?.()?.length ?? 0) +
+      (this.timeline.otherTocEntries?.()?.length ?? 0)
+  );
+
+  public leftDrawerTabs = computed<LeftDrawerEdgeTab[]>(() => [
+    {
+      id: 'chats',
+      icon: '💬',
+      label: 'Chats',
+      badgeCount: this.workspace.chats().length,
+      accent: 'blue',
+      ariaLabel: 'Open Conversations',
+    },
+    {
+      id: 'toc',
+      icon: '📑',
+      label: 'TOC',
+      badgeCount: this.totalDigestCount(),
+      accent: 'indigo',
+      ariaLabel: 'Open Table of Contents',
+    },
+  ]);
+
+  public filteredSpaces = computed<Space[]>(() => {
+    const q = this.spaceFilterQuery().trim().toLowerCase();
+    const all = this.workspace.spaces();
+    if (!q) return all;
+    return all.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q)
+    );
+  });
+
+  public isFocusMode = computed<boolean>(
+    () => this.activeSurface() === 'chat' && (this.timeline.isFocusMode?.() ?? false)
+  );
+
+  constructor() {
+    effect(() => {
+      const panel = this.activeDrawerPanel();
+      this.timeline.externalLeftDrawerOpen?.set(panel !== null);
+    });
+  }
+
+  public toggleSpacePicker(): void {
+    const next = !this.isSpacePickerOpen();
+    this.isSpacePickerOpen.set(next);
+    if (next) {
+      this.spaceFilterQuery.set('');
+    }
+  }
+
+  public onSpaceFilterInput(event: Event): void {
+    this.spaceFilterQuery.set((event.target as HTMLInputElement).value);
+  }
+
+  public selectSpace(spaceId: string): void {
+    this.isSpacePickerOpen.set(false);
+    if (!spaceId || spaceId === this.workspace.activeSpaceId()) {
+      return;
+    }
+    this.deepLinkedFilePath.set(null);
+    void this.workspace.loadChats(spaceId);
+    this.connection.clearSession();
+  }
+
+  public switchSurface(mode: ThinkspaceSurfaceMode): void {
+    this.activeSurface.set(mode);
+  }
+
+  public onDrawerTabSelected(tabId: string): void {
+    const target: ChatLeftDrawerPanel = tabId === 'chats' ? 'chats' : 'toc';
+    this.activeDrawerPanel.update((cur) => (cur === target ? null : target));
+  }
+
+  public closeLeftDrawer(): void {
+    this.activeDrawerPanel.set(null);
+  }
+
+  public openConversationsDrawer(): void {
+    this.activeSurface.set('chat');
+    this.activeDrawerPanel.update((cur) => (cur === 'chats' ? null : 'chats'));
+  }
+
+  public onChatSelectedFromDrawer(chatId: string): void {
+    if (!chatId || chatId === this.workspace.activeChatId()) {
+      return;
+    }
+    this.workspace.activeChatId.set(chatId);
+    this.connection.clearSession();
+  }
+
+  public async onNewChatCreatedFromDrawer(name: string): Promise<void> {
+    await this.workspace.createChat(name);
+    this.connection.clearSession();
+  }
+
+  public onJumpToDigestFromDrawer(digestId: string): void {
+    void this.connection.jumpToDigest?.(digestId);
+  }
+
+  public onDigestPinChangedFromDrawer(ev: DigestPinChangeEvent): void {
+    void this.connection.setDigestPin?.(ev.digestId, {
+      pinUI: ev.pinUI,
+      pinContext: ev.pinContext,
+    });
+  }
+
+  public openFileInWorkbench(path: string): void {
+    this.deepLinkedFilePath.set(path);
+    this.activeSurface.set('workbench');
+  }
+
+  public openSettings(): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (spaceId) {
+      void this.workspace.loadSpaceSettings(spaceId);
+      void this.workspace.loadShortcuts({ spaceId, chatId });
+    }
+    this.isSettingsOpen.set(true);
+  }
+
+  public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
+    await this.workspace.updateSpaceSettings(settings);
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (spaceId) {
+      await this.workspace.loadShortcuts({ spaceId, chatId });
+    }
+    this.isSettingsOpen.set(false);
+  }
+
+  public onEscapeKey(): void {
+    if (this.isSpacePickerOpen()) {
+      this.isSpacePickerOpen.set(false);
+    }
+  }
+}

@@ -46,7 +46,13 @@
       ],
       "@org/llm-ui-epic-graph": ["./libs/llm/ui/epic-graph/src/index.ts"],
       "@org/core-wiki-client": ["./libs/core/wiki-client/src/index.ts"],
-      "@org/llm-ui-chat-input": ["./libs/llm/ui/chat-input/src/index.ts"]
+      "@org/llm-ui-chat-input": ["./libs/llm/ui/chat-input/src/index.ts"],
+      "@org/llm-feature-workbench": [
+        "./libs/llm/feature/workbench/src/index.ts"
+      ],
+      "@org/llm-feature-thinkspace": [
+        "./libs/llm/feature/thinkspace/src/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

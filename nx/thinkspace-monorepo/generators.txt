@@ -19,3 +19,8 @@ npx nx g @nx/angular:library --name=core-wiki-client --directory=libs/core/wiki-
 
 npx nx g @nx/angular:library --name=llm-ui-chat-input --directory=libs/llm/ui/chat-input
 
+npx nx g @nx/angular:library --name=llm-feature-workbench --directory=libs/llm/feature/workbench
+
+
+npx nx g @nx/angular:library --name=core-ui --directory=libs/core/ui
+

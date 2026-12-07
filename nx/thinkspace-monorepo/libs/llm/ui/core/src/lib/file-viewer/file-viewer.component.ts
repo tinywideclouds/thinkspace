@@ -6,6 +6,7 @@ import {
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -17,8 +18,9 @@ import {
   blocksToOldLineRanges,
   reconstructOldLines,
 } from '@org/core-file-utils';
+import { MarkdownComponent } from '../markdown/markdown.component';
 
-export type FileViewerMode = 'new' | 'split';
+export type FileViewerMode = 'preview' | 'new' | 'split';
 
 export interface NumberedCodeLine {
   lineNumber: number;
@@ -26,7 +28,38 @@ export interface NumberedCodeLine {
   highlightKind: 'added' | 'removed' | 'replaced' | null;
 }
 
+export interface ParsedMarkdownFrontmatter {
+  title?: string;
+  overview?: string;
+  tags: string[];
+  body: string;
+}
+
+export const FILE_VIEWER_FONT_SCALE_KEY = 'llm.fileViewer.fontScale';
+export const FILE_VIEWER_PANEL_ZOOM_KEY = 'llm.fileViewer.panelZoom';
+
+const MIN_FONT_SCALE = 75;
+const MAX_FONT_SCALE = 150;
+const FONT_SCALE_STEP = 10;
+
+const MIN_PANEL_ZOOM = 80;
+const MAX_PANEL_ZOOM = 160;
+const PANEL_ZOOM_STEP = 15;
+const BASE_PREVIEW_WIDTH_REM = 50;
+
 type HtmlScrollRef = ElementRef<HTMLElement>;
+
+function loadStoredNumber(key: string, min: number, max: number, fallback: number): number {
+  try {
+    const raw = Number(globalThis.localStorage?.getItem(key));
+    if (Number.isFinite(raw) && raw >= min && raw <= max) {
+      return Math.round(raw);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
 
 function splitCodeLines(raw: string): string[] {
   if (!raw) return [];
@@ -46,15 +79,111 @@ function findRangeKind(
   return hit ? hit.kind : null;
 }
 
+function stripQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Formats a slash path with left-side ellipsis (`…/folder/file.md`) when longer than `maxChars`,
+ * guaranteeing the full filename is always preserved.
+ */
+export function formatLeftEllipsisPath(rawPath: string, maxChars = 30): string {
+  const clean = (rawPath || '').trim();
+  if (!clean || clean.length <= maxChars) {
+    return clean;
+  }
+
+  const slashIdx = clean.lastIndexOf('/');
+  if (slashIdx === -1) {
+    return clean;
+  }
+
+  const fileName = clean.slice(slashIdx + 1);
+  if (fileName.length + 2 >= maxChars) {
+    return `…/${fileName}`;
+  }
+
+  const remaining = maxChars - 1; // Reserve 1 char for '…'
+  const tail = clean.slice(clean.length - remaining);
+  const nextSlash = tail.indexOf('/');
+  if (nextSlash !== -1 && tail.slice(nextSlash + 1).length >= fileName.length) {
+    return `…${tail.slice(nextSlash)}`;
+  }
+  return `…/${fileName}`;
+}
+
+export function extractMarkdownFrontmatter(raw: string): ParsedMarkdownFrontmatter {
+  if (!raw) {
+    return { tags: [], body: '' };
+  }
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(normalized);
+  if (!match) {
+    return { tags: [], body: raw };
+  }
+
+  const yamlBlock = match[1];
+  const body = match[2];
+  let title: string | undefined;
+  let overview: string | undefined;
+  const tags: string[] = [];
+  let inTagsList = false;
+
+  for (const line of yamlBlock.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (inTagsList) {
+      if (trimmed.startsWith('- ')) {
+        const tagVal = stripQuotes(trimmed.slice(2));
+        if (tagVal) tags.push(tagVal);
+        continue;
+      }
+      inTagsList = false;
+    }
+
+    const colonIdx = trimmed.indexOf(':');
+    if (colonIdx === -1) continue;
+
+    const key = trimmed.slice(0, colonIdx).trim().toLowerCase();
+    const rest = trimmed.slice(colonIdx + 1).trim();
+
+    if (key === 'title' && rest) {
+      title = stripQuotes(rest);
+    } else if (key === 'overview' && rest) {
+      overview = stripQuotes(rest);
+    } else if (key === 'tags') {
+      if (!rest) {
+        inTagsList = true;
+      } else if (rest.startsWith('[') && rest.endsWith(']')) {
+        const inner = rest.slice(1, -1);
+        for (const part of inner.split(',')) {
+          const clean = stripQuotes(part);
+          if (clean) tags.push(clean);
+        }
+      }
+    }
+  }
+
+  return { title, overview, tags, body };
+}
+
 @Component({
   selector: 'llm-file-viewer',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, MarkdownComponent],
   templateUrl: './file-viewer.component.html',
   styleUrl: './file-viewer.component.scss',
   host: {
     class: 'block w-full h-full',
-    '(document:keydown.escape)': 'onEscape()',
+    '(document:keydown.escape)': 'onEscape($event)',
   },
 })
 export class FileViewerComponent {
@@ -70,30 +199,162 @@ export class FileViewerComponent {
   public blocks = input<ChangeBlock[]>([]);
   public isLoading = input<boolean>(false);
   public error = input<string | null>(null);
+  public initialFullScreen = input<boolean>(false);
 
   public closed = output<void>();
 
   public viewMode = signal<FileViewerMode>('new');
+  public isFullScreen = signal<boolean>(false);
+  public fontScale = signal<number>(
+    loadStoredNumber(FILE_VIEWER_FONT_SCALE_KEY, MIN_FONT_SCALE, MAX_FONT_SCALE, 100)
+  );
+  public panelZoom = signal<number>(
+    loadStoredNumber(FILE_VIEWER_PANEL_ZOOM_KEY, MIN_PANEL_ZOOM, MAX_PANEL_ZOOM, 100)
+  );
   public copied = signal<boolean>(false);
+  public copiedPath = signal<boolean>(false);
+
+  public readonly minFontScale = MIN_FONT_SCALE;
+  public readonly maxFontScale = MAX_FONT_SCALE;
+  public readonly minPanelZoom = MIN_PANEL_ZOOM;
+  public readonly maxPanelZoom = MAX_PANEL_ZOOM;
 
   public scrollContainer = viewChild<HtmlScrollRef>('scrollContainer');
 
+  private userPinnedMode = false;
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
-
-  constructor() {
-    effect(() => {
-      this.path();
-      this.refLabel();
-      const el = this.scrollContainer()?.nativeElement;
-      if (el) {
-        el.scrollTop = 0;
-        el.scrollLeft = 0;
-      }
-    });
-  }
+  private copyPathResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   public isAddedFile = computed<boolean>(() => this.status() === 'added');
   public isDeletedFile = computed<boolean>(() => this.status() === 'deleted');
+
+  public isMarkdown = computed<boolean>(() => {
+    const lang = (this.language() || '').trim().toLowerCase();
+    if (lang === 'markdown' || lang === 'md') {
+      return true;
+    }
+    const cleanPath = (this.path() || '').trim().toLowerCase();
+    return cleanPath.endsWith('.md') || cleanPath.endsWith('.markdown');
+  });
+
+  public compactDisplayPath = computed<string>(() =>
+    formatLeftEllipsisPath(this.path(), this.isFullScreen() ? 56 : 28)
+  );
+
+  public parsedMarkdown = computed<ParsedMarkdownFrontmatter>(() =>
+    extractMarkdownFrontmatter(this.content())
+  );
+
+  /**
+   * Effective typography scale combines `fontScale` (A-/A+ preserving column width)
+   * and `panelZoom` (Zoom -/+ scaling both text AND panel width in Full Screen).
+   */
+  public effectiveFontScaleRatio = computed<number>(() => {
+    const fontRatio = this.isFullScreen() ? this.fontScale() / 100 : 1;
+    const zoomRatio = this.isFullScreen() ? this.panelZoom() / 100 : 1;
+    return Number((fontRatio * zoomRatio).toFixed(4));
+  });
+
+  /**
+   * Expands the Markdown preview panel measure proportionally with `panelZoom`
+   * (e.g. 50rem at 100% -> 80rem at 160%), preserving width when only `fontScale` changes.
+   */
+  public previewPanelMaxWidthRem = computed<number>(() =>
+    Math.round(BASE_PREVIEW_WIDTH_REM * (this.panelZoom() / 100))
+  );
+
+  constructor() {
+    effect(() => {
+      if (this.initialFullScreen()) {
+        untracked(() => {
+          this.isFullScreen.set(true);
+          if (this.isMarkdown() && !this.isDeletedFile() && !this.userPinnedMode) {
+            this.viewMode.set('preview');
+          }
+        });
+      }
+    });
+
+    effect(() => {
+      this.path();
+      this.refLabel();
+      const markdown = this.isMarkdown();
+      const deleted = this.isDeletedFile();
+      const fullScreen = this.isFullScreen();
+
+      untracked(() => {
+        const current = this.viewMode();
+        if ((!markdown || !fullScreen) && current === 'preview') {
+          this.viewMode.set('new');
+        } else if (!this.userPinnedMode) {
+          this.viewMode.set(fullScreen && markdown && !deleted ? 'preview' : 'new');
+        }
+
+        const el = this.scrollContainer()?.nativeElement;
+        if (el) {
+          el.scrollTop = 0;
+          el.scrollLeft = 0;
+        }
+      });
+    });
+  }
+
+  public setMode(mode: FileViewerMode): void {
+    this.userPinnedMode = true;
+    this.viewMode.set(mode);
+  }
+
+  public toggleFullScreen(): void {
+    const next = !this.isFullScreen();
+    this.isFullScreen.set(next);
+    if (next && this.isMarkdown() && !this.isDeletedFile() && !this.userPinnedMode) {
+      this.viewMode.set('preview');
+    } else if (!next && this.viewMode() === 'preview') {
+      this.viewMode.set('new');
+    }
+  }
+
+  public increaseFontScale(): void {
+    this.persistFontScale(Math.min(MAX_FONT_SCALE, this.fontScale() + FONT_SCALE_STEP));
+  }
+
+  public decreaseFontScale(): void {
+    this.persistFontScale(Math.max(MIN_FONT_SCALE, this.fontScale() - FONT_SCALE_STEP));
+  }
+
+  public resetFontScale(): void {
+    this.persistFontScale(100);
+  }
+
+  public increasePanelZoom(): void {
+    this.persistPanelZoom(Math.min(MAX_PANEL_ZOOM, this.panelZoom() + PANEL_ZOOM_STEP));
+  }
+
+  public decreasePanelZoom(): void {
+    this.persistPanelZoom(Math.max(MIN_PANEL_ZOOM, this.panelZoom() - PANEL_ZOOM_STEP));
+  }
+
+  public resetPanelZoom(): void {
+    this.persistPanelZoom(100);
+  }
+
+  private persistFontScale(value: number): void {
+    this.fontScale.set(value);
+    try {
+      globalThis.localStorage?.setItem(FILE_VIEWER_FONT_SCALE_KEY, String(value));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
+  private persistPanelZoom(value: number): void {
+    this.panelZoom.set(value);
+    try {
+      globalThis.localStorage?.setItem(FILE_VIEWER_PANEL_ZOOM_KEY, String(value));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
 
   public newRanges = computed<LineHighlightRange[]>(() => {
     const currentBlocks = this.blocks();
@@ -147,7 +408,6 @@ export class FileViewerComponent {
     } else if (currentBlocks.length > 0 && (rawNew || this.isDeletedFile())) {
       lines = reconstructOldLines(rawNew, currentBlocks);
     } else {
-      // Never copy rawNew into the Old pane when baseline and diff blocks are unavailable
       return [];
     }
 
@@ -172,6 +432,25 @@ export class FileViewerComponent {
     }
   });
 
+  public async copyPathToClipboard(event?: Event): Promise<void> {
+    event?.stopPropagation();
+    const rawPath = this.path();
+    if (!rawPath || !navigator?.clipboard) return;
+
+    try {
+      await navigator.clipboard.writeText(rawPath);
+      this.copiedPath.set(true);
+      if (this.copyPathResetTimer) {
+        clearTimeout(this.copyPathResetTimer);
+      }
+      this.copyPathResetTimer = setTimeout(() => {
+        this.copiedPath.set(false);
+      }, 1600);
+    } catch {
+      // Ignore restricted clipboard errors
+    }
+  }
+
   public async copyToClipboard(): Promise<void> {
     const textToCopy = this.content();
     if (!textToCopy || !navigator?.clipboard) return;
@@ -190,7 +469,13 @@ export class FileViewerComponent {
     }
   }
 
-  public onEscape(): void {
+  public onEscape(event?: Event): void {
+    if (this.isFullScreen() && !this.initialFullScreen()) {
+      event?.stopImmediatePropagation?.();
+      event?.preventDefault?.();
+      this.toggleFullScreen();
+      return;
+    }
     this.closed.emit();
   }
 }

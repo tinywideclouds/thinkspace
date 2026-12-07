@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DigestMeta, deriveDigestHeading } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
@@ -198,6 +198,8 @@ export class TimelineFacade {
   public isDebugMode = signal<boolean>(false);
   public isEditMode = signal<boolean>(false);
   public isTocOpen = signal<boolean>(false);
+  /** Coordinates horizontal viewport nudging with any sibling panel sharing the left drawer slot */
+  public externalLeftDrawerOpen = signal<boolean>(false);
   public highlightedEventIds = signal<StringSet>(new Set());
 
   public hoveredTag = signal<string | null>(null);
@@ -244,6 +246,7 @@ export class TimelineFacade {
     if (enabled) {
       this.viewMode.set('linear');
       this.isTocOpen.set(false);
+      this.externalLeftDrawerOpen.set(false);
       if (this.isEditMode()) {
         this.toggleEditMode();
       }
@@ -261,6 +264,12 @@ export class TimelineFacade {
   private highlightClearTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    effect(() => {
+      if (this.isTocOpen()) {
+        untracked(() => this.externalLeftDrawerOpen.set(false));
+      }
+    });
+
     this.destroyRef.onDestroy(() => {
       if (this.highlightClearTimer) {
         clearTimeout(this.highlightClearTimer);
@@ -448,10 +457,6 @@ export class TimelineFacade {
       .map((b) => b.turn)
   );
 
-  /**
-   * Detects when the latest turn on the timeline is an unanswered user prompt—whether
-   * stamped `delivery_status: "failed"` from a live 503 or reloaded from disk after a server restart.
-   */
   public unansweredTailPromptId = computed<string | null>(() => {
     if (this.isLoadingHistory()) {
       return null;
@@ -507,10 +512,6 @@ export class TimelineFacade {
     return this.unansweredTailPromptId() === promptId;
   }
 
-  /**
-   * Ephemeral live turn status displayed at the bottom of the timeline while the service
-   * is thinking, recalling memory, or escalating—never stored as a node in GraphStore.
-   */
   public activeTurnStatus = computed<string | null>(() => {
     if (!this.connection?.isTurnRunning?.()) {
       return null;

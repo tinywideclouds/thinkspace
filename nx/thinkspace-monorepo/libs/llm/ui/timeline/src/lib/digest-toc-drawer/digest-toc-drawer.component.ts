@@ -13,12 +13,15 @@ export interface DigestPinChangeEvent {
   selector: 'llm-digest-toc-drawer',
   standalone: true,
   imports: [CommonModule, ScrollViewportComponent],
+  host: { class: 'block h-full' },
   templateUrl: './digest-toc-drawer.component.html',
 })
 export class DigestTocDrawerComponent {
   private hostEl = inject(ElementRef<HTMLElement>);
 
   public isOpen = input<boolean>(false);
+  /** When true, renders purely as an inner panel inside <llm-left-drawer> without its own outer <aside> */
+  public embedded = input<boolean>(false);
   public followHud = input<boolean>(true);
   public pinnedEntries = input<TocDigestEntry[]>([]);
   public primaryEntries = input<TocDigestEntry[]>([]);
@@ -43,7 +46,7 @@ export class DigestTocDrawerComponent {
 
   public getPanelWidth(): number {
     const aside = this.hostEl.nativeElement.querySelector('aside') as HTMLElement | null;
-    return aside?.offsetWidth || 0;
+    return aside?.offsetWidth || this.hostEl.nativeElement.offsetWidth || 0;
   }
 
   public onDigestBodyClick(entry: TocDigestEntry): void {

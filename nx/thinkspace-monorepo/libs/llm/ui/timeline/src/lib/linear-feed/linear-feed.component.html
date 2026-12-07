@@ -3,8 +3,8 @@
   class="relative w-full h-full overflow-hidden"
   [style.--llm-font-scale]="facade.fontScale() / 100">
 
-  <!-- Left Slide-Over Table of Contents Drawer (Suppressed in Full Focus Mode) -->
-  @if (!facade.isFocusMode()) {
+  <!-- Standalone TOC Drawer (Suppressed When Outer Feature Container Mounts Shared <llm-left-drawer>) -->
+  @if (!suppressBuiltinToc() && !facade.isFocusMode()) {
     <llm-digest-toc-drawer
       #tocDrawer
       [isOpen]="facade.isTocOpen()"
@@ -24,7 +24,6 @@
     </llm-digest-toc-drawer>
   }
 
-  <!-- Top-Right Floating Controls (Exit Focus Pill + Font Scale Menu) -->
   <div class="absolute top-3 right-5 z-40 flex items-center gap-2">
     @if (facade.isFocusMode()) {
       <button
@@ -84,7 +83,6 @@
       <llm-skeleton-block></llm-skeleton-block>
     }
 
-    <!-- Empty State for Visual Filtering -->
     @if (facade.uiSettings.tagFilterMode() === 'visual' && facade.activeTagFilters().size > 0 && facade.visibleFeed().length === 0 && !facade.isLoadingHistory()) {
       <div class="flex flex-col items-center justify-center h-48 text-gray-400 font-mono text-sm">
         <span class="text-2xl mb-2">📭</span>
@@ -92,7 +90,6 @@
       </div>
     }
 
-    <!-- Pure Chat Turns Interleaved With Sparse (...) Gap Dividers -->
     @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.turn.id) {
       @if (entry.kind === 'gap') {
         <llm-timeline-gap-block
@@ -124,7 +121,6 @@
       }
     }
 
-    <!-- Ephemeral Live Service Status (Never Stored in GraphStore or Ledger) -->
     @if (activeTurnStatus(); as statusText) {
       <div
         role="status"
