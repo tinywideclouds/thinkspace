@@ -143,8 +143,8 @@
   }
 
   <!-- Mutable Status & Final Result Body -->
-  <div class="flex items-start">
-    <strong class="text-gray-700 block text-[13px]">
+  <div class="flex items-start justify-between gap-2 flex-wrap">
+    <strong class="text-gray-700 block text-[13px] flex-1 min-w-0">
       {{
         displayStatus() === 'RUNNING' || isAwaitingHumanResolution()
           ? '⏳ Status:'
@@ -154,7 +154,45 @@
       }}
       <span class="font-normal">{{ displayContent() }}</span>
     </strong>
+
+    @if (mergedFiles().length > 0 && !isAwaitingAnyBlueprintApproval()) {
+      <button
+        type="button"
+        (click)="toggleFilesDrawer()"
+        [attr.aria-expanded]="isFilesDrawerOpen()"
+        class="px-2.5 py-1 rounded-md text-[11px] font-bold border bg-white hover:bg-indigo-50 text-indigo-800 border-indigo-200 hover:border-indigo-300 cursor-pointer transition-colors flex items-center gap-1.5 shrink-0">
+        <span>🗂️</span>
+        <span>Merged {{ mergedFiles().length }} {{ mergedFiles().length === 1 ? 'file' : 'files' }}</span>
+        <span class="text-[10px] transition-transform duration-150" [class.rotate-180]="isFilesDrawerOpen()">▾</span>
+      </button>
+    }
   </div>
+
+  <!-- Collapsible Merged Files Drawer (Click-Through to Workbench History) -->
+  @if (isFilesDrawerOpen() && mergedFiles().length > 0) {
+    <div class="mt-2.5 pt-2.5 border-t border-gray-300/70 flex flex-col gap-1">
+      @for (file of mergedFiles(); track file.path + file.ref) {
+        <button
+          type="button"
+          (click)="fileClicked.emit({ path: file.path, ref: file.ref })"
+          title="Open in Workbench History"
+          class="w-full text-left px-2.5 py-1.5 rounded-md bg-white hover:bg-indigo-50/70 border border-gray-200 hover:border-indigo-300 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors group">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-mono text-[11px] font-semibold text-gray-800 group-hover:text-indigo-900 truncate">
+              {{ file.path }}
+            </span>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] font-mono shrink-0">
+            <span>
+              <span class="text-emerald-700 font-semibold">+{{ file.additions }}</span>
+              <span class="text-red-700 font-semibold ml-1">-{{ file.deletions }}</span>
+            </span>
+            <span class="text-[10px] text-indigo-600 opacity-70 group-hover:opacity-100">↗</span>
+          </div>
+        </button>
+      }
+    </div>
+  }
 
   <!-- Detailed Semantic Error or Stage Warning (Final State) -->
   @if (item().status === 'FAILED' && item().error) {

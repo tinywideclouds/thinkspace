@@ -23,6 +23,7 @@ class MockChatContainerComponent {
 @Component({ selector: 'feature-workbench', standalone: true, template: '' })
 class MockWorkbenchViewerComponent {
   initialFilePath = input<string | null>(null);
+  initialRef = input<string | null>(null);
   backToChatRequested = output<void>();
 }
 
@@ -76,6 +77,7 @@ describe('ThinkspaceShellComponent', () => {
             isFocusMode: signal(false),
             isEditMode: signal(false),
             externalLeftDrawerOpen: signal(false),
+            workbenchOpenRequest: signal(null),
             pinnedTocEntries: signal([]),
             hudRelevantTocEntries: signal([]),
             otherTocEntries: signal([]),

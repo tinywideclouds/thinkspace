@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { SpaceSettings } from '@org/llm-core-facade';
 import {
@@ -9,7 +9,11 @@ import {
 } from '@org/llm-state-chat';
 import { LeftDrawerComponent, LeftDrawerEdgeTab } from '@org/core-ui';
 import { ChatListPanelComponent } from '@org/llm-ui-chat';
-import { SpaceSettingsModalComponent } from '@org/llm-ui-thinkspace';
+import {
+  SpaceSettingsModalComponent,
+  ThinkspaceHeaderComponent,
+  ThinkspaceSurfaceMode,
+} from '@org/llm-ui-thinkspace';
 import {
   DigestPinChangeEvent,
   DigestTocDrawerComponent,
@@ -18,7 +22,7 @@ import {
 import { ChatContainerComponent } from '@org/llm-feature-chat';
 import { WorkbenchViewerComponent } from '@org/llm-feature-workbench';
 
-export type ThinkspaceSurfaceMode = 'chat' | 'workbench';
+export type { ThinkspaceSurfaceMode };
 export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
 
 @Component({
@@ -31,6 +35,7 @@ export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
     LeftDrawerComponent,
     ChatListPanelComponent,
     DigestTocDrawerComponent,
+    ThinkspaceHeaderComponent,
     SpaceSettingsModalComponent,
   ],
   templateUrl: './thinkspace-shell.component.html',
@@ -51,6 +56,9 @@ export class ThinkspaceShellComponent {
   public isSettingsOpen = signal<boolean>(false);
   public spaceFilterQuery = signal<string>('');
   public deepLinkedFilePath = signal<string | null>(null);
+  public deepLinkedRef = signal<string | null>(null);
+
+  private lastWorkbenchOpenNonce = 0;
 
   public activeSpace = computed<Space | null>(() => {
     const id = this.workspace.activeSpaceId();
@@ -113,6 +121,17 @@ export class ThinkspaceShellComponent {
       const panel = this.activeDrawerPanel();
       this.timeline.externalLeftDrawerOpen?.set(panel !== null);
     });
+
+    effect(() => {
+      const req = this.timeline.workbenchOpenRequest?.();
+      if (!req || req.nonce === this.lastWorkbenchOpenNonce) {
+        return;
+      }
+      this.lastWorkbenchOpenNonce = req.nonce;
+      untracked(() => {
+        this.openFileInWorkbench(req.path, req.ref ?? null);
+      });
+    });
   }
 
   public toggleSpacePicker(): void {
@@ -133,6 +152,7 @@ export class ThinkspaceShellComponent {
       return;
     }
     this.deepLinkedFilePath.set(null);
+    this.deepLinkedRef.set(null);
     void this.workspace.loadChats(spaceId);
     this.connection.clearSession();
   }
@@ -179,7 +199,8 @@ export class ThinkspaceShellComponent {
     });
   }
 
-  public openFileInWorkbench(path: string): void {
+  public openFileInWorkbench(path: string, ref: string | null = null): void {
+    this.deepLinkedRef.set(ref);
     this.deepLinkedFilePath.set(path);
     this.activeSurface.set('workbench');
   }

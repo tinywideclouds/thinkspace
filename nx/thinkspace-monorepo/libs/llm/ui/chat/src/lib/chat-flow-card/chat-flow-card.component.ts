@@ -1,4 +1,4 @@
-import { Component, input, output, computed } from '@angular/core';
+import { Component, input, output, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
 import {
@@ -18,6 +18,19 @@ export interface DisplayAgent {
   files?: FileChangeSummary[];
 }
 
+export interface FlowMergedFileLink {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  ref: string;
+}
+
+export interface FlowFileInspectEvent {
+  path: string;
+  ref: string;
+}
+
 @Component({
   selector: 'llm-chat-flow-card',
   standalone: true,
@@ -30,12 +43,16 @@ export class ChatFlowCardComponent {
   public pendingPlanReview = input<PlanReviewRequest | null>(null);
   public pendingWorkerReview = input<PreviewContext | null>(null);
   public pendingResolution = input<FlowPendingResolutionKind>(null);
+  public mergedFiles = input<FlowMergedFileLink[]>([]);
 
   public inspect = output<FlowExecutionChatItem>();
   public viewGraph = output<string>();
   public approvePlan = output<void>();
   public approveWorkerReview = output<void>();
   public cancelFlow = output<FlowExecutionChatItem>();
+  public fileClicked = output<FlowFileInspectEvent>();
+
+  public isFilesDrawerOpen = signal<boolean>(false);
 
   public isEpic = computed<boolean>(() => {
     const currentItem = this.item();
@@ -151,6 +168,10 @@ export class ChatFlowCardComponent {
     const previewCount = this.pendingWorkerReview()?.recentHistory?.length ?? 0;
     return previewCount > 0 ? previewCount : 1;
   });
+
+  public toggleFilesDrawer(): void {
+    this.isFilesDrawerOpen.update((open) => !open);
+  }
 
   public onQuickLaunch(): void {
     if (this.isEpicAwaitingApproval()) {

@@ -14,8 +14,10 @@
             [pendingPlanReview]="pendingPlanReviewForItem(item)"
             [pendingWorkerReview]="pendingWorkerReviewForItem(item)"
             [pendingResolution]="pendingResolutionForItem(item)"
+            [mergedFiles]="mergedFilesForItem(item)"
             (inspect)="facade.inspectFlow($event)"
             (viewGraph)="facade.viewGraph($event)"
+            (fileClicked)="onFlowFileClicked($event)"
             (approvePlan)="onQuickApprovePlan()"
             (approveWorkerReview)="onQuickApproveWorkerReview()"
             (cancelFlow)="onCancelFlow($event)">

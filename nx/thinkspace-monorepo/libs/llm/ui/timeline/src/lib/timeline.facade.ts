@@ -23,6 +23,12 @@ export const DEFAULT_TIMELINE_FONT_SCALE = 100;
 
 export type TimelineViewMode = 'linear' | 'cognitive';
 
+export interface WorkbenchOpenRequest {
+  path: string;
+  ref?: string;
+  nonce: number;
+}
+
 export interface Turn {
   id: string;
   leader: ChatItem;
@@ -198,9 +204,9 @@ export class TimelineFacade {
   public isDebugMode = signal<boolean>(false);
   public isEditMode = signal<boolean>(false);
   public isTocOpen = signal<boolean>(false);
-  /** Coordinates horizontal viewport nudging with any sibling panel sharing the left drawer slot */
   public externalLeftDrawerOpen = signal<boolean>(false);
   public highlightedEventIds = signal<StringSet>(new Set());
+  public workbenchOpenRequest = signal<WorkbenchOpenRequest | null>(null);
 
   public hoveredTag = signal<string | null>(null);
   public selectedTag = signal<string | null>(null);
@@ -262,6 +268,7 @@ export class TimelineFacade {
   public fontScale = signal<number>(this.loadInitialFontScale());
 
   private highlightClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private workbenchOpenNonce = 0;
 
   constructor() {
     effect(() => {
@@ -274,6 +281,16 @@ export class TimelineFacade {
       if (this.highlightClearTimer) {
         clearTimeout(this.highlightClearTimer);
       }
+    });
+  }
+
+  public requestOpenInWorkbench(path: string, ref?: string): void {
+    if (!path) return;
+    this.workbenchOpenNonce++;
+    this.workbenchOpenRequest.set({
+      path,
+      ref,
+      nonce: this.workbenchOpenNonce,
     });
   }
 

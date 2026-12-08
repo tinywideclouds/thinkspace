@@ -7,6 +7,7 @@ import {
   FlowExecutionChatItem,
   FileDeltaChatItem,
   MessageChatItem,
+  normalizeCandidateId,
 } from '@org/llm-state-chat';
 import { TimelineFacade, EnrichedChatItem } from '../../timeline.facade';
 import { UserMessageBlockComponent } from '../user-message-block.component';
@@ -15,6 +16,8 @@ import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
 import {
   ChatFlowCardComponent,
+  FlowFileInspectEvent,
+  FlowMergedFileLink,
   FlowPendingResolutionKind,
 } from '@org/llm-ui-chat';
 
@@ -92,6 +95,67 @@ export class BlockRouterComponent {
       return 'strategy';
     }
     return null;
+  }
+
+  public mergedFilesForItem(item: FlowExecutionChatItem): FlowMergedFileLink[] {
+    if (item.status !== 'COMPLETED') {
+      return [];
+    }
+
+    const feed = this.facade.rawFeed?.() ?? [];
+    const agentCandIds = new Set(
+      (item.agents ?? [])
+        .map((a) => (a.candidateId ? normalizeCandidateId(a.candidateId) : ''))
+        .filter(Boolean)
+    );
+
+    const byPath = new Map<string, FlowMergedFileLink>();
+
+    for (const node of feed) {
+      if (node.type !== 'candidate_resolution') continue;
+      if (!node.accepted && node.resolutionStatus !== 'accepted') continue;
+      const normCand = normalizeCandidateId(node.candidateId || '');
+      if (!normCand) continue;
+      const belongsToFlow =
+        agentCandIds.has(normCand) || (Boolean(item.flowId) && normCand.includes(item.flowId));
+      if (!belongsToFlow) continue;
+
+      const ref = node.targetRef || `proposal-${normCand}`;
+      for (const f of node.files ?? []) {
+        if (!f.path || byPath.has(f.path)) continue;
+        byPath.set(f.path, {
+          path: f.path,
+          status: f.status || 'modified',
+          additions: f.additions ?? 0,
+          deletions: f.deletions ?? 0,
+          ref,
+        });
+      }
+    }
+
+    if (byPath.size === 0) {
+      for (const ag of item.agents ?? []) {
+        if (!ag.passed || !ag.files?.length) continue;
+        const normCand = ag.candidateId ? normalizeCandidateId(ag.candidateId) : '';
+        const ref = normCand ? `proposal-${normCand}` : ag.targetRef || 'main';
+        for (const f of ag.files) {
+          if (!f.path || byPath.has(f.path)) continue;
+          byPath.set(f.path, {
+            path: f.path,
+            status: f.status || 'modified',
+            additions: f.additions ?? 0,
+            deletions: f.deletions ?? 0,
+            ref,
+          });
+        }
+      }
+    }
+
+    return Array.from(byPath.values());
+  }
+
+  public onFlowFileClicked(ev: FlowFileInspectEvent): void {
+    this.facade.requestOpenInWorkbench?.(ev.path, ev.ref);
   }
 
   public onQuickApprovePlan(): void {

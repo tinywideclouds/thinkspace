@@ -1,0 +1,192 @@
+<div class="px-3 py-2 bg-gray-50/70 border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
+  <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+    Updates ({{ entries().length }})
+  </span>
+
+  <div class="relative">
+    <button
+      type="button"
+      (click)="toggleOptionsMenu()"
+      [attr.aria-expanded]="isOptionsOpen()"
+      aria-label="History options"
+      title="History options"
+      class="w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer transition-colors"
+      [ngClass]="includeRejected() || isOptionsOpen()
+        ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+        : 'bg-white border-gray-200 text-gray-500 hover:text-gray-800 hover:bg-gray-100'">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M7.84 1.804A1 1 0 0 1 8.82 1h2.36a1 1 0 0 1 .98.804l.331 1.652a6.993 6.993 0 0 1 1.929 1.115l1.598-.54a1 1 0 0 1 1.186.447l1.18 2.044a1 1 0 0 1-.205 1.251l-1.267 1.113a7.047 7.047 0 0 1 0 2.228l1.267 1.113a1 1 0 0 1 .206 1.25l-1.18 2.045a1 1 0 0 1-1.187.447l-1.598-.54a6.993 6.993 0 0 1-1.929 1.115l-.33 1.652a1 1 0 0 1-.98.804H8.82a1 1 0 0 1-.98-.804l-.331-1.652a6.993 6.993 0 0 1-1.929-1.115l-1.598.54a1 1 0 0 1-1.186-.447l-1.18-2.044a1 1 0 0 1 .205-1.251l1.267-1.114a7.05 7.05 0 0 1 0-2.227L1.821 7.773a1 1 0 0 1-.206-1.25l1.18-2.045a1 1 0 0 1 1.187-.447l1.598.54A6.992 6.992 0 0 1 7.51 3.456l.33-1.652ZM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" clip-rule="evenodd" />
+      </svg>
+    </button>
+
+    @if (isOptionsOpen()) {
+      <div
+        role="menu"
+        class="absolute right-0 mt-1 w-44 rounded-lg bg-white border border-gray-200 shadow-lg p-2 z-30">
+        <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-gray-50 text-xs text-gray-700 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            class="accent-indigo-600 cursor-pointer"
+            [checked]="includeRejected()"
+            (change)="includeRejectedToggled.emit()" />
+          <span>Show rejected</span>
+        </label>
+      </div>
+    }
+  </div>
+</div>
+
+<div class="flex-1 overflow-y-auto p-2.5 flex flex-col gap-2">
+  @for (entry of entries(); track entry.candidateId) {
+    @let isExpanded = expandedRef() === entry.ref;
+    @let batchFiles = getBatchFiles(entry.ref);
+    <div
+      class="shrink-0 rounded-lg border transition-all overflow-hidden"
+      [ngClass]="isExpanded
+        ? 'bg-indigo-50/40 border-indigo-300 shadow-2xs'
+        : 'bg-white border-gray-200 hover:border-gray-300'">
+      <button
+        type="button"
+        (click)="batchToggled.emit(entry.ref)"
+        [attr.aria-expanded]="isExpanded"
+        class="w-full px-2.5 py-2 text-left bg-transparent border-0 flex items-start gap-2 cursor-pointer group">
+        <span
+          class="mt-0.5 text-[11px] text-gray-400 group-hover:text-indigo-600 transition-transform duration-150 shrink-0"
+          [class.rotate-90]="isExpanded">
+          ▸
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between gap-1.5 mb-0.5">
+            <span
+              class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
+              [ngClass]="entry.status === 'accepted'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-gray-100 text-gray-600 border-gray-200'">
+              {{ entry.status }}
+            </span>
+            <span class="text-[10px] font-mono text-gray-400 truncate">
+              {{ entry.timestampLabel }}
+            </span>
+          </div>
+          <div class="text-xs font-bold text-gray-800 group-hover:text-indigo-900 leading-snug line-clamp-2">
+            {{ entry.title }}
+          </div>
+        </div>
+      </button>
+
+      @if (isExpanded) {
+        <div class="px-3 pb-2.5 pt-2 border-t border-gray-100 bg-white/80 flex flex-col gap-2">
+          @if (entry.explanation) {
+            <p class="m-0 text-[11px] text-gray-600 leading-relaxed whitespace-pre-wrap">
+              {{ entry.explanation }}
+            </p>
+          }
+
+          @if (isBatchLoading(entry.ref)) {
+            <div class="text-[11px] font-mono text-indigo-600 animate-pulse">
+              Loading changed files...
+            </div>
+          } @else if (batchFiles.length > 0) {
+            <div class="flex flex-col gap-1">
+              @for (chg of batchFiles; track chg.path) {
+                @let isSelected = selectedPath() === chg.path && activeRef() === entry.ref;
+                <button
+                  type="button"
+                  (click)="fileSelected.emit({ path: chg.path, ref: entry.ref })"
+                  class="w-full text-left px-2 py-1.5 rounded border text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors"
+                  [ngClass]="isSelected
+                    ? 'bg-indigo-50 border-indigo-400 text-indigo-900 font-bold'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-white hover:border-indigo-300'">
+                  <span class="font-mono truncate" [title]="chg.path">{{ chg.path }}</span>
+                  <span class="font-mono text-[10px] shrink-0">
+                    <span class="text-emerald-700">+{{ chg.additions }}</span>
+                    <span class="text-red-700 ml-1">-{{ chg.deletions }}</span>
+                  </span>
+                </button>
+              }
+            </div>
+          } @else {
+            <div class="text-[11px] text-gray-400 italic">
+              No file diff recorded for this update.
+            </div>
+          }
+
+          <!-- Nested Rejected Alternatives (Only populated when Show rejected is enabled) -->
+          @if (entry.alternatives.length > 0) {
+            <div class="pt-2 mt-1 border-t border-gray-200/80 flex flex-col gap-1.5">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                Other approaches ({{ entry.alternatives.length }})
+              </span>
+
+              @for (alt of entry.alternatives; track alt.candidateId) {
+                @let isAltExpanded = isAlternativeExpanded(alt.ref);
+                @let altFiles = getBatchFiles(alt.ref);
+                <div class="rounded border border-gray-200 bg-gray-50/70 overflow-hidden">
+                  <button
+                    type="button"
+                    (click)="onToggleAlternative(alt.ref)"
+                    [attr.aria-expanded]="isAltExpanded"
+                    class="w-full px-2 py-1.5 text-left bg-transparent border-0 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-gray-100/80 transition-colors">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span
+                        class="text-[10px] text-gray-400 transition-transform duration-150 shrink-0"
+                        [class.rotate-90]="isAltExpanded">
+                        ▸
+                      </span>
+                      <span class="font-mono text-[11px] font-semibold text-gray-700 truncate">
+                        {{ alt.label }}
+                      </span>
+                    </div>
+                    <span class="text-[9px] font-mono uppercase text-gray-400 shrink-0">
+                      rejected
+                    </span>
+                  </button>
+
+                  @if (isAltExpanded) {
+                    <div class="px-2 pb-2 pt-1.5 border-t border-gray-200/60 bg-white flex flex-col gap-1.5">
+                      @if (alt.explanation) {
+                        <p class="m-0 text-[10px] text-gray-500 leading-snug">
+                          {{ alt.explanation }}
+                        </p>
+                      }
+                      @if (isBatchLoading(alt.ref)) {
+                        <span class="text-[10px] font-mono text-indigo-600 animate-pulse">
+                          Loading files...
+                        </span>
+                      } @else if (altFiles.length > 0) {
+                        <div class="flex flex-col gap-1">
+                          @for (chg of altFiles; track chg.path) {
+                            @let isSelected = selectedPath() === chg.path && activeRef() === alt.ref;
+                            <button
+                              type="button"
+                              (click)="fileSelected.emit({ path: chg.path, ref: alt.ref })"
+                              class="w-full text-left px-2 py-1 rounded border text-[10.5px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors"
+                              [ngClass]="isSelected
+                                ? 'bg-indigo-50 border-indigo-400 text-indigo-900 font-bold'
+                                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-white hover:border-indigo-300'">
+                              <span class="font-mono truncate" [title]="chg.path">{{ chg.path }}</span>
+                              <span class="font-mono text-[10px] shrink-0">
+                                <span class="text-emerald-700">+{{ chg.additions }}</span>
+                                <span class="text-red-700 ml-1">-{{ chg.deletions }}</span>
+                              </span>
+                            </button>
+                          }
+                        </div>
+                      } @else {
+                        <span class="text-[10px] text-gray-400 italic">No file diff recorded.</span>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  } @empty {
+    <div class="p-6 text-center text-xs text-gray-400 italic leading-relaxed">
+      No accepted updates yet. Merged file batches will appear here chronologically.
+    </div>
+  }
+</div>

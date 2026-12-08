@@ -3,22 +3,58 @@
     aria-label="Workbench Explorer"
     class="w-72 sm:w-80 h-full shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden">
 
-    <div class="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
-      <select
-        aria-label="Select workbench branch or candidate"
-        [value]="activeRef()"
-        (change)="onRefChanged($event)"
-        class="flex-1 min-w-0 px-2 py-1 text-xs font-mono font-semibold bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        @for (opt of refOptions(); track opt.ref) {
-          <option [value]="opt.ref">{{ opt.label }}</option>
-        }
-      </select>
+    <!-- 3-Tab Segmented Sidebar Selector: Files | History | Open [N] -->
+    <div class="px-2.5 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-1.5 shrink-0">
+      <div class="flex-1 flex items-center bg-gray-200/80 p-0.5 rounded-lg text-[11px]" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'files'"
+          (click)="selectTab('files')"
+          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate"
+          [ngClass]="activeTab() === 'files'
+            ? 'bg-white text-indigo-700 shadow-2xs'
+            : 'text-gray-600 hover:text-gray-900'">
+          Files
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'history'"
+          (click)="selectTab('history')"
+          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate"
+          [ngClass]="activeTab() === 'history'
+            ? 'bg-white text-indigo-700 shadow-2xs'
+            : 'text-gray-600 hover:text-gray-900'">
+          History
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="activeTab() === 'open'"
+          (click)="selectTab('open')"
+          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all flex items-center justify-center gap-1 truncate"
+          [ngClass]="activeTab() === 'open'
+            ? 'bg-white text-amber-800 shadow-2xs'
+            : openEntries().length > 0
+              ? 'text-amber-800 hover:text-amber-950'
+              : 'text-gray-600 hover:text-gray-900'">
+          <span>Open</span>
+          @if (openEntries().length > 0) {
+            <span class="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-200 text-amber-950">
+              {{ openEntries().length }}
+            </span>
+          }
+        </button>
+      </div>
 
       <button
         type="button"
         (click)="refreshWorkbench()"
-        aria-label="Refresh workbench tree"
-        title="Refresh files from git workbench"
+        aria-label="Refresh workbench"
+        title="Refresh workspace files and history"
         class="px-2 py-1 rounded-md bg-white hover:bg-gray-100 border border-gray-300 text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer transition-colors shrink-0">
         ↻
       </button>
@@ -30,15 +66,44 @@
       </div>
     }
 
-    <div class="flex-1 overflow-hidden">
-      <llm-workbench-tree
-        [entries]="workbench.entries()"
+    @if (activeTab() === 'files') {
+      <div class="flex-1 overflow-hidden">
+        <llm-workbench-tree
+          [entries]="workbench.entries()"
+          [selectedPath]="workbench.selectedFilePath()"
+          [changesByPath]="candidateChangesByPath()"
+          [isLoading]="isLoadingTree()"
+          (fileSelected)="openFile($event)">
+        </llm-workbench-tree>
+      </div>
+    }
+
+    @if (activeTab() === 'history') {
+      <llm-workbench-history
+        [entries]="historyEntries()"
+        [includeRejected]="includeRejectedHistory()"
+        [expandedRef]="expandedBatchRef()"
         [selectedPath]="workbench.selectedFilePath()"
-        [changesByPath]="candidateChangesByPath()"
-        [isLoading]="isLoadingTree()"
-        (fileSelected)="openFile($event)">
-      </llm-workbench-tree>
-    </div>
+        [activeRef]="activeRef()"
+        [filesByRef]="filesByRef()"
+        [loadingRefs]="loadingRefs()"
+        (includeRejectedToggled)="toggleIncludeRejected()"
+        (batchToggled)="toggleBatchExpanded($event)"
+        (alternativeToggled)="onAlternativeToggled($event)"
+        (fileSelected)="onBatchFileSelected($event)">
+      </llm-workbench-history>
+    }
+
+    @if (activeTab() === 'open') {
+      <llm-workbench-open-flows
+        [entries]="openEntries()"
+        [expandedRef]="expandedBatchRef()"
+        [filesByRef]="filesByRef()"
+        (batchToggled)="toggleBatchExpanded($event)"
+        (fileSelected)="onBatchFileSelected($event)"
+        (resolveRequested)="onResolveOpenEntry($event)">
+      </llm-workbench-open-flows>
+    }
   </aside>
 
   <main class="flex-1 h-full min-w-0 p-3 flex flex-col overflow-hidden">
@@ -65,7 +130,7 @@
         <span class="text-2xl">🗂️</span>
         <strong class="text-sm font-bold text-gray-800">Workbench Reader</strong>
         <p class="m-0 text-xs text-gray-500 max-w-md leading-relaxed">
-          Select any file from the tree on the left to inspect its contents, compare candidate branch diffs, or expand Markdown documents into full-screen preview.
+          Select any file from the tree on the left, or browse Update History to inspect logical batches of changes.
         </p>
       </div>
     }
