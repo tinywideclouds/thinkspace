@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -104,7 +104,6 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 		t.Fatalf("SaveRecipe failed: %v", err)
 	}
 
-	// Amend prompt after T_sent and create chat-level YAML override so Compare detects both
 	if err := svc.SaveMutation(ctx, chatAddr, thinkgraph.ContentMutation{
 		BaseMutation: thinkgraph.BaseMutation{
 			TargetID:  promptEv.ID,
@@ -143,12 +142,12 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 		t.Fatalf("expected 200 for mode=sent, got %d (%s)", sentRR.Code, sentRR.Body.String())
 	}
 
-	var sentResp api.RecipeInspectionResponse
-	if err := json.NewDecoder(sentRR.Body).Decode(&sentResp); err != nil {
-		t.Fatalf("decode sentResp failed: %v", err)
+	var sentResp pb.RecipeInspectionResponse
+	if err := strictProtoUnmarshaler.Unmarshal(sentRR.Body.Bytes(), &sentResp); err != nil {
+		t.Fatalf("strict protojson decode sentResp failed: %v", err)
 	}
-	if sentResp.Mode != "sent" || sentResp.AsNow != nil || sentResp.AsSent.Catalyst.Content != "Original API design prompt" {
-		t.Errorf("unexpected sent response: %+v", sentResp)
+	if sentResp.Mode != "sent" || sentResp.AsNow != nil || sentResp.AsSent.GetCatalyst().GetContent() != "Original API design prompt" {
+		t.Errorf("unexpected sent response: %+v", &sentResp)
 	}
 
 	// 2. Test default mode=compare
@@ -159,15 +158,15 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 		t.Fatalf("expected 200 for mode=compare, got %d (%s)", cmpRR.Code, cmpRR.Body.String())
 	}
 
-	var cmpResp api.RecipeInspectionResponse
-	if err := json.NewDecoder(cmpRR.Body).Decode(&cmpResp); err != nil {
-		t.Fatalf("decode cmpResp failed: %v", err)
+	var cmpResp pb.RecipeInspectionResponse
+	if err := strictProtoUnmarshaler.Unmarshal(cmpRR.Body.Bytes(), &cmpResp); err != nil {
+		t.Fatalf("strict protojson decode cmpResp failed: %v", err)
 	}
 	if cmpResp.AsNow == nil || cmpResp.Delta == nil {
 		t.Fatalf("expected non-nil AsNow and Delta in compare response")
 	}
-	if !cmpResp.Delta.CatalystChanged || cmpResp.AsNow.Catalyst.Content != "Amended API design prompt v2" {
-		t.Errorf("expected CatalystChanged with amended content, got %+v", cmpResp.AsNow.Catalyst)
+	if !cmpResp.Delta.CatalystChanged || cmpResp.AsNow.GetCatalyst().GetContent() != "Amended API design prompt v2" {
+		t.Errorf("expected CatalystChanged with amended content, got %+v", cmpResp.AsNow.GetCatalyst())
 	}
 	if !cmpResp.Delta.ConfigChanged || cmpResp.CurrentConfigScope != "chat" || !strings.Contains(cmpResp.AsNow.Persona, "Chat override Go rules.") {
 		t.Errorf("expected ConfigChanged with chat scope override, got scope=%q delta=%+v", cmpResp.CurrentConfigScope, cmpResp.Delta)
@@ -180,12 +179,12 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 	if listRR.Code != http.StatusOK {
 		t.Fatalf("expected 200 for node recipes list, got %d", listRR.Code)
 	}
-	var listResp []api.ContextRecipeDTO
-	if err := json.NewDecoder(listRR.Body).Decode(&listResp); err != nil {
-		t.Fatalf("decode listResp failed: %v", err)
+	var listResp pb.ContextRecipeList
+	if err := strictProtoUnmarshaler.Unmarshal(listRR.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("strict protojson decode listResp failed: %v", err)
 	}
-	if len(listResp) != 1 || listResp[0].ID != recipe.ID.String() {
-		t.Errorf("unexpected node recipes list: %+v", listResp)
+	if len(listResp.Recipes) != 1 || listResp.Recipes[0].Id != recipe.ID.String() {
+		t.Errorf("unexpected node recipes list: %+v", &listResp)
 	}
 
 	// 4. Test 404 on unknown UUID and 400 on malformed UUID

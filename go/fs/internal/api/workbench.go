@@ -1,25 +1,15 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
-	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// CandidateDiffResponse is returned by the lazy-loading diff endpoint when the UI
-// materializes structured ChangeBlocks and file summaries for a selected candidate node.
-type CandidateDiffResponse struct {
-	CandidateID string                    `json:"candidate_id"`
-	BaseBranch  string                    `json:"base_branch"`
-	Diff        string                    `json:"diff"`
-	Files       []workbench.FileChangeRef `json:"files"`
-}
-
 // WorkbenchAPI provides read-only inspection endpoints for workbench status,
-// directory trees, file snapshots, and on-demand candidate diffs.
+// directory trees, file snapshots, and on-demand candidate diffs serialized strictly via Protobuf JSON.
 type WorkbenchAPI struct {
 	manager *thinkspace.ServiceManager
 }
@@ -85,10 +75,12 @@ func (wb *WorkbenchAPI) handleGetStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(status); err != nil {
+	data, err := facade.MarshalRESTWorkbenchStatus(status)
+	if err != nil {
 		http.Error(w, "Failed to encode workbench status", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (wb *WorkbenchAPI) handleGetTree(w http.ResponseWriter, r *http.Request) {
@@ -104,10 +96,16 @@ func (wb *WorkbenchAPI) handleGetTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(entries); err != nil {
-		http.Error(w, "Failed to encode workbench tree", http.StatusInternalServerError)
+	effectiveRef := ref
+	if effectiveRef == "" {
+		effectiveRef = baseBranch
 	}
+	data, err := facade.MarshalRESTWorkbenchTree(effectiveRef, entries)
+	if err != nil {
+		http.Error(w, "Failed to encode workbench tree", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (wb *WorkbenchAPI) handleGetFile(w http.ResponseWriter, r *http.Request) {
@@ -129,10 +127,12 @@ func (wb *WorkbenchAPI) handleGetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(preview); err != nil {
+	data, err := facade.MarshalRESTFilePreview(preview)
+	if err != nil {
 		http.Error(w, "Failed to encode file preview", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (wb *WorkbenchAPI) handleGetCandidateDiff(w http.ResponseWriter, r *http.Request) {
@@ -156,19 +156,10 @@ func (wb *WorkbenchAPI) handleGetCandidateDiff(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if files == nil {
-		files = []workbench.FileChangeRef{}
-	}
-
-	resp := CandidateDiffResponse{
-		CandidateID: candidateID,
-		BaseBranch:  baseBranch,
-		Diff:        diffText,
-		Files:       files,
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	data, err := facade.MarshalRESTCandidateDiff(candidateID, baseBranch, diffText, files)
+	if err != nil {
 		http.Error(w, "Failed to encode candidate diff", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }

@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   computeBounds,
   computeFitBoundsTransform,
+  computeNodeFocusZoomTransform,
   computePanToCenterRect,
   computeWheelZoomTransform,
+  findVerticalNeighborRects,
 } from './graph.math';
 import { buildConnectorPath } from './edge-routing';
 import { computeLayeredDagLayout } from './dag-layout';
@@ -45,6 +47,46 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
       currentZoom: 1,
     });
     expect(panned).toEqual({ x: 800 / 2 - 240, y: 600 / 2 - 258 });
+  });
+
+  it('centers double-clicked target node while keeping bottom of node above and top of node below visible', () => {
+    const parentRect = { x: 100, y: 0, width: 280, height: 116 };
+    const targetRect = { x: 100, y: 196, width: 280, height: 116 };
+    const childRect = { x: 100, y: 392, width: 280, height: 116 };
+
+    const neighbors = findVerticalNeighborRects(targetRect, [
+      parentRect,
+      targetRect,
+      childRect,
+    ]);
+    expect(neighbors.above).toEqual(parentRect);
+    expect(neighbors.below).toEqual(childRect);
+
+    const viewportW = 900;
+    const viewportH = 600;
+    const tf = computeNodeFocusZoomTransform({
+      target: targetRect,
+      above: neighbors.above,
+      below: neighbors.below,
+      viewportWidth: viewportW,
+      viewportHeight: viewportH,
+      neighborPeekPx: 36,
+      padding: 24,
+    });
+
+    // Target center (240, 254) must map to exact viewport center (450, 300)
+    const screenCenterX = (targetRect.x + targetRect.width / 2) * tf.zoom + tf.panX;
+    const screenCenterY = (targetRect.y + targetRect.height / 2) * tf.zoom + tf.panY;
+    expect(screenCenterX).toBeCloseTo(viewportW / 2, 4);
+    expect(screenCenterY).toBeCloseTo(viewportH / 2, 4);
+
+    // Bottom of parent above (y = 116) must be inside top of viewport (> 0)
+    const parentBottomScreenY = (parentRect.y + parentRect.height) * tf.zoom + tf.panY;
+    expect(parentBottomScreenY).toBeGreaterThan(24);
+
+    // Top of child below (y = 392) must be inside bottom of viewport (< 600)
+    const childTopScreenY = childRect.y * tf.zoom + tf.panY;
+    expect(childTopScreenY).toBeLessThan(viewportH - 24);
   });
 
   it('routes LR and TB connector paths and lays out layered DAGs in both orientations', () => {
@@ -94,14 +136,14 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
   it('schedules Kahn waves with competitive isolation, file-overlap deferral, and conflict detection', () => {
     const res = scheduleKahnWaves([
       { id: 'wp-1', targetFiles: ['a.go'], agentCount: 1 },
-      { id: 'wp-2', targetFiles: ['a.go'], agentCount: 1 }, // Overlaps with wp-1 -> pushed to wave 1
-      { id: 'wp-3', targetFiles: ['b.go'], agentCount: 1 }, // Disjoint from wp-1 -> wave 0
+      { id: 'wp-2', targetFiles: ['a.go'], agentCount: 1 },
+      { id: 'wp-3', targetFiles: ['b.go'], agentCount: 1 },
       {
         id: 'wp-4',
         dependsOn: ['wp-1', 'wp-3'],
         targetFiles: ['c.go'],
         agentCount: 2,
-      }, // Solo competitive wave
+      },
     ]);
 
     expect(res.hasCycle).toBe(false);

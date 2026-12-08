@@ -3,6 +3,8 @@ export * from './lib/turns/turns.models';
 export * from './lib/graph/graph.models';
 export * from './lib/gates/gates.models';
 export * from './lib/telemetry/telemetry.models';
+export * from './lib/rest/rest.models';
+export * from './lib/rest/rest.facade';
 export * from './lib/facade';
 export * from './lib/chat.models';
 export * from './lib/trace';

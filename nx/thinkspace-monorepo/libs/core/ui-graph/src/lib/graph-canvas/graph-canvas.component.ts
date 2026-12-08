@@ -10,8 +10,10 @@ import { CommonModule } from '@angular/common';
 import {
   RectBounds,
   computeFitBoundsTransform,
+  computeNodeFocusZoomTransform,
   computePanToCenterRect,
   computeWheelZoomTransform,
+  findVerticalNeighborRects,
 } from '../math/graph.math';
 
 @Component({
@@ -215,5 +217,46 @@ export class GraphCanvasComponent {
       this.panX.set(panned.x);
       this.panY.set(panned.y);
     }
+  }
+
+  /**
+   * Smoothly zooms onto `target` at the exact center of the viewport while keeping
+   * `neighborPeekPx` of the bottom of any node above and the top of any node below visible.
+   */
+  public zoomToNodeWithNeighbors(
+    target: RectBounds,
+    allNodeRects: ReadonlyArray<RectBounds>,
+    viewportWidth: number,
+    viewportHeight: number,
+    options?: {
+      neighborPeekPx?: number;
+      padding?: number;
+      maxFocusZoom?: number;
+      animate?: boolean;
+    },
+  ): void {
+    if (options?.animate ?? true) {
+      this.startSmoothTransition();
+    } else {
+      this.cancelAnimation();
+    }
+
+    const { above, below } = findVerticalNeighborRects(target, allNodeRects);
+    const next = computeNodeFocusZoomTransform({
+      target,
+      above,
+      below,
+      viewportWidth,
+      viewportHeight,
+      neighborPeekPx: options?.neighborPeekPx ?? 38,
+      padding: options?.padding ?? 28,
+      minZoom: this.MIN_ZOOM,
+      maxZoom: this.MAX_ZOOM,
+      maxFocusZoom: options?.maxFocusZoom ?? 1.65,
+    });
+
+    this.zoom.set(next.zoom);
+    this.panX.set(next.panX);
+    this.panY.set(next.panY);
   }
 }

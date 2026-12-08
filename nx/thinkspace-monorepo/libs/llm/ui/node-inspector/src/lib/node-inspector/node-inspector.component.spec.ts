@@ -124,20 +124,22 @@ describe('NodeInspectorComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Extract pure ProjectionEngine');
   });
 
-  it('embeds GateActionPanel with canChallenge when strategy or candidate roster review is pending and forwards choices', () => {
-    const gateNode: ChatItem = {
+  it('embeds GateActionPanel when strategy or candidate roster review is pending on the matching gate node and renders durable Candidate Branches + Updated Files', () => {
+    const strategyGateNode: ChatItem = {
       id: 'sys-gate-1',
       type: 'system',
       timestamp: ts(),
       tombstoned: false,
+      metadata: { gate_kind: 'strategy', candidate_ids: 'cand-1' },
       content: 'Awaiting delegation strategy selection...',
     };
 
-    componentRef.setInput('node', gateNode);
+    componentRef.setInput('node', strategyGateNode);
     componentRef.setInput('pendingStrategy', true);
     componentRef.setInput('pendingStrategyCanChallenge', true);
     fixture.detectChanges();
 
+    expect(fixture.nativeElement.textContent).toContain('Strategy Gate');
     expect(fixture.nativeElement.textContent).toContain('Action Required');
     expect(fixture.nativeElement.textContent).toContain('Adversarial Audit');
 
@@ -151,6 +153,37 @@ describe('NodeInspectorComponent', () => {
       autoAccept: false,
     });
 
+    const reviewGateNode: ChatItem = {
+      id: 'sys-review-1',
+      type: 'system',
+      timestamp: ts(),
+      tombstoned: false,
+      metadata: {
+        gate_kind: 'candidate_review',
+        flow_id: 'flow-1',
+        candidate_ids: 'cand-1',
+      },
+      content: 'Awaiting manual review of candidate branches...',
+    };
+    const candOutcome: ChatItem = {
+      id: 'res-cand-1',
+      type: 'candidate_resolution',
+      timestamp: ts(),
+      tombstoned: false,
+      metadata: { agent_id: 'agent-1' },
+      content: 'Proposal ACCEPTED',
+      candidateId: 'cand-1',
+      accepted: true,
+      passed: true,
+      verificationStatus: 'verified',
+      resolutionStatus: 'accepted',
+      targetRef: 'proposal-cand-1',
+      reason: 'Merged Shuruppak draft',
+      files: [{ path: 'src/server.go', status: 'modified', additions: 5, deletions: 1 }],
+    };
+
+    componentRef.setInput('node', reviewGateNode);
+    componentRef.setInput('contextItems', [candOutcome, reviewGateNode]);
     componentRef.setInput('pendingStrategy', false);
     componentRef.setInput('pendingReview', {
       branch: 'candidate/cand-1',
@@ -169,6 +202,15 @@ describe('NodeInspectorComponent', () => {
     });
     fixture.detectChanges();
 
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Review Gate');
+    expect(text).toContain('Candidate Branch Review');
+    expect(text).toContain('Candidate Branches (1)');
+    expect(text).toContain('MERGED');
+    expect(text).toContain('proposal-cand-1');
+    expect(text).toContain('Merged Shuruppak draft');
+    expect(text).toContain('Updated Files (1)');
+
     const fileSpy = vi.spyOn(component.requestFileInspect, 'emit');
     const fileBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
       b.textContent.includes('src/server.go')
@@ -177,7 +219,6 @@ describe('NodeInspectorComponent', () => {
     expect(fileSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         path: 'src/server.go',
-        ref: 'candidate/cand-1',
         candidateId: 'cand-1',
       })
     );

@@ -25,8 +25,16 @@
           class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0"
           [ngClass]="isBlueprintReviewActive()
             ? 'bg-indigo-600 text-white'
-            : 'bg-blue-100 text-blue-900 border border-blue-200'">
-          {{ isBlueprintReviewActive() ? '🗺️ Flow Blueprint' : '⚡ Live Flow' }}
+            : awaitingResolutionKind()
+              ? 'bg-amber-100 text-amber-950 border border-amber-300'
+              : 'bg-blue-100 text-blue-900 border border-blue-200'">
+          {{
+            isBlueprintReviewActive()
+              ? '🗺️ Flow Blueprint'
+              : awaitingResolutionKind()
+                ? '👀 Awaiting Review'
+                : '⚡ Live Flow'
+          }}
         </span>
 
         <h3 class="text-xs sm:text-sm font-bold text-gray-900 group-hover:text-indigo-900 m-0 truncate">
@@ -132,6 +140,7 @@
           [config]="stagePlanConfig()"
           [workerPreview]="pendingWorkerPreview()"
           [editable]="isBlueprintReviewActive()"
+          [awaitingResolution]="awaitingResolutionKind()"
           [supportsChallenge]="supportsChallenge()"
           [baseRef]="baseRef()"
           [collapsed]="isOverviewCollapsed()"
@@ -151,7 +160,7 @@
           [editableBlueprint]="isBlueprintReviewActive()"
           [supportsChallenge]="supportsChallenge()"
           [baseRef]="baseRef()"
-          [contextItems]="subgraphNodes()"
+          [contextItems]="inspectorContextItems()"
           [diffLookup]="diffLookup()"
           [activeFilePath]="openedFileRequest()?.path ?? null"
           [isLoadingFiles]="isHydratingSelectedNode()"
@@ -186,8 +195,10 @@
         [workerPreview]="pendingWorkerPreview()"
         [flowItem]="activeFlowItem()"
         [supportsChallenge]="supportsChallenge()"
+        [awaitingResolution]="awaitingResolutionKind()"
         (nodeClicked)="onNodeSelected($event)"
         (plannedStageClicked)="onPlannedStageSelected($event)"
+        (nodeZoomRequested)="onNodeZoomRequested($event)"
         (backgroundClicked)="selectOverview(true)"
         (layoutChanged)="onLayoutChanged($event)"
         (userViewportMoved)="onUserViewportMoved()">

@@ -6,7 +6,6 @@ import { take } from 'rxjs/operators';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 
-// RxJS binds directly to these properties, so we must expose them in the mock
 interface MockWebSocket {
   send: Mock;
   close: Mock;
@@ -26,7 +25,7 @@ describe('TransportService', () => {
     mockWebSocketInstance = {
       send: vi.fn(),
       close: vi.fn(),
-      readyState: 1, // WebSocket.OPEN
+      readyState: 1,
       onmessage: null,
       onopen: null,
       onclose: null,
@@ -42,7 +41,7 @@ describe('TransportService', () => {
     vi.stubGlobal('WebSocket', DummyWebSocket);
 
     TestBed.configureTestingModule({
-      providers: [TransportService]
+      providers: [TransportService],
     });
     service = TestBed.inject(TransportService);
   });
@@ -61,28 +60,24 @@ describe('TransportService', () => {
   });
 
   it('should deserialize inbound JSON to a WSEvent proto', async () => {
-    // 1. Subscribe to force RxJS to instantiate the socket
     const eventPromise = firstValueFrom(
       service.connect('ws://localhost:8080/ws').pipe(take(1))
     );
 
-    // 2. Simulate the socket opening (RxJS buffers messages until open)
     if (mockWebSocketInstance.onopen) {
       mockWebSocketInstance.onopen({ type: 'open' });
     }
 
-    // 3. Simulate an inbound payload from Go
     if (mockWebSocketInstance.onmessage) {
       mockWebSocketInstance.onmessage({
         data: JSON.stringify({
-          chatStream: { text: 'Inbound test' }
-        })
+          chatStream: { text: 'Inbound test' },
+        }),
       });
     } else {
       throw new Error('RxJS did not attach a message listener (onmessage) to the WebSocket');
     }
 
-    // 4. Verify translation
     const event = await eventPromise;
     expect(event.payload.case).toBe('chatStream');
     if (event.payload.case === 'chatStream') {
@@ -90,11 +85,53 @@ describe('TransportService', () => {
     }
   });
 
+  it('tolerates unknown additive fields on inbound requestReview frames without tearing down the WebSocket', async () => {
+    const eventPromise = firstValueFrom(
+      service.connect('ws://localhost:8080/ws').pipe(take(1))
+    );
+
+    mockWebSocketInstance.onopen?.({ type: 'open' });
+    mockWebSocketInstance.onmessage?.({
+      data: JSON.stringify({
+        requestReview: {
+          branch: 'candidate/cand-shuruppak',
+          prompt: 'Select a candidate branch to merge into the timeline, or reject all.',
+          futureServerField: 'ignored-safely',
+          candidates: [
+            {
+              candidateId: 'cand-shuruppak',
+              branchRef: 'candidate/cand-shuruppak',
+              agentId: 'agent-1',
+              passed: true,
+              files: [
+                {
+                  path: 'sumerian/Illa/Shuruppak/part-1.md',
+                  oldPath: 'sumerian/draft.md',
+                  status: 'renamed',
+                  additions: 140,
+                  deletions: 0,
+                  unknownFileMetric: 42,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    const event = await eventPromise;
+    expect(event.payload.case).toBe('requestReview');
+    if (event.payload.case === 'requestReview') {
+      expect(event.payload.value.branch).toBe('candidate/cand-shuruppak');
+      expect(event.payload.value.candidates).toHaveLength(1);
+      expect(event.payload.value.candidates[0].files[0].oldPath).toBe('sumerian/draft.md');
+    }
+    expect(mockWebSocketInstance.close).not.toHaveBeenCalled();
+  });
+
   it('should serialize outbound WSEvent proto to JSON', () => {
-    // 1. Subscribe to trigger socket creation
     sub = service.connect('ws://localhost:8080/ws').subscribe();
 
-    // 2. Mark socket as open so RxJS flushes its outbound queue
     if (mockWebSocketInstance.onopen) {
       mockWebSocketInstance.onopen({ type: 'open' });
     }
@@ -102,33 +139,28 @@ describe('TransportService', () => {
     const proto = create(WSEventSchema, {
       payload: {
         case: 'submitPrompt',
-        value: { text: 'Outbound test', spaceId: 'golang' }
-      }
+        value: { text: 'Outbound test', spaceId: 'golang' },
+      },
     });
 
     service.send(proto);
 
-    // 3. Verify it hit the mock's send method
     expect(mockWebSocketInstance.send).toHaveBeenCalledWith(
       JSON.stringify({
-        submitPrompt: { text: 'Outbound test', spaceId: 'golang' }
+        submitPrompt: { text: 'Outbound test', spaceId: 'golang' },
       })
     );
   });
 
   it('should close the socket on disconnect', () => {
-    // 1. Subscribe to instantiate
     sub = service.connect('ws://localhost:8080/ws').subscribe();
-    
-    // 2. Simulate the socket opening so RxJS registers it as fully connected
+
     if (mockWebSocketInstance.onopen) {
       mockWebSocketInstance.onopen({ type: 'open' });
     }
 
-    // 3. Disconnect
     service.disconnect();
-    
-    // 4. Verify RxJS called close() on the mock
+
     expect(mockWebSocketInstance.close).toHaveBeenCalled();
   });
 });

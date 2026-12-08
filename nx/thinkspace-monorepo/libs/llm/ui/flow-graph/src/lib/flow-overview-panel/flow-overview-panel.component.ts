@@ -35,6 +35,7 @@ export class FlowOverviewPanelComponent
   public readonly config = input.required<FlowStagePlanConfig>();
   public readonly workerPreview = input<PreviewContext | null>(null);
   public readonly editable = input<boolean>(false);
+  public readonly awaitingResolution = input<'strategy' | 'review' | null>(null);
   public readonly supportsChallenge = input<boolean>(false);
   public readonly baseRef = input<string>('main');
   public readonly collapsed = input<boolean>(false);
@@ -46,8 +47,22 @@ export class FlowOverviewPanelComponent
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
 
   public isTerminal = computed<boolean>(() => {
+    if (this.awaitingResolution() !== null) {
+      return false;
+    }
     const st = this.flowItem()?.status;
     return st === 'COMPLETED' || st === 'FAILED';
+  });
+
+  public displaySummary = computed<string>(() => {
+    const raw = (this.flowItem()?.content || '').trim();
+    const pending = this.awaitingResolution();
+    if (pending && (!raw || raw === 'Flow completed.')) {
+      return pending === 'review'
+        ? 'Candidate branch verified — awaiting merge or reject decision above.'
+        : 'Sub-agent execution finished — select Fan-In strategy above.';
+    }
+    return raw;
   });
 
   public statusBadge = computed<{ label: string; classes: string }>(() => {
@@ -55,6 +70,19 @@ export class FlowOverviewPanelComponent
       return {
         label: 'BLUEPRINT',
         classes: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+      };
+    }
+    const pending = this.awaitingResolution();
+    if (pending === 'review') {
+      return {
+        label: 'AWAITING REVIEW',
+        classes: 'bg-amber-100 text-amber-900 border-amber-300',
+      };
+    }
+    if (pending === 'strategy') {
+      return {
+        label: 'AWAITING STRATEGY',
+        classes: 'bg-amber-100 text-amber-900 border-amber-300',
       };
     }
     const status = this.flowItem()?.status;

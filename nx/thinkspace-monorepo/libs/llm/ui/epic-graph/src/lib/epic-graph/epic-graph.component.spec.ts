@@ -78,8 +78,9 @@ describe('EpicGraphComponent', () => {
     expect(clickSpy).not.toHaveBeenCalled();
   });
 
-  it('emits packageClicked on card click and phaseSelected when clicking a Phase header', () => {
+  it('emits packageClicked on click, packageZoomRequested on double-click, and phaseSelected on Phase header click', () => {
     const clickSpy = vi.spyOn(component.packageClicked, 'emit');
+    const zoomSpy = vi.spyOn(component.packageZoomRequested, 'emit');
     const phaseSpy = vi.spyOn(component.phaseSelected, 'emit');
 
     const cards = Array.from(
@@ -89,8 +90,11 @@ describe('EpicGraphComponent', () => {
     wp2Card?.click();
     expect(clickSpy).toHaveBeenCalledWith(plan.packages[1]);
 
+    wp2Card?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(zoomSpy).toHaveBeenCalledWith(plan.packages[1]);
+
     const phaseHeaderBtn = Array.from(
-      fixture.nativeElement.querySelectorAll('llm-wave-lanes button')
+      fixture.nativeElement.querySelectorAll('ui-wave-lanes button')
     ).find((b: any) => b.textContent?.includes('Phase 2')) as HTMLButtonElement;
     phaseHeaderBtn.click();
     expect(phaseSpy).toHaveBeenCalledWith(1);

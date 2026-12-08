@@ -98,6 +98,47 @@ func (server *Server) getOrCreateBroker(spaceID, chatID string) *ChatBroker {
 	return broker
 }
 
+func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *ChatBroker) {
+	if server == nil || broker == nil || server.turnManager == nil || server.manager == nil {
+		return
+	}
+	graphRepo := server.manager.GraphRepository()
+	if graphRepo == nil {
+		return
+	}
+	chatSession, err := server.turnManager.GetSession(server.ctx, spaceID, chatID)
+	if err != nil {
+		return
+	}
+	activeAddr := chatSession.GetActiveAddress()
+	if activeAddr == nil {
+		return
+	}
+	fullTimeline, err := thinkgraph.NewTraversalEngine(graphRepo).GetFullTimeline(server.ctx, activeAddr)
+	if err != nil || len(fullTimeline) == 0 {
+		return
+	}
+	orphan, ok := server.turnManager.FindOrphanedFlow(server.ctx, spaceID, chatID, fullTimeline)
+	if !ok {
+		return
+	}
+	turnCtx, started := broker.TryStartTurnContext()
+	if !started {
+		return
+	}
+	go func(sID, cID string, rec *session.OrphanedFlow, tCtx context.Context, b *ChatBroker) {
+		defer b.FinishTurn()
+		if recErr := server.turnManager.RecoverOrphanedFlow(tCtx, sID, cID, rec, b, b); recErr != nil && !errors.Is(recErr, context.Canceled) {
+			server.logger.Error("orphan flow recovery failed",
+				"space_id", sID,
+				"chat_id", cID,
+				"flow_id", rec.FlowID,
+				"error", recErr,
+			)
+		}
+	}(spaceID, chatID, orphan, turnCtx, broker)
+}
+
 func (server *Server) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/previews/{chat_id}/{preview_id}", server.handleGetPreview)
 	mux.HandleFunc("/ws", server.HandleWebSocket)
@@ -446,7 +487,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			connectionManager.SendBytes(syncData)
 
-			bindBroker(payload.SpaceID, payload.ChatID)
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if payload.Cursor == "" {
+				server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
+			}
 
 		case "load_sub_graph":
 			payload := inbound.LoadSubGraph
@@ -460,7 +504,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			bindBroker(payload.SpaceID, payload.ChatID)
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
 
 			var targetGraphID thinkgraph.GraphID
 			if thinkgraph.IsFlowSubGraph(payload.GraphID) {
@@ -508,6 +552,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			connectionManager.SendBytes(syncData)
+
+			server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
 
 		case "fork_chat":
 			payload := inbound.ForkChat

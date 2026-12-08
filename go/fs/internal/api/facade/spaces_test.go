@@ -17,6 +17,9 @@ func TestSpaces_RESTRoundTripAndAvailableSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalRESTSpaces failed: %v", err)
 	}
+	if !strings.Contains(string(restBytes), `"spaces"`) {
+		t.Errorf("expected proto AvailableSpaces wrapper with 'spaces' field, got: %s", string(restBytes))
+	}
 	roundTripped, err := facade.UnmarshalRESTSpaces(restBytes)
 	if err != nil {
 		t.Fatalf("UnmarshalRESTSpaces failed: %v", err)

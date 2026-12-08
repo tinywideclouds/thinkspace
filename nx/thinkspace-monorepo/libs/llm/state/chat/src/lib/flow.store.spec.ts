@@ -5,6 +5,7 @@ import { signal } from '@angular/core';
 import {
   FlowStore,
   buildPlannedFlowStageNodes,
+  extractNodeFileChanges,
   extractWorkPackageFileChanges,
 } from './flow.store';
 import { GraphStore } from './graph.store';
@@ -193,8 +194,8 @@ describe('FlowStore', () => {
         req.params.get('candidate_id') === 'cand-1'
     );
     request.flush({
-      candidate_id: 'cand-1',
-      base_branch: 'main',
+      candidateId: 'cand-1',
+      baseBranch: 'main',
       diff: [
         'diff --git a/src/auth.go b/src/auth.go',
         'new file mode 100644',
@@ -225,6 +226,91 @@ describe('FlowStore', () => {
     store.clearSession();
     expect(store.inspectedSubGraphItems()).toEqual([]);
     expect(store.inspectedFileChanges()).toEqual([]);
+  });
+
+  it('extracts candidate file changes for gate system nodes via candidate_ids metadata or parent join edges', () => {
+    const candOutcome1: ChatItem = {
+      id: 'out-1',
+      type: 'candidate_resolution',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      metadata: { agent_id: 'agent-1' },
+      content: 'Candidate verified',
+      candidateId: 'cand-shuruppak-1',
+      accepted: true,
+      passed: true,
+      verificationStatus: 'verified',
+      resolutionStatus: 'accepted',
+      targetRef: 'proposal-cand-shuruppak-1',
+      reason: 'Merged by user',
+      files: [{ path: 'docs/part-1.md', status: 'added', additions: 45, deletions: 0 }],
+    };
+    const candOutcome2: ChatItem = {
+      id: 'out-2',
+      type: 'candidate_resolution',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      metadata: { agent_id: 'agent-2' },
+      content: 'Candidate verified',
+      candidateId: 'cand-other',
+      accepted: false,
+      passed: true,
+      verificationStatus: 'verified',
+      resolutionStatus: 'rejected',
+      targetRef: 'proposal-cand-other',
+      reason: 'Rejected',
+      files: [{ path: 'docs/unrelated.md', status: 'added', additions: 10, deletions: 0 }],
+    };
+    const joinNode: ChatItem = {
+      id: 'join-1',
+      type: 'system',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      edges: { parent_0: 'out-1' },
+      content: '1 candidate ready',
+    };
+
+    const metaGateNode: ChatItem = {
+      id: 'gate-meta',
+      type: 'system',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      metadata: {
+        gate_kind: 'candidate_review',
+        flow_id: 'flow-1',
+        candidate_ids: 'candidate/cand-shuruppak-1',
+      },
+      edges: { parent_id: 'join-1' },
+      content: 'Awaiting manual review of candidate branches...',
+    };
+
+    const changesFromMeta = extractNodeFileChanges(metaGateNode, [
+      candOutcome1,
+      candOutcome2,
+      joinNode,
+      metaGateNode,
+    ]);
+    expect(changesFromMeta).toHaveLength(1);
+    expect(changesFromMeta[0].path).toBe('docs/part-1.md');
+    expect(changesFromMeta[0].resolutionStatus).toBe('accepted');
+
+    // Legacy gate node without candidate_ids metadata resolves via parent_id -> joinNode -> parent_0
+    const legacyGateNode: ChatItem = {
+      id: 'gate-legacy',
+      type: 'system',
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+      edges: { parent_id: 'join-1' },
+      content: 'Awaiting manual review of candidate branches...',
+    };
+    const changesFromEdges = extractNodeFileChanges(legacyGateNode, [
+      candOutcome1,
+      candOutcome2,
+      joinNode,
+      legacyGateNode,
+    ]);
+    expect(changesFromEdges).toHaveLength(1);
+    expect(changesFromEdges[0].path).toBe('docs/part-1.md');
   });
 
   it('should support Epic subgraph drill-down navigation, work-package file scoping, and direct/collaborative/competitive stage nodes', () => {

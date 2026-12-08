@@ -12,6 +12,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
@@ -99,4 +100,20 @@ func (m *Manager) RetryTurn(ctx context.Context, spaceID, chatID string, catalys
 		return err
 	}
 	return s.RetryTurn(ctx, catalystID, opts, sink, gatekeeper, emitter)
+}
+
+func (m *Manager) FindOrphanedFlow(ctx context.Context, spaceID, chatID string, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return nil, false
+	}
+	return s.FindOrphanedFlow(ctx, timeline)
+}
+
+func (m *Manager) RecoverOrphanedFlow(ctx context.Context, spaceID, chatID string, orphan *OrphanedFlow, sink gate.EventSink, gatekeeper gate.Gatekeeper) error {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return err
+	}
+	return s.RecoverOrphanedFlow(ctx, orphan, sink, gatekeeper)
 }

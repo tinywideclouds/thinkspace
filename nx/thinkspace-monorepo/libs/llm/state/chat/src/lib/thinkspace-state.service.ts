@@ -4,57 +4,17 @@ import { firstValueFrom } from 'rxjs';
 import {
   ChallengeRetention,
   ChallengeTrigger,
+  ChatMeta,
   ComposerCommand,
-  LLMFallbackConfig,
-  LLMFallbackPolicy,
+  RestFacade,
   SpaceSettings,
   ThinkStateShortcut,
-  ChatMeta,
 } from '@org/llm-core-facade';
 
 export interface Space {
   id: string;
   name: string;
   isConfigured: boolean;
-}
-
-interface ReviewPolicySettingsDTO {
-  active: boolean;
-  min_tokens: number;
-  include_persona: boolean;
-}
-
-interface BundleSettingsDTO {
-  max_working_memory_events?: number;
-  include_mapbook_on_boot: boolean;
-}
-
-interface LLMFallbackSettingsDTO {
-  disabled?: boolean;
-  policy?: string;
-  until?: string;
-}
-
-interface SpaceSettingsDTO {
-  review_policy: ReviewPolicySettingsDTO;
-  worker_review_policy: ReviewPolicySettingsDTO;
-  bundle?: BundleSettingsDTO;
-  llm_fallback?: LLMFallbackSettingsDTO;
-  allow_guided_epic: boolean;
-  allow_agentic_epic: boolean;
-  guided_auto_continue_seconds: number;
-  challenge_trigger?: ChallengeTrigger | '';
-  challenge_retention?: ChallengeRetention | '';
-}
-
-export interface SpaceShortcutsDTO {
-  thinkState: string;
-  hasChatRole: boolean;
-  supportsChallenge?: boolean;
-  defaultChallengeTrigger?: ChallengeTrigger | '';
-  defaultChallengeRetention?: ChallengeRetention | '';
-  shortcuts: ThinkStateShortcut[];
-  commands?: ComposerCommand[];
 }
 
 export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
@@ -171,114 +131,6 @@ function buildFallbackCommandsFromShortcuts(params: {
   return commands;
 }
 
-function normalizeFallbackPolicy(raw?: string): LLMFallbackPolicy {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'ask':
-      return 'ask';
-    case 'always':
-    case 'auto':
-      return 'always';
-    case 'lease':
-      return 'lease';
-    case 'disabled':
-    case 'off':
-    case 'never':
-      return 'disabled';
-    default:
-      return '';
-  }
-}
-
-function mapFromLLMFallbackDTO(dto?: LLMFallbackSettingsDTO): LLMFallbackConfig | undefined {
-  if (!dto) {
-    return undefined;
-  }
-  const policy = normalizeFallbackPolicy(dto.policy);
-  const until = (dto.until || '').trim();
-  const disabled = Boolean(dto.disabled);
-  if (!disabled && !policy && !until) {
-    return undefined;
-  }
-  return {
-    ...(disabled ? { disabled: true } : {}),
-    ...(policy ? { policy } : {}),
-    ...(until ? { until } : {}),
-  };
-}
-
-function mapToLLMFallbackDTO(cfg?: LLMFallbackConfig): LLMFallbackSettingsDTO | undefined {
-  if (!cfg) {
-    return undefined;
-  }
-  const policy = normalizeFallbackPolicy(cfg.policy);
-  const until = (cfg.until || '').trim();
-  const disabled = Boolean(cfg.disabled);
-  if (!disabled && !policy && !until) {
-    return undefined;
-  }
-  return {
-    ...(disabled ? { disabled: true } : {}),
-    ...(policy ? { policy } : {}),
-    ...(until ? { until } : {}),
-  };
-}
-
-function fromSpaceSettingsDTO(dto: SpaceSettingsDTO): SpaceSettings {
-  const llmFallback = mapFromLLMFallbackDTO(dto.llm_fallback);
-  return {
-    reviewPolicy: {
-      active: Boolean(dto.review_policy?.active),
-      minTokens: dto.review_policy?.min_tokens ?? 200,
-      includePersona: Boolean(dto.review_policy?.include_persona),
-    },
-    workerReviewPolicy: {
-      active: Boolean(dto.worker_review_policy?.active),
-      minTokens: dto.worker_review_policy?.min_tokens ?? 200,
-      includePersona: Boolean(dto.worker_review_policy?.include_persona),
-    },
-    bundle: dto.bundle
-      ? {
-          maxWorkingMemoryEvents: dto.bundle.max_working_memory_events,
-          includeMapbookOnBoot: Boolean(dto.bundle.include_mapbook_on_boot),
-        }
-      : undefined,
-    ...(llmFallback ? { llmFallback } : {}),
-    allowGuidedEpic: dto.allow_guided_epic ?? true,
-    allowAgenticEpic: Boolean(dto.allow_agentic_epic),
-    guidedAutoContinueSeconds: Math.max(0, dto.guided_auto_continue_seconds ?? 300),
-    challengeTrigger: dto.challenge_trigger || '',
-    challengeRetention: dto.challenge_retention || '',
-  };
-}
-
-function toSpaceSettingsDTO(settings: SpaceSettings): SpaceSettingsDTO {
-  const llmFallbackDto = mapToLLMFallbackDTO(settings.llmFallback);
-  return {
-    review_policy: {
-      active: settings.reviewPolicy.active,
-      min_tokens: settings.reviewPolicy.minTokens,
-      include_persona: settings.reviewPolicy.includePersona,
-    },
-    worker_review_policy: {
-      active: settings.workerReviewPolicy.active,
-      min_tokens: settings.workerReviewPolicy.minTokens,
-      include_persona: settings.workerReviewPolicy.includePersona,
-    },
-    bundle: settings.bundle
-      ? {
-          max_working_memory_events: settings.bundle.maxWorkingMemoryEvents,
-          include_mapbook_on_boot: settings.bundle.includeMapbookOnBoot,
-        }
-      : undefined,
-    ...(llmFallbackDto ? { llm_fallback: llmFallbackDto } : {}),
-    allow_guided_epic: settings.allowGuidedEpic,
-    allow_agentic_epic: settings.allowAgenticEpic,
-    guided_auto_continue_seconds: Math.max(0, Math.round(settings.guidedAutoContinueSeconds)),
-    challenge_trigger: settings.challengeTrigger || undefined,
-    challenge_retention: settings.challengeRetention || undefined,
-  };
-}
-
 @Injectable({ providedIn: 'root' })
 export class ThinkspaceStateService {
   private httpClient = inject(HttpClient);
@@ -304,8 +156,13 @@ export class ThinkspaceStateService {
 
   public async loadSpaces(): Promise<void> {
     try {
-      const response = await firstValueFrom(this.httpClient.get<Space[]>('/api/spaces'));
-      this.spaces.set(response);
+      const raw = await firstValueFrom(this.httpClient.get<unknown>('/api/spaces'));
+      const parsed = RestFacade.parseSpaces(raw).map((s) => ({
+        id: s.id,
+        name: s.name,
+        isConfigured: Boolean(s.isConfigured),
+      }));
+      this.spaces.set(parsed);
 
       const currentSpaces = this.spaces();
       if (currentSpaces.length > 0 && !this.activeSpaceId()) {
@@ -321,14 +178,14 @@ export class ThinkspaceStateService {
   public async loadChats(spaceId: string): Promise<void> {
     this.activeSpaceId.set(spaceId);
     try {
-      const response = await firstValueFrom(
-        this.httpClient.get<ChatMeta[]>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`)
+      const raw = await firstValueFrom(
+        this.httpClient.get<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`)
       );
-      this.chats.set(response);
+      const chats = RestFacade.parseChatList(raw);
+      this.chats.set(chats);
 
-      const currentChats = this.chats();
-      if (currentChats.length > 0) {
-        this.activeChatId.set(currentChats[0].id);
+      if (chats.length > 0) {
+        this.activeChatId.set(chats[0].id);
       } else {
         this.activeChatId.set(null);
       }
@@ -344,13 +201,14 @@ export class ThinkspaceStateService {
     }
 
     try {
-      const payload = name ? { name } : {};
-      const response = await firstValueFrom(
-        this.httpClient.post<ChatMeta>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`, payload)
+      const body = RestFacade.buildCreateChatBody(name);
+      const raw = await firstValueFrom(
+        this.httpClient.post<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`, body)
       );
+      const created = RestFacade.parseChatMeta(raw);
 
-      this.chats.update((currentChats) => [response, ...currentChats]);
-      this.activeChatId.set(response.id);
+      this.chats.update((currentChats) => [created, ...currentChats]);
+      this.activeChatId.set(created.id);
     } catch (error) {
       console.error('Failed to create chat', error);
     }
@@ -363,12 +221,12 @@ export class ThinkspaceStateService {
     }
 
     try {
-      const dto = await firstValueFrom(
-        this.httpClient.get<SpaceSettingsDTO>(
+      const raw = await firstValueFrom(
+        this.httpClient.get<unknown>(
           `/api/spaces/${encodeURIComponent(targetSpace)}/settings`
         )
       );
-      const mapped = fromSpaceSettingsDTO(dto);
+      const mapped = RestFacade.parseSpaceSettings(raw);
       this.spaceSettings.set(mapped);
       return mapped;
     } catch (error) {
@@ -386,13 +244,13 @@ export class ThinkspaceStateService {
       return this.spaceSettings();
     }
 
-    const dto = await firstValueFrom(
-      this.httpClient.put<SpaceSettingsDTO>(
+    const raw = await firstValueFrom(
+      this.httpClient.put<unknown>(
         `/api/spaces/${encodeURIComponent(targetSpace)}/settings`,
-        toSpaceSettingsDTO(settings)
+        RestFacade.buildSpaceSettingsBody(settings)
       )
     );
-    const mapped = fromSpaceSettingsDTO(dto);
+    const mapped = RestFacade.parseSpaceSettings(raw);
     this.spaceSettings.set(mapped);
     return mapped;
   }
@@ -422,25 +280,26 @@ export class ThinkspaceStateService {
     }
 
     try {
-      const resp = await firstValueFrom(
-        this.httpClient.get<SpaceShortcutsDTO>(
+      const raw = await firstValueFrom(
+        this.httpClient.get<unknown>(
           `/api/spaces/${encodeURIComponent(targetSpace)}/shortcuts`,
           { params }
         )
       );
-      const hasChatRole = Boolean(resp.hasChatRole);
-      const shortcuts = resp.shortcuts || [];
+      const catalog = RestFacade.parseSpaceShortcuts(raw);
+      const hasChatRole = Boolean(catalog.hasChatRole);
+      const shortcuts = catalog.shortcuts || [];
       const currentSettings = this.spaceSettings();
 
-      this.activeThinkState.set(resp.thinkState || 'intake');
+      this.activeThinkState.set(catalog.thinkState || 'intake');
       this.hasChatRole.set(hasChatRole);
-      this.supportsChallenge.set(Boolean(resp.supportsChallenge));
-      this.defaultChallengeTrigger.set(resp.defaultChallengeTrigger || '');
-      this.defaultChallengeRetention.set(resp.defaultChallengeRetention || '');
+      this.supportsChallenge.set(Boolean(catalog.supportsChallenge));
+      this.defaultChallengeTrigger.set(catalog.defaultChallengeTrigger || '');
+      this.defaultChallengeRetention.set(catalog.defaultChallengeRetention || '');
       this.shortcuts.set(shortcuts);
       this.commands.set(
-        Array.isArray(resp.commands)
-          ? resp.commands
+        catalog.commands && catalog.commands.length > 0
+          ? catalog.commands
           : buildFallbackCommandsFromShortcuts({
               shortcuts,
               hasChatRole,

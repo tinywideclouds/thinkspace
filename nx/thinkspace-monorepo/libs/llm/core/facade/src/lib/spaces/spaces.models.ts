@@ -62,6 +62,8 @@ export interface LLMFallbackConfig {
   until?: string;
 }
 
+export type ImagePolicy = '' | 'always' | 'on_approve' | 'never';
+
 export interface SpaceSettings {
   reviewPolicy: ReviewPolicyConfig;
   workerReviewPolicy: ReviewPolicyConfig;
@@ -72,4 +74,5 @@ export interface SpaceSettings {
   guidedAutoContinueSeconds: number;
   challengeTrigger?: ChallengeTrigger | '';
   challengeRetention?: ChallengeRetention | '';
+  imagePolicy?: ImagePolicy;
 }

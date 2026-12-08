@@ -1,0 +1,260 @@
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import {
+  ContextStage,
+  DelegationStrategy,
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
+  EpicGraphPlan,
+} from '@org/llm-core-facade';
+import {
+  ChatConnectionService,
+  CognitiveStore,
+  FlowStore,
+} from '@org/llm-state-chat';
+import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
+import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
+import {
+  EpicGraphManagerComponent,
+  EpicPlanDecisionEvent,
+} from '@org/llm-ui-epic-graph';
+
+export type DagOverlayTab = 'epic_plan' | 'execution_trace';
+
+@Component({
+  selector: 'feature-chat-dag-observatory',
+  standalone: true,
+  imports: [CommonModule, FlowGraphManagerComponent, EpicGraphManagerComponent],
+  templateUrl: './chat-dag-observatory.component.html',
+  host: { class: 'contents' },
+})
+export class ChatDagObservatoryComponent {
+  public readonly ContextStage = ContextStage;
+
+  public connection = inject(ChatConnectionService);
+  public cognitive = inject(CognitiveStore);
+  public flow = inject(FlowStore);
+
+  public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
+  public parentEpicGraphId = signal<string | null>(null);
+
+  public isEditingEpicBlueprint = computed<boolean>(() => {
+    const graphId = this.flow.inspectedGraphId();
+    if (!graphId) return false;
+    return graphId.startsWith('epic-') && this.cognitive.pendingPlanReview() !== null;
+  });
+
+  public inspectedEpicPlan = computed<EpicGraphPlan | null>(() => {
+    const graphId = this.flow.inspectedGraphId();
+    if (!graphId) {
+      return null;
+    }
+    const pendingReview = this.cognitive.pendingPlanReview();
+    if (this.isEditingEpicBlueprint() && pendingReview) {
+      return pendingReview.plan;
+    }
+    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    if (!liveItem || liveItem.flowId !== graphId) {
+      return null;
+    }
+    return liveItem.epicPlan ?? null;
+  });
+
+  public inspectedReviewPrompt = computed<string>(() => {
+    return this.cognitive.pendingPlanReview()?.prompt ?? '';
+  });
+
+  public effectiveEpicFinalResolution = computed<EpicFinalResolutionPrompt | null>(() => {
+    const explicit = this.cognitive.pendingEpicFinalResolution();
+    if (explicit) {
+      return {
+        ...explicit,
+        canChallenge:
+          explicit.canChallenge ?? this.cognitive.pendingStrategyCanChallenge(),
+      };
+    }
+
+    const graphId = this.flow.inspectedGraphId();
+    const plan = this.inspectedEpicPlan();
+    if (!graphId || !graphId.startsWith('epic-') || !plan || !this.cognitive.pendingStrategy()) {
+      return null;
+    }
+
+    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    const targetRef = liveItem?.agents?.[0]?.targetRef || `candidate/${graphId}-final`;
+    const completed = plan.packages.filter((p) => p.status === 'completed').length;
+
+    return {
+      epicFlowId: graphId,
+      goal: plan.goal,
+      branchName: targetRef,
+      completedPackages: completed,
+      totalPackages: plan.packages.length,
+      summary:
+        liveItem?.content ||
+        `All waves staged on ${targetRef}. Choose how to resolve onto the main branch.`,
+      canChallenge: this.cognitive.pendingStrategyCanChallenge(),
+    };
+  });
+
+  constructor() {
+    effect(() => {
+      const graphId = this.flow.inspectedGraphId();
+      const hasPlan = this.inspectedEpicPlan() !== null;
+      if (!graphId) {
+        untracked(() => this.parentEpicGraphId.set(null));
+        return;
+      }
+
+      untracked(() => {
+        this.dagOverlayTab.set(hasPlan ? 'epic_plan' : 'execution_trace');
+      });
+    });
+  }
+
+  public closeDagOverlay(): void {
+    this.parentEpicGraphId.set(null);
+    this.flow.inspectedGraphId.set(null);
+    this.flow.inspectedFlow.set(null);
+  }
+
+  public onPlanReviewDecided(event: EpicPlanDecisionEvent): void {
+    this.connection.submitPlanReviewDecision({
+      approved: event.approved,
+      tunedPlan: event.tunedPlan,
+      reason: event.reason,
+    });
+
+    if (!event.approved) {
+      this.closeDagOverlay();
+    } else {
+      this.dagOverlayTab.set('epic_plan');
+    }
+  }
+
+  public onGraphPhaseGateDecision(event: PhaseGateDecisionEvent): void {
+    this.connection.submitPhaseGateDecision(event);
+  }
+
+  public onGraphPhaseGatePauseToggled(paused: boolean): void {
+    this.connection.setPhaseGatePaused(paused);
+  }
+
+  public onFinalResolutionDecided(action: EpicFinalAction): void {
+    const prompt = this.effectiveEpicFinalResolution();
+    const hadActiveResolutionGate =
+      this.cognitive.pendingEpicFinalResolution() !== null ||
+      this.cognitive.pendingStrategy();
+    this.cognitive.pendingEpicFinalResolution.set(null);
+
+    if (hadActiveResolutionGate) {
+      switch (action) {
+        case 'cancel':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.SKIP,
+            autoAccept: false,
+          });
+          this.closeDagOverlay();
+          return;
+        case 'assisted_review':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.REVIEW,
+            autoAccept: false,
+          });
+          return;
+        case 'adversarial_audit':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.CHALLENGE,
+            autoAccept: false,
+          });
+          return;
+        case 'auto_refine':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.REFINE,
+            autoAccept: false,
+          });
+          return;
+        case 'manual_review':
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.MANUAL,
+            autoAccept: false,
+          });
+          this.dagOverlayTab.set('execution_trace');
+          return;
+      }
+    }
+
+    const branchLabel = prompt?.branchName || 'staging branch';
+    if (action === 'cancel') {
+      this.flow.appendSystemLog(
+        'INFO',
+        `Epic cancelled on ${branchLabel}; main branch left untouched.`
+      );
+      this.closeDagOverlay();
+      return;
+    }
+
+    if (action === 'assisted_review') {
+      this.flow.appendSystemLog('INFO', `Requested timeline review of ${branchLabel}.`);
+      this.connection.submitPrompt(
+        `Review the completed changes on ${branchLabel} and summarize findings before merging to main.`
+      );
+      return;
+    }
+
+    if (action === 'adversarial_audit') {
+      this.flow.appendSystemLog(
+        'INFO',
+        `Requested adversarial black-box audit on ${branchLabel}.`
+      );
+      this.connection.selectStrategy({
+        strategy: DelegationStrategy.CHALLENGE,
+        autoAccept: false,
+      });
+      return;
+    }
+
+    if (action === 'auto_refine') {
+      this.flow.appendSystemLog('INFO', `Running final refinement pass on ${branchLabel}.`);
+      this.connection.submitPrompt(
+        `Run a final polish and test verification pass on ${branchLabel} before merging to main.`
+      );
+      return;
+    }
+
+    this.flow.appendSystemLog('INFO', `Opening manual review on ${branchLabel}.`);
+    this.dagOverlayTab.set('execution_trace');
+  }
+
+  public switchToExecutionTrace(_flowId?: string): void {
+    this.dagOverlayTab.set('execution_trace');
+  }
+
+  public openChildSubGraph(subGraphId: string): void {
+    const currentId = this.flow.inspectedGraphId();
+    if (!subGraphId) return;
+    if (subGraphId === currentId) {
+      this.dagOverlayTab.set('execution_trace');
+      return;
+    }
+    if (currentId) {
+      this.parentEpicGraphId.set(currentId);
+    }
+    this.flow.inspectedGraphId.set(subGraphId);
+  }
+
+  public returnToParentEpic(): void {
+    const parentId = this.parentEpicGraphId();
+    if (!parentId) return;
+    this.parentEpicGraphId.set(null);
+    this.flow.inspectedGraphId.set(parentId);
+    this.dagOverlayTab.set('epic_plan');
+  }
+}

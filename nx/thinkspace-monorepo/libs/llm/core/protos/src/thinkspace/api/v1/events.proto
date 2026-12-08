@@ -48,11 +48,95 @@ enum ContextStage {
   CONTEXT_STAGE_WORKER = 2;
 }
 
-// --- Shared Types ---
+// --- Shared Domain & Wire Types ---
+message AppConfig {
+  repeated string supported_think_states = 1;
+}
+
 message SpaceInfo {
   string id = 1;
   string name = 2;
   bool is_configured = 3;
+}
+
+message ChatMeta {
+  string id = 1;
+  string name = 2;
+  string created_at = 3;
+  string active_think_state = 4;
+  string active_branch = 5;
+}
+
+message ChatMetaList {
+  repeated ChatMeta chats = 1;
+}
+
+message CreateChatRequest {
+  string name = 1;
+}
+
+message ReviewPolicySettings {
+  bool active = 1;
+  int32 min_tokens = 2;
+  bool include_persona = 3;
+}
+
+message BundleSettings {
+  int32 max_working_memory_events = 1;
+  bool include_mapbook_on_boot = 2;
+}
+
+message LLMFallbackSettings {
+  bool disabled = 1;
+  string policy = 2;
+  string until = 3;
+}
+
+message SpaceSettings {
+  ReviewPolicySettings review_policy = 1;
+  ReviewPolicySettings worker_review_policy = 2;
+  BundleSettings bundle = 3;
+  LLMFallbackSettings llm_fallback = 4;
+  bool allow_guided_epic = 5;
+  bool allow_agentic_epic = 6;
+  int32 guided_auto_continue_seconds = 7;
+  string challenge_trigger = 8;
+  string challenge_retention = 9;
+  string image_policy = 10;
+}
+
+message ThinkStateShortcut {
+  string id = 1;
+  string slash = 2;
+  string label = 3;
+  string description = 4;
+  string role = 5;
+  string flow = 6;
+  string prompt = 7;
+}
+
+message ComposerCommand {
+  string id = 1;
+  string slash = 2;
+  repeated string aliases = 3;
+  string label = 4;
+  string description = 5;
+  string placeholder = 6;
+  string kind = 7;
+  string role = 8;
+  string flow = 9;
+  string prompt = 10;
+  bool require_arg = 11;
+}
+
+message SpaceShortcutsCatalog {
+  string think_state = 1;
+  bool has_chat_role = 2;
+  bool supports_challenge = 3;
+  string default_challenge_trigger = 4;
+  string default_challenge_retention = 5;
+  repeated ThinkStateShortcut shortcuts = 6;
+  repeated ComposerCommand commands = 7;
 }
 
 message ContextSource {
@@ -181,6 +265,10 @@ message GraphEvent {
   }
 }
 
+message GraphEventList {
+  repeated GraphEvent events = 1;
+}
+
 message DigestMeta {
   string id = 1;
   string summary = 2;
@@ -188,6 +276,50 @@ message DigestMeta {
   repeated string tags = 4;
   repeated string summarized_events = 5;
   string title = 6;
+}
+
+message DigestList {
+  repeated DigestMeta digests = 1;
+}
+
+message PatchDigestRequest {
+  optional bool is_sticky = 1;
+  optional string title = 2;
+}
+
+message PinEventRequest {
+  optional bool pin_ui = 1;
+  optional bool pin_context = 2;
+}
+
+message UpdateEventRequest {
+  string content = 1;
+}
+
+message DetachEventRequest {
+  string reason = 1;
+}
+
+message SpaceContext {
+  string id = 1;
+  string content = 2;
+  repeated string tags = 3;
+}
+
+message SpaceContextList {
+  repeated SpaceContext contexts = 1;
+}
+
+message CreateSpaceContextRequest {
+  string content = 1;
+  repeated string tags = 2;
+}
+
+message LensResult {
+  string tag = 1;
+  repeated SpaceContext space_contexts = 2;
+  repeated DigestMeta digests = 3;
+  repeated GraphEvent events = 4;
 }
 
 message AttentionFocus {
@@ -245,6 +377,106 @@ message FilePreview {
   bool truncated = 5;
   bool is_binary = 6;
   string language = 7;
+}
+
+message CandidateDiffResponse {
+  string candidate_id = 1;
+  string base_branch = 2;
+  string diff = 3;
+  repeated FileChangeSummary files = 4;
+}
+
+// --- Glass-Box Context Recipe Inspection Types ---
+message RecipeTrajectoryEvent {
+  string id = 1;
+  string role = 2;
+  string content = 3;
+}
+
+message MapbookLayerEntry {
+  string layer = 1;
+  string content = 2;
+}
+
+message CompiledBundle {
+  string persona = 1;
+  string formatting_constraints = 2;
+  repeated MapbookLayerEntry mapbook_layers = 3;
+  repeated string long_term_memory = 4;
+  repeated RecipeTrajectoryEvent working_memory = 5;
+  RecipeTrajectoryEvent catalyst = 6;
+  repeated WorkbenchItem workbench = 7;
+  repeated string active_tags = 8;
+}
+
+message RecipeTokenSummary {
+  int32 rules_tokens = 1;
+  int32 mapbook_tokens = 2;
+  int32 long_term_tokens = 3;
+  int32 working_mem_tokens = 4;
+  int32 catalyst_tokens = 5;
+  int32 workbench_tokens = 6;
+  int32 total_tokens = 7;
+}
+
+message ContextRecipe {
+  string id = 1;
+  string target_node_id = 2;
+  string catalyst_node_id = 3;
+  string sub_graph_name = 4;
+  string role = 5;
+  string model = 6;
+  string think_state = 7;
+  string config_scope = 8;
+  string config_blob_sha = 9;
+  int32 iteration = 10;
+  string created_at = 11;
+  map<string, string> workbench_heads = 12;
+  repeated string primary_focus = 13;
+  repeated string related_context = 14;
+  repeated string dormant_lenses = 15;
+  repeated string dropped_node_ids = 16;
+  repeated string dropped_file_paths = 17;
+  RecipeTokenSummary token_summary = 18;
+}
+
+message ContextRecipeList {
+  repeated ContextRecipe recipes = 1;
+}
+
+message FileContextDelta {
+  string path = 1;
+  string status = 2;
+  int32 old_tokens = 3;
+  int32 new_tokens = 4;
+}
+
+message ContextDelta {
+  bool identical = 1;
+  bool config_changed = 2;
+  string old_config_scope = 3;
+  string new_config_scope = 4;
+  bool persona_changed = 5;
+  bool formatting_changed = 6;
+  repeated string changed_mapbook_layers = 7;
+  int32 added_long_term_count = 8;
+  int32 removed_long_term_count = 9;
+  int32 working_memory_old_count = 10;
+  int32 working_memory_new_count = 11;
+  bool working_memory_changed = 12;
+  bool catalyst_changed = 13;
+  repeated FileContextDelta file_deltas = 14;
+  int32 token_delta = 15;
+}
+
+message RecipeInspectionResponse {
+  string mode = 1;
+  ContextRecipe recipe = 2;
+  CompiledBundle as_sent = 3;
+  CompiledBundle as_now = 4;
+  string current_config_scope = 5;
+  string current_config_sha = 6;
+  ContextDelta delta = 7;
 }
 
 // --- Outbound Data (Server -> Client) ---

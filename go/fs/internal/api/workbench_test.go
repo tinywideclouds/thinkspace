@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -151,12 +151,12 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 		t.Fatalf("expected 200 for status, got %d (%s)", statusRR.Code, statusRR.Body.String())
 	}
 
-	var status workbench.Status
-	if err := json.NewDecoder(statusRR.Body).Decode(&status); err != nil {
-		t.Fatalf("decode status failed: %v", err)
+	var status pb.WorkbenchStatus
+	if err := strictProtoUnmarshaler.Unmarshal(statusRR.Body.Bytes(), &status); err != nil {
+		t.Fatalf("strict protojson decode status failed: %v", err)
 	}
-	if !status.IsPreview || status.PreviewCandidateID != "cand-10" || status.CurrentRef != "candidate/cand-10" {
-		t.Fatalf("unexpected status payload: %+v", status)
+	if !status.IsPreview || status.PreviewCandidateId != "cand-10" || status.CurrentRef != "candidate/cand-10" {
+		t.Fatalf("unexpected status payload: %+v", &status)
 	}
 
 	treeURL := "/api/spaces/" + spaceID + "/workbench/tree?ref=" + url.QueryEscape("candidate/cand-10")
@@ -167,12 +167,12 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 		t.Fatalf("expected 200 for tree, got %d (%s)", treeRR.Code, treeRR.Body.String())
 	}
 
-	var tree []workbench.TreeEntry
-	if err := json.NewDecoder(treeRR.Body).Decode(&tree); err != nil {
-		t.Fatalf("decode tree failed: %v", err)
+	var tree pb.WorkbenchTree
+	if err := strictProtoUnmarshaler.Unmarshal(treeRR.Body.Bytes(), &tree); err != nil {
+		t.Fatalf("strict protojson decode tree failed: %v", err)
 	}
-	if len(tree) != 2 || tree[1].Path != "src/app.go" {
-		t.Fatalf("unexpected tree entries: %+v", tree)
+	if tree.Ref != "candidate/cand-10" || len(tree.Entries) != 2 || tree.Entries[1].Path != "src/app.go" {
+		t.Fatalf("unexpected tree entries: %+v", &tree)
 	}
 
 	fileURL := "/api/spaces/" + spaceID + "/workbench/file?ref=" + url.QueryEscape("candidate/cand-10") + "&path=" + url.QueryEscape("src/app.go")
@@ -183,12 +183,12 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 		t.Fatalf("expected 200 for file, got %d (%s)", fileRR.Code, fileRR.Body.String())
 	}
 
-	var preview workbench.FilePreview
-	if err := json.NewDecoder(fileRR.Body).Decode(&preview); err != nil {
-		t.Fatalf("decode preview failed: %v", err)
+	var preview pb.FilePreview
+	if err := strictProtoUnmarshaler.Unmarshal(fileRR.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("strict protojson decode preview failed: %v", err)
 	}
 	if preview.Path != "src/app.go" || preview.Ref != "candidate/cand-10" || preview.Language != "go" || preview.Content != "package main\n// candidate 10\n" {
-		t.Fatalf("unexpected file preview: %+v", preview)
+		t.Fatalf("unexpected file preview: %+v", &preview)
 	}
 
 	diffURL := "/api/spaces/" + spaceID + "/workbench/diff?candidate_id=" + url.QueryEscape("candidate/cand-10")
@@ -199,12 +199,12 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 		t.Fatalf("expected 200 for diff, got %d (%s)", diffRR.Code, diffRR.Body.String())
 	}
 
-	var diffResp api.CandidateDiffResponse
-	if err := json.NewDecoder(diffRR.Body).Decode(&diffResp); err != nil {
-		t.Fatalf("decode diff response failed: %v", err)
+	var diffResp pb.CandidateDiffResponse
+	if err := strictProtoUnmarshaler.Unmarshal(diffRR.Body.Bytes(), &diffResp); err != nil {
+		t.Fatalf("strict protojson decode diff response failed: %v", err)
 	}
 	if diffResp.BaseBranch != "main" || !strings.Contains(diffResp.Diff, "+// candidate 10") {
-		t.Fatalf("unexpected diff response: %+v", diffResp)
+		t.Fatalf("unexpected diff response: %+v", &diffResp)
 	}
 	if len(diffResp.Files) != 1 || diffResp.Files[0].Path != "src/app.go" || diffResp.Files[0].Additions != 1 {
 		t.Fatalf("unexpected diff files summary: %+v", diffResp.Files)

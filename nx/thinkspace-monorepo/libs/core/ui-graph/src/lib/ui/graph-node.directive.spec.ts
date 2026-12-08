@@ -12,6 +12,7 @@ import { GraphNodeDirective } from './graph-node.directive';
       [uiGraphNode]="item"
       [dragThresholdPx]="5"
       (nodeSelect)="onSelect($event)"
+      (nodeZoom)="onZoom($event)"
     >
       Node
     </button>
@@ -20,22 +21,22 @@ import { GraphNodeDirective } from './graph-node.directive';
 class NodeHostComponent {
   item = { id: 'wp-1', title: 'Wave 1 Package' };
   onSelect = vi.fn();
+  onZoom = vi.fn();
 }
 
 function pointerEvt(
-  type: 'pointerdown' | 'pointermove',
+  type: 'pointerdown' | 'pointermove' | 'dblclick',
   x: number,
   y: number,
   button = 0,
 ): Event {
-  const evt = new MouseEvent(type, {
+  return new MouseEvent(type, {
     button,
     clientX: x,
     clientY: y,
     bubbles: true,
     cancelable: true,
   });
-  return evt;
 }
 
 describe('GraphNodeDirective', () => {
@@ -54,13 +55,17 @@ describe('GraphNodeDirective', () => {
     btn = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
   });
 
-  it('emits nodeSelect on a clean click or small pointer jitter within threshold', () => {
+  it('emits nodeSelect on a clean click and nodeZoom on double-click', () => {
     btn.dispatchEvent(pointerEvt('pointerdown', 100, 100, 0));
     btn.dispatchEvent(pointerEvt('pointermove', 103, 104, 0));
     btn.click();
 
     expect(host.onSelect).toHaveBeenCalledTimes(1);
     expect(host.onSelect).toHaveBeenCalledWith(host.item);
+
+    btn.dispatchEvent(pointerEvt('dblclick', 103, 104, 0));
+    expect(host.onZoom).toHaveBeenCalledTimes(1);
+    expect(host.onZoom).toHaveBeenCalledWith(host.item);
   });
 
   it('suppresses nodeSelect when pointer moves beyond dragThresholdPx, then resets for next click', () => {

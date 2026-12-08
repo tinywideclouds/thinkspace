@@ -7,3 +7,4 @@ export * from './lib/panels/proposal-node/proposal-node-panel.component';
 export * from './lib/panels/flow-node/flow-node-panel.component';
 export * from './lib/panels/planned-node/planned-node-panel.component';
 export * from './lib/node-inspector/node-inspector.component';
+export * from './lib/node-inspector.helpers';

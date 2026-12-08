@@ -2,165 +2,49 @@ import { Injectable, computed, effect, inject, signal, untracked } from '@angula
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
-  ChangeBlock,
   ChangeKind,
   FileChangeRecord,
   createFileChangeRecord,
   parseUnifiedDiffFiles,
 } from '@org/core-file-utils';
+import {
+  CandidateDiffResult,
+  CompiledThinkBundle,
+  ContextRecipeComparison,
+  ContextRecipeDelta,
+  ContextRecipeMeta,
+  FileContextDelta,
+  RecipeMapbookLayer,
+  RecipeTokenSummary,
+  RecipeTrajectoryEvent,
+  RecipeWorkbenchItem,
+  RestFacade,
+  WorkbenchEntry,
+  WorkbenchFilePreview,
+  WorkbenchProposal,
+  WorkbenchStatus,
+} from '@org/llm-core-facade';
 import { ThinkspaceStateService } from './thinkspace-state.service';
+
+export type {
+  CandidateDiffResult,
+  CompiledThinkBundle,
+  ContextRecipeComparison,
+  ContextRecipeDelta,
+  ContextRecipeMeta,
+  FileContextDelta,
+  RecipeMapbookLayer,
+  RecipeTokenSummary,
+  RecipeTrajectoryEvent,
+  RecipeWorkbenchItem,
+  WorkbenchEntry,
+  WorkbenchFilePreview,
+  WorkbenchProposal,
+  WorkbenchStatus,
+};
 
 export const DEFAULT_CANDIDATE_DIFF_TTL_MS = 10 * 60 * 1000;
 export const MAX_CACHED_CANDIDATE_DIFFS = 25;
-
-export interface WorkbenchEntry {
-  path: string;
-  name: string;
-  isDir: boolean;
-  sizeBytes?: number;
-  ref?: string;
-}
-
-export interface WorkbenchProposal {
-  candidateId: string;
-  status: string;
-  commitSha: string;
-  message: string;
-}
-
-export interface WorkbenchStatus {
-  baseBranch: string;
-  currentRef: string;
-  isPreview: boolean;
-  previewCandidateId: string;
-  branches: string[];
-  activeCandidates: string[];
-  proposals?: WorkbenchProposal[];
-  heads?: Record<string, string>;
-}
-
-export interface WorkbenchFilePreview {
-  path: string;
-  ref: string;
-  content: string;
-  sizeBytes: number;
-  truncated: boolean;
-  isBinary: boolean;
-  language: string;
-}
-
-export interface WorkbenchCandidateDiffFileDTO {
-  path: string;
-  old_path?: string;
-  oldPath?: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  blocks?: ChangeBlock[];
-}
-
-export interface WorkbenchCandidateDiffResponse {
-  candidate_id?: string;
-  candidateId?: string;
-  base_branch?: string;
-  baseBranch?: string;
-  diff: string;
-  files?: WorkbenchCandidateDiffFileDTO[];
-}
-
-export interface RecipeTrajectoryEvent {
-  id?: string;
-  role: string;
-  content: string;
-}
-
-export interface RecipeWorkbenchItem {
-  path: string;
-  content: string;
-  tokenCount: number;
-}
-
-export interface RecipeMapbookLayer {
-  layer: string;
-  content: string;
-}
-
-export interface CompiledThinkBundle {
-  persona: string;
-  formattingConstraints: string;
-  mapbookLayers: RecipeMapbookLayer[];
-  longTermMemory: string[];
-  workingMemory: RecipeTrajectoryEvent[];
-  catalyst: RecipeTrajectoryEvent;
-  workbench: RecipeWorkbenchItem[];
-  activeTags: string[];
-}
-
-export interface RecipeTokenSummary {
-  rulesTokens: number;
-  mapbookTokens: number;
-  longTermTokens: number;
-  workingMemTokens: number;
-  catalystTokens: number;
-  workbenchTokens: number;
-  totalTokens: number;
-}
-
-export interface ContextRecipeMeta {
-  id: string;
-  targetNodeId: string;
-  catalystNodeId?: string;
-  subGraphName: string;
-  role: string;
-  model: string;
-  thinkState: string;
-  configScope?: string;
-  configBlobSha?: string;
-  iteration: number;
-  createdAt: string;
-  workbenchHeads: Record<string, string>;
-  primaryFocus: string[];
-  relatedContext: string[];
-  dormantLenses: string[];
-  droppedNodeIds: string[];
-  droppedFilePaths: string[];
-  tokenSummary: RecipeTokenSummary;
-}
-
-export interface FileContextDelta {
-  path: string;
-  status: 'added' | 'removed' | 'modified' | string;
-  oldTokens: number;
-  newTokens: number;
-}
-
-export interface ContextRecipeDelta {
-  identical: boolean;
-  configChanged: boolean;
-  oldConfigScope?: string;
-  newConfigScope?: string;
-  personaChanged: boolean;
-  formattingChanged: boolean;
-  changedMapbookLayers: string[];
-  addedLongTermCount: number;
-  removedLongTermCount: number;
-  workingMemoryOldCount: number;
-  workingMemoryNewCount: number;
-  workingMemoryChanged: boolean;
-  catalystChanged: boolean;
-  fileDeltas: FileContextDelta[];
-  tokenDelta: number;
-}
-
-export interface ContextRecipeComparison {
-  mode: 'compare' | 'sent' | string;
-  recipe: ContextRecipeMeta;
-  asSent: CompiledThinkBundle;
-  asNow?: CompiledThinkBundle;
-  currentConfigScope?: string;
-  currentConfigSha?: string;
-  delta?: ContextRecipeDelta;
-}
 
 export interface CachedCandidateDiff {
   candidateId: string;
@@ -197,24 +81,20 @@ function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boo
   return Temporal.Instant.compare(now, expiresAt) < 0;
 }
 
-function hydrateCandidateDiffRecords(
-  resp: WorkbenchCandidateDiffResponse | null | undefined
-): FileChangeRecord[] {
-  const parsedFromDiff = parseUnifiedDiffFiles(resp?.diff || '');
-  const byPath = new Map<string, FileChangeRecord>(parsedFromDiff.map((record) => [record.path, record]));
+function hydrateCandidateDiffRecords(resp: CandidateDiffResult): FileChangeRecord[] {
+  const parsedFromDiff = parseUnifiedDiffFiles(resp.diff || '');
+  const byPath = new Map<string, FileChangeRecord>(
+    parsedFromDiff.map((record) => [record.path, record])
+  );
 
-  if (resp?.files && resp.files.length > 0) {
+  if (resp.files && resp.files.length > 0) {
     return resp.files.map((fileItem) => {
       const fallback = byPath.get(fileItem.path);
-      const blocks =
-        fileItem.blocks && fileItem.blocks.length > 0
-          ? fileItem.blocks
-          : fallback?.blocks ?? [];
       return createFileChangeRecord({
         path: fileItem.path,
-        oldPath: fileItem.oldPath || fileItem.old_path || fallback?.oldPath,
+        oldPath: fileItem.oldPath || fallback?.oldPath,
         status: (fileItem.status as ChangeKind) || fallback?.status || 'modified',
-        blocks,
+        blocks: fallback?.blocks ?? [],
         additions: fileItem.additions ?? fallback?.additions,
         deletions: fileItem.deletions ?? fallback?.deletions,
       });
@@ -489,10 +369,8 @@ export class WorkbenchService {
           .set('candidate_id', candId);
         const url = `/api/spaces/${encodeURIComponent(spaceId)}/workbench/diff`;
 
-        const resp = await firstValueFrom(
-          this.httpClient.get<WorkbenchCandidateDiffResponse>(url, { params })
-        );
-        const parsedFiles = hydrateCandidateDiffRecords(resp);
+        const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+        const parsedFiles = hydrateCandidateDiffRecords(RestFacade.parseCandidateDiff(raw));
 
         this.materializedDiffs.update((map) => {
           const next: CandidateDiffCacheMap = new Map(map);
@@ -560,9 +438,8 @@ export class WorkbenchService {
 
     const requestPromise = (async () => {
       try {
-        const comparison = await firstValueFrom(
-          this.httpClient.get<ContextRecipeComparison>(url, { params })
-        );
+        const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+        const comparison = RestFacade.parseRecipeInspection(raw);
         this.materializedRecipes.update((map) => {
           const next: ContextRecipeCacheMap = new Map(map);
           next.delete(cacheKey);
@@ -596,7 +473,8 @@ export class WorkbenchService {
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
       targetChatId
     )}/nodes/${encodeURIComponent(nodeId)}/recipes`;
-    return firstValueFrom(this.httpClient.get<ContextRecipeMeta[]>(url));
+    const raw = await firstValueFrom(this.httpClient.get<unknown>(url));
+    return RestFacade.parseContextRecipeList(raw);
   }
 
   public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {
@@ -609,7 +487,8 @@ export class WorkbenchService {
     const params = new HttpParams().set('base_branch', branch);
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/workbench/status`;
 
-    const status = await firstValueFrom(this.httpClient.get<WorkbenchStatus>(url, { params }));
+    const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+    const status = RestFacade.parseWorkbenchStatus(raw);
     if (status.baseBranch) {
       this.activeBranch.set(status.baseBranch);
       this.baseRef.set(status.baseBranch);
@@ -634,7 +513,8 @@ export class WorkbenchService {
     const params = new HttpParams().set('base_branch', branch).set('ref', targetRef);
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/workbench/tree`;
 
-    const entries = await firstValueFrom(this.httpClient.get<WorkbenchEntry[]>(url, { params }));
+    const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+    const entries = RestFacade.parseWorkbenchTree(raw);
     this.entries.set(entries);
     return entries;
   }
@@ -719,9 +599,8 @@ export class WorkbenchService {
 
     const requestPromise = (async () => {
       try {
-        const preview = await firstValueFrom(
-          this.httpClient.get<WorkbenchFilePreview>(url, { params })
-        );
+        const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+        const preview = RestFacade.parseFilePreview(raw);
         const maxFiles = this.maxCachedDiffs * 4;
         this.materializedFiles.update((map) => {
           const next: FilePreviewCacheMap = new Map(map);

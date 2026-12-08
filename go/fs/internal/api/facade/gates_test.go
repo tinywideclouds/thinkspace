@@ -7,13 +7,19 @@ import (
 	"testing"
 	"uuid"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 func TestGates_InboundAndOutboundCodecs(t *testing.T) {
+	strictProtoUnmarshaler := protojson.UnmarshalOptions{DiscardUnknown: false}
+
 	for _, tc := range []struct {
 		val  int
 		want flows.FlowStrategy
@@ -36,11 +42,46 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("MarshalRequestStrategy failed: %s (err=%v)", string(stratBytes), err)
 	}
 
+	// Regression guard: MarshalRequestReview MUST produce strict protojson (camelCase oldPath, branchRef, etc.)
+	// that unmarshals cleanly into pb.WSEvent with DiscardUnknown: false (catching any raw encoding/json snake_case leak).
 	revBytes, err := facade.MarshalRequestReview("Pick winner", []facade.CandidateReviewOption{
-		{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
+		{
+			CandidateID:       "cand-1",
+			BranchRef:         "candidate/cand-1",
+			AgentID:           "agent-1",
+			Passed:            true,
+			IsSynthesis:       false,
+			VerificationTrace: "[VERIFY] ok",
+			Files: []workbench.FileChangeRef{
+				{
+					Path:      "sumerian/Illa/Shuruppak/part-1.md",
+					OldPath:   "sumerian/draft-part-1.md",
+					Status:    "renamed",
+					Additions: 120,
+					Deletions: 4,
+				},
+			},
+		},
 	})
-	if err != nil || !strings.Contains(string(revBytes), "candidate/cand-1") {
-		t.Errorf("MarshalRequestReview failed: %s (err=%v)", string(revBytes), err)
+	if err != nil {
+		t.Fatalf("MarshalRequestReview failed: %v", err)
+	}
+	if strings.Contains(string(revBytes), `"old_path"`) {
+		t.Fatalf("MarshalRequestReview leaked snake_case 'old_path' instead of protojson 'oldPath': %s", string(revBytes))
+	}
+
+	var strictRevEvent pb.WSEvent
+	if unmarshalErr := strictProtoUnmarshaler.Unmarshal(revBytes, &strictRevEvent); unmarshalErr != nil {
+		t.Fatalf("MarshalRequestReview output failed strict protojson WSEvent unmarshal: %v\npayload: %s", unmarshalErr, string(revBytes))
+	}
+	gotRev := strictRevEvent.GetRequestReview()
+	if gotRev == nil ||
+		gotRev.Branch != "candidate/cand-1" ||
+		gotRev.Prompt != "Pick winner" ||
+		len(gotRev.Candidates) != 1 ||
+		len(gotRev.Candidates[0].Files) != 1 ||
+		gotRev.Candidates[0].Files[0].OldPath != "sumerian/draft-part-1.md" {
+		t.Errorf("unexpected decoded pb.RequestReview: %+v", gotRev)
 	}
 
 	revIn, err := facade.UnmarshalInbound([]byte(`{"reviewDecision":{"branch":"candidate/cand-1","accepted":true,"reason":"clean"}}`))

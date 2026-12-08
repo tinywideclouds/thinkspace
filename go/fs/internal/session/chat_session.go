@@ -48,6 +48,7 @@ type ChatSession struct {
 	subGraphs          *SubGraphResolver
 	turnFactory        *TurnRunnerFactory
 	systemEngine       *SystemEngine
+	orphanRecoverer    *OrphanRecoverer
 	broadcaster        *topology.Broadcaster
 	reviewPolicy       gate.ContextReviewPolicy
 	workerReviewPolicy gate.ContextReviewPolicy
@@ -87,6 +88,7 @@ func NewChatSession(
 	}
 
 	workspaceService := workspaceManager.GetService(spaceID)
+	broadcaster := topology.NewBroadcasterFromService(logger, workspaceService)
 
 	session := &ChatSession{
 		SpaceID:            spaceID,
@@ -96,7 +98,8 @@ func NewChatSession(
 		registry:           registry,
 		workspaceManager:   workspaceManager,
 		workspaceService:   workspaceService,
-		broadcaster:        topology.NewBroadcasterFromService(logger, workspaceService),
+		broadcaster:        broadcaster,
+		orphanRecoverer:    NewOrphanRecoverer(logger, spaceID, chatID, workspaceService, broadcaster),
 		reviewPolicy:       gate.NewTokenThresholdPolicy(),
 		workerReviewPolicy: gate.NewTokenThresholdPolicy(),
 	}
@@ -334,6 +337,25 @@ func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, 
 
 	_, graphData, err := s.bundleAssembler.Assemble(ctx, address, digestionHorizon, uuid.Nil(), activeThinkState, thinkState)
 	return graphData, err
+}
+
+func (s *ChatSession) FindOrphanedFlow(ctx context.Context, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
+	if s == nil || s.orphanRecoverer == nil {
+		return nil, false
+	}
+	return s.orphanRecoverer.Find(ctx, timeline)
+}
+
+func (s *ChatSession) RecoverOrphanedFlow(
+	ctx context.Context,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+) error {
+	if s == nil || s.orphanRecoverer == nil {
+		return nil
+	}
+	return s.orphanRecoverer.Recover(ctx, s.GetActiveAddress(), orphan, sink, gatekeeper)
 }
 
 func (s *ChatSession) resolveEffectiveRegistry(address *thinkgraph.ChatAddress) *config.Registry {

@@ -19,10 +19,11 @@ import (
 )
 
 type ctMockVersioner struct {
-	mu        sync.Mutex
-	rejectErr error
-	accepted  []string
-	rejected  map[string]string
+	mu         sync.Mutex
+	rejectErr  error
+	respectCtx bool
+	accepted   []string
+	rejected   map[string]string
 }
 
 func (m *ctMockVersioner) InitWorkbench(ctx context.Context, chatID string) error { return nil }
@@ -45,6 +46,11 @@ func (m *ctMockVersioner) Accept(ctx context.Context, chatID, candidateID, reaso
 	return nil
 }
 func (m *ctMockVersioner) Reject(ctx context.Context, chatID, candidateID, reason string) error {
+	if m.respectCtx {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rejectErr != nil {
@@ -135,6 +141,35 @@ func TestCandidateTracker_ConcurrentRegisterResolveAndIdempotentFinalize(t *test
 	}
 	if versioner.rejected["cand-1"] != "Superseded by synthesis" {
 		t.Errorf("expected cand-1 reason 'Superseded by synthesis', got %q", versioner.rejected["cand-1"])
+	}
+}
+
+func TestCandidateTracker_FinalizeCleansUpOnCanceledContext(t *testing.T) {
+	versioner := &ctMockVersioner{respectCtx: true}
+	svc := newTestWorkspaceService(t, versioner, "golang")
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-ct-cancel",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(context.Background(), chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	tracker := candidate.NewCandidateTracker(svc, chatAddr)
+	tracker.RegisterCandidate(flows.Candidate{ID: "cand-canceled-1"})
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := tracker.Finalize(canceledCtx, "Turn cancelled"); err != nil {
+		t.Fatalf("expected Finalize to succeed with detached cleanup context, got: %v", err)
+	}
+	if versioner.rejected["cand-canceled-1"] != "Turn cancelled" {
+		t.Errorf("expected cand-canceled-1 to be cleaned up despite cancelled turn ctx, got %+v", versioner.rejected)
 	}
 }
 

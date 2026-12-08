@@ -52,6 +52,93 @@ interface CandidateMetaAggregate {
   files?: FileChangeSummary[];
 }
 
+export function parseGateCandidateIds(metadata?: Record<string, string> | null): string[] {
+  const raw = metadata?.['candidate_ids']?.trim();
+  if (!raw) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const norm = normalizeCandidateId(part);
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function isGateSystemNode(node: ChatItem): boolean {
+  if (node.type !== 'system') {
+    return false;
+  }
+  const gateKind = node.metadata?.['gate_kind'];
+  if (gateKind === 'candidate_review' || gateKind === 'strategy') {
+    return true;
+  }
+  if (parseGateCandidateIds(node.metadata).length > 0) {
+    return true;
+  }
+  return (
+    node.content.includes('Awaiting manual review') ||
+    node.content.includes('Awaiting delegation strategy') ||
+    node.content.startsWith('Strategy selected:')
+  );
+}
+
+function resolveSystemGateCandidateIds(node: ChatItem, contextItems: ChatItem[]): string[] {
+  const explicit = parseGateCandidateIds(node.metadata);
+  if (explicit.length > 0) {
+    return explicit;
+  }
+
+  const flowId = node.metadata?.['flow_id']?.trim();
+  const seen = new Set<string>();
+  const add = (raw?: string) => {
+    if (!raw) return;
+    const norm = normalizeCandidateId(raw);
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+    }
+  };
+
+  // Walk parent_id -> join node (parent_0..N) -> candidate_resolution leaves when present in contextItems
+  const byId = new Map<string, ChatItem>(contextItems.map((it) => [it.id, it]));
+  const parentId = node.edges?.['parent_id'];
+  const parentNode = parentId ? byId.get(parentId) : undefined;
+  if (parentNode) {
+    const parentExplicit = parseGateCandidateIds(parentNode.metadata);
+    for (const id of parentExplicit) {
+      add(id);
+    }
+    if (parentNode.edges) {
+      for (const [edgeKey, targetId] of Object.entries(parentNode.edges)) {
+        if (!edgeKey.startsWith('parent')) continue;
+        const leaf = byId.get(targetId);
+        if (leaf && 'candidateId' in leaf && leaf.candidateId) {
+          add(leaf.candidateId);
+        }
+      }
+    }
+    if (seen.size > 0) {
+      return Array.from(seen);
+    }
+  }
+
+  for (const item of contextItems) {
+    if (item.type === 'flow_execution' && (!flowId || item.flowId === flowId)) {
+      for (const agent of item.agents) {
+        add(agent.candidateId);
+      }
+    } else if (!flowId && item.type === 'candidate_resolution' && item.candidateId) {
+      add(item.candidateId);
+    }
+  }
+
+  return Array.from(seen);
+}
+
 function buildCandidateMetaMap(items: ChatItem[]): Map<string, CandidateMetaAggregate> {
   const byCandidate = new Map<string, CandidateMetaAggregate>();
 
@@ -386,6 +473,52 @@ export function extractNodeFileChanges(
     return targetCand ? changes.filter((change) => change.candidateId === targetCand) : changes;
   }
 
+  if (node.type === 'system' && isGateSystemNode(node)) {
+    const gateCandidateIds = resolveSystemGateCandidateIds(node, contextItems);
+    if (gateCandidateIds.length === 0) {
+      return [];
+    }
+    const targetSet = new Set(gateCandidateIds);
+    const allChanges = extractInspectedFileChanges(contextItems, getCachedDiff);
+    const matched = allChanges.filter(
+      (change) => Boolean(change.candidateId && targetSet.has(change.candidateId))
+    );
+    if (matched.length > 0 || !getCachedDiff) {
+      return matched;
+    }
+
+    const metaMap = buildCandidateMetaMap(contextItems);
+    const fallbackOut: InspectedFileChange[] = [];
+    for (const candId of gateCandidateIds) {
+      const agg = metaMap.get(candId);
+      const cached = getCachedDiff(candId, agg?.baseRef);
+      if (cached && cached.length > 0) {
+        const resStatus = agg?.resolutionStatus || 'pending';
+        const targetRef =
+          agg?.targetRef ||
+          (resStatus === 'rejected' || resStatus === 'superseded'
+            ? `proposal-${candId}`
+            : `candidate/${candId}`);
+        for (const rec of cached) {
+          fallbackOut.push({
+            ...rec,
+            candidateId: candId,
+            agentId: agg?.agentId,
+            passed: agg?.passed,
+            verificationStatus: agg?.verificationStatus,
+            resolutionStatus: resStatus,
+            accepted: agg?.accepted,
+            baseRef: agg?.baseRef,
+            targetRef,
+            traceSummary: agg?.traceSummary,
+            hydrated: true,
+          });
+        }
+      }
+    }
+    return fallbackOut;
+  }
+
   if (node.type === 'flow_execution') {
     const scopedNode: FlowExecutionChatItem =
       selectedAgentId && node.agents.some((agent) => agent.agentId === selectedAgentId)
@@ -448,12 +581,6 @@ export function extractWorkPackageFileChanges(
   });
 }
 
-/**
- * Builds the interactive pre-flight stage pipeline nodes for a Worker Context Preview:
- * - direct (1 branch): [Worker Draft] -> ([Adversarial Audit]) -> [Base Branch Resolution]
- * - collaborative (2+ disjoint branches): [Worker Branches] -> [Mechanical Assembly] -> ([Adversarial Audit]) -> [Base Branch Resolution]
- * - competitive (2+ competing branches): [Worker Branches] -> [Diamond Fan-In] -> ([Synthesis]) -> ([Adversarial Audit]) -> [Base Branch Resolution]
- */
 export function buildPlannedFlowStageNodes(
   previewContext: PreviewContext | null,
   stagePlan: FlowStagePlanConfig | null,
@@ -596,10 +723,6 @@ export class FlowStore {
   public inspectedGraphId = signal<string | null>(null);
   public inspectedParentGraphId = signal<string | null>(null);
 
-  /**
-   * Resolves the live FlowExecutionChatItem from GraphStore matching inspectedGraphId,
-   * so in-flight EpicPlan wave status updates stream reactively into the Epic Graph Viewer.
-   */
   public inspectedLiveFlowItem = computed<FlowExecutionChatItem | null>(() => {
     const graphId = this.inspectedGraphId();
     if (!graphId) {

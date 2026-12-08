@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,9 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
@@ -23,6 +25,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
+
+var strictProtoUnmarshaler = protojson.UnmarshalOptions{DiscardUnknown: false}
 
 func setupManagementAPI(t *testing.T) (*http.ServeMux, *thinkspace.ServiceManager) {
 	t.Helper()
@@ -67,12 +71,12 @@ func TestManagementAPI_GetConfig(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rr.Code)
 	}
 
-	var cfg thinkspace.AppConfig
-	if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
+	var pbCfg pb.AppConfig
+	if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &pbCfg); err != nil {
+		t.Fatalf("strict protojson decode failed: %v", err)
 	}
-	if len(cfg.SupportedThinkStates) != 1 || cfg.SupportedThinkStates[0] != "golang" {
-		t.Errorf("expected supported domains ['golang'], got '%v'", cfg.SupportedThinkStates)
+	if len(pbCfg.SupportedThinkStates) != 1 || pbCfg.SupportedThinkStates[0] != "golang" {
+		t.Errorf("expected supported domains ['golang'], got '%v'", pbCfg.SupportedThinkStates)
 	}
 }
 
@@ -93,9 +97,13 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 		t.Fatalf("expected 200 for GET settings, got %d", getSettingsRR.Code)
 	}
 
-	var initialSettings thinkspace.SpaceSettings
-	if err := json.NewDecoder(getSettingsRR.Body).Decode(&initialSettings); err != nil {
-		t.Fatalf("decode settings failed: %v", err)
+	var pbInitial pb.SpaceSettings
+	if err := strictProtoUnmarshaler.Unmarshal(getSettingsRR.Body.Bytes(), &pbInitial); err != nil {
+		t.Fatalf("strict protojson settings decode failed: %v", err)
+	}
+	initialSettings, err := facade.UnmarshalRESTSpaceSettings(getSettingsRR.Body.Bytes())
+	if err != nil {
+		t.Fatalf("facade decode settings failed: %v", err)
 	}
 	if !initialSettings.AllowGuidedEpic || initialSettings.AllowAgenticEpic || initialSettings.GuidedAutoContinueSeconds != 300 {
 		t.Errorf("unexpected default settings: %+v", initialSettings)
@@ -103,7 +111,7 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 
 	initialSettings.GuidedAutoContinueSeconds = 180
 	initialSettings.AllowAgenticEpic = true
-	bodyBytes, err := json.Marshal(initialSettings)
+	bodyBytes, err := facade.MarshalRESTSpaceSettings(initialSettings)
 	if err != nil {
 		t.Fatalf("marshal settings failed: %v", err)
 	}
@@ -115,8 +123,8 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 		t.Fatalf("expected 200 for PUT settings, got %d (%s)", putSettingsRR.Code, putSettingsRR.Body.String())
 	}
 
-	var updatedSettings thinkspace.SpaceSettings
-	if err := json.NewDecoder(putSettingsRR.Body).Decode(&updatedSettings); err != nil {
+	updatedSettings, err := facade.UnmarshalRESTSpaceSettings(putSettingsRR.Body.Bytes())
+	if err != nil {
 		t.Fatalf("decode updated settings failed: %v", err)
 	}
 	if updatedSettings.GuidedAutoContinueSeconds != 180 || !updatedSettings.AllowAgenticEpic {
@@ -130,8 +138,12 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 		t.Fatalf("expected 200 for GET shortcuts, got %d", shortcutsRR.Code)
 	}
 
-	var shortcutsResp api.SpaceShortcutsResponse
-	if err := json.NewDecoder(shortcutsRR.Body).Decode(&shortcutsResp); err != nil {
+	var pbCatalog pb.SpaceShortcutsCatalog
+	if err := strictProtoUnmarshaler.Unmarshal(shortcutsRR.Body.Bytes(), &pbCatalog); err != nil {
+		t.Fatalf("strict protojson shortcuts decode failed: %v", err)
+	}
+	shortcutsResp, err := facade.UnmarshalRESTSpaceShortcuts(shortcutsRR.Body.Bytes())
+	if err != nil {
 		t.Fatalf("decode shortcuts failed: %v", err)
 	}
 	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
@@ -211,8 +223,13 @@ func TestManagementAPI_MountAndListRepos(t *testing.T) {
 	mux, _ := setupManagementAPI(t)
 	spaceID := "polyglot"
 
-	postBody := `{"name":"go-server","repo_url":"https://github.com/myorg/go-server.git","default_branch":"main","think_state":"golang"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/repos", bytes.NewBufferString(postBody))
+	postBytes, _ := facade.MarshalRESTRepoMount(workbench.RepoMount{
+		Name:          "go-server",
+		RepoURL:       "https://github.com/myorg/go-server.git",
+		DefaultBranch: "main",
+		ThinkState:    "golang",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/repos", bytes.NewReader(postBytes))
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, req)
 
@@ -228,8 +245,8 @@ func TestManagementAPI_MountAndListRepos(t *testing.T) {
 		t.Fatalf("expected 200 OK, got %d", listRR.Code)
 	}
 
-	var repos []workbench.RepoMount
-	if err := json.NewDecoder(listRR.Body).Decode(&repos); err != nil {
+	repos, err := facade.UnmarshalRESTRepoMountList(listRR.Body.Bytes())
+	if err != nil {
 		t.Fatalf("failed decoding repos: %v", err)
 	}
 	if len(repos) != 1 || repos[0].Name != "go-server" || repos[0].ThinkState != "golang" {
@@ -251,6 +268,11 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 		t.Fatalf("expected 201 Created, got %d", rr.Code)
 	}
 
+	created, err := facade.UnmarshalRESTChatMeta(rr.Body.Bytes())
+	if err != nil || created.Name != "REST Chat" || created.CreatedAt.IsZero() {
+		t.Fatalf("expected valid protojson ChatMeta with non-zero createdAt, got %+v (err=%v)", created, err)
+	}
+
 	emptyReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/chats", nil)
 	emptyRR := httptest.NewRecorder()
 	mux.ServeHTTP(emptyRR, emptyReq)
@@ -264,6 +286,10 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 
 	if rrList.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rrList.Code)
+	}
+	chats, err := facade.UnmarshalRESTChatMetaList(rrList.Body.Bytes())
+	if err != nil || len(chats) != 2 {
+		t.Fatalf("expected 2 chats in ChatMetaList, got %+v (err=%v)", chats, err)
 	}
 }
 
@@ -291,7 +317,7 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 	_ = manager.GraphRepository().AppendNode(context.Background(), chat, thinkgraph.Node{Event: event2})
 	_ = manager.GraphRepository().AppendNode(context.Background(), chat, thinkgraph.Node{Event: event3})
 
-	t.Run("Fetch By Explicit IDs", func(t *testing.T) {
+	t.Run("Fetch By Explicit IDs Returns Projected GraphEventList", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/events?ids="+event1.ID.String(), nil)
 		rr := httptest.NewRecorder()
 		mux.ServeHTTP(rr, req)
@@ -300,13 +326,13 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 			t.Fatalf("expected 200 OK, got %d", rr.Code)
 		}
 
-		var nodes []thinkgraph.Node
-		if err := json.NewDecoder(rr.Body).Decode(&nodes); err != nil {
-			t.Fatalf("Failed to decode response: %v", err)
+		var evList pb.GraphEventList
+		if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &evList); err != nil {
+			t.Fatalf("Failed strict protojson decode of GraphEventList: %v", err)
 		}
 
-		if len(nodes) != 1 || nodes[0].ID != event1.ID {
-			t.Errorf("Expected only event1 via ID fetch")
+		if len(evList.Events) != 1 || evList.Events[0].Id != event1.ID.String() {
+			t.Errorf("Expected only event1 via ID fetch, got %+v", evList.Events)
 		}
 	})
 
@@ -323,11 +349,13 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 			t.Fatalf("expected 200 OK, got %d", rr.Code)
 		}
 
-		var nodes []thinkgraph.Node
-		_ = json.NewDecoder(rr.Body).Decode(&nodes)
+		var evList pb.GraphEventList
+		if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &evList); err != nil {
+			t.Fatalf("strict protojson decode failed: %v", err)
+		}
 
-		if len(nodes) != 1 || nodes[0].ID != event2.ID {
-			t.Fatalf("expected exact gap slice [event2] strictly between event1 and event3, got %+v", nodes)
+		if len(evList.Events) != 1 || evList.Events[0].Id != event2.ID.String() {
+			t.Fatalf("expected exact gap slice [event2] strictly between event1 and event3, got %+v", evList.Events)
 		}
 	})
 
@@ -335,7 +363,7 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 		pinReq := httptest.NewRequest(
 			http.MethodPatch,
 			"/api/spaces/"+spaceID+"/chats/"+chatID+"/events/"+event1.ID.String()+"/pin",
-			bytes.NewBufferString(`{"pin_context":true}`),
+			bytes.NewBufferString(`{"pinContext":true}`),
 		)
 		pinRR := httptest.NewRecorder()
 		mux.ServeHTTP(pinRR, pinReq)
@@ -360,7 +388,7 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 		patchDigestReq := httptest.NewRequest(
 			http.MethodPatch,
 			"/api/spaces/"+spaceID+"/chats/"+chatID+"/digests/"+digestID.String(),
-			bytes.NewBufferString(`{"is_sticky":true,"title":"Pinned Chapter"}`),
+			bytes.NewBufferString(`{"isSticky":true,"title":"Pinned Chapter"}`),
 		)
 		patchDigestRR := httptest.NewRecorder()
 		mux.ServeHTTP(patchDigestRR, patchDigestReq)
@@ -368,9 +396,12 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 			t.Fatalf("expected 200 OK on patch digest, got %d (%s)", patchDigestRR.Code, patchDigestRR.Body.String())
 		}
 
-		digests, _ := manager.GraphRepository().GetDigests(context.Background(), chat)
-		if len(digests) != 1 || !digests[0].IsSticky || digests[0].Title != "Pinned Chapter" {
-			t.Errorf("unexpected patched digest: %+v", digests)
+		var patchedProto pb.DigestMeta
+		if err := strictProtoUnmarshaler.Unmarshal(patchDigestRR.Body.Bytes(), &patchedProto); err != nil {
+			t.Fatalf("strict protojson DigestMeta decode failed: %v", err)
+		}
+		if !patchedProto.IsSticky || patchedProto.Title != "Pinned Chapter" {
+			t.Errorf("unexpected patched digest proto: %+v", &patchedProto)
 		}
 	})
 
@@ -405,12 +436,12 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 		if rr.Code != http.StatusOK {
 			t.Fatalf("expected 200 OK, got %d", rr.Code)
 		}
-		var nodes []thinkgraph.Node
-		if err := json.NewDecoder(rr.Body).Decode(&nodes); err != nil {
+		var evList pb.GraphEventList
+		if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &evList); err != nil {
 			t.Fatalf("decode failed: %v", err)
 		}
-		if len(nodes) != 1 || nodes[0].ID != ev.ID {
-			t.Errorf("expected event %s from BranchGraphIDs, got %+v", ev.ID, nodes)
+		if len(evList.Events) != 1 || evList.Events[0].Id != ev.ID.String() {
+			t.Errorf("expected event %s from BranchGraphIDs, got %+v", ev.ID, evList.Events)
 		}
 	})
 }
@@ -434,6 +465,10 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 	if getCtxRR.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for GET contexts, got %d", getCtxRR.Code)
 	}
+	var ctxList pb.SpaceContextList
+	if err := strictProtoUnmarshaler.Unmarshal(getCtxRR.Body.Bytes(), &ctxList); err != nil || len(ctxList.Contexts) != 1 {
+		t.Fatalf("unexpected SpaceContextList: %+v (err=%v)", &ctxList, err)
+	}
 
 	lensReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/lenses/go", nil)
 	lensRR := httptest.NewRecorder()
@@ -441,12 +476,12 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 	if lensRR.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for GET lenses, got %d", lensRR.Code)
 	}
-	var lensResult thinkgraph.LensResult
-	if err := json.NewDecoder(lensRR.Body).Decode(&lensResult); err != nil {
+	var lensResult pb.LensResult
+	if err := strictProtoUnmarshaler.Unmarshal(lensRR.Body.Bytes(), &lensResult); err != nil {
 		t.Fatalf("failed decoding lens result: %v", err)
 	}
 	if len(lensResult.SpaceContexts) != 1 || lensResult.SpaceContexts[0].Content != "Use Go 1.24" {
-		t.Errorf("unexpected lens result: %+v", lensResult)
+		t.Errorf("unexpected lens result: %+v", &lensResult)
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID, SubGraph: thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName}}

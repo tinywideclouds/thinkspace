@@ -13,7 +13,10 @@ import { UserMessageBlockComponent } from '../user-message-block.component';
 import { ModelMessageBlockComponent } from '../model-message-block/model-message-block.component';
 import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
-import { ChatFlowCardComponent } from '@org/llm-ui-chat';
+import {
+  ChatFlowCardComponent,
+  FlowPendingResolutionKind,
+} from '@org/llm-ui-chat';
 
 @Component({
   selector: 'llm-block-router',
@@ -34,8 +37,15 @@ export class BlockRouterComponent {
   public facade = inject(TimelineFacade);
   private connection = inject(ChatConnectionService, { optional: true });
 
-  private isLatestRunningFlowCard(item: FlowExecutionChatItem, wantEpic: boolean): boolean {
-    if (item.status !== 'RUNNING' || item.flowId.startsWith('epic-') !== wantEpic) {
+  private isLatestFlowCard(
+    item: FlowExecutionChatItem,
+    wantEpic: boolean,
+    requireRunning: boolean
+  ): boolean {
+    if (item.flowId.startsWith('epic-') !== wantEpic) {
+      return false;
+    }
+    if (requireRunning && item.status !== 'RUNNING') {
       return false;
     }
     const feed = this.facade.rawFeed?.() ?? [];
@@ -43,8 +53,8 @@ export class BlockRouterComponent {
       const candidate = feed[i];
       if (
         candidate.type === 'flow_execution' &&
-        candidate.status === 'RUNNING' &&
-        candidate.flowId.startsWith('epic-') === wantEpic
+        candidate.flowId.startsWith('epic-') === wantEpic &&
+        (!requireRunning || candidate.status === 'RUNNING')
       ) {
         return candidate.id === item.id;
       }
@@ -54,18 +64,34 @@ export class BlockRouterComponent {
 
   public pendingPlanReviewForItem(item: FlowExecutionChatItem): PlanReviewRequest | null {
     const planReview = this.facade.pendingPlanReview?.() ?? null;
-    if (!planReview || !this.isLatestRunningFlowCard(item, true)) {
+    if (!planReview || !this.isLatestFlowCard(item, true, true)) {
       return null;
     }
     return planReview;
   }
 
   public pendingWorkerReviewForItem(item: FlowExecutionChatItem): PreviewContext | null {
-    if (!this.isLatestRunningFlowCard(item, false)) {
+    if (!this.isLatestFlowCard(item, false, true)) {
       return null;
     }
     const review = this.facade.pendingContextReview?.() ?? null;
     return review?.stage === ContextStage.WORKER ? review : null;
+  }
+
+  public pendingResolutionForItem(item: FlowExecutionChatItem): FlowPendingResolutionKind {
+    if (!this.isLatestFlowCard(item, false, false)) {
+      return null;
+    }
+    const hasReview =
+      Boolean(this.facade.pendingReview?.()) ||
+      Boolean(this.facade.pendingReviewBranch?.());
+    if (hasReview) {
+      return 'review';
+    }
+    if (this.facade.pendingStrategy?.()) {
+      return 'strategy';
+    }
+    return null;
   }
 
   public onQuickApprovePlan(): void {

@@ -48,6 +48,18 @@ func (g *epicSpyGatekeeper) AwaitPhaseGate(req flows.PhaseGateRequest, autoConti
 	return g.phaseDecision
 }
 
+type midGateInspectingGatekeeper struct {
+	*spyGatekeeper
+	onReviewRoster func()
+}
+
+func (g *midGateInspectingGatekeeper) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
+	if g.onReviewRoster != nil {
+		g.onReviewRoster()
+	}
+	return g.spyGatekeeper.ReviewCandidateRoster(prompt, options)
+}
+
 func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -90,12 +102,15 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 	diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
 	_ = diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{FlowID: flowAddr.SubGraph.Name, FlowSummary: "Gate test"}, nil)
 
-	t.Run("Strategy Gate Records Options Node And Strategy Choice", func(t *testing.T) {
+	t.Run("Strategy Gate Records Options Node And Keeps Lifecycle Running While Blocked", func(t *testing.T) {
 		spy := &spyGatekeeper{strategy: flows.StrategyRefine, autoAccept: true}
 		step := steps.NewGateStep(flows.ActionRequestStrategy, nil, nil, diamond, nil, spy)
 
 		out, err := step.Execute(ctx, &flows.ExecutionContext{
-			State: flows.FlowState{LastJoinNodeID: uuid.NewV7()},
+			State: flows.FlowState{
+				LastJoinNodeID: uuid.NewV7(),
+				Candidates:     []flows.Candidate{{ID: "cand-strat-1", Passed: true}},
+			},
 		}, flows.FlowDirective{
 			StepID: "strategy-step",
 			Action: flows.ActionRequestStrategy,
@@ -105,6 +120,15 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		}
 		if out.Strategy != flows.StrategyRefine || !out.AutoAccept || out.OptionsID == uuid.Nil() {
 			t.Errorf("unexpected strategy outcome: %+v", out)
+		}
+
+		optNodes, err := graphDB.GetNodes(ctx, parentAddr, []string{out.OptionsID.String()})
+		if err != nil || len(optNodes) != 1 {
+			t.Fatalf("GetNodes(optionsID) failed: %v", err)
+		}
+		if optNodes[0].Metadata["gate_kind"] != string(flows.GateKindStrategy) ||
+			optNodes[0].Metadata["candidate_ids"] != "cand-strat-1" {
+			t.Errorf("expected strategy gate metadata, got %+v", optNodes[0].Metadata)
 		}
 	})
 
@@ -125,19 +149,37 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		}
 	})
 
-	t.Run("Candidate Roster Review Selects Winner Rejects Rest And Strips Diffs From FlowNode", func(t *testing.T) {
+	t.Run("Candidate Roster Review Stays RUNNING While Blocked Preserves Summary In FanOutFlow And Strips Diffs", func(t *testing.T) {
 		tracker := candidate.NewCandidateTracker(svc, parentAddr)
 		cand1 := flows.Candidate{ID: "cand-manual-1", AgentID: "agent-1", Passed: true}
 		cand2 := flows.Candidate{ID: "cand-manual-2", AgentID: "agent-2", Passed: true}
 		tracker.RegisterCandidate(cand1)
 		tracker.RegisterCandidate(cand2)
 
-		spy := &spyGatekeeper{
+		var midGateStatus flows.FlowStatus
+		var midGateSummary string
+
+		baseSpy := &spyGatekeeper{
 			selectedBranch:  "candidate/cand-manual-2",
 			candidateAccept: true,
 			candidateReason: "Prefer agent-2 approach",
 		}
-		step := steps.NewGateStep(flows.ActionManualReview, nil, tracker, diamond, nil, spy)
+		inspectingGK := &midGateInspectingGatekeeper{
+			spyGatekeeper: baseSpy,
+			onReviewRoster: func() {
+				nodes, getErr := graphDB.GetNodes(ctx, parentAddr, []string{flowID.String()})
+				if getErr != nil || len(nodes) != 1 {
+					return
+				}
+				var st flows.FlowExecutionState
+				if json.Unmarshal(nodes[0].MaterializedState, &st) == nil {
+					midGateStatus = st.Status
+					midGateSummary = st.Summary
+				}
+			},
+		}
+
+		step := steps.NewGateStep(flows.ActionManualReview, nil, tracker, diamond, nil, inspectingGK)
 
 		transientRecord1 := flows.AgentRecord{
 			AgentID:     "agent-1",
@@ -161,24 +203,55 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 			},
 		}
 
-		out, err := step.Execute(ctx, &flows.ExecutionContext{
-			State: flows.FlowState{
-				LastJoinNodeID: uuid.NewV7(),
-				Candidates:     []flows.Candidate{cand1, cand2},
-				AgentRecords:   []flows.AgentRecord{transientRecord1, transientRecord2},
-			},
-		}, flows.FlowDirective{
-			StepID: "review-step",
-			Action: flows.ActionManualReview,
+		fanOut := flows.NewFanOutFlow(logger, flows.FanOutConfig{MaxSteps: 5})
+		runner := flows.NewFlowRunner(logger, diamond, step)
+
+		runRes, err := runner.Run(ctx, fanOut, &flows.ExecutionContext{
+			ParentAddress:       parentAddr,
+			FlowAddress:         flowAddr,
+			EmitLifecycle:       true,
+			DeferLifecycleStart: true,
+		}, flows.FlowState{
+			UserStrategy:   flows.StrategyManual,
+			LastJoinNodeID: uuid.NewV7(),
+			Candidates:     []flows.Candidate{cand1, cand2},
+			AgentRecords:   []flows.AgentRecord{transientRecord1, transientRecord2},
 		})
 		if err != nil {
-			t.Fatalf("GateStep(ManualReview) failed: %v", err)
+			t.Fatalf("FlowRunner(FanOut ManualReview) failed: %v", err)
 		}
-		if !out.Resolved {
-			t.Errorf("expected Resolved=true")
+
+		if midGateStatus != flows.FlowStatusRunning || midGateSummary != "Awaiting candidate branch review..." {
+			t.Errorf("expected LifecycleNode RUNNING with 'Awaiting candidate branch review...' while blocked at gate, got status=%v summary=%q", midGateStatus, midGateSummary)
 		}
-		if len(spy.lastRoster) != 2 || spy.lastRoster[1].BranchRef != "candidate/cand-manual-2" {
-			t.Errorf("expected 2 options presented in roster, got %+v", spy.lastRoster)
+
+		// Verify the durable manual-review gate node carries self-describing metadata
+		parentTimeline, err := graphDB.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+		if err != nil {
+			t.Fatalf("GetSubGraphTimeline failed: %v", err)
+		}
+		foundReviewGateMeta := false
+		for _, n := range parentTimeline {
+			if n.Metadata["gate_kind"] == string(flows.GateKindCandidateReview) &&
+				n.Metadata["flow_id"] == flowAddr.SubGraph.Name &&
+				n.Metadata["candidate_ids"] == "cand-manual-1,cand-manual-2" {
+				foundReviewGateMeta = true
+				break
+			}
+		}
+		if !foundReviewGateMeta {
+			t.Errorf("expected parent timeline to contain manual review gate node with gate_kind, flow_id, and candidate_ids metadata")
+		}
+
+		wantSummary := "Accepted 1 candidate branch(es) via manual review."
+		if runRes.Summary != wantSummary {
+			t.Errorf("expected FlowRunner summary %q, got %q", wantSummary, runRes.Summary)
+		}
+		if !runRes.State.ResolutionDone {
+			t.Errorf("expected ResolutionDone=true")
+		}
+		if len(baseSpy.lastRoster) != 2 || baseSpy.lastRoster[1].BranchRef != "candidate/cand-manual-2" {
+			t.Errorf("expected 2 options presented in roster, got %+v", baseSpy.lastRoster)
 		}
 		if len(versioner.accepted) != 1 || versioner.accepted[0] != "cand-manual-2" {
 			t.Errorf("expected only cand-manual-2 to be accepted, got %v", versioner.accepted)
@@ -199,6 +272,9 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		var persistedState flows.FlowExecutionState
 		if err := json.Unmarshal(nodes[0].MaterializedState, &persistedState); err != nil {
 			t.Fatalf("unmarshal MaterializedState failed: %v", err)
+		}
+		if persistedState.Status != flows.FlowStatusCompleted || persistedState.Summary != wantSummary {
+			t.Errorf("expected persisted LifecycleNode Summary %q (Status=Completed), got status=%v summary=%q", wantSummary, persistedState.Status, persistedState.Summary)
 		}
 		if len(persistedState.Agents) != 2 ||
 			persistedState.Agents[1].StateDelta != "" ||

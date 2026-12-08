@@ -7,6 +7,7 @@ import { Directive, input, output } from '@angular/core';
     '(pointerdown)': 'handlePointerDown($event)',
     '(pointermove)': 'handlePointerMove($event)',
     '(click)': 'handleClick($event)',
+    '(dblclick)': 'handleDoubleClick($event)',
   },
 })
 export class GraphNodeDirective<T = unknown> {
@@ -14,6 +15,7 @@ export class GraphNodeDirective<T = unknown> {
   public dragThresholdPx = input<number>(5);
 
   public nodeSelect = output<T>();
+  public nodeZoom = output<T>();
 
   private startPos: { x: number; y: number } | null = null;
   private movedBeyondThreshold = false;
@@ -43,5 +45,13 @@ export class GraphNodeDirective<T = unknown> {
     }
     this.startPos = null;
     this.nodeSelect.emit(this.payload());
+  }
+
+  public handleDoubleClick(event: MouseEvent): void {
+    event.stopPropagation();
+    if (this.movedBeyondThreshold) {
+      return;
+    }
+    this.nodeZoom.emit(this.payload());
   }
 }

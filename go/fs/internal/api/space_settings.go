@@ -1,26 +1,14 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
-
-// SpaceShortcutsResponse exposes the active ThinkState's role configuration, adversarial capability,
-// legacy shortcuts list, and unified slash command catalog.
-type SpaceShortcutsResponse struct {
-	ThinkState                string                      `json:"thinkState"`
-	HasChatRole               bool                        `json:"hasChatRole"`
-	SupportsChallenge         bool                        `json:"supportsChallenge"`
-	DefaultChallengeTrigger   string                      `json:"defaultChallengeTrigger,omitempty"`
-	DefaultChallengeRetention string                      `json:"defaultChallengeRetention,omitempty"`
-	Shortcuts                 []thinkstate.ShortcutConfig `json:"shortcuts"`
-	Commands                  []flows.SlashCommand        `json:"commands"`
-}
 
 func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
@@ -35,10 +23,12 @@ func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(settings); err != nil {
+	data, err := facade.MarshalRESTSpaceSettings(settings)
+	if err != nil {
 		http.Error(w, "Failed to encode space settings", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *http.Request) {
@@ -48,8 +38,13 @@ func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *ht
 		return
 	}
 
-	var incoming thinkspace.SpaceSettings
-	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid settings payload", http.StatusBadRequest)
+		return
+	}
+	incoming, err := facade.UnmarshalRESTSpaceSettings(body)
+	if err != nil {
 		http.Error(w, "Invalid settings payload", http.StatusBadRequest)
 		return
 	}
@@ -67,10 +62,12 @@ func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *ht
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(updated); err != nil {
+	data, err := facade.MarshalRESTSpaceSettings(updated)
+	if err != nil {
 		http.Error(w, "Failed to encode updated space settings", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http.Request) {
@@ -121,36 +118,36 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 		}
 	}
 
-	resp := SpaceShortcutsResponse{
+	catalog := facade.SpaceShortcutsCatalog{
 		ThinkState: targetThinkState,
-		Shortcuts:  []thinkstate.ShortcutConfig{},
-		Commands:   []flows.SlashCommand{},
 	}
 	if effectiveRegistry != nil {
 		if cfg, ok := effectiveRegistry.GetConfig(targetThinkState); ok {
-			resp.HasChatRole = cfg.HasChatRole()
+			catalog.HasChatRole = cfg.HasChatRole()
 			if len(cfg.Shortcuts) > 0 {
-				resp.Shortcuts = append([]thinkstate.ShortcutConfig(nil), cfg.Shortcuts...)
+				catalog.Shortcuts = append([]thinkstate.ShortcutConfig(nil), cfg.Shortcuts...)
 			}
 		}
 		if ts, ok := effectiveRegistry.GetThinkState(targetThinkState); ok && thinkstate.ResolveChallenger(ts) != nil {
-			resp.SupportsChallenge = true
-			resp.DefaultChallengeTrigger = string(ts.Config().Challenge.DefaultTrigger)
-			resp.DefaultChallengeRetention = string(ts.Config().Challenge.DefaultRetention)
+			catalog.SupportsChallenge = true
+			catalog.DefaultChallengeTrigger = string(ts.Config().Challenge.DefaultTrigger)
+			catalog.DefaultChallengeRetention = string(ts.Config().Challenge.DefaultRetention)
 		}
 
 		slashReg := effectiveRegistry.SlashRegistryForThinkState(targetThinkState)
-		resp.Commands = slashReg.Available(flows.SlashGateContext{
+		catalog.Commands = slashReg.Available(flows.SlashGateContext{
 			ThinkState:        targetThinkState,
-			HasChatRole:       resp.HasChatRole,
-			SupportsChallenge: resp.SupportsChallenge && !challengeDisabledBySpace,
+			HasChatRole:       catalog.HasChatRole,
+			SupportsChallenge: catalog.SupportsChallenge && !challengeDisabledBySpace,
 			AllowGuidedEpic:   allowGuidedEpic,
 			AllowAgenticEpic:  allowAgenticEpic,
 		})
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	data, err := facade.MarshalRESTSpaceShortcuts(catalog)
+	if err != nil {
 		http.Error(w, "Failed to encode space shortcuts", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }

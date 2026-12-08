@@ -16,7 +16,6 @@ import { ChangeBlock } from '@org/core-file-utils';
 import {
   ContextStage,
   DelegationStrategy,
-  FlowChallengePreset,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
@@ -40,10 +39,9 @@ import {
   ContextInspectionMode,
   ContextInspectorComponent,
 } from '@org/llm-ui-core';
+import { FileViewerComponent } from '@org/core-ui';
 import {
-  FileViewerComponent,
-} from '@org/core-ui';
-import {
+  FlowPendingResolutionKind,
   ReviewDecisionEvent,
   StrategySelectionEvent,
 } from '@org/llm-ui-chat';
@@ -61,9 +59,11 @@ import {
   GraphLayoutResult,
   LayoutNode,
   NodeIdSet,
-  buildFlowBranchSummaries,
-  extractPlannedBranches,
 } from '../flow-graph.models';
+import {
+  buildFlowBranchSummaries,
+  createDefaultStagePlanConfig,
+} from '../flow-graph.helpers';
 import { FlowGraphComponent } from '../flow-graph/flow-graph.component';
 import { FlowOverviewPanelComponent } from '../flow-overview-panel/flow-overview-panel.component';
 
@@ -72,42 +72,6 @@ export type GraphFollowBehavior = 'pan' | 'zoom-to-show';
 export type FlowSidebarFocusMode = 'overview' | 'node' | 'planned';
 
 type HtmlContainerRef = ElementRef<HTMLElement>;
-
-function createDefaultStagePlanConfig(params: {
-  flowItem: FlowExecutionChatItem | null;
-  workerPreview: PreviewContext | null;
-  supportsChallenge: boolean;
-  challengeTrigger?: string;
-  challengeRetention?: string;
-}): FlowStagePlanConfig {
-  const injectedPaths = (params.workerPreview?.fileContexts ?? [])
-    .filter((fileItem) => fileItem.level === 'injected')
-    .map((fileItem) => fileItem.path);
-
-  const branchInstructions: Record<string, string> = {};
-  for (const seed of extractPlannedBranches(params.flowItem, params.workerPreview)) {
-    if (seed.agentId && seed.instruction) {
-      branchInstructions[seed.agentId] = seed.instruction;
-    }
-  }
-
-  let challengePreset: FlowChallengePreset = params.supportsChallenge ? 'on_demand' : 'off';
-  if (!params.supportsChallenge || params.challengeTrigger === 'off') {
-    challengePreset = 'off';
-  } else if (params.challengeTrigger === 'auto_before_review') {
-    challengePreset = 'auto';
-  }
-
-  return {
-    fanInPreset: 'ask_at_gate',
-    autoAccept: false,
-    challengePreset,
-    challengeRetention:
-      (params.challengeRetention as FlowStagePlanConfig['challengeRetention']) || '',
-    retainedFilePaths: injectedPaths,
-    branchInstructions,
-  };
-}
 
 @Component({
   selector: 'llm-flow-graph-manager',
@@ -184,6 +148,16 @@ export class FlowGraphManagerComponent {
   public pendingReview = this.cognitive.pendingReview;
   public pendingScaffold = this.cognitive.pendingScaffold;
 
+  public awaitingResolutionKind = computed<FlowPendingResolutionKind>(() => {
+    if (this.pendingReview() !== null) {
+      return 'review';
+    }
+    if (this.pendingStrategy()) {
+      return 'strategy';
+    }
+    return null;
+  });
+
   public supportsChallenge = computed<boolean>(() =>
     this.workspace.supportsChallenge?.() ?? false
   );
@@ -240,7 +214,7 @@ export class FlowGraphManagerComponent {
   );
 
   public hasVerificationFailureInContext = computed<boolean>(() =>
-    this.subgraphNodes().some(
+    this.inspectorContextItems().some(
       (item) =>
         (item.type === 'candidate_resolution' &&
           (item.verificationStatus === 'verify_failed' || item.passed === false)) ||
@@ -302,6 +276,15 @@ export class FlowGraphManagerComponent {
       merged.set(item.id, item);
     }
     return Array.from(merged.values());
+  });
+
+  public inspectorContextItems = computed<ChatItem[]>(() => {
+    const items = this.subgraphNodes();
+    const flowCard = this.activeFlowItem();
+    if (flowCard && !items.some((item) => item.id === flowCard.id)) {
+      return [flowCard, ...items];
+    }
+    return items;
   });
 
   public actionRequiredNodeIds = computed<NodeIdSet>(() => {
@@ -378,7 +361,7 @@ export class FlowGraphManagerComponent {
     }
     const node = this.selectedNode();
     if (node) {
-      const nodeChanges = extractNodeFileChanges(node, this.subgraphNodes(), lookup);
+      const nodeChanges = extractNodeFileChanges(node, this.inspectorContextItems(), lookup);
       const match = nodeChanges.find((change) => change.path === req.path);
       if (match) return match.blocks;
     }
@@ -512,7 +495,7 @@ export class FlowGraphManagerComponent {
 
     effect(() => {
       const node = this.selectedNode();
-      const contextItems = this.subgraphNodes();
+      const contextItems = this.inspectorContextItems();
       if (!node) return;
       untracked(() => {
         void this.hydrateNodeDiffRanges(node, contextItems);
@@ -671,6 +654,33 @@ export class FlowGraphManagerComponent {
     this.selectedPlannedStageId.set(stage.id);
     this.sidebarFocus.set('planned');
     this.expandedOverlayRecipeMode.set(null);
+  }
+
+  public onNodeZoomRequested(node: LayoutNode): void {
+    const canvas = this.graphView()?.canvasRef();
+    if (!canvas) return;
+
+    this.followMode.set('manual');
+    const { width, height } = this.getViewportDimensions();
+    const allRects = this.latestLayout().nodes.map((n) => ({
+      x: n.x,
+      y: n.y,
+      width: FLOW_NODE_WIDTH,
+      height: FLOW_NODE_HEIGHT,
+    }));
+
+    canvas.zoomToNodeWithNeighbors(
+      {
+        x: node.x,
+        y: node.y,
+        width: FLOW_NODE_WIDTH,
+        height: FLOW_NODE_HEIGHT,
+      },
+      allRects,
+      width,
+      height,
+      { neighborPeekPx: 38, padding: 28, animate: true }
+    );
   }
 
   public onRootProposalSelected(root: ChatItem): void {

@@ -261,6 +261,7 @@
         [focusedWaveIndex]="focusedWaveIndex()"
         [liveAgentMap]="liveAgentMap()"
         (packageClicked)="onSelectPackage($event)"
+        (packageZoomRequested)="onPackageZoomRequested($event)"
         (gateToggled)="onPackageUpdated($event)"
         (subGraphRequested)="onRequestSubGraph($event)"
         (phaseSelected)="onPhaseHeaderClicked($event)"

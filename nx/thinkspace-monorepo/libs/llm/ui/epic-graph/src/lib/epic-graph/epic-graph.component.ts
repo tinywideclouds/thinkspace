@@ -42,6 +42,7 @@ export class EpicGraphComponent {
   public liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
 
   public packageClicked = output<WorkPackage>();
+  public packageZoomRequested = output<WorkPackage>();
   public gateToggled = output<WorkPackage>();
   public subGraphRequested = output<WorkPackage>();
   public phaseSelected = output<number>();
@@ -95,6 +96,11 @@ export class EpicGraphComponent {
       return;
     }
     this.backgroundClicked.emit();
+  }
+
+  public onPackageZoomed(pkg: WorkPackage): void {
+    this.packageClicked.emit(pkg);
+    this.packageZoomRequested.emit(pkg);
   }
 
   public hasFileOverlap(packageId: string): boolean {

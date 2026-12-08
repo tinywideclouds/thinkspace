@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"uuid"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
+
+const subFlowCleanupTimeout = 15 * time.Second
 
 // SubFlowStep executes ActionSubFlow directives by spinning up an isolated flow-<uuid> or epic-<uuid> SubGraph,
 // candidate.CandidateTracker, and topology.DiamondObserver.
@@ -318,11 +321,13 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	waveTracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, stagingBranch)
 	defer func() {
-		if finalizeErr := waveTracker.Finalize(ctx, "Epic wave finalized"); finalizeErr != nil && s.logger != nil {
-			s.logger.ErrorContext(ctx, "failed finalizing epic wave tracker", "error", finalizeErr)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
+		defer cancel()
+		if finalizeErr := waveTracker.Finalize(cleanupCtx, "Epic wave finalized"); finalizeErr != nil && s.logger != nil {
+			s.logger.ErrorContext(cleanupCtx, "failed finalizing epic wave tracker", "error", finalizeErr)
 		}
 		if !stagingCleanedUp && s.service != nil {
-			_ = s.service.CleanupCandidateOnBranch(ctx, parentAddr, parentBaseBranch, stagingCandID, "Epic exited without squash")
+			_ = s.service.CleanupCandidateOnBranch(cleanupCtx, parentAddr, parentBaseBranch, stagingCandID, "Epic exited without squash")
 		}
 	}()
 

@@ -10,7 +10,6 @@ import {
   ChatConnectionService,
   ThinkspaceStateService,
   ChatItem,
-  CandidateResolutionChatItem,
   FlowExecutionChatItem,
 } from '@org/llm-state-chat';
 import {
@@ -20,6 +19,7 @@ import {
   GraphNodeDirective,
   computeLayeredDagLayout,
 } from '@org/core-ui-graph';
+import { FlowPendingResolutionKind } from '@org/llm-ui-chat';
 import {
   CandidateNodeBadgeView,
   FLOW_NODE_HEIGHT,
@@ -28,8 +28,14 @@ import {
   GraphLayoutResult,
   LayoutNode,
   NodeIdSet,
-  buildPlannedDagInputs,
 } from '../flow-graph.models';
+import {
+  buildCandidateNodeBadges,
+  buildPlannedDagInputs,
+  isFlowGateSystemItem,
+  resolveFlowNodesWithMainResolutions,
+  resolveNodeParentIdsInFlow,
+} from '../flow-graph.helpers';
 
 @Component({
   selector: 'llm-flow-graph',
@@ -56,14 +62,22 @@ export class FlowGraphComponent {
   public workerPreview = input<PreviewContext | null>(null);
   public flowItem = input<FlowExecutionChatItem | null>(null);
   public supportsChallenge = input<boolean>(false);
+  public awaitingResolution = input<FlowPendingResolutionKind>(null);
 
   public nodeClicked = output<ChatItem>();
   public plannedStageClicked = output<PlannedFlowStageNode>();
+  public nodeZoomRequested = output<LayoutNode>();
   public backgroundClicked = output<void>();
   public layoutChanged = output<GraphLayoutResult>();
   public userViewportMoved = output<void>();
 
   private pointerDownPos: { x: number; y: number } | null = null;
+
+  public liveItemsInLayout = computed<ChatItem[]>(() =>
+    this.layout()
+      .nodes.map((n) => n.data)
+      .filter((item): item is ChatItem => Boolean(item))
+  );
 
   constructor() {
     effect(() => {
@@ -114,6 +128,11 @@ export class FlowGraphComponent {
     }
   }
 
+  public onCanvasNodeZoomed(node: LayoutNode): void {
+    this.onCanvasNodeSelected(node);
+    this.nodeZoomRequested.emit(node);
+  }
+
   public getPlannedIcon(stage: PlannedFlowStageNode): string {
     switch (stage.kind) {
       case 'branch':
@@ -130,6 +149,12 @@ export class FlowGraphComponent {
   }
 
   public getNodeHeaderLabel(item: ChatItem): string {
+    if (item.type === 'system') {
+      const gateKind = isFlowGateSystemItem(item);
+      if (gateKind === 'review') return 'Review Gate';
+      if (gateKind === 'strategy') return 'Strategy Gate';
+      if (gateKind === 'join') return 'Fan-In Join';
+    }
     if (item.type === 'candidate_resolution') {
       const isPending =
         item.resolutionStatus === 'pending' ||
@@ -151,56 +176,7 @@ export class FlowGraphComponent {
   }
 
   public getCandidateBadges(item: ChatItem): CandidateNodeBadgeView | null {
-    if (item.type !== 'candidate_resolution') {
-      return null;
-    }
-    const res = item as CandidateResolutionChatItem;
-    const files = res.files ?? [];
-    const additions = files.reduce((sum, f) => sum + (f.additions || 0), 0);
-    const deletions = files.reduce((sum, f) => sum + (f.deletions || 0), 0);
-
-    let verificationLabel = '';
-    let verificationClass = '';
-    if (res.verificationStatus === 'no_changes') {
-      verificationLabel = 'NO CHANGES';
-      verificationClass = 'bg-gray-100 text-gray-700 border-gray-200';
-    } else if (
-      res.verificationStatus === 'verified' ||
-      (res.verificationStatus !== 'verify_failed' && res.passed)
-    ) {
-      verificationLabel = 'VERIFIED';
-      verificationClass = 'bg-emerald-50 text-emerald-800 border-emerald-200';
-    } else if (res.verificationStatus === 'verify_failed' || res.passed === false) {
-      verificationLabel = 'VERIFY FAILED';
-      verificationClass = 'bg-amber-50 text-amber-800 border-amber-200';
-    }
-
-    const resStatus =
-      res.resolutionStatus ||
-      (res.verificationStatus ? 'pending' : res.accepted ? 'accepted' : 'rejected');
-
-    let resolutionLabel = 'PENDING REVIEW';
-    let resolutionClass = 'bg-slate-100 text-slate-700 border-slate-200';
-    if (resStatus === 'accepted' || res.accepted) {
-      resolutionLabel = 'MERGED';
-      resolutionClass = 'bg-blue-50 text-blue-800 border-blue-200';
-    } else if (resStatus === 'rejected') {
-      resolutionLabel = 'REJECTED';
-      resolutionClass = 'bg-red-50 text-red-700 border-red-200';
-    } else if (resStatus === 'superseded') {
-      resolutionLabel = 'SUPERSEDED';
-      resolutionClass = 'bg-gray-100 text-gray-600 border-gray-200';
-    }
-
-    return {
-      verificationLabel,
-      verificationClass,
-      resolutionLabel,
-      resolutionClass,
-      fileCount: files.length,
-      additions,
-      deletions,
-    };
+    return buildCandidateNodeBadges(item, this.liveItemsInLayout());
   }
 
   public layout = computed<GraphLayoutResult>(() => {
@@ -210,6 +186,7 @@ export class FlowGraphComponent {
     const planCfg = this.stagePlanConfig();
     const flowMeta = this.flowItem();
     const preview = this.workerPreview();
+    const awaitingHuman = this.awaitingResolution() !== null;
 
     if (!spaceId || !chatId || !targetFlowId) {
       return { nodes: [], edges: [] };
@@ -223,42 +200,12 @@ export class FlowGraphComponent {
       .map((id) => cache.get(id))
       .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
 
-    const flowNodesMap = new Map<string, ChatItem>(localNodes.map((n) => [n.id, n]));
-
-    let added = true;
-    while (added) {
-      added = false;
-
-      for (const node of Array.from(flowNodesMap.values())) {
-        const edges = node.edges || {};
-        for (const k of Object.keys(edges)) {
-          if (k.startsWith('parent')) {
-            const parentId = edges[k];
-            if (!flowNodesMap.has(parentId)) {
-              const parentNode = cache.get(parentId);
-              if (parentNode && !parentNode.tombstoned) {
-                flowNodesMap.set(parentId, parentNode);
-                added = true;
-              }
-            }
-          }
-        }
-      }
-
-      for (const node of cache.values()) {
-        if (node.tombstoned || flowNodesMap.has(node.id)) continue;
-        const edges = node.edges || {};
-        const pointsToLocal = Object.keys(edges).some(
-          (k) => k.startsWith('parent') && localNodes.some((ln) => ln.id === edges[k])
-        );
-        if (pointsToLocal) {
-          flowNodesMap.set(node.id, node);
-          added = true;
-        }
-      }
-    }
-
-    const flowNodes = Array.from(flowNodesMap.values());
+    const flowNodes = resolveFlowNodesWithMainResolutions({
+      targetFlowId,
+      localNodes,
+      cache,
+      flowItem: flowMeta,
+    });
 
     let dagInputs: DagNodeInput<FlowCanvasPayload>[];
 
@@ -281,28 +228,22 @@ export class FlowGraphComponent {
         workerPreview: preview,
         config: planCfg,
         supportsChallenge: this.supportsChallenge(),
+        awaitingHumanResolution: awaitingHuman,
       });
     } else {
       if (flowNodes.length === 0) {
         return { nodes: [], edges: [] };
       }
-      dagInputs = flowNodes.map((node) => {
-        const edges = node.edges || {};
-        const parentIds = Object.keys(edges)
-          .filter((k) => k.startsWith('parent'))
-          .map((k) => edges[k])
-          .filter((pid) => flowNodesMap.has(pid));
-
-        return {
-          id: node.id,
-          parentIds,
-          laneKey: node.metadata?.['agent_id'] || '',
-          width: FLOW_NODE_WIDTH,
-          height: FLOW_NODE_HEIGHT,
-          dashedEdge: false,
-          data: { kind: 'live', item: node },
-        };
-      });
+      const liveMap = new Map<string, ChatItem>(flowNodes.map((n) => [n.id, n]));
+      dagInputs = flowNodes.map((node) => ({
+        id: node.id,
+        parentIds: resolveNodeParentIdsInFlow(node, liveMap),
+        laneKey: node.metadata?.['agent_id'] || '',
+        width: FLOW_NODE_WIDTH,
+        height: FLOW_NODE_HEIGHT,
+        dashedEdge: false,
+        data: { kind: 'live', item: node },
+      }));
     }
 
     if (dagInputs.length === 0) {

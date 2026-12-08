@@ -1,38 +1,33 @@
 package facade
 
 import (
-	"encoding/json"
-
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 )
 
 func MarshalRESTSpaces(spaces []SpaceState) ([]byte, error) {
-	var rawSpaces []json.RawMessage
+	pbSpaces := make([]*pb.SpaceInfo, 0, len(spaces))
 	for _, s := range spaces {
-		pbSpace := &pb.SpaceInfo{Id: s.ID, Name: s.Name, IsConfigured: s.IsConfigured}
-		b, err := protoMarshaler.Marshal(pbSpace)
-		if err != nil {
-			return nil, err
-		}
-		rawSpaces = append(rawSpaces, b)
+		pbSpaces = append(pbSpaces, &pb.SpaceInfo{
+			Id:           s.ID,
+			Name:         s.Name,
+			IsConfigured: s.IsConfigured,
+		})
 	}
-	if rawSpaces == nil {
-		rawSpaces = make([]json.RawMessage, 0)
-	}
-	return json.Marshal(rawSpaces)
+	return protoMarshaler.Marshal(&pb.AvailableSpaces{
+		Spaces: pbSpaces,
+	})
 }
 
 func UnmarshalRESTSpaces(data []byte) ([]SpaceState, error) {
-	var rawSpaces []json.RawMessage
-	if err := json.Unmarshal(data, &rawSpaces); err != nil {
+	var pbList pb.AvailableSpaces
+	if err := protoUnmarshaler.Unmarshal(data, &pbList); err != nil {
 		return nil, err
 	}
 
-	var spaces []SpaceState
-	for _, raw := range rawSpaces {
-		var pbSpace pb.SpaceInfo
-		if err := protoUnmarshaler.Unmarshal(raw, &pbSpace); err != nil {
-			return nil, err
+	spaces := make([]SpaceState, 0, len(pbList.Spaces))
+	for _, pbSpace := range pbList.Spaces {
+		if pbSpace == nil {
+			continue
 		}
 		spaces = append(spaces, SpaceState{
 			ID:           pbSpace.Id,
@@ -44,9 +39,13 @@ func UnmarshalRESTSpaces(data []byte) ([]SpaceState, error) {
 }
 
 func MarshalAvailableSpaces(spaces []SpaceState) ([]byte, error) {
-	var pbSpaces []*pb.SpaceInfo
+	pbSpaces := make([]*pb.SpaceInfo, 0, len(spaces))
 	for _, s := range spaces {
-		pbSpaces = append(pbSpaces, &pb.SpaceInfo{Id: s.ID, Name: s.Name, IsConfigured: s.IsConfigured})
+		pbSpaces = append(pbSpaces, &pb.SpaceInfo{
+			Id:           s.ID,
+			Name:         s.Name,
+			IsConfigured: s.IsConfigured,
+		})
 	}
 
 	event := &pb.WSEvent{

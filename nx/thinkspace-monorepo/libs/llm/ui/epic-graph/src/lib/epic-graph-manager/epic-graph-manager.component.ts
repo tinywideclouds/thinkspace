@@ -32,12 +32,8 @@ import {
   WorkbenchService,
   normalizeCandidateId,
 } from '@org/llm-state-chat';
-import {
-  FileViewerComponent,
-} from '@org/core-ui';
-import {
-  PhaseGateDecisionEvent,
-} from '@org/llm-ui-chat';
+import { FileViewerComponent } from '@org/core-ui';
+import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
 import { WaveLaneColumn, resolveParentBaselineRef } from '@org/core-ui-graph';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
 import { EpicWaveLayoutResult } from '../epic-graph.models';
@@ -589,6 +585,35 @@ export class EpicGraphManagerComponent {
     this.selectedPackageId.set(pkg.id);
     this.sidebarFocus.set('package');
     this.isInspectorCollapsed.set(false);
+  }
+
+  public onPackageZoomRequested(pkg: WorkPackage): void {
+    const pkgNode = this.latestLayout().nodes.find((node) => node.id === pkg.id);
+    const canvas = this.epicGraphView()?.canvasRef();
+    if (!pkgNode || !canvas) return;
+
+    this.onSelectPackage(pkg);
+    this.cameraMode.set('manual');
+    const { width, height } = this.getViewportDimensions();
+    const allRects = this.latestLayout().nodes.map((n) => ({
+      x: n.x,
+      y: n.y,
+      width: n.width,
+      height: n.height,
+    }));
+
+    canvas.zoomToNodeWithNeighbors(
+      {
+        x: pkgNode.x,
+        y: pkgNode.y,
+        width: pkgNode.width,
+        height: pkgNode.height,
+      },
+      allRects,
+      width,
+      height,
+      { neighborPeekPx: 42, padding: 32, animate: true }
+    );
   }
 
   public onPackageUpdated(updated: WorkPackage): void {

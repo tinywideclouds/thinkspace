@@ -16,26 +16,27 @@ export class TransportService {
     if (!this.socket$ || this.socket$.closed) {
       this.socket$ = webSocket<WSEvent>({
         url,
-        // Inbound: Parse raw JSON from the server and hydrate it into a WSEvent class
         deserializer: (e: MessageEvent) => {
           try {
             const parsed = JSON.parse(e.data);
-            return fromJson(WSEventSchema, parsed);
+            return fromJson(WSEventSchema, parsed, {
+              ignoreUnknownFields: true,
+            });
           } catch (err) {
             console.error('[TransportService] 🚨 Deserialization Error!', err);
             console.error('[TransportService] 📦 Raw string from Go:', e.data);
-            throw err; // Re-throw to let RxJS handle the teardown
+            throw err;
           }
         },
         serializer: (value: WSEvent) => {
           return toJsonString(WSEventSchema, value);
         },
         openObserver: {
-          next: () => console.log(`[TransportService] Connected to ${url}`)
+          next: () => console.log(`[TransportService] Connected to ${url}`),
         },
         closeObserver: {
-          next: () => console.log(`[TransportService] Disconnected from ${url}`)
-        }
+          next: () => console.log(`[TransportService] Disconnected from ${url}`),
+        },
       });
     }
     return this.socket$.asObservable();

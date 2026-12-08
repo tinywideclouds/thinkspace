@@ -5,8 +5,8 @@ import { MarkdownComponent } from '@org/core-ui';
 import {
   DiagnosticNodePanel,
   ParsedWorkerProposal,
-  tryParseWorkerModelJson,
 } from '../../node-inspector.models';
+import { tryParseWorkerModelJson } from '../../node-inspector.helpers';
 
 @Component({
   selector: 'llm-model-node-panel',

@@ -28,6 +28,7 @@
       <div
         role="button"
         tabindex="0"
+        title="Click to inspect · Double-click to zoom"
         class="pointer-events-auto absolute w-[292px] min-h-[148px] rounded-xl shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2"
         [ngClass]="isSelected
           ? 'border-2 border-indigo-600 ring-2 ring-indigo-300 bg-white shadow-md'
@@ -35,6 +36,7 @@
         [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
         [uiGraphNode]="pkg"
         (nodeSelect)="packageClicked.emit($event)"
+        (nodeZoom)="onPackageZoomed($event)"
         (keydown.enter)="packageClicked.emit(pkg)">
 
         <!-- Top Metadata Row -->

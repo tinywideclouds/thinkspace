@@ -15,6 +15,21 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+func decodeFlowLifecycleNode(n thinkgraph.Node) (flows.FlowData, flows.FlowExecutionState, bool) {
+	if n.Type != flows.EventFlowLifecycle {
+		return flows.FlowData{}, flows.FlowExecutionState{}, false
+	}
+	var cfg flows.FlowData
+	if err := json.Unmarshal(n.Data, &cfg); err != nil {
+		return flows.FlowData{}, flows.FlowExecutionState{}, false
+	}
+	var state flows.FlowExecutionState
+	if len(n.MaterializedState) > 0 {
+		_ = json.Unmarshal(n.MaterializedState, &state)
+	}
+	return cfg, state, true
+}
+
 func mapFlowStatus(domainStatus flows.FlowStatus) pb.FlowStatus {
 	switch domainStatus {
 	case flows.FlowStatusRunning:
@@ -114,17 +129,10 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 				},
 			}
 		case flows.EventFlowLifecycle:
-			var config flows.FlowData
-			if err := json.Unmarshal(n.Data, &config); err != nil {
-				slog.Warn("skipping flow_lifecycle node with invalid payload", "node_id", n.ID, "error", err)
+			config, state, ok := decodeFlowLifecycleNode(n)
+			if !ok {
+				slog.Warn("skipping flow_lifecycle node with invalid payload", "node_id", n.ID)
 				continue
-			}
-
-			var state flows.FlowExecutionState
-			if len(n.MaterializedState) > 0 {
-				if err := json.Unmarshal(n.MaterializedState, &state); err != nil {
-					slog.Warn("failed unmarshaling flow materialized state", "node_id", n.ID, "error", err)
-				}
 			}
 
 			var agents []*pb.AgentRecord

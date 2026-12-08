@@ -65,7 +65,7 @@ describe('WorkbenchService', () => {
     expect(service.isPreviewing()).toBe(true);
   });
 
-  it('should fetch tree entries for the target ref', async () => {
+  it('should fetch tree entries from protojson WorkbenchTree envelope for the target ref', async () => {
     const promise = service.fetchTree('proposal-cand-1', 'main');
 
     const req = httpTestingController.expectOne(
@@ -76,14 +76,18 @@ describe('WorkbenchService', () => {
     );
     expect(req.request.method).toBe('GET');
 
-    req.flush([
-      { path: 'src', name: 'src', isDir: true },
-      { path: 'src/main.go', name: 'main.go', isDir: false, sizeBytes: 32 },
-    ]);
+    req.flush({
+      ref: 'proposal-cand-1',
+      entries: [
+        { path: 'src', name: 'src', isDir: true, sizeBytes: '0' },
+        { path: 'src/main.go', name: 'main.go', isDir: false, sizeBytes: '32' },
+      ],
+    });
 
     const entries = await promise;
     expect(entries).toHaveLength(2);
     expect(service.entries()[1].path).toBe('src/main.go');
+    expect(service.entries()[1].sizeBytes).toBe(32);
   });
 
   it('should fetch file preview passing base_branch, ref, and path as query params', async () => {
@@ -102,7 +106,7 @@ describe('WorkbenchService', () => {
       path: 'src/main.go',
       ref: 'hash123',
       content: 'package main\n\nfunc main() {}',
-      sizeBytes: 28,
+      sizeBytes: '28',
       truncated: false,
       isBinary: false,
       language: 'go',
@@ -135,7 +139,7 @@ describe('WorkbenchService', () => {
       path: 'src/handler.go',
       ref: 'candidate/cand-9',
       content: 'package handler\n',
-      sizeBytes: 16,
+      sizeBytes: '16',
       truncated: false,
       isBinary: false,
       language: 'go',
@@ -166,7 +170,7 @@ describe('WorkbenchService', () => {
       path: 'src/wave2.go',
       ref: 'candidate/cand-wp-2',
       content: 'package wave2\n',
-      sizeBytes: 14,
+      sizeBytes: '14',
       truncated: false,
       isBinary: false,
       language: 'go',
@@ -193,8 +197,8 @@ describe('WorkbenchService', () => {
         request.params.get('candidate_id') === 'cand-42'
     );
     req.flush({
-      candidate_id: 'cand-42',
-      base_branch: 'main',
+      candidateId: 'cand-42',
+      baseBranch: 'main',
       diff: [
         'diff --git a/src/auth.go b/src/auth.go',
         'new file mode 100644',
@@ -227,7 +231,7 @@ describe('WorkbenchService', () => {
         request.url === '/api/spaces/golang/workbench/diff' &&
         request.params.get('candidate_id') === 'cand-42'
     );
-    refetchReq.flush({ candidate_id: 'cand-42', base_branch: 'main', diff: '' });
+    refetchReq.flush({ candidateId: 'cand-42', baseBranch: 'main', diff: '' });
     expect(await refetchPromise).toEqual([]);
   });
 
@@ -242,8 +246,8 @@ describe('WorkbenchService', () => {
           request.params.get('candidate_id') === id
       );
       req.flush({
-        candidate_id: id,
-        base_branch: 'main',
+        candidateId: id,
+        baseBranch: 'main',
         diff: `diff --git a/${id}.go b/${id}.go\n--- /dev/null\n+++ b/${id}.go\n@@ -0,0 +1,1 @@\n+package main`,
       });
       await diffPromise;

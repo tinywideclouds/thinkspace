@@ -10,6 +10,7 @@ import { GraphStore } from './graph.store';
 import { UiSettingsService } from './ui-settings.service';
 import {
   LlmFacade,
+  RestFacade,
   AppEvent,
   ChallengeRetention,
   ContextStage,
@@ -30,55 +31,6 @@ import { ChatItem, FlowExecutionChatItem, TimelineGapItem } from './chat.models'
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
-}
-
-interface RawGraphNodeDTO {
-  id: string;
-  type: string;
-  timestamp: string;
-  content?: string;
-  tags?: string[];
-  tombstoned?: boolean;
-  metadata?: Record<string, string>;
-  edges?: Record<string, string>;
-}
-
-interface RawDigestMetaDTO {
-  id: string;
-  title?: string;
-  summary: string;
-  is_sticky?: boolean;
-  isSticky?: boolean;
-  tags?: string[];
-  summarized_events?: string[];
-  summarizedEvents?: string[];
-}
-
-function mapRawNodeDTOToChatItem(n: RawGraphNodeDTO): ChatItem | null {
-  if (!n || (n.type !== 'prompt' && n.type !== 'model' && n.type !== 'system')) {
-    return null;
-  }
-  return {
-    id: n.id,
-    type: n.type,
-    timestamp: Temporal.Instant.from(n.timestamp),
-    content: n.content || '',
-    tags: n.tags || [],
-    tombstoned: Boolean(n.tombstoned),
-    metadata: n.metadata || {},
-    edges: n.edges || {},
-  };
-}
-
-function mapRawDigestDTO(d: RawDigestMetaDTO): DigestMeta {
-  return {
-    id: d.id,
-    ...(d.title ? { title: d.title } : {}),
-    summary: d.summary || '',
-    isSticky: Boolean(d.isSticky ?? d.is_sticky),
-    tags: d.tags ? [...d.tags] : [],
-    summarizedEvents: d.summarizedEvents ?? d.summarized_events ?? [],
-  };
 }
 
 function extractWorkerInstructionsFromPreview(
@@ -231,9 +183,6 @@ export class ChatConnectionService {
     this.transport.send(LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, submitOptions));
   }
 
-  /**
-   * Re-runs an unanswered or failed prompt node in-place without appending a duplicate prompt.
-   */
   public retryTurn(
     targetEventId: string,
     options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
@@ -258,9 +207,6 @@ export class ChatConnectionService {
     );
   }
 
-  /**
-   * Cancels the currently running turn/flow blueprint on the backend and resets turn UI state.
-   */
   public cancelTurn(): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -314,9 +260,6 @@ export class ChatConnectionService {
     );
   }
 
-  /**
-   * Paginates previous Digests (earlier in chronological order) into the top of the TOC drawer.
-   */
   public async loadPreviousDigests(): Promise<DigestMeta[]> {
     if (!this.httpClient || this.cognitive.isLoadingMoreDigests?.()) {
       return [];
@@ -337,8 +280,8 @@ export class ChatConnectionService {
       const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
         chatId
       )}/digests`;
-      const raw = await firstValueFrom(this.httpClient.get<RawDigestMetaDTO[]>(url, { params }));
-      const mapped = (raw || []).map(mapRawDigestDTO);
+      const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+      const mapped = RestFacade.parseDigestList(raw);
       this.cognitive.upsertDigests?.(mapped);
       this.cognitive.hasMoreDigests?.set(mapped.length >= limit);
       return mapped;
@@ -350,9 +293,6 @@ export class ChatConnectionService {
     }
   }
 
-  /**
-   * Alias retained for backward compatibility with older template/test callers.
-   */
   public loadMoreDigests(): Promise<DigestMeta[]> {
     return this.loadPreviousDigests();
   }
@@ -401,12 +341,10 @@ export class ChatConnectionService {
         const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
           chatId
         )}/events`;
-        const rawNodes = await firstValueFrom(
-          this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
+        const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+        const mappedItems = RestFacade.parseGraphEvents(raw).map((ev) =>
+          this.mapGraphEventToChatItem(ev)
         );
-        const mappedItems = (rawNodes || [])
-          .map(mapRawNodeDTOToChatItem)
-          .filter((item): item is ChatItem => item !== null);
         if (mappedItems.length > 0) {
           this.graphStore.upsert(mappedItems);
         }
@@ -465,12 +403,10 @@ export class ChatConnectionService {
     )}/events`;
 
     try {
-      const rawNodes = await firstValueFrom(
-        this.httpClient.get<RawGraphNodeDTO[]>(url, { params })
+      const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
+      const mapped = RestFacade.parseGraphEvents(raw).map((ev) =>
+        this.mapGraphEventToChatItem(ev)
       );
-      const mapped = (rawNodes || [])
-        .map(mapRawNodeDTOToChatItem)
-        .filter((item): item is ChatItem => item !== null);
 
       if (mapped.length > 0) {
         this.graphStore.upsert(mapped);
@@ -488,9 +424,6 @@ export class ChatConnectionService {
     }
   }
 
-  /**
-   * Soft-hides selected event IDs via `TombstoneMutation` (reversible via `/restore`, indexes kept).
-   */
   public async tombstoneTurns(eventIds: string[]): Promise<void> {
     const cleanIds = eventIds.filter(Boolean);
     if (cleanIds.length === 0) return;
@@ -517,10 +450,6 @@ export class ChatConnectionService {
     );
   }
 
-  /**
-   * Permanently excises selected event IDs from BadgerDB timeline & lens indexes via `DetachMutation`
-   * while preserving the physical ledger audit trail on disk.
-   */
   public async detachTurns(eventIds: string[], reason = 'Detached from timeline'): Promise<void> {
     const cleanIds = eventIds.filter(Boolean);
     if (cleanIds.length === 0) return;
@@ -532,6 +461,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    const body = RestFacade.buildDetachEventBody(reason);
     await Promise.all(
       cleanIds.map((id) =>
         firstValueFrom(
@@ -539,7 +469,7 @@ export class ChatConnectionService {
             `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
               chatId
             )}/events/${encodeURIComponent(id)}/detach`,
-            { reason }
+            body
           )
         ).catch((err) =>
           console.error(`[ChatConnectionService] Failed detaching event ${id}`, err)
@@ -593,9 +523,10 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    const body: Record<string, boolean> = {};
-    if (effectivePinUI !== undefined) body['pin_ui'] = effectivePinUI;
-    if (options.pinContext !== undefined) body['pin_context'] = options.pinContext;
+    const body = RestFacade.buildPinEventBody({
+      pinUi: effectivePinUI,
+      pinContext: options.pinContext,
+    });
 
     await Promise.all(
       cleanIds.map((id) =>
@@ -638,14 +569,18 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     try {
-      await firstValueFrom(
-        this.httpClient.patch(
+      const raw = await firstValueFrom(
+        this.httpClient.patch<unknown>(
           `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
             chatId
           )}/digests/${encodeURIComponent(digestId)}`,
-          { is_sticky: options.pinContext }
+          RestFacade.buildPatchDigestBody({ isSticky: options.pinContext })
         )
       );
+      const updated = RestFacade.parseDigestMeta(raw);
+      if (updated.id) {
+        this.cognitive.upsertDigests?.([updated]);
+      }
     } catch (error) {
       console.error(`[ChatConnectionService] Failed updating sticky digest ${digestId}`, error);
     }

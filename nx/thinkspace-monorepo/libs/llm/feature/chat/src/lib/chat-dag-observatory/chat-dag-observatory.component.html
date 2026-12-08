@@ -1,0 +1,95 @@
+@if (flow.inspectedGraphId(); as graphId) {
+  @let epicPlan = inspectedEpicPlan();
+  @let editingBlueprint = isEditingEpicBlueprint();
+  <div class="fixed inset-0 z-50 bg-white flex flex-col shadow-2xl transition-opacity">
+    <header class="h-14 border-b border-gray-200 flex items-center px-4 bg-gray-50 shrink-0 justify-between shadow-sm z-20">
+      <div class="flex items-center gap-3">
+        <button
+          type="button"
+          (click)="closeDagOverlay()"
+          class="flex items-center gap-2 text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors bg-white border border-gray-200 rounded-md px-3 py-1.5 shadow-sm hover:bg-gray-100 cursor-pointer"
+          title="Back to Chat">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clip-rule="evenodd" />
+          </svg>
+          Back to Chat
+        </button>
+
+        @if (parentEpicGraphId()) {
+          <button
+            type="button"
+            (click)="returnToParentEpic()"
+            class="flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md px-3 py-1.5 cursor-pointer transition-colors">
+            ↖ Back to Epic Waves
+          </button>
+        }
+
+        <div class="flex flex-col border-l border-gray-300 pl-4">
+          <span class="text-sm font-bold text-gray-800 tracking-tight">
+            @if (editingBlueprint) {
+              Guided Epic Blueprint Approval
+            } @else if (epicPlan) {
+              Guided Epic Observatory
+            } @else if (parentEpicGraphId()) {
+              Competitive Sub-Flow Graph
+            } @else if (cognitive.pendingContextReview()?.stage === ContextStage.WORKER) {
+              Flow Blueprint & Context Approval
+            } @else {
+              Flow Diamond Observatory
+            }
+          </span>
+          <span class="text-xs text-gray-500 font-mono">{{ graphId }}</span>
+        </div>
+      </div>
+
+      @if (epicPlan && !editingBlueprint) {
+        <div class="flex items-center bg-gray-200/80 p-1 rounded-lg">
+          <button
+            type="button"
+            (click)="dagOverlayTab.set('epic_plan')"
+            class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
+            [ngClass]="dagOverlayTab() === 'epic_plan'
+              ? 'bg-white text-indigo-700 shadow-xs'
+              : 'text-gray-600 hover:text-gray-900'">
+            🗺️ Wave Plan (LR)
+          </button>
+          <button
+            type="button"
+            (click)="dagOverlayTab.set('execution_trace')"
+            class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
+            [ngClass]="dagOverlayTab() === 'execution_trace'
+              ? 'bg-white text-blue-700 shadow-xs'
+              : 'text-gray-600 hover:text-gray-900'">
+            🕸️ Execution Trace (TB)
+          </button>
+        </div>
+      }
+    </header>
+
+    <div class="flex-grow overflow-hidden relative bg-gray-100 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
+      @if (epicPlan && (editingBlueprint || dagOverlayTab() === 'epic_plan')) {
+        <llm-epic-graph-manager
+          [plan]="epicPlan"
+          [reviewPrompt]="inspectedReviewPrompt()"
+          [editable]="editingBlueprint"
+          [flowId]="graphId"
+          [fileChanges]="flow.inspectedFileChanges()"
+          [liveFlow]="flow.flowStates().get(graphId)"
+          [pendingPhaseGate]="cognitive.pendingPhaseGate()"
+          [pendingFinalResolution]="effectiveEpicFinalResolution()"
+          (planDecided)="onPlanReviewDecided($event)"
+          (phaseGateDecision)="onGraphPhaseGateDecision($event)"
+          (phaseGatePauseToggled)="onGraphPhaseGatePauseToggled($event)"
+          (finalResolutionDecided)="onFinalResolutionDecided($event)"
+          (openExecutionTrace)="switchToExecutionTrace($event)"
+          (openSubGraph)="openChildSubGraph($event)">
+        </llm-epic-graph-manager>
+      } @else {
+        <llm-flow-graph-manager
+          [flowId]="graphId"
+          (blueprintClosed)="closeDagOverlay()">
+        </llm-flow-graph-manager>
+      }
+    </div>
+  </div>
+}

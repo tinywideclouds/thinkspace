@@ -632,7 +632,7 @@ describe('ChatConnectionService', () => {
     expect(cognitiveMock.activeDigests()).toEqual(initialDigests);
   });
 
-  it('inserts a sparse island with a (...) gap divider on jumpToDigest and seals the gap via fillTimelineGap', async () => {
+  it('inserts a sparse island with a (...) gap divider on jumpToDigest and seals the gap via fillTimelineGap using protojson GraphEventList', async () => {
     const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
     graphStore.upsert([
       {
@@ -662,12 +662,30 @@ describe('ChatConnectionService', () => {
         r.url === '/api/spaces/space-1/chats/chat-1/events' &&
         r.params.get('ids') === 'ev-10,ev-11'
     );
-    fetchReq.flush([
-      { id: 'ev-10', type: 'prompt', timestamp: '2026-10-23T12:00:00Z', content: 'Where?' },
-      { id: 'ev-11', type: 'model', timestamp: '2026-10-23T12:00:05Z', content: 'Sapinuwa.' },
-    ]);
+    fetchReq.flush({
+      events: [
+        {
+          id: 'ev-10',
+          timestamp: '2026-10-23T12:00:00Z',
+          message: { type: 'PROMPT', text: 'Where?' },
+        },
+        {
+          id: 'ev-11',
+          timestamp: '2026-10-23T12:00:05Z',
+          flowExecution: {
+            flowId: 'flow-archive',
+            taskId: 'chat-1',
+            task: 'Archive lookup',
+            status: 'FLOW_STATUS_COMPLETED',
+            summary: 'Sapinuwa.',
+            agents: [],
+          },
+        },
+      ],
+    });
 
     expect(await jumpPromise).toBe(true);
+    expect(graphStore.nodes().get('ev-11')?.type).toBe('flow_execution');
     expect(timelineMock.requestScrollToEvent).toHaveBeenCalledWith('ev-10', ['ev-10', 'ev-11']);
 
     const entries = graphStore.getProjectionStreamEntries(coord);
@@ -682,9 +700,15 @@ describe('ChatConnectionService', () => {
           r.params.get('cursor') === 'ev-80' &&
           r.params.get('after') === 'ev-11'
       );
-      gapReq.flush([
-        { id: 'ev-40', type: 'prompt', timestamp: '2026-10-23T12:05:00Z', content: 'Middle' },
-      ]);
+      gapReq.flush({
+        events: [
+          {
+            id: 'ev-40',
+            timestamp: '2026-10-23T12:05:00Z',
+            message: { type: 'PROMPT', text: 'Middle' },
+          },
+        ],
+      });
       await fillPromise;
     }
 
@@ -698,7 +722,7 @@ describe('ChatConnectionService', () => {
     ]);
   });
 
-  it('persists turn pinContext metadata and digest sticky pins via PATCH endpoints', async () => {
+  it('persists turn pinContext metadata and digest sticky pins via protojson PATCH endpoints', async () => {
     graphStore.upsert([
       {
         id: 'ev-1',
@@ -712,7 +736,7 @@ describe('ChatConnectionService', () => {
     const pinTurnPromise = service.setTurnPin(['ev-1'], { pinContext: true });
     const turnReq = httpMock.expectOne('/api/spaces/space-1/chats/chat-1/events/ev-1/pin');
     expect(turnReq.request.method).toBe('PATCH');
-    expect(turnReq.request.body).toEqual({ pin_ui: true, pin_context: true });
+    expect(turnReq.request.body).toEqual({ pinUi: true, pinContext: true });
     turnReq.flush(null, { status: 204, statusText: 'No Content' });
     await pinTurnPromise;
 
@@ -721,8 +745,8 @@ describe('ChatConnectionService', () => {
     const pinDigestPromise = service.setDigestPin('d-1', { pinContext: true });
     const digestReq = httpMock.expectOne('/api/spaces/space-1/chats/chat-1/digests/d-1');
     expect(digestReq.request.method).toBe('PATCH');
-    expect(digestReq.request.body).toEqual({ is_sticky: true });
-    digestReq.flush({ id: 'd-1', summary: 'S', is_sticky: true });
+    expect(digestReq.request.body).toEqual({ isSticky: true });
+    digestReq.flush({ id: 'd-1', summary: 'S', isSticky: true });
     await pinDigestPromise;
   });
 

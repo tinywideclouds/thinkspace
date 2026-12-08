@@ -234,6 +234,74 @@ describe('FlowGraphComponent', () => {
     expect(text).not.toContain('Proposal ACCEPTED');
   });
 
+  it('pulls main-timeline Proposal ACCEPTED resolution nodes beneath Review Gate and upgrades PENDING REVIEW to MERGED', () => {
+    const candId = 'chat-1-flow-123-agent-1';
+    const verifiedOutcome: ChatItem = {
+      id: 'out-1',
+      type: 'candidate_resolution',
+      content: 'Candidate verified (1 file changed)',
+      candidateId: candId,
+      accepted: false,
+      passed: true,
+      verificationStatus: 'verified',
+      resolutionStatus: 'pending',
+      reason: '',
+      files: [{ path: 'docs/shuruppak.md', status: 'added', additions: 201, deletions: 0 }],
+      metadata: { agent_id: 'agent-1' },
+      timestamp: mockTime('2026-11-12T10:00:02Z'),
+      tombstoned: false,
+    };
+    const joinNode: ChatItem = {
+      id: 'join-1',
+      type: 'system',
+      content: 'Generated 1 candidate branch.',
+      edges: { parent_0: 'out-1' },
+      timestamp: mockTime('2026-11-12T10:00:03Z'),
+      tombstoned: false,
+    };
+    const reviewGate: ChatItem = {
+      id: 'gate-1',
+      type: 'system',
+      content: 'Awaiting manual review of candidate branches...',
+      edges: { parent_id: 'join-1' },
+      timestamp: mockTime('2026-11-12T10:00:04Z'),
+      tombstoned: false,
+    };
+    const mainAccepted: ChatItem = {
+      id: 'res-main-1',
+      type: 'candidate_resolution',
+      content: `Proposal ${candId} ACCEPTED. Reason: Accepted via roster review`,
+      candidateId: candId,
+      accepted: true,
+      resolutionStatus: 'accepted',
+      targetRef: `proposal-${candId}`,
+      reason: 'Accepted via roster review',
+      timestamp: mockTime('2026-11-12T10:00:05Z'),
+      tombstoned: false,
+    };
+
+    mockGraphStore.nodes.set(
+      new Map<string, ChatItem>([
+        [verifiedOutcome.id, verifiedOutcome],
+        [joinNode.id, joinNode],
+        [reviewGate.id, reviewGate],
+        [mainAccepted.id, mainAccepted],
+      ])
+    );
+    mockGraphStore.projections.set(new Map([['golang:chat-1:flow-123', ['out-1', 'join-1']]]));
+
+    fixture.detectChanges();
+
+    const layout = component.layout();
+    expect(layout.nodes.map((n) => n.id)).toContain('res-main-1');
+    expect(layout.edges.some((e) => e.id === 'gate-1->res-main-1')).toBe(true);
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Proposal Resolution');
+    expect(text).toContain('MERGED');
+    expect(text).not.toContain('PENDING REVIEW');
+  });
+
   it('should keep parallel branches horizontally separated and center the join node beneath them', () => {
     const managerNode: ChatItem = {
       id: 'manager-1',

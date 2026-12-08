@@ -28,9 +28,14 @@ import {
 } from '@org/llm-ui-chat';
 import {
   FileInspectablePanel,
+  GateCandidateSummary,
   NodeInspectorFileRequest,
-  resolveLinkedFailureTrace,
 } from '../node-inspector.models';
+import {
+  resolveEffectiveCandidateResolution,
+  resolveGateCandidateSummaries,
+  resolveLinkedFailureTrace,
+} from '../node-inspector.helpers';
 import { GateActionPanelComponent } from '../widgets/gate-action/gate-action-panel.component';
 import { PromptNodePanelComponent } from '../panels/prompt-node/prompt-node-panel.component';
 import { ModelNodePanelComponent } from '../panels/model-node/model-node-panel.component';
@@ -120,6 +125,10 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     return id ? id : null;
   });
 
+  public gateCandidateSummaries = computed<GateCandidateSummary[]>(() =>
+    resolveGateCandidateSummaries(this.node(), this.contextItems())
+  );
+
   public hasVerificationFailureInContext = computed<boolean>(() => {
     return this.contextItems().some(
       (i) =>
@@ -148,6 +157,19 @@ export class NodeInspectorComponent implements FileInspectablePanel {
 
     const current = this.node();
     if (!current) return '';
+    if (current.type === 'system') {
+      const gateKind = current.metadata?.['gate_kind'];
+      if (gateKind === 'candidate_review' || current.content.includes('Awaiting manual review')) {
+        return 'Review Gate';
+      }
+      if (
+        gateKind === 'strategy' ||
+        current.content.includes('Awaiting delegation strategy') ||
+        current.content.startsWith('Strategy selected:')
+      ) {
+        return 'Strategy Gate';
+      }
+    }
     if (current.type === 'candidate_resolution') {
       const isPending =
         current.resolutionStatus === 'pending' ||
@@ -170,6 +192,15 @@ export class NodeInspectorComponent implements FileInspectablePanel {
 
     const current = this.node();
     if (!current) return '';
+    if (current.type === 'system') {
+      const gateKind = current.metadata?.['gate_kind'];
+      if (gateKind === 'candidate_review' || current.content.includes('Awaiting manual review')) {
+        return 'Candidate Branch Review';
+      }
+      if (gateKind === 'strategy' || current.content.includes('Awaiting delegation strategy')) {
+        return 'Fan-In Strategy Checkpoint';
+      }
+    }
     if (current.type === 'flow_execution') return current.task || current.flowId || 'Flow Execution';
     if (current.type === 'file_delta') return current.path || 'File Update';
     if (current.type === 'candidate_resolution') {
@@ -208,6 +239,29 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     return extractNodeFileChanges(current, this.contextItems(), lookup, agentFilter);
   });
 
+  public formatGateResolutionLabel(cand: GateCandidateSummary): string {
+    if (cand.resolutionStatus === 'accepted' || cand.accepted) {
+      return 'MERGED';
+    }
+    if (cand.resolutionStatus === 'rejected') {
+      return 'REJECTED';
+    }
+    if (cand.resolutionStatus === 'superseded') {
+      return 'SUPERSEDED';
+    }
+    return 'PENDING REVIEW';
+  }
+
+  public getGateResolutionBadgeClass(cand: GateCandidateSummary): string {
+    if (cand.resolutionStatus === 'accepted' || cand.accepted) {
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    }
+    if (cand.resolutionStatus === 'rejected' || cand.resolutionStatus === 'superseded') {
+      return 'bg-gray-100 text-gray-700 border-gray-200';
+    }
+    return 'bg-amber-100 text-amber-900 border-amber-200';
+  }
+
   public toggleInlineContext(): void {
     const recId = this.recipeId();
     if (!recId) return;
@@ -229,7 +283,10 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   }
 
   public asCandidateResolution(item: ChatItem): CandidateResolutionChatItem {
-    return item as CandidateResolutionChatItem;
+    return resolveEffectiveCandidateResolution(
+      item as CandidateResolutionChatItem,
+      this.contextItems()
+    );
   }
 
   public asCandidateProposal(item: ChatItem): CandidateProposalChatItem {

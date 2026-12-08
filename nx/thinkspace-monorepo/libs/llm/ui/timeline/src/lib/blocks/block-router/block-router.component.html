@@ -13,6 +13,7 @@
             [liveFlow]="facade.flowStates().get(item.flowId)"
             [pendingPlanReview]="pendingPlanReviewForItem(item)"
             [pendingWorkerReview]="pendingWorkerReviewForItem(item)"
+            [pendingResolution]="pendingResolutionForItem(item)"
             (inspect)="facade.inspectFlow($event)"
             (viewGraph)="facade.viewGraph($event)"
             (approvePlan)="onQuickApprovePlan()"

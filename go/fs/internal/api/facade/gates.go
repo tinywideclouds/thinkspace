@@ -1,7 +1,6 @@
 package facade
 
 import (
-	"encoding/json"
 	"strings"
 
 	"uuid"
@@ -216,28 +215,35 @@ func MarshalRequestStrategy(canChallenge ...bool) ([]byte, error) {
 	return protoMarshaler.Marshal(event)
 }
 
-type requestReviewJSON struct {
-	RequestReview struct {
-		Branch     string                  `json:"branch,omitempty"`
-		Prompt     string                  `json:"prompt,omitempty"`
-		Candidates []CandidateReviewOption `json:"candidates"`
-	} `json:"requestReview"`
-}
-
 func MarshalRequestReview(prompt string, options []CandidateReviewOption) ([]byte, error) {
 	var firstBranch string
 	if len(options) > 0 {
 		firstBranch = options[0].BranchRef
 	}
-	optsCopy := options
-	if optsCopy == nil {
-		optsCopy = []CandidateReviewOption{}
+
+	pbCandidates := make([]*pb.CandidateReviewOption, 0, len(options))
+	for _, opt := range options {
+		pbCandidates = append(pbCandidates, &pb.CandidateReviewOption{
+			CandidateId:       opt.CandidateID,
+			BranchRef:         opt.BranchRef,
+			AgentId:           opt.AgentID,
+			Passed:            opt.Passed,
+			IsSynthesis:       opt.IsSynthesis,
+			VerificationTrace: opt.VerificationTrace,
+			Files:             mapFileChangeSummaries(opt.Files),
+		})
 	}
-	var env requestReviewJSON
-	env.RequestReview.Branch = firstBranch
-	env.RequestReview.Prompt = prompt
-	env.RequestReview.Candidates = optsCopy
-	return json.Marshal(env)
+
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_RequestReview{
+			RequestReview: &pb.RequestReview{
+				Branch:     firstBranch,
+				Prompt:     prompt,
+				Candidates: pbCandidates,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
 }
 
 func MarshalRequestScaffold(req tools.ScaffoldApprovalRequest) ([]byte, error) {

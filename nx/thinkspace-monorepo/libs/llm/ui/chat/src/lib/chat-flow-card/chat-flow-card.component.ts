@@ -8,6 +8,8 @@ import {
   PreviewContext,
 } from '@org/llm-core-facade';
 
+export type FlowPendingResolutionKind = 'strategy' | 'review' | null;
+
 export interface DisplayAgent {
   agentId: string;
   passed: boolean;
@@ -27,6 +29,7 @@ export class ChatFlowCardComponent {
   public liveFlow = input<FlowState | undefined>();
   public pendingPlanReview = input<PlanReviewRequest | null>(null);
   public pendingWorkerReview = input<PreviewContext | null>(null);
+  public pendingResolution = input<FlowPendingResolutionKind>(null);
 
   public inspect = output<FlowExecutionChatItem>();
   public viewGraph = output<string>();
@@ -46,6 +49,20 @@ export class ChatFlowCardComponent {
   public displayStatus = computed<string>(() => {
     const live = this.liveFlow();
     return this.isLive() && live ? live.status.toUpperCase() : this.item().status;
+  });
+
+  public isAwaitingHumanResolution = computed<boolean>(
+    () => !this.isEpic() && this.pendingResolution() !== null
+  );
+
+  public displayContent = computed<string>(() => {
+    const raw = (this.item().content || '').trim();
+    if (this.isAwaitingHumanResolution() && (!raw || raw === 'Flow completed.')) {
+      return this.pendingResolution() === 'review'
+        ? 'Candidate branch ready — awaiting merge or reject decision.'
+        : 'Sub-agent branches finished — select a Fan-In strategy below.';
+    }
+    return this.item().content;
   });
 
   public isEpicAwaitingApproval = computed<boolean>(() => {

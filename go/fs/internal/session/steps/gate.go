@@ -48,6 +48,19 @@ func (s *GateStep) Action() flows.FlowAction {
 	return s.action
 }
 
+func extractCandidateIDs(candidates []flows.Candidate) []string {
+	if len(candidates) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		if norm := candidate.NormalizeID(c.ID); norm != "" {
+			ids = append(ids, norm)
+		}
+	}
+	return ids
+}
+
 func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	effectiveGatekeeper := s.gatekeeper
 	if s.session != nil {
@@ -68,13 +81,25 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 
 	switch kind {
 	case flows.GateKindStrategy:
+		candidates := execCtx.State.Candidates
+		if len(candidates) == 0 && s.tracker != nil {
+			candidates = s.tracker.Candidates()
+		}
+
 		var optionsID uuid.UUID
 		if s.diamond != nil {
 			var err error
-			optionsID, err = s.diamond.PromptStrategy(ctx, execCtx.State.LastJoinNodeID, s.sink)
+			optionsID, err = s.diamond.PromptStrategy(ctx, execCtx.State.LastJoinNodeID, s.sink, extractCandidateIDs(candidates)...)
 			if err != nil {
 				return flows.StepOutcome{}, err
 			}
+			leanRecords := candidate.LeanAgentRecords(execCtx.State.AgentRecords)
+			_ = s.diamond.LifecycleNode().SetRunning(
+				ctx,
+				"Awaiting Fan-In delegation strategy selection...",
+				leanRecords,
+				s.sink,
+			)
 		}
 
 		canChallenge := false
@@ -110,15 +135,22 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 		}, nil
 
 	case flows.GateKindCandidateReview:
-		if s.diamond != nil {
-			if err := s.diamond.PromptManualReview(ctx, execCtx.State.LastJoinNodeID, s.sink); err != nil {
-				return flows.StepOutcome{}, err
-			}
-		}
-
 		candidates := execCtx.State.Candidates
 		if len(candidates) == 0 && s.tracker != nil {
 			candidates = s.tracker.Candidates()
+		}
+
+		leanRecords := candidate.LeanAgentRecords(execCtx.State.AgentRecords)
+		if s.diamond != nil {
+			if err := s.diamond.PromptManualReview(ctx, execCtx.State.LastJoinNodeID, s.sink, extractCandidateIDs(candidates)...); err != nil {
+				return flows.StepOutcome{}, err
+			}
+			_ = s.diamond.LifecycleNode().SetRunning(
+				ctx,
+				"Awaiting candidate branch review...",
+				leanRecords,
+				s.sink,
+			)
 		}
 
 		roster := gate.BuildCandidateReviewOptions(candidates, execCtx.State.AgentRecords)
@@ -164,14 +196,18 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			}
 		}
 
-		leanRecords := candidate.LeanAgentRecords(execCtx.State.AgentRecords)
-		if s.diamond != nil {
-			if acceptedCount > 0 {
-				if err := s.diamond.LifecycleNode().Complete(ctx, fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount), leanRecords, s.sink); err != nil {
+		var resolutionSummary string
+		if acceptedCount > 0 {
+			resolutionSummary = fmt.Sprintf("Accepted %d candidate branch(es) via manual review.", acceptedCount)
+			if s.diamond != nil {
+				if err := s.diamond.LifecycleNode().Complete(ctx, resolutionSummary, leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
-			} else {
-				if err := s.diamond.LifecycleNode().Fail(ctx, "All candidate branches were rejected during manual review.", "", leanRecords, s.sink); err != nil {
+			}
+		} else {
+			resolutionSummary = "All candidate branches were rejected during manual review."
+			if s.diamond != nil {
+				if err := s.diamond.LifecycleNode().Fail(ctx, resolutionSummary, "", leanRecords, s.sink); err != nil {
 					return flows.StepOutcome{}, err
 				}
 			}
@@ -179,6 +215,7 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 
 		return flows.StepOutcome{
 			StepID:   directive.StepID,
+			Text:     resolutionSummary,
 			Resolved: true,
 		}, nil
 

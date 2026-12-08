@@ -100,6 +100,38 @@ func (d *DiamondObserver) defaultStreamer(override GraphStreamer) GraphStreamer 
 	return d.streamer
 }
 
+func (d *DiamondObserver) flowSubGraphName() string {
+	if d.flowAddress != nil && strings.TrimSpace(d.flowAddress.SubGraph.Name) != "" {
+		return strings.TrimSpace(d.flowAddress.SubGraph.Name)
+	}
+	if d.flowID != uuid.Nil() {
+		return thinkgraph.FlowSubGraphName(d.flowID)
+	}
+	return ""
+}
+
+func normalizeGateCandidateIDs(rawIDs []string) string {
+	if len(rawIDs) == 0 {
+		return ""
+	}
+	seen := make(map[string]bool, len(rawIDs))
+	cleaned := make([]string, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		id := strings.TrimSpace(raw)
+		id = strings.TrimPrefix(id, "refs/heads/")
+		id = strings.TrimPrefix(id, "refs/tags/")
+		id = strings.TrimPrefix(id, "candidate/")
+		id = strings.TrimPrefix(id, "proposal-")
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	return strings.Join(cleaned, ",")
+}
+
 func (d *DiamondObserver) IsStarted() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -272,14 +304,23 @@ func (d *DiamondObserver) JoinBranches(
 	return joinEvent.ID, nil
 }
 
-// PromptStrategy appends the strategy-gate system event on the parent SubGraph linked to joinNodeID.
+// PromptStrategy appends the strategy-gate system event on the parent SubGraph linked to joinNodeID,
+// stamping durable gate metadata (gate_kind, flow_id, candidate_ids) for UI inspection and restart recovery.
 func (d *DiamondObserver) PromptStrategy(
 	ctx context.Context,
 	joinNodeID uuid.UUID,
 	streamer GraphStreamer,
+	candidateIDs ...string,
 ) (uuid.UUID, error) {
 	yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting delegation strategy selection...")
 	yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
+	yieldEv.Metadata["gate_kind"] = string(flows.GateKindStrategy)
+	if flowName := d.flowSubGraphName(); flowName != "" {
+		yieldEv.Metadata["flow_id"] = flowName
+	}
+	if joined := normalizeGateCandidateIDs(candidateIDs); joined != "" {
+		yieldEv.Metadata["candidate_ids"] = joined
+	}
 	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, d.defaultStreamer(streamer)); err != nil {
 		return uuid.Nil(), fmt.Errorf("appending strategy request event: %w", err)
 	}
@@ -296,20 +337,32 @@ func (d *DiamondObserver) RecordStrategyChoice(
 ) error {
 	stratEv := thinkgraph.NewEvent(thinkgraph.EventSystem, fmt.Sprintf("Strategy selected: %s (auto_accept=%v)", strategy, autoAccept))
 	stratEv.Edges = map[string]string{"parent_id": optionsNodeID.String()}
+	if flowName := d.flowSubGraphName(); flowName != "" {
+		stratEv.Metadata["flow_id"] = flowName
+	}
 	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, stratEv, d.defaultStreamer(streamer)); err != nil {
 		return fmt.Errorf("appending strategy choice event: %w", err)
 	}
 	return nil
 }
 
-// PromptManualReview records the manual review checkpoint on the parent SubGraph linked to joinNodeID.
+// PromptManualReview records the manual review checkpoint on the parent SubGraph linked to joinNodeID,
+// stamping durable gate metadata (gate_kind, flow_id, candidate_ids) for UI inspection and restart recovery.
 func (d *DiamondObserver) PromptManualReview(
 	ctx context.Context,
 	joinNodeID uuid.UUID,
 	streamer GraphStreamer,
+	candidateIDs ...string,
 ) error {
 	yieldEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Awaiting manual review of candidate branches...")
 	yieldEv.Edges = map[string]string{"parent_id": joinNodeID.String()}
+	yieldEv.Metadata["gate_kind"] = string(flows.GateKindCandidateReview)
+	if flowName := d.flowSubGraphName(); flowName != "" {
+		yieldEv.Metadata["flow_id"] = flowName
+	}
+	if joined := normalizeGateCandidateIDs(candidateIDs); joined != "" {
+		yieldEv.Metadata["candidate_ids"] = joined
+	}
 	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, yieldEv, d.defaultStreamer(streamer)); err != nil {
 		return fmt.Errorf("appending manual review request event: %w", err)
 	}

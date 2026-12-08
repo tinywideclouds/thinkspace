@@ -1,9 +1,7 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,7 +15,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
-	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type ManagementAPI struct {
@@ -61,10 +58,12 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 }
 
 func (api *ManagementAPI) handleGetConfig(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(api.appCfg); err != nil {
+	data, err := facade.MarshalRESTAppConfig(api.appCfg)
+	if err != nil {
 		http.Error(w, "Failed to encode config", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request) {
@@ -104,11 +103,7 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Failed to marshal spaces", http.StatusInternalServerError)
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(json.RawMessage(responseBytes)); err != nil {
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
-	}
+	writeProtoJSON(w, http.StatusOK, responseBytes)
 }
 
 func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request) {
@@ -124,10 +119,12 @@ func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(repos); err != nil {
+	data, err := facade.MarshalRESTRepoMountList(repos)
+	if err != nil {
 		http.Error(w, "Failed to encode repos", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request) {
@@ -137,8 +134,13 @@ func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var mount workbench.RepoMount
-	if err := json.NewDecoder(r.Body).Decode(&mount); err != nil {
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+	mount, err := facade.UnmarshalRESTRepoMount(body)
+	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
@@ -148,11 +150,12 @@ func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(mount); err != nil {
+	data, err := facade.MarshalRESTRepoMount(mount)
+	if err != nil {
 		http.Error(w, "Failed to encode repo mount", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusCreated, data)
 }
 
 func (api *ManagementAPI) handleListChats(w http.ResponseWriter, r *http.Request) {
@@ -168,10 +171,12 @@ func (api *ManagementAPI) handleListChats(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(chats); err != nil {
+	data, err := facade.MarshalRESTChatMetaList(chats)
+	if err != nil {
 		http.Error(w, "Failed to encode chats", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleCreateChat(w http.ResponseWriter, r *http.Request) {
@@ -181,27 +186,29 @@ func (api *ManagementAPI) handleCreateChat(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var payload struct {
-		Name string `json:"name"`
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
-			http.Error(w, "Invalid payload", http.StatusBadRequest)
-			return
-		}
+	requestedName, err := facade.UnmarshalRESTCreateChatRequest(body)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
 
-	meta, err := api.manager.CreateChat(r.Context(), spaceID, payload.Name)
+	meta, err := api.manager.CreateChat(r.Context(), spaceID, requestedName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(meta); err != nil {
+	data, err := facade.MarshalRESTChatMeta(meta)
+	if err != nil {
 		http.Error(w, "Failed to encode chat meta", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusCreated, data)
 }
 
 func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request) {
@@ -300,10 +307,12 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(events); err != nil {
+	data, err := facade.MarshalRESTGraphEvents(events)
+	if err != nil {
 		http.Error(w, "Failed to encode events", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Request) {
@@ -352,10 +361,12 @@ func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Reques
 		slice = []thinkgraph.DigestMeta{}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(slice); err != nil {
+	data, err := facade.MarshalRESTDigestList(slice)
+	if err != nil {
 		http.Error(w, "Failed to encode digests", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Request) {
@@ -373,11 +384,13 @@ func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var payload struct {
-		IsSticky *bool   `json:"is_sticky,omitempty"`
-		Title    *string `json:"title,omitempty"`
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	patch, err := facade.UnmarshalRESTPatchDigestRequest(body)
+	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
@@ -408,11 +421,11 @@ func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if payload.IsSticky != nil {
-		target.IsSticky = *payload.IsSticky
+	if patch.IsSticky != nil {
+		target.IsSticky = *patch.IsSticky
 	}
-	if payload.Title != nil {
-		target.Title = strings.TrimSpace(*payload.Title)
+	if patch.Title != nil {
+		target.Title = strings.TrimSpace(*patch.Title)
 	}
 
 	if err := svc.Dispatcher().SaveDigest(r.Context(), chat, *target); err != nil {
@@ -420,10 +433,12 @@ func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(target); err != nil {
+	data, err := facade.MarshalRESTDigestMeta(*target)
+	if err != nil {
 		http.Error(w, "Failed to encode updated digest", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request) {
@@ -442,11 +457,13 @@ func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var payload struct {
-		PinUI      *bool `json:"pin_ui,omitempty"`
-		PinContext *bool `json:"pin_context,omitempty"`
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	pinReq, err := facade.UnmarshalRESTPinEventRequest(body)
+	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
@@ -458,15 +475,15 @@ func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request)
 	}
 
 	metaPatch := make(map[string]string, 2)
-	if payload.PinUI != nil {
-		if *payload.PinUI {
+	if pinReq.PinUI != nil {
+		if *pinReq.PinUI {
 			metaPatch["pinned_ui"] = "true"
 		} else {
 			metaPatch["pinned_ui"] = ""
 		}
 	}
-	if payload.PinContext != nil {
-		if *payload.PinContext {
+	if pinReq.PinContext != nil {
+		if *pinReq.PinContext {
 			metaPatch["pinned_context"] = "true"
 			metaPatch["pinned_ui"] = "true"
 		} else {
@@ -518,10 +535,12 @@ func (api *ManagementAPI) handleGetContexts(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(contexts); err != nil {
+	data, err := facade.MarshalRESTSpaceContextList(contexts)
+	if err != nil {
 		http.Error(w, "Failed to encode contexts", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Request) {
@@ -533,11 +552,13 @@ func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	var payload struct {
-		Content string   `json:"content"`
-		Tags    []string `json:"tags"`
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	content, tags, err := facade.UnmarshalRESTCreateSpaceContextRequest(body)
+	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
@@ -551,8 +572,8 @@ func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Req
 
 	sc := thinkgraph.SpaceContext{
 		ID:      uuid.NewV7(),
-		Content: payload.Content,
-		Tags:    payload.Tags,
+		Content: content,
+		Tags:    tags,
 	}
 
 	if err := svc.SaveSpaceContext(r.Context(), chat, sc); err != nil {
@@ -560,11 +581,12 @@ func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(sc); err != nil {
+	data, err := facade.MarshalRESTSpaceContext(sc)
+	if err != nil {
 		http.Error(w, "Failed to encode created context", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusCreated, data)
 }
 
 func (api *ManagementAPI) handleGetLenses(w http.ResponseWriter, r *http.Request) {
@@ -590,10 +612,12 @@ func (api *ManagementAPI) handleGetLenses(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
+	data, err := facade.MarshalRESTLensResult(tag, result)
+	if err != nil {
 		http.Error(w, "Failed to encode lens result", http.StatusInternalServerError)
+		return
 	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func (api *ManagementAPI) handleTombstoneEvent(w http.ResponseWriter, r *http.Request) {
@@ -690,10 +714,13 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var payload struct {
-		Content string `json:"content"`
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	content, err := facade.UnmarshalRESTUpdateEventRequest(body)
+	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
@@ -711,7 +738,7 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 			Type:      thinkgraph.MutationContent,
 			Timestamp: time.Now().UTC(),
 		},
-		Content: payload.Content,
+		Content: content,
 	}
 
 	if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {
@@ -738,11 +765,11 @@ func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var payload struct {
-		Reason string `json:"reason,omitempty"`
-	}
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&payload)
+	body, _ := readRequestBody(r)
+	reason, err := facade.UnmarshalRESTDetachEventRequest(body)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
 	}
 
 	svc := api.manager.GetService(spaceID)
@@ -758,7 +785,7 @@ func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Reque
 			Type:      thinkgraph.MutationDetach,
 			Timestamp: time.Now().UTC(),
 		},
-		Reason: strings.TrimSpace(payload.Reason),
+		Reason: reason,
 	}
 
 	if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {

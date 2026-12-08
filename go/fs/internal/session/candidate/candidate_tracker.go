@@ -5,12 +5,15 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
+
+const finalizeCleanupTimeout = 15 * time.Second
 
 type trackedCandidate struct {
 	cand     flows.Candidate
@@ -242,6 +245,12 @@ func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) 
 		return nil
 	}
 
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeCleanupTimeout)
+	defer cancel()
+
 	reason := strings.TrimSpace(fallbackReason)
 	if reason == "" {
 		reason = "Flow finalized"
@@ -250,7 +259,7 @@ func (t *CandidateTracker) Finalize(ctx context.Context, fallbackReason string) 
 	branch := t.BaseBranch()
 	var errs []error
 	for _, id := range unresolved {
-		if err := t.service.CleanupCandidateOnBranch(ctx, t.chatAddress, branch, id, reason); err != nil {
+		if err := t.service.CleanupCandidateOnBranch(cleanupCtx, t.chatAddress, branch, id, reason); err != nil {
 			errs = append(errs, err)
 		}
 	}

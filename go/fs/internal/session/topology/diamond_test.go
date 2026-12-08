@@ -207,14 +207,14 @@ func TestDiamondObserver_JoinAndParentGateNodes(t *testing.T) {
 		t.Errorf("unexpected join edges: %+v", subNodes[0].Edges)
 	}
 
-	optionsID, err := diamond.PromptStrategy(ctx, joinID, streamer)
+	optionsID, err := diamond.PromptStrategy(ctx, joinID, streamer, "candidate/cand-1", "cand-2")
 	if err != nil {
 		t.Fatalf("PromptStrategy failed: %v", err)
 	}
 	if err := diamond.RecordStrategyChoice(ctx, optionsID, flows.StrategyRefine, true, streamer); err != nil {
 		t.Fatalf("RecordStrategyChoice failed: %v", err)
 	}
-	if err := diamond.PromptManualReview(ctx, joinID, streamer); err != nil {
+	if err := diamond.PromptManualReview(ctx, joinID, streamer, "candidate/cand-1", "cand-2", "cand-1"); err != nil {
 		t.Fatalf("PromptManualReview failed: %v", err)
 	}
 
@@ -226,11 +226,23 @@ func TestDiamondObserver_JoinAndParentGateNodes(t *testing.T) {
 	if parentNodes[0].ID != optionsID || parentNodes[0].Edges["parent_id"] != joinID.String() {
 		t.Errorf("expected PromptStrategy to link cross-subgraph to joinID, got %+v", parentNodes[0])
 	}
+	if parentNodes[0].Metadata["gate_kind"] != string(flows.GateKindStrategy) ||
+		parentNodes[0].Metadata["flow_id"] != flowAddr.SubGraph.Name ||
+		parentNodes[0].Metadata["candidate_ids"] != "cand-1,cand-2" {
+		t.Errorf("expected PromptStrategy gate metadata, got %+v", parentNodes[0].Metadata)
+	}
+
 	if parentNodes[1].Edges["parent_id"] != optionsID.String() || !strings.Contains(parentNodes[1].Content, "refine") {
 		t.Errorf("expected RecordStrategyChoice to link to optionsID, got %+v", parentNodes[1])
 	}
+
 	if parentNodes[2].Edges["parent_id"] != joinID.String() || !strings.Contains(parentNodes[2].Content, "manual review") {
 		t.Errorf("expected PromptManualReview to link to joinID, got %+v", parentNodes[2])
+	}
+	if parentNodes[2].Metadata["gate_kind"] != string(flows.GateKindCandidateReview) ||
+		parentNodes[2].Metadata["flow_id"] != flowAddr.SubGraph.Name ||
+		parentNodes[2].Metadata["candidate_ids"] != "cand-1,cand-2" {
+		t.Errorf("expected deduplicated PromptManualReview gate metadata, got %+v", parentNodes[2].Metadata)
 	}
 }
 
