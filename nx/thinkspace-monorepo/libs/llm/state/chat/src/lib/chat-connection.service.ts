@@ -4,14 +4,16 @@ import { firstValueFrom } from 'rxjs';
 import { TransportService } from '@org/llm-core-transport';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { TimelineStore } from './timeline.store';
+import { AsideStore } from './aside.store';
 import { FlowStore } from './flow.store';
 import { CognitiveStore, createDefaultFlowStagePlanConfig } from './cognitive.store';
-import { GraphStore } from './graph.store';
+import { GraphStore, ProjectionKey } from './graph.store';
 import { UiSettingsService } from './ui-settings.service';
 import {
   LlmFacade,
   RestFacade,
   AppEvent,
+  BranchJoinMode,
   ChallengeRetention,
   ContextStage,
   DelegationStrategy,
@@ -25,12 +27,23 @@ import {
   ModelFallbackScope,
   PhaseGateAction,
   PreviewContext,
+  ProjectionCoordinate,
+  StartAsideOptions,
+  SubmitAsidePromptOptions,
   SubmitPromptOptions,
 } from '@org/llm-core-facade';
 import { ChatItem, FlowExecutionChatItem, TimelineGapItem } from './chat.models';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
+}
+
+export interface SubmitAsidePromptInput extends SubmitAsidePromptOptions {
+  text: string;
+}
+
+function isAsideProjection(projectionId: string | undefined): boolean {
+  return Boolean(projectionId && projectionId.startsWith('aside-'));
 }
 
 function extractWorkerInstructionsFromPreview(
@@ -73,6 +86,7 @@ export class ChatConnectionService {
   private transport = inject(TransportService);
   private workspace = inject(ThinkspaceStateService);
   private timeline = inject(TimelineStore);
+  private aside = inject(AsideStore, { optional: true });
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
   private graphStore = inject(GraphStore);
@@ -114,6 +128,19 @@ export class ChatConnectionService {
     this.turnActivityMessage.set('');
   }
 
+  private protectedProjectionKeys(): ReadonlySet<ProjectionKey> | undefined {
+    return this.aside?.protectedProjectionKeys?.();
+  }
+
+  public reportViewportAnchor(anchorEventId: string, force = false): void {
+    this.timeline.reportViewportAnchor?.(
+      anchorEventId,
+      this.cognitive.pinnedTurnUiIds?.(),
+      force,
+      this.protectedProjectionKeys()
+    );
+  }
+
   public connect(url: string): void {
     this.transport.connect(url).subscribe({
       next: (protocolBufferEvent) => {
@@ -130,11 +157,13 @@ export class ChatConnectionService {
       error: (err) => {
         this.flow.appendSystemLog('ERROR', `Connection error: ${err}`);
         this.markTurnIdle();
+        this.aside?.markAsideIdle();
         this.connected.set(false);
       },
       complete: () => {
         this.flow.appendSystemLog('INFO', 'Connection closed.');
         this.markTurnIdle();
+        this.aside?.markAsideIdle();
         this.connected.set(false);
       },
     });
@@ -144,6 +173,7 @@ export class ChatConnectionService {
   public disconnect(): void {
     this.transport.disconnect();
     this.markTurnIdle();
+    this.aside?.markAsideIdle();
     this.connected.set(false);
   }
 
@@ -151,6 +181,7 @@ export class ChatConnectionService {
     this.pendingPaginationChatKey = null;
     this.baselineWorkerInstructions = {};
     this.markTurnIdle();
+    this.aside?.clearSession();
     this.graphStore.clear();
     this.flow.manualClearLogs();
     this.cognitive.clearSession();
@@ -181,6 +212,95 @@ export class ChatConnectionService {
     };
 
     this.transport.send(LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, submitOptions));
+  }
+
+  public startAside(options?: StartAsideOptions): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) return;
+
+    const hasInitialTurn =
+      Boolean(options?.initialPrompt?.trim()) ||
+      Boolean(options?.contextSources && options.contextSources.length > 0);
+
+    if (this.aside) {
+      this.aside.openDrawer(options?.forkPoint);
+      this.aside.isStartingAside.set(true);
+      if (hasInitialTurn) {
+        this.aside.isAsideTurnRunning.set(true);
+        this.aside.asideActivityMessage.set('Thinking...');
+      }
+    }
+
+    this.transport.send(LlmFacade.createStartAside(spaceId, chatId, options));
+  }
+
+  public submitAsidePrompt(input: string | SubmitAsidePromptInput, asideBranch?: string): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const req: SubmitAsidePromptInput = typeof input === 'string' ? { text: input } : input;
+    const branch = (asideBranch || this.aside?.activeAsideBranch() || '').trim();
+    if (!spaceId || !chatId) return;
+
+    if (!branch) {
+      // Auto-fork an Aside branch with this prompt as its initial turn when none exists yet
+      this.startAside({
+        forkPoint: this.aside?.forkPointId() || undefined,
+        initialPrompt: req.text,
+        contextSources: req.contextSources,
+      });
+      return;
+    }
+
+    if (this.aside) {
+      this.aside.asideError.set(null);
+      this.aside.isAsideTurnRunning.set(true);
+      this.aside.asideActivityMessage.set('Thinking...');
+    }
+
+    this.transport.send(
+      LlmFacade.createSubmitAsidePrompt(spaceId, chatId, branch, req.text, {
+        additionalContext: req.additionalContext,
+        contextSources: req.contextSources,
+      })
+    );
+  }
+
+  public rejoinAside(mode?: BranchJoinMode, asideBranch?: string): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const branch = (asideBranch || this.aside?.activeAsideBranch() || '').trim();
+    if (!spaceId || !chatId || !branch) return;
+
+    const effectiveMode: BranchJoinMode =
+      mode ||
+      this.aside?.selectedRejoinMode() ||
+      this.uiSettings.defaultAsideRejoinMode() ||
+      'splice';
+
+    if (this.aside) {
+      this.aside.asideError.set(null);
+      this.aside.isRejoining.set(true);
+      this.aside.asideActivityMessage.set(
+        effectiveMode === 'splice'
+          ? 'Rejoining onto main timeline...'
+          : 'Distilling digest & rejoining...'
+      );
+    }
+
+    this.transport.send(LlmFacade.createRejoinAside(spaceId, chatId, branch, effectiveMode));
+  }
+
+  public cancelAsideTurn(asideBranch?: string): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const branch = (asideBranch ?? this.aside?.activeAsideBranch() ?? '').trim();
+
+    this.aside?.markAsideIdle();
+
+    if (spaceId && chatId) {
+      this.transport.send(LlmFacade.createCancelAsideTurn(spaceId, chatId, branch));
+    }
   }
 
   public retryTurn(
@@ -321,7 +441,8 @@ export class ChatConnectionService {
       this.timeline.reportViewportAnchor?.(
         firstId,
         this.cognitive.pinnedTurnUiIds?.(),
-        true
+        true,
+        this.protectedProjectionKeys()
       );
       return true;
     }
@@ -360,7 +481,8 @@ export class ChatConnectionService {
       this.timeline.reportViewportAnchor?.(
         firstId,
         this.cognitive.pinnedTurnUiIds?.(),
-        true
+        true,
+        this.protectedProjectionKeys()
       );
       this.timeline.requestScrollToEvent?.(firstId, eventIds);
       return true;
@@ -844,6 +966,7 @@ export class ChatConnectionService {
 
     this.pendingPaginationChatKey = null;
     this.markTurnIdle();
+    this.aside?.clearSession();
     this.graphStore.clear();
     this.timeline.isLoadingHistory.set(true);
 
@@ -948,6 +1071,27 @@ export class ChatConnectionService {
     this.cognitive.pendingStrategyCanChallenge.set(allowChallengeAtGate);
   }
 
+  private resolveChatStreamCoordinate(
+    explicit?: ProjectionCoordinate
+  ): ProjectionCoordinate | null {
+    const spaceId = explicit?.spaceId || this.workspace.activeSpaceId() || '';
+    const chatId = explicit?.chatId || this.workspace.activeChatId() || '';
+    const projectionId =
+      explicit?.projectionId || this.timeline.activeProjectionId() || 'main';
+
+    if (!spaceId || !chatId) {
+      return null;
+    }
+    return { spaceId, chatId, projectionId };
+  }
+
+  private isCurrentChat(spaceId: string, chatId: string): boolean {
+    return (
+      this.workspace.activeSpaceId() === spaceId &&
+      this.workspace.activeChatId() === chatId
+    );
+  }
+
   private mapGraphEventToChatItem(ev: GraphEvent): ChatItem {
     const base = {
       id: ev.id,
@@ -1019,11 +1163,48 @@ export class ChatConnectionService {
           agents: ev.agents,
           epicPlan: ev.epicPlan,
         };
+
+      case 'branch_join':
+        return {
+          ...base,
+          type: 'branch_join',
+          content: ev.content,
+          joinedBranch: ev.joinedBranch,
+          forkPoint: ev.forkPoint,
+          tipNodeId: ev.tipNodeId,
+          mode: ev.mode,
+          digestId: ev.digestId,
+          compactedNodeIds: ev.compactedNodeIds,
+        };
     }
   }
 
   private routeIncomingEvent(event: AppEvent): void {
     switch (event.type) {
+      case 'aside_started': {
+        if (!this.isCurrentChat(event.spaceId, event.chatId)) {
+          break;
+        }
+        this.aside?.onAsideStarted(event.asideBranch, event.forkPoint);
+        this.loadSubGraph(event.asideBranch);
+        break;
+      }
+
+      case 'aside_rejoined': {
+        if (!this.isCurrentChat(event.spaceId, event.chatId)) {
+          break;
+        }
+        if (event.digests.length > 0) {
+          this.cognitive.upsertDigests?.(event.digests);
+        }
+        this.aside?.completeRejoin();
+        // Reload primary history when spliced so inherited Aside turns stitch into main in causal order
+        if (event.mode === 'splice') {
+          this.loadInitialHistory();
+        }
+        break;
+      }
+
       case 'sync_history': {
         this.graphStore.upsert(event.recentEvents.map((e) => this.mapGraphEventToChatItem(e)));
 
@@ -1072,16 +1253,28 @@ export class ChatConnectionService {
         break;
       }
 
-      case 'sync_subgraph':
+      case 'sync_subgraph': {
         this.graphStore.upsert(event.events.map((e) => this.mapGraphEventToChatItem(e)));
 
         if (event.coordinate) {
           const subGraphIds = event.events.map((e) => e.id);
-          this.graphStore.resetProjection(event.coordinate, subGraphIds, false);
+          const existingIds =
+            this.graphStore.projections().get(GraphStore.makeKey(event.coordinate)) || [];
+          // Preserve any live-streamed Aside nodes that arrived between aside_started and sync_subgraph
+          const mergedIds = isAsideProjection(event.coordinate.projectionId)
+            ? [
+                ...subGraphIds,
+                ...existingIds.filter((id) => !subGraphIds.includes(id)),
+              ]
+            : subGraphIds;
+          this.graphStore.resetProjection(event.coordinate, mergedIds, false);
         }
         break;
+      }
 
       case 'streamed_graph_event': {
+        const isAsideEvent = isAsideProjection(event.coordinate.projectionId);
+
         if (this.cognitive.pendingPhaseGate() && event.coordinate.projectionId === 'main') {
           this.cognitive.pendingPhaseGate.set(null);
         }
@@ -1093,8 +1286,29 @@ export class ChatConnectionService {
           this.cognitive.pendingEpicFinalResolution?.set(null);
         }
 
+        if (
+          isAsideEvent &&
+          this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId) &&
+          this.aside?.activeAsideBranch() === event.coordinate.projectionId
+        ) {
+          if (event.event.type === 'model' && event.event.content.length > 0) {
+            this.aside.isAsideTurnRunning.set(false);
+            this.aside.asideActivityMessage.set('');
+          } else if (
+            event.event.type === 'prompt' &&
+            event.event.metadata?.['delivery_status'] === 'failed'
+          ) {
+            this.aside.isAsideTurnRunning.set(false);
+            this.aside.asideActivityMessage.set('');
+          }
+        }
+
         const activeProj = this.timeline.activeProjectionId() || 'main';
-        if (event.coordinate.projectionId === activeProj) {
+        if (
+          !isAsideEvent &&
+          this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId) &&
+          event.coordinate.projectionId === activeProj
+        ) {
           if (
             event.event.type === 'model' &&
             event.event.content.length > 0 &&
@@ -1178,6 +1392,19 @@ export class ChatConnectionService {
         if (!event.text) {
           break;
         }
+
+        const targetCoord = this.resolveChatStreamCoordinate(event.coordinate);
+        // Drop late chunks belonging to a different space or chat after a session switch
+        if (
+          event.coordinate &&
+          event.coordinate.spaceId &&
+          event.coordinate.chatId &&
+          !this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId)
+        ) {
+          break;
+        }
+
+        const isAsideStream = isAsideProjection(targetCoord?.projectionId);
         const existing = this.graphStore.nodes().get(event.nodeId);
         if (existing) {
           this.graphStore.nodes.update((map) => {
@@ -1192,9 +1419,6 @@ export class ChatConnectionService {
             return next;
           });
         } else {
-          const spaceId = this.workspace.activeSpaceId();
-          const chatId = this.workspace.activeChatId();
-          const projectionId = this.timeline.activeProjectionId() || 'main';
           this.graphStore.upsert([
             {
               id: event.nodeId,
@@ -1207,18 +1431,32 @@ export class ChatConnectionService {
               content: event.text,
             },
           ]);
-          if (spaceId && chatId) {
-            this.graphStore.appendToProjection(
-              { spaceId, chatId, projectionId },
-              [event.nodeId]
-            );
+          if (targetCoord) {
+            this.graphStore.appendToProjection(targetCoord, [event.nodeId]);
           }
         }
-        this.turnActivityMessage.set('');
+
+        if (isAsideStream) {
+          this.aside?.asideActivityMessage.set('');
+        } else {
+          this.turnActivityMessage.set('');
+        }
         break;
       }
 
-      case 'telemetry_event':
+      case 'telemetry_event': {
+        if (event.channel === 'aside') {
+          if (event.eventType === 'turn_cancelled') {
+            this.aside?.markAsideIdle();
+          } else if (event.eventType === 'error') {
+            this.aside?.markAsideIdle();
+            this.aside?.asideError.set(event.message || 'Aside error');
+          } else if (this.aside?.isAsideTurnRunning() && event.message) {
+            this.aside.asideActivityMessage.set(event.message);
+          }
+          break;
+        }
+
         this.flow.processTelemetry(event);
         if (event.eventType === 'turn_cancelled') {
           this.markTurnIdle();
@@ -1238,6 +1476,7 @@ export class ChatConnectionService {
           });
         }
         break;
+      }
 
       case 'request_strategy':
         this.handleRequestStrategyGate(event.active, Boolean(event.canChallenge));

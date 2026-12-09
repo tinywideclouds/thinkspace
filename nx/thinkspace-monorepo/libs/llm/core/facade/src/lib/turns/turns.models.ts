@@ -1,3 +1,5 @@
+import { BranchJoinMode } from '../graph/graph.models';
+
 export enum EscalationFlow {
   UNSPECIFIED = 0,
   AUTO = 1,
@@ -36,6 +38,19 @@ export interface SubmitPromptOptions {
   additionalContext?: string;
   contextSources?: ContextSource[];
 }
+
+export interface StartAsideOptions {
+  forkPoint?: string;
+  initialPrompt?: string;
+  contextSources?: ContextSource[];
+}
+
+export interface SubmitAsidePromptOptions {
+  additionalContext?: string;
+  contextSources?: ContextSource[];
+}
+
+export type AsideRejoinMode = BranchJoinMode;
 
 export function parseContextSourcesMetadata(
   metadata?: Record<string, string> | null

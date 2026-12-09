@@ -12,13 +12,13 @@ import (
 	"github.com/coder/websocket"
 	"uuid"
 
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type wsHarness struct {
@@ -26,14 +26,14 @@ type wsHarness struct {
 	wsURL  string
 }
 
-func newBrokerWSHarness(t *testing.T, broker *api.ChatBroker, chunkChan chan<- thinkspace.NodeChunk, attached chan<- *api.ConnectionManager) *wsHarness {
+func newBrokerWSHarness(t *testing.T, broker *api.ChatBroker, attached chan<- *api.ConnectionManager) *wsHarness {
 	t.Helper()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			return
 		}
-		cm := api.NewConnectionManager(r.Context(), conn, chunkChan, nil)
+		cm := api.NewConnectionManager(r.Context(), conn, nil)
 		broker.Attach(cm)
 		defer broker.Detach(cm)
 		if attached != nil {
@@ -67,7 +67,6 @@ func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 		t.Fatalf("expected concurrent TryStartTurn() while active to return false")
 	}
 
-	// Gate blocked during active turn must unblock as soon as CancelActiveTurn() fires
 	gateRes := make(chan bool, 1)
 	go func() {
 		approved, _, _ := broker.ReviewEpicPlan(&flows.EpicGraphPlan{
@@ -95,7 +94,6 @@ func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 
 	broker.FinishTurn()
 
-	// Next turn on the same broker must get a fresh non-cancelled context
 	turnCtx2, ok2 := broker.TryStartTurnContext()
 	if !ok2 || turnCtx2.Err() != nil {
 		t.Fatalf("expected subsequent turn on same broker to start cleanly, ok=%v err=%v", ok2, turnCtx2.Err())
@@ -123,7 +121,6 @@ func TestChatBroker_ConcurrentAsideLaneIsolationAndCancellation(t *testing.T) {
 		t.Errorf("expected duplicate turn on same aside branch to be rejected")
 	}
 
-	// Cancelling the aside turn must NOT cancel the active primary turn
 	if !broker.CancelAsideTurn("aside-1") {
 		t.Errorf("expected CancelAsideTurn('aside-1') to report active aside cancelled")
 	}
@@ -136,14 +133,12 @@ func TestChatBroker_ConcurrentAsideLaneIsolationAndCancellation(t *testing.T) {
 
 	broker.FinishAsideTurn("aside-1")
 
-	// Slot can be reused immediately after FinishAsideTurn
 	asideCtx2, asideOK2 := broker.TryStartAsideTurnContext("aside-1")
 	if !asideOK2 || asideCtx2.Err() != nil {
 		t.Fatalf("expected aside-1 slot to be reusable after FinishAsideTurn")
 	}
 	defer broker.FinishAsideTurn("aside-1")
 
-	// Cancelling the primary turn must NOT cancel the active aside turn
 	if !broker.CancelActiveTurn() {
 		t.Errorf("expected CancelActiveTurn to cancel primary turn")
 	}
@@ -157,21 +152,21 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	defer cancel()
 
 	broker := api.NewChatBroker(ctx, nil)
-
-	if broker.GetChunkChannel() != nil {
-		t.Errorf("expected nil GetChunkChannel when no ConnectionManager is attached")
-	}
-	broker.OnTextChunk(thinkspace.NodeChunk{NodeID: uuid.NewV7(), Text: "dropped safely"})
-	broker.Emit("manager", []byte(`{"telemetryEvent":{}}`))
-	broker.StreamGraphEvent(&thinkgraph.ChatAddress{
+	addr := &thinkgraph.ChatAddress{
 		ProjectID: "space-a",
 		ChatID:    "chat-1",
-		SubGraph:  thinkgraph.SubGraph{Name: "main"},
-	}, thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "offline node")})
+		SubGraph:  thinkgraph.SubGraph{Name: "aside-77"},
+	}
 
-	chunkCh := make(chan thinkspace.NodeChunk, 4)
+	if broker.HasActiveConn() {
+		t.Errorf("expected HasActiveConn() false when no ConnectionManager is attached")
+	}
+	broker.StreamTextChunk(addr, uuid.NewV7(), "dropped safely")
+	broker.Emit("manager", []byte(`{"telemetryEvent":{}}`))
+	broker.StreamGraphEvent(addr, thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "offline node")})
+
 	attached := make(chan *api.ConnectionManager, 1)
-	harness := newBrokerWSHarness(t, broker, chunkCh, attached)
+	harness := newBrokerWSHarness(t, broker, attached)
 
 	conn, _, err := websocket.Dial(ctx, harness.wsURL, nil)
 	if err != nil {
@@ -180,46 +175,48 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	cm := <-attached
 
-	if broker.GetChunkChannel() != chunkCh {
-		t.Errorf("expected attached GetChunkChannel to match underlying chunk channel")
+	if !broker.HasActiveConn() {
+		t.Errorf("expected HasActiveConn() true after Attach")
 	}
 
 	chunkID := uuid.NewV7()
-	broker.OnTextChunk(thinkspace.NodeChunk{NodeID: chunkID, Text: "live delta"})
-	select {
-	case got := <-chunkCh:
-		if got.NodeID != chunkID || got.Text != "live delta" {
-			t.Errorf("unexpected forwarded chunk: %+v", got)
-		}
-	case <-time.After(1 * time.Second):
-		t.Fatal("timed out waiting for forwarded text chunk")
+	broker.StreamTextChunk(addr, chunkID, "live delta")
+	_, chunkBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("conn.Read(ChatStream) failed: %v", err)
+	}
+	var chunkEv pb.WSEvent
+	if err := strictProtoUnmarshaler.Unmarshal(chunkBytes, &chunkEv); err != nil {
+		t.Fatalf("strict unmarshal ChatStream failed: %v", err)
+	}
+	if chunkEv.GetChatStream().GetNodeId() != chunkID.String() ||
+		chunkEv.GetChatStream().GetText() != "live delta" ||
+		chunkEv.GetChatStream().GetCoordinate().GetSpaceId() != "space-a" ||
+		chunkEv.GetChatStream().GetCoordinate().GetChatId() != "chat-1" ||
+		chunkEv.GetChatStream().GetCoordinate().GetProjectionId() != "aside-77" {
+		t.Errorf("unexpected ChatStream frame: %+v", chunkEv.GetChatStream())
 	}
 
-	addr := &thinkgraph.ChatAddress{
-		ProjectID: "space-a",
-		ChatID:    "chat-1",
-		SubGraph:  thinkgraph.SubGraph{Name: "main"},
-	}
 	ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Hello broker")
 	broker.StreamGraphEvent(addr, thinkgraph.Node{Event: ev})
 
 	_, rawBytes, err := conn.Read(ctx)
 	if err != nil {
-		t.Fatalf("conn.Read failed: %v", err)
+		t.Fatalf("conn.Read(StreamedGraphEvent) failed: %v", err)
 	}
-	if !strings.Contains(string(rawBytes), "Hello broker") || (!strings.Contains(string(rawBytes), `"projectionId":"main"`) && !strings.Contains(string(rawBytes), `"projectionId": "main"`)) {
+	if !strings.Contains(string(rawBytes), "Hello broker") || !strings.Contains(string(rawBytes), "aside-77") {
 		t.Errorf("unexpected streamed graph event JSON: %s", string(rawBytes))
 	}
 
-	otherCM := api.NewConnectionManager(ctx, nil, nil, nil)
+	otherCM := api.NewConnectionManager(ctx, nil, nil)
 	broker.Detach(otherCM)
-	if broker.GetChunkChannel() != chunkCh {
+	if !broker.HasActiveConn() {
 		t.Errorf("detaching non-active ConnectionManager should leave active connection intact")
 	}
 
 	broker.Detach(cm)
-	if broker.GetChunkChannel() != nil {
-		t.Errorf("expected GetChunkChannel to return nil after detaching active ConnectionManager")
+	if broker.HasActiveConn() {
+		t.Errorf("expected HasActiveConn() false after detaching active ConnectionManager")
 	}
 }
 
@@ -229,7 +226,7 @@ func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *tes
 
 	broker := api.NewChatBroker(ctx, nil)
 	attached := make(chan *api.ConnectionManager, 1)
-	harness := newBrokerWSHarness(t, broker, nil, attached)
+	harness := newBrokerWSHarness(t, broker, attached)
 
 	conn, _, err := websocket.Dial(ctx, harness.wsURL, nil)
 	if err != nil {
@@ -377,7 +374,7 @@ func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) 
 	t.Run("PauseThenResumeCompletesRemainingCountdown", func(t *testing.T) {
 		broker := api.NewChatBroker(ctx, nil)
 		attached := make(chan *api.ConnectionManager, 1)
-		harness := newBrokerWSHarness(t, broker, nil, attached)
+		harness := newBrokerWSHarness(t, broker, attached)
 
 		conn, _, err := websocket.Dial(ctx, harness.wsURL, nil)
 		if err != nil {

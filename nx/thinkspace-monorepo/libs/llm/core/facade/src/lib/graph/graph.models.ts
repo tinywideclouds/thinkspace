@@ -7,7 +7,8 @@ export type GraphEventType =
   | 'file_delta'
   | 'flow_execution'
   | 'candidate_proposal'
-  | 'candidate_resolution';
+  | 'candidate_resolution'
+  | 'branch_join';
 
 export interface BaseGraphEvent {
   id: string;
@@ -76,6 +77,19 @@ export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   baseRef?: string;
   targetRef?: string;
   files: FileChangeSummary[];
+}
+
+export type BranchJoinMode = 'splice' | 'aside_digest' | 'main_digest';
+
+export interface BranchJoinGraphEvent extends BaseGraphEvent {
+  type: 'branch_join';
+  content: string;
+  joinedBranch: string;
+  forkPoint: string;
+  tipNodeId: string;
+  mode: BranchJoinMode;
+  digestId?: string;
+  compactedNodeIds: string[];
 }
 
 export interface AgentRecord {
@@ -194,7 +208,8 @@ export type GraphEvent =
   | FileDeltaGraphEvent
   | CandidateProposalGraphEvent
   | CandidateResolutionGraphEvent
-  | FlowExecutionGraphEvent;
+  | FlowExecutionGraphEvent
+  | BranchJoinGraphEvent;
 
 export interface ProjectionCoordinate {
   spaceId: string;

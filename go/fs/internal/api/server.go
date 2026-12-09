@@ -255,8 +255,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	connCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	chunkChan := make(chan thinkspace.NodeChunk, 100)
-	connectionManager := NewConnectionManager(connCtx, connection, chunkChan, server.logger)
+	connectionManager := NewConnectionManager(connCtx, connection, server.logger)
 
 	var activeBroker *ChatBroker
 	bindBroker := func(spaceID, chatID string) *ChatBroker {
@@ -306,22 +305,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		connectionManager.SendBytes(handshakeBytes)
 	}
-
-	go func() {
-		for {
-			select {
-			case <-connCtx.Done():
-				return
-			case chunk := <-chunkChan:
-				streamBytes, err := facade.MarshalChatStream(chunk)
-				if err != nil {
-					server.logger.Error("Failed marshaling chat stream", "error", err)
-					continue
-				}
-				connectionManager.SendBytes(streamBytes)
-			}
-		}
-	}()
 
 	for {
 		_, msgBytes, err := connection.Read(connCtx)

@@ -1,12 +1,20 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  AsideRejoined,
+  AsideStarted,
+  ContextSource as ProtoContextSource,
   ContextSourceSchema,
   EscalationFlow as ProtoEscalationFlow,
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
+import { mapDigestMetaFromProto, normalizeBranchJoinMode } from '../graph/graph.mapper';
+import { BranchJoinMode, DigestMeta } from '../graph/graph.models';
 import {
+  ContextSource,
   EscalationFlow,
+  StartAsideOptions,
+  SubmitAsidePromptOptions,
   SubmitPromptOptions,
   parseShortcutEscalationFlow,
   resolveTargetFlowName,
@@ -27,19 +35,8 @@ export function mapEscalationFlowFromProto(flow: ProtoEscalationFlow): Escalatio
   }
 }
 
-export function buildSubmitPromptEvent(
-  text: string,
-  spaceId: string,
-  chatId: string,
-  options?: SubmitPromptOptions
-): WSEvent {
-  const resolvedEnum =
-    options?.flowOverride ?? parseShortcutEscalationFlow(options?.targetFlow);
-  const resolvedTargetFlow = resolveTargetFlowName(
-    options?.targetFlow,
-    options?.flowOverride
-  );
-  const protoSources = (options?.contextSources || [])
+function mapContextSourcesToProto(sources?: ContextSource[]): ProtoContextSource[] {
+  return (sources || [])
     .filter((s) => Boolean(s && s.url?.trim()))
     .map((s) => {
       const url = s.url.trim();
@@ -52,6 +49,20 @@ export function buildSubmitPromptEvent(
         description: (s.description || '').trim(),
       });
     });
+}
+
+export function buildSubmitPromptEvent(
+  text: string,
+  spaceId: string,
+  chatId: string,
+  options?: SubmitPromptOptions
+): WSEvent {
+  const resolvedEnum =
+    options?.flowOverride ?? parseShortcutEscalationFlow(options?.targetFlow);
+  const resolvedTargetFlow = resolveTargetFlowName(
+    options?.targetFlow,
+    options?.flowOverride
+  );
 
   return create(WSEventSchema, {
     payload: {
@@ -64,7 +75,7 @@ export function buildSubmitPromptEvent(
         roleOverride: options?.roleOverride || '',
         additionalContext: options?.additionalContext || '',
         targetFlow: resolvedTargetFlow,
-        contextSources: protoSources,
+        contextSources: mapContextSourcesToProto(options?.contextSources),
       },
     },
   });
@@ -105,4 +116,115 @@ export function buildCancelTurnEvent(spaceId: string, chatId: string): WSEvent {
       },
     },
   });
+}
+
+export function buildStartAsideEvent(
+  spaceId: string,
+  chatId: string,
+  options?: StartAsideOptions
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'startAside',
+      value: {
+        spaceId: spaceId.trim(),
+        chatId: chatId.trim(),
+        forkPoint: (options?.forkPoint || '').trim(),
+        initialPrompt: options?.initialPrompt || '',
+        contextSources: mapContextSourcesToProto(options?.contextSources),
+      },
+    },
+  });
+}
+
+export function buildSubmitAsidePromptEvent(
+  spaceId: string,
+  chatId: string,
+  asideBranch: string,
+  text: string,
+  options?: SubmitAsidePromptOptions
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'submitAsidePrompt',
+      value: {
+        spaceId: spaceId.trim(),
+        chatId: chatId.trim(),
+        asideBranch: asideBranch.trim(),
+        text,
+        additionalContext: options?.additionalContext || '',
+        contextSources: mapContextSourcesToProto(options?.contextSources),
+      },
+    },
+  });
+}
+
+export function buildRejoinAsideEvent(
+  spaceId: string,
+  chatId: string,
+  asideBranch: string,
+  mode: BranchJoinMode = 'splice'
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'rejoinAside',
+      value: {
+        spaceId: spaceId.trim(),
+        chatId: chatId.trim(),
+        asideBranch: asideBranch.trim(),
+        mode: normalizeBranchJoinMode(mode),
+      },
+    },
+  });
+}
+
+export function buildCancelAsideTurnEvent(
+  spaceId: string,
+  chatId: string,
+  asideBranch = ''
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'cancelAsideTurn',
+      value: {
+        spaceId: spaceId.trim(),
+        chatId: chatId.trim(),
+        asideBranch: asideBranch.trim(),
+      },
+    },
+  });
+}
+
+export function mapAsideStarted(proto: AsideStarted): {
+  spaceId: string;
+  chatId: string;
+  asideBranch: string;
+  forkPoint: string;
+} {
+  return {
+    spaceId: proto.spaceId || '',
+    chatId: proto.chatId || '',
+    asideBranch: proto.asideBranch || '',
+    forkPoint: proto.forkPoint || '',
+  };
+}
+
+export function mapAsideRejoined(proto: AsideRejoined): {
+  spaceId: string;
+  chatId: string;
+  asideBranch: string;
+  parentBranch: string;
+  joinNodeId: string;
+  mode: BranchJoinMode;
+  digests: DigestMeta[];
+} {
+  return {
+    spaceId: proto.spaceId || '',
+    chatId: proto.chatId || '',
+    asideBranch: proto.asideBranch || '',
+    parentBranch: proto.parentBranch || 'main',
+    joinNodeId: proto.joinNodeId || '',
+    mode: normalizeBranchJoinMode(proto.mode),
+    digests: (proto.digests || []).map(mapDigestMetaFromProto),
+  };
 }

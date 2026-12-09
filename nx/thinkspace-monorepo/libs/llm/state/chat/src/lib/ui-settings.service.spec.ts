@@ -6,13 +6,18 @@ describe('UiSettingsService', () => {
   let service: UiSettingsService;
 
   beforeEach(() => {
+    try {
+      localStorage.removeItem('thinkspace.asideHintDismissed');
+    } catch {
+      // Ignore when localStorage is unavailable.
+    }
     TestBed.configureTestingModule({
       providers: [UiSettingsService],
     });
     service = TestBed.inject(UiSettingsService);
   });
 
-  it('initializes with 20 chat blocks, 10 digests, 2-layer DOM eviction settings, TOC Follow HUD, and isFocusMode false', () => {
+  it('initializes with 20 chat blocks, 10 digests, 2-layer DOM eviction settings, TOC Follow HUD, Aside defaults, and isFocusMode false', () => {
     expect(service).toBeTruthy();
     expect(service.pagination().size).toBe(20);
     expect(service.pagination().prefetchIndex).toBe(4);
@@ -25,17 +30,24 @@ describe('UiSettingsService', () => {
     expect(service.digestClickLoadsBlocks()).toBe(true);
     expect(service.tocFollowHud()).toBe(true);
     expect(service.isFocusMode()).toBe(false);
+    expect(service.defaultAsideRejoinMode()).toBe('splice');
+    expect(service.asideHintDismissed()).toBe(false);
   });
 
-  it('allows updating pagination, digest, TOC, and focus mode settings', () => {
+  it('allows updating pagination, digest, TOC, focus mode, and aside hint dismissal settings', () => {
     service.pagination.set({ size: 30, prefetchIndex: 6 });
     service.digestLimit.set(15);
     service.tocFollowHud.set(false);
     service.isFocusMode.set(true);
+    service.defaultAsideRejoinMode.set('aside_digest');
+    service.dismissAsideHint();
+
     expect(service.pagination().size).toBe(30);
     expect(service.digestLimit()).toBe(15);
     expect(service.tocFollowHud()).toBe(false);
     expect(service.isFocusMode()).toBe(true);
+    expect(service.defaultAsideRejoinMode()).toBe('aside_digest');
+    expect(service.asideHintDismissed()).toBe(true);
   });
 
   it('initializes with default tag filter and bulk action bar settings', () => {

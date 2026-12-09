@@ -16,7 +16,8 @@ describe('TimelineStore', () => {
     activeChatId: WritableSignal<string>;
   };
 
-  const mockTime = (timeStr: string) => ({ toString: () => timeStr } as unknown as Temporal.Instant);
+  const mockTime = (timeStr: string) =>
+    ({ toString: () => timeStr } as unknown as Temporal.Instant);
 
   beforeEach(() => {
     workspaceMock = {
@@ -40,9 +41,27 @@ describe('TimelineStore', () => {
     store.activeProjectionId.set('main');
 
     graph.upsert([
-      { id: '01', type: 'prompt', content: 'A', timestamp: mockTime('2026-10-23T10:00:00Z'), tombstoned: false } as ChatItem,
-      { id: '02', type: 'prompt', content: 'B', timestamp: mockTime('2026-10-23T11:00:00Z'), tombstoned: false } as ChatItem,
-      { id: '09', type: 'prompt', content: 'C', timestamp: mockTime('2026-10-23T12:00:00Z'), tombstoned: false } as ChatItem,
+      {
+        id: '01',
+        type: 'prompt',
+        content: 'A',
+        timestamp: mockTime('2026-10-23T10:00:00Z'),
+        tombstoned: false,
+      } as ChatItem,
+      {
+        id: '02',
+        type: 'prompt',
+        content: 'B',
+        timestamp: mockTime('2026-10-23T11:00:00Z'),
+        tombstoned: false,
+      } as ChatItem,
+      {
+        id: '09',
+        type: 'prompt',
+        content: 'C',
+        timestamp: mockTime('2026-10-23T12:00:00Z'),
+        tombstoned: false,
+      } as ChatItem,
     ]);
 
     const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
@@ -61,18 +80,63 @@ describe('TimelineStore', () => {
     ]);
   });
 
-  it('filters out tombstoned nodes and evaluates isActiveView', () => {
+  it('filters out tombstoned nodes and nodes compacted by a branch_join (main_digest / aside_digest)', () => {
     store.activeProjectionId.set('main');
 
     graph.upsert([
-      { id: '1', type: 'prompt', content: 'test', timestamp: mockTime('2026-10-23T10:00:00Z'), tombstoned: false } as ChatItem,
-      { id: '2', type: 'prompt', content: 'test', timestamp: mockTime('2026-10-23T11:00:00Z'), tombstoned: true } as ChatItem,
+      {
+        id: '1',
+        type: 'prompt',
+        content: 'Catalyst',
+        timestamp: mockTime('2026-10-23T10:00:00Z'),
+        tombstoned: false,
+      },
+      {
+        id: '2',
+        type: 'prompt',
+        content: 'Tombstoned',
+        timestamp: mockTime('2026-10-23T11:00:00Z'),
+        tombstoned: true,
+      },
+      {
+        id: '3',
+        type: 'model',
+        content: 'Long superseded deep output',
+        timestamp: mockTime('2026-10-23T11:30:00Z'),
+        tombstoned: false,
+      },
+      {
+        id: '4',
+        type: 'branch_join',
+        content: 'Primary deep output distilled into digest · Aside thread spliced',
+        joinedBranch: 'aside-0195',
+        forkPoint: '1',
+        tipNodeId: 'aside-tip',
+        mode: 'main_digest',
+        digestId: 'd-1',
+        compactedNodeIds: ['3'],
+        timestamp: mockTime('2026-10-23T12:00:00Z'),
+        tombstoned: false,
+      },
     ]);
 
-    graph.resetProjection({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' }, ['1', '2']);
+    graph.resetProjection({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' }, [
+      '1',
+      '2',
+      '3',
+      '4',
+    ]);
 
-    expect(store.coreChat().map((n) => n.id)).toEqual(['1']);
-    expect(store.isActiveView({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' })).toBe(true);
-    expect(store.isActiveView({ spaceId: 'space-2', chatId: 'chat-1', projectionId: 'main' })).toBe(false);
+    expect(store.coreChat().map((n) => n.id)).toEqual(['1', '4']);
+    expect(store.timelineEntries().map((e) => (e.kind === 'item' ? e.item.id : e.kind))).toEqual([
+      '1',
+      '4',
+    ]);
+    expect(store.isActiveView({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' })).toBe(
+      true
+    );
+    expect(store.isActiveView({ spaceId: 'space-2', chatId: 'chat-1', projectionId: 'main' })).toBe(
+      false
+    );
   });
 });

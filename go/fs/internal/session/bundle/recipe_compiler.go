@@ -52,6 +52,9 @@ func NewRecipeCompiler(
 			service.WorkspaceRoot(),
 			service.WorkspaceFS,
 		)
+		assembler.SetVirtualRegistry(service.VirtualRegistry())
+	} else if assembler != nil && service != nil {
+		assembler.SetVirtualRegistry(service.VirtualRegistry())
 	}
 	return &RecipeCompiler{
 		logger:    logger,

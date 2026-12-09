@@ -492,12 +492,16 @@ message RecipeInspectionResponse {
 
 // --- Outbound Data (Server -> Client) ---
 
+message ProjectionCoordinate {
+  string space_id = 1;
+  string chat_id = 2;
+  string projection_id = 3;
+}
+
 message ChatStream {
   string node_id = 1;
   string text = 2;
-  string space_id = 3;
-  string chat_id = 4;
-  string projection_id = 5;
+  ProjectionCoordinate coordinate = 3;
 }
 
 message StreamedGraphEvent {

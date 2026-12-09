@@ -27,6 +27,7 @@ import {
 } from './gates/gates.mapper';
 import {
   AttentionFocus,
+  BranchJoinMode,
   DigestMeta,
   EpicGraphPlan,
   GraphEvent,
@@ -39,6 +40,7 @@ import {
   buildLoadSubGraphEvent,
   buildSwitchBranchEvent,
   mapGraphEvent,
+  mapProjectionCoordinateFromProto,
   mapSyncHistory,
   mapSyncSubGraph,
 } from './graph/graph.mapper';
@@ -46,15 +48,47 @@ import { SpaceInfo } from './spaces/spaces.models';
 import { mapAvailableSpaces } from './spaces/spaces.mapper';
 import { TelemetryEvent } from './telemetry/telemetry.models';
 import { mapTelemetryEvent } from './telemetry/telemetry.mapper';
-import { SubmitPromptOptions } from './turns/turns.models';
 import {
+  StartAsideOptions,
+  SubmitAsidePromptOptions,
+  SubmitPromptOptions,
+} from './turns/turns.models';
+import {
+  buildCancelAsideTurnEvent,
   buildCancelTurnEvent,
+  buildRejoinAsideEvent,
   buildRetryTurnEvent,
+  buildStartAsideEvent,
+  buildSubmitAsidePromptEvent,
   buildSubmitPromptEvent,
+  mapAsideRejoined,
+  mapAsideStarted,
 } from './turns/turns.mapper';
 
 export type AppEvent =
-  | { type: 'chat_stream'; nodeId: string; text: string }
+  | {
+      type: 'chat_stream';
+      nodeId: string;
+      text: string;
+      coordinate?: ProjectionCoordinate;
+    }
+  | {
+      type: 'aside_started';
+      spaceId: string;
+      chatId: string;
+      asideBranch: string;
+      forkPoint: string;
+    }
+  | {
+      type: 'aside_rejoined';
+      spaceId: string;
+      chatId: string;
+      asideBranch: string;
+      parentBranch: string;
+      joinNodeId: string;
+      mode: BranchJoinMode;
+      digests: DigestMeta[];
+    }
   | { type: 'request_strategy'; active: boolean; canChallenge: boolean }
   | {
       type: 'request_review';
@@ -95,11 +129,27 @@ export class LlmFacade {
     }
 
     switch (protocolBufferEvent.payload.case) {
-      case 'chatStream':
+      case 'chatStream': {
+        const val = protocolBufferEvent.payload.value;
+        const coord = mapProjectionCoordinateFromProto(val.coordinate);
         return {
           type: 'chat_stream',
-          nodeId: protocolBufferEvent.payload.value.nodeId,
-          text: protocolBufferEvent.payload.value.text,
+          nodeId: val.nodeId,
+          text: val.text,
+          ...(coord ? { coordinate: coord } : {}),
+        };
+      }
+
+      case 'asideStarted':
+        return {
+          type: 'aside_started',
+          ...mapAsideStarted(protocolBufferEvent.payload.value),
+        };
+
+      case 'asideRejoined':
+        return {
+          type: 'aside_rejoined',
+          ...mapAsideRejoined(protocolBufferEvent.payload.value),
         };
 
       case 'requestStrategy':
@@ -212,6 +262,41 @@ export class LlmFacade {
     options?: SubmitPromptOptions
   ): WSEvent {
     return buildSubmitPromptEvent(text, spaceId, chatId, options);
+  }
+
+  static createStartAside(
+    spaceId: string,
+    chatId: string,
+    options?: StartAsideOptions
+  ): WSEvent {
+    return buildStartAsideEvent(spaceId, chatId, options);
+  }
+
+  static createSubmitAsidePrompt(
+    spaceId: string,
+    chatId: string,
+    asideBranch: string,
+    text: string,
+    options?: SubmitAsidePromptOptions
+  ): WSEvent {
+    return buildSubmitAsidePromptEvent(spaceId, chatId, asideBranch, text, options);
+  }
+
+  static createRejoinAside(
+    spaceId: string,
+    chatId: string,
+    asideBranch: string,
+    mode: BranchJoinMode = 'splice'
+  ): WSEvent {
+    return buildRejoinAsideEvent(spaceId, chatId, asideBranch, mode);
+  }
+
+  static createCancelAsideTurn(
+    spaceId: string,
+    chatId: string,
+    asideBranch = ''
+  ): WSEvent {
+    return buildCancelAsideTurnEvent(spaceId, chatId, asideBranch);
   }
 
   static createLoadHistory(

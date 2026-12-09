@@ -122,6 +122,13 @@ func formatStreamInterruptionReason(ctx context.Context, streamErr error) string
 	return msg
 }
 
+func telemetryChannelForAddress(address *thinkgraph.ChatAddress) string {
+	if address != nil && thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		return "aside"
+	}
+	return "manager"
+}
+
 func buildToolCallEvent(call llm.ToolCall) cognition.TrajectoryEvent {
 	var argsCopy map[string]any
 	if call.Args != nil {
@@ -455,6 +462,7 @@ func withSlidingIdleTimeout(
 
 func (e *TurnExecutor) streamModelAttempt(
 	parentCtx context.Context,
+	address *thinkgraph.ChatAddress,
 	maxTimeout time.Duration,
 	idleTimeout time.Duration,
 	spec thinkstate.ModelSpec,
@@ -468,6 +476,8 @@ func (e *TurnExecutor) streamModelAttempt(
 	streamStart := time.Now()
 	streamCtx, touchLiveness, wasIdleTimeout, cancelStream := withSlidingIdleTimeout(parentCtx, maxTimeout, idleTimeout)
 	defer cancelStream()
+
+	telemetryChannel := telemetryChannelForAddress(address)
 
 	stream := e.modelClient.GenerateContentStream(
 		streamCtx,
@@ -487,12 +497,18 @@ func (e *TurnExecutor) streamModelAttempt(
 		if err != nil {
 			elapsed := time.Since(streamStart)
 			mergedSources, mergedCitations := mergeGroundingMetadata(bundle.ContextSources, rawSources, rawCitations)
+			normText, enrichedSources, enrichedCitations := enrichWithVirtualAttribution(
+				bundle.Workbench,
+				fullModelResponse.String(),
+				mergedSources,
+				mergedCitations,
+			)
 			partial := modelAttemptResult{
-				text:       fullModelResponse.String(),
+				text:       normText,
 				toolCalls:  interceptedTools,
 				usage:      finalUsage,
-				urlSources: mergedSources,
-				citations:  mergedCitations,
+				urlSources: enrichedSources,
+				citations:  enrichedCitations,
 				elapsed:    elapsed,
 			}
 			if wasIdleTimeout() && parentCtx.Err() == nil {
@@ -505,7 +521,7 @@ func (e *TurnExecutor) streamModelAttempt(
 
 		if chunk.Thought != "" && emitter != nil {
 			if summary := summarizeThoughtChunk(chunk.Thought); summary != "" {
-				emitter.Emit("manager", telemetry.Event{
+				emitter.Emit(telemetryChannel, telemetry.Event{
 					ID:        uuid.NewV7(),
 					Type:      "thought",
 					Timestamp: time.Now(),
@@ -516,7 +532,7 @@ func (e *TurnExecutor) streamModelAttempt(
 		}
 		if chunk.Text != "" {
 			if sink != nil {
-				sink.OnTextChunk(thinkspace.NodeChunk{NodeID: responseID, Text: chunk.Text})
+				sink.StreamTextChunk(address, responseID, chunk.Text)
 			}
 			fullModelResponse.WriteString(chunk.Text)
 		}
@@ -535,12 +551,18 @@ func (e *TurnExecutor) streamModelAttempt(
 	}
 
 	mergedSources, mergedCitations := mergeGroundingMetadata(bundle.ContextSources, rawSources, rawCitations)
+	normText, enrichedSources, enrichedCitations := enrichWithVirtualAttribution(
+		bundle.Workbench,
+		fullModelResponse.String(),
+		mergedSources,
+		mergedCitations,
+	)
 	return modelAttemptResult{
-		text:       fullModelResponse.String(),
+		text:       normText,
 		toolCalls:  interceptedTools,
 		usage:      finalUsage,
-		urlSources: mergedSources,
-		citations:  mergedCitations,
+		urlSources: enrichedSources,
+		citations:  enrichedCitations,
 		elapsed:    time.Since(streamStart),
 	}, nil
 }
@@ -644,6 +666,7 @@ func (e *TurnExecutor) Execute(
 		spaceID = address.ProjectID
 		chatID = address.ChatID
 	}
+	telemetryChannel := telemetryChannelForAddress(address)
 
 	const maxIterations = 5
 	responseIDUsed := false
@@ -661,7 +684,7 @@ func (e *TurnExecutor) Execute(
 		}
 
 		if emitter != nil {
-			emitter.Emit("manager", telemetry.Event{
+			emitter.Emit(telemetryChannel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "log",
 				Timestamp: time.Now(),
@@ -692,6 +715,7 @@ func (e *TurnExecutor) Execute(
 		runSingleAttempt := func(spec thinkstate.ModelSpec) (modelAttemptResult, error) {
 			return e.streamModelAttempt(
 				ctx,
+				address,
 				turnTimeout,
 				idleTimeout,
 				spec,
@@ -727,7 +751,7 @@ func (e *TurnExecutor) Execute(
 				switch decision.Action {
 				case gate.ModelFallbackRetryPrimary:
 					if emitter != nil {
-						emitter.Emit("manager", telemetry.Event{
+						emitter.Emit(telemetryChannel, telemetry.Event{
 							ID:        uuid.NewV7(),
 							Type:      "log",
 							Timestamp: time.Now(),
@@ -756,7 +780,7 @@ func (e *TurnExecutor) Execute(
 						if decision.LeaseSummary != "" {
 							leaseSuffix = fmt.Sprintf(" [fallback active: %s]", decision.LeaseSummary)
 						}
-						emitter.Emit("manager", telemetry.Event{
+						emitter.Emit(telemetryChannel, telemetry.Event{
 							ID:        uuid.NewV7(),
 							Type:      "log",
 							Timestamp: time.Now(),
@@ -781,7 +805,7 @@ func (e *TurnExecutor) Execute(
 					)
 				}
 				if emitter != nil {
-					emitter.Emit("manager", telemetry.Event{
+					emitter.Emit(telemetryChannel, telemetry.Event{
 						ID:        uuid.NewV7(),
 						Type:      "log",
 						Timestamp: time.Now(),
@@ -984,7 +1008,7 @@ func (e *TurnExecutor) Execute(
 				currentParentID = toolNodeID
 
 				if sink != nil && len(responseText) == 0 && tr.Content != "" {
-					sink.OnTextChunk(thinkspace.NodeChunk{NodeID: toolNodeID, Text: tr.Content})
+					sink.StreamTextChunk(address, toolNodeID, tr.Content)
 				}
 
 				if err := e.broadcaster.AppendAndStream(ctx, address, ev, sink); err != nil {

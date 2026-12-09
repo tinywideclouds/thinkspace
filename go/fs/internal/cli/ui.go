@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 var (
@@ -56,8 +57,8 @@ func readLine(reader *bufio.Reader) (string, bool) {
 	return strings.TrimSpace(input), true
 }
 
-func (ui *TerminalUI) OnTextChunk(chunk thinkspace.NodeChunk) {
-	fmt.Print(chunk.Text)
+func (ui *TerminalUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, text string) {
+	fmt.Print(text)
 }
 
 func (ui *TerminalUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
@@ -191,8 +192,4 @@ func (ui *TerminalUI) AwaitPhaseGate(req flows.PhaseGateRequest, _ int) flows.Ph
 		Action:   flows.PhaseGateSteer,
 		Guidance: input,
 	}
-}
-
-func (ui *TerminalUI) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	return nil
 }

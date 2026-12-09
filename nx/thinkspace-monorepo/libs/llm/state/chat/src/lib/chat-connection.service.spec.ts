@@ -5,6 +5,7 @@ import { ChatConnectionService } from './chat-connection.service';
 import { TransportService } from '@org/llm-core-transport';
 import { GraphStore } from './graph.store';
 import { TimelineStore } from './timeline.store';
+import { AsideStore } from './aside.store';
 import { FlowStore } from './flow.store';
 import { CognitiveStore, PendingScaffoldRequest } from './cognitive.store';
 import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
@@ -50,7 +51,14 @@ interface MockTimelineStore {
   setHistoryMetadata: Mock<(cursor: string, more: boolean, branch: string) => void>;
   isActiveView: Mock<(coordinate: unknown) => boolean>;
   requestScrollToEvent: Mock<(eventId: string, highlightIds?: string[]) => void>;
-  reportViewportAnchor: Mock<(anchorId: string, pinned?: ReadonlyStringSet, force?: boolean) => void>;
+  reportViewportAnchor: Mock<
+    (
+      anchorId: string,
+      pinned?: ReadonlyStringSet,
+      force?: boolean,
+      protectedKeys?: ReadonlyStringSet
+    ) => void
+  >;
 }
 
 interface MockThinkspaceStateService {
@@ -102,6 +110,7 @@ interface MockCognitiveStore {
 
 describe('ChatConnectionService', () => {
   let service: ChatConnectionService;
+  let asideStore: AsideStore;
   let transportMock: MockTransportService;
   let timelineMock: MockTimelineStore;
   let workspaceMock: MockThinkspaceStateService;
@@ -208,6 +217,24 @@ describe('ChatConnectionService', () => {
       (spaceId, chatId, cursor, limit, digestLimit = 0) =>
         ({ kind: 'load_history', spaceId, chatId, cursor, limit, digestLimit }) as never
     );
+    vi.spyOn(LlmFacade, 'createLoadSubGraph').mockImplementation(
+      (spaceId, chatId, graphId) => ({ kind: 'load_sub_graph', spaceId, chatId, graphId }) as never
+    );
+    vi.spyOn(LlmFacade, 'createStartAside').mockImplementation(
+      (spaceId, chatId, options) => ({ kind: 'start_aside', spaceId, chatId, options }) as never
+    );
+    vi.spyOn(LlmFacade, 'createSubmitAsidePrompt').mockImplementation(
+      (spaceId, chatId, asideBranch, text, options) =>
+        ({ kind: 'submit_aside_prompt', spaceId, chatId, asideBranch, text, options }) as never
+    );
+    vi.spyOn(LlmFacade, 'createRejoinAside').mockImplementation(
+      (spaceId, chatId, asideBranch, mode) =>
+        ({ kind: 'rejoin_aside', spaceId, chatId, asideBranch, mode }) as never
+    );
+    vi.spyOn(LlmFacade, 'createCancelAsideTurn').mockImplementation(
+      (spaceId, chatId, asideBranch) =>
+        ({ kind: 'cancel_aside_turn', spaceId, chatId, asideBranch }) as never
+    );
     vi.spyOn(LlmFacade, 'createSwitchBranch').mockImplementation((spaceId, chatId, targetBranch) =>
       ({ kind: 'switch_branch', spaceId, chatId, targetBranch }) as never
     );
@@ -256,6 +283,7 @@ describe('ChatConnectionService', () => {
     TestBed.configureTestingModule({
       providers: [
         ChatConnectionService,
+        AsideStore,
         GraphStore,
         UiSettingsService,
         provideHttpClient(),
@@ -269,6 +297,7 @@ describe('ChatConnectionService', () => {
     });
 
     service = TestBed.inject(ChatConnectionService);
+    asideStore = TestBed.inject(AsideStore);
     graphStore = TestBed.inject(GraphStore);
     httpMock = TestBed.inject(HttpTestingController);
   });
@@ -292,6 +321,150 @@ describe('ChatConnectionService', () => {
       limit: 20,
       digestLimit: 10,
     });
+  });
+
+  it('routes concurrent main and aside chat_stream, telemetry, aside_started, and aside_rejoined without cross-projection collision', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    transportMock.send.mockClear();
+
+    // 1. Start primary turn on main
+    service.submitPrompt('Deep main turn');
+    expect(service.isTurnRunning()).toBe(true);
+
+    // 2. Fork an Aside concurrently
+    service.startAside({ forkPoint: 'ev-1', initialPrompt: 'Quick side question' });
+    expect(asideStore.isDrawerOpen()).toBe(true);
+    expect(asideStore.isStartingAside()).toBe(true);
+    expect(asideStore.isAsideTurnRunning()).toBe(true);
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'start_aside',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      options: { forkPoint: 'ev-1', initialPrompt: 'Quick side question' },
+    });
+
+    transportMock.send.mockClear();
+
+    // 3. Server confirms aside_started -> automatically loads aside subgraph
+    wsSubject.next({
+      type: 'aside_started',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      asideBranch: 'aside-0195',
+      forkPoint: 'ev-1',
+    } satisfies AppEvent);
+
+    expect(asideStore.activeAsideBranch()).toBe('aside-0195');
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'load_sub_graph',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      graphId: 'aside-0195',
+    });
+
+    // 4. Interleaved chat_stream chunks for main and aside-0195 land in their respective projections
+    wsSubject.next({
+      type: 'chat_stream',
+      nodeId: 'aside-reply-1',
+      text: 'Fast aside delta',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'aside-0195' },
+    } satisfies AppEvent);
+    wsSubject.next({
+      type: 'chat_stream',
+      nodeId: 'main-reply-1',
+      text: 'Deep main delta',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+    } satisfies AppEvent);
+    // Late chunk from another chat is safely ignored
+    wsSubject.next({
+      type: 'chat_stream',
+      nodeId: 'other-chat-node',
+      text: 'Should be dropped',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-other', projectionId: 'main' },
+    } satisfies AppEvent);
+
+    expect(
+      graphStore
+        .getProjectionItems({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'aside-0195' })
+        .map((it) => it.id)
+    ).toEqual(['aside-reply-1']);
+    expect(
+      graphStore
+        .getProjectionItems({ spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' })
+        .map((it) => it.id)
+    ).toEqual(['main-reply-1']);
+    expect(graphStore.nodes().has('other-chat-node')).toBe(false);
+
+    // 5. Completing the Aside turn leaves primary isTurnRunning=true untouched
+    wsSubject.next({
+      type: 'streamed_graph_event',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'aside-0195' },
+      event: {
+        id: 'aside-reply-1',
+        type: 'model',
+        timestamp: Temporal.Instant.from('2026-10-23T12:01:00Z'),
+        tags: [],
+        tombstoned: false,
+        metadata: {},
+        edges: {},
+        content: 'Fast aside delta complete',
+      },
+    } satisfies AppEvent);
+
+    expect(asideStore.isAsideTurnRunning()).toBe(false);
+    expect(service.isTurnRunning()).toBe(true);
+
+    // 6. Aside error telemetry updates AsideStore without terminating primary turn
+    wsSubject.next({
+      type: 'telemetry_event',
+      channel: 'aside',
+      id: 'tel-err',
+      eventType: 'error',
+      timestamp: Temporal.Instant.from('2026-10-23T12:01:02Z'),
+      message: 'Cannot rejoin aside while the primary turn is still running.',
+      summary: '',
+    } satisfies AppEvent);
+    expect(asideStore.asideError()).toBe(
+      'Cannot rejoin aside while the primary turn is still running.'
+    );
+    expect(service.isTurnRunning()).toBe(true);
+
+    // 7. Rejoin with aside_digest upserts returned digest and closes Aside drawer
+    transportMock.send.mockClear();
+    service.rejoinAside('aside_digest');
+    expect(asideStore.isRejoining()).toBe(true);
+    expect(transportMock.send).toHaveBeenCalledWith({
+      kind: 'rejoin_aside',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      asideBranch: 'aside-0195',
+      mode: 'aside_digest',
+    });
+
+    wsSubject.next({
+      type: 'aside_rejoined',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      asideBranch: 'aside-0195',
+      parentBranch: 'main',
+      joinNodeId: 'join-1',
+      mode: 'aside_digest',
+      digests: [
+        {
+          id: 'd-aside-1',
+          title: 'Aside Takeaways',
+          summary: 'Distilled findings',
+          isSticky: false,
+          tags: ['aside'],
+          summarizedEvents: ['aside-reply-1'],
+        },
+      ],
+    } satisfies AppEvent);
+
+    expect(asideStore.hasActiveAside()).toBe(false);
+    expect(asideStore.isDrawerOpen()).toBe(false);
+    expect(cognitiveMock.activeDigests()['d-aside-1']?.title).toBe('Aside Takeaways');
   });
 
   it('should route request_strategy with canChallenge and dispatch selectStrategy with challengeRetention', () => {

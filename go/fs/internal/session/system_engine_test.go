@@ -68,8 +68,8 @@ type seMockUI struct {
 	textChunks []string
 }
 
-func (ui *seMockUI) OnTextChunk(chunk thinkspace.NodeChunk) {
-	ui.textChunks = append(ui.textChunks, chunk.Text)
+func (ui *seMockUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, text string) {
+	ui.textChunks = append(ui.textChunks, text)
 }
 func (ui *seMockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
 func (ui *seMockUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
@@ -80,7 +80,6 @@ func (u *seMockUI) ReviewCandidateRoster(prompt string, options []gate.Candidate
 	return gate.CandidateReviewSelection{Accepted: false}
 }
 func (ui *seMockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *seMockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }
 
 type seMockEmitter struct {
 	events []telemetry.Event

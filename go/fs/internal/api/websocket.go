@@ -11,7 +11,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type strategySelection struct {
@@ -30,10 +29,9 @@ type ConnectionManager struct {
 	reviewChan   chan gate.CandidateReviewSelection
 	approveChan  chan gate.ContextApprovalDecision
 	scaffoldChan chan bool
-	chunkChan    chan<- thinkspace.NodeChunk
 }
 
-func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan chan<- thinkspace.NodeChunk, logger *slog.Logger) *ConnectionManager {
+func NewConnectionManager(ctx context.Context, conn *websocket.Conn, logger *slog.Logger) *ConnectionManager {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -45,7 +43,6 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, chunkChan c
 		reviewChan:   make(chan gate.CandidateReviewSelection, 1),
 		approveChan:  make(chan gate.ContextApprovalDecision, 1),
 		scaffoldChan: make(chan bool, 1),
-		chunkChan:    chunkChan,
 	}
 }
 
@@ -58,20 +55,6 @@ func (cm *ConnectionManager) SendBytes(data []byte) {
 	if err := cm.conn.Write(cm.ctx, websocket.MessageText, data); err != nil {
 		cm.logger.WarnContext(cm.ctx, "failed writing bytes to websocket connection", "error", err)
 	}
-}
-
-func (cm *ConnectionManager) OnTextChunk(chunk thinkspace.NodeChunk) {
-	if cm.chunkChan == nil {
-		return
-	}
-	select {
-	case cm.chunkChan <- chunk:
-	case <-cm.ctx.Done():
-	}
-}
-
-func (cm *ConnectionManager) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	return cm.chunkChan
 }
 
 func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasoning string) bool {

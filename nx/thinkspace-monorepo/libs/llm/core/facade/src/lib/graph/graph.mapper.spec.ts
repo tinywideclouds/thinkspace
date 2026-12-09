@@ -22,7 +22,7 @@ import {
 import { deriveDigestHeading } from './graph.models';
 
 describe('graph.mapper', () => {
-  it('should map message, fileDelta, candidateResolution, and flowExecution GraphEvents (including epicPlan subFlowId and fanInModes)', () => {
+  it('should map message, fileDelta, candidateResolution, flowExecution, and branchJoin GraphEvents', () => {
     const promptProto = create(GraphEventSchema, {
       id: 'ev-1',
       timestamp: '2026-10-23T12:00:00Z',
@@ -137,6 +137,34 @@ describe('graph.mapper', () => {
 
       const roundTripped = mapEpicPlanFromProto(mapEpicPlanToProto(flowMapped.epicPlan));
       expect(roundTripped).toEqual(flowMapped.epicPlan);
+    }
+
+    const joinProto = create(GraphEventSchema, {
+      id: 'ev-5',
+      timestamp: '2026-10-23T12:00:00Z',
+      edges: { parent_0: 'ev-4', parent_1: 'aside-tip' },
+      payload: {
+        case: 'branchJoin',
+        value: {
+          joinedBranch: 'aside-0195',
+          forkPoint: 'ev-1',
+          tipNodeId: 'aside-tip',
+          mode: 'main_digest',
+          digestId: 'd-99',
+          compactedNodeIds: ['ev-4'],
+          summary: 'Primary deep output distilled into digest · Aside thread spliced',
+        },
+      },
+    });
+    const joinMapped = mapGraphEvent(joinProto);
+    expect(joinMapped?.type).toBe('branch_join');
+    if (joinMapped?.type === 'branch_join') {
+      expect(joinMapped.joinedBranch).toBe('aside-0195');
+      expect(joinMapped.forkPoint).toBe('ev-1');
+      expect(joinMapped.tipNodeId).toBe('aside-tip');
+      expect(joinMapped.mode).toBe('main_digest');
+      expect(joinMapped.digestId).toBe('d-99');
+      expect(joinMapped.compactedNodeIds).toEqual(['ev-4']);
     }
   });
 

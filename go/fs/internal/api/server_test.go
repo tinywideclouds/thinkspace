@@ -225,7 +225,6 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 
-	// Read initial availableSpaces handshake
 	if _, _, err := conn.Read(ctx); err != nil {
 		t.Fatalf("reading handshake failed: %v", err)
 	}
@@ -294,11 +293,19 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 	})
 
 	var asideBranch string
+	var gotAsideStreamChunk bool
 	var gotAsideReply bool
-	for i := 0; i < 30 && (!gotAsideReply || asideBranch == ""); i++ {
+	for i := 0; i < 35 && (!gotAsideReply || !gotAsideStreamChunk || asideBranch == ""); i++ {
 		ev := readNext()
 		if started := ev.GetAsideStarted(); started != nil {
 			asideBranch = started.AsideBranch
+		}
+		if cs := ev.GetChatStream(); cs != nil && cs.Text == "WS_ASIDE_FAST_REPLY" {
+			coord := cs.GetCoordinate()
+			if coord == nil || coord.SpaceId != spaceID || coord.ChatId != chatID || !strings.HasPrefix(coord.ProjectionId, "aside-") {
+				t.Errorf("expected ChatStream.Coordinate tagged with 3-tier aside coordinate, got %+v", cs)
+			}
+			gotAsideStreamChunk = true
 		}
 		if sge := ev.GetStreamedGraphEvent(); sge != nil {
 			if msg := sge.GetEvent().GetMessage(); msg != nil && msg.Text == "WS_ASIDE_FAST_REPLY" {
@@ -309,8 +316,8 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 			}
 		}
 	}
-	if asideBranch == "" || !gotAsideReply {
-		t.Fatalf("expected asideStarted + aside reply while main turn was blocked, branch=%q gotReply=%v", asideBranch, gotAsideReply)
+	if asideBranch == "" || !gotAsideStreamChunk || !gotAsideReply {
+		t.Fatalf("expected asideStarted + coordinate-tagged aside ChatStream + aside reply while main turn was blocked, branch=%q gotChunk=%v gotReply=%v", asideBranch, gotAsideStreamChunk, gotAsideReply)
 	}
 
 	// 4. Attempting rejoin_aside while primary turn is still running must emit an error and NOT join prematurely
@@ -335,7 +342,7 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 		t.Fatalf("expected aside error when attempting rejoin while primary turn is active")
 	}
 
-	// 5. Submit a slow follow-up on the Aside and cancel it via CancelAsideTurn without cancelling main!
+	// 5. Submit a slow follow-up on the Aside and cancel it via CancelAsideTurn without cancelling main
 	sendEvent(&pb.WSEvent{
 		Payload: &pb.WSEvent_SubmitAsidePrompt{
 			SubmitAsidePrompt: &pb.SubmitAsidePrompt{
@@ -408,19 +415,27 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 		t.Errorf("load_sub_graph leaked nonexistent aside branch into ChatMeta.BranchGraphIDs: %+v", persistedMeta.BranchGraphIDs)
 	}
 
-	// 7. Unblock main turn and wait for WS_MAIN_DEEP_REPLY (proving CancelAsideTurn left main intact)
+	// 7. Unblock main turn and verify main ChatStream.Coordinate + WS_MAIN_DEEP_REPLY
 	close(client.blockMainCh)
+	var gotMainStreamChunk bool
 	var gotMainReply bool
-	for i := 0; i < 20 && !gotMainReply; i++ {
+	for i := 0; i < 20 && (!gotMainReply || !gotMainStreamChunk); i++ {
 		ev := readNext()
+		if cs := ev.GetChatStream(); cs != nil && cs.Text == "WS_MAIN_DEEP_REPLY" {
+			coord := cs.GetCoordinate()
+			if coord == nil || coord.SpaceId != spaceID || coord.ChatId != chatID || coord.ProjectionId != "main" {
+				t.Errorf("expected main ChatStream.Coordinate {golang, %s, main}, got %+v", chatID, cs)
+			}
+			gotMainStreamChunk = true
+		}
 		if sge := ev.GetStreamedGraphEvent(); sge != nil {
 			if msg := sge.GetEvent().GetMessage(); msg != nil && msg.Text == "WS_MAIN_DEEP_REPLY" {
 				gotMainReply = true
 			}
 		}
 	}
-	if !gotMainReply {
-		t.Fatalf("expected WS_MAIN_DEEP_REPLY after unblocking primary turn")
+	if !gotMainStreamChunk || !gotMainReply {
+		t.Fatalf("expected main ChatStream + WS_MAIN_DEEP_REPLY after unblocking primary turn, chunk=%v reply=%v", gotMainStreamChunk, gotMainReply)
 	}
 
 	// 8. Rejoin aside into main via splice and verify both StreamedGraphEvent(BranchJoin) + AsideRejoined

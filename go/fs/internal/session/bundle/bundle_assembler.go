@@ -41,14 +41,15 @@ func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, ad
 }
 
 type BundleAssembler struct {
-	logger        *slog.Logger
-	graphRepo     thinkgraph.GraphRepository
-	projecter     *thinkgraph.ContextProjecter
-	registry      *config.Registry
-	workspaceRoot string
-	fsResolver    WorkspaceFSResolver
-	reposResolver RepoMountsResolver
-	headResolver  HeadSHAResolver
+	logger          *slog.Logger
+	graphRepo       thinkgraph.GraphRepository
+	projecter       *thinkgraph.ContextProjecter
+	registry        *config.Registry
+	workspaceRoot   string
+	fsResolver      WorkspaceFSResolver
+	reposResolver   RepoMountsResolver
+	headResolver    HeadSHAResolver
+	virtualRegistry *workbench.VirtualRegistry
 
 	cacheMu      sync.RWMutex
 	mapbookCache map[string]map[string]string
@@ -95,6 +96,12 @@ func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
 func (a *BundleAssembler) SetHeadResolver(resolver HeadSHAResolver) {
 	if a != nil {
 		a.headResolver = resolver
+	}
+}
+
+func (a *BundleAssembler) SetVirtualRegistry(reg *workbench.VirtualRegistry) {
+	if a != nil {
+		a.virtualRegistry = reg
 	}
 }
 
@@ -314,6 +321,62 @@ func extractContextSourcesFromNode(node *thinkgraph.Node) []cognition.ContextSou
 	return sources
 }
 
+func (a *BundleAssembler) partitionAndResolveContextSources(
+	ctx context.Context,
+	sources []cognition.ContextSource,
+) (virtualItems []cognition.WorkbenchItem, remainingWebSources []cognition.ContextSource, hasVirtualAttribution bool, err error) {
+	if len(sources) == 0 || a == nil || a.virtualRegistry == nil {
+		return nil, sources, false, nil
+	}
+
+	seenVirtual := make(map[string]bool)
+	for _, src := range sources {
+		rawTarget := strings.TrimSpace(src.URL)
+		if rawTarget == "" {
+			rawTarget = strings.TrimSpace(src.RetrievalURL)
+		}
+		if rawTarget == "" {
+			continue
+		}
+
+		item, matched, resolveErr := a.virtualRegistry.ReadOrFailureStub(
+			ctx,
+			src.Kind,
+			rawTarget,
+			src.Title,
+			workbench.VirtualReadOptions{},
+		)
+		if resolveErr != nil {
+			return nil, nil, false, resolveErr
+		}
+		if !matched {
+			remainingWebSources = append(remainingWebSources, src)
+			continue
+		}
+
+		if seenVirtual[item.URI] {
+			continue
+		}
+		seenVirtual[item.URI] = true
+
+		if item.SourceURL != "" && item.Status == workbench.VirtualStatusOK {
+			hasVirtualAttribution = true
+		}
+
+		tok := item.TokenCount
+		if tok <= 0 && item.Content != "" {
+			tok = cognition.EstimateTextTokens(item.Content)
+		}
+
+		virtualItems = append(virtualItems, cognition.WorkbenchItem{
+			Path:       item.URI,
+			Content:    item.Content,
+			TokenCount: tok,
+		})
+	}
+	return virtualItems, remainingWebSources, hasVirtualAttribution, nil
+}
+
 func (a *BundleAssembler) assembleInternal(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -434,12 +497,24 @@ func (a *BundleAssembler) assembleInternal(
 
 	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState)
 
+	rawSources := extractContextSourcesFromNode(catalystNode)
+	virtualItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
+	if srcErr != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving virtual context sources: %w", srcErr)
+	}
+	if hasVirtualAttribution {
+		finalSystemPrompt += "\n[CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI."
+	}
+
+	workbenchItems := make([]cognition.WorkbenchItem, 0, len(virtualItems))
+	workbenchItems = append(workbenchItems, virtualItems...)
+
 	outBundle := cognition.ThinkBundle{
 		Rules:          cognition.SystemRules{Persona: finalSystemPrompt},
 		Mapbook:        cognition.Mapbook{Maps: stringMaps},
 		Trajectory:     trajectory,
-		Workbench:      []cognition.WorkbenchItem{},
-		ContextSources: extractContextSourcesFromNode(catalystNode),
+		Workbench:      workbenchItems,
+		ContextSources: remainingSources,
 		ActiveTags:     focus.PrimaryFocus,
 	}
 

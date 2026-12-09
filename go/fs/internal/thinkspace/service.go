@@ -29,6 +29,7 @@ type Service struct {
 	engine           workbench.Versioner
 	inspector        workbench.Inspector
 	workspaceFS      workbench.WorkspaceFS
+	virtualRegistry  *workbench.VirtualRegistry
 	archiver         LedgerArchiver
 	configScaffolder ConfigScaffolder
 	workspaceRoot    string
@@ -144,7 +145,8 @@ func (s *Service) Explorer(projectID string) *workbench.Explorer {
 	if s == nil {
 		return workbench.NewExplorer(nil, nil, nil)
 	}
-	return workbench.NewExplorer(s.WorkspaceFS(projectID), s.inspector, s.engine)
+	return workbench.NewExplorer(s.WorkspaceFS(projectID), s.inspector, s.engine).
+		WithVirtualRegistry(s.virtualRegistry)
 }
 
 func (s *Service) RecipeStore(c *thinkgraph.ChatAddress) *cognition.FileRecipeStore {
@@ -992,9 +994,22 @@ func (s *Service) SaveLLMContextDump(ctx context.Context, c *thinkgraph.ChatAddr
 	return path, nil
 }
 
+func (s *Service) SetVirtualRegistry(reg *workbench.VirtualRegistry) {
+	if s != nil {
+		s.virtualRegistry = reg
+	}
+}
+
+func (s *Service) VirtualRegistry() *workbench.VirtualRegistry {
+	if s == nil {
+		return nil
+	}
+	return s.virtualRegistry
+}
+
 func (s *Service) WorkbenchReader(c *thinkgraph.ChatAddress) workbench.FileReader {
 	if s == nil || c == nil || c.ProjectID == "" {
 		return &WorkbenchReader{}
 	}
-	return NewWorkbenchReader(s.WorkspaceFS(c.ProjectID), c.ChatID)
+	return NewWorkbenchReaderWithVirtual(s.WorkspaceFS(c.ProjectID), c.ChatID, s.virtualRegistry)
 }

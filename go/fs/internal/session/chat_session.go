@@ -174,6 +174,7 @@ func NewChatSession(
 		repos, _ := workspaceManager.ListRepos(projectID)
 		return repos
 	})
+	assembler.SetVirtualRegistry(workspaceManager.VirtualRegistry())
 	session.bundleAssembler = assembler
 
 	turnExecutor := turn.NewTurnExecutor(logger, modelClient, workspaceService)

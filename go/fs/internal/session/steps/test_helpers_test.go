@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
@@ -203,11 +205,11 @@ func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, b *cognition.Th
 
 type teTestUI struct {
 	streamedNodes []thinkgraph.Node
-	chunks        []thinkspace.NodeChunk
+	chunks        []string
 }
 
-func (ui *teTestUI) OnTextChunk(chunk thinkspace.NodeChunk) {
-	ui.chunks = append(ui.chunks, chunk)
+func (ui *teTestUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, text string) {
+	ui.chunks = append(ui.chunks, text)
 }
 func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
 	ui.streamedNodes = append(ui.streamedNodes, node)
@@ -226,7 +228,6 @@ func (ui *teTestUI) ReviewCandidateRoster(prompt string, options []gate.Candidat
 func (ui *teTestUI) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
 	return gate.ContextApprovalDecision{Approved: true}
 }
-func (ui *teTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
 type srMockModelClient struct {
 	responses []llm.StreamChunk

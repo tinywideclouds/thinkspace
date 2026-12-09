@@ -9,12 +9,13 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
-// Explorer provides unified read-only inspection across the live working directory
-// and historical/in-flight VCS refs without mutating disk.
+// Explorer provides unified read-only inspection across the live working directory,
+// historical/in-flight VCS refs, and registered virtual workbench schemes without mutating disk.
 type Explorer struct {
-	fs        TreeLister
-	inspector Inspector
-	versioner Versioner
+	fs              TreeLister
+	inspector       Inspector
+	versioner       Versioner
+	virtualRegistry *VirtualRegistry
 }
 
 func NewExplorer(fs TreeLister, inspector Inspector, versioner Versioner) *Explorer {
@@ -23,6 +24,13 @@ func NewExplorer(fs TreeLister, inspector Inspector, versioner Versioner) *Explo
 		inspector: inspector,
 		versioner: versioner,
 	}
+}
+
+func (e *Explorer) WithVirtualRegistry(reg *VirtualRegistry) *Explorer {
+	if e != nil {
+		e.virtualRegistry = reg
+	}
+	return e
 }
 
 func normalizeBranch(branch string) string {
@@ -114,6 +122,28 @@ func (e *Explorer) ListTree(ctx context.Context, baseBranch string, ref string) 
 func (e *Explorer) InspectFile(ctx context.Context, baseBranch string, ref string, targetPath string) (FilePreview, error) {
 	if e == nil {
 		return FilePreview{}, fmt.Errorf("workbench explorer is not initialized")
+	}
+
+	if IsSchemeURI(targetPath) {
+		if e.virtualRegistry == nil {
+			return FilePreview{}, fmt.Errorf("no virtual workbench provider registered for %q", targetPath)
+		}
+		provider, vURI, ok := e.virtualRegistry.Match("", targetPath)
+		if !ok {
+			return FilePreview{}, fmt.Errorf("no virtual workbench provider registered for %q", targetPath)
+		}
+		item, err := provider.Read(ctx, vURI, VirtualReadOptions{})
+		if err != nil {
+			return FilePreview{}, err
+		}
+		virtualRef := item.RevisionID
+		if virtualRef == "" {
+			virtualRef = "virtual"
+		}
+		previewPath, _, _ := strings.Cut(item.URI, "#")
+		preview := BuildFilePreview(previewPath, virtualRef, []byte(item.Content))
+		preview.Path = item.URI
+		return preview, nil
 	}
 
 	trimmedRef := strings.TrimSpace(ref)

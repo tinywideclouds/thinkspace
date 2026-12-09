@@ -1,7 +1,6 @@
 package facade_test
 
 import (
-	"encoding/json"
 	"strconv"
 	"testing"
 	"uuid"
@@ -12,21 +11,33 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestTurns_ChatStreamSubmitPromptContextSourcesRetryCancelAndInvalidEnvelope(t *testing.T) {
-	chunk := thinkspace.NodeChunk{NodeID: uuid.NewV7(), Text: "delta"}
-	data, err := facade.MarshalChatStream(chunk)
+	strict := protojson.UnmarshalOptions{DiscardUnknown: false}
+
+	nodeID := uuid.NewV7()
+	coord := facade.CoordinateFromAddress(&thinkgraph.ChatAddress{
+		ProjectID: "golang-space",
+		ChatID:    "chat-42",
+		SubGraph:  thinkgraph.SubGraph{Name: "aside-0195"},
+	})
+	data, err := facade.MarshalChatStream(nodeID, "delta", coord)
 	if err != nil {
 		t.Fatalf("MarshalChatStream failed: %v", err)
 	}
-	var decoded map[string]map[string]any
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("unmarshal failed: %v", err)
+	var pbStreamEv pb.WSEvent
+	if err := strict.Unmarshal(data, &pbStreamEv); err != nil {
+		t.Fatalf("strict unmarshal ChatStream failed: %v", err)
 	}
-	if decoded["chatStream"]["nodeId"] != chunk.NodeID.String() || decoded["chatStream"]["text"] != "delta" {
-		t.Errorf("unexpected chatStream payload: %+v", decoded)
+	cs := pbStreamEv.GetChatStream()
+	if cs == nil ||
+		cs.NodeId != nodeID.String() ||
+		cs.Text != "delta" ||
+		cs.GetCoordinate().GetSpaceId() != "golang-space" ||
+		cs.GetCoordinate().GetChatId() != "chat-42" ||
+		cs.GetCoordinate().GetProjectionId() != "aside-0195" {
+		t.Errorf("unexpected ChatStream coordinate payload: %+v", cs)
 	}
 
 	customRaw := `{"submitPrompt":{"text":"Run race pipeline","spaceId":"s1","chatId":"c1","targetFlow":"audit_race","contextSources":[{"kind":"wikipedia","title":"Epic of Gilgamesh","url":"https://en.wikipedia.org/wiki/Epic_of_Gilgamesh","description":"Mesopotamian epic"}]}}`

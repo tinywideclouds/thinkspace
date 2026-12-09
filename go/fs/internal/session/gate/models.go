@@ -101,11 +101,11 @@ type ModelFallbackDecision struct {
 	LeaseSummary string              `json:"lease_summary,omitempty"`
 }
 
-// EventSink is a non-blocking output transport for streaming text chunks and graph node updates.
+// EventSink is a non-blocking output transport for streaming live text deltas and durable graph node updates,
+// addressed uniformly by the domain's ChatAddress.
 type EventSink interface {
-	OnTextChunk(chunk thinkspace.NodeChunk)
+	StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string)
 	StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node)
-	GetChunkChannel() chan<- thinkspace.NodeChunk
 }
 
 // Gatekeeper controls blocking human-in-the-loop or policy-driven checkpoints during execution.

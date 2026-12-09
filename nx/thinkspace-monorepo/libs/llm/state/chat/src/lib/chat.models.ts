@@ -1,6 +1,7 @@
 import { FileChangeRecord } from '@org/core-file-utils';
 import {
   AgentRecord,
+  BranchJoinMode,
   CandidateResolutionStatus,
   CandidateVerificationStatus,
   EpicGraphPlan,
@@ -14,7 +15,8 @@ export type ChatItemType =
   | 'file_delta'
   | 'flow_execution'
   | 'candidate_proposal'
-  | 'candidate_resolution';
+  | 'candidate_resolution'
+  | 'branch_join';
 
 export interface BaseChatItem {
   id: string;
@@ -75,12 +77,24 @@ export interface CandidateResolutionChatItem extends BaseChatItem {
   files?: FileChangeSummary[];
 }
 
+export interface BranchJoinChatItem extends BaseChatItem {
+  type: 'branch_join';
+  content: string;
+  joinedBranch: string;
+  forkPoint: string;
+  tipNodeId: string;
+  mode: BranchJoinMode;
+  digestId?: string;
+  compactedNodeIds: string[];
+}
+
 export type ChatItem =
   | MessageChatItem
   | FlowExecutionChatItem
   | FileDeltaChatItem
   | CandidateProposalChatItem
-  | CandidateResolutionChatItem;
+  | CandidateResolutionChatItem
+  | BranchJoinChatItem;
 
 /**
  * Represents an unloaded history gap (`(...)`) between two non-contiguous timeline segments

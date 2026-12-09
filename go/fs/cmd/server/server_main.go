@@ -22,6 +22,7 @@ import (
 
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/docker"
@@ -37,6 +38,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+	"github.com/tinywideclouds.com/webcache/pkg/wikicontent"
 )
 
 func main() {
@@ -340,6 +342,21 @@ func run(
 		config.ScaffoldDefaults(logger, configsDir)
 	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
+
+	wikiCacheDir := filepath.Join(baseRoot, ".webcache", "wiki")
+	wikiSvc, wikiErr := wikicontent.NewService(wikicontent.Config{
+		CacheDir:  wikiCacheDir,
+		UserAgent: "ThinkSpace/0.1 (https://tinywideclouds.com; dev@tinywideclouds.com)",
+	})
+	if wikiErr != nil {
+		logger.Warn("Failed initializing Wikipedia content cache; falling back to URLContext", "error", wikiErr)
+	} else {
+		const defaultWikiMaxTokens = 25000
+		serviceManager.AddVirtualProvider(
+			workbench.NewWebCacheAdapter(wikiSvc, defaultWikiMaxTokens, cognition.EstimateTextTokens),
+		)
+		logger.Info("📚 Registered virtual workbench provider", "scheme", wikiSvc.Scheme(), "cache_dir", wikiCacheDir)
+	}
 
 	if useSkeleton {
 		cmdconfig.ApplyDevSkeleton(logger, serviceManager)

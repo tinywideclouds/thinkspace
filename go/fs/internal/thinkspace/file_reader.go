@@ -11,17 +11,31 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// WorkbenchReader implements workbench.FileReader over a WorkspaceFS, supporting both shared
-// project paths (e.g. "src/main.go") and chat-jailed paths ("chats/<chatID>/...").
+// WorkbenchReader implements workbench.FileReader over a WorkspaceFS, supporting shared
+// project paths (e.g. "src/main.go"), chat-jailed paths ("chats/<chatID>/..."), and
+// scheme-addressed virtual workbench URIs (e.g. "wiki://en/...").
 type WorkbenchReader struct {
-	fs     workbench.WorkspaceFS
-	chatID string
+	fs              workbench.WorkspaceFS
+	chatID          string
+	virtualRegistry *workbench.VirtualRegistry
 }
 
 func NewWorkbenchReader(fs workbench.WorkspaceFS, chatID string) *WorkbenchReader {
 	return &WorkbenchReader{
 		fs:     fs,
 		chatID: chatID,
+	}
+}
+
+func NewWorkbenchReaderWithVirtual(
+	fs workbench.WorkspaceFS,
+	chatID string,
+	virtualRegistry *workbench.VirtualRegistry,
+) *WorkbenchReader {
+	return &WorkbenchReader{
+		fs:              fs,
+		chatID:          chatID,
+		virtualRegistry: virtualRegistry,
 	}
 }
 
@@ -39,6 +53,15 @@ func isMissingFileError(err error) bool {
 func (r *WorkbenchReader) ReadFile(ctx context.Context, targetPath string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if r != nil && r.virtualRegistry != nil && workbench.IsSchemeURI(targetPath) {
+		if provider, vURI, ok := r.virtualRegistry.Match("", targetPath); ok {
+			item, err := provider.Read(ctx, vURI, workbench.VirtualReadOptions{})
+			if err != nil {
+				return nil, err
+			}
+			return []byte(item.Content), nil
+		}
 	}
 	if r == nil || r.fs == nil {
 		return nil, fmt.Errorf("WorkbenchReader is unconfigured (nil workspace filesystem)")

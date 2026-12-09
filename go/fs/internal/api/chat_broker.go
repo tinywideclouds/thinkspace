@@ -8,12 +8,13 @@ import (
 	"sync"
 	"time"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type activePhaseLease struct {
@@ -138,6 +139,16 @@ func (b *ChatBroker) Detach(cm *ConnectionManager) {
 	if b.activeConn == cm {
 		b.activeConn = nil
 	}
+}
+
+// HasActiveConn reports whether a live WebSocket ConnectionManager is currently attached.
+func (b *ChatBroker) HasActiveConn() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.activeConn != nil
 }
 
 // IsTurnActive reports whether a primary branch turn or gate is currently in flight on this broker.
@@ -332,17 +343,21 @@ func (b *ChatBroker) Emit(channel string, eventData []byte) {
 	}
 }
 
-func (b *ChatBroker) OnTextChunk(chunk thinkspace.NodeChunk) {
-	if cm := b.getActiveConn(); cm != nil {
-		cm.OnTextChunk(chunk)
+func (b *ChatBroker) StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string) {
+	if b == nil || text == "" {
+		return
 	}
-}
+	cm := b.getActiveConn()
+	if cm == nil {
+		return
+	}
 
-func (b *ChatBroker) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	if cm := b.getActiveConn(); cm != nil {
-		return cm.GetChunkChannel()
+	data, err := facade.MarshalChatStream(nodeID, text, facade.CoordinateFromAddress(address))
+	if err != nil {
+		b.logger.ErrorContext(b.ctx, "failed to marshal chat stream envelope", "error", err, "node_id", nodeID)
+		return
 	}
-	return nil
+	cm.SendBytes(data)
 }
 
 func (b *ChatBroker) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
@@ -354,13 +369,7 @@ func (b *ChatBroker) StreamGraphEvent(address *thinkgraph.ChatAddress, node thin
 		return
 	}
 
-	coordinate := facade.ProjectionCoordinate{
-		SpaceID:      address.ProjectID,
-		ChatID:       address.ChatID,
-		ProjectionID: address.SubGraph.Name,
-	}
-
-	data, err := facade.MarshalStreamedGraphEvent(node, coordinate)
+	data, err := facade.MarshalStreamedGraphEvent(node, facade.CoordinateFromAddress(address))
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed to marshal streamed graph event envelope", "error", err, "node_id", node.ID)
 		return

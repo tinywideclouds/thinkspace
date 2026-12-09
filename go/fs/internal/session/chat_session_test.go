@@ -130,7 +130,7 @@ type csTestUI struct {
 	reviewApproved bool
 }
 
-func (ui *csTestUI) OnTextChunk(chunk thinkspace.NodeChunk)                                 {}
+func (ui *csTestUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, _ string)       {}
 func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
 func (ui *csTestUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
 	return gate.ContextApprovalDecision{Approved: ui.reviewApproved}
@@ -146,7 +146,6 @@ func (ui *csTestUI) ReviewCandidateRoster(prompt string, options []gate.Candidat
 func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
 	return true
 }
-func (ui *csTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
 type csTestEmitter struct{}
 

@@ -46,6 +46,7 @@ type ServiceManager struct {
 	configScaffolder   ConfigScaffolder
 	repoCloner         workbench.RepoCloner
 	graphRepo          thinkgraph.GraphRepository
+	virtualRegistry    *workbench.VirtualRegistry
 	services           map[string]*serviceEntry
 	mu                 sync.RWMutex
 }
@@ -57,11 +58,12 @@ func NewServiceManager(
 	graphRepo thinkgraph.GraphRepository,
 ) *ServiceManager {
 	return &ServiceManager{
-		logger:        logger,
-		baseRoot:      baseRoot,
-		engineFactory: factory,
-		graphRepo:     graphRepo,
-		services:      make(map[string]*serviceEntry),
+		logger:          logger,
+		baseRoot:        baseRoot,
+		engineFactory:   factory,
+		graphRepo:       graphRepo,
+		virtualRegistry: workbench.NewVirtualRegistry(),
+		services:        make(map[string]*serviceEntry),
 	}
 }
 
@@ -75,6 +77,28 @@ func NewServiceManagerWithArchiver(
 	sm := NewServiceManager(logger, baseRoot, engineFactory, graphRepo)
 	sm.archiverFactory = archiverFactory
 	return sm
+}
+
+func (sm *ServiceManager) AddVirtualProvider(provider workbench.VirtualProvider) {
+	if sm == nil || provider == nil {
+		return
+	}
+	sm.mu.Lock()
+	if sm.virtualRegistry == nil {
+		sm.virtualRegistry = workbench.NewVirtualRegistry()
+	}
+	reg := sm.virtualRegistry
+	sm.mu.Unlock()
+	reg.Add(provider)
+}
+
+func (sm *ServiceManager) VirtualRegistry() *workbench.VirtualRegistry {
+	if sm == nil {
+		return nil
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.virtualRegistry
 }
 
 func (sm *ServiceManager) SetInspectorFactory(factory InspectorFactory) {
@@ -208,6 +232,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	workspaceFSFactory := sm.workspaceFSFactory
 	archiverFactory := sm.archiverFactory
 	configScaffolder := sm.configScaffolder
+	virtualRegistry := sm.virtualRegistry
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
 	entry = &serviceEntry{ready: make(chan struct{})}
 	sm.services[spaceID] = entry
@@ -258,6 +283,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	if wsFS != nil {
 		svc.SetWorkspaceFS(wsFS)
 	}
+	svc.SetVirtualRegistry(virtualRegistry)
 	svc.SetLedgerArchiver(archiver)
 	svc.SetConfigScaffolder(configScaffolder)
 	if stateErr == nil && state.DefaultBranch != "" {

@@ -21,7 +21,7 @@ describe('LlmFacade (WSEvent Router)', () => {
       expect(LlmFacade.toDomain(create(WSEventSchema))).toBeNull();
     });
 
-    it('should route chatStream, availableSpaces, and telemetryEvent payloads', () => {
+    it('should route chatStream (with and without ProjectionCoordinate), asideStarted, asideRejoined, availableSpaces, and telemetryEvent payloads', () => {
       expect(
         LlmFacade.toDomain(
           create(WSEventSchema, {
@@ -29,6 +29,101 @@ describe('LlmFacade (WSEvent Router)', () => {
           })
         )
       ).toEqual({ type: 'chat_stream', nodeId: 'n-1', text: 'chunk' });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'chatStream',
+              value: {
+                nodeId: 'n-2',
+                text: 'aside chunk',
+                coordinate: {
+                  spaceId: 'golang',
+                  chatId: 'chat-1',
+                  projectionId: 'aside-0195',
+                },
+              },
+            },
+          })
+        )
+      ).toEqual({
+        type: 'chat_stream',
+        nodeId: 'n-2',
+        text: 'aside chunk',
+        coordinate: {
+          spaceId: 'golang',
+          chatId: 'chat-1',
+          projectionId: 'aside-0195',
+        },
+      });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'asideStarted',
+              value: {
+                spaceId: 'golang',
+                chatId: 'chat-1',
+                asideBranch: 'aside-0195',
+                forkPoint: 'ev-1',
+              },
+            },
+          })
+        )
+      ).toEqual({
+        type: 'aside_started',
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        asideBranch: 'aside-0195',
+        forkPoint: 'ev-1',
+      });
+
+      expect(
+        LlmFacade.toDomain(
+          create(WSEventSchema, {
+            payload: {
+              case: 'asideRejoined',
+              value: {
+                spaceId: 'golang',
+                chatId: 'chat-1',
+                asideBranch: 'aside-0195',
+                parentBranch: 'main',
+                joinNodeId: 'join-1',
+                mode: 'aside_digest',
+                digests: [
+                  {
+                    id: 'd-1',
+                    title: 'Aside Takeaways',
+                    summary: 'Key notes',
+                    tags: ['aside'],
+                    summarizedEvents: ['a-1'],
+                  },
+                ],
+              },
+            },
+          })
+        )
+      ).toEqual({
+        type: 'aside_rejoined',
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        asideBranch: 'aside-0195',
+        parentBranch: 'main',
+        joinNodeId: 'join-1',
+        mode: 'aside_digest',
+        digests: [
+          {
+            id: 'd-1',
+            title: 'Aside Takeaways',
+            summary: 'Key notes',
+            isSticky: false,
+            tags: ['aside'],
+            summarizedEvents: ['a-1'],
+          },
+        ],
+      });
 
       const spacesEvent = LlmFacade.toDomain(
         create(WSEventSchema, {
@@ -222,7 +317,7 @@ describe('LlmFacade (WSEvent Router)', () => {
   });
 
   describe('outbound builders', () => {
-    it('should delegate outbound WSEvent construction to slice mappers including fallback, retry, and cancel', () => {
+    it('should delegate outbound WSEvent construction to slice mappers including fallback, retry, cancel, and aside commands', () => {
       const submitEvent = LlmFacade.createSubmitPrompt('Hi', 'golang', 'c1', {
         flowOverride: EscalationFlow.GUIDED_EPIC,
         roleOverride: 'manager',
@@ -231,6 +326,43 @@ describe('LlmFacade (WSEvent Router)', () => {
       if (submitEvent.payload.case === 'submitPrompt') {
         expect(submitEvent.payload.value.flowOverride).toBe(ProtoEscalationFlow.GUIDED_EPIC);
       }
+
+      const startAsideEvent = LlmFacade.createStartAside('golang', 'c1', {
+        forkPoint: 'ev-1',
+        initialPrompt: 'Quick question',
+      });
+      expect(startAsideEvent.payload.case).toBe('startAside');
+      if (startAsideEvent.payload.case === 'startAside') {
+        expect(startAsideEvent.payload.value.forkPoint).toBe('ev-1');
+        expect(startAsideEvent.payload.value.initialPrompt).toBe('Quick question');
+      }
+
+      const asidePromptEvent = LlmFacade.createSubmitAsidePrompt(
+        'golang',
+        'c1',
+        'aside-0195',
+        'Follow-up',
+        { additionalContext: 'Extra' }
+      );
+      expect(asidePromptEvent.payload.case).toBe('submitAsidePrompt');
+      if (asidePromptEvent.payload.case === 'submitAsidePrompt') {
+        expect(asidePromptEvent.payload.value.asideBranch).toBe('aside-0195');
+        expect(asidePromptEvent.payload.value.text).toBe('Follow-up');
+      }
+
+      const rejoinAsideEvent = LlmFacade.createRejoinAside(
+        'golang',
+        'c1',
+        'aside-0195',
+        'main_digest'
+      );
+      expect(rejoinAsideEvent.payload.case).toBe('rejoinAside');
+      if (rejoinAsideEvent.payload.case === 'rejoinAside') {
+        expect(rejoinAsideEvent.payload.value.mode).toBe('main_digest');
+      }
+
+      const cancelAsideEvent = LlmFacade.createCancelAsideTurn('golang', 'c1', 'aside-0195');
+      expect(cancelAsideEvent.payload.case).toBe('cancelAsideTurn');
 
       const strategyEvent = LlmFacade.createSelectStrategy(
         DelegationStrategy.CHALLENGE,

@@ -142,7 +142,7 @@ type mockUI struct {
 	observedFlowAddr *thinkgraph.ChatAddress
 }
 
-func (ui *mockUI) OnTextChunk(chunk thinkspace.NodeChunk) {}
+func (ui *mockUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, _ string) {}
 func (ui *mockUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
 	if address != nil && thinkgraph.IsFlowSubGraph(address.Name) {
 		ui.mu.Lock()
@@ -166,7 +166,6 @@ func (ui *mockUI) ReviewCandidateRoster(prompt string, options []gate.CandidateR
 	}
 }
 func (ui *mockUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *mockUI) GetChunkChannel() chan<- thinkspace.NodeChunk                     { return nil }
 
 type mockFlow struct{ step int }
 

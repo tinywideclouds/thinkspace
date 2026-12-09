@@ -1,11 +1,13 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  DigestMeta as ProtoDigestMeta,
   EpicGraphPlan as ProtoEpicGraphPlan,
   EpicGraphPlanSchema,
   FileChangeSummary as ProtoFileChangeSummary,
   FlowStatus,
   GraphEvent as ProtoGraphEvent,
   MessageType,
+  ProjectionCoordinate as ProtoProjectionCoordinate,
   SyncHistory,
   SyncSubGraph,
   WorkPackageSchema,
@@ -15,6 +17,7 @@ import {
 import { summarizeTraceOrInstruction } from '../trace';
 import {
   AttentionFocus,
+  BranchJoinMode,
   DigestMeta,
   EpicGraphPlan,
   FanInMode,
@@ -23,6 +26,50 @@ import {
   ProjectionCoordinate,
   WorkPackage,
 } from './graph.models';
+
+export function mapProjectionCoordinateFromProto(
+  proto: ProtoProjectionCoordinate | undefined
+): ProjectionCoordinate | undefined {
+  if (!proto) {
+    return undefined;
+  }
+  const spaceId = (proto.spaceId || '').trim();
+  const chatId = (proto.chatId || '').trim();
+  const projectionId = (proto.projectionId || '').trim();
+  if (!spaceId && !chatId && !projectionId) {
+    return undefined;
+  }
+  return {
+    spaceId,
+    chatId,
+    projectionId: projectionId || 'main',
+  };
+}
+
+export function normalizeBranchJoinMode(raw: string | undefined): BranchJoinMode {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'aside_digest':
+      return 'aside_digest';
+    case 'main_digest':
+      return 'main_digest';
+    default:
+      return 'splice';
+  }
+}
+
+export function mapDigestMetaFromProto(digest: ProtoDigestMeta): DigestMeta {
+  const mapped: DigestMeta = {
+    id: digest.id || '',
+    summary: digest.summary || '',
+    isSticky: Boolean(digest.isSticky),
+    tags: digest.tags ? [...digest.tags] : [],
+    summarizedEvents: digest.summarizedEvents ? [...digest.summarizedEvents] : [],
+  };
+  if (digest.title) {
+    mapped.title = digest.title;
+  }
+  return mapped;
+}
 
 export function mapFileChangeSummaries(
   files: ProtoFileChangeSummary[] | undefined
@@ -311,6 +358,22 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
         epicPlan: mapEpicPlanFromProto(protoEvent.payload.value.epicPlan),
       };
 
+    case 'branchJoin': {
+      const bj = protoEvent.payload.value;
+      const mode = normalizeBranchJoinMode(bj.mode);
+      return {
+        ...base,
+        type: 'branch_join',
+        content: bj.summary || `Aside rejoined (${mode})`,
+        joinedBranch: bj.joinedBranch || '',
+        forkPoint: bj.forkPoint || '',
+        tipNodeId: bj.tipNodeId || '',
+        mode,
+        ...(bj.digestId ? { digestId: bj.digestId } : {}),
+        compactedNodeIds: bj.compactedNodeIds ? [...bj.compactedNodeIds] : [],
+      };
+    }
+
     default:
       console.warn(`[LlmFacade] Unknown GraphEvent payload: ${protoEvent.payload}`);
       return null;
@@ -333,17 +396,7 @@ export function mapSyncHistory(payload: SyncHistory): {
     recentEvents: validEvents,
     digests: Object.entries(payload.digests).reduce(
       (accumulator, [key, digest]) => {
-        const mappedDigest: DigestMeta = {
-          id: digest.id,
-          summary: digest.summary,
-          isSticky: digest.isSticky,
-          tags: digest.tags ? [...digest.tags] : [],
-          summarizedEvents: digest.summarizedEvents ? [...digest.summarizedEvents] : [],
-        };
-        if (digest.title) {
-          mappedDigest.title = digest.title;
-        }
-        accumulator[key] = mappedDigest;
+        accumulator[key] = mapDigestMetaFromProto(digest);
         return accumulator;
       },
       {} as Record<string, DigestMeta>

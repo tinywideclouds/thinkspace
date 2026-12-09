@@ -25,4 +25,6 @@ files:
   - libs/llm/state/chat/src/lib/graph.store.ts
   - libs/llm/state/chat/src/lib/workbench.service.spec.ts
   - libs/llm/state/chat/src/lib/workbench.service.ts
+  - libs/llm/state/chat/src/lib/aside.store.spec.ts
+  - libs/llm/state/chat/src/lib/aside.store.ts
 last_context: llm_state_20.md

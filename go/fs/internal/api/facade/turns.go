@@ -3,11 +3,12 @@ package facade
 import (
 	"strings"
 
+	"uuid"
+
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func MapEscalationFlowToProto(flow flows.EscalationFlow) pb.EscalationFlow {
@@ -40,12 +41,21 @@ func MapEscalationFlowFromProto(protoFlow pb.EscalationFlow) flows.EscalationFlo
 	}
 }
 
-func MarshalChatStream(chunk thinkspace.NodeChunk) ([]byte, error) {
+func MarshalChatStream(nodeID uuid.UUID, text string, coordinate ProjectionCoordinate) ([]byte, error) {
+	var pbCoord *pb.ProjectionCoordinate
+	if coordinate.SpaceID != "" || coordinate.ChatID != "" || coordinate.ProjectionID != "" {
+		pbCoord = &pb.ProjectionCoordinate{
+			SpaceId:      coordinate.SpaceID,
+			ChatId:       coordinate.ChatID,
+			ProjectionId: coordinate.ProjectionID,
+		}
+	}
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_ChatStream{
 			ChatStream: &pb.ChatStream{
-				NodeId: chunk.NodeID.String(),
-				Text:   chunk.Text,
+				NodeId:     nodeID.String(),
+				Text:       text,
+				Coordinate: pbCoord,
 			},
 		},
 	}

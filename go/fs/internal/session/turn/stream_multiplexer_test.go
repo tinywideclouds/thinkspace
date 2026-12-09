@@ -7,35 +7,39 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-type stubMuxSink struct {
-	chunks []thinkspace.NodeChunk
-	nodes  []thinkgraph.Node
-	ch     chan thinkspace.NodeChunk
+type recordedTextChunk struct {
+	address *thinkgraph.ChatAddress
+	nodeID  uuid.UUID
+	text    string
 }
 
-func (s *stubMuxSink) OnTextChunk(chunk thinkspace.NodeChunk) {
-	s.chunks = append(s.chunks, chunk)
+type stubMuxSink struct {
+	chunks []recordedTextChunk
+	nodes  []thinkgraph.Node
+}
+
+func (s *stubMuxSink) StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string) {
+	s.chunks = append(s.chunks, recordedTextChunk{address: address, nodeID: nodeID, text: text})
 }
 
 func (s *stubMuxSink) StreamGraphEvent(_ *thinkgraph.ChatAddress, node thinkgraph.Node) {
 	s.nodes = append(s.nodes, node)
 }
 
-func (s *stubMuxSink) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	return s.ch
-}
-
 func TestStreamMultiplexer_BuffersAndConditionallyStreams(t *testing.T) {
-	ch := make(chan thinkspace.NodeChunk, 1)
-	sink := &stubMuxSink{ch: ch}
+	sink := &stubMuxSink{}
 	nodeID := uuid.NewV7()
+	addr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-1",
+		SubGraph:  thinkgraph.SubGraph{Name: "aside-1"},
+	}
 
 	silentMux := turn.NewStreamMultiplexer(sink, false)
-	silentMux.OnTextChunk(thinkspace.NodeChunk{NodeID: nodeID, Text: "patch-json"})
-	silentMux.StreamGraphEvent(&thinkgraph.ChatAddress{}, thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "node")})
+	silentMux.StreamTextChunk(addr, nodeID, "patch-json")
+	silentMux.StreamGraphEvent(addr, thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "node")})
 
 	if silentMux.Text() != "patch-json" || silentMux.Len() != 10 {
 		t.Errorf("expected buffer 'patch-json', got %q", silentMux.Text())
@@ -46,13 +50,10 @@ func TestStreamMultiplexer_BuffersAndConditionallyStreams(t *testing.T) {
 	if len(sink.nodes) != 1 {
 		t.Errorf("expected graph event to still forward, got %d", len(sink.nodes))
 	}
-	if silentMux.GetChunkChannel() != ch {
-		t.Errorf("expected GetChunkChannel to delegate to underlying sink")
-	}
 
 	liveMux := turn.NewStreamMultiplexer(sink, true)
-	liveMux.OnTextChunk(thinkspace.NodeChunk{NodeID: nodeID, Text: "visible"})
-	if len(sink.chunks) != 1 || sink.chunks[0].Text != "visible" {
-		t.Errorf("expected live multiplexer to forward text chunk, got %+v", sink.chunks)
+	liveMux.StreamTextChunk(addr, nodeID, "visible")
+	if len(sink.chunks) != 1 || sink.chunks[0].text != "visible" || sink.chunks[0].address != addr || sink.chunks[0].nodeID != nodeID {
+		t.Errorf("expected live multiplexer to forward addressed text chunk, got %+v", sink.chunks)
 	}
 }

@@ -15,6 +15,22 @@ type ProjectionCoordinate struct {
 	ProjectionID string
 }
 
+// CoordinateFromAddress maps a domain ChatAddress into its 3-tier transport ProjectionCoordinate.
+func CoordinateFromAddress(address *thinkgraph.ChatAddress) ProjectionCoordinate {
+	if address == nil {
+		return ProjectionCoordinate{}
+	}
+	proj := address.SubGraph.Name
+	if proj == "" {
+		proj = thinkgraph.MainSubGraphName
+	}
+	return ProjectionCoordinate{
+		SpaceID:      address.ProjectID,
+		ChatID:       address.ChatID,
+		ProjectionID: proj,
+	}
+}
+
 type SpaceState struct {
 	ID           string
 	Name         string

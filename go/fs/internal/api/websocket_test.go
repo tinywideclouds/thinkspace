@@ -13,12 +13,12 @@ import (
 
 	"uuid"
 
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
@@ -28,7 +28,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 	var ui *api.TurnUI
 	var connectionManager *api.ConnectionManager
 	uiReady := make(chan struct{})
-	chunkChan := make(chan thinkspace.NodeChunk, 10)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -36,7 +35,7 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 			t.Fatalf("failed to accept ws: %v", err)
 		}
 
-		connectionManager = api.NewConnectionManager(r.Context(), conn, chunkChan, nil)
+		connectionManager = api.NewConnectionManager(r.Context(), conn, nil)
 		ui = api.NewTurnUI(connectionManager)
 		close(uiReady)
 
@@ -60,21 +59,35 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 
 	<-uiReady
 
+	address := &thinkgraph.ChatAddress{
+		ProjectID: "space-1",
+		ChatID:    "chat-1",
+		SubGraph: thinkgraph.SubGraph{
+			Name: "main",
+		},
+	}
+
 	nodeID := uuid.NewV7()
 	go func() {
-		ui.OnTextChunk(thinkspace.NodeChunk{NodeID: nodeID, Text: "hello world"})
+		ui.StreamTextChunk(address, nodeID, "hello world")
 	}()
 
-	select {
-	case chunk := <-chunkChan:
-		if chunk.Text != "hello world" {
-			t.Errorf("expected text 'hello world', got '%s'", chunk.Text)
-		}
-		if chunk.NodeID != nodeID {
-			t.Errorf("expected nodeId %s, got '%s'", nodeID.String(), chunk.NodeID.String())
-		}
-	case <-time.After(1 * time.Second):
-		t.Fatal("timed out waiting for chunkChan push")
+	_, chunkData, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("failed to read chat stream frame: %v", err)
+	}
+	var pbChunkEv pb.WSEvent
+	if err := strictProtoUnmarshaler.Unmarshal(chunkData, &pbChunkEv); err != nil {
+		t.Fatalf("strict protojson decode of ChatStream failed: %v", err)
+	}
+	cs := pbChunkEv.GetChatStream()
+	if cs == nil ||
+		cs.NodeId != nodeID.String() ||
+		cs.Text != "hello world" ||
+		cs.GetCoordinate().GetSpaceId() != "space-1" ||
+		cs.GetCoordinate().GetChatId() != "chat-1" ||
+		cs.GetCoordinate().GetProjectionId() != "main" {
+		t.Errorf("unexpected ChatStream envelope: %+v", cs)
 	}
 
 	graphNodeID := uuid.NewV7()
@@ -83,14 +96,6 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 			ID:      graphNodeID,
 			Type:    thinkgraph.EventModel,
 			Content: "Durable node test",
-		},
-	}
-
-	address := &thinkgraph.ChatAddress{
-		ProjectID: "space-1",
-		ChatID:    "chat-1",
-		SubGraph: thinkgraph.SubGraph{
-			Name: "main",
 		},
 	}
 
@@ -256,7 +261,7 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 
 func TestConnectionManager_UnblocksImmediatelyOnContextCancel(t *testing.T) {
 	connCtx, cancel := context.WithCancel(context.Background())
-	cm := api.NewConnectionManager(connCtx, nil, nil, nil)
+	cm := api.NewConnectionManager(connCtx, nil, nil)
 
 	done := make(chan struct{})
 	go func() {

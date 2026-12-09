@@ -513,7 +513,7 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				milestoneEv.Edges = map[string]string{"parent_id": parentID.String()}
 			}
 			if s.sink != nil {
-				s.sink.OnTextChunk(thinkspace.NodeChunk{NodeID: milestoneEv.ID, Text: summaryText})
+				s.sink.StreamTextChunk(execCtx.ParentAddress, milestoneEv.ID, summaryText)
 			}
 			if err := s.broadcaster.AppendAndStream(ctx, execCtx.ParentAddress, milestoneEv, s.sink); err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("appending wave_reviewer milestone summary to main timeline: %w", err)

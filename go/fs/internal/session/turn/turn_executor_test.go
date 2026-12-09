@@ -136,13 +136,19 @@ func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cogniti
 	return nil
 }
 
-type teTestUI struct {
-	streamedNodes []thinkgraph.Node
-	chunks        []thinkspace.NodeChunk
+type teCapturedChunk struct {
+	address *thinkgraph.ChatAddress
+	nodeID  uuid.UUID
+	text    string
 }
 
-func (ui *teTestUI) OnTextChunk(chunk thinkspace.NodeChunk) {
-	ui.chunks = append(ui.chunks, chunk)
+type teTestUI struct {
+	streamedNodes []thinkgraph.Node
+	chunks        []teCapturedChunk
+}
+
+func (ui *teTestUI) StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string) {
+	ui.chunks = append(ui.chunks, teCapturedChunk{address: address, nodeID: nodeID, text: text})
 }
 func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
 	ui.streamedNodes = append(ui.streamedNodes, node)
@@ -161,7 +167,6 @@ func (ui *teTestUI) ReviewCandidateRoster(prompt string, options []gate.Candidat
 func (ui *teTestUI) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
 	return gate.ContextApprovalDecision{Approved: true}
 }
-func (ui *teTestUI) GetChunkChannel() chan<- thinkspace.NodeChunk { return nil }
 
 type teInteractiveFallbackUI struct {
 	teTestUI
@@ -180,10 +185,12 @@ func (ui *teInteractiveFallbackUI) ResolveModelFallback(req gate.ModelFallbackRe
 }
 
 type teTestEmitter struct {
-	events []telemetry.Event
+	channels []string
+	events   []telemetry.Event
 }
 
 func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {
+	emitter.channels = append(emitter.channels, channel)
 	emitter.events = append(emitter.events, event)
 }
 
@@ -465,8 +472,8 @@ func TestTurnExecutor_StreamsThoughtsToTelemetryWithoutPersistingToResponse(t *t
 		t.Errorf("expected thought telemetry event in emitter, got %+v", emitter.events)
 	}
 
-	if len(ui.chunks) != 1 || ui.chunks[0].Text != "Clean response." {
-		t.Errorf("expected only answer text streamed to UI chunks, got %+v", ui.chunks)
+	if len(ui.chunks) != 1 || ui.chunks[0].text != "Clean response." || ui.chunks[0].address != address {
+		t.Errorf("expected only addressed answer text streamed to UI chunks, got %+v", ui.chunks)
 	}
 
 	timeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
@@ -487,8 +494,8 @@ func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(
 		ChatID:    "test-thread",
 		ProjectID: "golang",
 		SubGraph: thinkgraph.SubGraph{
-			Name:    "main",
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+			Name:    "aside-0195",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixAside),
 		},
 	}
 
@@ -499,8 +506,9 @@ func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(
 
 	registry := tools.NewRegistry()
 	ui := &teTestUI{}
+	emitter := &teTestEmitter{}
 
-	signal, err := executor.Execute(ctx, address, responseID, parentID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, &teTestEmitter{})
+	signal, err := executor.Execute(ctx, address, responseID, parentID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -509,8 +517,18 @@ func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(
 		t.Errorf("Expected SignalTerminal for standard response, got %T", signal)
 	}
 
-	if len(ui.chunks) != 2 || ui.chunks[0].Text != "Hello " || ui.chunks[1].Text != "world" {
+	if len(ui.chunks) != 2 || ui.chunks[0].text != "Hello " || ui.chunks[1].text != "world" {
 		t.Fatalf("Expected 2 live text chunks ('Hello ', 'world'), got %+v", ui.chunks)
+	}
+	for i, ch := range ui.chunks {
+		if ch.address != address || ch.nodeID != responseID {
+			t.Errorf("chunk[%d] did not preserve ChatAddress and responseID: %+v", i, ch)
+		}
+	}
+	for _, chName := range emitter.channels {
+		if chName != "aside" {
+			t.Errorf("expected aside subgraph telemetry to route on 'aside' channel, got %q", chName)
+		}
 	}
 
 	if len(ui.streamedNodes) != 1 {

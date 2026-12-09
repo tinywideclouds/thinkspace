@@ -3,9 +3,10 @@ package turn
 import (
 	"strings"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 // StreamMultiplexer buffers generated text for internal subgraph turns while forwarding
@@ -31,10 +32,10 @@ func (m *StreamMultiplexer) Len() int {
 	return m.buffer.Len()
 }
 
-func (m *StreamMultiplexer) OnTextChunk(chunk thinkspace.NodeChunk) {
-	m.buffer.WriteString(chunk.Text)
+func (m *StreamMultiplexer) StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string) {
+	m.buffer.WriteString(text)
 	if m.streamTextChunks && m.sink != nil {
-		m.sink.OnTextChunk(chunk)
+		m.sink.StreamTextChunk(address, nodeID, text)
 	}
 }
 
@@ -42,11 +43,4 @@ func (m *StreamMultiplexer) StreamGraphEvent(address *thinkgraph.ChatAddress, no
 	if m.sink != nil {
 		m.sink.StreamGraphEvent(address, node)
 	}
-}
-
-func (m *StreamMultiplexer) GetChunkChannel() chan<- thinkspace.NodeChunk {
-	if m.sink != nil {
-		return m.sink.GetChunkChannel()
-	}
-	return nil
 }
