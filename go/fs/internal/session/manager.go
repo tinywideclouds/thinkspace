@@ -94,6 +94,30 @@ func (m *Manager) RunTurnWithOptions(ctx context.Context, spaceID, chatID, promp
 	return s.RunTurnWithOptions(ctx, prompt, opts, sink, gatekeeper, emitter)
 }
 
+func (m *Manager) StartAsideBranch(ctx context.Context, spaceID, chatID string, explicitForkPoint uuid.UUID, sink gate.EventSink) (*thinkgraph.ChatAddress, uuid.UUID, error) {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return nil, uuid.Nil(), err
+	}
+	return s.StartAsideBranch(ctx, explicitForkPoint, sink)
+}
+
+func (m *Manager) RunAsideTurn(ctx context.Context, spaceID, chatID, asideBranch, prompt string, opts TurnOptions, sink gate.EventSink, emitter telemetry.Emitter) error {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return err
+	}
+	return s.RunAsideTurn(ctx, asideBranch, prompt, opts, sink, emitter)
+}
+
+func (m *Manager) RejoinAsideBranch(ctx context.Context, spaceID, chatID, asideBranch string, mode thinkgraph.BranchJoinMode, sink gate.EventSink) (AsideRejoinResult, error) {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return AsideRejoinResult{}, err
+	}
+	return s.RejoinAsideBranch(ctx, asideBranch, mode, sink)
+}
+
 func (m *Manager) RetryTurn(ctx context.Context, spaceID, chatID string, catalystID uuid.UUID, opts TurnOptions, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	s, err := m.GetSession(ctx, spaceID, chatID)
 	if err != nil {

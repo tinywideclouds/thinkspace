@@ -1,7 +1,9 @@
 package thinkgraph_test
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"uuid"
@@ -10,7 +12,12 @@ import (
 )
 
 func TestGraphID_ParseAndJSONRoundTrip(t *testing.T) {
-	for _, prefix := range []thinkgraph.GraphPrefix{thinkgraph.PrefixFlow, thinkgraph.PrefixEpic} {
+	for _, prefix := range []thinkgraph.GraphPrefix{
+		thinkgraph.PrefixChat,
+		thinkgraph.PrefixAside,
+		thinkgraph.PrefixFlow,
+		thinkgraph.PrefixEpic,
+	} {
 		id := thinkgraph.NewGraphID(prefix)
 		if id.IsZero() {
 			t.Fatalf("expected non-zero GraphID for prefix %q", prefix)
@@ -32,16 +39,52 @@ func TestGraphID_ParseAndJSONRoundTrip(t *testing.T) {
 
 	rawID := uuid.NewV7()
 	epicName := thinkgraph.EpicSubGraphName(rawID)
-	if !thinkgraph.IsEpicSubGraph(epicName) || thinkgraph.IsFlowSubGraph(epicName) {
+	if !thinkgraph.IsEpicSubGraph(epicName) || thinkgraph.IsFlowSubGraph(epicName) || thinkgraph.IsAsideSubGraph(epicName) {
 		t.Errorf("unexpected subgraph classification for %q", epicName)
 	}
 	if thinkgraph.ResolveLogDirName(epicName+"/wp-1") != epicName {
 		t.Errorf("expected ResolveLogDirName to normalize epic child path to %q", epicName)
 	}
 
+	asideName := thinkgraph.AsideSubGraphName(rawID)
+	if !thinkgraph.IsAsideSubGraph(asideName) || thinkgraph.IsFlowSubGraph(asideName) || thinkgraph.IsEpicSubGraph(asideName) {
+		t.Errorf("unexpected subgraph classification for aside %q", asideName)
+	}
+	if !thinkgraph.BranchJoinSplice.SplicesJoinedBranch() ||
+		!thinkgraph.BranchJoinMainDigest.SplicesJoinedBranch() ||
+		thinkgraph.BranchJoinAsideDigest.SplicesJoinedBranch() {
+		t.Errorf("unexpected BranchJoinMode.SplicesJoinedBranch matrix")
+	}
+
 	for _, invalid := range []string{"", "no-colon", ":018e6b00-0000-7000-8000-000000000000", "f:not-a-uuid"} {
 		if _, parseErr := thinkgraph.ParseGraphID(invalid); parseErr == nil {
 			t.Errorf("expected ParseGraphID(%q) to fail, got nil", invalid)
+		}
+	}
+}
+
+func TestContextProjecter_ExcludesBranchAnchorAndBranchJoinTopologyNodes(t *testing.T) {
+	projecter := thinkgraph.NewContextProjecter()
+	catalyst := thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Final question")}
+	traj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
+		Manifest: thinkgraph.NewChatManifest(),
+		RecentEvents: []thinkgraph.Node{
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Initial prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchAnchor, "Branched from main")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Side answer")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchJoin, "Rejoined aside-123")},
+		},
+		Catalyst: &catalyst,
+	})
+	if err != nil {
+		t.Fatalf("ContextProjecter.Build failed: %v", err)
+	}
+	if len(traj.WorkingMemory) != 2 {
+		t.Fatalf("expected 2 clean [user, model] working memory turns without topology markers, got %+v", traj.WorkingMemory)
+	}
+	for _, wm := range traj.WorkingMemory {
+		if strings.Contains(wm.Content, "Branched from main") || strings.Contains(wm.Content, "Rejoined aside-123") {
+			t.Errorf("topology marker leaked into WorkingMemory: %+v", wm)
 		}
 	}
 }

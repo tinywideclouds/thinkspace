@@ -98,6 +98,72 @@ func (server *Server) getOrCreateBroker(spaceID, chatID string) *ChatBroker {
 	return broker
 }
 
+func (server *Server) emitAsideError(broker *ChatBroker, message string) {
+	if broker == nil {
+		return
+	}
+	emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("aside", data) }}
+	emitter.Emit("aside", telemetry.Event{
+		ID:        uuid.NewV7(),
+		Type:      "error",
+		Timestamp: time.Now(),
+		Message:   message,
+	})
+}
+
+func (server *Server) launchAsideTurn(
+	broker *ChatBroker,
+	spaceID string,
+	chatID string,
+	asideBranch string,
+	text string,
+	opts session.TurnOptions,
+) {
+	asideCtx, started := broker.TryStartAsideTurnContext(asideBranch)
+	if !started {
+		server.logger.Warn("Ignored aside prompt submission while aside turn is already active",
+			"space_id", spaceID,
+			"chat_id", chatID,
+			"aside_branch", asideBranch,
+		)
+		return
+	}
+
+	emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("aside", data) }}
+
+	go func(aCtx context.Context, b *ChatBroker) {
+		defer b.FinishAsideTurn(asideBranch)
+		if err := server.turnManager.RunAsideTurn(aCtx, spaceID, chatID, asideBranch, text, opts, b, emitter); err != nil {
+			if errors.Is(err, context.Canceled) {
+				server.logger.Info("Aside turn cancelled by user",
+					"space_id", spaceID,
+					"chat_id", chatID,
+					"aside_branch", asideBranch,
+				)
+				emitter.Emit("aside", telemetry.Event{
+					ID:        uuid.NewV7(),
+					Type:      "turn_cancelled",
+					Timestamp: time.Now(),
+					Message:   "Aside turn cancelled by user.",
+				})
+			} else {
+				server.logger.Error("aside turn failed in execution",
+					"space_id", spaceID,
+					"chat_id", chatID,
+					"aside_branch", asideBranch,
+					"error", err,
+				)
+				emitter.Emit("aside", telemetry.Event{
+					ID:        uuid.NewV7(),
+					Type:      "error",
+					Timestamp: time.Now(),
+					Message:   fmt.Sprintf("Aside Error: %v", err),
+				})
+			}
+		}
+	}(asideCtx, broker)
+}
+
 func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *ChatBroker) {
 	if server == nil || broker == nil || server.turnManager == nil || server.manager == nil {
 		return
@@ -414,6 +480,136 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				server.logger.Info("Cancelled active turn on client request")
 			}
 
+		case "start_aside":
+			payload := inbound.StartAside
+			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
+				continue
+			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			var explicitFork uuid.UUID
+			if payload.ForkPoint != "" {
+				parsed, parseErr := uuid.Parse(payload.ForkPoint)
+				if parseErr != nil {
+					server.logger.Warn("Invalid fork_point UUID for start_aside", "fork_point", payload.ForkPoint, "error", parseErr)
+					server.emitAsideError(broker, fmt.Sprintf("Invalid fork_point UUID %q: %v", payload.ForkPoint, parseErr))
+					continue
+				}
+				explicitFork = parsed
+			}
+
+			asideAddr, forkPoint, err := server.turnManager.StartAsideBranch(connCtx, payload.SpaceID, payload.ChatID, explicitFork, broker)
+			if err != nil {
+				server.logger.Error("Failed starting aside branch", "space_id", payload.SpaceID, "chat_id", payload.ChatID, "error", err)
+				server.emitAsideError(broker, fmt.Sprintf("Failed to start aside: %v", err))
+				continue
+			}
+
+			startedBytes, marshalErr := facade.MarshalAsideStarted(payload.SpaceID, payload.ChatID, asideAddr.SubGraph.Name, forkPoint.String())
+			if marshalErr != nil {
+				server.logger.Error("Failed marshaling aside_started", "error", marshalErr)
+			} else {
+				broker.Emit("aside", startedBytes)
+			}
+
+			if strings.TrimSpace(payload.InitialPrompt) != "" || len(payload.ContextSources) > 0 {
+				server.launchAsideTurn(broker, payload.SpaceID, payload.ChatID, asideAddr.SubGraph.Name, payload.InitialPrompt, session.TurnOptions{
+					ContextSources: payload.ContextSources,
+				})
+			}
+
+		case "submit_aside_prompt":
+			payload := inbound.SubmitAsidePrompt
+			if payload == nil ||
+				payload.SpaceID == "" ||
+				payload.ChatID == "" ||
+				payload.AsideBranch == "" ||
+				(strings.TrimSpace(payload.Text) == "" && strings.TrimSpace(payload.AdditionalContext) == "" && len(payload.ContextSources) == 0) {
+				continue
+			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			server.launchAsideTurn(broker, payload.SpaceID, payload.ChatID, payload.AsideBranch, payload.Text, session.TurnOptions{
+				AdditionalContext: payload.AdditionalContext,
+				ContextSources:    payload.ContextSources,
+			})
+
+		case "rejoin_aside":
+			payload := inbound.RejoinAside
+			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.AsideBranch == "" {
+				continue
+			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if broker.IsTurnActive() {
+				server.logger.Warn("Rejected rejoin_aside while primary turn is still active",
+					"space_id", payload.SpaceID,
+					"chat_id", payload.ChatID,
+					"aside_branch", payload.AsideBranch,
+				)
+				server.emitAsideError(broker, "Cannot rejoin aside while the primary turn is still running.")
+				continue
+			}
+
+			rejoinCtx, acquired := broker.TryStartAsideTurnContext(payload.AsideBranch)
+			if !acquired {
+				server.logger.Warn("Rejected rejoin_aside while aside turn is still active",
+					"space_id", payload.SpaceID,
+					"chat_id", payload.ChatID,
+					"aside_branch", payload.AsideBranch,
+				)
+				server.emitAsideError(broker, "Cannot rejoin aside while an aside turn is still running.")
+				continue
+			}
+
+			go func(req facade.RejoinAside, rCtx context.Context, b *ChatBroker) {
+				defer b.FinishAsideTurn(req.AsideBranch)
+				res, err := server.turnManager.RejoinAsideBranch(rCtx, req.SpaceID, req.ChatID, req.AsideBranch, req.Mode, b)
+				if err != nil {
+					server.logger.Error("Failed rejoining aside branch",
+						"space_id", req.SpaceID,
+						"chat_id", req.ChatID,
+						"aside_branch", req.AsideBranch,
+						"mode", req.Mode,
+						"error", err,
+					)
+					server.emitAsideError(b, fmt.Sprintf("Failed to rejoin aside: %v", err))
+					return
+				}
+
+				rejoinedBytes, marshalErr := facade.MarshalAsideRejoined(
+					req.SpaceID,
+					req.ChatID,
+					res.JoinedBranch,
+					res.ParentBranch,
+					res.JoinNodeID.String(),
+					res.Mode,
+					res.Digests,
+				)
+				if marshalErr != nil {
+					server.logger.Error("Failed marshaling aside_rejoined", "error", marshalErr)
+					return
+				}
+				b.Emit("aside", rejoinedBytes)
+			}(*payload, rejoinCtx, broker)
+
+		case "cancel_aside_turn":
+			var targetBroker *ChatBroker
+			var asideBranch string
+			if inbound.CancelAsideTurn != nil {
+				asideBranch = inbound.CancelAsideTurn.AsideBranch
+				if inbound.CancelAsideTurn.SpaceID != "" && inbound.CancelAsideTurn.ChatID != "" {
+					targetBroker = server.getOrCreateBroker(inbound.CancelAsideTurn.SpaceID, inbound.CancelAsideTurn.ChatID)
+				} else {
+					targetBroker = activeBroker
+				}
+			} else {
+				targetBroker = activeBroker
+			}
+			if targetBroker != nil && targetBroker.CancelAsideTurn(asideBranch) {
+				server.logger.Info("Cancelled active aside turn on client request", "aside_branch", asideBranch)
+			}
+
 		case "load_history":
 			payload := inbound.LoadHistory
 			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
@@ -506,32 +702,47 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			broker := bindBroker(payload.SpaceID, payload.ChatID)
 
-			var targetGraphID thinkgraph.GraphID
-			if thinkgraph.IsFlowSubGraph(payload.GraphID) {
-				uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.FlowSubGraphPrefix)
-				if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
-					targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: parsedUUID}
-				} else {
-					server.logger.Warn("Invalid UUID in flow projection ID", "graph_id", payload.GraphID, "error", err)
+			var chatAddress *thinkgraph.ChatAddress
+			if thinkgraph.IsAsideSubGraph(payload.GraphID) {
+				chatSession, sessErr := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
+				if sessErr != nil {
+					server.logger.Error("Failed retrieving session for aside subgraph", "error", sessErr)
 					continue
 				}
-			} else if thinkgraph.IsEpicSubGraph(payload.GraphID) {
-				uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.EpicSubGraphPrefix)
-				if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
-					targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixEpic, UUID: parsedUUID}
-				} else {
-					server.logger.Warn("Invalid UUID in epic projection ID", "graph_id", payload.GraphID, "error", err)
+				resolvedAddr, exists, resErr := chatSession.LookupBranchAddress(payload.GraphID)
+				if resErr != nil || !exists {
+					server.logger.Warn("Requested aside subgraph does not exist", "graph_id", payload.GraphID, "error", resErr)
 					continue
 				}
-			}
+				chatAddress = resolvedAddr
+			} else {
+				var targetGraphID thinkgraph.GraphID
+				if thinkgraph.IsFlowSubGraph(payload.GraphID) {
+					uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.FlowSubGraphPrefix)
+					if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
+						targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: parsedUUID}
+					} else {
+						server.logger.Warn("Invalid UUID in flow projection ID", "graph_id", payload.GraphID, "error", err)
+						continue
+					}
+				} else if thinkgraph.IsEpicSubGraph(payload.GraphID) {
+					uuidStr := strings.TrimPrefix(payload.GraphID, thinkgraph.EpicSubGraphPrefix)
+					if parsedUUID, err := uuid.Parse(uuidStr); err == nil {
+						targetGraphID = thinkgraph.GraphID{Prefix: thinkgraph.PrefixEpic, UUID: parsedUUID}
+					} else {
+						server.logger.Warn("Invalid UUID in epic projection ID", "graph_id", payload.GraphID, "error", err)
+						continue
+					}
+				}
 
-			chatAddress := &thinkgraph.ChatAddress{
-				ChatID:    payload.ChatID,
-				ProjectID: payload.SpaceID,
-				SubGraph: thinkgraph.SubGraph{
-					Name:    payload.GraphID,
-					GraphID: targetGraphID,
-				},
+				chatAddress = &thinkgraph.ChatAddress{
+					ChatID:    payload.ChatID,
+					ProjectID: payload.SpaceID,
+					SubGraph: thinkgraph.SubGraph{
+						Name:    payload.GraphID,
+						GraphID: targetGraphID,
+					},
+				}
 			}
 
 			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
@@ -553,7 +764,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			connectionManager.SendBytes(syncData)
 
-			server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
+			if !thinkgraph.IsAsideSubGraph(payload.GraphID) {
+				server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
+			}
 
 		case "fork_chat":
 			payload := inbound.ForkChat

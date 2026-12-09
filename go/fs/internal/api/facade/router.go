@@ -19,6 +19,16 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalSubmitPrompt(payload.SubmitPrompt), nil
 	case *pb.WSEvent_RetryTurn:
 		return unmarshalRetryTurn(payload.RetryTurn), nil
+	case *pb.WSEvent_CancelTurn:
+		return unmarshalCancelTurn(payload.CancelTurn), nil
+	case *pb.WSEvent_StartAside:
+		return unmarshalStartAside(payload.StartAside), nil
+	case *pb.WSEvent_SubmitAsidePrompt:
+		return unmarshalSubmitAsidePrompt(payload.SubmitAsidePrompt), nil
+	case *pb.WSEvent_RejoinAside:
+		return unmarshalRejoinAside(payload.RejoinAside), nil
+	case *pb.WSEvent_CancelAsideTurn:
+		return unmarshalCancelAsideTurn(payload.CancelAsideTurn), nil
 	case *pb.WSEvent_SelectStrategy:
 		return unmarshalSelectStrategy(payload.SelectStrategy), nil
 	case *pb.WSEvent_ReviewDecision:
@@ -45,8 +55,6 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalInlineEdit(payload.InlineEdit), nil
 	case *pb.WSEvent_SwitchBranch:
 		return unmarshalSwitchBranch(payload.SwitchBranch), nil
-	case *pb.WSEvent_CancelTurn:
-		return unmarshalCancelTurn(payload.CancelTurn), nil
 	default:
 		return nil, errors.New("unsupported or unknown inbound event type")
 	}

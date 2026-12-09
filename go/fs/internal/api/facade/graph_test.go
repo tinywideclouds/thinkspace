@@ -20,7 +20,12 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 	ev2 := uuid.NewV7()
 	ev3 := uuid.NewV7()
 	ev4 := uuid.NewV7()
+	ev5 := uuid.NewV7()
 	parentID := uuid.NewV7()
+	forkID := uuid.NewV7()
+	tipID := uuid.NewV7()
+	digestID := uuid.NewV7()
+	compactedID := uuid.NewV7()
 
 	state := flows.FlowExecutionState{
 		Status:  flows.FlowStatusCompleted,
@@ -57,6 +62,14 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 		},
 	}
 	stateBytes, _ := json.Marshal(state)
+	joinBytes, _ := json.Marshal(thinkgraph.BranchJoin{
+		JoinedBranch:     "aside-0195",
+		ForkPoint:        forkID,
+		TipNodeID:        tipID,
+		Mode:             thinkgraph.BranchJoinMainDigest,
+		DigestID:         digestID,
+		CompactedNodeIDs: []uuid.UUID{compactedID},
+	})
 
 	nodes := []thinkgraph.Node{
 		{
@@ -94,11 +107,20 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 				Data:      []byte(`{"path":"internal/auth/handler.go","action":"modify"}`),
 			},
 		},
+		{
+			Event: thinkgraph.Event{
+				ID:        ev5,
+				Timestamp: time.Now(),
+				Type:      thinkgraph.EventBranchJoin,
+				Content:   "Primary deep output distilled into digest · Aside thread spliced",
+				Data:      joinBytes,
+			},
+		},
 	}
 
 	pbEvents := facade.ProjectEvents(nodes)
-	if len(pbEvents) != 4 {
-		t.Fatalf("expected 4 projected events, got %d", len(pbEvents))
+	if len(pbEvents) != 5 {
+		t.Fatalf("expected 5 projected events, got %d", len(pbEvents))
 	}
 
 	if msg, ok := pbEvents[0].Payload.(*pb.GraphEvent_Message); !ok || msg.Message.Text != "Hello from user" {
@@ -125,6 +147,18 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 
 	if fd, ok := pbEvents[3].Payload.(*pb.GraphEvent_FileDelta); !ok || fd.FileDelta.Path != "internal/auth/handler.go" || fd.FileDelta.ParentId != parentID.String() {
 		t.Errorf("unexpected FileDelta projection: %+v", pbEvents[3].Payload)
+	}
+
+	bj, ok := pbEvents[4].Payload.(*pb.GraphEvent_BranchJoin)
+	if !ok ||
+		bj.BranchJoin.JoinedBranch != "aside-0195" ||
+		bj.BranchJoin.ForkPoint != forkID.String() ||
+		bj.BranchJoin.TipNodeId != tipID.String() ||
+		bj.BranchJoin.Mode != "main_digest" ||
+		bj.BranchJoin.DigestId != digestID.String() ||
+		len(bj.BranchJoin.CompactedNodeIds) != 1 ||
+		bj.BranchJoin.CompactedNodeIds[0] != compactedID.String() {
+		t.Errorf("unexpected BranchJoin projection: %+v", pbEvents[4].Payload)
 	}
 }
 

@@ -15,6 +15,7 @@ const (
 	EventModel               EventType = "model"
 	EventDigest              EventType = "digest"
 	EventBranchAnchor        EventType = "branch_anchor"
+	EventBranchJoin          EventType = "branch_join"
 	EventSystem              EventType = "system"
 	EventFlowLifecycle       EventType = "flow_lifecycle"
 	EventCandidateResolution EventType = "candidate_resolution"

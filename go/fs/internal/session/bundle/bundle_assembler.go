@@ -539,6 +539,9 @@ func (a *BundleAssembler) gatherTimelineFrom(
 		}
 
 		isPinnedContext := node.Metadata["pinned_context"] == "true"
+		if node.Metadata["context_compacted"] == "true" && !isPinnedContext {
+			return true
+		}
 		if pastHorizon && !isPinnedContext {
 			return true
 		}

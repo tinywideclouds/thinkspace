@@ -10,6 +10,7 @@ type GraphPrefix string
 
 const (
 	PrefixChat    GraphPrefix = "c"
+	PrefixAside   GraphPrefix = "a"
 	PrefixFlow    GraphPrefix = "f"
 	PrefixEpic    GraphPrefix = "e"
 	PrefixFeature GraphPrefix = "ft"
@@ -17,11 +18,22 @@ const (
 )
 
 const (
-	MainSubGraphName   = "main"
-	SystemSubGraphName = "system"
-	FlowSubGraphPrefix = "flow-"
-	EpicSubGraphPrefix = "epic-"
+	MainSubGraphName    = "main"
+	SystemSubGraphName  = "system"
+	AsideSubGraphPrefix = "aside-"
+	FlowSubGraphPrefix  = "flow-"
+	EpicSubGraphPrefix  = "epic-"
 )
+
+// IsAsideSubGraph reports whether a subgraph name belongs to a concurrent Aside conversation lane.
+func IsAsideSubGraph(name string) bool {
+	return strings.HasPrefix(strings.TrimSpace(name), AsideSubGraphPrefix)
+}
+
+// AsideSubGraphName formats the canonical subgraph name for an aside UUID.
+func AsideSubGraphName(id uuid.UUID) string {
+	return AsideSubGraphPrefix + id.String()
+}
 
 // IsFlowSubGraph reports whether a subgraph name belongs to an isolated flow execution.
 func IsFlowSubGraph(name string) bool {

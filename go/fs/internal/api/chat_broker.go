@@ -37,6 +37,7 @@ type ChatBroker struct {
 	activeTurn        bool
 	turnCtx           context.Context
 	turnCancel        context.CancelFunc
+	asideTurns        map[string]context.CancelFunc
 	phaseLease        *activePhaseLease
 	strategyChan      chan strategySelection
 	reviewChan        chan gate.CandidateReviewSelection
@@ -57,6 +58,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 	return &ChatBroker{
 		ctx:               ctx,
 		logger:            logger,
+		asideTurns:        make(map[string]context.CancelFunc),
 		strategyChan:      make(chan strategySelection, 1),
 		reviewChan:        make(chan gate.CandidateReviewSelection, 1),
 		approveChan:       make(chan gate.ContextApprovalDecision, 1),
@@ -138,6 +140,16 @@ func (b *ChatBroker) Detach(cm *ConnectionManager) {
 	}
 }
 
+// IsTurnActive reports whether a primary branch turn or gate is currently in flight on this broker.
+func (b *ChatBroker) IsTurnActive() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.activeTurn
+}
+
 func (b *ChatBroker) TryStartTurn() bool {
 	_, ok := b.TryStartTurnContext()
 	return ok
@@ -157,7 +169,7 @@ func (b *ChatBroker) TryStartTurnContext() (context.Context, bool) {
 	return tCtx, true
 }
 
-// CancelActiveTurn cancels any in-flight turn context and unblocks any waiting gate on this broker.
+// CancelActiveTurn cancels any in-flight primary turn context and unblocks any waiting gate on this broker.
 func (b *ChatBroker) CancelActiveTurn() bool {
 	if b == nil {
 		return false
@@ -188,6 +200,93 @@ func (b *ChatBroker) FinishTurn() {
 		b.phaseLease.timer.Stop()
 	}
 	b.phaseLease = nil
+	b.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// IsAsideTurnActive reports whether asideBranch currently has an active turn or rejoin in flight.
+func (b *ChatBroker) IsAsideTurnActive(asideBranch string) bool {
+	if b == nil {
+		return false
+	}
+	branch := strings.TrimSpace(asideBranch)
+	if branch == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, active := b.asideTurns[branch]
+	return active
+}
+
+// TryStartAsideTurnContext acquires an independent concurrency lock for asideBranch,
+// allowing Aside turns to run concurrently alongside an active primary turn or paused gate.
+func (b *ChatBroker) TryStartAsideTurnContext(asideBranch string) (context.Context, bool) {
+	if b == nil {
+		return nil, false
+	}
+	branch := strings.TrimSpace(asideBranch)
+	if branch == "" {
+		return nil, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.asideTurns == nil {
+		b.asideTurns = make(map[string]context.CancelFunc)
+	}
+	if _, exists := b.asideTurns[branch]; exists {
+		return nil, false
+	}
+	aCtx, cancel := context.WithCancel(b.ctx)
+	b.asideTurns[branch] = cancel
+	return aCtx, true
+}
+
+// CancelAsideTurn cancels an in-flight turn on asideBranch (or all active Aside turns if asideBranch is empty)
+// without affecting any active primary turn.
+func (b *ChatBroker) CancelAsideTurn(asideBranch string) bool {
+	if b == nil {
+		return false
+	}
+	branch := strings.TrimSpace(asideBranch)
+
+	b.mu.Lock()
+	var cancels []context.CancelFunc
+	if branch != "" {
+		if cancel, ok := b.asideTurns[branch]; ok && cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+	} else {
+		for _, cancel := range b.asideTurns {
+			if cancel != nil {
+				cancels = append(cancels, cancel)
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	return len(cancels) > 0
+}
+
+// FinishAsideTurn releases the concurrency slot and cancels the context for asideBranch.
+func (b *ChatBroker) FinishAsideTurn(asideBranch string) {
+	if b == nil {
+		return
+	}
+	branch := strings.TrimSpace(asideBranch)
+	if branch == "" {
+		return
+	}
+
+	b.mu.Lock()
+	cancel := b.asideTurns[branch]
+	delete(b.asideTurns, branch)
 	b.mu.Unlock()
 
 	if cancel != nil {

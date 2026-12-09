@@ -8,11 +8,20 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
+	"github.com/dgraph-io/badger/v4"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -117,5 +126,348 @@ func TestServer_LegacyRoutes(t *testing.T) {
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("expected status 200 OK, got %d", rr.Code)
+	}
+}
+
+type wsAsideModelClient struct {
+	blockMainCh    chan struct{}
+	mainStartedCh  chan struct{}
+	mainOnce       sync.Once
+	blockAsideCh   chan struct{}
+	asideStartedCh chan struct{}
+	asideOnce      sync.Once
+}
+
+func (c *wsAsideModelClient) GenerateContentStream(
+	ctx context.Context,
+	model thinkstate.ModelSpec,
+	b cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	prompt := b.Trajectory.Catalyst.Content
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if model.Name == "gemini-4-carbon" && strings.Contains(prompt, "WS_MAIN_DEEP:") {
+			c.mainOnce.Do(func() { close(c.mainStartedCh) })
+			select {
+			case <-c.blockMainCh:
+			case <-ctx.Done():
+				yield(llm.StreamChunk{}, ctx.Err())
+				return
+			}
+			yield(llm.StreamChunk{Text: "WS_MAIN_DEEP_REPLY"}, nil)
+			return
+		}
+		if strings.Contains(prompt, "SLOW_ASIDE_TO_CANCEL") {
+			c.asideOnce.Do(func() { close(c.asideStartedCh) })
+			select {
+			case <-c.blockAsideCh:
+			case <-ctx.Done():
+				yield(llm.StreamChunk{}, ctx.Err())
+				return
+			}
+			yield(llm.StreamChunk{Text: "WS_SLOW_ASIDE_REPLY"}, nil)
+			return
+		}
+		yield(llm.StreamChunk{Text: "WS_ASIDE_FAST_REPLY"}, nil)
+	}
+}
+
+func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	baseRoot := t.TempDir()
+	spaceID := "golang"
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("NewBadgerGraph failed: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
+
+	svcMgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner {
+		return &wbTestVersioner{}
+	}, graphDB)
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+	if err := svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
+		t.Fatalf("UpdateSpaceState failed: %v", err)
+	}
+	meta, err := svcMgr.CreateChat(ctx, spaceID, "WS Aside Chat")
+	if err != nil {
+		t.Fatalf("CreateChat failed: %v", err)
+	}
+	chatID := meta.ID
+
+	client := &wsAsideModelClient{
+		blockMainCh:    make(chan struct{}),
+		mainStartedCh:  make(chan struct{}),
+		blockAsideCh:   make(chan struct{}),
+		asideStartedCh: make(chan struct{}),
+	}
+	turnMgr := session.NewManager(logger, reg, svcMgr, client, &dummyFlow{}, nil)
+
+	mux := http.NewServeMux()
+	wsServer := api.NewServer(logger, reg, svcMgr, turnMgr)
+	wsServer.RegisterHandlers(mux)
+	httpSrv := httptest.NewServer(mux)
+	t.Cleanup(httpSrv.Close)
+
+	wsURL := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/ws"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("websocket.Dial failed: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	// Read initial availableSpaces handshake
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("reading handshake failed: %v", err)
+	}
+
+	sendEvent := func(ev *pb.WSEvent) {
+		t.Helper()
+		b, mErr := protojson.Marshal(ev)
+		if mErr != nil {
+			t.Fatalf("protojson.Marshal failed: %v", mErr)
+		}
+		if wErr := conn.Write(ctx, websocket.MessageText, b); wErr != nil {
+			t.Fatalf("conn.Write failed: %v", wErr)
+		}
+	}
+
+	readNext := func() *pb.WSEvent {
+		t.Helper()
+		_, raw, readErr := conn.Read(ctx)
+		if readErr != nil {
+			t.Fatalf("reading ws frame failed: %v", readErr)
+		}
+		var ev pb.WSEvent
+		if uErr := strictProtoUnmarshaler.Unmarshal(raw, &ev); uErr != nil {
+			t.Fatalf("strict protojson decode failed: %v\nraw: %s", uErr, string(raw))
+		}
+		return &ev
+	}
+
+	// 1. Invalid fork_point UUID on start_aside must emit an aside error without creating a branch
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_StartAside{
+			StartAside: &pb.StartAside{
+				SpaceId:   spaceID,
+				ChatId:    chatID,
+				ForkPoint: "not-a-valid-uuid",
+			},
+		},
+	})
+	badForkFrame := readNext()
+	if badForkFrame.GetTelemetryEvent().GetChannel() != "aside" || badForkFrame.GetTelemetryEvent().GetEvent().GetType() != "error" {
+		t.Fatalf("expected aside telemetry error on malformed fork_point, got %+v", badForkFrame)
+	}
+
+	// 2. Start a long-running primary turn on main
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_SubmitPrompt{
+			SubmitPrompt: &pb.SubmitPrompt{
+				SpaceId:      spaceID,
+				ChatId:       chatID,
+				RoleOverride: "manager",
+				Text:         "WS_MAIN_DEEP: Architect storage layer",
+			},
+		},
+	})
+	<-client.mainStartedCh
+
+	// 3. While primary is blocked, fork an Aside branch with an initial prompt
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_StartAside{
+			StartAside: &pb.StartAside{
+				SpaceId:       spaceID,
+				ChatId:        chatID,
+				InitialPrompt: "Quick side check on Badger keys",
+			},
+		},
+	})
+
+	var asideBranch string
+	var gotAsideReply bool
+	for i := 0; i < 30 && (!gotAsideReply || asideBranch == ""); i++ {
+		ev := readNext()
+		if started := ev.GetAsideStarted(); started != nil {
+			asideBranch = started.AsideBranch
+		}
+		if sge := ev.GetStreamedGraphEvent(); sge != nil {
+			if msg := sge.GetEvent().GetMessage(); msg != nil && msg.Text == "WS_ASIDE_FAST_REPLY" {
+				if !strings.HasPrefix(sge.ProjectionId, "aside-") {
+					t.Errorf("expected aside reply on aside-* projection, got %q", sge.ProjectionId)
+				}
+				gotAsideReply = true
+			}
+		}
+	}
+	if asideBranch == "" || !gotAsideReply {
+		t.Fatalf("expected asideStarted + aside reply while main turn was blocked, branch=%q gotReply=%v", asideBranch, gotAsideReply)
+	}
+
+	// 4. Attempting rejoin_aside while primary turn is still running must emit an error and NOT join prematurely
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_RejoinAside{
+			RejoinAside: &pb.RejoinAside{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+				Mode:        "splice",
+			},
+		},
+	})
+	var gotBusyRejoinErr bool
+	for i := 0; i < 10 && !gotBusyRejoinErr; i++ {
+		ev := readNext()
+		if te := ev.GetTelemetryEvent(); te != nil && te.Channel == "aside" && te.GetEvent().GetType() == "error" {
+			gotBusyRejoinErr = true
+		}
+	}
+	if !gotBusyRejoinErr {
+		t.Fatalf("expected aside error when attempting rejoin while primary turn is active")
+	}
+
+	// 5. Submit a slow follow-up on the Aside and cancel it via CancelAsideTurn without cancelling main!
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_SubmitAsidePrompt{
+			SubmitAsidePrompt: &pb.SubmitAsidePrompt{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+				Text:        "SLOW_ASIDE_TO_CANCEL",
+			},
+		},
+	})
+	<-client.asideStartedCh
+
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_CancelAsideTurn{
+			CancelAsideTurn: &pb.CancelAsideTurn{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+			},
+		},
+	})
+
+	var gotAsideCancelled bool
+	for i := 0; i < 15 && !gotAsideCancelled; i++ {
+		ev := readNext()
+		if te := ev.GetTelemetryEvent(); te != nil && te.Channel == "aside" && te.GetEvent().GetType() == "turn_cancelled" {
+			gotAsideCancelled = true
+		}
+	}
+	if !gotAsideCancelled {
+		t.Fatalf("expected aside turn_cancelled telemetry event")
+	}
+
+	// 6. LoadSubGraph on the existing aside branch returns SyncSubGraph; unknown aside-* does NOT pollute ChatMeta
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_LoadSubGraph{
+			LoadSubGraph: &pb.LoadSubGraph{
+				SpaceId: spaceID,
+				ChatId:  chatID,
+				GraphId: "aside-nonexistent-branch",
+			},
+		},
+	})
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_LoadSubGraph{
+			LoadSubGraph: &pb.LoadSubGraph{
+				SpaceId: spaceID,
+				ChatId:  chatID,
+				GraphId: asideBranch,
+			},
+		},
+	})
+
+	var syncedAside *pb.SyncSubGraph
+	for i := 0; i < 10 && syncedAside == nil; i++ {
+		ev := readNext()
+		if ssg := ev.GetSyncSubGraph(); ssg != nil && ssg.ProjectionId == asideBranch {
+			syncedAside = ssg
+		}
+	}
+	if syncedAside == nil || len(syncedAside.Events) < 3 {
+		t.Fatalf("expected SyncSubGraph for %s with inherited timeline, got %+v", asideBranch, syncedAside)
+	}
+
+	persistedMeta, metaErr := svcMgr.GetChatMeta(spaceID, chatID)
+	if metaErr != nil {
+		t.Fatalf("GetChatMeta failed: %v", metaErr)
+	}
+	if _, leaked := persistedMeta.BranchGraphIDs["aside-nonexistent-branch"]; leaked {
+		t.Errorf("load_sub_graph leaked nonexistent aside branch into ChatMeta.BranchGraphIDs: %+v", persistedMeta.BranchGraphIDs)
+	}
+
+	// 7. Unblock main turn and wait for WS_MAIN_DEEP_REPLY (proving CancelAsideTurn left main intact)
+	close(client.blockMainCh)
+	var gotMainReply bool
+	for i := 0; i < 20 && !gotMainReply; i++ {
+		ev := readNext()
+		if sge := ev.GetStreamedGraphEvent(); sge != nil {
+			if msg := sge.GetEvent().GetMessage(); msg != nil && msg.Text == "WS_MAIN_DEEP_REPLY" {
+				gotMainReply = true
+			}
+		}
+	}
+	if !gotMainReply {
+		t.Fatalf("expected WS_MAIN_DEEP_REPLY after unblocking primary turn")
+	}
+
+	// 8. Rejoin aside into main via splice and verify both StreamedGraphEvent(BranchJoin) + AsideRejoined
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_RejoinAside{
+			RejoinAside: &pb.RejoinAside{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+				Mode:        "splice",
+			},
+		},
+	})
+
+	var gotBranchJoinNode bool
+	var gotAsideRejoined bool
+	for i := 0; i < 15 && (!gotBranchJoinNode || !gotAsideRejoined); i++ {
+		ev := readNext()
+		if sge := ev.GetStreamedGraphEvent(); sge != nil && sge.GetEvent().GetBranchJoin() != nil {
+			bj := sge.GetEvent().GetBranchJoin()
+			if bj.JoinedBranch == asideBranch && bj.Mode == "splice" {
+				gotBranchJoinNode = true
+			}
+		}
+		if rej := ev.GetAsideRejoined(); rej != nil {
+			if rej.AsideBranch == asideBranch && rej.Mode == "splice" && rej.JoinNodeId != "" {
+				gotAsideRejoined = true
+			}
+		}
+	}
+	if !gotBranchJoinNode || !gotAsideRejoined {
+		t.Fatalf("expected both BranchJoin graph event and AsideRejoined envelope, gotNode=%v gotRejoined=%v", gotBranchJoinNode, gotAsideRejoined)
+	}
+
+	// 9. Duplicate rejoin_aside on the same aside branch must be rejected cleanly
+	sendEvent(&pb.WSEvent{
+		Payload: &pb.WSEvent_RejoinAside{
+			RejoinAside: &pb.RejoinAside{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+				Mode:        "splice",
+			},
+		},
+	})
+	dupRejoinFrame := readNext()
+	if dupRejoinFrame.GetTelemetryEvent().GetChannel() != "aside" || dupRejoinFrame.GetTelemetryEvent().GetEvent().GetType() != "error" {
+		t.Errorf("expected error telemetry on duplicate rejoin_aside, got %+v", dupRejoinFrame)
 	}
 }

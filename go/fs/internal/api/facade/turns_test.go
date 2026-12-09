@@ -6,8 +6,12 @@ import (
 	"testing"
 	"uuid"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
@@ -83,5 +87,72 @@ func TestTurns_ChatStreamSubmitPromptContextSourcesRetryCancelAndInvalidEnvelope
 	}
 	if _, err := facade.UnmarshalInbound([]byte(`{bad json`)); err == nil {
 		t.Errorf("expected error on malformed JSON")
+	}
+}
+
+func TestTurns_AsideInboundAndOutboundCodecs(t *testing.T) {
+	strict := protojson.UnmarshalOptions{DiscardUnknown: false}
+
+	startInb, err := facade.UnmarshalInbound([]byte(`{"startAside":{"spaceId":"s1","chatId":"c1","forkPoint":"ev-1","initialPrompt":"Quick side check"}}`))
+	if err != nil || startInb.Type != "start_aside" || startInb.StartAside == nil {
+		t.Fatalf("UnmarshalInbound(startAside) failed: %+v (err=%v)", startInb, err)
+	}
+	if startInb.StartAside.ForkPoint != "ev-1" || startInb.StartAside.InitialPrompt != "Quick side check" {
+		t.Errorf("unexpected StartAside: %+v", startInb.StartAside)
+	}
+
+	asidePromptInb, err := facade.UnmarshalInbound([]byte(`{"submitAsidePrompt":{"spaceId":"s1","chatId":"c1","asideBranch":"aside-123","text":"Follow-up"}}`))
+	if err != nil || asidePromptInb.Type != "submit_aside_prompt" || asidePromptInb.SubmitAsidePrompt == nil {
+		t.Fatalf("UnmarshalInbound(submitAsidePrompt) failed: %+v (err=%v)", asidePromptInb, err)
+	}
+	if asidePromptInb.SubmitAsidePrompt.AsideBranch != "aside-123" || asidePromptInb.SubmitAsidePrompt.Text != "Follow-up" {
+		t.Errorf("unexpected SubmitAsidePrompt: %+v", asidePromptInb.SubmitAsidePrompt)
+	}
+
+	rejoinInb, err := facade.UnmarshalInbound([]byte(`{"rejoinAside":{"spaceId":"s1","chatId":"c1","asideBranch":"aside-123","mode":"main_digest"}}`))
+	if err != nil || rejoinInb.Type != "rejoin_aside" || rejoinInb.RejoinAside == nil {
+		t.Fatalf("UnmarshalInbound(rejoinAside) failed: %+v (err=%v)", rejoinInb, err)
+	}
+	if rejoinInb.RejoinAside.Mode != thinkgraph.BranchJoinMainDigest {
+		t.Errorf("expected mode 'main_digest', got %q", rejoinInb.RejoinAside.Mode)
+	}
+
+	cancelAsideInb, err := facade.UnmarshalInbound([]byte(`{"cancelAsideTurn":{"spaceId":"s1","chatId":"c1","asideBranch":"aside-123"}}`))
+	if err != nil || cancelAsideInb.Type != "cancel_aside_turn" || cancelAsideInb.CancelAsideTurn == nil {
+		t.Fatalf("UnmarshalInbound(cancelAsideTurn) failed: %+v (err=%v)", cancelAsideInb, err)
+	}
+
+	startedBytes, err := facade.MarshalAsideStarted("s1", "c1", "aside-123", "ev-1")
+	if err != nil {
+		t.Fatalf("MarshalAsideStarted failed: %v", err)
+	}
+	var pbStarted pb.WSEvent
+	if err := strict.Unmarshal(startedBytes, &pbStarted); err != nil {
+		t.Fatalf("strict unmarshal AsideStarted failed: %v", err)
+	}
+	if pbStarted.GetAsideStarted().GetAsideBranch() != "aside-123" || pbStarted.GetAsideStarted().GetForkPoint() != "ev-1" {
+		t.Errorf("unexpected AsideStarted proto: %+v", pbStarted.GetAsideStarted())
+	}
+
+	digestID := uuid.NewV7()
+	rejoinedBytes, err := facade.MarshalAsideRejoined(
+		"s1",
+		"c1",
+		"aside-123",
+		"main",
+		"join-1",
+		thinkgraph.BranchJoinAsideDigest,
+		[]thinkgraph.DigestMeta{{ID: digestID, Title: "Aside Summary", Summary: "Key findings", Tags: []string{"aside"}}},
+	)
+	if err != nil {
+		t.Fatalf("MarshalAsideRejoined failed: %v", err)
+	}
+	var pbRejoined pb.WSEvent
+	if err := strict.Unmarshal(rejoinedBytes, &pbRejoined); err != nil {
+		t.Fatalf("strict unmarshal AsideRejoined failed: %v", err)
+	}
+	gotRej := pbRejoined.GetAsideRejoined()
+	if gotRej == nil || gotRej.JoinNodeId != "join-1" || gotRej.Mode != "aside_digest" || len(gotRej.Digests) != 1 || gotRej.Digests[0].Id != digestID.String() {
+		t.Errorf("unexpected AsideRejoined proto: %+v", gotRej)
 	}
 }

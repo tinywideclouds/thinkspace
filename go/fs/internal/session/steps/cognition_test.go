@@ -57,6 +57,14 @@ func (s *stubSessionState) EvictSubGraph(branch string) {
 	s.evicted = append(s.evicted, branch)
 }
 
+type spyDigestionTrigger struct {
+	calls int
+}
+
+func (s *spyDigestionTrigger) EvaluateAndTrigger(context.Context, *thinkgraph.ChatAddress, thinkstate.MemoryConfig) {
+	s.calls++
+}
+
 type toolInspectingModelClient struct {
 	responses       []llm.StreamChunk
 	idx             int
@@ -392,6 +400,91 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 		if slices.Contains(mgrTools, "propose_epic") || slices.Contains(mgrTools, "escalate_to_architect") {
 			t.Errorf("expected autonomous propose_epic and escalate_to_architect to be withheld on manager when AllowAgenticEpic=false, got %v", mgrTools)
+		}
+	})
+
+	t.Run("AsideLaneEnforcesReadOnlyToolsDowngradesHighThinkingBypassesContextGateAndSkipsDigestion", func(t *testing.T) {
+		cfg := thinkstate.Config{
+			Name:         "golang",
+			SystemPrompt: "Base Go rules.",
+			Roles: thinkstate.RolesConfig{
+				Manager: thinkstate.ManagerConfig{
+					Family:   "gemini",
+					Model:    "gemini-4-carbon",
+					Thinking: "high",
+					Tools: thinkstate.ToolsConfig{
+						ProposeChange:     thinkstate.ToolProposeChangeConfig{Description: "Propose change"},
+						ProposeGuidedEpic: thinkstate.ToolProposeEpicConfig{Description: "Propose guided epic"},
+						InspectWorkspace:  thinkstate.ToolInspectWorkspaceConfig{Description: "Inspect"},
+						QueryLens:         thinkstate.ToolQueryLensConfig{Description: "Query lens"},
+					},
+				},
+				Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
+			},
+		}
+		cfg.ApplyDefaults()
+		goSpace := golang.New(cfg)
+		registry.RegisterThinkState("golang", goSpace)
+		registry.RegisterConfig("golang", cfg)
+
+		asideUUID := uuid.NewV7()
+		asideAddr := &thinkgraph.ChatAddress{
+			ChatID:    "chat-cog",
+			ProjectID: "golang",
+			SubGraph: thinkgraph.SubGraph{
+				Name:    thinkgraph.AsideSubGraphName(asideUUID),
+				GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixAside, UUID: asideUUID},
+			},
+		}
+		_ = svc.AppendUserPrompt(ctx, asideAddr, "Quick aside question")
+
+		client := &toolInspectingModelClient{
+			responses: []llm.StreamChunk{{Text: "Fast aside answer"}},
+		}
+		executor := turn.NewTurnExecutor(logger, client, svc)
+		assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
+		digestionSpy := &spyDigestionTrigger{}
+		blockingGK := &spyGatekeeper{reviewDecision: gate.ContextApprovalDecision{Approved: false}}
+		sess := &stubSessionState{thinkState: "golang", branch: "main", allowGuidedEpic: true, allowAgenticEpic: true}
+
+		step := steps.NewCognitionStep(logger, sess, registry, svc, assembler, nil, digestionSpy, executor, nil, blockingGK)
+		out, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: asideAddr,
+			TurnID:        uuid.NewV7(),
+		}, flows.FlowDirective{
+			StepID: "aside",
+			Action: flows.ActionRunLLM,
+			Cognition: &flows.CognitionSpec{
+				Role:               "manager",
+				TargetSubGraph:     "parent",
+				AnticipateResponse: true,
+				AllowTools:         true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CognitionStep(aside) failed: %v", err)
+		}
+		if out.Text != "Fast aside answer" || out.Aborted {
+			t.Fatalf("unexpected aside outcome: %+v", out)
+		}
+		if blockingGK.reviewCalled {
+			t.Errorf("expected aside lane to bypass interactive ReviewContext gate")
+		}
+		if digestionSpy.calls != 0 {
+			t.Errorf("expected aside lane to skip EvaluateAndTrigger digestion, got %d calls", digestionSpy.calls)
+		}
+		if client.capturedSpecs[0].Thinking != "low" {
+			t.Errorf("expected aside lane without chat role to downgrade thinking='high' to 'low', got %+v", client.capturedSpecs[0])
+		}
+		asideTools := client.capturedTools[0]
+		if slices.Contains(asideTools, "propose_change") ||
+			slices.Contains(asideTools, "propose_guided_epic") ||
+			slices.Contains(asideTools, "scaffold_thinkstate") ||
+			slices.Contains(asideTools, "escalate_to_architect") {
+			t.Errorf("mutating/escalating tools leaked onto aside lane: %v", asideTools)
+		}
+		if !slices.Contains(asideTools, "inspect_workspace") || !slices.Contains(asideTools, "query_lens") {
+			t.Errorf("expected read-only tools [inspect_workspace, query_lens] on aside lane, got %v", asideTools)
 		}
 	})
 

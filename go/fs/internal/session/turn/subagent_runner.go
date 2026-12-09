@@ -193,6 +193,9 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		}
 	}
 	defer func() {
+		if sandbox == nil {
+			return
+		}
 		if tdErr := sandbox.TearDown(ctx); tdErr != nil && r.logger != nil {
 			r.logger.WarnContext(ctx, "failed to teardown sandbox", "error", tdErr)
 		}
@@ -293,8 +296,10 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	var fileRefs []workbench.FileChangeRef
 	var files map[string]string
 	if patchApplied {
-		if err := sandbox.DeliverForReview(ctx); err != nil {
-			return SubAgentResult{CandidateID: candidateID, Err: err}
+		if sandbox != nil {
+			if err := sandbox.DeliverForReview(ctx); err != nil {
+				return SubAgentResult{CandidateID: candidateID, Err: err}
+			}
 		}
 
 		record.TargetRef = "candidate/" + candidateID
@@ -561,8 +566,10 @@ func (r *SubAgentRunner) attemptLoop(
 
 		anyPatchApplied = true
 
-		if applyErr := sandbox.ApplyDraft(ctx, fmt.Sprintf("attempt %d", attempt)); applyErr != nil {
-			return anyPatchApplied, false, "", "", uuid.Nil(), fmt.Errorf("applying sandbox draft on attempt %d: %w", attempt, applyErr)
+		if sandbox != nil {
+			if applyErr := sandbox.ApplyDraft(ctx, fmt.Sprintf("attempt %d", attempt)); applyErr != nil {
+				return anyPatchApplied, false, "", "", uuid.Nil(), fmt.Errorf("applying sandbox draft on attempt %d: %w", attempt, applyErr)
+			}
 		}
 
 		if req.Emitter != nil {

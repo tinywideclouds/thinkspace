@@ -8,7 +8,8 @@ import (
 	"uuid"
 )
 
-// TraversalEngine safely stitches timelines across branches by tracing graph-native branch anchors.
+// TraversalEngine safely stitches timelines across branches by tracing graph-native
+// EventBranchAnchor (fork) and EventBranchJoin (rejoin) topology nodes.
 type TraversalEngine struct {
 	graph GraphRepository
 }
@@ -50,13 +51,13 @@ func (t *TraversalEngine) ResolveSubGraphID(ctx context.Context, c *ChatAddress,
 	return targetGraphID, nil
 }
 
-func (t *TraversalEngine) resolveParentGraphID(ctx context.Context, c *ChatAddress, forkPoint uuid.UUID) (GraphID, error) {
-	if forkPoint == uuid.Nil() {
+func (t *TraversalEngine) resolveNodeGraphID(ctx context.Context, c *ChatAddress, nodeID uuid.UUID) (GraphID, error) {
+	if nodeID == uuid.Nil() {
 		return GraphID{}, nil
 	}
-	nodes, err := t.graph.GetNodes(ctx, c, []string{forkPoint.String()})
+	nodes, err := t.graph.GetNodes(ctx, c, []string{nodeID.String()})
 	if err != nil {
-		return GraphID{}, fmt.Errorf("resolving parent graph ID for fork point %s: %w", forkPoint, err)
+		return GraphID{}, fmt.Errorf("resolving graph ID for node %s: %w", nodeID, err)
 	}
 	if len(nodes) > 0 {
 		return nodes[0].GraphID, nil
@@ -64,80 +65,126 @@ func (t *TraversalEngine) resolveParentGraphID(ctx context.Context, c *ChatAddre
 	return GraphID{}, nil
 }
 
+// walkJoinedSegmentReverse walks strictly the local events of a joined branch (e.g. aside-<uuid>)
+// from join.TipNodeID backward down to its EventBranchAnchor / join.ForkPoint, without re-walking
+// the shared parent branch history before ForkPoint.
+func (t *TraversalEngine) walkJoinedSegmentReverse(
+	ctx context.Context,
+	c *ChatAddress,
+	join BranchJoin,
+	visitedBranches map[string]bool,
+	fn func(Node) bool,
+) (bool, error) {
+	if !join.Mode.SplicesJoinedBranch() || join.JoinedBranch == "" || visitedBranches[join.JoinedBranch] {
+		return true, nil
+	}
+	visitedBranches[join.JoinedBranch] = true
+	defer delete(visitedBranches, join.JoinedBranch)
+
+	joinedGraphID := join.JoinedGraphID
+	if joinedGraphID.IsZero() && join.TipNodeID != uuid.Nil() {
+		resolvedGID, err := t.resolveNodeGraphID(ctx, c, join.TipNodeID)
+		if err != nil {
+			return false, err
+		}
+		joinedGraphID = resolvedGID
+	}
+
+	startCursor := ""
+	if join.TipNodeID != uuid.Nil() {
+		startCursor = join.TipNodeID.String()
+	}
+
+	joinedAddr := &ChatAddress{
+		ChatID:    c.ChatID,
+		ProjectID: c.ProjectID,
+		SubGraph: SubGraph{
+			Name:    join.JoinedBranch,
+			GraphID: joinedGraphID,
+		},
+	}
+
+	keepGoing := true
+	var innerErr error
+
+	err := t.graph.WalkSubGraphReverse(ctx, joinedAddr, joinedGraphID, startCursor, func(joinedNode Node) bool {
+		if join.ForkPoint != uuid.Nil() && joinedNode.ID == join.ForkPoint {
+			return false
+		}
+		if joinedNode.Type == EventBranchAnchor {
+			return false
+		}
+		if joinedNode.Type == EventBranchJoin {
+			var nestedJoin BranchJoin
+			if unmarshalErr := json.Unmarshal(joinedNode.Data, &nestedJoin); unmarshalErr != nil {
+				innerErr = fmt.Errorf("unmarshaling nested branch join on node %s: %w", joinedNode.ID, unmarshalErr)
+				return false
+			}
+			if !fn(joinedNode) {
+				keepGoing = false
+				return false
+			}
+			cont, nestedErr := t.walkJoinedSegmentReverse(ctx, c, nestedJoin, visitedBranches, fn)
+			if nestedErr != nil {
+				innerErr = nestedErr
+				return false
+			}
+			if !cont {
+				keepGoing = false
+				return false
+			}
+			return true
+		}
+
+		if !fn(joinedNode) {
+			keepGoing = false
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return false, err
+	}
+	if innerErr != nil {
+		return false, innerErr
+	}
+	return keepGoing, nil
+}
+
+// GetTimelinePage returns up to limit chronological nodes ending at cursor (inclusive when non-empty,
+// or from the latest branch tail when cursor is empty), seamlessly traversing both EventBranchJoin
+// splices and EventBranchAnchor forks.
 func (t *TraversalEngine) GetTimelinePage(
 	ctx context.Context,
 	c *ChatAddress,
 	cursor string,
 	limit int,
 ) ([]Node, string, bool, error) {
-	var finalNodes []Node
-	currentName := c.Name
-	if currentName == "" {
-		currentName = MainSubGraphName
-	}
-	currentGraphID := c.GraphID
-	currentCursor := cursor
-	remainingLimit := limit
-	hasMoreParent := false
-	var nextParentCursor string
-
-	for remainingLimit > 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, "", false, err
-		}
-
-		var parentBranch string
-		var forkPoint uuid.UUID
-
-		nodes, nextCursor, hasMore, err := t.graph.GetSubGraphTimelinePage(ctx, &ChatAddress{ChatID: c.ChatID, ProjectID: c.ProjectID, SubGraph: SubGraph{Name: currentName}}, currentGraphID, currentCursor, remainingLimit)
-		if err != nil {
-			return nil, "", false, err
-		}
-
-		for _, node := range nodes {
-			if node.Type == EventBranchAnchor {
-				var anchor BranchAnchor
-				if unmarshalErr := json.Unmarshal(node.Data, &anchor); unmarshalErr != nil {
-					return nil, "", false, fmt.Errorf("unmarshaling branch anchor on node %s: %w", node.ID, unmarshalErr)
-				}
-				parentBranch = anchor.ParentBranch
-				forkPoint = anchor.ForkPoint
-			}
-		}
-
-		finalNodes = append(nodes, finalNodes...)
-		remainingLimit -= len(nodes)
-
-		if hasMore {
-			return finalNodes, nextCursor, true, nil
-		}
-
-		if parentBranch == "" {
-			hasMoreParent = false
-			break
-		}
-
-		if remainingLimit == 0 {
-			hasMoreParent = true
-			nextParentCursor = forkPoint.String()
-			break
-		}
-
-		parentGraphID, err := t.resolveParentGraphID(ctx, c, forkPoint)
-		if err != nil {
-			return nil, "", false, err
-		}
-
-		currentName = parentBranch
-		currentGraphID = parentGraphID
-		currentCursor = forkPoint.String()
+	if limit <= 0 {
+		return nil, "", false, nil
 	}
 
-	if hasMoreParent {
-		return finalNodes, nextParentCursor, true, nil
+	var reversed []Node
+	var nextCursor string
+	hasMore := false
+
+	err := t.WalkTimelineReverseFrom(ctx, c, cursor, func(node Node) bool {
+		if len(reversed) >= limit {
+			hasMore = true
+			nextCursor = node.ID.String()
+			return false
+		}
+		reversed = append(reversed, node)
+		return true
+	})
+	if err != nil {
+		return nil, "", false, err
 	}
 
-	return finalNodes, "", false, nil
+	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
+		reversed[i], reversed[j] = reversed[j], reversed[i]
+	}
+	return reversed, nextCursor, hasMore, nil
 }
 
 func (t *TraversalEngine) WalkTimelineReverse(
@@ -150,6 +197,11 @@ func (t *TraversalEngine) WalkTimelineReverse(
 
 // WalkTimelineReverseFrom walks the stitched branch timeline backward starting inclusively
 // at startCursor (or from the latest tail when startCursor is empty).
+//
+// If startCursor belongs to a different SubGraph than c (e.g. paginating backward from a node
+// inside a spliced Aside segment or above an EventBranchAnchor fork), WalkTimelineReverseFrom
+// walks the stitched DAG from c's tail and suppresses callback emission until startCursor is reached,
+// ensuring post-fork nodes on the parent branch (like mDeep above an EventBranchJoin) are never skipped.
 func (t *TraversalEngine) WalkTimelineReverseFrom(
 	ctx context.Context,
 	c *ChatAddress,
@@ -162,6 +214,33 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 	}
 	currentGraphID := c.GraphID
 	currentCursor := startCursor
+	emitGate := fn
+
+	if startCursor != "" {
+		cursorUUID, parseErr := uuid.Parse(startCursor)
+		if parseErr == nil {
+			cursorNodes, getErr := t.graph.GetNodes(ctx, c, []string{cursorUUID.String()})
+			if getErr != nil {
+				return fmt.Errorf("resolving start cursor %s: %w", startCursor, getErr)
+			}
+			if len(cursorNodes) > 0 && !cursorNodes[0].GraphID.IsZero() && !currentGraphID.IsZero() && cursorNodes[0].GraphID != currentGraphID {
+				currentCursor = ""
+				reachedCursor := false
+				emitGate = func(n Node) bool {
+					if !reachedCursor {
+						if n.ID == cursorUUID {
+							reachedCursor = true
+						} else {
+							return true
+						}
+					}
+					return fn(n)
+				}
+			}
+		}
+	}
+
+	visitedJoins := make(map[string]bool)
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -173,7 +252,13 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 		var forkPoint uuid.UUID
 		var walkErr error
 
-		err := t.graph.WalkSubGraphReverse(ctx, &ChatAddress{ChatID: c.ChatID, ProjectID: c.ProjectID, SubGraph: SubGraph{Name: currentName}}, currentGraphID, currentCursor, func(node Node) bool {
+		branchAddr := &ChatAddress{
+			ChatID:    c.ChatID,
+			ProjectID: c.ProjectID,
+			SubGraph:  SubGraph{Name: currentName, GraphID: currentGraphID},
+		}
+
+		err := t.graph.WalkSubGraphReverse(ctx, branchAddr, currentGraphID, currentCursor, func(node Node) bool {
 			if node.Type == EventBranchAnchor {
 				var anchor BranchAnchor
 				if unmarshalErr := json.Unmarshal(node.Data, &anchor); unmarshalErr != nil {
@@ -184,7 +269,29 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 				forkPoint = anchor.ForkPoint
 			}
 
-			if !fn(node) {
+			if node.Type == EventBranchJoin {
+				var join BranchJoin
+				if unmarshalErr := json.Unmarshal(node.Data, &join); unmarshalErr != nil {
+					walkErr = fmt.Errorf("unmarshaling branch join on node %s: %w", node.ID, unmarshalErr)
+					return false
+				}
+				if !emitGate(node) {
+					continueWalk = false
+					return false
+				}
+				cont, spliceErr := t.walkJoinedSegmentReverse(ctx, c, join, visitedJoins, emitGate)
+				if spliceErr != nil {
+					walkErr = spliceErr
+					return false
+				}
+				if !cont {
+					continueWalk = false
+					return false
+				}
+				return true
+			}
+
+			if !emitGate(node) {
 				continueWalk = false
 				return false
 			}
@@ -201,7 +308,7 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 			break
 		}
 
-		parentGraphID, err := t.resolveParentGraphID(ctx, c, forkPoint)
+		parentGraphID, err := t.resolveNodeGraphID(ctx, c, forkPoint)
 		if err != nil {
 			return err
 		}

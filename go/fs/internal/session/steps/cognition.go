@@ -152,6 +152,11 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		allowAgenticEpic = s.session.AllowAgenticEpic()
 	}
 
+	isAsideLane := execCtx.ParentAddress != nil && thinkgraph.IsAsideSubGraph(execCtx.ParentAddress.SubGraph.Name)
+	if isAsideLane && execCtx.ParentAddress.SubGraph.Name != "" {
+		activeBranch = execCtx.ParentAddress.SubGraph.Name
+	}
+
 	effectiveRegistry := bundle.ResolveEffectiveRegistry(s.registry, s.workspaceService, execCtx.ParentAddress)
 	if effectiveRegistry == nil {
 		return flows.StepOutcome{}, fmt.Errorf("configuration registry is nil")
@@ -163,8 +168,12 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
 
+	if isAsideLane && isParentConversationalRole(role) && thinkState.Config().HasChatRole() {
+		role = "chat"
+	}
+
 	effectiveGatekeeper := s.gatekeeper
-	if s.session != nil {
+	if s.session != nil && !isAsideLane {
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
 	}
 
@@ -310,7 +319,11 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	if execCtx.Emitter != nil {
-		execCtx.Emitter.Emit("manager", telemetry.Event{
+		channel := "manager"
+		if isAsideLane {
+			channel = "aside"
+		}
+		execCtx.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "log",
 			Timestamp: time.Now(),
@@ -319,7 +332,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "assembling context bundle", "role", role, "think_state", activeThinkState, "branch", activeBranch)
+		s.logger.InfoContext(ctx, "assembling context bundle", "role", role, "think_state", activeThinkState, "branch", activeBranch, "aside", isAsideLane)
 	}
 	thinkBundle, graphData, err := s.bundleAssembler.AssembleForRoleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, role, activeThinkState, thinkState, effectiveRegistry)
 	if err != nil {
@@ -344,21 +357,26 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		turnID = uuid.NewV7()
 	}
 
-	spaceID := execCtx.ParentAddress.ProjectID
-	chatID := execCtx.ParentAddress.ChatID
-	previewTitle := "Manager Turn Context Preview"
-	if role == "chat" {
-		previewTitle = "Chat Turn Context Preview"
-	}
-	turnContext := gate.ProjectTurnContext(spaceID, chatID, turnID, gate.ContextStageManager, &thinkBundle, graphData.Focus)
-	turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &thinkBundle)
+	var droppedNodes []uuid.UUID
+	var droppedFiles []string
+	if !isAsideLane {
+		spaceID := execCtx.ParentAddress.ProjectID
+		chatID := execCtx.ParentAddress.ChatID
+		previewTitle := "Manager Turn Context Preview"
+		if role == "chat" {
+			previewTitle = "Chat Turn Context Preview"
+		}
+		turnContext := gate.ProjectTurnContext(spaceID, chatID, turnID, gate.ContextStageManager, &thinkBundle, graphData.Focus)
+		turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &thinkBundle)
 
-	approved, droppedNodes, droppedFiles := gate.ApplyContextGateTracked(effectiveGatekeeper, turnContext, &thinkBundle)
-	if !approved {
-		return flows.StepOutcome{
-			StepID:  directive.StepID,
-			Aborted: true,
-		}, nil
+		var approved bool
+		approved, droppedNodes, droppedFiles = gate.ApplyContextGateTracked(effectiveGatekeeper, turnContext, &thinkBundle)
+		if !approved {
+			return flows.StepOutcome{
+				StepID:  directive.StepID,
+				Aborted: true,
+			}, nil
+		}
 	}
 
 	tsCfg := thinkState.Config()
@@ -405,27 +423,31 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			toolRegistry.Register(tools.NewQueryLensTool(s.workspaceService))
 		}
 
-		if tsCfg.EffectiveCreateDigestTools(role).Description != "" && s.digestCommitter != nil {
-			toolRegistry.Register(tools.NewCreateDigestTool(s.digestCommitter))
-		}
+		// Aside conversation lanes are strictly read-only on the workspace and cannot mutate
+		// Digests, escalate to Architect, scaffold runtimes, or spawn candidate branches.
+		if !isAsideLane {
+			if tsCfg.EffectiveCreateDigestTools(role).Description != "" && s.digestCommitter != nil {
+				toolRegistry.Register(tools.NewCreateDigestTool(s.digestCommitter))
+			}
 
-		if role == "chat" {
-			toolRegistry.Register(tools.NewEscalateToArchitectTool())
-		} else {
-			if len(scaffoldStates) > 0 {
-				toolRegistry.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, provisionSpecs))
-			}
-			pcCfg := tsCfg.Roles.Manager.Tools.ProposeChange
-			if pcCfg.Description != "" {
-				toolRegistry.Register(
-					tools.NewProposeChangeToolWithStates(validStates).WithMaxAgents(pcCfg.MaxAgents),
-				)
-			}
-			if allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
-				toolRegistry.Register(tools.NewProposeGuidedEpicTool())
-			}
-			if allowAgenticEpic && tsCfg.Roles.Manager.Tools.ProposeEpic.Description != "" {
-				toolRegistry.Register(tools.NewProposeEpicTool())
+			if role == "chat" {
+				toolRegistry.Register(tools.NewEscalateToArchitectTool())
+			} else {
+				if len(scaffoldStates) > 0 {
+					toolRegistry.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, provisionSpecs))
+				}
+				pcCfg := tsCfg.Roles.Manager.Tools.ProposeChange
+				if pcCfg.Description != "" {
+					toolRegistry.Register(
+						tools.NewProposeChangeToolWithStates(validStates).WithMaxAgents(pcCfg.MaxAgents),
+					)
+				}
+				if allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
+					toolRegistry.Register(tools.NewProposeGuidedEpicTool())
+				}
+				if allowAgenticEpic && tsCfg.Roles.Manager.Tools.ProposeEpic.Description != "" {
+					toolRegistry.Register(tools.NewProposeEpicTool())
+				}
 			}
 		}
 	}
@@ -437,6 +459,10 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	digestIDs, workingIDs := extractGraphDataPointers(graphData)
 	targetModelSpec := tsCfg.RoleModelSpec(role)
+	if isAsideLane && role != "chat" && (targetModelSpec.Thinking == "high" || targetModelSpec.Thinking == "max") {
+		targetModelSpec.Thinking = "low"
+	}
+
 	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 		TargetNodeID:     turnID,
 		CatalystNodeID:   thinkBundle.Trajectory.Catalyst.ID,
@@ -465,7 +491,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	if _, isTerminal := sig.(*signals.SignalTerminal); isTerminal {
-		if s.digestion != nil {
+		if s.digestion != nil && !isAsideLane {
 			s.digestion.EvaluateAndTrigger(ctx, execCtx.ParentAddress, tsCfg.Memory)
 		}
 		return flows.StepOutcome{

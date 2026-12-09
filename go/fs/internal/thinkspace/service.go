@@ -189,18 +189,18 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 	return nil
 }
 
-func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parentBranch string, err error) {
+func (s *Service) scanBranchLinks(projectID, chatID, branchName string) (parentBranch string, joinedBranches []string, err error) {
 	dirName := thinkgraph.ResolveLogDirName(branchName)
 	logsDir := filepath.Join(s.workspaceRoot, projectID, "chats", chatID, "ledger", "logs", dirName)
 	entries, err := os.ReadDir(logsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
+			return "", nil, nil
 		}
-		return "", fmt.Errorf("reading branch logs directory %s: %w", logsDir, err)
+		return "", nil, fmt.Errorf("reading branch logs directory %s: %w", logsDir, err)
 	}
 	if len(entries) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 
 	var shards []string
@@ -210,40 +210,55 @@ func (s *Service) peekParentBranch(projectID, chatID, branchName string) (parent
 		}
 	}
 	if len(shards) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	sort.Strings(shards)
 
-	firstShardPath := filepath.Join(logsDir, shards[0])
-	file, err := os.Open(firstShardPath)
-	if err != nil {
-		return "", fmt.Errorf("opening first shard %s: %w", firstShardPath, err)
-	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing first shard %s: %w", firstShardPath, closeErr))
+	seenJoined := make(map[string]bool)
+	for shardIdx, shardName := range shards {
+		shardPath := filepath.Join(logsDir, shardName)
+		file, openErr := os.Open(shardPath)
+		if openErr != nil {
+			return "", nil, fmt.Errorf("opening shard %s: %w", shardPath, openErr)
 		}
-	}()
-
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
-	if scanner.Scan() {
-		var ev thinkgraph.Event
-		if err := json.Unmarshal(scanner.Bytes(), &ev); err != nil {
-			return "", fmt.Errorf("unmarshaling initial branch event in %s: %w", firstShardPath, err)
-		}
-		if ev.Type == thinkgraph.EventBranchAnchor {
-			var anchor thinkgraph.BranchAnchor
-			if err := json.Unmarshal(ev.Data, &anchor); err != nil {
-				return "", fmt.Errorf("unmarshaling branch anchor data in %s: %w", firstShardPath, err)
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
+		lineIdx := 0
+		for scanner.Scan() {
+			if len(scanner.Bytes()) == 0 {
+				continue
 			}
-			return anchor.ParentBranch, nil
+			var ev thinkgraph.Event
+			if unmarshalErr := json.Unmarshal(scanner.Bytes(), &ev); unmarshalErr != nil {
+				_ = file.Close()
+				return "", nil, fmt.Errorf("unmarshaling branch event in %s: %w", shardPath, unmarshalErr)
+			}
+			if shardIdx == 0 && lineIdx == 0 && ev.Type == thinkgraph.EventBranchAnchor {
+				var anchor thinkgraph.BranchAnchor
+				if unmarshalErr := json.Unmarshal(ev.Data, &anchor); unmarshalErr != nil {
+					_ = file.Close()
+					return "", nil, fmt.Errorf("unmarshaling branch anchor data in %s: %w", shardPath, unmarshalErr)
+				}
+				parentBranch = anchor.ParentBranch
+			} else if ev.Type == thinkgraph.EventBranchJoin {
+				var join thinkgraph.BranchJoin
+				if json.Unmarshal(ev.Data, &join) == nil && join.JoinedBranch != "" && !seenJoined[join.JoinedBranch] {
+					seenJoined[join.JoinedBranch] = true
+					joinedBranches = append(joinedBranches, join.JoinedBranch)
+				}
+			}
+			lineIdx++
+		}
+		scanErr := scanner.Err()
+		closeErr := file.Close()
+		if scanErr != nil {
+			return "", nil, fmt.Errorf("scanning branch events in %s: %w", shardPath, scanErr)
+		}
+		if closeErr != nil {
+			return "", nil, fmt.Errorf("closing shard %s: %w", shardPath, closeErr)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("scanning initial branch event in %s: %w", firstShardPath, err)
-	}
-	return "", nil
+	return parentBranch, joinedBranches, nil
 }
 
 func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAddress) error {
@@ -286,18 +301,28 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 		branchesToSync = append(branchesToSync, current)
 	} else {
 		visited := make(map[string]bool)
-		for current != "" {
-			if visited[current] {
-				break
+		queue := []string{current}
+		for len(queue) > 0 {
+			br := queue[0]
+			queue = queue[1:]
+			if br == "" || visited[br] {
+				continue
 			}
-			visited[current] = true
-			branchesToSync = append([]string{current}, branchesToSync...)
+			visited[br] = true
+			branchesToSync = append([]string{br}, branchesToSync...)
 
-			parentBranch, err := s.peekParentBranch(chat.ProjectID, chat.ChatID, current)
+			parentBranch, joinedBranches, err := s.scanBranchLinks(chat.ProjectID, chat.ChatID, br)
 			if err != nil {
-				return fmt.Errorf("peeking parent branch for %s: %w", current, err)
+				return fmt.Errorf("scanning branch links for %s: %w", br, err)
 			}
-			current = parentBranch
+			if parentBranch != "" && !visited[parentBranch] {
+				queue = append(queue, parentBranch)
+			}
+			for _, jb := range joinedBranches {
+				if !visited[jb] {
+					queue = append(queue, jb)
+				}
+			}
 		}
 	}
 
@@ -760,6 +785,39 @@ func (s *Service) AppendBranchAnchor(ctx context.Context, c *thinkgraph.ChatAddr
 	return s.dispatcher.AppendEvent(ctx, c, anchorEvent)
 }
 
+func (s *Service) AppendBranchJoin(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	summary string,
+	join thinkgraph.BranchJoin,
+	edges map[string]string,
+) (uuid.UUID, error) {
+	if c == nil {
+		return uuid.Nil(), fmt.Errorf("chat address is nil")
+	}
+	if s.dispatcher == nil {
+		return uuid.Nil(), fmt.Errorf("dispatcher is not initialized")
+	}
+	content := strings.TrimSpace(summary)
+	if content == "" {
+		content = fmt.Sprintf("Rejoined %s (%s)", join.JoinedBranch, join.Mode)
+	}
+	joinEvent := thinkgraph.NewEvent(thinkgraph.EventBranchJoin, content)
+	if len(edges) > 0 {
+		joinEvent.Edges = maps.Clone(edges)
+	}
+	dataBytes, err := json.Marshal(join)
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to marshal branch join data: %w", err)
+	}
+	joinEvent.Data = dataBytes
+
+	if err := s.dispatcher.AppendEvent(ctx, c, joinEvent); err != nil {
+		return uuid.Nil(), err
+	}
+	return joinEvent.ID, nil
+}
+
 func (s *Service) ReadCandidate(ctx context.Context, c *thinkgraph.ChatAddress, candidateID string) (string, error) {
 	return s.ReadCandidateOnBranch(ctx, c, s.DefaultBranch(), candidateID)
 }
@@ -842,22 +900,37 @@ func (s *Service) AppendDigest(
 	isSticky bool,
 	summarized []uuid.UUID,
 ) error {
+	_, err := s.AppendDigestReturningMeta(ctx, c, title, summary, tags, isSticky, summarized)
+	return err
+}
+
+func (s *Service) AppendDigestReturningMeta(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	title string,
+	summary string,
+	tags []string,
+	isSticky bool,
+	summarized []uuid.UUID,
+) (thinkgraph.DigestMeta, error) {
 	if c == nil {
-		return fmt.Errorf("chat address is nil")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("chat address is nil")
 	}
 	if s.dispatcher == nil {
-		return fmt.Errorf("dispatcher is not initialized")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("dispatcher is not initialized")
 	}
-	id := uuid.NewV7()
-
-	return s.dispatcher.SaveDigest(ctx, c, thinkgraph.DigestMeta{
-		ID:               id,
+	meta := thinkgraph.DigestMeta{
+		ID:               uuid.NewV7(),
 		Title:            strings.TrimSpace(title),
 		Summary:          summary,
 		Tags:             tags,
 		IsSticky:         isSticky,
 		SummarizedEvents: summarized,
-	})
+	}
+	if err := s.dispatcher.SaveDigest(ctx, c, meta); err != nil {
+		return thinkgraph.DigestMeta{}, err
+	}
+	return meta, nil
 }
 
 func (s *Service) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, mut thinkgraph.Mutator) error {

@@ -64,4 +64,7 @@ files:
   - libs/llm/core/facade/src/lib/turns/turns.mapper.ts
   - libs/llm/core/facade/src/lib/turns/turns.models.ts
   - libs/llm/core/facade/src/lib/chat.models.ts
+  - libs/llm/core/facade/src/lib/rest/rest.facade.spec.ts
+  - libs/llm/core/facade/src/lib/rest/rest.facade.ts
+  - libs/llm/core/facade/src/lib/rest/rest.models.ts
 last_context: llm_core_20.md

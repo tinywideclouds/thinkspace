@@ -90,6 +90,35 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 					Text: n.Content,
 				},
 			}
+		case thinkgraph.EventBranchJoin:
+			var join thinkgraph.BranchJoin
+			if len(n.Data) > 0 {
+				if err := json.Unmarshal(n.Data, &join); err != nil {
+					slog.Warn("skipping branch_join node with invalid payload", "node_id", n.ID, "error", err)
+					continue
+				}
+			}
+			var forkStr, tipStr, digestStr string
+			if join.ForkPoint != uuid.Nil() {
+				forkStr = join.ForkPoint.String()
+			}
+			if join.TipNodeID != uuid.Nil() {
+				tipStr = join.TipNodeID.String()
+			}
+			if join.DigestID != uuid.Nil() {
+				digestStr = join.DigestID.String()
+			}
+			ev.Payload = &pb.GraphEvent_BranchJoin{
+				BranchJoin: &pb.BranchJoin{
+					JoinedBranch:     join.JoinedBranch,
+					ForkPoint:        forkStr,
+					TipNodeId:        tipStr,
+					Mode:             string(join.Mode),
+					DigestId:         digestStr,
+					CompactedNodeIds: uuidsToStrings(join.CompactedNodeIDs),
+					Summary:          n.Content,
+				},
+			}
 		case thinkspace.EventCandidateResolution:
 			var payload thinkspace.CandidateResolution
 			if err := json.Unmarshal(n.Data, &payload); err != nil {

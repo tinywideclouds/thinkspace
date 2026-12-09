@@ -7,83 +7,78 @@ import (
 	"path/filepath"
 	"testing"
 
+	"uuid"
+
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type mMockChatEngine struct{}
-
-func (m *mMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
-func (m *mMockChatEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
-	return "", nil
-}
-func (m *mMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workbench.CandidateSandbox, error) {
-	return nil, nil
-}
-func (m *mMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
-	return nil
-}
-func (m *mMockChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
-	return nil
-}
-func (m *mMockChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
-	return nil
-}
-func (m *mMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	return "", nil
-}
-
-func TestManager_GetSessionCaching(t *testing.T) {
+func TestManager_SessionCachingAndAsideDelegation(t *testing.T) {
 	ctx := context.Background()
-	chatID := "chat-manager-test"
-	spaceID := "space-1"
-
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
+	spaceID := "golang"
+	chatID := "chat-mgr-aside"
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, _ := db.NewBadgerGraph(opts)
-	t.Cleanup(func() { graphDB.Close() })
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("NewBadgerGraph failed: %v", err)
+	}
+	t.Cleanup(func() { _ = graphDB.Close() })
 
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &mMockChatEngine{} }, graphDB)
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &csMockChatEngine{}
+	}, graphDB)
 	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
+	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
 
-	metaPath := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
-	os.MkdirAll(metaPath, 0755)
-	os.WriteFile(filepath.Join(metaPath, "meta.json"), []byte(`{"id":"`+chatID+`", "name":"`+chatID+`", "active_branch": "main"}`), 0644)
-
-	registry := config.NewRegistry()
-	manager := session.NewManager(logger, registry, svcManager, nil, nil, nil)
-
-	session1, err := manager.GetSession(ctx, spaceID, chatID)
+	reg, err := config.NewDefaultRegistry()
 	if err != nil {
-		t.Fatalf("failed to get first session: %v", err)
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
 	}
 
-	session2, err := manager.GetSession(ctx, spaceID, chatID)
+	client := &csStreamClient{
+		responses: []llm.StreamChunk{
+			{Text: "Primary reply"},
+			{Text: "Aside reply"},
+		},
+	}
+
+	mgr := session.NewManager(logger, reg, svcMgr, client, nil, nil)
+	ui := &csTestUI{reviewApproved: true}
+
+	s1, err := mgr.GetSession(ctx, spaceID, chatID)
 	if err != nil {
-		t.Fatalf("failed to get second session: %v", err)
+		t.Fatalf("GetSession failed: %v", err)
+	}
+	s2, err := mgr.GetSession(ctx, spaceID, chatID)
+	if err != nil || s1 != s2 {
+		t.Fatalf("expected Manager.GetSession to cache and return identical *ChatSession instance")
 	}
 
-	if session1 != session2 {
-		t.Errorf("expected Manager to return the exact same cached session pointer for identical space/chat IDs")
+	if err := mgr.RunTurn(ctx, spaceID, chatID, "Primary prompt", ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("Manager.RunTurn failed: %v", err)
 	}
 
-	diffChat := "chat-different"
-	diffMetaPath := filepath.Join(workspaceRoot, spaceID, "chats", diffChat)
-	os.MkdirAll(diffMetaPath, 0755)
-	os.WriteFile(filepath.Join(diffMetaPath, "meta.json"), []byte(`{"id":"`+diffChat+`", "name":"`+diffChat+`", "active_branch": "main"}`), 0644)
-
-	session3, err := manager.GetSession(ctx, spaceID, diffChat)
-	if err != nil {
-		t.Fatalf("failed to get third session: %v", err)
+	asideAddr, forkPoint, err := mgr.StartAsideBranch(ctx, spaceID, chatID, uuid.Nil(), ui)
+	if err != nil || asideAddr == nil || forkPoint == uuid.Nil() {
+		t.Fatalf("Manager.StartAsideBranch failed: addr=%+v fork=%s err=%v", asideAddr, forkPoint, err)
 	}
 
-	if session1 == session3 {
-		t.Errorf("expected Manager to return a different session pointer for a different chat ID")
+	if err := mgr.RunAsideTurn(ctx, spaceID, chatID, asideAddr.SubGraph.Name, "Aside prompt", session.TurnOptions{}, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("Manager.RunAsideTurn failed: %v", err)
+	}
+
+	res, err := mgr.RejoinAsideBranch(ctx, spaceID, chatID, asideAddr.SubGraph.Name, thinkgraph.BranchJoinSplice, ui)
+	if err != nil || res.JoinNodeID == uuid.Nil() {
+		t.Fatalf("Manager.RejoinAsideBranch failed: res=%+v err=%v", res, err)
 	}
 }

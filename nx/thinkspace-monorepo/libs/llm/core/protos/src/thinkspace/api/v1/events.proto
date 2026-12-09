@@ -248,6 +248,16 @@ message FileDelta {
   string parent_id = 5;
 }
 
+message BranchJoin {
+  string joined_branch = 1;
+  string fork_point = 2;
+  string tip_node_id = 3;
+  string mode = 4;
+  string digest_id = 5;
+  repeated string compacted_node_ids = 6;
+  string summary = 7;
+}
+
 message GraphEvent {
   string id = 1;
   string timestamp = 2;
@@ -262,6 +272,7 @@ message GraphEvent {
     CandidateResolution candidate_resolution = 10;
     FlowExecution flow_execution = 11;
     FileDelta file_delta = 12;
+    BranchJoin branch_join = 13;
   }
 }
 
@@ -484,6 +495,9 @@ message RecipeInspectionResponse {
 message ChatStream {
   string node_id = 1;
   string text = 2;
+  string space_id = 3;
+  string chat_id = 4;
+  string projection_id = 5;
 }
 
 message StreamedGraphEvent {
@@ -576,6 +590,23 @@ message RequestModelFallback {
 
 message AvailableSpaces {
   repeated SpaceInfo spaces = 1;
+}
+
+message AsideStarted {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+  string fork_point = 4;
+}
+
+message AsideRejoined {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+  string parent_branch = 4;
+  string join_node_id = 5;
+  string mode = 6;
+  repeated DigestMeta digests = 7;
 }
 
 message PreviewContext {
@@ -748,6 +779,36 @@ message CancelTurn {
   string chat_id = 2;
 }
 
+message StartAside {
+  string space_id = 1;
+  string chat_id = 2;
+  string fork_point = 3;
+  string initial_prompt = 4;
+  repeated ContextSource context_sources = 5;
+}
+
+message SubmitAsidePrompt {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+  string text = 4;
+  string additional_context = 5;
+  repeated ContextSource context_sources = 6;
+}
+
+message RejoinAside {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+  string mode = 4;
+}
+
+message CancelAsideTurn {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+}
+
 // --- Internal Debug / Core Logic (Optional) ---
 message SystemRules {
   string persona = 1;
@@ -803,6 +864,8 @@ message WSEvent {
     SyncHistory sync_history = 15;
     SyncSubGraph sync_sub_graph = 27;
     PreviewContext preview_context = 18;
+    AsideStarted aside_started = 42;
+    AsideRejoined aside_rejoined = 43;
 
     ThinkBundle think_bundle = 16;
 
@@ -823,5 +886,10 @@ message WSEvent {
     SwitchBranch switch_branch = 26;
     RetryTurn retry_turn = 34;
     CancelTurn cancel_turn = 37;
+
+    StartAside start_aside = 38;
+    SubmitAsidePrompt submit_aside_prompt = 39;
+    RejoinAside rejoin_aside = 40;
+    CancelAsideTurn cancel_aside_turn = 41;
   }
 }

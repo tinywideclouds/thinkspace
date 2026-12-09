@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
@@ -39,6 +41,18 @@ func TestSubGraphResolver_AllocatesPersistsAndProtectsCoreBranches(t *testing.T)
 	}
 	if persisted[thinkgraph.MainSubGraphName] != mainAddr.GraphID.String() {
 		t.Errorf("expected persisted main GraphID %s, got %q", mainAddr.GraphID, persisted[thinkgraph.MainSubGraphName])
+	}
+
+	asideName := thinkgraph.AsideSubGraphName(uuid.NewV7())
+	asideAddr, err := resolver.ResolveBranch(asideName)
+	if err != nil {
+		t.Fatalf("ResolveBranch(%q) failed: %v", asideName, err)
+	}
+	if asideAddr.SubGraph.Name != asideName || asideAddr.GraphID.Prefix != thinkgraph.PrefixAside {
+		t.Errorf("expected PrefixAside for aside branch, got %+v", asideAddr)
+	}
+	if persisted[asideName] != asideAddr.GraphID.String() {
+		t.Errorf("expected persisted aside GraphID %s, got %q", asideAddr.GraphID, persisted[asideName])
 	}
 
 	sysAddr, err := resolver.SystemAddress()

@@ -6,6 +6,7 @@ import (
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
@@ -51,9 +52,52 @@ func MarshalChatStream(chunk thinkspace.NodeChunk) ([]byte, error) {
 	return protoMarshaler.Marshal(event)
 }
 
-func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
+func MarshalAsideStarted(spaceID, chatID, asideBranch, forkPoint string) ([]byte, error) {
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_AsideStarted{
+			AsideStarted: &pb.AsideStarted{
+				SpaceId:     spaceID,
+				ChatId:      chatID,
+				AsideBranch: asideBranch,
+				ForkPoint:   forkPoint,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func MarshalAsideRejoined(
+	spaceID string,
+	chatID string,
+	asideBranch string,
+	parentBranch string,
+	joinNodeID string,
+	mode thinkgraph.BranchJoinMode,
+	digests []thinkgraph.DigestMeta,
+) ([]byte, error) {
+	pbDigests := make([]*pb.DigestMeta, 0, len(digests))
+	for _, d := range digests {
+		pbDigests = append(pbDigests, mapDigestMetaToProto(d))
+	}
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_AsideRejoined{
+			AsideRejoined: &pb.AsideRejoined{
+				SpaceId:      spaceID,
+				ChatId:       chatID,
+				AsideBranch:  asideBranch,
+				ParentBranch: parentBranch,
+				JoinNodeId:   joinNodeID,
+				Mode:         string(mode),
+				Digests:      pbDigests,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func mapInboundContextSources(pbSources []*pb.ContextSource) []cognition.ContextSource {
 	var sources []cognition.ContextSource
-	for _, s := range p.ContextSources {
+	for _, s := range pbSources {
 		if s == nil || strings.TrimSpace(s.Url) == "" {
 			continue
 		}
@@ -70,7 +114,10 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 			Description:  strings.TrimSpace(s.Description),
 		})
 	}
+	return sources
+}
 
+func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 	return &InboundEvent{
 		Type: "submit_prompt",
 		SubmitPrompt: &SubmitPrompt{
@@ -81,7 +128,7 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 			TargetFlow:        strings.TrimSpace(p.TargetFlow),
 			RoleOverride:      p.RoleOverride,
 			AdditionalContext: p.AdditionalContext,
-			ContextSources:    sources,
+			ContextSources:    mapInboundContextSources(p.ContextSources),
 		},
 	}
 }
@@ -105,6 +152,56 @@ func unmarshalCancelTurn(p *pb.CancelTurn) *InboundEvent {
 		CancelTurn: &CancelTurn{
 			SpaceID: strings.TrimSpace(p.SpaceId),
 			ChatID:  strings.TrimSpace(p.ChatId),
+		},
+	}
+}
+
+func unmarshalStartAside(p *pb.StartAside) *InboundEvent {
+	return &InboundEvent{
+		Type: "start_aside",
+		StartAside: &StartAside{
+			SpaceID:        strings.TrimSpace(p.SpaceId),
+			ChatID:         strings.TrimSpace(p.ChatId),
+			ForkPoint:      strings.TrimSpace(p.ForkPoint),
+			InitialPrompt:  p.InitialPrompt,
+			ContextSources: mapInboundContextSources(p.ContextSources),
+		},
+	}
+}
+
+func unmarshalSubmitAsidePrompt(p *pb.SubmitAsidePrompt) *InboundEvent {
+	return &InboundEvent{
+		Type: "submit_aside_prompt",
+		SubmitAsidePrompt: &SubmitAsidePrompt{
+			SpaceID:           strings.TrimSpace(p.SpaceId),
+			ChatID:            strings.TrimSpace(p.ChatId),
+			AsideBranch:       strings.TrimSpace(p.AsideBranch),
+			Text:              p.Text,
+			AdditionalContext: p.AdditionalContext,
+			ContextSources:    mapInboundContextSources(p.ContextSources),
+		},
+	}
+}
+
+func unmarshalRejoinAside(p *pb.RejoinAside) *InboundEvent {
+	return &InboundEvent{
+		Type: "rejoin_aside",
+		RejoinAside: &RejoinAside{
+			SpaceID:     strings.TrimSpace(p.SpaceId),
+			ChatID:      strings.TrimSpace(p.ChatId),
+			AsideBranch: strings.TrimSpace(p.AsideBranch),
+			Mode:        thinkgraph.BranchJoinMode(strings.TrimSpace(p.Mode)),
+		},
+	}
+}
+
+func unmarshalCancelAsideTurn(p *pb.CancelAsideTurn) *InboundEvent {
+	return &InboundEvent{
+		Type: "cancel_aside_turn",
+		CancelAsideTurn: &CancelAsideTurn{
+			SpaceID:     strings.TrimSpace(p.SpaceId),
+			ChatID:      strings.TrimSpace(p.ChatId),
+			AsideBranch: strings.TrimSpace(p.AsideBranch),
 		},
 	}
 }

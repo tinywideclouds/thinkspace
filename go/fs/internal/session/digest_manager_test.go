@@ -174,7 +174,7 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	}
 }
 
-func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
+func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEventsFallbackPrompt(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
 	spaceID := "test-space"
@@ -250,10 +250,29 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTags(t *testing.T) {
 		t.Errorf("expected background digest prompt to include existing canonical tags 'auth, http', got: %v", client.capturedPrompts)
 	}
 
+	// DistillEvents works even when BackgroundPrompt is empty and returns the persisted DigestMeta slice
+	fallbackManager := session.NewDigestManager(logger, client, session.DigestConfig{})
+	distilled, err := fallbackManager.DistillEvents(
+		context.Background(),
+		svc,
+		chatAddress,
+		targetWindow,
+		nil,
+		true,
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-neon", Thinking: "low"},
+		"Persona",
+	)
+	if err != nil {
+		t.Fatalf("DistillEvents with default fallback prompt failed: %v", err)
+	}
+	if len(distilled) != 1 || distilled[0].Title != "Auth Login Flow" || distilled[0].ID == uuid.Nil() {
+		t.Fatalf("unexpected DistillEvents result: %+v", distilled)
+	}
+
 	digestsDir := filepath.Join(workspaceRoot, spaceID, "chats", chatAddress.ChatID, "ledger", "digests")
 	entries, err := os.ReadDir(digestsDir)
 	if err != nil || len(entries) < 2 {
-		t.Fatalf("expected 2 digest markdown files in %s", digestsDir)
+		t.Fatalf("expected at least 2 digest markdown files in %s", digestsDir)
 	}
 
 	foundAddedLogin := false

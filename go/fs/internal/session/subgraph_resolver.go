@@ -21,7 +21,7 @@ const maxSessionLedgerLineBytes = 10 * 1024 * 1024
 type GraphIDPersister func(branch string, graphID string) error
 
 // SubGraphResolver resolves, caches, and recovers GraphIDs for conversation branches
-// ("main", "system", forked branches, and ephemeral flow-<uuid> subgraphs).
+// ("main", "system", forked branches, aside-<uuid> lanes, and ephemeral flow-<uuid> subgraphs).
 type SubGraphResolver struct {
 	mu            sync.Mutex
 	logger        *slog.Logger
@@ -73,7 +73,12 @@ func (r *SubGraphResolver) ResolveBranch(branch string) (*thinkgraph.ChatAddress
 		targetBranch = thinkgraph.MainSubGraphName
 	}
 
-	gID, err := r.resolveOrInitGraphID(targetBranch, thinkgraph.PrefixChat)
+	prefix := thinkgraph.PrefixChat
+	if thinkgraph.IsAsideSubGraph(targetBranch) {
+		prefix = thinkgraph.PrefixAside
+	}
+
+	gID, err := r.resolveOrInitGraphID(targetBranch, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +91,50 @@ func (r *SubGraphResolver) ResolveBranch(branch string) (*thinkgraph.ChatAddress
 			GraphID: gID,
 		},
 	}, nil
+}
+
+// LookupExistingBranch resolves an already-known branch from memory or persisted ledger shards
+// WITHOUT allocating or persisting a new GraphID when the branch does not exist.
+func (r *SubGraphResolver) LookupExistingBranch(branch string) (*thinkgraph.ChatAddress, bool, error) {
+	if r == nil {
+		return nil, false, fmt.Errorf("subgraph resolver is nil")
+	}
+	targetBranch := strings.TrimSpace(branch)
+	if targetBranch == "" {
+		targetBranch = thinkgraph.MainSubGraphName
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if gID, exists := r.graphIDs[targetBranch]; exists && !gID.IsZero() {
+		return &thinkgraph.ChatAddress{
+			ChatID:    r.chatID,
+			ProjectID: r.spaceID,
+			SubGraph: thinkgraph.SubGraph{
+				Name:    targetBranch,
+				GraphID: gID,
+			},
+		}, true, nil
+	}
+
+	persistedID, ok, err := r.resolvePersistedGraphID(targetBranch)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok || persistedID.IsZero() {
+		return nil, false, nil
+	}
+
+	r.graphIDs[targetBranch] = persistedID
+	return &thinkgraph.ChatAddress{
+		ChatID:    r.chatID,
+		ProjectID: r.spaceID,
+		SubGraph: thinkgraph.SubGraph{
+			Name:    targetBranch,
+			GraphID: persistedID,
+		},
+	}, true, nil
 }
 
 // SystemAddress returns the canonical ChatAddress for the session's "system" audit subgraph.

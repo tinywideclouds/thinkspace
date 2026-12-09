@@ -35,7 +35,6 @@ func NewLedgerSnapshotReader(workspaceRoot string) *LedgerSnapshotReader {
 }
 
 func uuidV7UnixNano(id uuid.UUID) (int64, bool) {
-	// RFC 9562 UUIDv7 stores Unix epoch milliseconds in the top 48 bits (big-endian)
 	version := (id[6] >> 4) & 0x0f
 	if version != 7 {
 		return 0, false
@@ -338,6 +337,62 @@ func applyMutationInMemory(
 	}
 }
 
+func spliceJoinedBranchReverseAsOf(
+	join BranchJoin,
+	nodesByID map[uuid.UUID]Node,
+	nodesByBranch map[string][]uuid.UUID,
+	visitedJoins map[string]bool,
+	reversed *[]Node,
+) error {
+	if !join.Mode.SplicesJoinedBranch() || join.JoinedBranch == "" {
+		return nil
+	}
+	dirName := ResolveLogDirName(join.JoinedBranch)
+	if visitedJoins[dirName] {
+		return nil
+	}
+	visitedJoins[dirName] = true
+	defer delete(visitedJoins, dirName)
+
+	ids := nodesByBranch[dirName]
+	if len(ids) == 0 {
+		return nil
+	}
+
+	startIdx := len(ids) - 1
+	if join.TipNodeID != uuid.Nil() {
+		for i, id := range ids {
+			if id == join.TipNodeID {
+				startIdx = i
+				break
+			}
+		}
+	}
+
+	for i := startIdx; i >= 0; i-- {
+		node, ok := nodesByID[ids[i]]
+		if !ok {
+			continue
+		}
+		if (join.ForkPoint != uuid.Nil() && node.ID == join.ForkPoint) || node.Type == EventBranchAnchor {
+			break
+		}
+		if !node.IsHidden() {
+			*reversed = append(*reversed, node)
+			if node.Type == EventBranchJoin {
+				var nested BranchJoin
+				if err := json.Unmarshal(node.Data, &nested); err != nil {
+					return fmt.Errorf("unmarshaling nested branch join %s: %w", node.ID, err)
+				}
+				if err := spliceJoinedBranchReverseAsOf(nested, nodesByID, nodesByBranch, visitedJoins, reversed); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func stitchBranchTimelineAsOf(
 	branchName string,
 	nodesByID map[uuid.UUID]Node,
@@ -347,6 +402,7 @@ func stitchBranchTimelineAsOf(
 	var reversed []Node
 	var cutoffID uuid.UUID
 	visited := make(map[string]bool)
+	visitedJoins := make(map[string]bool)
 
 	for current != "" && !visited[current] {
 		visited[current] = true
@@ -383,6 +439,15 @@ func stitchBranchTimelineAsOf(
 			}
 			if !node.IsHidden() {
 				reversed = append(reversed, node)
+				if node.Type == EventBranchJoin {
+					var join BranchJoin
+					if err := json.Unmarshal(node.Data, &join); err != nil {
+						return nil, fmt.Errorf("unmarshaling branch join %s: %w", node.ID, err)
+					}
+					if err := spliceJoinedBranchReverseAsOf(join, nodesByID, nodesByBranch, visitedJoins, &reversed); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 

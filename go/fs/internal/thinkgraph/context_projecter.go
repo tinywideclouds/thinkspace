@@ -100,7 +100,7 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 	}
 
 	for _, node := range req.RecentEvents {
-		if node.Type == EventSystem {
+		if node.Type == EventSystem || node.Type == EventBranchAnchor || node.Type == EventBranchJoin {
 			continue
 		}
 

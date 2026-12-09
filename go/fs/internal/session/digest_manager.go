@@ -400,7 +400,9 @@ type backgroundDigestResponse struct {
 	Digests []generatedDigest `json:"digests"`
 }
 
-func (m *DigestManager) CreateBackgroundDigest(
+// DistillEvents runs structured memory distillation over targetWindow and persists the resulting
+// DigestMeta records onto chatSession, returning the newly created digests.
+func (m *DigestManager) DistillEvents(
 	ctx context.Context,
 	svc *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
@@ -409,22 +411,24 @@ func (m *DigestManager) CreateBackgroundDigest(
 	force bool,
 	model thinkstate.ModelSpec,
 	basePersona string,
-) (int, error) {
+) ([]thinkgraph.DigestMeta, error) {
 	if len(targetWindow) == 0 {
-		return 0, nil
+		return nil, nil
 	}
-	if m.client == nil {
-		return 0, fmt.Errorf("model client is nil")
+	if m == nil || m.client == nil {
+		return nil, fmt.Errorf("model client is nil")
 	}
 	if svc == nil {
-		return 0, fmt.Errorf("workspace service is nil")
+		return nil, fmt.Errorf("workspace service is nil")
 	}
-	if strings.TrimSpace(m.config.BackgroundPrompt) == "" {
-		return 0, fmt.Errorf("digest background_prompt configuration is empty")
+
+	promptTmplStr := strings.TrimSpace(m.config.BackgroundPrompt)
+	if promptTmplStr == "" {
+		promptTmplStr = "Distill the following conversation events into concise, tagged memory digests.\nExisting Tags: {{.ExistingTags}}\nEvents:\n{{.TargetWindow}}"
 	}
 
 	if m.logger != nil {
-		m.logger.InfoContext(ctx, "Creating background context digest", "events", len(targetWindow), "forced", force, "model", model.Name, "thinking", model.Thinking)
+		m.logger.InfoContext(ctx, "Creating context digest", "events", len(targetWindow), "forced", force, "model", model.Name, "thinking", model.Thinking)
 	}
 
 	var targetSb strings.Builder
@@ -445,9 +449,9 @@ func (m *DigestManager) CreateBackgroundDigest(
 		existingTagsStr = strings.Join(existingTags, ", ")
 	}
 
-	tmpl, err := template.New("background").Parse(m.config.BackgroundPrompt)
+	tmpl, err := template.New("background").Parse(promptTmplStr)
 	if err != nil {
-		return 0, fmt.Errorf("failed to parse background digest prompt: %w", err)
+		return nil, fmt.Errorf("failed to parse background digest prompt: %w", err)
 	}
 
 	var promptBuf bytes.Buffer
@@ -456,11 +460,11 @@ func (m *DigestManager) CreateBackgroundDigest(
 		"ActiveBuffer": bufferSb.String(),
 		"ExistingTags": existingTagsStr,
 	}); err != nil {
-		return 0, fmt.Errorf("failed to execute background digest prompt: %w", err)
+		return nil, fmt.Errorf("failed to execute background digest prompt: %w", err)
 	}
 
 	prompt := promptBuf.String()
-	if len(existingTags) > 0 && !strings.Contains(m.config.BackgroundPrompt, ".ExistingTags") {
+	if len(existingTags) > 0 && !strings.Contains(promptTmplStr, ".ExistingTags") {
 		prompt += fmt.Sprintf("\n\nExisting Canonical Tags (reuse whenever applicable): %s", existingTagsStr)
 	}
 
@@ -483,7 +487,7 @@ func (m *DigestManager) CreateBackgroundDigest(
 
 	for chunk, err := range stream {
 		if err != nil {
-			return 0, fmt.Errorf("background digest generation failed: %w", err)
+			return nil, fmt.Errorf("background digest generation failed: %w", err)
 		}
 		jsonBuilder.WriteString(chunk.Text)
 	}
@@ -500,19 +504,45 @@ func (m *DigestManager) CreateBackgroundDigest(
 
 	var response backgroundDigestResponse
 	if err := json.Unmarshal([]byte(rawResponse), &response); err != nil {
-		return 0, fmt.Errorf("failed to parse background digest JSON: %w (raw: %s)", err, rawResponse)
+		return nil, fmt.Errorf("failed to parse background digest JSON: %w (raw: %s)", err, rawResponse)
 	}
 
-	count := 0
+	var created []thinkgraph.DigestMeta
 	for _, d := range response.Digests {
 		if strings.TrimSpace(d.Summary) == "" {
 			continue
 		}
-		if err := svc.AppendDigest(ctx, chatSession, d.TopicName, d.Summary, normalizeDigestTags(d.Tags), false, targetIDs); err != nil {
-			return count, fmt.Errorf("failed to append background digest: %w", err)
+		meta, appendErr := svc.AppendDigestReturningMeta(
+			ctx,
+			chatSession,
+			d.TopicName,
+			d.Summary,
+			normalizeDigestTags(d.Tags),
+			false,
+			targetIDs,
+		)
+		if appendErr != nil {
+			return created, fmt.Errorf("failed to append background digest: %w", appendErr)
 		}
-		count++
+		created = append(created, meta)
 	}
 
-	return count, nil
+	return created, nil
+}
+
+func (m *DigestManager) CreateBackgroundDigest(
+	ctx context.Context,
+	svc *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	targetWindow []thinkgraph.Event,
+	activeBuffer []thinkgraph.Event,
+	force bool,
+	model thinkstate.ModelSpec,
+	basePersona string,
+) (int, error) {
+	if strings.TrimSpace(m.config.BackgroundPrompt) == "" {
+		return 0, fmt.Errorf("digest background_prompt configuration is empty")
+	}
+	created, err := m.DistillEvents(ctx, svc, chatSession, targetWindow, activeBuffer, force, model, basePersona)
+	return len(created), err
 }

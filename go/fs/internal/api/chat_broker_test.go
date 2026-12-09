@@ -103,6 +103,55 @@ func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 	broker.FinishTurn()
 }
 
+func TestChatBroker_ConcurrentAsideLaneIsolationAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	broker := api.NewChatBroker(ctx, nil)
+
+	mainCtx, mainOK := broker.TryStartTurnContext()
+	if !mainOK || mainCtx == nil {
+		t.Fatalf("expected primary turn to start")
+	}
+	defer broker.FinishTurn()
+
+	asideCtx, asideOK := broker.TryStartAsideTurnContext("aside-1")
+	if !asideOK || asideCtx == nil {
+		t.Fatalf("expected aside turn to start concurrently with active primary turn")
+	}
+	if _, dupOK := broker.TryStartAsideTurnContext("aside-1"); dupOK {
+		t.Errorf("expected duplicate turn on same aside branch to be rejected")
+	}
+
+	// Cancelling the aside turn must NOT cancel the active primary turn
+	if !broker.CancelAsideTurn("aside-1") {
+		t.Errorf("expected CancelAsideTurn('aside-1') to report active aside cancelled")
+	}
+	if asideCtx.Err() != context.Canceled {
+		t.Errorf("expected asideCtx to be Canceled, got %v", asideCtx.Err())
+	}
+	if mainCtx.Err() != nil {
+		t.Errorf("expected primary turn context to remain active after CancelAsideTurn, got %v", mainCtx.Err())
+	}
+
+	broker.FinishAsideTurn("aside-1")
+
+	// Slot can be reused immediately after FinishAsideTurn
+	asideCtx2, asideOK2 := broker.TryStartAsideTurnContext("aside-1")
+	if !asideOK2 || asideCtx2.Err() != nil {
+		t.Fatalf("expected aside-1 slot to be reusable after FinishAsideTurn")
+	}
+	defer broker.FinishAsideTurn("aside-1")
+
+	// Cancelling the primary turn must NOT cancel the active aside turn
+	if !broker.CancelActiveTurn() {
+		t.Errorf("expected CancelActiveTurn to cancel primary turn")
+	}
+	if asideCtx2.Err() != nil {
+		t.Errorf("expected asideCtx2 to remain active after CancelActiveTurn, got %v", asideCtx2.Err())
+	}
+}
+
 func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

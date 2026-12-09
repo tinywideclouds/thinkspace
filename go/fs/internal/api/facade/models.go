@@ -4,6 +4,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -44,6 +45,10 @@ type InboundEvent struct {
 	SubmitPrompt          *SubmitPrompt
 	RetryTurn             *RetryTurn
 	CancelTurn            *CancelTurn
+	StartAside            *StartAside
+	SubmitAsidePrompt     *SubmitAsidePrompt
+	RejoinAside           *RejoinAside
+	CancelAsideTurn       *CancelAsideTurn
 	SelectStrategy        *SelectStrategy
 	ReviewDecision        *ReviewDecision
 	ApproveContext        *ApproveContext
@@ -88,6 +93,36 @@ type RetryTurn struct {
 type CancelTurn struct {
 	SpaceID string
 	ChatID  string
+}
+
+type StartAside struct {
+	SpaceID        string
+	ChatID         string
+	ForkPoint      string
+	InitialPrompt  string
+	ContextSources []cognition.ContextSource
+}
+
+type SubmitAsidePrompt struct {
+	SpaceID           string
+	ChatID            string
+	AsideBranch       string
+	Text              string
+	AdditionalContext string
+	ContextSources    []cognition.ContextSource
+}
+
+type RejoinAside struct {
+	SpaceID     string
+	ChatID      string
+	AsideBranch string
+	Mode        thinkgraph.BranchJoinMode
+}
+
+type CancelAsideTurn struct {
+	SpaceID     string
+	ChatID      string
+	AsideBranch string
 }
 
 type SelectStrategy struct {
