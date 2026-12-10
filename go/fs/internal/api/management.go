@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,47 @@ func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceMana
 		registry: registry,
 		manager:  manager,
 		appCfg:   appCfg,
+	}
+}
+
+func validateSpaceAndChatSegments(w http.ResponseWriter, r *http.Request) (spaceID string, chatID string, ok bool) {
+	spaceID = r.PathValue("space_id")
+	chatID = r.PathValue("chat_id")
+	if !isValidPathSegment(spaceID) || !isValidPathSegment(chatID) || chatID == thinkspace.ConfigsLocation || strings.HasPrefix(chatID, ".") {
+		http.Error(w, "Invalid space_id or chat_id parameter", http.StatusBadRequest)
+		return "", "", false
+	}
+	return spaceID, chatID, true
+}
+
+func (api *ManagementAPI) syncExistingChatLedger(r *http.Request, chat *thinkgraph.ChatAddress) {
+	if api == nil || api.manager == nil || chat == nil {
+		return
+	}
+	root := api.manager.WorkspaceRoot()
+	if root == "" {
+		return
+	}
+	branchDir := thinkgraph.ResolveLogDirName(chat.SubGraph.Name)
+	logsPath := filepath.Join(root, chat.ProjectID, "chats", chat.ChatID, "ledger", "logs", branchDir)
+	if _, err := os.Stat(logsPath); err != nil {
+		return
+	}
+	svc := api.manager.GetService(chat.ProjectID)
+	if svc == nil {
+		return
+	}
+	// Only JIT-sync on REST reads when BadgerDB has no sync state yet (cold boot) or Dispatcher flagged a partial write,
+	// so unit tests that seed BadgerDB directly without writing JSONL shards are never wiped as a divergence.
+	if repo := api.manager.GraphRepository(); repo != nil {
+		if syncState, err := repo.GetSyncState(r.Context(), chat); err == nil && syncState != nil {
+			if svc.Dispatcher() == nil || (!svc.Dispatcher().NeedsRebuild(chat) && !svc.Dispatcher().NeedsSubGraphSync(chat)) {
+				return
+			}
+		}
+	}
+	if syncErr := svc.SyncGraphContext(r.Context(), chat); syncErr != nil {
+		slog.WarnContext(r.Context(), "failed JIT ledger sync during REST read", "space_id", chat.ProjectID, "chat_id", chat.ChatID, "error", syncErr)
 	}
 }
 
@@ -108,8 +150,8 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 
 func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
-	if spaceID == "" {
-		http.Error(w, "Missing space_id", http.StatusBadRequest)
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
 		return
 	}
 
@@ -129,8 +171,8 @@ func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request
 
 func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
-	if spaceID == "" {
-		http.Error(w, "Missing space_id", http.StatusBadRequest)
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
 		return
 	}
 
@@ -160,8 +202,8 @@ func (api *ManagementAPI) handleMountRepo(w http.ResponseWriter, r *http.Request
 
 func (api *ManagementAPI) handleListChats(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
-	if spaceID == "" {
-		http.Error(w, "Missing space_id", http.StatusBadRequest)
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
 		return
 	}
 
@@ -181,8 +223,8 @@ func (api *ManagementAPI) handleListChats(w http.ResponseWriter, r *http.Request
 
 func (api *ManagementAPI) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
-	if spaceID == "" {
-		http.Error(w, "Missing space_id", http.StatusBadRequest)
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
 		return
 	}
 
@@ -212,14 +254,11 @@ func (api *ManagementAPI) handleCreateChat(w http.ResponseWriter, r *http.Reques
 }
 
 func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	idsParam := r.URL.Query().Get("ids")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	idsParam := r.URL.Query().Get("ids")
 
 	if api.manager.GraphRepository() == nil {
 		http.Error(w, "Graph database is not initialized", http.StatusInternalServerError)
@@ -233,7 +272,7 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 		if meta.ActiveBranch != "" {
 			activeBranch = meta.ActiveBranch
 		}
-		if rawID, ok := meta.BranchGraphIDs[activeBranch]; ok && strings.TrimSpace(rawID) != "" {
+		if rawID, hasID := meta.BranchGraphIDs[activeBranch]; hasID && strings.TrimSpace(rawID) != "" {
 			if parsed, parseErr := thinkgraph.ParseGraphID(rawID); parseErr == nil {
 				activeGraphID = parsed
 			}
@@ -250,6 +289,8 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 			GraphID: activeGraphID,
 		},
 	}
+	api.syncExistingChatLedger(r, chat)
+
 	var events []thinkgraph.Node
 	var err error
 
@@ -316,10 +357,8 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 }
 
 func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
 	if api.manager.GraphRepository() == nil {
@@ -328,6 +367,8 @@ func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Reques
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
+
 	digests, err := api.manager.GraphRepository().GetDigests(r.Context(), chat)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -370,13 +411,11 @@ func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Reques
 }
 
 func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	digestIDStr := r.PathValue("id")
-	if spaceID == "" || chatID == "" || digestIDStr == "" {
-		http.Error(w, "Missing space_id, chat_id, or id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	digestIDStr := r.PathValue("id")
 
 	digestID, err := uuid.Parse(digestIDStr)
 	if err != nil {
@@ -402,6 +441,8 @@ func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Reque
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
+
 	digests, err := svc.Graph().GetDigests(r.Context(), chat)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -442,14 +483,11 @@ func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Reque
 }
 
 func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	targetIDStr := r.PathValue("id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	targetIDStr := r.PathValue("id")
 
 	targetID, err := uuid.Parse(targetIDStr)
 	if err != nil {
@@ -496,6 +534,8 @@ func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request)
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
+
 	mut := thinkgraph.MetadataMutation{
 		BaseMutation: thinkgraph.BaseMutation{
 			TargetID:  targetID,
@@ -514,11 +554,8 @@ func (api *ManagementAPI) handlePinEvent(w http.ResponseWriter, r *http.Request)
 }
 
 func (api *ManagementAPI) handleGetContexts(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
 
@@ -528,6 +565,7 @@ func (api *ManagementAPI) handleGetContexts(w http.ResponseWriter, r *http.Reque
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	contexts, err := api.manager.GraphRepository().GetSpaceContexts(r.Context(), chat)
 	if err != nil {
@@ -544,11 +582,8 @@ func (api *ManagementAPI) handleGetContexts(w http.ResponseWriter, r *http.Reque
 }
 
 func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
 
@@ -590,12 +625,13 @@ func (api *ManagementAPI) handleCreateContext(w http.ResponseWriter, r *http.Req
 }
 
 func (api *ManagementAPI) handleGetLenses(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
+		return
+	}
 	tag := r.PathValue("tag")
-
-	if spaceID == "" || chatID == "" || tag == "" {
-		http.Error(w, "Missing space_id, chat_id, or tag parameter", http.StatusBadRequest)
+	if tag == "" {
+		http.Error(w, "Missing tag parameter", http.StatusBadRequest)
 		return
 	}
 
@@ -605,6 +641,7 @@ func (api *ManagementAPI) handleGetLenses(w http.ResponseWriter, r *http.Request
 	}
 
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	result, err := api.manager.GraphRepository().GetLenses(r.Context(), chat, tag)
 	if err != nil {
@@ -621,14 +658,11 @@ func (api *ManagementAPI) handleGetLenses(w http.ResponseWriter, r *http.Request
 }
 
 func (api *ManagementAPI) handleTombstoneEvent(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	targetIDStr := r.PathValue("id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	targetIDStr := r.PathValue("id")
 
 	targetID, err := uuid.Parse(targetIDStr)
 	if err != nil {
@@ -642,6 +676,7 @@ func (api *ManagementAPI) handleTombstoneEvent(w http.ResponseWriter, r *http.Re
 		return
 	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	mut := thinkgraph.TombstoneMutation{
 		BaseMutation: thinkgraph.BaseMutation{
@@ -660,14 +695,11 @@ func (api *ManagementAPI) handleTombstoneEvent(w http.ResponseWriter, r *http.Re
 }
 
 func (api *ManagementAPI) handleRestoreEvent(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	targetIDStr := r.PathValue("id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	targetIDStr := r.PathValue("id")
 
 	targetID, err := uuid.Parse(targetIDStr)
 	if err != nil {
@@ -681,6 +713,7 @@ func (api *ManagementAPI) handleRestoreEvent(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	mut := thinkgraph.RestoreMutation{
 		BaseMutation: thinkgraph.BaseMutation{
@@ -699,14 +732,11 @@ func (api *ManagementAPI) handleRestoreEvent(w http.ResponseWriter, r *http.Requ
 }
 
 func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	targetIDStr := r.PathValue("id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	targetIDStr := r.PathValue("id")
 
 	targetID, err := uuid.Parse(targetIDStr)
 	if err != nil {
@@ -731,6 +761,7 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	mut := thinkgraph.ContentMutation{
 		BaseMutation: thinkgraph.BaseMutation{
@@ -750,14 +781,11 @@ func (api *ManagementAPI) handleUpdateEvent(w http.ResponseWriter, r *http.Reque
 }
 
 func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Request) {
-	spaceID := r.PathValue("space_id")
-	chatID := r.PathValue("chat_id")
-	targetIDStr := r.PathValue("id")
-
-	if spaceID == "" || chatID == "" {
-		http.Error(w, "Missing space_id or chat_id parameter", http.StatusBadRequest)
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
 		return
 	}
+	targetIDStr := r.PathValue("id")
 
 	targetID, err := uuid.Parse(targetIDStr)
 	if err != nil {
@@ -765,7 +793,11 @@ func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	body, _ := readRequestBody(r)
+	body, readErr := readRequestBody(r)
+	if readErr != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
 	reason, err := facade.UnmarshalRESTDetachEventRequest(body)
 	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
@@ -778,6 +810,7 @@ func (api *ManagementAPI) handleDetachEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
 
 	mut := thinkgraph.DetachMutation{
 		BaseMutation: thinkgraph.BaseMutation{

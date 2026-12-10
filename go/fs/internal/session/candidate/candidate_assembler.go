@@ -3,9 +3,11 @@ package candidate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -100,6 +102,9 @@ func resolveSourceCandidateFilesOnBranch(
 	}
 
 	explorer := service.Explorer(chatSession.ProjectID)
+	if explorer == nil {
+		return files, nil
+	}
 	for _, ref := range refs {
 		if ref.Status == "deleted" || ref.Path == "" {
 			continue
@@ -207,10 +212,11 @@ func ApplyCandidateFileSelectionsOnBranch(
 
 			content, exists := candFiles[cleanPath]
 			if !exists && service != nil && chatSession != nil {
-				explorer := service.Explorer(chatSession.ProjectID)
-				if preview, inspErr := explorer.InspectFile(ctx, effectiveBase, "candidate/"+candID, cleanPath); inspErr == nil && !preview.IsBinary {
-					content = preview.Content
-					exists = true
+				if explorer := service.Explorer(chatSession.ProjectID); explorer != nil {
+					if preview, inspErr := explorer.InspectFile(ctx, effectiveBase, "candidate/"+candID, cleanPath); inspErr == nil && !preview.IsBinary {
+						content = preview.Content
+						exists = true
+					}
 				}
 			}
 			if !exists {
@@ -296,7 +302,13 @@ func AssembleCandidatesIntoBranchOnRef(
 		return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("integration sandbox %s is nil", normTargetID)
 	}
 	defer func() {
-		_ = sandbox.TearDown(ctx)
+		tdCtx := ctx
+		if tdCtx == nil || tdCtx.Err() != nil {
+			var cancel context.CancelFunc
+			tdCtx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+		}
+		_ = sandbox.TearDown(tdCtx)
 	}()
 
 	writtenPaths, err := ApplyCandidateFileSelectionsOnBranch(ctx, sandbox, service, chatSession, effectiveBase, candidates, selections)
@@ -315,6 +327,12 @@ func AssembleCandidatesIntoBranchOnRef(
 	verifyTrace := ""
 	if space != nil && space.Verifier() != nil {
 		if verifyErr := space.Verifier().Verify(ctx, sandbox); verifyErr != nil {
+			if errors.Is(verifyErr, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+				if ctx != nil && ctx.Err() != nil {
+					return flows.Candidate{}, flows.AgentRecord{}, ctx.Err()
+				}
+				return flows.Candidate{}, flows.AgentRecord{}, verifyErr
+			}
 			passed = false
 			verifyTrace = verifyErr.Error()
 		}
@@ -333,9 +351,11 @@ func AssembleCandidatesIntoBranchOnRef(
 
 	filesMap := make(map[string]string, len(writtenPaths))
 	for _, p := range writtenPaths {
-		if raw, readErr := sandbox.ReadFile(ctx, p); readErr == nil {
-			filesMap[p] = string(raw)
+		raw, readErr := sandbox.ReadFile(ctx, p)
+		if readErr != nil {
+			return flows.Candidate{}, flows.AgentRecord{}, fmt.Errorf("reading assembled file %s from sandbox %s: %w", p, normTargetID, readErr)
 		}
+		filesMap[p] = string(raw)
 	}
 
 	if agentID == "" {

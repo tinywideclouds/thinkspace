@@ -1,13 +1,18 @@
 package gate_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -163,8 +168,9 @@ func TestPolicyGatekeeper_ThresholdBypassAndPreviewSave(t *testing.T) {
 	}
 }
 
-func TestPolicyGatekeeper_ModelFallbackPoliciesAndLeases(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+func TestPolicyGatekeeper_ModelFallbackPoliciesLeasesAndErrorLogging(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	baseRoot := t.TempDir()
 	mgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, nil)
 	svc := mgr.GetService("space-fb")
@@ -238,5 +244,90 @@ func TestPolicyGatekeeper_ModelFallbackPoliciesAndLeases(t *testing.T) {
 	dec4 := gk.ResolveModelFallback(req)
 	if spy.fallbackCalls != 2 || dec4.Action != gate.ModelFallbackCancel || !dec4.AutoResolved {
 		t.Errorf("expected disabled fallback to auto-cancel without prompting, calls=%d dec=%+v", spy.fallbackCalls, dec4)
+	}
+
+	// 5. Corrupt settings.json logs warnings instead of silently swallowing errors
+	corruptSpace := "space-corrupt"
+	corruptDir := filepath.Join(baseRoot, corruptSpace)
+	if err := os.MkdirAll(corruptDir, 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptDir, "settings.json"), []byte("{not-json"), 0644); err != nil {
+		t.Fatalf("WriteFile(corrupt settings.json) failed: %v", err)
+	}
+
+	logBuf.Reset()
+	_ = gk.GuidedAutoContinueSeconds(corruptSpace)
+	_ = gk.ResolveModelFallback(gate.ModelFallbackRequest{
+		SpaceID:       corruptSpace,
+		PrimaryModel:  "m1",
+		FallbackModel: "m2",
+	})
+	logged := logBuf.String()
+	if !strings.Contains(logged, "failed loading space settings for GuidedAutoContinueSeconds") {
+		t.Errorf("expected warning log when GuidedAutoContinueSeconds encounters corrupt settings.json, got:\n%s", logged)
+	}
+	if !strings.Contains(logged, "failed loading space settings for model fallback gate") {
+		t.Errorf("expected warning log when ResolveModelFallback encounters corrupt settings.json, got:\n%s", logged)
+	}
+}
+
+func TestApplyContextGateTracked_PrunesFilesHistoryAndFailsClosedIfCatalystDropped(t *testing.T) {
+	ev0 := uuid.NewV7()
+	ev1 := uuid.NewV7()
+
+	b := &cognition.ThinkBundle{
+		Trajectory: cognition.Trajectory{
+			WorkingMemory: []cognition.TrajectoryEvent{
+				{ID: ev0, Role: "user", Content: "Keep me"},
+				{ID: ev1, Role: "model", Content: "Drop me"},
+			},
+			Catalyst: cognition.TrajectoryEvent{
+				ID:      uuid.NewV7(),
+				Role:    "user",
+				Content: "Active catalyst",
+			},
+		},
+		Workbench: []cognition.WorkbenchItem{
+			{Path: "keep.go", Content: "package a"},
+			{Path: "drop.go", Content: "package b"},
+		},
+	}
+
+	spy := &spyGatekeeper{
+		reviewDecision: gate.ContextApprovalDecision{
+			Approved:               true,
+			RetainedFilePaths:      []string{"keep.go"},
+			RetainedHistoryIndices: []int{0, 2}, // retain WorkingMemory[0] and Catalyst (index 2)
+		},
+	}
+
+	approved, droppedNodes, droppedFiles := gate.ApplyContextGateTracked(spy, gate.TurnContext{}, b)
+	if !approved {
+		t.Fatalf("expected approval when catalyst index 2 is retained")
+	}
+	if len(droppedNodes) != 1 || droppedNodes[0] != ev1 {
+		t.Errorf("expected droppedNodes [%s], got %v", ev1, droppedNodes)
+	}
+	if len(droppedFiles) != 1 || droppedFiles[0] != "drop.go" {
+		t.Errorf("expected droppedFiles ['drop.go'], got %v", droppedFiles)
+	}
+	if len(b.Workbench) != 1 || b.Workbench[0].Path != "keep.go" {
+		t.Errorf("expected pruned workbench ['keep.go'], got %+v", b.Workbench)
+	}
+	if len(b.Trajectory.WorkingMemory) != 1 || b.Trajectory.WorkingMemory[0].ID != ev0 {
+		t.Errorf("expected pruned working memory [%s], got %+v", ev0, b.Trajectory.WorkingMemory)
+	}
+
+	// Dropping the catalyst index must abort the turn safely rather than firing an empty prompt
+	spyDropCatalyst := &spyGatekeeper{
+		reviewDecision: gate.ContextApprovalDecision{
+			Approved:               true,
+			RetainedHistoryIndices: []int{0}, // catalyst index 1 omitted!
+		},
+	}
+	approved2, _, _ := gate.ApplyContextGateTracked(spyDropCatalyst, gate.TurnContext{}, b)
+	if approved2 {
+		t.Errorf("expected ApplyContextGateTracked to return approved=false when catalyst index is dropped")
 	}
 }

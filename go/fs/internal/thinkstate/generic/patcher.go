@@ -3,7 +3,6 @@ package generic
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -37,72 +36,96 @@ type parsedPatch struct {
 	Replace  string
 }
 
+func normalizeLF(s string) string {
+	if !strings.Contains(s, "\r") {
+		return s
+	}
+	return strings.ReplaceAll(s, "\r\n", "\n")
+}
+
 // parseLLMBlocks parses both in-place SEARCH/REPLACE blocks and NEW FILE creation blocks
-// using exact string indexing so literal delimiters inside replacement text never truncate matches.
-func parseLLMBlocks(output string) []parsedPatch {
+// line-by-line after CRLF normalization so prose `### Heading` lines never hijack file headers
+// and unclosed/truncated blocks surface explicit errors.
+func parseLLMBlocks(output string) ([]parsedPatch, error) {
+	norm := normalizeLF(output)
+	lines := strings.Split(norm, "\n")
+
 	var patches []parsedPatch
-	rem := output
+	currentFile := ""
 
-	for {
-		idxFile := strings.Index(rem, "### ")
-		if idxFile == -1 {
-			break
-		}
-		rem = rem[idxFile+4:]
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
 
-		idxNew := strings.Index(rem, "\n<<<< NEW FILE\n")
-		idxSearch := strings.Index(rem, "\n<<<< SEARCH\n")
-		if idxNew == -1 && idxSearch == -1 {
-			break
-		}
-
-		if idxNew != -1 && (idxSearch == -1 || idxNew < idxSearch) {
-			filePath := strings.TrimSpace(rem[:idxNew])
-			rem = rem[idxNew+15:]
-
-			idxEnd := strings.Index(rem, "\n>>>> END FILE")
-			if idxEnd == -1 {
-				break
+		if strings.HasPrefix(trimmed, "### ") {
+			candidatePath := strings.TrimSpace(strings.TrimPrefix(trimmed, "### "))
+			candidatePath = strings.Trim(candidatePath, "`")
+			if candidatePath != "" {
+				currentFile = candidatePath
 			}
-			content := rem[:idxEnd]
-			rem = rem[idxEnd+14:]
-
-			patches = append(patches, parsedPatch{
-				FilePath: filePath,
-				IsNew:    true,
-				Replace:  content,
-			})
 			continue
 		}
 
-		filePath := strings.TrimSpace(rem[:idxSearch])
-		rem = rem[idxSearch+13:]
-
-		idxDivider := strings.Index(rem, "\n====\n")
-		if idxDivider == -1 {
-			break
+		if trimmed == "<<<< NEW FILE" {
+			start := i + 1
+			end := -1
+			for j := start; j < len(lines); j++ {
+				if strings.TrimSpace(lines[j]) == ">>>> END FILE" {
+					end = j
+					break
+				}
+			}
+			if end == -1 {
+				return nil, fmt.Errorf("unclosed <<<< NEW FILE block for %q (missing >>>> END FILE)", currentFile)
+			}
+			patches = append(patches, parsedPatch{
+				FilePath: currentFile,
+				IsNew:    true,
+				Replace:  strings.Join(lines[start:end], "\n"),
+			})
+			i = end
+			continue
 		}
-		searchBlock := rem[:idxDivider]
-		rem = rem[idxDivider+6:]
 
-		idxReplace := strings.Index(rem, "\n>>>> REPLACE")
-		if idxReplace == -1 {
-			break
+		if trimmed == "<<<< SEARCH" {
+			searchStart := i + 1
+			divider := -1
+			replaceEnd := -1
+			for j := searchStart; j < len(lines); j++ {
+				t := strings.TrimSpace(lines[j])
+				if divider == -1 && t == "====" {
+					divider = j
+					continue
+				}
+				if divider != -1 && t == ">>>> REPLACE" {
+					replaceEnd = j
+					break
+				}
+			}
+			if divider == -1 || replaceEnd == -1 {
+				return nil, fmt.Errorf("malformed <<<< SEARCH block for %q (missing ==== or >>>> REPLACE)", currentFile)
+			}
+			patches = append(patches, parsedPatch{
+				FilePath: currentFile,
+				Search:   strings.Join(lines[searchStart:divider], "\n"),
+				Replace:  strings.Join(lines[divider+1:replaceEnd], "\n"),
+			})
+			i = replaceEnd
 		}
-		replaceBlock := rem[:idxReplace]
-		rem = rem[idxReplace+13:]
-
-		patches = append(patches, parsedPatch{
-			FilePath: filePath,
-			Search:   searchBlock,
-			Replace:  replaceBlock,
-		})
 	}
-	return patches
+
+	return patches, nil
 }
 
 func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
-	matches := parseLLMBlocks(llmOutput)
+	if fs == nil {
+		return fmt.Errorf("target file workspace is nil")
+	}
+
+	matches, parseErr := parseLLMBlocks(llmOutput)
+	if parseErr != nil {
+		return parseErr
+	}
 	if len(matches) == 0 {
 		return fmt.Errorf("no valid SEARCH/REPLACE or NEW FILE blocks found in output")
 	}
@@ -111,13 +134,13 @@ func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workbench.FileWorks
 	var fileOrder []string
 
 	for _, match := range matches {
-		if match.FilePath == "" {
-			return fmt.Errorf("patch block is missing target file path")
+		if strings.TrimSpace(match.FilePath) == "" {
+			return fmt.Errorf("patch block is missing target file path header (### path/to/file)")
 		}
 
-		cleanPath := filepath.ToSlash(filepath.Clean(match.FilePath))
-		if filepath.IsAbs(cleanPath) || cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
-			return fmt.Errorf("invalid or escaping target file path: %q", match.FilePath)
+		cleanPath, sanitizeErr := workbench.SanitizeRelativePath(match.FilePath)
+		if sanitizeErr != nil || cleanPath == "" {
+			return fmt.Errorf("invalid or escaping target file path %q: %w", match.FilePath, sanitizeErr)
 		}
 
 		if match.IsNew {
@@ -138,7 +161,7 @@ func (p *SearchReplacePatcher) Apply(ctx context.Context, fs workbench.FileWorks
 			if err != nil {
 				return fmt.Errorf("cannot patch missing or unreadable file %s (use NEW FILE to create files): %w", cleanPath, err)
 			}
-			content = string(rawBytes)
+			content = normalizeLF(string(rawBytes))
 			fileOrder = append(fileOrder, cleanPath)
 		}
 

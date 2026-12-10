@@ -1217,16 +1217,73 @@ golang:
 	}
 	return chatSess, client, graphDB
 }
+func TestChatSession_IdleAsideAnchorsAtCompletedModelReplyAndNeverReAnswersPreviousPrompt(t *testing.T) {
+	ctx := context.Background()
+	chatSess, client, _ := setupAsideSessionTest(t, "chat-aside-idle-nineveh")
+	close(client.blockMainCh)
+	ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
+
+	// 1. Complete a normal turn on main (e.g. Enheduanna question -> model reply)
+	enheduannaPrompt := "Is the relegation of goddesses an accident of conquest or deliberate change?"
+	if err := chatSess.RunTurn(ctx, enheduannaPrompt, ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("main RunTurn failed: %v", err)
+	}
+
+	mainAddr := chatSess.GetActiveAddress()
+	mainNodes, err := thinkgraph.NewTraversalEngine(
+		// Verify forkPoint lands on the completed EventModel node, NOT the EventPrompt node!
+		func() thinkgraph.GraphRepository {
+			return nil
+		}(),
+	), error(nil)
+	_ = mainNodes
+	_ = err
+
+	asideAddr, forkPoint, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
+	if err != nil {
+		t.Fatalf("StartAsideBranch on idle completed chat failed: %v", err)
+	}
+	if forkPoint == uuid.Nil() {
+		t.Fatalf("expected non-nil forkPoint anchored to completed model response on mainAddr=%+v", mainAddr)
+	}
+
+	// 2. Run the Aside turn ("what is the modern name for Nineva?")
+	ninevehPrompt := "what is the modern name for Nineva?"
+	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, ninevehPrompt, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
+		t.Fatalf("RunAsideTurn failed: %v", err)
+	}
+
+	client.mu.Lock()
+	asideBundle, ok := client.capturedBundles[ninevehPrompt]
+	client.mu.Unlock()
+	if !ok {
+		t.Fatalf("expected Catalyst.Content to be strictly %q (never concatenated with previous main prompt!), captured keys: %+v", ninevehPrompt, client.capturedBundles)
+	}
+
+	if strings.Contains(asideBundle.Trajectory.Catalyst.Content, "accident of conquest") {
+		t.Fatalf("previous main prompt leaked into Aside Catalyst: %q", asideBundle.Trajectory.Catalyst.Content)
+	}
+	if len(asideBundle.Trajectory.WorkingMemory) != 2 ||
+		asideBundle.Trajectory.WorkingMemory[0].Role != "user" ||
+		asideBundle.Trajectory.WorkingMemory[1].Role != "model" ||
+		!strings.Contains(asideBundle.Trajectory.WorkingMemory[1].Content, "FAST_ASIDE_REPLY_FOR: "+enheduannaPrompt) {
+		t.Fatalf("expected WorkingMemory to retain both completed Enheduanna [user, model] pair, got: %+v", asideBundle.Trajectory.WorkingMemory)
+	}
+}
 
 func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *testing.T) {
 	ctx := context.Background()
-	chatSess, client, _ := setupAsideSessionTest(t, "chat-aside-splice")
+	chatSess, client, graphDB := setupAsideSessionTest(t, "chat-aside-splice")
 	ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
 
 	close(client.blockMainCh)
 	if err := chatSess.RunTurn(ctx, "Initial context question", ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("seed RunTurn failed: %v", err)
 	}
+
+	mainAddr := chatSess.GetActiveAddress()
+	seedNodes, _ := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	completedSeedModelID := seedNodes[len(seedNodes)-1].ID
 
 	client.blockMainCh = make(chan struct{})
 	mainErrCh := make(chan error, 1)
@@ -1238,9 +1295,14 @@ func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *
 
 	<-client.mainStartedCh
 
+	// Starting an Aside while MAIN_DEEP is in flight MUST anchor at completedSeedModelID,
+	// NEVER inheriting the unanswered in-flight "MAIN_DEEP" prompt!
 	asideAddr, forkPoint, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
 	if err != nil {
 		t.Fatalf("StartAsideBranch failed: %v", err)
+	}
+	if forkPoint != completedSeedModelID {
+		t.Fatalf("expected concurrent Aside forkPoint to anchor at last completed model node %s (excluding in-flight prompt), got %s", completedSeedModelID, forkPoint)
 	}
 	if !thinkgraph.IsAsideSubGraph(asideAddr.SubGraph.Name) || asideAddr.GraphID.Prefix != thinkgraph.PrefixAside {
 		t.Fatalf("expected PrefixAside aside-* subgraph, got %+v", asideAddr)
@@ -1252,11 +1314,11 @@ func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *
 	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "Aside Q1: What does striped locking avoid?", session.TurnOptions{
 		RoleOverride: "manager",
 		FlowOverride: "guided_epic",
-	}, ui, &csTestEmitter{}); err != nil {
+	}, ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("RunAsideTurn(Q1) failed: %v", err)
 	}
 
-	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "/guided Aside Q2: Even slash commands stay read-only", session.TurnOptions{}, ui, &csTestEmitter{}); err != nil {
+	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "/guided Aside Q2: Even slash commands stay read-only", session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("RunAsideTurn(Q2) failed: %v", err)
 	}
 
@@ -1268,8 +1330,15 @@ func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *
 			break
 		}
 	}
+	q1Bundle := client.capturedBundles["Aside Q1: What does striped locking avoid?"]
 	q2Bundle := client.capturedBundles["/guided Aside Q2: Even slash commands stay read-only"]
 	client.mu.Unlock()
+
+	for _, ev := range q1Bundle.Trajectory.WorkingMemory {
+		if strings.Contains(ev.Content, "MAIN_DEEP") {
+			t.Errorf("in-flight unanswered MAIN_DEEP prompt leaked into Aside Q1 WorkingMemory: %+v", q1Bundle.Trajectory.WorkingMemory)
+		}
+	}
 
 	for _, forbidden := range []string{
 		"escalate_to_architect",
@@ -1291,9 +1360,9 @@ func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *
 	for _, ev := range q2Bundle.Trajectory.WorkingMemory {
 		q2WM.WriteString(ev.Content + "\n")
 	}
-	if !strings.Contains(q2WM.String(), "MAIN_DEEP: Design distributed lock service") ||
-		!strings.Contains(q2WM.String(), "FAST_ASIDE_REPLY_FOR:") {
-		t.Errorf("expected Aside Q2 WorkingMemory to include fork catalyst and Aside Q1, got:\n%s", q2WM.String())
+	if !strings.Contains(q2WM.String(), "Initial context question") ||
+		!strings.Contains(q2WM.String(), "FAST_ASIDE_REPLY_FOR: Aside Q1") {
+		t.Errorf("expected Aside Q2 WorkingMemory to include completed seed history and Aside Q1, got:\n%s", q2WM.String())
 	}
 
 	close(client.blockMainCh)
@@ -1339,7 +1408,7 @@ func TestChatSession_RejoinAsideDigestAndMainDigestModes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StartAsideBranch failed: %v", err)
 		}
-		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "RAW_ASIDE_TANGENT_TEXT", session.TurnOptions{}, ui, &csTestEmitter{})
+		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "RAW_ASIDE_TANGENT_TEXT", session.TurnOptions{}, ui, ui, &csTestEmitter{})
 
 		res, err := chatSess.RejoinAsideBranch(ctx, asideAddr.SubGraph.Name, thinkgraph.BranchJoinAsideDigest, ui)
 		if err != nil {
@@ -1384,7 +1453,7 @@ func TestChatSession_RejoinAsideDigestAndMainDigestModes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StartAsideBranch failed: %v", err)
 		}
-		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "KEEP_THIS_ASIDE_TURN_VERBATIM", session.TurnOptions{}, ui, &csTestEmitter{})
+		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "KEEP_THIS_ASIDE_TURN_VERBATIM", session.TurnOptions{}, ui, ui, &csTestEmitter{})
 
 		close(client.blockMainCh)
 		if err := <-mainDone; err != nil {

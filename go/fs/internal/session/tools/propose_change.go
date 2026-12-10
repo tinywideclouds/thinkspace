@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 const ProposeChange ToolName = "propose_change"
@@ -68,21 +68,28 @@ func normalizeTags(raw []string) []string {
 	return out
 }
 
-func normalizeCleanPaths(raw []string) []string {
+func normalizeCleanPaths(raw []string) ([]string, error) {
 	if len(raw) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]bool, len(raw))
 	var out []string
 	for _, p := range raw {
-		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
-		if clean == "" || clean == "." || seen[clean] {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || trimmed == "." {
+			continue
+		}
+		clean, err := workbench.SanitizeRelativePath(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid target file path %q: %w", p, err)
+		}
+		if clean == "" || seen[clean] {
 			continue
 		}
 		seen[clean] = true
 		out = append(out, clean)
 	}
-	return out
+	return out, nil
 }
 
 func tasksHaveDisjointTargetFiles(tasks []flows.SubAgentTask) bool {
@@ -150,8 +157,9 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		return ToolResponse{}, fmt.Errorf("marshaling propose_change arguments: %w", err)
 	}
 
+	channel := telemetryChannelForAddress(ec.Address)
 	if ec.Emitter != nil {
-		ec.Emitter.Emit("manager", telemetry.Event{
+		ec.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "log",
 			Timestamp: time.Now(),
@@ -177,7 +185,7 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 
 	if strings.TrimSpace(request.Instruction) == "" && len(request.AgentInstructions) == 0 {
 		if ec.Emitter != nil {
-			ec.Emitter.Emit("manager", telemetry.Event{
+			ec.Emitter.Emit(channel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -187,7 +195,10 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		return ToolResponse{}, fmt.Errorf("manager provided empty instruction")
 	}
 
-	sharedTargets := normalizeCleanPaths(request.TargetFiles)
+	sharedTargets, pathErr := normalizeCleanPaths(request.TargetFiles)
+	if pathErr != nil {
+		return ToolResponse{}, pathErr
+	}
 	requestedMode := flows.NormalizeExecutionMode(request.ExecutionMode)
 
 	var tasks []flows.SubAgentTask
@@ -232,7 +243,10 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 				return ToolResponse{}, fmt.Errorf("agent_instructions[%d] is missing an instruction", i)
 			}
 
-			taskTargets := normalizeCleanPaths(item.TargetFiles)
+			taskTargets, tErr := normalizeCleanPaths(item.TargetFiles)
+			if tErr != nil {
+				return ToolResponse{}, tErr
+			}
 			if len(taskTargets) == 0 {
 				taskTargets = slices.Clone(sharedTargets)
 			}
@@ -280,8 +294,6 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 			effectiveMode = flows.ExecutionModeCompetitive
 		}
 	} else if effectiveMode == flows.ExecutionModeCollaborative && !tasksHaveDisjointTargetFiles(tasks) {
-		// Collaborative assembly requires disjoint target_files per task; fall back to competitive
-		// so overlapping edits are never silently clobbered during mechanical assembly.
 		effectiveMode = flows.ExecutionModeCompetitive
 	}
 
@@ -303,12 +315,10 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 	default:
 		content = fmt.Sprintf("Exploring %d competing approaches: %s", len(tasks), leadSummary)
 	}
-	if len(content) > 160 {
-		content = content[:157] + "..."
-	}
+	content = truncateSummaryRunes(content, 160)
 
 	if ec.Emitter != nil {
-		ec.Emitter.Emit("manager", telemetry.Event{
+		ec.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "flow_dispatch",
 			Timestamp: time.Now(),

@@ -111,6 +111,9 @@ func (c *CompositeVersioner) MountRepo(ctx context.Context, mount wb.RepoMount) 
 	if err := gitfs.ValidateRefSegment(name); err != nil {
 		return err
 	}
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("mounted repository name %q must be a single directory segment", name)
+	}
 
 	c.mu.Lock()
 	if _, exists := c.repos[name]; exists {
@@ -407,19 +410,14 @@ type compositeSandbox struct {
 }
 
 // routeRepoPath splits a workbench-relative path such as "go-server/src/main.go" into
-// the mounted repository name ("go-server") and the repo-relative path ("src/main.go").
+// the mounted repository name ("go-server") and the sanitized repo-relative path ("src/main.go").
 func (s *compositeSandbox) routeRepoPath(targetPath string) (repoName string, relPath string, err error) {
-	if targetPath == "" {
-		return "", "", fmt.Errorf("target path cannot be empty")
+	cleanSlash, sanitizeErr := wb.SanitizeRelativePath(targetPath)
+	if sanitizeErr != nil {
+		return "", "", fmt.Errorf("invalid composite sandbox path %q: %w", targetPath, sanitizeErr)
 	}
 
-	cleaned := filepath.Clean(targetPath)
-	slash := filepath.ToSlash(cleaned)
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(slash, "/") || slash == "." || slash == ".." || strings.HasPrefix(slash, "../") {
-		return "", "", fmt.Errorf("path %q escapes composite sandbox root", targetPath)
-	}
-
-	parts := strings.SplitN(slash, "/", 2)
+	parts := strings.SplitN(cleanSlash, "/", 2)
 	candidateRepo := parts[0]
 	if _, ok := s.repos[candidateRepo]; !ok {
 		return "", "", fmt.Errorf("path %q does not target a mounted repository (available: %s)", targetPath, strings.Join(s.repoNames, ", "))
@@ -607,7 +605,7 @@ func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, a
 		for _, name := range touched {
 			out, err := sandboxes[name].ExecuteCommand(ctx, command, args...)
 			if err != nil {
-				return "", fmt.Errorf("[%s] %w", name, err)
+				return out, fmt.Errorf("[%s] %w", name, err)
 			}
 			if out != "" {
 				outputs = append(outputs, fmt.Sprintf("[%s]\n%s", name, out))
@@ -627,7 +625,11 @@ func (s *compositeSandbox) ExecuteCommand(ctx context.Context, command string, a
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
+		combined := wb.FormatExecOutputs(stdout.String(), stderr.String())
+		if combined != "" {
+			return combined, fmt.Errorf("exec %s failed: %w - %s", command, err, combined)
+		}
+		return "", fmt.Errorf("exec %s failed: %w", command, err)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

@@ -67,6 +67,7 @@ func (t *ScaffoldThinkStateTool) Execute(ctx context.Context, executionContext E
 		return ToolResponse{}, fmt.Errorf("invalid scaffold_thinkstate arguments schema: %w", err)
 	}
 
+	channel := telemetryChannelForAddress(executionContext.Address)
 	request.TargetThinkState = strings.TrimSpace(request.TargetThinkState)
 	if request.TargetThinkState == "" {
 		return ToolResponse{}, fmt.Errorf("target_think_state cannot be empty")
@@ -74,7 +75,7 @@ func (t *ScaffoldThinkStateTool) Execute(ctx context.Context, executionContext E
 
 	if len(t.validStates) > 0 && !slices.Contains(t.validStates, request.TargetThinkState) {
 		if executionContext.Emitter != nil {
-			executionContext.Emitter.Emit("manager", telemetry.Event{
+			executionContext.Emitter.Emit(channel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -111,7 +112,7 @@ func (t *ScaffoldThinkStateTool) Execute(ctx context.Context, executionContext E
 	}
 
 	if executionContext.Emitter != nil {
-		executionContext.Emitter.Emit("manager", telemetry.Event{
+		executionContext.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "system_intercept",
 			Timestamp: time.Now(),

@@ -8,7 +8,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestThinkSpaceConfig_ApplyDefaults(t *testing.T) {
+func TestThinkSpaceConfig_ApplyDefaultsAndZeroStructTimeoutSafety(t *testing.T) {
+	var zeroCfg thinkstate.Config
+	if zeroCfg.TurnTimeout() != 900*time.Second ||
+		zeroCfg.IdleTimeout() != 180*time.Second ||
+		zeroCfg.AgentTimeout() != 60*time.Second ||
+		zeroCfg.VerifyTimeout() != 15*time.Second {
+		t.Fatalf("expected non-zero safe timeout defaults on uninitialized Config, got turn=%v idle=%v agent=%v verify=%v",
+			zeroCfg.TurnTimeout(), zeroCfg.IdleTimeout(), zeroCfg.AgentTimeout(), zeroCfg.VerifyTimeout())
+	}
+
+	selfFB := thinkstate.ModelSpec{Name: "gemini-4-carbon", FallbackName: "gemini-4-carbon"}
+	if _, ok := selfFB.FallbackSpec(); ok {
+		t.Errorf("expected FallbackSpec() to return false when FallbackName == Name")
+	}
+
 	configuration := thinkstate.Config{}
 	configuration.ApplyDefaults()
 

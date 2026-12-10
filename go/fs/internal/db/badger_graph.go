@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
@@ -48,6 +49,58 @@ func (g *BadgerGraph) Close() error {
 	return g.db.Close()
 }
 
+func normalizeLensTag(raw string) string {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	norm = strings.TrimPrefix(norm, "#")
+	return strings.TrimSpace(norm)
+}
+
+func encodeLensTagSegment(raw string) string {
+	// Escape '%' and ':' so tags containing colons (e.g. "role:architect") never collide with prefix delimiters!
+	norm := normalizeLensTag(raw)
+	if norm == "" {
+		return ""
+	}
+	norm = strings.ReplaceAll(norm, "%", "%25")
+	norm = strings.ReplaceAll(norm, ":", "%3A")
+	return norm
+}
+
+func lensIndexKey(c *thinkgraph.ChatAddress, tagSeg string, id string) []byte {
+	return fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tagSeg, id)
+}
+
+func setLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags []string) error {
+	for _, rawTag := range tags {
+		seg := encodeLensTagSegment(rawTag)
+		if seg == "" {
+			continue
+		}
+		lKey := lensIndexKey(c, seg, id)
+		if err := txn.Set(lKey, nil); err != nil {
+			return fmt.Errorf("setting lens index %s: %w", string(lKey), err)
+		}
+	}
+	return nil
+}
+
+func deleteLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags []string) error {
+	for _, rawTag := range tags {
+		if seg := encodeLensTagSegment(rawTag); seg != "" {
+			lKey := lensIndexKey(c, seg, id)
+			if err := txn.Delete(lKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+				return fmt.Errorf("deleting lens index %s: %w", string(lKey), err)
+			}
+		}
+		// Also clean up any legacy unencoded tag key written prior to colon-escaping.
+		legacyKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, rawTag, id)
+		if err := txn.Delete(legacyKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+			return fmt.Errorf("deleting legacy lens index %s: %w", string(legacyKey), err)
+		}
+	}
+	return nil
+}
+
 func syncStateKey(c *thinkgraph.ChatAddress) []byte {
 	dirName := thinkgraph.ResolveLogDirName(c.Name)
 	return fmt.Appendf(nil, "%s:%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID, dirName)
@@ -61,14 +114,13 @@ func timelineIndexKey(c *thinkgraph.ChatAddress, node thinkgraph.Node) []byte {
 	return fmt.Appendf(nil, "%s:%s:%s:%s:%019d:%s", nsTimeline, c.ProjectID, c.ChatID, graphIDStr, node.Timestamp.UnixNano(), node.ID.String())
 }
 
-func deleteLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags []string) error {
-	for _, tag := range tags {
-		lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, id)
-		if err := txn.Delete(lensKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
-			return fmt.Errorf("deleting lens index %s: %w", string(lensKey), err)
-		}
+func extractTrailingKeySegment(key []byte) (string, bool) {
+	keyStr := string(key)
+	idx := strings.LastIndexByte(keyStr, ':')
+	if idx <= 0 || idx+1 >= len(keyStr) {
+		return "", false
 	}
-	return nil
+	return keyStr[idx+1:], true
 }
 
 func scanPrefix[T tombstonable](ctx context.Context, txn *badger.Txn, prefix []byte, filter func(T) bool) ([]T, error) {
@@ -117,11 +169,29 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 	sKey := syncStateKey(c)
 
 	return g.db.Update(func(txn *badger.Txn) error {
-		_, getErr := txn.Get(nodeKey)
+		existingItem, getErr := txn.Get(nodeKey)
 		if getErr != nil && !errors.Is(getErr, badger.ErrKeyNotFound) {
 			return fmt.Errorf("checking existing node %s: %w", node.ID, getErr)
 		}
 		isNewNode := errors.Is(getErr, badger.ErrKeyNotFound)
+
+		// If replacing an existing node, clean up any prior timeline/lens index keys first.
+		if !isNewNode {
+			var prevNode thinkgraph.Node
+			if valErr := existingItem.Value(func(val []byte) error {
+				return json.Unmarshal(val, &prevNode)
+			}); valErr == nil {
+				prevTLKey := timelineIndexKey(c, prevNode)
+				if string(prevTLKey) != string(timelineKey) || node.Detached {
+					if delErr := txn.Delete(prevTLKey); delErr != nil && !errors.Is(delErr, badger.ErrKeyNotFound) {
+						return fmt.Errorf("deleting previous timeline key: %w", delErr)
+					}
+				}
+				if delErr := deleteLensKeys(txn, c, prevNode.ID.String(), prevNode.Tags); delErr != nil {
+					return delErr
+				}
+			}
+		}
 
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
@@ -130,11 +200,8 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 			if err := txn.Set(timelineKey, nil); err != nil {
 				return err
 			}
-			for _, tag := range node.Tags {
-				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
-				if err := txn.Set(lensKey, nil); err != nil {
-					return err
-				}
+			if err := setLensKeys(txn, c, node.ID.String(), node.Tags); err != nil {
+				return err
 			}
 		}
 
@@ -182,15 +249,20 @@ func (g *BadgerGraph) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress,
 	slog.InfoContext(ctx, "BadgerDB saving digest", "key", string(nodeKey), "is_sticky", digest.IsSticky)
 
 	return g.db.Update(func(txn *badger.Txn) error {
+		if existing, getErr := txn.Get(nodeKey); getErr == nil {
+			var prev thinkgraph.DigestMeta
+			if existing.Value(func(val []byte) error { return json.Unmarshal(val, &prev) }) == nil {
+				if delErr := deleteLensKeys(txn, c, prev.ID.String(), prev.Tags); delErr != nil {
+					return delErr
+				}
+			}
+		}
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
 		}
 		if !digest.Detached {
-			for _, tag := range digest.Tags {
-				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, digest.ID.String())
-				if err := txn.Set(lensKey, nil); err != nil {
-					return err
-				}
+			if err := setLensKeys(txn, c, digest.ID.String(), digest.Tags); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -211,15 +283,20 @@ func (g *BadgerGraph) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAd
 	slog.InfoContext(ctx, "BadgerDB saving space context", "key", string(nodeKey))
 
 	return g.db.Update(func(txn *badger.Txn) error {
+		if existing, getErr := txn.Get(nodeKey); getErr == nil {
+			var prev thinkgraph.SpaceContext
+			if existing.Value(func(val []byte) error { return json.Unmarshal(val, &prev) }) == nil {
+				if delErr := deleteLensKeys(txn, c, prev.ID.String(), prev.Tags); delErr != nil {
+					return delErr
+				}
+			}
+		}
 		if err := txn.Set(nodeKey, nodeData); err != nil {
 			return err
 		}
 		if !spaceCtx.Detached {
-			for _, tag := range spaceCtx.Tags {
-				lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, spaceCtx.ID.String())
-				if err := txn.Set(lensKey, nil); err != nil {
-					return err
-				}
+			if err := setLensKeys(txn, c, spaceCtx.ID.String(), spaceCtx.Tags); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -229,6 +306,9 @@ func (g *BadgerGraph) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAd
 func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, mutation thinkgraph.Mutator) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
+	}
+	if mutation == nil {
+		return fmt.Errorf("mutation is nil")
 	}
 
 	slog.InfoContext(ctx, "BadgerDB applying mutation", "type", mutation.EventType(), "target_id", mutation.Target().String())
@@ -285,11 +365,8 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					}
 					node.Tags = append([]string(nil), m.Tags...)
 					if !node.Detached {
-						for _, tag := range node.Tags {
-							lensKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, tag, node.ID.String())
-							if setErr := txn.Set(lensKey, nil); setErr != nil {
-								return fmt.Errorf("setting lens index %s: %w", string(lensKey), setErr)
-							}
+						if setErr := setLensKeys(txn, c, node.ID.String(), node.Tags); setErr != nil {
+							return setErr
 						}
 					}
 				}
@@ -328,6 +405,16 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					}
 				case thinkgraph.ContentMutation:
 					d.Summary = m.Content
+				case thinkgraph.TagsMutation:
+					if delErr := deleteLensKeys(txn, c, d.ID.String(), d.Tags); delErr != nil {
+						return delErr
+					}
+					d.Tags = append([]string(nil), m.Tags...)
+					if !d.Detached {
+						if setErr := setLensKeys(txn, c, d.ID.String(), d.Tags); setErr != nil {
+							return setErr
+						}
+					}
 				}
 
 				data, marshalErr := json.Marshal(d)
@@ -364,6 +451,16 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					}
 				case thinkgraph.ContentMutation:
 					sc.Content = m.Content
+				case thinkgraph.TagsMutation:
+					if delErr := deleteLensKeys(txn, c, sc.ID.String(), sc.Tags); delErr != nil {
+						return delErr
+					}
+					sc.Tags = append([]string(nil), m.Tags...)
+					if !sc.Detached {
+						if setErr := setLensKeys(txn, c, sc.ID.String(), sc.Tags); setErr != nil {
+							return setErr
+						}
+					}
 				}
 
 				data, marshalErr := json.Marshal(sc)
@@ -419,18 +516,18 @@ func (g *BadgerGraph) GetSubGraphTimeline(ctx context.Context, c *thinkgraph.Cha
 	prefix := fmt.Appendf(nil, "%s:%s:%s:%s:", nsTimeline, c.ProjectID, c.ChatID, graphIDStr)
 
 	err := g.db.View(func(txn *badger.Txn) error {
-		it := txn.NewIterator(badger.DefaultIteratorOptions)
+		opts := badger.DefaultIteratorOptions
+		opts.PrefetchValues = false // key-only secondary index
+		it := txn.NewIterator(opts)
 		defer it.Close()
 		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 			if ctx != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
-			keyStr := string(it.Item().Key())
-			parts := strings.Split(keyStr, ":")
-			if len(parts) < 2 {
+			eventID, ok := extractTrailingKeySegment(it.Item().Key())
+			if !ok {
 				continue
 			}
-			eventID := parts[len(parts)-1]
 
 			nodeKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsEvent, c.ProjectID, c.ChatID, eventID)
 			nodeItem, getErr := txn.Get(nodeKey)
@@ -480,6 +577,7 @@ func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph
 	err := g.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
 		opts.Reverse = true
+		opts.PrefetchValues = false // key-only secondary index
 		it := txn.NewIterator(opts)
 		defer it.Close()
 
@@ -498,7 +596,7 @@ func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph
 			}
 			seekPrefix = fmt.Appendf(nil, "%s:%s:%s:%s:%019d:%s", nsTimeline, c.ProjectID, c.ChatID, graphIDStr, node.Timestamp.UnixNano(), node.ID.String())
 		} else {
-			seekPrefix = append(prefix, 0xFF)
+			seekPrefix = slices.Concat(prefix, []byte{0xFF})
 		}
 
 		count := 0
@@ -506,12 +604,10 @@ func (g *BadgerGraph) GetSubGraphTimelinePage(ctx context.Context, c *thinkgraph
 			if ctx != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
-			keyStr := string(it.Item().Key())
-			parts := strings.Split(keyStr, ":")
-			if len(parts) < 2 {
+			eventID, ok := extractTrailingKeySegment(it.Item().Key())
+			if !ok {
 				continue
 			}
-			eventID := parts[len(parts)-1]
 
 			if count >= limit {
 				hasMore = true
@@ -568,6 +664,7 @@ func (g *BadgerGraph) WalkSubGraphReverse(ctx context.Context, c *thinkgraph.Cha
 	return g.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
 		opts.Reverse = true
+		opts.PrefetchValues = false // key-only secondary index
 		it := txn.NewIterator(opts)
 		defer it.Close()
 
@@ -582,24 +679,22 @@ func (g *BadgerGraph) WalkSubGraphReverse(ctx context.Context, c *thinkgraph.Cha
 				}
 				seekPrefix = fmt.Appendf(nil, "%s:%s:%s:%s:%019d:%s", nsTimeline, c.ProjectID, c.ChatID, graphIDStr, node.Timestamp.UnixNano(), node.ID.String())
 			} else if errors.Is(err, badger.ErrKeyNotFound) {
-				seekPrefix = append(prefix, 0xFF)
+				seekPrefix = slices.Concat(prefix, []byte{0xFF})
 			} else {
 				return fmt.Errorf("reading start cursor node %s: %w", startCursor, err)
 			}
 		} else {
-			seekPrefix = append(prefix, 0xFF)
+			seekPrefix = slices.Concat(prefix, []byte{0xFF})
 		}
 
 		for it.Seek(seekPrefix); it.ValidForPrefix(prefix); it.Next() {
 			if ctx != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
-			keyStr := string(it.Item().Key())
-			parts := strings.Split(keyStr, ":")
-			if len(parts) < 2 {
+			eventID, ok := extractTrailingKeySegment(it.Item().Key())
+			if !ok {
 				continue
 			}
-			eventID := parts[len(parts)-1]
 
 			nodeKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsEvent, c.ProjectID, c.ChatID, eventID)
 			nodeItem, getErr := txn.Get(nodeKey)
@@ -633,21 +728,25 @@ func (g *BadgerGraph) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress, 
 	}
 
 	var result thinkgraph.LensResult
-	prefix := fmt.Appendf(nil, "%s:%s:%s:%s:", nsLens, c.ProjectID, c.ChatID, tag)
+	tagSeg := encodeLensTagSegment(tag)
+	if tagSeg == "" {
+		return result, nil
+	}
+	prefix := fmt.Appendf(nil, "%s:%s:%s:%s:", nsLens, c.ProjectID, c.ChatID, tagSeg)
 
 	err := g.db.View(func(txn *badger.Txn) error {
-		it := txn.NewIterator(badger.DefaultIteratorOptions)
+		opts := badger.DefaultIteratorOptions
+		opts.PrefetchValues = false // key-only secondary index
+		it := txn.NewIterator(opts)
 		defer it.Close()
 		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 			if ctx != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
-			keyStr := string(it.Item().Key())
-			parts := strings.Split(keyStr, ":")
-			if len(parts) < 2 {
+			eventID, ok := extractTrailingKeySegment(it.Item().Key())
+			if !ok {
 				continue
 			}
-			eventID := parts[len(parts)-1]
 
 			item, getErr := txn.Get(fmt.Appendf(nil, "%s:%s:%s:%s", nsEvent, c.ProjectID, c.ChatID, eventID))
 			if getErr == nil {

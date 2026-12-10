@@ -50,7 +50,9 @@ func (c *GoGitEngine) allocateSandboxDirLocked(candidateID string) (string, erro
 		return "", fmt.Errorf("creating sandbox root %s: %w", c.sandboxRoot, err)
 	}
 	dir := filepath.Join(c.sandboxRoot, candidateID)
-	_ = os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return "", fmt.Errorf("cleaning previous deterministic sandbox dir %s: %w", dir, err)
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("creating deterministic sandbox dir %s: %w", dir, err)
 	}
@@ -136,6 +138,10 @@ func (c *GoGitEngine) InitWorkbench(ctx context.Context, baseBranch string) erro
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	return c.ensureBranchCheckedOutLocked(baseBranch)
+}
+
+func (c *GoGitEngine) ensureBranchCheckedOutLocked(baseBranch string) error {
 	targetBranch := plumbing.NewBranchReferenceName(baseBranch)
 
 	repository, err := git.PlainInit(c.workbenchRoot, false)
@@ -183,19 +189,23 @@ func (c *GoGitEngine) InitWorkbench(ctx context.Context, baseBranch string) erro
 		return fmt.Errorf("getting worktree: %w", err)
 	}
 
-	err = worktree.Checkout(&git.CheckoutOptions{
-		Hash:   headReference.Hash(),
-		Branch: targetBranch,
-		Create: true,
-		Keep:   true,
-	})
-	if err != nil {
+	if _, refErr := repository.Reference(targetBranch, true); refErr == nil {
 		if checkoutErr := worktree.Checkout(&git.CheckoutOptions{
 			Branch: targetBranch,
 			Keep:   true,
 		}); checkoutErr != nil {
 			return fmt.Errorf("checking out workbench branch %s: %w", baseBranch, checkoutErr)
 		}
+		return nil
+	}
+
+	if createErr := worktree.Checkout(&git.CheckoutOptions{
+		Hash:   headReference.Hash(),
+		Branch: targetBranch,
+		Create: true,
+		Keep:   true,
+	}); createErr != nil {
+		return fmt.Errorf("creating workbench branch %s: %w", baseBranch, createErr)
 	}
 
 	return nil
@@ -211,6 +221,10 @@ func (c *GoGitEngine) Snapshot(ctx context.Context, baseBranch string, message s
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if err := c.ensureBranchCheckedOutLocked(baseBranch); err != nil {
+		return "", err
+	}
 
 	repository, err := git.PlainOpen(c.workbenchRoot)
 	if err != nil {
@@ -510,6 +524,26 @@ func (c *GoGitEngine) Accept(ctx context.Context, baseBranch string, candidateID
 		return fmt.Errorf("resolving candidate branch: %w", err)
 	}
 
+	// Verify strict fast-forward ancestry (matching GoExecEngine `git merge --ff-only`)
+	// so concurrent or out-of-band commits on baseBranch are never silently overwritten.
+	if baseReference, baseErr := repository.Reference(targetBranch, true); baseErr == nil {
+		baseCommit, bCommitErr := repository.CommitObject(baseReference.Hash())
+		candCommit, cCommitErr := repository.CommitObject(candidateReference.Hash())
+		if bCommitErr != nil {
+			return fmt.Errorf("resolving base commit on %s: %w", baseBranch, bCommitErr)
+		}
+		if cCommitErr != nil {
+			return fmt.Errorf("resolving candidate commit on %s: %w", candidateBranch, cCommitErr)
+		}
+		isAnc, ancErr := baseCommit.IsAncestor(candCommit)
+		if ancErr != nil {
+			return fmt.Errorf("verifying fast-forward ancestry for %s onto %s: %w", candidateBranch, baseBranch, ancErr)
+		}
+		if !isAnc {
+			return fmt.Errorf("cannot fast-forward %s to %s: base branch has diverged", baseBranch, candidateBranch)
+		}
+	}
+
 	fastForwardReference := plumbing.NewHashReference(targetBranch, candidateReference.Hash())
 	if err := repository.Storer.SetReference(fastForwardReference); err != nil {
 		return fmt.Errorf("fast-forwarding branch reference: %w", err)
@@ -730,7 +764,11 @@ func (s *goGitSandbox) ExecuteCommandInDir(ctx context.Context, relDir string, c
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
+		combined := workbench.FormatExecOutputs(stdout.String(), stderr.String())
+		if combined != "" {
+			return combined, fmt.Errorf("exec %s failed: %w - %s", command, err, combined)
+		}
+		return "", fmt.Errorf("exec %s failed: %w", command, err)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

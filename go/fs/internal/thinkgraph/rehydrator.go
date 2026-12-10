@@ -40,6 +40,13 @@ func NewRehydrator(store *GraphStore, workspaceRoot string) *Rehydrator {
 }
 
 func (r *Rehydrator) CheckSync(ctx context.Context, c *ChatAddress) (SyncResult, error) {
+	if c == nil {
+		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("chat address is nil")
+	}
+	if r == nil || r.store == nil || r.store.Repository() == nil {
+		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("rehydrator graph store is nil")
+	}
+
 	subGraphName := c.Name
 	if subGraphName == "" {
 		subGraphName = MainSubGraphName
@@ -105,6 +112,9 @@ func (r *Rehydrator) fastForwardShard(
 	scanner.Buffer(make([]byte, 1024*1024), maxLedgerLineBytes)
 	lineNum := 0
 	for scanner.Scan() {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		lineNum++
 		if len(scanner.Bytes()) == 0 {
 			continue
@@ -142,6 +152,16 @@ func (r *Rehydrator) fastForwardShard(
 }
 
 func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManifest, diskManifest *LedgerManifest) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if r == nil || r.store == nil || r.store.Repository() == nil {
+		return fmt.Errorf("rehydrator graph store is nil")
+	}
+	if graphManifest == nil || diskManifest == nil {
+		return fmt.Errorf("manifests cannot be nil during fast-forward")
+	}
+
 	dirName := ResolveLogDirName(c.Name)
 	logsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "logs", dirName)
 	entries, err := os.ReadDir(logsDir)
@@ -173,6 +193,13 @@ func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManif
 }
 
 func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if r == nil || r.store == nil || r.store.Repository() == nil {
+		return fmt.Errorf("rehydrator graph store is nil")
+	}
+
 	if err := r.store.Repository().ClearChatGraph(ctx, c); err != nil {
 		return fmt.Errorf("failed to clear graph: %w", err)
 	}
@@ -182,6 +209,7 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading contexts directory %s: %w", contextsDir, err)
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
 			filePath := filepath.Join(contextsDir, e.Name())
@@ -204,6 +232,7 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading digests directory %s: %w", digestsDir, err)
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
 			filePath := filepath.Join(digestsDir, e.Name())
@@ -227,6 +256,7 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading logs base directory %s: %w", logsBaseDir, err)
 	}
+	sort.Slice(subGraphs, func(i, j int) bool { return subGraphs[i].Name() < subGraphs[j].Name() })
 	for _, branchDir := range subGraphs {
 		if branchDir.IsDir() {
 			subGraphName := branchDir.Name()
@@ -273,6 +303,28 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 	return nil
 }
 
+func splitYAMLFrontmatterAndBody(raw string) (frontmatter string, body string, hasFM bool) {
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	norm = strings.TrimPrefix(norm, "\uFEFF")
+	if !strings.HasPrefix(norm, "---\n") {
+		return "", raw, false
+	}
+	rest := norm[4:]
+	if strings.HasPrefix(rest, "---\n") {
+		return "", rest[4:], true
+	}
+	if rest == "---" {
+		return "", "", true
+	}
+	if idx := strings.Index(rest, "\n---\n"); idx != -1 {
+		return rest[:idx], rest[idx+5:], true
+	}
+	if strings.HasSuffix(rest, "\n---") {
+		return strings.TrimSuffix(rest, "\n---"), "", true
+	}
+	return "", raw, false
+}
+
 func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, error) {
 	idStr := strings.TrimSuffix(filename, ".md")
 	id, err := uuid.Parse(idStr)
@@ -282,35 +334,28 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 
 	meta := DigestMeta{ID: id}
 
-	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
-	if strings.HasPrefix(normalizedContent, "---\n") {
-		parts := strings.SplitN(normalizedContent, "\n---\n", 2)
-		if len(parts) == 2 {
-			frontmatter := strings.TrimPrefix(parts[0], "---\n")
-			body := parts[1]
-
-			var fm struct {
-				Title      string   `yaml:"title"`
-				Sticky     bool     `yaml:"sticky"`
-				Tags       []string `yaml:"tags"`
-				Summarizes []string `yaml:"summarizes"`
-				Tombstoned bool     `yaml:"tombstoned"`
-			}
-			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
-				return DigestMeta{}, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
-			}
-			meta.Title = strings.TrimSpace(fm.Title)
-			meta.IsSticky = fm.Sticky
-			meta.Tags = fm.Tags
-			meta.Tombstoned = fm.Tombstoned
-			for _, sID := range fm.Summarizes {
-				if parsedID, parseErr := uuid.Parse(sID); parseErr == nil {
-					meta.SummarizedEvents = append(meta.SummarizedEvents, parsedID)
-				}
-			}
-			meta.Summary = strings.TrimSpace(body)
-			return meta, nil
+	if frontmatter, body, ok := splitYAMLFrontmatterAndBody(content); ok {
+		var fm struct {
+			Title      string   `yaml:"title"`
+			Sticky     bool     `yaml:"sticky"`
+			Tags       []string `yaml:"tags"`
+			Summarizes []string `yaml:"summarizes"`
+			Tombstoned bool     `yaml:"tombstoned"`
 		}
+		if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
+			return DigestMeta{}, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
+		}
+		meta.Title = strings.TrimSpace(fm.Title)
+		meta.IsSticky = fm.Sticky
+		meta.Tags = fm.Tags
+		meta.Tombstoned = fm.Tombstoned
+		for _, sID := range fm.Summarizes {
+			if parsedID, parseErr := uuid.Parse(sID); parseErr == nil {
+				meta.SummarizedEvents = append(meta.SummarizedEvents, parsedID)
+			}
+		}
+		meta.Summary = strings.TrimSpace(body)
+		return meta, nil
 	}
 
 	meta.Summary = content
@@ -326,25 +371,18 @@ func (r *Rehydrator) parseSpaceContextMarkdown(filename, content string) (SpaceC
 
 	sc := SpaceContext{ID: id}
 
-	normalizedContent := strings.ReplaceAll(content, "\r\n", "\n")
-	if strings.HasPrefix(normalizedContent, "---\n") {
-		parts := strings.SplitN(normalizedContent, "\n---\n", 2)
-		if len(parts) == 2 {
-			frontmatter := strings.TrimPrefix(parts[0], "---\n")
-			body := parts[1]
-
-			var fm struct {
-				Tags       []string `yaml:"tags"`
-				Tombstoned bool     `yaml:"tombstoned"`
-			}
-			if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
-				return SpaceContext{}, fmt.Errorf("unmarshaling space context frontmatter in %q: %w", filename, err)
-			}
-			sc.Tags = fm.Tags
-			sc.Tombstoned = fm.Tombstoned
-			sc.Content = strings.TrimSpace(body)
-			return sc, nil
+	if frontmatter, body, ok := splitYAMLFrontmatterAndBody(content); ok {
+		var fm struct {
+			Tags       []string `yaml:"tags"`
+			Tombstoned bool     `yaml:"tombstoned"`
 		}
+		if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
+			return SpaceContext{}, fmt.Errorf("unmarshaling space context frontmatter in %q: %w", filename, err)
+		}
+		sc.Tags = fm.Tags
+		sc.Tombstoned = fm.Tombstoned
+		sc.Content = strings.TrimSpace(body)
+		return sc, nil
 	}
 
 	sc.Content = content

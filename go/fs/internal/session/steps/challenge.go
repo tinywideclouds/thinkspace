@@ -3,8 +3,10 @@ package steps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,6 +29,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
+
+const challengeVerdictPassed = flows.ChallengeVerdict("passed")
 
 type ChallengeStep struct {
 	logger          *slog.Logger
@@ -104,13 +108,10 @@ func (s *ChallengeStep) resolveRetention(
 		if r := thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(execCtx.State.ChallengeRetention)); r != "" {
 			return r
 		}
-		if execCtx.ParentAddress != nil && s.service != nil && s.service.WorkspaceRoot() != "" {
-			mgr := thinkspace.NewServiceManager(s.logger, s.service.WorkspaceRoot(), func(string) workbench.Versioner { return nil }, nil)
-			if settings, err := mgr.GetSpaceSettings(execCtx.ParentAddress.ProjectID); err == nil {
-				if r := thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(settings.ChallengeRetention)); r != "" {
-					return r
-				}
-			}
+	}
+	if provider, ok := s.session.(ChallengeRetentionProvider); ok {
+		if r := thinkstate.NormalizeChallengeRetention(provider.ChallengeRetention()); r != "" {
+			return r
 		}
 	}
 	if space != nil {
@@ -183,27 +184,36 @@ func collectTargetPaths(cand flows.Candidate, state flows.FlowState) []string {
 	return out
 }
 
-func collectChallengeFilesFromSandbox(ctx context.Context, sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) map[string][]byte {
+func collectChallengeFilesFromSandbox(ctx context.Context, logger *slog.Logger, sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) map[string][]byte {
 	found := make(map[string][]byte)
 	for _, p := range paths {
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 		if clean == "" || !challenger.IsChallengeFile(clean) {
 			continue
 		}
-		if raw, err := sb.ReadFile(ctx, clean); err == nil && len(raw) > 0 {
+		raw, err := sb.ReadFile(ctx, clean)
+		if err != nil {
+			if logger != nil && !errors.Is(err, os.ErrNotExist) {
+				logger.WarnContext(ctx, "failed reading adversarial test file from sandbox", "path", clean, "error", err)
+			}
+			continue
+		}
+		if len(raw) > 0 {
 			found[clean] = raw
 		}
 	}
 	return found
 }
 
-func removeChallengeFilesFromSandbox(ctx context.Context, sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) {
+func removeChallengeFilesFromSandbox(ctx context.Context, logger *slog.Logger, sb workbench.CandidateSandbox, challenger thinkstate.Challenger, paths []string) {
 	for _, p := range paths {
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 		if clean == "" || !challenger.IsChallengeFile(clean) {
 			continue
 		}
-		_ = sb.RemoveFile(ctx, clean)
+		if err := sb.RemoveFile(ctx, clean); err != nil && logger != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.WarnContext(ctx, "failed removing ephemeral adversarial test file from sandbox", "path", clean, "error", err)
+		}
 	}
 }
 
@@ -229,7 +239,10 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	if !exists {
 		return flows.StepOutcome{}, fmt.Errorf("think state configuration not found: %s", activeThinkState)
 	}
-	prov, _ := effectiveRegistry.GetProvenance(activeThinkState)
+	prov, provOK := effectiveRegistry.GetProvenance(activeThinkState)
+	if !provOK && s.logger != nil {
+		s.logger.DebugContext(ctx, "no explicit YAML provenance recorded for think state", "think_state", activeThinkState)
+	}
 
 	challenger := thinkstate.ResolveChallenger(space)
 	if challenger == nil {
@@ -281,7 +294,9 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		return flows.StepOutcome{}, fmt.Errorf("spawning adversarial challenge sandbox: %w", err)
 	}
 	defer func() {
-		_ = sb.TearDown(ctx)
+		if tdErr := sb.TearDown(ctx); tdErr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "failed tearing down adversarial challenge sandbox", "candidate", challengeCandID, "error", tdErr)
+		}
 	}()
 
 	for filePath, fileContent := range targetCand.Files {
@@ -395,7 +410,7 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
-	challengeSuiteBytes := collectChallengeFilesFromSandbox(ctx, sb, challenger, generatedPaths)
+	challengeSuiteBytes := collectChallengeFilesFromSandbox(ctx, s.logger, sb, challenger, generatedPaths)
 	lockedPaths := make([]string, 0, len(challengeSuiteBytes))
 	for p := range challengeSuiteBytes {
 		lockedPaths = append(lockedPaths, p)
@@ -408,7 +423,9 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 		if retention == thinkstate.ChallengeRetentionKeepAlways && len(challengeSuiteBytes) > 0 {
 			for p, b := range challengeSuiteBytes {
-				_ = sb.WriteFile(ctx, p, b)
+				if writeErr := sb.WriteFile(ctx, p, b); writeErr != nil {
+					return flows.StepOutcome{}, fmt.Errorf("writing retained adversarial suite file %s: %w", p, writeErr)
+				}
 			}
 			if err := sb.ApplyDraft(ctx, "test(adversarial): retain black-box test suite"); err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("committing retained adversarial suite: %w", err)
@@ -424,7 +441,10 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			for p, b := range challengeSuiteBytes {
 				filesCopy[p] = string(b)
 			}
-			newDiff, _ := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, challengeCandID)
+			newDiff, diffErr := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, challengeCandID)
+			if diffErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed reading candidate diff for retained adversarial suite", "candidate", challengeCandID, "error", diffErr)
+			}
 			keptCand := flows.Candidate{
 				ID:         challengeCandID,
 				AgentID:    targetCand.AgentID,
@@ -435,7 +455,9 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 			if s.tracker != nil {
 				s.tracker.RegisterCandidate(keptCand)
-				_ = s.tracker.RetireMergedCandidate(ctx, normTargetID, "Superseded by candidate with retained adversarial suite", nil)
+				if retireErr := s.tracker.RetireMergedCandidate(ctx, normTargetID, "Superseded by candidate with retained adversarial suite", nil); retireErr != nil && s.logger != nil {
+					s.logger.WarnContext(ctx, "failed retiring superseded candidate after retaining adversarial suite", "candidate", normTargetID, "error", retireErr)
+				}
 			}
 			outCands = []flows.Candidate{keptCand}
 		}
@@ -448,7 +470,7 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			ChallengeRetention: string(retention),
 			ChallengeDone:      true,
 			ChallengeDecision: &flows.ChallengeDecision{
-				Verdict:   flows.ChallengeVerdictSpecAmbiguity,
+				Verdict:   challengeVerdictPassed,
 				Rationale: "All adversarial black-box checks passed.",
 				Summary:   finalSummary,
 			},
@@ -518,14 +540,22 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		return flows.StepOutcome{}, fmt.Errorf("challenge arbitrator failed: %w", arbErr)
 	}
 
-	decision := flows.ChallengeDecision{
-		Verdict:     flows.ChallengeVerdictRealBug,
-		Rationale:   strings.TrimSpace(arbMux.Text()),
-		BugCritique: strings.TrimSpace(chalVerifyErr.Error()),
-		Summary:     "Adversarial test failure classified as real_bug.",
-	}
+	var decision flows.ChallengeDecision
 	if chalSig, ok := arbSig.(*signals.SignalAdjudicateChallenge); ok {
 		decision = chalSig.Decision
+	} else {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "challenge arbitrator completed without invoking adjudicate_challenge; defaulting to real_bug repair",
+				"candidate", normTargetID,
+				"raw_response_len", arbMux.Len(),
+			)
+		}
+		decision = flows.ChallengeDecision{
+			Verdict:     flows.ChallengeVerdictRealBug,
+			Rationale:   strings.TrimSpace(arbMux.Text()),
+			BugCritique: strings.TrimSpace(chalVerifyErr.Error()),
+			Summary:     "Adversarial test failure classified as real_bug (fallback).",
+		}
 	}
 
 	if decision.Verdict != flows.ChallengeVerdictRealBug {
@@ -630,12 +660,22 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
-	finalChallengeBytes := collectChallengeFilesFromSandbox(ctx, sb, challenger, lockedPaths)
+	finalChallengeBytes := collectChallengeFilesFromSandbox(ctx, s.logger, sb, challenger, lockedPaths)
 
 	if retention == thinkstate.ChallengeRetentionEphemeral {
-		removeChallengeFilesFromSandbox(ctx, sb, challenger, lockedPaths)
+		removeChallengeFilesFromSandbox(ctx, s.logger, sb, challenger, lockedPaths)
 		if space.Verifier() != nil {
-			_ = space.Verifier().Verify(ctx, sb)
+			if baseVerErr := space.Verifier().Verify(ctx, sb); baseVerErr != nil {
+				failMsg := fmt.Sprintf("Standard verification failed after stripping ephemeral adversarial tests: %v", baseVerErr)
+				return flows.StepOutcome{
+					StepID:             directive.StepID,
+					Text:               failMsg,
+					NodeID:             repairNodeID,
+					ChallengeRetention: string(retention),
+					ChallengeDone:      true,
+					ChallengeDecision:  &decision,
+				}, nil
+			}
 		}
 	}
 
@@ -661,7 +701,10 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
-	repairedDiff, _ := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, challengeCandID)
+	repairedDiff, diffErr := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, challengeCandID)
+	if diffErr != nil && s.logger != nil {
+		s.logger.WarnContext(ctx, "failed reading diff on adversarially repaired candidate", "candidate", challengeCandID, "error", diffErr)
+	}
 	repairedCand := flows.Candidate{
 		ID:         challengeCandID,
 		AgentID:    targetCand.AgentID,
@@ -672,7 +715,9 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 	if s.tracker != nil {
 		s.tracker.RegisterCandidate(repairedCand)
-		_ = s.tracker.RetireMergedCandidate(ctx, normTargetID, "Superseded by adversarially repaired candidate", nil)
+		if retireErr := s.tracker.RetireMergedCandidate(ctx, normTargetID, "Superseded by adversarially repaired candidate", nil); retireErr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "failed retiring superseded candidate after adversarial repair", "candidate", normTargetID, "error", retireErr)
+		}
 	}
 
 	doneMsg := decision.Summary

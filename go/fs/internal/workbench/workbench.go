@@ -20,6 +20,21 @@ var (
 	_ ScopedCommandRunner = (*Workbench)(nil)
 )
 
+// FormatExecOutputs merges stdout and stderr cleanly so failing test runners (like `go test`,
+// which writes failure traces to stdout) never lose their diagnostic output.
+func FormatExecOutputs(stdout, stderr string) string {
+	outTrim := strings.TrimSpace(stdout)
+	errTrim := strings.TrimSpace(stderr)
+	switch {
+	case outTrim != "" && errTrim != "":
+		return outTrim + "\n" + errTrim
+	case outTrim != "":
+		return outTrim
+	default:
+		return errTrim
+	}
+}
+
 // Workbench manages contained filesystem operations within a project artifact or sandbox directory.
 type Workbench struct {
 	rootDir string
@@ -155,7 +170,11 @@ func (w *Workbench) ExecuteCommandInDir(ctx context.Context, relDir string, comm
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
+		combined := FormatExecOutputs(stdout.String(), stderr.String())
+		if combined != "" {
+			return combined, fmt.Errorf("exec %s failed: %w - %s", command, err, combined)
+		}
+		return "", fmt.Errorf("exec %s failed: %w", command, err)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

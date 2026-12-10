@@ -93,6 +93,12 @@ func (s *WaveReviewStep) Action() flows.FlowAction {
 	return flows.ActionReviewWave
 }
 
+func (s *WaveReviewStep) logWarn(ctx context.Context, msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.WarnContext(ctx, msg, args...)
+	}
+}
+
 func (s *WaveReviewStep) resolveBaseBranch(execCtx *flows.ExecutionContext) string {
 	if execCtx != nil && strings.TrimSpace(execCtx.BaseBranch) != "" {
 		return strings.TrimSpace(execCtx.BaseBranch)
@@ -272,6 +278,8 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		if assembledCand.Diff == "" {
 			if diff, err := s.service.ReadCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, assembledCand.ID); err == nil {
 				assembledCand.Diff = diff
+			} else {
+				s.logWarn(ctx, "failed reading single wave candidate diff", "candidate", assembledCand.ID, "error", err)
 			}
 		}
 	} else {
@@ -422,7 +430,9 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 
 	if len(effectiveSelections) > 0 {
 		if assembledNewBranch && s.tracker != nil {
-			_ = s.tracker.ResolveCandidate(ctx, assembledCand.ID, false, "Superseded by wave_reviewer cherry-pick")
+			if rejErr := s.tracker.ResolveCandidate(ctx, assembledCand.ID, false, "Superseded by wave_reviewer cherry-pick"); rejErr != nil {
+				s.logWarn(ctx, "failed rejecting mechanical merge branch before cherry-pick", "candidate", assembledCand.ID, "error", rejErr)
+			}
 		}
 		shortID := uuid.NewV7().String()[:8]
 		cherryID := fmt.Sprintf("%s-wave-%d-adjudicated-%s", execCtx.ParentAddress.ChatID, spec.WaveIndex, shortID)
@@ -449,7 +459,9 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 	} else if len(reworkSet) > 0 && len(reworkSet) == len(waveCands) {
 		if assembledNewBranch && s.tracker != nil {
-			_ = s.tracker.ResolveCandidate(ctx, assembledCand.ID, false, "Wave sent back for rework")
+			if rejErr := s.tracker.ResolveCandidate(ctx, assembledCand.ID, false, "Wave sent back for rework"); rejErr != nil {
+				s.logWarn(ctx, "failed rejecting mechanical wave branch after full rework", "candidate", assembledCand.ID, "error", rejErr)
+			}
 		}
 		finalCand = flows.Candidate{}
 		assembledNewBranch = false
@@ -458,15 +470,21 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	if assembledNewBranch && finalCand.ID != "" && s.tracker != nil {
 		for _, c := range waveCands {
 			if reworkSet[c.AgentID] {
-				_ = s.tracker.ResolveCandidate(ctx, c.ID, false, "Flagged for rework by wave_reviewer")
+				if rejErr := s.tracker.ResolveCandidate(ctx, c.ID, false, "Flagged for rework by wave_reviewer"); rejErr != nil {
+					s.logWarn(ctx, "failed rejecting reworked candidate", "candidate", c.ID, "error", rejErr)
+				}
 			} else {
-				_ = s.tracker.RetireMergedCandidate(ctx, c.ID, "Assembled by wave_reviewer", nil)
+				if retErr := s.tracker.RetireMergedCandidate(ctx, c.ID, "Assembled by wave_reviewer", nil); retErr != nil {
+					s.logWarn(ctx, "failed retiring assembled wave candidate", "candidate", c.ID, "error", retErr)
+				}
 			}
 		}
 	} else if len(reworkSet) > 0 && s.tracker != nil {
 		for _, c := range waveCands {
 			if reworkSet[c.AgentID] {
-				_ = s.tracker.ResolveCandidate(ctx, c.ID, false, "Flagged for rework by wave_reviewer")
+				if rejErr := s.tracker.ResolveCandidate(ctx, c.ID, false, "Flagged for rework by wave_reviewer"); rejErr != nil {
+					s.logWarn(ctx, "failed rejecting reworked candidate", "candidate", c.ID, "error", rejErr)
+				}
 			}
 		}
 	}

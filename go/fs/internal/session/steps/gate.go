@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"uuid"
@@ -18,6 +19,7 @@ import (
 // GateStep executes blocking or policy-resolved checkpoints (strategy selection, manual review,
 // plan approval/tuning, epic node recovery, and Guided Epic timed phase continuation).
 type GateStep struct {
+	logger     *slog.Logger
 	action     flows.FlowAction
 	session    SessionState
 	tracker    *candidate.CandidateTracker
@@ -34,7 +36,20 @@ func NewGateStep(
 	sink gate.EventSink,
 	gatekeeper gate.Gatekeeper,
 ) *GateStep {
+	return NewGateStepWithLogger(nil, action, session, tracker, diamond, sink, gatekeeper)
+}
+
+func NewGateStepWithLogger(
+	logger *slog.Logger,
+	action flows.FlowAction,
+	session SessionState,
+	tracker *candidate.CandidateTracker,
+	diamond *topology.DiamondObserver,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+) *GateStep {
 	return &GateStep{
+		logger:     logger,
 		action:     action,
 		session:    session,
 		tracker:    tracker,
@@ -94,12 +109,14 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 				return flows.StepOutcome{}, err
 			}
 			leanRecords := candidate.LeanAgentRecords(execCtx.State.AgentRecords)
-			_ = s.diamond.LifecycleNode().SetRunning(
+			if setErr := s.diamond.LifecycleNode().SetRunning(
 				ctx,
 				"Awaiting Fan-In delegation strategy selection...",
 				leanRecords,
 				s.sink,
-			)
+			); setErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed updating lifecycle node for strategy gate", "error", setErr)
+			}
 		}
 
 		canChallenge := false
@@ -145,12 +162,14 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 			if err := s.diamond.PromptManualReview(ctx, execCtx.State.LastJoinNodeID, s.sink, extractCandidateIDs(candidates)...); err != nil {
 				return flows.StepOutcome{}, err
 			}
-			_ = s.diamond.LifecycleNode().SetRunning(
+			if setErr := s.diamond.LifecycleNode().SetRunning(
 				ctx,
 				"Awaiting candidate branch review...",
 				leanRecords,
 				s.sink,
-			)
+			); setErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed updating lifecycle node for candidate review gate", "error", setErr)
+			}
 		}
 
 		roster := gate.BuildCandidateReviewOptions(candidates, execCtx.State.AgentRecords)

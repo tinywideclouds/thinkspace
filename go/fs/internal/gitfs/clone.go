@@ -2,6 +2,7 @@ package gitfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,21 +18,27 @@ func CloneRepository(ctx context.Context, repoURL string, branch string, destDir
 		return err
 	}
 	trimmedURL := strings.TrimSpace(repoURL)
-	if trimmedURL == "" {
-		return fmt.Errorf("repository URL cannot be empty")
+	if trimmedURL == "" || strings.HasPrefix(trimmedURL, "-") {
+		return fmt.Errorf("invalid repository URL %q", repoURL)
+	}
+	trimmedBranch := strings.TrimSpace(branch)
+	if trimmedBranch != "" {
+		if err := ValidateRefSegment(trimmedBranch); err != nil {
+			return fmt.Errorf("invalid clone branch %q: %w", branch, err)
+		}
 	}
 
 	opts := &git.CloneOptions{
 		URL: trimmedURL,
 	}
-	if trimmedBranch := strings.TrimSpace(branch); trimmedBranch != "" {
+	if trimmedBranch != "" {
 		opts.ReferenceName = plumbing.NewBranchReferenceName(trimmedBranch)
 		opts.SingleBranch = false
 	}
 
 	if _, err := git.PlainCloneContext(ctx, destDir, false, opts); err != nil {
-		_ = os.RemoveAll(destDir)
-		return fmt.Errorf("cloning %s into %s: %w", trimmedURL, destDir, err)
+		rmErr := os.RemoveAll(destDir)
+		return errors.Join(fmt.Errorf("cloning %s into %s: %w", trimmedURL, destDir, err), rmErr)
 	}
 
 	return nil

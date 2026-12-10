@@ -1,6 +1,8 @@
 package api
 
 import (
+	"log/slog"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 )
@@ -24,7 +26,9 @@ func (w *WebSocketEmitter) Emit(channel string, event telemetry.Event) {
 		return
 	}
 	bytes, err := facade.MarshalTelemetryEvent(channel, event)
-	if err == nil {
-		w.sendFn(bytes)
+	if err != nil {
+		slog.Warn("failed marshaling telemetry event", "channel", channel, "type", event.Type, "error", err)
+		return
 	}
+	w.sendFn(bytes)
 }

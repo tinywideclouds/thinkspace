@@ -56,10 +56,11 @@ func (t *EscalateToArchitectTool) Execute(ctx context.Context, ec ExecutionConte
 		return ToolResponse{}, fmt.Errorf("invalid escalate_to_architect schema: %w", err)
 	}
 
+	channel := telemetryChannelForAddress(ec.Address)
 	objective := strings.TrimSpace(req.Objective)
 	if objective == "" {
 		if ec.Emitter != nil {
-			ec.Emitter.Emit("manager", telemetry.Event{
+			ec.Emitter.Emit(channel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -76,7 +77,7 @@ func (t *EscalateToArchitectTool) Execute(ctx context.Context, ec ExecutionConte
 	brief := strings.TrimSpace(req.ContextBrief)
 
 	if ec.Emitter != nil {
-		ec.Emitter.Emit("manager", telemetry.Event{
+		ec.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "role_escalation",
 			Timestamp: time.Now(),

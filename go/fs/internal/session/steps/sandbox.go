@@ -157,7 +157,9 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			return flows.StepOutcome{}, fmt.Errorf("failed to initialize flow anchor in graph: %w", err)
 		}
 		if !isEpicWaveOrSubFlow {
-			_ = s.diamond.LifecycleNode().SetRunning(ctx, "Preparing sub-agent branches...", candidate.LeanAgentRecords(initialRecords), s.sink)
+			if setErr := s.diamond.LifecycleNode().SetRunning(ctx, "Preparing sub-agent branches...", candidate.LeanAgentRecords(initialRecords), s.sink); setErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed setting initial flow preparation status", "error", setErr)
+			}
 		}
 	}
 
@@ -169,13 +171,17 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	preparedBundles, resolvedTasks, droppedByWorker, approved, err := s.prepareAndReviewWorkers(ctx, execCtx.ParentAddress, flowUUID, domains, tasksWithDomain, reviewGatekeeper)
 	if err != nil {
 		if s.diamond != nil {
-			_ = s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), candidate.LeanAgentRecords(initialRecords), s.sink)
+			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Flow aborted before spawning sub-agents.", err.Error(), candidate.LeanAgentRecords(initialRecords), s.sink); failErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed recording pre-spawn flow abort status", "error", failErr)
+			}
 		}
 		return flows.StepOutcome{}, fmt.Errorf("fatal system errors aborted execution: %w", err)
 	}
 	if !approved {
 		if s.diamond != nil {
-			_ = s.diamond.LifecycleNode().Fail(ctx, "Flow cancelled during blueprint & context review.", "", candidate.LeanAgentRecords(initialRecords), s.sink)
+			if failErr := s.diamond.LifecycleNode().Fail(ctx, "Flow cancelled during blueprint & context review.", "", candidate.LeanAgentRecords(initialRecords), s.sink); failErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed recording blueprint cancellation status", "error", failErr)
+			}
 		}
 		return flows.StepOutcome{
 			StepID:  directive.StepID,

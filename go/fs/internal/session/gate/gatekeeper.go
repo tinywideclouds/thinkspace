@@ -2,7 +2,9 @@ package gate
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"uuid"
@@ -135,10 +137,13 @@ func (p *PolicyGatekeeper) ResolveModelFallback(req ModelFallbackRequest) ModelF
 	now := time.Now()
 
 	if p.workspaceManager != nil && req.SpaceID != "" {
-		if settings, err := p.workspaceManager.GetSpaceSettings(req.SpaceID); err == nil {
-			if autoDecision, handled := EvaluateFallbackSettings(settings.LLMFallback, req.FallbackModel, now); handled {
-				return autoDecision
+		settings, err := p.workspaceManager.GetSpaceSettings(req.SpaceID)
+		if err != nil {
+			if p.logger != nil && !errors.Is(err, os.ErrNotExist) {
+				p.logger.Warn("failed loading space settings for model fallback gate", "space_id", req.SpaceID, "error", err)
 			}
+		} else if autoDecision, handled := EvaluateFallbackSettings(settings.LLMFallback, req.FallbackModel, now); handled {
+			return autoDecision
 		}
 	}
 
@@ -147,9 +152,15 @@ func (p *PolicyGatekeeper) ResolveModelFallback(req ModelFallbackRequest) ModelF
 			decision := mfg.ResolveModelFallback(req)
 			if p.workspaceManager != nil && req.SpaceID != "" {
 				if updatedFallback, shouldSave := BuildFallbackSettings(decision.Scope, time.Now()); shouldSave {
-					_ = p.workspaceManager.UpdateSpaceSettings(req.SpaceID, func(s *thinkspace.SpaceSettings) {
+					if saveErr := p.workspaceManager.UpdateSpaceSettings(req.SpaceID, func(s *thinkspace.SpaceSettings) {
 						s.LLMFallback = updatedFallback
-					})
+					}); saveErr != nil && p.logger != nil {
+						p.logger.Warn("failed persisting model fallback lease to space settings",
+							"space_id", req.SpaceID,
+							"scope", decision.Scope,
+							"error", saveErr,
+						)
+					}
 				}
 			}
 			return decision
@@ -233,8 +244,12 @@ func (p *PolicyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, 
 
 func (p *PolicyGatekeeper) GuidedAutoContinueSeconds(spaceID string) int {
 	if p != nil && p.workspaceManager != nil && spaceID != "" {
-		if settings, err := p.workspaceManager.GetSpaceSettings(spaceID); err == nil {
+		settings, err := p.workspaceManager.GetSpaceSettings(spaceID)
+		if err == nil {
 			return settings.GuidedAutoContinueSeconds
+		}
+		if p.logger != nil && !errors.Is(err, os.ErrNotExist) {
+			p.logger.Warn("failed loading space settings for GuidedAutoContinueSeconds", "space_id", spaceID, "error", err)
 		}
 	}
 	return thinkspace.DefaultGuidedAutoContinueSeconds

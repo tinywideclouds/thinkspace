@@ -23,10 +23,26 @@ func NormalizeBaseBranch(baseBranch string) string {
 	return trimmed
 }
 
-// ValidateRefSegment ensures a branch, tag, or candidate identifier is safe for Git ref paths.
+// ValidateRefSegment ensures a branch, tag, or candidate identifier is safe for Git ref paths
+// per git-check-ref-format rules and cannot inject CLI flags.
 func ValidateRefSegment(name string) error {
-	if name == "" || strings.ContainsAny(name, " \t\r\n~^:?*[\\") || strings.Contains(name, "..") || strings.HasPrefix(name, "-") {
+	if name == "" ||
+		name == "@" ||
+		strings.ContainsAny(name, " \t\r\n~^:?*[\\") ||
+		strings.Contains(name, "..") ||
+		strings.Contains(name, "//") ||
+		strings.Contains(name, "@{") ||
+		strings.HasPrefix(name, "-") ||
+		strings.HasPrefix(name, "/") ||
+		strings.HasSuffix(name, "/") ||
+		strings.HasSuffix(name, ".") ||
+		strings.HasSuffix(name, ".lock") {
 		return fmt.Errorf("invalid git ref segment %q", name)
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") || strings.HasSuffix(seg, ".lock") {
+			return fmt.Errorf("invalid git ref segment %q", name)
+		}
 	}
 	return nil
 }

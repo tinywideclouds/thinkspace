@@ -43,7 +43,7 @@ func TestResolveChallenger_ThinkStateNeutrality(t *testing.T) {
 	}
 }
 
-func TestGolangChallenger_ExtractPublicSurface_StripsBodiesPrivateSymbolsAndTests(t *testing.T) {
+func TestGolangChallenger_ExtractPublicSurface_StripsBodiesPrivateSymbolsConstLeaksAndUnexportedInterfaceMethods(t *testing.T) {
 	ctx := context.Background()
 	ws := newMockPatcherWorkspace(t.TempDir())
 
@@ -52,9 +52,13 @@ func TestGolangChallenger_ExtractPublicSurface_StripsBodiesPrivateSymbolsAndTest
 
 const MaxTTLSeconds = 3600
 const secretSigningSalt = "never-leak-this-salt"
+const secretMultiplier = 7
+const DerivedLimit int = secretMultiplier * 10
+const LeakyUntyped = secretMultiplier + 1
 
 type Validator interface {
 	Validate(raw string) (Claims, error)
+	privateSealHook(raw string) error
 }
 
 type Claims struct {
@@ -116,6 +120,7 @@ func TestExistingUnit(t *testing.T) {}
 		"package token_test",
 		"MaxTTLSeconds = 3600",
 		"type Validator interface",
+		"Validate(raw string) (Claims, error)",
 		"Subject string",
 		"PublicName string",
 		"func NewService(secret string) *Service",
@@ -126,10 +131,13 @@ func TestExistingUnit(t *testing.T) {}
 		}
 	}
 
-	// Must NEVER leak function bodies, private constants, private struct fields, private helpers, or existing *_test.go
+	// Must NEVER leak function bodies, private constants, private const RHS expressions, unexported interface methods, or *_test.go
 	for _, forbidden := range []string{
 		"never-leak-this-salt",
 		"secretSigningSalt",
+		"secretMultiplier",
+		"LeakyUntyped",
+		"privateSealHook",
 		"rawHMAC",
 		"internalCache",
 		"secret implementation branch",
@@ -167,7 +175,17 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Fatalf("expected ChallengePatcher to block production file write, got: %v", err)
 	}
 
-	// 2. Reject white-box package name (must end in _test)
+	// 2. Reject missing/garbled package clause (must NOT bypass validation on parse error!)
+	garbledAttempt, _ := json.Marshal(map[string]any{
+		"patches": []map[string]string{
+			{"file": "src/token/token_adversarial_test.go", "action": "full_replace", "code": "not valid go without package clause"},
+		},
+	})
+	if err := chPatcher.Apply(ctx, ws, string(garbledAttempt)); err == nil {
+		t.Fatalf("expected ChallengePatcher to reject file missing valid Go package clause")
+	}
+
+	// 3. Reject white-box package name (must end in _test)
 	whiteBoxAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/token/token_adversarial_test.go", "action": "full_replace", "code": "package token\nimport \"testing\"\nfunc TestWhiteBox(t *testing.T) {}\n"},
@@ -177,7 +195,7 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Fatalf("expected ChallengePatcher to block non-external package clause, got: %v", err)
 	}
 
-	// 3. Accept valid external black-box *_adversarial_test.go
+	// 4. Accept valid external black-box *_adversarial_test.go
 	validAdv, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{
@@ -194,7 +212,7 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Errorf("expected IsChallengeFile to return true for *_adversarial_test.go")
 	}
 
-	// 4. LockedRepairPatcher blocks tampering with *_adversarial_test.go while allowing production + unit test fixes
+	// 5. LockedRepairPatcher blocks tampering with *_adversarial_test.go while allowing production + unit test fixes
 	repairPatcher := space.LockedRepairPatcher("gemini-4-hydrogen", []string{"src/token/token_adversarial_test.go"})
 	tamperAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{

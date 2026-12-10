@@ -59,6 +59,9 @@ func (m *genericMockWorkspace) ListTree(ctx context.Context) ([]workbench.TreeEn
 	return nil, nil
 }
 func (m *genericMockWorkspace) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	full := strings.TrimSpace(command + " " + strings.Join(args, " "))
 	m.executedCmds = append(m.executedCmds, full)
 	if err, ok := m.failCmds[full]; ok {
@@ -73,36 +76,28 @@ func (m *genericMockWorkspace) ExecuteCommandInDir(ctx context.Context, relDir s
 	return m.ExecuteCommand(ctx, command, args...)
 }
 
-func TestSearchReplacePatcher_CreateAndPatchFiles(t *testing.T) {
+func TestSearchReplacePatcher_CreatePatchProseHeadingsCRLFAndContainment(t *testing.T) {
 	ctx := context.Background()
 	ws := newGenericMockWorkspace()
-	ws.files["docs/spec.md"] = []byte("# Title\nOld paragraph.\nFooter.")
+	// Seed CRLF file on disk to ensure CRLF -> LF normalization matches cleanly
+	ws.files["docs/spec.md"] = []byte("# Title\r\nOld paragraph.\r\nFooter.")
 
 	patcher := generic.NewSearchReplacePatcher("Use search/replace")
 	if patcher.SystemInstructions() != "Use search/replace" {
 		t.Errorf("unexpected SystemInstructions: %q", patcher.SystemInstructions())
 	}
 
-	patchInput := `
-### docs/new-guide.md
-<<<< NEW FILE
----
-title: New Guide
-overview: Created via NEW FILE block
-tags: [docs]
----
-# New Guide
->>>> END FILE
+	// Include an introductory `### Summary of Changes` Markdown heading in prose before the real `### docs/...` patch header!
+	patchInput := "### Summary of Changes\r\nUpdating the guide and spec.\r\n\r\n" +
+		"### `docs/new-guide.md`\r\n" +
+		"<<<< NEW FILE\r\n" +
+		"---\r\ntitle: New Guide\r\noverview: Created via NEW FILE block\r\ntags: [docs]\r\n---\r\n# New Guide\r\n" +
+		">>>> END FILE\r\n\r\n" +
+		"### docs/spec.md\r\n" +
+		"<<<< SEARCH\r\nOld paragraph.\r\n====\r\nNew updated paragraph.\r\n>>>> REPLACE\r\n"
 
-### docs/spec.md
-<<<< SEARCH
-Old paragraph.
-====
-New updated paragraph.
->>>> REPLACE
-`
 	if err := patcher.Apply(ctx, ws, patchInput); err != nil {
-		t.Fatalf("Apply failed: %v", err)
+		t.Fatalf("Apply failed when prose contained ### heading or CRLF: %v", err)
 	}
 
 	if !strings.Contains(string(ws.files["docs/new-guide.md"]), "title: New Guide") {
@@ -114,9 +109,18 @@ New updated paragraph.
 		t.Errorf("unexpected patched content:\n%s", got)
 	}
 
-	traversalPatch := "### ../outside.md\n<<<< SEARCH\na\n====\nb\n>>>> REPLACE"
-	if err := patcher.Apply(ctx, ws, traversalPatch); err == nil {
-		t.Errorf("expected path traversal patch to fail")
+	// Path traversal and .git metadata writes must both be rejected
+	for _, forbiddenPath := range []string{"../outside.md", ".git/hooks/pre-commit", "/etc/passwd"} {
+		badPatch := "### " + forbiddenPath + "\n<<<< NEW FILE\npwn\n>>>> END FILE"
+		if err := patcher.Apply(ctx, ws, badPatch); err == nil {
+			t.Errorf("expected path %q to be rejected by SearchReplacePatcher", forbiddenPath)
+		}
+	}
+
+	// Truncated / unclosed block must fail explicitly instead of silently succeeding on earlier blocks
+	truncatedPatch := "### docs/spec.md\n<<<< NEW FILE\ntruncated stream without end marker"
+	if err := patcher.Apply(ctx, ws, truncatedPatch); err == nil {
+		t.Errorf("expected unclosed NEW FILE block to return an error")
 	}
 
 	emptySearchPatch := "### docs/spec.md\n<<<< SEARCH\n   \n====\ninjected\n>>>> REPLACE"
@@ -125,7 +129,7 @@ New updated paragraph.
 	}
 }
 
-func TestCIVerifier_PreVerifyNonStrictAndStrictVerify(t *testing.T) {
+func TestCIVerifier_PreVerifyNonStrictStrictVerifyAndContextCancellation(t *testing.T) {
 	ctx := context.Background()
 	ws := newGenericMockWorkspace()
 	ws.failCmds["fmt-tool"] = errors.New("formatter warning")
@@ -140,6 +144,14 @@ func TestCIVerifier_PreVerifyNonStrictAndStrictVerify(t *testing.T) {
 	}
 	if len(ws.executedCmds) != 2 {
 		t.Errorf("expected both fmt-tool and check-tool to run, got %v", ws.executedCmds)
+	}
+
+	// Cancelled parent context must propagate context.Canceled directly (not masked as TIMEOUT string!)
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	cancelErr := verifier.Verify(cancelCtx, ws)
+	if !errors.Is(cancelErr, context.Canceled) {
+		t.Fatalf("expected CIVerifier to propagate context.Canceled on cancelled turn, got: %v", cancelErr)
 	}
 }
 

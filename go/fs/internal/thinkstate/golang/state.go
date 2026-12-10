@@ -82,6 +82,12 @@ func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.Workspa
 		return fmt.Errorf("workspace filesystem is nil")
 	}
 
+	if len(s.config.ScaffoldDirectories) > 0 {
+		if err := thinkstate.ScaffoldDirectories(ctx, workspace, s.config.ScaffoldDirectories); err != nil {
+			return err
+		}
+	}
+
 	existingMods, err := thinkstate.DiscoverMarkerRoots(ctx, workspace, "go.mod")
 	if err != nil {
 		return fmt.Errorf("discovering existing go.mod files: %w", err)
@@ -110,21 +116,30 @@ func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.Workspa
 	return workspace.WriteFile(ctx, "src/go.mod", []byte("module thinkspace/app\n\ngo 1.24\n"))
 }
 
+func isDependencyFocusTag(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "#"))) {
+	case "dependencies", "module":
+		return true
+	default:
+		return false
+	}
+}
+
 func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
-	if workspace == nil {
+	if workspace == nil || bundle == nil {
 		return nil
 	}
 
 	requiresDependencies := false
 	for _, tag := range focus.PrimaryFocus {
-		if tag == "dependencies" || tag == "module" {
+		if isDependencyFocusTag(tag) {
 			requiresDependencies = true
 			break
 		}
 	}
 	if !requiresDependencies {
 		for _, tag := range focus.RelatedContext {
-			if tag == "dependencies" || tag == "module" {
+			if isDependencyFocusTag(tag) {
 				requiresDependencies = true
 				break
 			}
@@ -168,10 +183,12 @@ func (g *ThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBu
 				return fmt.Errorf("reading %s for bundle enrichment: %w", relFile, readErr)
 			}
 
+			strContent := string(content)
 			loadedPaths[relFile] = true
 			bundle.Workbench = append(bundle.Workbench, cognition.WorkbenchItem{
-				Path:    relFile,
-				Content: string(content),
+				Path:       relFile,
+				Content:    strContent,
+				TokenCount: cognition.EstimateTextTokens(strContent),
 			})
 		}
 	}

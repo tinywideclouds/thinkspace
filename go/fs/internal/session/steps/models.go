@@ -44,6 +44,12 @@ type SessionState interface {
 	EvictSubGraph(branch string)
 }
 
+// ChallengeRetentionProvider is optionally implemented by SessionState (such as ChatSession)
+// to resolve space-level ChallengeRetention settings without constructing throwaway managers.
+type ChallengeRetentionProvider interface {
+	ChallengeRetention() thinkstate.ChallengeRetention
+}
+
 // SystemAddressProvider is optionally implemented by SessionState (such as ChatSession)
 // to supply the session's canonical "system" audit subgraph address.
 type SystemAddressProvider interface {

@@ -47,13 +47,13 @@ func (t *QueryLensTool) Execute(ctx context.Context, executionContext ExecutionC
 		return ToolResponse{}, fmt.Errorf("invalid query_lens schema: %w", err)
 	}
 
-	request.Tag = strings.TrimSpace(request.Tag)
+	request.Tag = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(request.Tag), "#"))
 	if request.Tag == "" {
 		return ToolResponse{}, fmt.Errorf("query_lens tag cannot be empty")
 	}
 
 	if executionContext.Emitter != nil {
-		executionContext.Emitter.Emit("manager", telemetry.Event{
+		executionContext.Emitter.Emit(telemetryChannelForAddress(executionContext.Address), telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "tool_status",
 			Timestamp: time.Now(),

@@ -182,6 +182,20 @@ func (c FanOutFlowConfig) Validate() error {
 	return nil
 }
 
+func validateEpicConfig(id string, cfg flows.EpicConfig) error {
+	if strings.TrimSpace(cfg.RetryPrompt) != "" {
+		if _, err := template.New("retry_prompt").Parse(cfg.RetryPrompt); err != nil {
+			return fmt.Errorf("epic flow '%s' has invalid template in 'retry_prompt': %w", id, err)
+		}
+	}
+	if strings.TrimSpace(cfg.WaveReviewPrompt) != "" {
+		if _, err := template.New("wave_review_prompt").Funcs(template.FuncMap{"join": strings.Join}).Parse(cfg.WaveReviewPrompt); err != nil {
+			return fmt.Errorf("epic flow '%s' has invalid template in 'wave_review_prompt': %w", id, err)
+		}
+	}
+	return nil
+}
+
 type ParsedConfig struct {
 	ThinkStates map[string]thinkstate.Config
 	Flows       map[string]yaml.Node
@@ -249,6 +263,14 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				}
 				if pipeCfg.SlashCommand != nil && flows.NormalizeSlashToken(pipeCfg.SlashCommand.Slash) == "" {
 					return nil, fmt.Errorf("pipeline flow '%s' defines invalid slash_command.slash %q", id, pipeCfg.SlashCommand.Slash)
+				}
+			case "epic":
+				var epicCfg flows.EpicConfig
+				if err := node.Decode(&epicCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse epic flow '%s': %w", id, err)
+				}
+				if err := validateEpicConfig(id, epicCfg); err != nil {
+					return nil, err
 				}
 			case "guided_epic":
 				var guidedCfg flows.GuidedEpicConfig

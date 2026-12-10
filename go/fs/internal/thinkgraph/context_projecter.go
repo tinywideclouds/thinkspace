@@ -99,8 +99,16 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 		}
 	}
 
+	// Track whether an EventBranchAnchor separates the last WorkingMemory item from subsequent turns.
+	// An Aside branch must NEVER merge its user prompt into a trailing unanswered parent-branch prompt.
+	crossedBranchAnchor := false
+
 	for _, node := range req.RecentEvents {
-		if node.Type == EventSystem || node.Type == EventBranchAnchor || node.Type == EventBranchJoin {
+		if node.Type == EventBranchAnchor {
+			crossedBranchAnchor = true
+			continue
+		}
+		if node.Type == EventSystem || node.Type == EventBranchJoin {
 			continue
 		}
 
@@ -121,14 +129,22 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 			}
 		}
 
-		if len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == role {
+		if !crossedBranchAnchor && len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == role {
 			trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Content += "\n\n" + content
 		} else {
+			// If an unanswered parent user prompt somehow survived right before a BranchAnchor
+			// and the post-anchor event is also a user prompt, drop the dangling parent prompt
+			// rather than emitting two consecutive user turns or concatenating across branches.
+			if crossedBranchAnchor && role == "user" && len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == "user" {
+				trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
+			}
 			trajectory.WorkingMemory = append(trajectory.WorkingMemory, cognition.TrajectoryEvent{
+				ID:      node.ID,
 				Role:    role,
 				Content: content,
 			})
 		}
+		crossedBranchAnchor = false
 	}
 
 	if req.Catalyst == nil {
@@ -153,12 +169,18 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 	}
 
 	if len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == role {
-		trailing := trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1]
-		trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
-		content = trailing.Content + "\n\n" + content
+		if crossedBranchAnchor && role == "user" {
+			// Never mix a dangling parent-branch user prompt into an Aside catalyst across a BranchAnchor.
+			trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
+		} else {
+			trailing := trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1]
+			trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
+			content = trailing.Content + "\n\n" + content
+		}
 	}
 
 	trajectory.Catalyst = cognition.TrajectoryEvent{
+		ID:      req.Catalyst.ID,
 		Role:    role,
 		Content: content,
 	}

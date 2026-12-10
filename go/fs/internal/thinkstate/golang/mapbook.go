@@ -183,6 +183,10 @@ func (g *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.Worksp
 			return nil, fmt.Errorf("listing workspace tree: %w", err)
 		}
 
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].Path < entries[j].Path
+		})
+
 		moduleRoots, err = thinkstate.DiscoverMarkerRoots(ctx, workspace, "go.mod")
 		if err != nil {
 			return nil, fmt.Errorf("discovering Go module roots: %w", err)
@@ -190,7 +194,8 @@ func (g *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.Worksp
 
 		if len(moduleRoots) == 0 {
 			for _, entry := range entries {
-				if (entry.IsDir && entry.Path == "src") || strings.HasPrefix(entry.Path, "src/") {
+				cleanPath := strings.TrimPrefix(entry.Path, "./")
+				if (entry.IsDir && cleanPath == "src") || strings.HasPrefix(cleanPath, "src/") {
 					moduleRoots = []string{"src"}
 					break
 				}
@@ -201,7 +206,10 @@ func (g *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.Worksp
 	walked := make(map[string]bool)
 	for _, relRoot := range moduleRoots {
 		for _, entry := range entries {
-			slashRel := entry.Path
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			slashRel := strings.TrimPrefix(entry.Path, "./")
 			if slashRel == "" || slashRel == "." || walked[slashRel] {
 				continue
 			}
@@ -210,6 +218,7 @@ func (g *Mapbook) GenerateLayers(ctx context.Context, workspace workbench.Worksp
 			}
 			walked[slashRel] = true
 
+			entry.Path = slashRel
 			if entry.IsDir {
 				fmt.Fprintf(&treeBuilder, "- %s/\n", slashRel)
 			} else {

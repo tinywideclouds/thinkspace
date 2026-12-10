@@ -73,7 +73,7 @@ func TestManager_SessionCachingAndAsideDelegation(t *testing.T) {
 		t.Fatalf("Manager.StartAsideBranch failed: addr=%+v fork=%s err=%v", asideAddr, forkPoint, err)
 	}
 
-	if err := mgr.RunAsideTurn(ctx, spaceID, chatID, asideAddr.SubGraph.Name, "Aside prompt", session.TurnOptions{}, ui, &csTestEmitter{}); err != nil {
+	if err := mgr.RunAsideTurn(ctx, spaceID, chatID, asideAddr.SubGraph.Name, "Aside prompt", session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
 		t.Fatalf("Manager.RunAsideTurn failed: %v", err)
 	}
 

@@ -73,14 +73,14 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 	}
 	b.WriteString("\n")
 
-	b.WriteString("## 1. System Rules (Persona)\n\n```text\n")
+	b.WriteString("## 1. System Rules (Persona)\n\n````text\n")
 	b.WriteString(bundle.Rules.Persona)
-	b.WriteString("\n```\n\n")
+	b.WriteString("\n````\n\n")
 
 	if bundle.Rules.FormattingConstraints != "" {
-		b.WriteString("## 2. Formatting Constraints\n\n```text\n")
+		b.WriteString("## 2. Formatting Constraints\n\n````text\n")
 		b.WriteString(bundle.Rules.FormattingConstraints)
-		b.WriteString("\n```\n\n")
+		b.WriteString("\n````\n\n")
 	}
 
 	b.WriteString("## 3. Mapbook Layers\n\n")
@@ -93,7 +93,7 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		}
 		sort.Strings(layerNames)
 		for _, name := range layerNames {
-			fmt.Fprintf(&b, "### Layer: `%s`\n\n```text\n%s\n```\n\n", name, bundle.Mapbook.Maps[name])
+			fmt.Fprintf(&b, "### Layer: `%s`\n\n````text\n%s\n````\n\n", name, bundle.Mapbook.Maps[name])
 		}
 	}
 
@@ -102,7 +102,7 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for i, mem := range bundle.Trajectory.LongTermMemory {
-			fmt.Fprintf(&b, "### Item %d\n\n```text\n%s\n```\n\n", i+1, mem)
+			fmt.Fprintf(&b, "### Item %d\n\n````text\n%s\n````\n\n", i+1, mem)
 		}
 	}
 
@@ -111,7 +111,7 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for i, ev := range bundle.Trajectory.WorkingMemory {
-			fmt.Fprintf(&b, "### Event %d (`%s`)\n\n```text\n%s\n```\n\n", i+1, ev.Role, ev.Content)
+			fmt.Fprintf(&b, "### Event %d (`%s`)\n\n````text\n%s\n````\n\n", i+1, ev.Role, ev.Content)
 		}
 	}
 
@@ -120,7 +120,7 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for _, item := range bundle.Workbench {
-			fmt.Fprintf(&b, "### `%s` (~%d tokens)\n\n```\n%s\n```\n\n", item.Path, item.TokenCount, item.Content)
+			fmt.Fprintf(&b, "### `%s` (~%d tokens)\n\n````\n%s\n````\n\n", item.Path, item.TokenCount, item.Content)
 		}
 	}
 
@@ -132,20 +132,20 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("\n")
 	}
 
-	fmt.Fprintf(&b, "## 8. Catalyst (`%s`)\n\n```text\n%s\n```\n", bundle.Trajectory.Catalyst.Role, bundle.Trajectory.Catalyst.Content)
+	fmt.Fprintf(&b, "## 8. Catalyst (`%s`)\n\n````text\n%s\n````\n", bundle.Trajectory.Catalyst.Role, bundle.Trajectory.Catalyst.Content)
 
 	if len(bundle.Trajectory.InTurnEvents) > 0 {
 		fmt.Fprintf(&b, "\n## 9. In-Turn Tool Exchanges (%d events)\n\n", len(bundle.Trajectory.InTurnEvents))
 		for i, ev := range bundle.Trajectory.InTurnEvents {
 			if ev.ToolCall != nil {
 				rawArgs, _ := json.Marshal(ev.ToolCall.Args)
-				fmt.Fprintf(&b, "### In-Turn %d (`model` FunctionCall `%s`, id=`%s`, sig_bytes=%d)\n\n```json\n%s\n```\n\n",
+				fmt.Fprintf(&b, "### In-Turn %d (`model` FunctionCall `%s`, id=`%s`, sig_bytes=%d)\n\n````json\n%s\n````\n\n",
 					i+1, ev.ToolCall.Name, ev.ToolCall.ID, len(ev.ToolCall.ThoughtSignature), string(rawArgs))
 			} else if ev.ToolResponse != nil {
-				fmt.Fprintf(&b, "### In-Turn %d (`user` FunctionResponse `%s`, id=`%s`)\n\n```text\n%s\n```\n\n",
+				fmt.Fprintf(&b, "### In-Turn %d (`user` FunctionResponse `%s`, id=`%s`)\n\n````text\n%s\n````\n\n",
 					i+1, ev.ToolResponse.Name, ev.ToolResponse.ID, ev.ToolResponse.Output)
 			} else {
-				fmt.Fprintf(&b, "### In-Turn %d (`%s`)\n\n```text\n%s\n```\n\n", i+1, ev.Role, ev.Content)
+				fmt.Fprintf(&b, "### In-Turn %d (`%s`)\n\n````text\n%s\n````\n\n", i+1, ev.Role, ev.Content)
 			}
 		}
 	}
@@ -184,7 +184,9 @@ func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, spec thin
 		return "", fmt.Errorf("creating llm debug temp directory %s: %w", c.debugDir, err)
 	}
 
-	pattern := fmt.Sprintf("llm-%s-*.md", sanitizeModelPrefix(spec.Name))
+	// Prefix with zero-padded UnixNano so lexicographical sorting in pruneOldMarkdownFiles
+	// always deletes the oldest dumps chronologically regardless of model name.
+	pattern := fmt.Sprintf("llm-%019d-%s-*.md", time.Now().UTC().UnixNano(), sanitizeModelPrefix(spec.Name))
 	tmpFile, err := os.CreateTemp(c.debugDir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("creating llm debug temp file: %w", err)
@@ -202,7 +204,9 @@ func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, spec thin
 		return "", fmt.Errorf("closing llm debug temp file: %w", closeErr)
 	}
 
-	_ = pruneOldMarkdownFiles(ctx, c.logger, c.debugDir, 50)
+	if pruneErr := pruneOldMarkdownFiles(ctx, c.logger, c.debugDir, 50); pruneErr != nil && c.logger != nil {
+		c.logger.WarnContext(ctx, "failed pruning llm debug directory", "dir", c.debugDir, "error", pruneErr)
+	}
 
 	return tmpPath, nil
 }

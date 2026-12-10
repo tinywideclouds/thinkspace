@@ -1,7 +1,9 @@
 package turn
 
 import (
+	"html"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -10,7 +12,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-var markdownLinkRe = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)\)`)
+// markdownLinkRe matches Markdown links `[label](url)` including balanced 1-level parentheses
+// common in Wikipedia disambiguation URLs such as `[https://en.wikipedia.org/wiki/Go_(game](https://en.wikipedia.org/wiki/Go_(game))`.
+var markdownLinkRe = regexp.MustCompile(`\[([^\]]+)\]\(((?:\([^()\s]*\)|[^()\s])+)\)`)
 
 type virtualProvenance struct {
 	virtualURI string
@@ -45,8 +49,9 @@ func parseItemProvenance(virtualURI, content string) virtualProvenance {
 	}
 
 	trimmed := strings.TrimSpace(content)
-	if strings.HasPrefix(trimmed, "---\n") {
-		rest := trimmed[4:]
+	if strings.HasPrefix(trimmed, "---\n") || strings.HasPrefix(trimmed, "---\r\n") {
+		norm := strings.ReplaceAll(trimmed, "\r\n", "\n")
+		rest := norm[4:]
 		if endIdx := strings.Index(rest, "\n---"); endIdx != -1 {
 			frontmatter := rest[:endIdx]
 			for line := range strings.SplitSeq(frontmatter, "\n") {
@@ -74,6 +79,9 @@ func parseItemProvenance(virtualURI, content string) virtualProvenance {
 			vp.sourceURL = extractQuotedAttr(trimmed, "data-source=")
 		}
 		vp.title = extractQuotedAttr(trimmed, "title=")
+		if vp.title == "" {
+			vp.title = extractFirstTagText(trimmed, "h1")
+		}
 	}
 
 	vp.baseSource, _, _ = strings.Cut(vp.sourceURL, "#")
@@ -93,7 +101,69 @@ func extractQuotedAttr(s, prefix string) string {
 	if end == -1 {
 		return ""
 	}
-	return after[1 : 1+end]
+	return html.UnescapeString(after[1 : 1+end])
+}
+
+func extractFirstTagText(s, tag string) string {
+	openTag := "<" + tag + ">"
+	closeTag := "</" + tag + ">"
+	start := strings.Index(s, openTag)
+	if start == -1 {
+		return ""
+	}
+	after := s[start+len(openTag):]
+	end := strings.Index(after, closeTag)
+	if end == -1 {
+		return ""
+	}
+	return strings.TrimSpace(html.UnescapeString(after[:end]))
+}
+
+// isVirtualURIBoundaryByte reports whether ch terminates a virtual base URI token
+// (e.g. `#fragment`, `)`, `]`, whitespace, quotes, or sentence punctuation) rather than continuing a path slug.
+func isVirtualURIBoundaryByte(ch byte) bool {
+	switch ch {
+	case '#', ')', ']', '>', '"', '\'', '`', ' ', '\t', '\r', '\n', ',', ';', '?':
+		return true
+	default:
+		return false
+	}
+}
+
+func replaceVirtualURIPrefixOnBoundary(text, vPrefix, replacement string) string {
+	if vPrefix == "" || !strings.Contains(text, vPrefix) {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+
+	cursor := 0
+	for cursor < len(text) {
+		relIdx := strings.Index(text[cursor:], vPrefix)
+		if relIdx == -1 {
+			out.WriteString(text[cursor:])
+			break
+		}
+		matchStart := cursor + relIdx
+		matchEnd := matchStart + len(vPrefix)
+
+		validBoundary := matchEnd == len(text) || isVirtualURIBoundaryByte(text[matchEnd])
+		if !validBoundary && text[matchEnd] == '.' {
+			if matchEnd+1 == len(text) || isVirtualURIBoundaryByte(text[matchEnd+1]) {
+				validBoundary = true
+			}
+		}
+
+		if validBoundary {
+			out.WriteString(text[cursor:matchStart])
+			out.WriteString(replacement)
+			cursor = matchEnd
+		} else {
+			out.WriteString(text[cursor:matchEnd])
+			cursor = matchEnd
+		}
+	}
+	return out.String()
 }
 
 // enrichWithVirtualAttribution normalizes any stray virtual scheme links (e.g. wiki://...) in text
@@ -111,7 +181,7 @@ func enrichWithVirtualAttribution(
 	}
 
 	normalizedText = text
-	byBaseVirtual := make(map[string]virtualProvenance, len(vItems))
+	byBaseVirtual := make(map[string]virtualProvenance, len(vItems)*2)
 	byBaseSource := make(map[string]virtualProvenance, len(vItems))
 
 	for _, vp := range vItems {
@@ -119,22 +189,34 @@ func enrichWithVirtualAttribution(
 		if vp.baseSource != "" {
 			byBaseSource[vp.baseSource] = vp
 		}
-		// Also map extensionless virtual URI (e.g. wiki://en/Hurrian_songs -> https://en.wikipedia.org/wiki/Hurrian_songs)
 		for _, ext := range []string{".md", ".xml", ".html"} {
 			if strings.HasSuffix(vp.baseURI, ext) {
-				byBaseVirtual[strings.TrimSuffix(vp.baseURI, ext)] = vp
+				trimmedPrefix := strings.TrimSuffix(vp.baseURI, ext)
+				if _, exists := byBaseVirtual[trimmedPrefix]; !exists {
+					byBaseVirtual[trimmedPrefix] = vp
+				}
 			}
 		}
 	}
 
-	// 1. Rewrite any stray virtual URIs in response text to their real external SourceURL
-	for vPrefix, vp := range byBaseVirtual {
-		if vp.baseSource != "" && strings.Contains(normalizedText, vPrefix) {
-			normalizedText = strings.ReplaceAll(normalizedText, vPrefix, vp.baseSource)
+	virtualPrefixes := make([]string, 0, len(byBaseVirtual))
+	for prefix := range byBaseVirtual {
+		virtualPrefixes = append(virtualPrefixes, prefix)
+	}
+	sort.Slice(virtualPrefixes, func(i, j int) bool {
+		if len(virtualPrefixes[i]) != len(virtualPrefixes[j]) {
+			return len(virtualPrefixes[i]) > len(virtualPrefixes[j])
+		}
+		return virtualPrefixes[i] < virtualPrefixes[j]
+	})
+
+	for _, vPrefix := range virtualPrefixes {
+		vp := byBaseVirtual[vPrefix]
+		if vp.baseSource != "" {
+			normalizedText = replaceVirtualURIPrefixOnBoundary(normalizedText, vPrefix, vp.baseSource)
 		}
 	}
 
-	// 2. Merge URLSourceStatus entries (preserving both VIRTUAL_WORKBENCH_OK and FETCH_FAILED)
 	sources = append([]llm.URLSourceStatus(nil), existingSources...)
 	seenURL := make(map[string]int, len(sources))
 	for i, s := range sources {
@@ -158,7 +240,6 @@ func enrichWithVirtualAttribution(
 		})
 	}
 
-	// 3. Extract CitationSpans for Markdown links [label](https://...wikipedia.org/...) matching virtual items
 	citations = append([]llm.CitationSpan(nil), existingCitations...)
 	type spanKey struct {
 		start int

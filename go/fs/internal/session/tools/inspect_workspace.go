@@ -110,7 +110,7 @@ func (t *InspectWorkspaceTool) Execute(ctx context.Context, ec ExecutionContext)
 		if len(cleanPaths) > 0 {
 			scopeLabel = strings.Join(cleanPaths, ", ")
 		}
-		ec.Emitter.Emit("manager", telemetry.Event{
+		ec.Emitter.Emit(telemetryChannelForAddress(ec.Address), telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "tool_status",
 			Timestamp: time.Now(),

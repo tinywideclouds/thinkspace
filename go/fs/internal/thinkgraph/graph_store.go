@@ -21,6 +21,9 @@ func NewGraphStore(repo GraphRepository, builder GraphBuilder) *GraphStore {
 }
 
 func (s *GraphStore) AppendEvent(ctx context.Context, c *ChatAddress, event Event) error {
+	if s == nil || s.repo == nil {
+		return fmt.Errorf("graph repository is nil")
+	}
 	node, err := s.builder.Build(ctx, c, event)
 	if err != nil {
 		return fmt.Errorf("failed to build node from event: %w", err)
@@ -29,18 +32,30 @@ func (s *GraphStore) AppendEvent(ctx context.Context, c *ChatAddress, event Even
 }
 
 func (s *GraphStore) SaveDigest(ctx context.Context, c *ChatAddress, digest DigestMeta) error {
+	if s == nil || s.repo == nil {
+		return fmt.Errorf("graph repository is nil")
+	}
 	return s.repo.SaveDigest(ctx, c, digest)
 }
 
 func (s *GraphStore) SaveSpaceContext(ctx context.Context, c *ChatAddress, spaceCtx SpaceContext) error {
+	if s == nil || s.repo == nil {
+		return fmt.Errorf("graph repository is nil")
+	}
 	return s.repo.SaveSpaceContext(ctx, c, spaceCtx)
 }
 
 func (s *GraphStore) SaveMutation(ctx context.Context, c *ChatAddress, mutation Mutator) error {
+	if s == nil || s.repo == nil {
+		return fmt.Errorf("graph repository is nil")
+	}
 	return s.repo.SaveMutation(ctx, c, mutation)
 }
 
 func (s *GraphStore) Repository() GraphRepository {
+	if s == nil {
+		return nil
+	}
 	return s.repo
 }
 

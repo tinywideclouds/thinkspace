@@ -2,8 +2,10 @@ package steps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -50,6 +52,12 @@ func (s *SubFlowStep) Action() flows.FlowAction {
 	return flows.ActionSubFlow
 }
 
+func (s *SubFlowStep) logWarn(ctx context.Context, msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.WarnContext(ctx, msg, args...)
+	}
+}
+
 func (s *SubFlowStep) squashStagingIntoDeliverableCandidate(
 	ctx context.Context,
 	parentAddr *thinkgraph.ChatAddress,
@@ -64,6 +72,9 @@ func (s *SubFlowStep) squashStagingIntoDeliverableCandidate(
 
 	rawDiff, diffErr := s.service.ReadCandidateOnBranch(ctx, parentAddr, mainBranch, stagingCandID)
 	if diffErr != nil || strings.TrimSpace(rawDiff) == "" {
+		if diffErr != nil {
+			s.logWarn(ctx, "reading epic staging diff returned empty or error", "staging_candidate", stagingCandID, "error", diffErr)
+		}
 		return flows.Candidate{}, flows.AgentRecord{}, false, nil
 	}
 
@@ -115,20 +126,26 @@ func (s *SubFlowStep) squashStagingIntoDeliverableCandidate(
 		return flows.Candidate{}, flows.AgentRecord{}, false, nil
 	}
 	defer func() {
-		_ = sandbox.TearDown(ctx)
+		if tdErr := sandbox.TearDown(ctx); tdErr != nil {
+			s.logWarn(ctx, "failed tearing down epic squash sandbox", "candidate", finalCandID, "error", tdErr)
+		}
 	}()
 
 	for _, ref := range fileRefs {
 		if ref.Status == "deleted" {
 			for _, delPath := range []string{ref.Path, ref.OldPath} {
 				if delPath != "" {
-					_ = sandbox.RemoveFile(ctx, delPath)
+					if rmErr := sandbox.RemoveFile(ctx, delPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+						s.logWarn(ctx, "failed removing deleted path in epic squash sandbox", "path", delPath, "error", rmErr)
+					}
 				}
 			}
 			continue
 		}
 		if ref.Status == "renamed" && ref.OldPath != "" && ref.OldPath != ref.Path {
-			_ = sandbox.RemoveFile(ctx, ref.OldPath)
+			if rmErr := sandbox.RemoveFile(ctx, ref.OldPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				s.logWarn(ctx, "failed removing old renamed path in epic squash sandbox", "old_path", ref.OldPath, "error", rmErr)
+			}
 		}
 		if err := sandbox.WriteFile(ctx, ref.Path, stagedContents[ref.Path]); err != nil {
 			return flows.Candidate{}, flows.AgentRecord{}, false, fmt.Errorf("writing squashed file %s: %w", ref.Path, err)
@@ -306,7 +323,9 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	if err := diamond.StartFlow(ctx, turnID, subFlowCtx, s.sink); err != nil {
 		return flows.StepOutcome{}, fmt.Errorf("starting epic lifecycle card: %w", err)
 	}
-	_ = diamond.LifecycleNode().SetRunning(ctx, "Preparing Epic blueprint...", nil, s.sink)
+	if setErr := diamond.LifecycleNode().SetRunning(ctx, "Preparing Epic blueprint...", nil, s.sink); setErr != nil {
+		s.logWarn(ctx, "failed setting initial epic lifecycle status", "flow", flowName, "error", setErr)
+	}
 
 	stagingCandID := "epic-stage-" + flowID.String()
 	stagingBranch := "candidate/" + stagingCandID
@@ -314,7 +333,9 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	if s.service != nil {
 		if err := s.service.EnsureWorkbenchBranch(ctx, stagingBranch); err != nil {
-			_ = diamond.LifecycleNode().Fail(ctx, "Failed creating Epic staging branch.", err.Error(), nil, s.sink)
+			if failErr := diamond.LifecycleNode().Fail(ctx, "Failed creating Epic staging branch.", err.Error(), nil, s.sink); failErr != nil {
+				s.logWarn(ctx, "failed recording epic staging branch failure on lifecycle node", "error", failErr)
+			}
 			return flows.StepOutcome{}, fmt.Errorf("initializing epic staging branch %s: %w", stagingBranch, err)
 		}
 	}
@@ -327,7 +348,9 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			s.logger.ErrorContext(cleanupCtx, "failed finalizing epic wave tracker", "error", finalizeErr)
 		}
 		if !stagingCleanedUp && s.service != nil {
-			_ = s.service.CleanupCandidateOnBranch(cleanupCtx, parentAddr, parentBaseBranch, stagingCandID, "Epic exited without squash")
+			if cleanErr := s.service.CleanupCandidateOnBranch(cleanupCtx, parentAddr, parentBaseBranch, stagingCandID, "Epic exited without squash"); cleanErr != nil {
+				s.logWarn(cleanupCtx, "failed cleaning up unmerged epic staging branch on exit", "staging_candidate", stagingCandID, "error", cleanErr)
+			}
 		}
 	}()
 
@@ -365,10 +388,15 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	if wasRejectedOrStopped {
 		if s.service != nil {
-			_ = s.service.CleanupCandidateOnBranch(ctx, parentAddr, parentBaseBranch, stagingCandID, res.Summary)
-			stagingCleanedUp = true
+			if cleanErr := s.service.CleanupCandidateOnBranch(ctx, parentAddr, parentBaseBranch, stagingCandID, res.Summary); cleanErr != nil {
+				s.logWarn(ctx, "failed cleaning up rejected/stopped epic staging branch", "staging_candidate", stagingCandID, "error", cleanErr)
+			} else {
+				stagingCleanedUp = true
+			}
 		}
-		_ = diamond.LifecycleNode().Complete(ctx, res.Summary, candidate.LeanAgentRecords(res.State.AgentRecords), s.sink)
+		if compErr := diamond.LifecycleNode().Complete(ctx, res.Summary, candidate.LeanAgentRecords(res.State.AgentRecords), s.sink); compErr != nil {
+			s.logWarn(ctx, "failed completing epic lifecycle node after stop/reject", "error", compErr)
+		}
 		return flows.StepOutcome{
 			StepID:   directive.StepID,
 			Text:     res.Summary,
@@ -393,17 +421,24 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		commitTitle,
 	)
 	if squashErr != nil {
-		_ = diamond.LifecycleNode().Fail(ctx, "Failed preparing final Epic candidate.", squashErr.Error(), nil, s.sink)
+		if failErr := diamond.LifecycleNode().Fail(ctx, "Failed preparing final Epic candidate.", squashErr.Error(), nil, s.sink); failErr != nil {
+			s.logWarn(ctx, "failed recording epic squash failure on lifecycle node", "error", failErr)
+		}
 		return flows.StepOutcome{}, squashErr
 	}
 	if hasStagedChanges {
 		stagingCleanedUp = true
 	} else {
 		if s.service != nil {
-			_ = s.service.CleanupCandidateOnBranch(ctx, parentAddr, parentBaseBranch, stagingCandID, "No net file changes")
-			stagingCleanedUp = true
+			if cleanErr := s.service.CleanupCandidateOnBranch(ctx, parentAddr, parentBaseBranch, stagingCandID, "No net file changes"); cleanErr != nil {
+				s.logWarn(ctx, "failed cleaning up empty epic staging branch", "staging_candidate", stagingCandID, "error", cleanErr)
+			} else {
+				stagingCleanedUp = true
+			}
 		}
-		_ = diamond.LifecycleNode().Complete(ctx, res.Summary, candidate.LeanAgentRecords(res.State.AgentRecords), s.sink)
+		if compErr := diamond.LifecycleNode().Complete(ctx, res.Summary, candidate.LeanAgentRecords(res.State.AgentRecords), s.sink); compErr != nil {
+			s.logWarn(ctx, "failed completing empty-diff epic lifecycle node", "error", compErr)
+		}
 		return flows.StepOutcome{
 			StepID:       directive.StepID,
 			Text:         res.Summary,
@@ -448,17 +483,21 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		return flows.StepOutcome{}, joinErr
 	}
 
-	_ = diamond.LifecycleNode().SetRunning(
+	if setErr := diamond.LifecycleNode().SetRunning(
 		ctx,
 		fmt.Sprintf("All waves verified on %s — choose Manual Review, Assisted Review, Refine, or Cancel.", squashedCand.BranchRef()),
 		leanFinalRecords,
 		s.sink,
-	)
+	); setErr != nil {
+		s.logWarn(ctx, "failed updating epic lifecycle status before final resolution", "error", setErr)
+	}
 
 	mainTracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, parentBaseBranch)
 	mainTracker.RegisterCandidate(squashedCand)
 	defer func() {
-		_ = mainTracker.Finalize(ctx, "Epic final resolution finalized")
+		if finErr := mainTracker.Finalize(ctx, "Epic final resolution finalized"); finErr != nil {
+			s.logWarn(ctx, "failed finalizing main epic candidate tracker", "error", finErr)
+		}
 	}()
 
 	var allTargets []string
@@ -519,7 +558,9 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	}
 
 	if finalRes.State.UserStrategy == flows.StrategySkip {
-		_ = diamond.LifecycleNode().Complete(ctx, finalRes.Summary, leanFinalRecords, s.sink)
+		if compErr := diamond.LifecycleNode().Complete(ctx, finalRes.Summary, leanFinalRecords, s.sink); compErr != nil {
+			s.logWarn(ctx, "failed completing skipped epic lifecycle node", "error", compErr)
+		}
 	}
 
 	return flows.StepOutcome{

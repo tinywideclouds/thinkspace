@@ -64,7 +64,7 @@ func (t *AdjudicateWaveTool) Execute(ctx context.Context, ec ExecutionContext) (
 	summary := strings.TrimSpace(req.MilestoneSummary)
 	if rationale == "" && summary == "" {
 		if ec.Emitter != nil {
-			ec.Emitter.Emit("manager", telemetry.Event{
+			ec.Emitter.Emit(telemetryChannelForAddress(ec.Address), telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -78,6 +78,30 @@ func (t *AdjudicateWaveTool) Execute(ctx context.Context, ec ExecutionContext) (
 	}
 	if summary == "" {
 		summary = rationale
+	}
+
+	var cleanSelections []flows.CandidateFileSelection
+	for i, sel := range req.FileSelections {
+		candID := strings.TrimSpace(sel.CandidateID)
+		if candID == "" || len(sel.Paths) == 0 {
+			return ToolResponse{}, fmt.Errorf("file_selections[%d] requires candidate_id and non-empty paths", i)
+		}
+		var paths []string
+		for _, p := range sel.Paths {
+			if strings.TrimSpace(p) == "*" {
+				paths = []string{"*"}
+				break
+			}
+			cleaned, pathErr := normalizeCleanPaths([]string{p})
+			if pathErr != nil {
+				return ToolResponse{}, fmt.Errorf("file_selections[%d]: %w", i, pathErr)
+			}
+			paths = append(paths, cleaned...)
+		}
+		cleanSelections = append(cleanSelections, flows.CandidateFileSelection{
+			CandidateID: candID,
+			Paths:       paths,
+		})
 	}
 
 	var cleanReworks []flows.WaveReworkSpec
@@ -98,7 +122,7 @@ func (t *AdjudicateWaveTool) Execute(ctx context.Context, ec ExecutionContext) (
 	decision := flows.WaveReviewDecision{
 		Rationale:        rationale,
 		MilestoneSummary: summary,
-		FileSelections:   req.FileSelections,
+		FileSelections:   cleanSelections,
 		ReworkPackages:   cleanReworks,
 		RequireHumanGate: req.RequireHumanGate,
 	}

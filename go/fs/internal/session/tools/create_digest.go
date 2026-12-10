@@ -52,6 +52,10 @@ func (t *CreateDigestTool) DefaultDescription() string {
 }
 
 func (t *CreateDigestTool) Execute(ctx context.Context, executionContext ExecutionContext) (ToolResponse, error) {
+	if t == nil || t.committer == nil {
+		return ToolResponse{}, fmt.Errorf("digest committer is not initialized")
+	}
+
 	var request CreateDigestRequest
 	argumentBytes, err := json.Marshal(executionContext.RawArguments)
 	if err != nil {
@@ -61,9 +65,10 @@ func (t *CreateDigestTool) Execute(ctx context.Context, executionContext Executi
 		return ToolResponse{}, fmt.Errorf("invalid create_digest schema: %w", err)
 	}
 
-	if request.TopicName == "" || request.Instruction == "" {
+	channel := telemetryChannelForAddress(executionContext.Address)
+	if strings.TrimSpace(request.TopicName) == "" || strings.TrimSpace(request.Instruction) == "" {
 		if executionContext.Emitter != nil {
-			executionContext.Emitter.Emit("manager", telemetry.Event{
+			executionContext.Emitter.Emit(channel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -83,10 +88,10 @@ func (t *CreateDigestTool) Execute(ctx context.Context, executionContext Executi
 	err = t.committer.CommitDigest(
 		ctx,
 		executionContext.Address,
-		request.TopicName,
+		strings.TrimSpace(request.TopicName),
 		normalizeTags(request.Tags),
 		request.IsSticky,
-		request.Instruction,
+		strings.TrimSpace(request.Instruction),
 		sb.String(),
 		executionContext.Bundle,
 	)

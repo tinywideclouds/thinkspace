@@ -3,7 +3,6 @@ package workbench
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
@@ -146,27 +145,27 @@ func (e *Explorer) InspectFile(ctx context.Context, baseBranch string, ref strin
 		return preview, nil
 	}
 
+	cleanSlash, err := SanitizeRelativePath(targetPath)
+	if err != nil {
+		return FilePreview{}, err
+	}
+
 	trimmedRef := strings.TrimSpace(ref)
 	if trimmedRef == "" {
 		if e.fs == nil {
 			return FilePreview{}, fmt.Errorf("workbench filesystem is not initialized")
 		}
-		raw, err := e.fs.ReadFile(ctx, targetPath)
-		if err != nil {
-			return FilePreview{}, err
+		raw, readErr := e.fs.ReadFile(ctx, cleanSlash)
+		if readErr != nil {
+			return FilePreview{}, readErr
 		}
 		activeRef := normalizeBranch(baseBranch)
 		if st, stErr := e.Status(ctx, activeRef); stErr == nil && st.CurrentRef != "" {
 			activeRef = st.CurrentRef
 		}
-		cleanSlash := filepath.ToSlash(filepath.Clean(targetPath))
 		return BuildFilePreview(cleanSlash, activeRef, raw), nil
 	}
 
-	cleanSlash, err := SanitizeRelativePath(targetPath)
-	if err != nil {
-		return FilePreview{}, err
-	}
 	if e.inspector == nil {
 		return FilePreview{}, fmt.Errorf("workbench inspector is not configured")
 	}
@@ -221,6 +220,8 @@ func (e *Explorer) InspectCandidateChanges(ctx context.Context, baseBranch strin
 		if entry.Status != "deleted" {
 			if rawNew, newErr := e.inspector.ReadFileAtRef(ctx, normBase, targetRef, entry.Path); newErr == nil && !IsBinaryPayload(rawNew) {
 				newText = string(rawNew)
+			} else if rawTag, tagErr := e.inspector.ReadFileAtRef(ctx, normBase, "proposal-"+candID, entry.Path); tagErr == nil && !IsBinaryPayload(rawTag) {
+				newText = string(rawTag)
 			}
 		}
 
@@ -231,6 +232,8 @@ func (e *Explorer) InspectCandidateChanges(ctx context.Context, baseBranch strin
 			}
 			if rawOld, oldErr := e.inspector.ReadFileAtRef(ctx, normBase, parentRef, basePath); oldErr == nil && !IsBinaryPayload(rawOld) {
 				oldText = string(rawOld)
+			} else if rawTagOld, tagOldErr := e.inspector.ReadFileAtRef(ctx, normBase, "proposal-"+candID+"~1", basePath); tagOldErr == nil && !IsBinaryPayload(rawTagOld) {
+				oldText = string(rawTagOld)
 			} else if rawBase, baseErr := e.inspector.ReadFileAtRef(ctx, normBase, normBase, basePath); baseErr == nil && !IsBinaryPayload(rawBase) && string(rawBase) != newText {
 				oldText = string(rawBase)
 			}

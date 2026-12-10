@@ -21,6 +21,24 @@ func (n ToolName) String() string {
 	return string(n)
 }
 
+func truncateSummaryRunes(s string, maxRunes int) string {
+	if maxRunes <= 3 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes-3]) + "..."
+}
+
+func telemetryChannelForAddress(address *thinkgraph.ChatAddress) string {
+	if address != nil && thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		return "aside"
+	}
+	return "manager"
+}
+
 // ThinkStateProvisionSpec summarizes the infrastructure footprint of a ThinkState
 // so approval gates can warn users before scaffolding directories or starting containers.
 type ThinkStateProvisionSpec struct {

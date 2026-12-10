@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"uuid"
 
@@ -362,5 +363,39 @@ func TestDiamondObserver_RecordCandidateResolution(t *testing.T) {
 	var res2 thinkspace.CandidateResolution
 	if err := json.Unmarshal(n2.Data, &res2); err != nil || res2.Accepted || res2.ResolutionStatus != thinkspace.ResolutionRejected || res2.TargetRef != "proposal-cand-2" {
 		t.Errorf("unexpected rejected CandidateResolution payload: %+v (err=%v)", res2, err)
+	}
+}
+
+func TestDiamondObserver_UTF8SafeOutcomeHeadlineAndStartFlowAtomicity(t *testing.T) {
+	ctx := context.Background()
+	diamond, _, flowAddr, _, broadcaster := setupDiamondTest(t)
+
+	// 1. Cancelled StartFlow must NOT flip IsStarted() to true
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := diamond.StartFlow(cancelledCtx, uuid.NewV7(), flows.FlowContext{FlowID: "flow-x"}, nil); err != nil && diamond.IsStarted() {
+		t.Fatalf("expected IsStarted() to remain false when StartFlow persistence fails")
+	}
+
+	// 2. Multi-byte UTF-8 diagnostic reason straddling byte 140 must produce valid UTF-8 node content
+	cuneiformReason := "[VERIFY] " + strings.Repeat("𒀭𒉀𒍠𒊩", 50)
+	nodeID, err := diamond.RecordCandidateOutcome(ctx, topology.CandidateOutcomeParams{
+		AgentID:      "agent-1",
+		ParentNodeID: uuid.NewV7(),
+		CandidateID:  "cand-utf8",
+		PatchApplied: true,
+		Passed:       false,
+		Reason:       cuneiformReason,
+	}, nil)
+	if err != nil {
+		t.Fatalf("RecordCandidateOutcome failed: %v", err)
+	}
+
+	nodes, err := broadcaster.Graph().GetNodes(ctx, flowAddr, []string{nodeID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+	if !utf8.ValidString(nodes[0].Content) || !strings.HasSuffix(nodes[0].Content, "...") {
+		t.Errorf("expected valid UTF-8 truncated outcome headline, got %q", nodes[0].Content)
 	}
 }

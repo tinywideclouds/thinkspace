@@ -24,6 +24,15 @@ import (
 
 var ErrGraphMismatch = errors.New("physical ledger mismatch detected (Git history was altered). The fast-graph index must be rebuilt")
 
+func normalizeBareCandidateID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(trimmed, "refs/heads/")
+	trimmed = strings.TrimPrefix(trimmed, "refs/tags/")
+	trimmed = strings.TrimPrefix(trimmed, "candidate/")
+	trimmed = strings.TrimPrefix(trimmed, "proposal-")
+	return strings.TrimSpace(trimmed)
+}
+
 type Service struct {
 	logger           *slog.Logger
 	engine           workbench.Versioner
@@ -191,7 +200,7 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 	return nil
 }
 
-func (s *Service) scanBranchLinks(projectID, chatID, branchName string) (parentBranch string, joinedBranches []string, err error) {
+func (s *Service) scanBranchLinks(ctx context.Context, projectID, chatID, branchName string) (parentBranch string, joinedBranches []string, err error) {
 	dirName := thinkgraph.ResolveLogDirName(branchName)
 	logsDir := filepath.Join(s.workspaceRoot, projectID, "chats", chatID, "ledger", "logs", dirName)
 	entries, err := os.ReadDir(logsDir)
@@ -244,7 +253,11 @@ func (s *Service) scanBranchLinks(projectID, chatID, branchName string) (parentB
 				parentBranch = anchor.ParentBranch
 			} else if ev.Type == thinkgraph.EventBranchJoin {
 				var join thinkgraph.BranchJoin
-				if json.Unmarshal(ev.Data, &join) == nil && join.JoinedBranch != "" && !seenJoined[join.JoinedBranch] {
+				if joinErr := json.Unmarshal(ev.Data, &join); joinErr != nil {
+					if s.logger != nil {
+						s.logger.WarnContext(ctx, "skipping malformed branch_join payload during link scan", "shard", shardPath, "event_id", ev.ID, "error", joinErr)
+					}
+				} else if join.JoinedBranch != "" && !seenJoined[join.JoinedBranch] {
 					seenJoined[join.JoinedBranch] = true
 					joinedBranches = append(joinedBranches, join.JoinedBranch)
 				}
@@ -282,19 +295,11 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 
 	rehydrator := thinkgraph.NewRehydrator(s.dispatcher.GraphStore(), s.workspaceRoot)
 
-	if s.dispatcher.NeedsRebuild(chat) {
-		if s.logger != nil {
-			s.logger.WarnContext(ctx, "Graph index marked dirty after partial write; rebuilding from ledger (JIT)", "chat_id", chat.ChatID)
-		}
-		if err := rehydrator.Rebuild(ctx, chat); err != nil {
-			return fmt.Errorf("rebuilding dirty graph index for chat %s: %w", chat.ChatID, err)
-		}
-		s.dispatcher.MarkRebuilt(chat)
-		return nil
-	}
-
 	var branchesToSync []string
 	current := chat.SubGraph.Name
+	if current == "" {
+		current = thinkgraph.MainSubGraphName
+	}
 
 	if chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixFlow ||
 		chat.SubGraph.GraphID.Prefix == thinkgraph.PrefixEpic ||
@@ -313,7 +318,7 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 			visited[br] = true
 			branchesToSync = append([]string{br}, branchesToSync...)
 
-			parentBranch, joinedBranches, err := s.scanBranchLinks(chat.ProjectID, chat.ChatID, br)
+			parentBranch, joinedBranches, err := s.scanBranchLinks(ctx, chat.ProjectID, chat.ChatID, br)
 			if err != nil {
 				return fmt.Errorf("scanning branch links for %s: %w", br, err)
 			}
@@ -326,6 +331,37 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 				}
 			}
 		}
+	}
+
+	if s.dispatcher.NeedsRebuild(chat) {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "Graph index marked dirty after partial write; rebuilding from ledger (JIT)", "chat_id", chat.ChatID)
+		}
+		// Rebuild the root branch (which clears and restores chat-scoped digests/contexts/mutations),
+		// then fast-forward any additional linked branches (e.g. spliced aside-* subgraphs).
+		for idx, branchName := range branchesToSync {
+			branchAddr := *chat
+			branchAddr.SubGraph.Name = branchName
+			if idx == 0 {
+				if err := rehydrator.Rebuild(ctx, &branchAddr); err != nil {
+					return fmt.Errorf("rebuilding dirty graph index for chat %s (%s): %w", chat.ChatID, branchName, err)
+				}
+				s.dispatcher.MarkRebuilt(&branchAddr)
+				continue
+			}
+			syncRes, checkErr := rehydrator.CheckSync(ctx, &branchAddr)
+			if checkErr != nil {
+				return fmt.Errorf("sync check after rebuild failed for %s: %w", branchName, checkErr)
+			}
+			if syncRes.Status == thinkgraph.SyncStatusBehind {
+				if ffErr := rehydrator.FastForward(ctx, &branchAddr, syncRes.GraphManifest, syncRes.DiskManifest); ffErr != nil {
+					return fmt.Errorf("fast-forwarding linked branch %s after rebuild: %w", branchName, ffErr)
+				}
+			}
+			s.dispatcher.MarkSubGraphSynced(&branchAddr)
+		}
+		s.dispatcher.MarkRebuilt(chat)
+		return nil
 	}
 
 	for _, branchName := range branchesToSync {
@@ -498,7 +534,7 @@ func (s *Service) PreviewCandidate(ctx context.Context, c *thinkgraph.ChatAddres
 	if s.engine == nil {
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
-	trimmed := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	trimmed := normalizeBareCandidateID(candidateID)
 	if trimmed == "" {
 		return fmt.Errorf("candidate ID cannot be empty")
 	}
@@ -566,7 +602,7 @@ func (s *Service) ResolveCandidateOutcomeOnBranch(
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
 
-	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	trimmedID := normalizeBareCandidateID(candidateID)
 	branch := s.effectiveBranch(baseBranch)
 
 	var files []FileChangeRef
@@ -602,7 +638,7 @@ func (s *Service) CleanupCandidateOnBranch(ctx context.Context, c *thinkgraph.Ch
 	if s.engine == nil {
 		return fmt.Errorf("workbench versioner is not initialized")
 	}
-	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	trimmedID := normalizeBareCandidateID(candidateID)
 	branch := s.effectiveBranch(baseBranch)
 	if err := s.engine.Reject(ctx, branch, trimmedID, reason); err != nil {
 		return fmt.Errorf("cleaning up candidate %s: %w", trimmedID, err)
@@ -724,7 +760,7 @@ func (s *Service) AppendResolutionOutcomeWithFilesOnBranch(
 		return fmt.Errorf("dispatcher is not initialized")
 	}
 
-	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	trimmedID := normalizeBareCandidateID(candidateID)
 	statusLabel := "REJECTED"
 	resStatus := ResolutionRejected
 	if accepted {
@@ -831,7 +867,7 @@ func (s *Service) ReadCandidateOnBranch(ctx context.Context, c *thinkgraph.ChatA
 	if s.engine == nil {
 		return "", fmt.Errorf("workbench versioner is not initialized")
 	}
-	trimmedID := strings.TrimPrefix(strings.TrimSpace(candidateID), "candidate/")
+	trimmedID := normalizeBareCandidateID(candidateID)
 	branch := s.effectiveBranch(baseBranch)
 
 	if s.logger != nil {
@@ -854,7 +890,7 @@ func (s *Service) SpawnSandboxOnBranch(ctx context.Context, _ string, baseBranch
 	if s.engine == nil {
 		return nil, fmt.Errorf("workbench versioner is not initialized")
 	}
-	return s.engine.SpawnCandidateSandbox(ctx, s.effectiveBranch(baseBranch), candidateID)
+	return s.engine.SpawnCandidateSandbox(ctx, s.effectiveBranch(baseBranch), normalizeBareCandidateID(candidateID))
 }
 
 func (s *Service) SaveContextPreview(ctx context.Context, c *thinkgraph.ChatAddress, content string) (string, error) {

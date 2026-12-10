@@ -101,5 +101,6 @@ func ExecuteParentMilestoneSummary(
 		return uuid.Nil(), "", fmt.Errorf("executing parent timeline milestone summary: %w", err)
 	}
 
-	return reviewNodeID, mux.Text(), nil
+	normText, _, _ := enrichWithVirtualAttribution(reviewBundle.Workbench, mux.Text(), nil, nil)
+	return reviewNodeID, normText, nil
 }

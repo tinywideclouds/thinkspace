@@ -46,7 +46,9 @@ func (c *GoExecEngine) allocateSandboxDirLocked(candidateID string) (string, err
 		return "", fmt.Errorf("creating sandbox root %s: %w", c.sandboxRoot, err)
 	}
 	dir := filepath.Join(c.sandboxRoot, candidateID)
-	_ = os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return "", fmt.Errorf("cleaning previous deterministic sandbox dir %s: %w", dir, err)
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("creating deterministic sandbox dir %s: %w", dir, err)
 	}
@@ -88,6 +90,7 @@ func (c *GoExecEngine) OpenCandidateSandbox(baseBranch string, candidateID strin
 		baseCommitSHA:     baseCommitSHA,
 		candidateID:       candidateID,
 		sharedCodebase:    c.sharedCodebase,
+		delivered:         true, // Owned by spawning host process
 	}, nil
 }
 
@@ -109,6 +112,10 @@ func (c *GoExecEngine) InitWorkbench(ctx context.Context, baseBranch string) err
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	return c.ensureBranchCheckedOutLocked(ctx, baseBranch)
+}
+
+func (c *GoExecEngine) ensureBranchCheckedOutLocked(ctx context.Context, baseBranch string) error {
 	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "rev-parse", "--git-dir"); err != nil {
 		if _, initErr := gitfs.RunGit(ctx, c.workbenchRoot, "init", "-b", baseBranch); initErr != nil {
 			if _, fallbackErr := gitfs.RunGit(ctx, c.workbenchRoot, "init"); fallbackErr != nil {
@@ -151,6 +158,9 @@ func (c *GoExecEngine) Snapshot(ctx context.Context, baseBranch string, message 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if err := c.ensureBranchCheckedOutLocked(ctx, baseBranch); err != nil {
+		return "", err
+	}
 	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "add", "--all"); err != nil {
 		return "", err
 	}
@@ -183,7 +193,7 @@ func (c *GoExecEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch str
 
 	candidateBranch := fmt.Sprintf("candidate/%s", candidateID)
 
-	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "worktree", "add", "-b", candidateBranch, sandboxDirectory, baseBranch); err != nil {
+	if _, err := gitfs.RunGit(ctx, c.workbenchRoot, "worktree", "add", "-B", candidateBranch, sandboxDirectory, baseBranch); err != nil {
 		_ = os.RemoveAll(sandboxDirectory)
 		return nil, err
 	}
@@ -314,6 +324,7 @@ type execSandbox struct {
 	baseCommitSHA     string
 	candidateID       string
 	sharedCodebase    bool
+	delivered         bool
 }
 
 func (s *execSandbox) effectiveRootDir() string {
@@ -447,7 +458,11 @@ func (s *execSandbox) ExecuteCommandInDir(ctx context.Context, relDir string, co
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("exec %s failed: %w - %s", command, err, strings.TrimSpace(stderr.String()))
+		combined := workbench.FormatExecOutputs(stdout.String(), stderr.String())
+		if combined != "" {
+			return combined, fmt.Errorf("exec %s failed: %w - %s", command, err, combined)
+		}
+		return "", fmt.Errorf("exec %s failed: %w", command, err)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -468,6 +483,10 @@ func (s *execSandbox) ApplyDraft(ctx context.Context, message string) error {
 }
 
 func (s *execSandbox) DeliverForReview(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.delivered = true
 	return nil
 }
 
@@ -476,10 +495,21 @@ func (s *execSandbox) TearDown(ctx context.Context) error {
 		s.repoMu.Lock()
 		defer s.repoMu.Unlock()
 	}
-	if _, err := gitfs.RunGit(ctx, s.mainRepoDirectory, "worktree", "remove", "--force", s.sandboxDirectory); err != nil {
-		_ = os.RemoveAll(s.sandboxDirectory)
-		_, _ = gitfs.RunGit(ctx, s.mainRepoDirectory, "worktree", "prune")
-		return err
+	cleanCtx := ctx
+	if cleanCtx == nil || cleanCtx.Err() != nil {
+		cleanCtx = context.Background()
 	}
-	return nil
+	var removeErr error
+	if _, err := gitfs.RunGit(cleanCtx, s.mainRepoDirectory, "worktree", "remove", "--force", s.sandboxDirectory); err != nil {
+		rmDirErr := os.RemoveAll(s.sandboxDirectory)
+		_, _ = gitfs.RunGit(cleanCtx, s.mainRepoDirectory, "worktree", "prune")
+		removeErr = errors.Join(err, rmDirErr)
+	}
+	// Parity with GoGitEngine: if DeliverForReview was never called (e.g. cancelled turn or ephemeral challenge sandbox),
+	// remove the temporary worktree branch so undelivered branches never leak into ActiveCandidates.
+	if !s.delivered && s.candidateID != "" {
+		candidateBranch := fmt.Sprintf("candidate/%s", s.candidateID)
+		_, _ = gitfs.RunGit(cleanCtx, s.mainRepoDirectory, "branch", "-D", candidateBranch)
+	}
+	return removeErr
 }

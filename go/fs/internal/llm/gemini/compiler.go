@@ -34,6 +34,15 @@ func declaredToolNames(genaiTools []*genai.Tool) []string {
 	return names
 }
 
+func hasNonEmptyContextSourceURL(sources []cognition.ContextSource) bool {
+	for _, src := range sources {
+		if strings.TrimSpace(src.RetrievalURL) != "" || strings.TrimSpace(src.URL) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // CompileGenerateContentConfig builds the Google GenAI request configuration from the ThinkBundle,
 // active tool registry, ThinkState config, and YAML-loaded provider settings.
 func (a *Adapter) CompileGenerateContentConfig(
@@ -43,7 +52,7 @@ func (a *Adapter) CompileGenerateContentConfig(
 	config thinkstate.Config,
 ) *genai.GenerateContentConfig {
 	genaiTools := geminitools.CompileRegistryTools(registry, config)
-	if len(genaiTools) == 0 && len(bundle.ContextSources) > 0 {
+	if len(genaiTools) == 0 && hasNonEmptyContextSourceURL(bundle.ContextSources) {
 		genaiTools = []*genai.Tool{{URLContext: &genai.URLContext{}}}
 	}
 
@@ -166,10 +175,13 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 		}
 		catalyst.WriteString("\n")
 	}
-	if len(bundle.ContextSources) > 0 {
+	if hasNonEmptyContextSourceURL(bundle.ContextSources) {
 		catalyst.WriteString("### Attached Reference URLs (Ground your response in these sources)\n")
 		for _, src := range bundle.ContextSources {
 			fetchURL := strings.TrimSpace(src.RetrievalURL)
+			if fetchURL == "" {
+				fetchURL = strings.TrimSpace(src.URL)
+			}
 			if fetchURL == "" {
 				continue
 			}

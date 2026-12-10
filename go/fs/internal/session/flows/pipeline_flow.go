@@ -164,7 +164,7 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 				Role:                 role,
 				Prompt:               prompt,
 				ContextDigest:        contextDigest,
-				TargetFiles:          step.TargetFiles,
+				TargetFiles:          slices.Clone(step.TargetFiles),
 				TargetSubGraph:       subGraph,
 				AnticipateResponse:   subGraph != "flow",
 				AllowTools:           step.AllowTools,
@@ -209,7 +209,7 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 					tasks[i].RetryPrompt = step.RetryPrompt
 				}
 				if len(tasks[i].TargetFiles) == 0 && len(step.TargetFiles) > 0 {
-					tasks[i].TargetFiles = step.TargetFiles
+					tasks[i].TargetFiles = slices.Clone(step.TargetFiles)
 				}
 			}
 		} else {
@@ -230,7 +230,7 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 				AgentID:       "agent-1",
 				ContextDigest: contextDigest,
 				Instruction:   prompt,
-				TargetFiles:   step.TargetFiles,
+				TargetFiles:   slices.Clone(step.TargetFiles),
 				RetryPrompt:   step.RetryPrompt,
 			}}
 		}
@@ -304,16 +304,17 @@ func (f *PipelineFlow) buildDirective(stepID string, step PipelineStep, state Fl
 			subState.InitialTasks = []SubAgentTask{{
 				AgentID:     "agent-1",
 				Instruction: rendered,
-				TargetFiles: step.TargetFiles,
+				TargetFiles: slices.Clone(step.TargetFiles),
 			}}
 		}
 
 		return FlowDirective{
-			StepID:       stepID,
-			Action:       ActionSubFlow,
-			Summary:      state.Prompt,
-			SubFlow:      subFlow,
-			SubFlowState: &subState,
+			StepID:         stepID,
+			Action:         ActionSubFlow,
+			Summary:        state.Prompt,
+			SubFlow:        subFlow,
+			SubGraphPrefix: subGraphPrefixForFlow(flowName, subFlow),
+			SubFlowState:   &subState,
 		}
 
 	default:
@@ -337,9 +338,10 @@ func (f *PipelineFlow) SlashCommands() []SlashCommand {
 		return nil
 	}
 
+	targetFlowName := f.Name()
 	label := strings.TrimSpace(spec.Label)
 	if label == "" {
-		label = f.Name()
+		label = targetFlowName
 	}
 	desc := strings.TrimSpace(spec.Description)
 	if desc == "" {
@@ -365,14 +367,16 @@ func (f *PipelineFlow) SlashCommands() []SlashCommand {
 	}
 
 	return []SlashCommand{{
-		Slash:       slash,
-		Aliases:     slices.Clone(spec.Aliases),
-		Label:       label,
-		Description: desc,
-		Placeholder: strings.TrimSpace(spec.Placeholder),
-		Kind:        SlashKindMode,
-		RequireArg:  spec.RequireArg,
-		IsEnabled:   gateFn,
+		ID:           "pipeline:" + strings.TrimPrefix(slash, "/"),
+		Slash:        slash,
+		Aliases:      slices.Clone(spec.Aliases),
+		Label:        label,
+		Description:  desc,
+		Placeholder:  strings.TrimSpace(spec.Placeholder),
+		Kind:         SlashKindMode,
+		FlowOverride: targetFlowName,
+		RequireArg:   spec.RequireArg,
+		IsEnabled:    gateFn,
 	}}
 }
 

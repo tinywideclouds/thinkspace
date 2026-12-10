@@ -68,6 +68,7 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("reading logs base directory %s: %w", logsBaseDir, err)
 	}
+	sort.Slice(branchDirs, func(i, j int) bool { return branchDirs[i].Name() < branchDirs[j].Name() })
 
 	for _, bd := range branchDirs {
 		if !bd.IsDir() {
@@ -121,9 +122,10 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 			if createdNano, ok := uuidV7UnixNano(meta.ID); ok && createdNano > asOfUnixNano {
 				continue
 			}
+			// Reset mutable frontmatter tombstone flags so only mutations <= asOfUnixNano apply.
+			meta.Tombstoned = false
+			meta.Detached = false
 		}
-		meta.Tombstoned = false
-		meta.Detached = false
 		digestsByID[meta.ID] = meta
 	}
 
@@ -149,9 +151,9 @@ func (r *LedgerSnapshotReader) ReplayStateAsOf(
 			if createdNano, ok := uuidV7UnixNano(sc.ID); ok && createdNano > asOfUnixNano {
 				continue
 			}
+			sc.Tombstoned = false
+			sc.Detached = false
 		}
-		sc.Tombstoned = false
-		sc.Detached = false
 		contextsByID[sc.ID] = sc
 	}
 
@@ -315,6 +317,8 @@ func applyMutationInMemory(
 			}
 		case ContentMutation:
 			d.Summary = m.Content
+		case TagsMutation:
+			d.Tags = slices.Clone(m.Tags)
 		}
 		digestsByID[targetID] = d
 		return
@@ -332,6 +336,8 @@ func applyMutationInMemory(
 			}
 		case ContentMutation:
 			sc.Content = m.Content
+		case TagsMutation:
+			sc.Tags = slices.Clone(m.Tags)
 		}
 		contextsByID[targetID] = sc
 	}

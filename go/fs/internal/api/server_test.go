@@ -403,8 +403,16 @@ func TestServer_WebSocketAsideLifecycleGuardsAndSubGraphSync(t *testing.T) {
 			syncedAside = ssg
 		}
 	}
-	if syncedAside == nil || len(syncedAside.Events) < 3 {
-		t.Fatalf("expected SyncSubGraph for %s with inherited timeline, got %+v", asideBranch, syncedAside)
+	// Aside forked during Turn 1 (0 completed turns on main) contains [aside prompt 1, aside reply 1, cancelled prompt 2]
+	// without leaking EventBranchAnchor or inheriting main's unanswered WS_MAIN_DEEP prompt.
+	if syncedAside == nil || len(syncedAside.Events) < 2 {
+		t.Fatalf("expected SyncSubGraph for %s with projected aside events, got %+v", asideBranch, syncedAside)
+	}
+	for _, projected := range syncedAside.Events {
+		if strings.Contains(projected.GetMessage().GetText(), "WS_MAIN_DEEP:") ||
+			strings.Contains(projected.GetMessage().GetText(), "Branched from main") {
+			t.Errorf("unanswered main prompt or internal EventBranchAnchor leaked into SyncSubGraph: %+v", projected)
+		}
 	}
 
 	persistedMeta, metaErr := svcMgr.GetChatMeta(spaceID, chatID)

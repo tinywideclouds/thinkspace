@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/fileutils"
 )
 
 // WorkPackageStatus tracks the lifecycle state of a single node inside EpicGraphPlan.
@@ -93,6 +95,30 @@ func (wp WorkPackage) NormalizedTargetFiles() []string {
 	return out
 }
 
+func (wp WorkPackage) validateAndSanitizeTargetFiles() ([]string, error) {
+	if len(wp.TargetFiles) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(wp.TargetFiles))
+	out := make([]string, 0, len(wp.TargetFiles))
+	for _, raw := range wp.TargetFiles {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "." {
+			continue
+		}
+		clean, err := fileutils.SanitizeRelativePath(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("work package %q has invalid target_file %q: %w", wp.ID, raw, err)
+		}
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
 // EpicGraphPlan represents the pre-compiled dependency DAG of work packages held in FlowState
 // and ticked off as waves execute and merge.
 type EpicGraphPlan struct {
@@ -153,8 +179,8 @@ func ParseEpicPlanJSON(raw string) (*EpicGraphPlan, error) {
 	return &plan, nil
 }
 
-// ValidateAndNormalize checks for non-empty package IDs, valid dependency references,
-// and DAG acyclicity via Kahn's topological sort.
+// ValidateAndNormalize checks for non-empty package IDs, contained target file paths,
+// valid dependency references, and DAG acyclicity via Kahn's topological sort.
 func (p *EpicGraphPlan) ValidateAndNormalize() error {
 	if p == nil || len(p.Packages) == 0 {
 		return fmt.Errorf("epic plan must contain at least one work package")
@@ -198,7 +224,12 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 			wp.Status = WorkPackagePending
 		}
 		wp.FanInMode = NormalizeFanInMode(wp.FanInMode)
-		wp.TargetFiles = wp.NormalizedTargetFiles()
+
+		sanitizedFiles, fileErr := wp.validateAndSanitizeTargetFiles()
+		if fileErr != nil {
+			return fileErr
+		}
+		wp.TargetFiles = sanitizedFiles
 	}
 
 	inDegree := make(map[string]int, len(p.Packages))
@@ -207,8 +238,10 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 		inDegree[wp.ID] = 0
 	}
 
-	for _, wp := range p.Packages {
+	for i := range p.Packages {
+		wp := &p.Packages[i]
 		seenDeps := make(map[string]bool, len(wp.DependsOn))
+		var cleanDeps []string
 		for _, rawDep := range wp.DependsOn {
 			dep := strings.TrimSpace(rawDep)
 			if dep == "" || seenDeps[dep] {
@@ -221,9 +254,11 @@ func (p *EpicGraphPlan) ValidateAndNormalize() error {
 			if _, exists := indexByID[dep]; !exists {
 				return fmt.Errorf("work package %q depends on unknown package %q", wp.ID, dep)
 			}
+			cleanDeps = append(cleanDeps, dep)
 			inDegree[wp.ID]++
 			dependents[dep] = append(dependents[dep], wp.ID)
 		}
+		wp.DependsOn = cleanDeps
 	}
 
 	var queue []string

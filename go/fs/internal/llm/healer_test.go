@@ -81,15 +81,15 @@ func TestCompositeHealer_ModelAgnosticAndBackslashSpace(t *testing.T) {
 	}
 }
 
-func TestCompositeHealer_PreservesInnerTripleBackticksAndStringBraces(t *testing.T) {
+func TestCompositeHealer_PreservesInnerTripleBackticksInBothFencedAndUnfencedJSON(t *testing.T) {
 	healer := llm.DefaultJSONHealer()
 
-	// Outer ```json fence + inner ```go fence inside JSON string + unbalanced '{' inside string + trailing {note}
-	raw := "Here is the patch:\n```json\n" +
+	// Case 1: Outer ```json fence + inner ```go fence inside JSON string + unbalanced '{' inside string + trailing {note}
+	fencedRaw := "Here is the patch:\n```json\n" +
 		`{"thought":"Update README","patches":[{"file":"docs/guide.md","action":"full_replace","code":"# Guide\n` + "```go\\nfunc demo() {\\n```" + `\nliteral brace: {"}]}` +
 		"\n```\nHope that helps {let me know}!"
 
-	healed, modified := healer.Heal(raw)
+	healed, modified := healer.Heal(fencedRaw)
 	if !modified {
 		t.Fatalf("expected healer to strip outer fences and trailing prose")
 	}
@@ -102,10 +102,27 @@ func TestCompositeHealer_PreservesInnerTripleBackticksAndStringBraces(t *testing
 		} `json:"patches"`
 	}
 	if err := json.Unmarshal([]byte(healed), &parsed); err != nil {
-		t.Fatalf("expected healed JSON with inner backticks and unbalanced string braces to unmarshal cleanly, got: %v\nhealed:\n%s", err, healed)
+		t.Fatalf("expected healed fenced JSON with inner backticks to unmarshal cleanly, got: %v\nhealed:\n%s", err, healed)
 	}
 	if len(parsed.Patches) != 1 || !strings.Contains(parsed.Patches[0].Code, "```go") || !strings.Contains(parsed.Patches[0].Code, "literal brace: {") {
-		t.Errorf("inner code string was corrupted during healing: %+v", parsed.Patches)
+		t.Errorf("inner code string was corrupted during fenced healing: %+v", parsed.Patches)
+	}
+
+	// Case 2 (CRITICAL REGRESSION): Pure UNFENCED JSON containing inner ```go ... ``` inside "code"!
+	unfencedPureJSON := `{"thought":"Write README without outer fences","patches":[{"file":"README.md","action":"full_replace","code":"# Docs\n` + "```go\\nfunc main() {}\\n```" + `\nDone."}]}`
+	healedUnfenced, modUnfenced := healer.Heal(unfencedPureJSON)
+	if modUnfenced || healedUnfenced != unfencedPureJSON {
+		t.Fatalf("expected pure valid unfenced JSON with inner backticks NOT to be mutilated!\nmodified=%v\ngot:\n%s", modUnfenced, healedUnfenced)
+	}
+
+	// Case 3: Stray leading prose + unfenced JSON containing inner ```go ... ```
+	proseThenUnfenced := "Sure, applying README update:\n" + unfencedPureJSON + "\nAll set."
+	healedFromProse, modProse := healer.Heal(proseThenUnfenced)
+	if !modProse {
+		t.Fatalf("expected leading/trailing prose to be trimmed")
+	}
+	if err := json.Unmarshal([]byte(healedFromProse), &parsed); err != nil {
+		t.Fatalf("expected prose-wrapped unfenced JSON with inner backticks to unmarshal cleanly, got: %v\nhealed:\n%s", err, healedFromProse)
 	}
 }
 

@@ -98,6 +98,7 @@ export class ChatConnectionService {
   private lastHydratedCoordinate = '';
   private pendingPaginationChatKey: string | null = null;
   private baselineWorkerInstructions: Record<string, string> = {};
+  private queuedAsidePrompts: SubmitAsidePromptInput[] = [];
 
   constructor() {
     effect(() => {
@@ -219,6 +220,16 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
+    if (this.aside?.isStartingAside()) {
+      if (options?.initialPrompt?.trim() || options?.contextSources?.length) {
+        this.queuedAsidePrompts.push({
+          text: options.initialPrompt || '',
+          contextSources: options.contextSources,
+        });
+      }
+      return;
+    }
+
     const hasInitialTurn =
       Boolean(options?.initialPrompt?.trim()) ||
       Boolean(options?.contextSources && options.contextSources.length > 0);
@@ -243,7 +254,10 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     if (!branch) {
-      // Auto-fork an Aside branch with this prompt as its initial turn when none exists yet
+      if (this.aside?.isStartingAside()) {
+        this.queuedAsidePrompts.push(req);
+        return;
+      }
       this.startAside({
         forkPoint: this.aside?.forkPointId() || undefined,
         initialPrompt: req.text,
@@ -1183,10 +1197,18 @@ export class ChatConnectionService {
     switch (event.type) {
       case 'aside_started': {
         if (!this.isCurrentChat(event.spaceId, event.chatId)) {
+          this.queuedAsidePrompts = [];
           break;
         }
         this.aside?.onAsideStarted(event.asideBranch, event.forkPoint);
         this.loadSubGraph(event.asideBranch);
+        if (this.queuedAsidePrompts.length > 0) {
+          const pending = [...this.queuedAsidePrompts];
+          this.queuedAsidePrompts = [];
+          for (const item of pending) {
+            this.submitAsidePrompt(item, event.asideBranch);
+          }
+        }
         break;
       }
 

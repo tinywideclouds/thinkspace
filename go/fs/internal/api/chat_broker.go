@@ -110,6 +110,33 @@ func snapshotPhaseGateStateLocked(lease *activePhaseLease, now time.Time) facade
 	}
 }
 
+func mergeTunedPlanPreservingServerFields(original, tuned *flows.EpicGraphPlan, logger *slog.Logger) *flows.EpicGraphPlan {
+	if tuned == nil {
+		return original
+	}
+	candidate := tuned.Clone()
+	if original != nil {
+		origByID := make(map[string]flows.WorkPackage, len(original.Packages))
+		for _, wp := range original.Packages {
+			origByID[wp.ID] = wp
+		}
+		for i := range candidate.Packages {
+			if orig, ok := origByID[candidate.Packages[i].ID]; ok {
+				if strings.TrimSpace(candidate.Packages[i].ThinkState) == "" {
+					candidate.Packages[i].ThinkState = orig.ThinkState
+				}
+			}
+		}
+	}
+	if err := candidate.ValidateAndNormalize(); err != nil {
+		if logger != nil {
+			logger.Warn("rejected invalid tuned EpicGraphPlan from client; falling back to original blueprint", "error", err)
+		}
+		return original
+	}
+	return candidate
+}
+
 func (b *ChatBroker) Attach(cm *ConnectionManager) {
 	if b == nil || cm == nil {
 		return
@@ -556,10 +583,8 @@ func (b *ChatBroker) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.Epi
 
 	select {
 	case dec := <-b.planReviewChan:
-		if dec.TunedPlan == nil {
-			dec.TunedPlan = plan
-		}
-		return dec.Approved, dec.TunedPlan, dec.Reason
+		effectivePlan := mergeTunedPlanPreservingServerFields(plan, dec.TunedPlan, b.logger)
+		return dec.Approved, effectivePlan, dec.Reason
 	case <-gateCtx.Done():
 		return false, nil, "Cancelled by user"
 	}
@@ -730,21 +755,27 @@ func (b *ChatBroker) SteerPhaseGateIfActive(guidance string) bool {
 	}
 
 	b.mu.Lock()
-	hasActiveGate := b.phaseLease != nil
-	if hasActiveGate && b.phaseLease.timer != nil {
-		b.phaseLease.timer.Stop()
+	lease := b.phaseLease
+	if lease == nil {
+		b.mu.Unlock()
+		return false
+	}
+	decision := flows.PhaseGateDecision{
+		Action:   flows.PhaseGateSteer,
+		Guidance: trimmed,
+	}
+	delivered := false
+	select {
+	case b.phaseGateChan <- decision:
+		delivered = true
+		if lease.timer != nil {
+			lease.timer.Stop()
+		}
+	default:
 	}
 	b.mu.Unlock()
 
-	if !hasActiveGate {
-		return false
-	}
-
-	b.PushPhaseGateDecision(flows.PhaseGateDecision{
-		Action:   flows.PhaseGateSteer,
-		Guidance: trimmed,
-	})
-	return true
+	return delivered
 }
 
 func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string) {

@@ -22,6 +22,19 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
+func isTransientHTTPCode(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsTransientStreamError reports whether err is a retryable upstream capacity, rate-limit,
 // or connection/header stall error (and NOT a caller-initiated context cancellation).
 func IsTransientStreamError(ctx context.Context, err error) bool {
@@ -37,14 +50,11 @@ func IsTransientStreamError(ctx context.Context, err error) bool {
 
 	var apiErr genai.APIError
 	if errors.As(err, &apiErr) {
-		switch apiErr.Code {
-		case http.StatusTooManyRequests,
-			http.StatusInternalServerError,
-			http.StatusBadGateway,
-			http.StatusServiceUnavailable,
-			http.StatusGatewayTimeout:
-			return true
-		}
+		return isTransientHTTPCode(apiErr.Code)
+	}
+	var apiErrPtr *genai.APIError
+	if errors.As(err, &apiErrPtr) && apiErrPtr != nil {
+		return isTransientHTTPCode(apiErrPtr.Code)
 	}
 
 	lower := strings.ToLower(err.Error())
@@ -336,6 +346,12 @@ func (a *Adapter) GenerateContentStream(
 	}
 
 	modelName := strings.TrimSpace(model.Name)
+	if modelName == "" {
+		return func(yield func(llm.StreamChunk, error) bool) {
+			yield(llm.StreamChunk{}, fmt.Errorf("gemini model name cannot be empty (unresolved intention %q)", model.Intention))
+		}
+	}
+
 	genaiConfig := a.CompileGenerateContentConfig(model, bundle, registry, config)
 	history := a.compileHistory(bundle)
 	toolNames := declaredToolNames(genaiConfig.Tools)
@@ -389,8 +405,9 @@ func (a *Adapter) GenerateContentStream(
 			}
 
 			if chunkIndex == 0 && attempt < maxRetries && IsTransientStreamError(ctx, streamErr) {
-				backoff := baseBackoff * time.Duration(1<<attempt)
-				jitter := time.Duration(rand.Int64N(int64(baseBackoff)/4 + 1))
+				shift := min(attempt, 6)
+				backoff := baseBackoff * time.Duration(1<<shift)
+				jitter := time.Duration(rand.Int64N(max(int64(baseBackoff)/4, 1) + 1))
 				wait := backoff + jitter
 				slog.WarnContext(ctx, "gemini transient error before first chunk; backing off and retrying",
 					"model", modelName,

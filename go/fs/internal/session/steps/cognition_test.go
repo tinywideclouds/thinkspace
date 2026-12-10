@@ -403,7 +403,7 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		}
 	})
 
-	t.Run("AsideLaneEnforcesReadOnlyToolsDowngradesHighThinkingBypassesContextGateAndSkipsDigestion", func(t *testing.T) {
+	t.Run("AsideLaneEnforcesReadOnlyToolsDowngradesHighThinkingDelegatesContextGateAndSkipsDigestion", func(t *testing.T) {
 		cfg := thinkstate.Config{
 			Name:         "golang",
 			SystemPrompt: "Base Go rules.",
@@ -444,10 +444,10 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		executor := turn.NewTurnExecutor(logger, client, svc)
 		assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), registry, workspaceRoot)
 		digestionSpy := &spyDigestionTrigger{}
-		blockingGK := &spyGatekeeper{reviewDecision: gate.ContextApprovalDecision{Approved: false}}
+		approvingGK := &spyGatekeeper{reviewDecision: gate.ContextApprovalDecision{Approved: true}}
 		sess := &stubSessionState{thinkState: "golang", branch: "main", allowGuidedEpic: true, allowAgenticEpic: true}
 
-		step := steps.NewCognitionStep(logger, sess, registry, svc, assembler, nil, digestionSpy, executor, nil, blockingGK)
+		step := steps.NewCognitionStep(logger, sess, registry, svc, assembler, nil, digestionSpy, executor, nil, approvingGK)
 		out, err := step.Execute(ctx, &flows.ExecutionContext{
 			ParentAddress: asideAddr,
 			TurnID:        uuid.NewV7(),
@@ -467,8 +467,8 @@ func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 		if out.Text != "Fast aside answer" || out.Aborted {
 			t.Fatalf("unexpected aside outcome: %+v", out)
 		}
-		if blockingGK.reviewCalled {
-			t.Errorf("expected aside lane to bypass interactive ReviewContext gate")
+		if !approvingGK.reviewCalled || !strings.Contains(approvingGK.lastTurnContext.PreviewMarkdown, "Aside Turn Context Preview") {
+			t.Errorf("expected aside lane to invoke ReviewContext on provided gatekeeper with Aside preview title, called=%v", approvingGK.reviewCalled)
 		}
 		if digestionSpy.calls != 0 {
 			t.Errorf("expected aside lane to skip EvaluateAndTrigger digestion, got %d calls", digestionSpy.calls)

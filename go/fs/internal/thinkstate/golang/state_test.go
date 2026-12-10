@@ -437,10 +437,15 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 	wsFS := workbench.New(workspaceRoot)
 	space := setupGoThinkState(t, 15)
 
-	t.Run("Proactively Loads Dependencies", func(t *testing.T) {
+	// Nil bundle safety check
+	if err := space.EnrichBundle(ctx, nil, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, wsFS); err != nil {
+		t.Fatalf("expected nil bundle to be ignored safely, got: %v", err)
+	}
+
+	t.Run("Proactively Loads Dependencies With Estimated TokenCount", func(t *testing.T) {
 		bundle := &cognition.ThinkBundle{}
 		focus := thinkgraph.AttentionFocus{
-			PrimaryFocus: []string{"database", "dependencies"},
+			PrimaryFocus: []string{"database", "#Dependencies"},
 		}
 
 		err := space.EnrichBundle(ctx, bundle, focus, wsFS)
@@ -458,6 +463,9 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 		}
 		if item.Content != expectedGoMod {
 			t.Errorf("expected content '%s', got '%s'", expectedGoMod, item.Content)
+		}
+		if item.TokenCount <= 0 {
+			t.Errorf("expected non-zero TokenCount on enriched go.mod WorkbenchItem, got %d", item.TokenCount)
 		}
 	})
 

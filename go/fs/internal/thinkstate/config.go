@@ -307,7 +307,9 @@ func (c Config) HasChatRole() bool {
 	return strings.TrimSpace(c.Roles.Chat.Intention) != "" ||
 		strings.TrimSpace(c.Roles.Chat.Model) != "" ||
 		strings.TrimSpace(c.Roles.Chat.SystemPrompt) != "" ||
-		strings.TrimSpace(c.Roles.Chat.Tools.EscalateToArchitect.Description) != ""
+		strings.TrimSpace(c.Roles.Chat.Tools.EscalateToArchitect.Description) != "" ||
+		strings.TrimSpace(c.Roles.Chat.Tools.InspectWorkspace.Description) != "" ||
+		strings.TrimSpace(c.Roles.Chat.Tools.QueryLens.Description) != ""
 }
 
 // EffectiveInspectWorkspaceTools returns InspectWorkspace tool metadata for the given role,
@@ -612,9 +614,15 @@ func (c Config) IdleTimeout() time.Duration {
 }
 
 func (c Config) AgentTimeout() time.Duration {
+	if c.Timeouts.AgentSeconds <= 0 {
+		return 60 * time.Second
+	}
 	return time.Duration(c.Timeouts.AgentSeconds) * time.Second
 }
 
 func (c Config) VerifyTimeout() time.Duration {
+	if c.Timeouts.VerifySeconds <= 0 {
+		return 15 * time.Second
+	}
 	return time.Duration(c.Timeouts.VerifySeconds) * time.Second
 }

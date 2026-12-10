@@ -7,6 +7,8 @@ import (
 	"uuid"
 )
 
+const maxAutomatedWaveAttempts = 3
+
 func applyEpicDirective(state *FlowState, directive FlowDirective) {
 	if directive.Plan != nil {
 		state.EpicPlan = directive.Plan.Clone()
@@ -47,6 +49,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 					wp.FailureTrace = reason
 				}
 			}
+			state.PendingWaveReviewIDs = nil
 			state.PendingWaveAcceptIDs = nil
 			state.LastCompletedWaveIDs = nil
 			state.EpicPlan.PropagateBlocks()
@@ -58,13 +61,20 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		pkgID := state.PendingGatePackageID
 		state.PendingGatePackageID = ""
 		if !*outcome.Approved {
+			var rejectedCandID string
 			if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
+				rejectedCandID = wp.CandidateID
 				wp.Status = WorkPackageFailed
 				wp.FailureTrace = strings.TrimSpace(outcome.Reason)
 				if wp.FailureTrace == "" {
 					wp.FailureTrace = "Rejected at node gate"
 				}
 			}
+			if rejectedCandID != "" {
+				state.PendingWaveReviewIDs = removeStringItem(state.PendingWaveReviewIDs, rejectedCandID)
+				state.PendingWaveAcceptIDs = removeStringItem(state.PendingWaveAcceptIDs, rejectedCandID)
+			}
+			state.LastCompletedWaveIDs = removeStringItem(state.LastCompletedWaveIDs, pkgID)
 			state.EpicPlan.PropagateBlocks()
 		}
 		return
@@ -81,10 +91,21 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 				}
 				if wp, ok := state.EpicPlan.FindPackage(pkgID); ok {
 					reworkedSet[pkgID] = true
+					critique := strings.TrimSpace(rw.Critique)
+					if wp.Attempt >= maxAutomatedWaveAttempts {
+						// Prevent unbounded wave_reviewer rework loops: surface to human NodeRecovery gate.
+						wp.Status = WorkPackageFailed
+						if critique != "" {
+							wp.FailureTrace = fmt.Sprintf("Exceeded %d automated wave_reviewer rework attempts: %s", maxAutomatedWaveAttempts, critique)
+						} else {
+							wp.FailureTrace = fmt.Sprintf("Exceeded %d automated wave_reviewer rework attempts", maxAutomatedWaveAttempts)
+						}
+						continue
+					}
 					wp.Status = WorkPackagePending
 					wp.FailureTrace = ""
-					if strings.TrimSpace(rw.Critique) != "" {
-						wp.RecoveryGuidance = strings.TrimSpace(rw.Critique)
+					if critique != "" {
+						wp.RecoveryGuidance = critique
 					}
 					if rw.AgentCount > 0 {
 						wp.AgentCount = rw.AgentCount
@@ -226,7 +247,7 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 		var winner *Candidate
 		if outcome.Synthesized != nil && outcome.Synthesized.Passed {
 			winner = outcome.Synthesized
-		} else {
+		} else if outcome.Synthesized == nil && !wp.RequireGate {
 			for i := range outcome.Candidates {
 				if outcome.Candidates[i].Passed {
 					winner = &outcome.Candidates[i]
@@ -235,15 +256,14 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			}
 		}
 
+		// Note: when wp.RequireGate is true, the child FanOutFlow ran SynthesisStep with AutoAccept=false,
+		// which ALREADY presented the interactive roster review gate before merging onto the staging branch.
 		if !outcome.Aborted && winner != nil {
 			wp.Status = WorkPackageCompleted
 			wp.CandidateID = winner.ID
 			wp.LeafNodeID = winner.LeafNodeID
 			wp.FailureTrace = ""
 			state.LastCompletedWaveIDs = []string{wp.ID}
-			if wp.RequireGate && state.PendingGatePackageID == "" {
-				state.PendingGatePackageID = wp.ID
-			}
 		} else {
 			wp.Status = WorkPackageFailed
 			state.LastCompletedWaveIDs = nil
@@ -253,12 +273,17 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			}
 			wp.FailureTrace = strings.TrimSpace(outcome.Text)
 			if wp.FailureTrace == "" {
-				wp.FailureTrace = "Competitive sub-flow failed to produce a verified candidate"
+				wp.FailureTrace = "Competitive sub-flow failed or was rejected during review"
 			}
 		}
 
 		state.EpicPlan.PropagateBlocks()
 		state.WaveIndex++
+		return
+	}
+
+	if strings.HasPrefix(directive.StepID, "replan_recovery_") {
+		// RecoveryDecision will be consumed and cleared once EpicFlow.Next parses & merges LastStep.Text.
 		return
 	}
 
@@ -274,4 +299,20 @@ func foldEpicWaveOutcome(state *FlowState, directive FlowDirective, outcome Step
 			state.ApprovalReason = outcome.Reason
 		}
 	}
+}
+
+func removeStringItem(items []string, target string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if it != target {
+			out = append(out, it)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

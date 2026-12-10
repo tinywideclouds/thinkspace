@@ -12,14 +12,18 @@ func CompileQueryLens(tool *tools.QueryLensTool, config thinkstate.Config) *gena
 	tag := "The tag to query from memory (e.g. 'architecture', 'auth')."
 	reasoning := "Why this context is needed for the current turn."
 
-	if config.Roles.Manager.Tools.QueryLens.Description != "" {
-		description = config.Roles.Manager.Tools.QueryLens.Description
+	qCfg := config.Roles.Manager.Tools.QueryLens
+	if qCfg.Description == "" {
+		qCfg = config.Roles.Chat.Tools.QueryLens
 	}
-	if config.Roles.Manager.Tools.QueryLens.TagDescription != "" {
-		tag = config.Roles.Manager.Tools.QueryLens.TagDescription
+	if qCfg.Description != "" {
+		description = qCfg.Description
 	}
-	if config.Roles.Manager.Tools.QueryLens.ReasoningDescription != "" {
-		reasoning = config.Roles.Manager.Tools.QueryLens.ReasoningDescription
+	if qCfg.TagDescription != "" {
+		tag = qCfg.TagDescription
+	}
+	if qCfg.ReasoningDescription != "" {
+		reasoning = qCfg.ReasoningDescription
 	}
 
 	return &genai.FunctionDeclaration{

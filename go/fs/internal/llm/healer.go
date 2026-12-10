@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-var jsonEscapeTokenRegex = regexp.MustCompile(`\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(.))`)
-
 // ResponseHealer defines middleware to correct known model hallucination or syntax errors.
 type ResponseHealer interface {
 	Heal(raw string) (string, bool)
@@ -79,12 +77,25 @@ func extractBalancedJSONObject(s string, startIdx int) (string, bool) {
 }
 
 // MarkdownBlockExtractor strips outer markdown code fences (```json ... ```) while preserving
-// inner triple-backticks that appear inside JSON string values (such as Markdown or Go raw strings).
+// inner triple-backticks that appear inside unfenced or fenced JSON string values.
 type MarkdownBlockExtractor struct{}
 
 func (h *MarkdownBlockExtractor) Heal(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	// If the response already begins directly with a balanced JSON object (unfenced pure JSON),
+	// any triple-backticks inside it belong to JSON string values and MUST NOT be stripped!
+	if strings.HasPrefix(trimmed, "{") {
+		if balanced, ok := extractBalancedJSONObject(trimmed, 0); ok && len(balanced) == len(trimmed) {
+			return raw, false
+		}
+	}
+
 	openIdx := strings.Index(raw, "```")
 	if openIdx == -1 {
+		return raw, false
+	}
+	// If a known schema root object starts BEFORE the first ``` fence, the ``` is inside a JSON string value.
+	if loc := anchoredKeyRegex.FindStringIndex(raw); loc != nil && loc[0] < openIdx {
 		return raw, false
 	}
 
@@ -115,7 +126,7 @@ func (h *MarkdownBlockExtractor) Heal(raw string) (string, bool) {
 	return extracted, true
 }
 
-var anchoredKeyRegex = regexp.MustCompile(`\{\s*"(thought|patches|digests|goal|packages)"\s*:`)
+var anchoredKeyRegex = regexp.MustCompile(`\{\s*"(thought|patches|adopt_files|digests|goal|packages)"\s*:`)
 
 // JSONBoundaryExtractor locates the outermost balanced JSON object in raw, anchoring preferentially
 // to known schema root keys while respecting string literals and escaped quotes.
@@ -144,21 +155,81 @@ func (h *JSONBoundaryExtractor) Heal(raw string) (string, bool) {
 	return raw, false
 }
 
-// GoEscapeSanitizer fixes invalid JSON escapes commonly hallucinated inside Go code strings (e.g., `\)` or `\ `)
-// while preserving valid escapes such as `\\`, `\n`, `\t`, `\"`, and `\uXXXX`.
+func isHexByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+// GoEscapeSanitizer fixes invalid JSON escapes commonly hallucinated inside Go/Markdown string literals
+// (e.g., `\)` or `\ `) while strictly tracking string boundaries and preserving valid escapes (`\\`, `\n`, `\uXXXX`).
 type GoEscapeSanitizer struct{}
 
 func (h *GoEscapeSanitizer) Heal(raw string) (string, bool) {
-	modified := false
-	sanitized := jsonEscapeTokenRegex.ReplaceAllStringFunc(raw, func(match string) string {
-		if len(match) == 6 || strings.ContainsRune(`"\/bfnrt`, rune(match[1])) {
-			return match
-		}
-		modified = true
-		return match[1:]
-	})
+	if !strings.Contains(raw, `\`) {
+		return raw, false
+	}
 
-	return sanitized, modified
+	var b strings.Builder
+	b.Grow(len(raw))
+	inString := false
+	modified := false
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if !inString {
+			if ch == '"' {
+				inString = true
+			}
+			b.WriteByte(ch)
+			continue
+		}
+
+		if ch == '"' {
+			inString = false
+			b.WriteByte(ch)
+			continue
+		}
+
+		if ch != '\\' {
+			b.WriteByte(ch)
+			continue
+		}
+
+		// Trailing lone backslash before EOF
+		if i+1 >= len(raw) {
+			b.WriteByte(ch)
+			continue
+		}
+
+		next := raw[i+1]
+		switch next {
+		case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+			b.WriteByte('\\')
+			b.WriteByte(next)
+			i++
+		case 'u':
+			if i+5 < len(raw) &&
+				isHexByte(raw[i+2]) &&
+				isHexByte(raw[i+3]) &&
+				isHexByte(raw[i+4]) &&
+				isHexByte(raw[i+5]) {
+				b.WriteString(raw[i : i+6])
+				i += 5
+			} else {
+				// Invalid \u escape -> drop stray backslash
+				modified = true
+			}
+		default:
+			// Invalid escape such as `\)` or `\ ` -> drop stray backslash, emit target char
+			modified = true
+			b.WriteByte(next)
+			i++
+		}
+	}
+
+	if !modified {
+		return raw, false
+	}
+	return b.String(), true
 }
 
 // DefaultJSONHealer returns the standard model-agnostic JSON response healing pipeline.

@@ -102,12 +102,19 @@ func (m *Manager) StartAsideBranch(ctx context.Context, spaceID, chatID string, 
 	return s.StartAsideBranch(ctx, explicitForkPoint, sink)
 }
 
-func (m *Manager) RunAsideTurn(ctx context.Context, spaceID, chatID, asideBranch, prompt string, opts TurnOptions, sink gate.EventSink, emitter telemetry.Emitter) error {
+func (m *Manager) RunAsideTurn(
+	ctx context.Context,
+	spaceID, chatID, asideBranch, prompt string,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
 	s, err := m.GetSession(ctx, spaceID, chatID)
 	if err != nil {
 		return err
 	}
-	return s.RunAsideTurn(ctx, asideBranch, prompt, opts, sink, emitter)
+	return s.RunAsideTurn(ctx, asideBranch, prompt, opts, sink, gatekeeper, emitter)
 }
 
 func (m *Manager) RejoinAsideBranch(ctx context.Context, spaceID, chatID, asideBranch string, mode thinkgraph.BranchJoinMode, sink gate.EventSink) (AsideRejoinResult, error) {

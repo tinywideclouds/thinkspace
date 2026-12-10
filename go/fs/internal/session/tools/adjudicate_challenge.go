@@ -74,7 +74,7 @@ func (t *AdjudicateChallengeTool) Execute(ctx context.Context, ec ExecutionConte
 
 	if rationale == "" && summary == "" {
 		if ec.Emitter != nil {
-			ec.Emitter.Emit("manager", telemetry.Event{
+			ec.Emitter.Emit(telemetryChannelForAddress(ec.Address), telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),

@@ -17,6 +17,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
@@ -93,6 +94,25 @@ func mergeUniqueTags(groups ...[]string) []string {
 	return out
 }
 
+func mergedTasksAreDisjoint(tasks []flows.SubAgentTask) bool {
+	if len(tasks) <= 1 {
+		return true
+	}
+	claimed := make(map[string]bool)
+	for _, t := range tasks {
+		if len(t.TargetFiles) == 0 {
+			return false
+		}
+		for _, f := range t.TargetFiles {
+			if claimed[f] {
+				return false
+			}
+			claimed[f] = true
+		}
+	}
+	return true
+}
+
 func summarizeThoughtChunk(raw string) string {
 	for _, line := range strings.Split(raw, "\n") {
 		clean := strings.TrimSpace(line)
@@ -100,8 +120,9 @@ func summarizeThoughtChunk(raw string) string {
 		if clean == "" {
 			continue
 		}
-		if len(clean) > 120 {
-			return clean[:117] + "..."
+		runes := []rune(clean)
+		if len(runes) > 120 {
+			return string(runes[:117]) + "..."
 		}
 		return clean
 	}
@@ -116,8 +137,9 @@ func formatStreamInterruptionReason(ctx context.Context, streamErr error) string
 		return "Stream interrupted before completion."
 	}
 	msg := strings.TrimSpace(streamErr.Error())
-	if len(msg) > 280 {
-		return msg[:280] + "…"
+	runes := []rune(msg)
+	if len(runes) > 280 {
+		return string(runes[:280]) + "…"
 	}
 	return msg
 }
@@ -129,12 +151,18 @@ func telemetryChannelForAddress(address *thinkgraph.ChatAddress) string {
 	return "manager"
 }
 
-func buildToolCallEvent(call llm.ToolCall) cognition.TrajectoryEvent {
+func buildToolCallEvent(logger *slog.Logger, call llm.ToolCall) cognition.TrajectoryEvent {
 	var argsCopy map[string]any
 	if call.Args != nil {
 		argsCopy = maps.Clone(call.Args)
 	}
-	argBytes, _ := json.Marshal(argsCopy)
+	argBytes, err := json.Marshal(argsCopy)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("failed marshaling tool call arguments for trajectory record", "tool", call.Name, "error", err)
+		}
+		argBytes = []byte("{}")
+	}
 	return cognition.TrajectoryEvent{
 		Role:    "model",
 		Content: fmt.Sprintf("ToolCall %s(%s)", call.Name, string(argBytes)),
@@ -583,6 +611,11 @@ func (e *TurnExecutor) persistModelProse(
 		return nil
 	}
 
+	writeCtx := ctx
+	if writeCtx == nil || writeCtx.Err() != nil {
+		writeCtx = context.Background()
+	}
+
 	var usage *telemetry.TokenUsage
 	if attemptRes.usage != nil {
 		usage = &telemetry.TokenUsage{
@@ -601,22 +634,27 @@ func (e *TurnExecutor) persistModelProse(
 		extraMeta["stream_error"] = interruptionReason
 	}
 	if len(attemptRes.urlSources) > 0 {
-		if rawSrc, mErr := json.Marshal(attemptRes.urlSources); mErr == nil {
+		rawSrc, mErr := json.Marshal(attemptRes.urlSources)
+		if mErr != nil {
+			if e.logger != nil {
+				e.logger.WarnContext(writeCtx, "failed marshaling url_sources metadata", "response_id", responseID, "error", mErr)
+			}
+		} else {
 			extraMeta["url_sources"] = string(rawSrc)
 		}
 	}
 	if len(attemptRes.citations) > 0 {
-		if rawCit, mErr := json.Marshal(attemptRes.citations); mErr == nil {
+		rawCit, mErr := json.Marshal(attemptRes.citations)
+		if mErr != nil {
+			if e.logger != nil {
+				e.logger.WarnContext(writeCtx, "failed marshaling citations metadata", "response_id", responseID, "error", mErr)
+			}
+		} else {
 			extraMeta["citations"] = string(rawCit)
 		}
 	}
 	if len(extraMeta) == 0 {
 		extraMeta = nil
-	}
-
-	writeCtx := ctx
-	if writeCtx == nil || writeCtx.Err() != nil {
-		writeCtx = context.Background()
 	}
 
 	if err := e.workspaceService.AppendModelResponseWithMeta(writeCtx, address, responseID, attemptRes.text, usage, parentID, extraMeta); err != nil {
@@ -647,7 +685,14 @@ func (e *TurnExecutor) Execute(
 	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) (signals.EngineSignal, error) {
-	tsCfg := thinkState.Config()
+	if e == nil || e.modelClient == nil {
+		return nil, fmt.Errorf("turn executor model client is not initialized")
+	}
+
+	var tsCfg thinkstate.Config
+	if thinkState != nil {
+		tsCfg = thinkState.Config()
+	}
 	turnTimeout := tsCfg.TurnTimeout()
 	idleTimeout := tsCfg.IdleTimeout()
 
@@ -892,7 +937,7 @@ func (e *TurnExecutor) Execute(
 				if e.logger != nil {
 					e.logger.WarnContext(ctx, "unknown tool call intercepted", "tool", call.Name)
 				}
-				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(e.logger, call))
 				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, fmt.Sprintf("Error: Tool '%s' is not available in the current environment.", call.Name)))
 				continue
 			}
@@ -926,10 +971,10 @@ func (e *TurnExecutor) Execute(
 					combinedOut.WriteString(strings.TrimSpace(item.Content))
 				}
 
-				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(e.logger, call))
 				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, combinedOut.String()))
 			} else if tr.Content != "" && tr.Signal == nil {
-				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(call))
+				pendingCallEvents = append(pendingCallEvents, buildToolCallEvent(e.logger, call))
 				pendingRespEvents = append(pendingRespEvents, buildToolResponseEvent(call, tr.Content))
 			}
 
@@ -969,6 +1014,16 @@ func (e *TurnExecutor) Execute(
 						}
 						mergedDispatch.Tasks = append(mergedDispatch.Tasks, task)
 					}
+					// Re-evaluate execution mode when 2+ parallel propose_change calls merge into one dispatch!
+					if mergedDispatch.FlowName == "" && len(mergedDispatch.Tasks) > 1 {
+						if mergedTasksAreDisjoint(mergedDispatch.Tasks) {
+							if mergedDispatch.ExecutionMode == flows.ExecutionModeDirect || mergedDispatch.ExecutionMode == flows.ExecutionModeDefault {
+								mergedDispatch.ExecutionMode = flows.ExecutionModeCollaborative
+							}
+						} else {
+							mergedDispatch.ExecutionMode = flows.ExecutionModeCompetitive
+						}
+					}
 					yieldedSignal = mergedDispatch
 				} else if yieldedSignal == nil {
 					yieldedSignal = tr.Signal
@@ -985,7 +1040,7 @@ func (e *TurnExecutor) Execute(
 
 				ev := thinkgraph.NewEvent(thinkgraph.EventModel, tr.Content)
 				ev.ID = toolNodeID
-				if recipeID != "" {
+				if recipeID != "" && toolNodeID == iterResponseID {
 					ev.Metadata["context_recipe_id"] = recipeID
 				}
 				if len(dispatchTags) > 0 {

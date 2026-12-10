@@ -38,6 +38,18 @@ func LanguageFromPath(slashPath string) string {
 	return fileutils.LanguageFromPath(slashPath)
 }
 
+func trimIncompleteTrailingUTF8(b []byte) []byte {
+	// Step back up to 3 bytes if slicing cut through a multi-byte UTF-8 sequence.
+	for i := 0; i < utf8.UTFMax && len(b) > 0; i++ {
+		r, width := utf8.DecodeLastRune(b)
+		if r != utf8.RuneError || width != 1 {
+			return b
+		}
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
 func BuildFilePreview(slashPath string, ref string, raw []byte) FilePreview {
 	size := int64(len(raw))
 	lang := fileutils.LanguageFromPath(slashPath)
@@ -55,8 +67,19 @@ func BuildFilePreview(slashPath string, ref string, raw []byte) FilePreview {
 	truncated := false
 	displayBytes := raw
 	if len(displayBytes) > MaxPreviewBytes {
-		displayBytes = displayBytes[:MaxPreviewBytes]
+		displayBytes = trimIncompleteTrailingUTF8(displayBytes[:MaxPreviewBytes])
 		truncated = true
+	}
+
+	// Guard against interior invalid UTF-8 sequences beyond the 8 KiB binary sample window.
+	if !utf8.Valid(displayBytes) {
+		return FilePreview{
+			Path:      slashPath,
+			Ref:       ref,
+			Language:  lang,
+			SizeBytes: size,
+			IsBinary:  true,
+		}
 	}
 
 	return FilePreview{
@@ -81,5 +104,10 @@ func IsBinaryPayload(data []byte) bool {
 	if bytes.IndexByte(sample, 0) != -1 {
 		return true
 	}
-	return !utf8.Valid(sample)
+	// If sample was sliced mid-rune at 8192, trim trailing partial UTF-8 bytes before validating.
+	check := sample
+	if len(data) > 8192 {
+		check = trimIncompleteTrailingUTF8(sample)
+	}
+	return !utf8.Valid(check)
 }

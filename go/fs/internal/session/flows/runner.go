@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"uuid"
@@ -90,6 +91,19 @@ func NewFlowRunner(logger *slog.Logger, observer TopologyObserver, executors ...
 	}
 }
 
+func (r *FlowRunner) notifyFlowFailed(ctx context.Context, execCtx *ExecutionContext, summary, trace string) {
+	if execCtx == nil || !execCtx.EmitLifecycle || r.observer == nil {
+		return
+	}
+	obsCtx := ctx
+	if obsCtx == nil || obsCtx.Err() != nil {
+		obsCtx = context.Background()
+	}
+	if err := r.observer.OnFlowFailed(obsCtx, execCtx, summary, trace); err != nil && r.logger != nil {
+		r.logger.WarnContext(obsCtx, "failed recording flow failure on topology observer", "summary", summary, "error", err)
+	}
+}
+
 func (r *FlowRunner) RegisterExecutor(executor StepExecutor) {
 	if r == nil || executor == nil {
 		return
@@ -124,9 +138,7 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 
 	for step := 0; step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
-			if execCtx.EmitLifecycle {
-				_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow cancelled.", err.Error())
-			}
+			r.notifyFlowFailed(ctx, execCtx, "Flow cancelled.", err.Error())
 			return FlowRunResult{State: state, Steps: step}, err
 		}
 
@@ -143,8 +155,14 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 			if summary == "" && state.LastStep != nil {
 				summary = state.LastStep.Text
 			}
-			if execCtx.EmitLifecycle && !state.Aborted {
-				if err := r.observer.OnFlowCompleted(ctx, execCtx, summary); err != nil {
+			if execCtx.EmitLifecycle {
+				if state.Aborted {
+					abortSummary := summary
+					if abortSummary == "" {
+						abortSummary = "Flow cancelled."
+					}
+					r.notifyFlowFailed(ctx, execCtx, abortSummary, state.ApprovalReason)
+				} else if err := r.observer.OnFlowCompleted(ctx, execCtx, summary); err != nil {
 					return FlowRunResult{State: state, Summary: summary, Steps: step}, err
 				}
 			}
@@ -159,18 +177,14 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 			if flowErr == nil {
 				flowErr = fmt.Errorf("flow %q yielded ActionError without an error value", flow.Name())
 			}
-			if execCtx.EmitLifecycle {
-				_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow terminated with error.", flowErr.Error())
-			}
+			r.notifyFlowFailed(ctx, execCtx, "Flow terminated with error.", flowErr.Error())
 			return FlowRunResult{State: state, Steps: step}, flowErr
 
 		case ActionSubFlow:
 			if _, hasCustom := r.executors[ActionSubFlow]; !hasCustom {
 				if directive.SubFlow == nil {
 					err := fmt.Errorf("flow %q yielded ActionSubFlow with nil SubFlow", flow.Name())
-					if execCtx.EmitLifecycle {
-						_ = r.observer.OnFlowFailed(ctx, execCtx, "Sub-flow configuration error.", err.Error())
-					}
+					r.notifyFlowFailed(ctx, execCtx, "Sub-flow configuration error.", err.Error())
 					return FlowRunResult{State: state, Steps: step}, err
 				}
 
@@ -183,9 +197,7 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 
 				subRes, err := r.Run(ctx, directive.SubFlow, &subExec, subState)
 				if err != nil {
-					if execCtx.EmitLifecycle {
-						_ = r.observer.OnFlowFailed(ctx, execCtx, "Sub-flow execution failed.", err.Error())
-					}
+					r.notifyFlowFailed(ctx, execCtx, "Sub-flow execution failed.", err.Error())
 					return FlowRunResult{State: state, Steps: step}, err
 				}
 
@@ -210,6 +222,11 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 					return FlowRunResult{State: state, Steps: step + 1}, err
 				}
 				if outcome.Aborted {
+					abortSummary := strings.TrimSpace(outcome.Text)
+					if abortSummary == "" {
+						abortSummary = "Flow cancelled."
+					}
+					r.notifyFlowFailed(ctx, execCtx, abortSummary, outcome.Reason)
 					return FlowRunResult{State: state, Summary: outcome.Text, Steps: step + 1}, nil
 				}
 				continue
@@ -219,18 +236,14 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 		executor, exists := r.executors[directive.Action]
 		if !exists {
 			err := fmt.Errorf("no StepExecutor registered for flow action %q", directive.Action)
-			if execCtx.EmitLifecycle {
-				_ = r.observer.OnFlowFailed(ctx, execCtx, "Missing step executor.", err.Error())
-			}
+			r.notifyFlowFailed(ctx, execCtx, "Missing step executor.", err.Error())
 			return FlowRunResult{State: state, Steps: step}, err
 		}
 
 		execCtx.State = state
 		outcome, err := executor.Execute(ctx, execCtx, directive)
 		if err != nil {
-			if execCtx.EmitLifecycle {
-				_ = r.observer.OnFlowFailed(ctx, execCtx, "Step execution failed.", err.Error())
-			}
+			r.notifyFlowFailed(ctx, execCtx, "Step execution failed.", err.Error())
 			return FlowRunResult{State: state, Steps: step}, err
 		}
 
@@ -240,14 +253,17 @@ func (r *FlowRunner) Run(ctx context.Context, flow Flow, execCtx *ExecutionConte
 			return FlowRunResult{State: state, Steps: step + 1}, err
 		}
 		if outcome.Aborted {
+			abortSummary := strings.TrimSpace(outcome.Text)
+			if abortSummary == "" {
+				abortSummary = "Flow cancelled."
+			}
+			r.notifyFlowFailed(ctx, execCtx, abortSummary, outcome.Reason)
 			return FlowRunResult{State: state, Summary: outcome.Text, Steps: step + 1}, nil
 		}
 	}
 
 	limitErr := fmt.Errorf("flow %q exceeded its maximum execution limit of %d steps without resolving", flow.Name(), maxSteps)
-	if execCtx.EmitLifecycle {
-		_ = r.observer.OnFlowFailed(ctx, execCtx, "Flow step limit exceeded.", limitErr.Error())
-	}
+	r.notifyFlowFailed(ctx, execCtx, "Flow step limit exceeded.", limitErr.Error())
 	return FlowRunResult{State: state, Steps: maxSteps}, limitErr
 }
 
@@ -288,37 +304,42 @@ func cloneFlowState(in FlowState) FlowState {
 		out.CompletedSteps = make(map[string]bool)
 	}
 	if in.InitialTasks != nil {
-		out.InitialTasks = append([]SubAgentTask(nil), in.InitialTasks...)
+		out.InitialTasks = make([]SubAgentTask, len(in.InitialTasks))
+		for i, t := range in.InitialTasks {
+			t.TargetFiles = slices.Clone(t.TargetFiles)
+			t.ParentNodeIDs = slices.Clone(t.ParentNodeIDs)
+			out.InitialTasks[i] = t
+		}
 	}
 	if in.Candidates != nil {
-		out.Candidates = append([]Candidate(nil), in.Candidates...)
+		out.Candidates = make([]Candidate, len(in.Candidates))
+		for i, c := range in.Candidates {
+			if c.Files != nil {
+				c.Files = maps.Clone(c.Files)
+			}
+			out.Candidates[i] = c
+		}
 	}
 	if in.AgentRecords != nil {
-		out.AgentRecords = append([]AgentRecord(nil), in.AgentRecords...)
+		out.AgentRecords = make([]AgentRecord, len(in.AgentRecords))
+		for i, r := range in.AgentRecords {
+			r.Files = slices.Clone(r.Files)
+			out.AgentRecords[i] = r
+		}
 	}
 	if in.StepHistory != nil {
-		out.StepHistory = append([]StepResult(nil), in.StepHistory...)
+		out.StepHistory = slices.Clone(in.StepHistory)
 	}
 	if in.EpicPlan != nil {
 		out.EpicPlan = in.EpicPlan.Clone()
 	}
-	if in.ActivePackageIDs != nil {
-		out.ActivePackageIDs = append([]string(nil), in.ActivePackageIDs...)
-	}
-	if in.LastCompletedWaveIDs != nil {
-		out.LastCompletedWaveIDs = append([]string(nil), in.LastCompletedWaveIDs...)
-	}
-	if in.PendingWaveReviewIDs != nil {
-		out.PendingWaveReviewIDs = append([]string(nil), in.PendingWaveReviewIDs...)
-	}
-	if in.PendingWaveAcceptIDs != nil {
-		out.PendingWaveAcceptIDs = append([]string(nil), in.PendingWaveAcceptIDs...)
-	}
+	out.ActivePackageIDs = slices.Clone(in.ActivePackageIDs)
+	out.LastCompletedWaveIDs = slices.Clone(in.LastCompletedWaveIDs)
+	out.PendingWaveReviewIDs = slices.Clone(in.PendingWaveReviewIDs)
+	out.PendingWaveAcceptIDs = slices.Clone(in.PendingWaveAcceptIDs)
 	if in.RecoveryDecision != nil {
 		recCopy := *in.RecoveryDecision
-		if recCopy.TargetPackageIDs != nil {
-			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
-		}
+		recCopy.TargetPackageIDs = slices.Clone(recCopy.TargetPackageIDs)
 		out.RecoveryDecision = &recCopy
 	}
 	if in.PhaseDecision != nil {
@@ -411,9 +432,7 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	}
 	if outcome.Recovery != nil {
 		recCopy := *outcome.Recovery
-		if recCopy.TargetPackageIDs != nil {
-			recCopy.TargetPackageIDs = append([]string(nil), recCopy.TargetPackageIDs...)
-		}
+		recCopy.TargetPackageIDs = slices.Clone(recCopy.TargetPackageIDs)
 		state.RecoveryDecision = &recCopy
 	}
 	if outcome.PhaseDecision != nil {

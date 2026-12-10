@@ -44,7 +44,7 @@ type scopedRunner struct {
 	runner workbench.CommandRunner
 }
 
-func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.CommandRunner) []scopedRunner {
+func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.CommandRunner) ([]scopedRunner, error) {
 	if len(v.toolchain.MarkerFiles) > 0 {
 		var lister workbench.TreeLister
 		if tl, ok := runner.(workbench.TreeLister); ok {
@@ -56,7 +56,11 @@ func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.Comman
 		}
 
 		if lister != nil {
-			if roots, err := thinkstate.DiscoverMarkerRoots(ctx, lister, v.toolchain.MarkerFiles...); err == nil && len(roots) > 0 {
+			roots, err := thinkstate.DiscoverMarkerRoots(ctx, lister, v.toolchain.MarkerFiles...)
+			if err != nil {
+				return nil, fmt.Errorf("discovering marker roots (%v): %w", v.toolchain.MarkerFiles, err)
+			}
+			if len(roots) > 0 {
 				var scopedExec workbench.ScopedCommandRunner
 				if sr, ok := runner.(workbench.ScopedCommandRunner); ok {
 					scopedExec = sr
@@ -74,22 +78,36 @@ func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.Comman
 							runner: &subDirRunner{scoped: scopedExec, relDir: rel},
 						})
 					}
-					return runners
+					return runners, nil
 				}
 			}
 		}
 	}
-	return []scopedRunner{{runner: runner}}
+	return []scopedRunner{{runner: runner}}, nil
 }
 
 func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	if runner == nil {
+		return fmt.Errorf("command runner is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	verifyCtx, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
 
+	targets, resolveErr := v.resolveRunners(verifyCtx, runner)
+	if resolveErr != nil {
+		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return resolveErr
+	}
+
 	var trace strings.Builder
 	hasError := false
-
-	targets := v.resolveRunners(verifyCtx, runner)
+	var canceledErr error
 
 	runPhase := func(target scopedRunner, phaseName string, commands []string, strict bool) {
 		scopePrefix := ""
@@ -98,6 +116,10 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 		}
 
 		for _, cmdStr := range commands {
+			if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+				canceledErr = ctx.Err()
+				break
+			}
 			if verifyCtx.Err() != nil {
 				fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n", phaseName, scopePrefix, cmdStr)
 				if strict {
@@ -116,6 +138,14 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 
 			output, err := target.runner.ExecuteCommand(verifyCtx, cmd, args...)
 			if err != nil {
+				if (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) || errors.Is(err, context.Canceled) {
+					if ctx != nil && ctx.Err() != nil {
+						canceledErr = ctx.Err()
+					} else {
+						canceledErr = err
+					}
+					break
+				}
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(verifyCtx.Err(), context.DeadlineExceeded) {
 					fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n%s\n\n", phaseName, scopePrefix, cmdStr, output)
 					if strict {
@@ -138,9 +168,15 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 
 	for _, target := range targets {
 		runPhase(target, "PRE-VERIFY", v.toolchain.PreVerify, false)
+		if canceledErr != nil {
+			return canceledErr
+		}
 
 		if verifyCtx.Err() == nil {
 			runPhase(target, "VERIFY", v.toolchain.Verify, true)
+			if canceledErr != nil {
+				return canceledErr
+			}
 		} else {
 			hasError = true
 		}
@@ -149,6 +185,9 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 		}
 	}
 
+	if canceledErr != nil {
+		return canceledErr
+	}
 	if hasError {
 		return fmt.Errorf("verification failed:\n%s", strings.TrimSpace(trace.String()))
 	}

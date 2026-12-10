@@ -23,15 +23,14 @@ func TestConceptMapbook_GenerateLayers(t *testing.T) {
 		t.Fatalf("MkdirAll(chats) failed: %v", err)
 	}
 
-	archDoc := `---
-title: System Architecture
-overview: High-level design overview
-tags: [zeta, alpha]
----
-# Architecture
-`
+	archDoc := "---\r\ntitle: System Architecture\r\noverview: High-level design overview\r\ntags: [zeta, alpha, alpha]\r\n---\r\n# Architecture\r\n"
 	if err := os.WriteFile(filepath.Join(root, "docs", "arch.md"), []byte(archDoc), 0644); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
+	}
+	// Document starting with a Markdown horizontal rule `---` followed by `# Heading` and another `---`
+	hrDoc := "---\n\n# Song of Release\n\nNote: bilingual tablet.\n\n---\nColophon.\n"
+	if err := os.WriteFile(filepath.Join(root, "docs", "hr_only.md"), []byte(hrDoc), 0644); err != nil {
+		t.Fatalf("WriteFile(hr_only.md) failed: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "chats_notes.md"), []byte("# Root Notes"), 0644); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
@@ -53,6 +52,9 @@ tags: [zeta, alpha]
 	if !strings.Contains(structural, "Overview: High-level design overview") {
 		t.Errorf("expected overview in structural layer, got:\n%s", structural)
 	}
+	if !strings.Contains(structural, "- docs/hr_only.md (hr_only.md)") {
+		t.Errorf("expected horizontal-rule markdown file to fall back to filename cleanly, got:\n%s", structural)
+	}
 	if !strings.Contains(structural, "- chats_notes.md (chats_notes.md)") {
 		t.Errorf("expected root file prefixed with 'chats_' not to be skipped, got:\n%s", structural)
 	}
@@ -61,10 +63,10 @@ tags: [zeta, alpha]
 	}
 
 	conceptual := layers[thinkstate.LayerConceptual]
-	alphaIdx := strings.Index(conceptual, "#alpha -> docs/arch.md")
-	zetaIdx := strings.Index(conceptual, "#zeta -> docs/arch.md")
+	alphaIdx := strings.Index(conceptual, "#alpha -> docs/arch.md\n")
+	zetaIdx := strings.Index(conceptual, "#zeta -> docs/arch.md\n")
 	if alphaIdx == -1 || zetaIdx == -1 || alphaIdx > zetaIdx {
-		t.Errorf("expected deterministically sorted tags #alpha before #zeta, got:\n%s", conceptual)
+		t.Errorf("expected deterministically sorted, deduplicated tags #alpha before #zeta, got:\n%s", conceptual)
 	}
 }
 

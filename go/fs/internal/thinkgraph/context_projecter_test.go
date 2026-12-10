@@ -91,6 +91,9 @@ func TestContextProjecter_Build(t *testing.T) {
 	if len(trajectory.WorkingMemory) != 2 {
 		t.Fatalf("Expected 2 working memory events, got %d", len(trajectory.WorkingMemory))
 	}
+	if trajectory.WorkingMemory[0].ID != mistakeEvent.ID {
+		t.Errorf("Expected WorkingMemory[0].ID to preserve event UUID %s, got %s", mistakeEvent.ID, trajectory.WorkingMemory[0].ID)
+	}
 
 	if !strings.Contains(trajectory.WorkingMemory[0].Content, "I want to use MySQL") {
 		t.Errorf("Missing original mistaken prompt")
@@ -99,8 +102,8 @@ func TestContextProjecter_Build(t *testing.T) {
 		t.Errorf("Context projecter failed to inject the inline amendment")
 	}
 
-	if trajectory.Catalyst.Content != "Recent question" {
-		t.Errorf("Missing recent catalyst context")
+	if trajectory.Catalyst.Content != "Recent question" || trajectory.Catalyst.ID != catalystID {
+		t.Errorf("Missing recent catalyst context or ID: %+v", trajectory.Catalyst)
 	}
 }
 
@@ -142,6 +145,39 @@ func TestContextProjecter_RoleCollapsingAndFiltering(t *testing.T) {
 	}
 	if !strings.Contains(trajectory.WorkingMemory[1].Content, "Model reply 1") || !strings.Contains(trajectory.WorkingMemory[1].Content, "Model reply 2") {
 		t.Errorf("Model replies were not collapsed correctly")
+	}
+}
+
+func TestContextProjecter_NeverMergesParentUnansweredPromptAcrossBranchAnchorIntoAsideCatalyst(t *testing.T) {
+	req := thinkgraph.ContextRequest{
+		Manifest: thinkgraph.NewChatManifest(),
+		RecentEvents: []thinkgraph.Node{
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Earlier answered prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Earlier model answer")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Dangling parent prompt: Accident of conquest or deliberate change?")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchAnchor, "Branched from main")},
+		},
+		Catalyst: &thinkgraph.Node{
+			Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "what is the modern name for Nineva?"),
+		},
+	}
+
+	projecter := thinkgraph.NewContextProjecter()
+	trajectory, err := projecter.Build(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if trajectory.Catalyst.Content != "what is the modern name for Nineva?" {
+		t.Fatalf("expected Aside catalyst to remain strictly isolated from parent prompt, got: %q", trajectory.Catalyst.Content)
+	}
+	for _, wm := range trajectory.WorkingMemory {
+		if strings.Contains(wm.Content, "Accident of conquest") {
+			t.Errorf("expected dangling unanswered parent prompt dropped across BranchAnchor, got WorkingMemory: %+v", trajectory.WorkingMemory)
+		}
+	}
+	if len(trajectory.WorkingMemory) != 2 || trajectory.WorkingMemory[1].Role != "model" {
+		t.Errorf("expected clean [user, model] WorkingMemory before Aside catalyst, got %+v", trajectory.WorkingMemory)
 	}
 }
 

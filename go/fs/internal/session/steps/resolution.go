@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"uuid"
@@ -15,6 +16,7 @@ import (
 // ResolutionStep executes ActionResolve directives against candidate.CandidateTracker,
 // assembling multi-candidate waves or collaborative disjoint branches into a single branch commit.
 type ResolutionStep struct {
+	logger  *slog.Logger
 	tracker *candidate.CandidateTracker
 	service *thinkspace.Service
 }
@@ -25,6 +27,10 @@ func NewResolutionStep(tracker *candidate.CandidateTracker) *ResolutionStep {
 
 func NewResolutionStepWithService(tracker *candidate.CandidateTracker, service *thinkspace.Service) *ResolutionStep {
 	return &ResolutionStep{tracker: tracker, service: service}
+}
+
+func NewResolutionStepWithLogger(logger *slog.Logger, tracker *candidate.CandidateTracker, service *thinkspace.Service) *ResolutionStep {
+	return &ResolutionStep{logger: logger, tracker: tracker, service: service}
 }
 
 func (s *ResolutionStep) Action() flows.FlowAction {
@@ -154,12 +160,22 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		}
 	}
 
-	if spec.Accept && execCtx != nil && execCtx.State.EpicPlan != nil && s.service != nil && execCtx.ParentAddress != nil {
+	// Do NOT snapshot onto an in-flight candidate/epic-stage-* staging branch before wave merge,
+	// because that advances the staging branch off the candidate's fork point and breaks --ff-only.
+	if spec.Accept && execCtx != nil && execCtx.State.EpicPlan != nil &&
+		!strings.HasPrefix(baseBranch, "candidate/") &&
+		s.service != nil && execCtx.ParentAddress != nil {
 		checkpointReason := spec.Reason
 		if checkpointReason == "" {
 			checkpointReason = fmt.Sprintf("epic wave %d pre-merge checkpoint", execCtx.State.WaveIndex)
 		}
-		_, _ = s.service.CheckpointOnBranch(ctx, execCtx.ParentAddress, baseBranch, checkpointReason)
+		if _, cpErr := s.service.CheckpointOnBranch(ctx, execCtx.ParentAddress, baseBranch, checkpointReason); cpErr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "pre-merge checkpoint on epic staging branch skipped or failed",
+				"branch", baseBranch,
+				"wave_index", execCtx.State.WaveIndex,
+				"error", cpErr,
+			)
+		}
 	}
 
 	if spec.Accept && execCtx != nil && execCtx.ParentAddress != nil {

@@ -43,10 +43,11 @@ func (t *ProposeGuidedEpicTool) Execute(ctx context.Context, ec ExecutionContext
 		return ToolResponse{}, fmt.Errorf("invalid propose_guided_epic schema: %w", err)
 	}
 
+	channel := telemetryChannelForAddress(ec.Address)
 	goal := strings.TrimSpace(request.Goal)
 	if goal == "" {
 		if ec.Emitter != nil {
-			ec.Emitter.Emit("manager", telemetry.Event{
+			ec.Emitter.Emit(channel, telemetry.Event{
 				ID:        uuid.NewV7(),
 				Type:      "system_intercept",
 				Timestamp: time.Now(),
@@ -56,23 +57,25 @@ func (t *ProposeGuidedEpicTool) Execute(ctx context.Context, ec ExecutionContext
 		return ToolResponse{}, fmt.Errorf("manager provided empty guided epic goal")
 	}
 
+	scopeFiles, pathErr := normalizeCleanPaths(request.ScopeFiles)
+	if pathErr != nil {
+		return ToolResponse{}, pathErr
+	}
+
 	invariants := strings.TrimSpace(request.Invariants)
 	seedTasks := []flows.SubAgentTask{
 		{
 			AgentID:       "planner",
 			ContextDigest: invariants,
 			Instruction:   goal,
-			TargetFiles:   request.ScopeFiles,
+			TargetFiles:   scopeFiles,
 		},
 	}
 
-	content := fmt.Sprintf("Planning Guided Epic: %s", goal)
-	if len(content) > 160 {
-		content = content[:157] + "..."
-	}
+	content := truncateSummaryRunes(fmt.Sprintf("Planning Guided Epic: %s", goal), 160)
 
 	if ec.Emitter != nil {
-		ec.Emitter.Emit("manager", telemetry.Event{
+		ec.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "flow_dispatch",
 			Timestamp: time.Now(),

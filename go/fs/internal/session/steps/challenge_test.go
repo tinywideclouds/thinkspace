@@ -39,6 +39,7 @@ import (
 
 type chalSessionState struct {
 	activeState string
+	retention   thinkstate.ChallengeRetention
 }
 
 func (s *chalSessionState) ActiveThinkState() string                                { return s.activeState }
@@ -48,6 +49,7 @@ func (s *chalSessionState) AllowGuidedEpic() bool                               
 func (s *chalSessionState) AllowAgenticEpic() bool                                  { return false }
 func (s *chalSessionState) WrapPolicyGatekeeper(gk gate.Gatekeeper) gate.Gatekeeper { return gk }
 func (s *chalSessionState) EvictSubGraph(branch string)                             {}
+func (s *chalSessionState) ChallengeRetention() thinkstate.ChallengeRetention       { return s.retention }
 
 type chalSequenceModelClient struct {
 	turns           [][]llm.StreamChunk
@@ -255,6 +257,7 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 					},
 				}},
 			}},
+			{{Text: string(advPatchJSON)}},
 		},
 	}
 
@@ -271,7 +274,8 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 	}
 	tracker.RegisterCandidate(candBase)
 
-	chalStep := steps.NewChallengeStep(logger, &chalSessionState{activeState: "golang"}, reg, svc, assembler, turnExec, broadcaster, tracker, diamond, nil, nil)
+	sessState := &chalSessionState{activeState: "golang"}
+	chalStep := steps.NewChallengeStep(logger, sessState, reg, svc, assembler, turnExec, broadcaster, tracker, diamond, nil, nil)
 	resOut, err := chalStep.Execute(ctx, &flows.ExecutionContext{
 		ParentAddress: parentAddr,
 		FlowAddress:   flowAddr,
@@ -338,5 +342,29 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 	}
 	if client.callIdx != 5 {
 		t.Errorf("expected exactly 5 total LLM calls (no repair call on spec_ambiguity), got %d", client.callIdx)
+	}
+
+	// Clean pass (call 4 on verifier) resolves retention via ChallengeRetentionProvider and reports distinct "passed" verdict
+	sessState.retention = thinkstate.ChallengeRetentionKeepAlways
+	passOut, err := chalStep.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		FlowAddress:   flowAddr,
+		TurnID:        uuid.NewV7(),
+		State: flows.FlowState{
+			Prompt:     "Implement Sum(xs []int) int",
+			Candidates: resOut.Candidates,
+		},
+	}, flows.FlowDirective{
+		StepID: "challenge_3_pass",
+		Action: flows.ActionChallenge,
+	})
+	if err != nil {
+		t.Fatalf("ChallengeStep(clean pass + keep_always via session provider) failed: %v", err)
+	}
+	if passOut.ChallengeDecision == nil || string(passOut.ChallengeDecision.Verdict) != "passed" {
+		t.Errorf("expected distinct 'passed' verdict on clean adversarial pass, got %+v", passOut.ChallengeDecision)
+	}
+	if passOut.ChallengeRetention != "keep_always" || len(passOut.Candidates) != 1 {
+		t.Errorf("expected keep_always retention from session provider to deliver retained suite candidate, got %+v", passOut)
 	}
 }

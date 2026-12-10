@@ -60,6 +60,7 @@ func (f *FanOutFlow) renderAssistedReviewPrompt(state FlowState) string {
 	}
 
 	branches := make([]fanOutReviewBranchView, 0, len(state.Candidates))
+	var branchIDs []string
 	for _, c := range state.Candidates {
 		branches = append(branches, fanOutReviewBranchView{
 			CandidateID: c.BranchRef(),
@@ -70,19 +71,30 @@ func (f *FanOutFlow) renderAssistedReviewPrompt(state FlowState) string {
 			Diff:        c.Diff,
 			Instruction: c.Instruction,
 		})
+		branchIDs = append(branchIDs, c.BranchRef())
 	}
 
 	tmpl, err := template.New("fanout_review").Parse(raw)
-	if err == nil {
-		var buf bytes.Buffer
-		if execErr := tmpl.Execute(&buf, fanOutReviewTemplateData{
-			Prompt:   state.Prompt,
-			Branches: branches,
-		}); execErr == nil && strings.TrimSpace(buf.String()) != "" {
-			return strings.TrimSpace(buf.String())
+	if err != nil {
+		if f.logger != nil {
+			f.logger.Warn("failed parsing fanout review_prompt template; using fallback summary prompt", "error", err)
 		}
+		return fmt.Sprintf("Compare and review candidate branches [%s] for request: %s", strings.Join(branchIDs, ", "), state.Prompt)
 	}
-	return raw
+	var buf bytes.Buffer
+	if execErr := tmpl.Execute(&buf, fanOutReviewTemplateData{
+		Prompt:   state.Prompt,
+		Branches: branches,
+	}); execErr != nil {
+		if f.logger != nil {
+			f.logger.Warn("failed executing fanout review_prompt template; using fallback summary prompt", "error", execErr)
+		}
+		return fmt.Sprintf("Compare and review candidate branches [%s] for request: %s", strings.Join(branchIDs, ", "), state.Prompt)
+	}
+	if rendered := strings.TrimSpace(buf.String()); rendered != "" {
+		return rendered
+	}
+	return fmt.Sprintf("Compare and review candidate branches [%s] for request: %s", strings.Join(branchIDs, ", "), state.Prompt)
 }
 
 func resolveEffectiveFanOutMode(state FlowState) ExecutionMode {
@@ -148,11 +160,11 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	}
 
 	mode := resolveEffectiveFanOutMode(state)
+	passedIDs := collectPassedCandidateIDs(state.Candidates)
 
 	// Collaborative ("mini-epic") mode: parallel disjoint workers mechanically assemble onto one
 	// combined candidate branch (zero LLM synthesis) and then route straight to candidate review.
 	if mode == ExecutionModeCollaborative && !state.CollaborativeAssembled && state.UserStrategy == "" {
-		passedIDs := collectPassedCandidateIDs(state.Candidates)
 		if len(passedIDs) > 1 {
 			return FlowDirective{
 				StepID: "assemble_collaborative",
@@ -168,7 +180,7 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	if len(state.Candidates) > 0 && state.AutoChallengeBeforeReview && !state.ChallengeDone && state.UserStrategy == "" {
+	if len(state.Candidates) > 0 && state.AutoChallengeBeforeReview && !state.ChallengeDone && state.UserStrategy == "" && len(passedIDs) > 0 {
 		return FlowDirective{
 			StepID: "auto_challenge",
 			Action: ActionChallenge,
@@ -179,9 +191,9 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	}
 
 	if len(state.Candidates) > 0 && state.UserStrategy == "" {
-		// Direct (1 agent) and Collaborative (disjoint parallel workers mechanically assembled)
-		// have no competing branches to compare or synthesize—go straight to candidate review.
-		if mode == ExecutionModeDirect || mode == ExecutionModeCollaborative {
+		// Direct (1 agent) and assembled Collaborative runs skip Strategy Gate directly to review;
+		// un-assembled Collaborative runs with partial/total failures fall back to Strategy Gate so the user can Refine.
+		if mode == ExecutionModeDirect || (mode == ExecutionModeCollaborative && (state.CollaborativeAssembled || len(state.Candidates) == 1)) {
 			return FlowDirective{Action: ActionManualReview}
 		}
 		return FlowDirective{Action: ActionRequestStrategy}
@@ -227,7 +239,7 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 					},
 				}
 			}
-			if mode == ExecutionModeDirect || mode == ExecutionModeCollaborative {
+			if mode == ExecutionModeDirect || (mode == ExecutionModeCollaborative && state.CollaborativeAssembled) {
 				return FlowDirective{Action: ActionManualReview}
 			}
 			return FlowDirective{Action: ActionRequestStrategy}

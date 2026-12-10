@@ -359,11 +359,13 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	var droppedNodes []uuid.UUID
 	var droppedFiles []string
-	if !isAsideLane {
+	if effectiveGatekeeper != nil {
 		spaceID := execCtx.ParentAddress.ProjectID
 		chatID := execCtx.ParentAddress.ChatID
 		previewTitle := "Manager Turn Context Preview"
-		if role == "chat" {
+		if isAsideLane {
+			previewTitle = "Aside Turn Context Preview"
+		} else if role == "chat" {
 			previewTitle = "Chat Turn Context Preview"
 		}
 		turnContext := gate.ProjectTurnContext(spaceID, chatID, turnID, gate.ContextStageManager, &thinkBundle, graphData.Focus)

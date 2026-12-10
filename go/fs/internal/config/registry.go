@@ -157,13 +157,22 @@ func (r *Registry) Clone() *Registry {
 		clonedModels.Intentions = maps.Clone(r.models.Intentions)
 	}
 
+	rawConfigsCopy := make(map[string]thinkstate.Config, len(r.rawConfigs))
+	for k, v := range r.rawConfigs {
+		rawConfigsCopy[k] = cloneThinkStateConfig(v)
+	}
+	configsCopy := make(map[string]thinkstate.Config, len(r.configs))
+	for k, v := range r.configs {
+		configsCopy[k] = cloneThinkStateConfig(v)
+	}
+
 	return &Registry{
 		factories:                   maps.Clone(r.factories),
 		flowFactories:               maps.Clone(r.flowFactories),
 		flowInstances:               maps.Clone(r.flowInstances),
 		thinkStates:                 maps.Clone(r.thinkStates),
-		rawConfigs:                  maps.Clone(r.rawConfigs),
-		configs:                     maps.Clone(r.configs),
+		rawConfigs:                  rawConfigsCopy,
+		configs:                     configsCopy,
 		flows:                       maps.Clone(r.flows),
 		core:                        maps.Clone(r.core),
 		providers:                   maps.Clone(r.providers),
@@ -222,8 +231,15 @@ func (r *Registry) ResolveForChat(workspaceRoot, spaceID, chatID string) (*Regis
 
 func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	out := cfg
-	if cfg.Shortcuts != nil {
-		out.Shortcuts = slices.Clone(cfg.Shortcuts)
+	out.Shortcuts = slices.Clone(cfg.Shortcuts)
+	out.Toolchain.MarkerFiles = slices.Clone(cfg.Toolchain.MarkerFiles)
+	out.Toolchain.Verify = slices.Clone(cfg.Toolchain.Verify)
+	out.Challenge.Verify = slices.Clone(cfg.Challenge.Verify)
+	if cfg.Roles.Worker.ModelPatchFormats != nil {
+		out.Roles.Worker.ModelPatchFormats = maps.Clone(cfg.Roles.Worker.ModelPatchFormats)
+	}
+	if cfg.Roles.Worker.ModelPatcherInstructions != nil {
+		out.Roles.Worker.ModelPatcherInstructions = maps.Clone(cfg.Roles.Worker.ModelPatcherInstructions)
 	}
 	if cfg.Roles.Extra != nil {
 		out.Roles.Extra = maps.Clone(cfg.Roles.Extra)
@@ -514,7 +530,10 @@ func (r *Registry) GetConfig(id string) (thinkstate.Config, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	cfg, ok := r.configs[id]
-	return cfg, ok
+	if !ok {
+		return thinkstate.Config{}, false
+	}
+	return cloneThinkStateConfig(cfg), true
 }
 
 func (r *Registry) DecodeFlowConfig(id string, dest any) error {
@@ -563,7 +582,7 @@ func (r *Registry) GetAllThinkStates() map[string]thinkstate.Config {
 	defer r.mu.RUnlock()
 	res := make(map[string]thinkstate.Config, len(r.configs))
 	for k, v := range r.configs {
-		res[k] = v
+		res[k] = cloneThinkStateConfig(v)
 	}
 	return res
 }
@@ -583,7 +602,7 @@ func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	defer r.mu.Unlock()
 	r.rawConfigs[id] = cloneThinkStateConfig(cfg)
 	r.resolveConfigModels(&cfg)
-	r.configs[id] = cfg
+	r.configs[id] = cloneThinkStateConfig(cfg)
 	rawBytes, _ := yaml.Marshal(map[string]thinkstate.Config{id: cfg})
 	r.provenance[id] = ConfigProvenance{Scope: ConfigScopeMemory, RawYAML: string(rawBytes)}
 	r.thinkStatesSummaries()

@@ -2,7 +2,9 @@ package workbench_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
@@ -56,7 +58,7 @@ func TestBuildFilePreview(t *testing.T) {
 		}
 	})
 
-	t.Run("TruncatesOversizedTextFiles", func(t *testing.T) {
+	t.Run("TruncatesOversizedTextFilesAndPreservesValidUTF8AtBoundaries", func(t *testing.T) {
 		oversized := bytes.Repeat([]byte("a"), workbench.MaxPreviewBytes+512)
 		p := workbench.BuildFilePreview("logs/output.txt", "main", oversized)
 		if p.IsBinary || !p.Truncated {
@@ -67,6 +69,22 @@ func TestBuildFilePreview(t *testing.T) {
 		}
 		if len(p.Content) != workbench.MaxPreviewBytes {
 			t.Errorf("expected Content capped at %d bytes, got %d", workbench.MaxPreviewBytes, len(p.Content))
+		}
+
+		// Place a 4-byte cuneiform rune (𒀭) straddling BOTH byte 8192 AND byte MaxPreviewBytes!
+		prefix8k := strings.Repeat("a", 8190) + "𒀭" // bytes 8190..8193 straddle 8192!
+		padToCap := strings.Repeat("b", workbench.MaxPreviewBytes-len(prefix8k)-2)
+		utf8Straddling := []byte(prefix8k + padToCap + "𒀭" + "trailing")
+
+		pUTF8 := workbench.BuildFilePreview("sumerian/tablet.md", "main", utf8Straddling)
+		if pUTF8.IsBinary {
+			t.Fatalf("multi-byte UTF-8 rune straddling 8192-byte sample boundary was falsely flagged IsBinary")
+		}
+		if !pUTF8.Truncated {
+			t.Fatalf("expected Truncated=true for oversized UTF-8 file")
+		}
+		if !utf8.ValidString(pUTF8.Content) {
+			t.Fatalf("truncated Content contains invalid trailing UTF-8 bytes (breaks protojson!)")
 		}
 	})
 }

@@ -2,22 +2,40 @@ package fileutils
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
+func hasWindowsDrivePrefix(s string) bool {
+	if len(s) < 2 || s[1] != ':' {
+		return false
+	}
+	ch := s[0]
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
 // SanitizeRelativePath validates and normalizes a slash-separated relative workspace path,
-// rejecting empty strings, current/parent directory traversal ("." / ".."), absolute paths
-// (both OS-native and leading "/"), and any ".git" metadata segment.
+// rejecting empty strings, null bytes, Windows volume prefixes, current/parent directory
+// traversal ("." / ".."), absolute paths, and any ".git" metadata segment consistently across OSes.
 func SanitizeRelativePath(targetPath string) (string, error) {
-	if strings.TrimSpace(targetPath) == "" {
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" {
 		return "", fmt.Errorf("target path cannot be empty")
 	}
+	if strings.IndexByte(trimmed, 0) != -1 {
+		return "", fmt.Errorf("invalid null byte in path %q", targetPath)
+	}
 
-	cleaned := filepath.Clean(targetPath)
-	slash := filepath.ToSlash(cleaned)
+	// Normalize backslashes on all platforms so Windows-style traversal ("..\secret", ".git\HEAD")
+	// is rejected identically on Linux/macOS containers as on Windows hosts.
+	slashInput := strings.ReplaceAll(trimmed, "\\", "/")
+	if hasWindowsDrivePrefix(slashInput) || strings.HasPrefix(slashInput, "/") || filepath.IsAbs(trimmed) {
+		return "", fmt.Errorf("invalid relative path %q", targetPath)
+	}
 
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(slash, "/") || slash == "." || slash == ".." || strings.HasPrefix(slash, "../") {
+	slash := path.Clean(slashInput)
+	if slash == "." || slash == ".." || strings.HasPrefix(slash, "../") || strings.HasPrefix(slash, "/") {
 		return "", fmt.Errorf("invalid relative path %q", targetPath)
 	}
 

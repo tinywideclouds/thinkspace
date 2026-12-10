@@ -1,13 +1,16 @@
 package cognition
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -49,12 +52,14 @@ type RecipeTurnMeta struct {
 	DroppedFilePaths []string
 }
 
-// RecipeTrajectoryItem records a single working-memory beat or catalyst in a ContextRecipe.
+// RecipeTrajectoryItem records a single working-memory beat, catalyst, or in-turn tool exchange in a ContextRecipe.
 type RecipeTrajectoryItem struct {
-	EventID    uuid.UUID `json:"event_id,omitempty"`
-	Role       string    `json:"role"`
-	BlobSHA    string    `json:"blob_sha"`
-	TokenCount int       `json:"token_count"`
+	EventID      uuid.UUID           `json:"event_id,omitempty"`
+	Role         string              `json:"role"`
+	BlobSHA      string              `json:"blob_sha,omitempty"`
+	TokenCount   int                 `json:"token_count"`
+	ToolCall     *ToolCallRecord     `json:"tool_call,omitempty"`
+	ToolResponse *ToolResponseRecord `json:"tool_response,omitempty"`
 }
 
 // RecipeFileItem records a materialized workbench file included in a ThinkBundle.
@@ -78,6 +83,7 @@ type RecipeTokenSummary struct {
 	LongTermTokens   int `json:"long_term_tokens"`
 	WorkingMemTokens int `json:"working_mem_tokens"`
 	CatalystTokens   int `json:"catalyst_tokens"`
+	InTurnTokens     int `json:"in_turn_tokens,omitempty"`
 	WorkbenchTokens  int `json:"workbench_tokens"`
 	TotalTokens      int `json:"total_tokens"`
 }
@@ -119,6 +125,7 @@ type ContextRecipe struct {
 	WorkingNodeIDs []uuid.UUID            `json:"working_node_ids,omitempty"`
 	WorkingMemory  []RecipeTrajectoryItem `json:"working_memory,omitempty"`
 	Catalyst       RecipeTrajectoryItem   `json:"catalyst"`
+	InTurnEvents   []RecipeTrajectoryItem `json:"in_turn_events,omitempty"`
 
 	WorkbenchFiles   []RecipeFileItem `json:"workbench_files,omitempty"`
 	ContextSources   []ContextSource  `json:"context_sources,omitempty"`
@@ -152,6 +159,7 @@ type ContextDelta struct {
 	WorkingMemoryNewCount int                `json:"working_memory_new_count"`
 	WorkingMemoryChanged  bool               `json:"working_memory_changed"`
 	CatalystChanged       bool               `json:"catalyst_changed"`
+	InTurnChanged         bool               `json:"in_turn_changed,omitempty"`
 	ContextSourcesChanged bool               `json:"context_sources_changed,omitempty"`
 	FileDeltas            []FileContextDelta `json:"file_deltas,omitempty"`
 	TokenDelta            int                `json:"token_delta"`
@@ -167,6 +175,46 @@ func EstimateTextTokens(text string) int {
 		return 1
 	}
 	return n
+}
+
+func estimateTrajectoryEventTokens(ev TrajectoryEvent) int {
+	tok := EstimateTextTokens(ev.Content)
+	if ev.ToolCall != nil {
+		rawArgs, _ := json.Marshal(ev.ToolCall.Args)
+		callTok := EstimateTextTokens(ev.ToolCall.Name) + EstimateTextTokens(string(rawArgs))
+		if callTok > tok {
+			tok = callTok
+		}
+	}
+	if ev.ToolResponse != nil {
+		respTok := EstimateTextTokens(ev.ToolResponse.Name) + EstimateTextTokens(ev.ToolResponse.Output)
+		if respTok > tok {
+			tok = respTok
+		}
+	}
+	return tok
+}
+
+func cloneToolCallRecord(tc *ToolCallRecord) *ToolCallRecord {
+	if tc == nil {
+		return nil
+	}
+	out := *tc
+	if tc.Args != nil {
+		out.Args = maps.Clone(tc.Args)
+	}
+	if tc.ThoughtSignature != nil {
+		out.ThoughtSignature = slices.Clone(tc.ThoughtSignature)
+	}
+	return &out
+}
+
+func cloneToolResponseRecord(tr *ToolResponseRecord) *ToolResponseRecord {
+	if tr == nil {
+		return nil
+	}
+	out := *tr
+	return &out
 }
 
 // HashTextSHA256 computes the hex-encoded SHA-256 digest of text, returning "" for empty strings.
@@ -455,6 +503,34 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		TokenCount: catTokens,
 	}
 
+	var inTurnItems []RecipeTrajectoryItem
+	inTurnTokens := 0
+	for _, ev := range bundle.Trajectory.InTurnEvents {
+		sha, putErr := blobs.PutBlob(ev.Content)
+		if putErr != nil {
+			return ContextRecipe{}, putErr
+		}
+		var trCopy *ToolResponseRecord
+		if ev.ToolResponse != nil {
+			cp := *ev.ToolResponse
+			// Deduplicate large ToolResponse outputs into BlobStore when Output == Content
+			if cp.Output != "" && cp.Output == ev.Content {
+				cp.Output = ""
+			}
+			trCopy = &cp
+		}
+		tok := estimateTrajectoryEventTokens(ev)
+		inTurnTokens += tok
+		inTurnItems = append(inTurnItems, RecipeTrajectoryItem{
+			EventID:      ev.ID,
+			Role:         ev.Role,
+			BlobSHA:      sha,
+			TokenCount:   tok,
+			ToolCall:     cloneToolCallRecord(ev.ToolCall),
+			ToolResponse: trCopy,
+		})
+	}
+
 	var wbFiles []RecipeFileItem
 	wbTokens := 0
 	for _, item := range bundle.Workbench {
@@ -476,13 +552,10 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 
 	var headsCopy map[string]string
 	if len(meta.WorkbenchHeads) > 0 {
-		headsCopy = make(map[string]string, len(meta.WorkbenchHeads))
-		for k, v := range meta.WorkbenchHeads {
-			headsCopy[k] = v
-		}
+		headsCopy = maps.Clone(meta.WorkbenchHeads)
 	}
 
-	totalTokens := rulesTokens + mapbookTokens + ltmTokens + workingTokens + catTokens + wbTokens
+	totalTokens := rulesTokens + mapbookTokens + ltmTokens + workingTokens + catTokens + inTurnTokens + wbTokens
 
 	return ContextRecipe{
 		ID:               uuid.NewV7(),
@@ -514,6 +587,7 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		WorkingNodeIDs:   slices.Clone(meta.WorkingNodeIDs),
 		WorkingMemory:    workingMem,
 		Catalyst:         catalystRef,
+		InTurnEvents:     inTurnItems,
 		WorkbenchFiles:   wbFiles,
 		ContextSources:   slices.Clone(bundle.ContextSources),
 		DroppedNodeIDs:   slices.Clone(meta.DroppedNodeIDs),
@@ -524,6 +598,7 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 			LongTermTokens:   ltmTokens,
 			WorkingMemTokens: workingTokens,
 			CatalystTokens:   catTokens,
+			InTurnTokens:     inTurnTokens,
 			WorkbenchTokens:  wbTokens,
 			TotalTokens:      totalTokens,
 		},
@@ -545,13 +620,13 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 		return ThinkBundle{}, err
 	}
 
-	maps := make(map[string]string, len(recipe.MapbookLayers))
+	layerMaps := make(map[string]string, len(recipe.MapbookLayers))
 	for _, layer := range recipe.MapbookLayers {
 		val, getErr := blobs.GetBlob(layer.BlobSHA)
 		if getErr != nil {
 			return ThinkBundle{}, getErr
 		}
-		maps[layer.Layer] = val
+		layerMaps[layer.Layer] = val
 	}
 
 	ltm := make([]string, 0, len(recipe.LongTermSHAs))
@@ -581,6 +656,28 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 		return ThinkBundle{}, err
 	}
 
+	var inTurn []TrajectoryEvent
+	if len(recipe.InTurnEvents) > 0 {
+		inTurn = make([]TrajectoryEvent, 0, len(recipe.InTurnEvents))
+		for _, item := range recipe.InTurnEvents {
+			val, getErr := blobs.GetBlob(item.BlobSHA)
+			if getErr != nil {
+				return ThinkBundle{}, getErr
+			}
+			trCopy := cloneToolResponseRecord(item.ToolResponse)
+			if trCopy != nil && trCopy.Output == "" {
+				trCopy.Output = val
+			}
+			inTurn = append(inTurn, TrajectoryEvent{
+				ID:           item.EventID,
+				Role:         item.Role,
+				Content:      val,
+				ToolCall:     cloneToolCallRecord(item.ToolCall),
+				ToolResponse: trCopy,
+			})
+		}
+	}
+
 	wb := make([]WorkbenchItem, 0, len(recipe.WorkbenchFiles))
 	for _, item := range recipe.WorkbenchFiles {
 		val, getErr := blobs.GetBlob(item.BlobSHA)
@@ -599,7 +696,7 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 			Persona:               persona,
 			FormattingConstraints: formatting,
 		},
-		Mapbook: Mapbook{Maps: maps},
+		Mapbook: Mapbook{Maps: layerMaps},
 		Trajectory: Trajectory{
 			LongTermMemory: ltm,
 			WorkingMemory:  working,
@@ -608,6 +705,7 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 				Role:    recipe.Catalyst.Role,
 				Content: catText,
 			},
+			InTurnEvents: inTurn,
 		},
 		Workbench:      wb,
 		ContextSources: slices.Clone(recipe.ContextSources),
@@ -627,6 +725,9 @@ func totalBundleTokens(b ThinkBundle) int {
 		total += EstimateTextTokens(v.Content)
 	}
 	total += EstimateTextTokens(b.Trajectory.Catalyst.Content)
+	for _, ev := range b.Trajectory.InTurnEvents {
+		total += estimateTrajectoryEventTokens(ev)
+	}
 	for _, item := range b.Workbench {
 		if item.TokenCount > 0 {
 			total += item.TokenCount
@@ -637,6 +738,35 @@ func totalBundleTokens(b ThinkBundle) int {
 	return total
 }
 
+func inTurnEventsEqual(a, b []TrajectoryEvent) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Role != b[i].Role || a[i].Content != b[i].Content {
+			return false
+		}
+		if (a[i].ToolCall == nil) != (b[i].ToolCall == nil) {
+			return false
+		}
+		if a[i].ToolCall != nil {
+			if a[i].ToolCall.ID != b[i].ToolCall.ID ||
+				a[i].ToolCall.Name != b[i].ToolCall.Name ||
+				!bytes.Equal(a[i].ToolCall.ThoughtSignature, b[i].ToolCall.ThoughtSignature) ||
+				!reflect.DeepEqual(a[i].ToolCall.Args, b[i].ToolCall.Args) {
+				return false
+			}
+		}
+		if (a[i].ToolResponse == nil) != (b[i].ToolResponse == nil) {
+			return false
+		}
+		if a[i].ToolResponse != nil && *a[i].ToolResponse != *b[i].ToolResponse {
+			return false
+		}
+	}
+	return true
+}
+
 // ComputeContextDelta compares an As-Sent ThinkBundle against a newly simulated As-Now ThinkBundle.
 func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
 	delta := ContextDelta{
@@ -645,6 +775,7 @@ func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
 		WorkingMemoryOldCount: len(asSent.Trajectory.WorkingMemory),
 		WorkingMemoryNewCount: len(asNow.Trajectory.WorkingMemory),
 		CatalystChanged:       asSent.Trajectory.Catalyst.Content != asNow.Trajectory.Catalyst.Content || asSent.Trajectory.Catalyst.Role != asNow.Trajectory.Catalyst.Role,
+		InTurnChanged:         !inTurnEventsEqual(asSent.Trajectory.InTurnEvents, asNow.Trajectory.InTurnEvents),
 		ContextSourcesChanged: !slices.Equal(asSent.ContextSources, asNow.ContextSources),
 		TokenDelta:            totalBundleTokens(asNow) - totalBundleTokens(asSent),
 	}
@@ -752,6 +883,7 @@ func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
 		delta.RemovedLongTermCount == 0 &&
 		!delta.WorkingMemoryChanged &&
 		!delta.CatalystChanged &&
+		!delta.InTurnChanged &&
 		!delta.ContextSourcesChanged &&
 		len(delta.FileDeltas) == 0
 

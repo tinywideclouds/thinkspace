@@ -66,6 +66,11 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	var pbEvents []*pb.GraphEvent
 
 	for _, n := range nodes {
+		// EventBranchAnchor is an internal DAG traversal pointer; never render it as a chat message.
+		if n.Type == thinkgraph.EventBranchAnchor {
+			continue
+		}
+
 		ev := &pb.GraphEvent{
 			Id:         n.ID.String(),
 			Timestamp:  n.Timestamp.Format(time.RFC3339),

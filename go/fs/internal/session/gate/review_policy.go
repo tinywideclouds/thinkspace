@@ -35,7 +35,10 @@ func (policy *TokenThresholdPolicy) estimateTokens(turnContext TurnContext, incl
 		totalCharacters += len(history)
 	}
 
-	estimatedTextTokens := totalCharacters / 4
+	estimatedTextTokens := 0
+	if totalCharacters > 0 {
+		estimatedTextTokens = (totalCharacters + 3) / 4
+	}
 
 	fileTokens := 0
 	for _, fileContext := range turnContext.FileContexts {

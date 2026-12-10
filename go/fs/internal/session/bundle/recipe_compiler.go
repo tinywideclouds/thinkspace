@@ -3,6 +3,7 @@ package bundle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -64,6 +65,12 @@ func NewRecipeCompiler(
 	}
 }
 
+func (c *RecipeCompiler) logWarn(ctx context.Context, msg string, args ...any) {
+	if c != nil && c.logger != nil {
+		c.logger.WarnContext(ctx, msg, args...)
+	}
+}
+
 // CompileAsSent loads recipeID from the chat ledger and inflates the exact bit-for-bit ThinkBundle sent at T_sent.
 func (c *RecipeCompiler) CompileAsSent(
 	_ context.Context,
@@ -90,32 +97,56 @@ func (c *RecipeCompiler) CompileAsSent(
 	return recipe, reconstructed, nil
 }
 
-func (c *RecipeCompiler) resolveCurrentChatHorizonAndBranch(chat *thinkgraph.ChatAddress, recipe cognition.ContextRecipe) (uuid.UUID, string, thinkgraph.GraphID) {
+func (c *RecipeCompiler) resolveCurrentChatHorizonAndBranch(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	recipe cognition.ContextRecipe,
+) (uuid.UUID, string, thinkgraph.GraphID) {
 	horizon := recipe.DigestionHorizon
+	isAsideRecipe := thinkgraph.IsAsideSubGraph(recipe.SubGraphName)
+	isEphemeralFlow := thinkgraph.IsFlowSubGraph(recipe.SubGraphName) || thinkgraph.IsEpicSubGraph(recipe.SubGraphName)
+
 	branch := recipe.SubGraphName
-	if branch == "" || thinkgraph.IsFlowSubGraph(branch) || thinkgraph.IsEpicSubGraph(branch) {
+	if branch == "" || isEphemeralFlow {
 		branch = chat.SubGraph.Name
 	}
 	if branch == "" {
 		branch = thinkgraph.MainSubGraphName
 	}
-	graphID := chat.SubGraph.GraphID
+
+	var graphID thinkgraph.GraphID
+	if branch == chat.SubGraph.Name {
+		graphID = chat.SubGraph.GraphID
+	}
 
 	metaPath := filepath.Join(c.service.WorkspaceRoot(), chat.ProjectID, "chats", chat.ChatID, "meta.json")
-	if raw, err := os.ReadFile(metaPath); err == nil {
-		var meta thinkspace.ChatMeta
-		if json.Unmarshal(raw, &meta) == nil {
-			if meta.DigestionHorizon != uuid.Nil() {
-				horizon = meta.DigestionHorizon
-			}
-			if meta.ActiveBranch != "" && !thinkgraph.IsFlowSubGraph(recipe.SubGraphName) && !thinkgraph.IsEpicSubGraph(recipe.SubGraphName) {
-				branch = meta.ActiveBranch
-			}
-			if rawGID, ok := meta.BranchGraphIDs[branch]; ok && rawGID != "" {
-				if parsedGID, parseErr := thinkgraph.ParseGraphID(rawGID); parseErr == nil {
-					graphID = parsedGID
-				}
-			}
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			c.logWarn(ctx, "failed reading chat meta.json during recipe simulation", "path", metaPath, "error", err)
+		}
+		return horizon, branch, graphID
+	}
+
+	var meta thinkspace.ChatMeta
+	if unmarshalErr := json.Unmarshal(raw, &meta); unmarshalErr != nil {
+		c.logWarn(ctx, "failed unmarshaling chat meta.json during recipe simulation", "path", metaPath, "error", unmarshalErr)
+		return horizon, branch, graphID
+	}
+
+	if meta.DigestionHorizon != uuid.Nil() {
+		horizon = meta.DigestionHorizon
+	}
+	// Preserve explicit Aside branches (and non-empty branch recipes) rather than clobbering them with meta.ActiveBranch ("main").
+	if !isAsideRecipe && !isEphemeralFlow && recipe.SubGraphName == "" && meta.ActiveBranch != "" {
+		branch = meta.ActiveBranch
+	}
+	if rawGID, ok := meta.BranchGraphIDs[branch]; ok && rawGID != "" {
+		parsedGID, parseErr := thinkgraph.ParseGraphID(rawGID)
+		if parseErr != nil {
+			c.logWarn(ctx, "failed parsing branch GraphID from chat meta.json", "branch", branch, "graph_id", rawGID, "error", parseErr)
+		} else {
+			graphID = parsedGID
 		}
 	}
 	return horizon, branch, graphID
@@ -151,7 +182,12 @@ func (c *RecipeCompiler) SimulateAsNow(
 	store := c.service.RecipeStore(chat)
 	var asSent cognition.ThinkBundle
 	if store != nil {
-		asSent, _ = cognition.ReconstructBundleFromRecipe(store, recipe)
+		reconstructed, recErr := cognition.ReconstructBundleFromRecipe(store, recipe)
+		if recErr != nil {
+			c.logWarn(ctx, "failed reconstructing T_sent bundle during SimulateAsNow", "recipe_id", recipe.ID, "error", recErr)
+		} else {
+			asSent = reconstructed
+		}
 	}
 
 	isParentSummary := recipe.Role == "synthesis_review" || recipe.Role == "milestone_summary"
@@ -165,14 +201,19 @@ func (c *RecipeCompiler) SimulateAsNow(
 		if len(recipe.WorkbenchFiles) > 0 {
 			reader := c.service.WorkbenchReader(chat)
 			for _, f := range recipe.WorkbenchFiles {
-				if data, err := reader.ReadFile(ctx, f.Path); err == nil {
-					content := string(data)
-					liveItems = append(liveItems, cognition.WorkbenchItem{
-						Path:       f.Path,
-						Content:    content,
-						TokenCount: cognition.EstimateTextTokens(content),
-					})
+				data, readErr := reader.ReadFile(ctx, f.Path)
+				if readErr != nil {
+					if !errors.Is(readErr, os.ErrNotExist) {
+						c.logWarn(ctx, "failed reading live workbench file during isolated recipe simulation", "path", f.Path, "error", readErr)
+					}
+					continue
 				}
+				content := string(data)
+				liveItems = append(liveItems, cognition.WorkbenchItem{
+					Path:       f.Path,
+					Content:    content,
+					TokenCount: cognition.EstimateTextTokens(content),
+				})
 			}
 		}
 
@@ -214,15 +255,15 @@ func (c *RecipeCompiler) SimulateAsNow(
 		return nowBundle, prov, nil
 	}
 
-	horizon, branch, graphID := c.resolveCurrentChatHorizonAndBranch(chat, recipe)
+	horizon, branch, graphID := c.resolveCurrentChatHorizonAndBranch(ctx, chat, recipe)
 	evalAddr := *chat
 	evalAddr.SubGraph.Name = branch
-	if !graphID.IsZero() {
-		evalAddr.SubGraph.GraphID = graphID
-	}
+	evalAddr.SubGraph.GraphID = graphID
 
 	if c.service.Dispatcher() != nil {
-		_ = c.service.SyncGraphContext(ctx, &evalAddr)
+		if syncErr := c.service.SyncGraphContext(ctx, &evalAddr); syncErr != nil {
+			c.logWarn(ctx, "failed syncing graph context during recipe simulation", "branch", branch, "error", syncErr)
+		}
 	}
 
 	catalystID := recipe.CatalystNodeID
@@ -230,12 +271,14 @@ func (c *RecipeCompiler) SimulateAsNow(
 	catalystTombstoned := false
 	if catalystID != uuid.Nil() && c.service.Graph() != nil {
 		nodes, err := c.service.Graph().GetNodes(ctx, &evalAddr, []string{catalystID.String()})
-		if err == nil && len(nodes) > 0 {
+		if err != nil {
+			c.logWarn(ctx, "failed fetching catalyst node during recipe simulation", "catalyst_id", catalystID, "error", err)
+		} else if len(nodes) > 0 {
 			startCursor = catalystID.String()
 			if evalAddr.SubGraph.GraphID.IsZero() && !nodes[0].GraphID.IsZero() {
 				evalAddr.SubGraph.GraphID = nodes[0].GraphID
 			}
-		} else if err == nil && len(nodes) == 0 {
+		} else {
 			catalystTombstoned = true
 			catalystID = uuid.Nil()
 		}
@@ -289,15 +332,20 @@ func (c *RecipeCompiler) SimulateAsNow(
 			if loadedPaths[wf.Path] {
 				continue
 			}
-			if data, readErr := reader.ReadFile(ctx, wf.Path); readErr == nil {
-				content := string(data)
-				nowBundle.Workbench = append(nowBundle.Workbench, cognition.WorkbenchItem{
-					Path:       wf.Path,
-					Content:    content,
-					TokenCount: cognition.EstimateTextTokens(content),
-				})
-				loadedPaths[wf.Path] = true
+			data, readErr := reader.ReadFile(ctx, wf.Path)
+			if readErr != nil {
+				if !errors.Is(readErr, os.ErrNotExist) {
+					c.logWarn(ctx, "failed reading workbench file during SimulateAsNow", "path", wf.Path, "error", readErr)
+				}
+				continue
 			}
+			content := string(data)
+			nowBundle.Workbench = append(nowBundle.Workbench, cognition.WorkbenchItem{
+				Path:       wf.Path,
+				Content:    content,
+				TokenCount: cognition.EstimateTextTokens(content),
+			})
+			loadedPaths[wf.Path] = true
 		}
 	}
 

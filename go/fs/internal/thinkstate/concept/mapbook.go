@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,11 +51,15 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 			return nil, fmt.Errorf("walking workspace for concept mapbook: %w", err)
 		}
 
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].Path < entries[j].Path
+		})
+
 		for _, entry := range entries {
 			if entry.IsDir || !strings.HasSuffix(entry.Name, ".md") {
 				continue
 			}
-			slashPath := entry.Path
+			slashPath := strings.TrimPrefix(entry.Path, "./")
 			if isIgnoredConceptPath(slashPath) {
 				continue
 			}
@@ -71,18 +76,19 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 				}
 			}
 
-			title := fm.Title
+			title := strings.TrimSpace(fm.Title)
 			if title == "" {
 				title = path.Base(slashPath)
 			}
 
 			fmt.Fprintf(&tocBuilder, "- %s (%s)\n", slashPath, title)
-			if fm.Overview != "" {
-				fmt.Fprintf(&tocBuilder, "  Overview: %s\n", fm.Overview)
+			if overview := strings.TrimSpace(fm.Overview); overview != "" {
+				fmt.Fprintf(&tocBuilder, "  Overview: %s\n", overview)
 			}
 
 			for _, tag := range fm.Tags {
-				if trimmed := strings.TrimSpace(tag); trimmed != "" {
+				trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tag), "#"))
+				if trimmed != "" && !slices.Contains(conceptIndex[trimmed], slashPath) {
 					conceptIndex[trimmed] = append(conceptIndex[trimmed], slashPath)
 				}
 			}
@@ -110,13 +116,30 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 	return layers, nil
 }
 
+// extractFrontmatter extracts YAML frontmatter strictly when line 1 is `---` and a closing `---`
+// line appears before any Markdown heading or blank-line-separated prose block.
 func (m *ConceptMapbook) extractFrontmatter(content string) string {
-	if !strings.HasPrefix(content, "---") {
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	norm = strings.TrimPrefix(norm, "\uFEFF")
+	if !strings.HasPrefix(norm, "---\n") {
 		return ""
 	}
-	parts := strings.SplitN(content, "---", 3)
-	if len(parts) >= 3 {
-		return strings.TrimSpace(parts[1])
+
+	rest := norm[4:]
+	lines := strings.Split(rest, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "---" || trimmed == "..." {
+			candidate := strings.TrimSpace(strings.Join(lines[:i], "\n"))
+			if candidate == "" || !strings.Contains(candidate, ":") {
+				return ""
+			}
+			return candidate
+		}
+		// A Markdown heading `# ...` before any closing `---` means the opening `---` was a horizontal rule, not YAML frontmatter.
+		if strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "## ") {
+			return ""
+		}
 	}
 	return ""
 }

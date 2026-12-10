@@ -10,6 +10,10 @@ const (
 	ChangeReplaced ChangeKind = "replaced"
 )
 
+// maxLCSMatrixCells caps the 2D LCS table at 1,000,000 int32 cells (~4 MiB) so diffing
+// multi-thousand-line generated files never causes O(M*N) memory spikes.
+const maxLCSMatrixCells = 1_000_000
+
 type ChangeBlock struct {
 	Kind     ChangeKind `json:"kind"`
 	OldStart int        `json:"oldStart"` // 1-based line in old content
@@ -97,7 +101,6 @@ func ComputeLineChanges(oldContent, newContent string) []ChangeBlock {
 
 	for idx := 0; idx < len(midOld); idx++ {
 		if matchedOld[idx] {
-			// Advance j to the matching line in midNew
 			matchJ := j
 			for matchJ < len(midNew) && (!matchedNew[matchJ] || midNew[matchJ] != midOld[idx]) {
 				matchJ++
@@ -121,20 +124,24 @@ func lcsMatchedIndices(a, b []string) ([]bool, []bool) {
 	if m == 0 || n == 0 {
 		return matchedA, matchedB
 	}
-
-	dp := make([][]int, m+1)
-	for i := range dp {
-		dp[i] = make([]int, n+1)
+	// Protect against quadratic memory allocation on huge files; flushGap emits one valid block covering midOld -> midNew.
+	if int64(m)*int64(n) > maxLCSMatrixCells {
+		return matchedA, matchedB
 	}
 
+	stride := n + 1
+	flat := make([]int32, (m+1)*stride)
+
 	for i := m - 1; i >= 0; i-- {
+		row := i * stride
+		nextRow := (i + 1) * stride
 		for j := n - 1; j >= 0; j-- {
 			if a[i] == b[j] {
-				dp[i][j] = 1 + dp[i+1][j+1]
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
+				flat[row+j] = 1 + flat[nextRow+j+1]
+			} else if flat[nextRow+j] >= flat[row+j+1] {
+				flat[row+j] = flat[nextRow+j]
 			} else {
-				dp[i][j] = dp[i][j+1]
+				flat[row+j] = flat[row+j+1]
 			}
 		}
 	}
@@ -146,7 +153,7 @@ func lcsMatchedIndices(a, b []string) ([]bool, []bool) {
 			matchedB[j] = true
 			i++
 			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
+		} else if flat[(i+1)*stride+j] >= flat[i*stride+j+1] {
 			i++
 		} else {
 			j++

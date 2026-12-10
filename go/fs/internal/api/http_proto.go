@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 )
@@ -11,7 +12,14 @@ func readRequestBody(r *http.Request) ([]byte, error) {
 	if r == nil || r.Body == nil {
 		return nil, nil
 	}
-	return io.ReadAll(io.LimitReader(r.Body, maxProtoRequestBytes))
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxProtoRequestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxProtoRequestBytes {
+		return nil, fmt.Errorf("request body exceeds %d bytes limit", maxProtoRequestBytes)
+	}
+	return data, nil
 }
 
 func writeProtoJSON(w http.ResponseWriter, statusCode int, payload []byte) {

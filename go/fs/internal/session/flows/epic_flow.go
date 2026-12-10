@@ -128,7 +128,14 @@ func NewEpicFlow(logger *slog.Logger, config EpicConfig) *EpicFlow {
 			}
 		}
 	} else if strings.TrimSpace(config.MilestonePrompt) != "" {
-		renderer, _ = NewMilestonePromptRenderer(config.MilestonePrompt)
+		r, err := NewMilestonePromptRenderer(config.MilestonePrompt)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("ignoring malformed optional milestone_prompt on non-guided EpicFlow", "error", err)
+			}
+		} else {
+			renderer = r
+		}
 	}
 
 	return &EpicFlow{
@@ -174,6 +181,12 @@ func (f *EpicFlow) MaxSteps() int {
 
 func (f *EpicFlow) ApplyDirective(state *FlowState, directive FlowDirective) {
 	applyEpicDirective(state, directive)
+	// Clear RecoveryDecision once a non-replan post-recovery directive has been scheduled
+	if state.RecoveryDecision != nil &&
+		!strings.HasPrefix(directive.StepID, "replan_recovery_") &&
+		directive.Action != ActionResolve {
+		state.RecoveryDecision = nil
+	}
 }
 
 func (f *EpicFlow) ReduceOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
@@ -286,6 +299,11 @@ func countCompletedPackages(plan *EpicGraphPlan) int {
 	return count
 }
 
+func (f *EpicFlow) usesWaveReview() bool {
+	return (f.config.Guided && f.config.EnableWaveReview) ||
+		(!f.config.Guided && strings.TrimSpace(f.config.WaveReviewPrompt) != "")
+}
+
 func (f *EpicFlow) Next(state FlowState) FlowDirective {
 	if f.initErr != nil {
 		return FlowDirective{
@@ -373,7 +391,24 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3a. 2-Step Wave Review (when enabled) or direct staging resolution
+	// 3a. When wave_reviewer is NOT active, evaluate any user-pinned WorkPackage.RequireGate BEFORE merging the wave!
+	if !f.usesWaveReview() && state.PendingGatePackageID != "" {
+		if wp, ok := plan.FindPackage(state.PendingGatePackageID); ok {
+			return FlowDirective{
+				StepID: "node_gate_" + wp.ID,
+				Action: ActionGate,
+				Plan:   plan.Clone(),
+				Gate: &GateSpec{
+					Kind:         GateKindApproval,
+					Prompt:       fmt.Sprintf("Checkpoint for work package `%s` (%s) passed verification. Approve before staging into the epic branch?", wp.ID, wp.Title),
+					CandidateRef: wp.CandidateID,
+					ParentNodeID: wp.LeafNodeID,
+				},
+			}
+		}
+	}
+
+	// 3b. 2-Step Wave Review (when enabled) or direct staging resolution
 	if len(state.PendingWaveReviewIDs) > 0 {
 		if f.config.Guided && f.config.EnableWaveReview {
 			nextPreview := plan.NextReadyBatch()
@@ -431,7 +466,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3b. Pre-merge human gate when wave_reviewer or WorkPackage.RequireGate requested sign-off
+	// 3c. Pre-merge human gate when wave_reviewer or WorkPackage.RequireGate requested sign-off
 	if state.PendingWaveGate {
 		label := "Wave"
 		if f.config.Guided {
@@ -452,7 +487,7 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 		}
 	}
 
-	// 3c. Stage assembled/approved wave branch before unlocking dependents
+	// 3d. Stage assembled/approved wave branch before unlocking dependents
 	if len(state.PendingWaveAcceptIDs) > 0 {
 		return FlowDirective{
 			StepID: fmt.Sprintf("resolve_wave_%d", state.WaveIndex),
@@ -463,23 +498,6 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 				Accept:       true,
 				Reason:       fmt.Sprintf("Merged verified epic wave %d", state.WaveIndex+1),
 			},
-		}
-	}
-
-	// 3d. Honor user-pinned node checkpoints when wave review wasn't active
-	if state.PendingGatePackageID != "" {
-		if wp, ok := plan.FindPackage(state.PendingGatePackageID); ok {
-			return FlowDirective{
-				StepID: "node_gate_" + wp.ID,
-				Action: ActionGate,
-				Plan:   plan.Clone(),
-				Gate: &GateSpec{
-					Kind:         GateKindApproval,
-					Prompt:       fmt.Sprintf("Checkpoint for work package `%s` (%s) passed verification. Approve to unlock downstream waves?", wp.ID, wp.Title),
-					CandidateRef: wp.CandidateID,
-					ParentNodeID: wp.LeafNodeID,
-				},
-			}
 		}
 	}
 
@@ -567,8 +585,8 @@ func (f *EpicFlow) Next(state FlowState) FlowDirective {
 			}
 
 		case RecoveryReplan:
-			replanRecoveryID := fmt.Sprintf("replan_recovery_%d", state.WaveIndex)
-			if state.LastStep != nil && state.LastStep.StepID == replanRecoveryID {
+			replanRecoveryID := fmt.Sprintf("replan_recovery_%d_%d", state.WaveIndex, len(state.StepHistory))
+			if state.LastStep != nil && strings.HasPrefix(state.LastStep.StepID, "replan_recovery_") {
 				revised, err := ParseEpicPlanJSON(state.LastStep.Text)
 				if err != nil {
 					return FlowDirective{

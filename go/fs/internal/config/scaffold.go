@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -23,6 +25,39 @@ type ConfigVersion struct {
 // DefaultConfigsFS returns the embedded default YAML filesystem rooted at defaults/.
 func DefaultConfigsFS() (fs.FS, error) {
 	return fs.Sub(defaultConfigs, "defaults")
+}
+
+func writeConfigFileAtomic(destPath string, data []byte) error {
+	dir := filepath.Dir(destPath)
+	tmpFile, err := os.CreateTemp(dir, ".cfg-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmpFile.Name()
+	if _, writeErr := tmpFile.Write(data); writeErr != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return writeErr
+	}
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		_ = os.Remove(tmpName)
+		return closeErr
+	}
+
+	maxRetries := 1
+	if runtime.GOOS == "windows" {
+		maxRetries = 10
+	}
+	var renameErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		renameErr = os.Rename(tmpName, destPath)
+		if renameErr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+	}
+	_ = os.Remove(tmpName)
+	return renameErr
 }
 
 // ScaffoldDefaults writes default configuration files to configurationsDirectory (such as
@@ -61,7 +96,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 
 		if _, statErr := os.Stat(targetPath); errors.Is(statErr, os.ErrNotExist) {
 			logger.Info("Scaffolding default configuration file", "file", filename, "dir", configurationsDirectory)
-			if writeErr := os.WriteFile(targetPath, embeddedContent, 0644); writeErr != nil {
+			if writeErr := writeConfigFileAtomic(targetPath, embeddedContent); writeErr != nil {
 				logger.Error("Failed to write default configuration", "file", filename, "error", writeErr)
 			}
 			continue
@@ -106,12 +141,12 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 			logger.Info("Upgrading configuration file", "file", filename, "old_version", diskVersion, "new_version", embedVersion)
 
 			backupPath := targetPath + ".bak"
-			if backupErr := os.WriteFile(backupPath, diskContent, 0644); backupErr != nil {
+			if backupErr := writeConfigFileAtomic(backupPath, diskContent); backupErr != nil {
 				logger.Error("Failed to write configuration backup; aborting upgrade", "file", filename, "error", backupErr)
 				continue
 			}
 
-			if writeErr := os.WriteFile(targetPath, embeddedContent, 0644); writeErr != nil {
+			if writeErr := writeConfigFileAtomic(targetPath, embeddedContent); writeErr != nil {
 				logger.Error("Failed to upgrade configuration", "file", filename, "error", writeErr)
 			}
 		}

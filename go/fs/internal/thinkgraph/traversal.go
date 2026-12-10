@@ -21,6 +21,13 @@ func NewTraversalEngine(graph GraphRepository) *TraversalEngine {
 // ResolveSubGraphID dynamically resolves a short flow or epic alias (e.g. "flow-1234", "epic-1234")
 // into its strictly mathematically indexed UUID location on the graph.
 func (t *TraversalEngine) ResolveSubGraphID(ctx context.Context, c *ChatAddress, alias string) (GraphID, error) {
+	if c == nil {
+		return GraphID{}, fmt.Errorf("chat address is nil")
+	}
+	if t == nil || t.graph == nil {
+		return GraphID{}, fmt.Errorf("graph repository is nil")
+	}
+
 	var targetGraphID GraphID
 
 	err := t.WalkTimelineReverse(ctx, c, func(n Node) bool {
@@ -160,6 +167,12 @@ func (t *TraversalEngine) GetTimelinePage(
 	cursor string,
 	limit int,
 ) ([]Node, string, bool, error) {
+	if c == nil {
+		return nil, "", false, fmt.Errorf("chat address is nil")
+	}
+	if t == nil || t.graph == nil {
+		return nil, "", false, fmt.Errorf("graph repository is nil")
+	}
 	if limit <= 0 {
 		return nil, "", false, nil
 	}
@@ -195,19 +208,41 @@ func (t *TraversalEngine) WalkTimelineReverse(
 	return t.WalkTimelineReverseFrom(ctx, c, "", fn)
 }
 
+func belongsToDifferentSubGraph(currentName string, currentGraphID GraphID, cursorGraphID GraphID) bool {
+	if cursorGraphID.IsZero() {
+		return false
+	}
+	if !currentGraphID.IsZero() {
+		return cursorGraphID != currentGraphID
+	}
+	// Even when caller omitted currentGraphID (Zero), an aside/flow/epic GraphID prefix cannot live on "main".
+	if !IsAsideSubGraph(currentName) && cursorGraphID.Prefix == PrefixAside {
+		return true
+	}
+	if !IsFlowSubGraph(currentName) && cursorGraphID.Prefix == PrefixFlow {
+		return true
+	}
+	if !IsEpicSubGraph(currentName) && cursorGraphID.Prefix == PrefixEpic {
+		return true
+	}
+	return false
+}
+
 // WalkTimelineReverseFrom walks the stitched branch timeline backward starting inclusively
 // at startCursor (or from the latest tail when startCursor is empty).
-//
-// If startCursor belongs to a different SubGraph than c (e.g. paginating backward from a node
-// inside a spliced Aside segment or above an EventBranchAnchor fork), WalkTimelineReverseFrom
-// walks the stitched DAG from c's tail and suppresses callback emission until startCursor is reached,
-// ensuring post-fork nodes on the parent branch (like mDeep above an EventBranchJoin) are never skipped.
 func (t *TraversalEngine) WalkTimelineReverseFrom(
 	ctx context.Context,
 	c *ChatAddress,
 	startCursor string,
 	fn func(Node) bool,
 ) error {
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if t == nil || t.graph == nil {
+		return fmt.Errorf("graph repository is nil")
+	}
+
 	currentName := c.Name
 	if currentName == "" {
 		currentName = MainSubGraphName
@@ -223,7 +258,7 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 			if getErr != nil {
 				return fmt.Errorf("resolving start cursor %s: %w", startCursor, getErr)
 			}
-			if len(cursorNodes) > 0 && !cursorNodes[0].GraphID.IsZero() && !currentGraphID.IsZero() && cursorNodes[0].GraphID != currentGraphID {
+			if len(cursorNodes) > 0 && belongsToDifferentSubGraph(currentName, currentGraphID, cursorNodes[0].GraphID) {
 				currentCursor = ""
 				reachedCursor := false
 				emitGate = func(n Node) bool {
@@ -304,7 +339,9 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 			return walkErr
 		}
 
-		if !continueWalk || parentBranch == "" {
+		// When forkPoint is uuid.Nil() (e.g. an Aside branched at root before any completed parent turn),
+		// do NOT hop onto parentBranch with an empty cursor (which would erroneously pull parentBranch's latest tail!).
+		if !continueWalk || parentBranch == "" || forkPoint == uuid.Nil() {
 			break
 		}
 
@@ -322,6 +359,13 @@ func (t *TraversalEngine) WalkTimelineReverseFrom(
 }
 
 func (t *TraversalEngine) GetFullTimeline(ctx context.Context, c *ChatAddress) ([]Node, error) {
+	if c == nil {
+		return nil, fmt.Errorf("chat address is nil")
+	}
+	if t == nil || t.graph == nil {
+		return nil, fmt.Errorf("graph repository is nil")
+	}
+
 	var allNodes []Node
 	err := t.WalkTimelineReverse(ctx, c, func(node Node) bool {
 		allNodes = append(allNodes, node)

@@ -18,7 +18,7 @@ import (
 )
 
 func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	executor, wsService, client := setupExecutorTest(t, "intake", "test-virtual-wiki")
@@ -30,12 +30,6 @@ func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
-
-	// Model echoes a stray wiki:// link; TurnExecutor must rewrite it to https://en.wikipedia.org/...
-	// and record both VIRTUAL_WORKBENCH_OK and FETCH_FAILED in url_sources metadata.
-	client.responses = []llm.StreamChunk{{
-		Text: "See [Hymn No. 6](wiki://en/Hurrian_songs.md#Hurrian_Hymn_No._6) for the Ugarit tablet.",
-	}}
 
 	failedStub := workbench.FormatFailedVirtualStub(
 		"wiki://en/Missing_Page.md",
@@ -57,20 +51,38 @@ func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus
 		},
 	}
 
-	respID := uuid.NewV7()
-	ui := &teTestUI{}
-	_, err := executor.Execute(ctx, address, respID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-neon"}, true, &teTestThinkSpace{}, bundle, tools.NewRegistry(), ui, ui, nil)
-	if err != nil {
-		t.Fatalf("Execute failed: %v", err)
+	// Run multiple iterations to defeat randomized Go map iteration ordering and ensure `.md` never leaks onto rewritten URLs.
+	var lastRespID uuid.UUID
+	for i := 0; i < 25; i++ {
+		client.callIndex = 0
+		client.responses = []llm.StreamChunk{{
+			Text: "See [Hymn No. 6](wiki://en/Hurrian_songs.md#Hurrian_Hymn_No._6) and [Overview](wiki://en/Hurrian_songs) for the Ugarit tablet.",
+		}}
+
+		respID := uuid.NewV7()
+		lastRespID = respID
+		ui := &teTestUI{}
+		_, err := executor.Execute(ctx, address, respID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-neon"}, true, &teTestThinkSpace{}, bundle, tools.NewRegistry(), ui, ui, nil)
+		if err != nil {
+			t.Fatalf("Execute iteration %d failed: %v", i, err)
+		}
+
+		nodes, err := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+		if err != nil || len(nodes) != 1 {
+			t.Fatalf("GetNodes failed on iteration %d: %v", i, err)
+		}
+		gotText := nodes[0].Content
+		if strings.Contains(gotText, "wiki://") || strings.Contains(gotText, "Hurrian_songs.md") {
+			t.Fatalf("iteration %d leaked wiki:// or trailing .md extension after URI rewrite: %q", i, gotText)
+		}
+		if !strings.Contains(gotText, "https://en.wikipedia.org/wiki/Hurrian_songs#Hurrian_Hymn_No._6") {
+			t.Fatalf("iteration %d missing canonical fragment link: %q", i, gotText)
+		}
 	}
 
-	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{lastRespID.String()})
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("GetNodes failed: %v", err)
-	}
-
-	if strings.Contains(nodes[0].Content, "wiki://") || !strings.Contains(nodes[0].Content, "https://en.wikipedia.org/wiki/Hurrian_songs#Hurrian_Hymn_No._6") {
-		t.Errorf("expected wiki:// rewritten to canonical Wikipedia URL, got: %q", nodes[0].Content)
 	}
 
 	var savedSources []llm.URLSourceStatus
@@ -91,7 +103,7 @@ func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus
 	if err := json.Unmarshal([]byte(nodes[0].Metadata["citations"]), &savedCitations); err != nil {
 		t.Fatalf("unmarshal citations failed: %v", err)
 	}
-	if len(savedCitations) != 1 || savedCitations[0].URL != "https://en.wikipedia.org/wiki/Hurrian_songs#Hurrian_Hymn_No._6" {
+	if len(savedCitations) != 2 || savedCitations[0].URL != "https://en.wikipedia.org/wiki/Hurrian_songs#Hurrian_Hymn_No._6" {
 		t.Errorf("unexpected persisted citations: %+v", savedCitations)
 	}
 }

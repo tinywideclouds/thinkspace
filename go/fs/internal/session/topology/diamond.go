@@ -197,7 +197,10 @@ func (d *DiamondObserver) StartFlow(
 		d.mu.Unlock()
 		return nil
 	}
-	d.started = true
+	effectiveStreamer := d.streamer
+	if streamer != nil {
+		effectiveStreamer = streamer
+	}
 	d.mu.Unlock()
 
 	ev := thinkgraph.NewEvent(flows.EventFlowLifecycle, flowContext.FlowSummary)
@@ -215,7 +218,14 @@ func (d *DiamondObserver) StartFlow(
 	}
 	ev.Data = dataBytes
 
-	return d.broadcaster.AppendAndStream(ctx, d.parentAddress, ev, d.defaultStreamer(streamer))
+	if err := d.broadcaster.AppendAndStream(ctx, d.parentAddress, ev, effectiveStreamer); err != nil {
+		return err
+	}
+
+	d.mu.Lock()
+	d.started = true
+	d.mu.Unlock()
+	return nil
 }
 
 // RecordTask appends an agent EventPrompt node onto the flow/epic SubGraph linked to its causal parent(s).
@@ -372,8 +382,9 @@ func (d *DiamondObserver) PromptManualReview(
 func firstSummaryLine(raw string) string {
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			if len(trimmed) > 140 {
-				return trimmed[:140] + "..."
+			runes := []rune(trimmed)
+			if len(runes) > 140 {
+				return string(runes[:140]) + "..."
 			}
 			return trimmed
 		}

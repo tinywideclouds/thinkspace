@@ -3,8 +3,10 @@ package turn
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"text/template"
 	"time"
@@ -42,6 +44,7 @@ type SubAgentRunRequest struct {
 	MaxAttempts          int
 	DeferResolutionEvent bool
 	PrebuiltSandbox      workbench.CandidateSandbox
+	KeepPrebuiltSandbox  bool
 	PrebuiltBundle       *cognition.ThinkBundle
 	SkipContextReview    bool
 	WorkerReviewPolicy   gate.ContextReviewPolicy
@@ -139,14 +142,46 @@ func (r *SubAgentRunner) captureCandidateFiles(ctx context.Context, sandbox work
 	files := make(map[string]string, len(paths))
 	for _, p := range paths {
 		data, err := sandbox.ReadFile(ctx, p)
-		if err == nil {
-			files[p] = string(data)
+		if err != nil {
+			if r.logger != nil && !errors.Is(err, os.ErrNotExist) {
+				r.logger.WarnContext(ctx, "failed reading candidate file from sandbox snapshot", "path", p, "error", err)
+			}
+			continue
 		}
+		files[p] = string(data)
 	}
 	if len(files) == 0 {
 		return nil
 	}
 	return files
+}
+
+func refreshWorkbenchFromSandbox(ctx context.Context, sandbox workbench.FileReader, current []cognition.WorkbenchItem) []cognition.WorkbenchItem {
+	if sandbox == nil || len(current) == 0 {
+		return current
+	}
+	refreshed := make([]cognition.WorkbenchItem, 0, len(current))
+	for _, item := range current {
+		if workbench.IsSchemeURI(item.Path) {
+			refreshed = append(refreshed, item)
+			continue
+		}
+		data, err := sandbox.ReadFile(ctx, item.Path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			refreshed = append(refreshed, item)
+			continue
+		}
+		content := string(data)
+		refreshed = append(refreshed, cognition.WorkbenchItem{
+			Path:       item.Path,
+			Content:    content,
+			TokenCount: cognition.EstimateTextTokens(content),
+		})
+	}
+	return refreshed
 }
 
 func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAgentResult {
@@ -185,6 +220,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	candidateID := fmt.Sprintf("%s-%s-%s", req.ChatSession.ChatID, req.FlowContext.FlowID, req.Task.AgentID)
 
 	sandbox := req.PrebuiltSandbox
+	shouldTearDown := !(req.PrebuiltSandbox != nil && req.KeepPrebuiltSandbox)
 	if sandbox == nil {
 		var err error
 		sandbox, err = r.service.SpawnSandboxOnBranch(ctx, req.ChatSession.ChatID, effectiveBase, candidateID)
@@ -193,11 +229,18 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		}
 	}
 	defer func() {
-		if sandbox == nil {
+		if !shouldTearDown || sandbox == nil {
 			return
 		}
-		if tdErr := sandbox.TearDown(ctx); tdErr != nil && r.logger != nil {
-			r.logger.WarnContext(ctx, "failed to teardown sandbox", "error", tdErr)
+		// Use a detached background context for teardown if the parent turn context was cancelled.
+		tdCtx := ctx
+		if tdCtx == nil || tdCtx.Err() != nil {
+			var cancel context.CancelFunc
+			tdCtx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+		}
+		if tdErr := sandbox.TearDown(tdCtx); tdErr != nil && r.logger != nil {
+			r.logger.WarnContext(tdCtx, "failed to teardown sandbox", "candidate", candidateID, "error", tdErr)
 		}
 	}()
 
@@ -296,7 +339,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	var fileRefs []workbench.FileChangeRef
 	var files map[string]string
 	if patchApplied {
-		if sandbox != nil {
+		if sandbox != nil && !req.KeepPrebuiltSandbox {
 			if err := sandbox.DeliverForReview(ctx); err != nil {
 				return SubAgentResult{CandidateID: candidateID, Err: err}
 			}
@@ -415,34 +458,45 @@ func (r *SubAgentRunner) attemptLoop(
 	workerBundle.Trajectory.Catalyst.ID = taskEventID
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if attempt > 1 && req.Task.RetryPrompt != "" {
-			tmpl, err := template.New("retry").Parse(req.Task.RetryPrompt)
-			if err != nil {
-				if r.logger != nil {
-					r.logger.WarnContext(ctx, "failed to parse retry template", "error", err)
-				}
-			} else {
-				var buf bytes.Buffer
-				if execErr := tmpl.Execute(&buf, map[string]string{
-					"ErrorTrace":     finalTrace,
-					"BaseAgentRules": req.FlowContext.BaseAgentRules,
-				}); execErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return anyPatchApplied, false, "", "", uuid.Nil(), ctxErr
+		}
+
+		if attempt > 1 {
+			if anyPatchApplied {
+				// Keep Workbench snapshots synchronized with Attempt 1's on-disk edits so SEARCH/REPLACE
+				// or replace_function repairs match the actual files currently in the sandbox!
+				workerBundle.Workbench = refreshWorkbenchFromSandbox(ctx, sandbox, workerBundle.Workbench)
+			}
+			if req.Task.RetryPrompt != "" {
+				tmpl, err := template.New("retry").Parse(req.Task.RetryPrompt)
+				if err != nil {
 					if r.logger != nil {
-						r.logger.WarnContext(ctx, "failed to execute retry template", "error", execErr)
+						r.logger.WarnContext(ctx, "failed to parse retry template", "error", err)
 					}
 				} else {
-					workerBundle.Trajectory.Catalyst.Content = buf.String()
+					var buf bytes.Buffer
+					if execErr := tmpl.Execute(&buf, map[string]string{
+						"ErrorTrace":     finalTrace,
+						"BaseAgentRules": req.FlowContext.BaseAgentRules,
+					}); execErr != nil {
+						if r.logger != nil {
+							r.logger.WarnContext(ctx, "failed to execute retry template", "error", execErr)
+						}
+					} else {
+						workerBundle.Trajectory.Catalyst.Content = buf.String()
 
-					retryParent := taskEventID
-					if genNodeID != uuid.Nil() {
-						retryParent = genNodeID
+						retryParent := taskEventID
+						if genNodeID != uuid.Nil() {
+							retryParent = genNodeID
+						}
+						retryID, appendErr := diamond.RecordRetryPrompt(ctx, req.Task.AgentID, retryParent, buf.String(), req.Sink)
+						if appendErr != nil {
+							return false, false, "", "", uuid.Nil(), appendErr
+						}
+						taskEventID = retryID
+						workerBundle.Trajectory.Catalyst.ID = retryID
 					}
-					retryID, appendErr := diamond.RecordRetryPrompt(ctx, req.Task.AgentID, retryParent, buf.String(), req.Sink)
-					if appendErr != nil {
-						return false, false, "", "", uuid.Nil(), appendErr
-					}
-					taskEventID = retryID
-					workerBundle.Trajectory.Catalyst.ID = retryID
 				}
 			}
 		}
@@ -471,7 +525,13 @@ func (r *SubAgentRunner) attemptLoop(
 
 		_, err := r.turnExecutor.Execute(attemptCtx, req.FlowAddress, taskResponseID, taskEventID, workerSpec, false, req.Space, workerBundle, tools.NewRegistry(), mux, req.Gatekeeper, req.Emitter)
 		if err != nil {
-			return anyPatchApplied, false, fmt.Errorf("Execution Error: %v", err).Error(), "", uuid.Nil(), nil
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				if ctx.Err() != nil {
+					return anyPatchApplied, false, "", "", uuid.Nil(), ctx.Err()
+				}
+				return anyPatchApplied, false, "", "", uuid.Nil(), err
+			}
+			return anyPatchApplied, false, fmt.Sprintf("Execution Error: %v", err), "", uuid.Nil(), nil
 		}
 
 		lastPayload = mux.Text()
@@ -591,6 +651,12 @@ func (r *SubAgentRunner) attemptLoop(
 			err = req.Space.Verifier().Verify(ctx, sandbox)
 			if err == nil {
 				return true, true, "", lastPayload, genNodeID, nil
+			}
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				if ctx.Err() != nil {
+					return anyPatchApplied, false, "", "", uuid.Nil(), ctx.Err()
+				}
+				return anyPatchApplied, false, "", "", uuid.Nil(), err
 			}
 			finalTrace = err.Error()
 

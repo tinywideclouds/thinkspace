@@ -48,17 +48,79 @@ type AsideRejoinResult struct {
 	Digests      []thinkgraph.DigestMeta
 }
 
-type asideReadOnlyGatekeeper struct{}
-
-func (asideReadOnlyGatekeeper) ConfirmTransition(string, string) bool { return false }
-func (asideReadOnlyGatekeeper) ReviewContext(gate.TurnContext) gate.ContextApprovalDecision {
-	return gate.ContextApprovalDecision{Approved: true}
+type primaryTurnActivityChecker interface {
+	IsTurnActive() bool
 }
-func (asideReadOnlyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
+
+// asideGatekeeperWrapper keeps Aside turns strictly read-only with respect to workspace transitions
+// and candidate merges, while delegating ReviewContext (and ModelFallbackGatekeeper) to the underlying
+// PolicyGatekeeper whenever the primary main turn is idle (avoiding approveChan collisions when main is busy).
+type asideGatekeeperWrapper struct {
+	delegate    gate.Gatekeeper
+	rawDelegate gate.Gatekeeper
+}
+
+func newAsideGatekeeper(wrapped, raw gate.Gatekeeper) gate.Gatekeeper {
+	return asideGatekeeperWrapper{
+		delegate:    wrapped,
+		rawDelegate: raw,
+	}
+}
+
+func (g asideGatekeeperWrapper) ConfirmTransition(string, string) bool { return false }
+
+func (g asideGatekeeperWrapper) ChooseNextStep() (flows.FlowStrategy, bool) {
 	return flows.StrategySkip, false
 }
-func (asideReadOnlyGatekeeper) ReviewCandidateRoster(string, []gate.CandidateReviewOption) gate.CandidateReviewSelection {
+
+func (g asideGatekeeperWrapper) ReviewCandidateRoster(string, []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	return gate.CandidateReviewSelection{Accepted: false}
+}
+
+func (g asideGatekeeperWrapper) ReviewContext(tc gate.TurnContext) gate.ContextApprovalDecision {
+	if g.delegate == nil {
+		return gate.ContextApprovalDecision{Approved: true}
+	}
+	if checker, ok := g.rawDelegate.(primaryTurnActivityChecker); ok && checker.IsTurnActive() {
+		return gate.ContextApprovalDecision{Approved: true}
+	}
+	return g.delegate.ReviewContext(tc)
+}
+
+func (g asideGatekeeperWrapper) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	if checker, ok := g.rawDelegate.(primaryTurnActivityChecker); ok && checker.IsTurnActive() {
+		if strings.TrimSpace(req.FallbackModel) != "" {
+			return gate.ModelFallbackDecision{Action: gate.ModelFallbackUseFallback}
+		}
+		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+	}
+	if fb, ok := g.delegate.(gate.ModelFallbackGatekeeper); ok {
+		return fb.ResolveModelFallback(req)
+	}
+	if fb, ok := g.rawDelegate.(gate.ModelFallbackGatekeeper); ok {
+		return fb.ResolveModelFallback(req)
+	}
+	return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+}
+
+func isCompletedTurnBoundaryNode(n thinkgraph.Node) bool {
+	if n.Tombstoned {
+		return false
+	}
+	switch n.Type {
+	case thinkgraph.EventModel, thinkspace.EventCandidateResolution, thinkgraph.EventBranchJoin:
+		return true
+	case flows.EventFlowLifecycle:
+		if len(n.MaterializedState) > 0 {
+			var st flows.FlowExecutionState
+			if json.Unmarshal(n.MaterializedState, &st) == nil {
+				return st.Status == flows.FlowStatusCompleted || st.Status == flows.FlowStatusFailed
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 type ChatSession struct {
@@ -171,7 +233,10 @@ func NewChatSession(
 		workspaceService.WorkspaceFS,
 	)
 	assembler.SetRepoMountsResolver(func(projectID string) []workbench.RepoMount {
-		repos, _ := workspaceManager.ListRepos(projectID)
+		repos, listErr := workspaceManager.ListRepos(projectID)
+		if listErr != nil && logger != nil && !errors.Is(listErr, os.ErrNotExist) {
+			logger.Warn("failed listing mounted repos for bundle assembly", "space_id", projectID, "error", listErr)
+		}
 		return repos
 	})
 	assembler.SetVirtualRegistry(workspaceManager.VirtualRegistry())
@@ -205,9 +270,27 @@ func (s *ChatSession) RepoMounts() []workbench.RepoMount {
 	}
 	repos, err := s.workspaceManager.ListRepos(s.SpaceID)
 	if err != nil {
+		if s.logger != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger.Warn("failed listing repos on session", "space_id", s.SpaceID, "error", err)
+		}
 		return nil
 	}
 	return repos
+}
+
+// ChallengeRetention resolves any space-scoped adversarial test retention override via the live ServiceManager.
+func (s *ChatSession) ChallengeRetention() thinkstate.ChallengeRetention {
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		return ""
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger.Warn("failed loading space settings for ChallengeRetention", "space_id", s.SpaceID, "error", err)
+		}
+		return ""
+	}
+	return thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(settings.ChallengeRetention))
 }
 
 func (s *ChatSession) Mu() *sync.RWMutex {
@@ -409,13 +492,19 @@ func (s *ChatSession) RecoverOrphanedFlow(
 	return s.orphanRecoverer.Recover(ctx, s.GetActiveAddress(), orphan, sink, gatekeeper)
 }
 
-// StartAsideBranch allocates a new isolated aside-<uuid> subgraph anchored at forkPoint on
-// the active primary branch (without mutating Meta.ActiveBranch). When explicitForkPoint is
-// uuid.Nil(), it automatically anchors at the latest EventPrompt (or tail node) on parentBranch.
+// StartAsideBranch allocates a new isolated aside-<uuid> subgraph anchored on the active primary branch
+// without mutating Meta.ActiveBranch.
+//
+// Invariant: An Aside MUST NEVER mix with unanswered or in-flight parent prompts.
+//   - When explicitForkPoint is provided, if it points to an EventPrompt that already has a completed
+//     response on parentBranch, StartAsideBranch advances to that turn's completed tail node; if it points
+//     to an unanswered prompt, it walks back to the preceding completed turn boundary.
+//   - When explicitForkPoint is uuid.Nil(), StartAsideBranch anchors at the latest completed turn boundary
+//     (e.g. latest EventModel) on parentBranch—or uuid.Nil() if parentBranch only has an in-flight first turn.
 func (s *ChatSession) StartAsideBranch(
 	ctx context.Context,
 	explicitForkPoint uuid.UUID,
-	sink gate.EventSink,
+	_ gate.EventSink,
 ) (*thinkgraph.ChatAddress, uuid.UUID, error) {
 	if s == nil || s.workspaceManager == nil || s.workspaceService == nil {
 		return nil, uuid.Nil(), fmt.Errorf("chat session dependencies are not initialized")
@@ -434,32 +523,60 @@ func (s *ChatSession) StartAsideBranch(
 		return nil, uuid.Nil(), fmt.Errorf("resolving parent branch %q for aside: %w", parentBranch, err)
 	}
 
+	if syncErr := s.workspaceService.SyncGraphContext(ctx, parentAddr); syncErr != nil && s.logger != nil {
+		s.logger.WarnContext(ctx, "failed syncing parent branch before starting aside", "branch", parentBranch, "error", syncErr)
+	}
+
 	engine := thinkgraph.NewTraversalEngine(graphRepo)
 	forkPoint := explicitForkPoint
-	if forkPoint != uuid.Nil() {
-		foundOnParent := false
-		walkErr := engine.WalkTimelineReverse(ctx, parentAddr, func(n thinkgraph.Node) bool {
-			if n.ID == forkPoint {
-				foundOnParent = true
-				return false
-			}
-			return true
-		})
-		if walkErr != nil {
-			return nil, uuid.Nil(), fmt.Errorf("verifying fork point %s on %s: %w", forkPoint, parentBranch, walkErr)
+
+	if explicitForkPoint != uuid.Nil() {
+		parentTimeline, tlErr := engine.GetFullTimeline(ctx, parentAddr)
+		if tlErr != nil {
+			return nil, uuid.Nil(), fmt.Errorf("verifying fork point %s on %s: %w", explicitForkPoint, parentBranch, tlErr)
 		}
-		if !foundOnParent {
-			return nil, uuid.Nil(), fmt.Errorf("fork point %s not found on parent timeline %q", forkPoint, parentBranch)
+		targetIdx := -1
+		for i, n := range parentTimeline {
+			if n.ID == explicitForkPoint {
+				targetIdx = i
+				break
+			}
+		}
+		if targetIdx < 0 {
+			return nil, uuid.Nil(), fmt.Errorf("fork point %s not found on parent timeline %q", explicitForkPoint, parentBranch)
+		}
+
+		if parentTimeline[targetIdx].Type == thinkgraph.EventPrompt {
+			var turnCompletionID uuid.UUID
+			for j := targetIdx + 1; j < len(parentTimeline); j++ {
+				if parentTimeline[j].Type == thinkgraph.EventPrompt {
+					break
+				}
+				if isCompletedTurnBoundaryNode(parentTimeline[j]) {
+					turnCompletionID = parentTimeline[j].ID
+				}
+			}
+			if turnCompletionID != uuid.Nil() {
+				forkPoint = turnCompletionID
+			} else {
+				forkPoint = uuid.Nil()
+				for j := targetIdx - 1; j >= 0; j-- {
+					if isCompletedTurnBoundaryNode(parentTimeline[j]) {
+						forkPoint = parentTimeline[j].ID
+						break
+					}
+				}
+			}
 		}
 	} else {
-		var latestTail uuid.UUID
-		var latestPrompt uuid.UUID
+		hasAnyNodes := false
+		var latestCompleted uuid.UUID
 		walkErr := engine.WalkTimelineReverse(ctx, parentAddr, func(n thinkgraph.Node) bool {
-			if latestTail == uuid.Nil() {
-				latestTail = n.ID
+			if !n.Tombstoned {
+				hasAnyNodes = true
 			}
-			if n.Type == thinkgraph.EventPrompt {
-				latestPrompt = n.ID
+			if isCompletedTurnBoundaryNode(n) {
+				latestCompleted = n.ID
 				return false
 			}
 			return true
@@ -467,15 +584,10 @@ func (s *ChatSession) StartAsideBranch(
 		if walkErr != nil {
 			return nil, uuid.Nil(), fmt.Errorf("resolving fork point on %s: %w", parentBranch, walkErr)
 		}
-		if latestPrompt != uuid.Nil() {
-			forkPoint = latestPrompt
-		} else {
-			forkPoint = latestTail
+		if !hasAnyNodes {
+			return nil, uuid.Nil(), fmt.Errorf("cannot start aside branch on empty parent timeline %q", parentBranch)
 		}
-	}
-
-	if forkPoint == uuid.Nil() {
-		return nil, uuid.Nil(), fmt.Errorf("cannot start aside branch on empty parent timeline %q", parentBranch)
+		forkPoint = latestCompleted
 	}
 
 	asideName := thinkgraph.AsideSubGraphName(uuid.NewV7())
@@ -488,23 +600,28 @@ func (s *ChatSession) StartAsideBranch(
 		return nil, uuid.Nil(), fmt.Errorf("appending aside branch anchor: %w", err)
 	}
 
-	if sink != nil {
-		if timeline, tlErr := graphRepo.GetSubGraphTimeline(ctx, asideAddr, asideAddr.GraphID); tlErr == nil && len(timeline) > 0 {
-			sink.StreamGraphEvent(asideAddr, timeline[0])
-		}
+	if s.logger != nil {
+		s.logger.InfoContext(ctx, "Started aside branch",
+			"space_id", s.SpaceID,
+			"chat_id", s.ChatID,
+			"aside_branch", asideName,
+			"parent_branch", parentBranch,
+			"fork_point", forkPoint,
+		)
 	}
 
 	return asideAddr, forkPoint, nil
 }
 
 // RunAsideTurn executes a strictly read-only, fast conversational turn on an existing asideBranch
-// without mutating Meta.ActiveBranch, Meta.DigestionHorizon, or primary gate state.
+// without mutating Meta.ActiveBranch, Meta.DigestionHorizon, or workspace files.
 func (s *ChatSession) RunAsideTurn(
 	ctx context.Context,
 	asideBranch string,
 	promptText string,
 	opts TurnOptions,
 	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) error {
 	trimmed := strings.TrimSpace(asideBranch)
@@ -517,7 +634,7 @@ func (s *ChatSession) RunAsideTurn(
 		return fmt.Errorf("aside branch %q does not exist", trimmed)
 	}
 	opts.FlowOverride = ""
-	return s.RunBranchTurnWithOptions(ctx, trimmed, promptText, opts, sink, asideReadOnlyGatekeeper{}, emitter)
+	return s.RunBranchTurnWithOptions(ctx, trimmed, promptText, opts, sink, gatekeeper, emitter)
 }
 
 func normalizeRejoinMode(mode thinkgraph.BranchJoinMode) (thinkgraph.BranchJoinMode, error) {
@@ -558,8 +675,9 @@ func fallbackSynthesizeDigest(
 			}
 		}
 		snippet := strings.TrimSpace(ev.Content)
-		if len([]rune(snippet)) > 240 {
-			snippet = string([]rune(snippet)[:240]) + "…"
+		runes := []rune(snippet)
+		if len(runes) > 240 {
+			snippet = string(runes[:240]) + "..."
 		}
 		if snippet != "" {
 			fmt.Fprintf(&sb, "- [%s]: %s\n", ev.Type, snippet)
@@ -577,10 +695,7 @@ func fallbackSynthesizeDigest(
 	return []thinkgraph.DigestMeta{meta}, nil
 }
 
-// RejoinAsideBranch closes the diamond between asideBranch and its parent branch according to mode:
-// - BranchJoinAsideDigest: distills the Aside turns into a Digest on parentBranch, keeping parentBranch turns verbatim.
-// - BranchJoinMainDigest: distills parentBranch's post-fork output into a Digest, marks those parent nodes context_compacted="true", and splices the Aside turns onto parentBranch.
-// - BranchJoinSplice: appends EventBranchJoin so both parentBranch and Aside turns remain verbatim in timeline & WorkingMemory.
+// RejoinAsideBranch closes the diamond between asideBranch and its parent branch according to mode.
 func (s *ChatSession) RejoinAsideBranch(
 	ctx context.Context,
 	asideBranch string,
@@ -722,7 +837,7 @@ func (s *ChatSession) RejoinAsideBranch(
 	case thinkgraph.BranchJoinMainDigest:
 		var mainTargets []thinkgraph.Event
 		for _, n := range postForkParentNodes {
-			if n.Type == thinkgraph.EventModel || n.Type == thinkgraph.EventFlowLifecycle || n.Type == thinkgraph.EventCandidateResolution {
+			if n.Type == thinkgraph.EventModel || n.Type == flows.EventFlowLifecycle || n.Type == thinkspace.EventCandidateResolution {
 				mainTargets = append(mainTargets, n.Event)
 				compactedIDs = append(compactedIDs, n.ID)
 			}
@@ -989,11 +1104,10 @@ func (s *ChatSession) executeTurnOnCatalyst(
 	}
 
 	isAside := address != nil && thinkgraph.IsAsideSubGraph(address.SubGraph.Name)
-	effectiveGatekeeper := gatekeeper
+	wrappedGatekeeper := s.WrapPolicyGatekeeper(gatekeeper)
+	effectiveGatekeeper := wrappedGatekeeper
 	if isAside {
-		effectiveGatekeeper = asideReadOnlyGatekeeper{}
-	} else {
-		effectiveGatekeeper = s.WrapPolicyGatekeeper(gatekeeper)
+		effectiveGatekeeper = newAsideGatekeeper(wrappedGatekeeper, gatekeeper)
 	}
 	turnID := uuid.NewV7()
 

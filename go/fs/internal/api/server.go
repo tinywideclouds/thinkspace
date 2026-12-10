@@ -55,6 +55,13 @@ func selectDigestsForHistorySync(all []thinkgraph.DigestMeta, digestLimit int) [
 	return out
 }
 
+func isValidWSChatCoordinate(spaceID, chatID string) bool {
+	return isValidPathSegment(spaceID) &&
+		isValidPathSegment(chatID) &&
+		chatID != thinkspace.ConfigsLocation &&
+		!strings.HasPrefix(chatID, ".")
+}
+
 type Server struct {
 	ctx         context.Context
 	logger      *slog.Logger
@@ -133,7 +140,7 @@ func (server *Server) launchAsideTurn(
 
 	go func(aCtx context.Context, b *ChatBroker) {
 		defer b.FinishAsideTurn(asideBranch)
-		if err := server.turnManager.RunAsideTurn(aCtx, spaceID, chatID, asideBranch, text, opts, b, emitter); err != nil {
+		if err := server.turnManager.RunAsideTurn(aCtx, spaceID, chatID, asideBranch, text, opts, b, b, emitter); err != nil {
 			if errors.Is(err, context.Canceled) {
 				server.logger.Info("Aside turn cancelled by user",
 					"space_id", spaceID,
@@ -215,8 +222,8 @@ func (server *Server) handleGetPreview(w http.ResponseWriter, r *http.Request) {
 	previewID := r.PathValue("preview_id")
 	spaceID := r.URL.Query().Get("space")
 
-	if spaceID == "" || chatID == "" || previewID == "" {
-		http.Error(w, "Missing required parameters", http.StatusBadRequest)
+	if !isValidWSChatCoordinate(spaceID, chatID) || previewID == "" {
+		http.Error(w, "Missing or invalid required parameters", http.StatusBadRequest)
 		return
 	}
 
@@ -250,6 +257,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		server.logger.Error("WebSocket upgrade failed", "error", err)
 		return
 	}
+	// Raise inbound WebSocket message limit from default 32 KiB to 4 MiB so large prompts,
+	// pasted stack traces, and tuned Epic blueprints never drop the connection.
+	connection.SetReadLimit(maxProtoRequestBytes)
 	defer connection.Close(websocket.StatusInternalError, "closing connection")
 
 	connCtx, cancel := context.WithCancel(r.Context())
@@ -324,8 +334,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			payload := inbound.SubmitPrompt
 			if payload == nil ||
 				(payload.Text == "" && payload.AdditionalContext == "" && payload.EffectiveTargetFlow() == "" && len(payload.ContextSources) == 0) ||
-				payload.SpaceID == "" ||
-				payload.ChatID == "" {
+				!isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) {
 				continue
 			}
 
@@ -397,7 +406,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "retry_turn":
 			payload := inbound.RetryTurn
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.TargetEventID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || payload.TargetEventID == "" {
 				continue
 			}
 			catalystID, parseErr := uuid.Parse(payload.TargetEventID)
@@ -454,7 +463,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "cancel_turn":
 			var targetBroker *ChatBroker
-			if inbound.CancelTurn != nil && inbound.CancelTurn.SpaceID != "" && inbound.CancelTurn.ChatID != "" {
+			if inbound.CancelTurn != nil && isValidWSChatCoordinate(inbound.CancelTurn.SpaceID, inbound.CancelTurn.ChatID) {
 				targetBroker = server.getOrCreateBroker(inbound.CancelTurn.SpaceID, inbound.CancelTurn.ChatID)
 			} else {
 				targetBroker = activeBroker
@@ -465,7 +474,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "start_aside":
 			payload := inbound.StartAside
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) {
 				continue
 			}
 
@@ -504,9 +513,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "submit_aside_prompt":
 			payload := inbound.SubmitAsidePrompt
 			if payload == nil ||
-				payload.SpaceID == "" ||
-				payload.ChatID == "" ||
-				payload.AsideBranch == "" ||
+				!isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) ||
+				!isValidPathSegment(payload.AsideBranch) ||
 				(strings.TrimSpace(payload.Text) == "" && strings.TrimSpace(payload.AdditionalContext) == "" && len(payload.ContextSources) == 0) {
 				continue
 			}
@@ -519,7 +527,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "rejoin_aside":
 			payload := inbound.RejoinAside
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.AsideBranch == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || !isValidPathSegment(payload.AsideBranch) {
 				continue
 			}
 
@@ -581,7 +589,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var asideBranch string
 			if inbound.CancelAsideTurn != nil {
 				asideBranch = inbound.CancelAsideTurn.AsideBranch
-				if inbound.CancelAsideTurn.SpaceID != "" && inbound.CancelAsideTurn.ChatID != "" {
+				if isValidWSChatCoordinate(inbound.CancelAsideTurn.SpaceID, inbound.CancelAsideTurn.ChatID) {
 					targetBroker = server.getOrCreateBroker(inbound.CancelAsideTurn.SpaceID, inbound.CancelAsideTurn.ChatID)
 				} else {
 					targetBroker = activeBroker
@@ -595,7 +603,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "load_history":
 			payload := inbound.LoadHistory
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) {
 				continue
 			}
 
@@ -673,7 +681,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "load_sub_graph":
 			payload := inbound.LoadSubGraph
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.GraphID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || !isValidPathSegment(payload.GraphID) {
 				continue
 			}
 
@@ -753,7 +761,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "fork_chat":
 			payload := inbound.ForkChat
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) {
 				continue
 			}
 
@@ -822,7 +830,13 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "inline_edit":
 			payload := inbound.InlineEdit
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" {
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || strings.TrimSpace(payload.NewText) == "" {
+				continue
+			}
+
+			targetID, err := uuid.Parse(payload.TargetEventID)
+			if err != nil {
+				server.logger.Error("Failed parsing target event ID for inline edit", "target_id", payload.TargetEventID, "error", err)
 				continue
 			}
 
@@ -832,7 +846,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			bindBroker(payload.SpaceID, payload.ChatID)
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
 
 			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
@@ -845,29 +859,30 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.AppendUserPrompt(connCtx, chatAddress, payload.NewText); err != nil {
-				server.logger.Error("Failed logging amended prompt", "error", err)
+			mut := thinkgraph.ContentMutation{
+				BaseMutation: thinkgraph.BaseMutation{
+					TargetID:  targetID,
+					Type:      thinkgraph.MutationContent,
+					Timestamp: time.Now().UTC(),
+				},
+				Content: payload.NewText,
 			}
-
-			if targetID, err := uuid.Parse(payload.TargetEventID); err != nil {
-				server.logger.Error("Failed parsing target event ID for inline edit", "target_id", payload.TargetEventID, "error", err)
-			} else {
-				mut := thinkgraph.ContentMutation{
-					BaseMutation: thinkgraph.BaseMutation{
-						TargetID:  targetID,
-						Type:      thinkgraph.MutationContent,
-						Timestamp: time.Now().UTC(),
-					},
-					Content: payload.NewText,
-				}
-				if err := service.SaveMutation(connCtx, chatAddress, mut); err != nil {
-					server.logger.Error("Failed saving mutation for inline edit", "error", err)
+			if err := service.SaveMutation(connCtx, chatAddress, mut); err != nil {
+				server.logger.Error("Failed saving mutation for inline edit", "error", err)
+				continue
+			}
+			if service.Graph() != nil {
+				if updated, getErr := service.Graph().GetNodes(connCtx, chatAddress, []string{targetID.String()}); getErr == nil && len(updated) > 0 {
+					broker.StreamGraphEvent(chatAddress, updated[0])
 				}
 			}
 
 		case "switch_branch":
 			payload := inbound.SwitchBranch
-			if payload == nil || payload.SpaceID == "" || payload.ChatID == "" || payload.TargetBranch == "" {
+			if payload == nil ||
+				!isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) ||
+				!isValidPathSegment(payload.TargetBranch) ||
+				strings.HasPrefix(payload.TargetBranch, ".") {
 				continue
 			}
 

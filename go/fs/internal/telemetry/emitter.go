@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"log/slog"
+	"sync"
 	"time"
 
 	"uuid"
@@ -43,8 +44,11 @@ func (m MultiEmitter) Emit(channel string, event Event) {
 // AsyncEmitter wraps an underlying Emitter with a non-blocking channel to prevent
 // I/O log contention from stalling orchestrator routines.
 type AsyncEmitter struct {
+	mu     sync.RWMutex
+	closed bool
 	target Emitter
 	ch     chan asyncPayload
+	done   chan struct{}
 }
 
 type asyncPayload struct {
@@ -59,12 +63,14 @@ func NewAsyncEmitter(target Emitter, bufferSize int) *AsyncEmitter {
 	ae := &AsyncEmitter{
 		target: target,
 		ch:     make(chan asyncPayload, bufferSize),
+		done:   make(chan struct{}),
 	}
 	go ae.worker()
 	return ae
 }
 
 func (a *AsyncEmitter) worker() {
+	defer close(a.done)
 	for payload := range a.ch {
 		if a.target != nil {
 			a.target.Emit(payload.channel, payload.event)
@@ -73,12 +79,38 @@ func (a *AsyncEmitter) worker() {
 }
 
 func (a *AsyncEmitter) Emit(channel string, event Event) {
+	if a == nil {
+		return
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.closed {
+		return
+	}
 	select {
 	case a.ch <- asyncPayload{channel: channel, event: event}:
 	default:
-		// If the buffer is completely full, we drop the telemetry event
-		// rather than locking up the agent's cognition cycle.
+		// Drop rather than stalling the agent's cognition cycle if buffer is full.
 	}
+}
+
+// Close stops accepting new events, drains all buffered telemetry events, and terminates the worker goroutine.
+func (a *AsyncEmitter) Close() error {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		<-a.done
+		return nil
+	}
+	a.closed = true
+	close(a.ch)
+	a.mu.Unlock()
+
+	<-a.done
+	return nil
 }
 
 // SlogEmitter translates structured telemetry events into terminal/system logs.

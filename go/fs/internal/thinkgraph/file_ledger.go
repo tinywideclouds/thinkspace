@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
+	"uuid"
 )
 
 type FileLedger struct {
@@ -26,11 +29,12 @@ func NewFileLedger(maxEvents int, workspaceRoot string) *FileLedger {
 	return &FileLedger{MaxEventsPerShard: maxEvents, workspaceRoot: workspaceRoot}
 }
 
-// getLock partitions contention using a striped mutex array bound to O(1) memory.
-func (l *FileLedger) getLock(chatID string) *sync.Mutex {
+// getLock partitions contention by ProjectID + ChatID using a striped mutex array bound to O(1) memory.
+func (l *FileLedger) getLock(c *ChatAddress) *sync.Mutex {
 	var hash uint32 = 2166136261
-	for i := 0; i < len(chatID); i++ {
-		hash ^= uint32(chatID[i])
+	key := c.ProjectID + ":" + c.ChatID
+	for i := 0; i < len(key); i++ {
+		hash ^= uint32(key[i])
 		hash *= 16777619
 	}
 	return &l.locks[hash%256]
@@ -47,8 +51,53 @@ func ResolveLogDirName(subgraphName string) string {
 	return strings.ReplaceAll(subgraphName, "/", "_")
 }
 
+func writeLedgerFileAtomic(destPath string, data []byte) error {
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("creating ledger directory %s: %w", dir, err)
+	}
+
+	tmpFile, err := os.CreateTemp(dir, ".tmp-ledger-*")
+	if err != nil {
+		return fmt.Errorf("creating temp ledger file in %s: %w", dir, err)
+	}
+	tmpName := tmpFile.Name()
+
+	if _, writeErr := tmpFile.Write(data); writeErr != nil {
+		closeErr := tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return errors.Join(fmt.Errorf("writing temp ledger file: %w", writeErr), closeErr)
+	}
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("closing temp ledger file: %w", closeErr)
+	}
+
+	maxRetries := 1
+	if runtime.GOOS == "windows" {
+		maxRetries = 10
+	}
+	var renameErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		renameErr = os.Rename(tmpName, destPath)
+		if renameErr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+	}
+	_ = os.Remove(tmpName)
+	return fmt.Errorf("renaming temp ledger file to %s: %w", destPath, renameErr)
+}
+
 func (l *FileLedger) AppendEvent(ctx context.Context, c *ChatAddress, event Event) error {
-	mu := l.getLock(c.ChatID)
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	mu := l.getLock(c)
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -108,14 +157,18 @@ func (l *FileLedger) AppendEvent(ctx context.Context, c *ChatAddress, event Even
 }
 
 func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest DigestMeta) error {
-	mu := l.getLock(c.ChatID)
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	mu := l.getLock(c)
 	mu.Lock()
 	defer mu.Unlock()
 
 	digestsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "digests")
-	if err := os.MkdirAll(digestsDir, 0755); err != nil {
-		return fmt.Errorf("creating digests directory %s: %w", digestsDir, err)
-	}
 
 	fm := struct {
 		ID         string   `yaml:"id"`
@@ -143,18 +196,22 @@ func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest Dige
 
 	content := fmt.Sprintf("---\n%s---\n%s\n", string(fmBytes), digest.Summary)
 	filePath := filepath.Join(digestsDir, digest.ID.String()+".md")
-	return os.WriteFile(filePath, []byte(content), 0644)
+	return writeLedgerFileAtomic(filePath, []byte(content))
 }
 
 func (l *FileLedger) SaveSpaceContext(ctx context.Context, c *ChatAddress, spaceCtx SpaceContext) error {
-	mu := l.getLock(c.ChatID)
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	mu := l.getLock(c)
 	mu.Lock()
 	defer mu.Unlock()
 
 	contextsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "contexts")
-	if err := os.MkdirAll(contextsDir, 0755); err != nil {
-		return fmt.Errorf("creating contexts directory %s: %w", contextsDir, err)
-	}
 
 	fm := struct {
 		ID         string   `yaml:"id"`
@@ -173,25 +230,39 @@ func (l *FileLedger) SaveSpaceContext(ctx context.Context, c *ChatAddress, space
 
 	content := fmt.Sprintf("---\n%s---\n%s\n", string(fmBytes), spaceCtx.Content)
 	filePath := filepath.Join(contextsDir, spaceCtx.ID.String()+".md")
-	return os.WriteFile(filePath, []byte(content), 0644)
+	return writeLedgerFileAtomic(filePath, []byte(content))
 }
 
 func (l *FileLedger) SaveMutation(ctx context.Context, c *ChatAddress, mutation Mutator) error {
-	mu := l.getLock(c.ChatID)
+	if c == nil {
+		return fmt.Errorf("chat address is nil")
+	}
+	if mutation == nil {
+		return fmt.Errorf("mutation is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	mu := l.getLock(c)
 	mu.Lock()
 	defer mu.Unlock()
 
 	mutationsDir := filepath.Join(l.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "mutations")
-	if err := os.MkdirAll(mutationsDir, 0755); err != nil {
-		return fmt.Errorf("creating mutations directory %s: %w", mutationsDir, err)
-	}
 
 	b, err := json.MarshalIndent(mutation, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling mutation: %w", err)
 	}
 
-	filename := fmt.Sprintf("%019d_%s.json", mutation.Time().UnixNano(), mutation.Target().String())
+	tsNano := mutation.Time().UnixNano()
+	if tsNano <= 0 {
+		tsNano = time.Now().UTC().UnixNano()
+	}
+	// Include a monotonic UUIDv7 suffix so two mutations targeting the same node in the same
+	// clock tick never overwrite each other on disk while remaining strictly time-ordered.
+	seqID := uuid.NewV7()
+	filename := fmt.Sprintf("%019d_%s_%s.json", tsNano, seqID.String(), mutation.Target().String())
 	filePath := filepath.Join(mutationsDir, filename)
-	return os.WriteFile(filePath, b, 0644)
+	return writeLedgerFileAtomic(filePath, b)
 }
