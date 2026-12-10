@@ -1,12 +1,11 @@
 <div
-  class="my-2 p-3.5 rounded-xl border transition-all"
-  [ngClass]="isAwaitingAnyBlueprintApproval()
-    ? 'bg-indigo-50/70 border-2 border-indigo-300 shadow-sm'
+  [class]="isAwaitingAnyBlueprintApproval()
+    ? 'my-2 p-3.5 rounded-xl border transition-all bg-indigo-50/70 border-2 border-indigo-300 shadow-sm'
     : isAwaitingHumanResolution()
-      ? 'bg-amber-50/55 border-2 border-amber-300 shadow-sm'
+      ? 'my-2 p-3.5 rounded-xl border transition-all bg-amber-50/55 border-2 border-amber-300 shadow-sm'
       : isEpic()
-        ? 'bg-slate-50 border-slate-300 shadow-2xs'
-        : 'bg-[#e9ecef] border-[#ced4da]'">
+        ? 'my-2 p-3.5 rounded-xl border transition-all bg-slate-50 border-slate-300 shadow-2xs'
+        : 'my-2 p-3.5 rounded-xl border transition-all bg-[#e9ecef] border-[#ced4da]'">
 
   <!-- Header Row -->
   <div class="flex justify-between items-start gap-3 mb-3 flex-wrap">

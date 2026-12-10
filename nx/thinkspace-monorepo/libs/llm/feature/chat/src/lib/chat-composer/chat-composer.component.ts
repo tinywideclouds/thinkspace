@@ -1,13 +1,14 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   DestroyRef,
   computed,
   inject,
   signal,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { Subject, of } from 'rxjs';
 import {
+  catchError,
   debounceTime,
   distinctUntilChanged,
   finalize,
@@ -45,7 +46,8 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
 @Component({
   selector: 'feature-chat-composer',
   standalone: true,
-  imports: [CommonModule, ChatInputComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ChatInputComponent],
   host: { class: 'block w-full' },
   template: `
     <llm-chat-input
@@ -88,11 +90,15 @@ export class ChatComposerComponent {
     if (this.cognitive.pendingPhaseGate() !== null) {
       return false;
     }
-    if (this.asideStore?.isDrawerOpen?.()) {
+    if (this.asideStore?.isDrawerOpen()) {
       return true;
     }
-    return Boolean(this.connection.isTurnRunning?.());
+    return Boolean(this.connection.isTurnRunning());
   });
+
+  public hasUnansweredTailPrompt = computed<boolean>(
+    () => (this.timelineFacade.unansweredTailPromptId?.() ?? null) !== null
+  );
 
   constructor() {
     this.bangQuery$
@@ -113,6 +119,7 @@ export class ChatComposerComponent {
           this.isBangLoading.set(true);
           return this.wikiClient.searchTitles(query, { limit: 8 }).pipe(
             map((items) => items.map(mapWikiSuggestionToAutocompleteItem)),
+            catchError(() => of<BangAutocompleteItem[]>([])),
             finalize(() => this.isBangLoading.set(false))
           );
         }),
@@ -131,14 +138,10 @@ export class ChatComposerComponent {
     this.bangQuery$.next(event);
   }
 
-  public hasUnansweredTailPrompt(): boolean {
-    return (this.timelineFacade.unansweredTailPromptId?.() ?? null) !== null;
-  }
-
   public onRetryUnansweredTail(): void {
     const promptId = this.timelineFacade.unansweredTailPromptId?.();
     if (promptId) {
-      this.connection.retryTurn?.(promptId);
+      this.connection.retryTurn(promptId);
     }
   }
 
@@ -156,7 +159,6 @@ export class ChatComposerComponent {
       return;
     }
 
-    // Submitting a normal main prompt automatically folds any open Aside into its closed (ignored) state
     this.asideStore?.closeDrawer();
     this.connection.submitPrompt(payload);
   }

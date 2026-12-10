@@ -76,11 +76,11 @@
     @case ('prompt') {
       @let item = asPrompt(chatItem());
       <div
-        class="relative transition-all duration-300"
-        [ngClass]="{
-          'opacity-30 scale-[0.98]': facade.isItemDimmed(item) && !facade.isItemCollapsed(item),
-          'h-2 opacity-40 py-0 mb-2 bg-blue-100 border-transparent overflow-hidden': facade.isItemCollapsed(item)
-        }">
+        [class]="facade.isItemCollapsed(item)
+          ? 'relative transition-all duration-300 h-2 opacity-40 py-0 mb-2 bg-blue-100 border-transparent overflow-hidden'
+          : facade.isItemDimmed(item)
+            ? 'relative transition-all duration-300 opacity-30 scale-[0.98]'
+            : 'relative transition-all duration-300'">
         @if (!facade.isItemCollapsed(item)) {
           <llm-user-message-block
             [id]="item.id"

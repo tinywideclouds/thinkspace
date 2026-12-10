@@ -1,15 +1,17 @@
 import {
+  ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
   effect,
+  inject,
   input,
   output,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   ChangeBlock,
   ChangeKind,
@@ -71,12 +73,18 @@ function splitCodeLines(raw: string): string[] {
   return lines;
 }
 
-function findRangeKind(
-  ranges: LineHighlightRange[],
-  lineNumber: number
-): 'added' | 'removed' | 'replaced' | null {
-  const hit = ranges.find((r) => lineNumber >= r.startLine && lineNumber <= r.endLine);
-  return hit ? hit.kind : null;
+function buildLineHighlightLookup(
+  ranges: LineHighlightRange[]
+): Map<number, 'added' | 'removed' | 'replaced'> {
+  const map = new Map<number, 'added' | 'removed' | 'replaced'>();
+  for (const r of ranges) {
+    for (let ln = r.startLine; ln <= r.endLine; ln++) {
+      if (!map.has(ln)) {
+        map.set(ln, r.kind);
+      }
+    }
+  }
+  return map;
 }
 
 function stripQuotes(raw: string): string {
@@ -110,7 +118,7 @@ export function formatLeftEllipsisPath(rawPath: string, maxChars = 30): string {
     return `…/${fileName}`;
   }
 
-  const remaining = maxChars - 1; // Reserve 1 char for '…'
+  const remaining = maxChars - 1;
   const tail = clean.slice(clean.length - remaining);
   const nextSlash = tail.indexOf('/');
   if (nextSlash !== -1 && tail.slice(nextSlash + 1).length >= fileName.length) {
@@ -178,7 +186,8 @@ export function extractMarkdownFrontmatter(raw: string): ParsedMarkdownFrontmatt
 @Component({
   selector: 'ui-file-viewer',
   standalone: true,
-  imports: [CommonModule, MarkdownComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MarkdownComponent],
   templateUrl: './file-viewer.component.html',
   styleUrl: './file-viewer.component.scss',
   host: {
@@ -187,6 +196,8 @@ export function extractMarkdownFrontmatter(raw: string): ParsedMarkdownFrontmatt
   },
 })
 export class FileViewerComponent {
+  private destroyRef = inject(DestroyRef);
+
   public path = input.required<string>();
   public oldPath = input<string | undefined>(undefined);
   public status = input<ChangeKind | string>('modified');
@@ -245,25 +256,22 @@ export class FileViewerComponent {
     extractMarkdownFrontmatter(this.content())
   );
 
-  /**
-   * Effective typography scale combines `fontScale` (A-/A+ preserving column width)
-   * and `panelZoom` (Zoom -/+ scaling both text AND panel width in Full Screen).
-   */
   public effectiveFontScaleRatio = computed<number>(() => {
     const fontRatio = this.isFullScreen() ? this.fontScale() / 100 : 1;
     const zoomRatio = this.isFullScreen() ? this.panelZoom() / 100 : 1;
     return Number((fontRatio * zoomRatio).toFixed(4));
   });
 
-  /**
-   * Expands the Markdown preview panel measure proportionally with `panelZoom`
-   * (e.g. 50rem at 100% -> 80rem at 160%), preserving width when only `fontScale` changes.
-   */
   public previewPanelMaxWidthRem = computed<number>(() =>
     Math.round(BASE_PREVIEW_WIDTH_REM * (this.panelZoom() / 100))
   );
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      if (this.copyResetTimer !== null) clearTimeout(this.copyResetTimer);
+      if (this.copyPathResetTimer !== null) clearTimeout(this.copyPathResetTimer);
+    });
+
     effect(() => {
       if (this.initialFullScreen()) {
         untracked(() => {
@@ -358,28 +366,25 @@ export class FileViewerComponent {
 
   public newRanges = computed<LineHighlightRange[]>(() => {
     const currentBlocks = this.blocks();
-    if (currentBlocks.length === 0) return [];
-    return blocksToNewLineRanges(currentBlocks);
+    return currentBlocks.length === 0 ? [] : blocksToNewLineRanges(currentBlocks);
   });
 
   public oldRanges = computed<LineHighlightRange[]>(() => {
     const currentBlocks = this.blocks();
-    if (currentBlocks.length === 0) return [];
-    return blocksToOldLineRanges(currentBlocks);
+    return currentBlocks.length === 0 ? [] : blocksToOldLineRanges(currentBlocks);
   });
 
   public newLines = computed<NumberedCodeLine[]>(() => {
     if (this.isDeletedFile()) {
       return [];
     }
-    const rawContent = this.content();
-    const lines = splitCodeLines(rawContent);
-    const ranges = this.newRanges();
+    const lines = splitCodeLines(this.content());
     const wholeFileAdded = this.isAddedFile();
+    const lookup = wholeFileAdded ? null : buildLineHighlightLookup(this.newRanges());
 
     return lines.map((text, idx) => {
       const lineNumber = idx + 1;
-      const highlightKind = wholeFileAdded ? 'added' : findRangeKind(ranges, lineNumber);
+      const highlightKind = wholeFileAdded ? 'added' : (lookup?.get(lineNumber) ?? null);
       return { lineNumber, text, highlightKind };
     });
   });
@@ -411,10 +416,11 @@ export class FileViewerComponent {
       return [];
     }
 
-    const ranges = this.oldRanges();
+    const wholeFileDeleted = this.isDeletedFile();
+    const lookup = wholeFileDeleted ? null : buildLineHighlightLookup(this.oldRanges());
     return lines.map((text, idx) => {
       const lineNumber = idx + 1;
-      const highlightKind = this.isDeletedFile() ? 'removed' : findRangeKind(ranges, lineNumber);
+      const highlightKind = wholeFileDeleted ? 'removed' : (lookup?.get(lineNumber) ?? null);
       return { lineNumber, text, highlightKind };
     });
   });
@@ -435,16 +441,17 @@ export class FileViewerComponent {
   public async copyPathToClipboard(event?: Event): Promise<void> {
     event?.stopPropagation();
     const rawPath = this.path();
-    if (!rawPath || !navigator?.clipboard) return;
+    if (!rawPath || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
 
     try {
       await navigator.clipboard.writeText(rawPath);
       this.copiedPath.set(true);
-      if (this.copyPathResetTimer) {
+      if (this.copyPathResetTimer !== null) {
         clearTimeout(this.copyPathResetTimer);
       }
       this.copyPathResetTimer = setTimeout(() => {
         this.copiedPath.set(false);
+        this.copyPathResetTimer = null;
       }, 1600);
     } catch {
       // Ignore restricted clipboard errors
@@ -453,16 +460,17 @@ export class FileViewerComponent {
 
   public async copyToClipboard(): Promise<void> {
     const textToCopy = this.content();
-    if (!textToCopy || !navigator?.clipboard) return;
+    if (!textToCopy || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
 
     try {
       await navigator.clipboard.writeText(textToCopy);
       this.copied.set(true);
-      if (this.copyResetTimer) {
+      if (this.copyResetTimer !== null) {
         clearTimeout(this.copyResetTimer);
       }
       this.copyResetTimer = setTimeout(() => {
         this.copied.set(false);
+        this.copyResetTimer = null;
       }, 1800);
     } catch {
       // Clipboard write unavailable in restricted context
@@ -470,6 +478,15 @@ export class FileViewerComponent {
   }
 
   public onEscape(event?: Event): void {
+    if (event?.defaultPrevented) {
+      return;
+    }
+    const target = event?.target as HTMLElement | null;
+    const tagName = target?.tagName?.toLowerCase();
+    if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
+      return;
+    }
+
     if (this.isFullScreen() && !this.initialFullScreen()) {
       event?.stopImmediatePropagation?.();
       event?.preventDefault?.();

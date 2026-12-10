@@ -29,14 +29,14 @@
   <aside
     aria-label="Conversation Table of Contents"
     style="width: min(calc(22rem * var(--llm-font-scale, 1)), 85%)"
-    class="absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out"
-    [ngClass]="isOpen() ? 'translate-x-0' : '-translate-x-full pointer-events-none'">
+    [class]="isOpen()
+      ? 'absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out translate-x-0'
+      : 'absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out -translate-x-full pointer-events-none'">
     <ng-container *ngTemplateOutlet="tocPanelContent"></ng-container>
   </aside>
 }
 
 <ng-template #tocPanelContent>
-  <!-- Sticky TOC Header + Follow HUD Toggle -->
   <header class="px-3.5 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
     <div class="flex items-center gap-2 min-w-0">
       @if (!embedded()) {
@@ -61,10 +61,9 @@
         [attr.aria-pressed]="followHud()"
         title="Dynamically group chapters matching active Focus HUD tags"
         style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-        class="px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border cursor-pointer transition-colors"
-        [ngClass]="followHud()
-          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-          : 'bg-white text-gray-500 border-gray-200 hover:text-gray-800'">
+        [class]="followHud()
+          ? 'px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border cursor-pointer transition-colors bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+          : 'px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border cursor-pointer transition-colors bg-white text-gray-500 border-gray-200 hover:text-gray-800'">
         HUD {{ followHud() ? 'ON' : 'OFF' }}
       </button>
 
@@ -150,13 +149,12 @@
 
 <ng-template #tocRowTemplate let-entry>
   <div
-    class="rounded-lg border transition-all overflow-hidden"
-    [ngClass]="{
-      'bg-amber-50/60 border-amber-200': entry.pinnedContext,
-      'bg-indigo-50/40 border-indigo-200': !entry.pinnedContext && entry.pinnedUI,
-      'bg-white border-gray-200 hover:border-gray-300': !entry.pinnedUI,
-      'ring-2 ring-blue-300': entry.hoverMatch
-    }">
+    [class]="(entry.pinnedContext
+      ? 'rounded-lg border transition-all overflow-hidden bg-amber-50/60 border-amber-200'
+      : !entry.pinnedContext && entry.pinnedUI
+        ? 'rounded-lg border transition-all overflow-hidden bg-indigo-50/40 border-indigo-200'
+        : 'rounded-lg border transition-all overflow-hidden bg-white border-gray-200 hover:border-gray-300')
+      + (entry.hoverMatch ? ' ring-2 ring-blue-300' : '')">
 
     <div class="px-2.5 py-2 flex items-start justify-between gap-1.5">
       <button
@@ -202,10 +200,9 @@
           (click)="onPinUiClick($event, entry)"
           [title]="entry.pinnedUI ? 'Unpin from TOC top strip' : 'Pin chapter in TOC (UI only, 0 tokens)'"
           style="font-size: calc(0.6875rem * var(--llm-font-scale, 1))"
-          class="w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors"
-          [ngClass]="entry.pinnedUI
-            ? 'bg-indigo-100 text-indigo-800'
-            : 'text-gray-300 hover:text-gray-700 hover:bg-gray-100'">
+          [class]="entry.pinnedUI
+            ? 'w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors bg-indigo-100 text-indigo-800'
+            : 'w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors text-gray-300 hover:text-gray-700 hover:bg-gray-100'">
           📌
         </button>
         <button
@@ -213,10 +210,9 @@
           (click)="onPinContextClick($event, entry)"
           [title]="entry.pinnedContext ? 'Unpin from LLM Long-Term Memory' : 'Pin digest into LLM Context (Sticky)'"
           style="font-size: calc(0.6875rem * var(--llm-font-scale, 1))"
-          class="w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors"
-          [ngClass]="entry.pinnedContext
-            ? 'bg-amber-200/80 text-amber-950'
-            : 'text-gray-300 hover:text-amber-800 hover:bg-amber-50'">
+          [class]="entry.pinnedContext
+            ? 'w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors bg-amber-200/80 text-amber-950'
+            : 'w-6 h-6 rounded flex items-center justify-center cursor-pointer transition-colors text-gray-300 hover:text-amber-800 hover:bg-amber-50'">
           🧠
         </button>
       </div>
@@ -224,17 +220,11 @@
 
     @if (entry.expanded) {
       <div class="px-3 pb-2.5 pt-1.5 border-t border-gray-100 bg-gray-50/60 flex flex-col gap-2">
-        <div
-          role="button"
-          tabindex="0"
-          (click)="onDigestBodyClick(entry)"
-          (keydown.enter)="onDigestBodyClick(entry)"
-          [class.cursor-pointer]="entry.digest.summarizedEvents.length > 0"
-          title="Click to load and scroll to these turns in chat"
+        <p
           style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-          class="text-gray-700 hover:text-gray-950 leading-relaxed">
+          class="m-0 text-gray-700 leading-relaxed">
           {{ entry.digest.summary }}
-        </div>
+        </p>
 
         @if (entry.digest.tags.length > 0) {
           <div class="flex flex-wrap gap-1">

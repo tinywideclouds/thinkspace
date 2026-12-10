@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -28,6 +29,56 @@ func NewCIVerifier(toolchain thinkstate.ToolchainConfig, timeout time.Duration) 
 		toolchain: toolchain,
 		timeout:   timeout,
 	}
+}
+
+func splitCommandFields(cmdStr string) []string {
+	var args []string
+	var cur strings.Builder
+	inToken := false
+	var quote rune
+	escaped := false
+
+	for _, r := range cmdStr {
+		if escaped {
+			cur.WriteRune(r)
+			escaped = false
+			inToken = true
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			inToken = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			inToken = true
+			continue
+		}
+		if r == '"' || r == '\'' {
+			quote = r
+			inToken = true
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if inToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+			continue
+		}
+		cur.WriteRune(r)
+		inToken = true
+	}
+	if inToken {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 type subDirRunner struct {
@@ -128,7 +179,7 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 				break
 			}
 
-			parts := strings.Fields(cmdStr)
+			parts := splitCommandFields(cmdStr)
 			if len(parts) == 0 {
 				continue
 			}

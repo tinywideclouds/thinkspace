@@ -17,6 +17,7 @@ import {
   mapEpicPlanToProto,
   mapFileChangeSummaries,
 } from '../graph/graph.mapper';
+import { safeParseOptionalInstant } from '../time';
 import {
   CandidateReviewOption,
   CandidateReviewRequest,
@@ -39,6 +40,36 @@ function mapContextStage(stage: ProtoContextStage): ContextStage {
       return ContextStage.WORKER;
     default:
       return ContextStage.UNSPECIFIED;
+  }
+}
+
+export function mapDelegationStrategyToProto(
+  strategy: DelegationStrategy
+): ProtoDelegationStrategy {
+  switch (strategy) {
+    case DelegationStrategy.SKIP:
+      return ProtoDelegationStrategy.SKIP;
+    case DelegationStrategy.MANUAL:
+      return ProtoDelegationStrategy.MANUAL;
+    case DelegationStrategy.REVIEW:
+      return ProtoDelegationStrategy.REVIEW;
+    case DelegationStrategy.REFINE:
+      return ProtoDelegationStrategy.REFINE;
+    case DelegationStrategy.CHALLENGE:
+      return ProtoDelegationStrategy.CHALLENGE;
+  }
+}
+
+export function mapPhaseGateActionToProto(action: PhaseGateAction): ProtoPhaseGateAction {
+  switch (action) {
+    case PhaseGateAction.CONTINUE:
+      return ProtoPhaseGateAction.CONTINUE;
+    case PhaseGateAction.STEER:
+      return ProtoPhaseGateAction.STEER;
+    case PhaseGateAction.STOP:
+      return ProtoPhaseGateAction.STOP;
+    case PhaseGateAction.UNSPECIFIED:
+      return ProtoPhaseGateAction.UNSPECIFIED;
   }
 }
 
@@ -103,7 +134,6 @@ export function mapRequestReview(val: RequestReview): CandidateReviewRequest {
 }
 
 export function mapRequestPhaseGate(val: RequestPhaseGate): PhaseGateState {
-  const rawDeadline = (val.autoContinueAt || '').trim();
   return {
     phaseIndex: val.phaseIndex ?? 0,
     totalPackages: val.totalPackages ?? 0,
@@ -112,7 +142,7 @@ export function mapRequestPhaseGate(val: RequestPhaseGate): PhaseGateState {
     nextPackageIds: val.nextPackageIds ? [...val.nextPackageIds] : [],
     prompt: val.prompt || '',
     summaryNodeId: val.summaryNodeId || undefined,
-    autoContinueAt: rawDeadline ? Temporal.Instant.from(rawDeadline) : null,
+    autoContinueAt: safeParseOptionalInstant(val.autoContinueAt),
     remainingSeconds: val.remainingSeconds ?? 0,
     paused: Boolean(val.paused),
   };
@@ -164,7 +194,7 @@ export function buildSelectStrategyEvent(
     payload: {
       case: 'selectStrategy',
       value: {
-        strategyId: strategy as unknown as ProtoDelegationStrategy,
+        strategyId: mapDelegationStrategyToProto(strategy),
         autoAccept,
         challengeRetention,
       },
@@ -199,7 +229,7 @@ export function buildPhaseGateDecisionEvent(
     payload: {
       case: 'phaseGateDecision',
       value: {
-        action: action as unknown as ProtoPhaseGateAction,
+        action: mapPhaseGateActionToProto(action),
         guidance,
       },
     },

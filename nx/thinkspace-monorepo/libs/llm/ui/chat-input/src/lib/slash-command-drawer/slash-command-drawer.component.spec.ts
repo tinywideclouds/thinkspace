@@ -93,7 +93,6 @@ describe('SlashCommandDrawerComponent', () => {
     fixture.detectChanges();
     expect(component.filteredCommands().map((c) => c.slash)).toEqual(['/architect']);
 
-    // Drill into parentCommand subcommands
     componentRef.setInput('parentCommand', nestedGroup);
     componentRef.setInput('filterQuery', '');
     fixture.detectChanges();
@@ -135,8 +134,7 @@ describe('SlashCommandDrawerComponent', () => {
     ) as HTMLButtonElement[];
     const guidedOption = options.find((el) => el.textContent?.includes('/guided'));
     expect(guidedOption).toBeTruthy();
-    if (guidedOption)
-        guidedOption.click();
+    guidedOption?.click();
 
     expect(selectSpy).toHaveBeenCalledWith(sampleCommands[0]);
   });

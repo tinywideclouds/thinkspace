@@ -77,6 +77,10 @@ func extractCandidateIDs(candidates []flows.Candidate) []string {
 }
 
 func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+	if execCtx == nil {
+		execCtx = &flows.ExecutionContext{}
+	}
+
 	effectiveGatekeeper := s.gatekeeper
 	if s.session != nil {
 		effectiveGatekeeper = s.session.WrapPolicyGatekeeper(effectiveGatekeeper)
@@ -120,7 +124,7 @@ func (s *GateStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext,
 		}
 
 		canChallenge := false
-		if execCtx != nil && !execCtx.State.ChallengeDone && s.session != nil {
+		if !execCtx.State.ChallengeDone && s.session != nil {
 			if capProv, ok := s.session.(gate.ChallengeCapabilityProvider); ok {
 				canChallenge = capProv.CanChallenge(execCtx.ParentAddress)
 			}

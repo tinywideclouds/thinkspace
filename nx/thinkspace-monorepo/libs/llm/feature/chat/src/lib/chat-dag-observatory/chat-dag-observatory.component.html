@@ -47,19 +47,17 @@
           <button
             type="button"
             (click)="dagOverlayTab.set('epic_plan')"
-            class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
-            [ngClass]="dagOverlayTab() === 'epic_plan'
-              ? 'bg-white text-indigo-700 shadow-xs'
-              : 'text-gray-600 hover:text-gray-900'">
+            [class]="dagOverlayTab() === 'epic_plan'
+              ? 'px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all bg-white text-indigo-700 shadow-xs'
+              : 'px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all text-gray-600 hover:text-gray-900'">
             🗺️ Wave Plan (LR)
           </button>
           <button
             type="button"
             (click)="dagOverlayTab.set('execution_trace')"
-            class="px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all"
-            [ngClass]="dagOverlayTab() === 'execution_trace'
-              ? 'bg-white text-blue-700 shadow-xs'
-              : 'text-gray-600 hover:text-gray-900'">
+            [class]="dagOverlayTab() === 'execution_trace'
+              ? 'px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all bg-white text-blue-700 shadow-xs'
+              : 'px-3 py-1 text-xs font-bold rounded-md cursor-pointer transition-all text-gray-600 hover:text-gray-900'">
             🕸️ Execution Trace (TB)
           </button>
         </div>

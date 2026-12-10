@@ -1,12 +1,12 @@
-import { Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 
 @Component({
   selector: 'llm-skeleton-block',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block w-full' },
   template: `
     <div class="flex flex-col gap-6 mb-6 w-full opacity-60">
-      <!-- Simulated Model Message Skeleton -->
       <div class="w-full p-5 bg-white border border-gray-100 rounded-xl shadow-sm animate-pulse flex flex-col gap-4">
         <div class="flex items-center gap-3">
           <div class="w-6 h-6 rounded bg-gray-200"></div>
@@ -19,7 +19,6 @@ import { Component } from '@angular/core';
         </div>
       </div>
 
-      <!-- Simulated User Prompt Skeleton -->
       <div class="w-full p-5 bg-gray-50 border border-gray-200 rounded-xl shadow-sm animate-pulse flex flex-col gap-4">
         <div class="flex items-center gap-3">
           <div class="w-6 h-6 rounded-full bg-gray-300"></div>
@@ -31,6 +30,6 @@ import { Component } from '@angular/core';
         </div>
       </div>
     </div>
-  `
+  `,
 })
 export class SkeletonBlockComponent {}

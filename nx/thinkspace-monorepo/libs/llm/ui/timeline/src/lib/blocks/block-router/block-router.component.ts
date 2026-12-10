@@ -1,5 +1,4 @@
-import { Component, input, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { ContextStage, PlanReviewRequest, PreviewContext } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
@@ -16,6 +15,7 @@ import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
 import {
   ChatFlowCardComponent,
+  FlowExecutionItemView,
   FlowFileInspectEvent,
   FlowMergedFileLink,
   FlowPendingResolutionKind,
@@ -24,8 +24,8 @@ import {
 @Component({
   selector: 'llm-block-router',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     UserMessageBlockComponent,
     ModelMessageBlockComponent,
     SystemWhisperBlockComponent,
@@ -178,7 +178,7 @@ export class BlockRouterComponent {
     this.connection?.submitContextApproval(true, retainedFiles, retainedHistory);
   }
 
-  public onCancelFlow(item: FlowExecutionChatItem): void {
+  public onCancelFlow(item: FlowExecutionItemView): void {
     if (this.pendingPlanReviewForItem(item)) {
       this.connection?.submitPlanReviewDecision({
         approved: false,

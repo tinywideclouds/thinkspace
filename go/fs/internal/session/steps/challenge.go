@@ -294,8 +294,10 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		return flows.StepOutcome{}, fmt.Errorf("spawning adversarial challenge sandbox: %w", err)
 	}
 	defer func() {
-		if tdErr := sb.TearDown(ctx); tdErr != nil && s.logger != nil {
-			s.logger.WarnContext(ctx, "failed tearing down adversarial challenge sandbox", "candidate", challengeCandID, "error", tdErr)
+		tdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
+		defer cancel()
+		if tdErr := sb.TearDown(tdCtx); tdErr != nil && s.logger != nil {
+			s.logger.WarnContext(tdCtx, "failed tearing down adversarial challenge sandbox", "candidate", challengeCandID, "error", tdErr)
 		}
 	}()
 
@@ -650,10 +652,32 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 
 	if postRepErr := challenger.ChallengeVerifier().Verify(ctx, sb); postRepErr != nil {
 		failMsg := fmt.Sprintf("Adversarial repair attempt did not pass verification: %v", postRepErr)
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "adversarial repair failed verification; marking surviving candidate unverified",
+				"candidate", normTargetID,
+				"error", postRepErr,
+			)
+		}
+		flaggedCand := targetCand
+		flaggedCand.Passed = false
+		flaggedCand.Trace = failMsg
+		var updatedPool []flows.Candidate
+		if execCtx != nil && len(execCtx.State.Candidates) > 0 {
+			for _, c := range execCtx.State.Candidates {
+				if candidate.NormalizeID(c.ID) == normTargetID {
+					updatedPool = append(updatedPool, flaggedCand)
+				} else {
+					updatedPool = append(updatedPool, c)
+				}
+			}
+		} else {
+			updatedPool = []flows.Candidate{flaggedCand}
+		}
 		return flows.StepOutcome{
 			StepID:             directive.StepID,
 			Text:               failMsg,
 			NodeID:             repairNodeID,
+			Candidates:         updatedPool,
 			ChallengeRetention: string(retention),
 			ChallengeDone:      true,
 			ChallengeDecision:  &decision,

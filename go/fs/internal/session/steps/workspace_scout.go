@@ -153,17 +153,18 @@ func expandScoutTargetFiles(
 			break
 		}
 		data, err := reader.ReadFile(ctx, filePath)
-		if err != nil || len(data) == 0 {
+		if err != nil || len(data) == 0 || workbench.IsBinaryPayload(data) {
 			continue
 		}
 		if totalBytes+len(data) > maxScoutTotalBytes && len(items) > 0 {
 			break
 		}
 		totalBytes += len(data)
+		text := string(data)
 		items = append(items, cognition.WorkbenchItem{
 			Path:       filePath,
-			Content:    string(data),
-			TokenCount: (len(data) + 3) / 4,
+			Content:    text,
+			TokenCount: cognition.EstimateTextTokens(text),
 		})
 	}
 	return items, nil

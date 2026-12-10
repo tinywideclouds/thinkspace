@@ -1,11 +1,19 @@
-import { Component, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  effect,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { ChatMeta } from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-chat-list-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex flex-col h-full w-full overflow-hidden' },
   template: `
     <header class="px-3.5 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
@@ -29,6 +37,7 @@ import { ChatMeta } from '@org/llm-core-facade';
       @if (isCreating()) {
         <div class="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 flex flex-col gap-2">
           <input
+            #newChatTitleInput
             type="text"
             aria-label="New chat title"
             [value]="draftTitle()"
@@ -65,10 +74,9 @@ import { ChatMeta } from '@org/llm-core-facade';
             <button
               type="button"
               (click)="chatSelected.emit(chat.id)"
-              class="w-full text-left px-3 py-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
-              [ngClass]="isCurrent
-                ? 'bg-blue-50/90 border-blue-300 text-blue-950 font-bold shadow-2xs'
-                : 'bg-white border-gray-200 hover:border-blue-200 hover:bg-gray-50 text-gray-800 font-medium'">
+              [class]="isCurrent
+                ? 'w-full text-left px-3 py-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 bg-blue-50/90 border-blue-300 text-blue-950 font-bold shadow-2xs'
+                : 'w-full text-left px-3 py-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 bg-white border-gray-200 hover:border-blue-200 hover:bg-gray-50 text-gray-800 font-medium'">
               <div class="min-w-0 flex-1 flex flex-col gap-0.5">
                 <span
                   style="font-size: calc(0.76rem * var(--llm-font-scale, 1))"
@@ -77,7 +85,7 @@ import { ChatMeta } from '@org/llm-core-facade';
                 </span>
                 @if (chat.createdAt) {
                   <span class="text-[10px] font-mono text-gray-400 truncate">
-                    {{ chat.createdAt | slice:0:10 }}
+                    {{ chat.createdAt.slice(0, 10) }}
                   </span>
                 }
               </div>
@@ -92,6 +100,8 @@ import { ChatMeta } from '@org/llm-core-facade';
   `,
 })
 export class ChatListPanelComponent {
+  private newChatTitleInput = viewChild<ElementRef<HTMLInputElement>>('newChatTitleInput');
+
   public chats = input<ChatMeta[]>([]);
   public activeChatId = input<string | null>(null);
 
@@ -100,6 +110,15 @@ export class ChatListPanelComponent {
 
   public isCreating = signal<boolean>(false);
   public draftTitle = signal<string>('');
+
+  constructor() {
+    effect(() => {
+      const inputEl = this.newChatTitleInput()?.nativeElement;
+      if (this.isCreating() && inputEl) {
+        queueMicrotask(() => inputEl.focus());
+      }
+    });
+  }
 
   public startNewChat(): void {
     this.draftTitle.set('');

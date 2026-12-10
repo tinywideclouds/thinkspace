@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   computed,
   effect,
@@ -6,7 +7,6 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   ContextStage,
   DelegationStrategy,
@@ -31,7 +31,8 @@ export type DagOverlayTab = 'epic_plan' | 'execution_trace';
 @Component({
   selector: 'feature-chat-dag-observatory',
   standalone: true,
-  imports: [CommonModule, FlowGraphManagerComponent, EpicGraphManagerComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FlowGraphManagerComponent, EpicGraphManagerComponent],
   templateUrl: './chat-dag-observatory.component.html',
   host: { class: 'contents' },
 })
@@ -43,7 +44,7 @@ export class ChatDagObservatoryComponent {
   public flow = inject(FlowStore);
 
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
-  public parentEpicGraphId = signal<string | null>(null);
+  public parentEpicGraphId = this.flow.inspectedParentGraphId;
 
   public isEditingEpicBlueprint = computed<boolean>(() => {
     const graphId = this.flow.inspectedGraphId();
@@ -60,7 +61,7 @@ export class ChatDagObservatoryComponent {
     if (this.isEditingEpicBlueprint() && pendingReview) {
       return pendingReview.plan;
     }
-    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    const liveItem = this.flow.inspectedLiveFlowItem() ?? this.flow.inspectedFlow();
     if (!liveItem || liveItem.flowId !== graphId) {
       return null;
     }
@@ -87,7 +88,7 @@ export class ChatDagObservatoryComponent {
       return null;
     }
 
-    const liveItem = this.flow.inspectedLiveFlowItem?.() ?? this.flow.inspectedFlow();
+    const liveItem = this.flow.inspectedLiveFlowItem() ?? this.flow.inspectedFlow();
     const targetRef = liveItem?.agents?.[0]?.targetRef || `candidate/${graphId}-final`;
     const completed = plan.packages.filter((p) => p.status === 'completed').length;
 
@@ -109,7 +110,6 @@ export class ChatDagObservatoryComponent {
       const graphId = this.flow.inspectedGraphId();
       const hasPlan = this.inspectedEpicPlan() !== null;
       if (!graphId) {
-        untracked(() => this.parentEpicGraphId.set(null));
         return;
       }
 
@@ -120,9 +120,7 @@ export class ChatDagObservatoryComponent {
   }
 
   public closeDagOverlay(): void {
-    this.parentEpicGraphId.set(null);
-    this.flow.inspectedGraphId.set(null);
-    this.flow.inspectedFlow.set(null);
+    this.flow.closeInspection();
   }
 
   public onPlanReviewDecided(event: EpicPlanDecisionEvent): void {
@@ -155,40 +153,13 @@ export class ChatDagObservatoryComponent {
     this.cognitive.pendingEpicFinalResolution.set(null);
 
     if (hadActiveResolutionGate) {
-      switch (action) {
-        case 'cancel':
-          this.connection.selectStrategy({
-            strategy: DelegationStrategy.SKIP,
-            autoAccept: false,
-          });
-          this.closeDagOverlay();
-          return;
-        case 'assisted_review':
-          this.connection.selectStrategy({
-            strategy: DelegationStrategy.REVIEW,
-            autoAccept: false,
-          });
-          return;
-        case 'adversarial_audit':
-          this.connection.selectStrategy({
-            strategy: DelegationStrategy.CHALLENGE,
-            autoAccept: false,
-          });
-          return;
-        case 'auto_refine':
-          this.connection.selectStrategy({
-            strategy: DelegationStrategy.REFINE,
-            autoAccept: false,
-          });
-          return;
-        case 'manual_review':
-          this.connection.selectStrategy({
-            strategy: DelegationStrategy.MANUAL,
-            autoAccept: false,
-          });
-          this.dagOverlayTab.set('execution_trace');
-          return;
+      this.connection.submitEpicFinalResolution(action);
+      if (action === 'cancel') {
+        this.closeDagOverlay();
+      } else if (action === 'manual_review') {
+        this.dagOverlayTab.set('execution_trace');
       }
+      return;
     }
 
     const branchLabel = prompt?.branchName || 'staging branch';
@@ -244,17 +215,12 @@ export class ChatDagObservatoryComponent {
       this.dagOverlayTab.set('execution_trace');
       return;
     }
-    if (currentId) {
-      this.parentEpicGraphId.set(currentId);
-    }
-    this.flow.inspectedGraphId.set(subGraphId);
+    this.flow.drillIntoSubGraph(subGraphId);
   }
 
   public returnToParentEpic(): void {
-    const parentId = this.parentEpicGraphId();
-    if (!parentId) return;
-    this.parentEpicGraphId.set(null);
-    this.flow.inspectedGraphId.set(parentId);
+    if (!this.flow.inspectedParentGraphId()) return;
+    this.flow.returnToParentGraph();
     this.dagOverlayTab.set('epic_plan');
   }
 }

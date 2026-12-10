@@ -1,16 +1,15 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ChatFlowCardComponent } from './chat-flow-card.component';
+import { ChatFlowCardComponent, FlowExecutionItemView } from './chat-flow-card.component';
 import { ComponentRef } from '@angular/core';
 import { vi, describe, beforeEach, it, expect } from 'vitest';
 import { ContextStage } from '@org/llm-core-facade';
-import { FlowExecutionChatItem } from '@org/llm-state-chat';
 
 describe('ChatFlowCardComponent', () => {
   let component: ChatFlowCardComponent;
   let fixture: ComponentFixture<ChatFlowCardComponent>;
   let componentRef: ComponentRef<ChatFlowCardComponent>;
 
-  const mockItem: FlowExecutionChatItem = {
+  const mockItem: FlowExecutionItemView = {
     id: '1',
     type: 'flow_execution',
     timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
@@ -47,7 +46,7 @@ describe('ChatFlowCardComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should display the fixed task header and durable summary', () => {
+  it('displays the fixed task header and durable summary', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain(
       'Task: I am assigning 2 agents to explore adding JWT authentication.'
@@ -55,13 +54,12 @@ describe('ChatFlowCardComponent', () => {
     expect(compiled.textContent).toContain('Successfully implemented JWT authentication.');
   });
 
-  it('should display the error root cause when status is FAILED and error is present', () => {
-    const errorItem: FlowExecutionChatItem = {
+  it('displays Root Cause Analysis when status is FAILED and error is present', () => {
+    componentRef.setInput('item', {
       ...mockItem,
       status: 'FAILED',
       error: 'The verification step failed because DB_MAX_IDLE is undefined.',
-    };
-    componentRef.setInput('item', errorItem);
+    });
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -71,14 +69,13 @@ describe('ChatFlowCardComponent', () => {
     );
   });
 
-  it('should display Stage / Synthesis Diagnostics when status is COMPLETED with warning error', () => {
-    const completedWithWarning: FlowExecutionChatItem = {
+  it('displays Stage / Synthesis Diagnostics when status is COMPLETED with warning error', () => {
+    componentRef.setInput('item', {
       ...mockItem,
       status: 'COMPLETED',
       content: 'Synthesis failed; accepted 1 surviving candidate(s).',
       error: 'Patch Error: invalid patch syntax',
-    };
-    componentRef.setInput('item', completedWithWarning);
+    });
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -86,32 +83,23 @@ describe('ChatFlowCardComponent', () => {
     expect(compiled.textContent).toContain('Patch Error: invalid patch syntax');
   });
 
-  it('should not display diagnostics blocks when error is empty', () => {
+  it('does not display diagnostics blocks when error is empty', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).not.toContain('Root Cause Analysis');
     expect(compiled.textContent).not.toContain('Stage / Synthesis Diagnostics');
   });
 
-  it('should emit inspect event with the full flow item on click of Inspect Details', () => {
-    const emitSpy = vi.spyOn(component.inspect, 'emit');
+  it('emits inspect and viewGraph events on button clicks', () => {
+    const inspectSpy = vi.spyOn(component.inspect, 'emit');
+    const graphSpy = vi.spyOn(component.viewGraph, 'emit');
     const host = fixture.nativeElement as HTMLElement;
     const buttons = Array.from(host.querySelectorAll('button'));
-    const inspectButton = buttons.find((button) => button.textContent?.includes('Inspect Details'));
 
-    inspectButton?.click();
+    buttons.find((button) => button.textContent?.includes('Inspect Details'))?.click();
+    expect(inspectSpy).toHaveBeenCalledWith(mockItem);
 
-    expect(emitSpy).toHaveBeenCalledWith(mockItem);
-  });
-
-  it('should emit viewGraph event with the flowId on click of View Graph', () => {
-    const emitSpy = vi.spyOn(component.viewGraph, 'emit');
-    const host = fixture.nativeElement as HTMLElement;
-    const buttons = Array.from(host.querySelectorAll('button'));
-    const viewGraphButton = buttons.find((button) => button.textContent?.includes('View Graph'));
-
-    viewGraphButton?.click();
-
-    expect(emitSpy).toHaveBeenCalledWith('flow-123');
+    buttons.find((button) => button.textContent?.includes('View Graph'))?.click();
+    expect(graphSpy).toHaveBeenCalledWith('flow-123');
   });
 
   it('renders Flow Blueprint & Context Ready using recentHistory branch count and supports Launch and Cancel', () => {
@@ -157,7 +145,7 @@ describe('ChatFlowCardComponent', () => {
   it('renders Preparing Epic with Cancel -> Epic Ready for Approval -> Guided Epic Running -> Epic Ready for Final Review', () => {
     const host = fixture.nativeElement as HTMLElement;
     const cancelSpy = vi.spyOn(component.cancelFlow, 'emit');
-    const epicPreparing: FlowExecutionChatItem = {
+    const epicPreparing: FlowExecutionItemView = {
       ...mockItem,
       flowId: 'epic-0017-guided',
       task: 'Guided Refactor',
@@ -169,10 +157,9 @@ describe('ChatFlowCardComponent', () => {
     fixture.detectChanges();
 
     expect(host.textContent).toContain('Preparing Epic...');
-    const prepCancelBtn = Array.from(host.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Cancel')
-    );
-    prepCancelBtn?.click();
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Cancel'))
+      ?.click();
     expect(cancelSpy).toHaveBeenCalledWith(epicPreparing);
 
     const samplePlan = {
@@ -202,10 +189,9 @@ describe('ChatFlowCardComponent', () => {
     expect(host.textContent).toContain('Edit Graph');
 
     const viewSpy = vi.spyOn(component.viewGraph, 'emit');
-    const editBtn = Array.from(host.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Edit Graph')
-    );
-    editBtn?.click();
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Edit Graph'))
+      ?.click();
     expect(viewSpy).toHaveBeenCalledWith('epic-0017-guided');
 
     componentRef.setInput('pendingPlanReview', null);

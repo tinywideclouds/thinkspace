@@ -24,7 +24,7 @@ describe('TimelineSettingsMenuComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should toggle the dropdown menu when the settings button is clicked', () => {
+  it('toggles the dropdown menu when the settings button is clicked', () => {
     const trigger = fixture.nativeElement.querySelector(
       'button[aria-label="Timeline display settings"]'
     ) as HTMLButtonElement;
@@ -44,7 +44,7 @@ describe('TimelineSettingsMenuComponent', () => {
     expect(fixture.nativeElement.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it('should emit decreaseFont, resetFont, and increaseFont while keeping the menu open', () => {
+  it('emits decreaseFont, resetFont, and increaseFont while keeping the menu open', () => {
     const decSpy = vi.spyOn(component.decreaseFont, 'emit');
     const resetSpy = vi.spyOn(component.resetFont, 'emit');
     const incSpy = vi.spyOn(component.increaseFont, 'emit');
@@ -72,7 +72,7 @@ describe('TimelineSettingsMenuComponent', () => {
     expect(component.isOpen()).toBe(true);
   });
 
-  it('should disable decrease at minScale and increase at maxScale', () => {
+  it('disables decrease at minScale and increase at maxScale', () => {
     component.toggleMenu();
     componentRef.setInput('fontScale', 80);
     fixture.detectChanges();
@@ -94,7 +94,7 @@ describe('TimelineSettingsMenuComponent', () => {
     expect(increaseBtn.disabled).toBe(true);
   });
 
-  it('should close the menu on Escape key or outside document click', () => {
+  it('closes the menu on Escape key or outside document click', () => {
     component.toggleMenu();
     fixture.detectChanges();
     expect(component.isOpen()).toBe(true);

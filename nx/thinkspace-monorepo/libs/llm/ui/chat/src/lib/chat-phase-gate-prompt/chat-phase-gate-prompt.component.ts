@@ -1,5 +1,12 @@
-import { Component, computed, effect, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { PhaseGateAction, PhaseGateState } from '@org/llm-core-facade';
 
 export interface PhaseGateDecisionEvent {
@@ -10,7 +17,7 @@ export interface PhaseGateDecisionEvent {
 @Component({
   selector: 'llm-chat-phase-gate-prompt',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-phase-gate-prompt.component.html',
 })
 export class ChatPhaseGatePromptComponent {

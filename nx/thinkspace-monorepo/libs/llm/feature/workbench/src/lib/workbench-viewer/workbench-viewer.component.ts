@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   computed,
   effect,
@@ -8,7 +9,6 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ChangeBlock, FileChangeRecord } from '@org/core-file-utils';
 import {
   ChatConnectionService,
@@ -37,8 +37,8 @@ import {
 @Component({
   selector: 'feature-workbench',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     WorkbenchTreeComponent,
     WorkbenchHistoryComponent,
     WorkbenchOpenFlowsComponent,
@@ -69,6 +69,8 @@ export class WorkbenchViewerComponent {
   public baselineContent = signal<string | null>(null);
 
   private lastLoadedSpaceKey = '';
+  private refreshNonce = 0;
+  private openFileNonce = 0;
 
   public activeRef = computed<string>(() => this.workbench.effectiveRef());
 
@@ -253,11 +255,13 @@ export class WorkbenchViewerComponent {
 
   public async refreshWorkbench(overrideRef?: string, autoSelectPath?: string): Promise<void> {
     if (!this.workspace.activeSpaceId()) return;
+    const reqNonce = ++this.refreshNonce;
     this.isLoadingTree.set(true);
     this.treeError.set(null);
 
     try {
       const st = await this.workbench.fetchStatus().catch(() => null);
+      if (reqNonce !== this.refreshNonce) return;
       if (st) {
         this.status.set(st);
       }
@@ -275,11 +279,13 @@ export class WorkbenchViewerComponent {
       }
 
       const entries = await this.workbench.fetchTree(targetRef, this.workbench.baseRef());
+      if (reqNonce !== this.refreshNonce) return;
 
       if (targetRef.startsWith('candidate/') || targetRef.startsWith('proposal-')) {
         await this.workbench
           .materializeCandidateDiff(targetRef, this.workbench.baseRef())
           .catch(() => []);
+        if (reqNonce !== this.refreshNonce) return;
       }
 
       const pathToOpen =
@@ -293,19 +299,27 @@ export class WorkbenchViewerComponent {
         await this.openFile(pathToOpen, targetRef);
       }
     } catch {
-      this.treeError.set('Unable to load workbench files for this space.');
+      if (reqNonce === this.refreshNonce) {
+        this.treeError.set('Unable to load workbench files for this space.');
+      }
     } finally {
-      this.isLoadingTree.set(false);
+      if (reqNonce === this.refreshNonce) {
+        this.isLoadingTree.set(false);
+      }
     }
   }
 
   public async openFile(path: string, explicitRef?: string): Promise<void> {
+    const reqNonce = ++this.openFileNonce;
     const ref = explicitRef || this.activeRef();
     const baseBranch = this.workbench.baseRef() || 'main';
     this.baselineContent.set(null);
 
     try {
       await this.workbench.selectFile(path, ref, baseBranch);
+      if (reqNonce !== this.openFileNonce) {
+        return;
+      }
 
       if (ref.startsWith('candidate/') || ref.startsWith('proposal-')) {
         const normRef = normalizeCandidateId(ref);
@@ -317,7 +331,7 @@ export class WorkbenchViewerComponent {
           const basePreview = await this.workbench
             .inspectFile(basePath, parentRef, baseBranch)
             .catch(() => null);
-          if (this.workbench.selectedFilePath() === path) {
+          if (reqNonce === this.openFileNonce && this.workbench.selectedFilePath() === path) {
             this.baselineContent.set(basePreview ? basePreview.content : null);
           }
         }
@@ -328,6 +342,7 @@ export class WorkbenchViewerComponent {
   }
 
   public clearSelectedFile(): void {
+    this.openFileNonce++;
     this.workbench.selectedFilePath.set(null);
     this.baselineContent.set(null);
   }

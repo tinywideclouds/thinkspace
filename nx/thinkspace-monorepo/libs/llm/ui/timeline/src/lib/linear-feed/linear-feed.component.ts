@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   DestroyRef,
   afterNextRender,
@@ -11,7 +12,6 @@ import {
   ElementRef,
   effect,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   EpicFinalAction,
   EpicFinalResolutionPrompt,
@@ -53,8 +53,8 @@ function resolveTailItemId(turns: Turn[]): string | null {
 @Component({
   selector: 'llm-linear-feed',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     ScrollViewportComponent,
     BlockRouterComponent,
     SkeletonBlockComponent,
@@ -72,6 +72,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
   ],
   host: { class: 'block h-full w-full' },
   templateUrl: './linear-feed.component.html',
+  styleUrl: './linear-feed.component.scss',
 })
 export class LinearFeedComponent {
   private destroyRef = inject(DestroyRef);

@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import {
@@ -17,34 +17,69 @@ import { ChatModalsComponent } from '../chat-modals/chat-modals.component';
 import { ChatDagObservatoryComponent } from '../chat-dag-observatory/chat-dag-observatory.component';
 import { ChatContainerComponent, RIGHT_PANEL_STORAGE_KEY } from './chat-container.component';
 
-@Component({ selector: 'llm-linear-feed', standalone: true, template: '' })
+@Component({
+  selector: 'llm-linear-feed',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockLinearFeedComponent {
   suppressBuiltinToc = input<boolean>(false);
 }
 
-@Component({ selector: 'llm-cognitive-graph', standalone: true, template: '' })
+@Component({
+  selector: 'llm-cognitive-graph',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockCognitiveGraphComponent {}
 
-@Component({ selector: 'llm-focus-hud', standalone: true, template: '' })
+@Component({
+  selector: 'llm-focus-hud',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockFocusHudComponent {
-  focus = input<any>();
-  activeHoverTag = input<any>();
-  tagHovered = output<any>();
-  tagClicked = output<any>();
+  focus = input<unknown>();
+  activeHoverTag = input<unknown>();
+  tagHovered = output<string | null>();
+  tagClicked = output<string>();
 }
 
-@Component({ selector: 'feature-chat-composer', standalone: true, template: '<textarea></textarea>' })
+@Component({
+  selector: 'feature-chat-composer',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '<textarea></textarea>',
+})
 class MockChatComposerComponent {}
 
-@Component({ selector: 'feature-chat-side-panel', standalone: true, template: '' })
+@Component({
+  selector: 'feature-chat-side-panel',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockChatSidePanelComponent {
   workbenchFileRequested = output<string>();
 }
 
-@Component({ selector: 'feature-chat-modals', standalone: true, template: '' })
+@Component({
+  selector: 'feature-chat-modals',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockChatModalsComponent {}
 
-@Component({ selector: 'feature-chat-dag-observatory', standalone: true, template: '' })
+@Component({
+  selector: 'feature-chat-dag-observatory',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockChatDagObservatoryComponent {}
 
 describe('ChatContainerComponent', () => {

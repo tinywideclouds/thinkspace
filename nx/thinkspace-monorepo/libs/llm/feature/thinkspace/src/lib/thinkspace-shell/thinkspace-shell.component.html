@@ -88,10 +88,12 @@
 
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Select ThinkSpace"
         class="relative z-10 w-80 max-w-[90vw] bg-white rounded-xl border border-gray-200 shadow-2xl overflow-hidden flex flex-col">
         <div class="p-2.5 bg-gray-50 border-b border-gray-200">
           <input
+            #spaceFilterInput
             type="text"
             aria-label="Filter ThinkSpaces"
             [value]="spaceFilterQuery()"
@@ -106,10 +108,9 @@
             <button
               type="button"
               (click)="selectSpace(space.id)"
-              class="w-full text-left px-3 py-2 rounded-lg border cursor-pointer transition-colors flex items-center justify-between gap-2"
-              [ngClass]="isCurrent
-                ? 'bg-indigo-50 border-indigo-300 text-indigo-950 font-bold'
-                : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200 text-gray-800 font-medium'">
+              [class]="isCurrent
+                ? 'w-full text-left px-3 py-2 rounded-lg border cursor-pointer transition-colors flex items-center justify-between gap-2 bg-indigo-50 border-indigo-300 text-indigo-950 font-bold'
+                : 'w-full text-left px-3 py-2 rounded-lg border cursor-pointer transition-colors flex items-center justify-between gap-2 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200 text-gray-800 font-medium'">
               <div class="min-w-0 flex flex-col">
                 <span class="text-xs truncate">{{ space.name }}</span>
                 <span class="text-[10px] font-mono text-gray-400 truncate">{{ space.id }}</span>

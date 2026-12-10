@@ -21,7 +21,7 @@ describe('ChatReviewPromptComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should emit accepted true with selectedBranch and reason when accepted', () => {
+  it('emits accepted true with selectedBranch and reason when accepted', () => {
     const emitSpy = vi.spyOn(component.reviewDecided, 'emit');
     const inputEl = fixture.nativeElement.querySelector('input[type="text"]') as HTMLInputElement;
     inputEl.value = 'Looks solid';
@@ -36,7 +36,7 @@ describe('ChatReviewPromptComponent', () => {
     });
   });
 
-  it('should emit accepted false with empty selectedBranch and empty reason by default when rejected', () => {
+  it('emits accepted false with empty selectedBranch and empty reason by default when rejected', () => {
     const emitSpy = vi.spyOn(component.reviewDecided, 'emit');
     component.decide(false);
     expect(emitSpy).toHaveBeenCalledWith({
@@ -46,7 +46,7 @@ describe('ChatReviewPromptComponent', () => {
     });
   });
 
-  it('should default selection to first passing worker when synthesis failed verification and allow switching', () => {
+  it('defaults selection to first passing worker when synthesis failed verification and allows switching', () => {
     componentRef.setInput('review', {
       branch: 'candidate/cand-synth',
       prompt: 'Synthesis failed verification. Select a branch to merge or reject all.',
@@ -87,7 +87,7 @@ describe('ChatReviewPromptComponent', () => {
     });
   });
 
-  it('should emit fileClicked and select the owning candidate when a file badge is clicked', () => {
+  it('emits fileClicked and selects the owning candidate when a file badge is clicked', () => {
     componentRef.setInput('review', {
       branch: 'candidate/cand-1',
       prompt: 'Select candidate',
@@ -118,8 +118,7 @@ describe('ChatReviewPromptComponent', () => {
     const fileButtons = Array.from(
       fixture.nativeElement.querySelectorAll('button')
     ) as HTMLButtonElement[];
-    const secondFileBtn = fileButtons.find((b) => b.textContent?.includes('src/b.go'));
-    secondFileBtn?.click();
+    fileButtons.find((b) => b.textContent?.includes('src/b.go'))?.click();
 
     expect(component.selectedBranch()).toBe('candidate/cand-2');
     expect(fileSpy).toHaveBeenCalledWith({

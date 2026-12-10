@@ -1,13 +1,18 @@
 import {
+  ChangeDetectionStrategy,
   Component,
-  input,
-  computed,
-  HostListener,
+  DestroyRef,
   ViewEncapsulation,
+  computed,
   inject,
+  input,
 } from '@angular/core';
-import { DomSanitizer } from '@angular/platform-browser';
-import { CitationSpan, UrlSourceStatus } from './citation-formatter';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import {
+  CitationSpan,
+  UrlSourceStatus,
+  injectCitationSuperscripts,
+} from './citation-formatter';
 import { Marked, Tokens } from 'marked';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/core';
@@ -17,25 +22,27 @@ import json from 'highlight.js/lib/languages/json';
 import bash from 'highlight.js/lib/languages/bash';
 import xml from 'highlight.js/lib/languages/xml';
 import plaintext from 'highlight.js/lib/languages/plaintext';
-import { injectCitationSuperscripts } from './citation-formatter';
 
 hljs.registerLanguage('go', go);
 hljs.registerLanguage('typescript', typescript);
+hljs.registerLanguage('ts', typescript);
 hljs.registerLanguage('json', json);
 hljs.registerLanguage('bash', bash);
+hljs.registerLanguage('sh', bash);
 hljs.registerLanguage('xml', xml);
 hljs.registerLanguage('html', xml);
 hljs.registerLanguage('plaintext', plaintext);
 
 function escapeHtml(raw: string): string {
   return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"');
 }
 
 const tailwindMarked = new Marked({
+  gfm: true,
   renderer: {
     heading({ tokens, depth }: Tokens.Heading): string {
       const body = this.parser.parseInline(tokens);
@@ -63,6 +70,32 @@ const tailwindMarked = new Marked({
     blockquote({ tokens }: Tokens.Blockquote): string {
       const body = this.parser.parse(tokens);
       return `<blockquote class="mt-0 mb-4 py-2 px-4 border-l-4 border-gray-300 bg-gray-100 text-gray-700 rounded-r text-[1em]">${body}</blockquote>`;
+    },
+    table(token: Tokens.Table): string {
+      const headerCells = token.header
+        .map((cell, idx) => {
+          const align = token.align[idx];
+          const alignClass =
+            align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
+          return `<th class="px-3 py-2 font-bold text-gray-800 bg-gray-100 border-b border-gray-300 ${alignClass}">${this.parser.parseInline(cell.tokens)}</th>`;
+        })
+        .join('');
+
+      const rowsHtml = token.rows
+        .map((row) => {
+          const cells = row
+            .map((cell, idx) => {
+              const align = token.align[idx];
+              const alignClass =
+                align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
+              return `<td class="px-3 py-2 text-gray-800 border-b border-gray-200 ${alignClass}">${this.parser.parseInline(cell.tokens)}</td>`;
+            })
+            .join('');
+          return `<tr class="even:bg-gray-50/60">${cells}</tr>`;
+        })
+        .join('');
+
+      return `<div class="my-4 overflow-x-auto rounded-lg border border-gray-200"><table class="w-full border-collapse text-[0.92em]"><thead><tr>${headerCells}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
     },
     hr(): string {
       return '<hr class="my-4 border-0 border-t border-gray-200" />';
@@ -96,12 +129,49 @@ const tailwindMarked = new Marked({
   },
 });
 
+const ALLOWED_MARKDOWN_TAGS = [
+  'div',
+  'span',
+  'button',
+  'pre',
+  'code',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'ul',
+  'ol',
+  'li',
+  'strong',
+  'em',
+  'del',
+  's',
+  'sup',
+  'hr',
+  'br',
+  'a',
+  'blockquote',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+];
+
 @Component({
   selector: 'ui-markdown',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './markdown.component.html',
   styleUrl: './markdown.component.scss',
+  host: {
+    '(click)': 'onHostClick($event)',
+  },
 })
 export class MarkdownComponent {
   public content = input.required<string>();
@@ -110,8 +180,19 @@ export class MarkdownComponent {
   public highlightedSourceIndex = input<number | null>(null);
 
   private sanitizer = inject(DomSanitizer);
+  private destroyRef = inject(DestroyRef);
+  private activeCopyTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 
-  public safeHtml = computed(() => {
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      for (const timer of this.activeCopyTimers.values()) {
+        clearTimeout(timer);
+      }
+      this.activeCopyTimers.clear();
+    });
+  }
+
+  public safeHtml = computed<SafeHtml>(() => {
     const rawContent = this.content();
     if (!rawContent) return '';
 
@@ -125,58 +206,53 @@ export class MarkdownComponent {
     const html = tailwindMarked.parse(markdown) as string;
 
     const sanitized = DOMPurify.sanitize(html, {
-      ALLOWED_TAGS: [
-        'div',
-        'span',
-        'button',
-        'pre',
-        'code',
-        'h1',
-        'h2',
-        'h3',
-        'h4',
-        'h5',
-        'h6',
-        'p',
-        'ul',
-        'ol',
-        'li',
-        'strong',
-        'em',
-        'sup',
-        'hr',
-        'br',
-        'a',
-        'blockquote',
+      ALLOWED_TAGS: ALLOWED_MARKDOWN_TAGS,
+      ALLOWED_ATTR: [
+        'class',
+        'href',
+        'target',
+        'rel',
+        'title',
+        'type',
+        'align',
+        'data-source-index',
       ],
-      ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'title', 'type', 'data-source-index'],
       ADD_ATTR: ['target'],
     });
 
     return this.sanitizer.bypassSecurityTrustHtml(sanitized);
   });
 
-  @HostListener('click', ['$event'])
-  onClick(event: Event): void {
+  public onHostClick(event: Event): void {
     const target = event.target as HTMLElement | null;
-    if (target && target.classList.contains('copy-btn')) {
-      const wrapper = target.closest('.code-block-wrapper');
-      const pre = wrapper?.querySelector('pre');
-
-      if (pre?.textContent) {
-        navigator.clipboard
-          .writeText(pre.textContent)
-          .then(() => {
-            const originalText = target.innerText;
-            target.innerText = 'Copied!';
-            setTimeout(() => {
-              target.innerText = originalText;
-            }, 2000);
-          })
-          .catch((err) => {
-            console.error('Failed to copy text: ', err);
-          });
-      }
+    if (!target || !target.classList.contains('copy-btn')) {
+      return;
     }
+
+    const wrapper = target.closest('.code-block-wrapper');
+    const pre = wrapper?.querySelector('pre');
+    const codeText = pre?.textContent ?? '';
+
+    if (!codeText || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return;
+    }
+
+    void navigator.clipboard
+      .writeText(codeText)
+      .then(() => {
+        const existingTimer = this.activeCopyTimers.get(target);
+        if (existingTimer !== undefined) {
+          clearTimeout(existingTimer);
+        }
+        target.textContent = 'Copied!';
+        const timer = setTimeout(() => {
+          target.textContent = 'Copy';
+          this.activeCopyTimers.delete(target);
+        }, 2000);
+        this.activeCopyTimers.set(target, timer);
+      })
+      .catch((err) => {
+        console.error('[MarkdownComponent] Failed to copy code block:', err);
+      });
   }
 }

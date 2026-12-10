@@ -29,10 +29,9 @@
       <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Fallback lease duration">
         @for (opt of scopeOptions; track opt.value) {
           <label
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer transition-colors"
-            [ngClass]="selectedScope() === opt.value
-              ? 'bg-amber-900 text-white border-amber-900 shadow-2xs'
-              : 'bg-white text-gray-700 border-amber-200 hover:border-amber-400'">
+            [class]="selectedScope() === opt.value
+              ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer transition-colors bg-amber-900 text-white border-amber-900 shadow-2xs'
+              : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer transition-colors bg-white text-gray-700 border-amber-200 hover:border-amber-400'">
             <input
               type="radio"
               name="modelFallbackLeaseScope"

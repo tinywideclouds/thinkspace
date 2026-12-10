@@ -2,8 +2,9 @@
 @let previewContext = context();
 
 <div
-  class="bg-gray-50 border border-gray-300 rounded-lg overflow-hidden flex flex-col font-sans shadow-sm"
-  [ngClass]="compact() ? 'max-h-[420px]' : 'max-h-[75vh]'">
+  [class]="compact()
+    ? 'bg-gray-50 border border-gray-300 rounded-lg overflow-hidden flex flex-col font-sans shadow-sm max-h-[420px]'
+    : 'bg-gray-50 border border-gray-300 rounded-lg overflow-hidden flex flex-col font-sans shadow-sm max-h-[75vh]'">
 
   <!-- Header & Actions -->
   <div class="bg-gray-100 px-4 py-2.5 border-b border-gray-200 flex justify-between items-center gap-2 flex-wrap shrink-0">
@@ -25,10 +26,9 @@
       @if (recipeInspection?.delta; as headerDelta) {
         @if (!headerDelta.identical) {
           <span
-            class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0"
-            [ngClass]="headerDelta.tokenDelta >= 0
-              ? 'bg-amber-50 text-amber-800 border-amber-200'
-              : 'bg-emerald-50 text-emerald-800 border-emerald-200'">
+            [class]="headerDelta.tokenDelta >= 0
+              ? 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0 bg-amber-50 text-amber-800 border-amber-200'
+              : 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0 bg-emerald-50 text-emerald-800 border-emerald-200'">
             {{ headerDelta.tokenDelta >= 0 ? '+' : '' }}{{ headerDelta.tokenDelta }} Δ
           </span>
         }
@@ -53,20 +53,18 @@
           <button
             type="button"
             (click)="selectMode('sent')"
-            class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors"
-            [ngClass]="activeMode() === 'sent'
-              ? 'bg-blue-600 text-white'
-              : 'text-gray-600 hover:text-gray-900'">
+            [class]="activeMode() === 'sent'
+              ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors bg-blue-600 text-white'
+              : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors text-gray-600 hover:text-gray-900'">
             As Sent
           </button>
           @if (recipeInspection.asNow) {
             <button
               type="button"
               (click)="selectMode('now')"
-              class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors"
-              [ngClass]="activeMode() === 'now'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-600 hover:text-gray-900'">
+              [class]="activeMode() === 'now'
+                ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors bg-blue-600 text-white'
+                : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors text-gray-600 hover:text-gray-900'">
               Simulate Now
             </button>
           }
@@ -74,10 +72,9 @@
             <button
               type="button"
               (click)="selectMode('compare')"
-              class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors"
-              [ngClass]="activeMode() === 'compare'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-600 hover:text-gray-900'">
+              [class]="activeMode() === 'compare'
+                ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors bg-blue-600 text-white'
+                : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors text-gray-600 hover:text-gray-900'">
               Sent ↔ Now
             </button>
           }
@@ -164,8 +161,9 @@
           <div class="p-2.5 rounded border border-gray-200 bg-gray-50 flex items-center justify-between">
             <span class="font-semibold text-gray-700">ThinkState YAML</span>
             <span
-              class="font-mono text-[11px] font-bold"
-              [ngClass]="delta.configChanged ? 'text-amber-700' : 'text-emerald-700'">
+              [class]="delta.configChanged
+                ? 'font-mono text-[11px] font-bold text-amber-700'
+                : 'font-mono text-[11px] font-bold text-emerald-700'">
               {{ delta.configChanged ? (delta.oldConfigScope + ' → ' + delta.newConfigScope) : 'Unchanged' }}
             </span>
           </div>
@@ -173,8 +171,9 @@
           <div class="p-2.5 rounded border border-gray-200 bg-gray-50 flex items-center justify-between">
             <span class="font-semibold text-gray-700">Persona & Rules</span>
             <span
-              class="font-mono text-[11px] font-bold"
-              [ngClass]="(delta.personaChanged || delta.formattingChanged) ? 'text-amber-700' : 'text-emerald-700'">
+              [class]="(delta.personaChanged || delta.formattingChanged)
+                ? 'font-mono text-[11px] font-bold text-amber-700'
+                : 'font-mono text-[11px] font-bold text-emerald-700'">
               {{ (delta.personaChanged || delta.formattingChanged) ? 'Modified' : 'Unchanged' }}
             </span>
           </div>
@@ -189,8 +188,9 @@
           <div class="p-2.5 rounded border border-gray-200 bg-gray-50 flex items-center justify-between">
             <span class="font-semibold text-gray-700">Working Memory & Catalyst</span>
             <span
-              class="font-mono text-[11px] font-bold"
-              [ngClass]="(delta.workingMemoryChanged || delta.catalystChanged) ? 'text-amber-700' : 'text-emerald-700'">
+              [class]="(delta.workingMemoryChanged || delta.catalystChanged)
+                ? 'font-mono text-[11px] font-bold text-amber-700'
+                : 'font-mono text-[11px] font-bold text-emerald-700'">
               {{ delta.workingMemoryOldCount }}→{{ delta.workingMemoryNewCount }} turns
               @if (delta.catalystChanged) { · Catalyst edited }
             </span>
@@ -246,10 +246,9 @@
                         type="button"
                         (click)="toggleEditWorkerTask(task.agentId)"
                         [attr.aria-label]="'Edit ' + task.agentId + ' instruction'"
-                        class="px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors"
-                        [ngClass]="isEditingWorkerTask(task.agentId)
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'bg-white text-blue-700 border-blue-200 hover:bg-blue-100'">
+                        [class]="isEditingWorkerTask(task.agentId)
+                          ? 'px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors bg-blue-600 text-white border-blue-600'
+                          : 'px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors bg-white text-blue-700 border-blue-200 hover:bg-blue-100'">
                         {{ isEditingWorkerTask(task.agentId) ? '✓ Done' : '✏️ Edit' }}
                       </button>
                     }

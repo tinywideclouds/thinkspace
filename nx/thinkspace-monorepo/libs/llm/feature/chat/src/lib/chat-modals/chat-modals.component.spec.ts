@@ -23,6 +23,10 @@ describe('ChatModalsComponent', () => {
   const modalRecipeInspectionSig = signal<unknown>(null);
   const submitContextApprovalSpy = vi.fn();
   const closeRecipeModalSpy = vi.fn();
+  const closeInspectionSpy = vi.fn(() => {
+    inspectedFlowSig.set(null);
+    inspectedGraphIdSig.set(null);
+  });
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -50,6 +54,7 @@ describe('ChatModalsComponent', () => {
           useValue: {
             inspectedFlow: inspectedFlowSig,
             inspectedGraphId: inspectedGraphIdSig,
+            closeInspection: closeInspectionSpy,
           },
         },
         {
@@ -67,7 +72,7 @@ describe('ChatModalsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('mounts ContextInspector modal ONLY on ContextStage.MANAGER and suppresses modal on ContextStage.WORKER', () => {
+  it('mounts accessible ContextInspector dialog ONLY on ContextStage.MANAGER, suppresses modal on WORKER, and cancels on Escape', () => {
     pendingContextReviewSig.set({
       spaceId: 'space-1',
       chatId: 'chat-1',
@@ -95,6 +100,10 @@ describe('ChatModalsComponent', () => {
     });
     fixture.detectChanges();
 
+    expect(
+      fixture.nativeElement.querySelector('[role="dialog"][aria-modal="true"]')
+    ).toBeTruthy();
+
     const inspectorDebug = fixture.debugElement.query(By.directive(ContextInspectorComponent));
     expect(inspectorDebug).toBeTruthy();
 
@@ -102,7 +111,7 @@ describe('ChatModalsComponent', () => {
     inspector.onApprove();
     expect(submitContextApprovalSpy).toHaveBeenCalledWith(true, ['src/main.go'], [0], undefined);
 
-    inspector.reviewCancelled.emit();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(submitContextApprovalSpy).toHaveBeenCalledWith(false);
   });
 

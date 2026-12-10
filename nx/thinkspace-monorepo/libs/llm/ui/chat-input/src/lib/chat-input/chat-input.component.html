@@ -109,12 +109,11 @@
         aria-label="Toggle role and task shortcuts"
         title="Show or hide slash commands, roles & task shortcuts"
         style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-        class="relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all"
-        [ngClass]="isDrawerVisible()
-          ? 'bg-indigo-50 text-indigo-700 border-indigo-300 shadow-2xs'
+        [class]="isDrawerVisible()
+          ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-50 text-indigo-700 border-indigo-300 shadow-2xs'
           : hasNonDefaultMode()
-            ? 'bg-indigo-50/60 text-indigo-700 border-indigo-200 hover:bg-indigo-50'
-            : 'bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900'">
+            ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-50/60 text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+            : 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900'">
         <span
           class="inline-block leading-none transition-transform duration-200"
           [class.rotate-90]="isDrawerVisible()">

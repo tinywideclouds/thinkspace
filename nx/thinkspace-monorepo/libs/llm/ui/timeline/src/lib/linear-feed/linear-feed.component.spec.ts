@@ -35,6 +35,7 @@ interface MockTimelineFacade {
   isEditMode: WritableSignal<boolean>;
   isFocusMode: WritableSignal<boolean>;
   isTocOpen: WritableSignal<boolean>;
+  externalLeftDrawerOpen: WritableSignal<boolean>;
   unansweredTailPromptId: WritableSignal<string | null>;
   hoveredTag: WritableSignal<string | null>;
   selectedTag: WritableSignal<string | null>;
@@ -147,6 +148,7 @@ describe('LinearFeedComponent', () => {
       isEditMode: signal(false),
       isFocusMode: signal(false),
       isTocOpen: signal(false),
+      externalLeftDrawerOpen: signal(false),
       unansweredTailPromptId: signal<string | null>(null),
       hoveredTag: signal<string | null>(null),
       selectedTag: signal<string | null>(null),
@@ -245,7 +247,7 @@ describe('LinearFeedComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
+  it('creates the component', () => {
     expect(component).toBeTruthy();
   });
 
@@ -348,23 +350,19 @@ describe('LinearFeedComponent', () => {
     expect(component.tocNudgePx()).toBe(352);
     expect(component.isTocOverlappingChat()).toBe(false);
 
-    // Clicking viewport when NOT overlapping keeps TOC open
     const viewportHost = containerEl.closest('llm-scroll-viewport') as HTMLElement;
     viewportHost.click();
     expect(mockFacade.isTocOpen()).toBe(true);
 
-    // Narrower viewport: 900px container, 760px text, 352px TOC -> 140px nudge, overlapping = true
     component.tocNudgePx.set(0);
     Object.defineProperty(containerEl, 'clientWidth', { value: 900, configurable: true });
     component.recomputeTocGeometry();
     expect(component.tocNudgePx()).toBe(140);
     expect(component.isTocOverlappingChat()).toBe(true);
 
-    // Clicking inside the TOC drawer itself must NOT close the TOC
     tocAsideEl.click();
     expect(mockFacade.isTocOpen()).toBe(true);
 
-    // Clicking on the scroll viewport outside the TOC closes it when overlapping
     viewportHost.click();
     expect(mockFacade.isTocOpen()).toBe(false);
   });
@@ -390,7 +388,7 @@ describe('LinearFeedComponent', () => {
     expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith(true);
   });
 
-  it('should bind --llm-font-scale on the feed wrapper and wire the settings menu to facade font actions', () => {
+  it('binds --llm-font-scale on the feed wrapper and wires the settings menu to facade font actions', () => {
     const rootDiv = fixture.nativeElement.firstElementChild as HTMLElement;
     expect(rootDiv.style.getPropertyValue('--llm-font-scale')).toBe('1');
 
@@ -412,7 +410,7 @@ describe('LinearFeedComponent', () => {
     expect(mockFacade.increaseFontScale).toHaveBeenCalled();
   });
 
-  it('should continue anchoring the latest prompt turn as model response content grows, until user scrolls', async () => {
+  it('continues anchoring the latest prompt turn as model response content grows, until user scrolls', async () => {
     const vp = component.viewport();
     if (!vp) {
       throw new Error('Expected the viewport to be initialized');
@@ -446,7 +444,7 @@ describe('LinearFeedComponent', () => {
     expect(scrollToTopSpy).not.toHaveBeenCalled();
   });
 
-  it('should not render shell-scoped context or flow inspector modals inside the linear feed', async () => {
+  it('does not render shell-scoped context or flow inspector modals inside the linear feed', async () => {
     mockFacade.pendingContextReview.set({
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -478,7 +476,7 @@ describe('LinearFeedComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-flow-inspector')).toBeNull();
   });
 
-  it('should display simple back-to-bottom arrow when in manual scroll state but no new messages exist', async () => {
+  it('displays simple back-to-bottom arrow when in manual scroll state but no new messages exist', async () => {
     const viewport = component.viewport();
     if (viewport) {
       viewport.scrollState.set('manual');
@@ -489,12 +487,12 @@ describe('LinearFeedComponent', () => {
 
     expect(component.hasNewMessages()).toBe(false);
 
-    const button = fixture.nativeElement.querySelector('button.absolute.bottom-6');
-    expect(button.textContent.trim()).toBe('↓');
+    const button = fixture.nativeElement.querySelector('button.absolute.bottom-6') as HTMLButtonElement;
+    expect(button.textContent?.trim()).toBe('↓');
     expect(button.className).toContain('bg-white');
   });
 
-  it('should upgrade to New Messages pill if feed tail changes while in manual state', async () => {
+  it('upgrades to New Messages pill if feed tail changes while in manual state', async () => {
     const viewport = component.viewport();
 
     if (viewport) viewport.scrollState.set('auto');
@@ -531,12 +529,12 @@ describe('LinearFeedComponent', () => {
 
     expect(component.hasNewMessages()).toBe(true);
 
-    const button = fixture.nativeElement.querySelector('button.absolute.bottom-6');
-    expect(button.textContent.trim()).toContain('New Messages');
+    const button = fixture.nativeElement.querySelector('button.absolute.bottom-6') as HTMLButtonElement;
+    expect(button.textContent?.trim()).toContain('New Messages');
     expect(button.className).toContain('bg-blue-600');
   });
 
-  it('should display the loading skeleton when history is being fetched', () => {
+  it('displays the loading skeleton when history is being fetched', () => {
     mockFacade.isLoadingHistory.set(true);
     fixture.detectChanges();
 
@@ -544,16 +542,17 @@ describe('LinearFeedComponent', () => {
     expect(skeletonBlock).toBeTruthy();
   });
 
-  it('should display the empty state message when visual filters yield no results', () => {
+  it('displays the empty state message when visual filters yield no results', () => {
     mockFacade.activeTagFilters.set(new Set(['nonexistent']));
     mockFacade.visibleFeed.set([]);
     fixture.detectChanges();
 
-    const emptyState = fixture.nativeElement.textContent;
-    expect(emptyState).toContain('No context matches the active visual filters');
+    expect(fixture.nativeElement.textContent).toContain(
+      'No context matches the active visual filters'
+    );
   });
 
-  it('should render candidate roster picker when pendingReview is active and forward submitReview', async () => {
+  it('renders candidate roster picker when pendingReview is active and forward submitReview', async () => {
     mockFacade.pendingReview.set({
       branch: 'candidate/cand-synth',
       prompt: 'Synthesis failed tests. Pick a surviving candidate.',
@@ -597,7 +596,7 @@ describe('LinearFeedComponent', () => {
     });
   });
 
-  it('should render phase gate prompt when pendingPhaseGate is active and forward decisions and pause toggles', async () => {
+  it('renders phase gate prompt when pendingPhaseGate is active and forward decisions and pause toggles', async () => {
     mockFacade.pendingPhaseGate.set({
       phaseIndex: 1,
       totalPackages: 3,
@@ -627,7 +626,7 @@ describe('LinearFeedComponent', () => {
     expect(mockConnection.setPhaseGatePaused).toHaveBeenCalledWith(false);
   });
 
-  it('should render inline Epic Final Resolution card when pendingEpicFinalResolution is active and forward resolution actions', async () => {
+  it('renders inline Epic Final Resolution card when pendingEpicFinalResolution is active and forward resolution actions', async () => {
     mockFacade.pendingEpicFinalResolution.set({
       epicFlowId: 'epic-99',
       goal: 'Modularize session layer',

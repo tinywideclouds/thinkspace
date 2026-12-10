@@ -22,10 +22,10 @@ import {
 import { deriveDigestHeading } from './graph.models';
 
 describe('graph.mapper', () => {
-  it('should map message, fileDelta, candidateResolution, flowExecution, and branchJoin GraphEvents', () => {
+  it('maps message, fileDelta, candidateResolution, flowExecution, and branchJoin GraphEvents and tolerates empty timestamps', () => {
     const promptProto = create(GraphEventSchema, {
       id: 'ev-1',
-      timestamp: '2026-10-23T12:00:00Z',
+      timestamp: '',
       tags: ['arch'],
       payload: {
         case: 'message',
@@ -34,6 +34,7 @@ describe('graph.mapper', () => {
     });
     const promptMapped = mapGraphEvent(promptProto);
     expect(promptMapped?.type).toBe('model');
+    expect(promptMapped?.timestamp.toString()).toBe('2026-10-23T12:00:00Z');
     if (promptMapped?.type === 'model') {
       expect(promptMapped.content).toBe('Model reply');
       expect(promptMapped.tags).toEqual(['arch']);
@@ -168,11 +169,11 @@ describe('graph.mapper', () => {
     }
   });
 
-  it('should return null when GraphEvent has no payload', () => {
+  it('returns null when GraphEvent has no payload', () => {
     expect(mapGraphEvent(create(GraphEventSchema, { id: 'empty' }))).toBeNull();
   });
 
-  it('should map SyncHistory (including digest title) and SyncSubGraph envelopes with projection coordinates', () => {
+  it('maps SyncHistory (including digest title) and SyncSubGraph envelopes with projection coordinates', () => {
     const syncHistory = create(SyncHistorySchema, {
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -240,7 +241,7 @@ describe('graph.mapper', () => {
     ).toBe("Bedřich Hrozný's 1915 decipherment of Hittite using…");
   });
 
-  it('should build graph navigation outbound WSEvents including digestLimit on loadHistory', () => {
+  it('builds graph navigation outbound WSEvents including digestLimit on loadHistory', () => {
     const loadHist = buildLoadHistoryEvent('s1', 'c1', 'cur', 20, 10);
     expect(loadHist.payload.case).toBe('loadHistory');
     if (loadHist.payload.case === 'loadHistory') {

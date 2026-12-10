@@ -24,6 +24,6 @@
     "src/**/*.test.jsx",
     "src/**/*.spec.jsx",
     "src/**/*.d.ts"
-, "src/lib/diff-blocks.ts"  ],
+  ],
   "files": ["src/test-setup.ts"]
 }

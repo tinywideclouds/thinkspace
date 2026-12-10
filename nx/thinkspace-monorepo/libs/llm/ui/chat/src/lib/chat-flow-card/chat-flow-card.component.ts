@@ -1,14 +1,52 @@
-import { Component, input, output, computed, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FlowState, FlowExecutionChatItem } from '@org/llm-state-chat';
 import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
+import {
+  AgentRecord,
   EpicGraphPlan,
   FileChangeSummary,
+  FlowExecutionGraphEvent,
   PlanReviewRequest,
   PreviewContext,
 } from '@org/llm-core-facade';
 
 export type FlowPendingResolutionKind = 'strategy' | 'review' | null;
+
+export interface FlowExecutionItemView {
+  id: string;
+  type: 'flow_execution';
+  timestamp: Temporal.Instant;
+  tombstoned: boolean;
+  tags?: string[];
+  metadata?: Record<string, string>;
+  edges?: Record<string, string>;
+  content: string;
+  flowId: string;
+  taskId: string;
+  task: string;
+  status: FlowExecutionGraphEvent['status'];
+  error: string;
+  agents: AgentRecord[];
+  epicPlan?: EpicGraphPlan;
+}
+
+export interface LiveFlowAgentView {
+  agentId: string;
+  agentIndex: number;
+  status: string;
+  passed: boolean;
+}
+
+export interface LiveFlowView {
+  flowId: string;
+  status: 'running' | 'completed' | string;
+  agents: ReadonlyMap<string, LiveFlowAgentView>;
+}
 
 export interface DisplayAgent {
   agentId: string;
@@ -34,22 +72,22 @@ export interface FlowFileInspectEvent {
 @Component({
   selector: 'llm-chat-flow-card',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-flow-card.component.html',
 })
 export class ChatFlowCardComponent {
-  public item = input.required<FlowExecutionChatItem>();
-  public liveFlow = input<FlowState | undefined>();
+  public item = input.required<FlowExecutionItemView>();
+  public liveFlow = input<LiveFlowView | undefined>();
   public pendingPlanReview = input<PlanReviewRequest | null>(null);
   public pendingWorkerReview = input<PreviewContext | null>(null);
   public pendingResolution = input<FlowPendingResolutionKind>(null);
   public mergedFiles = input<FlowMergedFileLink[]>([]);
 
-  public inspect = output<FlowExecutionChatItem>();
+  public inspect = output<FlowExecutionItemView>();
   public viewGraph = output<string>();
   public approvePlan = output<void>();
   public approveWorkerReview = output<void>();
-  public cancelFlow = output<FlowExecutionChatItem>();
+  public cancelFlow = output<FlowExecutionItemView>();
   public fileClicked = output<FlowFileInspectEvent>();
 
   public isFilesDrawerOpen = signal<boolean>(false);

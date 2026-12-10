@@ -126,8 +126,10 @@ func (s *SubFlowStep) squashStagingIntoDeliverableCandidate(
 		return flows.Candidate{}, flows.AgentRecord{}, false, nil
 	}
 	defer func() {
-		if tdErr := sandbox.TearDown(ctx); tdErr != nil {
-			s.logWarn(ctx, "failed tearing down epic squash sandbox", "candidate", finalCandID, "error", tdErr)
+		tdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
+		defer cancel()
+		if tdErr := sandbox.TearDown(tdCtx); tdErr != nil {
+			s.logWarn(tdCtx, "failed tearing down epic squash sandbox", "candidate", finalCandID, "error", tdErr)
 		}
 	}()
 
@@ -271,8 +273,10 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	if !isEpic {
 		tracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, parentBaseBranch)
 		defer func() {
-			if finalizeErr := tracker.Finalize(ctx, "Superseded by synthesis"); finalizeErr != nil && s.logger != nil {
-				s.logger.ErrorContext(ctx, "failed to finalize candidate tracker after sub-flow", "error", finalizeErr)
+			finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
+			defer cancel()
+			if finalizeErr := tracker.Finalize(finCtx, "Superseded by synthesis"); finalizeErr != nil && s.logger != nil {
+				s.logger.ErrorContext(finCtx, "failed to finalize candidate tracker after sub-flow", "error", finalizeErr)
 			}
 		}()
 
@@ -495,8 +499,10 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	mainTracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, parentBaseBranch)
 	mainTracker.RegisterCandidate(squashedCand)
 	defer func() {
-		if finErr := mainTracker.Finalize(ctx, "Epic final resolution finalized"); finErr != nil {
-			s.logWarn(ctx, "failed finalizing main epic candidate tracker", "error", finErr)
+		finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
+		defer cancel()
+		if finErr := mainTracker.Finalize(finCtx, "Epic final resolution finalized"); finErr != nil {
+			s.logWarn(finCtx, "failed finalizing main epic candidate tracker", "error", finErr)
 		}
 	}()
 

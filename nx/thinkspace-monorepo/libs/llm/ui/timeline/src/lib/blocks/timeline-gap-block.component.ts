@@ -1,11 +1,10 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { TimelineGapItem } from '@org/llm-state-chat';
 
 @Component({
   selector: 'llm-timeline-gap-block',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block w-full my-2' },
   template: `
     <div class="flex items-center gap-3 w-full py-1.5 select-none">

@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { WikipediaClientService } from '@org/core-wiki-client';
 import {
@@ -111,13 +111,24 @@ describe('ChatComposerComponent', () => {
     vi.useRealTimers();
   });
 
-  it('queries WikipediaClientService on !w input, populates bangSuggestions, and forwards contextSources on submit', () => {
+  it('queries WikipediaClientService on !w input, survives transient API errors without killing the stream, and forwards contextSources on submit', () => {
     vi.useFakeTimers();
 
     const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
     const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
+    // 1. First query fails -> stream recovers cleanly with []
+    searchTitlesSpy.mockReturnValueOnce(throwError(() => new Error('Network offline')));
+    textarea.value = '!w fail query';
+    chatInput.onAdditionalInput(textarea);
+    vi.advanceTimersByTime(200);
+    fixture.detectChanges();
+
+    expect(component.bangSuggestions()).toEqual([]);
+    expect(component.isBangLoading()).toBe(false);
+
+    // 2. Subsequent query succeeds because catchError preserved the outer stream
     textarea.value = '!w the epic of';
     chatInput.onAdditionalInput(textarea);
     fixture.detectChanges();
@@ -156,7 +167,6 @@ describe('ChatComposerComponent', () => {
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
     const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
-    // 1. Explicit `/aside` auto-stages and keeps `/aside` sticky for follow-up turns
     textarea.value = '/aside modern name for Nimrud';
     chatInput.onAdditionalInput(textarea);
     fixture.detectChanges();
@@ -174,7 +184,6 @@ describe('ChatComposerComponent', () => {
     });
     expect(chatInput.activeCommand()?.slash).toBe('/aside');
 
-    // 2. Pressing Backspace in empty textarea clears `/aside` and folds the Aside back to main
     chatInput.onKeydown(
       new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true }),
       textarea
@@ -183,7 +192,6 @@ describe('ChatComposerComponent', () => {
     expect(chatInput.activeCommand()).toBeNull();
     expect(closeDrawerSpy).toHaveBeenCalled();
 
-    // 3. When a primary turn is actively thinking, composer auto-signals Aside mode without typing `/aside`
     submitAsidePromptSpy.mockClear();
     isTurnRunningSig.set(true);
     fixture.detectChanges();

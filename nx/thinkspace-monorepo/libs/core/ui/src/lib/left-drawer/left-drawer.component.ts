@@ -1,5 +1,11 @@
-import { Component, ElementRef, inject, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  inject,
+  input,
+  output,
+} from '@angular/core';
 
 export interface LeftDrawerEdgeTab {
   id: string;
@@ -13,7 +19,7 @@ export interface LeftDrawerEdgeTab {
 @Component({
   selector: 'ui-left-drawer',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <!-- Collapsed Left-Edge Baby Tabs -->
     @if (!activeTabId()) {
@@ -24,24 +30,23 @@ export interface LeftDrawerEdgeTab {
             (click)="tabSelected.emit(tab.id)"
             [attr.aria-label]="tab.ariaLabel || ('Open ' + tab.label)"
             [title]="tab.ariaLabel || ('Open ' + tab.label)"
-            class="px-2 py-2.5 rounded-r-xl bg-white/95 border border-l-0 border-gray-200 shadow-md flex flex-col items-center gap-1 cursor-pointer transition-all group"
-            [ngClass]="tab.accent === 'blue'
-              ? 'hover:bg-blue-50 hover:border-blue-300'
-              : 'hover:bg-indigo-50 hover:border-indigo-300'">
+            [class]="tab.accent === 'blue'
+              ? 'px-2 py-2.5 rounded-r-xl bg-white/95 border border-l-0 border-gray-200 shadow-md flex flex-col items-center gap-1 cursor-pointer transition-all group hover:bg-blue-50 hover:border-blue-300'
+              : 'px-2 py-2.5 rounded-r-xl bg-white/95 border border-l-0 border-gray-200 shadow-md flex flex-col items-center gap-1 cursor-pointer transition-all group hover:bg-indigo-50 hover:border-indigo-300'">
             <span style="font-size: calc(0.85rem * var(--llm-font-scale, 1))">{{ tab.icon }}</span>
             <span
               style="font-size: calc(0.6rem * var(--llm-font-scale, 1))"
-              class="font-bold uppercase tracking-widest text-gray-600 [writing-mode:vertical-rl] rotate-180"
-              [ngClass]="tab.accent === 'blue' ? 'group-hover:text-blue-700' : 'group-hover:text-indigo-700'">
+              [class]="tab.accent === 'blue'
+                ? 'font-bold uppercase tracking-widest text-gray-600 [writing-mode:vertical-rl] rotate-180 group-hover:text-blue-700'
+                : 'font-bold uppercase tracking-widest text-gray-600 [writing-mode:vertical-rl] rotate-180 group-hover:text-indigo-700'">
               {{ tab.label }}
             </span>
             @if ((tab.badgeCount ?? 0) > 0) {
               <span
                 style="font-size: calc(0.6rem * var(--llm-font-scale, 1))"
-                class="px-1.5 py-0.5 font-mono font-bold rounded-full"
-                [ngClass]="tab.accent === 'blue'
-                  ? 'bg-blue-100 text-blue-800'
-                  : 'bg-indigo-100 text-indigo-800'">
+                [class]="tab.accent === 'blue'
+                  ? 'px-1.5 py-0.5 font-mono font-bold rounded-full bg-blue-100 text-blue-800'
+                  : 'px-1.5 py-0.5 font-mono font-bold rounded-full bg-indigo-100 text-indigo-800'">
                 {{ tab.badgeCount }}
               </span>
             }
@@ -54,23 +59,24 @@ export interface LeftDrawerEdgeTab {
     <aside
       [attr.aria-label]="ariaLabel()"
       style="width: min(calc(22rem * var(--llm-font-scale, 1)), 85%)"
-      class="absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out"
-      [ngClass]="activeTabId() ? 'translate-x-0' : '-translate-x-full pointer-events-none'">
+      [class]="activeTabId()
+        ? 'absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out translate-x-0'
+        : 'absolute left-0 top-0 bottom-0 z-40 bg-white border-r border-gray-200 shadow-xl flex flex-col font-sans transition-transform duration-200 ease-out -translate-x-full pointer-events-none'">
 
-      <!-- Optional Quick-Switch Rail When Multiple Edge Tabs Exist -->
       @if (activeTabId() && edgeTabs().length > 1) {
         <div class="px-3 pt-2 pb-1.5 bg-gray-100/80 border-b border-gray-200 flex items-center justify-between gap-1.5 shrink-0">
-          <div class="inline-flex items-center bg-gray-200/80 p-0.5 rounded-lg">
+          <div class="inline-flex items-center bg-gray-200/80 p-0.5 rounded-lg" role="tablist">
             @for (tab of edgeTabs(); track tab.id) {
               @let isActive = activeTabId() === tab.id;
               <button
                 type="button"
+                role="tab"
+                [attr.aria-selected]="isActive"
                 (click)="tabSelected.emit(tab.id)"
                 style="font-size: calc(0.66rem * var(--llm-font-scale, 1))"
-                class="px-2.5 py-0.5 rounded-md font-bold flex items-center gap-1.5 cursor-pointer transition-all"
-                [ngClass]="isActive
-                  ? 'bg-white text-gray-900 shadow-2xs'
-                  : 'text-gray-500 hover:text-gray-900'">
+                [class]="isActive
+                  ? 'px-2.5 py-0.5 rounded-md font-bold flex items-center gap-1.5 cursor-pointer transition-all bg-white text-gray-900 shadow-2xs'
+                  : 'px-2.5 py-0.5 rounded-md font-bold flex items-center gap-1.5 cursor-pointer transition-all text-gray-500 hover:text-gray-900'">
                 <span>{{ tab.icon }}</span>
                 <span>{{ tab.label }}</span>
                 @if ((tab.badgeCount ?? 0) > 0) {

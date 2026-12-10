@@ -1,4 +1,5 @@
 import { TelemetryEvent as ProtoTelemetryEvent } from '@org/llm-core-protos';
+import { safeParseInstant } from '../time';
 import { mapEscalationFlowFromProto } from '../turns/turns.mapper';
 import { TelemetryEvent, TelemetryPayload } from './telemetry.models';
 
@@ -51,9 +52,7 @@ export function mapTelemetryEvent(telemetry: ProtoTelemetryEvent): TelemetryEven
     channel: telemetry.channel,
     id: telemetry.event?.id || '',
     eventType: telemetry.event?.type || '',
-    timestamp: telemetry.event?.timestamp
-      ? Temporal.Instant.from(telemetry.event.timestamp)
-      : Temporal.Now.instant(),
+    timestamp: safeParseInstant(telemetry.event?.timestamp),
     message: telemetry.event?.message || '',
     summary: telemetry.event?.summary || '',
     payload: domainPayload,

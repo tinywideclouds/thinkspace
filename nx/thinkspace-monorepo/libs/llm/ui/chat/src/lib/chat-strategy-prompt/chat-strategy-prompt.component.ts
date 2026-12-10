@@ -1,5 +1,4 @@
-import { Component, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { ChallengeRetention, DelegationStrategy } from '@org/llm-core-facade';
 
 export interface StrategySelectionEvent {
@@ -11,7 +10,7 @@ export interface StrategySelectionEvent {
 @Component({
   selector: 'llm-chat-strategy-prompt',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mt-4 p-4 rounded-xl border border-amber-200 bg-amber-50/80 shadow-2xs flex flex-col gap-3">
       <div class="flex items-center justify-between flex-wrap gap-2">

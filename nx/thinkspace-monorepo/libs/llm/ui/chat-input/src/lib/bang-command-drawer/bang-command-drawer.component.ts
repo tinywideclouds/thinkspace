@@ -1,5 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   BangAutocompleteItem,
   BangProviderSpec,
@@ -9,7 +8,7 @@ import {
 @Component({
   selector: 'llm-bang-command-drawer',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './bang-command-drawer.component.html',
 })
 export class BangCommandDrawerComponent {

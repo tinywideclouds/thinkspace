@@ -31,7 +31,15 @@ func (s *ThinkState) Mapbook() thinkstate.Mapbook {
 }
 
 func (s *ThinkState) Patcher() workbench.Patcher {
-	return generic.NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
+	return s.PatcherForModel(s.config.Roles.Worker.Model)
+}
+
+func (s *ThinkState) PatcherForModel(workerModel string) workbench.Patcher {
+	format, instructions := s.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	if base, ok := thinkstate.DefaultPatcherRegistry().Build(format, instructions); ok {
+		return base
+	}
+	return generic.NewSearchReplacePatcher(instructions)
 }
 
 func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {

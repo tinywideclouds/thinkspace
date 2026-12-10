@@ -7,34 +7,40 @@ import { firstValueFrom, Subscription } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 
 interface MockWebSocket {
+  url: string;
   send: Mock;
   close: Mock;
   readyState: 0 | 1 | 2 | 3;
-  onmessage: ((ev: any) => any) | null;
-  onopen: ((ev: any) => any) | null;
-  onclose: ((ev: any) => any) | null;
-  onerror: ((ev: any) => any) | null;
+  onmessage: ((ev: { data: string }) => void) | null;
+  onopen: ((ev: { type: string }) => void) | null;
+  onclose: ((ev: { type: string }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
 }
 
 describe('TransportService', () => {
   let service: TransportService;
-  let mockWebSocketInstance: MockWebSocket;
+  let createdSockets: MockWebSocket[];
   let sub: Subscription | null = null;
 
+  const latestSocket = (): MockWebSocket => createdSockets[createdSockets.length - 1];
+
   beforeEach(() => {
-    mockWebSocketInstance = {
-      send: vi.fn(),
-      close: vi.fn(),
-      readyState: 1,
-      onmessage: null,
-      onopen: null,
-      onclose: null,
-      onerror: null,
-    };
+    createdSockets = [];
 
     class DummyWebSocket {
-      constructor() {
-        return mockWebSocketInstance;
+      constructor(url: string) {
+        const instance: MockWebSocket = {
+          url,
+          send: vi.fn(),
+          close: vi.fn(),
+          readyState: 1,
+          onmessage: null,
+          onopen: null,
+          onclose: null,
+          onerror: null,
+        };
+        createdSockets.push(instance);
+        return instance as unknown as DummyWebSocket;
       }
     }
 
@@ -47,36 +53,51 @@ describe('TransportService', () => {
   });
 
   afterEach(() => {
-    if (sub) {
-      sub.unsubscribe();
-      sub = null;
-    }
-    vi.unstubAllGlobals();
+    sub?.unsubscribe();
+    sub = null;
     service.disconnect();
+    vi.unstubAllGlobals();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
+  it('tracks connected signal lifecycle across open, close, and disconnect', () => {
+    expect(service.connected()).toBe(false);
+
+    sub = service.connect('ws://localhost:8080/ws').subscribe();
+    const sock = latestSocket();
+    sock.onopen?.({ type: 'open' });
+    expect(service.connected()).toBe(true);
+
+    service.disconnect();
+    expect(sock.close).toHaveBeenCalled();
+    expect(service.connected()).toBe(false);
   });
 
-  it('should deserialize inbound JSON to a WSEvent proto', async () => {
+  it('closes the previous socket when reconnecting to a different URL', () => {
+    sub = service.connect('ws://localhost:8080/ws-a').subscribe();
+    const firstSock = latestSocket();
+    firstSock.onopen?.({ type: 'open' });
+
+    const secondSub = service.connect('ws://localhost:8080/ws-b').subscribe();
+    const secondSock = latestSocket();
+
+    expect(createdSockets).toHaveLength(2);
+    expect(firstSock.close).toHaveBeenCalled();
+    expect(secondSock.url).toBe('ws://localhost:8080/ws-b');
+    secondSub.unsubscribe();
+  });
+
+  it('deserializes inbound JSON to a WSEvent proto', async () => {
     const eventPromise = firstValueFrom(
       service.connect('ws://localhost:8080/ws').pipe(take(1))
     );
 
-    if (mockWebSocketInstance.onopen) {
-      mockWebSocketInstance.onopen({ type: 'open' });
-    }
-
-    if (mockWebSocketInstance.onmessage) {
-      mockWebSocketInstance.onmessage({
-        data: JSON.stringify({
-          chatStream: { text: 'Inbound test' },
-        }),
-      });
-    } else {
-      throw new Error('RxJS did not attach a message listener (onmessage) to the WebSocket');
-    }
+    const sock = latestSocket();
+    sock.onopen?.({ type: 'open' });
+    sock.onmessage?.({
+      data: JSON.stringify({
+        chatStream: { text: 'Inbound test' },
+      }),
+    });
 
     const event = await eventPromise;
     expect(event.payload.case).toBe('chatStream');
@@ -85,13 +106,30 @@ describe('TransportService', () => {
     }
   });
 
+  it('drops malformed JSON frames into an unset WSEvent without tearing down the WebSocket', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const events: unknown[] = [];
+    sub = service.connect('ws://localhost:8080/ws').subscribe((ev) => events.push(ev));
+
+    const sock = latestSocket();
+    sock.onopen?.({ type: 'open' });
+    sock.onmessage?.({ data: '{corrupt-json' });
+    sock.onmessage?.({ data: JSON.stringify({ chatStream: { text: 'Still alive' } }) });
+
+    expect(errorSpy).toHaveBeenCalled();
+    expect(sock.close).not.toHaveBeenCalled();
+    expect(events).toHaveLength(2);
+    errorSpy.mockRestore();
+  });
+
   it('tolerates unknown additive fields on inbound requestReview frames without tearing down the WebSocket', async () => {
     const eventPromise = firstValueFrom(
       service.connect('ws://localhost:8080/ws').pipe(take(1))
     );
 
-    mockWebSocketInstance.onopen?.({ type: 'open' });
-    mockWebSocketInstance.onmessage?.({
+    const sock = latestSocket();
+    sock.onopen?.({ type: 'open' });
+    sock.onmessage?.({
       data: JSON.stringify({
         requestReview: {
           branch: 'candidate/cand-shuruppak',
@@ -126,15 +164,13 @@ describe('TransportService', () => {
       expect(event.payload.value.candidates).toHaveLength(1);
       expect(event.payload.value.candidates[0].files[0].oldPath).toBe('sumerian/draft.md');
     }
-    expect(mockWebSocketInstance.close).not.toHaveBeenCalled();
+    expect(sock.close).not.toHaveBeenCalled();
   });
 
-  it('should serialize outbound WSEvent proto to JSON', () => {
+  it('serializes outbound WSEvent proto to JSON', () => {
     sub = service.connect('ws://localhost:8080/ws').subscribe();
-
-    if (mockWebSocketInstance.onopen) {
-      mockWebSocketInstance.onopen({ type: 'open' });
-    }
+    const sock = latestSocket();
+    sock.onopen?.({ type: 'open' });
 
     const proto = create(WSEventSchema, {
       payload: {
@@ -145,22 +181,10 @@ describe('TransportService', () => {
 
     service.send(proto);
 
-    expect(mockWebSocketInstance.send).toHaveBeenCalledWith(
+    expect(sock.send).toHaveBeenCalledWith(
       JSON.stringify({
         submitPrompt: { text: 'Outbound test', spaceId: 'golang' },
       })
     );
-  });
-
-  it('should close the socket on disconnect', () => {
-    sub = service.connect('ws://localhost:8080/ws').subscribe();
-
-    if (mockWebSocketInstance.onopen) {
-      mockWebSocketInstance.onopen({ type: 'open' });
-    }
-
-    service.disconnect();
-
-    expect(mockWebSocketInstance.close).toHaveBeenCalled();
   });
 });

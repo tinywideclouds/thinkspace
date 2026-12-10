@@ -24,7 +24,7 @@ describe('ActionBarComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should display the selected turn count and apply the position class', () => {
+  it('displays the selected turn count and applies the position class', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const container = compiled.firstElementChild as HTMLElement;
 
@@ -34,7 +34,7 @@ describe('ActionBarComponent', () => {
     expect(container.className).not.toContain('top-6');
   });
 
-  it('should emit tag, tombstone, fork, pin_ui, pin_context, and cancelRequested actions', () => {
+  it('emits tag, tombstone, fork, pin_ui, pin_context, detach, and cancelRequested actions', () => {
     const emitSpy = vi.spyOn(component.actionRequested, 'emit');
     const cancelSpy = vi.spyOn(component.cancelRequested, 'emit');
     const buttons = Array.from(

@@ -131,10 +131,16 @@ func compileInTurnPart(ev cognition.TrajectoryEvent) (role string, part *genai.P
 
 // appendCoalescedContent appends part to history, merging consecutive parts that share the same
 // role (e.g. model text followed by model FunctionCall, or parallel FunctionCalls/FunctionResponses)
-// so Gemini strict user/model turn alternation is always preserved.
+// and guaranteeing the initial message role is always "user" so Gemini strict turn alternation never 400s.
 func appendCoalescedContent(history []*genai.Content, role string, part *genai.Part) []*genai.Content {
 	if part == nil {
 		return history
+	}
+	if len(history) == 0 && role == "model" {
+		history = append(history, &genai.Content{
+			Role:  "user",
+			Parts: []*genai.Part{{Text: "[Conversation Context Continues]"}},
+		})
 	}
 	if len(history) > 0 && history[len(history)-1].Role == role {
 		last := history[len(history)-1]
@@ -150,6 +156,9 @@ func appendCoalescedContent(history []*genai.Content, role string, part *genai.P
 func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content {
 	var history []*genai.Content
 	for _, memory := range bundle.Trajectory.LongTermMemory {
+		if strings.TrimSpace(memory) == "" {
+			continue
+		}
 		history = append(history, &genai.Content{
 			Role:  "user",
 			Parts: []*genai.Part{{Text: "[Background Memory]: " + memory}},

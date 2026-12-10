@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   ElementRef,
   computed,
@@ -9,7 +10,6 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   ComposerCommand,
   ContextSource,
@@ -47,8 +47,8 @@ import {
 @Component({
   selector: 'llm-chat-input',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     SlashCommandDrawerComponent,
     BangCommandDrawerComponent,
     StagedCommandCardComponent,
@@ -111,25 +111,27 @@ export class ChatInputComponent {
         }
       });
     });
-  }
 
-  private syncBangQueryOutput(): void {
-    const ctx = this.parsedBangInput();
-    const provider = ctx?.provider ?? null;
-    if (provider) {
-      const query = ctx?.query ?? '';
-      const key = `${provider.id}:${query}`;
-      if (this.lastEmittedBangKey !== key) {
-        this.lastEmittedBangKey = key;
-        this.bangQueryChanged.emit({ providerId: provider.id, query });
-      }
-      return;
-    }
+    effect(() => {
+      const ctx = this.parsedBangInput();
+      untracked(() => {
+        const provider = ctx?.provider ?? null;
+        if (provider) {
+          const query = ctx?.query ?? '';
+          const key = `${provider.id}:${query}`;
+          if (this.lastEmittedBangKey !== key) {
+            this.lastEmittedBangKey = key;
+            this.bangQueryChanged.emit({ providerId: provider.id, query });
+          }
+          return;
+        }
 
-    if (this.lastEmittedBangKey !== null) {
-      this.lastEmittedBangKey = null;
-      this.bangQueryChanged.emit(null);
-    }
+        if (this.lastEmittedBangKey !== null) {
+          this.lastEmittedBangKey = null;
+          this.bangQueryChanged.emit(null);
+        }
+      });
+    });
   }
 
   public effectiveCommands = computed<ComposerCommand[]>(() => {
@@ -335,7 +337,6 @@ export class ChatInputComponent {
       inputEl.value = prefix;
       inputEl.focus();
     }
-    this.syncBangQueryOutput();
     this.userActivity.emit();
   }
 
@@ -348,7 +349,6 @@ export class ChatInputComponent {
       inputEl.value = '!';
       inputEl.focus();
     }
-    this.syncBangQueryOutput();
     this.userActivity.emit();
   }
 
@@ -370,7 +370,6 @@ export class ChatInputComponent {
       this.resetHeight(inputEl);
       inputEl.focus();
     }
-    this.syncBangQueryOutput();
     this.userActivity.emit();
   }
 
@@ -384,7 +383,6 @@ export class ChatInputComponent {
     if (current) {
       this.bangDismissedText.set(current);
     }
-    this.syncBangQueryOutput();
   }
 
   public toggleToolbar(): void {
@@ -409,7 +407,6 @@ export class ChatInputComponent {
       inputEl.value = '/';
       inputEl.focus();
     }
-    this.syncBangQueryOutput();
     this.userActivity.emit();
   }
 
@@ -426,7 +423,6 @@ export class ChatInputComponent {
         inputEl.value = drillPrefix;
         inputEl.focus();
       }
-      this.syncBangQueryOutput();
       this.userActivity.emit();
       return;
     }
@@ -458,7 +454,6 @@ export class ChatInputComponent {
       }
     }
 
-    this.syncBangQueryOutput();
     if (inputEl) {
       inputEl.focus();
     }
@@ -541,7 +536,6 @@ export class ChatInputComponent {
     this.additionalText.set(raw);
     this.highlightedIndex.set(0);
     this.bangHighlightedIndex.set(0);
-    this.syncBangQueryOutput();
     this.autoResize(textarea);
     this.userActivity.emit();
   }
@@ -657,7 +651,6 @@ export class ChatInputComponent {
       return;
     }
 
-    // Pressing Backspace at the start of an empty textarea unstages `/aside` and returns to main chat
     if (
       event.key === 'Backspace' &&
       !textarea.value &&
@@ -689,7 +682,6 @@ export class ChatInputComponent {
       } else {
         this.clearCommand();
       }
-      this.syncBangQueryOutput();
       this.resetHeight(textarea);
     }
   }
@@ -728,6 +720,9 @@ export class ChatInputComponent {
   }
 
   public autoResize(textarea: HTMLTextAreaElement): void {
+    if (typeof document === 'undefined' || typeof getComputedStyle === 'undefined') {
+      return;
+    }
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     const rawScale =
       parseFloat(getComputedStyle(textarea).getPropertyValue('--llm-font-scale')) || 1;

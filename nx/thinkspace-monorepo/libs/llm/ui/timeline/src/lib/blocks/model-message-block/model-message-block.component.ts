@@ -1,7 +1,15 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import {
   CitationSpan,
+  ContextRecipeComparison,
   UrlSourceStatus,
   parseCitationsMetadata,
   parseUrlSourcesMetadata,
@@ -10,16 +18,12 @@ import {
   ContextInspectionMode,
   ContextInspectorComponent,
 } from '@org/llm-ui-core';
-import { 
+import {
   MarkdownComponent,
   NumberedCitationSource,
   buildNumberedCitationSources,
 } from '@org/core-ui';
-import {
-  ChatItem,
-  ContextRecipeComparison,
-  FileDeltaChatItem,
-} from '@org/llm-state-chat';
+import { ChatItem, FileDeltaChatItem } from '@org/llm-state-chat';
 import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
 import { TimelineFacade } from '../../timeline.facade';
 import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.component';
@@ -27,8 +31,8 @@ import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.c
 @Component({
   selector: 'llm-model-message-block',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     MarkdownComponent,
     FileDeltaBlockComponent,
     ContextInspectorComponent,
@@ -60,6 +64,8 @@ export class ModelMessageBlockComponent {
   public recipeData = signal<ContextRecipeComparison | null>(null);
   public accordionMode = signal<ContextInspectionMode>('compare');
   public hoveredSourceIndex = signal<number | null>(null);
+
+  private recipeLoadNonce = 0;
 
   public isFocusMode = computed<boolean>(() => this.facade?.isFocusMode?.() ?? false);
 
@@ -95,7 +101,7 @@ export class ModelMessageBlockComponent {
     const upper = src.status.trim().toUpperCase();
     return upper.includes('SUCCESS') || upper === 'OK' || upper.endsWith('_OK');
   }
-  
+
   public setHoveredSource(index: number | null): void {
     this.hoveredSourceIndex.set(index);
   }
@@ -118,9 +124,11 @@ export class ModelMessageBlockComponent {
 
     const recId = this.recipeId();
     if (!nextState || !recId || !this.facade) {
+      this.recipeLoadNonce++;
       return;
     }
 
+    const reqNonce = ++this.recipeLoadNonce;
     const mode: 'compare' | 'sent' =
       this.accordionMode() === 'sent' ? 'sent' : 'compare';
     const cached = this.facade.getCachedContextRecipe?.(recId, mode);
@@ -132,13 +140,17 @@ export class ModelMessageBlockComponent {
     this.isLoadingRecipe.set(!cached);
     try {
       const loaded = await this.facade.inspectContextRecipe(recId, mode);
-      this.recipeData.set(loaded);
+      if (reqNonce === this.recipeLoadNonce) {
+        this.recipeData.set(loaded);
+      }
     } catch {
-      if (!this.recipeData()) {
+      if (reqNonce === this.recipeLoadNonce && !this.recipeData()) {
         this.recipeError.set('Failed to load context recipe.');
       }
     } finally {
-      this.isLoadingRecipe.set(false);
+      if (reqNonce === this.recipeLoadNonce) {
+        this.isLoadingRecipe.set(false);
+      }
     }
   }
 
@@ -148,10 +160,13 @@ export class ModelMessageBlockComponent {
   ): Promise<void> {
     this.accordionMode.set(mode);
     if (!this.facade) return;
+    const reqNonce = ++this.recipeLoadNonce;
     const reqMode: 'compare' | 'sent' = mode === 'sent' ? 'sent' : 'compare';
     try {
       const loaded = await this.facade.inspectContextRecipe(recId, reqMode);
-      this.recipeData.set(loaded);
+      if (reqNonce === this.recipeLoadNonce) {
+        this.recipeData.set(loaded);
+      }
     } catch {
       // Keep existing loaded data if refresh fails
     }

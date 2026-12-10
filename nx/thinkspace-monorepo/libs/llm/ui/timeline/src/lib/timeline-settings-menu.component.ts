@@ -1,10 +1,17 @@
-import { Component, ElementRef, inject, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 
 @Component({
   selector: 'llm-timeline-settings-menu',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'block',
     '(document:click)': 'onDocumentClick($event)',

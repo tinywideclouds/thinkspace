@@ -1,5 +1,4 @@
-import { Component, inject, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
 import { CognitiveStore, FlowStore } from '@org/llm-state-chat';
 import { FlowTrackerComponent } from '@org/llm-ui-flow';
 import { DeskComponent } from '@org/llm-ui-workbench';
@@ -7,7 +6,8 @@ import { DeskComponent } from '@org/llm-ui-workbench';
 @Component({
   selector: 'feature-chat-side-panel',
   standalone: true,
-  imports: [CommonModule, DeskComponent, FlowTrackerComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [DeskComponent, FlowTrackerComponent],
   host: { class: 'block h-full' },
   template: `
     <aside
@@ -25,7 +25,7 @@ import { DeskComponent } from '@org/llm-ui-workbench';
           [systemLogs]="flow.systemLogs()"
           [flows]="flow.flowStates()"
           [retainLogs]="flow.retainLogs()"
-          (toggleRetainLogs)="flow.retainLogs.set(!flow.retainLogs())"
+          (toggleRetainLogs)="onToggleRetainLogs()"
           (manualClearLogs)="flow.manualClearLogs()">
         </llm-flow-tracker>
       </div>
@@ -41,6 +41,14 @@ export class ChatSidePanelComponent {
   public onFileSelected(path: string): void {
     if (path) {
       this.workbenchFileRequested.emit(path);
+    }
+  }
+
+  public onToggleRetainLogs(): void {
+    if (this.flow.toggleRetainLogs) {
+      this.flow.toggleRetainLogs();
+    } else {
+      this.flow.retainLogs.update((v) => !v);
     }
   }
 }

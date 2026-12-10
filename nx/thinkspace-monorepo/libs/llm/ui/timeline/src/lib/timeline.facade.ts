@@ -193,7 +193,11 @@ function bundleSegmentItemsIntoTurns(
 
 function turnContainsEventId(turn: Turn, eventId: string): boolean {
   if (!eventId) return false;
-  return turn.id === eventId || turn.leader.id === eventId || turn.blocks.some((b) => b.id === eventId);
+  return (
+    turn.id === eventId ||
+    turn.leader.id === eventId ||
+    turn.blocks.some((b) => b.id === eventId)
+  );
 }
 
 export function resolveTurnTailNodeId(turn: Turn): string {
@@ -392,8 +396,7 @@ export class TimelineFacade {
       const pinnedContext = Boolean(digest.isSticky);
       const pinnedUI = pinnedContext || pinnedUiSet.has(digest.id);
       const tags = digest.tags || [];
-      const matchesHud =
-        hudTags.size > 0 && tags.some((t) => hudTags.has(t));
+      const matchesHud = hudTags.size > 0 && tags.some((t) => hudTags.has(t));
       const hoverMatch = Boolean(hover && tags.includes(hover));
 
       return {
@@ -503,10 +506,13 @@ export class TimelineFacade {
     const filterMode = this.uiSettings.tagFilterMode();
     const applyVisualFilter = filterMode === 'visual' && filters.size > 0;
 
-    // Collect persisted BranchJoin nodes on main
     const branchJoinsByBranch = new Map<string, BranchJoinChatItem>();
     for (const entry of rawEntries) {
-      if (entry.kind === 'item' && entry.item.type === 'branch_join' && entry.item.joinedBranch) {
+      if (
+        entry.kind === 'item' &&
+        entry.item.type === 'branch_join' &&
+        entry.item.joinedBranch
+      ) {
         branchJoinsByBranch.set(entry.item.joinedBranch, entry.item);
       }
     }
@@ -551,7 +557,6 @@ export class TimelineFacade {
     }
     flushSegment();
 
-    // Fold (fork .. join_marker] spans into single railway track-switch blocks
     const afterJoins: VisibleTimelineBlock[] = [];
     for (let i = 0; i < baseBlocks.length; i++) {
       const blk = baseBlocks[i];
@@ -596,7 +601,6 @@ export class TimelineFacade {
       });
     }
 
-    // Weave in un-rejoined / ignored Aside threads (plus pending pre-handshake open Aside)
     if (!applyVisualFilter && this.asideStore) {
       const threads = Array.from(this.asideStore.threads().values()).filter(
         (rec) => rec.resolution === 'ignored' && !branchJoinsByBranch.has(rec.asideBranch)
@@ -716,7 +720,9 @@ export class TimelineFacade {
         return false;
       }
       if (block.type === 'model') {
-        return block.content.trim().length > 0 || Boolean(block.metadata?.['context_recipe_id']);
+        return (
+          block.content.trim().length > 0 || Boolean(block.metadata?.['context_recipe_id'])
+        );
       }
       return true;
     });
@@ -743,7 +749,6 @@ export class TimelineFacade {
   }
 
   public activeTurnStatus = computed<string | null>(() => {
-    // When the user is viewing an expanded Aside track, main's Thinking status moves onto the right-hand Main bypass pill
     if (this.asideStore?.expandedAsideBranch?.()) {
       return null;
     }

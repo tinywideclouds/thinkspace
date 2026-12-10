@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   computed,
   effect,
@@ -8,7 +9,6 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ContextStage } from '@org/llm-core-facade';
 import {
   CognitiveStore,
@@ -38,8 +38,8 @@ function loadInitialRightPanelOpen(): boolean {
 @Component({
   selector: 'feature-chat',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     FocusHudComponent,
     LinearFeedComponent,
     CognitiveGraphComponent,

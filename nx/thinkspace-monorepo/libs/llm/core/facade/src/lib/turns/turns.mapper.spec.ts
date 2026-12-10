@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { EscalationFlow as ProtoEscalationFlow } from '@org/llm-core-protos';
-import { buildSubmitPromptEvent, mapEscalationFlowFromProto } from './turns.mapper';
+import {
+  buildSubmitPromptEvent,
+  mapEscalationFlowFromProto,
+  mapEscalationFlowToProto,
+} from './turns.mapper';
 import {
   EscalationFlow,
   parseCitationsMetadata,
@@ -11,7 +15,7 @@ import {
 } from './turns.models';
 
 describe('turns.mapper', () => {
-  it('should map Protobuf EscalationFlow enum values to domain EscalationFlow', () => {
+  it('maps EscalationFlow enums bidirectionally without unsafe casts', () => {
     expect(mapEscalationFlowFromProto(ProtoEscalationFlow.UNSPECIFIED)).toBe(
       EscalationFlow.UNSPECIFIED
     );
@@ -21,9 +25,19 @@ describe('turns.mapper', () => {
       EscalationFlow.GUIDED_EPIC
     );
     expect(mapEscalationFlowFromProto(ProtoEscalationFlow.EPIC)).toBe(EscalationFlow.EPIC);
+
+    expect(mapEscalationFlowToProto(EscalationFlow.UNSPECIFIED)).toBe(
+      ProtoEscalationFlow.UNSPECIFIED
+    );
+    expect(mapEscalationFlowToProto(EscalationFlow.AUTO)).toBe(ProtoEscalationFlow.AUTO);
+    expect(mapEscalationFlowToProto(EscalationFlow.FANOUT)).toBe(ProtoEscalationFlow.FANOUT);
+    expect(mapEscalationFlowToProto(EscalationFlow.GUIDED_EPIC)).toBe(
+      ProtoEscalationFlow.GUIDED_EPIC
+    );
+    expect(mapEscalationFlowToProto(EscalationFlow.EPIC)).toBe(ProtoEscalationFlow.EPIC);
   });
 
-  it('should normalize shortcut flow strings and arbitrary registry targetFlow IDs', () => {
+  it('normalizes shortcut flow strings and arbitrary registry targetFlow IDs', () => {
     expect(parseShortcutEscalationFlow('auto')).toBe(EscalationFlow.AUTO);
     expect(parseShortcutEscalationFlow('fanout')).toBe(EscalationFlow.FANOUT);
     expect(parseShortcutEscalationFlow('guided_epic')).toBe(EscalationFlow.GUIDED_EPIC);
@@ -38,7 +52,7 @@ describe('turns.mapper', () => {
     expect(resolveTargetFlowName(undefined, EscalationFlow.EPIC)).toBe('epic');
   });
 
-  it('should build SubmitPrompt WSEvent with defaults, overrides, and bang contextSources', () => {
+  it('builds SubmitPrompt WSEvent with defaults, overrides, and bang contextSources', () => {
     const basic = buildSubmitPromptEvent('Hello', 'golang', 'chat-1');
     expect(basic.payload.case).toBe('submitPrompt');
     if (basic.payload.case === 'submitPrompt') {

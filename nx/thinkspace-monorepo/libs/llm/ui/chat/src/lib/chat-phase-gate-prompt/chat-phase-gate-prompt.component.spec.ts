@@ -38,7 +38,7 @@ describe('ChatPhaseGatePromptComponent', () => {
     vi.unstubAllGlobals();
   });
 
-  it('should render phase progress, live countdown, and tick down each second', () => {
+  it('renders phase progress, live countdown, and ticks down each second', () => {
     const deadlineMs = fakeNowMs + 65_000;
     const gate: PhaseGateState = {
       phaseIndex: 1,
@@ -66,7 +66,7 @@ describe('ChatPhaseGatePromptComponent', () => {
     expect(component.formattedCountdown()).toBe('1:00');
   });
 
-  it('should emit decision and pauseToggled actions on button clicks', () => {
+  it('emits decision and pauseToggled actions on button clicks', () => {
     const gate: PhaseGateState = {
       phaseIndex: 2,
       totalPackages: 4,

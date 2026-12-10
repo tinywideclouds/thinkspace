@@ -1,5 +1,11 @@
-import { Component, computed, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import {
   ModelFallbackAction,
   ModelFallbackRequest,
@@ -14,7 +20,7 @@ export interface ModelFallbackDecisionEvent {
 @Component({
   selector: 'llm-chat-fallback-prompt',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-fallback-prompt.component.html',
 })
 export class ChatFallbackPromptComponent {

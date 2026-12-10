@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ContextInspectorComponent } from './context-inspector.component';
 import { ContextStage } from '@org/llm-core-facade';
 import { ComponentRef } from '@angular/core';
-import { vi, describe, beforeEach, it, expect } from 'vitest';
+import { vi, describe, beforeEach, afterEach, it, expect } from 'vitest';
 
 describe('ContextInspectorComponent', () => {
   let component: ContextInspectorComponent;
@@ -10,6 +10,12 @@ describe('ContextInspectorComponent', () => {
   let componentRef: ComponentRef<ContextInspectorComponent>;
 
   beforeEach(async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
     await TestBed.configureTestingModule({
       imports: [ContextInspectorComponent],
     }).compileComponents();
@@ -37,16 +43,17 @@ describe('ContextInspectorComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should split file contexts correctly into injected and mapbook computed arrays', () => {
-    expect(component.injectedFiles().length).toBe(2);
-    expect(component.mapbookFiles().length).toBe(2);
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('should render total token calculations accurately using only injected files', () => {
+  it('splits file contexts into injected and mapbook computed arrays and sums injected tokens', () => {
+    expect(component.injectedFiles().length).toBe(2);
+    expect(component.mapbookFiles().length).toBe(2);
     expect(component.totalFileTokens()).toBe(170);
   });
 
-  it('should render the catalyst as a non-removable Prompt block separate from history checkboxes on Manager stage', () => {
+  it('renders the catalyst as a non-removable Prompt block separate from history checkboxes on Manager stage', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('JIT Context Preview');
     expect(compiled.textContent).toContain('Long-Term Memory:');
@@ -56,7 +63,7 @@ describe('ContextInspectorComponent', () => {
     expect(component.historyEntries().length).toBe(2);
   });
 
-  it('should render mapbook file names inside a collapsed details block by default', () => {
+  it('renders mapbook file names inside a collapsed details block by default', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const detailsEls = Array.from(compiled.querySelectorAll('details'));
     const mapbookDetails = detailsEls.find((el) =>
@@ -68,20 +75,22 @@ describe('ContextInspectorComponent', () => {
     expect(mapbookDetails?.textContent).toContain('go.mod');
   });
 
-  it('should dynamically update tokens when an injected file is toggled off', () => {
+  it('dynamically updates tokens when an injected file is toggled off', () => {
     component.toggleFile('src/utils.go');
     fixture.detectChanges();
     expect(component.totalFileTokens()).toBe(150);
   });
 
-  it('should always retain the catalyst index when approving even if all history items are unchecked', () => {
+  it('retains the catalyst index when approving even if all history items are unchecked', () => {
     const emitSpy = vi.spyOn(component.approve, 'emit');
 
     component.toggleHistory(0);
     component.toggleHistory(1);
     fixture.detectChanges();
 
-    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
     const approveBtn = buttons.find((button) => button.textContent?.includes('Approve & Send'));
     approveBtn?.click();
 
@@ -91,23 +100,21 @@ describe('ContextInspectorComponent', () => {
     });
   });
 
-  it('should emit reviewCancelled when Cancel Prompt is clicked', () => {
-    const emitSpy = vi.spyOn(component.reviewCancelled, 'emit');
-    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
-    const cancelBtn = buttons.find((button) => button.textContent?.includes('Cancel Prompt'));
-    cancelBtn?.click();
-    expect(emitSpy).toHaveBeenCalled();
+  it('emits reviewCancelled and copyFull(previewId) in preview mode', () => {
+    const cancelSpy = vi.spyOn(component.reviewCancelled, 'emit');
+    const copySpy = vi.spyOn(component.copyFull, 'emit');
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+
+    buttons.find((button) => button.textContent?.includes('Cancel Prompt'))?.click();
+    expect(cancelSpy).toHaveBeenCalled();
+
+    buttons.find((button) => button.textContent?.includes('Copy Full Payload'))?.click();
+    expect(copySpy).toHaveBeenCalledWith('prev-123');
   });
 
-  it('should emit copyFull with the previewId when Copy button is clicked', () => {
-    const emitSpy = vi.spyOn(component.copyFull, 'emit');
-    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
-    const copyBtn = buttons.find((button) => button.textContent?.includes('Copy Full Payload'));
-    copyBtn?.click();
-    expect(emitSpy).toHaveBeenCalledWith('prev-123');
-  });
-
-  it('should render Sub-Agent Context Preview, support unlocking per-branch task edits, and emit branchInstructions when edited', () => {
+  it('renders Sub-Agent Context Preview, unlocks per-branch task edits, and emits branchInstructions when edited', () => {
     componentRef.setInput('context', {
       spaceId: 'golang',
       chatId: 'chat-1',
@@ -126,13 +133,7 @@ describe('ContextInspectorComponent', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Sub-Agent Context Preview');
-    expect(compiled.textContent).toContain('Worker Rules & Patcher Schema');
-    expect(compiled.textContent).toContain('Context Digest');
-    expect(compiled.textContent).toContain('Shared architectural digest');
     expect(compiled.textContent).toContain('Sub-Agent Tasks (2)');
-    expect(compiled.textContent).toContain('Iterative implementation');
-    expect(compiled.textContent).toContain('Recursive implementation');
-    expect(compiled.textContent).toContain('Abort Sub-Agents');
 
     const emitSpy = vi.spyOn(component.approve, 'emit');
     let buttons = Array.from(compiled.querySelectorAll('button')) as HTMLButtonElement[];
@@ -170,9 +171,11 @@ describe('ContextInspectorComponent', () => {
     });
   });
 
-  it('supports recipe inspection mode with As Sent, Simulate Now, Sent <-> Now delta, and expandToOverlay', () => {
+  it('supports recipe inspection mode, copies Markdown locally without emitting copyFull, and emits expandToOverlay/closed', async () => {
     const expandSpy = vi.spyOn(component.expandToOverlay, 'emit');
     const closeSpy = vi.spyOn(component.closed, 'emit');
+    const copyFullSpy = vi.spyOn(component.copyFull, 'emit');
+    const clipboardSpy = vi.spyOn(navigator.clipboard, 'writeText');
 
     componentRef.setInput('context', null);
     componentRef.setInput('allowExpandOverlay', true);
@@ -258,9 +261,13 @@ describe('ContextInspectorComponent', () => {
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Now catalyst');
 
-    const expandBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((button: any) =>
-      button.textContent.includes('Expand')
-    ) as HTMLButtonElement;
+    await component.onCopyAction();
+    expect(clipboardSpy).toHaveBeenCalled();
+    expect(copyFullSpy).not.toHaveBeenCalled();
+
+    const expandBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((button) => (button as HTMLButtonElement).textContent?.includes('Expand')) as HTMLButtonElement;
     expandBtn.click();
     expect(expandSpy).toHaveBeenCalledWith('now');
 

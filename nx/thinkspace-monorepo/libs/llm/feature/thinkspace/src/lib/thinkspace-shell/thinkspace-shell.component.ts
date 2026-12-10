@@ -1,5 +1,14 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { SpaceSettings } from '@org/llm-core-facade';
 import {
   ChatConnectionService,
@@ -28,8 +37,8 @@ export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
 @Component({
   selector: 'feature-thinkspace',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     ChatContainerComponent,
     WorkbenchViewerComponent,
     LeftDrawerComponent,
@@ -41,7 +50,7 @@ export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
   templateUrl: './thinkspace-shell.component.html',
   host: {
     class: 'block h-full w-full overflow-hidden',
-    '(document:keydown.escape)': 'onEscapeKey()',
+    '(document:keydown.escape)': 'onEscapeKey($event)',
   },
 })
 export class ThinkspaceShellComponent {
@@ -49,6 +58,8 @@ export class ThinkspaceShellComponent {
   public connection = inject(ChatConnectionService);
   public timeline = inject(TimelineFacade);
   public workbench = inject(WorkbenchService);
+
+  private spaceFilterInput = viewChild<ElementRef<HTMLInputElement>>('spaceFilterInput');
 
   public activeSurface = signal<ThinkspaceSurfaceMode>('chat');
   public activeDrawerPanel = signal<ChatLeftDrawerPanel>(null);
@@ -79,9 +90,9 @@ export class ThinkspaceShellComponent {
 
   public totalDigestCount = computed<number>(
     () =>
-      (this.timeline.pinnedTocEntries?.()?.length ?? 0) +
-      (this.timeline.hudRelevantTocEntries?.()?.length ?? 0) +
-      (this.timeline.otherTocEntries?.()?.length ?? 0)
+      this.timeline.pinnedTocEntries().length +
+      this.timeline.hudRelevantTocEntries().length +
+      this.timeline.otherTocEntries().length
   );
 
   public leftDrawerTabs = computed<LeftDrawerEdgeTab[]>(() => [
@@ -113,17 +124,24 @@ export class ThinkspaceShellComponent {
   });
 
   public isFocusMode = computed<boolean>(
-    () => this.activeSurface() === 'chat' && (this.timeline.isFocusMode?.() ?? false)
+    () => this.activeSurface() === 'chat' && this.timeline.isFocusMode()
   );
 
   constructor() {
     effect(() => {
       const panel = this.activeDrawerPanel();
-      this.timeline.externalLeftDrawerOpen?.set(panel !== null);
+      this.timeline.externalLeftDrawerOpen.set(panel !== null);
     });
 
     effect(() => {
-      const req = this.timeline.workbenchOpenRequest?.();
+      const inputEl = this.spaceFilterInput()?.nativeElement;
+      if (this.isSpacePickerOpen() && inputEl) {
+        queueMicrotask(() => inputEl.focus());
+      }
+    });
+
+    effect(() => {
+      const req = this.timeline.workbenchOpenRequest();
       if (!req || req.nonce === this.lastWorkbenchOpenNonce) {
         return;
       }
@@ -146,15 +164,17 @@ export class ThinkspaceShellComponent {
     this.spaceFilterQuery.set((event.target as HTMLInputElement).value);
   }
 
-  public selectSpace(spaceId: string): void {
+  public async selectSpace(spaceId: string): Promise<void> {
     this.isSpacePickerOpen.set(false);
     if (!spaceId || spaceId === this.workspace.activeSpaceId()) {
       return;
     }
     this.deepLinkedFilePath.set(null);
     this.deepLinkedRef.set(null);
-    void this.workspace.loadChats(spaceId);
-    this.connection.clearSession();
+    await this.workspace.loadChats(spaceId);
+    if (!this.workspace.activeChatId() || !this.connection.connected()) {
+      this.connection.clearSession();
+    }
   }
 
   public switchSurface(mode: ThinkspaceSurfaceMode): void {
@@ -180,20 +200,24 @@ export class ThinkspaceShellComponent {
       return;
     }
     this.workspace.activeChatId.set(chatId);
-    this.connection.clearSession();
+    if (!this.connection.connected()) {
+      this.connection.clearSession();
+    }
   }
 
   public async onNewChatCreatedFromDrawer(name: string): Promise<void> {
     await this.workspace.createChat(name);
-    this.connection.clearSession();
+    if (!this.connection.connected()) {
+      this.connection.clearSession();
+    }
   }
 
   public onJumpToDigestFromDrawer(digestId: string): void {
-    void this.connection.jumpToDigest?.(digestId);
+    void this.connection.jumpToDigest(digestId);
   }
 
   public onDigestPinChangedFromDrawer(ev: DigestPinChangeEvent): void {
-    void this.connection.setDigestPin?.(ev.digestId, {
+    void this.connection.setDigestPin(ev.digestId, {
       pinUI: ev.pinUI,
       pinContext: ev.pinContext,
     });
@@ -225,8 +249,10 @@ export class ThinkspaceShellComponent {
     this.isSettingsOpen.set(false);
   }
 
-  public onEscapeKey(): void {
+  public onEscapeKey(event?: Event): void {
     if (this.isSpacePickerOpen()) {
+      event?.preventDefault();
+      event?.stopPropagation();
       this.isSpacePickerOpen.set(false);
     }
   }

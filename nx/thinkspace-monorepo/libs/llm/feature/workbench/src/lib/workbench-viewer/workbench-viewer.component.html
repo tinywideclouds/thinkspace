@@ -11,10 +11,9 @@
           role="tab"
           [attr.aria-selected]="activeTab() === 'files'"
           (click)="selectTab('files')"
-          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate"
-          [ngClass]="activeTab() === 'files'
-            ? 'bg-white text-indigo-700 shadow-2xs'
-            : 'text-gray-600 hover:text-gray-900'">
+          [class]="activeTab() === 'files'
+            ? 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate bg-white text-indigo-700 shadow-2xs'
+            : 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate text-gray-600 hover:text-gray-900'">
           Files
         </button>
 
@@ -23,10 +22,9 @@
           role="tab"
           [attr.aria-selected]="activeTab() === 'history'"
           (click)="selectTab('history')"
-          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate"
-          [ngClass]="activeTab() === 'history'
-            ? 'bg-white text-indigo-700 shadow-2xs'
-            : 'text-gray-600 hover:text-gray-900'">
+          [class]="activeTab() === 'history'
+            ? 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate bg-white text-indigo-700 shadow-2xs'
+            : 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all truncate text-gray-600 hover:text-gray-900'">
           History
         </button>
 
@@ -35,12 +33,11 @@
           role="tab"
           [attr.aria-selected]="activeTab() === 'open'"
           (click)="selectTab('open')"
-          class="flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all flex items-center justify-center gap-1 truncate"
-          [ngClass]="activeTab() === 'open'
-            ? 'bg-white text-amber-800 shadow-2xs'
+          [class]="activeTab() === 'open'
+            ? 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all flex items-center justify-center gap-1 truncate bg-white text-amber-800 shadow-2xs'
             : openEntries().length > 0
-              ? 'text-amber-800 hover:text-amber-950'
-              : 'text-gray-600 hover:text-gray-900'">
+              ? 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all flex items-center justify-center gap-1 truncate text-amber-800 hover:text-amber-950'
+              : 'flex-1 px-2 py-1 rounded-md font-bold cursor-pointer transition-all flex items-center justify-center gap-1 truncate text-gray-600 hover:text-gray-900'">
           <span>Open</span>
           @if (openEntries().length > 0) {
             <span class="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-200 text-amber-950">

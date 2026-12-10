@@ -2,9 +2,9 @@
   "name": "llm-ui-timeline",
   "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "libs/llm/ui/timeline/src",
-  "prefix": "lib",
+  "prefix": "llm",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:ui"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

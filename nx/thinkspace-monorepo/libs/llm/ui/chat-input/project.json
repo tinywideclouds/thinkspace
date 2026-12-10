@@ -4,7 +4,7 @@
   "sourceRoot": "libs/llm/ui/chat-input/src",
   "prefix": "llm",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:ui"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

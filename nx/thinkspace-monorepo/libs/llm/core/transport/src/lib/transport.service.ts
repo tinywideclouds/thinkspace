@@ -1,41 +1,52 @@
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 import { Observable } from 'rxjs';
 import { WSEvent, WSEventSchema } from '@org/llm-core-protos';
-import { fromJson, toJsonString } from '@bufbuild/protobuf';
+import { create, fromJson, toJsonString } from '@bufbuild/protobuf';
 
 @Injectable({ providedIn: 'root' })
 export class TransportService {
   private socket$: WebSocketSubject<WSEvent> | null = null;
+  private currentUrl: string | null = null;
+  private readonly _connected = signal<boolean>(false);
+
+  /** Reactive signal reflecting the underlying WebSocket open/closed state. */
+  public readonly connected = this._connected.asReadonly();
 
   /**
    * Establishes a WebSocket connection and returns an Observable of strictly typed WSEvent protos.
-   * Utilizes custom serializers to bridge RxJS with Buf's Protobuf encoding.
+   * If called with a new URL while an existing socket is open, cleanly closes the previous connection first.
    */
   public connect(url: string): Observable<WSEvent> {
+    if (this.socket$ && !this.socket$.closed && this.currentUrl !== url) {
+      this.disconnect();
+    }
+    
     if (!this.socket$ || this.socket$.closed) {
+      this.currentUrl = url;
       this.socket$ = webSocket<WSEvent>({
         url,
         deserializer: (e: MessageEvent) => {
           try {
-            const parsed = JSON.parse(e.data);
+            const parsed = JSON.parse(String(e.data));
             return fromJson(WSEventSchema, parsed, {
               ignoreUnknownFields: true,
             });
           } catch (err) {
-            console.error('[TransportService] 🚨 Deserialization Error!', err);
-            console.error('[TransportService] 📦 Raw string from Go:', e.data);
-            throw err;
+            console.error('[TransportService] Deserialization error; dropping malformed frame:', err);
+            return create(WSEventSchema);
           }
         },
-        serializer: (value: WSEvent) => {
-          return toJsonString(WSEventSchema, value);
-        },
+        serializer: (value: WSEvent) => toJsonString(WSEventSchema, value),
         openObserver: {
-          next: () => console.log(`[TransportService] Connected to ${url}`),
+          next: () => {
+            this._connected.set(true);
+          },
         },
         closeObserver: {
-          next: () => console.log(`[TransportService] Disconnected from ${url}`),
+          next: () => {
+            this._connected.set(false);
+          },
         },
       });
     }
@@ -61,5 +72,7 @@ export class TransportService {
       this.socket$.complete();
       this.socket$ = null;
     }
+    this.currentUrl = null;
+    this._connected.set(false);
   }
 }

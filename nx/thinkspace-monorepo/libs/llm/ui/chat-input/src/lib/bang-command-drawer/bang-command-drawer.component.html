@@ -64,23 +64,20 @@
               (mousedown)="$event.preventDefault()"
               (mouseenter)="highlightedIndexChange.emit(idx)"
               (click)="suggestionSelected.emit(item)"
-              class="w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5"
-              [ngClass]="highlighted
-                ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
-                : 'bg-white text-gray-800 border-sky-100 hover:border-sky-300 hover:bg-sky-50/50'">
+              [class]="highlighted
+                ? 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-sky-600 text-white border-sky-600 shadow-2xs'
+                : 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-white text-gray-800 border-sky-100 hover:border-sky-300 hover:bg-sky-50/50'">
               <span
-                class="w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border"
-                [ngClass]="highlighted
-                  ? 'bg-sky-700 text-white border-sky-500'
-                  : 'bg-sky-50 text-sky-900 border-sky-200'">
+                [class]="highlighted
+                  ? 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-700 text-white border-sky-500'
+                  : 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-50 text-sky-900 border-sky-200'">
                 {{ provider.badge || 'W' }}
               </span>
               <div class="min-w-0 flex-1 flex flex-col">
                 <span class="text-xs font-bold truncate">{{ item.title }}</span>
                 @if (item.description) {
                   <span
-                    class="text-[11px] truncate"
-                    [ngClass]="highlighted ? 'text-sky-100' : 'text-gray-500'">
+                    [class]="highlighted ? 'text-[11px] truncate text-sky-100' : 'text-[11px] truncate text-gray-500'">
                     {{ item.description }}
                   </span>
                 }
@@ -107,10 +104,9 @@
               (mousedown)="$event.preventDefault()"
               (mouseenter)="highlightedIndexChange.emit(idx)"
               (click)="providerSelected.emit(prov)"
-              class="px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5"
-              [ngClass]="highlighted
-                ? 'bg-sky-600 text-white border-sky-600 font-bold shadow-2xs'
-                : 'bg-white text-gray-700 border-sky-200 hover:bg-sky-50 hover:border-sky-300 font-semibold'">
+              [class]="highlighted
+                ? 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-sky-600 text-white border-sky-600 font-bold shadow-2xs'
+                : 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-white text-gray-700 border-sky-200 hover:bg-sky-50 hover:border-sky-300 font-semibold'">
               <code class="font-mono text-[11px]">{{ prov.bang }}</code>
               <span class="opacity-40">·</span>
               <span>{{ prov.label }}</span>

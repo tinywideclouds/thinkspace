@@ -4,6 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import {
   FlowStore,
+  MAX_SYSTEM_LOGS,
   buildPlannedFlowStageNodes,
   extractNodeFileChanges,
   extractWorkPackageFileChanges,
@@ -48,7 +49,7 @@ describe('FlowStore', () => {
     httpMock.verify();
   });
 
-  it('should process telemetry events immutably, track retry attempts and completedCount, and auto-vivify Epic wave flows', () => {
+  it('processes telemetry events immutably, tracks retry attempts and completedCount, and auto-vivifies Epic wave flows', () => {
     store.processTelemetry({
       type: 'telemetry_event',
       channel: 'manager',
@@ -116,7 +117,6 @@ describe('FlowStore', () => {
     expect(completedAgentSnapshot?.passed).toBe(true);
     expect(store.flowStates().get('f1')?.completedCount).toBe(1);
 
-    // Agent telemetry arriving for an Epic subgraph without a prior flow_start is still recorded
     store.processTelemetry({
       type: 'telemetry_event',
       channel: 'wp-1',
@@ -142,7 +142,7 @@ describe('FlowStore', () => {
     );
   });
 
-  it('should project lean pointer manifests first and reactively upgrade blocks once WorkbenchService materializes the diff', async () => {
+  it('projects lean pointer manifests first and reactively upgrades blocks once WorkbenchService materializes the diff', async () => {
     const coordinate = { spaceId: 'golang', chatId: 'chat-1', projectionId: 'flow-abc' };
     const outcomeItem: ChatItem = {
       id: 'out-1',
@@ -294,7 +294,6 @@ describe('FlowStore', () => {
     expect(changesFromMeta[0].path).toBe('docs/part-1.md');
     expect(changesFromMeta[0].resolutionStatus).toBe('accepted');
 
-    // Legacy gate node without candidate_ids metadata resolves via parent_id -> joinNode -> parent_0
     const legacyGateNode: ChatItem = {
       id: 'gate-legacy',
       type: 'system',
@@ -313,7 +312,7 @@ describe('FlowStore', () => {
     expect(changesFromEdges[0].path).toBe('docs/part-1.md');
   });
 
-  it('should support Epic subgraph drill-down navigation, work-package file scoping, and direct/collaborative/competitive stage nodes', () => {
+  it('supports Epic subgraph drill-down navigation, O(1) live flow lookup, work-package file scoping, and direct/collaborative/competitive stage nodes', () => {
     const epicFlowItem: FlowExecutionChatItem = {
       id: 'epic-node-1',
       type: 'flow_execution',
@@ -328,8 +327,10 @@ describe('FlowStore', () => {
       agents: [],
     };
 
+    graphStore.upsert([epicFlowItem]);
     store.inspectFlow(epicFlowItem);
     expect(store.inspectedGraphId()).toBe('epic-1');
+    expect(store.inspectedLiveFlowItem()?.id).toBe('epic-node-1');
     expect(store.inspectedParentGraphId()).toBeNull();
 
     store.drillIntoSubGraph('flow-child-wp-2');
@@ -392,7 +393,6 @@ describe('FlowStore', () => {
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     };
 
-    // 1. Direct (1 branch): strips fan_in and synthesis
     const directNodes = buildPlannedFlowStageNodes(basePreview, {
       fanInPreset: 'refine',
       autoAccept: true,
@@ -404,7 +404,6 @@ describe('FlowStore', () => {
     expect(directNodes.map((n) => n.kind)).toEqual(['branch', 'merge']);
     expect(directNodes[0].title).toBe('Worker Draft (agent-1)');
 
-    // 2. Collaborative (2+ disjoint branches): mechanical assembly, no LLM synthesis
     const collabNodes = buildPlannedFlowStageNodes(
       basePreview,
       {
@@ -421,7 +420,6 @@ describe('FlowStore', () => {
     expect(collabNodes.map((n) => n.kind)).toEqual(['branch', 'branch', 'fan_in', 'merge']);
     expect(collabNodes[2].title).toBe('Mechanical Branch Assembly');
 
-    // 3. Competitive (2+ competing branches): full Diamond + Synthesis + Audit + Merge
     const competitiveNodes = buildPlannedFlowStageNodes(basePreview, {
       fanInPreset: 'refine',
       autoAccept: true,
@@ -443,9 +441,17 @@ describe('FlowStore', () => {
     ]);
   });
 
-  it('should clear logs when resetTurn is called and retainLogs is false', () => {
-    store.appendSystemLog('INFO', 'Test');
-    store.retainLogs.set(false);
+  it('caps retained systemLogs at MAX_SYSTEM_LOGS and clears logs when resetTurn is called with retainLogs false', () => {
+    store.toggleRetainLogs();
+    expect(store.retainLogs()).toBe(true);
+
+    for (let i = 0; i < MAX_SYSTEM_LOGS + 25; i++) {
+      store.appendSystemLog('INFO', `Log ${i}`);
+    }
+    expect(store.systemLogs()).toHaveLength(MAX_SYSTEM_LOGS);
+    expect(store.systemLogs()[0].message).toBe('Log 25');
+
+    store.toggleRetainLogs();
     store.resetTurn();
     expect(store.systemLogs().length).toBe(0);
   });

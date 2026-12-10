@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import {
-  DelegationStrategy,
+  EpicFinalAction,
   EpicFinalResolutionPrompt,
   PlanReviewRequest,
 } from '@org/llm-core-facade';
@@ -19,28 +19,38 @@ import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
 import { ChatDagObservatoryComponent } from './chat-dag-observatory.component';
 
-@Component({ selector: 'llm-flow-graph-manager', standalone: true, template: '' })
+@Component({
+  selector: 'llm-flow-graph-manager',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockFlowGraphManagerComponent {
-  flowId = input<any>();
+  flowId = input<unknown>();
   blueprintClosed = output<void>();
 }
 
-@Component({ selector: 'llm-epic-graph-manager', standalone: true, template: '' })
+@Component({
+  selector: 'llm-epic-graph-manager',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '',
+})
 class MockEpicGraphManagerComponent {
-  plan = input<any>();
-  reviewPrompt = input<any>();
-  editable = input<any>();
-  flowId = input<any>();
-  fileChanges = input<any>();
-  liveFlow = input<any>();
-  pendingPhaseGate = input<any>();
-  pendingFinalResolution = input<any>();
-  planDecided = output<any>();
-  phaseGateDecision = output<any>();
-  phaseGatePauseToggled = output<any>();
-  finalResolutionDecided = output<any>();
-  openExecutionTrace = output<any>();
-  openSubGraph = output<any>();
+  plan = input<unknown>();
+  reviewPrompt = input<unknown>();
+  editable = input<unknown>();
+  flowId = input<unknown>();
+  fileChanges = input<unknown>();
+  liveFlow = input<unknown>();
+  pendingPhaseGate = input<unknown>();
+  pendingFinalResolution = input<unknown>();
+  planDecided = output<unknown>();
+  phaseGateDecision = output<unknown>();
+  phaseGatePauseToggled = output<boolean>();
+  finalResolutionDecided = output<EpicFinalAction>();
+  openExecutionTrace = output<string>();
+  openSubGraph = output<string>();
 }
 
 describe('ChatDagObservatoryComponent', () => {
@@ -48,15 +58,19 @@ describe('ChatDagObservatoryComponent', () => {
   let fixture: ComponentFixture<ChatDagObservatoryComponent>;
 
   const inspectedGraphIdSig = signal<string | null>(null);
+  const inspectedParentGraphIdSig = signal<string | null>(null);
   const inspectedLiveFlowItemSig = signal<FlowExecutionChatItem | null>(null);
   const pendingPlanReviewSig = signal<PlanReviewRequest | null>(null);
   const pendingEpicFinalResolutionSig = signal<EpicFinalResolutionPrompt | null>(null);
+
   const selectStrategySpy = vi.fn();
+  const submitEpicFinalResolutionSpy = vi.fn();
   const submitPlanReviewDecisionSpy = vi.fn();
 
   beforeEach(async () => {
     vi.clearAllMocks();
     inspectedGraphIdSig.set(null);
+    inspectedParentGraphIdSig.set(null);
     inspectedLiveFlowItemSig.set(null);
     pendingPlanReviewSig.set(null);
     pendingEpicFinalResolutionSig.set(null);
@@ -68,6 +82,7 @@ describe('ChatDagObservatoryComponent', () => {
           provide: ChatConnectionService,
           useValue: {
             selectStrategy: selectStrategySpy,
+            submitEpicFinalResolution: submitEpicFinalResolutionSpy,
             submitPlanReviewDecision: submitPlanReviewDecisionSpy,
             submitPhaseGateDecision: vi.fn(),
             setPhaseGatePaused: vi.fn(),
@@ -92,8 +107,27 @@ describe('ChatDagObservatoryComponent', () => {
             inspectedFlow: signal<FlowExecutionChatItem | null>(null),
             inspectedLiveFlowItem: inspectedLiveFlowItemSig,
             inspectedGraphId: inspectedGraphIdSig,
+            inspectedParentGraphId: inspectedParentGraphIdSig,
             inspectedFileChanges: signal<InspectedFileChange[]>([]),
             appendSystemLog: vi.fn(),
+            drillIntoSubGraph: vi.fn((subId: string) => {
+              const cur = inspectedGraphIdSig();
+              if (cur && cur !== subId && !inspectedParentGraphIdSig()) {
+                inspectedParentGraphIdSig.set(cur);
+              }
+              inspectedGraphIdSig.set(subId);
+            }),
+            returnToParentGraph: vi.fn(() => {
+              const parent = inspectedParentGraphIdSig();
+              if (parent) {
+                inspectedGraphIdSig.set(parent);
+                inspectedParentGraphIdSig.set(null);
+              }
+            }),
+            closeInspection: vi.fn(() => {
+              inspectedGraphIdSig.set(null);
+              inspectedParentGraphIdSig.set(null);
+            }),
           },
         },
       ],
@@ -109,7 +143,7 @@ describe('ChatDagObservatoryComponent', () => {
     fixture.detectChanges();
   });
 
-  it('mounts EpicGraphManager on inspectedGraphId, submits blueprint approvals, routes Final Resolution to selectStrategy, and drills into child sub-flows', () => {
+  it('mounts EpicGraphManager on inspectedGraphId, submits blueprint approvals, delegates Final Resolution to submitEpicFinalResolution, and drills into child sub-flows via FlowStore', () => {
     const samplePlan = {
       goal: 'Harden Parser',
       invariants: 'No panics',
@@ -176,10 +210,7 @@ describe('ChatDagObservatoryComponent', () => {
     fixture.detectChanges();
 
     inst.finalResolutionDecided.emit('adversarial_audit');
-    expect(selectStrategySpy).toHaveBeenCalledWith({
-      strategy: DelegationStrategy.CHALLENGE,
-      autoAccept: false,
-    });
+    expect(submitEpicFinalResolutionSpy).toHaveBeenCalledWith('adversarial_audit');
 
     component.openChildSubGraph('flow-sub-1');
     fixture.detectChanges();

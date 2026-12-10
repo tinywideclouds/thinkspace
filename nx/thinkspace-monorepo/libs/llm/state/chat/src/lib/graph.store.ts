@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import { ChatItem, TimelineStreamEntry } from './chat.models';
+import { ChatItem, FlowExecutionChatItem, TimelineStreamEntry } from './chat.models';
 import { ProjectionCoordinate } from '@org/llm-core-facade';
 
 export type ProjectionKey = `${string}:${string}:${string}`;
@@ -20,6 +20,7 @@ export interface ProjectionViewState {
 type NodeMap = Map<string, ChatItem>;
 type FlatProjectionMap = Map<ProjectionKey, string[]>;
 type SegmentedProjectionMap = Map<ProjectionKey, ProjectionViewState>;
+type FlowNodeIndexMap = Map<string, string>;
 type ReadonlyStringSet = ReadonlySet<string>;
 
 function dedupeOrdered(ids: string[]): string[] {
@@ -46,7 +47,6 @@ function normalizeSegments(segments: ProjectionSegment[]): ProjectionSegment[] {
     return nonEmpty;
   }
 
-  // Sort segments by their leading UUIDv7 / lexical node ID
   nonEmpty.sort((a, b) => a.nodeIds[0].localeCompare(b.nodeIds[0]));
 
   const merged: ProjectionSegment[] = [];
@@ -60,7 +60,6 @@ function normalizeSegments(segments: ProjectionSegment[]): ProjectionSegment[] {
     const prevSet = new Set(prev.nodeIds);
     const overlaps = seg.nodeIds.some((id) => prevSet.has(id));
 
-    // Merge if segments overlap or if there is explicitly no gap before `seg`
     if (overlaps || !seg.hasEarlierGap) {
       const combined = dedupeOrdered([...prev.nodeIds, ...seg.nodeIds]).sort((a, b) =>
         a.localeCompare(b)
@@ -93,9 +92,23 @@ export class GraphStore {
   public nodes = signal<NodeMap>(new Map());
   public projections = signal<FlatProjectionMap>(new Map());
   public projectionViews = signal<SegmentedProjectionMap>(new Map());
+  /** O(1) secondary index mapping flowId -> nodeId so streaming token deltas never trigger O(N) scans */
+  public flowNodeIds = signal<FlowNodeIndexMap>(new Map());
 
   public static makeKey(c: ProjectionCoordinate): ProjectionKey {
     return `${c.spaceId}:${c.chatId}:${c.projectionId}`;
+  }
+
+  public getFlowNode(flowId: string): FlowExecutionChatItem | null {
+    if (!flowId) {
+      return null;
+    }
+    const nodeId = this.flowNodeIds().get(flowId);
+    if (!nodeId) {
+      return null;
+    }
+    const item = this.nodes().get(nodeId);
+    return item && item.type === 'flow_execution' ? item : null;
   }
 
   private commitProjectionState(key: ProjectionKey, state: ProjectionViewState): void {
@@ -188,13 +201,35 @@ export class GraphStore {
   }
 
   public upsert(events: ChatItem[]): void {
+    if (events.length === 0) {
+      return;
+    }
+
+    const flowUpdates: Array<[string, string]> = [];
     this.nodes.update((map) => {
       const next: NodeMap = new Map(map);
       for (const ev of events) {
         next.set(ev.id, ev);
+        if (ev.type === 'flow_execution' && ev.flowId) {
+          flowUpdates.push([ev.flowId, ev.id]);
+        }
       }
       return next;
     });
+
+    if (flowUpdates.length > 0) {
+      this.flowNodeIds.update((index) => {
+        let mutated = false;
+        const next: FlowNodeIndexMap = new Map(index);
+        for (const [flowId, nodeId] of flowUpdates) {
+          if (next.get(flowId) !== nodeId) {
+            next.set(flowId, nodeId);
+            mutated = true;
+          }
+        }
+        return mutated ? next : index;
+      });
+    }
   }
 
   public patchNodeMetadata(nodeId: string, patch: Record<string, string>): void {
@@ -272,7 +307,6 @@ export class GraphStore {
     }
 
     if (currentView.hasTrailingGap) {
-      // Live tail was evicted; append a fresh live tail island separated by a gap
       this.commitProjectionState(key, {
         segments: [
           ...currentView.segments,
@@ -296,10 +330,6 @@ export class GraphStore {
     });
   }
 
-  /**
-   * Inserts or merges a sparse island of historical events (e.g., when jumping to an older
-   * Digest chapter from the TOC) without requiring all intermediate turns to be loaded.
-   */
   public upsertIslandSegment(
     coordinate: ProjectionCoordinate,
     islandNodeIds: string[],
@@ -329,11 +359,6 @@ export class GraphStore {
     });
   }
 
-  /**
-   * Fills a gap strictly before `beforeEventId` with `fetchedNodeIds`.
-   * When `sealed` is true (all missing events down to the preceding island were returned),
-   * the gap flag is cleared so `normalizeSegments` fuses the two islands into one.
-   */
   public resolveGapBefore(
     coordinate: ProjectionCoordinate,
     beforeEventId: string,
@@ -364,12 +389,6 @@ export class GraphStore {
     });
   }
 
-  /**
-   * 2-layer hysteresis DOM + Heap eviction:
-   * Only runs when total mounted blocks exceed `residentBlocks + bufferBlocks`.
-   * Retains `residentBlocks` centered around `anchorEventId` PLUS any turn with `pinUI` / `pinContext`,
-   * collapsing trimmed regions cleanly into `(...)` gap boundaries.
-   */
   public evictDistantBlocks(params: {
     coordinate: ProjectionCoordinate;
     anchorEventId: string | null;
@@ -411,7 +430,6 @@ export class GraphStore {
       winStart = Math.max(0, winEnd - residentBlocks);
     }
 
-    // Keep prompt/model turn pairs intact at window edges
     if (winStart > 0 && cache.get(flatIds[winStart])?.type === 'model') {
       winStart--;
     }
@@ -421,7 +439,6 @@ export class GraphStore {
 
     const retainedIds = new Set<string>(flatIds.slice(winStart, winEnd));
 
-    // Protect pinned UI & pinned Context nodes (and their prompt/model turn partners)
     for (let i = 0; i < flatIds.length; i++) {
       const id = flatIds[i];
       const item = cache.get(id);
@@ -450,7 +467,6 @@ export class GraphStore {
       return false;
     }
 
-    // Rebuild segments from surviving runs, marking gaps wherever nodes were trimmed
     const rebuiltSegments: ProjectionSegment[] = [];
     let currentRun: string[] = [];
     let runHadEarlierGap = currentView.segments[0]?.hasEarlierGap ?? false;
@@ -541,6 +557,7 @@ export class GraphStore {
       }
     }
 
+    let survivingNodeIds: Set<string> | null = null;
     this.nodes.update((map) => {
       let mutated = false;
       const next: NodeMap = new Map();
@@ -555,13 +572,34 @@ export class GraphStore {
           mutated = true;
         }
       }
-      return mutated ? next : map;
+      if (mutated) {
+        survivingNodeIds = new Set(next.keys());
+        return next;
+      }
+      return map;
     });
+
+    if (survivingNodeIds !== null) {
+      const retainedSet = survivingNodeIds as Set<string>;
+      this.flowNodeIds.update((index) => {
+        let mutated = false;
+        const next: FlowNodeIndexMap = new Map();
+        for (const [flowId, nodeId] of index.entries()) {
+          if (retainedSet.has(nodeId)) {
+            next.set(flowId, nodeId);
+          } else {
+            mutated = true;
+          }
+        }
+        return mutated ? next : index;
+      });
+    }
   }
 
   public clear(): void {
     this.nodes.set(new Map());
     this.projections.set(new Map());
     this.projectionViews.set(new Map());
+    this.flowNodeIds.set(new Map());
   }
 }

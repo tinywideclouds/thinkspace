@@ -1,37 +1,36 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { TagRibbonComponent } from '../tag-ribbon.component';
 
 @Component({
   selector: 'llm-turn-group',
   standalone: true,
-  imports: [CommonModule, TagRibbonComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [TagRibbonComponent],
   host: { class: 'block w-full' },
   template: `
-    <div 
-      class="group/turn relative flex w-full transition-all duration-300 rounded-xl"
-      [ngClass]="{
-        'ring-2 ring-blue-400 bg-blue-50/30 shadow-sm my-2 p-2': isEditMode(),
-        'opacity-50 grayscale': isEditMode() && !isSelected(),
-        'ring-2 ring-indigo-400 bg-indigo-50/35 p-1.5': isHighlighted() && !isEditMode()
-      }">
-      
-      <!-- Selection Checkbox (Edit Mode Only) -->
+    <div
+      [class]="(isEditMode()
+        ? 'group/turn relative flex w-full transition-all duration-300 rounded-xl ring-2 ring-blue-400 bg-blue-50/30 shadow-sm my-2 p-2'
+        : isHighlighted()
+          ? 'group/turn relative flex w-full transition-all duration-300 rounded-xl ring-2 ring-indigo-400 bg-indigo-50/35 p-1.5'
+          : 'group/turn relative flex w-full transition-all duration-300 rounded-xl')
+        + (isEditMode() && !isSelected() ? ' opacity-50 grayscale' : '')">
+
       @if (isEditMode()) {
         <div class="absolute -left-6 top-6 z-20">
-          <input 
-            type="checkbox" 
+          <input
+            type="checkbox"
             class="w-4 h-4 cursor-pointer accent-blue-600"
             [checked]="isSelected()"
             (change)="selectionToggled.emit()">
         </div>
       }
 
-      <!-- Pin Badges (Top-Right Subtle Indicator When Pinned) -->
       @if (pinnedUI() || pinnedContext()) {
         <div
-          class="absolute right-2 -top-2.5 z-20 flex items-center gap-1 transition-opacity duration-150"
-          [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
+          [class]="isFocusMode()
+            ? 'absolute right-2 -top-2.5 z-20 flex items-center gap-1 transition-opacity duration-150 opacity-0 group-hover/turn:opacity-100'
+            : 'absolute right-2 -top-2.5 z-20 flex items-center gap-1 transition-opacity duration-150 opacity-100'">
           @if (pinnedContext()) {
             <span
               title="Pinned in LLM Context & UI"
@@ -48,23 +47,23 @@ import { TagRibbonComponent } from '../tag-ribbon.component';
         </div>
       }
 
-      <!-- Tag Ribbon Spine -->
       @if (tags().length > 0) {
         <div
-          class="absolute left-0 top-0 bottom-0 -ml-3 z-10 transition-opacity duration-150"
-          [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
+          [class]="isFocusMode()
+            ? 'absolute left-0 top-0 bottom-0 -ml-3 z-10 transition-opacity duration-150 opacity-0 group-hover/turn:opacity-100'
+            : 'absolute left-0 top-0 bottom-0 -ml-3 z-10 transition-opacity duration-150 opacity-100'">
           <llm-tag-ribbon [tags]="tags()"></llm-tag-ribbon>
         </div>
       }
 
-      <!-- Core Blocks Container -->
       <div class="flex-1 flex flex-col gap-2 w-full relative z-10 pl-2">
         <ng-content></ng-content>
 
         @if ((showTurnTagFooter() && tags().length > 0) || (allowAsideFork() && !isEditMode())) {
           <div
-            class="flex items-center justify-between gap-2 flex-wrap pt-0.5 transition-opacity duration-150"
-            [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
+            [class]="isFocusMode()
+              ? 'flex items-center justify-between gap-2 flex-wrap pt-0.5 transition-opacity duration-150 opacity-0 group-hover/turn:opacity-100'
+              : 'flex items-center justify-between gap-2 flex-wrap pt-0.5 transition-opacity duration-150 opacity-100'">
 
             <div>
               @if (allowAsideFork() && !isEditMode()) {

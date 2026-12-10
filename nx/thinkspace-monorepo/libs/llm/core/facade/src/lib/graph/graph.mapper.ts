@@ -14,6 +14,7 @@ import {
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
+import { safeParseInstant } from '../time';
 import { summarizeTraceOrInstruction } from '../trace';
 import {
   AttentionFocus,
@@ -253,11 +254,11 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
 
   const base = {
     id: protoEvent.id,
-    timestamp: Temporal.Instant.from(protoEvent.timestamp),
-    tags: protoEvent.tags || [],
-    tombstoned: protoEvent.tombstoned,
-    metadata: protoEvent.metadata || {},
-    edges: protoEvent.edges || {},
+    timestamp: safeParseInstant(protoEvent.timestamp),
+    tags: protoEvent.tags ? [...protoEvent.tags] : [],
+    tombstoned: Boolean(protoEvent.tombstoned),
+    metadata: protoEvent.metadata ? { ...protoEvent.metadata } : {},
+    edges: protoEvent.edges ? { ...protoEvent.edges } : {},
   };
 
   switch (protoEvent.payload.case) {
@@ -296,7 +297,7 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
         content: protoEvent.payload.value.description,
         candidateId: protoEvent.payload.value.candidateId,
         description: protoEvent.payload.value.description,
-        files: protoEvent.payload.value.files || [],
+        files: protoEvent.payload.value.files ? [...protoEvent.payload.value.files] : [],
         diffSnippet: protoEvent.payload.value.diffSnippet || '',
       };
 
@@ -402,9 +403,9 @@ export function mapSyncHistory(payload: SyncHistory): {
       {} as Record<string, DigestMeta>
     ),
     focus: {
-      primaryFocus: payload.focus?.primaryFocus || [],
-      relatedContext: payload.focus?.relatedContext || [],
-      dormantLenses: payload.focus?.dormantLenses || [],
+      primaryFocus: payload.focus?.primaryFocus ? [...payload.focus.primaryFocus] : [],
+      relatedContext: payload.focus?.relatedContext ? [...payload.focus.relatedContext] : [],
+      dormantLenses: payload.focus?.dormantLenses ? [...payload.focus.dormantLenses] : [],
     },
     nextCursor: payload.nextCursor,
     hasMore: payload.hasMore,

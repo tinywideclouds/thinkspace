@@ -1,94 +1,50 @@
 import { FileChangeRecord } from '@org/core-file-utils';
 import {
-  AgentRecord,
-  BranchJoinMode,
+  BaseGraphEvent,
+  BranchJoinGraphEvent,
+  CandidateProposalGraphEvent,
+  CandidateResolutionGraphEvent,
   CandidateResolutionStatus,
   CandidateVerificationStatus,
-  EpicGraphPlan,
-  FileChangeSummary,
+  FileDeltaGraphEvent,
+  FlowExecutionGraphEvent,
+  GraphEvent,
+  GraphEventType,
+  MessageGraphEvent,
 } from '@org/llm-core-facade';
 
-export type ChatItemType =
-  | 'prompt'
-  | 'model'
-  | 'system'
-  | 'file_delta'
-  | 'flow_execution'
-  | 'candidate_proposal'
-  | 'candidate_resolution'
-  | 'branch_join';
-
-export interface BaseChatItem {
-  id: string;
-  type: ChatItemType;
-  timestamp: Temporal.Instant;
+export type ChatItemType = GraphEventType;
+export type BaseChatItem = Omit<BaseGraphEvent, 'tags' | 'metadata' | 'edges'> & {
   tags?: string[];
   metadata?: Record<string, string>;
   edges?: Record<string, string>;
-  tombstoned: boolean;
-}
+};
 
-export interface MessageChatItem extends BaseChatItem {
-  type: 'prompt' | 'model' | 'system';
-  content: string;
-}
-
-export interface FlowExecutionChatItem extends BaseChatItem {
-  type: 'flow_execution';
-  content: string; // summary
-  flowId: string;
-  taskId: string;
-  task: string;
-  status: 'UNSPECIFIED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | string;
-  error: string;
-  agents: AgentRecord[];
-  epicPlan?: EpicGraphPlan;
-}
-
-export interface FileDeltaChatItem extends BaseChatItem {
-  type: 'file_delta';
-  content: string; // summary
-  path: string;
-  previewSnippet: string;
-  fileRef: string;
-  parentId?: string;
-}
-
-export interface CandidateProposalChatItem extends BaseChatItem {
-  type: 'candidate_proposal';
-  content: string;
-  candidateId: string;
-  description: string;
-  files: string[];
-  diffSnippet: string;
-}
-
-export interface CandidateResolutionChatItem extends BaseChatItem {
-  type: 'candidate_resolution';
-  content: string;
-  candidateId: string;
-  accepted: boolean;
-  reason: string;
-  passed?: boolean;
-  verificationStatus?: CandidateVerificationStatus;
-  resolutionStatus?: CandidateResolutionStatus;
-  baseRef?: string;
-  targetRef?: string;
-  files?: FileChangeSummary[];
-}
-
-export interface BranchJoinChatItem extends BaseChatItem {
-  type: 'branch_join';
-  content: string;
-  joinedBranch: string;
-  forkPoint: string;
-  tipNodeId: string;
-  mode: BranchJoinMode;
-  digestId?: string;
-  compactedNodeIds: string[];
-}
+export type MessageChatItem = Omit<MessageGraphEvent, 'tags' | 'metadata' | 'edges'> & BaseChatItem;
+export type FlowExecutionChatItem = Omit<FlowExecutionGraphEvent, 'tags' | 'metadata' | 'edges'> &
+  BaseChatItem;
+export type FileDeltaChatItem = Omit<FileDeltaGraphEvent, 'tags' | 'metadata' | 'edges'> &
+  BaseChatItem;
+export type CandidateProposalChatItem = Omit<
+  CandidateProposalGraphEvent,
+  'tags' | 'metadata' | 'edges'
+> &
+  BaseChatItem;
+export type CandidateResolutionChatItem = Omit<
+  CandidateResolutionGraphEvent,
+  'tags' | 'metadata' | 'edges' | 'passed' | 'verificationStatus' | 'resolutionStatus' | 'files'
+> &
+  BaseChatItem & {
+    passed?: boolean;
+    verificationStatus?: CandidateVerificationStatus;
+    resolutionStatus?: CandidateResolutionStatus;
+    files?: CandidateResolutionGraphEvent['files'];
+  };
+export type BranchJoinChatItem = Omit<BranchJoinGraphEvent, 'tags' | 'metadata' | 'edges'> &
+  BaseChatItem;
 
 export type ChatItem =
+  | GraphEvent
   | MessageChatItem
   | FlowExecutionChatItem
   | FileDeltaChatItem

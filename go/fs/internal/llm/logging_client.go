@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -53,6 +54,32 @@ func sanitizeModelPrefix(model string) string {
 	}, trimmed)
 }
 
+func markdownFenceFor(content string) string {
+	maxRun := 3
+	run := 0
+	for i := 0; i < len(content); i++ {
+		if content[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", maxRun+1)
+}
+
+func writeFencedSection(b *strings.Builder, lang string, content string) {
+	fence := markdownFenceFor(content)
+	b.WriteString(fence)
+	b.WriteString(lang)
+	b.WriteByte('\n')
+	b.WriteString(content)
+	b.WriteByte('\n')
+	b.WriteString(fence)
+}
+
 func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.ThinkBundle) string {
 	var b strings.Builder
 
@@ -73,14 +100,14 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 	}
 	b.WriteString("\n")
 
-	b.WriteString("## 1. System Rules (Persona)\n\n````text\n")
-	b.WriteString(bundle.Rules.Persona)
-	b.WriteString("\n````\n\n")
+	b.WriteString("## 1. System Rules (Persona)\n\n")
+	writeFencedSection(&b, "text", bundle.Rules.Persona)
+	b.WriteString("\n\n")
 
 	if bundle.Rules.FormattingConstraints != "" {
-		b.WriteString("## 2. Formatting Constraints\n\n````text\n")
-		b.WriteString(bundle.Rules.FormattingConstraints)
-		b.WriteString("\n````\n\n")
+		b.WriteString("## 2. Formatting Constraints\n\n")
+		writeFencedSection(&b, "text", bundle.Rules.FormattingConstraints)
+		b.WriteString("\n\n")
 	}
 
 	b.WriteString("## 3. Mapbook Layers\n\n")
@@ -93,7 +120,9 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		}
 		sort.Strings(layerNames)
 		for _, name := range layerNames {
-			fmt.Fprintf(&b, "### Layer: `%s`\n\n````text\n%s\n````\n\n", name, bundle.Mapbook.Maps[name])
+			fmt.Fprintf(&b, "### Layer: `%s`\n\n", name)
+			writeFencedSection(&b, "text", bundle.Mapbook.Maps[name])
+			b.WriteString("\n\n")
 		}
 	}
 
@@ -102,7 +131,9 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for i, mem := range bundle.Trajectory.LongTermMemory {
-			fmt.Fprintf(&b, "### Item %d\n\n````text\n%s\n````\n\n", i+1, mem)
+			fmt.Fprintf(&b, "### Item %d\n\n", i+1)
+			writeFencedSection(&b, "text", mem)
+			b.WriteString("\n\n")
 		}
 	}
 
@@ -111,7 +142,9 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for i, ev := range bundle.Trajectory.WorkingMemory {
-			fmt.Fprintf(&b, "### Event %d (`%s`)\n\n````text\n%s\n````\n\n", i+1, ev.Role, ev.Content)
+			fmt.Fprintf(&b, "### Event %d (`%s`)\n\n", i+1, ev.Role)
+			writeFencedSection(&b, "text", ev.Content)
+			b.WriteString("\n\n")
 		}
 	}
 
@@ -120,7 +153,9 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("_None_\n\n")
 	} else {
 		for _, item := range bundle.Workbench {
-			fmt.Fprintf(&b, "### `%s` (~%d tokens)\n\n````\n%s\n````\n\n", item.Path, item.TokenCount, item.Content)
+			fmt.Fprintf(&b, "### `%s` (~%d tokens)\n\n", item.Path, item.TokenCount)
+			writeFencedSection(&b, "", item.Content)
+			b.WriteString("\n\n")
 		}
 	}
 
@@ -132,20 +167,28 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		b.WriteString("\n")
 	}
 
-	fmt.Fprintf(&b, "## 8. Catalyst (`%s`)\n\n````text\n%s\n````\n", bundle.Trajectory.Catalyst.Role, bundle.Trajectory.Catalyst.Content)
+	fmt.Fprintf(&b, "## 8. Catalyst (`%s`)\n\n", bundle.Trajectory.Catalyst.Role)
+	writeFencedSection(&b, "text", bundle.Trajectory.Catalyst.Content)
+	b.WriteByte('\n')
 
 	if len(bundle.Trajectory.InTurnEvents) > 0 {
 		fmt.Fprintf(&b, "\n## 9. In-Turn Tool Exchanges (%d events)\n\n", len(bundle.Trajectory.InTurnEvents))
 		for i, ev := range bundle.Trajectory.InTurnEvents {
 			if ev.ToolCall != nil {
 				rawArgs, _ := json.Marshal(ev.ToolCall.Args)
-				fmt.Fprintf(&b, "### In-Turn %d (`model` FunctionCall `%s`, id=`%s`, sig_bytes=%d)\n\n````json\n%s\n````\n\n",
-					i+1, ev.ToolCall.Name, ev.ToolCall.ID, len(ev.ToolCall.ThoughtSignature), string(rawArgs))
+				fmt.Fprintf(&b, "### In-Turn %d (`model` FunctionCall `%s`, id=`%s`, sig_bytes=%d)\n\n",
+					i+1, ev.ToolCall.Name, ev.ToolCall.ID, len(ev.ToolCall.ThoughtSignature))
+				writeFencedSection(&b, "json", string(rawArgs))
+				b.WriteString("\n\n")
 			} else if ev.ToolResponse != nil {
-				fmt.Fprintf(&b, "### In-Turn %d (`user` FunctionResponse `%s`, id=`%s`)\n\n````text\n%s\n````\n\n",
-					i+1, ev.ToolResponse.Name, ev.ToolResponse.ID, ev.ToolResponse.Output)
+				fmt.Fprintf(&b, "### In-Turn %d (`user` FunctionResponse `%s`, id=`%s`)\n\n",
+					i+1, ev.ToolResponse.Name, ev.ToolResponse.ID)
+				writeFencedSection(&b, "text", ev.ToolResponse.Output)
+				b.WriteString("\n\n")
 			} else {
-				fmt.Fprintf(&b, "### In-Turn %d (`%s`)\n\n````text\n%s\n````\n\n", i+1, ev.Role, ev.Content)
+				fmt.Fprintf(&b, "### In-Turn %d (`%s`)\n\n", i+1, ev.Role)
+				writeFencedSection(&b, "text", ev.Content)
+				b.WriteString("\n\n")
 			}
 		}
 	}
@@ -172,7 +215,7 @@ func pruneOldMarkdownFiles(ctx context.Context, logger *slog.Logger, directory s
 
 	for i := 0; i < len(files)-maxKeep; i++ {
 		oldFile := filepath.Join(directory, files[i])
-		if rmErr := os.Remove(oldFile); rmErr != nil && logger != nil {
+		if rmErr := os.Remove(oldFile); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && logger != nil {
 			logger.WarnContext(ctx, "failed to prune old LLM context file", "path", oldFile, "error", rmErr)
 		}
 	}

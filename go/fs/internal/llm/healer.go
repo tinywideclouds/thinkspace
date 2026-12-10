@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -77,7 +78,8 @@ func extractBalancedJSONObject(s string, startIdx int) (string, bool) {
 }
 
 // MarkdownBlockExtractor strips outer markdown code fences (```json ... ```) while preserving
-// inner triple-backticks that appear inside unfenced or fenced JSON string values.
+// inner triple-backticks that appear inside unfenced or fenced JSON string values, and ignoring
+// unrelated trailing code blocks in post-JSON prose.
 type MarkdownBlockExtractor struct{}
 
 func (h *MarkdownBlockExtractor) Heal(raw string) (string, bool) {
@@ -112,6 +114,19 @@ func (h *MarkdownBlockExtractor) Heal(raw string) (string, bool) {
 		}
 	} else {
 		body = afterOpen
+	}
+
+	// Prefer closing the fence immediately after the balanced root JSON object inside body
+	// so trailing prose with additional ```bash ... ``` examples cannot swallow the close fence.
+	trimmedBody := strings.TrimLeft(body, " \t\r\n")
+	if strings.HasPrefix(trimmedBody, "{") {
+		leadingWS := len(body) - len(trimmedBody)
+		if balanced, ok := extractBalancedJSONObject(body, leadingWS); ok {
+			afterObj := body[leadingWS+len(balanced):]
+			if nextFence := strings.Index(afterObj, "```"); nextFence != -1 && strings.TrimSpace(afterObj[:nextFence]) == "" {
+				return balanced, true
+			}
+		}
 	}
 
 	closeIdx := strings.LastIndex(body, "```")
@@ -159,17 +174,48 @@ func isHexByte(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
+func hasRawControlInString(raw string) bool {
+	inString := false
+	escaped := false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if !inString {
+			if ch == '"' {
+				inString = true
+			}
+			continue
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inString = false
+			continue
+		}
+		if ch < 0x20 {
+			return true
+		}
+	}
+	return false
+}
+
 // GoEscapeSanitizer fixes invalid JSON escapes commonly hallucinated inside Go/Markdown string literals
-// (e.g., `\)` or `\ `) while strictly tracking string boundaries and preserving valid escapes (`\\`, `\n`, `\uXXXX`).
+// (e.g., `\)` or `\ ` or `\users`) AND escapes raw unescaped control characters (`\n`, `\r`, `\t`) inside
+// JSON strings while strictly tracking string boundaries and preserving valid escapes (`\\`, `\n`, `\uXXXX`).
 type GoEscapeSanitizer struct{}
 
 func (h *GoEscapeSanitizer) Heal(raw string) (string, bool) {
-	if !strings.Contains(raw, `\`) {
+	if !strings.Contains(raw, `\`) && !hasRawControlInString(raw) {
 		return raw, false
 	}
 
 	var b strings.Builder
-	b.Grow(len(raw))
+	b.Grow(len(raw) + 16)
 	inString := false
 	modified := false
 
@@ -190,11 +236,25 @@ func (h *GoEscapeSanitizer) Heal(raw string) (string, bool) {
 		}
 
 		if ch != '\\' {
+			if ch < 0x20 {
+				modified = true
+				switch ch {
+				case '\n':
+					b.WriteString(`\n`)
+				case '\r':
+					b.WriteString(`\r`)
+				case '\t':
+					b.WriteString(`\t`)
+				default:
+					fmt.Fprintf(&b, `\u%04x`, ch)
+				}
+				continue
+			}
 			b.WriteByte(ch)
 			continue
 		}
 
-		// Trailing lone backslash before EOF
+		// Trailing lone backslash before EOF inside unclosed string
 		if i+1 >= len(raw) {
 			b.WriteByte(ch)
 			continue
@@ -215,8 +275,10 @@ func (h *GoEscapeSanitizer) Heal(raw string) (string, bool) {
 				b.WriteString(raw[i : i+6])
 				i += 5
 			} else {
-				// Invalid \u escape -> drop stray backslash
+				// Invalid \u escape (e.g. "\users") -> drop stray backslash and preserve 'u'
 				modified = true
+				b.WriteByte('u')
+				i++
 			}
 		default:
 			// Invalid escape such as `\)` or `\ ` -> drop stray backslash, emit target char

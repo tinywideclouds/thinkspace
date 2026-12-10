@@ -142,7 +142,7 @@ describe('TimelineFacade', () => {
     mockUiSettings = TestBed.inject(UiSettingsService);
   });
 
-  it('should bundle flat arrays into Turn objects', () => {
+  it('bundles flat arrays into Turn objects', () => {
     const timestamp = Temporal.Now.instant();
     mockTimeline.coreChat.set([
       { id: '1', type: 'prompt', content: 'hello', timestamp } as ChatItem,
@@ -198,7 +198,6 @@ describe('TimelineFacade', () => {
     expect(facade.visibleEntries().map((b) => b.kind)).toEqual(['turn', 'gap', 'turn']);
     expect(facade.visibleFeed()[0].tags).toEqual(['hittites', 'archives']);
 
-    // Follow HUD groups HUD-relevant chapters ahead of other chapters without re-sorting on hover
     mockCognitive.activeFocus.set({
       primaryFocus: ['diplomacy'],
       relatedContext: [],
@@ -211,13 +210,12 @@ describe('TimelineFacade', () => {
     expect(facade.otherTocEntries().map((e) => e.digest.id)).toEqual(['d-1']);
     expect(facade.otherTocEntries()[0].hoverMatch).toBe(true);
 
-    // Turning Follow HUD off restores pure chronological list
     facade.toggleTocFollowHud();
     expect(facade.hudRelevantTocEntries().map((e) => e.digest.id)).toEqual(['d-1', 'd-2']);
     expect(facade.otherTocEntries()).toEqual([]);
   });
 
-  it('should apply visual tag filtering correctly', () => {
+  it('applies visual tag filtering correctly', () => {
     const timestamp = Temporal.Now.instant();
     mockTimeline.coreChat.set([
       { id: '1', type: 'prompt', content: 'auth logic', timestamp } as ChatItem,
@@ -234,14 +232,14 @@ describe('TimelineFacade', () => {
     expect(feed[0].tags).toContain('auth');
   });
 
-  it('should dispatch focus when toggling a tag in context mode', () => {
+  it('dispatches focus when toggling a tag in context mode', () => {
     mockUiSettings.tagFilterMode.set('context');
     facade.toggleTagFilter('architecture');
 
     expect(mockCognitive.activeFocus()?.primaryFocus).toContain('architecture');
   });
 
-  it('should clear selected turn IDs when exiting edit mode', () => {
+  it('clears selected turn IDs when exiting edit mode', () => {
     facade.toggleEditMode();
     facade.toggleTurnSelection('turn-1');
     expect(facade.selectedTurnIds().size).toBe(1);
@@ -250,18 +248,18 @@ describe('TimelineFacade', () => {
     expect(facade.selectedTurnIds().size).toBe(0);
   });
 
-  it('should set inspectedGraphId on viewGraph', () => {
+  it('sets inspectedGraphId on viewGraph', () => {
     facade.viewGraph('flow-xyz');
     expect(mockFlow.inspectedGraphId()).toBe('flow-xyz');
   });
 
-  it('should delegate getFileContent to WorkbenchService.selectFile', async () => {
+  it('delegates getFileContent to WorkbenchService.selectFile', async () => {
     const content = await facade.getFileContent('src/main.go', 'ref-123.go');
     expect(content).toBe('Mock file content');
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/main.go', 'ref-123.go');
   });
 
-  it('should increase, decrease, clamp, persist, and reset fontScale', () => {
+  it('increases, decreases, clamps, persists, and resets fontScale', () => {
     expect(facade.fontScale()).toBe(DEFAULT_TIMELINE_FONT_SCALE);
 
     facade.increaseFontScale();

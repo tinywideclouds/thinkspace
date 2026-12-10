@@ -43,10 +43,9 @@
           type="button"
           (click)="editToggled.emit()"
           style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-          class="px-2 py-0.5 font-bold rounded border cursor-pointer transition-colors"
-          [ngClass]="isEditingPrompt()
-            ? 'bg-indigo-600 text-white border-indigo-600'
-            : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
+          [class]="isEditingPrompt()
+            ? 'px-2 py-0.5 font-bold rounded border cursor-pointer transition-colors bg-indigo-600 text-white border-indigo-600'
+            : 'px-2 py-0.5 font-bold rounded border cursor-pointer transition-colors bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'">
           {{ isEditingPrompt() ? 'Lock instruction' : 'Edit instruction' }}
         </button>
         <button
@@ -63,6 +62,7 @@
     @if (isEditingPrompt()) {
       <textarea
         rows="3"
+        aria-label="Edit template instruction"
         [value]="promptText()"
         (input)="onTextareaInput($event)"
         style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"

@@ -2,25 +2,34 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { MarkdownComponent } from './markdown.component';
 import { injectCitationSuperscripts } from './citation-formatter';
-import { describe, beforeEach, it, expect } from 'vitest';
+import { describe, beforeEach, it, expect, vi } from 'vitest';
 
 describe('MarkdownComponent', () => {
-  let component: MarkdownComponent;
   let fixture: ComponentFixture<MarkdownComponent>;
   let componentRef: ComponentRef<MarkdownComponent>;
 
   beforeEach(async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
     await TestBed.configureTestingModule({
       imports: [MarkdownComponent],
     }).compileComponents();
 
     fixture = TestBed.createComponent(MarkdownComponent);
-    component = fixture.componentInstance;
     componentRef = fixture.componentRef;
   });
 
-  it('should parse simple markdown paragraphs with Tailwind typography classes', () => {
-    componentRef.setInput('content', 'Hello **World**');
+  it('parses simple markdown paragraphs and GFM tables without stripping table tags', () => {
+    componentRef.setInput(
+      'content',
+      ['Hello **World**', '', '| King | Capital |', '| :--- | :--- |', '| Suppiluliuma | Hattusa |'].join(
+        '\n'
+      )
+    );
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -28,17 +37,30 @@ describe('MarkdownComponent', () => {
     expect(p).toBeTruthy();
     expect(p?.className).toContain('leading-relaxed');
     expect(p?.innerHTML).toContain('Hello <strong>World</strong>');
+
+    const table = compiled.querySelector('table');
+    expect(table).toBeTruthy();
+    expect(table?.querySelectorAll('th')).toHaveLength(2);
+    expect(table?.textContent).toContain('Hattusa');
   });
 
-  it('should render a code block with a copy button and syntax highlighting', () => {
+  it('renders a code block with syntax highlighting and copies code via button click', async () => {
+    const clipboardSpy = vi.spyOn(navigator.clipboard, 'writeText');
     componentRef.setInput('content', '```go\nfunc main() {}\n```');
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.code-block-wrapper')).toBeTruthy();
-    expect(compiled.querySelector('.copy-btn')).toBeTruthy();
     expect(compiled.querySelector('.hljs')).toBeTruthy();
     expect(compiled.textContent).toContain('func main() {}');
+
+    const copyBtn = compiled.querySelector('.copy-btn') as HTMLButtonElement;
+    expect(copyBtn).toBeTruthy();
+    copyBtn.click();
+    await Promise.resolve();
+
+    expect(clipboardSpy).toHaveBeenCalledWith('func main() {}');
+    expect(copyBtn.textContent).toBe('Copied!');
   });
 
   it('renders superscript [1] citation pills safely across UTF-8 multibyte text, bold tokens, and highlightedSourceIndex', () => {

@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   ElementRef,
   viewChild,
@@ -10,7 +11,6 @@ import {
   input,
   effect,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 
 export type ScrollState = 'auto' | 'manual';
 export type InitialScrollPosition = 'bottom' | 'top';
@@ -28,7 +28,7 @@ const DEBUG_PREFETCH_CLASSES = [
 @Component({
   selector: 'llm-scroll-viewport',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block h-full w-full' },
   templateUrl: './scroll-viewport.component.html',
 })
@@ -69,7 +69,7 @@ export class ScrollViewportComponent {
       const topAnchor = this.topContentAnchor();
       const container = this.containerRef()?.nativeElement;
 
-      if (!container) return;
+      if (!container || typeof IntersectionObserver === 'undefined') return;
 
       if (!this.debugObserver) {
         this.debugObserver = new IntersectionObserver(
@@ -112,7 +112,9 @@ export class ScrollViewportComponent {
       const anchor = this.prefetchAnchor();
       const container = this.containerRef()?.nativeElement;
 
-      if (!container || anchor === this.observedPrefetchElement) return;
+      if (!container || anchor === this.observedPrefetchElement || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
 
       if (!this.prefetchObserver) {
         this.prefetchObserver = new IntersectionObserver(
@@ -144,40 +146,43 @@ export class ScrollViewportComponent {
 
   public scrollToTop(behavior: ScrollBehavior = 'smooth'): void {
     const container = this.containerRef().nativeElement;
-    container.scrollTo({ top: 0, behavior });
+    container.scrollTo?.({ top: 0, behavior });
     this.scrollState.set('manual');
   }
 
   public scrollToBottom(behavior: ScrollBehavior = 'smooth'): void {
     const container = this.containerRef().nativeElement;
-    container.scrollTo({ top: container.scrollHeight, behavior });
+    container.scrollTo?.({ top: container.scrollHeight, behavior });
     this.scrollState.set('auto');
   }
 
   public scrollElementToTop(element: HTMLElement, behavior: ScrollBehavior = 'smooth'): void {
     const container = this.containerRef().nativeElement;
-    container.scrollTo({ top: element.offsetTop, behavior });
+    container.scrollTo?.({ top: element.offsetTop, behavior });
   }
 
   private setupObservers(): void {
     const container = this.containerRef().nativeElement;
     const wrapper = this.contentWrapperRef().nativeElement;
 
-    const bottomObserver = new IntersectionObserver(
-      ([entry]) => {
-        if (this.initialScrollPosition() === 'top') {
-          return;
-        }
-        if (entry.isIntersecting) {
-          this.scrollState.set('auto');
-          this.scrolledToBottom.emit();
-        } else {
-          this.scrollState.set('manual');
-        }
-      },
-      { root: container, threshold: 0.1 }
-    );
-    bottomObserver.observe(this.bottomSentinelRef().nativeElement);
+    const bottomObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            ([entry]) => {
+              if (this.initialScrollPosition() === 'top') {
+                return;
+              }
+              if (entry.isIntersecting) {
+                this.scrollState.set('auto');
+                this.scrolledToBottom.emit();
+              } else {
+                this.scrollState.set('manual');
+              }
+            },
+            { root: container, threshold: 0.1 }
+          )
+        : null;
+    bottomObserver?.observe(this.bottomSentinelRef().nativeElement);
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -197,10 +202,10 @@ export class ScrollViewportComponent {
       if (this.previousDebugPrefetchElement) {
         this.previousDebugPrefetchElement.classList.remove(...DEBUG_PREFETCH_CLASSES);
       }
-      bottomObserver.disconnect();
-      if (this.resizeObserver) this.resizeObserver.disconnect();
-      if (this.debugObserver) this.debugObserver.disconnect();
-      if (this.prefetchObserver) this.prefetchObserver.disconnect();
+      bottomObserver?.disconnect();
+      this.resizeObserver?.disconnect();
+      this.debugObserver?.disconnect();
+      this.prefetchObserver?.disconnect();
       container.removeEventListener('wheel', onUserScrollIntent);
       container.removeEventListener('touchmove', onUserScrollIntent);
       container.removeEventListener('pointerdown', onUserScrollIntent);

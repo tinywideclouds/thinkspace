@@ -3,6 +3,8 @@
   "compilerOptions": {
     "isolatedModules": true,
     "target": "esnext",
+    "strict": true,
+    "forceConsistentCasingInFileNames": true,
     "noImplicitOverride": true,
     "noPropertyAccessFromIndexSignature": true,
     "noImplicitReturns": true,

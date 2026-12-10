@@ -1,5 +1,12 @@
-import { Component, computed, effect, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from '@angular/core';
 import {
   CandidateReviewOption,
   CandidateReviewRequest,
@@ -21,7 +28,7 @@ export interface ReviewFileInspectEvent {
 @Component({
   selector: 'llm-chat-review-prompt',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-review-prompt.component.html',
 })
 export class ChatReviewPromptComponent {
@@ -31,7 +38,6 @@ export class ChatReviewPromptComponent {
   public reviewDecided = output<ReviewDecisionEvent>();
   public fileClicked = output<ReviewFileInspectEvent>();
 
-  public selectedBranch = signal<string>('');
   public reason = signal<string>('');
 
   public options = computed<CandidateReviewOption[]>(() => {
@@ -56,28 +62,26 @@ export class ChatReviewPromptComponent {
     ];
   });
 
+  public selectedBranch = linkedSignal<CandidateReviewOption[], string>({
+    source: this.options,
+    computation: (opts, previous) => {
+      if (opts.length === 0) {
+        return '';
+      }
+      if (previous?.value && opts.some((o) => o.branchRef === previous.value)) {
+        return previous.value;
+      }
+      const firstPassing = opts.find((o) => o.passed);
+      return (firstPassing ?? opts[0]).branchRef;
+    },
+  });
+
   public promptText = computed<string>(() => {
     return (
       this.review()?.prompt ||
       'Select a candidate branch to merge into the timeline, or reject all.'
     );
   });
-
-  constructor() {
-    effect(() => {
-      const opts = this.options();
-      if (opts.length === 0) {
-        this.selectedBranch.set('');
-        return;
-      }
-      const current = this.selectedBranch();
-      if (current && opts.some((o) => o.branchRef === current)) {
-        return;
-      }
-      const firstPassing = opts.find((o) => o.passed);
-      this.selectedBranch.set((firstPassing ?? opts[0]).branchRef);
-    });
-  }
 
   public selectOption(branchRef: string): void {
     this.selectedBranch.set(branchRef);

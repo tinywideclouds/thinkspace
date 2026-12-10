@@ -1,12 +1,18 @@
-import { Component, computed, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { ComposerCommand } from '@org/llm-core-facade';
 import { filterComposerCommands } from './slash-command-drawer.models';
 
 @Component({
   selector: 'llm-slash-command-drawer',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './slash-command-drawer.component.html',
 })
 export class SlashCommandDrawerComponent {

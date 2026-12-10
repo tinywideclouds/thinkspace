@@ -1,5 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { BranchJoinMode } from '@org/llm-core-facade';
 import { AsideResolutionState } from '@org/llm-state-chat';
 import { Turn } from '../timeline.facade';
@@ -27,12 +26,12 @@ export interface AsideTrackViewModel {
 @Component({
   selector: 'llm-aside-track-block',
   standalone: true,
-  imports: [CommonModule, BlockRouterComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [BlockRouterComponent],
   host: { class: 'block w-full my-2' },
   template: `
     @let vm = track();
 
-    <!-- CLOSED STATE (Default for Ignored / Off-Record or Distilled Asides when viewing Main) -->
     @if (!vm.expanded) {
       <div class="flex flex-col gap-2 w-full">
         <div class="flex items-center gap-3 w-full py-1 select-none">
@@ -63,7 +62,6 @@ export interface AsideTrackViewModel {
           <div class="flex-1 border-t border-dashed border-teal-300/90"></div>
         </div>
 
-        <!-- When Parallel Main Turns Exist & Track Switch is on Main: Render Main Turns + Right Aside Bypass Rail -->
         @if (hasParallelMain()) {
           <div class="relative flex items-stretch gap-3 w-full">
             <div class="flex-1 min-w-0 flex flex-col gap-3">
@@ -77,7 +75,6 @@ export interface AsideTrackViewModel {
               }
             </div>
 
-            <!-- Minimal Bypass Indicator for the Unrendered Aside Path -->
             <div class="shrink-0 flex flex-col items-center py-1 select-none">
               <div class="w-0.5 flex-1 bg-teal-300/80 rounded-full"></div>
               <button
@@ -93,9 +90,7 @@ export interface AsideTrackViewModel {
         }
       </div>
     } @else {
-      <!-- OPEN STATE: Renders ONLY the Aside Path from (fork) to (rejoin/close), with Right Main Bypass Rail when Parallel -->
       <div class="flex flex-col w-full">
-        <!-- Top (fork) Pill -->
         <div class="flex items-center gap-3 w-full py-1 select-none">
           <div class="flex-1 border-t border-teal-300"></div>
           <div class="px-3 py-0.5 rounded-full bg-teal-100/90 border border-teal-300 text-[11px] font-mono font-bold text-teal-950 flex items-center gap-2">
@@ -108,7 +103,6 @@ export interface AsideTrackViewModel {
         </div>
 
         <div class="relative flex items-stretch gap-3 w-full my-1.5">
-          <!-- Aside Reading Column (Distinct Teal/Slate Surface) -->
           <div class="flex-1 min-w-0 rounded-xl border-l-4 border-teal-400 border border-teal-200/90 bg-teal-50/35 p-3.5 flex flex-col gap-3 shadow-2xs">
             @if (vm.asideTurns.length === 0 && !vm.isAsideRunning) {
               <div class="text-xs text-teal-900/75 italic px-1 py-2">
@@ -149,7 +143,6 @@ export interface AsideTrackViewModel {
               </div>
             }
 
-            <!-- Bottom (rejoin / fold) Control Bar -->
             <div class="pt-2 border-t border-teal-200/80 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -181,21 +174,20 @@ export interface AsideTrackViewModel {
             </div>
           </div>
 
-          <!-- Right-Hand Main Timeline Bypass Bar + Clickable Switch Pill (Only when Main advanced or is Thinking) -->
           @if (hasParallelMain()) {
             <div class="shrink-0 flex flex-col items-center py-1 select-none">
               <div
-                class="w-0.5 flex-1 rounded-full"
-                [ngClass]="vm.isMainRunningHere ? 'bg-blue-400 animate-pulse' : 'bg-slate-300'">
+                [class]="vm.isMainRunningHere
+                  ? 'w-0.5 flex-1 rounded-full bg-blue-400 animate-pulse'
+                  : 'w-0.5 flex-1 rounded-full bg-slate-300'">
               </div>
               <button
                 type="button"
                 (click)="switchToMain.emit(vm.asideBranch)"
                 title="Switch back to Main timeline"
-                class="my-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-bold shadow-2xs cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1.5"
-                [ngClass]="vm.isMainRunningHere
-                  ? 'bg-blue-50 hover:bg-blue-100 border-blue-300 text-blue-800'
-                  : 'bg-white hover:bg-gray-100 border-slate-300 text-slate-700'">
+                [class]="vm.isMainRunningHere
+                  ? 'my-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-bold shadow-2xs cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 border-blue-300 text-blue-800'
+                  : 'my-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-bold shadow-2xs cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1.5 bg-white hover:bg-gray-100 border-slate-300 text-slate-700'">
                 @if (vm.isMainRunningHere) {
                   <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping"></span>
                   <span>Main · Thinking…</span>
@@ -204,8 +196,9 @@ export interface AsideTrackViewModel {
                 }
               </button>
               <div
-                class="w-0.5 flex-1 rounded-full"
-                [ngClass]="vm.isMainRunningHere ? 'bg-blue-400 animate-pulse' : 'bg-slate-300'">
+                [class]="vm.isMainRunningHere
+                  ? 'w-0.5 flex-1 rounded-full bg-blue-400 animate-pulse'
+                  : 'w-0.5 flex-1 rounded-full bg-slate-300'">
               </div>
             </div>
           }

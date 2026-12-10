@@ -1,18 +1,28 @@
 import {
+  ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
-  effect,
+  inject,
   input,
   linkedSignal,
   output,
   signal,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   AttentionFocus,
+  CompiledThinkBundle,
+  ContextRecipeComparison,
+  ContextRecipeDelta,
+  ContextRecipeMeta,
   ContextStage,
+  FileContextDelta,
   FileContextMetaData,
   PreviewContext,
+  RecipeMapbookLayer,
+  RecipeTokenSummary,
+  RecipeTrajectoryEvent,
+  RecipeWorkbenchItem,
 } from '@org/llm-core-facade';
 
 export type ContextInspectionMode = 'sent' | 'now' | 'compare';
@@ -23,99 +33,16 @@ export interface ContextApprovalEvent {
   branchInstructions?: Record<string, string>;
 }
 
-export interface ContextRecipeTrajectoryEventView {
-  id?: string;
-  role: string;
-  content: string;
-}
-
-export interface ContextRecipeWorkbenchItemView {
-  path: string;
-  content: string;
-  tokenCount: number;
-}
-
-export interface ContextRecipeMapbookLayerView {
-  layer: string;
-  content: string;
-}
-
-export interface CompiledContextBundleView {
-  persona: string;
-  formattingConstraints: string;
-  mapbookLayers: ContextRecipeMapbookLayerView[];
-  longTermMemory: string[];
-  workingMemory: ContextRecipeTrajectoryEventView[];
-  catalyst: ContextRecipeTrajectoryEventView;
-  workbench: ContextRecipeWorkbenchItemView[];
-  activeTags: string[];
-}
-
-export interface ContextRecipeTokenSummaryView {
-  rulesTokens: number;
-  mapbookTokens: number;
-  longTermTokens: number;
-  workingMemTokens: number;
-  catalystTokens: number;
-  workbenchTokens: number;
-  totalTokens: number;
-}
-
-export interface ContextRecipeMetaView {
-  id: string;
-  targetNodeId: string;
-  catalystNodeId?: string;
-  subGraphName: string;
-  role: string;
-  model: string;
-  thinkState: string;
-  configScope?: string;
-  configBlobSha?: string;
-  iteration: number;
-  createdAt: string;
-  workbenchHeads: Record<string, string>;
-  primaryFocus: string[];
-  relatedContext: string[];
-  dormantLenses: string[];
-  droppedNodeIds: string[];
-  droppedFilePaths: string[];
-  tokenSummary: ContextRecipeTokenSummaryView;
-}
-
-export interface ContextFileDeltaView {
-  path: string;
-  status: 'added' | 'removed' | 'modified' | string;
-  oldTokens: number;
-  newTokens: number;
-}
-
-export interface ContextRecipeDeltaView {
-  identical: boolean;
-  configChanged: boolean;
-  oldConfigScope?: string;
-  newConfigScope?: string;
-  personaChanged: boolean;
-  formattingChanged: boolean;
-  changedMapbookLayers: string[];
-  addedLongTermCount: number;
-  removedLongTermCount: number;
-  workingMemoryOldCount: number;
-  workingMemoryNewCount: number;
-  workingMemoryChanged: boolean;
-  catalystChanged: boolean;
-  fileDeltas: ContextFileDeltaView[];
-  tokenDelta: number;
-}
-
-export interface ContextRecipeInspectionView {
-  mode: string;
-  recipe: ContextRecipeMetaView;
-  asSent: CompiledContextBundleView;
-  asNow?: CompiledContextBundleView;
-  currentConfigScope?: string;
-  currentConfigSha?: string;
-  delta?: ContextRecipeDeltaView;
-}
+// Re-export view aliases mapped directly to @org/llm-core-facade domain types
+export type ContextRecipeTrajectoryEventView = RecipeTrajectoryEvent;
+export type ContextRecipeWorkbenchItemView = RecipeWorkbenchItem;
+export type ContextRecipeMapbookLayerView = RecipeMapbookLayer;
+export type CompiledContextBundleView = CompiledThinkBundle;
+export type ContextRecipeTokenSummaryView = RecipeTokenSummary;
+export type ContextRecipeMetaView = ContextRecipeMeta;
+export type ContextFileDeltaView = FileContextDelta;
+export type ContextRecipeDeltaView = ContextRecipeDelta;
+export type ContextRecipeInspectionView = ContextRecipeComparison;
 
 const CATALYST_PREFIX = '[catalyst] ';
 const ROLE_PREFIX_REGEX = /^\[([^\]]+)\]\s*(.*)$/s;
@@ -133,10 +60,12 @@ export interface SubAgentTaskPreview {
 @Component({
   selector: 'llm-context-inspector',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './context-inspector.component.html',
 })
 export class ContextInspectorComponent {
+  private destroyRef = inject(DestroyRef);
+
   public context = input<PreviewContext | null>(null);
   public inspection = input<ContextRecipeInspectionView | null>(null);
   public preferredMode = input<ContextInspectionMode>('compare');
@@ -153,22 +82,27 @@ export class ContextInspectorComponent {
   public expandToOverlay = output<ContextInspectionMode>();
   public closed = output<void>();
 
-  public activeMode = signal<ContextInspectionMode>('compare');
+  public activeMode = linkedSignal<ContextInspectionMode>(() => this.preferredMode());
   public copiedMarkdown = signal<boolean>(false);
-  public editedTaskInstructions = signal<Record<string, string>>({});
-  public editingTaskAgentIds = signal<Set<string>>(new Set());
+
+  public editedTaskInstructions = linkedSignal<PreviewContext | null, Record<string, string>>({
+    source: this.context,
+    computation: () => ({}),
+  });
+
+  public editingTaskAgentIds = linkedSignal<PreviewContext | null, Set<string>>({
+    source: this.context,
+    computation: () => new Set(),
+  });
 
   private copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    effect(() => {
-      this.activeMode.set(this.preferredMode());
-    });
-
-    effect(() => {
-      this.context();
-      this.editedTaskInstructions.set({});
-      this.editingTaskAgentIds.set(new Set());
+    this.destroyRef.onDestroy(() => {
+      if (this.copyTimer !== null) {
+        clearTimeout(this.copyTimer);
+        this.copyTimer = null;
+      }
     });
   }
 
@@ -255,7 +189,7 @@ export class ContextInspectorComponent {
           instruction: entry.slice(CATALYST_PREFIX.length),
         };
       }
-      const match = entry.match(ROLE_PREFIX_REGEX);
+      const match = ROLE_PREFIX_REGEX.exec(entry);
       if (match) {
         return {
           agentId: match[1],
@@ -377,14 +311,12 @@ export class ContextInspectorComponent {
     return new Set(this.historyEntries().map((entry) => entry.index));
   });
 
-  public totalFileTokens = computed(() => {
+  public totalFileTokens = computed<number>(() => {
     const recipeInspection = this.inspection();
     if (recipeInspection) {
-      const summary =
-        this.activeMode() === 'now' && recipeInspection.asNow
-          ? this.computeBundleTokens(recipeInspection.asNow)
-          : recipeInspection.recipe.tokenSummary.totalTokens;
-      return summary;
+      return this.activeMode() === 'now' && recipeInspection.asNow
+        ? this.computeBundleTokens(recipeInspection.asNow)
+        : recipeInspection.recipe.tokenSummary.totalTokens;
     }
     const retained = this.retainedFiles();
     return this.injectedFiles().reduce((sum, file) => {
@@ -496,16 +428,20 @@ export class ContextInspectorComponent {
       targetBundle.catalyst?.content || '',
     ].join('\n');
 
-    if (navigator?.clipboard?.writeText) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(formatted);
         this.copiedMarkdown.set(true);
-        if (this.copyTimer) clearTimeout(this.copyTimer);
-        this.copyTimer = setTimeout(() => this.copiedMarkdown.set(false), 1800);
+        if (this.copyTimer !== null) {
+          clearTimeout(this.copyTimer);
+        }
+        this.copyTimer = setTimeout(() => {
+          this.copiedMarkdown.set(false);
+          this.copyTimer = null;
+        }, 1800);
       } catch {
         // Fallback when clipboard permission is unavailable
       }
     }
-    this.copyFull.emit(recipeInspection.recipe.id);
   }
 }

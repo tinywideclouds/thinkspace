@@ -103,7 +103,7 @@ describe('ChatInputComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should emit sendPrompt with trimmed text on normal submit', () => {
+  it('emits sendPrompt with trimmed text on normal submit', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
 
     component.submit(' Hello World ');
@@ -114,7 +114,7 @@ describe('ChatInputComponent', () => {
     });
   });
 
-  it('should not emit if input is empty and no command or context chip is active', () => {
+  it('does not emit if input is empty and no command or context chip is active', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
 
     component.submit('   ');
@@ -200,7 +200,7 @@ describe('ChatInputComponent', () => {
     expect(component.isSlashFiltering()).toBe(false);
   });
 
-  it('supports !w Wikipedia autocomplete, stages multiple removable chips, and emits contextSources with retrievalUrl defaulted to url', () => {
+  it('supports !w Wikipedia autocomplete, reactively syncs bangQueryChanged, stages multiple removable chips, and emits contextSources', () => {
     const querySpy = vi.spyOn(component.bangQueryChanged, 'emit');
     const sendSpy = vi.spyOn(component.sendPrompt, 'emit');
     const host = fixture.nativeElement as HTMLElement;
@@ -255,6 +255,7 @@ describe('ChatInputComponent', () => {
     fixture.detectChanges();
 
     expect(textarea.value).toBe('');
+    expect(querySpy).toHaveBeenLastCalledWith(null);
     expect(component.stagedSources()).toHaveLength(1);
     expect(component.stagedSources()[0].title).toBe('Epic of Gilgamesh');
     expect(component.stagedSources()[0].retrievalUrl).toBe(
@@ -353,9 +354,7 @@ describe('ChatInputComponent', () => {
     ) as HTMLButtonElement[];
     const chipBtn = options.find((b) => b.textContent?.includes('Review Tests'));
     expect(chipBtn).toBeTruthy();
-    if (chipBtn) {
-      chipBtn.click();
-    }
+    chipBtn?.click();
     fixture.detectChanges();
 
     expect(component.activeShortcut()?.id).toBe('review_tests');
@@ -367,9 +366,7 @@ describe('ChatInputComponent', () => {
     ) as HTMLButtonElement[];
     const editBtn = buttons.find((b) => b.textContent?.includes('Edit instruction'));
     expect(editBtn).toBeTruthy();
-    if (editBtn) {
-      editBtn.click();
-    }
+    editBtn?.click();
     fixture.detectChanges();
 
     expect(component.isEditingShortcutPrompt()).toBe(true);
@@ -389,7 +386,7 @@ describe('ChatInputComponent', () => {
     });
   });
 
-  it('should pass roleOverride manager when Chat/Architect toggle is set to manager', () => {
+  it('passes roleOverride manager when Chat/Architect toggle is set to manager', () => {
     componentRef.setInput('hasChatRole', true);
     fixture.detectChanges();
 

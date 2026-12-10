@@ -35,6 +35,21 @@ export function mapEscalationFlowFromProto(flow: ProtoEscalationFlow): Escalatio
   }
 }
 
+export function mapEscalationFlowToProto(flow: EscalationFlow): ProtoEscalationFlow {
+  switch (flow) {
+    case EscalationFlow.AUTO:
+      return ProtoEscalationFlow.AUTO;
+    case EscalationFlow.FANOUT:
+      return ProtoEscalationFlow.FANOUT;
+    case EscalationFlow.GUIDED_EPIC:
+      return ProtoEscalationFlow.GUIDED_EPIC;
+    case EscalationFlow.EPIC:
+      return ProtoEscalationFlow.EPIC;
+    case EscalationFlow.UNSPECIFIED:
+      return ProtoEscalationFlow.UNSPECIFIED;
+  }
+}
+
 function mapContextSourcesToProto(sources?: ContextSource[]): ProtoContextSource[] {
   return (sources || [])
     .filter((s) => Boolean(s && s.url?.trim()))
@@ -71,7 +86,7 @@ export function buildSubmitPromptEvent(
         text,
         spaceId,
         chatId,
-        flowOverride: resolvedEnum as unknown as ProtoEscalationFlow,
+        flowOverride: mapEscalationFlowToProto(resolvedEnum),
         roleOverride: options?.roleOverride || '',
         additionalContext: options?.additionalContext || '',
         targetFlow: resolvedTargetFlow,

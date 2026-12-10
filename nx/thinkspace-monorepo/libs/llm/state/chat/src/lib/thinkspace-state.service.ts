@@ -150,6 +150,10 @@ export class ThinkspaceStateService {
   public shortcuts = signal<ThinkStateShortcut[]>([]);
   public commands = signal<ComposerCommand[]>([]);
 
+  private loadChatsNonce = 0;
+  private loadSettingsNonce = 0;
+  private loadShortcutsNonce = 0;
+
   constructor() {
     void this.loadSpaces();
   }
@@ -167,7 +171,6 @@ export class ThinkspaceStateService {
       const currentSpaces = this.spaces();
       if (currentSpaces.length > 0 && !this.activeSpaceId()) {
         const defaultSpaceId = currentSpaces[0].id;
-        this.activeSpaceId.set(defaultSpaceId);
         await this.loadChats(defaultSpaceId);
       }
     } catch (error) {
@@ -176,19 +179,20 @@ export class ThinkspaceStateService {
   }
 
   public async loadChats(spaceId: string): Promise<void> {
+    const reqNonce = ++this.loadChatsNonce;
     this.activeSpaceId.set(spaceId);
+
     try {
       const raw = await firstValueFrom(
         this.httpClient.get<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`)
       );
+      if (reqNonce !== this.loadChatsNonce || this.activeSpaceId() !== spaceId) {
+        return;
+      }
+
       const chats = RestFacade.parseChatList(raw);
       this.chats.set(chats);
-
-      if (chats.length > 0) {
-        this.activeChatId.set(chats[0].id);
-      } else {
-        this.activeChatId.set(null);
-      }
+      this.activeChatId.set(chats.length > 0 ? chats[0].id : null);
     } catch (error) {
       console.error(`Failed to load chats for space ${spaceId}`, error);
     }
@@ -205,8 +209,11 @@ export class ThinkspaceStateService {
       const raw = await firstValueFrom(
         this.httpClient.post<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`, body)
       );
-      const created = RestFacade.parseChatMeta(raw);
+      if (this.activeSpaceId() !== spaceId) {
+        return;
+      }
 
+      const created = RestFacade.parseChatMeta(raw);
       this.chats.update((currentChats) => [created, ...currentChats]);
       this.activeChatId.set(created.id);
     } catch (error) {
@@ -220,6 +227,7 @@ export class ThinkspaceStateService {
       return this.spaceSettings();
     }
 
+    const reqNonce = ++this.loadSettingsNonce;
     try {
       const raw = await firstValueFrom(
         this.httpClient.get<unknown>(
@@ -227,7 +235,9 @@ export class ThinkspaceStateService {
         )
       );
       const mapped = RestFacade.parseSpaceSettings(raw);
-      this.spaceSettings.set(mapped);
+      if (reqNonce === this.loadSettingsNonce && this.activeSpaceId() === targetSpace) {
+        this.spaceSettings.set(mapped);
+      }
       return mapped;
     } catch (error) {
       console.error(`Failed to load space settings for ${targetSpace}`, error);
@@ -251,7 +261,9 @@ export class ThinkspaceStateService {
       )
     );
     const mapped = RestFacade.parseSpaceSettings(raw);
-    this.spaceSettings.set(mapped);
+    if (this.activeSpaceId() === targetSpace) {
+      this.spaceSettings.set(mapped);
+    }
     return mapped;
   }
 
@@ -270,6 +282,7 @@ export class ThinkspaceStateService {
       return [];
     }
 
+    const reqNonce = ++this.loadShortcutsNonce;
     let params = new HttpParams();
     const targetChat = options?.chatId !== undefined ? options.chatId : this.activeChatId();
     if (targetChat) {
@@ -286,6 +299,10 @@ export class ThinkspaceStateService {
           { params }
         )
       );
+      if (reqNonce !== this.loadShortcutsNonce || this.activeSpaceId() !== targetSpace) {
+        return this.shortcuts();
+      }
+
       const catalog = RestFacade.parseSpaceShortcuts(raw);
       const hasChatRole = Boolean(catalog.hasChatRole);
       const shortcuts = catalog.shortcuts || [];

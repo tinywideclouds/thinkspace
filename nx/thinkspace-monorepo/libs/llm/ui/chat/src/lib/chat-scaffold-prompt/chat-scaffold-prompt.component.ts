@@ -1,15 +1,21 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { PendingScaffoldRequest } from '@org/llm-state-chat';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+
+export interface ScaffoldRequestView {
+  targetThinkState: string;
+  reasoning: string;
+  runtime?: string;
+  image?: string;
+  scaffoldDirectories?: string[];
+}
 
 @Component({
   selector: 'llm-chat-scaffold-prompt',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-scaffold-prompt.component.html',
 })
 export class ChatScaffoldPromptComponent {
-  public request = input.required<PendingScaffoldRequest>();
+  public request = input.required<ScaffoldRequestView>();
   public scaffoldDecided = output<boolean>();
 
   public isContainerRuntime = computed<boolean>(

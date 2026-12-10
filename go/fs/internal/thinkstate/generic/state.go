@@ -31,6 +31,9 @@ func (s *ThinkState) Config() thinkstate.Config {
 }
 
 func (s *ThinkState) Verifier() thinkstate.Verifier {
+	if len(s.config.Toolchain.Verify) > 0 || len(s.config.Toolchain.PreVerify) > 0 {
+		return NewCIVerifier(s.config.Toolchain, s.config.VerifyTimeout())
+	}
 	return NewNoOpVerifier()
 }
 
@@ -39,7 +42,15 @@ func (s *ThinkState) Mapbook() thinkstate.Mapbook {
 }
 
 func (s *ThinkState) Patcher() workbench.Patcher {
-	return NewSearchReplacePatcher(s.config.Roles.Worker.PatcherInstructions)
+	return s.PatcherForModel(s.config.Roles.Worker.Model)
+}
+
+func (s *ThinkState) PatcherForModel(workerModel string) workbench.Patcher {
+	format, instructions := s.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	if base, ok := thinkstate.DefaultPatcherRegistry().Build(format, instructions); ok {
+		return base
+	}
+	return NewSearchReplacePatcher(instructions)
 }
 
 func (s *ThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {

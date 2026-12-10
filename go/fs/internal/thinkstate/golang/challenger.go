@@ -9,10 +9,13 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
@@ -29,6 +32,61 @@ func (s *ThinkState) IsChallengeFile(slashPath string) bool {
 	return strings.HasSuffix(clean, adversarialTestSuffix)
 }
 
+func isRaceUnsupportedToolchainOutput(msg string) bool {
+	return strings.Contains(msg, "-race requires cgo") ||
+		strings.Contains(msg, "cgo: C compiler") ||
+		strings.Contains(msg, "-race is not supported")
+}
+
+func stripRaceFlagFromCommands(cmds []string) ([]string, bool) {
+	out := make([]string, 0, len(cmds))
+	changed := false
+	for _, cmd := range cmds {
+		fields := strings.Fields(cmd)
+		filtered := make([]string, 0, len(fields))
+		for _, f := range fields {
+			if f == "-race" || strings.HasPrefix(f, "-race=") {
+				changed = true
+				continue
+			}
+			filtered = append(filtered, f)
+		}
+		if len(filtered) > 0 {
+			out = append(out, strings.Join(filtered, " "))
+		}
+	}
+	return out, changed
+}
+
+type goChallengeVerifier struct {
+	markers []string
+	cmds    []string
+	timeout time.Duration
+}
+
+func (v *goChallengeVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	primary := generic.NewCIVerifier(thinkstate.ToolchainConfig{
+		MarkerFiles: v.markers,
+		Verify:      v.cmds,
+	}, v.timeout)
+
+	err := primary.Verify(ctx, runner)
+	if err == nil || !isRaceUnsupportedToolchainOutput(err.Error()) {
+		return err
+	}
+
+	fallbackCmds, stripped := stripRaceFlagFromCommands(v.cmds)
+	if !stripped {
+		return err
+	}
+	slog.WarnContext(ctx, "host lacks CGO/C compiler required for 'go test -race'; retrying adversarial challenge without -race", "reason", err.Error())
+	fallback := generic.NewCIVerifier(thinkstate.ToolchainConfig{
+		MarkerFiles: v.markers,
+		Verify:      fallbackCmds,
+	}, v.timeout)
+	return fallback.Verify(ctx, runner)
+}
+
 // ChallengeVerifier returns a module-aware CIVerifier configured with `-race` and a strict timeout.
 func (s *ThinkState) ChallengeVerifier() thinkstate.Verifier {
 	verifyCmds := s.config.Challenge.Verify
@@ -39,18 +97,30 @@ func (s *ThinkState) ChallengeVerifier() thinkstate.Verifier {
 	if len(markers) == 0 {
 		markers = []string{"go.mod"}
 	}
-	return generic.NewCIVerifier(thinkstate.ToolchainConfig{
-		MarkerFiles: markers,
-		Verify:      verifyCmds,
-	}, s.config.Challenge.Timeout())
+	return &goChallengeVerifier{
+		markers: markers,
+		cmds:    verifyCmds,
+		timeout: s.config.Challenge.Timeout(),
+	}
+}
+
+func (s *ThinkState) rawBasePatcherForModel(modelName string) workbench.Patcher {
+	formatName, instructions := s.config.Roles.Worker.PatcherSpecForModel(modelName, thinkstate.PatchFormatASTJSON)
+	base, ok := thinkstate.DefaultPatcherRegistry().Build(formatName, instructions)
+	if !ok {
+		base = NewGoASTPatcher(instructions, false)
+	}
+	return base
 }
 
 // ChallengePatcher wraps the model's patcher so the adversarial agent can ONLY write
 // valid Go `*_adversarial_test.go` files belonging to an external `<pkg>_test` package.
+// Path and package-clause guards execute BEFORE any goimports filesystem post-processing.
 func (s *ThinkState) ChallengePatcher(challengerModel string) workbench.Patcher {
-	base := s.PatcherForModel(challengerModel)
+	base := s.rawBasePatcherForModel(challengerModel)
 	return &guardedPatcher{
-		inner: base,
+		inner:         base,
+		formatImports: s.options.FormatImports,
 		validateWrite: func(cleanPath string, data []byte) error {
 			if !strings.HasSuffix(cleanPath, adversarialTestSuffix) {
 				return fmt.Errorf("adversarial challenger may only write *%s files (rejected write to %q)", adversarialTestSuffix, cleanPath)
@@ -77,7 +147,7 @@ func (s *ThinkState) ChallengePatcher(challengerModel string) workbench.Patcher 
 // LockedRepairPatcher wraps the worker/synthesis patcher to block modifications or deletions
 // of locked adversarial test files so a repair worker must fix the implementation rather than weakening the test.
 func (s *ThinkState) LockedRepairPatcher(workerModel string, lockedChallengePaths []string) workbench.Patcher {
-	base := s.PatcherForModel(workerModel)
+	base := s.rawBasePatcherForModel(workerModel)
 	locked := make(map[string]bool, len(lockedChallengePaths))
 	for _, p := range lockedChallengePaths {
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
@@ -93,14 +163,16 @@ func (s *ThinkState) LockedRepairPatcher(workerModel string, lockedChallengePath
 	}
 	return &guardedPatcher{
 		inner:          base,
+		formatImports:  s.options.FormatImports,
 		validateWrite:  func(cleanPath string, _ []byte) error { return guardPath(cleanPath) },
 		validateRemove: guardPath,
 	}
 }
 
 // ExtractPublicSurface reads non-test Go source files (plus go.mod) from reader and renders
-// ONLY exported package declarations, exported types/struct fields/interfaces, exported constants/vars,
-// and exported function/method signatures with all implementation bodies and unexported references stripped.
+// ONLY exported package declarations, referenced imports, exported types/struct fields/interfaces,
+// exported constants/vars, and exported function/method signatures with all implementation bodies
+// and unexported references stripped.
 func (s *ThinkState) ExtractPublicSurface(
 	ctx context.Context,
 	reader workbench.FileReader,
@@ -178,6 +250,10 @@ func exprReferencesUnexportedIdent(expr ast.Expr) bool {
 				leaks = true
 				return false
 			}
+			// Package qualifier `pkg.ExportedType` has lowercase `pkg`; do not flag `sel.X` as unexported!
+			if _, pkgIdent := sel.X.(*ast.Ident); pkgIdent {
+				return false
+			}
 			return true
 		}
 		if id, isIdent := n.(*ast.Ident); isIdent {
@@ -191,6 +267,43 @@ func exprReferencesUnexportedIdent(expr ast.Expr) bool {
 	return leaks
 }
 
+func collectReferencedSelectorPackages(decls []ast.Decl) map[string]bool {
+	pkgs := make(map[string]bool)
+	for _, d := range decls {
+		ast.Inspect(d, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if pkgIdent, isIdent := sel.X.(*ast.Ident); isIdent && pkgIdent.Name != "" {
+					pkgs[pkgIdent.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	return pkgs
+}
+
+func importLocalName(spec *ast.ImportSpec) string {
+	if spec == nil {
+		return ""
+	}
+	if spec.Name != nil && spec.Name.Name != "" && spec.Name.Name != "_" && spec.Name.Name != "." {
+		return spec.Name.Name
+	}
+	if spec.Path == nil {
+		return ""
+	}
+	rawPath := strings.Trim(spec.Path.Value, `"`)
+	base := path.Base(rawPath)
+	// Strip major version suffix like /v2 -> parent segment
+	if len(base) >= 2 && base[0] == 'v' && base[1] >= '0' && base[1] <= '9' {
+		dir := path.Dir(rawPath)
+		if dir != "." && dir != "/" {
+			base = path.Base(dir)
+		}
+	}
+	return strings.TrimPrefix(base, "go-")
+}
+
 func extractExportedGoSkeleton(filename string, src string) (skeleton string, pkgName string) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filename, src, parser.ParseComments)
@@ -199,11 +312,14 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 	}
 	pkgName = file.Name.Name
 
+	var importDecls []*ast.GenDecl
 	var keptDecls []ast.Decl
+
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
 			if d.Tok == token.IMPORT {
+				importDecls = append(importDecls, d)
 				continue
 			}
 			var keptSpecs []ast.Spec
@@ -216,6 +332,9 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 					if st, isStruct := sp.Type.(*ast.StructType); isStruct && st.Fields != nil {
 						var exportedFields []*ast.Field
 						for _, field := range st.Fields.List {
+							if exprReferencesUnexportedIdent(field.Type) {
+								continue
+							}
 							if len(field.Names) == 0 {
 								if isExportedTypeExpr(field.Type) {
 									exportedFields = append(exportedFields, field)
@@ -246,6 +365,9 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 					if iface, isIface := sp.Type.(*ast.InterfaceType); isIface && iface.Methods != nil {
 						var exportedMethods []*ast.Field
 						for _, method := range iface.Methods.List {
+							if exprReferencesUnexportedIdent(method.Type) {
+								continue
+							}
 							if len(method.Names) == 0 {
 								if isExportedTypeExpr(method.Type) {
 									exportedMethods = append(exportedMethods, method)
@@ -273,9 +395,15 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 						keptSpecs = append(keptSpecs, &spCopy)
 						continue
 					}
+					if exprReferencesUnexportedIdent(sp.Type) {
+						continue
+					}
 					keptSpecs = append(keptSpecs, sp)
 
 				case *ast.ValueSpec:
+					if sp.Type != nil && exprReferencesUnexportedIdent(sp.Type) {
+						continue
+					}
 					var expNames []*ast.Ident
 					var safeValues []ast.Expr
 					allValuesSafe := len(sp.Values) == len(sp.Names) && d.Tok == token.CONST
@@ -297,7 +425,6 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 						if d.Tok == token.VAR || !allValuesSafe {
 							valCopy.Values = nil
 							if d.Tok == token.CONST && valCopy.Type == nil {
-								// Omit untyped exported const whose value depended on unexported symbols so format.Node stays valid Go
 								continue
 							}
 						} else {
@@ -330,9 +457,39 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 		return "", pkgName
 	}
 
+	// Retain only import specs referenced by exported API signatures so external packages
+	// (like context.Context, http.Handler, uuid.UUID) are clear without leaking body-only imports.
+	refPkgs := collectReferencedSelectorPackages(keptDecls)
+	var finalDecls []ast.Decl
+	if len(refPkgs) > 0 {
+		for _, impDecl := range importDecls {
+			var usedSpecs []ast.Spec
+			for _, rawSpec := range impDecl.Specs {
+				impSpec, ok := rawSpec.(*ast.ImportSpec)
+				if !ok {
+					continue
+				}
+				local := importLocalName(impSpec)
+				rawTrimmed := ""
+				if impSpec.Path != nil {
+					rawTrimmed = path.Base(strings.Trim(impSpec.Path.Value, `"`))
+				}
+				if (local != "" && refPkgs[local]) || (rawTrimmed != "" && refPkgs[rawTrimmed]) {
+					usedSpecs = append(usedSpecs, impSpec)
+				}
+			}
+			if len(usedSpecs) > 0 {
+				impCopy := *impDecl
+				impCopy.Specs = usedSpecs
+				finalDecls = append(finalDecls, &impCopy)
+			}
+		}
+	}
+	finalDecls = append(finalDecls, keptDecls...)
+
 	skeletonFile := &ast.File{
 		Name:  file.Name,
-		Decls: keptDecls,
+		Decls: finalDecls,
 	}
 	var buf bytes.Buffer
 	if err := format.Node(&buf, fset, skeletonFile); err != nil {
@@ -353,6 +510,12 @@ func isExportedTypeExpr(expr ast.Expr) bool {
 		return isExportedTypeExpr(t.X)
 	case *ast.SelectorExpr:
 		return ast.IsExported(t.Sel.Name)
+	case *ast.ArrayType:
+		return isExportedTypeExpr(t.Elt)
+	case *ast.MapType:
+		return isExportedTypeExpr(t.Key) && isExportedTypeExpr(t.Value)
+	case *ast.ChanType:
+		return isExportedTypeExpr(t.Value)
 	default:
 		return false
 	}
@@ -360,6 +523,7 @@ func isExportedTypeExpr(expr ast.Expr) bool {
 
 type guardedPatcher struct {
 	inner          workbench.Patcher
+	formatImports  bool
 	validateWrite  func(cleanPath string, data []byte) error
 	validateRemove func(cleanPath string) error
 }
@@ -377,6 +541,7 @@ func (p *guardedPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, 
 	}
 	return p.inner.Apply(ctx, &guardedWorkspace{
 		FileWorkspace:  fs,
+		formatImports:  p.formatImports,
 		validateWrite:  p.validateWrite,
 		validateRemove: p.validateRemove,
 	}, llmOutput)
@@ -384,26 +549,31 @@ func (p *guardedPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, 
 
 type guardedWorkspace struct {
 	workbench.FileWorkspace
+	formatImports  bool
 	validateWrite  func(cleanPath string, data []byte) error
 	validateRemove func(cleanPath string) error
 }
 
-func (w *guardedWorkspace) WriteFile(ctx context.Context, path string, data []byte) error {
-	cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
+func (w *guardedWorkspace) WriteFile(ctx context.Context, filePath string, data []byte) error {
+	cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(filePath)))
 	if w.validateWrite != nil {
 		if err := w.validateWrite(cleanPath, data); err != nil {
 			return err
 		}
 	}
-	return w.FileWorkspace.WriteFile(ctx, path, data)
+	out := data
+	if w.formatImports {
+		out = formatGoSourceHook(ctx, w.FileWorkspace, cleanPath, data)
+	}
+	return w.FileWorkspace.WriteFile(ctx, filePath, out)
 }
 
-func (w *guardedWorkspace) RemoveFile(ctx context.Context, path string) error {
-	cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
+func (w *guardedWorkspace) RemoveFile(ctx context.Context, filePath string) error {
+	cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(filePath)))
 	if w.validateRemove != nil {
 		if err := w.validateRemove(cleanPath); err != nil {
 			return err
 		}
 	}
-	return w.FileWorkspace.RemoveFile(ctx, path)
+	return w.FileWorkspace.RemoveFile(ctx, filePath)
 }

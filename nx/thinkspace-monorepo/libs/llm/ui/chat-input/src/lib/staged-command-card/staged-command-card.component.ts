@@ -1,11 +1,10 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { ComposerCommand } from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-staged-command-card',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './staged-command-card.component.html',
 })
 export class StagedCommandCardComponent {

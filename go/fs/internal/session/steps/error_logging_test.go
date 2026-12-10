@@ -74,6 +74,7 @@ func TestResolutionStep_LogsPreMergeCheckpointFailureWithoutAbortingWave(t *test
 	step := steps.NewResolutionStepWithLogger(logger, tracker, svc)
 	out, err := step.Execute(ctx, &flows.ExecutionContext{
 		ParentAddress: chatAddr,
+		BaseBranch:    "main",
 		State: flows.FlowState{
 			WaveIndex: 1,
 			EpicPlan:  &flows.EpicGraphPlan{Goal: "Test"},
@@ -125,7 +126,7 @@ func TestChallengeStep_LogsWarningWhenArbitratorOmitsAdjudicateTool(t *testing.T
 
 	wbDir := svc.WorkbenchDirectory("golang")
 	_ = os.MkdirAll(filepath.Join(wbDir, "src"), 0755)
-	_ = os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module [example.com/chal](https://example.com/chal)\n\ngo 1.27\n"), 0644)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module example.com/chal\n\ngo 1.24\n"), 0644)
 	_, _ = svc.Checkpoint(ctx, parentAddr, "seed")
 
 	ver := &scriptedChallengeVerifier{

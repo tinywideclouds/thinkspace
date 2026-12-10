@@ -1,11 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Component, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { ScrollViewportComponent } from './scroll-viewport.component';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { By } from '@angular/platform-browser';
 
 @Component({
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [ScrollViewportComponent],
   template: `
     <div style="height: 500px; width: 400px;">
@@ -49,7 +50,7 @@ describe('ScrollViewportComponent', () => {
     hostFixture.detectChanges();
   });
 
-  it('should create the component and bind its structural sentinels in bottom auto-scroll mode', () => {
+  it('creates the component and binds its structural sentinels in bottom auto-scroll mode', () => {
     expect(viewportComponent).toBeTruthy();
     expect(viewportComponent.containerRef()).toBeTruthy();
     expect(viewportComponent.bottomSentinelRef()).toBeTruthy();

@@ -1,11 +1,10 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DigestMeta } from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-chat-digest-chapter',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-digest-chapter.component.html',
 })
 export class ChatDigestChapterComponent {

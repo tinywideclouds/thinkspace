@@ -1,14 +1,22 @@
-import { Component, input, signal, computed, inject, viewChild, ElementRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { TimelineFacade } from '../../timeline.facade';
 import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.component';
 
 @Component({
   selector: 'llm-file-delta-block',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './file-delta-block.component.html',
-  styleUrl: './file-delta-block.component.scss'
+  styleUrl: './file-delta-block.component.scss',
 })
 export class FileDeltaBlockComponent {
   public path = input.required<string>();
@@ -25,20 +33,18 @@ export class FileDeltaBlockComponent {
   public isLoading = signal<boolean>(false);
   public fullContent = signal<string | null>(null);
 
-  public displayLines = computed(() => {
+  public displayLines = computed<string[]>(() => {
     const content = this.fullContent() || this.previewSnippet();
     return content ? content.split('\n') : [];
   });
 
   public async toggleExpand(): Promise<void> {
     const willExpand = !this.isExpanded();
-    
+
     if (willExpand) {
-      // User interaction breaks the tail lock. 
-      // Native overflow-anchor will keep this block pinned in place as it expands.
       this.viewport?.scrollState.set('manual');
     }
-    
+
     this.isExpanded.set(willExpand);
 
     if (willExpand && !this.fullContent()) {
@@ -48,7 +54,9 @@ export class FileDeltaBlockComponent {
         this.fullContent.set(content);
       } catch (error) {
         console.error('[FileDeltaBlockComponent] Failed to fetch full file content:', error);
-        this.fullContent.set('// Error: Could not load full file content from workspace.\n' + this.previewSnippet());
+        this.fullContent.set(
+          '// Error: Could not load full file content from workspace.\n' + this.previewSnippet()
+        );
       } finally {
         this.isLoading.set(false);
       }

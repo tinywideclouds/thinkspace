@@ -1,5 +1,11 @@
-import { Component, computed, input, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { ContextSource, parseContextSourcesMetadata } from '@org/llm-core-facade';
 import { TimelineFacade } from '../timeline.facade';
 import { ChatConnectionService } from '@org/llm-state-chat';
@@ -8,7 +14,8 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
 @Component({
   selector: 'llm-user-message-block',
   standalone: true,
-  imports: [CommonModule, InlineEditComposerComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [InlineEditComposerComponent],
   host: { class: 'block w-full' },
   template: `
     @if (isEditing()) {
@@ -20,15 +27,15 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
     } @else {
       <div class="flex flex-col">
         <div
-          class="p-4 rounded-xl border ml-8 shadow-sm relative group transition-all duration-200"
-          [ngClass]="showRetryBanner()
-            ? 'bg-amber-50/60 border-amber-300'
-            : 'bg-blue-50 border-blue-200'">
+          [class]="showRetryBanner()
+            ? 'p-4 rounded-xl border ml-8 shadow-sm relative group transition-all duration-200 bg-amber-50/60 border-amber-300'
+            : 'p-4 rounded-xl border ml-8 shadow-sm relative group transition-all duration-200 bg-blue-50 border-blue-200'">
           <div class="flex justify-between items-start gap-2 mb-2">
             <div class="flex items-center gap-2 flex-wrap">
               <strong
-                class="block text-[11px] font-bold uppercase tracking-wider"
-                [ngClass]="showRetryBanner() ? 'text-amber-800' : 'text-blue-700'">
+                [class]="showRetryBanner()
+                  ? 'block text-[11px] font-bold uppercase tracking-wider text-amber-800'
+                  : 'block text-[11px] font-bold uppercase tracking-wider text-blue-700'">
                 User
               </strong>
 
@@ -74,8 +81,9 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
           </div>
 
           <div
-            class="whitespace-pre-wrap leading-relaxed"
-            [ngClass]="showRetryBanner() ? 'text-amber-950' : 'text-blue-900'"
+            [class]="showRetryBanner()
+              ? 'whitespace-pre-wrap leading-relaxed text-amber-950'
+              : 'whitespace-pre-wrap leading-relaxed text-blue-900'"
             style="font-size: calc(0.875rem * var(--llm-font-scale, 1))">
             {{ content() }}
           </div>
@@ -86,16 +94,15 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
             </div>
           }
 
-          @if (metadata()['transitioned_to']) {
+          @if (transitionedTo(); as targetState) {
             <div class="mt-3 flex items-center">
               <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-bold uppercase tracking-wider border border-blue-200 shadow-sm select-none">
-                ⚡ Transitioned to: {{ metadata()['transitioned_to'] }}
+                ⚡ Transitioned to: {{ targetState }}
               </span>
             </div>
           }
         </div>
 
-        <!-- Attached External Contexts Region (Directly Under User Bubble) -->
         @if (attachedSources().length > 0) {
           <div
             aria-label="Attached context sources"
@@ -133,6 +140,10 @@ export class UserMessageBlockComponent {
 
   public attachedSources = computed<ContextSource[]>(() =>
     parseContextSourcesMetadata(this.metadata())
+  );
+
+  public transitionedTo = computed<string | null>(
+    () => this.metadata()?.['transitioned_to']?.trim() || null
   );
 
   public isExplicitFailure = computed<boolean>(

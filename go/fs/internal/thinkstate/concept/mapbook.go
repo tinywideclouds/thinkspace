@@ -56,10 +56,14 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 		})
 
 		for _, entry := range entries {
-			if entry.IsDir || !strings.HasSuffix(entry.Name, ".md") {
+			slashPath := strings.TrimPrefix(entry.Path, "./")
+			name := entry.Name
+			if name == "" {
+				name = path.Base(slashPath)
+			}
+			if entry.IsDir || !strings.HasSuffix(name, ".md") {
 				continue
 			}
-			slashPath := strings.TrimPrefix(entry.Path, "./")
 			if isIgnoredConceptPath(slashPath) {
 				continue
 			}

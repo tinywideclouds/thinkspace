@@ -451,11 +451,18 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		if cherryErr != nil {
 			return flows.StepOutcome{}, fmt.Errorf("assembling wave_reviewer cherry-picked branch: %w", cherryErr)
 		}
-		finalCand = cherryCand
-		assembledRec = cherryRec
-		assembledNewBranch = true
-		if s.tracker != nil {
-			s.tracker.RegisterCandidate(finalCand)
+		if len(cherryCand.Files) == 0 {
+			_ = s.service.CleanupCandidateOnBranch(ctx, execCtx.ParentAddress, baseBranch, cherryID, "Empty cherry-pick selection")
+			finalCand = flows.Candidate{}
+			assembledRec = flows.AgentRecord{}
+			assembledNewBranch = false
+		} else {
+			finalCand = cherryCand
+			assembledRec = cherryRec
+			assembledNewBranch = true
+			if s.tracker != nil {
+				s.tracker.RegisterCandidate(finalCand)
+			}
 		}
 	} else if len(reworkSet) > 0 && len(reworkSet) == len(waveCands) {
 		if assembledNewBranch && s.tracker != nil {

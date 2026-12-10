@@ -1,10 +1,10 @@
 <div
-  class="file-viewer-dialog flex flex-col bg-gray-950 text-gray-100 border border-gray-800 shadow-2xl overflow-hidden font-sans transition-all"
-  [ngClass]="isFullScreen()
-    ? 'fixed inset-0 z-[1200] w-screen h-screen rounded-none'
-    : 'w-full h-full rounded-xl'"
+  [class]="isFullScreen()
+    ? 'file-viewer-dialog flex flex-col bg-gray-950 text-gray-100 border border-gray-800 shadow-2xl overflow-hidden font-sans transition-all fixed inset-0 z-[1200] w-screen h-screen rounded-none'
+    : 'file-viewer-dialog flex flex-col bg-gray-950 text-gray-100 border border-gray-800 shadow-2xl overflow-hidden font-sans transition-all w-full h-full rounded-xl'"
   [style.--file-viewer-font-scale]="effectiveFontScaleRatio()"
-  role="dialog"
+  [attr.role]="isFullScreen() ? 'dialog' : 'region'"
+  [attr.aria-modal]="isFullScreen() ? 'true' : null"
   [attr.aria-label]="'File viewer for ' + path()">
 
   <!-- Single-Row Top Toolbar -->
@@ -47,8 +47,7 @@
       </div>
 
       <span
-        class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0"
-        [ngClass]="statusBadgeClass()">
+        [class]="'text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ' + statusBadgeClass()">
         {{ status() }}
       </span>
 
@@ -68,29 +67,26 @@
           <button
             type="button"
             (click)="setMode('preview')"
-            class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
-            [ngClass]="viewMode() === 'preview'
-              ? 'bg-indigo-600 text-white'
-              : 'text-gray-400 hover:text-gray-200'">
+            [class]="viewMode() === 'preview'
+              ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap bg-indigo-600 text-white'
+              : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap text-gray-400 hover:text-gray-200'">
             Preview
           </button>
         }
         <button
           type="button"
           (click)="setMode('new')"
-          class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
-          [ngClass]="viewMode() === 'new'
-            ? 'bg-blue-600 text-white'
-            : 'text-gray-400 hover:text-gray-200'">
+          [class]="viewMode() === 'new'
+            ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap bg-blue-600 text-white'
+            : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap text-gray-400 hover:text-gray-200'">
           {{ isFullScreen() && isMarkdown() ? 'Source' : 'File' }}
         </button>
         <button
           type="button"
           (click)="setMode('split')"
-          class="px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap"
-          [ngClass]="viewMode() === 'split'
-            ? 'bg-blue-600 text-white'
-            : 'text-gray-400 hover:text-gray-200'">
+          [class]="viewMode() === 'split'
+            ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap bg-blue-600 text-white'
+            : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap text-gray-400 hover:text-gray-200'">
           Old ↔ New
         </button>
       </div>
@@ -169,10 +165,9 @@
         (click)="toggleFullScreen()"
         [attr.aria-label]="isFullScreen() ? 'Exit full screen' : 'Full screen'"
         [title]="isFullScreen() ? 'Exit full screen (Esc)' : 'Full screen (enables Markdown Preview, A±, and Zoom)'"
-        class="px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        [ngClass]="isFullScreen()
-          ? 'bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
-          : 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'">
+        [class]="isFullScreen()
+          ? 'px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
+          : 'px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'">
         {{ isFullScreen() ? '⤡ Exit' : '⤢ Full' }}
       </button>
 
@@ -199,10 +194,9 @@
   <!-- Body -->
   <div
     #scrollContainer
-    class="flex-1 overflow-auto relative"
-    [ngClass]="isFullScreen() && viewMode() === 'preview' && isMarkdown()
-      ? 'bg-gray-100 text-gray-900'
-      : 'bg-gray-950'">
+    [class]="isFullScreen() && viewMode() === 'preview' && isMarkdown()
+      ? 'flex-1 overflow-auto relative bg-gray-100 text-gray-900'
+      : 'flex-1 overflow-auto relative bg-gray-950'">
     @if (isLoading() && !content() && !baselineContent()) {
       <div class="w-full h-full flex items-center justify-center text-xs font-mono text-blue-400 animate-pulse p-8">
         Loading file snapshot...
@@ -212,7 +206,6 @@
         {{ error() }}
       </div>
     } @else if (isFullScreen() && viewMode() === 'preview' && isMarkdown()) {
-      <!-- Full-Screen Rendered Markdown Reading Surface (Width scales with panelZoom; Font scales with fontScale * panelZoom) -->
       @if (isDeletedFile()) {
         <div class="p-8 text-center text-xs font-mono text-gray-500">
           This Markdown document was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
@@ -253,7 +246,6 @@
         </div>
       }
     } @else if (viewMode() === 'new') {
-      <!-- Single-Pane Full Updated File -->
       @if (isDeletedFile()) {
         <div class="p-8 text-center text-xs font-mono text-gray-400">
           This file was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
@@ -286,7 +278,6 @@
         </table>
       }
     } @else {
-      <!-- Side-by-Side Old <-> New Full-File Comparison -->
       <div class="grid grid-cols-2 min-h-full divide-x divide-gray-800">
         <!-- Left Column: Baseline (Old) -->
         <div class="min-w-0 overflow-x-auto">

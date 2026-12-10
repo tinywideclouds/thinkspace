@@ -1,6 +1,6 @@
-import { Injectable, signal, inject, effect, untracked } from '@angular/core';
+import { DestroyRef, Injectable, signal, inject, effect, untracked } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { Subscription, firstValueFrom } from 'rxjs';
 import { TransportService } from '@org/llm-core-transport';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { TimelineStore } from './timeline.store';
@@ -22,7 +22,6 @@ import {
   EpicFinalResolutionPrompt,
   EpicGraphPlan,
   FlowStagePlanConfig,
-  GraphEvent,
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
@@ -32,7 +31,7 @@ import {
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
 } from '@org/llm-core-facade';
-import { ChatItem, FlowExecutionChatItem, TimelineGapItem } from './chat.models';
+import { FlowExecutionChatItem, TimelineGapItem } from './chat.models';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
@@ -82,6 +81,7 @@ function extractWorkerInstructionsFromPreview(
 
 @Injectable({ providedIn: 'root' })
 export class ChatConnectionService {
+  private destroyRef = inject(DestroyRef);
   private httpClient = inject(HttpClient, { optional: true });
   private transport = inject(TransportService);
   private workspace = inject(ThinkspaceStateService);
@@ -95,16 +95,30 @@ export class ChatConnectionService {
   public connected = signal<boolean>(false);
   public isTurnRunning = signal<boolean>(false);
   public turnActivityMessage = signal<string>('');
+
+  private wsSub: Subscription | null = null;
   private lastHydratedCoordinate = '';
   private pendingPaginationChatKey: string | null = null;
   private baselineWorkerInstructions: Record<string, string> = {};
   private queuedAsidePrompts: SubmitAsidePromptInput[] = [];
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.wsSub?.unsubscribe();
+      this.wsSub = null;
+    });
+
+    effect(() => {
+      const transportConnected = this.transport.connected?.();
+      if (transportConnected !== undefined && this.wsSub !== null) {
+        this.connected.set(transportConnected);
+      }
+    });
+
     effect(() => {
       const isConnected = this.connected();
-      const spaceId = this.workspace.activeSpaceId();
-      const chatId = this.workspace.activeChatId();
+      const spaceId = this.workspace.activeSpaceId?.() ?? null;
+      const chatId = this.workspace.activeChatId?.() ?? null;
 
       if (!isConnected || !spaceId || !chatId) {
         this.lastHydratedCoordinate = '';
@@ -143,16 +157,12 @@ export class ChatConnectionService {
   }
 
   public connect(url: string): void {
-    this.transport.connect(url).subscribe({
+    this.wsSub?.unsubscribe();
+    this.wsSub = this.transport.connect(url).subscribe({
       next: (protocolBufferEvent) => {
         const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
         if (domainEvent) {
           this.routeIncomingEvent(domainEvent);
-        } else {
-          console.warn(
-            '[DEBUG ChatConnection] LlmFacade.toDomain returned null for:',
-            protocolBufferEvent
-          );
         }
       },
       error: (err) => {
@@ -168,10 +178,17 @@ export class ChatConnectionService {
         this.connected.set(false);
       },
     });
-    this.connected.set(true);
+
+    if (this.transport.connected) {
+      this.connected.set(this.transport.connected());
+    } else {
+      this.connected.set(true);
+    }
   }
 
   public disconnect(): void {
+    this.wsSub?.unsubscribe();
+    this.wsSub = null;
     this.transport.disconnect();
     this.markTurnIdle();
     this.aside?.markAsideIdle();
@@ -181,10 +198,11 @@ export class ChatConnectionService {
   public clearSession(): void {
     this.pendingPaginationChatKey = null;
     this.baselineWorkerInstructions = {};
+    this.queuedAsidePrompts = [];
     this.markTurnIdle();
     this.aside?.clearSession();
     this.graphStore.clear();
-    this.flow.manualClearLogs();
+    this.flow.clearSession();
     this.cognitive.clearSession();
     this.timeline.setHistoryMetadata('', false, 'main');
   }
@@ -477,9 +495,7 @@ export class ChatConnectionService {
           chatId
         )}/events`;
         const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
-        const mappedItems = RestFacade.parseGraphEvents(raw).map((ev) =>
-          this.mapGraphEventToChatItem(ev)
-        );
+        const mappedItems = RestFacade.parseGraphEvents(raw);
         if (mappedItems.length > 0) {
           this.graphStore.upsert(mappedItems);
         }
@@ -540,9 +556,7 @@ export class ChatConnectionService {
 
     try {
       const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
-      const mapped = RestFacade.parseGraphEvents(raw).map((ev) =>
-        this.mapGraphEventToChatItem(ev)
-      );
+      const mapped = RestFacade.parseGraphEvents(raw);
 
       if (mapped.length > 0) {
         this.graphStore.upsert(mapped);
@@ -635,8 +649,7 @@ export class ChatConnectionService {
     const cleanIds = eventIds.filter(Boolean);
     if (cleanIds.length === 0) return;
 
-    const effectivePinUI =
-      options.pinContext === true ? true : options.pinUI;
+    const effectivePinUI = options.pinContext === true ? true : options.pinUI;
 
     if (effectivePinUI !== undefined) {
       this.cognitive.setTurnUiPin?.(cleanIds, effectivePinUI);
@@ -786,7 +799,10 @@ export class ChatConnectionService {
     this.cognitive.pendingStrategy.set(false);
     this.cognitive.pendingStrategyCanChallenge.set(false);
     this.cognitive.pendingEpicFinalResolution?.set(null);
-    if (decision.strategy === DelegationStrategy.SKIP || decision.strategy === DelegationStrategy.MANUAL) {
+    if (
+      decision.strategy === DelegationStrategy.SKIP ||
+      decision.strategy === DelegationStrategy.MANUAL
+    ) {
       this.markTurnIdle();
     } else {
       this.isTurnRunning.set(true);
@@ -1079,8 +1095,7 @@ export class ChatConnectionService {
       return;
     }
 
-    const allowChallengeAtGate =
-      canChallenge && stagePlan?.challengePreset !== 'off';
+    const allowChallengeAtGate = canChallenge && stagePlan?.challengePreset !== 'off';
     this.cognitive.pendingStrategy.set(true);
     this.cognitive.pendingStrategyCanChallenge.set(allowChallengeAtGate);
   }
@@ -1104,93 +1119,6 @@ export class ChatConnectionService {
       this.workspace.activeSpaceId() === spaceId &&
       this.workspace.activeChatId() === chatId
     );
-  }
-
-  private mapGraphEventToChatItem(ev: GraphEvent): ChatItem {
-    const base = {
-      id: ev.id,
-      timestamp: ev.timestamp,
-      tombstoned: ev.tombstoned,
-      tags: ev.tags,
-      metadata: ev.metadata,
-      edges: ev.edges,
-    };
-
-    switch (ev.type) {
-      case 'prompt':
-      case 'model':
-      case 'system':
-        return {
-          ...base,
-          type: ev.type,
-          content: ev.content,
-        };
-
-      case 'file_delta':
-        return {
-          ...base,
-          type: 'file_delta',
-          content: ev.content,
-          path: ev.path,
-          previewSnippet: ev.previewSnippet,
-          fileRef: ev.fileRef,
-          parentId: ev.parentId,
-        };
-
-      case 'candidate_proposal':
-        return {
-          ...base,
-          type: 'candidate_proposal',
-          content: ev.content,
-          candidateId: ev.candidateId,
-          description: ev.description,
-          files: ev.files,
-          diffSnippet: ev.diffSnippet,
-        };
-
-      case 'candidate_resolution':
-        return {
-          ...base,
-          type: 'candidate_resolution',
-          content: ev.content,
-          candidateId: ev.candidateId,
-          accepted: ev.accepted,
-          reason: ev.reason,
-          passed: ev.passed,
-          verificationStatus: ev.verificationStatus,
-          resolutionStatus: ev.resolutionStatus,
-          baseRef: ev.baseRef,
-          targetRef: ev.targetRef,
-          files: ev.files,
-        };
-
-      case 'flow_execution':
-        return {
-          ...base,
-          type: 'flow_execution',
-          content: ev.content,
-          flowId: ev.flowId,
-          taskId: ev.taskId,
-          task: ev.task,
-          status: ev.status,
-          error: ev.error,
-          agents: ev.agents,
-          epicPlan: ev.epicPlan,
-        };
-
-      case 'branch_join':
-        return {
-          ...base,
-          type: 'branch_join',
-          content: ev.content,
-          joinedBranch: ev.joinedBranch,
-          forkPoint: ev.forkPoint,
-          tipNodeId: ev.tipNodeId,
-          mode: ev.mode,
-          digestId: ev.digestId,
-          compactedNodeIds: ev.compactedNodeIds,
-        };
-    }
   }
 
   private routeIncomingEvent(event: AppEvent): void {
@@ -1232,7 +1160,7 @@ export class ChatConnectionService {
       }
 
       case 'sync_history': {
-        this.graphStore.upsert(event.recentEvents.map((e) => this.mapGraphEventToChatItem(e)));
+        this.graphStore.upsert(event.recentEvents);
 
         if (event.coordinate) {
           const historyIds = event.recentEvents.map((e) => e.id);
@@ -1280,13 +1208,12 @@ export class ChatConnectionService {
       }
 
       case 'sync_subgraph': {
-        this.graphStore.upsert(event.events.map((e) => this.mapGraphEventToChatItem(e)));
+        this.graphStore.upsert(event.events);
 
         if (event.coordinate) {
           const subGraphIds = event.events.map((e) => e.id);
           const existingIds =
             this.graphStore.projections().get(GraphStore.makeKey(event.coordinate)) || [];
-          // Preserve any live-streamed Aside nodes that arrived between aside_started and sync_subgraph
           const mergedIds = isAsideProjection(event.coordinate.projectionId)
             ? [
                 ...subGraphIds,
@@ -1358,7 +1285,7 @@ export class ChatConnectionService {
           }
         }
 
-        this.graphStore.upsert([this.mapGraphEventToChatItem(event.event)]);
+        this.graphStore.upsert([event.event]);
 
         if (event.coordinate) {
           this.graphStore.appendToProjection(event.coordinate, [event.event.id]);
@@ -1420,7 +1347,6 @@ export class ChatConnectionService {
         }
 
         const targetCoord = this.resolveChatStreamCoordinate(event.coordinate);
-        // Drop late chunks belonging to a different space or chat after a session switch
         if (
           event.coordinate &&
           event.coordinate.spaceId &&

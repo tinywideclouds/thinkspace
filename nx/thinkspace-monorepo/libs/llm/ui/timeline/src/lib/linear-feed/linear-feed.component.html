@@ -3,7 +3,6 @@
   class="relative w-full h-full overflow-hidden"
   [style.--llm-font-scale]="facade.fontScale() / 100">
 
-  <!-- Standalone TOC Drawer (Suppressed When Outer Feature Container Mounts Shared <llm-left-drawer>) -->
   @if (!suppressBuiltinToc() && !facade.isFocusMode()) {
     <llm-digest-toc-drawer
       #tocDrawer
@@ -264,8 +263,9 @@
     <button
       type="button"
       (click)="viewport.scrollToBottom('smooth')"
-      class="absolute bottom-6 right-1/2 translate-x-1/2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-full shadow-lg transition-all z-50 flex items-center justify-center gap-2 border"
-      [ngClass]="hasNewMessages() ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50 hover:text-gray-900'">
+      [class]="hasNewMessages()
+        ? 'absolute bottom-6 right-1/2 translate-x-1/2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-full shadow-lg transition-all z-50 flex items-center justify-center gap-2 border bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+        : 'absolute bottom-6 right-1/2 translate-x-1/2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-full shadow-lg transition-all z-50 flex items-center justify-center gap-2 border bg-white text-gray-500 border-gray-200 hover:bg-gray-50 hover:text-gray-900'">
       @if (hasNewMessages()) {
         New Messages ↓
       } @else {

@@ -1,5 +1,13 @@
-import { Component, ElementRef, computed, inject, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  output,
+} from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
 import { TocDigestEntry } from '../timeline.facade';
 
@@ -12,7 +20,8 @@ export interface DigestPinChangeEvent {
 @Component({
   selector: 'llm-digest-toc-drawer',
   standalone: true,
-  imports: [CommonModule, ScrollViewportComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgTemplateOutlet, ScrollViewportComponent],
   host: { class: 'block h-full' },
   templateUrl: './digest-toc-drawer.component.html',
 })

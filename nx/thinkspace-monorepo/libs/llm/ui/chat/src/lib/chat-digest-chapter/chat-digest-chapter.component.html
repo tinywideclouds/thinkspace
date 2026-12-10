@@ -1,8 +1,7 @@
 <div
-  class="my-2.5 rounded-xl border transition-all font-sans overflow-hidden"
-  [ngClass]="digest().isSticky
-    ? 'bg-amber-50/60 border-amber-200 shadow-2xs'
-    : 'bg-slate-50/90 border-slate-200 shadow-2xs'">
+  [class]="digest().isSticky
+    ? 'my-2.5 rounded-xl border transition-all font-sans overflow-hidden bg-amber-50/60 border-amber-200 shadow-2xs'
+    : 'my-2.5 rounded-xl border transition-all font-sans overflow-hidden bg-slate-50/90 border-slate-200 shadow-2xs'">
 
   <!-- Interactive Chapter Header -->
   <div class="px-3.5 py-2.5 flex items-start justify-between gap-3">
@@ -11,8 +10,9 @@
       (click)="onToggle()"
       [disabled]="!canExpand()"
       [attr.aria-expanded]="canExpand() ? expanded() : null"
-      class="flex-1 min-w-0 text-left bg-transparent border-0 p-0 flex items-start gap-2.5"
-      [ngClass]="canExpand() ? 'cursor-pointer group' : 'cursor-default'">
+      [class]="canExpand()
+        ? 'flex-1 min-w-0 text-left bg-transparent border-0 p-0 flex items-start gap-2.5 cursor-pointer group'
+        : 'flex-1 min-w-0 text-left bg-transparent border-0 p-0 flex items-start gap-2.5 cursor-default'">
 
       @if (canExpand()) {
         <span

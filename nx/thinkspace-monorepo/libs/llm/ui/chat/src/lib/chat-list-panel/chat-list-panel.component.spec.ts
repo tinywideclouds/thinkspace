@@ -24,10 +24,12 @@ describe('ChatListPanelComponent', () => {
     fixture.detectChanges();
   });
 
-  it('selects existing conversations and creates a new conversation inline', () => {
+  it('selects existing conversations, formats dates, and creates a new conversation inline', () => {
     const selectSpy = vi.spyOn(component.chatSelected, 'emit');
     const createSpy = vi.spyOn(component.newChatCreated, 'emit');
     const host = fixture.nativeElement as HTMLElement;
+
+    expect(host.textContent).toContain('2026-12-06');
 
     const songBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Song of Release')
@@ -48,8 +50,8 @@ describe('ChatListPanelComponent', () => {
     inputEl.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
-    const createBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Create'
+    const createBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Create'
     ) as HTMLButtonElement;
     createBtn.click();
     expect(createSpy).toHaveBeenCalledWith('Illuyanka Myth');

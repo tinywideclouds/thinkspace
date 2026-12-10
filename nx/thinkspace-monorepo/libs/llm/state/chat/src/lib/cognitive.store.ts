@@ -230,14 +230,19 @@ export class CognitiveStore {
     });
   }
 
-  public async copyFullContextPreview(previewId: string): Promise<void> {
+  public async copyFullContextPreview(previewId: string): Promise<boolean> {
     const pending = this.pendingContextReview();
     const spaceId = this.thinkspace.activeSpaceId() || pending?.spaceId;
     const chatId = this.thinkspace.activeChatId() || pending?.chatId;
 
     if (!previewId || !spaceId || !chatId) {
       console.warn('[CognitiveStore] Missing previewId, spaceId, or chatId for preview fetch');
-      return;
+      return false;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      console.warn('[CognitiveStore] Clipboard API is unavailable in this browser context');
+      return false;
     }
 
     const params = new HttpParams().set('space', spaceId);
@@ -248,8 +253,10 @@ export class CognitiveStore {
         this.httpClient.get(url, { params, responseType: 'text' })
       );
       await navigator.clipboard.writeText(markdown);
+      return true;
     } catch (error) {
       console.error(`[CognitiveStore] Failed to fetch context preview ${previewId}`, error);
+      return false;
     }
   }
 

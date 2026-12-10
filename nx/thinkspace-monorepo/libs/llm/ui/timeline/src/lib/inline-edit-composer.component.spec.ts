@@ -10,7 +10,7 @@ describe('InlineEditComposerComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [InlineEditComposerComponent]
+      imports: [InlineEditComposerComponent],
     }).compileComponents();
 
     fixture = TestBed.createComponent(InlineEditComposerComponent);
@@ -22,31 +22,31 @@ describe('InlineEditComposerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should initialize with the provided text', () => {
-    const textarea = fixture.nativeElement.querySelector('textarea');
+  it('initializes with the provided text', () => {
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
     expect(component.editText()).toBe('Original prompt');
     expect(textarea.value).toBe('Original prompt');
   });
 
-  it('should emit save with new text when Save is clicked', () => {
+  it('emits save with new text when Save is clicked', () => {
     const emitSpy = vi.spyOn(component.save, 'emit');
     component.editText.set('Updated prompt');
     fixture.detectChanges();
 
-    const saveButton = fixture.nativeElement.querySelectorAll('button')[1];
+    const saveButton = fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement;
     saveButton.click();
 
     expect(emitSpy).toHaveBeenCalledWith('Updated prompt');
   });
 
-  it('should disable save button if text has not changed', () => {
-    const saveButton = fixture.nativeElement.querySelectorAll('button')[1];
+  it('disables save button if text has not changed', () => {
+    const saveButton = fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
   });
 
-  it('should emit exit when Cancel is clicked', () => {
+  it('emits exit when Cancel is clicked', () => {
     const emitSpy = vi.spyOn(component.exit, 'emit');
-    const cancelButton = fixture.nativeElement.querySelectorAll('button')[0];
+    const cancelButton = fixture.nativeElement.querySelectorAll('button')[0] as HTMLButtonElement;
     cancelButton.click();
 
     expect(emitSpy).toHaveBeenCalled();

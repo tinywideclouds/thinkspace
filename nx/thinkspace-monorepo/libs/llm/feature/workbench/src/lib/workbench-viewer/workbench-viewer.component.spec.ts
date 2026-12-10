@@ -2,12 +2,17 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import {
+  ChatConnectionService,
+  CognitiveStore,
+  GraphStore,
   ThinkspaceStateService,
   WorkbenchEntry,
   WorkbenchFilePreview,
   WorkbenchService,
 } from '@org/llm-state-chat';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
+
+const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('WorkbenchViewerComponent', () => {
   let component: WorkbenchViewerComponent;
@@ -37,6 +42,7 @@ describe('WorkbenchViewerComponent', () => {
     fileError: signal<string | null>(null),
     materializedDiffs: signal(new Map()),
     setRef: vi.fn(),
+    isCandidateDiffLoading: vi.fn(() => false),
     getCachedCandidateDiff: vi.fn(() => null),
     materializeCandidateDiff: vi.fn().mockResolvedValue([]),
     inspectFile: vi.fn().mockResolvedValue(null),
@@ -73,6 +79,8 @@ describe('WorkbenchViewerComponent', () => {
     entriesSig.set([]);
     selectedPathSig.set(null);
     fileContentSig.set('');
+    filePreviewSig.set(null);
+    mockWorkbench.inspectFile.mockReset().mockResolvedValue(null);
     vi.clearAllMocks();
 
     await TestBed.configureTestingModule({
@@ -80,16 +88,31 @@ describe('WorkbenchViewerComponent', () => {
       providers: [
         {
           provide: ThinkspaceStateService,
-          useValue: { activeSpaceId: signal('epic-nodes') },
+          useValue: {
+            activeSpaceId: signal('epic-nodes'),
+            activeChatId: signal('chat-1'),
+          },
         },
         { provide: WorkbenchService, useValue: mockWorkbench },
+        {
+          provide: GraphStore,
+          useValue: { nodes: signal(new Map()) },
+        },
+        {
+          provide: CognitiveStore,
+          useValue: { pendingReview: signal(null) },
+        },
+        {
+          provide: ChatConnectionService,
+          useValue: { submitReview: vi.fn() },
+        },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(WorkbenchViewerComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-    await fixture.whenStable();
+    await flushAsync();
     fixture.detectChanges();
   });
 
@@ -108,5 +131,47 @@ describe('WorkbenchViewerComponent', () => {
     await component.openFile('src/server.go');
     fixture.detectChanges();
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/server.go', 'main', 'main');
+  });
+
+  it('discards stale baselineContent fetches when rapid file selections overlap', async () => {
+    let resolveSlowBaseline!: (val: WorkbenchFilePreview | null) => void;
+    mockWorkbench.inspectFile.mockImplementation((path: string) => {
+      if (path === 'docs/hurrian-hymn-6.md') {
+        return new Promise<WorkbenchFilePreview | null>((resolve) => {
+          resolveSlowBaseline = resolve;
+        });
+      }
+      return Promise.resolve({
+        path,
+        ref: 'main',
+        content: 'package baseline_fast',
+        sizeBytes: 21,
+        truncated: false,
+        isBinary: false,
+        language: 'go',
+      });
+    });
+
+    const slowOpen = component.openFile('docs/hurrian-hymn-6.md', 'candidate/cand-1');
+    // Let slowOpen finish selectFile and enter inspectFile before triggering the second click
+    await Promise.resolve();
+
+    const fastOpen = component.openFile('src/server.go', 'candidate/cand-1');
+    await fastOpen;
+
+    expect(component.baselineContent()).toBe('package baseline_fast');
+
+    resolveSlowBaseline({
+      path: 'docs/hurrian-hymn-6.md',
+      ref: 'main',
+      content: 'stale baseline',
+      sizeBytes: 14,
+      truncated: false,
+      isBinary: false,
+      language: 'markdown',
+    });
+    await slowOpen;
+
+    expect(component.baselineContent()).toBe('package baseline_fast');
   });
 });

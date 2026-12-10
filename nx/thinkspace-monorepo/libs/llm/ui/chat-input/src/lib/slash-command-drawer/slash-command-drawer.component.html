@@ -1,8 +1,7 @@
 <div
-  class="grid transition-[grid-template-rows,opacity] duration-200 ease-out"
-  [ngClass]="isOpen()
-    ? 'grid-rows-[1fr] opacity-100'
-    : 'grid-rows-[0fr] opacity-0 pointer-events-none'">
+  [class]="isOpen()
+    ? 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[1fr] opacity-100'
+    : 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[0fr] opacity-0 pointer-events-none'">
   <div class="overflow-hidden">
     <div class="mb-2.5 rounded-lg border border-gray-200 bg-gray-50/95 p-2.5 shadow-2xs flex flex-col gap-2">
       <!-- Top Header: Status / Subcommand Breadcrumb + Slash Rollover Explainer + Role Toggle -->
@@ -46,10 +45,9 @@
             (click)="toggleHelpPinned()"
             [attr.aria-expanded]="isHelpVisible()"
             aria-label="What are slash commands?"
-            class="px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer flex items-center gap-1"
-            [ngClass]="isHelpVisible()
-              ? 'bg-indigo-600 text-white border-indigo-600'
-              : 'bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-700'">
+            [class]="isHelpVisible()
+              ? 'px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer flex items-center gap-1 bg-indigo-600 text-white border-indigo-600'
+              : 'px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer flex items-center gap-1 bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-700'">
             <span>?</span>
             <span>About / commands</span>
           </button>
@@ -70,16 +68,18 @@
                 type="button"
                 (mousedown)="$event.preventDefault()"
                 (click)="roleChanged.emit('chat')"
-                class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer"
-                [ngClass]="selectedRole() === 'chat' ? 'bg-white text-blue-700 shadow-2xs' : 'text-gray-500 hover:text-gray-700'">
+                [class]="selectedRole() === 'chat'
+                  ? 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer bg-white text-blue-700 shadow-2xs'
+                  : 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer text-gray-500 hover:text-gray-700'">
                 Chat
               </button>
               <button
                 type="button"
                 (mousedown)="$event.preventDefault()"
                 (click)="roleChanged.emit('manager')"
-                class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer"
-                [ngClass]="selectedRole() === 'manager' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-gray-500 hover:text-gray-700'">
+                [class]="selectedRole() === 'manager'
+                  ? 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer bg-white text-indigo-700 shadow-2xs'
+                  : 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer text-gray-500 hover:text-gray-700'">
                 Architect
               </button>
             </div>
@@ -141,12 +141,11 @@
                     (mouseenter)="hoveredCommand.set(cmd)"
                     (mouseleave)="hoveredCommand.set(null)"
                     (click)="selectCommand(cmd)"
-                    class="px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5"
-                    [ngClass]="isSelected
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs font-bold'
+                    [class]="isSelected
+                      ? 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-emerald-600 text-white border-emerald-600 shadow-2xs font-bold'
                       : highlighted
-                        ? 'bg-emerald-50 text-emerald-900 border-emerald-400 ring-2 ring-emerald-200 font-bold'
-                        : 'bg-white text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-900 font-semibold'">
+                        ? 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border-emerald-400 ring-2 ring-emerald-200 font-bold'
+                        : 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-white text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-900 font-semibold'">
                     <code class="font-mono text-[11px] opacity-90">{{ cmd.slash }}</code>
                     <span class="opacity-40">·</span>
                     <span>{{ cmd.label }}</span>
@@ -178,12 +177,11 @@
                     (mouseenter)="hoveredCommand.set(cmd)"
                     (mouseleave)="hoveredCommand.set(null)"
                     (click)="selectCommand(cmd)"
-                    class="px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5"
-                    [ngClass]="isSelected
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs font-bold'
+                    [class]="isSelected
+                      ? 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-indigo-600 text-white border-indigo-600 shadow-2xs font-bold'
                       : highlighted
-                        ? 'bg-indigo-50 text-indigo-900 border-indigo-400 ring-2 ring-indigo-200 font-bold'
-                        : 'bg-white text-gray-700 border-gray-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-800 font-semibold'">
+                        ? 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border-indigo-400 ring-2 ring-indigo-200 font-bold'
+                        : 'px-2.5 py-1 text-[11px] rounded-full border transition-all cursor-pointer flex items-center gap-1.5 bg-white text-gray-700 border-gray-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-800 font-semibold'">
                     <span>⚡</span>
                     <code class="font-mono text-[11px] opacity-90">{{ cmd.slash }}</code>
                     <span class="opacity-40">·</span>
@@ -211,10 +209,9 @@
 
           <div class="flex items-center gap-1 shrink-0">
             <span
-              class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase"
-              [ngClass]="preview.kind === 'mode'
-                ? 'bg-emerald-100 text-emerald-800'
-                : 'bg-indigo-100 text-indigo-800'">
+              [class]="preview.kind === 'mode'
+                ? 'px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-emerald-100 text-emerald-800'
+                : 'px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-indigo-100 text-indigo-800'">
               {{ preview.kind }}
             </span>
             @if (preview.role) {

@@ -262,18 +262,20 @@ func extractCandidateGrounding(ctx context.Context, modelName string, candidate 
 	return sources, citations
 }
 
-func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.GenerateContentResponse) llm.StreamChunk {
+func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.GenerateContentResponse) (llm.StreamChunk, genai.FinishReason) {
 	parsed := llm.StreamChunk{}
+	var finishReason genai.FinishReason
 	if chunk == nil {
-		return parsed
+		return parsed, finishReason
 	}
 
 	if len(chunk.Candidates) > 0 {
 		candidate := chunk.Candidates[0]
-		if candidate.FinishReason != "" && candidate.FinishReason != genai.FinishReasonStop {
+		finishReason = candidate.FinishReason
+		if finishReason != "" && finishReason != genai.FinishReasonStop {
 			slog.WarnContext(ctx, "gemini non-standard finish reason",
 				"model", modelName,
-				"finish_reason", candidate.FinishReason,
+				"finish_reason", finishReason,
 			)
 		}
 
@@ -329,7 +331,7 @@ func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.Gene
 		}
 	}
 
-	return parsed
+	return parsed, finishReason
 }
 
 func (a *Adapter) GenerateContentStream(
@@ -372,6 +374,8 @@ func (a *Adapter) GenerateContentStream(
 
 			rawStream := a.openRawStream(ctx, modelName, history, genaiConfig)
 			chunkIndex := 0
+			emittedOutput := false
+			var lastFinishReason genai.FinishReason
 			var streamErr error
 
 			for chunk, err := range rawStream {
@@ -388,10 +392,20 @@ func (a *Adapter) GenerateContentStream(
 					)
 				}
 
-				parsedChunk := parseResponseChunk(ctx, modelName, chunk)
+				parsedChunk, finishReason := parseResponseChunk(ctx, modelName, chunk)
+				if finishReason != "" {
+					lastFinishReason = finishReason
+				}
+				if parsedChunk.Text != "" || len(parsedChunk.ToolCalls) > 0 {
+					emittedOutput = true
+				}
 				if !yield(parsedChunk, nil) {
 					return
 				}
+			}
+
+			if streamErr == nil && !emittedOutput && lastFinishReason == genai.FinishReasonMalformedFunctionCall {
+				streamErr = fmt.Errorf("gemini model %s terminated with MALFORMED_FUNCTION_CALL", modelName)
 			}
 
 			if streamErr == nil {

@@ -1,10 +1,18 @@
-import { Component, input, output, signal, effect, viewChild, ElementRef, afterNextRender } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  afterNextRender,
+  input,
+  linkedSignal,
+  output,
+  viewChild,
+} from '@angular/core';
 
 @Component({
   selector: 'llm-inline-edit-composer',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="p-4 rounded-xl bg-white border-2 border-blue-400 shadow-md ml-8 relative z-20">
       <div class="flex justify-between items-center mb-2">
@@ -13,7 +21,7 @@ import { CommonModule } from '@angular/common';
         </strong>
         <span class="text-[10px] text-gray-400 font-mono">Will fork branch</span>
       </div>
-      
+
       <textarea
         #composerInput
         style="font-size: calc(0.875rem * var(--llm-font-scale, 1))"
@@ -25,35 +33,33 @@ import { CommonModule } from '@angular/common';
       </textarea>
 
       <div class="flex justify-end gap-2 mt-3">
-        <button 
+        <button
+          type="button"
           (click)="exit.emit()"
-          class="px-4 py-1.5 text-xs font-bold text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors">
+          class="px-4 py-1.5 text-xs font-bold text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors cursor-pointer">
           Cancel (Esc)
         </button>
-        <button 
+        <button
+          type="button"
           (click)="onSave()"
           [disabled]="!editText().trim() || editText() === initialText()"
-          class="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded shadow-sm transition-all">
+          class="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded shadow-sm transition-all cursor-pointer">
           Save & Amend (Ctrl+Enter)
         </button>
       </div>
     </div>
-  `
+  `,
 })
 export class InlineEditComposerComponent {
   public initialText = input.required<string>();
-  
+
   public save = output<string>();
   public exit = output<void>();
 
-  public editText = signal<string>('');
+  public editText = linkedSignal<string>(() => this.initialText());
   public inputRef = viewChild<ElementRef<HTMLTextAreaElement>>('composerInput');
 
   constructor() {
-    effect(() => {
-      this.editText.set(this.initialText());
-    }, { });
-
     afterNextRender(() => {
       const el = this.inputRef()?.nativeElement;
       if (el) {

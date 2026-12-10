@@ -1,5 +1,4 @@
 <div #blockContainer class="relative my-2 border border-gray-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all duration-300">
-  
   @if (facade.isDebugMode()) {
     <div class="absolute inset-0 pointer-events-none border-2 border-dashed border-yellow-500 bg-yellow-500/10 z-50 flex items-start justify-center">
       <span class="bg-yellow-500 text-black text-[10px] font-bold px-2 py-1 rounded-b">
@@ -8,29 +7,28 @@
     </div>
   }
 
-  <!-- Collapsed / Header View -->
-  <div 
-    class="flex justify-between items-center px-4 py-3 bg-gray-50 cursor-pointer hover:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 relative z-10"
-    role="button"
-    tabindex="0"
+  <!-- Accessible Semantic Button Header -->
+  <button
+    type="button"
+    [attr.aria-expanded]="isExpanded()"
     (click)="toggleExpand()"
-    (keydown.enter)="toggleExpand()">
-    <div class="flex items-center gap-3">
-      <span class="text-lg">{{ isExpanded() ? '📂' : '📁' }}</span>
-      <div class="flex flex-col">
-        <span class="font-mono text-xs font-bold text-blue-700">{{ path() }}</span>
-        <span class="text-xs text-gray-500">{{ summary() }}</span>
+    class="w-full text-left flex justify-between items-center px-4 py-3 bg-gray-50 cursor-pointer hover:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 relative z-10 border-0">
+    <div class="flex items-center gap-3 min-w-0">
+      <span class="text-lg shrink-0">{{ isExpanded() ? '📂' : '📁' }}</span>
+      <div class="flex flex-col min-w-0">
+        <span class="font-mono text-xs font-bold text-blue-700 truncate">{{ path() }}</span>
+        <span class="text-xs text-gray-500 truncate">{{ summary() }}</span>
       </div>
     </div>
-    <div class="flex gap-2 items-center">
+    <div class="flex gap-2 items-center shrink-0">
       @if (isLoading()) {
         <span class="text-[10px] text-blue-600 font-bold uppercase tracking-widest animate-pulse mr-2">Loading...</span>
       }
-      <button class="px-3 py-1 bg-white border border-gray-300 rounded text-xs font-bold text-gray-600 hover:text-blue-600 hover:border-blue-300 transition-colors" tabindex="-1">
+      <span class="px-3 py-1 bg-white border border-gray-300 rounded text-xs font-bold text-gray-600 hover:text-blue-600 hover:border-blue-300 transition-colors">
         {{ isExpanded() ? 'Collapse' : 'Expand' }}
-      </button>
+      </span>
     </div>
-  </div>
+  </button>
 
   <!-- Pre-expand Snippet View -->
   @if (!isExpanded() && previewSnippet()) {
@@ -54,13 +52,15 @@
       <table class="w-full border-collapse">
         <tbody>
           @for (line of displayLines(); track $index) {
-            <tr [class.bg-green-900]="isLineHighlighted($index)" 
-                [class.bg-opacity-40]="isLineHighlighted($index)">
+            <tr
+              [class.bg-green-900]="isLineHighlighted($index)"
+              [class.bg-opacity-40]="isLineHighlighted($index)">
               <td class="px-2 py-0.5 text-gray-500 select-none text-right border-r border-gray-700 w-12">
                 {{ $index + 1 }}
               </td>
-              <td class="px-4 py-0.5 whitespace-pre"
-                  [class.text-green-400]="isLineHighlighted($index)">
+              <td
+                class="px-4 py-0.5 whitespace-pre"
+                [class.text-green-400]="isLineHighlighted($index)">
                 {{ line || ' ' }}
               </td>
             </tr>

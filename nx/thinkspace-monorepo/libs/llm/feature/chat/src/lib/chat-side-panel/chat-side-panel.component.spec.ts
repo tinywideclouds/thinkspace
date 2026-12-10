@@ -13,6 +13,7 @@ describe('ChatSidePanelComponent', () => {
 
   const manualClearLogsSpy = vi.fn();
   const retainLogsSig = signal(false);
+  const toggleRetainLogsSpy = vi.fn(() => retainLogsSig.update((v) => !v));
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -35,6 +36,7 @@ describe('ChatSidePanelComponent', () => {
             systemLogs: signal<LogItem[]>([]),
             flowStates: signal(new Map<string, FlowState>()),
             retainLogs: retainLogsSig,
+            toggleRetainLogs: toggleRetainLogsSpy,
             manualClearLogs: manualClearLogsSpy,
           },
         },
@@ -55,6 +57,7 @@ describe('ChatSidePanelComponent', () => {
 
     const trackerDebug = fixture.debugElement.query(By.directive(FlowTrackerComponent));
     (trackerDebug.componentInstance as FlowTrackerComponent).toggleRetainLogs.emit();
+    expect(toggleRetainLogsSpy).toHaveBeenCalledTimes(1);
     expect(retainLogsSig()).toBe(true);
 
     (trackerDebug.componentInstance as FlowTrackerComponent).manualClearLogs.emit();

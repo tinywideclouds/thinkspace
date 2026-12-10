@@ -224,6 +224,11 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}
 	}
 
+	parentNodeID := execCtx.TurnID
+	if parentNodeID == uuid.Nil() {
+		parentNodeID = execCtx.CatalystID
+	}
+
 	results := make(chan turn.SubAgentResult, len(resolvedTasks))
 	for i, task := range resolvedTasks {
 		bundlePtr := preparedBundles[i]
@@ -245,7 +250,7 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 				FlowContext:       d.flowContext,
 				Task:              t,
 				AgentIndex:        agentIndex,
-				ParentNodeID:      execCtx.TurnID,
+				ParentNodeID:      parentNodeID,
 				PrebuiltBundle:    b,
 				SkipContextReview: true,
 				Sink:              s.sink,
@@ -440,6 +445,16 @@ func (s *SandboxStep) prepareAndReviewWorkers(
 			}
 			bundles[i].Workbench = prunedWorkbench
 			droppedByWorker[i] = dropped
+
+			if len(resolvedTasks[i].TargetFiles) > 0 {
+				keptTargets := make([]string, 0, len(resolvedTasks[i].TargetFiles))
+				for _, tf := range resolvedTasks[i].TargetFiles {
+					if retainedPaths[tf] {
+						keptTargets = append(keptTargets, tf)
+					}
+				}
+				resolvedTasks[i].TargetFiles = keptTargets
+			}
 		}
 	}
 

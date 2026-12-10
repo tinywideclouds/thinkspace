@@ -32,12 +32,24 @@ import { GraphStore } from './graph.store';
 import { ThinkspaceStateService } from './thinkspace-state.service';
 import { WorkbenchService, normalizeCandidateId } from './workbench.service';
 
+export const MAX_SYSTEM_LOGS = 500;
+
 export type FlowExecutionMode = 'direct' | 'collaborative' | 'competitive';
 
 export type CandidateDiffLookup = (
   candidateIdOrRef: string,
   baseBranch?: string
 ) => FileChangeRecord[] | null;
+
+let fallbackIdCounter = 0;
+
+function generateClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  fallbackIdCounter += 1;
+  return `id-${Date.now()}-${fallbackIdCounter}`;
+}
 
 interface CandidateMetaAggregate {
   candidateId: string;
@@ -103,7 +115,6 @@ function resolveSystemGateCandidateIds(node: ChatItem, contextItems: ChatItem[])
     }
   };
 
-  // Walk parent_id -> join node (parent_0..N) -> candidate_resolution leaves when present in contextItems
   const byId = new Map<string, ChatItem>(contextItems.map((it) => [it.id, it]));
   const parentId = node.edges?.['parent_id'];
   const parentNode = parentId ? byId.get(parentId) : undefined;
@@ -335,10 +346,6 @@ function buildResolutionItemChanges(
   }));
 }
 
-/**
- * Extracts deduplicated InspectedFileChange records across subgraph items,
- * upgrading lean pointer manifests with cached ChangeBlocks when materialized.
- */
 export function extractInspectedFileChanges(
   items: ChatItem[],
   getCachedDiff?: CandidateDiffLookup
@@ -434,9 +441,6 @@ export function extractInspectedFileChanges(
   return Array.from(byKey.values());
 }
 
-/**
- * Extracts file changes scoped to a single selected graph node (plus its connected context items).
- */
 export function extractNodeFileChanges(
   node: ChatItem | null,
   contextItems: ChatItem[],
@@ -557,9 +561,6 @@ export function extractNodeFileChanges(
   return [];
 }
 
-/**
- * Extracts file changes scoped to a specific Epic WorkPackage inside an Epic subgraph.
- */
 export function extractWorkPackageFileChanges(
   pkg: WorkPackage | null,
   contextItems: ChatItem[],
@@ -728,10 +729,9 @@ export class FlowStore {
     if (!graphId) {
       return null;
     }
-    for (const node of this.graph.nodes().values()) {
-      if (node.type === 'flow_execution' && node.flowId === graphId) {
-        return node;
-      }
+    const indexed = this.graph.getFlowNode(graphId);
+    if (indexed) {
+      return indexed;
     }
     const snapshot = this.inspectedFlow();
     return snapshot?.flowId === graphId ? snapshot : null;
@@ -763,16 +763,21 @@ export class FlowStore {
     return combined.length > 0 ? extractInspectedFileChanges(combined, lookup) : [];
   });
 
+  public toggleRetainLogs(): void {
+    this.retainLogs.update((current) => !current);
+  }
+
   public appendSystemLog(level: string, message: string): void {
-    this.systemLogs.update((logs) => [
-      ...logs,
-      {
-        id: crypto.randomUUID(),
-        timestamp: Date.now(),
-        level,
-        message,
-      },
-    ]);
+    const entry: LogItem = {
+      id: generateClientId(),
+      timestamp: Date.now(),
+      level,
+      message,
+    };
+    this.systemLogs.update((logs) => {
+      const next = [...logs, entry];
+      return next.length > MAX_SYSTEM_LOGS ? next.slice(next.length - MAX_SYSTEM_LOGS) : next;
+    });
   }
 
   public manualClearLogs(): void {
@@ -846,7 +851,7 @@ export class FlowStore {
         }
 
         const timelineEntry: TimelineEntry = {
-          id: event.id || crypto.randomUUID(),
+          id: event.id || generateClientId(),
           timestamp: Date.now(),
           message: event.message || event.eventType,
           isError: event.eventType.includes('error') || event.eventType.includes('failed'),
