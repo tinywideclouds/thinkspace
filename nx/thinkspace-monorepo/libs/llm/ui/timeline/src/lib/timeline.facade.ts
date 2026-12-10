@@ -1,6 +1,9 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { DigestMeta, deriveDigestHeading } from '@org/llm-core-facade';
+import { BranchJoinMode, DigestMeta, deriveDigestHeading } from '@org/llm-core-facade';
 import {
+  AsideResolutionState,
+  AsideStore,
+  BranchJoinChatItem,
   ChatConnectionService,
   TimelineStore,
   FlowStore,
@@ -14,6 +17,7 @@ import {
   FlowExecutionChatItem,
 } from '@org/llm-state-chat';
 import { ContextInspectionMode } from '@org/llm-ui-core';
+import { AsideTrackViewModel } from './blocks/aside-track-block.component';
 
 export const TIMELINE_FONT_SCALE_STORAGE_KEY = 'llm.timeline.fontScale';
 export const MIN_TIMELINE_FONT_SCALE = 80;
@@ -40,7 +44,8 @@ export interface Turn {
 
 export type VisibleTimelineBlock =
   | { kind: 'turn'; turn: Turn }
-  | { kind: 'gap'; gap: TimelineGapItem };
+  | { kind: 'gap'; gap: TimelineGapItem }
+  | { kind: 'aside_track'; track: AsideTrackViewModel };
 
 export interface TocDigestEntry {
   digest: DigestMeta;
@@ -94,7 +99,7 @@ function enrichSegmentItems(
   const enriched: EnrichedChatItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (getParentId(item)) continue;
+    if (getParentId(item) || item.type === 'branch_join') continue;
 
     const mergedItemTags = mergeUniqueStrings(
       item.tags,
@@ -186,10 +191,23 @@ function bundleSegmentItemsIntoTurns(
   return turns;
 }
 
+function turnContainsEventId(turn: Turn, eventId: string): boolean {
+  if (!eventId) return false;
+  return turn.id === eventId || turn.leader.id === eventId || turn.blocks.some((b) => b.id === eventId);
+}
+
+export function resolveTurnTailNodeId(turn: Turn): string {
+  if (turn.blocks.length > 0) {
+    return turn.blocks[turn.blocks.length - 1].id;
+  }
+  return turn.leader.id;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TimelineFacade {
   private destroyRef = inject(DestroyRef);
   private domainTimeline = inject(TimelineStore);
+  private asideStore = inject(AsideStore, { optional: true });
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
   private thinkspaceState = inject(ThinkspaceStateService);
@@ -317,8 +335,8 @@ export class TimelineFacade {
         TIMELINE_FONT_SCALE_STORAGE_KEY,
         String(clamped)
       );
-    } catch {
-      // Ignore storage failures in restricted/test environments
+    } catch (error) {
+      console.warn('[TimelineFacade] Failed saving fontScale to localStorage:', error);
     }
   }
 
@@ -332,7 +350,8 @@ export class TimelineFacade {
         MAX_TIMELINE_FONT_SCALE,
         Math.max(MIN_TIMELINE_FONT_SCALE, parsed)
       );
-    } catch {
+    } catch (error) {
+      console.warn('[TimelineFacade] Failed reading fontScale from localStorage:', error);
       return DEFAULT_TIMELINE_FONT_SCALE;
     }
   }
@@ -422,6 +441,56 @@ export class TimelineFacade {
     )
   );
 
+  private buildAsideTrackViewModel(params: {
+    asideBranch: string;
+    forkPointId: string;
+    parallelMainTurns: Turn[];
+    isTailTrack: boolean;
+    resolution: AsideResolutionState;
+    createdDuringMainTurn: boolean;
+    summaryText: string;
+    digestId?: string;
+    inheritedTagsMap: Map<string, string[]>;
+    pinnedUiSet: ReadonlySet<string>;
+  }): AsideTrackViewModel {
+    const asideItems =
+      this.asideStore?.getAsideItemsForBranch(params.asideBranch, params.forkPointId) ?? [];
+    const asideTurns = bundleSegmentItemsIntoTurns(
+      asideItems,
+      params.inheritedTagsMap,
+      params.pinnedUiSet
+    );
+
+    const expanded = this.asideStore?.expandedAsideBranch() === params.asideBranch;
+    const isActiveAside = this.asideStore?.activeAsideBranch() === params.asideBranch;
+    const isMainRunningHere =
+      params.isTailTrack && Boolean(this.connection?.isTurnRunning?.());
+
+    return {
+      id: `aside-track:${params.asideBranch}`,
+      asideBranch: params.asideBranch,
+      forkPointId: params.forkPointId,
+      asideTurns,
+      parallelMainTurns: params.parallelMainTurns,
+      isMainRunningHere,
+      mainActivityLabel: isMainRunningHere
+        ? this.connection?.turnActivityMessage?.() || 'Thinking...'
+        : null,
+      isAsideRunning:
+        isActiveAside && Boolean(this.asideStore?.isAsideTurnRunning?.()),
+      asideActivityLabel: isActiveAside
+        ? this.asideStore?.asideActivityMessage?.() || null
+        : null,
+      asideError: isActiveAside ? this.asideStore?.asideError?.() ?? null : null,
+      isRejoining: isActiveAside && Boolean(this.asideStore?.isRejoining?.()),
+      expanded,
+      resolution: params.resolution,
+      createdDuringMainTurn: params.createdDuringMainTurn,
+      summaryText: params.summaryText,
+      digestId: params.digestId,
+    };
+  }
+
   public visibleEntries = computed<VisibleTimelineBlock[]>(() => {
     const rawEntries =
       this.domainTimeline.timelineEntries?.() ??
@@ -434,7 +503,19 @@ export class TimelineFacade {
     const filterMode = this.uiSettings.tagFilterMode();
     const applyVisualFilter = filterMode === 'visual' && filters.size > 0;
 
-    const result: VisibleTimelineBlock[] = [];
+    // Collect persisted BranchJoin nodes on main
+    const branchJoinsByBranch = new Map<string, BranchJoinChatItem>();
+    for (const entry of rawEntries) {
+      if (entry.kind === 'item' && entry.item.type === 'branch_join' && entry.item.joinedBranch) {
+        branchJoinsByBranch.set(entry.item.joinedBranch, entry.item);
+      }
+    }
+
+    const baseBlocks: Array<
+      | { kind: 'turn'; turn: Turn }
+      | { kind: 'gap'; gap: TimelineGapItem }
+      | { kind: 'join_marker'; join: BranchJoinChatItem }
+    > = [];
     let segmentBuffer: ChatItem[] = [];
 
     const flushSegment = () => {
@@ -448,7 +529,7 @@ export class TimelineFacade {
         turns = turns.filter((turn) => turn.tags.some((tag) => filters.has(tag)));
       }
       for (const turn of turns) {
-        result.push({ kind: 'turn', turn });
+        baseBlocks.push({ kind: 'turn', turn });
       }
       segmentBuffer = [];
     };
@@ -457,7 +538,12 @@ export class TimelineFacade {
       if (entry.kind === 'timeline_gap') {
         flushSegment();
         if (!applyVisualFilter) {
-          result.push({ kind: 'gap', gap: entry });
+          baseBlocks.push({ kind: 'gap', gap: entry });
+        }
+      } else if (entry.item.type === 'branch_join') {
+        flushSegment();
+        if (!applyVisualFilter && entry.item.mode !== 'splice') {
+          baseBlocks.push({ kind: 'join_marker', join: entry.item });
         }
       } else {
         segmentBuffer.push(entry.item);
@@ -465,7 +551,106 @@ export class TimelineFacade {
     }
     flushSegment();
 
-    return result;
+    // Fold (fork .. join_marker] spans into single railway track-switch blocks
+    const afterJoins: VisibleTimelineBlock[] = [];
+    for (let i = 0; i < baseBlocks.length; i++) {
+      const blk = baseBlocks[i];
+      if (blk.kind !== 'join_marker') {
+        afterJoins.push(blk);
+        continue;
+      }
+
+      const join = blk.join;
+      let forkTurnIdx = -1;
+      for (let j = afterJoins.length - 1; j >= 0; j--) {
+        const candidate = afterJoins[j];
+        if (candidate.kind === 'turn' && turnContainsEventId(candidate.turn, join.forkPoint)) {
+          forkTurnIdx = j;
+          break;
+        }
+      }
+
+      let parallelMainTurns: Turn[] = [];
+      if (forkTurnIdx >= 0 && forkTurnIdx < afterJoins.length - 1) {
+        const tailSlice = afterJoins.slice(forkTurnIdx + 1);
+        if (tailSlice.every((s) => s.kind === 'turn')) {
+          parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
+          afterJoins.splice(forkTurnIdx + 1);
+        }
+      }
+
+      afterJoins.push({
+        kind: 'aside_track',
+        track: this.buildAsideTrackViewModel({
+          asideBranch: join.joinedBranch,
+          forkPointId: join.forkPoint,
+          parallelMainTurns,
+          isTailTrack: false,
+          resolution: join.mode === 'splice' ? 'splice' : 'aside_digest',
+          createdDuringMainTurn: parallelMainTurns.length > 0,
+          summaryText: join.content,
+          digestId: join.digestId,
+          inheritedTagsMap,
+          pinnedUiSet,
+        }),
+      });
+    }
+
+    // Weave in un-rejoined / ignored Aside threads (plus pending pre-handshake open Aside)
+    if (!applyVisualFilter && this.asideStore) {
+      const threads = Array.from(this.asideStore.threads().values()).filter(
+        (rec) => rec.resolution === 'ignored' && !branchJoinsByBranch.has(rec.asideBranch)
+      );
+
+      for (const rec of threads) {
+        let forkIdx = -1;
+        for (let j = afterJoins.length - 1; j >= 0; j--) {
+          const blk = afterJoins[j];
+          if (blk.kind === 'turn' && turnContainsEventId(blk.turn, rec.forkPointId)) {
+            forkIdx = j;
+            break;
+          }
+        }
+
+        const isActive =
+          this.asideStore.activeAsideBranch() === rec.asideBranch ||
+          this.asideStore.expandedAsideBranch() === rec.asideBranch;
+
+        let parallelMainTurns: Turn[] = [];
+        const isTail = forkIdx === -1 || forkIdx === afterJoins.length - 1;
+
+        if (isActive && forkIdx >= 0 && forkIdx < afterJoins.length - 1) {
+          const tailSlice = afterJoins.slice(forkIdx + 1);
+          if (tailSlice.every((s) => s.kind === 'turn')) {
+            parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
+            afterJoins.splice(forkIdx + 1);
+          }
+        }
+
+        const trackBlock: VisibleTimelineBlock = {
+          kind: 'aside_track',
+          track: this.buildAsideTrackViewModel({
+            asideBranch: rec.asideBranch,
+            forkPointId: rec.forkPointId,
+            parallelMainTurns,
+            isTailTrack: isTail || parallelMainTurns.length > 0,
+            resolution: 'ignored',
+            createdDuringMainTurn: rec.createdDuringMainTurn,
+            summaryText: '',
+            inheritedTagsMap,
+            pinnedUiSet,
+          }),
+        };
+
+        if (forkIdx >= 0 && !isActive) {
+          afterJoins.splice(forkIdx + 1, 0, trackBlock);
+        } else {
+          afterJoins.push(trackBlock);
+        }
+      }
+    }
+
+    return afterJoins;
   });
 
   public visibleFeed = computed<Turn[]>(() =>
@@ -473,6 +658,34 @@ export class TimelineFacade {
       .filter((b): b is { kind: 'turn'; turn: Turn } => b.kind === 'turn')
       .map((b) => b.turn)
   );
+
+  public startAsideAtTurn(turn: Turn): void {
+    const forkNodeId = resolveTurnTailNodeId(turn);
+    this.asideStore?.openDrawer(forkNodeId, Boolean(this.connection?.isTurnRunning?.()));
+  }
+
+  public switchToAsideTrack(asideBranch: string): void {
+    if (!asideBranch) return;
+    const nowOpen = this.asideStore?.toggleTrackView(asideBranch, undefined, true) ?? false;
+    if (nowOpen) {
+      const existingItems = this.asideStore?.getAsideItemsForBranch(asideBranch) ?? [];
+      if (existingItems.length === 0) {
+        this.connection?.loadSubGraph?.(asideBranch);
+      }
+    }
+  }
+
+  public switchToMainTrack(_asideBranch?: string): void {
+    this.asideStore?.closeDrawer();
+  }
+
+  public promoteAsideTrack(asideBranch: string, mode: BranchJoinMode): void {
+    this.connection?.rejoinAside?.(mode, asideBranch);
+  }
+
+  public cancelAsideTrackTurn(asideBranch: string): void {
+    this.connection?.cancelAsideTurn?.(asideBranch);
+  }
 
   public unansweredTailPromptId = computed<string | null>(() => {
     if (this.isLoadingHistory()) {
@@ -485,7 +698,7 @@ export class TimelineFacade {
     }
 
     const lastEntry = entries[entries.length - 1];
-    if (lastEntry.kind === 'gap') {
+    if (lastEntry.kind !== 'turn') {
       return null;
     }
 
@@ -530,6 +743,10 @@ export class TimelineFacade {
   }
 
   public activeTurnStatus = computed<string | null>(() => {
+    // When the user is viewing an expanded Aside track, main's Thinking status moves onto the right-hand Main bypass pill
+    if (this.asideStore?.expandedAsideBranch?.()) {
+      return null;
+    }
     if (!this.connection?.isTurnRunning?.()) {
       return null;
     }
@@ -592,9 +809,15 @@ export class TimelineFacade {
   }
 
   public reportViewportAnchor(anchorEventId: string): void {
+    if (this.connection?.reportViewportAnchor) {
+      this.connection.reportViewportAnchor(anchorEventId);
+      return;
+    }
     this.domainTimeline.reportViewportAnchor?.(
       anchorEventId,
-      this.cognitive.pinnedTurnUiIds?.()
+      this.cognitive.pinnedTurnUiIds?.(),
+      false,
+      this.asideStore?.protectedProjectionKeys?.()
     );
   }
 

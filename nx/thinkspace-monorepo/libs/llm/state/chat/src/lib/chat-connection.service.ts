@@ -224,7 +224,7 @@ export class ChatConnectionService {
       Boolean(options?.contextSources && options.contextSources.length > 0);
 
     if (this.aside) {
-      this.aside.openDrawer(options?.forkPoint);
+      this.aside.openDrawer(options?.forkPoint, this.isTurnRunning());
       this.aside.isStartingAside.set(true);
       if (hasInitialTurn) {
         this.aside.isAsideTurnRunning.set(true);
@@ -1197,8 +1197,12 @@ export class ChatConnectionService {
         if (event.digests.length > 0) {
           this.cognitive.upsertDigests?.(event.digests);
         }
-        this.aside?.completeRejoin();
-        // Reload primary history when spliced so inherited Aside turns stitch into main in causal order
+        this.aside?.completeRejoin({
+          asideBranch: event.asideBranch,
+          mode: event.mode,
+          joinNodeId: event.joinNodeId,
+          digestId: event.digests[0]?.id,
+        });
         if (event.mode === 'splice') {
           this.loadInitialHistory();
         }

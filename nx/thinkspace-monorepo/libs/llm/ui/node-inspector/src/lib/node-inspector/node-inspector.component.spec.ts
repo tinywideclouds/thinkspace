@@ -72,6 +72,67 @@ describe('NodeInspectorComponent', () => {
     expect(fixture.nativeElement.querySelector('llm-context-inspector')).toBeTruthy();
   });
 
+  it('excludes serialized context_sources, url_sources, citations, context_recipe_id, and blank values from Topology & Metadata', () => {
+    const groundedModelNode: ChatItem = {
+      id: 'model-wiki-1',
+      type: 'model',
+      timestamp: ts(),
+      tombstoned: false,
+      metadata: {
+        context_recipe_id: 'recipe-999',
+        context_sources: JSON.stringify([
+          { kind: 'wikipedia', title: 'Hurrian songs', url: 'https://en.wikipedia.org/wiki/Hurrian_songs' },
+        ]),
+        url_sources: JSON.stringify([
+          { url: 'https://en.wikipedia.org/wiki/Hurrian_songs', status: 'VIRTUAL_WORKBENCH_OK' },
+        ]),
+        citations: JSON.stringify([
+          { startIndex: 0, endIndex: 12, url: 'https://en.wikipedia.org/wiki/Hurrian_songs' },
+        ]),
+        delivery_status: '',
+        prompt_tokens: '420',
+        total_tokens: '512',
+      },
+      content: 'Hurrian Hymn No. 6 was dedicated to Nikkal.',
+    };
+
+    componentRef.setInput('node', groundedModelNode);
+    fixture.detectChanges();
+
+    expect(component.metadataEntries()).toEqual([
+      { key: 'prompt_tokens', value: '420' },
+      { key: 'total_tokens', value: '512' },
+    ]);
+
+    const hostText = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(hostText).toContain('prompt_tokens');
+    expect(hostText).toContain('420');
+    expect(hostText).not.toContain('VIRTUAL_WORKBENCH_OK');
+    expect(hostText).not.toContain('context_sources');
+    expect(hostText).not.toContain('url_sources');
+    expect(hostText).not.toContain('citations');
+    expect(hostText).not.toContain('recipe-999');
+
+    // When a node ONLY carries hidden grounding/recipe keys, the Topology & Metadata card is omitted completely
+    const onlyHiddenMetaPrompt: ChatItem = {
+      id: 'prompt-wiki-1',
+      type: 'prompt',
+      timestamp: ts(),
+      tombstoned: false,
+      metadata: {
+        context_sources: JSON.stringify([
+          { kind: 'wikipedia', title: 'Hurrian songs', url: 'https://en.wikipedia.org/wiki/Hurrian_songs' },
+        ]),
+      },
+      content: 'Explain the Ugarit notation.',
+    };
+    componentRef.setInput('node', onlyHiddenMetaPrompt);
+    fixture.detectChanges();
+
+    expect(component.metadataEntries()).toEqual([]);
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Topology & Metadata');
+  });
+
   it('renders PlannedNodePanel when a virtual plannedStage is selected and routes candidate_proposal to ProposalNodePanel', () => {
     const planCfg: FlowStagePlanConfig = {
       fanInPreset: 'ask_at_gate',

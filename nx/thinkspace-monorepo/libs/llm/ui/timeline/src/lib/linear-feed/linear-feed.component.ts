@@ -26,6 +26,7 @@ import { SkeletonBlockComponent } from '../blocks/skeleton-block.component';
 import { TurnGroupComponent } from './turn-group.component';
 import { ActionBarComponent, TimelineBulkAction } from '../action-bar.component';
 import { TimelineGapBlockComponent } from '../blocks/timeline-gap-block.component';
+import { AsideTrackBlockComponent } from '../blocks/aside-track-block.component';
 import {
   DigestPinChangeEvent,
   DigestTocDrawerComponent,
@@ -60,6 +61,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     TurnGroupComponent,
     ActionBarComponent,
     TimelineGapBlockComponent,
+    AsideTrackBlockComponent,
     DigestTocDrawerComponent,
     ChatFallbackPromptComponent,
     ChatStrategyPromptComponent,
@@ -270,6 +272,10 @@ export class LinearFeedComponent {
       this.facade.isTocOpen.set(false);
       this.facade.externalLeftDrawerOpen?.set(false);
     }
+  }
+
+  public onMainTurnClicked(): void {
+    this.facade.switchToMainTrack?.();
   }
 
   public hasModelBlock(turn: Turn): boolean {

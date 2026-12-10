@@ -2,9 +2,11 @@ import {
   Component,
   ElementRef,
   computed,
+  effect,
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -36,8 +38,10 @@ import {
 } from '../bang-command-drawer/bang-command-drawer.models';
 import { StagedCommandCardComponent } from '../staged-command-card/staged-command-card.component';
 import {
+  ASIDE_COMPOSER_COMMAND,
   ChatInputSubmission,
   buildChatInputSubmission,
+  isAsideComposerCommand,
 } from './chat-input.models';
 
 @Component({
@@ -61,6 +65,10 @@ export class ChatInputComponent {
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
   public unansweredPromptActive = input<boolean>(false);
+  /** Externally signaled Aside mode (active Aside track open or primary main turn currently thinking) */
+  public asideModeActive = input<boolean>(false);
+  /** Whether to inject the built-in `/aside` command into the slash catalog */
+  public enableAsideCommand = input<boolean>(false);
 
   public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);
   public bangSuggestions = input<BangAutocompleteItem[]>([]);
@@ -68,6 +76,7 @@ export class ChatInputComponent {
 
   public retryLastPrompt = output<void>();
   public bangQueryChanged = output<BangQueryEvent | null>();
+  public asideModeExited = output<void>();
 
   public promptInput = viewChild<ElementRef<HTMLTextAreaElement>>('promptInput');
   public sendPrompt = output<ChatInputSubmission>();
@@ -86,6 +95,23 @@ export class ChatInputComponent {
   private slashDismissedText = signal<string | null>(null);
   private bangDismissedText = signal<string | null>(null);
   private lastEmittedBangKey: string | null = null;
+  private lastAsideModeSignal = false;
+
+  constructor() {
+    effect(() => {
+      const externalAside = this.asideModeActive() && !this.phaseGateActive();
+      const prev = this.lastAsideModeSignal;
+      this.lastAsideModeSignal = externalAside;
+
+      untracked(() => {
+        if (externalAside && !this.activeCommand()) {
+          this.activeCommand.set(ASIDE_COMPOSER_COMMAND);
+        } else if (!externalAside && prev && isAsideComposerCommand(this.activeCommand())) {
+          this.activeCommand.set(null);
+        }
+      });
+    });
+  }
 
   private syncBangQueryOutput(): void {
     const ctx = this.parsedBangInput();
@@ -108,10 +134,18 @@ export class ChatInputComponent {
 
   public effectiveCommands = computed<ComposerCommand[]>(() => {
     const provided = this.commands();
-    if (provided.length > 0) {
-      return provided;
+    const base =
+      provided.length > 0
+        ? provided
+        : buildComposerCommandsFromShortcuts(this.shortcuts(), this.hasChatRole());
+
+    if (!this.enableAsideCommand() && !this.asideModeActive()) {
+      return base;
     }
-    return buildComposerCommandsFromShortcuts(this.shortcuts(), this.hasChatRole());
+    if (base.some((cmd) => isAsideComposerCommand(cmd))) {
+      return base;
+    }
+    return [ASIDE_COMPOSER_COMMAND, ...base];
   });
 
   public activeShortcut = computed<ThinkStateShortcut | null>(() => {
@@ -448,9 +482,13 @@ export class ChatInputComponent {
   }
 
   public clearCommand(): void {
+    const wasAside = isAsideComposerCommand(this.activeCommand());
     this.activeCommand.set(null);
     this.shortcutPromptText.set('');
     this.isEditingShortcutPrompt.set(false);
+    if (wasAside) {
+      this.asideModeExited.emit();
+    }
   }
 
   public clearShortcut(): void {
@@ -619,6 +657,17 @@ export class ChatInputComponent {
       return;
     }
 
+    // Pressing Backspace at the start of an empty textarea unstages `/aside` and returns to main chat
+    if (
+      event.key === 'Backspace' &&
+      !textarea.value &&
+      isAsideComposerCommand(this.activeCommand())
+    ) {
+      event.preventDefault();
+      this.clearCommand();
+      return;
+    }
+
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       this.submitAndReset(textarea);
@@ -628,20 +677,31 @@ export class ChatInputComponent {
   public submitAndReset(textarea: HTMLTextAreaElement): void {
     const rawExtra = textarea.value;
     this.additionalText.set(rawExtra);
-    const submitted = this.submit(rawExtra);
+    const { submitted, keepAsideStaged } = this.submitInternal(rawExtra);
     if (submitted) {
       textarea.value = '';
       this.additionalText.set('');
       this.slashDismissedText.set(null);
       this.bangDismissedText.set(null);
       this.stagedSources.set([]);
-      this.clearCommand();
+      if (keepAsideStaged) {
+        this.activeCommand.set(ASIDE_COMPOSER_COMMAND);
+      } else {
+        this.clearCommand();
+      }
       this.syncBangQueryOutput();
       this.resetHeight(textarea);
     }
   }
 
   public submit(rawText: string): boolean {
+    return this.submitInternal(rawText).submitted;
+  }
+
+  private submitInternal(rawText: string): {
+    submitted: boolean;
+    keepAsideStaged: boolean;
+  } {
     const { submission, matchedInlineTemplatePrompt } = buildChatInputSubmission({
       rawText,
       activeCommand: this.activeCommand(),
@@ -657,11 +717,14 @@ export class ChatInputComponent {
       this.shortcutPromptText.set(matchedInlineTemplatePrompt);
     }
     if (!submission) {
-      return false;
+      return { submitted: false, keepAsideStaged: false };
     }
 
     this.sendPrompt.emit(submission);
-    return true;
+    return {
+      submitted: true,
+      keepAsideStaged: Boolean(submission.isAside),
+    };
   }
 
   public autoResize(textarea: HTMLTextAreaElement): void {

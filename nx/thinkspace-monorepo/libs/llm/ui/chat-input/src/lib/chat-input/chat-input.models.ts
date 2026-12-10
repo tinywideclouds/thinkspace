@@ -8,8 +8,35 @@ import {
 } from '@org/llm-core-facade';
 import { matchSubmittedSlashCommand } from '../slash-command-drawer/slash-command-drawer.models';
 
+export const ASIDE_COMMAND_ID = 'mode:aside';
+
+export const ASIDE_COMPOSER_COMMAND: ComposerCommand = {
+  id: ASIDE_COMMAND_ID,
+  slash: '/aside',
+  label: 'Aside',
+  description:
+    'Explore a dependent side question off the main context (ignored by default; optional Digest or Keep Context).',
+  placeholder:
+    'Ask an aside question... (Backspace or × to return to main chat)',
+  kind: 'mode',
+  flow: 'aside',
+  requireArg: true,
+};
+
+export function isAsideComposerCommand(cmd: ComposerCommand | null | undefined): boolean {
+  if (!cmd) {
+    return false;
+  }
+  return (
+    cmd.id === ASIDE_COMMAND_ID ||
+    cmd.slash.trim().toLowerCase() === '/aside' ||
+    (cmd.flow || '').trim().toLowerCase() === 'aside'
+  );
+}
+
 export interface ChatInputSubmission extends SubmitPromptOptions {
   text: string;
+  isAside?: boolean;
 }
 
 export interface BuildChatInputSubmissionParams {
@@ -29,8 +56,8 @@ export interface BuildChatInputSubmissionResult {
 }
 
 /**
- * Pure builder resolving a chat input submit attempt (handling staged commands, inline `/slash` tokens,
- * template instruction overrides, role toggles, and `!` attached context sources).
+ * Pure builder resolving a chat input submit attempt (handling staged commands, `/aside` lane routing,
+ * inline `/slash` tokens, template instruction overrides, role toggles, and `!` attached context sources).
  */
 export function buildChatInputSubmission(
   params: BuildChatInputSubmissionParams
@@ -55,6 +82,19 @@ export function buildChatInputSubmission(
   }
 
   if (staged) {
+    if (isAsideComposerCommand(staged)) {
+      if (!extra && sources.length === 0) {
+        return { submission: null };
+      }
+      return {
+        submission: {
+          text: extra,
+          isAside: true,
+          ...contextSourcesOpt,
+        },
+      };
+    }
+
     const flowOverride = parseShortcutEscalationFlow(staged.flow);
     const targetFlow = resolveTargetFlowName(staged.flow, flowOverride);
 

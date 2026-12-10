@@ -44,6 +44,13 @@ import { ProposalNodePanelComponent } from '../panels/proposal-node/proposal-nod
 import { FlowNodePanelComponent } from '../panels/flow-node/flow-node-panel.component';
 import { PlannedNodePanelComponent } from '../panels/planned-node/planned-node-panel.component';
 
+const HIDDEN_METADATA_KEYS = new Set<string>([
+  'context_recipe_id',
+  'context_sources',
+  'url_sources',
+  'citations',
+]);
+
 @Component({
   selector: 'llm-node-inspector',
   standalone: true,
@@ -227,7 +234,7 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     const meta = this.node()?.metadata;
     if (!meta) return [];
     return Object.entries(meta)
-      .filter(([key]) => key !== 'context_recipe_id')
+      .filter(([key, value]) => !HIDDEN_METADATA_KEYS.has(key) && value !== '')
       .map(([key, value]) => ({ key, value }));
   });
 

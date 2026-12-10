@@ -5,6 +5,7 @@ import { of } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { WikipediaClientService } from '@org/core-wiki-client';
 import {
+  AsideStore,
   ChatConnectionService,
   CognitiveStore,
   ThinkspaceStateService,
@@ -18,8 +19,12 @@ describe('ChatComposerComponent', () => {
   let fixture: ComponentFixture<ChatComposerComponent>;
 
   const submitPromptSpy = vi.fn();
+  const submitAsidePromptSpy = vi.fn();
   const retryTurnSpy = vi.fn();
   const pausePhaseGateSpy = vi.fn();
+  const closeDrawerSpy = vi.fn();
+  const isTurnRunningSig = signal<boolean>(false);
+  const isAsideDrawerOpenSig = signal<boolean>(false);
   const unansweredTailSig = signal<string | null>(null);
   const searchTitlesSpy = vi.fn(() =>
     of([
@@ -35,6 +40,8 @@ describe('ChatComposerComponent', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    isTurnRunningSig.set(false);
+    isAsideDrawerOpenSig.set(false);
     unansweredTailSig.set(null);
 
     await TestBed.configureTestingModule({
@@ -43,9 +50,18 @@ describe('ChatComposerComponent', () => {
         {
           provide: ChatConnectionService,
           useValue: {
+            isTurnRunning: isTurnRunningSig,
             submitPrompt: submitPromptSpy,
+            submitAsidePrompt: submitAsidePromptSpy,
             retryTurn: retryTurnSpy,
             pausePhaseGateOnActivity: pausePhaseGateSpy,
+          },
+        },
+        {
+          provide: AsideStore,
+          useValue: {
+            isDrawerOpen: isAsideDrawerOpenSig,
+            closeDrawer: closeDrawerSpy,
           },
         },
         {
@@ -132,6 +148,55 @@ describe('ChatComposerComponent', () => {
           description: 'Epic poem from ancient Mesopotamia',
         },
       ],
+    });
+  });
+
+  it('routes /aside and auto-signaled thinking turns to submitAsidePrompt, keeps /aside sticky on follow-ups, and folds back to main on Backspace', () => {
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+    const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    // 1. Explicit `/aside` auto-stages and keeps `/aside` sticky for follow-up turns
+    textarea.value = '/aside modern name for Nimrud';
+    chatInput.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    expect(chatInput.activeCommand()?.slash).toBe('/aside');
+    expect(textarea.value).toBe('modern name for Nimrud');
+
+    chatInput.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(submitAsidePromptSpy).toHaveBeenCalledWith({
+      text: 'modern name for Nimrud',
+      additionalContext: undefined,
+      contextSources: undefined,
+    });
+    expect(chatInput.activeCommand()?.slash).toBe('/aside');
+
+    // 2. Pressing Backspace in empty textarea clears `/aside` and folds the Aside back to main
+    chatInput.onKeydown(
+      new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true }),
+      textarea
+    );
+    fixture.detectChanges();
+    expect(chatInput.activeCommand()).toBeNull();
+    expect(closeDrawerSpy).toHaveBeenCalled();
+
+    // 3. When a primary turn is actively thinking, composer auto-signals Aside mode without typing `/aside`
+    submitAsidePromptSpy.mockClear();
+    isTurnRunningSig.set(true);
+    fixture.detectChanges();
+
+    expect(chatInput.activeCommand()?.slash).toBe('/aside');
+    textarea.value = 'Side question while thinking';
+    chatInput.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(submitAsidePromptSpy).toHaveBeenCalledWith({
+      text: 'Side question while thinking',
+      additionalContext: undefined,
+      contextSources: undefined,
     });
   });
 

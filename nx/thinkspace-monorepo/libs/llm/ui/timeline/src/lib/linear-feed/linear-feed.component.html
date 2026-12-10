@@ -90,24 +90,35 @@
       </div>
     }
 
-    @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.turn.id) {
+    @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.kind === 'aside_track' ? entry.track.id : entry.turn.id) {
       @if (entry.kind === 'gap') {
         <llm-timeline-gap-block
           [gap]="entry.gap"
           (loadGap)="onFillGap($event)">
         </llm-timeline-gap-block>
+      } @else if (entry.kind === 'aside_track') {
+        <llm-aside-track-block
+          [track]="entry.track"
+          (switchToAside)="facade.switchToAsideTrack($event)"
+          (switchToMain)="facade.switchToMainTrack($event)"
+          (promoteAside)="facade.promoteAsideTrack($event.asideBranch, $event.mode)"
+          (cancelAsideRequested)="facade.cancelAsideTrackTurn($event)">
+        </llm-aside-track-block>
       } @else {
         @let turn = entry.turn;
         <llm-turn-group
           [attr.data-turn-id]="turn.id"
+          (click)="onMainTurnClicked()"
           [isEditMode]="facade.isEditMode()"
           [isSelected]="facade.selectedTurnIds().has(turn.id)"
           [isHighlighted]="facade.isTurnHighlighted(turn)"
           [pinnedUI]="!!turn.pinnedUI"
           [pinnedContext]="!!turn.pinnedContext"
           [isFocusMode]="facade.isFocusMode()"
+          [allowAsideFork]="true"
           [tags]="turn.tags"
           [showTurnTagFooter]="!hasModelBlock(turn)"
+          (asideForkRequested)="facade.startAsideAtTurn(turn)"
           (tagHover)="facade.setHoveredTag($event)"
           (tagClick)="facade.toggleSelectedTag($event)"
           (selectionToggled)="facade.toggleTurnSelection(turn.id)">

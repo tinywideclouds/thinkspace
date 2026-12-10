@@ -61,20 +61,38 @@ import { TagRibbonComponent } from '../tag-ribbon.component';
       <div class="flex-1 flex flex-col gap-2 w-full relative z-10 pl-2">
         <ng-content></ng-content>
 
-        @if (showTurnTagFooter() && tags().length > 0) {
+        @if ((showTurnTagFooter() && tags().length > 0) || (allowAsideFork() && !isEditMode())) {
           <div
-            class="flex gap-1.5 flex-wrap justify-end pt-0.5 transition-opacity duration-150"
+            class="flex items-center justify-between gap-2 flex-wrap pt-0.5 transition-opacity duration-150"
             [ngClass]="isFocusMode() ? 'opacity-0 group-hover/turn:opacity-100' : 'opacity-100'">
-            @for (tag of tags(); track tag) {
-              <button
-                type="button"
-                (mouseenter)="tagHover.emit(tag)"
-                (mouseleave)="tagHover.emit(null)"
-                (click)="tagClick.emit(tag)"
-                style="font-size: calc(0.64rem * var(--llm-font-scale, 1))"
-                class="px-2 py-0.5 font-mono font-semibold rounded-full border bg-white text-gray-500 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 cursor-pointer transition-colors">
-                #{{ tag }}
-              </button>
+
+            <div>
+              @if (allowAsideFork() && !isEditMode()) {
+                <button
+                  type="button"
+                  (click)="onAsideClick($event)"
+                  title="Ask a side question from this point without polluting main context"
+                  style="font-size: calc(0.64rem * var(--llm-font-scale, 1))"
+                  class="opacity-0 group-hover/turn:opacity-100 focus:opacity-100 px-2 py-0.5 rounded-full font-mono font-semibold border bg-teal-50/80 hover:bg-teal-100 text-teal-800 border-teal-200 hover:border-teal-300 cursor-pointer transition-all">
+                  ⑂ Aside
+                </button>
+              }
+            </div>
+
+            @if (showTurnTagFooter() && tags().length > 0) {
+              <div class="flex gap-1.5 flex-wrap justify-end">
+                @for (tag of tags(); track tag) {
+                  <button
+                    type="button"
+                    (mouseenter)="tagHover.emit(tag)"
+                    (mouseleave)="tagHover.emit(null)"
+                    (click)="tagClick.emit(tag)"
+                    style="font-size: calc(0.64rem * var(--llm-font-scale, 1))"
+                    class="px-2 py-0.5 font-mono font-semibold rounded-full border bg-white text-gray-500 border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 cursor-pointer transition-colors">
+                    #{{ tag }}
+                  </button>
+                }
+              </div>
             }
           </div>
         }
@@ -91,8 +109,15 @@ export class TurnGroupComponent {
   public pinnedUI = input<boolean>(false);
   public pinnedContext = input<boolean>(false);
   public isFocusMode = input<boolean>(false);
+  public allowAsideFork = input<boolean>(false);
 
   public selectionToggled = output<void>();
   public tagHover = output<string | null>();
   public tagClick = output<string>();
+  public asideForkRequested = output<void>();
+
+  public onAsideClick(event: Event): void {
+    event.stopPropagation();
+    this.asideForkRequested.emit();
+  }
 }

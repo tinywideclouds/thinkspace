@@ -138,4 +138,44 @@ describe('ModelMessageBlockComponent', () => {
     inlinePill = compiled.querySelector('a.citation-pill') as HTMLAnchorElement;
     expect(inlinePill.classList.contains('citation-pill-highlighted')).toBe(false);
   });
+
+  it('renders VIRTUAL_WORKBENCH_OK with a green checkmark and FETCH_FAILED with an amber warning badge', () => {
+    const okUrl = 'https://en.wikipedia.org/wiki/Hurrian_songs';
+    const failedUrl = 'https://en.wikipedia.org/wiki/Missing_Page';
+
+    componentRef.setInput('content', 'Hurrian Hymn No. 6 was discovered at Ugarit.');
+    componentRef.setInput('metadata', {
+      url_sources: JSON.stringify([
+        {
+          url: okUrl,
+          title: 'Hurrian songs',
+          status: 'VIRTUAL_WORKBENCH_OK',
+        },
+        {
+          url: failedUrl,
+          title: 'Missing Page',
+          status: 'FETCH_FAILED',
+        },
+      ]),
+    });
+    fixture.detectChanges();
+
+    const footer = (fixture.nativeElement as HTMLElement).querySelector(
+      '[aria-label="Grounded sources"]'
+    ) as HTMLElement;
+    expect(footer).toBeTruthy();
+
+    const links = Array.from(footer.querySelectorAll('a')) as HTMLAnchorElement[];
+    expect(links).toHaveLength(2);
+
+    expect(links[0].getAttribute('href')).toBe(okUrl);
+    expect(links[0].textContent).toContain('Hurrian songs');
+    expect(links[0].textContent).toContain('✓');
+    expect(links[0].className).toContain('bg-white');
+
+    expect(links[1].getAttribute('href')).toBe(failedUrl);
+    expect(links[1].textContent).toContain('Missing Page');
+    expect(links[1].textContent).toContain('⚠');
+    expect(links[1].className).toContain('bg-amber-50');
+  });
 });

@@ -349,7 +349,7 @@ describe('LinearFeedComponent', () => {
     expect(component.isTocOverlappingChat()).toBe(false);
 
     // Clicking viewport when NOT overlapping keeps TOC open
-    const viewportHost = fixture.nativeElement.querySelector('llm-scroll-viewport') as HTMLElement;
+    const viewportHost = containerEl.closest('llm-scroll-viewport') as HTMLElement;
     viewportHost.click();
     expect(mockFacade.isTocOpen()).toBe(true);
 
@@ -367,7 +367,7 @@ describe('LinearFeedComponent', () => {
     // Clicking on the scroll viewport outside the TOC closes it when overlapping
     viewportHost.click();
     expect(mockFacade.isTocOpen()).toBe(false);
-    });
+  });
 
   it('renders ChatScaffoldPromptComponent when pendingScaffold is active and forwards submitScaffoldDecision', async () => {
     mockFacade.pendingScaffold.set({

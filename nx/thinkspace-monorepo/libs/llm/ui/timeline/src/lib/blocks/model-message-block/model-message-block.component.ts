@@ -92,9 +92,10 @@ export class ModelMessageBlockComponent {
     if (!src.status) {
       return true;
     }
-    return src.status.toUpperCase().includes('SUCCESS');
+    const upper = src.status.trim().toUpperCase();
+    return upper.includes('SUCCESS') || upper === 'OK' || upper.endsWith('_OK');
   }
-
+  
   public setHoveredSource(index: number | null): void {
     this.hoveredSourceIndex.set(index);
   }

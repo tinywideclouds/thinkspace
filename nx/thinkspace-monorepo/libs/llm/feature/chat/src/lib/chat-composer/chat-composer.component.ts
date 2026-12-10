@@ -1,6 +1,7 @@
 import {
   Component,
   DestroyRef,
+  computed,
   inject,
   signal,
 } from '@angular/core';
@@ -16,13 +17,14 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { WikipediaClientService, WikiSuggestion } from '@org/core-wiki-client';
 import {
+  AsideStore,
   ChatConnectionService,
   CognitiveStore,
   ThinkspaceStateService,
-  SubmitPromptInput,
 } from '@org/llm-state-chat';
 import {
   ChatInputComponent,
+  ChatInputSubmission,
   BangAutocompleteItem,
   BangQueryEvent,
 } from '@org/llm-ui-chat-input';
@@ -50,11 +52,14 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
       [commands]="workspaceState.commands()"
       [shortcuts]="workspaceState.shortcuts()"
       [hasChatRole]="workspaceState.hasChatRole()"
+      [enableAsideCommand]="true"
+      [asideModeActive]="isAsideComposerActive()"
       [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
       [unansweredPromptActive]="hasUnansweredTailPrompt()"
       [bangSuggestions]="bangSuggestions()"
       [isBangLoading]="isBangLoading()"
       (bangQueryChanged)="onBangQueryChanged($event)"
+      (asideModeExited)="onAsideModeExited()"
       (retryLastPrompt)="onRetryUnansweredTail()"
       (userActivity)="connection.pausePhaseGateOnActivity()"
       (sendPrompt)="onSendPrompt($event)">
@@ -64,6 +69,7 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
 export class ChatComposerComponent {
   private destroyRef = inject(DestroyRef);
   private wikiClient = inject(WikipediaClientService, { optional: true });
+  private asideStore = inject(AsideStore, { optional: true });
 
   public connection = inject(ChatConnectionService);
   public cognitive = inject(CognitiveStore);
@@ -73,6 +79,20 @@ export class ChatComposerComponent {
   public bangSuggestions = signal<BangAutocompleteItem[]>([]);
   public isBangLoading = signal<boolean>(false);
   private bangQuery$ = new Subject<BangQueryEvent | null>();
+
+  /**
+   * Auto-signals Aside composer mode whenever an Aside track is open OR a primary main turn is actively thinking
+   * (excluding active Guided Epic phase gates where typing steers the next phase).
+   */
+  public isAsideComposerActive = computed<boolean>(() => {
+    if (this.cognitive.pendingPhaseGate() !== null) {
+      return false;
+    }
+    if (this.asideStore?.isDrawerOpen?.()) {
+      return true;
+    }
+    return Boolean(this.connection.isTurnRunning?.());
+  });
 
   constructor() {
     this.bangQuery$
@@ -122,7 +142,22 @@ export class ChatComposerComponent {
     }
   }
 
-  public onSendPrompt(payload: string | SubmitPromptInput): void {
+  public onAsideModeExited(): void {
+    this.asideStore?.closeDrawer();
+  }
+
+  public onSendPrompt(payload: string | ChatInputSubmission): void {
+    if (typeof payload !== 'string' && payload.isAside) {
+      this.connection.submitAsidePrompt({
+        text: payload.text,
+        additionalContext: payload.additionalContext,
+        contextSources: payload.contextSources,
+      });
+      return;
+    }
+
+    // Submitting a normal main prompt automatically folds any open Aside into its closed (ignored) state
+    this.asideStore?.closeDrawer();
     this.connection.submitPrompt(payload);
   }
 }
