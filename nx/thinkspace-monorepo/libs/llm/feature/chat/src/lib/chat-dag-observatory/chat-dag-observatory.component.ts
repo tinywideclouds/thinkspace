@@ -13,7 +13,7 @@ import {
   EpicFinalAction,
   EpicFinalResolutionPrompt,
   EpicGraphPlan,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
   CognitiveStore,

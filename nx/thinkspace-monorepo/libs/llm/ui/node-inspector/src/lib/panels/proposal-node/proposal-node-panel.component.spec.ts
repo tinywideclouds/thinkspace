@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect } from 'vitest';
-import { CandidateProposalChatItem } from '@org/llm-state-chat';
+import { CandidateProposalChatItem } from '@org/llm-core-facade';
 import { ProposalNodePanelComponent } from './proposal-node-panel.component';
 
 describe('ProposalNodePanelComponent', () => {

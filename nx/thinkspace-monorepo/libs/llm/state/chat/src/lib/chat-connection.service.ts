@@ -1,26 +1,15 @@
 import { DestroyRef, Injectable, signal, inject, effect, untracked } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { Subscription, firstValueFrom } from 'rxjs';
-import { TransportService } from '@org/llm-core-transport';
-import { ThinkspaceStateService } from './thinkspace-state.service';
-import { TimelineStore } from './timeline.store';
-import { AsideStore } from './aside.store';
-import { FlowStore } from './flow.store';
-import { CognitiveStore, createDefaultFlowStagePlanConfig } from './cognitive.store';
-import { GraphStore, ProjectionKey } from './graph.store';
-import { UiSettingsService } from './ui-settings.service';
+import { Subscription } from 'rxjs';
 import {
-  LlmFacade,
-  RestFacade,
   AppEvent,
   BranchJoinMode,
-  ChallengeRetention,
   ContextStage,
   DelegationStrategy,
   DigestMeta,
   EpicFinalAction,
   EpicFinalResolutionPrompt,
   EpicGraphPlan,
+  FlowExecutionChatItem,
   FlowStagePlanConfig,
   ModelFallbackAction,
   ModelFallbackScope,
@@ -30,8 +19,17 @@ import {
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
-} from '@org/llm-core-facade';
-import { FlowExecutionChatItem, TimelineGapItem } from './chat.models';
+  TimelineGapItem,
+} from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
+import { ChatApiService, ChatSocketService } from '@org/llm-data-access-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { TimelineStore } from './timeline.store';
+import { AsideStore } from './aside.store';
+import { FlowStore } from './flow.store';
+import { CognitiveStore, createDefaultFlowStagePlanConfig } from './cognitive.store';
+import { GraphStore, ProjectionKey } from './graph.store';
+import { UiSettingsService } from './ui-settings.service';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
@@ -82,11 +80,11 @@ function extractWorkerInstructionsFromPreview(
 @Injectable({ providedIn: 'root' })
 export class ChatConnectionService {
   private destroyRef = inject(DestroyRef);
-  private httpClient = inject(HttpClient, { optional: true });
-  private transport = inject(TransportService);
+  private chatApi = inject(ChatApiService);
+  private socket = inject(ChatSocketService);
   private workspace = inject(ThinkspaceStateService);
   private timeline = inject(TimelineStore);
-  private aside = inject(AsideStore, { optional: true });
+  private aside = inject(AsideStore);
   private flow = inject(FlowStore);
   private cognitive = inject(CognitiveStore);
   private graphStore = inject(GraphStore);
@@ -109,16 +107,16 @@ export class ChatConnectionService {
     });
 
     effect(() => {
-      const transportConnected = this.transport.connected?.();
-      if (transportConnected !== undefined && this.wsSub !== null) {
-        this.connected.set(transportConnected);
+      const socketConnected = this.socket.connected();
+      if (this.wsSub !== null) {
+        this.connected.set(socketConnected);
       }
     });
 
     effect(() => {
       const isConnected = this.connected();
-      const spaceId = this.workspace.activeSpaceId?.() ?? null;
-      const chatId = this.workspace.activeChatId?.() ?? null;
+      const spaceId = this.workspace.activeSpaceId();
+      const chatId = this.workspace.activeChatId();
 
       if (!isConnected || !spaceId || !chatId) {
         this.lastHydratedCoordinate = '';
@@ -143,14 +141,14 @@ export class ChatConnectionService {
     this.turnActivityMessage.set('');
   }
 
-  private protectedProjectionKeys(): ReadonlySet<ProjectionKey> | undefined {
-    return this.aside?.protectedProjectionKeys?.();
+  private protectedProjectionKeys(): ReadonlySet<ProjectionKey> {
+    return this.aside.protectedProjectionKeys();
   }
 
   public reportViewportAnchor(anchorEventId: string, force = false): void {
-    this.timeline.reportViewportAnchor?.(
+    this.timeline.reportViewportAnchor(
       anchorEventId,
-      this.cognitive.pinnedTurnUiIds?.(),
+      this.cognitive.pinnedTurnUiIds(),
       force,
       this.protectedProjectionKeys()
     );
@@ -158,40 +156,33 @@ export class ChatConnectionService {
 
   public connect(url: string): void {
     this.wsSub?.unsubscribe();
-    this.wsSub = this.transport.connect(url).subscribe({
-      next: (protocolBufferEvent) => {
-        const domainEvent = LlmFacade.toDomain(protocolBufferEvent);
-        if (domainEvent) {
-          this.routeIncomingEvent(domainEvent);
-        }
+    this.wsSub = this.socket.connect(url).subscribe({
+      next: (domainEvent) => {
+        this.routeIncomingEvent(domainEvent);
       },
       error: (err) => {
         this.flow.appendSystemLog('ERROR', `Connection error: ${err}`);
         this.markTurnIdle();
-        this.aside?.markAsideIdle();
+        this.aside.markAsideIdle();
         this.connected.set(false);
       },
       complete: () => {
         this.flow.appendSystemLog('INFO', 'Connection closed.');
         this.markTurnIdle();
-        this.aside?.markAsideIdle();
+        this.aside.markAsideIdle();
         this.connected.set(false);
       },
     });
 
-    if (this.transport.connected) {
-      this.connected.set(this.transport.connected());
-    } else {
-      this.connected.set(true);
-    }
+    this.connected.set(this.socket.connected());
   }
 
   public disconnect(): void {
     this.wsSub?.unsubscribe();
     this.wsSub = null;
-    this.transport.disconnect();
+    this.socket.disconnect();
     this.markTurnIdle();
-    this.aside?.markAsideIdle();
+    this.aside.markAsideIdle();
     this.connected.set(false);
   }
 
@@ -200,7 +191,7 @@ export class ChatConnectionService {
     this.baselineWorkerInstructions = {};
     this.queuedAsidePrompts = [];
     this.markTurnIdle();
-    this.aside?.clearSession();
+    this.aside.clearSession();
     this.graphStore.clear();
     this.flow.clearSession();
     this.cognitive.clearSession();
@@ -230,7 +221,7 @@ export class ChatConnectionService {
         : {}),
     };
 
-    this.transport.send(LlmFacade.createSubmitPrompt(req.text, spaceId, chatId, submitOptions));
+    this.socket.submitPrompt(req.text, spaceId, chatId, submitOptions);
   }
 
   public startAside(options?: StartAsideOptions): void {
@@ -238,7 +229,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    if (this.aside?.isStartingAside()) {
+    if (this.aside.isStartingAside()) {
       if (options?.initialPrompt?.trim() || options?.contextSources?.length) {
         this.queuedAsidePrompts.push({
           text: options.initialPrompt || '',
@@ -252,86 +243,78 @@ export class ChatConnectionService {
       Boolean(options?.initialPrompt?.trim()) ||
       Boolean(options?.contextSources && options.contextSources.length > 0);
 
-    if (this.aside) {
-      this.aside.openDrawer(options?.forkPoint, this.isTurnRunning());
-      this.aside.isStartingAside.set(true);
-      if (hasInitialTurn) {
-        this.aside.isAsideTurnRunning.set(true);
-        this.aside.asideActivityMessage.set('Thinking...');
-      }
+    this.aside.openDrawer(options?.forkPoint, this.isTurnRunning());
+    this.aside.isStartingAside.set(true);
+    if (hasInitialTurn) {
+      this.aside.isAsideTurnRunning.set(true);
+      this.aside.asideActivityMessage.set('Thinking...');
     }
 
-    this.transport.send(LlmFacade.createStartAside(spaceId, chatId, options));
+    this.socket.startAside(spaceId, chatId, options);
   }
 
   public submitAsidePrompt(input: string | SubmitAsidePromptInput, asideBranch?: string): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     const req: SubmitAsidePromptInput = typeof input === 'string' ? { text: input } : input;
-    const branch = (asideBranch || this.aside?.activeAsideBranch() || '').trim();
+    const branch = (asideBranch || this.aside.activeAsideBranch() || '').trim();
     if (!spaceId || !chatId) return;
 
     if (!branch) {
-      if (this.aside?.isStartingAside()) {
+      if (this.aside.isStartingAside()) {
         this.queuedAsidePrompts.push(req);
         return;
       }
       this.startAside({
-        forkPoint: this.aside?.forkPointId() || undefined,
+        forkPoint: this.aside.forkPointId() || undefined,
         initialPrompt: req.text,
         contextSources: req.contextSources,
       });
       return;
     }
 
-    if (this.aside) {
-      this.aside.asideError.set(null);
-      this.aside.isAsideTurnRunning.set(true);
-      this.aside.asideActivityMessage.set('Thinking...');
-    }
+    this.aside.asideError.set(null);
+    this.aside.isAsideTurnRunning.set(true);
+    this.aside.asideActivityMessage.set('Thinking...');
 
-    this.transport.send(
-      LlmFacade.createSubmitAsidePrompt(spaceId, chatId, branch, req.text, {
-        additionalContext: req.additionalContext,
-        contextSources: req.contextSources,
-      })
-    );
+    this.socket.submitAsidePrompt(spaceId, chatId, branch, req.text, {
+      additionalContext: req.additionalContext,
+      contextSources: req.contextSources,
+    });
   }
 
   public rejoinAside(mode?: BranchJoinMode, asideBranch?: string): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    const branch = (asideBranch || this.aside?.activeAsideBranch() || '').trim();
+    const branch = (asideBranch || this.aside.activeAsideBranch() || '').trim();
     if (!spaceId || !chatId || !branch) return;
 
     const effectiveMode: BranchJoinMode =
       mode ||
-      this.aside?.selectedRejoinMode() ||
+      this.aside.selectedRejoinMode() ||
       this.uiSettings.defaultAsideRejoinMode() ||
       'splice';
 
-    if (this.aside) {
-      this.aside.asideError.set(null);
-      this.aside.isRejoining.set(true);
-      this.aside.asideActivityMessage.set(
-        effectiveMode === 'splice'
-          ? 'Rejoining onto main timeline...'
-          : 'Distilling digest & rejoining...'
-      );
-    }
+    this.aside.asideError.set(null);
+    this.aside.isRejoining.set(true);
+    this.aside.asideActivityMessage.set(
+      effectiveMode === 'splice'
+        ? 'Rejoining onto main timeline...'
+        : 'Distilling digest & rejoining...'
+    );
 
-    this.transport.send(LlmFacade.createRejoinAside(spaceId, chatId, branch, effectiveMode));
+    this.socket.rejoinAside(spaceId, chatId, branch, effectiveMode);
   }
 
   public cancelAsideTurn(asideBranch?: string): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    const branch = (asideBranch ?? this.aside?.activeAsideBranch() ?? '').trim();
+    const branch = (asideBranch ?? this.aside.activeAsideBranch() ?? '').trim();
 
-    this.aside?.markAsideIdle();
+    this.aside.markAsideIdle();
 
     if (spaceId && chatId) {
-      this.transport.send(LlmFacade.createCancelAsideTurn(spaceId, chatId, branch));
+      this.socket.cancelAsideTurn(spaceId, chatId, branch);
     }
   }
 
@@ -354,9 +337,7 @@ export class ChatConnectionService {
       delivery_error: '',
     });
 
-    this.transport.send(
-      LlmFacade.createRetryTurn(spaceId, chatId, targetEventId, options)
-    );
+    this.socket.retryTurn(spaceId, chatId, targetEventId, options);
   }
 
   public cancelTurn(): void {
@@ -368,7 +349,7 @@ export class ChatConnectionService {
     this.flow.appendSystemLog('INFO', 'Turn cancellation requested.');
 
     if (spaceId && chatId) {
-      this.transport.send(LlmFacade.createCancelTurn(spaceId, chatId));
+      this.socket.cancelTurn(spaceId, chatId);
     }
   }
 
@@ -377,17 +358,15 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    const digestLimit = this.uiSettings.digestLimit?.() ?? 10;
+    const digestLimit = this.uiSettings.digestLimit();
     this.pendingPaginationChatKey = null;
     this.timeline.isLoadingHistory.set(true);
-    this.transport.send(
-      LlmFacade.createLoadHistory(
-        spaceId,
-        chatId,
-        '',
-        this.uiSettings.pagination().size,
-        digestLimit
-      )
+    this.socket.loadHistory(
+      spaceId,
+      chatId,
+      '',
+      this.uiSettings.pagination().size,
+      digestLimit
     );
   }
 
@@ -402,46 +381,32 @@ export class ChatConnectionService {
 
     this.pendingPaginationChatKey = `${spaceId}:${chatId}`;
     this.timeline.isLoadingHistory.set(true);
-    this.transport.send(
-      LlmFacade.createLoadHistory(
-        spaceId,
-        chatId,
-        cursor,
-        this.uiSettings.pagination().size
-      )
-    );
+    this.socket.loadHistory(spaceId, chatId, cursor, this.uiSettings.pagination().size);
   }
 
   public async loadPreviousDigests(): Promise<DigestMeta[]> {
-    if (!this.httpClient || this.cognitive.isLoadingMoreDigests?.()) {
+    if (this.cognitive.isLoadingMoreDigests()) {
       return [];
     }
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    const cursor = this.cognitive.oldestDigestCursor?.() || '';
+    const cursor = this.cognitive.oldestDigestCursor();
     if (!spaceId || !chatId || !cursor) {
       return [];
     }
 
-    const limit = this.uiSettings.digestLimit?.() ?? 10;
-    this.cognitive.isLoadingMoreDigests?.set(true);
+    const limit = this.uiSettings.digestLimit();
+    this.cognitive.isLoadingMoreDigests.set(true);
     try {
-      const params = new HttpParams()
-        .set('cursor', cursor)
-        .set('limit', String(limit));
-      const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-        chatId
-      )}/digests`;
-      const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
-      const mapped = RestFacade.parseDigestList(raw);
-      this.cognitive.upsertDigests?.(mapped);
-      this.cognitive.hasMoreDigests?.set(mapped.length >= limit);
+      const mapped = await this.chatApi.getDigests(spaceId, chatId, cursor, limit);
+      this.cognitive.upsertDigests(mapped);
+      this.cognitive.hasMoreDigests.set(mapped.length >= limit);
       return mapped;
     } catch (error) {
       console.error('[ChatConnectionService] Failed loading previous digests', error);
       return [];
     } finally {
-      this.cognitive.isLoadingMoreDigests?.set(false);
+      this.cognitive.isLoadingMoreDigests.set(false);
     }
   }
 
@@ -458,7 +423,7 @@ export class ChatConnectionService {
 
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    const projectionId = this.timeline.activeProjectionId?.() || 'main';
+    const projectionId = this.timeline.activeProjectionId() || 'main';
     if (!spaceId || !chatId) {
       return false;
     }
@@ -469,58 +434,52 @@ export class ChatConnectionService {
     const firstId = eventIds[0];
 
     if (mountedSet.has(firstId)) {
-      this.timeline.requestScrollToEvent?.(firstId, eventIds);
-      this.timeline.reportViewportAnchor?.(
+      this.timeline.requestScrollToEvent(firstId, eventIds);
+      this.timeline.reportViewportAnchor(
         firstId,
-        this.cognitive.pinnedTurnUiIds?.(),
+        this.cognitive.pinnedTurnUiIds(),
         true,
         this.protectedProjectionKeys()
       );
       return true;
     }
 
-    const allowLoad = this.uiSettings.digestClickLoadsBlocks?.() ?? true;
-    if (!allowLoad || !this.httpClient) {
+    if (!this.uiSettings.digestClickLoadsBlocks()) {
       return false;
     }
 
-    this.cognitive.loadingDigestIds?.update((set) => new Set(set).add(digestId));
+    this.cognitive.loadingDigestIds.update((set) => new Set(set).add(digestId));
     try {
       const cache = this.graphStore.nodes();
       const missingIds = eventIds.filter((id) => id && !cache.has(id));
 
       if (missingIds.length > 0) {
-        const params = new HttpParams().set('ids', missingIds.join(','));
-        const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-          chatId
-        )}/events`;
-        const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
-        const mappedItems = RestFacade.parseGraphEvents(raw);
+        const mappedItems = await this.chatApi.getEventsByIds(spaceId, chatId, missingIds);
         if (mappedItems.length > 0) {
           this.graphStore.upsert(mappedItems);
         }
       }
 
-      const chapters = this.cognitive.digestChapters?.() ?? [];
+      const chapters = this.cognitive.digestChapters();
       const isVeryFirstDigest =
         chapters.length > 0 &&
         chapters[0].id === digestId &&
-        !(this.cognitive.hasMoreDigests?.() ?? false);
+        !this.cognitive.hasMoreDigests();
 
       this.graphStore.upsertIslandSegment(coordinate, eventIds, !isVeryFirstDigest);
-      this.timeline.reportViewportAnchor?.(
+      this.timeline.reportViewportAnchor(
         firstId,
-        this.cognitive.pinnedTurnUiIds?.(),
+        this.cognitive.pinnedTurnUiIds(),
         true,
         this.protectedProjectionKeys()
       );
-      this.timeline.requestScrollToEvent?.(firstId, eventIds);
+      this.timeline.requestScrollToEvent(firstId, eventIds);
       return true;
     } catch (error) {
       console.error(`[ChatConnectionService] Failed jumping to digest ${digestId}`, error);
       return false;
     } finally {
-      this.cognitive.loadingDigestIds?.update((set) => {
+      this.cognitive.loadingDigestIds.update((set) => {
         const next = new Set(set);
         next.delete(digestId);
         return next;
@@ -533,30 +492,25 @@ export class ChatConnectionService {
       this.loadInitialHistory();
       return;
     }
-    if (!this.httpClient || !gap.beforeEventId) {
+    if (!gap.beforeEventId) {
       return;
     }
 
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    const projectionId = this.timeline.activeProjectionId?.() || 'main';
+    const projectionId = this.timeline.activeProjectionId() || 'main';
     if (!spaceId || !chatId) return;
 
     const pageSize = this.uiSettings.pagination().size || 20;
-    let params = new HttpParams()
-      .set('cursor', gap.beforeEventId)
-      .set('limit', String(pageSize));
-    if (gap.afterEventId) {
-      params = params.set('after', gap.afterEventId);
-    }
-
-    const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-      chatId
-    )}/events`;
 
     try {
-      const raw = await firstValueFrom(this.httpClient.get<unknown>(url, { params }));
-      const mapped = RestFacade.parseGraphEvents(raw);
+      const mapped = await this.chatApi.getEventsWindow(
+        spaceId,
+        chatId,
+        gap.beforeEventId,
+        pageSize,
+        gap.afterEventId || undefined
+      );
 
       if (mapped.length > 0) {
         this.graphStore.upsert(mapped);
@@ -580,22 +534,17 @@ export class ChatConnectionService {
 
     this.markNodesHiddenLocally(cleanIds);
 
-    if (!this.httpClient) return;
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
     await Promise.all(
       cleanIds.map((id) =>
-        firstValueFrom(
-          this.httpClient!.delete(
-            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-              chatId
-            )}/events/${encodeURIComponent(id)}`
+        this.chatApi
+          .tombstoneEvent(spaceId, chatId, id)
+          .catch((err) =>
+            console.error(`[ChatConnectionService] Failed tombstoning event ${id}`, err)
           )
-        ).catch((err) =>
-          console.error(`[ChatConnectionService] Failed tombstoning event ${id}`, err)
-        )
       )
     );
   }
@@ -606,24 +555,17 @@ export class ChatConnectionService {
 
     this.markNodesHiddenLocally(cleanIds);
 
-    if (!this.httpClient) return;
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    const body = RestFacade.buildDetachEventBody(reason);
     await Promise.all(
       cleanIds.map((id) =>
-        firstValueFrom(
-          this.httpClient!.post(
-            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-              chatId
-            )}/events/${encodeURIComponent(id)}/detach`,
-            body
+        this.chatApi
+          .detachEvent(spaceId, chatId, id, reason)
+          .catch((err) =>
+            console.error(`[ChatConnectionService] Failed detaching event ${id}`, err)
           )
-        ).catch((err) =>
-          console.error(`[ChatConnectionService] Failed detaching event ${id}`, err)
-        )
       )
     );
   }
@@ -652,7 +594,7 @@ export class ChatConnectionService {
     const effectivePinUI = options.pinContext === true ? true : options.pinUI;
 
     if (effectivePinUI !== undefined) {
-      this.cognitive.setTurnUiPin?.(cleanIds, effectivePinUI);
+      this.cognitive.setTurnUiPin(cleanIds, effectivePinUI);
     }
 
     const metaPatch: Record<string, string> = {};
@@ -667,26 +609,18 @@ export class ChatConnectionService {
       this.graphStore.patchNodeMetadata(id, metaPatch);
     }
 
-    if (!this.httpClient) return;
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    const body = RestFacade.buildPinEventBody({
-      pinUi: effectivePinUI,
-      pinContext: options.pinContext,
-    });
-
     await Promise.all(
       cleanIds.map((id) =>
-        firstValueFrom(
-          this.httpClient!.patch(
-            `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-              chatId
-            )}/events/${encodeURIComponent(id)}/pin`,
-            body
-          )
-        ).catch((err) => console.error(`[ChatConnectionService] Failed pinning event ${id}`, err))
+        this.chatApi
+          .pinEvent(spaceId, chatId, id, {
+            pinUi: effectivePinUI,
+            pinContext: options.pinContext,
+          })
+          .catch((err) => console.error(`[ChatConnectionService] Failed pinning event ${id}`, err))
       )
     );
   }
@@ -698,9 +632,9 @@ export class ChatConnectionService {
     if (!digestId) return;
 
     if (options.pinUI !== undefined) {
-      this.cognitive.toggleDigestUiPin?.(digestId, options.pinUI);
+      this.cognitive.toggleDigestUiPin(digestId, options.pinUI);
     } else if (options.pinContext === true) {
-      this.cognitive.toggleDigestUiPin?.(digestId, true);
+      this.cognitive.toggleDigestUiPin(digestId, true);
     }
 
     if (options.pinContext === undefined) {
@@ -709,26 +643,19 @@ export class ChatConnectionService {
 
     const existing = this.cognitive.activeDigests()[digestId];
     if (existing) {
-      this.cognitive.upsertDigests?.([{ ...existing, isSticky: options.pinContext }]);
+      this.cognitive.upsertDigests([{ ...existing, isSticky: options.pinContext }]);
     }
 
-    if (!this.httpClient) return;
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
     try {
-      const raw = await firstValueFrom(
-        this.httpClient.patch<unknown>(
-          `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
-            chatId
-          )}/digests/${encodeURIComponent(digestId)}`,
-          RestFacade.buildPatchDigestBody({ isSticky: options.pinContext })
-        )
-      );
-      const updated = RestFacade.parseDigestMeta(raw);
+      const updated = await this.chatApi.patchDigest(spaceId, chatId, digestId, {
+        isSticky: options.pinContext,
+      });
       if (updated.id) {
-        this.cognitive.upsertDigests?.([updated]);
+        this.cognitive.upsertDigests([updated]);
       }
     } catch (error) {
       console.error(`[ChatConnectionService] Failed updating sticky digest ${digestId}`, error);
@@ -740,7 +667,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    this.transport.send(LlmFacade.createLoadSubGraph(spaceId, chatId, graphId));
+    this.socket.loadSubGraph(spaceId, chatId, graphId);
   }
 
   public submitContextApproval(
@@ -754,10 +681,10 @@ export class ChatConnectionService {
     const isWorkerStage = pendingPreview?.stage === ContextStage.WORKER;
 
     if (stagePlan !== undefined) {
-      this.cognitive.setFlowStagePlan?.(stagePlan);
+      this.cognitive.setFlowStagePlan(stagePlan);
     }
 
-    const activeStagePlan = this.cognitive.activeFlowStagePlan?.() ?? null;
+    const activeStagePlan = this.cognitive.activeFlowStagePlan();
     let effectiveBranchInstructions: Record<string, string> = {};
 
     if (branchInstructions && Object.keys(branchInstructions).length > 0) {
@@ -776,7 +703,7 @@ export class ChatConnectionService {
 
     if (!approved) {
       this.markTurnIdle();
-      this.cognitive.activeFlowStagePlan?.set(null);
+      this.cognitive.activeFlowStagePlan.set(null);
       this.flow.appendSystemLog('INFO', 'Context review cancelled by user.');
     } else {
       this.isTurnRunning.set(true);
@@ -785,9 +712,7 @@ export class ChatConnectionService {
       );
     }
 
-    this.transport.send(
-      LlmFacade.createApproveContext(approved, paths, indices, effectiveBranchInstructions)
-    );
+    this.socket.approveContext(approved, paths, indices, effectiveBranchInstructions);
   }
 
   public selectStrategy(decision: {
@@ -798,7 +723,7 @@ export class ChatConnectionService {
     this.flow.resetTurn();
     this.cognitive.pendingStrategy.set(false);
     this.cognitive.pendingStrategyCanChallenge.set(false);
-    this.cognitive.pendingEpicFinalResolution?.set(null);
+    this.cognitive.pendingEpicFinalResolution.set(null);
     if (
       decision.strategy === DelegationStrategy.SKIP ||
       decision.strategy === DelegationStrategy.MANUAL
@@ -809,14 +734,12 @@ export class ChatConnectionService {
       this.turnActivityMessage.set('Synthesizing & verifying candidates...');
     }
     if (decision.strategy !== DelegationStrategy.CHALLENGE) {
-      this.cognitive.activeFlowStagePlan?.set(null);
+      this.cognitive.activeFlowStagePlan.set(null);
     }
-    this.transport.send(
-      LlmFacade.createSelectStrategy(
-        decision.strategy,
-        decision.autoAccept,
-        decision.challengeRetention || ''
-      )
+    this.socket.selectStrategy(
+      decision.strategy,
+      decision.autoAccept,
+      decision.challengeRetention || ''
     );
   }
 
@@ -858,16 +781,14 @@ export class ChatConnectionService {
     this.flow.resetTurn();
     const activeReview = this.cognitive.pendingReview();
     this.cognitive.pendingReview.set(null);
-    this.cognitive.pendingEpicFinalResolution?.set(null);
+    this.cognitive.pendingEpicFinalResolution.set(null);
     this.markTurnIdle();
 
     const targetBranch = decision.accepted
       ? decision.selectedBranch || activeReview?.branch || ''
       : '';
 
-    this.transport.send(
-      LlmFacade.createReviewDecision(targetBranch, decision.accepted, decision.reason)
-    );
+    this.socket.submitReviewDecision(targetBranch, decision.accepted, decision.reason);
   }
 
   public submitScaffoldDecision(approved: boolean): void {
@@ -883,7 +804,7 @@ export class ChatConnectionService {
       'INFO',
       approved ? 'Environment scaffolding approved.' : 'Environment scaffolding denied.'
     );
-    this.transport.send(LlmFacade.createScaffoldDecision(approved));
+    this.socket.submitScaffoldDecision(approved);
   }
 
   public submitPhaseGateDecision(decision: {
@@ -898,9 +819,7 @@ export class ChatConnectionService {
       this.isTurnRunning.set(true);
       this.turnActivityMessage.set('Advancing to next phase...');
     }
-    this.transport.send(
-      LlmFacade.createPhaseGateDecision(decision.action, decision.guidance || '')
-    );
+    this.socket.submitPhaseGateDecision(decision.action, decision.guidance || '');
   }
 
   public submitPlanReviewDecision(decision: {
@@ -920,12 +839,10 @@ export class ChatConnectionService {
       'INFO',
       decision.approved ? 'Epic blueprint approved.' : 'Epic blueprint cancelled.'
     );
-    this.transport.send(
-      LlmFacade.createPlanReviewDecision(
-        decision.approved,
-        decision.tunedPlan ?? fallbackPlan,
-        decision.reason || ''
-      )
+    this.socket.submitPlanReviewDecision(
+      decision.approved,
+      decision.tunedPlan ?? fallbackPlan,
+      decision.reason || ''
     );
   }
 
@@ -933,8 +850,8 @@ export class ChatConnectionService {
     action: ModelFallbackAction;
     scope?: ModelFallbackScope | '';
   }): void {
-    const pending = this.cognitive.pendingModelFallback?.() ?? null;
-    this.cognitive.pendingModelFallback?.set(null);
+    const pending = this.cognitive.pendingModelFallback();
+    this.cognitive.pendingModelFallback.set(null);
 
     if (decision.action === 'cancel') {
       this.markTurnIdle();
@@ -947,12 +864,10 @@ export class ChatConnectionService {
       this.turnActivityMessage.set(`Thinking (${chosenModel})...`);
     }
 
-    this.transport.send(
-      LlmFacade.createModelFallbackDecision(decision.action, decision.scope || '')
-    );
+    this.socket.submitModelFallbackDecision(decision.action, decision.scope || '');
 
     if (decision.scope && decision.scope !== 'ask') {
-      void this.workspace.loadSpaceSettings?.();
+      void this.workspace.loadSpaceSettings();
     }
   }
 
@@ -961,7 +876,7 @@ export class ChatConnectionService {
     if (!current || current.paused === paused) {
       return;
     }
-    this.transport.send(LlmFacade.createPausePhaseGate(paused));
+    this.socket.pausePhaseGate(paused);
   }
 
   public pausePhaseGateOnActivity(): void {
@@ -978,7 +893,7 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     this.pendingPaginationChatKey = null;
-    this.transport.send(LlmFacade.createForkChat(spaceId, chatId, targetEventId));
+    this.socket.forkChat(spaceId, chatId, targetEventId);
   }
 
   public inlineEdit(targetEventId: string, newText: string): void {
@@ -986,7 +901,7 @@ export class ChatConnectionService {
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
-    this.transport.send(LlmFacade.createInlineEdit(spaceId, chatId, targetEventId, newText));
+    this.socket.inlineEdit(spaceId, chatId, targetEventId, newText);
   }
 
   public switchBranch(targetBranch: string): void {
@@ -996,11 +911,11 @@ export class ChatConnectionService {
 
     this.pendingPaginationChatKey = null;
     this.markTurnIdle();
-    this.aside?.clearSession();
+    this.aside.clearSession();
     this.graphStore.clear();
     this.timeline.isLoadingHistory.set(true);
 
-    this.transport.send(LlmFacade.createSwitchBranch(spaceId, chatId, targetBranch));
+    this.socket.switchBranch(spaceId, chatId, targetBranch);
   }
 
   private findActiveRunningFlow(prefix?: 'epic-' | 'flow-'): FlowExecutionChatItem | null {
@@ -1052,15 +967,15 @@ export class ChatConnectionService {
     if (!active) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
-      this.cognitive.pendingEpicFinalResolution?.set(null);
+      this.cognitive.pendingEpicFinalResolution.set(null);
       return;
     }
 
-    const stagePlan = this.cognitive.activeFlowStagePlan?.() ?? null;
+    const stagePlan = this.cognitive.activeFlowStagePlan();
     if (stagePlan) {
-      const alreadyChallenged = this.cognitive.activeTurnAutoChallenged?.() ?? false;
+      const alreadyChallenged = this.cognitive.activeTurnAutoChallenged();
       if (stagePlan.challengePreset === 'auto' && canChallenge && !alreadyChallenged) {
-        this.cognitive.activeTurnAutoChallenged?.set(true);
+        this.cognitive.activeTurnAutoChallenged.set(true);
         this.selectStrategy({
           strategy: DelegationStrategy.CHALLENGE,
           autoAccept: false,
@@ -1086,7 +1001,7 @@ export class ChatConnectionService {
     }
 
     const runningEpic = this.findActiveRunningFlow('epic-');
-    if (runningEpic && this.cognitive.pendingEpicFinalResolution) {
+    if (runningEpic) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
       this.cognitive.pendingEpicFinalResolution.set(
@@ -1128,7 +1043,7 @@ export class ChatConnectionService {
           this.queuedAsidePrompts = [];
           break;
         }
-        this.aside?.onAsideStarted(event.asideBranch, event.forkPoint);
+        this.aside.onAsideStarted(event.asideBranch, event.forkPoint);
         this.loadSubGraph(event.asideBranch);
         if (this.queuedAsidePrompts.length > 0) {
           const pending = [...this.queuedAsidePrompts];
@@ -1145,9 +1060,9 @@ export class ChatConnectionService {
           break;
         }
         if (event.digests.length > 0) {
-          this.cognitive.upsertDigests?.(event.digests);
+          this.cognitive.upsertDigests(event.digests);
         }
-        this.aside?.completeRejoin({
+        this.aside.completeRejoin({
           asideBranch: event.asideBranch,
           mode: event.mode,
           joinNodeId: event.joinNodeId,
@@ -1190,10 +1105,10 @@ export class ChatConnectionService {
               event.coordinate.projectionId
             );
             if (!isPaginatedAppend) {
-              const digestLimit = this.uiSettings.digestLimit?.() ?? 10;
+              const digestLimit = this.uiSettings.digestLimit();
               this.cognitive.activeFocus.set(event.focus);
               this.cognitive.activeDigests.set(event.digests);
-              this.cognitive.hasMoreDigests?.set(
+              this.cognitive.hasMoreDigests.set(
                 Object.keys(event.digests).length >= digestLimit
               );
               void this.workspace.loadShortcuts({
@@ -1234,15 +1149,15 @@ export class ChatConnectionService {
         if (
           event.event.type === 'flow_execution' &&
           (event.event.status === 'COMPLETED' || event.event.status === 'FAILED') &&
-          this.cognitive.pendingEpicFinalResolution?.()?.epicFlowId === event.event.flowId
+          this.cognitive.pendingEpicFinalResolution()?.epicFlowId === event.event.flowId
         ) {
-          this.cognitive.pendingEpicFinalResolution?.set(null);
+          this.cognitive.pendingEpicFinalResolution.set(null);
         }
 
         if (
           isAsideEvent &&
           this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId) &&
-          this.aside?.activeAsideBranch() === event.coordinate.projectionId
+          this.aside.activeAsideBranch() === event.coordinate.projectionId
         ) {
           if (event.event.type === 'model' && event.event.content.length > 0) {
             this.aside.isAsideTurnRunning.set(false);
@@ -1315,11 +1230,11 @@ export class ChatConnectionService {
           );
           this.baselineWorkerInstructions = { ...extractedInstructions };
 
-          if (!this.cognitive.autoApproveContext() && this.cognitive.setFlowStagePlan) {
-            const supportsChallenge = this.workspace.supportsChallenge?.() ?? false;
+          if (!this.cognitive.autoApproveContext()) {
+            const supportsChallenge = this.workspace.supportsChallenge();
             const defaultRetention =
-              this.workspace.spaceSettings?.()?.challengeRetention ||
-              this.workspace.defaultChallengeRetention?.() ||
+              this.workspace.spaceSettings().challengeRetention ||
+              this.workspace.defaultChallengeRetention() ||
               '';
             this.cognitive.setFlowStagePlan(
               createDefaultFlowStagePlanConfig({
@@ -1389,7 +1304,7 @@ export class ChatConnectionService {
         }
 
         if (isAsideStream) {
-          this.aside?.asideActivityMessage.set('');
+          this.aside.asideActivityMessage.set('');
         } else {
           this.turnActivityMessage.set('');
         }
@@ -1399,11 +1314,11 @@ export class ChatConnectionService {
       case 'telemetry_event': {
         if (event.channel === 'aside') {
           if (event.eventType === 'turn_cancelled') {
-            this.aside?.markAsideIdle();
+            this.aside.markAsideIdle();
           } else if (event.eventType === 'error') {
-            this.aside?.markAsideIdle();
-            this.aside?.asideError.set(event.message || 'Aside error');
-          } else if (this.aside?.isAsideTurnRunning() && event.message) {
+            this.aside.markAsideIdle();
+            this.aside.asideError.set(event.message || 'Aside error');
+          } else if (this.aside.isAsideTurnRunning() && event.message) {
             this.aside.asideActivityMessage.set(event.message);
           }
           break;
@@ -1461,7 +1376,7 @@ export class ChatConnectionService {
         break;
 
       case 'request_model_fallback':
-        this.cognitive.pendingModelFallback?.set(event.request);
+        this.cognitive.pendingModelFallback.set(event.request);
         break;
     }
   }

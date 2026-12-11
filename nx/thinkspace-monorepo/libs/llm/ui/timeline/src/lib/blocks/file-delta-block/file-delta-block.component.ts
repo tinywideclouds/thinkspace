@@ -8,8 +8,9 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { TimelineFacade } from '../../timeline.facade';
 import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.component';
+
+export type TimelineFileContentLoader = (path: string, ref: string) => Promise<string>;
 
 @Component({
   selector: 'llm-file-delta-block',
@@ -24,9 +25,10 @@ export class FileDeltaBlockComponent {
   public previewSnippet = input.required<string>();
   public fileRef = input.required<string>();
   public highlightLines = input<number[]>([]);
+  public isDebugMode = input<boolean>(false);
+  public loadFileContent = input<TimelineFileContentLoader | null>(null);
 
   public containerRef = viewChild.required<ElementRef<HTMLElement>>('blockContainer');
-  public facade = inject(TimelineFacade);
   private viewport = inject(ScrollViewportComponent, { optional: true });
 
   public isExpanded = signal<boolean>(false);
@@ -47,10 +49,11 @@ export class FileDeltaBlockComponent {
 
     this.isExpanded.set(willExpand);
 
-    if (willExpand && !this.fullContent()) {
+    const loader = this.loadFileContent();
+    if (willExpand && !this.fullContent() && loader) {
       this.isLoading.set(true);
       try {
-        const content = await this.facade.getFileContent(this.path(), this.fileRef());
+        const content = await loader(this.path(), this.fileRef());
         this.fullContent.set(content);
       } catch (error) {
         console.error('[FileDeltaBlockComponent] Failed to fetch full file content:', error);

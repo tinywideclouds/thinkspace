@@ -1,4 +1,4 @@
-import { ComposerCommand, ThinkStateShortcut } from '@org/llm-core-facade';
+import { ComposerCommand, ThinkStateShortcut } from '@org/llm-domain-thinkspace';
 
 export interface SlashFilterContext {
   token: string;

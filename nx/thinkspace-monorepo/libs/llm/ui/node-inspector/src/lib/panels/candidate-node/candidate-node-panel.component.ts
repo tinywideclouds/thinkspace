@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import {
+  CandidateResolutionChatItem,
   TraceStep,
   hasStructuredTrace,
   parseVerificationTrace,
 } from '@org/llm-core-facade';
-import { CandidateResolutionChatItem } from '@org/llm-state-chat';
 import { DiagnosticNodePanel } from '../../node-inspector.models';
 
 @Component({

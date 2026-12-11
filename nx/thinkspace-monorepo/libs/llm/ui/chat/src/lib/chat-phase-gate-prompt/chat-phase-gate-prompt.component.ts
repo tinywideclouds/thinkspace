@@ -7,7 +7,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { PhaseGateAction, PhaseGateState } from '@org/llm-core-facade';
+import { PhaseGateAction, PhaseGateState } from '@org/llm-domain-chat';
 
 export interface PhaseGateDecisionEvent {
   action: PhaseGateAction;

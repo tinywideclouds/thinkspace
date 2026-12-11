@@ -9,15 +9,16 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { ContextStage } from '@org/llm-core-facade';
+import { ContextStage } from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   CognitiveStore,
   FlowStore,
-  ThinkspaceStateService,
+  TimelineFacade,
 } from '@org/llm-state-chat';
-import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
+import { LinearFeedComponent } from '../linear-feed/linear-feed.component';
 import { ChatComposerComponent } from '../chat-composer/chat-composer.component';
 import { ChatSidePanelComponent } from '../chat-side-panel/chat-side-panel.component';
 import { ChatModalsComponent } from '../chat-modals/chat-modals.component';

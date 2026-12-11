@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { TimelineGapItem } from '@org/llm-state-chat';
+import { TimelineGapItem } from '@org/llm-domain-chat';
 
 @Component({
   selector: 'llm-timeline-gap-block',

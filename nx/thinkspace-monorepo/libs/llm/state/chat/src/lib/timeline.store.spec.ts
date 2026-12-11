@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { TimelineStore } from './timeline.store';
-import { GraphStore } from './graph.store';
-import { ThinkspaceStateService } from './thinkspace-state.service';
-import { UiSettingsService } from './ui-settings.service';
-import { ChatItem } from './chat.models';
 import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect } from 'vitest';
+import { ChatItem } from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { TimelineStore } from './timeline.store';
+import { GraphStore } from './graph.store';
+import { UiSettingsService } from './ui-settings.service';
 
 describe('TimelineStore', () => {
   let store: TimelineStore;

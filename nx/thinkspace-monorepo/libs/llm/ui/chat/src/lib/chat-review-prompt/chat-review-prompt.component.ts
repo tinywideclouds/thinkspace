@@ -10,8 +10,8 @@ import {
 import {
   CandidateReviewOption,
   CandidateReviewRequest,
-  FileChangeSummary,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { FileChangeSummary } from '@org/llm-domain-workbench';
 
 export interface ReviewDecisionEvent {
   selectedBranch: string;

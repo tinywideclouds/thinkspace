@@ -4,23 +4,23 @@
     @case ('flow_execution') {
       @let item = asFlowExecution(chatItem());
       <div
-        [class.opacity-30]="facade.isItemDimmed(item)"
-        [class.h-2]="facade.isItemCollapsed(item)"
+        [class.opacity-30]="isDimmed()"
+        [class.h-2]="isCollapsed()"
         class="transition-all duration-300 overflow-hidden">
-        @if (!facade.isItemCollapsed(item)) {
+        @if (!isCollapsed()) {
           <llm-chat-flow-card
             [item]="item"
-            [liveFlow]="facade.flowStates().get(item.flowId)"
+            [liveFlow]="liveFlowForItem(item)"
             [pendingPlanReview]="pendingPlanReviewForItem(item)"
             [pendingWorkerReview]="pendingWorkerReviewForItem(item)"
             [pendingResolution]="pendingResolutionForItem(item)"
             [mergedFiles]="mergedFilesForItem(item)"
-            (inspect)="facade.inspectFlow($event)"
-            (viewGraph)="facade.viewGraph($event)"
-            (fileClicked)="onFlowFileClicked($event)"
-            (approvePlan)="onQuickApprovePlan()"
-            (approveWorkerReview)="onQuickApproveWorkerReview()"
-            (cancelFlow)="onCancelFlow($event)">
+            (inspect)="inspectFlowRequested.emit($event)"
+            (viewGraph)="viewGraphRequested.emit($event)"
+            (fileClicked)="flowFileClicked.emit($event)"
+            (approvePlan)="approvePlanRequested.emit()"
+            (approveWorkerReview)="approveWorkerReviewRequested.emit()"
+            (cancelFlow)="cancelFlowRequested.emit($event)">
           </llm-chat-flow-card>
         }
       </div>
@@ -34,21 +34,27 @@
         [tags]="item.tags || []"
         [attachments]="item.attachments || []"
         [metadata]="item.metadata || {}"
-        [isDimmed]="facade.isItemDimmed(item)"
-        [isCollapsed]="facade.isItemCollapsed(item)"
-        [activeTag]="facade.hoveredTag() || facade.selectedTag()"
-        (tagHover)="facade.setHoveredTag($event)"
-        (tagClick)="facade.toggleSelectedTag($event)">
+        [isDimmed]="isDimmed()"
+        [isCollapsed]="isCollapsed()"
+        [activeTag]="activeTag()"
+        [isFocusMode]="isFocusMode()"
+        [isDebugMode]="isDebugMode()"
+        [loadFileContent]="ctx().loadFileContent ?? null"
+        [getCachedRecipe]="ctx().getCachedRecipe ?? null"
+        [loadRecipe]="ctx().loadRecipe ?? null"
+        (tagHover)="tagHover.emit($event)"
+        (tagClick)="tagClick.emit($event)"
+        (openRecipeModalRequested)="openRecipeModalRequested.emit($event)">
       </llm-model-message-block>
     }
 
     @case ('system') {
       @let item = asEnrichedModel(chatItem());
       <div
-        [class.opacity-30]="facade.isItemDimmed(item)"
-        [class.h-2]="facade.isItemCollapsed(item)"
+        [class.opacity-30]="isDimmed()"
+        [class.h-2]="isCollapsed()"
         class="transition-all duration-300 overflow-hidden">
-        @if (!facade.isItemCollapsed(item)) {
+        @if (!isCollapsed()) {
           <llm-system-whisper-block
             [content]="item.content">
           </llm-system-whisper-block>
@@ -59,15 +65,17 @@
     @case ('file_delta') {
       @let item = asFileDelta(chatItem());
       <div
-        [class.opacity-30]="facade.isItemDimmed(item)"
-        [class.h-2]="facade.isItemCollapsed(item)"
+        [class.opacity-30]="isDimmed()"
+        [class.h-2]="isCollapsed()"
         class="transition-all duration-300 overflow-hidden">
-        @if (!facade.isItemCollapsed(item)) {
+        @if (!isCollapsed()) {
           <llm-file-delta-block
             [path]="item.path"
             [summary]="item.content"
             [previewSnippet]="item.previewSnippet"
-            [fileRef]="item.fileRef">
+            [fileRef]="item.fileRef"
+            [isDebugMode]="isDebugMode()"
+            [loadFileContent]="ctx().loadFileContent ?? null">
           </llm-file-delta-block>
         }
       </div>
@@ -76,16 +84,21 @@
     @case ('prompt') {
       @let item = asPrompt(chatItem());
       <div
-        [class]="facade.isItemCollapsed(item)
+        [class]="isCollapsed()
           ? 'relative transition-all duration-300 h-2 opacity-40 py-0 mb-2 bg-blue-100 border-transparent overflow-hidden'
-          : facade.isItemDimmed(item)
+          : isDimmed()
             ? 'relative transition-all duration-300 opacity-30 scale-[0.98]'
             : 'relative transition-all duration-300'">
-        @if (!facade.isItemCollapsed(item)) {
+        @if (!isCollapsed()) {
           <llm-user-message-block
             [id]="item.id"
             [content]="item.content"
-            [metadata]="item.metadata || {}">
+            [metadata]="item.metadata || {}"
+            [isEditMode]="isEditMode()"
+            [isUnanswered]="isPromptUnanswered(item.id)"
+            (retryRequested)="retryRequested.emit($event)"
+            (inlineEditSaved)="inlineEditSaved.emit($event)"
+            (forkRequested)="forkRequested.emit($event)">
           </llm-user-message-block>
           <ng-content></ng-content>
         }

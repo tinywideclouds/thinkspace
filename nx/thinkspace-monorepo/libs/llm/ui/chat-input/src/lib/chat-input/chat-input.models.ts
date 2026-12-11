@@ -1,11 +1,11 @@
 import {
-  ComposerCommand,
   ContextSource,
   EscalationFlow,
   SubmitPromptOptions,
   parseShortcutEscalationFlow,
   resolveTargetFlowName,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { ComposerCommand } from '@org/llm-domain-thinkspace';
 import { matchSubmittedSlashCommand } from '../slash-command-drawer/slash-command-drawer.models';
 
 export const ASIDE_COMMAND_ID = 'mode:aside';
@@ -55,10 +55,6 @@ export interface BuildChatInputSubmissionResult {
   matchedInlineTemplatePrompt?: string;
 }
 
-/**
- * Pure builder resolving a chat input submit attempt (handling staged commands, `/aside` lane routing,
- * inline `/slash` tokens, template instruction overrides, role toggles, and `!` attached context sources).
- */
 export function buildChatInputSubmission(
   params: BuildChatInputSubmissionParams
 ): BuildChatInputSubmissionResult {

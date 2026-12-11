@@ -1,0 +1,13 @@
+{
+  "name": "llm-data-access-thinkspace",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/llm/data-access/thinkspace/src",
+  "prefix": "lib",
+  "projectType": "library",
+  "tags": ["scope:llm", "type:data-access"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 <div #blockContainer class="relative my-2 border border-gray-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all duration-300">
-  @if (facade.isDebugMode()) {
+  @if (isDebugMode()) {
     <div class="absolute inset-0 pointer-events-none border-2 border-dashed border-yellow-500 bg-yellow-500/10 z-50 flex items-start justify-center">
       <span class="bg-yellow-500 text-black text-[10px] font-bold px-2 py-1 rounded-b">
         [!] SCROLL TARGET BOUNDS ({{ isExpanded() ? 'EXPANDED' : 'COLLAPSED' }})

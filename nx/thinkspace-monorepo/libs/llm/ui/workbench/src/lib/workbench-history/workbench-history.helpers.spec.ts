@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { ChatItem } from '@org/llm-state-chat';
 import {
   buildWorkbenchHistoryEntries,
   buildWorkbenchOpenEntries,
@@ -7,11 +6,11 @@ import {
   extractFlowIdFromCandidateId,
   formatCandidateTimestampLabel,
 } from './workbench-history.helpers';
+import { WorkbenchProposalMetadata } from './workbench-history.models';
 
 describe('workbench-history.helpers', () => {
   const flowUuid = '0193a2b4-1234-7000-8000-abcdef123456';
   const flowId = `flow-${flowUuid}`;
-  const ts = () => ({ toString: () => '2026-12-08T10:00:00Z' }) as unknown as Temporal.Instant;
 
   it('extracts flowId, branch label, and formatted timestamp or short SHA fallback', () => {
     const candId = `chat-1-${flowId}-agent-1`;
@@ -26,21 +25,13 @@ describe('workbench-history.helpers', () => {
     const loserCand = `chat-1-${flowId}-agent-1`;
     const rejectedOnlyCand = 'chat-1-standalone-rejected';
 
-    const graphNodes = new Map<string, ChatItem>([
+    const proposalMetadata = new Map<string, WorkbenchProposalMetadata>([
       [
-        'flow-node-1',
+        flowId,
         {
-          id: 'flow-node-1',
-          type: 'flow_execution',
-          timestamp: ts(),
-          tombstoned: false,
+          title: 'Compile Hurrian Hymn No. 6 Edition',
+          explanation: 'Synthesized 2 candidate drafts.',
           flowId,
-          taskId: 'chat-1',
-          task: 'Compile Hurrian Hymn No. 6 Edition',
-          status: 'COMPLETED',
-          error: '',
-          content: 'Synthesized 2 candidate drafts.',
-          agents: [],
         },
       ],
     ]);
@@ -74,7 +65,7 @@ describe('workbench-history.helpers', () => {
 
     const acceptedOnly = buildWorkbenchHistoryEntries({
       proposals,
-      graphNodes,
+      proposalMetadata,
       includeRejected: false,
     });
     expect(acceptedOnly).toHaveLength(1);
@@ -83,7 +74,7 @@ describe('workbench-history.helpers', () => {
 
     const withRejected = buildWorkbenchHistoryEntries({
       proposals,
-      graphNodes,
+      proposalMetadata,
       includeRejected: true,
     });
     expect(withRejected).toHaveLength(2);
@@ -93,25 +84,11 @@ describe('workbench-history.helpers', () => {
     expect(withRejected[1].status).toBe('rejected');
   });
 
-  it('marks active candidates as Awaiting Review when matching pendingReview and Orphaned otherwise', () => {
+  it('marks active candidates as Awaiting Review when matching reviewableCandidateIds and Orphaned otherwise', () => {
     const entries = buildWorkbenchOpenEntries({
       activeCandidates: ['candidate/cand-live', 'cand-orphan'],
-      graphNodes: null,
-      pendingReview: {
-        branch: 'candidate/cand-live',
-        prompt: 'Review',
-        candidates: [
-          {
-            candidateId: 'cand-live',
-            branchRef: 'candidate/cand-live',
-            agentId: 'agent-1',
-            passed: true,
-            isSynthesis: false,
-            verificationTrace: '',
-            files: [],
-          },
-        ],
-      },
+      proposalMetadata: null,
+      reviewableCandidateIds: ['candidate/cand-live'],
     });
 
     expect(entries).toHaveLength(2);

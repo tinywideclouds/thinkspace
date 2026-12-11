@@ -2,19 +2,17 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import {
-  ChatConnectionService,
-  DEFAULT_SPACE_SETTINGS,
-  ThinkspaceStateService,
-  WorkbenchService,
-} from '@org/llm-state-chat';
+import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
+import { ChatConnectionService, TimelineFacade } from '@org/llm-state-chat';
 import { LeftDrawerComponent } from '@org/core-ui';
 import { ChatListPanelComponent } from '@org/llm-ui-chat';
 import {
   SpaceSettingsModalComponent,
   ThinkspaceHeaderComponent,
 } from '@org/llm-ui-thinkspace';
-import { DigestTocDrawerComponent, TimelineFacade } from '@org/llm-ui-timeline';
+import { DigestTocDrawerComponent } from '@org/llm-ui-timeline';
 import { ThinkspaceShellComponent } from './thinkspace-shell.component';
 
 @Component({
@@ -37,6 +35,9 @@ class MockChatContainerComponent {
 class MockWorkbenchViewerComponent {
   initialFilePath = input<string | null>(null);
   initialRef = input<string | null>(null);
+  proposalMetadata = input<unknown>(null);
+  reviewableCandidateIds = input<ReadonlyArray<string>>([]);
+  reviewDecisionRequested = output<unknown>();
   backToChatRequested = output<void>();
 }
 
@@ -90,6 +91,7 @@ describe('ThinkspaceShellComponent', () => {
             loadPreviousDigests: vi.fn(),
             jumpToDigest: vi.fn().mockResolvedValue(true),
             setDigestPin: vi.fn().mockResolvedValue(undefined),
+            submitReview: vi.fn(),
           },
         },
         {
@@ -170,7 +172,6 @@ describe('ThinkspaceShellComponent', () => {
     expect(clearSessionSpy).not.toHaveBeenCalled();
     expect(component.isSpacePickerOpen()).toBe(false);
 
-    // Switching back to an empty space (activeChatId === null) explicitly clears session
     loadChatsSpy.mockImplementationOnce(async (spaceId: string) => {
       activeSpaceIdSig.set(spaceId);
       activeChatIdSig.set(null);

@@ -27,7 +27,19 @@ export default [
             },
             {
               sourceTag: 'scope:llm',
-              onlyDependOnLibsWithTags: ['scope:llm', 'scope:core', 'scope:shared'],
+              onlyDependOnLibsWithTags: [
+                'scope:llm',
+                'scope:core',
+                'scope:shared',
+              ],
+            },
+            {
+              sourceTag: 'scope:llm-plugin',
+              onlyDependOnLibsWithTags: [
+                'scope:llm-plugin',
+                'scope:core',
+                'scope:shared',
+              ],
             },
             {
               sourceTag: 'scope:contexter',
@@ -42,7 +54,7 @@ export default [
               onlyDependOnLibsWithTags: ['scope:api', 'scope:shared'],
             },
 
-            // --- Architectural Layer Hierarchy ---
+            // --- Strict Hexagonal Layer Hierarchy ---
             {
               sourceTag: 'type:protos',
               onlyDependOnLibsWithTags: ['type:protos'],
@@ -52,8 +64,22 @@ export default [
               onlyDependOnLibsWithTags: ['type:util'],
             },
             {
-              sourceTag: 'type:data-access',
-              onlyDependOnLibsWithTags: ['type:data-access', 'type:util'],
+              sourceTag: 'type:domain',
+              onlyDependOnLibsWithTags: [
+                'type:domain',
+                'type:util',
+                'scope:shared',
+              ],
+              notDependOnLibsWithTags: [
+                'type:protos',
+                'type:facade',
+                'type:transport',
+                'type:data-access',
+                'type:state',
+                'type:ui',
+                'type:feature',
+                'type:app',
+              ],
             },
             {
               sourceTag: 'type:transport',
@@ -61,73 +87,101 @@ export default [
             },
             {
               sourceTag: 'type:facade',
-              onlyDependOnLibsWithTags: ['type:protos', 'type:facade', 'type:util', 'scope:shared'],
+              onlyDependOnLibsWithTags: [
+                'type:protos',
+                'type:domain',
+                'type:facade',
+                'type:util',
+                'scope:shared',
+              ],
+              notDependOnLibsWithTags: [
+                'type:data-access',
+                'type:state',
+                'type:ui',
+                'type:feature',
+                'type:transport',
+                'type:app',
+              ],
+            },
+            {
+              sourceTag: 'type:data-access',
+              onlyDependOnLibsWithTags: [
+                'type:data-access',
+                'type:domain',
+                'type:facade',
+                'type:transport',
+                'type:util',
+              ],
+              notDependOnLibsWithTags: [
+                'type:protos',
+                'type:state',
+                'type:ui',
+                'type:feature',
+                'type:app',
+              ],
             },
             {
               sourceTag: 'type:state',
               onlyDependOnLibsWithTags: [
                 'type:state',
+                'type:domain',
+                'type:data-access',
+                'type:util',
+              ],
+              notDependOnLibsWithTags: [
+                'type:protos',
                 'type:facade',
                 'type:transport',
-                'type:util',
-                'type:data-access',
+                'type:ui',
+                'type:feature',
+                'type:app',
               ],
-              notDependOnLibsWithTags: ['type:protos', 'type:ui', 'type:smart-ui', 'type:feature'],
             },
             {
               sourceTag: 'type:ui',
               onlyDependOnLibsWithTags: [
                 'type:ui',
+                'type:domain',
+                'type:util',
+              ],
+              notDependOnLibsWithTags: [
+                'type:protos',
                 'type:facade',
+                'type:transport',
+                'type:data-access',
+                'type:state',
+                'type:feature',
+                'type:app',
+              ],
+            },
+            {
+              sourceTag: 'type:feature',
+              onlyDependOnLibsWithTags: [
+                'type:feature',
+                'type:ui',
+                'type:domain',
                 'type:state',
                 'type:util',
                 'type:data-access',
               ],
               notDependOnLibsWithTags: [
                 'type:protos',
+                'type:facade',
                 'type:transport',
-                'type:smart-ui',
-                'type:feature',
                 'type:app',
               ],
-            },
-            {
-              sourceTag: 'type:smart-ui',
-              onlyDependOnLibsWithTags: [
-                'type:smart-ui',
-                'type:ui',
-                'type:state',
-                'type:facade',
-                'type:util',
-                'type:data-access',
-              ],
-              notDependOnLibsWithTags: ['type:protos', 'type:transport', 'type:feature', 'type:app'],
-            },
-            {
-              sourceTag: 'type:feature',
-              onlyDependOnLibsWithTags: [
-                'type:feature',
-                'type:smart-ui',
-                'type:ui',
-                'type:state',
-                'type:facade',
-                'type:util',
-                'type:data-access',
-              ],
-              notDependOnLibsWithTags: ['type:protos', 'type:transport', 'type:app'],
             },
             {
               sourceTag: 'type:app',
               onlyDependOnLibsWithTags: [
                 'type:feature',
-                'type:smart-ui',
                 'type:ui',
+                'type:domain',
+                'type:data-access',
                 'type:state',
-                'type:facade',
                 'type:transport',
                 'type:protos',
                 'type:util',
-                'type:data-access',
               ],
             },
             {

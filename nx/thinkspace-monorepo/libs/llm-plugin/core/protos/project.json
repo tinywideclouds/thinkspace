@@ -1,0 +1,19 @@
+{
+  "name": "llm-plugin-core-protos",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/llm-plugin/core/protos/src",
+  "prefix": "lib",
+  "projectType": "library",
+  "tags": ["scope:llm-plugin", "type:protos"],
+  "targets": {
+    "generate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx buf generate ../../go/proto --template libs/llm-plugin/core/protos/buf.gen.yaml"
+      }
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

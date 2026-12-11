@@ -1,7 +1,11 @@
 # llm-feature-workbench
 
-This library was generated with [Nx](https://nx.dev).
+Smart feature container (`WorkbenchViewerComponent`) for browsing repository trees, inspecting historical proposal batches, and reviewing active candidate branches.
 
-## Running unit tests
+## Responsibilities
+* Orchestrate `@org/llm-state-workbench` and `@org/llm-state-thinkspace` to load status, trees, file previews, and parent-baseline diffs.
+* Guard concurrent refreshes and file switches against stale responses using request nonces.
+* Emit review decisions upward to the shell without coupling directly to `@org/llm-state-chat`.
 
-Run `nx test llm-feature-workbench` to execute the unit tests.
+## Rules
+* **MUST NOT** import `@org/llm-state-chat`, `@org/llm-facade-*`, `@org/llm-core-transport`, or `@org/llm-core-protos`.

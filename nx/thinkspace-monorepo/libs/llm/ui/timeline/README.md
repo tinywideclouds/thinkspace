@@ -1,7 +1,12 @@
 # llm-ui-timeline
 
-This library was generated with [Nx](https://nx.dev).
+Pure presentational UI components for chat timelines, scroll physics, turn grouping, TOC drawers, and message/delta/aside blocks.
 
-## Running unit tests
+## Components
+* **Viewport & Layout:** `ScrollViewportComponent`, `TurnGroupComponent`, `DigestTocDrawerComponent`, `ActionBarComponent`, `TimelineSettingsMenuComponent`, `TagRibbonComponent`, `InlineEditComposerComponent`.
+* **Timeline Blocks:** `BlockRouterComponent`, `UserMessageBlockComponent`, `ModelMessageBlockComponent`, `FileDeltaBlockComponent`, `SystemWhisperBlockComponent`, `TimelineGapBlockComponent`, `AsideTrackBlockComponent`, `SkeletonBlockComponent`.
 
-Run `nx test llm-ui-timeline` to execute the unit tests.
+## Rules
+* **MUST** remain 100% presentational (`input()` / `output()` only).
+* **MUST NOT** inject or import `@org/llm-state-*`, `@org/llm-data-access-*`, `@org/llm-facade-*`, or `@org/llm-core-protos`.
+* **MUST** import domain contracts exclusively from `@org/llm-domain-*`.

@@ -17,11 +17,12 @@ import {
 } from 'rxjs/operators';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { WikipediaClientService, WikiSuggestion } from '@org/core-wiki-client';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   AsideStore,
   ChatConnectionService,
   CognitiveStore,
-  ThinkspaceStateService,
+  TimelineFacade,
 } from '@org/llm-state-chat';
 import {
   ChatInputComponent,
@@ -29,7 +30,6 @@ import {
   BangAutocompleteItem,
   BangQueryEvent,
 } from '@org/llm-ui-chat-input';
-import { TimelineFacade } from '@org/llm-ui-timeline';
 
 function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocompleteItem {
   return {

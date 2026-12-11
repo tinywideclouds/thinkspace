@@ -1,5 +1,5 @@
 import { FileChangeRecord } from '@org/core-file-utils';
-import { WorkbenchEntry } from '@org/llm-core-facade';
+import { WorkbenchEntry } from '@org/llm-domain-workbench';
 
 export interface WorkbenchTreeRow {
   path: string;

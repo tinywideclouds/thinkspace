@@ -1,15 +1,10 @@
-import { CandidateReviewRequest, WorkbenchProposal } from '@org/llm-core-facade';
-import {
-  CandidateResolutionChatItem,
-  ChatItem,
-  FlowExecutionChatItem,
-  normalizeCandidateId,
-} from '@org/llm-state-chat';
+import { WorkbenchProposal, normalizeCandidateId } from '@org/llm-domain-workbench';
 import {
   WorkbenchBatchStatus,
   WorkbenchHistoryAlternative,
   WorkbenchHistoryEntry,
   WorkbenchOpenEntry,
+  WorkbenchProposalMetadata,
 } from './workbench-history.models';
 
 const FLOW_UUID_REGEX = /flow-([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12})/i;
@@ -56,86 +51,23 @@ export function extractBranchLabelFromCandidateId(candidateId: string): string {
   return norm.length > 24 ? `…${norm.slice(-20)}` : norm;
 }
 
-interface GraphEnrichment {
-  title?: string;
-  explanation?: string;
-  flowId?: string;
-}
-
-interface IndexedGraphNodes {
-  flowByFlowId: Map<string, FlowExecutionChatItem>;
-  flowByCandidateId: Map<string, FlowExecutionChatItem>;
-  resolutionByCandidateId: Map<string, CandidateResolutionChatItem>;
-}
-
-function indexGraphNodesForEnrichment(
-  nodes: ReadonlyMap<string, ChatItem> | null
-): IndexedGraphNodes | null {
-  if (!nodes || nodes.size === 0) {
-    return null;
-  }
-
-  const flowByFlowId = new Map<string, FlowExecutionChatItem>();
-  const flowByCandidateId = new Map<string, FlowExecutionChatItem>();
-  const resolutionByCandidateId = new Map<string, CandidateResolutionChatItem>();
-
-  for (const item of nodes.values()) {
-    if (item.type === 'flow_execution') {
-      if (item.flowId) {
-        flowByFlowId.set(item.flowId, item);
-      }
-      for (const ag of item.agents) {
-        if (ag.candidateId) {
-          const normCand = normalizeCandidateId(ag.candidateId);
-          if (normCand) {
-            flowByCandidateId.set(normCand, item);
-          }
-        }
-      }
-    } else if (item.type === 'candidate_resolution' && item.candidateId) {
-      const normCand = normalizeCandidateId(item.candidateId);
-      if (normCand) {
-        const existing = resolutionByCandidateId.get(normCand);
-        if (!existing || item.resolutionStatus !== 'pending') {
-          resolutionByCandidateId.set(normCand, item);
-        }
-      }
-    }
-  }
-
-  return { flowByFlowId, flowByCandidateId, resolutionByCandidateId };
-}
-
-function resolveGraphEnrichmentFromIndex(
+function resolveMetadata(
   candidateId: string,
-  indexed: IndexedGraphNodes | null
-): GraphEnrichment {
+  metadataByKey?: ReadonlyMap<string, WorkbenchProposalMetadata> | null
+): WorkbenchProposalMetadata {
   const normId = normalizeCandidateId(candidateId);
   const inferredFlowId = extractFlowIdFromCandidateId(normId);
-  if (!indexed) {
+  if (!metadataByKey || metadataByKey.size === 0) {
     return { flowId: inferredFlowId };
   }
 
-  const matchedFlow =
-    indexed.flowByCandidateId.get(normId) ??
-    (inferredFlowId ? indexed.flowByFlowId.get(inferredFlowId) : undefined) ??
-    null;
-  const matchedResolution = indexed.resolutionByCandidateId.get(normId) ?? null;
-
-  const title = matchedFlow?.task?.trim() || undefined;
-  const explanation =
-    (matchedResolution?.reason?.trim() &&
-    matchedResolution.reason.trim() !== 'Accepted via roster review'
-      ? matchedResolution.reason.trim()
-      : undefined) ||
-    (matchedFlow?.content?.trim() && matchedFlow.content.trim() !== 'Flow completed.'
-      ? matchedFlow.content.trim()
-      : undefined);
+  const byCand = metadataByKey.get(normId);
+  const byFlow = inferredFlowId ? metadataByKey.get(inferredFlowId) : undefined;
 
   return {
-    title,
-    explanation,
-    flowId: matchedFlow?.flowId || inferredFlowId,
+    title: byCand?.title || byFlow?.title,
+    explanation: byCand?.explanation || byFlow?.explanation,
+    flowId: byCand?.flowId || byFlow?.flowId || inferredFlowId,
   };
 }
 
@@ -172,11 +104,10 @@ function toAlternative(item: NormalizedProposalItem): WorkbenchHistoryAlternativ
 
 export function buildWorkbenchHistoryEntries(params: {
   proposals: ReadonlyArray<WorkbenchProposal>;
-  graphNodes: ReadonlyMap<string, ChatItem> | null;
+  proposalMetadata?: ReadonlyMap<string, WorkbenchProposalMetadata> | null;
   includeRejected: boolean;
 }): WorkbenchHistoryEntry[] {
-  const { proposals, graphNodes, includeRejected } = params;
-  const indexed = indexGraphNodesForEnrichment(graphNodes);
+  const { proposals, proposalMetadata, includeRejected } = params;
 
   const groupedOrder: string[] = [];
   const groups = new Map<string, NormalizedProposalItem[]>();
@@ -219,7 +150,7 @@ export function buildWorkbenchHistoryEntries(params: {
     const acceptedItem = items.find((i) => i.status === 'accepted');
 
     if (acceptedItem) {
-      const enrichment = resolveGraphEnrichmentFromIndex(acceptedItem.candidateId, indexed);
+      const enrichment = resolveMetadata(acceptedItem.candidateId, proposalMetadata);
       const alternatives = includeRejected
         ? items.filter((i) => i.candidateId !== acceptedItem.candidateId).map(toAlternative)
         : [];
@@ -246,7 +177,7 @@ export function buildWorkbenchHistoryEntries(params: {
     }
 
     const primary = items[0];
-    const enrichment = resolveGraphEnrichmentFromIndex(primary.candidateId, indexed);
+    const enrichment = resolveMetadata(primary.candidateId, proposalMetadata);
     const alternatives = items.slice(1).map(toAlternative);
 
     entries.push({
@@ -267,15 +198,12 @@ export function buildWorkbenchHistoryEntries(params: {
 
 export function buildWorkbenchOpenEntries(params: {
   activeCandidates: ReadonlyArray<string>;
-  graphNodes: ReadonlyMap<string, ChatItem> | null;
-  pendingReview: CandidateReviewRequest | null;
+  proposalMetadata?: ReadonlyMap<string, WorkbenchProposalMetadata> | null;
+  reviewableCandidateIds?: ReadonlyArray<string>;
 }): WorkbenchOpenEntry[] {
-  const { activeCandidates, graphNodes, pendingReview } = params;
-  const indexed = indexGraphNodesForEnrichment(graphNodes);
+  const { activeCandidates, proposalMetadata, reviewableCandidateIds } = params;
   const reviewCandSet = new Set(
-    (pendingReview?.candidates ?? []).map((c) =>
-      normalizeCandidateId(c.candidateId || c.branchRef)
-    )
+    (reviewableCandidateIds ?? []).map((id) => normalizeCandidateId(id)).filter(Boolean)
   );
 
   const entries: WorkbenchOpenEntry[] = [];
@@ -288,7 +216,7 @@ export function buildWorkbenchOpenEntries(params: {
     }
     seen.add(candId);
 
-    const enrichment = resolveGraphEnrichmentFromIndex(candId, indexed);
+    const enrichment = resolveMetadata(candId, proposalMetadata);
     const hasActiveReviewGate = reviewCandSet.has(candId);
 
     entries.push({

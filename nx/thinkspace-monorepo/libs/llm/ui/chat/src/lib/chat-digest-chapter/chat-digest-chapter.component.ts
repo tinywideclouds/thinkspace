@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { DigestMeta } from '@org/llm-core-facade';
+import { DigestMeta } from '@org/llm-domain-chat';
 
 @Component({
   selector: 'llm-chat-digest-chapter',

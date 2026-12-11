@@ -2,14 +2,17 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
-  inject,
   input,
+  output,
   signal,
 } from '@angular/core';
-import { ContextSource, parseContextSourcesMetadata } from '@org/llm-core-facade';
-import { TimelineFacade } from '../timeline.facade';
-import { ChatConnectionService } from '@org/llm-state-chat';
+import { ContextSource, parseContextSourcesMetadata } from '@org/llm-domain-chat';
 import { InlineEditComposerComponent } from '../inline-edit-composer.component';
+
+export interface PromptInlineEditEvent {
+  eventId: string;
+  newText: string;
+}
 
 @Component({
   selector: 'llm-user-message-block',
@@ -61,7 +64,7 @@ import { InlineEditComposerComponent } from '../inline-edit-composer.component';
                 </button>
               }
 
-              @if (facade.isEditMode()) {
+              @if (isEditMode()) {
                 <div class="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
                     type="button"
@@ -132,9 +135,12 @@ export class UserMessageBlockComponent {
   public id = input.required<string>();
   public content = input.required<string>();
   public metadata = input<Record<string, string>>({});
+  public isEditMode = input<boolean>(false);
+  public isUnanswered = input<boolean>(false);
 
-  public facade = inject(TimelineFacade);
-  public connection = inject(ChatConnectionService);
+  public retryRequested = output<string>();
+  public inlineEditSaved = output<PromptInlineEditEvent>();
+  public forkRequested = output<string>();
 
   public isEditing = signal<boolean>(false);
 
@@ -154,29 +160,20 @@ export class UserMessageBlockComponent {
     () => (this.metadata()?.['delivery_error'] || '').trim()
   );
 
-  public showRetryBanner = computed<boolean>(() => {
-    if (this.isExplicitFailure()) {
-      return true;
-    }
-    const unansweredId = this.facade.unansweredTailPromptId?.() ?? null;
-    if (unansweredId !== null) {
-      return unansweredId === this.id();
-    }
-    return Boolean(this.facade.isPromptUnanswered?.(this.id()));
-  });
+  public showRetryBanner = computed<boolean>(
+    () => this.isExplicitFailure() || this.isUnanswered()
+  );
 
   public onRetry(): void {
-    this.connection.retryTurn?.(this.id());
+    this.retryRequested.emit(this.id());
   }
 
   public onSave(newText: string): void {
-    this.connection.inlineEdit(this.id(), newText);
+    this.inlineEditSaved.emit({ eventId: this.id(), newText });
     this.isEditing.set(false);
-    this.facade.toggleEditMode();
   }
 
   public onFork(): void {
-    this.connection.forkChat(this.id());
-    this.facade.toggleEditMode();
+    this.forkRequested.emit(this.id());
   }
 }

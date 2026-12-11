@@ -2,16 +2,19 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { ContextStage, PreviewContext } from '@org/llm-core-facade';
+import {
+  ContextStage,
+  FlowExecutionChatItem,
+  PreviewContext,
+} from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
   CognitiveStore,
-  FlowExecutionChatItem,
   FlowStore,
+  TimelineFacade,
 } from '@org/llm-state-chat';
 import { ContextInspectorComponent } from '@org/llm-ui-core';
 import { FlowInspectorComponent } from '@org/llm-ui-flow';
-import { TimelineFacade } from '@org/llm-ui-timeline';
 import { ChatModalsComponent } from './chat-modals.component';
 
 describe('ChatModalsComponent', () => {

@@ -1,8 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { GraphStore } from './graph.store';
-import { ChatItem, FlowExecutionChatItem } from './chat.models';
-import { ProjectionCoordinate } from '@org/llm-core-facade';
 import { describe, beforeEach, it, expect } from 'vitest';
+import {
+  ChatItem,
+  FlowExecutionChatItem,
+  ProjectionCoordinate,
+} from '@org/llm-domain-chat';
+import { GraphStore } from './graph.store';
 
 describe('GraphStore', () => {
   let store: GraphStore;

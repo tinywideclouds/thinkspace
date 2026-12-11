@@ -16,15 +16,33 @@ files:
   - libs/llm/state/chat/src/lib/flow.store.ts
   - libs/llm/state/chat/src/lib/timeline.store.spec.ts
   - libs/llm/state/chat/src/lib/timeline.store.ts
-  - libs/llm/state/chat/src/lib/thinkspace-state.service.spec.ts
-  - libs/llm/state/chat/src/lib/thinkspace-state.service.ts
   - libs/llm/state/chat/src/lib/ui-settings.service.spec.ts
   - libs/llm/state/chat/src/lib/ui-settings.service.ts
   - libs/llm/state/chat/src/lib/cognitive.store.spec.ts
   - libs/llm/state/chat/src/lib/graph.store.spec.ts
   - libs/llm/state/chat/src/lib/graph.store.ts
-  - libs/llm/state/chat/src/lib/workbench.service.spec.ts
-  - libs/llm/state/chat/src/lib/workbench.service.ts
   - libs/llm/state/chat/src/lib/aside.store.spec.ts
   - libs/llm/state/chat/src/lib/aside.store.ts
+  - libs/llm/state/thinkspace/eslint.config.mjs
+  - libs/llm/state/thinkspace/project.json
+  - libs/llm/state/thinkspace/README.md
+  - libs/llm/state/thinkspace/tsconfig.json
+  - libs/llm/state/thinkspace/tsconfig.lib.json
+  - libs/llm/state/thinkspace/tsconfig.spec.json
+  - libs/llm/state/thinkspace/vite.config.mts
+  - libs/llm/state/thinkspace/src/index.ts
+  - libs/llm/state/thinkspace/src/test-setup.ts
+  - libs/llm/state/thinkspace/src/lib/thinkspace-state.service.spec.ts
+  - libs/llm/state/thinkspace/src/lib/thinkspace-state.service.ts
+  - libs/llm/state/workbench/eslint.config.mjs
+  - libs/llm/state/workbench/project.json
+  - libs/llm/state/workbench/README.md
+  - libs/llm/state/workbench/tsconfig.json
+  - libs/llm/state/workbench/tsconfig.lib.json
+  - libs/llm/state/workbench/tsconfig.spec.json
+  - libs/llm/state/workbench/vite.config.mts
+  - libs/llm/state/workbench/src/index.ts
+  - libs/llm/state/workbench/src/test-setup.ts
+  - libs/llm/state/workbench/src/lib/workbench.service.spec.ts
+  - libs/llm/state/workbench/src/lib/workbench.service.ts
 last_context: llm_state_20.md

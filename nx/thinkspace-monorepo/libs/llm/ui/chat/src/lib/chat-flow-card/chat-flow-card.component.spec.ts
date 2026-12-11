@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ChatFlowCardComponent, FlowExecutionItemView } from './chat-flow-card.component';
 import { ComponentRef } from '@angular/core';
 import { vi, describe, beforeEach, it, expect } from 'vitest';
-import { ContextStage } from '@org/llm-core-facade';
+import { ContextStage } from '@org/llm-domain-chat';
+import { ChatFlowCardComponent, FlowExecutionItemView } from './chat-flow-card.component';
 
 describe('ChatFlowCardComponent', () => {
   let component: ChatFlowCardComponent;

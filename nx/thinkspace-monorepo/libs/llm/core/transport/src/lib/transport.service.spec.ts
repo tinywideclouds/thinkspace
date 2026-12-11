@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { TransportService } from './transport.service';
 import { create } from '@bufbuild/protobuf';
-import { WSEventSchema } from '@org/llm-core-protos';
+import { WSEvent, WSEventSchema } from '@org/llm-core-protos';
 import { take } from 'rxjs/operators';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
@@ -122,10 +122,9 @@ describe('TransportService', () => {
     errorSpy.mockRestore();
   });
 
-  it('tolerates unknown additive fields on inbound requestReview frames without tearing down the WebSocket', async () => {
-    const eventPromise = firstValueFrom(
-      service.connect('ws://localhost:8080/ws').pipe(take(1))
-    );
+  it('tolerates unknown additive fields on inbound requestReview frames without tearing down the WebSocket', () => {
+    const events: WSEvent[] = [];
+    sub = service.connect('ws://localhost:8080/ws').subscribe((ev) => events.push(ev));
 
     const sock = latestSocket();
     sock.onopen?.({ type: 'open' });
@@ -157,7 +156,8 @@ describe('TransportService', () => {
       }),
     });
 
-    const event = await eventPromise;
+    expect(events).toHaveLength(1);
+    const event = events[0];
     expect(event.payload.case).toBe('requestReview');
     if (event.payload.case === 'requestReview') {
       expect(event.payload.value.branch).toBe('candidate/cand-shuruppak');

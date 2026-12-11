@@ -7,22 +7,20 @@ import {
   output,
 } from '@angular/core';
 import {
-  CandidateReviewRequest,
-  ContextRecipeComparison,
-  FlowStagePlanConfig,
-  PlannedFlowStageNode,
-  PreviewContext,
-} from '@org/llm-core-facade';
-import {
   CandidateDiffLookup,
   CandidateProposalChatItem,
   CandidateResolutionChatItem,
+  CandidateReviewRequest,
   ChatItem,
+  ContextRecipeComparison,
   FlowExecutionChatItem,
+  FlowStagePlanConfig,
   InspectedFileChange,
   MessageChatItem,
+  PlannedFlowStageNode,
+  PreviewContext,
   extractNodeFileChanges,
-} from '@org/llm-state-chat';
+} from '@org/llm-core-facade';
 import {
   ContextInspectionMode,
   ContextInspectorComponent,

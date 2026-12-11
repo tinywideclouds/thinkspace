@@ -1,8 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { DelegationStrategy, FlowStagePlanConfig } from '@org/llm-core-facade';
-import { ChatItem } from '@org/llm-state-chat';
+import { ChatItem, DelegationStrategy, FlowStagePlanConfig } from '@org/llm-core-facade';
 import { NodeInspectorComponent } from './node-inspector.component';
 
 describe('NodeInspectorComponent', () => {
@@ -61,9 +60,9 @@ describe('NodeInspectorComponent', () => {
     expect(text).toContain('expected 4, got 5');
 
     const ctxSpy = vi.spyOn(component.requestContextInspect, 'emit');
-    const ctxBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
-      b.textContent.includes('Context')
-    ) as HTMLButtonElement;
+    const ctxBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Context')) as HTMLButtonElement;
     ctxBtn.click();
     fixture.detectChanges();
 
@@ -113,7 +112,6 @@ describe('NodeInspectorComponent', () => {
     expect(hostText).not.toContain('citations');
     expect(hostText).not.toContain('recipe-999');
 
-    // When a node ONLY carries hidden grounding/recipe keys, the Topology & Metadata card is omitted completely
     const onlyHiddenMetaPrompt: ChatItem = {
       id: 'prompt-wiki-1',
       type: 'prompt',
@@ -159,7 +157,7 @@ describe('NodeInspectorComponent', () => {
     const cfgSpy = vi.spyOn(component.stagePlanConfigChange, 'emit');
     const autoRefineBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Auto-Refine')) as HTMLButtonElement;
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Auto-Refine')) as HTMLButtonElement;
     autoRefineBtn.click();
 
     expect(cfgSpy).toHaveBeenCalledWith(
@@ -205,9 +203,9 @@ describe('NodeInspectorComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Adversarial Audit');
 
     const stratSpy = vi.spyOn(component.strategySelected, 'emit');
-    const refineBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
-      b.textContent.includes('Auto-Refine')
-    ) as HTMLButtonElement;
+    const refineBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Auto-Refine')) as HTMLButtonElement;
     refineBtn.click();
     expect(stratSpy).toHaveBeenCalledWith({
       strategy: DelegationStrategy.REFINE,
@@ -273,9 +271,9 @@ describe('NodeInspectorComponent', () => {
     expect(text).toContain('Updated Files (1)');
 
     const fileSpy = vi.spyOn(component.requestFileInspect, 'emit');
-    const fileBtn = Array.from(fixture.nativeElement.querySelectorAll('button')).find((b: any) =>
-      b.textContent.includes('src/server.go')
-    ) as HTMLButtonElement;
+    const fileBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('src/server.go')) as HTMLButtonElement;
     fileBtn.click();
     expect(fileSpy).toHaveBeenCalledWith(
       expect.objectContaining({

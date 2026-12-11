@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   AgentRecord,
+  FlowExecutionChatItem,
   TraceStep,
   hasStructuredTrace,
   parseVerificationTrace,
   summarizeTraceOrInstruction,
 } from '@org/llm-core-facade';
-import { FlowExecutionChatItem } from '@org/llm-state-chat';
 import { InspectorNodePanel } from '../../node-inspector.models';
 
 @Component({

@@ -5,15 +5,15 @@ import { describe, beforeEach, it, expect, vi } from 'vitest';
 import {
   EpicFinalAction,
   EpicFinalResolutionPrompt,
+  FlowExecutionChatItem,
+  InspectedFileChange,
   PlanReviewRequest,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
   CognitiveStore,
-  FlowExecutionChatItem,
   FlowState,
   FlowStore,
-  InspectedFileChange,
 } from '@org/llm-state-chat';
 import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';

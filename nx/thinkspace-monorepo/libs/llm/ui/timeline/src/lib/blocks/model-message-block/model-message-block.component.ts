@@ -8,12 +8,14 @@ import {
   signal,
 } from '@angular/core';
 import {
+  ChatItem,
   CitationSpan,
   ContextRecipeComparison,
+  FileDeltaChatItem,
   UrlSourceStatus,
   parseCitationsMetadata,
   parseUrlSourcesMetadata,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import {
   ContextInspectionMode,
   ContextInspectorComponent,
@@ -23,10 +25,26 @@ import {
   NumberedCitationSource,
   buildNumberedCitationSources,
 } from '@org/core-ui';
-import { ChatItem, FileDeltaChatItem } from '@org/llm-state-chat';
-import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
-import { TimelineFacade } from '../../timeline.facade';
+import {
+  FileDeltaBlockComponent,
+  TimelineFileContentLoader,
+} from '../file-delta-block/file-delta-block.component';
 import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.component';
+
+export type TimelineCachedRecipeLookup = (
+  recipeId: string,
+  mode: 'compare' | 'sent'
+) => ContextRecipeComparison | null;
+
+export type TimelineRecipeLoader = (
+  recipeId: string,
+  mode: 'compare' | 'sent'
+) => Promise<ContextRecipeComparison>;
+
+export interface OpenRecipeModalEvent {
+  inspection: ContextRecipeComparison;
+  mode: ContextInspectionMode;
+}
 
 @Component({
   selector: 'llm-model-message-block',
@@ -42,7 +60,6 @@ import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.c
   styleUrl: './model-message-block.component.scss',
 })
 export class ModelMessageBlockComponent {
-  private facade = inject(TimelineFacade, { optional: true });
   private viewport = inject(ScrollViewportComponent, { optional: true });
 
   public source = input.required<string>();
@@ -54,9 +71,16 @@ export class ModelMessageBlockComponent {
   public isDimmed = input<boolean>(false);
   public isCollapsed = input<boolean>(false);
   public activeTag = input<string | null>(null);
+  public isFocusMode = input<boolean>(false);
+  public isDebugMode = input<boolean>(false);
+
+  public loadFileContent = input<TimelineFileContentLoader | null>(null);
+  public getCachedRecipe = input<TimelineCachedRecipeLookup | null>(null);
+  public loadRecipe = input<TimelineRecipeLoader | null>(null);
 
   public tagHover = output<string | null>();
   public tagClick = output<string>();
+  public openRecipeModalRequested = output<OpenRecipeModalEvent>();
 
   public isRecipeExpanded = signal<boolean>(false);
   public isLoadingRecipe = signal<boolean>(false);
@@ -66,8 +90,6 @@ export class ModelMessageBlockComponent {
   public hoveredSourceIndex = signal<number | null>(null);
 
   private recipeLoadNonce = 0;
-
-  public isFocusMode = computed<boolean>(() => this.facade?.isFocusMode?.() ?? false);
 
   public recipeId = computed<string | null>(() => {
     const id = this.metadata()?.['context_recipe_id']?.trim();
@@ -123,7 +145,8 @@ export class ModelMessageBlockComponent {
     this.isRecipeExpanded.set(nextState);
 
     const recId = this.recipeId();
-    if (!nextState || !recId || !this.facade) {
+    const loader = this.loadRecipe();
+    if (!nextState || !recId || !loader) {
       this.recipeLoadNonce++;
       return;
     }
@@ -131,7 +154,7 @@ export class ModelMessageBlockComponent {
     const reqNonce = ++this.recipeLoadNonce;
     const mode: 'compare' | 'sent' =
       this.accordionMode() === 'sent' ? 'sent' : 'compare';
-    const cached = this.facade.getCachedContextRecipe?.(recId, mode);
+    const cached = this.getCachedRecipe()?.(recId, mode) ?? null;
     if (cached) {
       this.recipeData.set(cached);
     }
@@ -139,7 +162,7 @@ export class ModelMessageBlockComponent {
     this.recipeError.set(null);
     this.isLoadingRecipe.set(!cached);
     try {
-      const loaded = await this.facade.inspectContextRecipe(recId, mode);
+      const loaded = await loader(recId, mode);
       if (reqNonce === this.recipeLoadNonce) {
         this.recipeData.set(loaded);
       }
@@ -159,11 +182,12 @@ export class ModelMessageBlockComponent {
     mode: ContextInspectionMode
   ): Promise<void> {
     this.accordionMode.set(mode);
-    if (!this.facade) return;
+    const loader = this.loadRecipe();
+    if (!loader) return;
     const reqNonce = ++this.recipeLoadNonce;
     const reqMode: 'compare' | 'sent' = mode === 'sent' ? 'sent' : 'compare';
     try {
-      const loaded = await this.facade.inspectContextRecipe(recId, reqMode);
+      const loaded = await loader(recId, reqMode);
       if (reqNonce === this.recipeLoadNonce) {
         this.recipeData.set(loaded);
       }
@@ -174,8 +198,8 @@ export class ModelMessageBlockComponent {
 
   public onExpandToOverlay(mode: ContextInspectionMode): void {
     const current = this.recipeData();
-    if (current && this.facade) {
-      this.facade.openRecipeModal(current, mode);
+    if (current) {
+      this.openRecipeModalRequested.emit({ inspection: current, mode });
     }
   }
 }

@@ -9,12 +9,16 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { SpaceSettings } from '@org/llm-core-facade';
+import { Space, SpaceSettings } from '@org/llm-domain-thinkspace';
+import { ChatItem } from '@org/llm-domain-chat';
+import { normalizeCandidateId } from '@org/llm-domain-workbench';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import {
   ChatConnectionService,
-  Space,
-  ThinkspaceStateService,
-  WorkbenchService,
+  CognitiveStore,
+  GraphStore,
+  TimelineFacade,
 } from '@org/llm-state-chat';
 import { LeftDrawerComponent, LeftDrawerEdgeTab } from '@org/core-ui';
 import { ChatListPanelComponent } from '@org/llm-ui-chat';
@@ -26,13 +30,65 @@ import {
 import {
   DigestPinChangeEvent,
   DigestTocDrawerComponent,
-  TimelineFacade,
 } from '@org/llm-ui-timeline';
+import { WorkbenchProposalMetadata } from '@org/llm-ui-workbench';
 import { ChatContainerComponent } from '@org/llm-feature-chat';
-import { WorkbenchViewerComponent } from '@org/llm-feature-workbench';
+import {
+  WorkbenchReviewDecisionRequest,
+  WorkbenchViewerComponent,
+} from '@org/llm-feature-workbench';
 
 export type { ThinkspaceSurfaceMode };
 export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
+
+function buildProposalMetadataMap(
+  nodes: ReadonlyMap<string, ChatItem> | null | undefined
+): ReadonlyMap<string, WorkbenchProposalMetadata> {
+  const map = new Map<string, WorkbenchProposalMetadata>();
+  if (!nodes || nodes.size === 0) {
+    return map;
+  }
+
+  for (const item of nodes.values()) {
+    if (item.type === 'flow_execution') {
+      const title = item.task?.trim() || undefined;
+      const explanation =
+        item.content?.trim() && item.content.trim() !== 'Flow completed.'
+          ? item.content.trim()
+          : undefined;
+      const meta: WorkbenchProposalMetadata = {
+        title,
+        explanation,
+        flowId: item.flowId,
+      };
+      if (item.flowId) {
+        map.set(item.flowId, meta);
+      }
+      for (const ag of item.agents) {
+        const normCand = ag.candidateId ? normalizeCandidateId(ag.candidateId) : '';
+        if (normCand) {
+          map.set(normCand, { ...map.get(normCand), ...meta });
+        }
+      }
+    } else if (item.type === 'candidate_resolution' && item.candidateId) {
+      const normCand = normalizeCandidateId(item.candidateId);
+      if (!normCand) continue;
+      const reason =
+        item.reason?.trim() && item.reason.trim() !== 'Accepted via roster review'
+          ? item.reason.trim()
+          : undefined;
+      if (reason) {
+        const existing = map.get(normCand);
+        map.set(normCand, {
+          ...existing,
+          explanation: reason,
+        });
+      }
+    }
+  }
+
+  return map;
+}
 
 @Component({
   selector: 'feature-thinkspace',
@@ -58,6 +114,8 @@ export class ThinkspaceShellComponent {
   public connection = inject(ChatConnectionService);
   public timeline = inject(TimelineFacade);
   public workbench = inject(WorkbenchService);
+  private graphStore = inject(GraphStore, { optional: true });
+  private cognitive = inject(CognitiveStore, { optional: true });
 
   private spaceFilterInput = viewChild<ElementRef<HTMLInputElement>>('spaceFilterInput');
 
@@ -70,6 +128,16 @@ export class ThinkspaceShellComponent {
   public deepLinkedRef = signal<string | null>(null);
 
   private lastWorkbenchOpenNonce = 0;
+
+  public workbenchProposalMetadata = computed<ReadonlyMap<string, WorkbenchProposalMetadata>>(
+    () => buildProposalMetadataMap(this.graphStore?.nodes?.())
+  );
+
+  public reviewableCandidateIds = computed<ReadonlyArray<string>>(() => {
+    const pending = this.cognitive?.pendingReview?.();
+    if (!pending) return [];
+    return (pending.candidates ?? []).map((c) => c.candidateId || c.branchRef);
+  });
 
   public activeSpace = computed<Space | null>(() => {
     const id = this.workspace.activeSpaceId();
@@ -227,6 +295,14 @@ export class ThinkspaceShellComponent {
     this.deepLinkedRef.set(ref);
     this.deepLinkedFilePath.set(path);
     this.activeSurface.set('workbench');
+  }
+
+  public onWorkbenchReviewDecision(req: WorkbenchReviewDecisionRequest): void {
+    this.connection.submitReview?.({
+      selectedBranch: req.selectedBranch,
+      accepted: req.accepted,
+      reason: req.reason,
+    });
   }
 
   public openSettings(): void {

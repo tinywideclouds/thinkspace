@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { ComposerCommand } from '@org/llm-core-facade';
+import { ComposerCommand } from '@org/llm-domain-thinkspace';
 import { SlashCommandDrawerComponent } from './slash-command-drawer.component';
 
 describe('SlashCommandDrawerComponent', () => {

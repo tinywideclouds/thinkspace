@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { ContextStage } from '@org/llm-core-facade';
+import { ContextStage } from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
   CognitiveStore,
   FlowStore,
+  TimelineFacade,
 } from '@org/llm-state-chat';
 import { ContextInspectorComponent } from '@org/llm-ui-core';
 import { FlowInspectorComponent } from '@org/llm-ui-flow';
-import { TimelineFacade } from '@org/llm-ui-timeline';
 
 @Component({
   selector: 'feature-chat-modals',

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CandidateResolutionChatItem, ChatItem } from '@org/llm-state-chat';
+import { CandidateResolutionChatItem, ChatItem } from '@org/llm-core-facade';
 import {
   isNodeActionRequired,
   resolveEffectiveCandidateResolution,

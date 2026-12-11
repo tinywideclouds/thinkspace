@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { TocDigestEntry } from '@org/llm-domain-chat';
 import { DigestTocDrawerComponent } from './digest-toc-drawer.component';
-import { TocDigestEntry } from '../timeline.facade';
 
 describe('DigestTocDrawerComponent', () => {
   let component: DigestTocDrawerComponent;

@@ -2,15 +2,16 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   CognitiveStore,
-  DEFAULT_SPACE_SETTINGS,
   FlowStore,
-  ThinkspaceStateService,
+  TimelineFacade,
 } from '@org/llm-state-chat';
-import { TimelineFacade, LinearFeedComponent } from '@org/llm-ui-timeline';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
 import { FocusHudComponent } from '@org/llm-ui-hud';
+import { LinearFeedComponent } from '../linear-feed/linear-feed.component';
 import { ChatComposerComponent } from '../chat-composer/chat-composer.component';
 import { ChatSidePanelComponent } from '../chat-side-panel/chat-side-panel.component';
 import { ChatModalsComponent } from '../chat-modals/chat-modals.component';
@@ -18,7 +19,7 @@ import { ChatDagObservatoryComponent } from '../chat-dag-observatory/chat-dag-ob
 import { ChatContainerComponent, RIGHT_PANEL_STORAGE_KEY } from './chat-container.component';
 
 @Component({
-  selector: 'llm-linear-feed',
+  selector: 'feature-linear-feed',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: '',

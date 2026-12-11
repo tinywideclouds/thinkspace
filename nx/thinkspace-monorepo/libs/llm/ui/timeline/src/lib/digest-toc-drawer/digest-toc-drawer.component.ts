@@ -8,8 +8,8 @@ import {
   output,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
+import { TocDigestEntry } from '@org/llm-domain-chat';
 import { ScrollViewportComponent } from '../scroll-viewport/scroll-viewport.component';
-import { TocDigestEntry } from '../timeline.facade';
 
 export interface DigestPinChangeEvent {
   digestId: string;
@@ -29,7 +29,7 @@ export class DigestTocDrawerComponent {
   private hostEl = inject(ElementRef<HTMLElement>);
 
   public isOpen = input<boolean>(false);
-  /** When true, renders purely as an inner panel inside <llm-left-drawer> without its own outer <aside> */
+  /** When true, renders purely as an inner panel inside <ui-left-drawer> without its own outer <aside> */
   public embedded = input<boolean>(false);
   public followHud = input<boolean>(true);
   public pinnedEntries = input<TocDigestEntry[]>([]);

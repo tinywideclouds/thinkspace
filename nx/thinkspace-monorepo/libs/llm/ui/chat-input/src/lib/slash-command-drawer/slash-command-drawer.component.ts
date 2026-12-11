@@ -6,7 +6,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { ComposerCommand } from '@org/llm-core-facade';
+import { ComposerCommand } from '@org/llm-domain-thinkspace';
 import { filterComposerCommands } from './slash-command-drawer.models';
 
 @Component({

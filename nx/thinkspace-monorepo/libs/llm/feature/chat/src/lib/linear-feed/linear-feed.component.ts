@@ -1,0 +1,509 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  viewChild,
+  viewChildren,
+} from '@angular/core';
+import {
+  ChatItem,
+  ContextStage,
+  EpicFinalAction,
+  EpicFinalResolutionPrompt,
+  ModelFallbackRequest,
+  TimelineGapItem,
+  Turn,
+  VisibleTimelineBlock,
+} from '@org/llm-domain-chat';
+import {
+  ChatConnectionService,
+  TimelineFacade,
+  TimelineRecipeInspectionMode,
+} from '@org/llm-state-chat';
+import {
+  ChatFallbackPromptComponent,
+  ChatPhaseGatePromptComponent,
+  ChatReviewPromptComponent,
+  ChatScaffoldPromptComponent,
+  ChatStrategyPromptComponent,
+  FlowExecutionItemView,
+  FlowFileInspectEvent,
+} from '@org/llm-ui-chat';
+import {
+  ActionBarComponent,
+  AsideTrackBlockComponent,
+  BlockRouterComponent,
+  DigestPinChangeEvent,
+  DigestTocDrawerComponent,
+  OpenRecipeModalEvent,
+  PromptInlineEditEvent,
+  ScrollViewportComponent,
+  SkeletonBlockComponent,
+  TimelineBlockRenderContext,
+  TimelineBulkAction,
+  TimelineCachedRecipeLookup,
+  TimelineFileContentLoader,
+  TimelineGapBlockComponent,
+  TimelineRecipeLoader,
+  TimelineSettingsMenuComponent,
+  TurnGroupComponent,
+} from '@org/llm-ui-timeline';
+
+type DivElementRef = ElementRef<HTMLDivElement>;
+
+function resolveTailItemId(turns: Turn[]): string | null {
+  if (turns.length === 0) return null;
+  const lastTurn = turns[turns.length - 1];
+  if (lastTurn.blocks.length > 0) {
+    return lastTurn.blocks[lastTurn.blocks.length - 1].id;
+  }
+  return lastTurn.leader.id;
+}
+
+@Component({
+  selector: 'feature-linear-feed',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    ScrollViewportComponent,
+    BlockRouterComponent,
+    SkeletonBlockComponent,
+    TurnGroupComponent,
+    ActionBarComponent,
+    TimelineGapBlockComponent,
+    AsideTrackBlockComponent,
+    DigestTocDrawerComponent,
+    ChatFallbackPromptComponent,
+    ChatStrategyPromptComponent,
+    ChatReviewPromptComponent,
+    ChatScaffoldPromptComponent,
+    ChatPhaseGatePromptComponent,
+    TimelineSettingsMenuComponent,
+  ],
+  host: { class: 'block h-full w-full' },
+  templateUrl: './linear-feed.component.html',
+})
+export class LinearFeedComponent {
+  private destroyRef = inject(DestroyRef);
+  public facade = inject(TimelineFacade);
+  public connection = inject(ChatConnectionService);
+
+  public suppressBuiltinToc = input<boolean>(false);
+
+  public feedRoot = viewChild<DivElementRef>('feedRoot');
+  public tocDrawer = viewChild(DigestTocDrawerComponent);
+  public viewport = viewChild(ScrollViewportComponent);
+  public messageBlocks = viewChildren(BlockRouterComponent, { read: ElementRef });
+  public turnGroups = viewChildren(TurnGroupComponent, { read: ElementRef });
+
+  public tocNudgePx = signal<number>(0);
+  public isTocOverlappingChat = signal<boolean>(false);
+
+  private readonly fileLoaderFn: TimelineFileContentLoader = (path, ref) =>
+    this.facade.getFileContent(path, ref);
+
+  private readonly cachedRecipeLookupFn: TimelineCachedRecipeLookup = (recipeId, mode) =>
+    this.facade.getCachedContextRecipe?.(recipeId, mode) ?? null;
+
+  private readonly recipeLoaderFn: TimelineRecipeLoader = (recipeId, mode) =>
+    this.facade.inspectContextRecipe(recipeId, mode);
+
+  private readonly isDimmedFn = (item: ChatItem): boolean =>
+    Boolean(this.facade.isItemDimmed?.(item));
+
+  private readonly isCollapsedFn = (item: ChatItem): boolean =>
+    Boolean(this.facade.isItemCollapsed?.(item));
+
+  public blockRenderContext = computed<TimelineBlockRenderContext>(() => ({
+    rawFeed: this.facade.rawFeed?.() ?? [],
+    flowStates: this.facade.flowStates?.(),
+    pendingPlanReview: this.facade.pendingPlanReview?.() ?? null,
+    pendingContextReview: this.facade.pendingContextReview?.() ?? null,
+    pendingReview: this.facade.pendingReview?.() ?? null,
+    pendingReviewBranch: this.facade.pendingReviewBranch?.() ?? null,
+    pendingStrategy: Boolean(this.facade.pendingStrategy?.()),
+    hoveredTag: this.facade.hoveredTag?.() ?? null,
+    selectedTag: this.facade.selectedTag?.() ?? null,
+    isEditMode: this.facade.isEditMode(),
+    isFocusMode: this.facade.isFocusMode(),
+    isDebugMode: this.facade.isDebugMode(),
+    unansweredTailPromptId: this.facade.unansweredTailPromptId?.() ?? null,
+    isItemDimmed: this.isDimmedFn,
+    isItemCollapsed: this.isCollapsedFn,
+    loadFileContent: this.fileLoaderFn,
+    getCachedRecipe: this.cachedRecipeLookupFn,
+    loadRecipe: this.recipeLoaderFn,
+  }));
+
+  public renderBlocks = computed<VisibleTimelineBlock[]>(() => {
+    const entries = this.facade.visibleEntries?.();
+    if (entries) {
+      return entries;
+    }
+    return this.facade.visibleFeed().map((turn) => ({ kind: 'turn' as const, turn }));
+  });
+
+  public prefetchAnchorElement = computed(() => {
+    const blocks = this.messageBlocks();
+    const index = this.facade.paginationSettings().prefetchIndex;
+    return blocks.length > index ? blocks[index].nativeElement : null;
+  });
+
+  public latestFlowFailed = computed<boolean>(() => {
+    const turns = this.facade.visibleFeed();
+    if (turns.length === 0) return false;
+    const latestTurn = turns[turns.length - 1];
+    const flowBlock = [...latestTurn.blocks].reverse().find((b) => b.type === 'flow_execution');
+    return flowBlock?.type === 'flow_execution' && flowBlock.status === 'FAILED';
+  });
+
+  public hasNewMessages = signal<boolean>(false);
+  private lastSeenTailItemId: string | null = null;
+  private lastSeenTurnId: string | null = null;
+  private activeAnchorTurnId: string | null = null;
+  private lastHandledScrollNonce = 0;
+  private scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  private layoutResizeObserver: ResizeObserver | null = null;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      if (this.scrollSettleTimer) {
+        clearTimeout(this.scrollSettleTimer);
+      }
+      if (this.layoutResizeObserver) {
+        this.layoutResizeObserver.disconnect();
+      }
+    });
+
+    effect(() => {
+      this.facade.isTocOpen();
+      this.facade.externalLeftDrawerOpen?.();
+      this.facade.isFocusMode();
+      this.facade.fontScale();
+      this.recomputeTocGeometry();
+    });
+
+    afterNextRender(() => {
+      const rootEl = this.feedRoot()?.nativeElement;
+      if (rootEl && typeof ResizeObserver !== 'undefined') {
+        this.layoutResizeObserver = new ResizeObserver(() => {
+          this.recomputeTocGeometry();
+        });
+        this.layoutResizeObserver.observe(rootEl);
+      }
+      this.recomputeTocGeometry();
+    });
+
+    effect(() => {
+      const turns = this.facade.visibleFeed();
+      const groups = this.turnGroups();
+      const vp = this.viewport();
+
+      if (!vp || turns.length === 0 || groups.length !== turns.length) return;
+
+      const latestTurn = turns[turns.length - 1];
+      if (latestTurn.id === this.lastSeenTurnId) return;
+
+      const isInitialHydration = this.lastSeenTurnId === null;
+      this.lastSeenTurnId = latestTurn.id;
+
+      if (isInitialHydration) {
+        this.activeAnchorTurnId = null;
+        requestAnimationFrame(() => vp.scrollToBottom('instant'));
+      } else if (latestTurn.leader.type === 'prompt') {
+        this.activeAnchorTurnId = latestTurn.id;
+        const latestTurnEl = groups[groups.length - 1].nativeElement as HTMLElement;
+        requestAnimationFrame(() => vp.scrollElementToTop(latestTurnEl, 'smooth'));
+      } else if (vp.scrollState() === 'auto') {
+        this.activeAnchorTurnId = null;
+        requestAnimationFrame(() => vp.scrollToBottom('smooth'));
+      }
+    });
+
+    effect(() => {
+      const turns = this.facade.visibleFeed();
+      const tailId = resolveTailItemId(turns);
+      const vp = this.viewport();
+
+      if (!vp) return;
+
+      if (vp.scrollState() === 'auto') {
+        this.lastSeenTailItemId = tailId;
+        this.hasNewMessages.set(false);
+      } else if (tailId !== null && tailId !== this.lastSeenTailItemId) {
+        if (this.lastSeenTailItemId !== null) {
+          this.hasNewMessages.set(true);
+        }
+        this.lastSeenTailItemId = tailId;
+      }
+    });
+
+    effect(() => {
+      const req = this.facade.scrollTargetRequest?.();
+      const turns = this.facade.visibleFeed();
+      const groups = this.turnGroups();
+      const vp = this.viewport();
+
+      if (!req || !vp || req.nonce === this.lastHandledScrollNonce || groups.length !== turns.length) {
+        return;
+      }
+
+      const turnIdx = turns.findIndex(
+        (t) =>
+          t.id === req.eventId ||
+          t.leader.id === req.eventId ||
+          t.blocks.some((b) => b.id === req.eventId)
+      );
+      if (turnIdx < 0) return;
+
+      this.lastHandledScrollNonce = req.nonce;
+      this.activeAnchorTurnId = null;
+      vp.scrollState.set('manual');
+      this.facade.flashHighlightedEvents?.(req.highlightIds);
+
+      const targetEl = groups[turnIdx].nativeElement as HTMLElement;
+      requestAnimationFrame(() => vp.scrollElementToTop(targetEl, 'smooth'));
+    });
+  }
+
+  public activeTurnStatus(): string | null {
+    return this.facade.activeTurnStatus?.() ?? null;
+  }
+
+  public pendingModelFallback(): ModelFallbackRequest | null {
+    return this.facade.pendingModelFallback?.() ?? null;
+  }
+
+  private isAnyLeftDrawerOpen(): boolean {
+    return (
+      this.facade.isTocOpen() ||
+      Boolean(this.facade.externalLeftDrawerOpen?.())
+    );
+  }
+
+  public recomputeTocGeometry(): void {
+    const isDrawerVisible = this.isAnyLeftDrawerOpen() && !this.facade.isFocusMode();
+    if (!isDrawerVisible) {
+      this.tocNudgePx.set(0);
+      this.isTocOverlappingChat.set(false);
+      return;
+    }
+
+    const containerEl = this.viewport()?.containerRef()?.nativeElement;
+    const wrapperEl = this.viewport()?.contentWrapperRef()?.nativeElement;
+
+    const containerWidth = containerEl?.clientWidth || 0;
+    const scale = this.facade.fontScale() / 100;
+    const fallbackDrawerWidth = Math.min(352 * scale, containerWidth * 0.85);
+    const drawerWidth = this.tocDrawer()?.getPanelWidth() || fallbackDrawerWidth;
+
+    const currentShift = this.tocNudgePx();
+    const renderedWrapperWidth = wrapperEl?.offsetWidth || 0;
+    const estimatedNaturalWidth = Math.min(containerWidth, Math.round(760 * scale), 1280);
+    const naturalTextWidth =
+      renderedWrapperWidth > 0 && currentShift === 0
+        ? renderedWrapperWidth
+        : Math.max(renderedWrapperWidth, estimatedNaturalWidth);
+
+    const freeHorizontalSpace = Math.max(0, containerWidth - naturalTextWidth);
+    const nudge = Math.round(Math.min(drawerWidth, freeHorizontalSpace));
+
+    this.tocNudgePx.set(nudge);
+    this.isTocOverlappingChat.set(drawerWidth > freeHorizontalSpace + 4);
+  }
+
+  public onViewportPointerDown(): void {
+    if (this.isAnyLeftDrawerOpen() && this.isTocOverlappingChat()) {
+      this.facade.isTocOpen.set(false);
+      this.facade.externalLeftDrawerOpen?.set(false);
+    }
+  }
+
+  public onMainTurnClicked(): void {
+    this.facade.switchToMainTrack?.();
+  }
+
+  public hasModelBlock(turn: Turn): boolean {
+    if (turn.leader.type === 'model') return true;
+    return turn.blocks.some((b) => b.type === 'model');
+  }
+
+  public onBlockRetry(eventId: string): void {
+    this.connection.retryTurn?.(eventId);
+  }
+
+  public onBlockInlineEdit(ev: PromptInlineEditEvent): void {
+    this.connection.inlineEdit?.(ev.eventId, ev.newText);
+    if (this.facade.isEditMode()) {
+      this.facade.toggleEditMode();
+    }
+  }
+
+  public onBlockFork(eventId: string): void {
+    this.connection.forkChat?.(eventId);
+    if (this.facade.isEditMode()) {
+      this.facade.toggleEditMode();
+    }
+  }
+
+  public onOpenRecipeModal(ev: OpenRecipeModalEvent): void {
+    const mode: TimelineRecipeInspectionMode = ev.mode === 'sent' ? 'sent' : 'compare';
+    this.facade.openRecipeModal?.(ev.inspection, mode);
+  }
+
+  public onFlowFileClicked(ev: FlowFileInspectEvent): void {
+    this.facade.requestOpenInWorkbench?.(ev.path, ev.ref);
+  }
+
+  public onQuickApprovePlan(): void {
+    this.connection.submitPlanReviewDecision?.({
+      approved: true,
+      reason: 'Approved from timeline card',
+    });
+  }
+
+  public onQuickApproveWorkerReview(): void {
+    const review = this.facade.pendingContextReview?.() ?? null;
+    if (!review) return;
+    const activeStagePlan = this.facade.activeFlowStagePlan?.() ?? null;
+    const retainedFiles = activeStagePlan
+      ? activeStagePlan.retainedFilePaths
+      : (review.fileContexts ?? [])
+          .filter((fileItem) => fileItem.level === 'injected')
+          .map((fileItem) => fileItem.path);
+    const retainedHistory = (review.recentHistory ?? []).map((_, idx) => idx);
+    this.connection.submitContextApproval?.(true, retainedFiles, retainedHistory);
+  }
+
+  public onCancelFlow(item: FlowExecutionItemView): void {
+    const planReview = this.facade.pendingPlanReview?.() ?? null;
+    if (planReview && item.flowId.startsWith('epic-') && item.status === 'RUNNING') {
+      this.connection.submitPlanReviewDecision?.({
+        approved: false,
+        reason: 'Cancelled from timeline card',
+      });
+      return;
+    }
+
+    const workerReview = this.facade.pendingContextReview?.() ?? null;
+    if (
+      workerReview?.stage === ContextStage.WORKER &&
+      !item.flowId.startsWith('epic-') &&
+      item.status === 'RUNNING'
+    ) {
+      this.connection.submitContextApproval?.(false);
+      return;
+    }
+
+    this.connection.cancelTurn?.();
+  }
+
+  public onJumpToDigest(digestId: string): void {
+    this.activeAnchorTurnId = null;
+    if (this.isTocOverlappingChat()) {
+      this.facade.isTocOpen.set(false);
+    }
+    void this.connection.jumpToDigest(digestId);
+  }
+
+  public onFillGap(gap: TimelineGapItem): void {
+    this.activeAnchorTurnId = null;
+    this.viewport()?.scrollState.set('manual');
+    void this.connection.fillTimelineGap(gap);
+  }
+
+  public onDigestPinChanged(ev: DigestPinChangeEvent): void {
+    void this.connection.setDigestPin(ev.digestId, {
+      pinUI: ev.pinUI,
+      pinContext: ev.pinContext,
+    });
+  }
+
+  public onReachedBottom(): void {
+    const tailId = resolveTailItemId(this.facade.visibleFeed());
+    if (tailId) {
+      this.facade.reportViewportAnchor?.(tailId);
+    }
+  }
+
+  public onContentGrowth(): void {
+    const vp = this.viewport();
+    if (!vp) return;
+
+    const turns = this.facade.visibleFeed();
+    const groups = this.turnGroups();
+    if (turns.length === 0 || groups.length !== turns.length) return;
+
+    const latestTurn = turns[turns.length - 1];
+    if (this.activeAnchorTurnId && latestTurn.id === this.activeAnchorTurnId) {
+      const latestTurnEl = groups[groups.length - 1].nativeElement as HTMLElement;
+      vp.scrollElementToTop(latestTurnEl, 'instant');
+    } else if (vp.scrollState() === 'auto') {
+      vp.scrollToBottom('instant');
+    }
+  }
+
+  public onUserScrolled(): void {
+    this.activeAnchorTurnId = null;
+    if (this.scrollSettleTimer) {
+      clearTimeout(this.scrollSettleTimer);
+    }
+    this.scrollSettleTimer = setTimeout(() => {
+      this.scrollSettleTimer = null;
+      const vp = this.viewport();
+      const container = vp?.containerRef()?.nativeElement;
+      const turns = this.facade.visibleFeed();
+      const groups = this.turnGroups();
+      if (!container || turns.length === 0 || groups.length !== turns.length) return;
+
+      const viewMid = container.scrollTop + container.clientHeight / 2;
+      let closestIdx = turns.length - 1;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < groups.length; i++) {
+        const el = groups[i].nativeElement as HTMLElement;
+        const center = el.offsetTop + el.offsetHeight / 2;
+        const dist = Math.abs(center - viewMid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          closestIdx = i;
+        }
+      }
+      this.facade.reportViewportAnchor?.(turns[closestIdx].leader.id);
+    }, 280);
+  }
+
+  public onEpicFinalResolution(
+    epicFinal: EpicFinalResolutionPrompt,
+    action: EpicFinalAction
+  ): void {
+    this.connection.submitEpicFinalResolution(action);
+    if (action === 'manual_review' && epicFinal.epicFlowId) {
+      this.facade.viewGraph(epicFinal.epicFlowId);
+    }
+  }
+
+  public handleBulkAction(action: TimelineBulkAction): void {
+    const eventIds = this.facade.resolveSelectedEventIds?.() ?? [];
+    if (eventIds.length > 0) {
+      if (action === 'pin_ui') {
+        void this.connection.setTurnPin?.(eventIds, { pinUI: true });
+      } else if (action === 'pin_context') {
+        void this.connection.setTurnPin?.(eventIds, { pinUI: true, pinContext: true });
+      } else if (action === 'tombstone') {
+        void this.connection.tombstoneTurns?.(eventIds);
+      } else if (action === 'detach') {
+        void this.connection.detachTurns?.(eventIds);
+      } else if (action === 'fork') {
+        this.connection.forkChat?.(eventIds[eventIds.length - 1]);
+      }
+    }
+    this.facade.toggleEditMode();
+  }
+}

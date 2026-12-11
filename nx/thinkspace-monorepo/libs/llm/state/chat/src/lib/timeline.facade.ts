@@ -1,0 +1,776 @@
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  AsideTrackResolution,
+  AsideTrackViewModel,
+  BranchJoinChatItem,
+  BranchJoinMode,
+  ChatItem,
+  ContextRecipeComparison,
+  EnrichedChatItem,
+  FlowExecutionChatItem,
+  TimelineGapItem,
+  TocDigestEntry,
+  Turn,
+  VisibleTimelineBlock,
+  buildTocDigestEntries,
+  bundleSegmentItemsIntoTurns,
+  enrichSegmentItems,
+  mergeUniqueStrings,
+  resolveInheritedTagsForItem,
+  resolveTurnTailNodeId,
+  turnContainsEventId,
+} from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
+import { AsideStore } from './aside.store';
+import { ChatConnectionService } from './chat-connection.service';
+import { CognitiveStore } from './cognitive.store';
+import { FlowStore } from './flow.store';
+import { TimelineStore } from './timeline.store';
+import { UiSettingsService } from './ui-settings.service';
+
+export type {
+  AsideTrackResolution,
+  AsideTrackViewModel,
+  EnrichedChatItem,
+  TocDigestEntry,
+  Turn,
+  VisibleTimelineBlock,
+};
+export { resolveTurnTailNodeId };
+
+export const TIMELINE_FONT_SCALE_STORAGE_KEY = 'llm.timeline.fontScale';
+export const MIN_TIMELINE_FONT_SCALE = 80;
+export const MAX_TIMELINE_FONT_SCALE = 150;
+export const TIMELINE_FONT_SCALE_STEP = 10;
+export const DEFAULT_TIMELINE_FONT_SCALE = 100;
+
+export type TimelineViewMode = 'linear' | 'cognitive';
+export type TimelineRecipeInspectionMode = 'compare' | 'sent';
+
+export interface WorkbenchOpenRequest {
+  path: string;
+  ref?: string;
+  nonce: number;
+}
+
+type StringSet = Set<string>;
+
+@Injectable({ providedIn: 'root' })
+export class TimelineFacade {
+  private destroyRef = inject(DestroyRef);
+  private domainTimeline = inject(TimelineStore);
+  private asideStore = inject(AsideStore);
+  private flow = inject(FlowStore);
+  private cognitive = inject(CognitiveStore);
+  private thinkspaceState = inject(ThinkspaceStateService);
+  private workbench = inject(WorkbenchService);
+  private connection = inject(ChatConnectionService);
+  public uiSettings = inject(UiSettingsService);
+
+  public activeSpaceId = this.thinkspaceState.activeSpaceId;
+  public activeChatId = this.thinkspaceState.activeChatId;
+
+  public viewMode = signal<TimelineViewMode>('linear');
+  public isDebugMode = signal<boolean>(false);
+  public isEditMode = signal<boolean>(false);
+  public isTocOpen = signal<boolean>(false);
+  public externalLeftDrawerOpen = signal<boolean>(false);
+  public highlightedEventIds = signal<StringSet>(new Set());
+  public workbenchOpenRequest = signal<WorkbenchOpenRequest | null>(null);
+
+  public hoveredTag = signal<string | null>(null);
+  public selectedTag = signal<string | null>(null);
+
+  public selectedTurnIds = signal<StringSet>(new Set());
+  public activeTagFilters = signal<StringSet>(new Set());
+
+  public modalRecipeInspection = signal<ContextRecipeComparison | null>(null);
+  public modalRecipeMode = signal<TimelineRecipeInspectionMode>('compare');
+
+  public flowStates = this.flow.flowStates;
+  public rawFeed = this.domainTimeline.coreChat;
+  public activeDigests = this.cognitive.activeDigests;
+  public activeFocus = this.cognitive.activeFocus;
+  public scrollTargetRequest = this.domainTimeline.scrollTargetRequest;
+
+  public isLoadingHistory = this.domainTimeline.isLoadingHistory;
+  public paginationSettings = this.uiSettings.pagination;
+
+  public inspectedFlow = this.flow.inspectedFlow;
+  public inspectedGraphId = this.flow.inspectedGraphId;
+  public pendingContextReview = this.cognitive.pendingContextReview;
+  public activeFlowStagePlan = this.cognitive.activeFlowStagePlan;
+  public pendingStrategy = this.cognitive.pendingStrategy;
+  public pendingStrategyCanChallenge = this.cognitive.pendingStrategyCanChallenge;
+  public pendingReview = this.cognitive.pendingReview;
+  public pendingReviewBranch = this.cognitive.pendingReviewBranch;
+  public pendingScaffold = this.cognitive.pendingScaffold;
+  public pendingPhaseGate = this.cognitive.pendingPhaseGate;
+  public pendingPlanReview = this.cognitive.pendingPlanReview;
+  public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
+  public pendingModelFallback = this.cognitive.pendingModelFallback;
+
+  public hasMoreDigests = computed<boolean>(() => this.cognitive.hasMoreDigests());
+  public isLoadingMoreDigests = computed<boolean>(() => this.cognitive.isLoadingMoreDigests());
+  public isFocusMode = computed<boolean>(() => this.uiSettings.isFocusMode());
+
+  public readonly minFontScale = MIN_TIMELINE_FONT_SCALE;
+  public readonly maxFontScale = MAX_TIMELINE_FONT_SCALE;
+  public fontScale = signal<number>(this.loadInitialFontScale());
+
+  private highlightClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private workbenchOpenNonce = 0;
+
+  constructor() {
+    effect(() => {
+      if (this.isTocOpen()) {
+        untracked(() => this.externalLeftDrawerOpen.set(false));
+      }
+    });
+
+    this.destroyRef.onDestroy(() => {
+      if (this.highlightClearTimer) {
+        clearTimeout(this.highlightClearTimer);
+      }
+    });
+  }
+
+  public setFocusMode(enabled: boolean): void {
+    this.uiSettings.isFocusMode.set(enabled);
+    if (enabled) {
+      this.viewMode.set('linear');
+      this.isTocOpen.set(false);
+      this.externalLeftDrawerOpen.set(false);
+      if (this.isEditMode()) {
+        this.toggleEditMode();
+      }
+    }
+  }
+
+  public toggleFocusMode(): void {
+    this.setFocusMode(!this.isFocusMode());
+  }
+
+  public requestOpenInWorkbench(path: string, ref?: string): void {
+    if (!path) return;
+    this.workbenchOpenNonce++;
+    this.workbenchOpenRequest.set({
+      path,
+      ref,
+      nonce: this.workbenchOpenNonce,
+    });
+  }
+
+  public increaseFontScale(): void {
+    this.setFontScale(this.fontScale() + TIMELINE_FONT_SCALE_STEP);
+  }
+
+  public decreaseFontScale(): void {
+    this.setFontScale(this.fontScale() - TIMELINE_FONT_SCALE_STEP);
+  }
+
+  public resetFontScale(): void {
+    this.setFontScale(DEFAULT_TIMELINE_FONT_SCALE);
+  }
+
+  private setFontScale(next: number): void {
+    const clamped = Math.min(
+      MAX_TIMELINE_FONT_SCALE,
+      Math.max(MIN_TIMELINE_FONT_SCALE, next)
+    );
+    this.fontScale.set(clamped);
+    try {
+      globalThis.localStorage?.setItem(
+        TIMELINE_FONT_SCALE_STORAGE_KEY,
+        String(clamped)
+      );
+    } catch (error) {
+      console.warn('[TimelineFacade] Failed saving fontScale to localStorage:', error);
+    }
+  }
+
+  private loadInitialFontScale(): number {
+    try {
+      const raw = globalThis.localStorage?.getItem(TIMELINE_FONT_SCALE_STORAGE_KEY);
+      if (!raw) return DEFAULT_TIMELINE_FONT_SCALE;
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isNaN(parsed)) return DEFAULT_TIMELINE_FONT_SCALE;
+      return Math.min(
+        MAX_TIMELINE_FONT_SCALE,
+        Math.max(MIN_TIMELINE_FONT_SCALE, parsed)
+      );
+    } catch (error) {
+      console.warn('[TimelineFacade] Failed reading fontScale from localStorage:', error);
+      return DEFAULT_TIMELINE_FONT_SCALE;
+    }
+  }
+
+  public committedHudTags = computed<StringSet>(() => {
+    const set = new Set<string>();
+    const focus = this.activeFocus();
+    for (const t of focus?.primaryFocus || []) set.add(t);
+    for (const t of focus?.relatedContext || []) set.add(t);
+    for (const t of this.activeTagFilters()) set.add(t);
+    const sel = this.selectedTag();
+    if (sel) set.add(sel);
+    return set;
+  });
+
+  public tocEntries = computed<TocDigestEntry[]>(() =>
+    buildTocDigestEntries({
+      chapters: this.cognitive.digestChapters(),
+      expandedIds: this.cognitive.expandedDigestIds(),
+      loadingIds: this.cognitive.loadingDigestIds(),
+      pinnedUiIds: this.cognitive.pinnedDigestUiIds(),
+      hudTags: this.committedHudTags(),
+      hoveredTag: this.hoveredTag(),
+    })
+  );
+
+  public pinnedTocEntries = computed<TocDigestEntry[]>(() =>
+    this.tocEntries().filter((e) => e.pinnedUI)
+  );
+
+  public hudRelevantTocEntries = computed<TocDigestEntry[]>(() => {
+    const followHud = this.uiSettings.tocFollowHud();
+    const hudTags = this.committedHudTags();
+    const unpinned = this.tocEntries().filter((e) => !e.pinnedUI);
+    if (!followHud || hudTags.size === 0) {
+      return unpinned;
+    }
+    return unpinned.filter((e) => e.matchesHud);
+  });
+
+  public otherTocEntries = computed<TocDigestEntry[]>(() => {
+    const followHud = this.uiSettings.tocFollowHud();
+    const hudTags = this.committedHudTags();
+    if (!followHud || hudTags.size === 0) {
+      return [];
+    }
+    return this.tocEntries().filter((e) => !e.pinnedUI && !e.matchesHud);
+  });
+
+  public enhancedFeed = computed<EnrichedChatItem[]>(() =>
+    enrichSegmentItems(this.rawFeed(), this.cognitive.eventInheritedTags())
+  );
+
+  private buildAsideTrackViewModel(params: {
+    asideBranch: string;
+    forkPointId: string;
+    parallelMainTurns: Turn[];
+    isTailTrack: boolean;
+    resolution: AsideTrackResolution;
+    createdDuringMainTurn: boolean;
+    summaryText: string;
+    digestId?: string;
+    inheritedTagsMap: ReadonlyMap<string, string[]>;
+    pinnedUiSet: ReadonlySet<string>;
+  }): AsideTrackViewModel {
+    const asideItems = this.asideStore.getAsideItemsForBranch(
+      params.asideBranch,
+      params.forkPointId
+    );
+    const asideTurns = bundleSegmentItemsIntoTurns(
+      asideItems,
+      params.inheritedTagsMap,
+      params.pinnedUiSet
+    );
+
+    const expanded = this.asideStore.expandedAsideBranch() === params.asideBranch;
+    const isActiveAside = this.asideStore.activeAsideBranch() === params.asideBranch;
+    const isMainRunningHere = params.isTailTrack && this.connection.isTurnRunning();
+
+    return {
+      id: `aside-track:${params.asideBranch}`,
+      asideBranch: params.asideBranch,
+      forkPointId: params.forkPointId,
+      asideTurns,
+      parallelMainTurns: params.parallelMainTurns,
+      isMainRunningHere,
+      mainActivityLabel: isMainRunningHere
+        ? this.connection.turnActivityMessage() || 'Thinking...'
+        : null,
+      isAsideRunning: isActiveAside && this.asideStore.isAsideTurnRunning(),
+      asideActivityLabel: isActiveAside
+        ? this.asideStore.asideActivityMessage() || null
+        : null,
+      asideError: isActiveAside ? this.asideStore.asideError() : null,
+      isRejoining: isActiveAside && this.asideStore.isRejoining(),
+      expanded,
+      resolution: params.resolution,
+      createdDuringMainTurn: params.createdDuringMainTurn,
+      summaryText: params.summaryText,
+      digestId: params.digestId,
+    };
+  }
+
+  public visibleEntries = computed<VisibleTimelineBlock[]>(() => {
+    const rawEntries = this.domainTimeline.timelineEntries();
+    const inheritedTagsMap = this.cognitive.eventInheritedTags();
+    const pinnedUiSet = this.cognitive.pinnedTurnUiIds();
+    const filters = this.activeTagFilters();
+    const filterMode = this.uiSettings.tagFilterMode();
+    const applyVisualFilter = filterMode === 'visual' && filters.size > 0;
+
+    const branchJoinsByBranch = new Map<string, BranchJoinChatItem>();
+    for (const entry of rawEntries) {
+      if (
+        entry.kind === 'item' &&
+        entry.item.type === 'branch_join' &&
+        entry.item.joinedBranch
+      ) {
+        branchJoinsByBranch.set(entry.item.joinedBranch, entry.item);
+      }
+    }
+
+    const baseBlocks: Array<
+      | { kind: 'turn'; turn: Turn }
+      | { kind: 'gap'; gap: TimelineGapItem }
+      | { kind: 'join_marker'; join: BranchJoinChatItem }
+    > = [];
+    let segmentBuffer: ChatItem[] = [];
+
+    const flushSegment = () => {
+      if (segmentBuffer.length === 0) return;
+      let turns = bundleSegmentItemsIntoTurns(
+        segmentBuffer,
+        inheritedTagsMap,
+        pinnedUiSet
+      );
+      if (applyVisualFilter) {
+        turns = turns.filter((turn) => turn.tags.some((tag) => filters.has(tag)));
+      }
+      for (const turn of turns) {
+        baseBlocks.push({ kind: 'turn', turn });
+      }
+      segmentBuffer = [];
+    };
+
+    for (const entry of rawEntries) {
+      if (entry.kind === 'timeline_gap') {
+        flushSegment();
+        if (!applyVisualFilter) {
+          baseBlocks.push({ kind: 'gap', gap: entry });
+        }
+      } else if (entry.item.type === 'branch_join') {
+        flushSegment();
+        if (!applyVisualFilter && entry.item.mode !== 'splice') {
+          baseBlocks.push({ kind: 'join_marker', join: entry.item });
+        }
+      } else {
+        segmentBuffer.push(entry.item);
+      }
+    }
+    flushSegment();
+
+    const afterJoins: VisibleTimelineBlock[] = [];
+    for (let i = 0; i < baseBlocks.length; i++) {
+      const blk = baseBlocks[i];
+      if (blk.kind !== 'join_marker') {
+        afterJoins.push(blk);
+        continue;
+      }
+
+      const join = blk.join;
+      let forkTurnIdx = -1;
+      for (let j = afterJoins.length - 1; j >= 0; j--) {
+        const candidate = afterJoins[j];
+        if (candidate.kind === 'turn' && turnContainsEventId(candidate.turn, join.forkPoint)) {
+          forkTurnIdx = j;
+          break;
+        }
+      }
+
+      let parallelMainTurns: Turn[] = [];
+      if (forkTurnIdx >= 0 && forkTurnIdx < afterJoins.length - 1) {
+        const tailSlice = afterJoins.slice(forkTurnIdx + 1);
+        if (tailSlice.every((s) => s.kind === 'turn')) {
+          parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
+          afterJoins.splice(forkTurnIdx + 1);
+        }
+      }
+
+      afterJoins.push({
+        kind: 'aside_track',
+        track: this.buildAsideTrackViewModel({
+          asideBranch: join.joinedBranch,
+          forkPointId: join.forkPoint,
+          parallelMainTurns,
+          isTailTrack: false,
+          resolution: join.mode === 'splice' ? 'splice' : 'aside_digest',
+          createdDuringMainTurn: parallelMainTurns.length > 0,
+          summaryText: join.content,
+          digestId: join.digestId,
+          inheritedTagsMap,
+          pinnedUiSet,
+        }),
+      });
+    }
+
+    if (!applyVisualFilter) {
+      const threads = Array.from(this.asideStore.threads().values()).filter(
+        (rec) => rec.resolution === 'ignored' && !branchJoinsByBranch.has(rec.asideBranch)
+      );
+
+      for (const rec of threads) {
+        let forkIdx = -1;
+        for (let j = afterJoins.length - 1; j >= 0; j--) {
+          const blk = afterJoins[j];
+          if (blk.kind === 'turn' && turnContainsEventId(blk.turn, rec.forkPointId)) {
+            forkIdx = j;
+            break;
+          }
+        }
+
+        const isActive =
+          this.asideStore.activeAsideBranch() === rec.asideBranch ||
+          this.asideStore.expandedAsideBranch() === rec.asideBranch;
+
+        let parallelMainTurns: Turn[] = [];
+        const isTail = forkIdx === -1 || forkIdx === afterJoins.length - 1;
+
+        if (isActive && forkIdx >= 0 && forkIdx < afterJoins.length - 1) {
+          const tailSlice = afterJoins.slice(forkIdx + 1);
+          if (tailSlice.every((s) => s.kind === 'turn')) {
+            parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
+            afterJoins.splice(forkIdx + 1);
+          }
+        }
+
+        const trackBlock: VisibleTimelineBlock = {
+          kind: 'aside_track',
+          track: this.buildAsideTrackViewModel({
+            asideBranch: rec.asideBranch,
+            forkPointId: rec.forkPointId,
+            parallelMainTurns,
+            isTailTrack: isTail || parallelMainTurns.length > 0,
+            resolution: 'ignored',
+            createdDuringMainTurn: rec.createdDuringMainTurn,
+            summaryText: '',
+            inheritedTagsMap,
+            pinnedUiSet,
+          }),
+        };
+
+        if (forkIdx >= 0 && !isActive) {
+          afterJoins.splice(forkIdx + 1, 0, trackBlock);
+        } else {
+          afterJoins.push(trackBlock);
+        }
+      }
+    }
+
+    return afterJoins;
+  });
+
+  public visibleFeed = computed<Turn[]>(() =>
+    this.visibleEntries()
+      .filter((b): b is { kind: 'turn'; turn: Turn } => b.kind === 'turn')
+      .map((b) => b.turn)
+  );
+
+  public startAsideAtTurn(turn: Turn): void {
+    const forkNodeId = resolveTurnTailNodeId(turn);
+    this.asideStore.openDrawer(forkNodeId, this.connection.isTurnRunning());
+  }
+
+  public switchToAsideTrack(asideBranch: string): void {
+    if (!asideBranch) return;
+    const nowOpen = this.asideStore.toggleTrackView(asideBranch, undefined, true);
+    if (nowOpen) {
+      const existingItems = this.asideStore.getAsideItemsForBranch(asideBranch);
+      if (existingItems.length === 0) {
+        this.connection.loadSubGraph(asideBranch);
+      }
+    }
+  }
+
+  public switchToMainTrack(_asideBranch?: string): void {
+    this.asideStore.closeDrawer();
+  }
+
+  public promoteAsideTrack(asideBranch: string, mode: BranchJoinMode): void {
+    this.connection.rejoinAside(mode, asideBranch);
+  }
+
+  public cancelAsideTrackTurn(asideBranch: string): void {
+    this.connection.cancelAsideTurn(asideBranch);
+  }
+
+  public unansweredTailPromptId = computed<string | null>(() => {
+    if (this.isLoadingHistory()) {
+      return null;
+    }
+
+    const entries = this.visibleEntries();
+    if (entries.length === 0) {
+      return null;
+    }
+
+    const lastEntry = entries[entries.length - 1];
+    if (lastEntry.kind !== 'turn') {
+      return null;
+    }
+
+    const tailTurn = lastEntry.turn;
+    if (tailTurn.leader.type !== 'prompt') {
+      return null;
+    }
+
+    if (tailTurn.leader.metadata?.['delivery_status'] === 'failed') {
+      return tailTurn.leader.id;
+    }
+
+    const hasSubstantiveResponse = tailTurn.blocks.some((block) => {
+      if (block.type === 'system') {
+        return false;
+      }
+      if (block.type === 'model') {
+        return (
+          block.content.trim().length > 0 || Boolean(block.metadata?.['context_recipe_id'])
+        );
+      }
+      return true;
+    });
+
+    if (hasSubstantiveResponse) {
+      return null;
+    }
+
+    const turnInFlight =
+      this.connection.isTurnRunning() ||
+      Boolean(this.pendingContextReview()) ||
+      Boolean(this.pendingScaffold()) ||
+      Boolean(this.pendingModelFallback()) ||
+      this.pendingStrategy() ||
+      Boolean(this.pendingReview()) ||
+      Boolean(this.pendingPhaseGate()) ||
+      Boolean(this.pendingPlanReview());
+
+    return turnInFlight ? null : tailTurn.leader.id;
+  });
+
+  public isPromptUnanswered(promptId: string): boolean {
+    return this.unansweredTailPromptId() === promptId;
+  }
+
+  public activeTurnStatus = computed<string | null>(() => {
+    if (this.asideStore.expandedAsideBranch()) {
+      return null;
+    }
+    if (!this.connection.isTurnRunning()) {
+      return null;
+    }
+    if (
+      Boolean(this.pendingContextReview()) ||
+      Boolean(this.pendingScaffold()) ||
+      Boolean(this.pendingModelFallback()) ||
+      this.pendingStrategy() ||
+      Boolean(this.pendingReview()) ||
+      Boolean(this.pendingPhaseGate()) ||
+      Boolean(this.pendingPlanReview()) ||
+      Boolean(this.pendingEpicFinalResolution())
+    ) {
+      return null;
+    }
+
+    const feed = this.visibleFeed();
+    if (feed.length > 0) {
+      const lastTurn = feed[feed.length - 1];
+      const hasRunningFlowCard = lastTurn.blocks.some(
+        (b) => b.type === 'flow_execution' && b.status === 'RUNNING'
+      );
+      if (hasRunningFlowCard) {
+        return null;
+      }
+    }
+
+    const msg = this.connection.turnActivityMessage().trim();
+    return msg || null;
+  });
+
+  public toggleToc(): void {
+    this.isTocOpen.update((open) => !open);
+  }
+
+  public toggleTocFollowHud(): void {
+    this.uiSettings.tocFollowHud.update((enabled) => !enabled);
+  }
+
+  public toggleDigestExpanded(digestId: string): boolean {
+    return this.cognitive.toggleDigestExpanded(digestId);
+  }
+
+  public flashHighlightedEvents(eventIds: string[]): void {
+    if (this.highlightClearTimer) {
+      clearTimeout(this.highlightClearTimer);
+    }
+    this.highlightedEventIds.set(new Set(eventIds));
+    this.highlightClearTimer = setTimeout(() => {
+      this.highlightedEventIds.set(new Set());
+      this.highlightClearTimer = null;
+    }, 2600);
+  }
+
+  public isTurnHighlighted(turn: Turn): boolean {
+    const highlighted = this.highlightedEventIds();
+    if (highlighted.size === 0) return false;
+    if (highlighted.has(turn.id) || highlighted.has(turn.leader.id)) return true;
+    return turn.blocks.some((b) => highlighted.has(b.id));
+  }
+
+  public reportViewportAnchor(anchorEventId: string): void {
+    this.connection.reportViewportAnchor(anchorEventId);
+  }
+
+  public resolveSelectedEventIds(): string[] {
+    const selectedIds = this.selectedTurnIds();
+    if (selectedIds.size === 0) return [];
+    const out: string[] = [];
+    for (const turn of this.visibleFeed()) {
+      if (!selectedIds.has(turn.id)) continue;
+      out.push(turn.leader.id);
+      for (const b of turn.blocks) {
+        if (b.id !== turn.leader.id) {
+          out.push(b.id);
+        }
+      }
+    }
+    return Array.from(new Set(out));
+  }
+
+  public toggleViewMode(): void {
+    this.viewMode.update((mode) => (mode === 'linear' ? 'cognitive' : 'linear'));
+  }
+
+  public toggleDebugMode(): void {
+    this.isDebugMode.update((enabled) => !enabled);
+  }
+
+  public toggleEditMode(): void {
+    this.isEditMode.update((enabled) => !enabled);
+    if (!this.isEditMode()) {
+      this.selectedTurnIds.set(new Set());
+    }
+  }
+
+  public inspectFlow(item: FlowExecutionChatItem): void {
+    this.flow.inspectFlow(item);
+  }
+
+  public viewGraph(flowId: string): void {
+    this.flow.inspectedParentGraphId.set(null);
+    this.flow.inspectedGraphId.set(flowId);
+  }
+
+  public closeInspector(): void {
+    this.flow.closeInspection();
+  }
+
+  public copyFullContextPreview(previewId: string): void {
+    void this.cognitive.copyFullContextPreview(previewId);
+  }
+
+  public setHoveredTag(tag: string | null): void {
+    this.hoveredTag.set(tag);
+  }
+
+  public toggleSelectedTag(tag: string): void {
+    this.selectedTag.update((current) => (current === tag ? null : tag));
+  }
+
+  public toggleTurnSelection(turnId: string): void {
+    this.selectedTurnIds.update((set) => {
+      const newSet = new Set(set);
+      if (newSet.has(turnId)) newSet.delete(turnId);
+      else newSet.add(turnId);
+      return newSet;
+    });
+  }
+
+  public toggleTagFilter(tag: string): void {
+    this.activeTagFilters.update((set) => {
+      const newSet = new Set(set);
+      if (newSet.has(tag)) newSet.delete(tag);
+      else newSet.add(tag);
+      return newSet;
+    });
+
+    if (this.uiSettings.tagFilterMode() === 'context') {
+      this.dispatchContextFocus();
+    }
+  }
+
+  public dispatchContextFocus(): void {
+    const tags = Array.from(this.activeTagFilters());
+    this.cognitive.activeFocus.update((focus) => ({
+      primaryFocus: tags,
+      relatedContext: focus?.relatedContext || [],
+      dormantLenses: focus?.dormantLenses || [],
+    }));
+  }
+
+  public isItemDimmed(item: ChatItem): boolean {
+    const activeTag = this.hoveredTag() || this.selectedTag();
+    if (!activeTag) return false;
+
+    const inherited = resolveInheritedTagsForItem(
+      item,
+      this.cognitive.eventInheritedTags()
+    );
+    const effectiveTags = mergeUniqueStrings(item.tags, inherited);
+    if (effectiveTags.length === 0) return true;
+    return !effectiveTags.includes(activeTag);
+  }
+
+  public isItemCollapsed(item: ChatItem): boolean {
+    const selected = this.selectedTag();
+    if (!selected) return false;
+
+    const inherited = resolveInheritedTagsForItem(
+      item,
+      this.cognitive.eventInheritedTags()
+    );
+    const effectiveTags = mergeUniqueStrings(item.tags, inherited);
+    if (effectiveTags.length === 0) return true;
+    return !effectiveTags.includes(selected);
+  }
+
+  public getFileContent(path: string, ref: string): Promise<string> {
+    return this.workbench.selectFile(path, ref);
+  }
+
+  public getCachedContextRecipe(
+    recipeId: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): ContextRecipeComparison | null {
+    return this.cognitive.getCachedContextRecipe(
+      recipeId,
+      this.activeChatId() || undefined,
+      mode
+    );
+  }
+
+  public inspectContextRecipe(
+    recipeId: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): Promise<ContextRecipeComparison> {
+    return this.cognitive.inspectContextRecipe(recipeId, {
+      chatId: this.activeChatId() || undefined,
+      mode,
+    });
+  }
+
+  public openRecipeModal(
+    inspection: ContextRecipeComparison,
+    mode: TimelineRecipeInspectionMode = 'compare'
+  ): void {
+    this.modalRecipeMode.set(mode);
+    this.modalRecipeInspection.set(inspection);
+  }
+
+  public closeRecipeModal(): void {
+    this.modalRecipeInspection.set(null);
+  }
+}

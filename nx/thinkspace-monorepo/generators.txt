@@ -35,3 +35,41 @@ npx nx g @nx/angular:library --directory=libs/llm/ui/chat --name=llm-ui-chat --i
 npx nx g @nx/angular:library --directory=libs/llm/ui/flow --name=llm-ui-flow --importPath=@org/llm-ui-flow --prefix=llm  --tags="scope:llm,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
 
 npx nx g @nx/angular:library --directory=libs/llm/ui/thinkspace --name=llm-ui-thinkspace --importPath=@org/llm-ui-thinkspace --prefix=llm  --tags="scope:llm,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+npx nx g @nx/angular:library --directory=libs/llm/domain/thinkspace --name=llm-domain-thinkspace --importPath=@org/llm-domain-thinkspace --prefix=llm  --tags="scope:llm,type:domain" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/domain/chat --name=llm-domain-chat --importPath=@org/llm-domain-chat --prefix=llm  --tags="scope:llm,type:domain" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/domain/workbench --name=llm-domain-workbench --importPath=@org/llm-domain-workbench --prefix=llm  --tags="scope:llm,type:domain" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+npx nx g @nx/angular:library --directory=libs/llm/facade/thinkspace --name=llm-facade-thinkspace --importPath=@org/llm-facade-thinkspace --prefix=llm  --tags="scope:llm,type:facade" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/facade/chat --name=llm-facade-chat --importPath=@org/llm-facade-chat --prefix=llm  --tags="scope:llm,type:facade" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/facade/workbench --name=llm-facade-workbench --importPath=@org/llm-facade-workbench --prefix=llm  --tags="scope:llm,type:facade" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+npx nx g @nx/angular:library --directory=libs/llm/state/thinkspace --name=llm-state-thinkspace --importPath=@org/llm-state-thinkspace --prefix=llm  --tags="scope:llm,type:state" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/state/workbench --name=llm-state-workbench --importPath=@org/llm-state-workbench --prefix=llm  --tags="scope:llm,type:state" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+npx nx g @nx/angular:library --directory=libs/llm/data-access/thinkspace --name=llm-data-access-thinkspace --importPath=@org/llm-data-access-thinkspace --prefix=llm  --tags="scope:llm,type:data-access" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/data-access/chat --name=llm-data-access-chat --importPath=@org/llm-data-access-chat --prefix=llm  --tags="scope:llm,type:data-access" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm/data-access/workbench --name=llm-data-access-workbench --importPath=@org/llm-data-access-workbench --prefix=llm  --tags="scope:llm,type:data-access" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/core/protos --name=llm-plugin-core-protos --importPath=@org/llm-plugin-core-protos --prefix=llm  --tags="scope:llm-plugin,type:protos" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/core/workbench --name=llm-plugin-core-workbench --importPath=@org/llm-plugin-core-workbench --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/domain/contracts --name=llm-plugin-domain-contracts --importPath=@org/llm-plugin-domain-contracts --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/facade/plugin --name=llm-plugin-facade-plugin --importPath=@org/llm-plugin-facade-plugin --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/core/transport --name=llm-plugin-core-transport --importPath=@org/llm-plugin-core-transport --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive

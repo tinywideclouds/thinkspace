@@ -20,7 +20,6 @@
       "@org/models": ["./packages/shared/models/src/index.ts"],
       "@org/llm-core-protos": ["./libs/llm/core/protos/src/index.ts"],
       "@org/llm-core-transport": ["./libs/llm/core/transport/src/index.ts"],
-      "@org/llm-core-facade": ["./libs/llm/core/facade/src/index.ts"],
       "@org/llm-state-chat": ["./libs/llm/state/chat/src/index.ts"],
       "@org/llm-ui-core": ["./libs/llm/ui/core/src/index.ts"],
       "@org/contexter-shared": ["./libs/contexter/shared/src/index.ts"],
@@ -33,7 +32,6 @@
       "@org/llm-ui-hud": ["./libs/llm/ui/hud/src/index.ts"],
       "@org/llm-ui-workbench": ["./libs/llm/ui/workbench/src/index.ts"],
       "@org/llm-ui-timeline": ["./libs/llm/ui/timeline/src/index.ts"],
-      "@org/llm-ui-linear-feed": ["./libs/llm/ui/linear-feed/src/index.ts"],
       "@org/llm-ui-cognitive-graph": [
         "./libs/llm/ui/cognitive-graph/src/index.ts"
       ],
@@ -56,7 +54,41 @@
       "@org/core-ui": ["./libs/core/ui/src/index.ts"],
       "@org/llm-ui-chat": ["./libs/llm/ui/chat/src/index.ts"],
       "@org/llm-ui-flow": ["./libs/llm/ui/flow/src/index.ts"],
-      "@org/llm-ui-thinkspace": ["./libs/llm/ui/thinkspace/src/index.ts"]
+      "@org/llm-ui-thinkspace": ["./libs/llm/ui/thinkspace/src/index.ts"],
+      "@org/llm-domain-thinkspace": [
+        "./libs/llm/domain/thinkspace/src/index.ts"
+      ],
+      "@org/llm-domain-chat": ["./libs/llm/domain/chat/src/index.ts"],
+      "@org/llm-domain-workbench": ["./libs/llm/domain/workbench/src/index.ts"],
+      "@org/llm-facade-thinkspace": [
+        "./libs/llm/facade/thinkspace/src/index.ts"
+      ],
+      "@org/llm-facade-chat": ["./libs/llm/facade/chat/src/index.ts"],
+      "@org/llm-facade-workbench": ["./libs/llm/facade/workbench/src/index.ts"],
+      "@org/llm-state-thinkspace": ["./libs/llm/state/thinkspace/src/index.ts"],
+      "@org/llm-state-workbench": ["./libs/llm/state/workbench/src/index.ts"],
+      "@org/llm-data-access-thinkspace": [
+        "./libs/llm/data-access/thinkspace/src/index.ts"
+      ],
+      "@org/llm-data-access-chat": ["./libs/llm/data-access/chat/src/index.ts"],
+      "@org/llm-data-access-workbench": [
+        "./libs/llm/data-access/workbench/src/index.ts"
+      ],
+      "@org/llm-plugin-core-protos": [
+        "./libs/llm-plugin/core/protos/src/index.ts"
+      ],
+      "@org/llm-plugin-core-workbench": [
+        "./libs/llm-plugin/core/workbench/src/index.ts"
+      ],
+      "@org/llm-plugin-domain-contracts": [
+        "./libs/llm-plugin/domain/contracts/src/index.ts"
+      ],
+      "@org/llm-plugin-facade-plugin": [
+        "./libs/llm-plugin/facade/plugin/src/index.ts"
+      ],
+      "@org/llm-plugin-core-transport": [
+        "./libs/llm-plugin/core/transport/src/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

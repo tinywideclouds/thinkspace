@@ -1,9 +1,12 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import {
+  ChatItem,
+  ProjectionCoordinate,
+  TimelineStreamEntry,
+} from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { GraphStore, ProjectionKey } from './graph.store';
-import { ChatItem, TimelineStreamEntry } from './chat.models';
-import { ThinkspaceStateService } from './thinkspace-state.service';
 import { UiSettingsService } from './ui-settings.service';
-import { ProjectionCoordinate } from '@org/llm-core-facade';
 
 export interface ScrollToEventRequest {
   eventId: string;
@@ -15,7 +18,7 @@ export interface ScrollToEventRequest {
 export class TimelineStore {
   private graph = inject(GraphStore);
   private workspace = inject(ThinkspaceStateService);
-  private uiSettings = inject(UiSettingsService, { optional: true });
+  private uiSettings = inject(UiSettingsService);
 
   public isLoadingHistory = signal<boolean>(false);
   public activeProjectionId = signal<string>('main');
@@ -27,10 +30,6 @@ export class TimelineStore {
   private lastEvictionAnchorIndex = -1;
   private scrollNonce = 0;
 
-  /**
-   * Set of node IDs compacted into a Digest via `main_digest` or `aside_digest` BranchJoin events
-   * on the active projection so the main timeline folds superseded raw prose cleanly behind the join pill.
-   */
   public compactedNodeIds = computed<ReadonlySet<string>>(() => {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -108,10 +107,6 @@ export class TimelineStore {
     });
   }
 
-  /**
-   * Tracks viewport movement in turn/block units and only triggers 2-layer DOM eviction
-   * after the user has scrolled at least `recheckTurns` away from the last check.
-   */
   public reportViewportAnchor(
     anchorEventId: string,
     pinnedUiIds?: ReadonlySet<string>,
@@ -129,14 +124,8 @@ export class TimelineStore {
     const currentIdx = flatIds.indexOf(anchorEventId);
     if (currentIdx < 0) return;
 
-    const evictionCfg = this.uiSettings?.eviction() ?? {
-      residentBlocks: 40,
-      bufferBlocks: 20,
-      recheckTurns: 10,
-    };
-
+    const evictionCfg = this.uiSettings.eviction();
     const deltaBlocks = Math.abs(currentIdx - this.lastEvictionAnchorIndex);
-    // 1 turn ≈ 2 blocks (prompt + model)
     const thresholdBlocks = Math.max(2, evictionCfg.recheckTurns * 2);
     if (!force && this.lastEvictionAnchorIndex >= 0 && deltaBlocks < thresholdBlocks) {
       return;

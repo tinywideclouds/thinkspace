@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { DigestMeta } from '@org/llm-core-facade';
+import { DigestMeta } from '@org/llm-domain-chat';
 import { ChatDigestChapterComponent } from './chat-digest-chapter.component';
 
 describe('ChatDigestChapterComponent', () => {

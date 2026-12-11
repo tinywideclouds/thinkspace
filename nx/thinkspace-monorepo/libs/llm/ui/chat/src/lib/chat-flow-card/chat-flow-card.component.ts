@@ -9,11 +9,11 @@ import {
 import {
   AgentRecord,
   EpicGraphPlan,
-  FileChangeSummary,
   FlowExecutionGraphEvent,
   PlanReviewRequest,
   PreviewContext,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { FileChangeSummary } from '@org/llm-domain-workbench';
 
 export type FlowPendingResolutionKind = 'strategy' | 'review' | null;
 
@@ -47,6 +47,8 @@ export interface LiveFlowView {
   status: 'running' | 'completed' | string;
   agents: ReadonlyMap<string, LiveFlowAgentView>;
 }
+
+export type FlowLiveProgressView = LiveFlowView;
 
 export interface DisplayAgent {
   agentId: string;

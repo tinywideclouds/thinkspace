@@ -168,7 +168,9 @@
               [path]="fileItem.path"
               [summary]="fileItem.content"
               [previewSnippet]="fileItem.previewSnippet"
-              [fileRef]="fileItem.fileRef">
+              [fileRef]="fileItem.fileRef"
+              [isDebugMode]="isDebugMode()"
+              [loadFileContent]="loadFileContent()">
             </llm-file-delta-block>
           }
         }

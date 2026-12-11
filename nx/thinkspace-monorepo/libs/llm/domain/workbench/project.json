@@ -1,0 +1,13 @@
+{
+  "name": "llm-domain-workbench",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/llm/domain/workbench/src",
+  "prefix": "lib",
+  "projectType": "library",
+  "tags": ["scope:llm", "type:domain"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

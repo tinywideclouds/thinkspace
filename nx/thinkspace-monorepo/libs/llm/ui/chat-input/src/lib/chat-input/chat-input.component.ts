@@ -10,11 +10,11 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { ContextSource } from '@org/llm-domain-chat';
 import {
   ComposerCommand,
-  ContextSource,
   ThinkStateShortcut,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-thinkspace';
 import { SlashCommandDrawerComponent } from '../slash-command-drawer/slash-command-drawer.component';
 import {
   SlashFilterContext,
@@ -65,9 +65,7 @@ export class ChatInputComponent {
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
   public unansweredPromptActive = input<boolean>(false);
-  /** Externally signaled Aside mode (active Aside track open or primary main turn currently thinking) */
   public asideModeActive = input<boolean>(false);
-  /** Whether to inject the built-in `/aside` command into the slash catalog */
   public enableAsideCommand = input<boolean>(false);
 
   public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);

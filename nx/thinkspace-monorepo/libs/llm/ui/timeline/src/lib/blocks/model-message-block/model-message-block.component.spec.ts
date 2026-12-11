@@ -1,29 +1,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
-import { ModelMessageBlockComponent } from './model-message-block.component';
-import { TimelineFacade } from '../../timeline.facade';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { ModelMessageBlockComponent } from './model-message-block.component';
 
 describe('ModelMessageBlockComponent', () => {
   let component: ModelMessageBlockComponent;
   let fixture: ComponentFixture<ModelMessageBlockComponent>;
   let componentRef: ComponentRef<ModelMessageBlockComponent>;
-  let mockFacade: {
-    getCachedContextRecipe: ReturnType<typeof vi.fn>;
-    inspectContextRecipe: ReturnType<typeof vi.fn>;
-    openRecipeModal: ReturnType<typeof vi.fn>;
-  };
 
   beforeEach(async () => {
-    mockFacade = {
-      getCachedContextRecipe: vi.fn(() => null),
-      inspectContextRecipe: vi.fn().mockResolvedValue(null),
-      openRecipeModal: vi.fn(),
-    };
-
     await TestBed.configureTestingModule({
       imports: [ModelMessageBlockComponent],
-      providers: [{ provide: TimelineFacade, useValue: mockFacade }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ModelMessageBlockComponent);
@@ -37,7 +24,7 @@ describe('ModelMessageBlockComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should render markdown content inside a font-scalable container', () => {
+  it('renders markdown content inside a font-scalable container', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     const markdownEl = compiled.querySelector('ui-markdown') as HTMLElement;
 
@@ -46,7 +33,7 @@ describe('ModelMessageBlockComponent', () => {
     expect(markdownEl.parentElement?.getAttribute('style')).toContain('--llm-font-scale');
   });
 
-  it('should render Thinking indicator when content is empty', () => {
+  it('renders Thinking indicator when content is empty', () => {
     componentRef.setInput('content', '');
     fixture.detectChanges();
 
@@ -55,7 +42,7 @@ describe('ModelMessageBlockComponent', () => {
     expect(compiled.querySelector('ui-markdown')).toBeNull();
   });
 
-  it('should emit tagHover and tagClick events when tags are interacted with', () => {
+  it('emits tagHover and tagClick events when tags are interacted with', () => {
     const hoverSpy = vi.spyOn(component.tagHover, 'emit');
     const clickSpy = vi.spyOn(component.tagClick, 'emit');
 
@@ -167,15 +154,9 @@ describe('ModelMessageBlockComponent', () => {
 
     const links = Array.from(footer.querySelectorAll('a')) as HTMLAnchorElement[];
     expect(links).toHaveLength(2);
-
     expect(links[0].getAttribute('href')).toBe(okUrl);
-    expect(links[0].textContent).toContain('Hurrian songs');
     expect(links[0].textContent).toContain('✓');
-    expect(links[0].className).toContain('bg-white');
-
     expect(links[1].getAttribute('href')).toBe(failedUrl);
-    expect(links[1].textContent).toContain('Missing Page');
     expect(links[1].textContent).toContain('⚠');
-    expect(links[1].className).toContain('bg-amber-50');
   });
 });

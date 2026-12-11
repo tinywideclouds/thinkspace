@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { ComposerCommand } from '@org/llm-core-facade';
+import { ComposerCommand } from '@org/llm-domain-thinkspace';
 
 @Component({
   selector: 'llm-staged-command-card',

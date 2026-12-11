@@ -1,0 +1,71 @@
+import { SpaceInfo } from '@org/llm-domain-thinkspace';
+import {
+  AttentionFocus,
+  BranchJoinMode,
+  CandidateReviewOption,
+  DigestMeta,
+  GraphEvent,
+  ModelFallbackRequest,
+  PhaseGateState,
+  PlanReviewRequest,
+  PreviewContext,
+  ProjectionCoordinate,
+  TelemetryEvent,
+} from './models';
+
+export type AppEvent =
+  | {
+      type: 'chat_stream';
+      nodeId: string;
+      text: string;
+      coordinate?: ProjectionCoordinate;
+    }
+  | {
+      type: 'aside_started';
+      spaceId: string;
+      chatId: string;
+      asideBranch: string;
+      forkPoint: string;
+    }
+  | {
+      type: 'aside_rejoined';
+      spaceId: string;
+      chatId: string;
+      asideBranch: string;
+      parentBranch: string;
+      joinNodeId: string;
+      mode: BranchJoinMode;
+      digests: DigestMeta[];
+    }
+  | { type: 'request_strategy'; active: boolean; canChallenge: boolean }
+  | {
+      type: 'request_review';
+      branch: string;
+      prompt: string;
+      candidates: CandidateReviewOption[];
+    }
+  | {
+      type: 'request_scaffold';
+      targetThinkState: string;
+      reasoning: string;
+      runtime?: string;
+      image?: string;
+      scaffoldDirectories?: string[];
+    }
+  | { type: 'request_phase_gate'; gate: PhaseGateState }
+  | { type: 'request_plan_review'; review: PlanReviewRequest }
+  | { type: 'request_model_fallback'; request: ModelFallbackRequest }
+  | { type: 'available_spaces'; spaces: SpaceInfo[] }
+  | {
+      type: 'sync_history';
+      recentEvents: GraphEvent[];
+      digests: Record<string, DigestMeta>;
+      focus: AttentionFocus;
+      nextCursor: string;
+      hasMore: boolean;
+      coordinate: ProjectionCoordinate;
+    }
+  | { type: 'sync_subgraph'; events: GraphEvent[]; coordinate: ProjectionCoordinate }
+  | { type: 'preview_context'; context: PreviewContext }
+  | { type: 'streamed_graph_event'; event: GraphEvent; coordinate: ProjectionCoordinate }
+  | TelemetryEvent;

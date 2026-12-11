@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import { CandidateProposalChatItem } from '@org/llm-state-chat';
+import { CandidateProposalChatItem } from '@org/llm-core-facade';
 import { InspectorNodePanel } from '../../node-inspector.models';
 
 @Component({

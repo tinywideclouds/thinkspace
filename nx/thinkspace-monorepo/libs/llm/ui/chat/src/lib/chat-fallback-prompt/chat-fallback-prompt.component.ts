@@ -10,7 +10,7 @@ import {
   ModelFallbackAction,
   ModelFallbackRequest,
   ModelFallbackScope,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 
 export interface ModelFallbackDecisionEvent {
   action: ModelFallbackAction;

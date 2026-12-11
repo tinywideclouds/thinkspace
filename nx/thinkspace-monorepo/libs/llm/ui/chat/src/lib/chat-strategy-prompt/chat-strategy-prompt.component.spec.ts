@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ChatStrategyPromptComponent } from './chat-strategy-prompt.component';
-import { DelegationStrategy } from '@org/llm-core-facade';
 import { vi, describe, beforeEach, it, expect } from 'vitest';
+import { DelegationStrategy } from '@org/llm-domain-chat';
+import { ChatStrategyPromptComponent } from './chat-strategy-prompt.component';
 
 describe('ChatStrategyPromptComponent', () => {
   let component: ChatStrategyPromptComponent;

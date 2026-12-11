@@ -8,7 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { ChatMeta } from '@org/llm-core-facade';
+import { ChatMeta } from '@org/llm-domain-thinkspace';
 
 @Component({
   selector: 'llm-chat-list-panel',

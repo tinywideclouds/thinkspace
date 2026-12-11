@@ -11,17 +11,16 @@ import {
 } from '@angular/core';
 import { ChangeBlock, FileChangeRecord } from '@org/core-file-utils';
 import {
+  WorkbenchStatus,
   normalizeCandidateId,
   resolveParentBaselineRef,
-  WorkbenchStatus,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-workbench';
 import {
-  ChatConnectionService,
-  CognitiveStore,
-  GraphStore,
-  ThinkspaceStateService,
   WorkbenchService,
-} from '@org/llm-state-chat';
+} from '@org/llm-state-workbench';
+import {
+  ThinkspaceStateService,
+} from '@org/llm-state-thinkspace'
 import { FileViewerComponent } from '@org/core-ui';
 import {
   WorkbenchBatchFileSelection,
@@ -30,11 +29,18 @@ import {
   WorkbenchOpenEntry,
   WorkbenchOpenFlowsComponent,
   WorkbenchOpenResolveEvent,
+  WorkbenchProposalMetadata,
   WorkbenchSidebarTab,
   WorkbenchTreeComponent,
   buildWorkbenchHistoryEntries,
   buildWorkbenchOpenEntries,
 } from '@org/llm-ui-workbench';
+
+export interface WorkbenchReviewDecisionRequest {
+  selectedBranch: string;
+  accepted: boolean;
+  reason: string;
+}
 
 @Component({
   selector: 'feature-workbench',
@@ -52,14 +58,14 @@ import {
 export class WorkbenchViewerComponent {
   public workspace = inject(ThinkspaceStateService);
   public workbench = inject(WorkbenchService);
-  private graphStore = inject(GraphStore, { optional: true });
-  private cognitive = inject(CognitiveStore, { optional: true });
-  private connection = inject(ChatConnectionService, { optional: true });
 
   public initialFilePath = input<string | null>(null);
   public initialRef = input<string | null>(null);
+  public proposalMetadata = input<ReadonlyMap<string, WorkbenchProposalMetadata> | null>(null);
+  public reviewableCandidateIds = input<ReadonlyArray<string>>([]);
 
   public backToChatRequested = output<void>();
+  public reviewDecisionRequested = output<WorkbenchReviewDecisionRequest>();
 
   public status = signal<WorkbenchStatus | null>(null);
   public activeTab = signal<WorkbenchSidebarTab>('files');
@@ -84,7 +90,7 @@ export class WorkbenchViewerComponent {
   public historyEntries = computed<WorkbenchHistoryEntry[]>(() =>
     buildWorkbenchHistoryEntries({
       proposals: this.status()?.proposals ?? [],
-      graphNodes: this.graphStore?.nodes() ?? null,
+      proposalMetadata: this.proposalMetadata(),
       includeRejected: this.includeRejectedHistory(),
     })
   );
@@ -92,8 +98,8 @@ export class WorkbenchViewerComponent {
   public openEntries = computed<WorkbenchOpenEntry[]>(() =>
     buildWorkbenchOpenEntries({
       activeCandidates: this.status()?.activeCandidates ?? [],
-      graphNodes: this.graphStore?.nodes() ?? null,
-      pendingReview: this.cognitive?.pendingReview() ?? null,
+      proposalMetadata: this.proposalMetadata(),
+      reviewableCandidateIds: this.reviewableCandidateIds(),
     })
   );
 
@@ -242,10 +248,10 @@ export class WorkbenchViewerComponent {
   }
 
   public async onResolveOpenEntry(ev: WorkbenchOpenResolveEvent): Promise<void> {
-    if (!ev.entry.hasActiveReviewGate || !this.connection) {
+    if (!ev.entry.hasActiveReviewGate) {
       return;
     }
-    this.connection.submitReview({
+    this.reviewDecisionRequested.emit({
       selectedBranch: ev.accepted ? ev.entry.ref : '',
       accepted: ev.accepted,
       reason: ev.accepted

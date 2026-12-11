@@ -2,6 +2,16 @@ export type WorkbenchSidebarTab = 'files' | 'history' | 'open';
 
 export type WorkbenchBatchStatus = 'accepted' | 'rejected' | 'in_flight' | 'archived';
 
+/**
+ * Optional human-readable metadata enriched from external orchestration logs
+ * (keyed by normalized candidateId OR flowId) without coupling Workbench to Chat graphs.
+ */
+export interface WorkbenchProposalMetadata {
+  title?: string;
+  explanation?: string;
+  flowId?: string;
+}
+
 export interface WorkbenchHistoryAlternative {
   candidateId: string;
   ref: string;

@@ -1,31 +1,24 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ComponentRef, signal, WritableSignal } from '@angular/core';
-import { FileDeltaBlockComponent } from './file-delta-block.component';
-import { TimelineFacade } from '../../timeline.facade';
+import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
-
-interface MockTimelineFacade {
-  getFileContent: Mock<(path: string, ref: string) => Promise<string>>;
-  isDebugMode: WritableSignal<boolean>;
-  isEditMode: WritableSignal<boolean>;
-}
+import {
+  FileDeltaBlockComponent,
+  TimelineFileContentLoader,
+} from './file-delta-block.component';
 
 describe('FileDeltaBlockComponent', () => {
   let component: FileDeltaBlockComponent;
   let fixture: ComponentFixture<FileDeltaBlockComponent>;
   let componentRef: ComponentRef<FileDeltaBlockComponent>;
-  let mockFacade: MockTimelineFacade;
+  let fileLoaderSpy: Mock<TimelineFileContentLoader>;
 
   beforeEach(async () => {
-    mockFacade = {
-      getFileContent: vi.fn().mockResolvedValue('console.log("Full file fetched!");'),
-      isDebugMode: signal(false),
-      isEditMode: signal(false),
-    };
+    fileLoaderSpy = vi
+      .fn<TimelineFileContentLoader>()
+      .mockResolvedValue('console.log("Full file fetched!");');
 
     await TestBed.configureTestingModule({
       imports: [FileDeltaBlockComponent],
-      providers: [{ provide: TimelineFacade, useValue: mockFacade }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(FileDeltaBlockComponent);
@@ -36,6 +29,7 @@ describe('FileDeltaBlockComponent', () => {
     componentRef.setInput('summary', 'Added initialization logic');
     componentRef.setInput('previewSnippet', 'console.log("Preview");');
     componentRef.setInput('fileRef', 'hash123');
+    componentRef.setInput('loadFileContent', fileLoaderSpy);
 
     await fixture.whenStable();
     fixture.detectChanges();
@@ -47,9 +41,8 @@ describe('FileDeltaBlockComponent', () => {
     expect(compiled.textContent).toContain('console.log("Preview");');
   });
 
-  it('fetches full content and expands when header button is clicked', async () => {
+  it('fetches full content via loadFileContent input and expands when header button is clicked', async () => {
     const header = fixture.nativeElement.querySelector('button[aria-expanded]') as HTMLButtonElement;
-
     header.click();
 
     await fixture.whenStable();
@@ -58,7 +51,7 @@ describe('FileDeltaBlockComponent', () => {
     expect(component.isExpanded()).toBe(true);
     expect(component.isLoading()).toBe(false);
     expect(component.fullContent()).toBe('console.log("Full file fetched!");');
-    expect(mockFacade.getFileContent).toHaveBeenCalledWith('src/main.ts', 'hash123');
+    expect(fileLoaderSpy).toHaveBeenCalledWith('src/main.ts', 'hash123');
   });
 
   it('triggers expand when Enter key is pressed on preview snippet', async () => {

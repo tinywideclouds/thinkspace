@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import {
   CitationSpan,
+  MessageChatItem,
   UrlSourceStatus,
   parseCitationsMetadata,
   parseUrlSourcesMetadata,
 } from '@org/llm-core-facade';
-import { MessageChatItem } from '@org/llm-state-chat';
 import { MarkdownComponent } from '@org/core-ui';
 import {
   DiagnosticNodePanel,

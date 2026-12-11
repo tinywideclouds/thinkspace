@@ -3,7 +3,6 @@
   [style.--llm-font-scale]="timeline.fontScale() / 100"
   [style.--ui-font-scale]="timeline.fontScale() / 100">
 
-  <!-- Slim 44px Unified Top Action Bar (Hidden in Chat Full Focus Mode) -->
   @if (!isFocusMode()) {
     <llm-thinkspace-header
       [activeSpaceLabel]="activeSpaceLabel()"
@@ -26,7 +25,6 @@
     </llm-thinkspace-header>
   }
 
-  <!-- Active Feature Surface + Shared Structural Left Drawer -->
   <div class="flex-1 min-h-0 overflow-hidden relative">
     @if (activeSurface() === 'chat') {
       @if (!isFocusMode()) {
@@ -72,12 +70,14 @@
       <feature-workbench
         [initialFilePath]="deepLinkedFilePath()"
         [initialRef]="deepLinkedRef()"
+        [proposalMetadata]="workbenchProposalMetadata()"
+        [reviewableCandidateIds]="reviewableCandidateIds()"
+        (reviewDecisionRequested)="onWorkbenchReviewDecision($event)"
         (backToChatRequested)="switchSurface('chat')">
       </feature-workbench>
     }
   </div>
 
-  <!-- ThinkSpace Selector Overlay -->
   @if (isSpacePickerOpen()) {
     <div class="fixed inset-0 z-50 flex items-start justify-start pt-12 pl-3">
       <button
@@ -134,7 +134,6 @@
     </div>
   }
 
-  <!-- Shared Space Workflow Settings Modal -->
   @if (isSettingsOpen()) {
     <llm-space-settings-modal
       [spaceName]="workspace.activeSpaceId() || ''"

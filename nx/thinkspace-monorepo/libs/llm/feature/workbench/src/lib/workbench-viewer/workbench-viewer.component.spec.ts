@@ -1,15 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import {
-  ChatConnectionService,
-  CognitiveStore,
-  GraphStore,
-  ThinkspaceStateService,
-  WorkbenchEntry,
-  WorkbenchFilePreview,
-  WorkbenchService,
-} from '@org/llm-state-chat';
+import { WorkbenchEntry, WorkbenchFilePreview } from '@org/llm-domain-workbench';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
 
 const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -94,18 +88,6 @@ describe('WorkbenchViewerComponent', () => {
           },
         },
         { provide: WorkbenchService, useValue: mockWorkbench },
-        {
-          provide: GraphStore,
-          useValue: { nodes: signal(new Map()) },
-        },
-        {
-          provide: CognitiveStore,
-          useValue: { pendingReview: signal(null) },
-        },
-        {
-          provide: ChatConnectionService,
-          useValue: { submitReview: vi.fn() },
-        },
       ],
     }).compileComponents();
 
@@ -116,7 +98,7 @@ describe('WorkbenchViewerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('loads workbench status & tree on init, auto-opens first Markdown file, and switches files on tree click', async () => {
+  it('loads workbench status & tree on init without requiring any Chat stores, auto-opens first Markdown file, and switches files on tree click', async () => {
     expect(mockWorkbench.fetchStatus).toHaveBeenCalled();
     expect(mockWorkbench.fetchTree).toHaveBeenCalled();
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith(
@@ -131,6 +113,24 @@ describe('WorkbenchViewerComponent', () => {
     await component.openFile('src/server.go');
     fixture.detectChanges();
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/server.go', 'main', 'main');
+  });
+
+  it('emits reviewDecisionRequested upward when resolving an active review candidate from Open Flows', async () => {
+    const reviewSpy = vi.spyOn(component.reviewDecisionRequested, 'emit');
+    fixture.componentRef.setInput('reviewableCandidateIds', ['cand-1']);
+    fixture.detectChanges();
+
+    expect(component.openEntries()[0].hasActiveReviewGate).toBe(true);
+    await component.onResolveOpenEntry({
+      entry: component.openEntries()[0],
+      accepted: true,
+    });
+
+    expect(reviewSpy).toHaveBeenCalledWith({
+      selectedBranch: 'candidate/cand-1',
+      accepted: true,
+      reason: 'Accepted from Workbench Open Flows',
+    });
   });
 
   it('discards stale baselineContent fetches when rapid file selections overlap', async () => {
@@ -153,7 +153,6 @@ describe('WorkbenchViewerComponent', () => {
     });
 
     const slowOpen = component.openFile('docs/hurrian-hymn-6.md', 'candidate/cand-1');
-    // Let slowOpen finish selectFile and enter inspectFile before triggering the second click
     await Promise.resolve();
 
     const fastOpen = component.openFile('src/server.go', 'candidate/cand-1');

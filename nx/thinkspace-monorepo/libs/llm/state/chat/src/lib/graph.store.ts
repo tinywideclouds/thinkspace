@@ -1,19 +1,21 @@
 import { Injectable, signal } from '@angular/core';
-import { ChatItem, FlowExecutionChatItem, TimelineStreamEntry } from './chat.models';
-import { ProjectionCoordinate } from '@org/llm-core-facade';
+import {
+  ChatItem,
+  FlowExecutionChatItem,
+  ProjectionCoordinate,
+  TimelineStreamEntry,
+} from '@org/llm-domain-chat';
 
 export type ProjectionKey = `${string}:${string}:${string}`;
 
 export interface ProjectionSegment {
   id: string;
   nodeIds: string[];
-  /** True when unloaded historical events exist immediately before nodeIds[0] */
   hasEarlierGap: boolean;
 }
 
 export interface ProjectionViewState {
   segments: ProjectionSegment[];
-  /** True when the live bottom tail was evicted while inspecting older history */
   hasTrailingGap: boolean;
 }
 
@@ -92,7 +94,6 @@ export class GraphStore {
   public nodes = signal<NodeMap>(new Map());
   public projections = signal<FlatProjectionMap>(new Map());
   public projectionViews = signal<SegmentedProjectionMap>(new Map());
-  /** O(1) secondary index mapping flowId -> nodeId so streaming token deltas never trigger O(N) scans */
   public flowNodeIds = signal<FlowNodeIndexMap>(new Map());
 
   public static makeKey(c: ProjectionCoordinate): ProjectionKey {
@@ -141,10 +142,6 @@ export class GraphStore {
       .filter((node): node is ChatItem => node !== undefined && !node.tombstoned);
   }
 
-  /**
-   * Projects ordered ChatItems interleaved with explicit `timeline_gap` (`(...)`) dividers
-   * between non-contiguous sparse islands (and a trailing gap if the live tail was evicted).
-   */
   public getProjectionStreamEntries(coordinate: ProjectionCoordinate): TimelineStreamEntry[] {
     const key = GraphStore.makeKey(coordinate);
     const view = this.projectionViews().get(key);

@@ -1,27 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { BranchJoinMode } from '@org/llm-core-facade';
-import { AsideResolutionState } from '@org/llm-state-chat';
-import { Turn } from '../timeline.facade';
-import { BlockRouterComponent } from './block-router/block-router.component';
+import { AsideTrackViewModel, BranchJoinMode } from '@org/llm-domain-chat';
+import {
+  FlowExecutionItemView,
+  FlowFileInspectEvent,
+} from '@org/llm-ui-chat';
+import {
+  BlockRouterComponent,
+  TimelineBlockRenderContext,
+} from './block-router/block-router.component';
+import { OpenRecipeModalEvent } from './model-message-block/model-message-block.component';
+import { PromptInlineEditEvent } from './user-message-block.component';
 
-export interface AsideTrackViewModel {
-  id: string;
-  asideBranch: string;
-  forkPointId: string;
-  asideTurns: Turn[];
-  parallelMainTurns: Turn[];
-  isMainRunningHere: boolean;
-  mainActivityLabel: string | null;
-  isAsideRunning: boolean;
-  asideActivityLabel: string | null;
-  asideError: string | null;
-  isRejoining: boolean;
-  expanded: boolean;
-  resolution: AsideResolutionState;
-  createdDuringMainTurn: boolean;
-  summaryText: string;
-  digestId?: string;
-}
+export type { AsideTrackViewModel };
 
 @Component({
   selector: 'llm-aside-track-block',
@@ -67,9 +57,39 @@ export interface AsideTrackViewModel {
             <div class="flex-1 min-w-0 flex flex-col gap-3">
               @for (mTurn of vm.parallelMainTurns; track mTurn.id) {
                 <div class="flex flex-col gap-2 pl-2">
-                  <llm-block-router [chatItem]="mTurn.leader"></llm-block-router>
+                  <llm-block-router
+                    [chatItem]="mTurn.leader"
+                    [renderContext]="renderContext()"
+                    (tagHover)="tagHover.emit($event)"
+                    (tagClick)="tagClick.emit($event)"
+                    (retryRequested)="retryRequested.emit($event)"
+                    (inlineEditSaved)="inlineEditSaved.emit($event)"
+                    (forkRequested)="forkRequested.emit($event)"
+                    (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                    (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                    (viewGraphRequested)="viewGraphRequested.emit($event)"
+                    (flowFileClicked)="flowFileClicked.emit($event)"
+                    (approvePlanRequested)="approvePlanRequested.emit()"
+                    (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                    (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                  </llm-block-router>
                   @for (b of mTurn.blocks; track b.id) {
-                    <llm-block-router [chatItem]="b"></llm-block-router>
+                    <llm-block-router
+                      [chatItem]="b"
+                      [renderContext]="renderContext()"
+                      (tagHover)="tagHover.emit($event)"
+                      (tagClick)="tagClick.emit($event)"
+                      (retryRequested)="retryRequested.emit($event)"
+                      (inlineEditSaved)="inlineEditSaved.emit($event)"
+                      (forkRequested)="forkRequested.emit($event)"
+                      (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                      (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                      (viewGraphRequested)="viewGraphRequested.emit($event)"
+                      (flowFileClicked)="flowFileClicked.emit($event)"
+                      (approvePlanRequested)="approvePlanRequested.emit()"
+                      (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                      (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                    </llm-block-router>
                   }
                 </div>
               }
@@ -112,9 +132,39 @@ export interface AsideTrackViewModel {
 
             @for (aTurn of vm.asideTurns; track aTurn.id) {
               <div class="flex flex-col gap-2">
-                <llm-block-router [chatItem]="aTurn.leader"></llm-block-router>
+                <llm-block-router
+                  [chatItem]="aTurn.leader"
+                  [renderContext]="renderContext()"
+                  (tagHover)="tagHover.emit($event)"
+                  (tagClick)="tagClick.emit($event)"
+                  (retryRequested)="retryRequested.emit($event)"
+                  (inlineEditSaved)="inlineEditSaved.emit($event)"
+                  (forkRequested)="forkRequested.emit($event)"
+                  (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                  (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                  (viewGraphRequested)="viewGraphRequested.emit($event)"
+                  (flowFileClicked)="flowFileClicked.emit($event)"
+                  (approvePlanRequested)="approvePlanRequested.emit()"
+                  (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                  (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                </llm-block-router>
                 @for (block of aTurn.blocks; track block.id) {
-                  <llm-block-router [chatItem]="block"></llm-block-router>
+                  <llm-block-router
+                    [chatItem]="block"
+                    [renderContext]="renderContext()"
+                    (tagHover)="tagHover.emit($event)"
+                    (tagClick)="tagClick.emit($event)"
+                    (retryRequested)="retryRequested.emit($event)"
+                    (inlineEditSaved)="inlineEditSaved.emit($event)"
+                    (forkRequested)="forkRequested.emit($event)"
+                    (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                    (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                    (viewGraphRequested)="viewGraphRequested.emit($event)"
+                    (flowFileClicked)="flowFileClicked.emit($event)"
+                    (approvePlanRequested)="approvePlanRequested.emit()"
+                    (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                    (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                  </llm-block-router>
                 }
               </div>
             }
@@ -209,11 +259,25 @@ export interface AsideTrackViewModel {
 })
 export class AsideTrackBlockComponent {
   public track = input.required<AsideTrackViewModel>();
+  public renderContext = input<TimelineBlockRenderContext>({});
 
   public switchToAside = output<string>();
   public switchToMain = output<string>();
   public promoteAside = output<{ asideBranch: string; mode: BranchJoinMode }>();
   public cancelAsideRequested = output<string>();
+
+  public tagHover = output<string | null>();
+  public tagClick = output<string>();
+  public retryRequested = output<string>();
+  public inlineEditSaved = output<PromptInlineEditEvent>();
+  public forkRequested = output<string>();
+  public openRecipeModalRequested = output<OpenRecipeModalEvent>();
+  public inspectFlowRequested = output<FlowExecutionItemView>();
+  public viewGraphRequested = output<string>();
+  public flowFileClicked = output<FlowFileInspectEvent>();
+  public approvePlanRequested = output<void>();
+  public approveWorkerReviewRequested = output<void>();
+  public cancelFlowRequested = output<FlowExecutionItemView>();
 
   public turnCount = computed<number>(() => this.track().asideTurns.length);
 

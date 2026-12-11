@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { TimelineGapItem } from '@org/llm-state-chat';
+import { TimelineGapItem } from '@org/llm-domain-chat';
 import { TimelineGapBlockComponent } from './timeline-gap-block.component';
 
 describe('TimelineGapBlockComponent', () => {

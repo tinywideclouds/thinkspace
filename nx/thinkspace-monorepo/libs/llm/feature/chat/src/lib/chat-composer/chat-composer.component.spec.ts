@@ -4,14 +4,14 @@ import { By } from '@angular/platform-browser';
 import { of, throwError } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { WikipediaClientService } from '@org/core-wiki-client';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   AsideStore,
   ChatConnectionService,
   CognitiveStore,
-  ThinkspaceStateService,
+  TimelineFacade,
 } from '@org/llm-state-chat';
 import { ChatInputComponent } from '@org/llm-ui-chat-input';
-import { TimelineFacade } from '@org/llm-ui-timeline';
 import { ChatComposerComponent } from './chat-composer.component';
 
 describe('ChatComposerComponent', () => {
@@ -118,7 +118,6 @@ describe('ChatComposerComponent', () => {
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
     const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
-    // 1. First query fails -> stream recovers cleanly with []
     searchTitlesSpy.mockReturnValueOnce(throwError(() => new Error('Network offline')));
     textarea.value = '!w fail query';
     chatInput.onAdditionalInput(textarea);
@@ -128,7 +127,6 @@ describe('ChatComposerComponent', () => {
     expect(component.bangSuggestions()).toEqual([]);
     expect(component.isBangLoading()).toBe(false);
 
-    // 2. Subsequent query succeeds because catchError preserved the outer stream
     textarea.value = '!w the epic of';
     chatInput.onAdditionalInput(textarea);
     fixture.detectChanges();

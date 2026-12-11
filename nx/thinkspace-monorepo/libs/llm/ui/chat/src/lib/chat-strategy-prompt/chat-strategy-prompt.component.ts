@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
-import { ChallengeRetention, DelegationStrategy } from '@org/llm-core-facade';
+import { DelegationStrategy } from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 
 export interface StrategySelectionEvent {
   strategy: DelegationStrategy;

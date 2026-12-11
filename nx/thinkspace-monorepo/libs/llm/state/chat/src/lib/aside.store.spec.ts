@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { describe, beforeEach, it, expect } from 'vitest';
+import { ChatItem } from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { AsideStore } from './aside.store';
 import { GraphStore } from './graph.store';
-import { ThinkspaceStateService } from './thinkspace-state.service';
 import { UiSettingsService } from './ui-settings.service';
-import { ChatItem } from './chat.models';
 
 describe('AsideStore', () => {
   let store: AsideStore;
@@ -101,5 +101,18 @@ describe('AsideStore', () => {
     expect(store.hasActiveAside()).toBe(false);
     expect(store.isDrawerOpen()).toBe(false);
     expect(store.protectedProjectionKeys().size).toBe(0);
+  });
+
+  it('reactively syncs selectedRejoinMode with uiSettings.defaultAsideRejoinMode while allowing per-session overrides', () => {
+    expect(store.selectedRejoinMode()).toBe('splice');
+
+    uiSettings.defaultAsideRejoinMode.set('aside_digest');
+    expect(store.selectedRejoinMode()).toBe('aside_digest');
+
+    store.selectedRejoinMode.set('main_digest');
+    expect(store.selectedRejoinMode()).toBe('main_digest');
+
+    store.clearSession();
+    expect(store.selectedRejoinMode()).toBe('aside_digest');
   });
 });

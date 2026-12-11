@@ -1,12 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
+import { vi, describe, beforeEach, it, expect } from 'vitest';
+import { EscalationFlow } from '@org/llm-domain-chat';
 import {
   ComposerCommand,
-  EscalationFlow,
   ThinkStateShortcut,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-thinkspace';
 import { ChatInputComponent } from './chat-input.component';
-import { vi, describe, beforeEach, it, expect } from 'vitest';
 
 describe('ChatInputComponent', () => {
   let component: ChatInputComponent;

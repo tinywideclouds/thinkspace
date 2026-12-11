@@ -1,4 +1,4 @@
-import { ContextSource } from '@org/llm-core-facade';
+import { ContextSource } from '@org/llm-domain-chat';
 
 export interface BangProviderSpec {
   id: string;

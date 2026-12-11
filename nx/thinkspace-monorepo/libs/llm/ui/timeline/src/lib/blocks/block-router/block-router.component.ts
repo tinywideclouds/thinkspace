@@ -1,25 +1,62 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
-import { ContextStage, PlanReviewRequest, PreviewContext } from '@org/llm-core-facade';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
-  ChatConnectionService,
+  CandidateReviewRequest,
   ChatItem,
-  FlowExecutionChatItem,
+  ContextStage,
+  EnrichedChatItem,
   FileDeltaChatItem,
+  FlowExecutionChatItem,
   MessageChatItem,
-  normalizeCandidateId,
-} from '@org/llm-state-chat';
-import { TimelineFacade, EnrichedChatItem } from '../../timeline.facade';
-import { UserMessageBlockComponent } from '../user-message-block.component';
-import { ModelMessageBlockComponent } from '../model-message-block/model-message-block.component';
-import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
-import { FileDeltaBlockComponent } from '../file-delta-block/file-delta-block.component';
+  PlanReviewRequest,
+  PreviewContext,
+} from '@org/llm-domain-chat';
+import { normalizeCandidateId } from '@org/llm-domain-workbench';
 import {
   ChatFlowCardComponent,
   FlowExecutionItemView,
   FlowFileInspectEvent,
+  FlowLiveProgressView,
   FlowMergedFileLink,
   FlowPendingResolutionKind,
 } from '@org/llm-ui-chat';
+import {
+  FileDeltaBlockComponent,
+  TimelineFileContentLoader,
+} from '../file-delta-block/file-delta-block.component';
+import {
+  ModelMessageBlockComponent,
+  OpenRecipeModalEvent,
+  TimelineCachedRecipeLookup,
+  TimelineRecipeLoader,
+} from '../model-message-block/model-message-block.component';
+import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
+import {
+  PromptInlineEditEvent,
+  UserMessageBlockComponent,
+} from '../user-message-block.component';
+
+export interface TimelineBlockRenderContext {
+  rawFeed?: ReadonlyArray<ChatItem>;
+  flowStates?: ReadonlyMap<string, FlowLiveProgressView>;
+  pendingPlanReview?: PlanReviewRequest | null;
+  pendingContextReview?: PreviewContext | null;
+  pendingReview?: CandidateReviewRequest | null;
+  pendingReviewBranch?: string | null;
+  pendingStrategy?: boolean;
+  hoveredTag?: string | null;
+  selectedTag?: string | null;
+  isEditMode?: boolean;
+  isFocusMode?: boolean;
+  isDebugMode?: boolean;
+  unansweredTailPromptId?: string | null;
+  isItemDimmed?: (item: ChatItem) => boolean;
+  isItemCollapsed?: (item: ChatItem) => boolean;
+  loadFileContent?: TimelineFileContentLoader | null;
+  getCachedRecipe?: TimelineCachedRecipeLookup | null;
+  loadRecipe?: TimelineRecipeLoader | null;
+}
+
+const EMPTY_RENDER_CONTEXT: TimelineBlockRenderContext = {};
 
 @Component({
   selector: 'llm-block-router',
@@ -37,8 +74,49 @@ import {
 })
 export class BlockRouterComponent {
   public chatItem = input.required<ChatItem>();
-  public facade = inject(TimelineFacade);
-  private connection = inject(ChatConnectionService, { optional: true });
+  public renderContext = input<TimelineBlockRenderContext>(EMPTY_RENDER_CONTEXT);
+
+  public tagHover = output<string | null>();
+  public tagClick = output<string>();
+  public retryRequested = output<string>();
+  public inlineEditSaved = output<PromptInlineEditEvent>();
+  public forkRequested = output<string>();
+  public openRecipeModalRequested = output<OpenRecipeModalEvent>();
+  public inspectFlowRequested = output<FlowExecutionItemView>();
+  public viewGraphRequested = output<string>();
+  public flowFileClicked = output<FlowFileInspectEvent>();
+  public approvePlanRequested = output<void>();
+  public approveWorkerReviewRequested = output<void>();
+  public cancelFlowRequested = output<FlowExecutionItemView>();
+
+  public ctx = computed<TimelineBlockRenderContext>(
+    () => this.renderContext() ?? EMPTY_RENDER_CONTEXT
+  );
+
+  public isDimmed = computed<boolean>(() =>
+    Boolean(this.ctx().isItemDimmed?.(this.chatItem()))
+  );
+
+  public isCollapsed = computed<boolean>(() =>
+    Boolean(this.ctx().isItemCollapsed?.(this.chatItem()))
+  );
+
+  public activeTag = computed<string | null>(
+    () => this.ctx().hoveredTag || this.ctx().selectedTag || null
+  );
+
+  public isEditMode = computed<boolean>(() => Boolean(this.ctx().isEditMode));
+  public isFocusMode = computed<boolean>(() => Boolean(this.ctx().isFocusMode));
+  public isDebugMode = computed<boolean>(() => Boolean(this.ctx().isDebugMode));
+
+  public isPromptUnanswered(promptId: string): boolean {
+    const unansweredId = this.ctx().unansweredTailPromptId ?? null;
+    return unansweredId !== null && unansweredId === promptId;
+  }
+
+  public liveFlowForItem(item: FlowExecutionChatItem): FlowLiveProgressView | undefined {
+    return this.ctx().flowStates?.get(item.flowId);
+  }
 
   private isLatestFlowCard(
     item: FlowExecutionChatItem,
@@ -51,7 +129,7 @@ export class BlockRouterComponent {
     if (requireRunning && item.status !== 'RUNNING') {
       return false;
     }
-    const feed = this.facade.rawFeed?.() ?? [];
+    const feed = this.ctx().rawFeed ?? [];
     for (let i = feed.length - 1; i >= 0; i--) {
       const candidate = feed[i];
       if (
@@ -66,7 +144,7 @@ export class BlockRouterComponent {
   }
 
   public pendingPlanReviewForItem(item: FlowExecutionChatItem): PlanReviewRequest | null {
-    const planReview = this.facade.pendingPlanReview?.() ?? null;
+    const planReview = this.ctx().pendingPlanReview ?? null;
     if (!planReview || !this.isLatestFlowCard(item, true, true)) {
       return null;
     }
@@ -77,7 +155,7 @@ export class BlockRouterComponent {
     if (!this.isLatestFlowCard(item, false, true)) {
       return null;
     }
-    const review = this.facade.pendingContextReview?.() ?? null;
+    const review = this.ctx().pendingContextReview ?? null;
     return review?.stage === ContextStage.WORKER ? review : null;
   }
 
@@ -86,12 +164,11 @@ export class BlockRouterComponent {
       return null;
     }
     const hasReview =
-      Boolean(this.facade.pendingReview?.()) ||
-      Boolean(this.facade.pendingReviewBranch?.());
+      Boolean(this.ctx().pendingReview) || Boolean(this.ctx().pendingReviewBranch);
     if (hasReview) {
       return 'review';
     }
-    if (this.facade.pendingStrategy?.()) {
+    if (this.ctx().pendingStrategy) {
       return 'strategy';
     }
     return null;
@@ -102,7 +179,7 @@ export class BlockRouterComponent {
       return [];
     }
 
-    const feed = this.facade.rawFeed?.() ?? [];
+    const feed = this.ctx().rawFeed ?? [];
     const agentCandIds = new Set(
       (item.agents ?? [])
         .map((a) => (a.candidateId ? normalizeCandidateId(a.candidateId) : ''))
@@ -152,45 +229,6 @@ export class BlockRouterComponent {
     }
 
     return Array.from(byPath.values());
-  }
-
-  public onFlowFileClicked(ev: FlowFileInspectEvent): void {
-    this.facade.requestOpenInWorkbench?.(ev.path, ev.ref);
-  }
-
-  public onQuickApprovePlan(): void {
-    this.connection?.submitPlanReviewDecision({
-      approved: true,
-      reason: 'Approved from timeline card',
-    });
-  }
-
-  public onQuickApproveWorkerReview(): void {
-    const review = this.facade.pendingContextReview?.() ?? null;
-    if (!review) return;
-    const activeStagePlan = this.facade.activeFlowStagePlan?.() ?? null;
-    const retainedFiles = activeStagePlan
-      ? activeStagePlan.retainedFilePaths
-      : (review.fileContexts ?? [])
-          .filter((fileItem) => fileItem.level === 'injected')
-          .map((fileItem) => fileItem.path);
-    const retainedHistory = (review.recentHistory ?? []).map((_, idx) => idx);
-    this.connection?.submitContextApproval(true, retainedFiles, retainedHistory);
-  }
-
-  public onCancelFlow(item: FlowExecutionItemView): void {
-    if (this.pendingPlanReviewForItem(item)) {
-      this.connection?.submitPlanReviewDecision({
-        approved: false,
-        reason: 'Cancelled from timeline card',
-      });
-      return;
-    }
-    if (this.pendingWorkerReviewForItem(item)) {
-      this.connection?.submitContextApproval(false);
-      return;
-    }
-    this.connection?.cancelTurn?.();
   }
 
   public asFlowExecution(item: ChatItem): FlowExecutionChatItem {

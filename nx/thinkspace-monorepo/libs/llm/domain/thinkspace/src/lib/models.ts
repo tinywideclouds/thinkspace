@@ -1,0 +1,102 @@
+export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
+export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
+
+export interface SpaceInfo {
+  id: string;
+  name: string;
+  isConfigured?: boolean;
+}
+
+export interface Space {
+  id: string;
+  name: string;
+  isConfigured: boolean;
+}
+
+export interface ChatMeta {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface ThinkStateShortcut {
+  id: string;
+  slash?: string;
+  label: string;
+  description?: string;
+  role?: string;
+  flow?: string;
+  prompt: string;
+}
+
+export type ComposerCommandKind = 'mode' | 'template';
+
+export interface ComposerCommand {
+  id: string;
+  slash: string;
+  aliases?: string[];
+  label: string;
+  description: string;
+  placeholder?: string;
+  kind: ComposerCommandKind;
+  role?: string;
+  flow?: string;
+  prompt?: string;
+  requireArg?: boolean;
+  subcommands?: ComposerCommand[];
+}
+
+export interface SpaceShortcutsCatalog {
+  thinkState: string;
+  hasChatRole: boolean;
+  supportsChallenge?: boolean;
+  defaultChallengeTrigger?: ChallengeTrigger | '';
+  defaultChallengeRetention?: ChallengeRetention | '';
+  shortcuts: ThinkStateShortcut[];
+  commands?: ComposerCommand[];
+}
+
+export interface ReviewPolicyConfig {
+  active: boolean;
+  minTokens: number;
+  includePersona: boolean;
+}
+
+export interface BundleConfig {
+  maxWorkingMemoryEvents?: number;
+  includeMapbookOnBoot: boolean;
+}
+
+export type LLMFallbackPolicy = '' | 'ask' | 'always' | 'lease' | 'disabled';
+
+export interface LLMFallbackConfig {
+  disabled?: boolean;
+  policy?: LLMFallbackPolicy;
+  until?: string;
+}
+
+export type ImagePolicy = '' | 'always' | 'on_approve' | 'never';
+
+export interface SpaceSettings {
+  reviewPolicy: ReviewPolicyConfig;
+  workerReviewPolicy: ReviewPolicyConfig;
+  bundle?: BundleConfig;
+  llmFallback?: LLMFallbackConfig;
+  allowGuidedEpic: boolean;
+  allowAgenticEpic: boolean;
+  guidedAutoContinueSeconds: number;
+  challengeTrigger?: ChallengeTrigger | '';
+  challengeRetention?: ChallengeRetention | '';
+  imagePolicy?: ImagePolicy;
+}
+
+export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
+  reviewPolicy: { active: true, minTokens: 200, includePersona: false },
+  workerReviewPolicy: { active: true, minTokens: 200, includePersona: false },
+  bundle: { maxWorkingMemoryEvents: 50, includeMapbookOnBoot: true },
+  allowGuidedEpic: true,
+  allowAgenticEpic: false,
+  guidedAutoContinueSeconds: 300,
+  challengeTrigger: '',
+  challengeRetention: '',
+};

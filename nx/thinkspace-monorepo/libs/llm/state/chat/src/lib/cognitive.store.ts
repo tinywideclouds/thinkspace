@@ -1,30 +1,38 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
 import {
   AttentionFocus,
   CandidateReviewRequest,
+  ContextRecipeComparison,
+  ContextRecipeMeta,
   DigestMeta,
   EpicFinalResolutionPrompt,
   FileContextMetaData,
   FlowStagePlanConfig,
   ModelFallbackRequest,
+  PendingScaffoldRequest,
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
-} from '@org/llm-core-facade';
-import { ThinkspaceStateService } from './thinkspace-state.service';
-
-export interface PendingScaffoldRequest {
-  targetThinkState: string;
-  reasoning: string;
-  runtime?: string;
-  image?: string;
-  scaffoldDirectories?: string[];
-}
+} from '@org/llm-domain-chat';
+import { ChatApiService } from '@org/llm-data-access-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 
 export type DigestTagsByEventMap = Map<string, string[]>;
 type StringSet = Set<string>;
+
+export interface CachedContextRecipe {
+  comparison: ContextRecipeComparison;
+  expiresAt: Temporal.Instant;
+}
+
+export type ContextRecipeCacheMap = Map<string, CachedContextRecipe>;
+
+const DEFAULT_RECIPE_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHED_RECIPES = 25;
+
+function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boolean {
+  return Temporal.Instant.compare(now, expiresAt) < 0;
+}
 
 export function createDefaultFlowStagePlanConfig(params?: {
   retainedFilePaths?: string[];
@@ -44,8 +52,10 @@ export function createDefaultFlowStagePlanConfig(params?: {
 
 @Injectable({ providedIn: 'root' })
 export class CognitiveStore {
-  private httpClient = inject(HttpClient);
+  private chatApi = inject(ChatApiService);
   private thinkspace = inject(ThinkspaceStateService);
+
+  private inFlightRecipes = new Map<string, Promise<ContextRecipeComparison>>();
 
   public activeFocus = signal<AttentionFocus | null>(null);
   public activeDigests = signal<Record<string, DigestMeta>>({});
@@ -54,16 +64,12 @@ export class CognitiveStore {
   public hasMoreDigests = signal<boolean>(false);
   public isLoadingMoreDigests = signal<boolean>(false);
 
-  /** UI-pinned digest IDs (kept in TOC top strip / immune to HUD hiding without costing LLM tokens) */
   public pinnedDigestUiIds = signal<StringSet>(new Set());
-  /** UI-pinned chat event IDs (immune to 2-layer DOM/memory eviction without costing LLM tokens) */
   public pinnedTurnUiIds = signal<StringSet>(new Set());
 
   public activeWorkbench = signal<FileContextMetaData[]>([]);
+  public materializedRecipes = signal<ContextRecipeCacheMap>(new Map());
 
-  /**
-   * Chronologically ordered DigestMeta entries (UUIDv7 lexical order) for the left Slide-Over TOC.
-   */
   public digestChapters = computed<DigestMeta[]>(() =>
     Object.values(this.activeDigests()).sort((a, b) => a.id.localeCompare(b.id))
   );
@@ -73,10 +79,6 @@ export class CognitiveStore {
     return chapters.length > 0 ? chapters[0].id : '';
   });
 
-  /**
-   * Reactive signal mapping each summarized event ID to the union of `#tags` from all
-   * Digests that summarize it, so raw chat blocks automatically inherit rich digest tags.
-   */
   public eventInheritedTags = computed<DigestTagsByEventMap>(() => {
     const map: DigestTagsByEventMap = new Map();
     for (const digest of this.digestChapters()) {
@@ -230,6 +232,110 @@ export class CognitiveStore {
     });
   }
 
+  private makeRecipeCacheKey(chatId: string, recipeId: string, mode: string): string {
+    return `${chatId.trim()}:${recipeId.trim()}:${mode}`;
+  }
+
+  public evictExpiredRecipes(now: Temporal.Instant = Temporal.Now.instant()): void {
+    const current = this.materializedRecipes();
+    let mutated = false;
+    const next: ContextRecipeCacheMap = new Map();
+    for (const [key, value] of current.entries()) {
+      if (isBeforeExpiry(now, value.expiresAt)) {
+        next.set(key, value);
+      } else {
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      this.materializedRecipes.set(next);
+    }
+  }
+
+  public getCachedContextRecipe(
+    recipeId: string,
+    chatId?: string,
+    mode: 'compare' | 'sent' = 'compare'
+  ): ContextRecipeComparison | null {
+    const activeChat = chatId || this.thinkspace.activeChatId() || '';
+    if (!activeChat || !recipeId) return null;
+    const key = this.makeRecipeCacheKey(activeChat, recipeId, mode);
+    const entry = this.materializedRecipes().get(key);
+    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
+      return null;
+    }
+    return entry.comparison;
+  }
+
+  public async inspectContextRecipe(
+    recipeId: string,
+    options?: { chatId?: string; mode?: 'compare' | 'sent'; forceRefresh?: boolean }
+  ): Promise<ContextRecipeComparison> {
+    const spaceId = this.thinkspace.activeSpaceId();
+    const chatId = options?.chatId || this.thinkspace.activeChatId();
+    if (!spaceId || !chatId) {
+      throw new Error('No active space or chat selected.');
+    }
+
+    const mode = options?.mode ?? 'compare';
+    const cacheKey = this.makeRecipeCacheKey(chatId, recipeId, mode);
+    const now = Temporal.Now.instant();
+
+    this.evictExpiredRecipes(now);
+
+    if (!options?.forceRefresh) {
+      const existing = this.materializedRecipes().get(cacheKey);
+      if (existing && isBeforeExpiry(now, existing.expiresAt)) {
+        return existing.comparison;
+      }
+    }
+
+    const inFlight = this.inFlightRecipes.get(cacheKey);
+    if (inFlight && !options?.forceRefresh) {
+      return inFlight;
+    }
+
+    const requestPromise = (async () => {
+      try {
+        const comparison = await this.chatApi.inspectContextRecipe(
+          spaceId,
+          chatId,
+          recipeId,
+          mode
+        );
+        this.materializedRecipes.update((map) => {
+          const next: ContextRecipeCacheMap = new Map(map);
+          next.delete(cacheKey);
+          next.set(cacheKey, {
+            comparison,
+            expiresAt: Temporal.Now.instant().add({ milliseconds: DEFAULT_RECIPE_TTL_MS }),
+          });
+          while (next.size > MAX_CACHED_RECIPES) {
+            const oldestKey = next.keys().next().value;
+            if (oldestKey === undefined) break;
+            next.delete(oldestKey);
+          }
+          return next;
+        });
+        return comparison;
+      } finally {
+        this.inFlightRecipes.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightRecipes.set(cacheKey, requestPromise);
+    return requestPromise;
+  }
+
+  public async listNodeRecipes(nodeId: string, chatId?: string): Promise<ContextRecipeMeta[]> {
+    const spaceId = this.thinkspace.activeSpaceId();
+    const targetChatId = chatId || this.thinkspace.activeChatId();
+    if (!spaceId || !targetChatId || !nodeId) {
+      return [];
+    }
+    return this.chatApi.listNodeRecipes(spaceId, targetChatId, nodeId);
+  }
+
   public async copyFullContextPreview(previewId: string): Promise<boolean> {
     const pending = this.pendingContextReview();
     const spaceId = this.thinkspace.activeSpaceId() || pending?.spaceId;
@@ -245,13 +351,8 @@ export class CognitiveStore {
       return false;
     }
 
-    const params = new HttpParams().set('space', spaceId);
-    const url = `/api/previews/${encodeURIComponent(chatId)}/${encodeURIComponent(previewId)}`;
-
     try {
-      const markdown = await firstValueFrom(
-        this.httpClient.get(url, { params, responseType: 'text' })
-      );
+      const markdown = await this.chatApi.getContextPreviewMarkdown(spaceId, chatId, previewId);
       await navigator.clipboard.writeText(markdown);
       return true;
     } catch (error) {
@@ -270,6 +371,8 @@ export class CognitiveStore {
     this.pinnedDigestUiIds.set(new Set());
     this.pinnedTurnUiIds.set(new Set());
     this.activeWorkbench.set([]);
+    this.inFlightRecipes.clear();
+    this.materializedRecipes.set(new Map());
     this.resetTurn();
   }
 

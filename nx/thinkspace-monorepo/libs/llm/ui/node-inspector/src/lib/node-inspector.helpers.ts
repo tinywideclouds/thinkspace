@@ -1,15 +1,13 @@
 import {
+  CandidateResolutionChatItem,
   CandidateResolutionStatus,
   CandidateReviewRequest,
   CandidateVerificationStatus,
-} from '@org/llm-core-facade';
-import {
-  CandidateResolutionChatItem,
   ChatItem,
   PendingScaffoldRequest,
   normalizeCandidateId,
   parseGateCandidateIds,
-} from '@org/llm-state-chat';
+} from '@org/llm-core-facade';
 import {
   GateCandidateSummary,
   ParsedWorkerProposal,
@@ -59,11 +57,6 @@ export function tryParseWorkerModelJson(raw: string): ParsedWorkerProposal | nul
   }
 }
 
-/**
- * Upgrades an upstream `pending` CandidateResolutionChatItem with the final resolution status
- * (`accepted` / `rejected` / `superseded`) and `proposal-*` ref when a terminal resolution
- * node for the same candidateId exists in `items`.
- */
 export function resolveEffectiveCandidateResolution(
   item: CandidateResolutionChatItem,
   items: ChatItem[]

@@ -1,20 +1,24 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
-import { CognitiveStore } from './cognitive.store';
-import { DEFAULT_SPACE_SETTINGS, ThinkspaceStateService } from './thinkspace-state.service';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import {
   AttentionFocus,
-  DigestMeta,
+  ContextRecipeComparison,
   FileContextMetaData,
   PreviewContext,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import { ChatApiService } from '@org/llm-data-access-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { CognitiveStore } from './cognitive.store';
 
 describe('CognitiveStore', () => {
   let store: CognitiveStore;
-  let httpTestingController: HttpTestingController;
+  let mockChatApi: {
+    getContextPreviewMarkdown: ReturnType<typeof vi.fn>;
+    inspectContextRecipe: ReturnType<typeof vi.fn>;
+    listNodeRecipes: ReturnType<typeof vi.fn>;
+  };
   let mockThinkspace: {
     activeSpaceId: ReturnType<typeof signal<string | null>>;
     activeChatId: ReturnType<typeof signal<string | null>>;
@@ -25,7 +29,58 @@ describe('CognitiveStore', () => {
     spaceSettings: ReturnType<typeof signal<typeof DEFAULT_SPACE_SETTINGS>>;
   };
 
+  const makeComparison = (id: string, totalTokens = 320): ContextRecipeComparison => ({
+    mode: 'compare',
+    recipe: {
+      id,
+      targetNodeId: 'node-1',
+      subGraphName: 'main',
+      role: 'manager',
+      model: 'gemini-4-carbon',
+      thinkState: 'golang',
+      iteration: 1,
+      createdAt: '2026-10-23T12:00:00Z',
+      workbenchHeads: {},
+      primaryFocus: [],
+      relatedContext: [],
+      dormantLenses: [],
+      droppedNodeIds: [],
+      droppedFilePaths: [],
+      tokenSummary: {
+        rulesTokens: 50,
+        mapbookTokens: 50,
+        longTermTokens: 50,
+        workingMemTokens: 50,
+        catalystTokens: 20,
+        workbenchTokens: 100,
+        totalTokens,
+      },
+    },
+    asSent: {
+      persona: 'Go Architect',
+      formattingConstraints: '',
+      mapbookLayers: [],
+      longTermMemory: [],
+      workingMemory: [],
+      catalyst: { role: 'user', content: 'Audit' },
+      workbench: [],
+      activeTags: [],
+    },
+  });
+
   beforeEach(() => {
+    mockChatApi = {
+      getContextPreviewMarkdown: vi
+        .fn()
+        .mockResolvedValue('# Full Context Preview\n\nRendered markdown'),
+      inspectContextRecipe: vi
+        .fn()
+        .mockImplementation(async (_spaceId: string, _chatId: string, recipeId: string) =>
+          makeComparison(recipeId)
+        ),
+      listNodeRecipes: vi.fn().mockResolvedValue([]),
+    };
+
     mockThinkspace = {
       activeSpaceId: signal<string | null>('golang'),
       activeChatId: signal<string | null>('chat-1'),
@@ -39,13 +94,11 @@ describe('CognitiveStore', () => {
     TestBed.configureTestingModule({
       providers: [
         CognitiveStore,
-        provideHttpClient(),
-        provideHttpClientTesting(),
+        { provide: ChatApiService, useValue: mockChatApi },
         { provide: ThinkspaceStateService, useValue: mockThinkspace },
       ],
     });
     store = TestBed.inject(CognitiveStore);
-    httpTestingController = TestBed.inject(HttpTestingController);
 
     Object.assign(navigator, {
       clipboard: {
@@ -55,15 +108,15 @@ describe('CognitiveStore', () => {
   });
 
   afterEach(() => {
-    httpTestingController.verify();
     vi.restoreAllMocks();
   });
 
-  it('should initialize with default empty state', () => {
+  it('initializes with default empty state', () => {
     expect(store.activeFocus()).toBeNull();
     expect(store.activeDigests()).toEqual({});
     expect(store.digestChapters()).toEqual([]);
     expect(store.activeWorkbench()).toEqual([]);
+    expect(store.materializedRecipes().size).toBe(0);
     expect(store.pendingContextReview()).toBeNull();
     expect(store.pendingStrategy()).toBe(false);
     expect(store.pendingReview()).toBeNull();
@@ -72,11 +125,12 @@ describe('CognitiveStore', () => {
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
     expect(store.pendingEpicFinalResolution()).toBeNull();
+    expect(store.pendingModelFallback()).toBeNull();
     expect(store.activeFlowStagePlan()).toBeNull();
     expect(store.autoApproveContext()).toBe(false);
   });
 
-  it('sorts digestChapters chronologically and unions tags across multiple digests sharing an event window', () => {
+  it('sorts digestChapters chronologically, unions tags across multiple digests sharing an event window, and tracks UI expansion and pins', () => {
     store.activeDigests.set({
       '01a2-fables': {
         id: '01a2-fables',
@@ -114,9 +168,11 @@ describe('CognitiveStore', () => {
 
     store.setTurnUiPin(['ev-10'], true);
     expect(store.pinnedTurnUiIds().has('ev-10')).toBe(true);
+    store.setTurnUiPin(['ev-10'], false);
+    expect(store.pinnedTurnUiIds().has('ev-10')).toBe(false);
   });
 
-  it('should update FlowStagePlanConfig and per-branch instructions and clear them on resetTurn()', () => {
+  it('updates FlowStagePlanConfig, per-branch instructions, and all pending gate signals, clearing them on resetTurn()', () => {
     store.updateFlowStagePlan({
       fanInPreset: 'refine',
       autoAccept: true,
@@ -137,6 +193,7 @@ describe('CognitiveStore', () => {
 
     store.pendingContextReview.set({ spaceId: 'golang' } as PreviewContext);
     store.pendingStrategy.set(true);
+    store.pendingStrategyCanChallenge.set(true);
     store.pendingReview.set({
       branch: 'candidate/123',
       prompt: 'Select candidate',
@@ -173,6 +230,15 @@ describe('CognitiveStore', () => {
       summary: 'Ready',
       canChallenge: true,
     });
+    store.pendingModelFallback.set({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      role: 'manager',
+      primaryModel: 'gemini-4-carbon',
+      fallbackModel: 'gemini-4-hydrogen',
+      reason: '503 overloaded',
+    });
+    store.activeTurnAutoChallenged.set(true);
 
     expect(store.pendingReviewBranch()).toBe('candidate/123');
 
@@ -180,17 +246,59 @@ describe('CognitiveStore', () => {
 
     expect(store.pendingContextReview()).toBeNull();
     expect(store.pendingStrategy()).toBe(false);
+    expect(store.pendingStrategyCanChallenge()).toBe(false);
     expect(store.pendingReview()).toBeNull();
     expect(store.pendingReviewBranch()).toBeNull();
     expect(store.pendingScaffold()).toBeNull();
     expect(store.pendingPhaseGate()).toBeNull();
     expect(store.pendingPlanReview()).toBeNull();
     expect(store.pendingEpicFinalResolution()).toBeNull();
+    expect(store.pendingModelFallback()).toBeNull();
     expect(store.activeFlowStagePlan()).toBeNull();
     expect(store.activeTurnAutoChallenged()).toBe(false);
   });
 
-  it('should clear all session state including pins and digest expansions on clearSession()', () => {
+  it('caches inspectContextRecipe with in-flight deduplication, supports forceRefresh and TTL expiry, and clears recipes on clearSession()', async () => {
+    let fakeNow = Temporal.Instant.fromEpochMilliseconds(1_764_072_000_000);
+    vi.spyOn(Temporal.Now, 'instant').mockImplementation(() => fakeNow);
+
+    let resolveInFlight!: (cmp: ContextRecipeComparison) => void;
+    mockChatApi.inspectContextRecipe.mockImplementationOnce(
+      () =>
+        new Promise<ContextRecipeComparison>((res) => {
+          resolveInFlight = res;
+        })
+    );
+
+    const p1 = store.inspectContextRecipe('rec-1');
+    const p2 = store.inspectContextRecipe('rec-1');
+    expect(mockChatApi.inspectContextRecipe).toHaveBeenCalledTimes(1);
+
+    resolveInFlight(makeComparison('rec-1', 512));
+    const [cmp1, cmp2] = await Promise.all([p1, p2]);
+    expect(cmp1).toEqual(cmp2);
+    expect(store.getCachedContextRecipe('rec-1')?.recipe.tokenSummary.totalTokens).toBe(512);
+
+    // Subsequent call within TTL hits cache without calling API
+    await store.inspectContextRecipe('rec-1');
+    expect(mockChatApi.inspectContextRecipe).toHaveBeenCalledTimes(1);
+
+    // forceRefresh bypasses cache
+    mockChatApi.inspectContextRecipe.mockResolvedValueOnce(makeComparison('rec-1', 640));
+    const refreshed = await store.inspectContextRecipe('rec-1', { forceRefresh: true });
+    expect(mockChatApi.inspectContextRecipe).toHaveBeenCalledTimes(2);
+    expect(refreshed.recipe.tokenSummary.totalTokens).toBe(640);
+
+    // Advance past 10-minute TTL
+    fakeNow = fakeNow.add({ minutes: 11 });
+    expect(store.getCachedContextRecipe('rec-1')).toBeNull();
+
+    // listNodeRecipes delegates cleanly
+    await store.listNodeRecipes('node-9');
+    expect(mockChatApi.listNodeRecipes).toHaveBeenCalledWith('golang', 'chat-1', 'node-9');
+
+    // Repopulate and verify clearSession wipes all session & recipe state
+    await store.inspectContextRecipe('rec-2');
     store.activeFocus.set({ primaryFocus: ['auth'] } as AttentionFocus);
     store.activeDigests.set({
       'digest-1': {
@@ -215,23 +323,21 @@ describe('CognitiveStore', () => {
     expect(store.pinnedDigestUiIds().size).toBe(0);
     expect(store.pinnedTurnUiIds().size).toBe(0);
     expect(store.activeWorkbench()).toEqual([]);
+    expect(store.materializedRecipes().size).toBe(0);
     expect(store.pendingStrategy()).toBe(false);
   });
 
-  it('should fetch the persisted preview markdown from backend and copy it to clipboard', async () => {
+  it('delegates context preview fetch to ChatApiService and copies markdown to clipboard', async () => {
     const clipboardSpy = vi.spyOn(navigator.clipboard, 'writeText');
 
-    const copyPromise = store.copyFullContextPreview('preview-123');
+    const ok = await store.copyFullContextPreview('preview-123');
 
-    const req = httpTestingController.expectOne(
-      (r) => r.url === '/api/previews/chat-1/preview-123' && r.params.get('space') === 'golang'
+    expect(ok).toBe(true);
+    expect(mockChatApi.getContextPreviewMarkdown).toHaveBeenCalledWith(
+      'golang',
+      'chat-1',
+      'preview-123'
     );
-    expect(req.request.method).toBe('GET');
-    expect(req.request.responseType).toBe('text');
-    req.flush('# Full Context Preview\n\nRendered markdown');
-
-    await copyPromise;
-
     expect(clipboardSpy).toHaveBeenCalledWith('# Full Context Preview\n\nRendered markdown');
   });
 });
