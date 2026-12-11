@@ -1,5 +1,5 @@
 import { EpicGraphPlan, FanInMode, WorkPackage } from '@org/llm-core-facade';
-import { normalizeGraphFilePath } from '@org/core-ui-graph';
+import { normalizeRelativePath } from '@org/core-file-utils';
 import { EpicFileOverlapNotice } from './epic-graph.models';
 
 export function cloneWorkPackage(pkg: WorkPackage): WorkPackage {
@@ -87,7 +87,7 @@ export function detectIndependentFileOverlaps(
   const ownersByFile = new Map<string, string[]>();
   for (const pkg of packages) {
     for (const rawFile of pkg.targetFiles ?? []) {
-      const norm = normalizeGraphFilePath(rawFile);
+      const norm = normalizeRelativePath(rawFile);
       if (!norm) continue;
       const owners = ownersByFile.get(norm) ?? [];
       if (!owners.includes(pkg.id)) {

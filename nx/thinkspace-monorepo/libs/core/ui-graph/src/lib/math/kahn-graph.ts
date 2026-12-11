@@ -1,67 +1,65 @@
 export interface KahnNodeSpec {
   id: string;
-  dependsOn?: string[];
-  targetFiles?: string[];
-  agentCount?: number;
+  dependsOn?: ReadonlyArray<string>;
+  /** Exclusive mutex/resource keys; two nodes claiming the same key cannot share a wave */
+  resourceKeys?: ReadonlyArray<string>;
+  /** When true, isolates this node in its own solo execution wave */
+  exclusive?: boolean;
 }
 
 export interface KahnWave<T extends KahnNodeSpec = KahnNodeSpec> {
   waveIndex: number; // 0-based execution wave
   nodes: T[];
-  isCompetitive: boolean;
+  isExclusive: boolean;
+}
+
+export interface ResourceConflict {
+  resource: string;
+  nodeIds: string[];
 }
 
 export interface KahnScheduleResult<T extends KahnNodeSpec = KahnNodeSpec> {
   waves: KahnWave<T>[];
   rankById: Record<string, number>;
   hasCycle: boolean;
-  fileConflicts: { file: string; nodeIds: string[] }[];
+  resourceConflicts: ResourceConflict[];
 }
 
-export function normalizeGraphFilePath(raw: string): string {
-  const slash = raw
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\.\//, '')
-    .replace(/\/+/g, '/');
-  return slash === '.' ? '' : slash;
-}
-
-export function detectSameWaveFileConflicts(
-  nodes: KahnNodeSpec[],
-): { file: string; nodeIds: string[] }[] {
-  const ownersByFile = new Map<string, string[]>();
+export function detectSameWaveResourceConflicts(
+  nodes: ReadonlyArray<KahnNodeSpec>,
+): ResourceConflict[] {
+  const ownersByResource = new Map<string, string[]>();
   for (const n of nodes) {
-    for (const rawPath of n.targetFiles ?? []) {
-      const norm = normalizeGraphFilePath(rawPath);
-      if (!norm) continue;
-      const list = ownersByFile.get(norm) ?? [];
+    for (const rawKey of n.resourceKeys ?? []) {
+      const key = rawKey.trim();
+      if (!key) continue;
+      const list = ownersByResource.get(key) ?? [];
       if (!list.includes(n.id)) {
         list.push(n.id);
       }
-      ownersByFile.set(norm, list);
+      ownersByResource.set(key, list);
     }
   }
 
-  const conflicts: { file: string; nodeIds: string[] }[] = [];
-  for (const [file, nodeIds] of ownersByFile.entries()) {
+  const conflicts: ResourceConflict[] = [];
+  for (const [resource, nodeIds] of ownersByResource.entries()) {
     if (nodeIds.length > 1) {
-      conflicts.push({ file, nodeIds });
+      conflicts.push({ resource, nodeIds });
     }
   }
-  conflicts.sort((a, b) => a.file.localeCompare(b.file));
+  conflicts.sort((a, b) => a.resource.localeCompare(b.resource));
   return conflicts;
 }
 
 /**
- * Computes Kahn topological depths and simulates constrained wave batches matching
- * EpicGraphPlan.NextReadyBatch (isolating multi-agent packages and enforcing disjoint target_files).
+ * Computes Kahn topological depths and schedules dependency-respecting parallel waves,
+ * isolating `exclusive` nodes in solo waves and deferring nodes whose `resourceKeys` collide.
  */
 export function scheduleKahnWaves<T extends KahnNodeSpec>(
   nodes: T[],
 ): KahnScheduleResult<T> {
   if (nodes.length === 0) {
-    return { waves: [], rankById: {}, hasCycle: false, fileConflicts: [] };
+    return { waves: [], rankById: {}, hasCycle: false, resourceConflicts: [] };
   }
 
   const byId = new Map<string, T>(nodes.map((n) => [n.id, n]));
@@ -127,29 +125,28 @@ export function scheduleKahnWaves<T extends KahnNodeSpec>(
 
     if (ready.length === 0) break;
 
-    const agents = (n: T) => n.agentCount ?? 1;
-    const files = (n: T) =>
-      (n.targetFiles ?? []).map(normalizeGraphFilePath).filter(Boolean);
+    const getKeys = (n: T): string[] =>
+      (n.resourceKeys ?? []).map((k) => k.trim()).filter(Boolean);
 
     let batch: T[] = [];
-    let isCompetitive = false;
+    let isExclusive = false;
 
-    if (agents(ready[0]) > 1) {
+    if (ready[0].exclusive) {
       batch = [ready[0]];
-      isCompetitive = true;
+      isExclusive = true;
     } else {
       const claimed = new Set<string>();
       for (const n of ready) {
-        if (agents(n) > 1) continue;
-        const nFiles = files(n);
-        if (nFiles.length === 0) {
+        if (n.exclusive) continue;
+        const nKeys = getKeys(n);
+        if (nKeys.length === 0) {
           if (batch.length === 0) {
             batch = [n];
           }
           break;
         }
-        if (nFiles.some((f) => claimed.has(f))) continue;
-        for (const f of nFiles) claimed.add(f);
+        if (nKeys.some((k) => claimed.has(k))) continue;
+        for (const k of nKeys) claimed.add(k);
         batch.push(n);
       }
     }
@@ -159,7 +156,7 @@ export function scheduleKahnWaves<T extends KahnNodeSpec>(
     waves.push({
       waveIndex,
       nodes: batch,
-      isCompetitive,
+      isExclusive,
     });
 
     for (const n of batch) {
@@ -173,6 +170,6 @@ export function scheduleKahnWaves<T extends KahnNodeSpec>(
     waves,
     rankById,
     hasCycle,
-    fileConflicts: detectSameWaveFileConflicts(nodes),
+    resourceConflicts: detectSameWaveResourceConflicts(nodes),
   };
 }

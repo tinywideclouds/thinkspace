@@ -1,4 +1,5 @@
 import { EpicGraphPlan, WorkPackage } from '@org/llm-core-facade';
+import { normalizeRelativePath } from '@org/core-file-utils';
 import {
   DagEdge,
   RectBounds,
@@ -35,7 +36,9 @@ function computeOperationalWaveMeta(packages: WorkPackage[]): {
   const hasReworkIssue = packages.some(
     (p) =>
       p.status !== 'completed' &&
-      Boolean(p.recoveryGuidance && p.recoveryGuidance.toLowerCase().includes('wave_reviewer'))
+      Boolean(
+        p.recoveryGuidance && p.recoveryGuidance.toLowerCase().includes('wave_reviewer')
+      )
   );
 
   if (hasHardFailure || hasReworkIssue) {
@@ -90,8 +93,8 @@ export function buildEpicWaveLayout(
     packages.map((pkg) => ({
       id: pkg.id,
       dependsOn: pkg.dependsOn,
-      targetFiles: pkg.targetFiles,
-      agentCount: pkg.agentCount,
+      resourceKeys: (pkg.targetFiles ?? []).map(normalizeRelativePath).filter(Boolean),
+      exclusive: (pkg.agentCount ?? 1) > 1,
       pkg,
     }))
   );
@@ -106,7 +109,7 @@ export function buildEpicWaveLayout(
   const unscheduled = packages.filter((p) => !scheduledIds.has(p.id));
   const allWaveGroups = schedule.waves.map((w) => ({
     waveIndex: w.waveIndex,
-    isCompetitive: w.isCompetitive,
+    isCompetitive: w.isExclusive,
     packages: w.nodes.map((n) => n.pkg),
   }));
 

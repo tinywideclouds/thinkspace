@@ -20,35 +20,19 @@ export default [
           enforceBuildableLibDependency: true,
           allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
           depConstraints: [
+            // --- Scope Isolation ---
+            {
+              sourceTag: 'scope:core',
+              onlyDependOnLibsWithTags: ['scope:core', 'scope:shared'],
+            },
+            {
+              sourceTag: 'scope:llm',
+              onlyDependOnLibsWithTags: ['scope:llm', 'scope:core', 'scope:shared'],
+            },
             {
               sourceTag: 'scope:contexter',
               onlyDependOnLibsWithTags: ['scope:contexter'],
             },
-            {
-              sourceTag: 'type:facade',
-              onlyDependOnLibsWithTags: [
-                'type:protos',
-                'type:facade',
-                'scope:shared',
-              ],
-            },
-            // The protos should be isolated and not depend on anything else (or just shared)
-            {
-              sourceTag: 'type:protos',
-              onlyDependOnLibsWithTags: ['type:protos'],
-            },
-            // Standard rule for any other LLM libraries (like transport) so they CANNOT see protos
-            {
-              sourceTag: 'scope:llm',
-              onlyDependOnLibsWithTags: [
-                'scope:llm',
-                'scope:shared',
-                'scope:core',
-              ],
-              // Optionally exclude 'type:protos' here if you want to be extra safe,
-              // but the type-based rules above usually supersede effectively if applied correctly.
-            },
-            { sourceTag: 'scope:core', onlyDependOnLibsWithTags: ['scope:core', 'scope:shared'] },
             {
               sourceTag: 'scope:shared',
               onlyDependOnLibsWithTags: ['scope:shared'],
@@ -56,6 +40,95 @@ export default [
             {
               sourceTag: 'scope:api',
               onlyDependOnLibsWithTags: ['scope:api', 'scope:shared'],
+            },
+
+            // --- Architectural Layer Hierarchy ---
+            {
+              sourceTag: 'type:protos',
+              onlyDependOnLibsWithTags: ['type:protos'],
+            },
+            {
+              sourceTag: 'type:util',
+              onlyDependOnLibsWithTags: ['type:util'],
+            },
+            {
+              sourceTag: 'type:data-access',
+              onlyDependOnLibsWithTags: ['type:data-access', 'type:util'],
+            },
+            {
+              sourceTag: 'type:transport',
+              onlyDependOnLibsWithTags: ['type:protos', 'type:util'],
+            },
+            {
+              sourceTag: 'type:facade',
+              onlyDependOnLibsWithTags: ['type:protos', 'type:facade', 'type:util', 'scope:shared'],
+            },
+            {
+              sourceTag: 'type:state',
+              onlyDependOnLibsWithTags: [
+                'type:state',
+                'type:facade',
+                'type:transport',
+                'type:util',
+                'type:data-access',
+              ],
+              notDependOnLibsWithTags: ['type:protos', 'type:ui', 'type:smart-ui', 'type:feature'],
+            },
+            {
+              sourceTag: 'type:ui',
+              onlyDependOnLibsWithTags: [
+                'type:ui',
+                'type:facade',
+                'type:state',
+                'type:util',
+                'type:data-access',
+              ],
+              notDependOnLibsWithTags: [
+                'type:protos',
+                'type:transport',
+                'type:smart-ui',
+                'type:feature',
+                'type:app',
+              ],
+            },
+            {
+              sourceTag: 'type:smart-ui',
+              onlyDependOnLibsWithTags: [
+                'type:smart-ui',
+                'type:ui',
+                'type:state',
+                'type:facade',
+                'type:util',
+                'type:data-access',
+              ],
+              notDependOnLibsWithTags: ['type:protos', 'type:transport', 'type:feature', 'type:app'],
+            },
+            {
+              sourceTag: 'type:feature',
+              onlyDependOnLibsWithTags: [
+                'type:feature',
+                'type:smart-ui',
+                'type:ui',
+                'type:state',
+                'type:facade',
+                'type:util',
+                'type:data-access',
+              ],
+              notDependOnLibsWithTags: ['type:protos', 'type:transport', 'type:app'],
+            },
+            {
+              sourceTag: 'type:app',
+              onlyDependOnLibsWithTags: [
+                'type:feature',
+                'type:smart-ui',
+                'type:ui',
+                'type:state',
+                'type:facade',
+                'type:transport',
+                'type:protos',
+                'type:util',
+                'type:data-access',
+              ],
             },
             {
               sourceTag: 'type:data',
@@ -77,7 +150,6 @@ export default [
       '**/*.cjs',
       '**/*.mjs',
     ],
-    // Override or add rules here
     rules: {},
   },
 ];

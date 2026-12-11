@@ -9,7 +9,6 @@
 
   <!-- Single-Row Top Toolbar -->
   <header class="h-11 px-3 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-2 shrink-0 flex-nowrap">
-    <!-- Left Cluster: Left-Ellipsis Filename + Hover Full Copyable Path Popover + Compact Badges -->
     <div class="flex items-center gap-2 min-w-0 flex-nowrap">
       <div class="relative group/path min-w-0">
         <button
@@ -23,7 +22,6 @@
           }
         </button>
 
-        <!-- Hover Rollover Card: Full Copyable Path & Ref -->
         <div
           class="hidden group-hover/path:flex group-focus-within/path:flex absolute left-0 top-full pt-1.5 z-50 pointer-events-auto">
           <div class="px-2.5 py-1.5 rounded-lg bg-gray-900 border border-gray-700 shadow-xl flex items-center gap-2 whitespace-nowrap text-[11px]">
@@ -59,9 +57,7 @@
       }
     </div>
 
-    <!-- Right Cluster: Mode Toggle + (Full-Screen Only: Font A-/A+ & Width Zoom -/+) + Full Screen + Copy + Close -->
     <div class="flex items-center gap-1.5 shrink-0 flex-nowrap">
-      <!-- Mode Selector (Preview appears ONLY in Full Screen for Markdown files) -->
       <div class="inline-flex rounded-md bg-gray-950 p-0.5 border border-gray-800 shrink-0">
         @if (isFullScreen() && isMarkdown()) {
           <button
@@ -92,7 +88,6 @@
       </div>
 
       @if (isFullScreen()) {
-        <!-- Font Scale Controls (A- / A+: scales text while preserving panel width) -->
         <div
           class="inline-flex items-center rounded-md bg-gray-950 border border-gray-800 overflow-hidden shrink-0"
           role="group"
@@ -125,7 +120,6 @@
           </button>
         </div>
 
-        <!-- Panel & View Zoom Controls (🔍 - / +: widens preview reading panel & scales view) -->
         <div
           class="inline-flex items-center rounded-md bg-gray-950 border border-gray-800 overflow-hidden shrink-0"
           role="group"
@@ -159,7 +153,6 @@
         </div>
       }
 
-      <!-- Full Screen Toggle -->
       <button
         type="button"
         (click)="toggleFullScreen()"
@@ -171,7 +164,6 @@
         {{ isFullScreen() ? '⤡ Exit' : '⤢ Full' }}
       </button>
 
-      <!-- Copy Content Button -->
       <button
         type="button"
         (click)="copyToClipboard()"
@@ -180,7 +172,6 @@
         {{ copied() ? '✓' : 'Copy' }}
       </button>
 
-      <!-- Close [x] Button -->
       <button
         type="button"
         (click)="closed.emit()"
@@ -208,7 +199,7 @@
     } @else if (isFullScreen() && viewMode() === 'preview' && isMarkdown()) {
       @if (isDeletedFile()) {
         <div class="p-8 text-center text-xs font-mono text-gray-500">
-          This Markdown document was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
+          This Markdown document was deleted in this revision. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
         </div>
       } @else {
         @let md = parsedMarkdown();
@@ -248,7 +239,7 @@
     } @else if (viewMode() === 'new') {
       @if (isDeletedFile()) {
         <div class="p-8 text-center text-xs font-mono text-gray-400">
-          This file was deleted in this candidate. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
+          This file was deleted in this revision. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
         </div>
       } @else {
         <table
@@ -286,7 +277,7 @@
           </div>
           @if (isAddedFile()) {
             <div class="p-6 text-xs font-mono text-gray-500 italic">
-              New file — did not exist prior to this candidate.
+              New file — did not exist prior to this revision.
             </div>
           } @else if (!hasBaselineSnapshot()) {
             <div class="p-6 text-xs font-mono text-gray-500 italic">
@@ -328,7 +319,7 @@
           </div>
           @if (isDeletedFile()) {
             <div class="p-6 text-xs font-mono text-gray-500 italic">
-              File deleted in this candidate.
+              File deleted in this revision.
             </div>
           } @else {
             <table

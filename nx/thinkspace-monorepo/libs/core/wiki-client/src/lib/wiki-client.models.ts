@@ -3,7 +3,6 @@ export interface WikiSuggestion {
   title: string;
   description?: string;
   url: string;
-  retrievalUrl: string;
   thumbnailUrl?: string;
 }
 

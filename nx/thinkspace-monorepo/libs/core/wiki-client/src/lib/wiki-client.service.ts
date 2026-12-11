@@ -59,7 +59,6 @@ export function mapMediaWikiPagesToSuggestions(
         pageId: page.pageid,
         title: page.title,
         url: canonicalUrl,
-        retrievalUrl: canonicalUrl,
       };
       if (page.description?.trim()) {
         suggestion.description = page.description.trim();
@@ -75,10 +74,6 @@ export function mapMediaWikiPagesToSuggestions(
 export class WikipediaClientService {
   private http = inject(HttpClient);
 
-  /**
-   * Queries Wikipedia's CORS-enabled Action API (`origin=*`) for article title completions.
-   * Uses a simple GET with no custom headers so browsers never fire a CORS preflight request.
-   */
   public searchTitles(
     rawQuery: string,
     options?: WikiSearchOptions
@@ -115,10 +110,6 @@ export class WikipediaClientService {
       );
   }
 
-  /**
-   * Wraps a query Observable with debounce on non-empty queries, immediate reset on empty input,
-   * deduplication, and in-flight cancellation (`switchMap`).
-   */
   public createAutocompleteStream(
     query$: Observable<string>,
     debounceMs = 180,

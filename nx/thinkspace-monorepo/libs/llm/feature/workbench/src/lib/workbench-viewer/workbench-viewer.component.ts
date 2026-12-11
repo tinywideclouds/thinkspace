@@ -11,16 +11,18 @@ import {
 } from '@angular/core';
 import { ChangeBlock, FileChangeRecord } from '@org/core-file-utils';
 import {
+  normalizeCandidateId,
+  resolveParentBaselineRef,
+  WorkbenchStatus,
+} from '@org/llm-core-facade';
+import {
   ChatConnectionService,
   CognitiveStore,
   GraphStore,
   ThinkspaceStateService,
   WorkbenchService,
-  WorkbenchStatus,
-  normalizeCandidateId,
 } from '@org/llm-state-chat';
 import { FileViewerComponent } from '@org/core-ui';
-import { resolveParentBaselineRef } from '@org/core-ui-graph';
 import {
   WorkbenchBatchFileSelection,
   WorkbenchHistoryComponent,

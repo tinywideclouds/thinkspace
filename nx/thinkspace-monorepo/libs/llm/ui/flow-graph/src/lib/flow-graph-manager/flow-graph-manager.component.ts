@@ -20,6 +20,8 @@ import {
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
+  normalizeCandidateId,
+  resolveParentBaselineRef,
 } from '@org/llm-core-facade';
 import {
   CandidateDiffLookup,
@@ -33,7 +35,6 @@ import {
   WorkbenchFilePreview,
   WorkbenchService,
   extractNodeFileChanges,
-  normalizeCandidateId,
 } from '@org/llm-state-chat';
 import {
   ContextInspectionMode,
@@ -45,7 +46,7 @@ import {
   ReviewDecisionEvent,
   StrategySelectionEvent,
 } from '@org/llm-ui-chat';
-import { computeBounds, resolveParentBaselineRef } from '@org/core-ui-graph';
+import { computeBounds } from '@org/core-ui-graph';
 import {
   GateActionPanelComponent,
   NodeInspectorComponent,
@@ -172,7 +173,6 @@ export class FlowGraphManagerComponent {
 
   public isOverviewActive = computed<boolean>(() => this.sidebarFocus() === 'overview');
 
-  /** Uses GraphStore's O(1) secondary flow index when present, falling back to scan in test mocks */
   public activeFlowItem = computed<FlowExecutionChatItem | null>(() => {
     const target = this.flowId();
     if (!target) return null;

@@ -1,7 +1,8 @@
 <div
   #feedRoot
   class="relative w-full h-full overflow-hidden"
-  [style.--llm-font-scale]="facade.fontScale() / 100">
+  [style.--llm-font-scale]="facade.fontScale() / 100"
+  [style.--ui-font-scale]="facade.fontScale() / 100">
 
   @if (!suppressBuiltinToc() && !facade.isFocusMode()) {
     <llm-digest-toc-drawer

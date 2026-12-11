@@ -74,17 +74,14 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
       padding: 24,
     });
 
-    // Target center (240, 254) must map to exact viewport center (450, 300)
     const screenCenterX = (targetRect.x + targetRect.width / 2) * tf.zoom + tf.panX;
     const screenCenterY = (targetRect.y + targetRect.height / 2) * tf.zoom + tf.panY;
     expect(screenCenterX).toBeCloseTo(viewportW / 2, 4);
     expect(screenCenterY).toBeCloseTo(viewportH / 2, 4);
 
-    // Bottom of parent above (y = 116) must be inside top of viewport (> 0)
     const parentBottomScreenY = (parentRect.y + parentRect.height) * tf.zoom + tf.panY;
     expect(parentBottomScreenY).toBeGreaterThan(24);
 
-    // Top of child below (y = 392) must be inside bottom of viewport (< 600)
     const childTopScreenY = childRect.y * tf.zoom + tf.panY;
     expect(childTopScreenY).toBeLessThan(viewportH - 24);
   });
@@ -133,23 +130,24 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
     expect(n2.x).toBeGreaterThan(n1.x);
   });
 
-  it('schedules Kahn waves with competitive isolation, file-overlap deferral, and conflict detection', () => {
+  it('schedules Kahn waves with exclusive node isolation, resource-overlap deferral, and conflict detection', () => {
     const res = scheduleKahnWaves([
-      { id: 'wp-1', targetFiles: ['a.go'], agentCount: 1 },
-      { id: 'wp-2', targetFiles: ['a.go'], agentCount: 1 },
-      { id: 'wp-3', targetFiles: ['b.go'], agentCount: 1 },
+      { id: 'n-1', resourceKeys: ['res:a'], exclusive: false },
+      { id: 'n-2', resourceKeys: ['res:a'], exclusive: false },
+      { id: 'n-3', resourceKeys: ['res:b'], exclusive: false },
       {
-        id: 'wp-4',
-        dependsOn: ['wp-1', 'wp-3'],
-        targetFiles: ['c.go'],
-        agentCount: 2,
+        id: 'n-4',
+        dependsOn: ['n-1', 'n-3'],
+        resourceKeys: ['res:c'],
+        exclusive: true,
       },
     ]);
 
     expect(res.hasCycle).toBe(false);
-    expect(res.waves[0].nodes.map((n) => n.id)).toEqual(['wp-1', 'wp-3']);
-    expect(res.waves[1].nodes.map((n) => n.id)).toEqual(['wp-2']);
-    expect(res.waves[2].isCompetitive).toBe(true);
-    expect(res.waves[2].nodes.map((n) => n.id)).toEqual(['wp-4']);
+    expect(res.waves[0].nodes.map((n) => n.id)).toEqual(['n-1', 'n-3']);
+    expect(res.waves[1].nodes.map((n) => n.id)).toEqual(['n-2']);
+    expect(res.waves[2].isExclusive).toBe(true);
+    expect(res.waves[2].nodes.map((n) => n.id)).toEqual(['n-4']);
+    expect(res.resourceConflicts).toEqual([{ resource: 'res:a', nodeIds: ['n-1', 'n-2'] }]);
   });
 });

@@ -4,7 +4,7 @@
   "sourceRoot": "libs/llm/ui/epic-graph/src",
   "prefix": "llm",
   "projectType": "library",
-  "tags": ["scope:llm", "type:ui"],
+  "tags": ["scope:llm", "type:smart-ui"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

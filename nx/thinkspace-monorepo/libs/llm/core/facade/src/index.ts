@@ -7,5 +7,6 @@ export * from './lib/rest/rest.models';
 export * from './lib/rest/rest.facade';
 export * from './lib/facade';
 export * from './lib/chat.models';
+export * from './lib/candidates';
 export * from './lib/trace';
 export * from './lib/time';

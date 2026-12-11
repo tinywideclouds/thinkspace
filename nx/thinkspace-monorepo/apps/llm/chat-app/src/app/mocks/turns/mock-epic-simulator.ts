@@ -10,6 +10,7 @@ import {
 } from '@org/llm-core-protos';
 import { FanInMode } from '@org/llm-core-facade';
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
+import { normalizeRelativePath } from '@org/core-file-utils';
 import { scheduleKahnWaves } from '@org/core-ui-graph';
 
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
@@ -203,8 +204,8 @@ export class MockEpicSimulator {
       livePlan.packages.map((p) => ({
         id: p.id,
         dependsOn: p.dependsOn,
-        targetFiles: p.targetFiles,
-        agentCount: p.agentCount,
+        resourceKeys: (p.targetFiles ?? []).map(normalizeRelativePath).filter(Boolean),
+        exclusive: (p.agentCount ?? 1) > 1,
       }))
     );
 

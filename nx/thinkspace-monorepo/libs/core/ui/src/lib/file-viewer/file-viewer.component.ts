@@ -37,8 +37,8 @@ export interface ParsedMarkdownFrontmatter {
   body: string;
 }
 
-export const FILE_VIEWER_FONT_SCALE_KEY = 'llm.fileViewer.fontScale';
-export const FILE_VIEWER_PANEL_ZOOM_KEY = 'llm.fileViewer.panelZoom';
+export const FILE_VIEWER_FONT_SCALE_KEY = 'ui.fileViewer.fontScale';
+export const FILE_VIEWER_PANEL_ZOOM_KEY = 'ui.fileViewer.panelZoom';
 
 const MIN_FONT_SCALE = 75;
 const MAX_FONT_SCALE = 150;
@@ -98,10 +98,6 @@ function stripQuotes(raw: string): string {
   return trimmed;
 }
 
-/**
- * Formats a slash path with left-side ellipsis (`…/folder/file.md`) when longer than `maxChars`,
- * guaranteeing the full filename is always preserved.
- */
 export function formatLeftEllipsisPath(rawPath: string, maxChars = 30): string {
   const clean = (rawPath || '').trim();
   if (!clean || clean.length <= maxChars) {

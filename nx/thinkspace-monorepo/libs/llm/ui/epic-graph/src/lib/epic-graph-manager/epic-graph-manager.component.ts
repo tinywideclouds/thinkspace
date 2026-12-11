@@ -22,16 +22,17 @@ import {
   PhaseGateState,
   WorkPackage,
   WorkbenchFilePreview,
+  normalizeCandidateId,
+  resolveParentBaselineRef,
 } from '@org/llm-core-facade';
 import {
   CandidateDiffLookup,
   ChatConnectionService,
   WorkbenchService,
-  normalizeCandidateId,
 } from '@org/llm-state-chat';
 import { FileViewerComponent } from '@org/core-ui';
 import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
-import { WaveLaneColumn, resolveParentBaselineRef } from '@org/core-ui-graph';
+import { WaveLaneColumn } from '@org/core-ui-graph';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
 import {
   EpicFileChangeView,

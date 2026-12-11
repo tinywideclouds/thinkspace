@@ -4,7 +4,7 @@
   "sourceRoot": "libs/llm/state/chat/src",
   "prefix": "lib",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:state"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

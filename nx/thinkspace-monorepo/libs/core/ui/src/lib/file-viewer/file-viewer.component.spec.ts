@@ -110,12 +110,10 @@ describe('FileViewerComponent', () => {
     fixture.detectChanges();
 
     const host = fixture.nativeElement as HTMLElement;
-    // Docked mode stays compact in raw source view without Preview/Font/Zoom buttons
     expect(component.isFullScreen()).toBe(false);
     expect(component.viewMode()).toBe('new');
     expect(host.querySelector('ui-markdown')).toBeNull();
 
-    // Enter Full Screen -> unlocks Preview, A-/A+ (preserves width), and Zoom -/+ (widens panel)
     const fullBtn = host.querySelector(
       'button[aria-label="Full screen"]'
     ) as HTMLButtonElement;
@@ -134,11 +132,9 @@ describe('FileViewerComponent', () => {
     incFontBtn.click();
     fixture.detectChanges();
 
-    // A+ increases font scale WITHOUT changing previewPanelMaxWidthRem
     expect(component.fontScale()).toBe(110);
     expect(component.previewPanelMaxWidthRem()).toBe(initialWidthRem);
 
-    // Zoom + increases BOTH panel width and effective visual scale
     const zoomInBtn = host.querySelector(
       'button[aria-label="Zoom in panel"]'
     ) as HTMLButtonElement;
@@ -148,7 +144,6 @@ describe('FileViewerComponent', () => {
     expect(component.panelZoom()).toBe(115);
     expect(component.previewPanelMaxWidthRem()).toBeGreaterThan(initialWidthRem);
 
-    // Escape exits Full Screen back to compact docked view without closing
     const closeSpy = vi.spyOn(component.closed, 'emit');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     fixture.detectChanges();
@@ -157,7 +152,6 @@ describe('FileViewerComponent', () => {
     expect(component.viewMode()).toBe('new');
     expect(closeSpy).not.toHaveBeenCalled();
 
-    // Second Escape closes the viewer
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });

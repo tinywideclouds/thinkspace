@@ -37,7 +37,7 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
     kind: 'wikipedia',
     title: item.title,
     url: item.url,
-    ...(item.retrievalUrl ? { retrievalUrl: item.retrievalUrl } : {}),
+    retrievalUrl: item.url,
     ...(item.description ? { description: item.description } : {}),
     ...(item.thumbnailUrl ? { thumbnailUrl: item.thumbnailUrl } : {}),
   };
@@ -82,10 +82,6 @@ export class ChatComposerComponent {
   public isBangLoading = signal<boolean>(false);
   private bangQuery$ = new Subject<BangQueryEvent | null>();
 
-  /**
-   * Auto-signals Aside composer mode whenever an Aside track is open OR a primary main turn is actively thinking
-   * (excluding active Guided Epic phase gates where typing steers the next phase).
-   */
   public isAsideComposerActive = computed<boolean>(() => {
     if (this.cognitive.pendingPhaseGate() !== null) {
       return false;

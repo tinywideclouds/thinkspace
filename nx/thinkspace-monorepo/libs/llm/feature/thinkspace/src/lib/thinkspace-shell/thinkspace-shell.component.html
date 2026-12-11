@@ -1,6 +1,7 @@
 <div
   class="flex flex-col h-full w-full bg-white overflow-hidden font-sans relative"
-  [style.--llm-font-scale]="timeline.fontScale() / 100">
+  [style.--llm-font-scale]="timeline.fontScale() / 100"
+  [style.--ui-font-scale]="timeline.fontScale() / 100">
 
   <!-- Slim 44px Unified Top Action Bar (Hidden in Chat Full Focus Mode) -->
   @if (!isFocusMode()) {

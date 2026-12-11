@@ -47,7 +47,7 @@ describe('WikipediaClientService', () => {
     );
   });
 
-  it('queries Wikipedia Action API with origin=*, populates canonical url & retrievalUrl, and sorts by index', async () => {
+  it('queries Wikipedia Action API with origin=*, populates canonical url, and sorts by index', async () => {
     const promise = firstValueFrom(service.searchTitles('the epic of', { limit: 5 }));
 
     const req = httpMock.expectOne(
@@ -93,7 +93,6 @@ describe('WikipediaClientService', () => {
         title: 'Epic of Gilgamesh',
         description: 'Epic poem from ancient Mesopotamia',
         url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
-        retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
         thumbnailUrl: 'https://upload.wikimedia.org/gilgamesh.jpg',
       },
       {
@@ -101,7 +100,6 @@ describe('WikipediaClientService', () => {
         title: 'The Epic of Manas',
         description: 'Traditional epic poem of the Kyrgyz people',
         url: manasUrl,
-        retrievalUrl: manasUrl,
       },
     ]);
   });
@@ -157,7 +155,6 @@ describe('WikipediaClientService', () => {
     expect(emissions).toHaveLength(1);
     expect(emissions[0][0].title).toBe('Epic of Gilgamesh');
 
-    // Clearing input emits [] synchronously (0ms wait) without firing HTTP
     query$.next('   ');
     expect(emissions).toHaveLength(2);
     expect(emissions[1]).toEqual([]);
