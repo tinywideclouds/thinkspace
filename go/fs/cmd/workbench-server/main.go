@@ -20,6 +20,26 @@ import (
 	"google.golang.org/grpc"
 )
 
+func discoverMountedRepoDirs(spaceDir string) []string {
+	if _, err := os.Stat(filepath.Join(spaceDir, ".git")); err == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(spaceDir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if _, gitErr := os.Stat(filepath.Join(spaceDir, entry.Name(), ".git")); gitErr == nil {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
 func main() {
 	port := flag.Int("port", 50051, "gRPC listen port for workbench-server")
 	workspaceRoot := flag.String("workspace", "/workspace", "Shared container volume root directory")
@@ -66,6 +86,9 @@ func main() {
 
 		composite := gitwb.NewCompositeVersioner(spaceDir, baseFactory)
 		composite.SetSandboxRoot(sandboxDir)
+		for _, repoName := range discoverMountedRepoDirs(spaceDir) {
+			_ = composite.MountRepo(context.Background(), workbench.RepoMount{Name: repoName})
+		}
 
 		b := &plugin.SpaceWorkbenchBackend{
 			FS:        workbench.New(spaceDir),
@@ -84,7 +107,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(plugin.DefaultServerOptions()...)
 	wbServer := plugin.NewWorkbenchServer(resolveBackend)
 	wbServer.Register(grpcServer)
 

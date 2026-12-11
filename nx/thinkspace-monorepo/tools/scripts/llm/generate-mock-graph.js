@@ -17,6 +17,16 @@ const graph = {
   epics: {},
 };
 
+function parseInlineStringArray(frontmatter, key) {
+  const regex = new RegExp(`^${key}:\\s*\\[(.*)\\]\\s*$`, 'm');
+  const match = regex.exec(frontmatter);
+  if (!match || !match[1].trim()) return [];
+  return match[1]
+    .split(',')
+    .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    .filter(Boolean);
+}
+
 // 1. Parse JSONL Shards
 const logsDir = path.join(DATA_DIR, 'logs');
 if (fs.existsSync(logsDir)) {
@@ -45,19 +55,23 @@ if (fs.existsSync(digestsDir)) {
     const lines = content.split('\n');
 
     let isSticky = false;
+    let tags = [];
+    let summarizedEvents = [];
     let summary = content;
 
     if (lines[0].trim() === '---') {
       const endIdx = lines.findIndex((l, idx) => idx > 0 && l.trim() === '---');
       if (endIdx !== -1) {
         const frontmatter = lines.slice(1, endIdx).join('\n');
-        isSticky = frontmatter.includes('sticky: true');
+        isSticky = /sticky:\s*true/.test(frontmatter);
+        tags = parseInlineStringArray(frontmatter, 'tags');
+        summarizedEvents = parseInlineStringArray(frontmatter, 'summarizes');
         summary = lines.slice(endIdx + 1).join('\n').trim();
       }
     }
 
     const id = file.replace('.md', '');
-    graph.digests[id] = { id, summary, isSticky };
+    graph.digests[id] = { id, summary, isSticky, tags, summarizedEvents };
   }
 }
 
@@ -84,7 +98,7 @@ if (fs.existsSync(scenariosDir)) {
   }
 }
 
-// 4. Parse Full Mock Files (top-level flat refs + <ref>/<path> subdirectories)
+// 4. Parse Full Mock Files
 function collectMockFiles(baseDir, relPrefix = '') {
   const entries = fs
     .readdirSync(baseDir, { withFileTypes: true })
@@ -138,7 +152,7 @@ if (fs.existsSync(subgraphsDir)) {
   }
 }
 
-// 6. Parse Epic Blueprints (data/epics/**/*.json -> Protobuf camelCase EpicGraphPlan JSON)
+// 6. Parse Epic Blueprints
 function normalizeEpicPlanJson(raw) {
   const packages = Array.isArray(raw.packages)
     ? raw.packages.map((pkg) => ({

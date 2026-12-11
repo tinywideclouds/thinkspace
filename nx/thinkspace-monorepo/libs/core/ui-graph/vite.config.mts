@@ -4,7 +4,10 @@ import angular from '@analogjs/vite-plugin-angular';
 
 export default defineConfig(() => ({
   root: __dirname,
-  cacheDir: '../../../node_modules/.vite/libs/core/ui/graph',
+  cacheDir: '../../../node_modules/.vite/libs/core/ui-graph',
+  resolve: {
+    tsconfigPaths: true,
+  },
   plugins: [angular()],
   test: {
     name: 'core-ui-graph',
@@ -15,7 +18,7 @@ export default defineConfig(() => ({
     setupFiles: ['src/test-setup.ts'],
     reporters: ['default'],
     coverage: {
-      reportsDirectory: '../../../coverage/libs/core/ui/graph',
+      reportsDirectory: '../../../coverage/libs/core/ui-graph',
       provider: 'v8' as const,
     },
   },

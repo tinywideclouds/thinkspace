@@ -2,7 +2,7 @@
   "name": "llm-ui-epic-graph",
   "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "libs/llm/ui/epic-graph/src",
-  "prefix": "lib",
+  "prefix": "llm",
   "projectType": "library",
   "tags": ["scope:llm", "type:ui"],
   "targets": {

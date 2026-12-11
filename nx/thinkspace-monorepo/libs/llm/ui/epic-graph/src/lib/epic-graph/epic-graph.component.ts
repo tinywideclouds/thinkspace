@@ -1,14 +1,20 @@
-import { Component, computed, effect, input, output, viewChild } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
 import { EpicGraphPlan, WorkPackage } from '@org/llm-core-facade';
-import { FlowAgentState } from '@org/llm-state-chat';
 import {
   DagEdgesComponent,
   GraphCanvasComponent,
   GraphNodeDirective,
   WaveLanesComponent,
 } from '@org/core-ui-graph';
-import { EpicWaveLayoutResult } from '../epic-graph.models';
+import { EpicLiveAgentView, EpicWaveLayoutResult } from '../epic-graph.models';
 import { buildEpicWaveLayout } from '../epic-wave-layout';
 
 export interface EpicStatusStyle {
@@ -20,8 +26,8 @@ export interface EpicStatusStyle {
 @Component({
   selector: 'llm-epic-graph',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     GraphCanvasComponent,
     WaveLanesComponent,
     DagEdgesComponent,
@@ -39,7 +45,7 @@ export class EpicGraphComponent {
   public selectedPackageId = input<string | null>(null);
   public editable = input<boolean>(false);
   public focusedWaveIndex = input<number | null>(null);
-  public liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
+  public liveAgentMap = input<ReadonlyMap<string, EpicLiveAgentView>>(new Map());
 
   public packageClicked = output<WorkPackage>();
   public packageZoomRequested = output<WorkPackage>();
@@ -75,8 +81,14 @@ export class EpicGraphComponent {
     });
   }
 
-  public onCanvasMouseDown(event: MouseEvent): void {
+  public onCanvasPointerDown(event: PointerEvent): void {
     if (event.button === 0) {
+      this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  public onCanvasMouseDown(event: MouseEvent): void {
+    if (event.button === 0 && !this.pointerDownPos) {
       this.pointerDownPos = { x: event.clientX, y: event.clientY };
     }
   }
@@ -137,7 +149,9 @@ export class EpicGraphComponent {
   public getStatusStyle(pkg: WorkPackage): EpicStatusStyle {
     const isReworkQueued =
       pkg.status === 'pending' &&
-      Boolean(pkg.recoveryGuidance && pkg.recoveryGuidance.toLowerCase().includes('wave_reviewer'));
+      Boolean(
+        pkg.recoveryGuidance && pkg.recoveryGuidance.toLowerCase().includes('wave_reviewer')
+      );
 
     if (isReworkQueued) {
       return {

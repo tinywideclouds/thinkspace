@@ -1,5 +1,4 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { FanInMode, WorkPackage } from '@org/llm-core-facade';
 import { WaveLaneColumn } from '@org/core-ui-graph';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
@@ -7,7 +6,7 @@ import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 @Component({
   selector: 'llm-epic-phase-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './epic-phase-panel.component.html',
   host: {
     class: 'block w-full',

@@ -1,5 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   AgentRecord,
   TraceStep,
@@ -13,7 +12,7 @@ import { InspectorNodePanel } from '../../node-inspector.models';
 @Component({
   selector: 'llm-flow-node-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './flow-node-panel.component.html',
 })
 export class FlowNodePanelComponent implements InspectorNodePanel<FlowExecutionChatItem> {

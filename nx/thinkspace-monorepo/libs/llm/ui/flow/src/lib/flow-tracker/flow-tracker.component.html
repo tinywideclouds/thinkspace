@@ -1,27 +1,30 @@
 <div class="flex flex-col h-full bg-white border-t border-gray-200 font-sans">
   <!-- Tab Header -->
-  <div class="flex gap-1 px-3 pt-2 bg-gray-50 border-b border-gray-200 overflow-x-auto shrink-0">
+  <div class="flex gap-1 px-3 pt-2 bg-gray-50 border-b border-gray-200 overflow-x-auto shrink-0" role="tablist">
     <button
       type="button"
+      role="tab"
+      [attr.aria-selected]="activeTab() === 'manager'"
       (click)="activeTab.set('manager')"
-      class="px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
-      [ngClass]="activeTab() === 'manager'
-        ? 'border-blue-500 text-blue-700'
-        : 'border-transparent text-gray-600 hover:text-gray-900'">
+      [class]="activeTab() === 'manager'
+        ? 'px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors border-blue-500 text-blue-700'
+        : 'px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors border-transparent text-gray-600 hover:text-gray-900'">
       🧠 Manager Logs
     </button>
 
     @for (flow of flowsArray(); track flow.flowId) {
-      @for (agent of flow.agentsArray; track agent.agentId) {
+      @for (agent of flow.agentsArray; track agent.tabKey) {
+        @let isSelected = activeTab() === agent.tabKey;
         <button
           type="button"
-          (click)="activeTab.set(agent.agentId)"
-          class="px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
-          [ngClass]="activeTab() === agent.agentId
-            ? 'border-blue-500 text-blue-700'
-            : 'border-transparent text-gray-600 hover:text-gray-900'">
+          role="tab"
+          [attr.aria-selected]="isSelected"
+          (click)="activeTab.set(agent.tabKey)"
+          [class]="isSelected
+            ? 'px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors border-blue-500 text-blue-700'
+            : 'px-4 py-2 bg-transparent border-0 border-b-2 text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors border-transparent text-gray-600 hover:text-gray-900'">
           🤖 Agent {{ agent.agentIndex }} -
-          <span class="capitalize">{{ agent.status.split('_').join(' ') }}</span>
+          <span class="capitalize">{{ agent.formattedStatus }}</span>
           {{ agent.passed ? '✅' : agent.trace ? '❌' : '⏳' }}
         </button>
       }
@@ -54,16 +57,15 @@
         </div>
       }
 
-      @for (log of systemLogs(); track log.id) {
+      @for (log of formattedSystemLogs(); track log.id) {
         <div class="mb-1 break-words leading-relaxed">
-          <span class="text-gray-500 mr-2">[{{ log.timestamp | date: 'HH:mm:ss' }}]</span>
+          <span class="text-gray-500 mr-2">[{{ log.timeLabel }}]</span>
           <span
-            class="font-bold mr-2"
-            [ngClass]="log.level === 'ERROR'
-              ? 'text-red-400'
+            [class]="log.level === 'ERROR'
+              ? 'font-bold mr-2 text-red-400'
               : log.level === 'WARN'
-                ? 'text-amber-300'
-                : 'text-emerald-300'">
+                ? 'font-bold mr-2 text-amber-300'
+                : 'font-bold mr-2 text-emerald-300'">
             [{{ log.level }}]
           </span>
           <span>{{ log.message }}</span>
@@ -75,38 +77,41 @@
           {{ data.instruction }}
         </div>
 
-        @for (entry of data.timeline; track entry.id) {
+        @for (entry of data.enrichedTimeline; track entry.id) {
           <div class="mb-3">
             <div
-              class="mb-1 break-words leading-relaxed"
-              [ngClass]="entry.isError ? 'text-red-400' : 'text-emerald-300'">
-              <span class="text-gray-500 mr-2">[{{ entry.timestamp | date: 'HH:mm:ss' }}]</span>
+              [class]="entry.isError
+                ? 'mb-1 break-words leading-relaxed text-red-400'
+                : 'mb-1 break-words leading-relaxed text-emerald-300'">
+              <span class="text-gray-500 mr-2">[{{ entry.timeLabel }}]</span>
               <span [class.font-bold]="entry.isError">
-                @if (entry.isError && hasStructuredTrace(entry.message)) {
-                  {{ extractAttemptPrefix(entry.message) }} System Verification Failed (See details below)
+                @if (entry.isStructuredError) {
+                  {{ entry.attemptPrefix }} System Verification Failed (See details below)
                 } @else {
                   {{ entry.message }}
                 }
               </span>
             </div>
 
-            @if (entry.isError && hasStructuredTrace(entry.message)) {
+            @if (entry.isStructuredError) {
               <div class="ml-6 flex flex-col gap-2 mt-2">
-                @for (step of parseTrace(entry.message); track $index) {
+                @for (step of entry.steps; track $index) {
                   @if (step.type !== 'SYSTEM') {
                     <div class="border border-gray-700 rounded-md overflow-hidden">
                       <div class="bg-gray-900 px-2.5 py-1.5 border-b border-gray-700 flex justify-between items-center gap-2">
                         <div class="flex gap-2 items-center min-w-0">
                           <span
-                            class="text-gray-950 text-[9px] font-sans font-bold px-1.5 py-0.5 rounded shrink-0"
-                            [ngClass]="step.isBestEffort ? 'bg-amber-400' : 'bg-blue-400'">
+                            [class]="step.isBestEffort
+                              ? 'text-gray-950 text-[9px] font-sans font-bold px-1.5 py-0.5 rounded shrink-0 bg-amber-400'
+                              : 'text-gray-950 text-[9px] font-sans font-bold px-1.5 py-0.5 rounded shrink-0 bg-blue-400'">
                             {{ step.type }}
                           </span>
                           <code class="text-[11px] text-gray-100 truncate">{{ step.command }}</code>
                         </div>
                         <span
-                          class="font-bold text-[10px] shrink-0"
-                          [ngClass]="step.status === 'SUCCESS' ? 'text-emerald-400' : 'text-red-400'">
+                          [class]="step.status === 'SUCCESS'
+                            ? 'font-bold text-[10px] shrink-0 text-emerald-400'
+                            : 'font-bold text-[10px] shrink-0 text-red-400'">
                           {{ step.status }}
                         </span>
                       </div>

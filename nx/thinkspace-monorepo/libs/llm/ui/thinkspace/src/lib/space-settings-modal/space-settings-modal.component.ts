@@ -1,5 +1,10 @@
-import { Component, effect, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  input,
+  linkedSignal,
+  output,
+} from '@angular/core';
 import {
   ChallengeRetention,
   ChallengeTrigger,
@@ -8,11 +13,30 @@ import {
   SpaceSettings,
 } from '@org/llm-core-facade';
 
+function resolveInitialFallback(
+  s: SpaceSettings
+): { policy: LLMFallbackPolicy; until: string } {
+  const fb = s.llmFallback;
+  if (fb?.disabled || fb?.policy === 'disabled') {
+    return { policy: 'disabled', until: '' };
+  }
+  if (fb?.policy === 'lease' && fb.until) {
+    return { policy: 'lease', until: fb.until };
+  }
+  if (fb?.policy === 'always') {
+    return { policy: 'always', until: '' };
+  }
+  return { policy: 'ask', until: '' };
+}
+
 @Component({
   selector: 'llm-space-settings-modal',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './space-settings-modal.component.html',
+  host: {
+    '(document:keydown.escape)': 'onEscape($event)',
+  },
 })
 export class SpaceSettingsModalComponent {
   public spaceName = input<string>('');
@@ -22,13 +46,23 @@ export class SpaceSettingsModalComponent {
   public saved = output<SpaceSettings>();
   public closed = output<void>();
 
-  public allowGuidedEpic = signal<boolean>(true);
-  public allowAgenticEpic = signal<boolean>(false);
-  public guidedAutoContinueSeconds = signal<number>(300);
-  public challengeTrigger = signal<ChallengeTrigger | ''>('');
-  public challengeRetention = signal<ChallengeRetention | ''>('');
-  public fallbackPolicy = signal<LLMFallbackPolicy>('ask');
-  public fallbackUntil = signal<string>('');
+  public allowGuidedEpic = linkedSignal<boolean>(() => this.settings().allowGuidedEpic);
+  public allowAgenticEpic = linkedSignal<boolean>(() => this.settings().allowAgenticEpic);
+  public guidedAutoContinueSeconds = linkedSignal<number>(
+    () => this.settings().guidedAutoContinueSeconds
+  );
+  public challengeTrigger = linkedSignal<ChallengeTrigger | ''>(
+    () => this.settings().challengeTrigger || ''
+  );
+  public challengeRetention = linkedSignal<ChallengeRetention | ''>(
+    () => this.settings().challengeRetention || ''
+  );
+  public fallbackPolicy = linkedSignal<LLMFallbackPolicy>(
+    () => resolveInitialFallback(this.settings()).policy
+  );
+  public fallbackUntil = linkedSignal<string>(
+    () => resolveInitialFallback(this.settings()).until
+  );
 
   public readonly timerPresets = [
     { label: 'Manual (Off)', seconds: 0 },
@@ -37,39 +71,17 @@ export class SpaceSettingsModalComponent {
     { label: '10 min', seconds: 600 },
   ];
 
-  constructor() {
-    effect(() => {
-      const s = this.settings();
-      this.allowGuidedEpic.set(s.allowGuidedEpic);
-      this.allowAgenticEpic.set(s.allowAgenticEpic);
-      this.guidedAutoContinueSeconds.set(s.guidedAutoContinueSeconds);
-      this.challengeTrigger.set(s.challengeTrigger || '');
-      this.challengeRetention.set(s.challengeRetention || '');
-
-      const fb = s.llmFallback;
-      if (fb?.disabled || fb?.policy === 'disabled') {
-        this.fallbackPolicy.set('disabled');
-        this.fallbackUntil.set('');
-      } else if (fb?.policy === 'lease' && fb.until) {
-        this.fallbackPolicy.set('lease');
-        this.fallbackUntil.set(fb.until);
-      } else if (fb?.policy === 'always') {
-        this.fallbackPolicy.set('always');
-        this.fallbackUntil.set('');
-      } else {
-        this.fallbackPolicy.set('ask');
-        this.fallbackUntil.set('');
-      }
-    });
-  }
-
   public onTimerInput(event: Event): void {
     const val = Number((event.target as HTMLInputElement).value);
-    this.guidedAutoContinueSeconds.set(Number.isFinite(val) && val >= 0 ? Math.round(val) : 0);
+    this.guidedAutoContinueSeconds.set(
+      Number.isFinite(val) && val >= 0 ? Math.round(val) : 0
+    );
   }
 
   public onTriggerChange(event: Event): void {
-    this.challengeTrigger.set((event.target as HTMLSelectElement).value as ChallengeTrigger | '');
+    this.challengeTrigger.set(
+      (event.target as HTMLSelectElement).value as ChallengeTrigger | ''
+    );
   }
 
   public onRetentionChange(event: Event): void {
@@ -84,6 +96,13 @@ export class SpaceSettingsModalComponent {
     if (next !== 'lease') {
       this.fallbackUntil.set('');
     }
+  }
+
+  public onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    this.closed.emit();
   }
 
   private buildSavedFallback(base: SpaceSettings): LLMFallbackConfig | undefined {

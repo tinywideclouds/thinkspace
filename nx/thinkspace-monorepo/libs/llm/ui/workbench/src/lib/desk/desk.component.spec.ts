@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DeskComponent } from './desk.component';
 import { ComponentRef } from '@angular/core';
-import { describe, beforeEach, it, expect } from 'vitest';
+import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { FileContextMetaData } from '@org/llm-core-facade';
 
 describe('DeskComponent', () => {
@@ -19,16 +19,21 @@ describe('DeskComponent', () => {
     componentRef = fixture.componentRef;
 
     const mockItems: FileContextMetaData[] = [
-      { path: 'src/main.ts', level: 'structural', tokenCount: 150 }
+      { path: 'src/main.ts', level: 'structural', tokenCount: 150 },
     ];
 
     componentRef.setInput('items', mockItems);
-    
     await fixture.whenStable();
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
+  it('renders accessible file buttons and emits fileSelected on click', () => {
+    const spy = vi.spyOn(component.fileSelected, 'emit');
+    const btn = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    expect(btn.textContent).toContain('src/main.ts');
+
+    btn.click();
+    expect(spy).toHaveBeenCalledWith('src/main.ts');
   });
 });

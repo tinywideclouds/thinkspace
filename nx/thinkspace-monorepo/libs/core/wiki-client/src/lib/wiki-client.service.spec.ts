@@ -34,10 +34,17 @@ describe('WikipediaClientService', () => {
     vi.useRealTimers();
   });
 
-  it('short-circuits blank queries without issuing HTTP requests', async () => {
+  it('short-circuits blank queries and preserves slashes and colons in canonical Wikipedia URLs', async () => {
     const res = await firstValueFrom(service.searchTitles('   '));
     expect(res).toEqual([]);
     httpMock.expectNone(() => true);
+
+    expect(buildCanonicalWikipediaUrl('AC/DC', 'en')).toBe(
+      'https://en.wikipedia.org/wiki/AC/DC'
+    );
+    expect(buildCanonicalWikipediaUrl('Portal:Ancient Near East', 'en')).toBe(
+      'https://en.wikipedia.org/wiki/Portal:Ancient_Near_East'
+    );
   });
 
   it('queries Wikipedia Action API with origin=*, populates canonical url & retrievalUrl, and sorts by index', async () => {
@@ -109,7 +116,7 @@ describe('WikipediaClientService', () => {
     expect(results).toEqual([]);
   });
 
-  it('debounces rapid keystrokes and cancels superseded requests via switchMap', () => {
+  it('debounces rapid keystrokes, cancels superseded requests, and clears immediately on empty string', () => {
     vi.useFakeTimers();
 
     const query$ = new Subject<string>();
@@ -149,9 +156,11 @@ describe('WikipediaClientService', () => {
 
     expect(emissions).toHaveLength(1);
     expect(emissions[0][0].title).toBe('Epic of Gilgamesh');
-    expect(emissions[0][0].retrievalUrl).toBe(
-      'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh'
-    );
+
+    // Clearing input emits [] synchronously (0ms wait) without firing HTTP
+    query$.next('   ');
+    expect(emissions).toHaveLength(2);
+    expect(emissions[1]).toEqual([]);
 
     sub.unsubscribe();
   });

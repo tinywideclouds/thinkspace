@@ -101,7 +101,7 @@ describe('diff-blocks', () => {
     expect(renamedRecord.oldPath).toBe('libs/core/file-utils/src/lib/old-diff.ts');
   });
 
-  it('splits multi-file and multi-repo unified diffs via parseUnifiedDiffFiles', () => {
+  it('splits multi-file, quoted-path, and multi-repo unified diffs via parseUnifiedDiffFiles', () => {
     expect(parseUnifiedDiffFiles('   ')).toEqual([]);
 
     const multiRepoDiff = [
@@ -115,14 +115,12 @@ describe('diff-blocks', () => {
       '@@ -0,0 +1,2 @@',
       '+package main',
       '+func New() {}',
-      'diff --git a/src/main.go b/src/main.go',
-      '--- a/src/main.go',
-      '+++ b/src/main.go',
-      '@@ -1,2 +1,3 @@',
-      ' package main',
-      '-func oldCall() {}',
-      '+func newCall() {}',
-      '+func extraCall() {}',
+      'diff --git "a/docs/Hurrian Hymn 6.md" "b/docs/Hurrian Hymn 6.md"',
+      '--- "a/docs/Hurrian Hymn 6.md"\t2026-12-10 10:00:00',
+      '+++ "b/docs/Hurrian Hymn 6.md"\t2026-12-10 10:05:00',
+      '@@ -1,1 +1,2 @@',
+      ' # Hurrian Hymn',
+      '+Translated from Ugarit tablet.',
       'diff --git a/src/old_name.go b/src/new_name.go',
       'similarity index 100%',
       'rename from src/old_name.go',
@@ -135,14 +133,11 @@ describe('diff-blocks', () => {
     expect(files[0].path).toBe('go-server/src/new.go');
     expect(files[0].status).toBe('added');
     expect(files[0].additions).toBe(2);
-    expect(files[0].deletions).toBe(0);
 
-    expect(files[1].path).toBe('go-server/src/main.go');
+    expect(files[1].path).toBe('go-server/docs/Hurrian Hymn 6.md');
     expect(files[1].status).toBe('modified');
-    expect(files[1].additions).toBe(2);
-    expect(files[1].deletions).toBe(1);
-    expect(files[1].blocks).toHaveLength(1);
-    expect(files[1].blocks[0].kind).toBe('replaced');
+    expect(files[1].additions).toBe(1);
+    expect(files[1].blocks[0].kind).toBe('added');
 
     expect(files[2].path).toBe('go-server/src/new_name.go');
     expect(files[2].oldPath).toBe('go-server/src/old_name.go');

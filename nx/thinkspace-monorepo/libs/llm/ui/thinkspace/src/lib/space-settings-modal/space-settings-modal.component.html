@@ -1,16 +1,31 @@
-<div class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-6">
-  <div class="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden max-h-[90vh] flex flex-col">
+<div
+  role="dialog"
+  aria-modal="true"
+  aria-label="Space Workflow Settings"
+  class="fixed inset-0 z-50 flex items-center justify-center p-6">
+
+  <!-- Backdrop -->
+  <button
+    type="button"
+    tabindex="-1"
+    aria-label="Close space settings backdrop"
+    (click)="closed.emit()"
+    class="fixed inset-0 bg-black/50 border-0 cursor-default">
+  </button>
+
+  <div class="relative z-10 w-full max-w-lg bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden max-h-[90vh] flex flex-col">
     <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50 shrink-0">
       <div>
-        <h3 class="text-sm font-bold text-gray-900">Space Workflow Settings</h3>
+        <h3 class="text-sm font-bold text-gray-900 m-0">Space Workflow Settings</h3>
         @if (spaceName()) {
-          <p class="text-xs font-mono text-gray-500">{{ spaceName() }}</p>
+          <p class="text-xs font-mono text-gray-500 m-0 mt-0.5">{{ spaceName() }}</p>
         }
       </div>
       <button
         type="button"
+        aria-label="Close space settings"
         (click)="closed.emit()"
-        class="text-gray-400 hover:text-gray-700 text-lg font-bold leading-none cursor-pointer">
+        class="text-gray-400 hover:text-gray-700 text-lg font-bold leading-none bg-transparent border-0 cursor-pointer">
         ×
       </button>
     </div>
@@ -21,7 +36,7 @@
         <label for="guidedTimerInput" class="font-semibold text-gray-800">
           Guided Epic Auto-Continue Timer (seconds)
         </label>
-        <p class="text-xs text-gray-500">
+        <p class="text-xs text-gray-500 m-0">
           After each verified phase reports back to the timeline, execution automatically continues after this delay unless you pause, type, or inspect files. Set to 0 for manual continue only.
         </p>
         <div class="flex items-center gap-2">
@@ -38,10 +53,10 @@
               <button
                 type="button"
                 (click)="guidedAutoContinueSeconds.set(preset.seconds)"
-                class="px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer transition-colors"
-                [ngClass]="guidedAutoContinueSeconds() === preset.seconds
+                [class]="(guidedAutoContinueSeconds() === preset.seconds
                   ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'">
+                  : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100')
+                  + ' px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer transition-colors'">
                 {{ preset.label }}
               </button>
             }
@@ -101,7 +116,7 @@
         </div>
       </label>
 
-      <!-- ThinkState-Neutral Adversarial Black-Box Testing Section (Shown ONLY when active ThinkState supports Challenger) -->
+      <!-- ThinkState-Neutral Adversarial Black-Box Testing Section -->
       @if (supportsChallenge()) {
         <div class="p-3.5 rounded-lg border border-indigo-200 bg-indigo-50/40 flex flex-col gap-3">
           <div class="flex flex-col gap-0.5">

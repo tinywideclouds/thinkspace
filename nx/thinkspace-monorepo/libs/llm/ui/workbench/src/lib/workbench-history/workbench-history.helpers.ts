@@ -1,9 +1,8 @@
-import { CandidateReviewRequest } from '@org/llm-core-facade';
+import { CandidateReviewRequest, WorkbenchProposal } from '@org/llm-core-facade';
 import {
   CandidateResolutionChatItem,
   ChatItem,
   FlowExecutionChatItem,
-  WorkbenchProposal,
   normalizeCandidateId,
 } from '@org/llm-state-chat';
 import {
@@ -63,38 +62,65 @@ interface GraphEnrichment {
   flowId?: string;
 }
 
-function resolveGraphEnrichment(
-  candidateId: string,
+interface IndexedGraphNodes {
+  flowByFlowId: Map<string, FlowExecutionChatItem>;
+  flowByCandidateId: Map<string, FlowExecutionChatItem>;
+  resolutionByCandidateId: Map<string, CandidateResolutionChatItem>;
+}
+
+function indexGraphNodesForEnrichment(
   nodes: ReadonlyMap<string, ChatItem> | null
-): GraphEnrichment {
-  const normId = normalizeCandidateId(candidateId);
-  const inferredFlowId = extractFlowIdFromCandidateId(normId);
+): IndexedGraphNodes | null {
   if (!nodes || nodes.size === 0) {
-    return { flowId: inferredFlowId };
+    return null;
   }
 
-  let matchedFlow: FlowExecutionChatItem | null = null;
-  let matchedResolution: CandidateResolutionChatItem | null = null;
+  const flowByFlowId = new Map<string, FlowExecutionChatItem>();
+  const flowByCandidateId = new Map<string, FlowExecutionChatItem>();
+  const resolutionByCandidateId = new Map<string, CandidateResolutionChatItem>();
 
   for (const item of nodes.values()) {
     if (item.type === 'flow_execution') {
-      const ownsCand =
-        (inferredFlowId && item.flowId === inferredFlowId) ||
-        item.agents.some(
-          (ag) => ag.candidateId && normalizeCandidateId(ag.candidateId) === normId
-        );
-      if (ownsCand) {
-        matchedFlow = item;
+      if (item.flowId) {
+        flowByFlowId.set(item.flowId, item);
       }
-    } else if (
-      item.type === 'candidate_resolution' &&
-      normalizeCandidateId(item.candidateId || '') === normId
-    ) {
-      if (!matchedResolution || item.resolutionStatus !== 'pending') {
-        matchedResolution = item;
+      for (const ag of item.agents) {
+        if (ag.candidateId) {
+          const normCand = normalizeCandidateId(ag.candidateId);
+          if (normCand) {
+            flowByCandidateId.set(normCand, item);
+          }
+        }
+      }
+    } else if (item.type === 'candidate_resolution' && item.candidateId) {
+      const normCand = normalizeCandidateId(item.candidateId);
+      if (normCand) {
+        const existing = resolutionByCandidateId.get(normCand);
+        if (!existing || item.resolutionStatus !== 'pending') {
+          resolutionByCandidateId.set(normCand, item);
+        }
       }
     }
   }
+
+  return { flowByFlowId, flowByCandidateId, resolutionByCandidateId };
+}
+
+function resolveGraphEnrichmentFromIndex(
+  candidateId: string,
+  indexed: IndexedGraphNodes | null
+): GraphEnrichment {
+  const normId = normalizeCandidateId(candidateId);
+  const inferredFlowId = extractFlowIdFromCandidateId(normId);
+  if (!indexed) {
+    return { flowId: inferredFlowId };
+  }
+
+  const matchedFlow =
+    indexed.flowByCandidateId.get(normId) ??
+    (inferredFlowId ? indexed.flowByFlowId.get(inferredFlowId) : undefined) ??
+    null;
+  const matchedResolution = indexed.resolutionByCandidateId.get(normId) ?? null;
 
   const title = matchedFlow?.task?.trim() || undefined;
   const explanation =
@@ -144,19 +170,13 @@ function toAlternative(item: NormalizedProposalItem): WorkbenchHistoryAlternativ
   };
 }
 
-/**
- * Builds digest-style History entries from archived `WorkbenchProposal` records.
- * - Default (`includeRejected: false`): only accepted updates appear, with no nested alternatives.
- * - When `includeRejected: true`:
- *   - Rejected branches sharing a `flowId` with an accepted update nest under `alternatives`.
- *   - Rejected flows with no accepted winner appear as a single grouped `rejected` entry.
- */
 export function buildWorkbenchHistoryEntries(params: {
   proposals: ReadonlyArray<WorkbenchProposal>;
   graphNodes: ReadonlyMap<string, ChatItem> | null;
   includeRejected: boolean;
 }): WorkbenchHistoryEntry[] {
   const { proposals, graphNodes, includeRejected } = params;
+  const indexed = indexGraphNodesForEnrichment(graphNodes);
 
   const groupedOrder: string[] = [];
   const groups = new Map<string, NormalizedProposalItem[]>();
@@ -199,7 +219,7 @@ export function buildWorkbenchHistoryEntries(params: {
     const acceptedItem = items.find((i) => i.status === 'accepted');
 
     if (acceptedItem) {
-      const enrichment = resolveGraphEnrichment(acceptedItem.candidateId, graphNodes);
+      const enrichment = resolveGraphEnrichmentFromIndex(acceptedItem.candidateId, indexed);
       const alternatives = includeRejected
         ? items.filter((i) => i.candidateId !== acceptedItem.candidateId).map(toAlternative)
         : [];
@@ -226,7 +246,7 @@ export function buildWorkbenchHistoryEntries(params: {
     }
 
     const primary = items[0];
-    const enrichment = resolveGraphEnrichment(primary.candidateId, graphNodes);
+    const enrichment = resolveGraphEnrichmentFromIndex(primary.candidateId, indexed);
     const alternatives = items.slice(1).map(toAlternative);
 
     entries.push({
@@ -245,20 +265,13 @@ export function buildWorkbenchHistoryEntries(params: {
   return entries;
 }
 
-/**
- * Builds the `Open [N]` list of unresolved `candidate/*` branches.
- *
- * NOTE: In normal operation, every flow resolves or cleans up its candidate branches.
- * Entries appearing here without an active `pendingReview` gate indicate an orphaned
- * branch left behind by a flow failure or crash — this view exists as a diagnostic
- * signal and escape hatch, NOT as a routine workflow feature.
- */
 export function buildWorkbenchOpenEntries(params: {
   activeCandidates: ReadonlyArray<string>;
   graphNodes: ReadonlyMap<string, ChatItem> | null;
   pendingReview: CandidateReviewRequest | null;
 }): WorkbenchOpenEntry[] {
   const { activeCandidates, graphNodes, pendingReview } = params;
+  const indexed = indexGraphNodesForEnrichment(graphNodes);
   const reviewCandSet = new Set(
     (pendingReview?.candidates ?? []).map((c) =>
       normalizeCandidateId(c.candidateId || c.branchRef)
@@ -275,7 +288,7 @@ export function buildWorkbenchOpenEntries(params: {
     }
     seen.add(candId);
 
-    const enrichment = resolveGraphEnrichment(candId, graphNodes);
+    const enrichment = resolveGraphEnrichmentFromIndex(candId, indexed);
     const hasActiveReviewGate = reviewCandSet.has(candId);
 
     entries.push({

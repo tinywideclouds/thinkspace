@@ -41,7 +41,6 @@
 
   @if (!collapsed()) {
     <div class="p-3.5 flex flex-col gap-3 bg-gray-50/40">
-      <!-- Phase Fan-In Output -->
       <div class="flex flex-col gap-1.5">
         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
           Phase {{ waveIdx + 1 }} Fan-In Output
@@ -51,30 +50,30 @@
             type="button"
             [disabled]="!editable()"
             (click)="selectFanInMode('timeline_review')"
-            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-            [ngClass]="fanInMode() === 'timeline_review'
+            [class]="(fanInMode() === 'timeline_review'
               ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50')
+              + ' px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default'">
             📝 Timeline Review
           </button>
           <button
             type="button"
             [disabled]="!editable()"
             (click)="selectFanInMode('brief_receipt')"
-            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-            [ngClass]="fanInMode() === 'brief_receipt'
+            [class]="(fanInMode() === 'brief_receipt'
               ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50')
+              + ' px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default'">
             📋 Brief Receipt (What happened)
           </button>
           <button
             type="button"
             [disabled]="!editable()"
             (click)="selectFanInMode('graph_only')"
-            class="px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
-            [ngClass]="fanInMode() === 'graph_only'
+            [class]="(fanInMode() === 'graph_only'
               ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'">
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50')
+              + ' px-2.5 py-1.5 rounded text-left text-xs border transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default'">
             🕸️ Graph Only
           </button>
         </div>
@@ -91,7 +90,6 @@
         </label>
       }
 
-      <!-- Packages in This Phase -->
       <div class="flex flex-col gap-1.5 pt-2 border-t border-gray-200">
         <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
           Packages in Phase {{ waveIdx + 1 }} ({{ packages().length }})

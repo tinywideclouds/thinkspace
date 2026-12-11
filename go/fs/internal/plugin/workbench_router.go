@@ -8,14 +8,24 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+var (
+	_ workbench.WorkspaceFS         = (*WorkbenchRouter)(nil)
+	_ workbench.ScopedCommandRunner = (*WorkbenchRouter)(nil)
+	_ workbench.Versioner           = (*WorkbenchRouter)(nil)
+	_ workbench.MultiHeadInspector  = (*WorkbenchRouter)(nil)
+	_ workbench.HeadInspector       = (*WorkbenchRouter)(nil)
+	_ workbench.RepoMounter         = (*WorkbenchRouter)(nil)
+	_ workbench.Inspector           = (*WorkbenchRouter)(nil)
+)
+
 // RemoteWorkbenchResolver returns a connected *WorkbenchClient when the space currently
 // requires a containerized workbench, or (nil, nil) when operating in local host mode.
 type RemoteWorkbenchResolver func(ctx context.Context) (*WorkbenchClient, error)
 
 // WorkbenchRouter dynamically delegates WorkspaceFS, Versioner, Inspector, HeadInspector,
-// and RepoMounter calls to either a containerized *WorkbenchClient or local host backends,
-// enabling zero-Docker startup in `intake`/`concept` and seamless on-demand container spin-up
-// the moment a chat transitions into a `runtime: container` ThinkState.
+// MultiHeadInspector, and RepoMounter calls to either a containerized *WorkbenchClient or
+// local host backends, enabling zero-Docker startup in `intake`/`concept` and seamless on-demand
+// container spin-up the moment a chat transitions into a `runtime: container` ThinkState.
 type WorkbenchRouter struct {
 	localFS        workbench.WorkspaceFS
 	localVersioner workbench.Versioner
@@ -197,7 +207,7 @@ func (r *WorkbenchRouter) ExecuteCommandInDir(ctx context.Context, relDir string
 	return "", fmt.Errorf("local workspace filesystem does not implement ScopedCommandRunner")
 }
 
-// --- workbench.Versioner, HeadInspector & RepoMounter ---
+// --- workbench.Versioner, MultiHeadInspector, HeadInspector & RepoMounter ---
 
 func (r *WorkbenchRouter) InitWorkbench(ctx context.Context, baseBranch string) error {
 	cli, err := r.remote(ctx)
@@ -301,6 +311,27 @@ func (r *WorkbenchRouter) ReadCandidateDiff(ctx context.Context, baseBranch stri
 		return "", fmt.Errorf("local workbench versioner is nil")
 	}
 	return r.localVersioner.ReadCandidateDiff(ctx, baseBranch, candidateID)
+}
+
+func (r *WorkbenchRouter) Heads(ctx context.Context) (map[string]string, error) {
+	cli, err := r.remote(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cli != nil {
+		return cli.Heads(ctx)
+	}
+	if multi, ok := r.localVersioner.(workbench.MultiHeadInspector); ok {
+		return multi.Heads(ctx)
+	}
+	if hi, ok := r.localVersioner.(workbench.HeadInspector); ok {
+		sha, hErr := hi.Head(ctx)
+		if hErr != nil || sha == "" {
+			return nil, hErr
+		}
+		return map[string]string{"workbench": sha}, nil
+	}
+	return nil, nil
 }
 
 func (r *WorkbenchRouter) Head(ctx context.Context) (string, error) {

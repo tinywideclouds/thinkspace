@@ -3,7 +3,6 @@ package plugin
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -290,6 +289,9 @@ func (s *ThinkStateServer) ApplyPatch(ctx context.Context, req *pb.ApplyPatchReq
 				}
 			}
 		}
+		// Match Initialize: mutations have already been committed directly to the shared-volume
+		// sandbox, so return an empty response rather than echoing file bytes back over gRPC.
+		return &pb.ApplyPatchResponse{}, nil
 	}
 
 	return &pb.ApplyPatchResponse{
@@ -612,9 +614,6 @@ func (o *overlayPatchWorkspace) RemoveFile(_ context.Context, p string) error {
 	clean, err := workbench.SanitizeRelativePath(p)
 	if err != nil {
 		return err
-	}
-	if !errors.Is(nil, nil) {
-		return nil
 	}
 	delete(o.staged, clean)
 	o.deleted[clean] = true

@@ -26,10 +26,9 @@
             <div class="px-2.5 py-1 bg-gray-50 flex items-center justify-between gap-2">
               <span class="font-mono text-[11px] font-semibold text-gray-800 truncate">{{ step.command }}</span>
               <span
-                class="text-[10px] font-bold px-1.5 py-0.5 rounded"
-                [ngClass]="step.status === 'SUCCESS'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-red-100 text-red-800'">
+                [class]="step.status === 'SUCCESS'
+                  ? 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800'
+                  : 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-800'">
                 {{ step.status }}
               </span>
             </div>

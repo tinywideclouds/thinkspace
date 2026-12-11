@@ -51,7 +51,6 @@
     </div>
   </header>
 
-  <!-- Collapsible Body -->
   @if (!collapsed()) {
     <div class="p-3.5 flex flex-col gap-3 bg-gray-50/50">
       @if (editable()) {
@@ -100,10 +99,10 @@
                     <button
                       type="button"
                       (click)="setAgentCount(n)"
-                      class="py-1.5 text-xs font-bold rounded-md border cursor-pointer transition-colors"
-                      [ngClass]="current.agentCount === n
+                      [class]="(current.agentCount === n
                         ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100')
+                        + ' py-1.5 text-xs font-bold rounded-md border cursor-pointer transition-colors'">
                       {{ n }} {{ n === 1 ? 'Agent' : 'Agents' }}
                     </button>
                   }
@@ -152,38 +151,38 @@
               <button
                 type="button"
                 (click)="setPackageFanInMode('inherit')"
-                class="px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer flex items-center justify-between"
-                [ngClass]="!current.fanInMode
+                [class]="(!current.fanInMode
                   ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                  + ' px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer flex items-center justify-between'">
                 <span>Inherit Phase Setting</span>
                 <span class="font-mono text-[10px] uppercase">{{ defaultFanInMode() }}</span>
               </button>
               <button
                 type="button"
                 (click)="setPackageFanInMode('timeline_review')"
-                class="px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer"
-                [ngClass]="current.fanInMode === 'timeline_review'
+                [class]="(current.fanInMode === 'timeline_review'
                   ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                  + ' px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer'">
                 📝 Timeline Review
               </button>
               <button
                 type="button"
                 (click)="setPackageFanInMode('brief_receipt')"
-                class="px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer"
-                [ngClass]="current.fanInMode === 'brief_receipt'
+                [class]="(current.fanInMode === 'brief_receipt'
                   ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                  + ' px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer'">
                 📋 Brief Receipt (What happened)
               </button>
               <button
                 type="button"
                 (click)="setPackageFanInMode('graph_only')"
-                class="px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer"
-                [ngClass]="current.fanInMode === 'graph_only'
+                [class]="(current.fanInMode === 'graph_only'
                   ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
-                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                  : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                  + ' px-2.5 py-1.5 rounded text-left text-xs border cursor-pointer'">
                 🕸️ Graph Only
               </button>
             </div>
@@ -319,10 +318,10 @@
                   <button
                     type="button"
                     (click)="inspectChangedFile(change)"
-                    class="w-full text-left px-2.5 py-2 rounded border transition-all cursor-pointer flex items-center justify-between gap-2"
-                    [ngClass]="activeFilePath() === change.path
+                    [class]="(activeFilePath() === change.path
                       ? 'bg-blue-50 border-blue-400 text-blue-900'
-                      : 'bg-gray-50 border-gray-200 hover:bg-white hover:border-blue-300'">
+                      : 'bg-gray-50 border-gray-200 hover:bg-white hover:border-blue-300')
+                      + ' w-full text-left px-2.5 py-2 rounded border transition-all cursor-pointer flex items-center justify-between gap-2'">
                     <span class="font-mono text-xs truncate">{{ change.path }}</span>
                     <span class="font-mono text-[11px] shrink-0">
                       <span class="text-emerald-700">+{{ change.additions }}</span>

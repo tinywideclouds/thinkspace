@@ -1,15 +1,13 @@
 @for (lane of lanes(); track lane.key; let idx = $index) {
   <div
-    class="absolute top-0 bottom-0 border-r border-dashed flex flex-col transition-colors"
-    [ngClass]="
-      lane.isFocused
-        ? 'border-indigo-300 bg-indigo-50/35 ring-1 ring-inset ring-indigo-300/60'
-        : lane.status === 'running'
-          ? 'border-blue-200 bg-blue-50/20'
-          : lane.status === 'has_issue' || lane.status === 'cycle'
-            ? 'border-amber-300 bg-amber-50/20'
-            : 'border-gray-200/90'
-    "
+    [class]="(lane.isFocused
+      ? 'border-indigo-300 bg-indigo-50/35 ring-1 ring-inset ring-indigo-300/60'
+      : lane.status === 'running'
+        ? 'border-blue-200 bg-blue-50/20'
+        : lane.status === 'has_issue' || lane.status === 'cycle'
+          ? 'border-amber-300 bg-amber-50/20'
+          : 'border-gray-200/90')
+      + ' absolute top-0 bottom-0 border-r border-dashed flex flex-col transition-colors'"
     [style.left.px]="lane.x"
     [style.width.px]="lane.width"
   >
@@ -20,12 +18,10 @@
         (pointerdown)="$event.stopPropagation()"
         (click)="onHeaderClick($event, lane.index ?? idx)"
         [title]="'Click to zoom onto ' + lane.title"
-        class="pointer-events-auto w-full text-left px-3 py-2 border-b transition-colors cursor-pointer flex items-center justify-between gap-2 group"
-        [ngClass]="
-          lane.isFocused
-            ? 'bg-indigo-600/10 border-indigo-300 hover:bg-indigo-600/15'
-            : 'bg-white/80 border-gray-200/80 hover:bg-white'
-        "
+        [class]="(lane.isFocused
+          ? 'bg-indigo-600/10 border-indigo-300 hover:bg-indigo-600/15'
+          : 'bg-white/80 border-gray-200/80 hover:bg-white')
+          + ' pointer-events-auto w-full text-left px-3 py-2 border-b transition-colors cursor-pointer flex items-center justify-between gap-2 group'"
       >
         <div class="min-w-0">
           <div
@@ -47,8 +43,7 @@
 
         @if (lane.badge) {
           <span
-            class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-1"
-            [ngClass]="getBadgeClass(lane)"
+            [class]="'text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-1 ' + getBadgeClass(lane)"
           >
             @if (lane.status === 'running') {
               <span
@@ -77,8 +72,7 @@
         </div>
         @if (lane.badge) {
           <span
-            class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
-            [ngClass]="getBadgeClass(lane)"
+            [class]="'text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getBadgeClass(lane)"
           >
             {{ lane.badge }}
           </span>

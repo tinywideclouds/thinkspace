@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
-/* Scan only the specific LLM UI and Feature libraries */
+/* Scan core and LLM UI/Feature libraries so no Tailwind utility class is stripped */
+@source "../../../../libs/core/ui";
+@source "../../../../libs/core/ui-graph";
 @source "../../../../libs/llm/feature";
 @source "../../../../libs/llm/ui";

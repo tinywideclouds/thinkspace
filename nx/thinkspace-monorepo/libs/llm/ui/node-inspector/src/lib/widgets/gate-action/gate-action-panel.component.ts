@@ -1,13 +1,12 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { CandidateReviewRequest } from '@org/llm-core-facade';
-import { PendingScaffoldRequest } from '@org/llm-state-chat';
 import {
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,
   ChatStrategyPromptComponent,
   ReviewDecisionEvent,
   ReviewFileInspectEvent,
+  ScaffoldRequestView,
   StrategySelectionEvent,
 } from '@org/llm-ui-chat';
 import {
@@ -18,8 +17,8 @@ import {
 @Component({
   selector: 'llm-gate-action-panel',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
     ChatScaffoldPromptComponent,
@@ -31,7 +30,7 @@ export class GateActionPanelComponent implements FileInspectablePanel {
   public readonly canChallenge = input<boolean>(false);
   public readonly hasVerificationFailure = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
-  public readonly pendingScaffold = input<PendingScaffoldRequest | null>(null);
+  public readonly pendingScaffold = input<ScaffoldRequestView | null>(null);
 
   public readonly strategySelected = output<StrategySelectionEvent>();
   public readonly reviewDecided = output<ReviewDecisionEvent>();

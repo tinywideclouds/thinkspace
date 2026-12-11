@@ -4,7 +4,7 @@
 
 <div class="flex flex-col gap-3 font-sans">
   @switch (it.kind) {
-    <!-- 1. PLANNED COMPETING BRANCH HEAD (Context Bundle + Instruction + File Toggles) -->
+    <!-- 1. PLANNED COMPETING BRANCH HEAD -->
     @case ('branch') {
       <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -31,7 +31,6 @@
         }
       </section>
 
-      <!-- Pre-Flight Worker Context Glass-Box -->
       @if (preview) {
         <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
           <div class="flex items-center justify-between gap-2">
@@ -52,8 +51,9 @@
               @for (file of injectedFiles(); track file.path) {
                 @let retained = isFileRetained(file.path);
                 <div
-                  class="px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 transition-opacity"
-                  [ngClass]="retained ? 'bg-gray-50 border-gray-200' : 'bg-gray-50/50 border-gray-200 opacity-45'">
+                  [class]="retained
+                    ? 'px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 transition-opacity bg-gray-50 border-gray-200'
+                    : 'px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 transition-opacity bg-gray-50/50 border-gray-200 opacity-45'">
                   <div class="flex items-center gap-2 min-w-0">
                     @if (editable()) {
                       <input
@@ -136,40 +136,40 @@
           <button
             type="button"
             (click)="setFanInPreset('ask_at_gate')"
-            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
-            [ngClass]="cfg.fanInPreset === 'ask_at_gate'
+            [class]="(cfg.fanInPreset === 'ask_at_gate'
               ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+              + ' px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors'">
             ⏸️ Pause & Ask at Gate (Default)
           </button>
 
           <button
             type="button"
             (click)="setFanInPreset('refine')"
-            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
-            [ngClass]="cfg.fanInPreset === 'refine'
+            [class]="(cfg.fanInPreset === 'refine'
               ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+              + ' px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors'">
             ✨ Auto-Refine (Synthesize Best Candidate)
           </button>
 
           <button
             type="button"
             (click)="setFanInPreset('review')"
-            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
-            [ngClass]="cfg.fanInPreset === 'review'
+            [class]="(cfg.fanInPreset === 'review'
               ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+              + ' px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors'">
             💬 Assisted Review (Architect Comparison)
           </button>
 
           <button
             type="button"
             (click)="setFanInPreset('manual')"
-            class="px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors"
-            [ngClass]="cfg.fanInPreset === 'manual'
+            [class]="(cfg.fanInPreset === 'manual'
               ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+              + ' px-3 py-2 rounded-md text-left text-xs border cursor-pointer transition-colors'">
             🔍 Manual Candidate Roster Review
           </button>
         </div>
@@ -208,28 +208,28 @@
             <button
               type="button"
               (click)="setChallengePreset('on_demand')"
-              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
-              [ngClass]="cfg.challengePreset === 'on_demand'
+              [class]="(cfg.challengePreset === 'on_demand'
                 ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                + ' px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors'">
               🔘 On-Demand at Gate
             </button>
             <button
               type="button"
               (click)="setChallengePreset('auto')"
-              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
-              [ngClass]="cfg.challengePreset === 'auto'
+              [class]="(cfg.challengePreset === 'auto'
                 ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
-                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                + ' px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors'">
               ⚡ Auto-Run Before Final Review
             </button>
             <button
               type="button"
               (click)="setChallengePreset('off')"
-              class="px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors"
-              [ngClass]="cfg.challengePreset === 'off'
+              [class]="(cfg.challengePreset === 'off'
                 ? 'bg-gray-800 border-gray-800 text-white font-bold'
-                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'">
+                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100')
+                + ' px-3 py-1.5 rounded-md text-left text-xs border cursor-pointer transition-colors'">
               ⏭️ Skip for This Flow
             </button>
           </div>

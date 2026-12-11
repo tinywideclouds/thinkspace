@@ -102,9 +102,9 @@ export function computeLayeredDagLayout<T = unknown>(
     layers.set(r, group);
   }
 
-  const getCrossSize = (item: DagNodeInput<T>) =>
+  const getCrossSize = (item: DagNodeInput<T>): number =>
     orientation === 'LR' ? (item.height ?? defaultH) : (item.width ?? defaultW);
-  const getRankSize = (item: DagNodeInput<T>) =>
+  const getRankSize = (item: DagNodeInput<T>): number =>
     orientation === 'LR' ? (item.width ?? defaultW) : (item.height ?? defaultH);
   const crossGap = orientation === 'LR' ? gapY : gapX;
   const rankGap = orientation === 'LR' ? gapX : gapY;
@@ -114,15 +114,23 @@ export function computeLayeredDagLayout<T = unknown>(
   for (let r = 0; r <= maxRank; r++) {
     const layerItems = layers.get(r) ?? [];
     const desired = layerItems.map((item, idx) => {
+      const itemSize = getCrossSize(item);
       const parents = parentsMap.get(item.id) ?? [];
-      const parentCoords = parents
-        .map((pid) => crossPosMap.get(pid))
+      const parentCenters = parents
+        .map((pid) => {
+          const pPos = crossPosMap.get(pid);
+          const pItem = byId.get(pid);
+          return pPos !== undefined && pItem !== undefined
+            ? pPos + getCrossSize(pItem) / 2
+            : undefined;
+        })
         .filter((v): v is number => v !== undefined);
 
-      const fallbackSpan = getCrossSize(item) + crossGap;
+      const fallbackSpan = itemSize + crossGap;
       const targetPos =
-        parentCoords.length > 0
-          ? parentCoords.reduce((sum, v) => sum + v, 0) / parentCoords.length
+        parentCenters.length > 0
+          ? parentCenters.reduce((sum, v) => sum + v, 0) / parentCenters.length -
+            itemSize / 2
           : idx * fallbackSpan;
 
       return {
@@ -134,8 +142,9 @@ export function computeLayeredDagLayout<T = unknown>(
     });
 
     desired.sort((a, b) => {
-      if (Math.abs(a.targetPos - b.targetPos) > 1)
+      if (Math.abs(a.targetPos - b.targetPos) > 1) {
         return a.targetPos - b.targetPos;
+      }
       if (a.lane !== b.lane) return a.lane.localeCompare(b.lane);
       return a.idx - b.idx;
     });
@@ -165,15 +174,22 @@ export function computeLayeredDagLayout<T = unknown>(
     const layerItems = layers.get(r) ?? [];
     if (layerItems.length === 1) {
       const sole = layerItems[0];
+      const soleSize = getCrossSize(sole);
       const children = childrenMap.get(sole.id) ?? [];
       if (children.length > 1) {
-        const childCoords = children
-          .map((cid) => crossPosMap.get(cid))
+        const childCenters = children
+          .map((cid) => {
+            const cPos = crossPosMap.get(cid);
+            const cItem = byId.get(cid);
+            return cPos !== undefined && cItem !== undefined
+              ? cPos + getCrossSize(cItem) / 2
+              : undefined;
+          })
           .filter((v): v is number => v !== undefined);
-        if (childCoords.length > 1) {
-          const minC = Math.min(...childCoords);
-          const maxC = Math.max(...childCoords);
-          crossPosMap.set(sole.id, (minC + maxC) / 2);
+        if (childCenters.length > 1) {
+          const minCenter = Math.min(...childCenters);
+          const maxCenter = Math.max(...childCenters);
+          crossPosMap.set(sole.id, (minCenter + maxCenter) / 2 - soleSize / 2);
         }
       }
     }

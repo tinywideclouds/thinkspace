@@ -1,6 +1,6 @@
 import { CUSTOM_ELEMENTS_SCHEMA, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ChatContainerComponent } from '@org/llm-feature-chat';
+import { ThinkspaceShellComponent } from '@org/llm-feature-thinkspace';
 import { ChatConnectionService } from '@org/llm-state-chat';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import { AppComponent } from './app';
@@ -28,7 +28,7 @@ describe('AppComponent', () => {
       ],
     })
       .overrideComponent(AppComponent, {
-        remove: { imports: [ChatContainerComponent] },
+        remove: { imports: [ThinkspaceShellComponent] },
         add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
@@ -37,11 +37,11 @@ describe('AppComponent', () => {
     component = fixture.componentInstance;
   });
 
-  it('should create the app', () => {
+  it('creates the app shell', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should connect to the websocket after next render', async () => {
+  it('connects to the websocket after next render', async () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(mockConnectionService.connect).toHaveBeenCalledWith('ws://localhost:8080/ws');

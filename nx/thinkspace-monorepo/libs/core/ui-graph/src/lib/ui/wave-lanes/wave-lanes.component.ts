@@ -1,8 +1,12 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 export type WaveLaneStatus =
-  'not_started' | 'running' | 'done' | 'has_issue' | 'cycle' | 'planned';
+  | 'not_started'
+  | 'running'
+  | 'done'
+  | 'has_issue'
+  | 'cycle'
+  | 'planned';
 
 export interface WaveLaneColumn {
   key: string;
@@ -20,7 +24,7 @@ export interface WaveLaneColumn {
 @Component({
   selector: 'ui-wave-lanes',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'absolute top-0 left-0 w-full h-full pointer-events-none z-0',
   },

@@ -1,6 +1,7 @@
 package thinkstate
 
 import (
+	"maps"
 	"strings"
 	"time"
 )
@@ -86,12 +87,14 @@ type ShortcutConfig struct {
 
 // PluginConfig configures external gRPC & Docker settings when driver: "plugin" or runtime: "container".
 type PluginConfig struct {
-	Image               string  `yaml:"image,omitempty" json:"image,omitempty"`
-	Endpoint            string  `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
-	WorkbenchEndpoint   string  `yaml:"workbench_endpoint,omitempty" json:"workbench_endpoint,omitempty"`
-	ChallengeFileSuffix string  `yaml:"challenge_file_suffix,omitempty" json:"challenge_file_suffix,omitempty"`
-	MemoryMB            int64   `yaml:"memory_mb,omitempty" json:"memory_mb,omitempty"`
-	CPUs                float64 `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	Image               string            `yaml:"image,omitempty" json:"image,omitempty"`
+	Endpoint            string            `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	WorkbenchEndpoint   string            `yaml:"workbench_endpoint,omitempty" json:"workbench_endpoint,omitempty"`
+	ChallengeFileSuffix string            `yaml:"challenge_file_suffix,omitempty" json:"challenge_file_suffix,omitempty"`
+	CacheMounts         map[string]string `yaml:"cache_mounts,omitempty" json:"cache_mounts,omitempty"`
+	Env                 map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	MemoryMB            int64             `yaml:"memory_mb,omitempty" json:"memory_mb,omitempty"`
+	CPUs                float64           `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 }
 
 // Config represents the root YAML configuration for a ThinkState.
@@ -372,6 +375,20 @@ func (c *Config) ApplyDefaults() {
 	c.Plugin.Endpoint = strings.TrimSpace(c.Plugin.Endpoint)
 	c.Plugin.WorkbenchEndpoint = strings.TrimSpace(c.Plugin.WorkbenchEndpoint)
 	c.Plugin.ChallengeFileSuffix = strings.TrimSpace(c.Plugin.ChallengeFileSuffix)
+	if len(c.Plugin.CacheMounts) > 0 {
+		cleanedMounts := make(map[string]string, len(c.Plugin.CacheMounts))
+		for k, v := range c.Plugin.CacheMounts {
+			vol := strings.TrimSpace(k)
+			target := strings.TrimSpace(v)
+			if vol != "" && target != "" {
+				cleanedMounts[vol] = target
+			}
+		}
+		c.Plugin.CacheMounts = cleanedMounts
+	}
+	if len(c.Plugin.Env) > 0 {
+		c.Plugin.Env = maps.Clone(c.Plugin.Env)
+	}
 
 	if strings.TrimSpace(c.Roles.Manager.Model) == "" && strings.TrimSpace(c.Roles.Manager.Intention) == "" {
 		c.Roles.Manager.Model = "default-manager-model"

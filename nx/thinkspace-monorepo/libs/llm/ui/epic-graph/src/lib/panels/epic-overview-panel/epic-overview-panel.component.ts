@@ -1,12 +1,11 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { EpicGraphPlan, FanInMode } from '@org/llm-core-facade';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 
 @Component({
   selector: 'llm-epic-overview-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './epic-overview-panel.component.html',
   host: {
     class: 'block w-full',

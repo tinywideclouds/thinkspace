@@ -1,9 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, of } from 'rxjs';
+import { Observable, of, timer } from 'rxjs';
 import {
   catchError,
-  debounceTime,
+  debounce,
   distinctUntilChanged,
   map,
   switchMap,
@@ -24,9 +24,18 @@ function normalizeWikiLanguage(language = DEFAULT_LANGUAGE): string {
   return SAFE_LANG_REGEX.test(trimmed) ? trimmed.toLowerCase() : DEFAULT_LANGUAGE;
 }
 
+/**
+ * Builds a canonical Wikipedia article URL while preserving MediaWiki subpage slashes (`/`)
+ * and namespace colons (`:`) instead of percent-encoding them.
+ */
 export function buildCanonicalWikipediaUrl(title: string, language = DEFAULT_LANGUAGE): string {
   const safeLang = normalizeWikiLanguage(language);
-  const slug = encodeURIComponent(title.trim().replace(/\s+/g, '_'));
+  const slug = title
+    .trim()
+    .replace(/\s+/g, '_')
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/%3A/gi, ':'))
+    .join('/');
   return `https://${safeLang}.wikipedia.org/wiki/${slug}`;
 }
 
@@ -107,7 +116,8 @@ export class WikipediaClientService {
   }
 
   /**
-   * Wraps a query Observable with debounce, deduplication, and in-flight cancellation (`switchMap`).
+   * Wraps a query Observable with debounce on non-empty queries, immediate reset on empty input,
+   * deduplication, and in-flight cancellation (`switchMap`).
    */
   public createAutocompleteStream(
     query$: Observable<string>,
@@ -116,7 +126,7 @@ export class WikipediaClientService {
   ): Observable<WikiSuggestion[]> {
     return query$.pipe(
       map((q) => (q || '').trim()),
-      debounceTime(debounceMs),
+      debounce((q) => (q ? timer(debounceMs) : of(0))),
       distinctUntilChanged(),
       switchMap((q) => (q ? this.searchTitles(q, options) : of([])))
     );

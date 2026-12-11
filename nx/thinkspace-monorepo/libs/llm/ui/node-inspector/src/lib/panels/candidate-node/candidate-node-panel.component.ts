@@ -1,5 +1,4 @@
-import { Component, computed, input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import {
   TraceStep,
   hasStructuredTrace,
@@ -11,7 +10,7 @@ import { DiagnosticNodePanel } from '../../node-inspector.models';
 @Component({
   selector: 'llm-candidate-node-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './candidate-node-panel.component.html',
 })
 export class CandidateNodePanelComponent

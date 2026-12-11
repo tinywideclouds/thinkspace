@@ -1,15 +1,14 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { FileContextMetaData } from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-desk',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './desk.component.html',
-  styleUrl: './desk.component.scss'
+  styleUrl: './desk.component.scss',
 })
 export class DeskComponent {
-  items = input<FileContextMetaData[]>([]);
-  fileSelected = output<string>();
+  public readonly items = input<FileContextMetaData[]>([]);
+  public readonly fileSelected = output<string>();
 }

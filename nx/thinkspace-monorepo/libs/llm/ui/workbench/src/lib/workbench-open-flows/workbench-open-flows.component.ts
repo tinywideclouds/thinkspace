@@ -1,5 +1,4 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { FileChangeRecord } from '@org/core-file-utils';
 import {
   WorkbenchBatchFileSelection,
@@ -12,7 +11,7 @@ type FilesByRefMap = ReadonlyMap<string, FileChangeRecord[]>;
 @Component({
   selector: 'llm-workbench-open-flows',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-open-flows.component.html',
   host: { class: 'flex-1 flex flex-col min-h-0 overflow-hidden' },
 })

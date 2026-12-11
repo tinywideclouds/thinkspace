@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   ElementRef,
   afterNextRender,
@@ -11,9 +12,9 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ChangeBlock } from '@org/core-file-utils';
 import {
+  ContextRecipeComparison,
   ContextStage,
   DelegationStrategy,
   FlowStagePlanConfig,
@@ -25,7 +26,6 @@ import {
   ChatConnectionService,
   ChatItem,
   CognitiveStore,
-  ContextRecipeComparison,
   FlowExecutionChatItem,
   FlowStore,
   GraphStore,
@@ -76,8 +76,8 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
 @Component({
   selector: 'llm-flow-graph-manager',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     FlowGraphComponent,
     FlowOverviewPanelComponent,
     GateActionPanelComponent,
@@ -125,6 +125,8 @@ export class FlowGraphManagerComponent {
   });
   private baselinePlanConfig = signal<FlowStagePlanConfig | null>(null);
   private didAutoDispatchPresetForTurn = false;
+  private fileInspectNonce = 0;
+  private recipeInspectNonce = 0;
 
   public openedFileRequest = signal<NodeInspectorFileRequest | null>(null);
   public isLoadingOpenedFile = signal<boolean>(false);
@@ -170,8 +172,13 @@ export class FlowGraphManagerComponent {
 
   public isOverviewActive = computed<boolean>(() => this.sidebarFocus() === 'overview');
 
+  /** Uses GraphStore's O(1) secondary flow index when present, falling back to scan in test mocks */
   public activeFlowItem = computed<FlowExecutionChatItem | null>(() => {
     const target = this.flowId();
+    if (!target) return null;
+    if (typeof this.graphStore.getFlowNode === 'function') {
+      return this.graphStore.getFlowNode(target);
+    }
     for (const item of this.graphStore.nodes().values()) {
       if (item.type === 'flow_execution' && item.flowId === target) {
         return item;
@@ -641,6 +648,7 @@ export class FlowGraphManagerComponent {
   }
 
   public onNodeSelected(node: ChatItem): void {
+    this.recipeInspectNonce++;
     this.selectedPlannedStageId.set(null);
     this.selectedNodeId.set(node.id);
     this.sidebarFocus.set('node');
@@ -792,6 +800,8 @@ export class FlowGraphManagerComponent {
   }
 
   public closeInspector(): void {
+    this.fileInspectNonce++;
+    this.recipeInspectNonce++;
     this.selectedNodeId.set(null);
     this.selectedPlannedStageId.set(null);
     this.sidebarFocus.set('overview');
@@ -803,6 +813,7 @@ export class FlowGraphManagerComponent {
   }
 
   public closeFileViewer(): void {
+    this.fileInspectNonce++;
     this.openedFileRequest.set(null);
     this.openedFileError.set(null);
   }
@@ -816,6 +827,7 @@ export class FlowGraphManagerComponent {
     mode: ContextInspectionMode = 'compare'
   ): Promise<void> {
     if (!recipeId) return;
+    const reqNonce = ++this.recipeInspectNonce;
     this.recipeError.set(null);
 
     if (typeof this.workbench.inspectContextRecipe !== 'function') {
@@ -832,15 +844,20 @@ export class FlowGraphManagerComponent {
     this.isLoadingRecipe.set(!cached);
     try {
       const result = await this.workbench.inspectContextRecipe(recipeId, { mode: fetchMode });
-      if (this.selectedNode()?.metadata?.['context_recipe_id']?.trim() === recipeId) {
+      if (
+        reqNonce === this.recipeInspectNonce &&
+        this.selectedNode()?.metadata?.['context_recipe_id']?.trim() === recipeId
+      ) {
         this.sidebarRecipeInspection.set(result);
       }
     } catch {
-      if (!this.sidebarRecipeInspection()) {
+      if (reqNonce === this.recipeInspectNonce && !this.sidebarRecipeInspection()) {
         this.recipeError.set(`Failed to load context recipe ${recipeId}`);
       }
     } finally {
-      this.isLoadingRecipe.set(false);
+      if (reqNonce === this.recipeInspectNonce) {
+        this.isLoadingRecipe.set(false);
+      }
     }
   }
 
@@ -854,6 +871,7 @@ export class FlowGraphManagerComponent {
 
   public async onInspectFile(req: NodeInspectorFileRequest): Promise<void> {
     if (!req.path || !req.ref) return;
+    const reqNonce = ++this.fileInspectNonce;
     this.expandedOverlayRecipeMode.set(null);
     this.openedFileRequest.set(req);
     this.openedFileError.set(null);
@@ -884,11 +902,11 @@ export class FlowGraphManagerComponent {
 
       await Promise.all(tasks);
     } catch {
-      if (this.openedFileRequest()?.path === req.path) {
+      if (reqNonce === this.fileInspectNonce && this.openedFileRequest()?.path === req.path) {
         this.openedFileError.set(`Failed to load ${req.path} at ${req.ref}`);
       }
     } finally {
-      if (this.openedFileRequest()?.path === req.path) {
+      if (reqNonce === this.fileInspectNonce && this.openedFileRequest()?.path === req.path) {
         this.isLoadingOpenedFile.set(false);
       }
     }

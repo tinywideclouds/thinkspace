@@ -1,5 +1,13 @@
-import { Component, input, output, computed, inject, effect, viewChild } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
 import {
   FlowStagePlanConfig,
   PlannedFlowStageNode,
@@ -40,7 +48,8 @@ import {
 @Component({
   selector: 'llm-flow-graph',
   standalone: true,
-  imports: [CommonModule, GraphCanvasComponent, DagEdgesComponent, GraphNodeDirective],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [GraphCanvasComponent, DagEdgesComponent, GraphNodeDirective],
   templateUrl: './flow-graph.component.html',
   styleUrl: './flow-graph.component.scss',
   host: {
@@ -92,8 +101,14 @@ export class FlowGraphComponent {
     });
   }
 
-  public onCanvasMouseDown(event: MouseEvent): void {
+  public onCanvasPointerDown(event: PointerEvent): void {
     if (event.button === 0) {
+      this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  public onCanvasMouseDown(event: MouseEvent): void {
+    if (event.button === 0 && !this.pointerDownPos) {
       this.pointerDownPos = { x: event.clientX, y: event.clientY };
     }
   }

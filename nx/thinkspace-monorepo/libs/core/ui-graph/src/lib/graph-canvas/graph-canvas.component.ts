@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   DestroyRef,
   computed,
@@ -6,7 +7,6 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
   RectBounds,
   computeFitBoundsTransform,
@@ -19,7 +19,7 @@ import {
 @Component({
   selector: 'ui-graph-canvas',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './graph-canvas.component.html',
   styleUrl: './graph-canvas.component.scss',
   host: {
@@ -37,28 +37,45 @@ export class GraphCanvasComponent {
   public isAnimating = signal<boolean>(false);
 
   private isDragging = false;
+  private activePointerId: number | null = null;
   private lastMouseX = 0;
   private lastMouseY = 0;
   private animTimer: ReturnType<typeof setTimeout> | null = null;
 
-  public MIN_ZOOM = 0.1;
-  public MAX_ZOOM = 3.0;
-  public ZOOM_SENSITIVITY = 0.002;
+  public readonly MIN_ZOOM = 0.1;
+  public readonly MAX_ZOOM = 3.0;
+  public readonly ZOOM_SENSITIVITY = 0.002;
 
-  public transformString = computed(() => {
-    return `translate(${this.panX()}px, ${this.panY()}px) scale(${this.zoom()})`;
-  });
+  public transformString = computed<string>(
+    () => `translate(${this.panX()}px, ${this.panY()}px) scale(${this.zoom()})`,
+  );
 
   constructor() {
     this.destroyRef.onDestroy(() => {
-      if (this.animTimer) {
+      if (this.animTimer !== null) {
         clearTimeout(this.animTimer);
+        this.animTimer = null;
       }
+      this.resetBodyCursor();
     });
   }
 
+  private setBodyCursor(cursor: string): void {
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.cursor = cursor;
+    }
+  }
+
+  private resetBodyCursor(): void {
+    if (this.isDragging) {
+      this.isDragging = false;
+      this.activePointerId = null;
+      this.setBodyCursor('');
+    }
+  }
+
   private startSmoothTransition(): void {
-    if (this.animTimer) {
+    if (this.animTimer !== null) {
       clearTimeout(this.animTimer);
     }
     this.isAnimating.set(true);
@@ -69,7 +86,7 @@ export class GraphCanvasComponent {
   }
 
   public cancelAnimation(): void {
-    if (this.animTimer) {
+    if (this.animTimer !== null) {
       clearTimeout(this.animTimer);
       this.animTimer = null;
     }
@@ -83,8 +100,8 @@ export class GraphCanvasComponent {
     this.cancelAnimation();
     this.userViewportMoved.emit();
 
-    const targetElement = event.currentTarget as HTMLElement;
-    const rect = targetElement.getBoundingClientRect();
+    const targetElement = event.currentTarget as HTMLElement | null;
+    const rect = targetElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
 
     const next = computeWheelZoomTransform({
       current: { zoom: this.zoom(), panX: this.panX(), panY: this.panY() },
@@ -101,35 +118,57 @@ export class GraphCanvasComponent {
     this.panY.set(next.panY);
   }
 
-  public onMouseDown(event: MouseEvent): void {
+  public onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
+    this.activePointerId = event.pointerId;
+    this.beginDrag(event.clientX, event.clientY);
+  }
+
+  public onMouseDown(event: MouseEvent): void {
+    if (event.button !== 0 || this.isDragging) return;
+    this.beginDrag(event.clientX, event.clientY);
+  }
+
+  private beginDrag(clientX: number, clientY: number): void {
     this.cancelAnimation();
     this.userViewportMoved.emit();
 
     this.isDragging = true;
-    this.lastMouseX = event.clientX;
-    this.lastMouseY = event.clientY;
+    this.lastMouseX = clientX;
+    this.lastMouseY = clientY;
+    this.setBodyCursor('grabbing');
+  }
 
-    document.body.style.cursor = 'grabbing';
+  public onPointerMove(event: PointerEvent): void {
+    if (!this.isDragging) return;
+    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) {
+      return;
+    }
+    this.applyDragMove(event.clientX, event.clientY);
   }
 
   public onMouseMove(event: MouseEvent): void {
-    if (!this.isDragging) return;
+    if (!this.isDragging || this.activePointerId !== null) return;
+    this.applyDragMove(event.clientX, event.clientY);
+  }
 
-    const deltaX = event.clientX - this.lastMouseX;
-    const deltaY = event.clientY - this.lastMouseY;
+  private applyDragMove(clientX: number, clientY: number): void {
+    const deltaX = clientX - this.lastMouseX;
+    const deltaY = clientY - this.lastMouseY;
 
     this.panX.update((x) => x + deltaX);
     this.panY.update((y) => y + deltaY);
 
-    this.lastMouseX = event.clientX;
-    this.lastMouseY = event.clientY;
+    this.lastMouseX = clientX;
+    this.lastMouseY = clientY;
+  }
+
+  public onPointerUp(): void {
+    this.resetBodyCursor();
   }
 
   public onMouseUp(): void {
-    if (!this.isDragging) return;
-    this.isDragging = false;
-    document.body.style.cursor = 'default';
+    this.resetBodyCursor();
   }
 
   public resetView(animate = false): void {
@@ -219,10 +258,6 @@ export class GraphCanvasComponent {
     }
   }
 
-  /**
-   * Smoothly zooms onto `target` at the exact center of the viewport while keeping
-   * `neighborPeekPx` of the bottom of any node above and the top of any node below visible.
-   */
   public zoomToNodeWithNeighbors(
     target: RectBounds,
     allNodeRects: ReadonlyArray<RectBounds>,

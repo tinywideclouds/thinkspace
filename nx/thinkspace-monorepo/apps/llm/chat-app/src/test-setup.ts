@@ -2,7 +2,7 @@ import '@angular/compiler';
 import '@analogjs/vitest-angular/setup-snapshots';
 import { setupTestBed } from '@analogjs/vitest-angular/setup-testbed';
 
-setupTestBed();
+setupTestBed({ zoneless: true });
 
 interface MockDurationLike {
   hours?: number;
@@ -34,7 +34,7 @@ function createPolyfillInstant(epochMs: number, isoOverride?: string): PolyfillI
   };
 }
 
-const DEFAULT_EPOCH_MS = 1_792_756_800_000; // 2026-10-23T12:00:00Z
+const DEFAULT_EPOCH_MS = 1_792_756_800_000;
 
 if (typeof (globalThis as Record<string, unknown>)['Temporal'] === 'undefined') {
   (globalThis as Record<string, unknown>)['Temporal'] = {

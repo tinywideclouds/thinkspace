@@ -1,5 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   ChallengeRetention,
   FileContextMetaData,
@@ -18,7 +17,7 @@ import {
 @Component({
   selector: 'llm-planned-node-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './planned-node-panel.component.html',
 })
 export class PlannedNodePanelComponent

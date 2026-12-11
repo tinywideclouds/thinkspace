@@ -1,8 +1,12 @@
 <div
   class="graph-viewport w-full h-full relative overflow-hidden bg-gray-50 cursor-grab active:cursor-grabbing"
   (wheel)="onWheel($event)"
+  (pointerdown)="onPointerDown($event)"
   (mousedown)="onMouseDown($event)"
+  (window:pointermove)="onPointerMove($event)"
   (window:mousemove)="onMouseMove($event)"
+  (window:pointerup)="onPointerUp()"
+  (window:pointercancel)="onPointerUp()"
   (window:mouseup)="onMouseUp()"
 >
   <div
@@ -12,16 +16,18 @@
     [class.ease-out]="isAnimating()"
     [style.transform]="transformString()"
   >
-    <!-- Render projected nodes and edges here -->
     <ng-content></ng-content>
   </div>
 
-  <!-- Optional overlay controls for manual zooming/resetting -->
+  <!-- Overlay controls stop pointer/mouse propagation so clicking Reset never starts a drag -->
   <div
+    (pointerdown)="$event.stopPropagation()"
+    (mousedown)="$event.stopPropagation()"
     class="absolute bottom-4 right-4 flex flex-col gap-2 z-50 bg-white rounded-lg shadow-sm border border-gray-200 p-1"
   >
     <button
       type="button"
+      aria-label="Reset view"
       (click)="resetView()"
       class="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors cursor-pointer"
       title="Reset View"
@@ -31,6 +37,7 @@
         class="h-4 w-4"
         viewBox="0 0 20 20"
         fill="currentColor"
+        aria-hidden="true"
       >
         <path
           fill-rule="evenodd"

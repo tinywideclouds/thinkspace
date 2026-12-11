@@ -1,11 +1,10 @@
-import { Component, input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { DagEdge } from '../../math/dag-layout';
 
 @Component({
   selector: 'ui-dag-edges',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class:
       'absolute top-0 left-0 w-full h-full overflow-visible pointer-events-none z-0',

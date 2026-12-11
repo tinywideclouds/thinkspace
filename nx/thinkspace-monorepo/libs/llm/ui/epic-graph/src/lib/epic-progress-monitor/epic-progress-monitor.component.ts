@@ -1,17 +1,23 @@
-import { Component, computed, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import {
   EpicGraphPlan,
   PhaseGateAction,
   PhaseGateState,
 } from '@org/llm-core-facade';
-import { FlowAgentState } from '@org/llm-state-chat';
 import {
   ChatPhaseGatePromptComponent,
   PhaseGateDecisionEvent,
 } from '@org/llm-ui-chat';
 import { WaveLaneColumn } from '@org/core-ui-graph';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
+import { EpicLiveAgentView } from '../epic-graph.models';
 
 export interface ActivePackageActivity {
   id: string;
@@ -23,7 +29,8 @@ export interface ActivePackageActivity {
 @Component({
   selector: 'llm-epic-progress-monitor',
   standalone: true,
-  imports: [CommonModule, ChatPhaseGatePromptComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ChatPhaseGatePromptComponent],
   templateUrl: './epic-progress-monitor.component.html',
   host: {
     class: 'block w-full',
@@ -32,7 +39,7 @@ export interface ActivePackageActivity {
 export class EpicProgressMonitorComponent implements CollapsibleScopePanel {
   public readonly plan = input.required<EpicGraphPlan>();
   public readonly lanes = input<WaveLaneColumn[]>([]);
-  public readonly liveAgentMap = input<ReadonlyMap<string, FlowAgentState>>(new Map());
+  public readonly liveAgentMap = input<ReadonlyMap<string, EpicLiveAgentView>>(new Map());
   public readonly pendingPhaseGate = input<PhaseGateState | null>(null);
   public readonly docked = input<boolean>(true);
   public readonly collapsed = input<boolean>(false);

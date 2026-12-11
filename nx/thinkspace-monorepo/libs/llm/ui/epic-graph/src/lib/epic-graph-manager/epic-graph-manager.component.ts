@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   DestroyRef,
   ElementRef,
@@ -12,7 +13,6 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ChangeBlock } from '@org/core-file-utils';
 import {
   EpicFinalAction,
@@ -21,14 +21,11 @@ import {
   FanInMode,
   PhaseGateState,
   WorkPackage,
+  WorkbenchFilePreview,
 } from '@org/llm-core-facade';
 import {
   CandidateDiffLookup,
   ChatConnectionService,
-  FlowAgentState,
-  FlowState,
-  InspectedFileChange,
-  WorkbenchFilePreview,
   WorkbenchService,
   normalizeCandidateId,
 } from '@org/llm-state-chat';
@@ -36,7 +33,12 @@ import { FileViewerComponent } from '@org/core-ui';
 import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
 import { WaveLaneColumn, resolveParentBaselineRef } from '@org/core-ui-graph';
 import { NodeInspectorFileRequest } from '@org/llm-ui-node-inspector';
-import { EpicWaveLayoutResult } from '../epic-graph.models';
+import {
+  EpicFileChangeView,
+  EpicLiveAgentView,
+  EpicLiveFlowView,
+  EpicWaveLayoutResult,
+} from '../epic-graph.models';
 import {
   cloneEpicPlan,
   getWaveFanInMode,
@@ -63,8 +65,8 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
 @Component({
   selector: 'llm-epic-graph-manager',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     EpicOverviewPanelComponent,
     EpicPhasePanelComponent,
     EpicGraphComponent,
@@ -86,8 +88,8 @@ export class EpicGraphManagerComponent {
   public reviewPrompt = input<string>('');
   public editable = input<boolean>(false);
   public flowId = input<string | null>(null);
-  public fileChanges = input<InspectedFileChange[]>([]);
-  public liveFlow = input<FlowState | undefined>(undefined);
+  public fileChanges = input<EpicFileChangeView[]>([]);
+  public liveFlow = input<EpicLiveFlowView | undefined>(undefined);
   public pendingPhaseGate = input<PhaseGateState | null>(null);
   public pendingFinalResolution = input<EpicFinalResolutionPrompt | null>(null);
 
@@ -97,6 +99,7 @@ export class EpicGraphManagerComponent {
   public finalResolutionDecided = output<EpicFinalAction>();
   public openExecutionTrace = output<string>();
   public openSubGraph = output<string>();
+  public subGraphLoadRequested = output<string>();
 
   public viewportContainer = viewChild<HtmlContainerRef>('viewportContainer');
   public epicGraphView = viewChild<EpicGraphComponent>('epicGraphView');
@@ -138,6 +141,7 @@ export class EpicGraphManagerComponent {
   private wasEditableOnLastSync: boolean | null = null;
   private lastAutoFollowedWave: number | null = null;
   private initialZoomTimer: ReturnType<typeof setTimeout> | null = null;
+  private fileInspectNonce = 0;
 
   constructor() {
     this.destroyRef.onDestroy(() => {
@@ -151,6 +155,7 @@ export class EpicGraphManagerComponent {
       const isEditable = this.editable();
       if (id && !isEditable) {
         untracked(() => {
+          this.subGraphLoadRequested.emit(id);
           this.connection?.loadSubGraph(id);
         });
       }
@@ -264,8 +269,8 @@ export class EpicGraphManagerComponent {
     return pkgs.length > 0 && pkgs.every((pkg) => pkg.requireGate);
   });
 
-  public liveAgentMap = computed<ReadonlyMap<string, FlowAgentState>>(() => {
-    return this.liveFlow()?.agents ?? new Map<string, FlowAgentState>();
+  public liveAgentMap = computed<ReadonlyMap<string, EpicLiveAgentView>>(() => {
+    return this.liveFlow()?.agents ?? new Map<string, EpicLiveAgentView>();
   });
 
   public isModified = computed<boolean>(() => {
@@ -296,12 +301,16 @@ export class EpicGraphManagerComponent {
     return idx < total - 1;
   });
 
-  public selectedPackageChanges = computed<InspectedFileChange[]>(() => {
+  public selectedPackageChanges = computed<EpicFileChangeView[]>(() => {
     const pkg = this.selectedPackage();
     if (!pkg) return [];
     const normCand = pkg.candidateId ? normalizeCandidateId(pkg.candidateId) : '';
     return this.fileChanges().filter((change) => {
-      if (normCand && change.candidateId && normalizeCandidateId(change.candidateId) === normCand) {
+      if (
+        normCand &&
+        change.candidateId &&
+        normalizeCandidateId(change.candidateId) === normCand
+      ) {
         return true;
       }
       if (change.agentId && change.agentId === pkg.id) {
@@ -673,12 +682,14 @@ export class EpicGraphManagerComponent {
   }
 
   public closeFileViewer(): void {
+    this.fileInspectNonce++;
     this.openedFileRequest.set(null);
     this.openedFileError.set(null);
   }
 
   public async onInspectFile(req: NodeInspectorFileRequest): Promise<void> {
     if (!req.path || !req.ref) return;
+    const reqNonce = ++this.fileInspectNonce;
     this.openedFileRequest.set(req);
     this.openedFileError.set(null);
     this.isLoadingOpenedFile.set(true);
@@ -708,11 +719,11 @@ export class EpicGraphManagerComponent {
 
       await Promise.all(tasks);
     } catch {
-      if (this.openedFileRequest()?.path === req.path) {
+      if (reqNonce === this.fileInspectNonce && this.openedFileRequest()?.path === req.path) {
         this.openedFileError.set(`Failed to load ${req.path} at ${req.ref}`);
       }
     } finally {
-      if (this.openedFileRequest()?.path === req.path) {
+      if (reqNonce === this.fileInspectNonce && this.openedFileRequest()?.path === req.path) {
         this.isLoadingOpenedFile.set(false);
       }
     }

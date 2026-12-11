@@ -9,15 +9,14 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2 mb-1 flex-wrap">
           <span
-            class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded"
-            [ngClass]="planned
-              ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
-              : 'bg-blue-100 text-blue-800'">
+            [class]="planned
+              ? 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200'
+              : 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-100 text-blue-800'">
             {{ nodeTypeLabel() }}
           </span>
           @if (selected) {
             <span class="text-[11px] font-mono text-gray-400 truncate" [title]="selected.id">
-              {{ selected.id | slice:0:8 }}
+              {{ selected.id.slice(0, 8) }}
             </span>
           }
         </div>
@@ -31,10 +30,9 @@
           <button
             type="button"
             (click)="toggleInlineContext()"
-            class="px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors"
-            [ngClass]="isContextAccordionOpen()
-              ? 'bg-indigo-600 text-white border-indigo-600'
-              : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'"
+            [class]="isContextAccordionOpen()
+              ? 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-600 text-white border-indigo-600'
+              : 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'"
             title="Inspect assembled context recipe inline (Sent vs Now)">
             🧠 {{ isContextAccordionOpen() ? 'Hide Context' : 'Context' }}
           </button>
@@ -69,7 +67,6 @@
 
       <!-- Mode B: Materialized Graph Node -->
       @if (selected) {
-        <!-- Inline Docked Context Recipe Glass-Box (with Pop-Out ⤢ Expand) -->
         @if (isContextAccordionOpen() && recipeId()) {
           <llm-context-inspector
             [compact]="true"
@@ -79,12 +76,13 @@
             [preferredMode]="contextAccordionMode()"
             [isLoadingInspection]="isLoadingRecipe()"
             [inspectionError]="recipeError()"
-            (modeChange)="contextAccordionMode.set($event)"
-            (expandToOverlay)="onExpandRecipeOverlay($event)">
+            (modeChange)="onContextModeChange($event)"
+            (expandToOverlay)="onExpandRecipeOverlay($event)"
+            (closed)="isContextAccordionOpen.set(false)">
           </llm-context-inspector>
         }
 
-        <!-- Live Interactive Gate Widget (Strategy / Candidate Roster / Scaffold) -->
+        <!-- Live Interactive Gate Widget -->
         <llm-gate-action-panel
           [pendingStrategy]="pendingStrategy()"
           [canChallenge]="pendingStrategyCanChallenge()"
@@ -97,7 +95,7 @@
           (requestFileInspect)="requestFileInspect.emit($event)">
         </llm-gate-action-panel>
 
-        <!-- Durable Candidate Branches & Resolution Summary for Gate System Nodes -->
+        <!-- Durable Candidate Branches & Resolution Summary -->
         @if (gateCandidateSummaries().length > 0) {
           <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
@@ -117,8 +115,7 @@
                       </span>
                     </div>
                     <span
-                      class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
-                      [ngClass]="getGateResolutionBadgeClass(cand)">
+                      [class]="'text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getGateResolutionBadgeClass(cand)">
                       {{ formatGateResolutionLabel(cand) }}
                     </span>
                   </div>
@@ -162,19 +159,19 @@
                 <button
                   type="button"
                   (click)="openFile(change)"
-                  class="w-full text-left px-3 py-2 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-2 group"
-                  [ngClass]="isSelectedFile
+                  [class]="(isSelectedFile
                     ? 'bg-blue-50/80 border-blue-400 ring-1 ring-blue-300 shadow-xs'
-                    : 'bg-gray-50/70 border-gray-200 hover:bg-white hover:border-blue-300'">
+                    : 'bg-gray-50/70 border-gray-200 hover:bg-white hover:border-blue-300')
+                    + ' w-full text-left px-3 py-2 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-2 group'">
                   <div class="flex items-center gap-2 min-w-0">
                     <span
-                      class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0"
-                      [ngClass]="getFileStatusBadgeClass(change.status)">
+                      [class]="'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getFileStatusBadgeClass(change.status)">
                       {{ change.status }}
                     </span>
                     <span
-                      class="font-mono text-xs font-semibold truncate"
-                      [ngClass]="isSelectedFile ? 'text-blue-800' : 'text-gray-800 group-hover:text-blue-700'"
+                      [class]="isSelectedFile
+                        ? 'font-mono text-xs font-semibold truncate text-blue-800'
+                        : 'font-mono text-xs font-semibold truncate text-gray-800 group-hover:text-blue-700'"
                       [title]="change.path">
                       {{ change.path }}
                     </span>
@@ -190,7 +187,7 @@
           </section>
         }
 
-        <!-- Specialized Node Type Panels (Every panel implements InspectorNodePanel<T>) -->
+        <!-- Specialized Node Type Panels -->
         @switch (selected.type) {
           @case ('prompt') {
             <llm-prompt-node-panel [item]="asMessage(selected)"></llm-prompt-node-panel>
@@ -223,7 +220,7 @@
         }
 
         <!-- Shared Topology Footer (Tags, Metadata, Edges) -->
-        @if ((selected.tags && selected.tags.length > 0) || metadataEntries().length > 0 || (selected.edges && (selected.edges | keyvalue).length > 0)) {
+        @if ((selected.tags && selected.tags.length > 0) || metadataEntries().length > 0 || edgeEntries().length > 0) {
           <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
             <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
               Topology & Metadata
@@ -256,12 +253,12 @@
               </div>
             }
 
-            @if (selected.edges && (selected.edges | keyvalue).length > 0) {
+            @if (edgeEntries().length > 0) {
               <div>
                 <div class="text-[11px] font-bold uppercase text-gray-500 mb-1">Edges</div>
                 <div class="flex flex-col gap-1 font-mono text-[11px] text-gray-600">
-                  @for (edge of selected.edges | keyvalue; track edge.key) {
-                    <div>{{ edge.key }} → {{ edge.value | slice:0:8 }}</div>
+                  @for (edge of edgeEntries(); track edge.key) {
+                    <div>{{ edge.key }} → {{ edge.shortTarget }}</div>
                   }
                 </div>
               </div>

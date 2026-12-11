@@ -3,8 +3,8 @@ package plugin
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +54,14 @@ func (s *WorkbenchServer) Register(registrar grpc.ServiceRegistrar) {
 
 func sandboxKey(spaceID, sandboxID string) string {
 	return strings.TrimSpace(spaceID) + ":" + strings.TrimSpace(sandboxID)
+}
+
+func validateMountName(name string) (string, error) {
+	clean := strings.TrimSpace(name)
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, ".") || strings.ContainsAny(clean, `/\`) {
+		return "", status.Errorf(codes.InvalidArgument, "invalid repository mount name %q", name)
+	}
+	return clean, nil
 }
 
 func mapFSErrorToStatus(err error) error {
@@ -252,6 +260,12 @@ func (s *WorkbenchServer) ExecuteCommand(ctx context.Context, req *pb.ExecuteCom
 	relDir := strings.TrimSpace(req.GetRelDir())
 	if relDir == "" {
 		relDir = "."
+	} else if relDir != "." {
+		cleanDir, sanErr := workbench.SanitizeRelativePath(relDir)
+		if sanErr != nil {
+			return nil, status.Error(codes.InvalidArgument, sanErr.Error())
+		}
+		relDir = cleanDir
 	}
 
 	var output string
@@ -477,9 +491,15 @@ func (s *WorkbenchServer) MountRepo(ctx context.Context, req *pb.MountRepoReques
 		return nil, err
 	}
 	mount := facade.MapRepoMountFromProto(req.GetMount())
-	if b.Cloner != nil && b.RootDir != "" && mount.RepoURL != "" && mount.Name != "" {
-		dest := fmt.Sprintf("%s/%s", strings.TrimRight(b.RootDir, "/"), mount.Name)
-		if _, statErr := os.Stat(dest + "/.git"); errors.Is(statErr, os.ErrNotExist) {
+	cleanName, nameErr := validateMountName(mount.Name)
+	if nameErr != nil {
+		return nil, nameErr
+	}
+	mount.Name = cleanName
+
+	if b.Cloner != nil && b.RootDir != "" && mount.RepoURL != "" {
+		dest := filepath.Join(b.RootDir, cleanName)
+		if _, statErr := os.Stat(filepath.Join(dest, ".git")); errors.Is(statErr, os.ErrNotExist) {
 			if cloneErr := b.Cloner(ctx, mount.RepoURL, mount.DefaultBranch, dest); cloneErr != nil {
 				return nil, status.Error(codes.Internal, cloneErr.Error())
 			}

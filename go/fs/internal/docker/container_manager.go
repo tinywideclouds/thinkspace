@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +22,11 @@ import (
 const (
 	DefaultWorkbenchImage = "thinkspace/workbench-server:latest"
 	DefaultGolangImage    = "thinkspace/golang-plugin:latest"
+	DefaultAngularImage   = "thinkspace/angular-plugin:latest"
 
 	DefaultWorkspaceVolume = "thinkspace-workspace"
 	DefaultGoModCacheVol   = "thinkspace-cache-gomod"
+	DefaultNpmCacheVol     = "thinkspace-cache-npm"
 	ContainerWorkspacePath = "/workspace"
 
 	workbenchContainerPort = "50051/tcp"
@@ -34,7 +37,7 @@ const (
 type ReadinessProber func(ctx context.Context, hostPort string) error
 
 func defaultTCPReadinessProbe(ctx context.Context, addr string) error {
-	deadlineCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	deadlineCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	var d net.Dialer
@@ -83,8 +86,13 @@ type ContainerManager struct {
 	prober          ReadinessProber
 	stopOnClose     bool
 
-	mu      sync.Mutex
-	running map[string]runningContainer
+	logCtx    context.Context
+	logCancel context.CancelFunc
+
+	mu           sync.Mutex
+	running      map[string]runningContainer
+	serviceLocks map[string]*sync.Mutex
+	tailedLogs   map[string]bool
 }
 
 func NewContainerManager(
@@ -98,6 +106,7 @@ func NewContainerManager(
 	if images == nil && client != nil {
 		images = NewImageManager(client, nil)
 	}
+	logCtx, logCancel := context.WithCancel(context.Background())
 	return &ContainerManager{
 		logger:          logger,
 		client:          client,
@@ -106,7 +115,11 @@ func NewContainerManager(
 		workbenchImage:  DefaultWorkbenchImage,
 		prober:          defaultTCPReadinessProbe,
 		stopOnClose:     false,
+		logCtx:          logCtx,
+		logCancel:       logCancel,
 		running:         make(map[string]runningContainer),
+		serviceLocks:    make(map[string]*sync.Mutex),
+		tailedLogs:      make(map[string]bool),
 	}
 }
 
@@ -139,6 +152,33 @@ func (m *ContainerManager) Images() *ImageManager {
 		return nil
 	}
 	return m.images
+}
+
+func (m *ContainerManager) serviceMutex(serviceName string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lk, ok := m.serviceLocks[serviceName]
+	if !ok {
+		lk = &sync.Mutex{}
+		m.serviceLocks[serviceName] = lk
+	}
+	return lk
+}
+
+func (m *ContainerManager) attachContainerLogsOnce(containerID string, serviceName string) {
+	if strings.TrimSpace(containerID) == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.tailedLogs[containerID] {
+		m.mu.Unlock()
+		return
+	}
+	m.tailedLogs[containerID] = true
+	logCtx := m.logCtx
+	m.mu.Unlock()
+
+	StreamContainerLogs(logCtx, m.client, m.logger, containerID, serviceName)
 }
 
 func (m *ContainerManager) ensureVolume(ctx context.Context, volumeName string) error {
@@ -183,6 +223,42 @@ func DefaultImageForThinkState(cfg thinkstate.Config) string {
 	return fmt.Sprintf("thinkspace/%s-plugin:latest", name)
 }
 
+func defaultCacheMountsForThinkState(tsName string, cfg thinkstate.Config) map[string]string {
+	mounts := make(map[string]string)
+	switch {
+	case tsName == "golang" || strings.EqualFold(cfg.Driver, "golang"):
+		mounts[DefaultGoModCacheVol] = "/go/pkg/mod"
+	case tsName == "angular" || tsName == "typescript" || tsName == "node":
+		mounts[DefaultNpmCacheVol] = "/home/thinkspace/.npm"
+	}
+	for vol, target := range cfg.Plugin.CacheMounts {
+		trimmedVol := strings.TrimSpace(vol)
+		trimmedTarget := strings.TrimSpace(target)
+		if trimmedVol != "" && trimmedTarget != "" {
+			mounts[trimmedVol] = trimmedTarget
+		}
+	}
+	return mounts
+}
+
+func compilePluginEnv(envMap map[string]string) []string {
+	if len(envMap) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(envMap))
+	for k := range envMap {
+		if strings.TrimSpace(k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, fmt.Sprintf("%s=%s", strings.TrimSpace(k), envMap[k]))
+	}
+	return out
+}
+
 // EnsurePlugin discovers an already-running container for a runtime: "container" ThinkState
 // (or starts/builds one if none is running) and returns its loopback gRPC address ("127.0.0.1:<port>").
 func (m *ContainerManager) EnsurePlugin(
@@ -200,11 +276,6 @@ func (m *ContainerManager) EnsurePlugin(
 		return "", fmt.Errorf("thinkstate config name is empty")
 	}
 
-	cacheMounts := make(map[string]string)
-	if tsName == "golang" || strings.EqualFold(cfg.Driver, "golang") {
-		cacheMounts[DefaultGoModCacheVol] = "/go/pkg/mod"
-	}
-
 	memMB := cfg.Plugin.MemoryMB
 	if memMB <= 0 {
 		memMB = 2048
@@ -218,10 +289,11 @@ func (m *ContainerManager) EnsurePlugin(
 		Name:          "thinkspace-plugin-" + tsName,
 		Image:         DefaultImageForThinkState(cfg),
 		ContainerPort: pluginContainerPort,
-		CacheMounts:   cacheMounts,
+		Env:           compilePluginEnv(cfg.Plugin.Env),
+		CacheMounts:   defaultCacheMountsForThinkState(tsName, cfg),
 		MemoryMB:      memMB,
 		CPUs:          cpus,
-		PidsLimit:     256,
+		PidsLimit:     512,
 	}, policy, emitter)
 }
 
@@ -250,7 +322,7 @@ func (m *ContainerManager) discoverOrRestartExisting(
 		if portErr == nil {
 			ep := net.JoinHostPort("127.0.0.1", hostPort)
 			if m.prober == nil || m.prober(ctx, ep) == nil {
-				StreamContainerLogs(ctx, m.client, m.logger, insp.ID, spec.Name)
+				m.attachContainerLogsOnce(insp.ID, spec.Name)
 				m.mu.Lock()
 				m.running[spec.Name] = runningContainer{
 					id:       insp.ID,
@@ -272,7 +344,7 @@ func (m *ContainerManager) discoverOrRestartExisting(
 				if hostPort, portErr := extractBoundHostPort(startedInsp, spec.ContainerPort); portErr == nil {
 					ep := net.JoinHostPort("127.0.0.1", hostPort)
 					if m.prober == nil || m.prober(ctx, ep) == nil {
-						StreamContainerLogs(ctx, m.client, m.logger, insp.ID, spec.Name)
+						m.attachContainerLogsOnce(insp.ID, spec.Name)
 						m.mu.Lock()
 						m.running[spec.Name] = runningContainer{
 							id:       insp.ID,
@@ -302,17 +374,27 @@ func (m *ContainerManager) ensureServiceContainer(
 		return "", fmt.Errorf("docker container manager is not initialized")
 	}
 
+	// Serialize spin-up per service name so concurrent parallel workers never race on ContainerRemove/ContainerCreate.
+	svcLk := m.serviceMutex(spec.Name)
+	svcLk.Lock()
+	defer svcLk.Unlock()
+
 	// Fast path: check in-memory cache first and verify container is still alive.
 	m.mu.Lock()
 	if existing, ok := m.running[spec.Name]; ok {
-		if insp, err := m.client.ContainerInspect(ctx, existing.id); err == nil && insp.State != nil && insp.State.Running {
-			ep := existing.endpoint
-			m.mu.Unlock()
+		existingID := existing.id
+		ep := existing.endpoint
+		m.mu.Unlock()
+		if insp, err := m.client.ContainerInspect(ctx, existingID); err == nil && insp.State != nil && insp.State.Running {
 			return ep, nil
 		}
+		m.mu.Lock()
 		delete(m.running, spec.Name)
+		delete(m.tailedLogs, existingID)
+		m.mu.Unlock()
+	} else {
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 
 	reporter := NewProgressReporter(emitter, 250*time.Millisecond)
 
@@ -337,7 +419,13 @@ func (m *ContainerManager) ensureServiceContainer(
 			Target: ContainerWorkspacePath,
 		},
 	}
-	for volName, targetPath := range spec.CacheMounts {
+	volNames := make([]string, 0, len(spec.CacheMounts))
+	for volName := range spec.CacheMounts {
+		volNames = append(volNames, volName)
+	}
+	sort.Strings(volNames)
+	for _, volName := range volNames {
+		targetPath := spec.CacheMounts[volName]
 		if err := m.ensureVolume(ctx, volName); err != nil {
 			return "", fmt.Errorf("ensuring cache volume %q: %w", volName, err)
 		}
@@ -353,7 +441,7 @@ func (m *ContainerManager) ensureServiceContainer(
 
 	pidsLimit := spec.PidsLimit
 	if pidsLimit <= 0 {
-		pidsLimit = 256
+		pidsLimit = 512
 	}
 
 	containerCfg := &container.Config{
@@ -410,7 +498,7 @@ func (m *ContainerManager) ensureServiceContainer(
 	}
 	endpoint := net.JoinHostPort("127.0.0.1", hostPort)
 
-	StreamContainerLogs(ctx, m.client, m.logger, created.ID, spec.Name)
+	m.attachContainerLogsOnce(created.ID, spec.Name)
 
 	if m.prober != nil {
 		if probeErr := m.prober(ctx, endpoint); probeErr != nil {
@@ -447,12 +535,16 @@ func (m *ContainerManager) StopAll(ctx context.Context) error {
 	if m == nil || m.client == nil {
 		return nil
 	}
+	if m.logCancel != nil {
+		m.logCancel()
+	}
 	m.mu.Lock()
 	snapshot := make([]runningContainer, 0, len(m.running))
 	for _, rc := range m.running {
 		snapshot = append(snapshot, rc)
 	}
 	m.running = make(map[string]runningContainer)
+	m.tailedLogs = make(map[string]bool)
 	m.mu.Unlock()
 
 	timeoutSec := 5
@@ -467,7 +559,7 @@ func (m *ContainerManager) StopAll(ctx context.Context) error {
 }
 
 // Close stops containers on shutdown only when SetStopOnClose(true) is configured;
-// otherwise it leaves warm plugin containers running for instant adoption on next boot.
+// otherwise it detaches host log tailers and leaves warm plugin containers running for instant adoption on next boot.
 func (m *ContainerManager) Close(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -476,6 +568,9 @@ func (m *ContainerManager) Close(ctx context.Context) error {
 	shouldStop := m.stopOnClose
 	m.mu.Unlock()
 	if !shouldStop {
+		if m.logCancel != nil {
+			m.logCancel()
+		}
 		return nil
 	}
 	return m.StopAll(ctx)

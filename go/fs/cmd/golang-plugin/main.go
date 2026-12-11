@@ -120,7 +120,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(plugin.DefaultServerOptions()...)
 	tsServer := plugin.NewThinkStateServer(
 		func(cfg thinkstate.Config) thinkstate.ThinkState {
 			return golang.New(cfg)

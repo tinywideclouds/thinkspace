@@ -3,10 +3,10 @@
     @let isExpanded = expandedRef() === entry.ref;
     @let batchFiles = getBatchFiles(entry.ref);
     <div
-      class="shrink-0 rounded-lg border transition-all overflow-hidden"
-      [ngClass]="entry.hasActiveReviewGate
+      [class]="(entry.hasActiveReviewGate
         ? 'bg-amber-50/50 border-amber-300'
-        : 'bg-red-50/40 border-red-200'">
+        : 'bg-red-50/40 border-red-200')
+        + ' shrink-0 rounded-lg border transition-all overflow-hidden'">
       <button
         type="button"
         (click)="batchToggled.emit(entry.ref)"
@@ -20,10 +20,10 @@
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-1.5 mb-0.5">
             <span
-              class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
-              [ngClass]="entry.hasActiveReviewGate
+              [class]="(entry.hasActiveReviewGate
                 ? 'bg-amber-100 text-amber-900 border-amber-300'
-                : 'bg-red-100 text-red-800 border-red-300'">
+                : 'bg-red-100 text-red-800 border-red-300')
+                + ' text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border'">
               {{ entry.hasActiveReviewGate ? 'Awaiting Review' : 'Orphaned' }}
             </span>
             <span class="text-[10px] font-mono text-gray-400 truncate">

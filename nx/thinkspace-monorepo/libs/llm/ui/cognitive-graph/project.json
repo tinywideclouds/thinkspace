@@ -2,9 +2,9 @@
   "name": "llm-ui-cognitive-graph",
   "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "libs/llm/ui/cognitive-graph/src",
-  "prefix": "lib",
+  "prefix": "llm",
   "projectType": "library",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:ui"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

@@ -1,39 +1,64 @@
-import { Component, input, output, computed, signal, effect } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
-  parseVerificationTrace,
-  TraceStep,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+} from '@angular/core';
+import {
   AgentRecord,
+  EpicGraphPlan,
   FileChangeSummary,
+  FlowExecutionGraphEvent,
+  TraceStep,
+  parseVerificationTrace,
 } from '@org/llm-core-facade';
-import { FlowExecutionChatItem } from '@org/llm-state-chat';
+
+export interface FlowInspectorItemView {
+  id: string;
+  type: 'flow_execution';
+  timestamp: Temporal.Instant;
+  tombstoned: boolean;
+  tags?: string[];
+  metadata?: Record<string, string>;
+  edges?: Record<string, string>;
+  content: string;
+  flowId: string;
+  taskId: string;
+  task: string;
+  status: FlowExecutionGraphEvent['status'];
+  error: string;
+  agents: AgentRecord[];
+  epicPlan?: EpicGraphPlan;
+}
 
 @Component({
   selector: 'llm-flow-inspector',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './flow-inspector.component.html',
+  host: {
+    '(document:keydown.escape)': 'onEscape($event)',
+  },
 })
 export class FlowInspectorComponent {
-  public flowItem = input.required<FlowExecutionChatItem>();
+  public flowItem = input.required<FlowInspectorItemView>();
   public inspectorClosed = output<void>();
 
-  public selectedAgentId = signal<string | null>(null);
-
-  constructor() {
-    effect(() => {
-      const item = this.flowItem();
+  public selectedAgentId = linkedSignal<FlowInspectorItemView, string | null>({
+    source: this.flowItem,
+    computation: (item, previous) => {
       const agents = item?.agents ?? [];
       if (agents.length === 0) {
-        this.selectedAgentId.set(null);
-        return;
+        return null;
       }
-      const currentId = this.selectedAgentId();
-      if (!currentId || !agents.some((agent) => agent.agentId === currentId)) {
-        this.selectedAgentId.set(agents[0].agentId);
+      if (previous?.value && agents.some((a) => a.agentId === previous.value)) {
+        return previous.value;
       }
-    });
-  }
+      return agents[0].agentId;
+    },
+  });
 
   public activeAgent = computed<AgentRecord | null>(() => {
     const item = this.flowItem();
@@ -51,4 +76,11 @@ export class FlowInspectorComponent {
     if (!agent || !agent.verificationTrace) return [];
     return parseVerificationTrace(agent.verificationTrace);
   });
+
+  public onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    this.inspectorClosed.emit();
+  }
 }

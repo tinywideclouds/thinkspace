@@ -1,7 +1,7 @@
-# llm-ui-graph
+# core-ui-graph
 
-This library was generated with [Nx](https://nx.dev).
+Generic DAG layout, edge routing, topological wave scheduling, and interactive pan/zoom canvas primitives.
 
 ## Running unit tests
 
-Run `nx test llm-ui-graph` to execute the unit tests.
+Run `nx test core-ui-graph` to execute the unit tests.

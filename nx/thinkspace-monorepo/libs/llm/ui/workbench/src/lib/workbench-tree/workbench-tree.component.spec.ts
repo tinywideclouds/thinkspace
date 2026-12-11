@@ -21,18 +21,20 @@ describe('WorkbenchTreeComponent', () => {
       { path: 'docs', name: 'docs', isDir: true },
       { path: 'docs/hurrians/hurrian-hymn-6.md', name: 'hurrian-hymn-6.md', isDir: false },
       { path: 'src/main.go', name: 'main.go', isDir: false },
+      { path: '.gitignore', name: '.gitignore', isDir: false },
       { path: '.git/HEAD', name: 'HEAD', isDir: false },
       { path: 'chats/chat-1/meta.json', name: 'meta.json', isDir: false },
     ]);
     fixture.detectChanges();
   });
 
-  it('builds hierarchical folders excluding .git/chats, collapses folders on click, filters by query, and emits fileSelected', () => {
+  it('builds hierarchical folders excluding .git/chats while keeping project dotfiles, collapses folders, filters, and emits fileSelected', () => {
     const fileSpy = vi.spyOn(component.fileSelected, 'emit');
     const host = fixture.nativeElement as HTMLElement;
 
     expect(host.textContent).toContain('hurrian-hymn-6.md');
     expect(host.textContent).toContain('main.go');
+    expect(host.textContent).toContain('.gitignore');
     expect(host.textContent).not.toContain('meta.json');
     expect(host.textContent).not.toContain('HEAD');
 

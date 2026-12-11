@@ -1,12 +1,11 @@
-import { Component, input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { CandidateProposalChatItem } from '@org/llm-state-chat';
 import { InspectorNodePanel } from '../../node-inspector.models';
 
 @Component({
   selector: 'llm-proposal-node-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './proposal-node-panel.component.html',
 })
 export class ProposalNodePanelComponent

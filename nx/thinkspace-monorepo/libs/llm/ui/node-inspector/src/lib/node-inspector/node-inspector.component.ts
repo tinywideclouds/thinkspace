@@ -1,7 +1,14 @@
-import { Component, computed, effect, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+} from '@angular/core';
 import {
   CandidateReviewRequest,
+  ContextRecipeComparison,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
@@ -11,11 +18,9 @@ import {
   CandidateProposalChatItem,
   CandidateResolutionChatItem,
   ChatItem,
-  ContextRecipeComparison,
   FlowExecutionChatItem,
   InspectedFileChange,
   MessageChatItem,
-  PendingScaffoldRequest,
   extractNodeFileChanges,
 } from '@org/llm-state-chat';
 import {
@@ -24,6 +29,7 @@ import {
 } from '@org/llm-ui-core';
 import {
   ReviewDecisionEvent,
+  ScaffoldRequestView,
   StrategySelectionEvent,
 } from '@org/llm-ui-chat';
 import {
@@ -54,8 +60,8 @@ const HIDDEN_METADATA_KEYS = new Set<string>([
 @Component({
   selector: 'llm-node-inspector',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     ContextInspectorComponent,
     GateActionPanelComponent,
     PromptNodePanelComponent,
@@ -90,7 +96,7 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   public readonly pendingStrategy = input<boolean>(false);
   public readonly pendingStrategyCanChallenge = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
-  public readonly pendingScaffold = input<PendingScaffoldRequest | null>(null);
+  public readonly pendingScaffold = input<ScaffoldRequestView | null>(null);
 
   public readonly inspectorClosed = output<void>();
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
@@ -104,28 +110,34 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   public readonly reviewDecided = output<ReviewDecisionEvent>();
   public readonly scaffoldDecided = output<boolean>();
 
-  public selectedAgentId = signal<string | null>(null);
-  public isContextAccordionOpen = signal<boolean>(false);
-  public contextAccordionMode = signal<ContextInspectionMode>('compare');
+  private readonly selectionKey = computed<string>(() => {
+    const n = this.node();
+    const p = this.plannedStage();
+    return `${n?.id ?? ''}::${p?.id ?? ''}`;
+  });
 
-  constructor() {
-    effect(() => {
-      const current = this.node();
-      this.plannedStage();
-      this.isContextAccordionOpen.set(false);
+  public isContextAccordionOpen = linkedSignal<string, boolean>({
+    source: this.selectionKey,
+    computation: () => false,
+  });
 
-      if (!current || current.type !== 'flow_execution') {
-        this.selectedAgentId.set(null);
-        return;
+  public contextAccordionMode = linkedSignal<string, ContextInspectionMode>({
+    source: this.selectionKey,
+    computation: () => 'compare',
+  });
+
+  public selectedAgentId = linkedSignal<ChatItem | null, string | null>({
+    source: this.node,
+    computation: (current, previous) => {
+      if (!current || current.type !== 'flow_execution' || current.agents.length === 0) {
+        return null;
       }
-      if (
-        current.agents.length > 0 &&
-        !current.agents.some((a) => a.agentId === this.selectedAgentId())
-      ) {
-        this.selectedAgentId.set(current.agents[0].agentId);
+      if (previous?.value && current.agents.some((a) => a.agentId === previous.value)) {
+        return previous.value;
       }
-    });
-  }
+      return current.agents[0].agentId;
+    },
+  });
 
   public recipeId = computed<string | null>(() => {
     const id = this.node()?.metadata?.['context_recipe_id']?.trim();
@@ -166,7 +178,10 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     if (!current) return '';
     if (current.type === 'system') {
       const gateKind = current.metadata?.['gate_kind'];
-      if (gateKind === 'candidate_review' || current.content.includes('Awaiting manual review')) {
+      if (
+        gateKind === 'candidate_review' ||
+        current.content.includes('Awaiting manual review')
+      ) {
         return 'Review Gate';
       }
       if (
@@ -201,20 +216,30 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     if (!current) return '';
     if (current.type === 'system') {
       const gateKind = current.metadata?.['gate_kind'];
-      if (gateKind === 'candidate_review' || current.content.includes('Awaiting manual review')) {
+      if (
+        gateKind === 'candidate_review' ||
+        current.content.includes('Awaiting manual review')
+      ) {
         return 'Candidate Branch Review';
       }
-      if (gateKind === 'strategy' || current.content.includes('Awaiting delegation strategy')) {
+      if (
+        gateKind === 'strategy' ||
+        current.content.includes('Awaiting delegation strategy')
+      ) {
         return 'Fan-In Strategy Checkpoint';
       }
     }
-    if (current.type === 'flow_execution') return current.task || current.flowId || 'Flow Execution';
+    if (current.type === 'flow_execution') {
+      return current.task || current.flowId || 'Flow Execution';
+    }
     if (current.type === 'file_delta') return current.path || 'File Update';
     if (current.type === 'candidate_resolution') {
       const agentId = current.metadata?.['agent_id'];
       return agentId ? `Agent ${agentId} Outcome` : current.content || 'Candidate Outcome';
     }
-    if (current.type === 'candidate_proposal') return current.description || 'Candidate Proposal';
+    if (current.type === 'candidate_proposal') {
+      return current.description || 'Candidate Proposal';
+    }
     if (current.type === 'prompt') {
       const agentId = current.metadata?.['agent_id'];
       return agentId ? `Worker Task (${agentId})` : 'Prompt / Catalyst';
@@ -236,6 +261,18 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     return Object.entries(meta)
       .filter(([key, value]) => !HIDDEN_METADATA_KEYS.has(key) && value !== '')
       .map(([key, value]) => ({ key, value }));
+  });
+
+  public edgeEntries = computed<{ key: string; target: string; shortTarget: string }[]>(() => {
+    const edges = this.node()?.edges;
+    if (!edges) return [];
+    return Object.entries(edges)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, target]) => ({
+        key,
+        target,
+        shortTarget: target.slice(0, 8),
+      }));
   });
 
   public fileChanges = computed<InspectedFileChange[]>(() => {
@@ -275,6 +312,14 @@ export class NodeInspectorComponent implements FileInspectablePanel {
     const nextOpen = !this.isContextAccordionOpen();
     this.isContextAccordionOpen.set(nextOpen);
     if (nextOpen) {
+      this.requestContextInspect.emit(recId);
+    }
+  }
+
+  public onContextModeChange(mode: ContextInspectionMode): void {
+    this.contextAccordionMode.set(mode);
+    const recId = this.recipeId();
+    if (recId && !this.recipeInspection()) {
       this.requestContextInspect.emit(recId);
     }
   }

@@ -50,7 +50,9 @@ export function reconstructOldLines(newContent: string, blocks: ChangeBlock[]): 
     lines.pop();
   }
 
-  const sorted = [...blocks].sort((a, b) => b.newStart - a.newStart);
+  const sorted = [...blocks].sort(
+    (a, b) => b.newStart - a.newStart || b.oldStart - a.oldStart
+  );
 
   for (const block of sorted) {
     const startIdx = Math.max(0, block.newStart - 1);

@@ -8,6 +8,7 @@ describe('GraphCanvasComponent', () => {
 
   beforeEach(async () => {
     vi.useFakeTimers();
+    document.body.style.cursor = '';
     await TestBed.configureTestingModule({
       imports: [GraphCanvasComponent],
     }).compileComponents();
@@ -19,20 +20,18 @@ describe('GraphCanvasComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    document.body.style.cursor = '';
   });
 
-  it('should initialize with default zoom and pan', () => {
+  it('initializes with default zoom and pan and resets cleanly', () => {
     expect(component.zoom()).toBe(1);
     expect(component.panX()).toBe(0);
     expect(component.panY()).toBe(0);
     expect(component.transformString()).toBe('translate(0px, 0px) scale(1)');
-  });
 
-  it('should reset view to default values', () => {
     component.zoom.set(2.5);
     component.panX.set(100);
     component.panY.set(200);
-
     component.resetView();
 
     expect(component.zoom()).toBe(1);
@@ -40,76 +39,49 @@ describe('GraphCanvasComponent', () => {
     expect(component.panY()).toBe(0);
   });
 
-  it('should begin dragging on mousedown with primary button, cancel active animations, and emit userViewportMoved', () => {
+  it('begins dragging on primary button, cancels active animations, emits userViewportMoved, and restores cursor on destroy', () => {
     const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
-    component.fitBounds(
-      { x: 0, y: 0, width: 800, height: 400 },
-      800,
-      600,
-      40,
-      true,
-    );
+    component.fitBounds({ x: 0, y: 0, width: 800, height: 400 }, 800, 600, 40, true);
     expect(component.isAnimating()).toBe(true);
 
-    const mouseEvent = new MouseEvent('mousedown', {
-      button: 0,
-      clientX: 50,
-      clientY: 100,
-    });
-    component.onMouseDown(mouseEvent);
+    const startPanX = component.panX();
+    const startPanY = component.panY();
 
+    component.onMouseDown(new MouseEvent('mousedown', { button: 0, clientX: 50, clientY: 100 }));
     expect(component.isAnimating()).toBe(false);
     expect(movedSpy).toHaveBeenCalledTimes(1);
-    expect((component as any).isDragging).toBe(true);
-    expect((component as any).lastMouseX).toBe(50);
-    expect((component as any).lastMouseY).toBe(100);
+    expect(document.body.style.cursor).toBe('grabbing');
+
+    component.onMouseMove(new MouseEvent('mousemove', { clientX: 100, clientY: 80 }));
+    expect(component.panX()).toBe(startPanX + 50);
+    expect(component.panY()).toBe(startPanY - 20);
+
+    // Destroying mid-drag resets document.body.style.cursor
+    fixture.destroy();
+    expect(document.body.style.cursor).toBe('');
   });
 
-  it('should ignore mousedown if not primary button', () => {
+  it('ignores non-primary mouse buttons and non-dragging mousemove events', () => {
     const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
-    const mouseEvent = new MouseEvent('mousedown', {
-      button: 2,
-      clientX: 50,
-      clientY: 100,
-    });
-    component.onMouseDown(mouseEvent);
+    component.onMouseDown(new MouseEvent('mousedown', { button: 2, clientX: 50, clientY: 100 }));
+    component.onMouseMove(new MouseEvent('mousemove', { clientX: 150, clientY: 80 }));
 
-    expect((component as any).isDragging).toBe(false);
     expect(movedSpy).not.toHaveBeenCalled();
-  });
-
-  it('should update pan values on mousemove if dragging', () => {
-    component.onMouseDown(
-      new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }),
-    );
-    component.onMouseMove(
-      new MouseEvent('mousemove', { clientX: 150, clientY: 80 }),
-    );
-
-    expect(component.panX()).toBe(50);
-    expect(component.panY()).toBe(-20);
-  });
-
-  it('should not update pan values on mousemove if not dragging', () => {
-    component.onMouseMove(
-      new MouseEvent('mousemove', { clientX: 150, clientY: 80 }),
-    );
-
     expect(component.panX()).toBe(0);
     expect(component.panY()).toBe(0);
   });
 
-  it('should stop dragging on mouseup', () => {
-    component.onMouseDown(
-      new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }),
-    );
-    expect((component as any).isDragging).toBe(true);
-
+  it('stops dragging on mouseup', () => {
+    component.onMouseDown(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }));
     component.onMouseUp();
-    expect((component as any).isDragging).toBe(false);
+    component.onMouseMove(new MouseEvent('mousemove', { clientX: 200, clientY: 200 }));
+
+    expect(component.panX()).toBe(0);
+    expect(component.panY()).toBe(0);
+    expect(document.body.style.cursor).toBe('');
   });
 
-  it('should calculate zoom, offset pan towards pointer, and emit userViewportMoved on wheel event', () => {
+  it('calculates zoom, offsets pan towards pointer, and emits userViewportMoved on wheel event', () => {
     const movedSpy = vi.spyOn(component.userViewportMoved, 'emit');
     const mockTarget = document.createElement('div');
     vi.spyOn(mockTarget, 'getBoundingClientRect').mockReturnValue({
@@ -121,21 +93,16 @@ describe('GraphCanvasComponent', () => {
       bottom: 1000,
       x: 0,
       y: 0,
-      toJSON: () => {
-        /* empty */
-      },
+      toJSON: () => undefined,
     });
 
     const wheelEvent = new WheelEvent('wheel', {
       deltaY: -100,
       clientX: 500,
       clientY: 500,
+      cancelable: true,
     });
-
     Object.defineProperty(wheelEvent, 'currentTarget', { value: mockTarget });
-    vi.spyOn(wheelEvent, 'preventDefault').mockImplementation(() => {
-      /* empty */
-    });
 
     component.onWheel(wheelEvent);
 
@@ -146,13 +113,7 @@ describe('GraphCanvasComponent', () => {
   });
 
   it('fits bounds, supports animated transitions, and clears animation flag after timeout', () => {
-    component.fitBounds(
-      { x: 0, y: 0, width: 1200, height: 800 },
-      800,
-      600,
-      40,
-      true,
-    );
+    component.fitBounds({ x: 0, y: 0, width: 1200, height: 800 }, 800, 600, 40, true);
     expect(component.zoom()).toBeLessThan(1);
     expect(component.isAnimating()).toBe(true);
 

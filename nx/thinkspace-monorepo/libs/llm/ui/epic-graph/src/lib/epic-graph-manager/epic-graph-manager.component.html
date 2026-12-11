@@ -8,15 +8,15 @@
         type="button"
         (click)="selectOverview()"
         title="Click to fit all waves and inspect Epic Overview & Rules in sidebar"
-        class="flex items-center gap-2 min-w-0 flex-1 text-left px-2 py-1 -ml-2 rounded-lg transition-colors cursor-pointer group"
-        [ngClass]="isOverviewActive()
+        [class]="(isOverviewActive()
           ? 'bg-indigo-50/90 ring-1 ring-indigo-200'
-          : 'hover:bg-gray-100'">
+          : 'hover:bg-gray-100')
+          + ' flex items-center gap-2 min-w-0 flex-1 text-left px-2 py-1 -ml-2 rounded-lg transition-colors cursor-pointer group'">
         <span
-          class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0"
-          [ngClass]="editable()
+          [class]="(editable()
             ? 'bg-indigo-600 text-white'
-            : 'bg-emerald-100 text-emerald-900 border border-emerald-200'">
+            : 'bg-emerald-100 text-emerald-900 border border-emerald-200')
+            + ' text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0'">
           {{ editable() ? '🗺️ Epic Blueprint' : '⚡ Live Epic' }}
         </span>
 
@@ -51,25 +51,24 @@
 
         <div class="h-4 w-px bg-gray-200 mx-0.5"></div>
 
-        <!-- Semantic Overview Button (Fits All Waves + Opens Epic Overview Sidebar) -->
         <button
           type="button"
           (click)="selectOverview()"
           title="Fit all phases and open Epic Overview & Rules in sidebar"
-          class="px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors"
-          [ngClass]="isOverviewActive()
+          [class]="(isOverviewActive()
             ? 'bg-indigo-600 text-white border-indigo-600'
-            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'">
+            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100')
+            + ' px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors'">
           🗺️ Overview
         </button>
 
-        <!-- Always-Visible Contextual & Visual Phase Navigator -->
         @if (latestLayout().lanes.length > 0) {
           <div class="inline-flex items-center rounded-md border border-gray-200 bg-gray-50 p-0.5">
             <button
               type="button"
               [disabled]="!canStepPrevWave()"
               (click)="stepFocusedWave(-1)"
+              aria-label="Previous phase"
               title="Previous Phase (camera + sidebar)"
               class="px-2 py-0.5 rounded font-bold text-gray-700 hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
               ◀
@@ -79,12 +78,12 @@
               type="button"
               (click)="activatePhaseNavigator()"
               title="Focus Phase camera and open Phase context in sidebar"
-              class="px-2.5 py-0.5 rounded font-mono font-bold cursor-pointer transition-colors"
-              [ngClass]="sidebarFocus() === 'phase' && focusedWaveIndex() !== null
+              [class]="(sidebarFocus() === 'phase' && focusedWaveIndex() !== null
                 ? 'bg-indigo-600 text-white'
                 : focusedWaveIndex() !== null
                   ? 'bg-indigo-100 text-indigo-800 hover:bg-indigo-200'
-                  : 'text-gray-700 hover:bg-white'">
+                  : 'text-gray-700 hover:bg-white')
+                + ' px-2.5 py-0.5 rounded font-mono font-bold cursor-pointer transition-colors'">
               @if (focusedWaveIndex() !== null) {
                 Phase {{ (focusedWaveIndex() ?? 0) + 1 }}/{{ latestLayout().lanes.length }}
               } @else {
@@ -96,6 +95,7 @@
               type="button"
               [disabled]="!canStepNextWave()"
               (click)="stepFocusedWave(1)"
+              aria-label="Next phase"
               title="Next Phase (camera + sidebar)"
               class="px-2 py-0.5 rounded font-bold text-gray-700 hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors">
               ▶
@@ -107,10 +107,10 @@
           <button
             type="button"
             (click)="setAutoFollow()"
-            class="px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors"
-            [ngClass]="cameraMode() === 'auto'
+            [class]="(cameraMode() === 'auto'
               ? 'bg-blue-600 text-white border-blue-600'
-              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'"
+              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100')
+              + ' px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors'"
             title="Automatically advance camera and sidebar context as phases run">
             🎯 Auto-Follow
           </button>
@@ -118,7 +118,6 @@
       </div>
     </div>
 
-    <!-- Compact Validation Banner Only When Needed -->
     @if (latestLayout().hasCycle) {
       <div class="px-2.5 py-1 rounded bg-red-50 border border-red-300 text-[11px] font-semibold text-red-800">
         ❌ Dependency cycle involving: {{ latestLayout().unscheduledPackageIds.join(', ') }}. Resolve in package inspector before launching.
@@ -134,15 +133,14 @@
   <div class="flex-1 flex relative overflow-hidden">
     @if (hasLeftSidebar()) {
       <aside class="w-96 max-w-[42%] h-full shrink-0 z-20 bg-gray-50/70 border-r border-gray-200 shadow-lg flex flex-col overflow-y-auto">
-        <!-- Scope Switcher Breadcrumb Pill Row (Matches FlowGraphManager) -->
         <div class="px-3 py-2 bg-white border-b border-gray-200 flex items-center gap-1 text-[11px] shrink-0">
           <button
             type="button"
             (click)="selectOverview()"
-            class="px-2 py-0.5 rounded font-bold cursor-pointer transition-colors"
-            [ngClass]="isOverviewActive()
+            [class]="(isOverviewActive()
               ? 'bg-indigo-600 text-white'
-              : 'text-gray-600 hover:bg-gray-100'">
+              : 'text-gray-600 hover:bg-gray-100')
+              + ' px-2 py-0.5 rounded font-bold cursor-pointer transition-colors'">
             🗺️ Overview
           </button>
 
@@ -151,10 +149,10 @@
             <button
               type="button"
               (click)="onPhaseHeaderClicked(focusedWaveIndex() ?? 0)"
-              class="px-2 py-0.5 rounded font-bold cursor-pointer transition-colors"
-              [ngClass]="sidebarFocus() === 'phase'
+              [class]="(sidebarFocus() === 'phase'
                 ? 'bg-indigo-600 text-white'
-                : 'text-gray-600 hover:bg-gray-100'">
+                : 'text-gray-600 hover:bg-gray-100')
+                + ' px-2 py-0.5 rounded font-bold cursor-pointer transition-colors'">
               Phase {{ (focusedWaveIndex() ?? 0) + 1 }}
             </button>
           }
@@ -164,16 +162,15 @@
             <button
               type="button"
               (click)="onSelectPackage(selPkg)"
-              class="px-2 py-0.5 rounded font-mono font-bold truncate max-w-[130px] cursor-pointer transition-colors"
-              [ngClass]="sidebarFocus() === 'package'
+              [class]="(sidebarFocus() === 'package'
                 ? 'bg-indigo-600 text-white'
-                : 'text-gray-600 hover:bg-gray-100'">
+                : 'text-gray-600 hover:bg-gray-100')
+                + ' px-2 py-0.5 rounded font-mono font-bold truncate max-w-[130px] cursor-pointer transition-colors'">
               {{ selPkg.id }}
             </button>
           }
         </div>
 
-        <!-- Docked Progress & Phase Gate Monitor (Live Mode Default) -->
         @if (!editable() && isMonitorDocked()) {
           <llm-epic-progress-monitor
             class="shrink-0"
@@ -191,7 +188,6 @@
           </llm-epic-progress-monitor>
         }
 
-        <!-- LEVEL 1: EPIC OVERVIEW PANEL -->
         @if (sidebarFocus() === 'epic') {
           <llm-epic-overview-panel
             class="shrink-0"
@@ -209,7 +205,6 @@
           </llm-epic-overview-panel>
         }
 
-        <!-- LEVEL 2: EPIC PHASE PANEL -->
         @if (sidebarFocus() === 'phase' && focusedWaveIndex() !== null) {
           <llm-epic-phase-panel
             class="shrink-0"
@@ -228,7 +223,6 @@
           </llm-epic-phase-panel>
         }
 
-        <!-- LEVEL 3: WORK PACKAGE INSPECTOR PANEL -->
         @if (sidebarFocus() === 'package' && selectedPackage(); as activePkg) {
           <llm-work-package-inspector
             class="shrink-0 border-b border-gray-200"
@@ -270,7 +264,6 @@
         (userViewportMoved)="onUserViewportMoved()">
       </llm-epic-graph>
 
-      <!-- End-of-Epic Full Resolution Control -->
       @if (!editable() && pendingFinalResolution(); as finalPrompt) {
         <div class="absolute bottom-4 left-4 right-16 z-20 max-w-3xl mx-auto">
           <div class="bg-white/95 backdrop-blur rounded-xl shadow-2xl border-2 border-indigo-300 p-4 flex flex-col gap-3">
@@ -331,7 +324,6 @@
         </div>
       }
 
-      <!-- Floating Undocked Progress & Phase Gate Monitor -->
       @if (!editable() && !isMonitorDocked()) {
         <div class="absolute bottom-4 left-4 right-16 z-20 max-w-2xl">
           <llm-epic-progress-monitor
@@ -350,7 +342,6 @@
         </div>
       }
 
-      <!-- File Viewer Overlay -->
       @if (openedFileRequest(); as fileReq) {
         <div class="absolute inset-0 z-30 p-4 flex items-center justify-center">
           <button
@@ -382,12 +373,13 @@
     </div>
   </div>
 
-  <!-- Blueprint Approval Action Footer (Editable Pre-Flight Mode Only) -->
+  <!-- Blueprint Approval Action Footer -->
   @if (editable()) {
     <footer class="px-5 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
       <div class="flex items-center gap-2 flex-1 min-w-[240px]">
         <input
           type="text"
+          aria-label="Blueprint approval or cancellation reason"
           [value]="reviewReason()"
           (input)="onReasonInput($event)"
           placeholder="Optional approval note or cancellation reason..."

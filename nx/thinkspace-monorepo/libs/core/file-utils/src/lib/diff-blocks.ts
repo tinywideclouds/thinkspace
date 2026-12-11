@@ -3,8 +3,22 @@ import { ChangeBlock, ChangeKind, FileChangeRecord } from './change-block.model'
 const REPO_HEADER_PREFIX = '=== Repository: ';
 const REPO_HEADER_SUFFIX = ' ===';
 
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim();
+  const tabIdx = trimmed.indexOf('\t');
+  const withoutTimestamp = tabIdx !== -1 ? trimmed.slice(0, tabIdx).trim() : trimmed;
+  if (
+    withoutTimestamp.length >= 2 &&
+    withoutTimestamp.startsWith('"') &&
+    withoutTimestamp.endsWith('"')
+  ) {
+    return withoutTimestamp.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return withoutTimestamp;
+}
+
 function normalizeDiffPath(raw: string, repoPrefix = ''): string {
-  let trimmed = raw.trim();
+  let trimmed = unquoteGitPath(raw);
   if (!trimmed || trimmed === '/dev/null') {
     return '';
   }
@@ -21,11 +35,17 @@ function normalizeDiffPath(raw: string, repoPrefix = ''): string {
   return slash;
 }
 
-function parseRepoSectionHeader(line: string): { repoName: string; isHeader: boolean; hasDiff: boolean } {
+function parseRepoSectionHeader(line: string): {
+  repoName: string;
+  isHeader: boolean;
+  hasDiff: boolean;
+} {
   if (!line.startsWith(REPO_HEADER_PREFIX) || !line.endsWith(REPO_HEADER_SUFFIX)) {
     return { repoName: '', isHeader: false, hasDiff: false };
   }
-  const inner = line.slice(REPO_HEADER_PREFIX.length, line.length - REPO_HEADER_SUFFIX.length).trim();
+  const inner = line
+    .slice(REPO_HEADER_PREFIX.length, line.length - REPO_HEADER_SUFFIX.length)
+    .trim();
   if (inner.endsWith('(no file diff)')) {
     const repoName = inner.slice(0, inner.length - '(no file diff)'.length).trim();
     return { repoName, isHeader: true, hasDiff: false };
@@ -38,6 +58,16 @@ function parseDiffGitHeader(line: string): { oldRaw: string; newRaw: string } | 
     return null;
   }
   const rest = line.slice('diff --git '.length).trim();
+
+  // Quoted paths (when filenames contain spaces or non-ASCII escapes): diff --git "a/foo bar" "b/foo bar"
+  const quotedMatch = /^"a\/((?:[^"\\]|\\.)+)"\s+"b\/((?:[^"\\]|\\.)+)"$/.exec(rest);
+  if (quotedMatch) {
+    return {
+      oldRaw: quotedMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\'),
+      newRaw: quotedMatch[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\'),
+    };
+  }
+
   const splitIdx = rest.indexOf(' b/');
   if (splitIdx <= 0 || !rest.startsWith('a/')) {
     return null;
@@ -310,8 +340,8 @@ export function parseUnifiedDiffFiles(diffText: string): FileChangeRecord[] {
       if (current && current.hunkLines.length > 0) {
         flush();
       }
-      const rawOld = line.slice(4).trim();
-      const rawNew = lines[i + 1].slice(4).trim();
+      const rawOld = unquoteGitPath(line.slice(4));
+      const rawNew = unquoteGitPath(lines[i + 1].slice(4));
       const oldClean = normalizeDiffPath(rawOld, repoPrefix);
       const newClean = normalizeDiffPath(rawNew, repoPrefix);
 

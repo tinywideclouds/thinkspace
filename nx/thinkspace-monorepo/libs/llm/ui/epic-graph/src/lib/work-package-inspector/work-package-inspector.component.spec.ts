@@ -45,7 +45,7 @@ describe('WorkPackageInspectorComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('emits updated WorkPackage on edits and supports collapsing both the main header and sub-sections', () => {
+  it('emits updated WorkPackage on edits, preserves trailing newlines in targetFiles textarea while typing, and supports collapsing sections', () => {
     componentRef.setInput('item', wp2);
     componentRef.setInput('allPackages', [wp1, wp2]);
     componentRef.setInput('editable', true);
@@ -62,6 +62,19 @@ describe('WorkPackageInspectorComponent', () => {
 
     component.toggleDependency('wp-1');
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'wp-2', dependsOn: [] }));
+
+    // Pressing Enter in targetFiles textarea preserves trailing newline in draft even after parent echoes parsed array
+    const filesTextarea = fixture.nativeElement.querySelector(
+      '#wpFilesInput'
+    ) as HTMLTextAreaElement;
+    filesTextarea.value = 'internal/llm/gemini/adapter.go\n';
+    filesTextarea.dispatchEvent(new Event('input'));
+    componentRef.setInput('item', {
+      ...wp2,
+      targetFiles: ['internal/llm/gemini/adapter.go'],
+    });
+    fixture.detectChanges();
+    expect(filesTextarea.value).toBe('internal/llm/gemini/adapter.go\n');
 
     component.toggleSection('instruction');
     fixture.detectChanges();

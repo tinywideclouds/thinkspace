@@ -5,6 +5,9 @@ import angular from '@analogjs/vite-plugin-angular';
 export default defineConfig(() => ({
   root: __dirname,
   cacheDir: '../../../node_modules/.vite/libs/core/logger',
+  resolve: {
+    tsconfigPaths: true,
+  },
   plugins: [angular()],
   test: {
     name: 'core-logger',

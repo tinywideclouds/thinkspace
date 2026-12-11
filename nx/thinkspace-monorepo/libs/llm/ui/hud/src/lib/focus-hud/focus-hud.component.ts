@@ -1,18 +1,17 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { AttentionFocus } from '@org/llm-core-facade';
 
 @Component({
   selector: 'llm-focus-hud',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './focus-hud.component.html',
-  styleUrl: './focus-hud.component.scss'
+  styleUrl: './focus-hud.component.scss',
 })
 export class FocusHudComponent {
-  focus = input<AttentionFocus | null>(null);
-  activeHoverTag = input<string | null>(null);
+  public readonly focus = input<AttentionFocus | null>(null);
+  public readonly activeHoverTag = input<string | null>(null);
 
-  tagHovered = output<string | null>();
-  tagClicked = output<string>();
+  public readonly tagHovered = output<string | null>();
+  public readonly tagClicked = output<string>();
 }

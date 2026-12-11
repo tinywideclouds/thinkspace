@@ -1,75 +1,154 @@
 import {
+  ChangeDetectionStrategy,
   Component,
-  input,
   computed,
-  signal,
   effect,
+  input,
   output,
+  signal,
+  untracked,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FlowState, LogItem } from '@org/llm-state-chat';
 import {
-  parseVerificationTrace,
-  hasStructuredTrace,
+  TraceStep,
   extractAttemptPrefix,
+  hasStructuredTrace,
+  parseVerificationTrace,
 } from '@org/llm-core-facade';
+
+export interface FlowTrackerLogItem {
+  id: string;
+  timestamp: number;
+  level: string;
+  message: string;
+}
+
+export interface FlowTrackerTimelineEntry {
+  id: string;
+  timestamp: number;
+  message: string;
+  isError: boolean;
+}
+
+export interface FlowTrackerAgentView {
+  agentId: string;
+  agentIndex: number;
+  instruction: string;
+  status: string;
+  attempt: number;
+  trace: string;
+  passed: boolean;
+  timeline: FlowTrackerTimelineEntry[];
+}
+
+export interface FlowTrackerFlowView {
+  flowId: string;
+  taskId: string;
+  agentCount: number;
+  completedCount: number;
+  status: 'running' | 'completed';
+  agents: ReadonlyMap<string, FlowTrackerAgentView>;
+}
+
+interface EnrichedTimelineEntry extends FlowTrackerTimelineEntry {
+  timeLabel: string;
+  isStructuredError: boolean;
+  attemptPrefix: string;
+  steps: TraceStep[];
+}
+
+interface EnrichedAgentView extends FlowTrackerAgentView {
+  tabKey: string;
+  formattedStatus: string;
+}
+
+function formatTimeHHMMSS(epochMs: number): string {
+  const date = new Date(epochMs);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
 
 @Component({
   selector: 'llm-flow-tracker',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './flow-tracker.component.html',
 })
 export class FlowTrackerComponent {
-  systemLogs = input.required<LogItem[]>();
-  flows = input.required<Map<string, FlowState>>();
-  retainLogs = input.required<boolean>();
+  public systemLogs = input.required<FlowTrackerLogItem[]>();
+  public flows = input.required<ReadonlyMap<string, FlowTrackerFlowView>>();
+  public retainLogs = input.required<boolean>();
 
-  toggleRetainLogs = output<void>();
-  manualClearLogs = output<void>();
+  public toggleRetainLogs = output<void>();
+  public manualClearLogs = output<void>();
 
-  activeTab = signal<string>('manager');
+  public activeTab = signal<string>('manager');
 
   constructor() {
-    // If the active agent is purged from state, gracefully fall back to the manager logs
     effect(() => {
-      if (this.activeTab() !== 'manager' && !this.activeAgentData()) {
-        this.activeTab.set('manager');
+      const tab = this.activeTab();
+      const agent = this.activeAgentData();
+      if (tab !== 'manager' && !agent) {
+        untracked(() => this.activeTab.set('manager'));
       }
     });
   }
 
-  flowsArray = computed(() => {
+  public formattedSystemLogs = computed(() =>
+    this.systemLogs().map((log) => ({
+      ...log,
+      timeLabel: formatTimeHHMMSS(log.timestamp),
+    }))
+  );
+
+  public flowsArray = computed(() => {
     return Array.from(this.flows().values())
       .map((flow) => ({
         ...flow,
-        agentsArray: Array.from(flow.agents.values()).sort(
-          (a, b) => a.agentIndex - b.agentIndex,
-        ),
+        agentsArray: Array.from(flow.agents.values())
+          .sort((a, b) => a.agentIndex - b.agentIndex)
+          .map(
+            (agent): EnrichedAgentView => ({
+              ...agent,
+              tabKey: `${flow.flowId}::${agent.agentId}`,
+              formattedStatus: agent.status.split('_').join(' '),
+            })
+          ),
       }))
-      .sort((a, b) => (a.status === 'running' ? -1 : 1));
+      .sort(
+        (a, b) =>
+          (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1)
+      );
   });
 
-  activeAgentData = computed(() => {
-    const targetId = this.activeTab();
-    if (targetId === 'manager') return null;
+  public activeAgentData = computed(() => {
+    const targetKey = this.activeTab();
+    if (targetKey === 'manager') return null;
+
     for (const flow of this.flowsArray()) {
-      const found = flow.agentsArray.find((a) => a.agentId === targetId);
-      if (found) return found;
+      const found = flow.agentsArray.find(
+        (a) => a.tabKey === targetKey || a.agentId === targetKey
+      );
+      if (found) {
+        const enrichedTimeline: EnrichedTimelineEntry[] = found.timeline.map(
+          (entry) => {
+            const structured = entry.isError && hasStructuredTrace(entry.message);
+            return {
+              ...entry,
+              timeLabel: formatTimeHHMMSS(entry.timestamp),
+              isStructuredError: structured,
+              attemptPrefix: structured ? extractAttemptPrefix(entry.message) : '',
+              steps: structured ? parseVerificationTrace(entry.message) : [],
+            };
+          }
+        );
+        return {
+          ...found,
+          enrichedTimeline,
+        };
+      }
     }
     return null;
   });
-
-  // Expose parser utilities to the template
-  hasStructuredTrace(message: string): boolean {
-    return hasStructuredTrace(message);
-  }
-
-  extractAttemptPrefix(message: string): string {
-    return extractAttemptPrefix(message);
-  }
-
-  parseTrace(message: string) {
-    return parseVerificationTrace(message);
-  }
 }

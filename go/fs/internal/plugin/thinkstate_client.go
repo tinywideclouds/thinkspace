@@ -22,12 +22,59 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// MaxPluginGRPCMessageBytes permits 64 MB gRPC payloads for large lockfiles (package-lock.json),
+// multi-package wave diffs, and rich workspace snapshots.
+const MaxPluginGRPCMessageBytes = 64 * 1024 * 1024
+
+// DefaultServerOptions returns standard gRPC server options with 64 MB send/receive limits
+// for containerized workbench and ThinkState plugin servers.
+func DefaultServerOptions() []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.MaxRecvMsgSize(MaxPluginGRPCMessageBytes),
+		grpc.MaxSendMsgSize(MaxPluginGRPCMessageBytes),
+	}
+}
+
+// DefaultDialCallOptions returns standard gRPC client call options with 64 MB send/receive limits.
+func DefaultDialCallOptions() grpc.DialOption {
+	return grpc.WithDefaultCallOptions(
+		grpc.MaxCallRecvMsgSize(MaxPluginGRPCMessageBytes),
+		grpc.MaxCallSendMsgSize(MaxPluginGRPCMessageBytes),
+	)
+}
+
 var (
 	_ thinkstate.ThinkState           = (*ThinkStateClient)(nil)
 	_ thinkstate.ModelPatcherProvider = (*ThinkStateClient)(nil)
 	_ thinkstate.CandidateProjector   = (*ThinkStateClient)(nil)
 	_ thinkstate.Challenger           = (*ThinkStateClient)(nil)
 )
+
+var commonProjectMarkers = []string{
+	"go.mod",
+	"go.work",
+	"angular.json",
+	"package.json",
+	"tsconfig.json",
+	"pyproject.toml",
+}
+
+func isIgnoredPluginSnapshotPath(rawPath string) bool {
+	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rawPath)), "./")
+	if clean == "" || clean == "." {
+		return true
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		switch seg {
+		case "", ".git", ".angular", "chats", "node_modules", "dist", "coverage", "vendor":
+			return true
+		}
+		if strings.HasPrefix(seg, ".") && seg != ".browserslistrc" {
+			return true
+		}
+	}
+	return false
+}
 
 // Dialer resolves or pools a gRPC ClientConnInterface for a plugin endpoint address.
 type Dialer func(endpoint string) (grpc.ClientConnInterface, error)
@@ -56,7 +103,11 @@ func (p *ConnectionPool) Dial(endpoint string) (grpc.ClientConnInterface, error)
 		return cc, nil
 	}
 
-	cc, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	cc, err := grpc.NewClient(
+		target,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		DefaultDialCallOptions(),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("creating gRPC client for %s: %w", target, err)
 	}
@@ -170,6 +221,21 @@ func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapab
 	return mapped, nil
 }
 
+func (c *ThinkStateClient) defaultPatchFormat() string {
+	c.mu.Lock()
+	if c.caps != nil && strings.TrimSpace(c.caps.DefaultPatchFormat) != "" {
+		df := strings.TrimSpace(c.caps.DefaultPatchFormat)
+		c.mu.Unlock()
+		return df
+	}
+	c.mu.Unlock()
+
+	if caps, err := c.Capabilities(context.Background()); err == nil && strings.TrimSpace(caps.DefaultPatchFormat) != "" {
+		return strings.TrimSpace(caps.DefaultPatchFormat)
+	}
+	return thinkstate.PatchFormatSearchReplace
+}
+
 type spaceIDProvider interface {
 	SpaceID() string
 }
@@ -193,6 +259,17 @@ func extractSandboxHandle(v any) (spaceID string, sandboxID string) {
 	return "", ""
 }
 
+func filterVisibleTreeEntries(entries []workbench.TreeEntry) []workbench.TreeEntry {
+	out := make([]workbench.TreeEntry, 0, len(entries))
+	for _, entry := range entries {
+		if isIgnoredPluginSnapshotPath(entry.Path) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func snapshotSmallWorkspaceFiles(ctx context.Context, ws workbench.WorkspaceFS) []*pb.FileSnapshot {
 	if ws == nil {
 		return nil
@@ -202,12 +279,18 @@ func snapshotSmallWorkspaceFiles(ctx context.Context, ws workbench.WorkspaceFS) 
 		return nil
 	}
 	const maxInlineBytes = 256 * 1024
+	const maxTotalInlineBytes = 8 * 1024 * 1024
+	totalBytes := 0
 	var snaps []*pb.FileSnapshot
 	for _, entry := range entries {
-		if entry.IsDir || entry.SizeBytes > maxInlineBytes {
+		if entry.IsDir || entry.SizeBytes > maxInlineBytes || isIgnoredPluginSnapshotPath(entry.Path) {
 			continue
 		}
 		if raw, readErr := ws.ReadFile(ctx, entry.Path); readErr == nil && !workbench.IsBinaryPayload(raw) {
+			if totalBytes+len(raw) > maxTotalInlineBytes {
+				break
+			}
+			totalBytes += len(raw)
 			snaps = append(snaps, &pb.FileSnapshot{
 				Path:    entry.Path,
 				Content: raw,
@@ -231,7 +314,7 @@ func (c *ThinkStateClient) Initialize(ctx context.Context, workspace workbench.W
 	var existingTree []*pb.TreeEntry
 	if spaceID == "" {
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
-			existingTree = facade.MapTreeEntriesToProto(entries)
+			existingTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
 		}
 	}
 
@@ -287,7 +370,7 @@ func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.
 	var pbFiles []*pb.FileSnapshot
 	if spaceID == "" && workspace != nil {
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
-			pbTree = facade.MapTreeEntriesToProto(entries)
+			pbTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
 		}
 		pbFiles = snapshotSmallWorkspaceFiles(ctx, workspace)
 	}
@@ -327,7 +410,7 @@ func (c *ThinkStateClient) EnrichBundle(
 	existingSnaps := facade.MapWorkbenchItemsToProto(bundle.Workbench)
 	if spaceID == "" {
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
-			pbTree = facade.MapTreeEntriesToProto(entries)
+			pbTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
 		}
 		existingSnaps = append(existingSnaps, snapshotSmallWorkspaceFiles(ctx, workspace)...)
 	}
@@ -406,7 +489,7 @@ func (c *ThinkStateClient) Patcher() workbench.Patcher {
 }
 
 func (c *ThinkStateClient) PatcherForModel(workerModel string) workbench.Patcher {
-	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, c.defaultPatchFormat())
 	return &remotePatcher{
 		parent:       c,
 		workerModel:  workerModel,
@@ -438,7 +521,8 @@ func extractReferencedPathsFromLLMOutput(llmOutput string) []string {
 	seen := make(map[string]bool)
 	var paths []string
 	add := func(raw string) {
-		if clean, err := workbench.SanitizeRelativePath(raw); err == nil && !seen[clean] {
+		trimmed := strings.Trim(strings.TrimSpace(raw), "`")
+		if clean, err := workbench.SanitizeRelativePath(trimmed); err == nil && !seen[clean] {
 			seen[clean] = true
 			paths = append(paths, clean)
 		}
@@ -476,25 +560,30 @@ func (p *remotePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, l
 
 	spaceID, sandboxID := extractSandboxHandle(fs)
 	var baseFiles []*pb.FileSnapshot
+	seenBase := make(map[string]bool)
+	addBaseFile := func(rel string, raw []byte) {
+		if !seenBase[rel] {
+			seenBase[rel] = true
+			baseFiles = append(baseFiles, &pb.FileSnapshot{Path: rel, Content: raw})
+		}
+	}
+
 	if sandboxID == "" && fs != nil {
 		for _, refPath := range extractReferencedPathsFromLLMOutput(llmOutput) {
 			if raw, readErr := fs.ReadFile(ctx, refPath); readErr == nil {
-				baseFiles = append(baseFiles, &pb.FileSnapshot{
-					Path:    refPath,
-					Content: raw,
-				})
+				addBaseFile(refPath, raw)
 			}
 		}
 		if lister, ok := fs.(workbench.TreeLister); ok {
-			if mods, mErr := thinkstate.DiscoverMarkerRoots(ctx, lister, "go.mod", "package.json", "pyproject.toml"); mErr == nil {
+			if mods, mErr := thinkstate.DiscoverMarkerRoots(ctx, lister, commonProjectMarkers...); mErr == nil {
 				for _, root := range mods {
-					for _, marker := range []string{"go.mod", "package.json", "pyproject.toml"} {
+					for _, marker := range commonProjectMarkers {
 						rel := marker
 						if root != "." {
 							rel = root + "/" + marker
 						}
 						if raw, rErr := fs.ReadFile(ctx, rel); rErr == nil {
-							baseFiles = append(baseFiles, &pb.FileSnapshot{Path: rel, Content: raw})
+							addBaseFile(rel, raw)
 						}
 					}
 				}
@@ -521,9 +610,6 @@ func (p *remotePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, l
 		return unwrapRPCError(rpcErr)
 	}
 
-	// When sandboxID == "", mutations were computed in-memory on the plugin and must be applied locally.
-	// When sandboxID != "", ThinkStateServer already wrote them if sharing the volume; applying idempotently
-	// guarantees consistency even when ThinkStateServer and WorkbenchServer run in separate containers.
 	for _, mut := range facade.MapFileMutationsFromProto(resp.GetMutations()) {
 		if mut.Deleted {
 			if rmErr := fs.RemoveFile(ctx, mut.Path); rmErr != nil {
@@ -570,7 +656,6 @@ func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRun
 		spaceID = extractSpaceID(runner)
 	}
 
-	// If runner is a local or mock CommandRunner without a container handle, run CIVerifier directly against runner.
 	if spaceID == "" && sandboxID == "" {
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
@@ -602,8 +687,6 @@ func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRun
 	})
 	if rpcErr != nil {
 		if status.Code(rpcErr) == codes.Unimplemented || status.Code(rpcErr) == codes.FailedPrecondition {
-			// Separate-container setup: ThinkState plugin has no shared volume mount, so execute
-			// toolchain commands directly through the remote workbench sandbox CommandRunner!
 			return v.fallbackVerifier().Verify(ctx, runner)
 		}
 		return unwrapRPCError(rpcErr)
@@ -674,7 +757,7 @@ func (c *ThinkStateClient) ExtractPublicSurface(
 		return "", err
 	}
 
-	files := make(map[string][]byte, len(targetPaths)+1)
+	files := make(map[string][]byte, len(targetPaths)+2)
 	for _, p := range targetPaths {
 		if clean, sanErr := workbench.SanitizeRelativePath(p); sanErr == nil {
 			if raw, rErr := reader.ReadFile(ctx, clean); rErr == nil {
@@ -682,7 +765,7 @@ func (c *ThinkStateClient) ExtractPublicSurface(
 			}
 		}
 	}
-	for _, modCandidate := range []string{"src/go.mod", "go.mod", "package.json", "pyproject.toml"} {
+	for _, modCandidate := range []string{"src/go.mod", "go.mod", "angular.json", "package.json", "tsconfig.json", "pyproject.toml"} {
 		if _, already := files[modCandidate]; !already {
 			if raw, rErr := reader.ReadFile(ctx, modCandidate); rErr == nil {
 				files[modCandidate] = raw
@@ -707,7 +790,7 @@ func (c *ThinkStateClient) ExtractPublicSurface(
 }
 
 func (c *ThinkStateClient) ChallengePatcher(challengerModel string) workbench.Patcher {
-	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(challengerModel, thinkstate.PatchFormatSearchReplace)
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(challengerModel, c.defaultPatchFormat())
 	return &remotePatcher{
 		parent:        c,
 		workerModel:   challengerModel,
@@ -718,7 +801,7 @@ func (c *ThinkStateClient) ChallengePatcher(challengerModel string) workbench.Pa
 }
 
 func (c *ThinkStateClient) LockedRepairPatcher(workerModel string, lockedChallengePaths []string) workbench.Patcher {
-	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, thinkstate.PatchFormatSearchReplace)
+	format, instructions := c.config.Roles.Worker.PatcherSpecForModel(workerModel, c.defaultPatchFormat())
 	return &remotePatcher{
 		parent:       c,
 		workerModel:  workerModel,

@@ -1,13 +1,20 @@
-import { Component, computed, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from '@angular/core';
 import { FanInMode, WorkPackage } from '@org/llm-core-facade';
-import { InspectedFileChange } from '@org/llm-state-chat';
 import {
   CollapsibleScopePanel,
   FileInspectablePanel,
   InspectorNodePanel,
   NodeInspectorFileRequest,
 } from '@org/llm-ui-node-inspector';
+import { EpicFileChangeView } from '../epic-graph.models';
 import { cloneWorkPackage } from '../epic-plan.helpers';
 
 export type InspectorSectionKey =
@@ -19,10 +26,21 @@ export type InspectorSectionKey =
   | 'deps'
   | 'changes';
 
+function parseTargetFileLines(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 @Component({
   selector: 'llm-work-package-inspector',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './work-package-inspector.component.html',
   host: {
     class: 'block w-full',
@@ -39,7 +57,7 @@ export class WorkPackageInspectorComponent
   public readonly editable = input<boolean>(false);
   public readonly collapsed = input<boolean>(false);
   public readonly defaultFanInMode = input<FanInMode>('timeline_review');
-  public readonly candidateChanges = input<InspectedFileChange[]>([]);
+  public readonly candidateChanges = input<EpicFileChangeView[]>([]);
   public readonly activeFilePath = input<string | null>(null);
   public readonly canOpenExecutionTrace = input<boolean>(false);
 
@@ -52,13 +70,38 @@ export class WorkPackageInspectorComponent
 
   public collapsedSections = signal<Set<InspectorSectionKey>>(new Set());
 
+  /**
+   * Preserves in-progress newlines while editing targetFiles in the textarea,
+   * re-syncing only when switching packages or when external resets alter the parsed file set.
+   */
+  public targetFilesDraft = linkedSignal<
+    WorkPackage,
+    { id: string; text: string }
+  >({
+    source: this.item,
+    computation: (pkg, previous) => {
+      const incomingFiles = pkg.targetFiles ?? [];
+      if (previous?.value && previous.value.id === pkg.id) {
+        const draftFiles = parseTargetFileLines(previous.value.text);
+        if (
+          draftFiles.length === incomingFiles.length &&
+          draftFiles.every((f, idx) => f === incomingFiles[idx])
+        ) {
+          return previous.value;
+        }
+      }
+      return {
+        id: pkg.id,
+        text: incomingFiles.join('\n'),
+      };
+    },
+  });
+
+  public targetFilesText = computed<string>(() => this.targetFilesDraft().text);
+
   public availableDependencies = computed<WorkPackage[]>(() => {
     const currentId = this.item().id;
     return this.allPackages().filter((pkg) => pkg.id !== currentId);
-  });
-
-  public targetFilesText = computed<string>(() => {
-    return (this.item().targetFiles ?? []).join('\n');
   });
 
   public effectiveFanInMode = computed<FanInMode>(() => {
@@ -124,12 +167,9 @@ export class WorkPackageInspectorComponent
 
   public onTargetFilesInput(event: Event): void {
     const raw = (event.target as HTMLTextAreaElement).value;
-    const lines = raw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    this.targetFilesDraft.set({ id: this.item().id, text: raw });
     const next = cloneWorkPackage(this.item());
-    next.targetFiles = Array.from(new Set(lines));
+    next.targetFiles = parseTargetFileLines(raw);
     this.packageUpdated.emit(next);
   }
 
@@ -145,7 +185,7 @@ export class WorkPackageInspectorComponent
     this.packageUpdated.emit(next);
   }
 
-  public inspectChangedFile(change: InspectedFileChange): void {
+  public inspectChangedFile(change: EpicFileChangeView): void {
     const ref =
       change.targetRef ||
       (change.candidateId ? `candidate/${change.candidateId}` : change.baseRef || 'main');

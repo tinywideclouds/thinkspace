@@ -1,15 +1,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FlowInspectorComponent } from './flow-inspector.component';
+import { FlowInspectorComponent, FlowInspectorItemView } from './flow-inspector.component';
 import { ComponentRef } from '@angular/core';
 import { vi, describe, beforeEach, it, expect } from 'vitest';
-import { FlowExecutionChatItem } from '@org/llm-state-chat';
 
 describe('FlowInspectorComponent', () => {
   let component: FlowInspectorComponent;
   let fixture: ComponentFixture<FlowInspectorComponent>;
   let componentRef: ComponentRef<FlowInspectorComponent>;
 
-  const mockItem: FlowExecutionChatItem = {
+  const mockItem: FlowInspectorItemView = {
     id: 'exec-1',
     type: 'flow_execution',
     timestamp: { toString: () => '2026-10-23T12:00:00Z' } as unknown as Temporal.Instant,
@@ -56,18 +55,17 @@ describe('FlowInspectorComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should initialize and set the first agent as active', () => {
+  it('initializes with accessible dialog semantics and sets the first agent as active', () => {
     const item = component.flowItem();
 
-    expect(item).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('[role="dialog"][aria-modal="true"]')).toBeTruthy();
     expect(item.flowId).toBe('flow-999');
     expect(item.agents.length).toBe(2);
-
     expect(component.selectedAgentId()).toBe('agent-1');
     expect(component.activeAgent()?.instruction).toBe('Do A');
   });
 
-  it('should render lean file change summaries when stateDelta is stripped and reset selectedAgentId on flow switch', () => {
+  it('renders lean file change summaries when stateDelta is stripped and resets selectedAgentId on flow switch', () => {
     component.selectedAgentId.set('agent-2');
     fixture.detectChanges();
 
@@ -99,11 +97,16 @@ describe('FlowInspectorComponent', () => {
     expect(component.selectedAgentId()).toBe('wp-core');
   });
 
-  it('should emit close event when close button is clicked', () => {
+  it('emits inspectorClosed when close button is clicked or Escape is pressed', () => {
     const emitSpy = vi.spyOn(component.inspectorClosed, 'emit');
-    const closeButton = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    const closeButton = fixture.nativeElement.querySelector(
+      'button[aria-label="Close flow inspector"]'
+    ) as HTMLButtonElement;
 
     closeButton.click();
-    expect(emitSpy).toHaveBeenCalled();
+    expect(emitSpy).toHaveBeenCalledTimes(1);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(emitSpy).toHaveBeenCalledTimes(2);
   });
 });

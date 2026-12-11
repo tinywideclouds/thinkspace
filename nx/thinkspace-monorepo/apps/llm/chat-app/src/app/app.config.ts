@@ -1,36 +1,42 @@
 import {
   ApplicationConfig,
   provideBrowserGlobalErrorListeners,
+  provideZonelessChangeDetection,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { appRoutes } from './app.routes';
 import { provideHttpClient } from '@angular/common/http';
+import { appRoutes } from './app.routes';
 
 import { TransportService } from '@org/llm-core-transport';
-import { MockTransportService } from './mocks/mock-transport.service';
+import { ThinkspaceStateService, WorkbenchService } from '@org/llm-state-chat';
 
-import { WorkbenchService, ThinkspaceStateService } from '@org/llm-state-chat';
+import { MockTransportService } from './mocks/mock-transport.service';
 import { MockWorkbenchService } from './mocks/mock-workbench.service';
 import { MockThinkspaceStateService } from './mocks/mock-thinkspace-state.service';
 
-const useMock = import.meta.env.VITE_USE_MOCK === 'true';
+function isMockModeEnabled(): boolean {
+  try {
+    const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+    return meta.env?.['VITE_USE_MOCK'] === 'true';
+  } catch {
+    return false;
+  }
+}
+
+const useMock = isMockModeEnabled();
 
 export const appConfig: ApplicationConfig = {
   providers: [
+    provideZonelessChangeDetection(),
     provideBrowserGlobalErrorListeners(),
     provideRouter(appRoutes),
     provideHttpClient(),
-    {
-      provide: TransportService,
-      useClass: useMock ? MockTransportService : TransportService,
-    },
-    {
-      provide: WorkbenchService,
-      useClass: useMock ? MockWorkbenchService : WorkbenchService,
-    },
-    {
-      provide: ThinkspaceStateService,
-      useClass: useMock ? MockThinkspaceStateService : ThinkspaceStateService,
-    },
+    ...(useMock
+      ? [
+          { provide: TransportService, useClass: MockTransportService },
+          { provide: WorkbenchService, useClass: MockWorkbenchService },
+          { provide: ThinkspaceStateService, useClass: MockThinkspaceStateService },
+        ]
+      : []),
   ],
 };

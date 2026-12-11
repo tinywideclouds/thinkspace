@@ -11,7 +11,7 @@ describe('FocusHudComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [FocusHudComponent]
+      imports: [FocusHudComponent],
     }).compileComponents();
 
     fixture = TestBed.createComponent(FocusHudComponent);
@@ -21,43 +21,36 @@ describe('FocusHudComponent', () => {
     const mockFocus: AttentionFocus = {
       primaryFocus: ['architecture'],
       relatedContext: ['auth'],
-      dormantLenses: ['database']
+      dormantLenses: ['database'],
     };
 
     componentRef.setInput('focus', mockFocus);
     componentRef.setInput('activeHoverTag', null);
-    
     fixture.detectChanges();
   });
 
-  it('should create the HUD component', () => {
-    expect(component).toBeTruthy();
+  it('renders accessible tag buttons for primaryFocus and relatedContext', () => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['#architecture', '#auth']);
   });
 
-  it('should accept focus and activeHoverTag inputs', () => {
-    expect(component.focus()?.primaryFocus).toContain('architecture');
-    expect(component.activeHoverTag()).toBeNull();
-    
-    componentRef.setInput('activeHoverTag', 'auth');
-    fixture.detectChanges();
-    
-    expect(component.activeHoverTag()).toBe('auth');
-  });
+  it('emits tagHovered on mouseenter/mouseleave and tagClicked on button click', () => {
+    const hoverSpy = vi.spyOn(component.tagHovered, 'emit');
+    const clickSpy = vi.spyOn(component.tagClicked, 'emit');
 
-  it('should successfully emit tagHovered events', () => {
-    const emitSpy = vi.spyOn(component.tagHovered, 'emit');
-    
-    component.tagHovered.emit('auth');
-    expect(emitSpy).toHaveBeenCalledWith('auth');
-    
-    component.tagHovered.emit(null);
-    expect(emitSpy).toHaveBeenCalledWith(null);
-  });
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
 
-  it('should successfully emit tagClicked events', () => {
-    const emitSpy = vi.spyOn(component.tagClicked, 'emit');
-    
-    component.tagClicked.emit('architecture');
-    expect(emitSpy).toHaveBeenCalledWith('architecture');
+    buttons[1].dispatchEvent(new MouseEvent('mouseenter'));
+    expect(hoverSpy).toHaveBeenCalledWith('auth');
+
+    buttons[1].dispatchEvent(new MouseEvent('mouseleave'));
+    expect(hoverSpy).toHaveBeenCalledWith(null);
+
+    buttons[0].click();
+    expect(clickSpy).toHaveBeenCalledWith('architecture');
   });
 });

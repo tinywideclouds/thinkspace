@@ -5,6 +5,7 @@ import { Directive, input, output } from '@angular/core';
   standalone: true,
   host: {
     '(pointerdown)': 'handlePointerDown($event)',
+    '(mousedown)': 'handleMouseDown($event)',
     '(pointermove)': 'handlePointerMove($event)',
     '(click)': 'handleClick($event)',
     '(dblclick)': 'handleDoubleClick($event)',
@@ -25,6 +26,11 @@ export class GraphNodeDirective<T = unknown> {
     event.stopPropagation();
     this.startPos = { x: event.clientX, y: event.clientY };
     this.movedBeyondThreshold = false;
+  }
+
+  public handleMouseDown(event: MouseEvent): void {
+    if (event.button !== 0) return;
+    event.stopPropagation();
   }
 
   public handlePointerMove(event: PointerEvent): void {

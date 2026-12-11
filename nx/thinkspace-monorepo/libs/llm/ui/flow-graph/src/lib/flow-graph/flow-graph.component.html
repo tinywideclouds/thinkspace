@@ -1,5 +1,6 @@
 <ui-graph-canvas
   class="w-full h-full block bg-gray-50"
+  (pointerdown)="onCanvasPointerDown($event)"
   (mousedown)="onCanvasMouseDown($event)"
   (click)="onCanvasClick($event)"
   (userViewportMoved)="userViewportMoved.emit()">
@@ -14,12 +15,12 @@
         <button
           type="button"
           title="Click to inspect · Double-click to zoom"
-          class="pointer-events-auto absolute w-[280px] min-h-[116px] rounded-xl p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2 border-2 border-dashed"
-          [ngClass]="isSelected
+          [class]="(isSelected
             ? 'border-indigo-600 ring-2 ring-indigo-300 bg-white shadow-md'
             : stage.kind === 'adversarial_audit'
               ? 'border-purple-300 bg-purple-50/40 hover:border-purple-400 hover:bg-white'
-              : 'border-slate-300 bg-white/80 hover:border-indigo-400 hover:bg-white'"
+              : 'border-slate-300 bg-white/80 hover:border-indigo-400 hover:bg-white')
+            + ' pointer-events-auto absolute w-[280px] min-h-[116px] rounded-xl p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2 border-2 border-dashed'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
           [uiGraphNode]="node"
           (nodeSelect)="onCanvasNodeSelected($event)"
@@ -55,12 +56,12 @@
         <button
           type="button"
           title="Click to inspect · Double-click to zoom"
-          class="pointer-events-auto absolute w-[280px] min-h-[116px] bg-white rounded-lg shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2"
-          [ngClass]="isSelected
-            ? 'border-2 border-blue-500 ring-2 ring-blue-300 shadow-md'
+          [class]="(isSelected
+            ? 'border-2 border-blue-500 ring-2 ring-blue-300 shadow-md bg-white'
             : needsAction
               ? 'border-2 border-amber-400 ring-2 ring-amber-200 shadow-md bg-amber-50/30'
-              : 'border border-gray-200 hover:border-blue-300 hover:shadow-md'"
+              : 'border border-gray-200 hover:border-blue-300 hover:shadow-md bg-white')
+            + ' pointer-events-auto absolute w-[280px] min-h-[116px] rounded-lg shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
           [uiGraphNode]="node"
           (nodeSelect)="onCanvasNodeSelected($event)"
@@ -92,7 +93,7 @@
                 </span>
               }
               <span class="text-[10px] font-mono text-gray-400" [title]="node.id">
-                {{ node.id | slice:0:8 }}
+                {{ node.id.slice(0, 8) }}
               </span>
             </div>
           </div>
@@ -101,14 +102,12 @@
             <div class="flex flex-wrap items-center gap-1.5">
               @if (badges.verificationLabel) {
                 <span
-                  class="text-[10px] font-bold px-1.5 py-0.5 rounded border"
-                  [ngClass]="badges.verificationClass">
+                  [class]="'text-[10px] font-bold px-1.5 py-0.5 rounded border ' + badges.verificationClass">
                   {{ badges.verificationLabel }}
                 </span>
               }
               <span
-                class="text-[10px] font-bold px-1.5 py-0.5 rounded border"
-                [ngClass]="badges.resolutionClass">
+                [class]="'text-[10px] font-bold px-1.5 py-0.5 rounded border ' + badges.resolutionClass">
                 {{ badges.resolutionLabel }}
               </span>
               @if (badges.fileCount > 0) {
@@ -127,5 +126,4 @@
       }
     }
   </div>
-
 </ui-graph-canvas>

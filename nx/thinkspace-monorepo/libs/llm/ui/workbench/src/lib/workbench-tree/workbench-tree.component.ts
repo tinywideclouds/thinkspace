@@ -1,7 +1,13 @@
-import { Component, computed, input, output, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { FileChangeRecord } from '@org/core-file-utils';
-import { WorkbenchEntry } from '@org/llm-state-chat';
+import { WorkbenchEntry } from '@org/llm-core-facade';
 import { WorkbenchTreeRow, buildWorkbenchTreeRows } from './workbench-tree.models';
 
 type StringSet = Set<string>;
@@ -10,7 +16,7 @@ type ChangeMap = ReadonlyMap<string, FileChangeRecord>;
 @Component({
   selector: 'llm-workbench-tree',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-tree.component.html',
   host: { class: 'block h-full w-full' },
 })

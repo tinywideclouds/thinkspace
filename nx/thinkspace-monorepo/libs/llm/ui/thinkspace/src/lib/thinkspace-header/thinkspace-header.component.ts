@@ -1,12 +1,11 @@
-import { Component, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 export type ThinkspaceSurfaceMode = 'chat' | 'workbench';
 
 @Component({
   selector: 'llm-thinkspace-header',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './thinkspace-header.component.html',
   host: { class: 'block shrink-0 z-30' },
 })

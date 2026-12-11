@@ -4,7 +4,7 @@
   "sourceRoot": "libs/core/file-utils/src",
   "prefix": "lib",
   "projectType": "library",
-  "tags": ["scope:core"],
+  "tags": ["scope:core", "type:util"],
   "targets": {
     "lint": {
       "executor": "@nx/eslint:lint"

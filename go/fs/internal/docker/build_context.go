@@ -13,14 +13,16 @@ import (
 )
 
 var ignoredBuildContextDirs = map[string]bool{
+	".angular":     true,
 	".git":         true,
 	".graphdb":     true,
 	".idea":        true,
 	".vscode":      true,
-	"node_modules": true,
-	"vendor":       true,
+	"coverage":     true,
 	"dist":         true,
+	"node_modules": true,
 	"tmp":          true,
+	"vendor":       true,
 }
 
 func shouldSkipBuildPath(relSlash string, isDir bool) bool {
@@ -98,8 +100,15 @@ func NewDirectoryBuildSource(contextRootDir string, dockerfileRelSlash string) B
 					return hdrErr
 				}
 				hdr.Name = relSlash
-				if d.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
-					hdr.Name += "/"
+				if d.IsDir() {
+					if !strings.HasSuffix(hdr.Name, "/") {
+						hdr.Name += "/"
+					}
+					hdr.Mode = 0755
+				} else if strings.HasSuffix(relSlash, ".sh") {
+					hdr.Mode = 0755
+				} else if hdr.Mode&0777 == 0 {
+					hdr.Mode = 0644
 				}
 
 				if writeHdrErr := tw.WriteHeader(hdr); writeHdrErr != nil {

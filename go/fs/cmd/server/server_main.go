@@ -82,6 +82,34 @@ func locateDevGoWorkspaceRoot() string {
 	return ""
 }
 
+// registerLocalDockerfiles scans <goRoot>/docker/*.Dockerfile and registers each `<service>.Dockerfile`
+// as a local BuildSource for `thinkspace/<service>:latest` (e.g., `angular-plugin.Dockerfile` -> `thinkspace/angular-plugin:latest`).
+func registerLocalDockerfiles(logger *slog.Logger, imgMgr *docker.ImageManager, goRoot string) {
+	dockerDir := filepath.Join(goRoot, "docker")
+	entries, err := os.ReadDir(dockerDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".Dockerfile") {
+			continue
+		}
+		serviceName := strings.TrimSuffix(entry.Name(), ".Dockerfile")
+		if serviceName == "" {
+			continue
+		}
+		imageTag := fmt.Sprintf("thinkspace/%s:latest", serviceName)
+		relDockerfile := "docker/" + entry.Name()
+
+		buildRoot := goRoot
+		// Allow self-contained plugin sub-directories (e.g. <repo>/plugins/angular) if present; default to goRoot.
+		imgMgr.RegisterBuildSource(imageTag, docker.NewDirectoryBuildSource(buildRoot, relDockerfile))
+		if logger != nil {
+			logger.Info("🐳 Registered local Dockerfile build source", "image", imageTag, "dockerfile", relDockerfile)
+		}
+	}
+}
+
 func spaceIDFromWorkbenchPath(baseRoot string, workbenchDir string) string {
 	rel, err := filepath.Rel(baseRoot, workbenchDir)
 	if err != nil {
@@ -96,7 +124,7 @@ func spaceIDFromWorkbenchPath(baseRoot string, workbenchDir string) string {
 }
 
 // spaceContainerRequirement inspects space.json AND active chat meta.json files in spaceID
-// so both initially-containerized spaces and chats that transitioned from `intake` -> `golang`
+// so both initially-containerized spaces and chats that transitioned from `intake` -> `golang`/`angular`
 // automatically activate the containerized workbench.
 func spaceContainerRequirement(
 	ctx context.Context,
@@ -166,15 +194,7 @@ func run(
 	if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
 		imgMgr := docker.NewImageManager(dockerCli, nil)
 		if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
-			logger.Info("🐳 Detected local Go workspace root for on-demand Docker builds", "path", goRoot)
-			imgMgr.RegisterBuildSource(
-				docker.DefaultWorkbenchImage,
-				docker.NewDirectoryBuildSource(goRoot, "docker/workbench-server.Dockerfile"),
-			)
-			imgMgr.RegisterBuildSource(
-				docker.DefaultGolangImage,
-				docker.NewDirectoryBuildSource(goRoot, "docker/golang-plugin.Dockerfile"),
-			)
+			registerLocalDockerfiles(logger, imgMgr, goRoot)
 		}
 		containerMgr = docker.NewContainerManager(logger, dockerCli, imgMgr)
 		containerMgr.SetStopOnClose(stopContainers)
@@ -196,8 +216,8 @@ func run(
 
 	sysEmitter := telemetry.NewSlogEmitter(logger)
 
-	// Whenever a ThinkState has `runtime: container`, automatically look for a running plugin container
-	// in Docker (or pull/build and start one) and dial its loopback gRPC port.
+	// Whenever a ThinkState has `driver: plugin` / `runtime: container`, automatically look for a running
+	// plugin container in Docker (or pull/build and start one) and dial its loopback gRPC port.
 	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
 		return plugin.NewThinkStateClientWithDialer(cfg, func(endpoint string) (grpc.ClientConnInterface, error) {
 			target := strings.TrimSpace(endpoint)

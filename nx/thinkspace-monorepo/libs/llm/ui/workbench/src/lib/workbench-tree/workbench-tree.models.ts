@@ -1,5 +1,5 @@
 import { FileChangeRecord } from '@org/core-file-utils';
-import { WorkbenchEntry } from '@org/llm-state-chat';
+import { WorkbenchEntry } from '@org/llm-core-facade';
 
 export interface WorkbenchTreeRow {
   path: string;
@@ -21,13 +21,20 @@ interface MutableTreeNode {
   children: Map<string, MutableTreeNode>;
 }
 
-const IGNORED_SEGMENTS = new Set(['.git', 'chats', 'node_modules', 'vendor']);
+const IGNORED_SEGMENTS = new Set([
+  '.git',
+  '.thinkspace',
+  'chats',
+  'node_modules',
+  'vendor',
+  '.DS_Store',
+]);
 
 export function isIgnoredWorkbenchPath(rawPath: string): boolean {
   const clean = rawPath.trim().replace(/^\/+|\/+$/g, '');
   if (!clean) return true;
   for (const seg of clean.split('/')) {
-    if (!seg || IGNORED_SEGMENTS.has(seg) || seg.startsWith('.')) {
+    if (!seg || seg === '.' || seg === '..' || IGNORED_SEGMENTS.has(seg)) {
       return true;
     }
   }

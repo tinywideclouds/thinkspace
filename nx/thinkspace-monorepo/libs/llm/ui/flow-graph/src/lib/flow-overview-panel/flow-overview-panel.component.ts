@@ -1,5 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   ChallengeRetention,
   FileContextMetaData,
@@ -19,7 +18,7 @@ import { FlowBranchSummary } from '../flow-graph.models';
 @Component({
   selector: 'llm-flow-overview-panel',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './flow-overview-panel.component.html',
   host: {
     class: 'block w-full',

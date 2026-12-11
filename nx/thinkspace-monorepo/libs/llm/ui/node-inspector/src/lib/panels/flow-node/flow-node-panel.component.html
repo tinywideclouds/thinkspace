@@ -1,14 +1,16 @@
 <div class="flex flex-col gap-3">
   @if (item().agents.length > 0) {
-    <div class="flex gap-1.5 overflow-x-auto pb-1">
+    <div class="flex gap-1.5 overflow-x-auto pb-1" role="tablist">
       @for (agent of item().agents; track agent.agentId) {
+        @let isSelected = activeAgent()?.agentId === agent.agentId;
         <button
           type="button"
+          role="tab"
+          [attr.aria-selected]="isSelected"
           (click)="agentSelected.emit(agent.agentId)"
-          class="px-2.5 py-1 rounded text-xs font-bold border cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-          [ngClass]="activeAgent()?.agentId === agent.agentId
-            ? 'bg-blue-50 border-blue-400 text-blue-700'
-            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'">
+          [class]="isSelected
+            ? 'px-2.5 py-1 rounded text-xs font-bold border cursor-pointer flex items-center gap-1.5 whitespace-nowrap bg-blue-50 border-blue-400 text-blue-700'
+            : 'px-2.5 py-1 rounded text-xs font-bold border cursor-pointer flex items-center gap-1.5 whitespace-nowrap bg-white border-gray-200 text-gray-700 hover:bg-gray-100'">
           <span>{{ agent.passed ? '✅' : '❌' }}</span>
           <span>{{ agent.agentId }}</span>
         </button>
@@ -47,10 +49,9 @@
                 <div class="px-2.5 py-1.5 bg-gray-50 flex items-center justify-between gap-2">
                   <span class="font-mono font-semibold text-gray-800 truncate">{{ step.command }}</span>
                   <span
-                    class="text-[10px] font-bold px-1.5 py-0.5 rounded"
-                    [ngClass]="step.status === 'SUCCESS'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-red-100 text-red-800'">
+                    [class]="step.status === 'SUCCESS'
+                      ? 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800'
+                      : 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-800'">
                     {{ step.status }}
                   </span>
                 </div>
