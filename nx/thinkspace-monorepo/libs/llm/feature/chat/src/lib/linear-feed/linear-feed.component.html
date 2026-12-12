@@ -123,17 +123,14 @@
         @let turn = entry.turn;
         <llm-turn-group
           [attr.data-turn-id]="turn.id"
-          (click)="onMainTurnClicked()"
           [isEditMode]="facade.isEditMode()"
           [isSelected]="facade.selectedTurnIds().has(turn.id)"
           [isHighlighted]="facade.isTurnHighlighted(turn)"
           [pinnedUI]="!!turn.pinnedUI"
           [pinnedContext]="!!turn.pinnedContext"
           [isFocusMode]="facade.isFocusMode()"
-          [allowAsideFork]="true"
           [tags]="turn.tags"
           [showTurnTagFooter]="!hasModelBlock(turn)"
-          (asideForkRequested)="facade.startAsideAtTurn(turn)"
           (tagHover)="facade.setHoveredTag($event)"
           (tagClick)="facade.toggleSelectedTag($event)"
           (selectionToggled)="facade.toggleTurnSelection(turn.id)">

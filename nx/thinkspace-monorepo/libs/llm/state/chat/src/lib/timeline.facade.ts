@@ -55,6 +55,7 @@ export interface WorkbenchOpenRequest {
 }
 
 type StringSet = Set<string>;
+const PENDING_ASIDE_PLACEHOLDER_BRANCH = '__pending_aside__';
 
 @Injectable({ providedIn: 'root' })
 export class TimelineFacade {
@@ -267,18 +268,22 @@ export class TimelineFacade {
     inheritedTagsMap: ReadonlyMap<string, string[]>;
     pinnedUiSet: ReadonlySet<string>;
   }): AsideTrackViewModel {
-    const asideItems = this.asideStore.getAsideItemsForBranch(
-      params.asideBranch,
-      params.forkPointId
-    );
+    const isPendingPlaceholder = params.asideBranch === PENDING_ASIDE_PLACEHOLDER_BRANCH;
+    const asideItems = isPendingPlaceholder
+      ? []
+      : this.asideStore.getAsideItemsForBranch(params.asideBranch, params.forkPointId);
     const asideTurns = bundleSegmentItemsIntoTurns(
       asideItems,
       params.inheritedTagsMap,
       params.pinnedUiSet
     );
 
-    const expanded = this.asideStore.expandedAsideBranch() === params.asideBranch;
-    const isActiveAside = this.asideStore.activeAsideBranch() === params.asideBranch;
+    const expanded = isPendingPlaceholder
+      ? true
+      : this.asideStore.expandedAsideBranch() === params.asideBranch;
+    const isActiveAside = isPendingPlaceholder
+      ? true
+      : this.asideStore.activeAsideBranch() === params.asideBranch;
     const isMainRunningHere = params.isTailTrack && this.connection.isTurnRunning();
 
     return {
@@ -291,7 +296,9 @@ export class TimelineFacade {
       mainActivityLabel: isMainRunningHere
         ? this.connection.turnActivityMessage() || 'Thinking...'
         : null,
-      isAsideRunning: isActiveAside && this.asideStore.isAsideTurnRunning(),
+      isAsideRunning:
+        isActiveAside &&
+        (this.asideStore.isAsideTurnRunning() || this.asideStore.isStartingAside()),
       asideActivityLabel: isActiveAside
         ? this.asideStore.asideActivityMessage() || null
         : null,
@@ -459,6 +466,29 @@ export class TimelineFacade {
           afterJoins.push(trackBlock);
         }
       }
+
+      // Only mount a placeholder aside track AFTER a prompt has been dispatched
+      // and is awaiting the `aside_started` branch assignment from the server.
+      const isDispatchingNewAside =
+        Boolean(this.asideStore.isStartingAside?.()) &&
+        !this.asideStore.activeAsideBranch();
+
+      if (isDispatchingNewAside) {
+        afterJoins.push({
+          kind: 'aside_track',
+          track: this.buildAsideTrackViewModel({
+            asideBranch: PENDING_ASIDE_PLACEHOLDER_BRANCH,
+            forkPointId: this.asideStore.forkPointId?.() || '',
+            parallelMainTurns: [],
+            isTailTrack: true,
+            resolution: 'ignored',
+            createdDuringMainTurn: this.connection.isTurnRunning(),
+            summaryText: '',
+            inheritedTagsMap,
+            pinnedUiSet,
+          }),
+        });
+      }
     }
 
     return afterJoins;
@@ -470,13 +500,8 @@ export class TimelineFacade {
       .map((b) => b.turn)
   );
 
-  public startAsideAtTurn(turn: Turn): void {
-    const forkNodeId = resolveTurnTailNodeId(turn);
-    this.asideStore.openDrawer(forkNodeId, this.connection.isTurnRunning());
-  }
-
   public switchToAsideTrack(asideBranch: string): void {
-    if (!asideBranch) return;
+    if (!asideBranch || asideBranch === PENDING_ASIDE_PLACEHOLDER_BRANCH) return;
     const nowOpen = this.asideStore.toggleTrackView(asideBranch, undefined, true);
     if (nowOpen) {
       const existingItems = this.asideStore.getAsideItemsForBranch(asideBranch);
@@ -491,11 +516,14 @@ export class TimelineFacade {
   }
 
   public promoteAsideTrack(asideBranch: string, mode: BranchJoinMode): void {
+    if (!asideBranch || asideBranch === PENDING_ASIDE_PLACEHOLDER_BRANCH) return;
     this.connection.rejoinAside(mode, asideBranch);
   }
 
   public cancelAsideTrackTurn(asideBranch: string): void {
-    this.connection.cancelAsideTurn(asideBranch);
+    const target =
+      asideBranch === PENDING_ASIDE_PLACEHOLDER_BRANCH ? undefined : asideBranch;
+    this.connection.cancelAsideTurn(target);
   }
 
   public unansweredTailPromptId = computed<string | null>(() => {
@@ -556,12 +584,20 @@ export class TimelineFacade {
   }
 
   public activeTurnStatus = computed<string | null>(() => {
-    if (this.asideStore.expandedAsideBranch()) {
-      return null;
-    }
     if (!this.connection.isTurnRunning()) {
       return null;
     }
+
+    const hasExpandedTailAside = this.visibleEntries().some(
+      (entry) =>
+        entry.kind === 'aside_track' &&
+        entry.track.expanded &&
+        entry.track.isMainRunningHere
+    );
+    if (hasExpandedTailAside) {
+      return null;
+    }
+
     if (
       Boolean(this.pendingContextReview()) ||
       Boolean(this.pendingScaffold()) ||

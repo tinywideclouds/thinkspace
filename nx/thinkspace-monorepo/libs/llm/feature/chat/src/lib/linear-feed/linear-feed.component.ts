@@ -326,10 +326,6 @@ export class LinearFeedComponent {
     }
   }
 
-  public onMainTurnClicked(): void {
-    this.facade.switchToMainTrack?.();
-  }
-
   public hasModelBlock(turn: Turn): boolean {
     if (turn.leader.type === 'model') return true;
     return turn.blocks.some((b) => b.type === 'model');

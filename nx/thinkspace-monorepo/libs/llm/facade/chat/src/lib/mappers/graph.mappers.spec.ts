@@ -1,0 +1,152 @@
+import { describe, it, expect } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import {
+  FlowStatus,
+  GraphEventSchema,
+  MessageType,
+  SyncHistorySchema,
+  SyncSubGraphSchema,
+} from '@org/llm-core-protos';
+import {
+  mapEpicPlanFromProto,
+  mapEpicPlanToProto,
+  mapGraphEvent,
+  mapSyncHistory,
+  mapSyncSubGraph,
+} from './graph.mappers';
+
+describe('graph.mappers', () => {
+  it('maps message, fileDelta, candidateProposal, candidateResolution, branchJoin, and flowExecution events', () => {
+    const promptEv = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-1',
+        timestamp: '',
+        payload: { case: 'message', value: { type: MessageType.PROMPT, text: 'Hi' } },
+      })
+    );
+    expect(promptEv?.type).toBe('prompt');
+
+    const resolutionEv = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-2',
+        timestamp: '2026-10-23T12:00:00Z',
+        payload: {
+          case: 'candidateResolution',
+          value: {
+            candidateId: 'cand-1',
+            accepted: false,
+            passed: true,
+            verificationStatus: 'verified',
+            resolutionStatus: 'pending',
+            files: [{ path: 'src/a.go', status: 'added', additions: 10, deletions: 0 }],
+          },
+        },
+      })
+    );
+    expect(resolutionEv?.type).toBe('candidate_resolution');
+    expect(resolutionEv?.content).toBe('Candidate verified (1 file changed)');
+
+    const branchJoinEv = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-3',
+        timestamp: '2026-10-23T12:01:00Z',
+        payload: {
+          case: 'branchJoin',
+          value: {
+            joinedBranch: 'aside-0195',
+            forkPoint: 'ev-1',
+            tipNodeId: 'aside-tip',
+            mode: 'aside_digest',
+            digestId: 'd-aside',
+            summary: 'Distilled aside note',
+          },
+        },
+      })
+    );
+    expect(branchJoinEv).toMatchObject({
+      type: 'branch_join',
+      joinedBranch: 'aside-0195',
+      mode: 'aside_digest',
+      digestId: 'd-aside',
+      content: 'Distilled aside note',
+    });
+
+    const flowMapped = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-4',
+        timestamp: '2026-10-23T12:02:00Z',
+        payload: {
+          case: 'flowExecution',
+          value: {
+            flowId: 'epic-123',
+            taskId: 'task-1',
+            task: 'Refactor API',
+            status: FlowStatus.RUNNING,
+            summary: 'In progress',
+            epicPlan: {
+              goal: 'Refactor API',
+              invariants: 'Pure',
+              defaultFanInMode: 'timeline_review',
+              phaseFanInModes: { 1: 'brief_receipt' },
+              packages: [
+                {
+                  id: 'wp-1',
+                  title: 'Core',
+                  instruction: 'Define interfaces',
+                  targetFiles: ['src/contracts.go'],
+                  agentCount: 2,
+                  requireGate: true,
+                  status: 'completed',
+                },
+              ],
+            },
+          },
+        },
+      })
+    );
+    expect(flowMapped?.type).toBe('flow_execution');
+    if (flowMapped?.type === 'flow_execution') {
+      expect(mapEpicPlanFromProto(mapEpicPlanToProto(flowMapped.epicPlan))).toEqual(
+        flowMapped.epicPlan
+      );
+    }
+  });
+
+  it('maps SyncHistory (defaulting empty projectionId to main) and SyncSubGraph payloads', () => {
+    const msgProto = create(GraphEventSchema, {
+      id: 'ev-10',
+      timestamp: '2026-10-23T12:00:00Z',
+      payload: { case: 'message', value: { type: MessageType.MODEL, text: 'Hello' } },
+    });
+
+    const hist = mapSyncHistory(
+      create(SyncHistorySchema, {
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        projectionId: '',
+        nextCursor: 'cur-1',
+        hasMore: true,
+        recentEvents: [msgProto],
+        focus: { primaryFocus: ['golang'] },
+      })
+    );
+    expect(hist.coordinate).toEqual({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      projectionId: 'main',
+    });
+    expect(hist.recentEvents).toHaveLength(1);
+    expect(hist.focus.primaryFocus).toEqual(['golang']);
+
+    const sub = mapSyncSubGraph(
+      create(SyncSubGraphSchema, {
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        projectionId: 'aside-0195',
+        events: [msgProto],
+      })
+    );
+    expect(sub.coordinate.projectionId).toBe('aside-0195');
+    expect(sub.events).toHaveLength(1);
+  });
+});

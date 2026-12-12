@@ -41,6 +41,25 @@ import {
 } from '@org/llm-domain-chat';
 import { mapAvailableSpaces } from '@org/llm-facade-thinkspace';
 import {
+  mapProjectionCoordinateFromProto,
+} from './mappers/shared.mappers';
+import {
+  mapGraphEvent,
+  mapSyncHistory,
+  mapSyncSubGraph,
+} from "./mappers/graph.mappers";
+import {
+  mapAsideRejoined,
+  mapAsideStarted,
+  mapPreviewContext,
+  mapRequestModelFallback,
+  mapRequestPhaseGate,
+  mapRequestPlanReview,
+  mapRequestReview,
+  mapTelemetryEvent,
+} from "./mappers/inbound.mappers"
+import {
+  
   buildApproveContextEvent,
   buildCancelAsideTurnEvent,
   buildCancelTurnEvent,
@@ -61,19 +80,7 @@ import {
   buildSubmitAsidePromptEvent,
   buildSubmitPromptEvent,
   buildSwitchBranchEvent,
-  mapAsideRejoined,
-  mapAsideStarted,
-  mapGraphEvent,
-  mapPreviewContext,
-  mapProjectionCoordinateFromProto,
-  mapRequestModelFallback,
-  mapRequestPhaseGate,
-  mapRequestPlanReview,
-  mapRequestReview,
-  mapSyncHistory,
-  mapSyncSubGraph,
-  mapTelemetryEvent,
-} from './mappers';
+} from "./mappers/outbound.mappers";
 
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
 

@@ -43,6 +43,27 @@ function isAsideProjection(projectionId: string | undefined): boolean {
   return Boolean(projectionId && projectionId.startsWith('aside-'));
 }
 
+function isTurnTerminalTelemetry(eventType: string): boolean {
+  const lower = (eventType || '').trim().toLowerCase();
+  return (
+    lower === 'turn_complete' ||
+    lower === 'turn_completed' ||
+    lower === 'aside_complete' ||
+    lower === 'aside_turn_complete' ||
+    lower === 'done'
+  );
+}
+
+function isDelegationLeadInMessage(text: string): boolean {
+  return (
+    text.startsWith('Delegating ') ||
+    text.startsWith('Collaborating ') ||
+    text.startsWith('Exploring ') ||
+    text.startsWith('Executing ') ||
+    text.startsWith('Planning ')
+  );
+}
+
 function extractWorkerInstructionsFromPreview(
   previewContext: PreviewContext,
   runningFlow: FlowExecutionChatItem | null
@@ -273,6 +294,8 @@ export class ChatConnectionService {
       return;
     }
 
+    this.aside.expandedAsideBranch.set(branch);
+    this.aside.isDrawerOpen.set(true);
     this.aside.asideError.set(null);
     this.aside.isAsideTurnRunning.set(true);
     this.aside.asideActivityMessage.set('Thinking...');
@@ -1016,8 +1039,15 @@ export class ChatConnectionService {
   }
 
   private resolveChatStreamCoordinate(
+    nodeId: string,
     explicit?: ProjectionCoordinate
   ): ProjectionCoordinate | null {
+    if (!explicit?.projectionId && this.aside.hasActiveAside()) {
+      console.warn(
+        `[ChatConnectionService] chat_stream for node ${nodeId} arrived without coordinate.projectionId while an aside branch is active.`
+      );
+    }
+
     const spaceId = explicit?.spaceId || this.workspace.activeSpaceId() || '';
     const chatId = explicit?.chatId || this.workspace.activeChatId() || '';
     const projectionId =
@@ -1136,75 +1166,117 @@ export class ChatConnectionService {
               ]
             : subGraphIds;
           this.graphStore.resetProjection(event.coordinate, mergedIds, false);
+
+          if (
+            isAsideProjection(event.coordinate.projectionId) &&
+            this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId)
+          ) {
+            const asideItems = this.aside.getAsideItemsForBranch(event.coordinate.projectionId);
+            const tailAsideItem = asideItems[asideItems.length - 1];
+            if (
+              tailAsideItem?.type === 'model' &&
+              (tailAsideItem.content.trim().length > 0 ||
+                Boolean(tailAsideItem.metadata?.['context_recipe_id']))
+            ) {
+              this.aside.isAsideTurnRunning.set(false);
+              this.aside.asideActivityMessage.set('');
+            }
+          }
         }
         break;
       }
 
       case 'streamed_graph_event': {
-        const isAsideEvent = isAsideProjection(event.coordinate.projectionId);
+        const projId = event.coordinate.projectionId || 'main';
+        const normalizedCoordinate: ProjectionCoordinate = {
+          ...event.coordinate,
+          projectionId: projId,
+        };
+        const isAsideEvent = isAsideProjection(projId);
 
-        if (this.cognitive.pendingPhaseGate() && event.coordinate.projectionId === 'main') {
+        const existingNode = this.graphStore.nodes().get(event.event.id);
+        const mergedEvent =
+          event.event.type === 'model' &&
+          !event.event.content &&
+          existingNode?.type === 'model' &&
+          existingNode.content
+            ? { ...event.event, content: existingNode.content }
+            : event.event;
+
+        const hasCompletedModelContent =
+          mergedEvent.type === 'model' &&
+          (mergedEvent.content.length > 0 ||
+            Boolean(mergedEvent.metadata?.['context_recipe_id']) ||
+            mergedEvent.metadata?.['stream_interrupted'] === 'true');
+
+        if (this.cognitive.pendingPhaseGate() && projId === 'main') {
           this.cognitive.pendingPhaseGate.set(null);
         }
         if (
-          event.event.type === 'flow_execution' &&
-          (event.event.status === 'COMPLETED' || event.event.status === 'FAILED') &&
-          this.cognitive.pendingEpicFinalResolution()?.epicFlowId === event.event.flowId
+          mergedEvent.type === 'flow_execution' &&
+          (mergedEvent.status === 'COMPLETED' || mergedEvent.status === 'FAILED') &&
+          this.cognitive.pendingEpicFinalResolution()?.epicFlowId === mergedEvent.flowId
         ) {
           this.cognitive.pendingEpicFinalResolution.set(null);
         }
 
         if (
           isAsideEvent &&
-          this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId) &&
-          this.aside.activeAsideBranch() === event.coordinate.projectionId
+          this.isCurrentChat(normalizedCoordinate.spaceId, normalizedCoordinate.chatId)
         ) {
-          if (event.event.type === 'model' && event.event.content.length > 0) {
-            this.aside.isAsideTurnRunning.set(false);
-            this.aside.asideActivityMessage.set('');
-          } else if (
-            event.event.type === 'prompt' &&
-            event.event.metadata?.['delivery_status'] === 'failed'
-          ) {
-            this.aside.isAsideTurnRunning.set(false);
-            this.aside.asideActivityMessage.set('');
+          if (!this.aside.threads().has(projId)) {
+            this.aside.onAsideStarted(
+              projId,
+              this.aside.forkPointId() || '',
+              this.isTurnRunning()
+            );
+          }
+
+          const matchesActiveOrTrackedAside =
+            this.aside.activeAsideBranch() === projId ||
+            this.aside.expandedAsideBranch() === projId ||
+            this.aside.threads().has(projId);
+
+          if (matchesActiveOrTrackedAside) {
+            if (hasCompletedModelContent) {
+              this.aside.isAsideTurnRunning.set(false);
+              this.aside.asideActivityMessage.set('');
+            } else if (
+              mergedEvent.type === 'prompt' &&
+              mergedEvent.metadata?.['delivery_status'] === 'failed'
+            ) {
+              this.aside.isAsideTurnRunning.set(false);
+              this.aside.asideActivityMessage.set('');
+            }
           }
         }
 
         const activeProj = this.timeline.activeProjectionId() || 'main';
         if (
           !isAsideEvent &&
-          this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId) &&
-          event.coordinate.projectionId === activeProj
+          this.isCurrentChat(normalizedCoordinate.spaceId, normalizedCoordinate.chatId) &&
+          projId === activeProj
         ) {
           if (
-            event.event.type === 'model' &&
-            event.event.content.length > 0 &&
-            !event.event.content.startsWith('Delegating ') &&
-            !event.event.content.startsWith('Collaborating ') &&
-            !event.event.content.startsWith('Exploring ') &&
-            !event.event.content.startsWith('Executing ') &&
-            !event.event.content.startsWith('Planning ')
+            hasCompletedModelContent &&
+            !isDelegationLeadInMessage(mergedEvent.content)
           ) {
             this.markTurnIdle();
           } else if (
-            event.event.type === 'prompt' &&
-            event.event.metadata?.['delivery_status'] === 'failed'
+            mergedEvent.type === 'prompt' &&
+            mergedEvent.metadata?.['delivery_status'] === 'failed'
           ) {
             this.markTurnIdle();
           } else if (
-            event.event.type === 'flow_execution' &&
-            (event.event.status === 'COMPLETED' || event.event.status === 'FAILED')
+            mergedEvent.type === 'flow_execution' &&
+            (mergedEvent.status === 'COMPLETED' || mergedEvent.status === 'FAILED')
           ) {
             this.markTurnIdle();
           }
         }
 
-        this.graphStore.upsert([event.event]);
-
-        if (event.coordinate) {
-          this.graphStore.appendToProjection(event.coordinate, [event.event.id]);
-        }
+        this.graphStore.upsert([mergedEvent]);
+        this.graphStore.appendToProjection(normalizedCoordinate, [mergedEvent.id]);
         break;
       }
 
@@ -1261,7 +1333,7 @@ export class ChatConnectionService {
           break;
         }
 
-        const targetCoord = this.resolveChatStreamCoordinate(event.coordinate);
+        const targetCoord = this.resolveChatStreamCoordinate(event.nodeId, event.coordinate);
         if (
           event.coordinate &&
           event.coordinate.spaceId &&
@@ -1313,7 +1385,10 @@ export class ChatConnectionService {
 
       case 'telemetry_event': {
         if (event.channel === 'aside') {
-          if (event.eventType === 'turn_cancelled') {
+          if (
+            event.eventType === 'turn_cancelled' ||
+            isTurnTerminalTelemetry(event.eventType)
+          ) {
             this.aside.markAsideIdle();
           } else if (event.eventType === 'error') {
             this.aside.markAsideIdle();
@@ -1325,9 +1400,20 @@ export class ChatConnectionService {
         }
 
         this.flow.processTelemetry(event);
-        if (event.eventType === 'turn_cancelled') {
+        if (
+          event.eventType === 'turn_cancelled' ||
+          isTurnTerminalTelemetry(event.eventType)
+        ) {
           this.markTurnIdle();
-        } else if (event.channel === 'system' && event.eventType === 'error') {
+        } else if (
+          event.eventType === 'flow_complete' &&
+          !this.findActiveRunningFlow()
+        ) {
+          this.markTurnIdle();
+        } else if (
+          (event.channel === 'system' || event.channel === 'manager') &&
+          event.eventType === 'error'
+        ) {
           this.markTurnIdle();
         } else if (
           this.isTurnRunning() &&
