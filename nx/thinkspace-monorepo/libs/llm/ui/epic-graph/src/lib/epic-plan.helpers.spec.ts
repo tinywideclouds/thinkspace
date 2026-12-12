@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EpicGraphPlan } from '@org/llm-core-facade';
+import { EpicGraphPlan } from '@org/llm-domain-chat';
 import {
   cloneEpicPlan,
   detectIndependentFileOverlaps,
@@ -66,12 +66,10 @@ describe('epic-plan.helpers', () => {
   });
 
   it('flags file overlaps only between independent (non-ancestor) packages', () => {
-    // wp-2 and wp-3 are independent siblings touching src/collide.go
     expect(detectIndependentFileOverlaps(basePlan.packages)).toEqual([
       { file: 'src/collide.go', packageIds: ['wp-2', 'wp-3'] },
     ]);
 
-    // If wp-3 depends on wp-2, they are sequential by dependency -> no overlap notice
     const sequential = updateWorkPackageInPlan(basePlan, {
       ...basePlan.packages[2],
       dependsOn: ['wp-2'],

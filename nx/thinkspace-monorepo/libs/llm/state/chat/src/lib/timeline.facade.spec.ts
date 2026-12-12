@@ -26,6 +26,7 @@ import { TimelineStore } from './timeline.store';
 import { UiSettingsService } from './ui-settings.service';
 
 type StringSet = Set<string>;
+type FlowStateMap = Map<string, FlowState>;
 
 interface MockTimelineStore {
   coreChat: WritableSignal<ChatItem[]>;
@@ -35,7 +36,7 @@ interface MockTimelineStore {
 }
 
 interface MockFlowStore {
-  flowStates: WritableSignal>;
+  flowStates: WritableSignal<FlowStateMap>;
   inspectFlow: Mock<(item: FlowExecutionChatItem) => void>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
   inspectedGraphId: WritableSignal<string | null>;
@@ -115,7 +116,7 @@ describe('TimelineFacade', () => {
     };
 
     mockFlow = {
-      flowStates: signal(new Map()),
+      flowStates: signal(new Map<string, FlowState>()),
       inspectFlow: vi.fn(),
       inspectedFlow: signal(null),
       inspectedGraphId: signal(null),

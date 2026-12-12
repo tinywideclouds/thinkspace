@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
-  ChallengeRetention,
+  ChatItem,
   FileContextMetaData,
   FlowChallengePreset,
+  FlowExecutionChatItem,
   FlowFanInPreset,
   FlowStagePlanConfig,
   PreviewContext,
-} from '@org/llm-core-facade';
-import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
+} from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import {
   CollapsibleScopePanel,
   FileInspectablePanel,

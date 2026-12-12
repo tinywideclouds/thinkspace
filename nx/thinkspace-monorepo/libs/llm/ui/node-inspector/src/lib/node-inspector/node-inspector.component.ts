@@ -7,7 +7,6 @@ import {
   output,
 } from '@angular/core';
 import {
-  CandidateDiffLookup,
   CandidateProposalChatItem,
   CandidateResolutionChatItem,
   CandidateReviewRequest,
@@ -20,7 +19,8 @@ import {
   PlannedFlowStageNode,
   PreviewContext,
   extractNodeFileChanges,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { CandidateDiffLookup } from '@org/llm-domain-workbench';
 import {
   ContextInspectionMode,
   ContextInspectorComponent,

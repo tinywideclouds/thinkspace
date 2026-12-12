@@ -19,12 +19,14 @@ import {
   CognitiveStore,
   FlowStore,
 } from '@org/llm-state-chat';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
-import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 import {
   EpicGraphManagerComponent,
   EpicPlanDecisionEvent,
+  EpicWorkbenchBridge,
 } from '@org/llm-ui-epic-graph';
+import { FlowGraphManagerComponent } from '../flow-graph-manager/flow-graph-manager.component';
 
 export type DagOverlayTab = 'epic_plan' | 'execution_trace';
 
@@ -42,9 +44,30 @@ export class ChatDagObservatoryComponent {
   public connection = inject(ChatConnectionService);
   public cognitive = inject(CognitiveStore);
   public flow = inject(FlowStore);
+  private workbench = inject(WorkbenchService, { optional: true });
 
   public dagOverlayTab = signal<DagOverlayTab>('epic_plan');
   public parentEpicGraphId = this.flow.inspectedParentGraphId;
+
+  public epicWorkbenchBridge = computed<EpicWorkbenchBridge | null>(() => {
+    const wb = this.workbench;
+    if (!wb) return null;
+    wb.materializedDiffs?.();
+    wb.materializedFiles?.();
+    return {
+      baseRef: wb.baseRef?.() || 'main',
+      getCachedCandidateDiff: (candId, baseBranch) =>
+        wb.getCachedCandidateDiff?.(candId, baseBranch) ?? null,
+      getCachedFilePreview: (path, ref, baseBranch) =>
+        wb.getCachedFilePreview?.(path, ref, baseBranch) ?? null,
+      materializeCandidateDiff: (candId, baseBranch) =>
+        wb.materializeCandidateDiff
+          ? wb.materializeCandidateDiff(candId, baseBranch)
+          : Promise.resolve([]),
+      inspectFile: (path, ref, baseBranch) =>
+        wb.inspectFile ? wb.inspectFile(path, ref, baseBranch) : Promise.resolve(null),
+    };
+  });
 
   public isEditingEpicBlueprint = computed<boolean>(() => {
     const graphId = this.flow.inspectedGraphId();

@@ -1,7 +1,8 @@
 # llm-ui-hud
 
-This library was generated with [Nx](https://nx.dev).
+Pure presentational HUD components (`FocusHudComponent`) displaying active cognitive focus tags and related context lenses.
 
-## Running unit tests
-
-Run `nx test llm-ui-hud` to execute the unit tests.
+## Rules
+* **MUST** remain 100% presentational (`input()` / `output()` only).
+* **MUST NOT** import `@org/llm-state-*`, `@org/llm-data-access-*`, `@org/llm-facade-*`, or `@org/llm-core-protos`.
+* **MUST** import domain contracts exclusively from `@org/llm-domain-*`.

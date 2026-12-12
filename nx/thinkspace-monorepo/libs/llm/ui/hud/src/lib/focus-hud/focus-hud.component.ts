@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { AttentionFocus } from '@org/llm-core-facade';
+import { AttentionFocus } from '@org/llm-domain-chat';
 
 @Component({
   selector: 'llm-focus-hud',

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { FileContextMetaData } from '@org/llm-core-facade';
+import { FileContextMetaData } from '@org/llm-domain-chat';
 
 @Component({
   selector: 'llm-desk',

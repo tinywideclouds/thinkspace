@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { DelegationStrategy } from '@org/llm-core-facade';
+import { DelegationStrategy } from '@org/llm-domain-chat';
 import { GateActionPanelComponent } from './gate-action-panel.component';
 
 describe('GateActionPanelComponent', () => {
@@ -43,7 +43,7 @@ describe('GateActionPanelComponent', () => {
 
     const approveBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Approve')) as HTMLButtonElement;
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Approve')) as HTMLButtonElement;
     approveBtn.click();
 
     expect(spy).toHaveBeenCalledWith(true);
@@ -62,7 +62,7 @@ describe('GateActionPanelComponent', () => {
 
     const manualBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Manual Review')) as HTMLButtonElement;
+    ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Manual Review')) as HTMLButtonElement;
     manualBtn.click();
 
     expect(spy).toHaveBeenCalledWith({

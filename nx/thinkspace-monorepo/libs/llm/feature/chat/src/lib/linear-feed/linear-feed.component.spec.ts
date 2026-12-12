@@ -26,6 +26,7 @@ import {
 import { LinearFeedComponent } from './linear-feed.component';
 
 type StringSet = Set<string>;
+type FlowStateMap = Map<string, FlowState>;
 
 interface MockTimelineFacade {
   viewMode: WritableSignal<'linear' | 'cognitive'>;
@@ -48,7 +49,7 @@ interface MockTimelineFacade {
   visibleFeed: WritableSignal<Turn[]>;
   visibleEntries: Signal<VisibleTimelineBlock[]>;
 
-  flowStates: WritableSignal>;
+  flowStates: WritableSignal<FlowStateMap>;
   isLoadingHistory: WritableSignal<boolean>;
   paginationSettings: WritableSignal<{ size: number; prefetchIndex: number }>;
   uiSettings: {
@@ -175,7 +176,7 @@ describe('LinearFeedComponent', () => {
           customVisibleEntries() ??
           visibleFeedSig().map((turn) => ({ kind: 'turn' as const, turn }))
       ),
-      flowStates: signal(new Map()),
+      flowStates: signal(new Map<string, FlowState>()),
       isLoadingHistory: signal(false),
       paginationSettings: signal({ size: 20, prefetchIndex: 4 }),
       uiSettings: {

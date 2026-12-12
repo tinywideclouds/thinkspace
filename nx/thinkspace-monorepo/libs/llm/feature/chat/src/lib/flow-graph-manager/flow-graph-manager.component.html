@@ -188,6 +188,8 @@
         #graphView
         class="w-full h-full block"
         [flowId]="flowId()"
+        [localNodes]="localProjectionNodes()"
+        [allNodesCache]="graphStore.nodes()"
         [selectedNodeId]="activeSelectionId()"
         [actionRequiredNodeIds]="actionRequiredNodeIds()"
         [stagePlanConfig]="stagePlanConfig()"
@@ -195,6 +197,7 @@
         [flowItem]="activeFlowItem()"
         [supportsChallenge]="supportsChallenge()"
         [awaitingResolution]="awaitingResolutionKind()"
+        (subGraphLoadRequested)="connection.loadSubGraph($event)"
         (nodeClicked)="onNodeSelected($event)"
         (plannedStageClicked)="onPlannedStageSelected($event)"
         (nodeZoomRequested)="onNodeZoomRequested($event)"

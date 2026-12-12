@@ -23,7 +23,7 @@ import {
   RecipeTokenSummary,
   RecipeTrajectoryEvent,
   RecipeWorkbenchItem,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 
 export type ContextInspectionMode = 'sent' | 'now' | 'compare';
 
@@ -33,7 +33,7 @@ export interface ContextApprovalEvent {
   branchInstructions?: Record<string, string>;
 }
 
-// Re-export view aliases mapped directly to @org/llm-core-facade domain types
+// Re-export view aliases mapped directly to @org/llm-domain-chat domain types
 export type ContextRecipeTrajectoryEventView = RecipeTrajectoryEvent;
 export type ContextRecipeWorkbenchItemView = RecipeWorkbenchItem;
 export type ContextRecipeMapbookLayerView = RecipeMapbookLayer;

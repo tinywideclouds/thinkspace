@@ -1,7 +1,8 @@
 # llm-ui-cognitive-graph
 
-This library was generated with [Nx](https://nx.dev).
+Pure presentational cognitive graph view (`CognitiveGraphComponent`) displaying Core Anchors (sticky digests), Cognitive Trajectory clusters, and active Working Memory items.
 
-## Running unit tests
-
-Run `nx test llm-ui-cognitive-graph` to execute the unit tests.
+## Rules
+* **MUST** remain 100% presentational (`input()` / `output()` only).
+* **MUST NOT** import `@org/llm-state-*`, `@org/llm-data-access-*`, `@org/llm-facade-*`, or `@org/llm-core-protos`.
+* **MUST** import domain contracts exclusively from `@org/llm-domain-*`.

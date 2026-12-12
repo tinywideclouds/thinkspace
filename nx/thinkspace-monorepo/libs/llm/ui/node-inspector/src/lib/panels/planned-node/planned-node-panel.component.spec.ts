@@ -6,7 +6,7 @@ import {
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import { PlannedNodePanelComponent } from './planned-node-panel.component';
 
 describe('PlannedNodePanelComponent', () => {
@@ -88,7 +88,9 @@ describe('PlannedNodePanelComponent', () => {
 
     const fileBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('src/auth.go')) as HTMLButtonElement;
+    ).find((b: unknown) =>
+      (b as HTMLButtonElement).textContent?.includes('src/auth.go')
+    ) as HTMLButtonElement;
     fileBtn.click();
     expect(fileSpy).toHaveBeenCalledWith({
       path: 'src/auth.go',

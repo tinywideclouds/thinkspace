@@ -13,7 +13,7 @@ import {
   extractAttemptPrefix,
   hasStructuredTrace,
   parseVerificationTrace,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 
 export interface FlowTrackerLogItem {
   id: string;

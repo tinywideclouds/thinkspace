@@ -1,4 +1,4 @@
-import { EpicGraphPlan, WorkPackage } from '@org/llm-core-facade';
+import { EpicGraphPlan, WorkPackage } from '@org/llm-domain-chat';
 import { normalizeRelativePath } from '@org/core-file-utils';
 import {
   DagEdge,

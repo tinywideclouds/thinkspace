@@ -75,18 +75,20 @@
           [liveFlow]="flow.flowStates().get(graphId)"
           [pendingPhaseGate]="cognitive.pendingPhaseGate()"
           [pendingFinalResolution]="effectiveEpicFinalResolution()"
+          [workbenchBridge]="epicWorkbenchBridge()"
           (planDecided)="onPlanReviewDecided($event)"
           (phaseGateDecision)="onGraphPhaseGateDecision($event)"
           (phaseGatePauseToggled)="onGraphPhaseGatePauseToggled($event)"
           (finalResolutionDecided)="onFinalResolutionDecided($event)"
           (openExecutionTrace)="switchToExecutionTrace($event)"
-          (openSubGraph)="openChildSubGraph($event)">
+          (openSubGraph)="openChildSubGraph($event)"
+          (subGraphLoadRequested)="connection.loadSubGraph($event)">
         </llm-epic-graph-manager>
       } @else {
-        <llm-flow-graph-manager
+        <feature-flow-graph-manager
           [flowId]="graphId"
           (blueprintClosed)="closeDagOverlay()">
-        </llm-flow-graph-manager>
+        </feature-flow-graph-manager>
       }
     </div>
   </div>

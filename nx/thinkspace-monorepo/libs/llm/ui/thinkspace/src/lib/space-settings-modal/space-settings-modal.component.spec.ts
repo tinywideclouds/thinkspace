@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { SpaceSettings } from '@org/llm-core-facade';
+import { SpaceSettings } from '@org/llm-domain-thinkspace';
 import { SpaceSettingsModalComponent } from './space-settings-modal.component';
 
 describe('SpaceSettingsModalComponent', () => {

@@ -5,7 +5,7 @@ import {
   UrlSourceStatus,
   parseCitationsMetadata,
   parseUrlSourcesMetadata,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import { MarkdownComponent } from '@org/core-ui';
 import {
   DiagnosticNodePanel,

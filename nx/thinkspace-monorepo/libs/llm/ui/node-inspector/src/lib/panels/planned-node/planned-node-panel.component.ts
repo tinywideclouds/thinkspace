@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
-  ChallengeRetention,
   FileContextMetaData,
   FlowChallengePreset,
   FlowFanInPreset,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import {
   FileInspectablePanel,
   InspectorNodePanel,

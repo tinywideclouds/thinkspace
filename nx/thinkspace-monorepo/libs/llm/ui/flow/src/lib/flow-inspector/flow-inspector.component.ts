@@ -9,11 +9,11 @@ import {
 import {
   AgentRecord,
   EpicGraphPlan,
-  FileChangeSummary,
   FlowExecutionGraphEvent,
   TraceStep,
   parseVerificationTrace,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
+import { FileChangeSummary } from '@org/llm-domain-workbench';
 
 export interface FlowInspectorItemView {
   id: string;

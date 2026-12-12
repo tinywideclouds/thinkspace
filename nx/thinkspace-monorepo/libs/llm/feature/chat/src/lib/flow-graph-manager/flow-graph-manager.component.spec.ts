@@ -5,26 +5,28 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import {
   CandidateReviewRequest,
+  ChatItem,
   ContextStage,
   DelegationStrategy,
   FlowStagePlanConfig,
+  PendingScaffoldRequest,
   PreviewContext,
-} from '@org/llm-core-facade';
-import { FlowGraphManagerComponent } from './flow-graph-manager.component';
+} from '@org/llm-domain-chat';
+import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import { WorkbenchFilePreview } from '@org/llm-domain-workbench';
+import {
+  ChatConnectionService,
+  CognitiveStore,
+  FlowStore,
+  GraphStore,
+} from '@org/llm-state-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   CachedCandidateDiff,
   CachedFilePreview,
-  ChatConnectionService,
-  ChatItem,
-  CognitiveStore,
-  DEFAULT_SPACE_SETTINGS,
-  FlowStore,
-  GraphStore,
-  PendingScaffoldRequest,
-  ThinkspaceStateService,
-  WorkbenchFilePreview,
   WorkbenchService,
-} from '@org/llm-state-chat';
+} from '@org/llm-state-workbench';
+import { FlowGraphManagerComponent } from './flow-graph-manager.component';
 
 type ChatItemMap = Map<string, ChatItem>;
 type ProjectionMap = Map<string, string[]>;
@@ -51,11 +53,6 @@ describe('FlowGraphManagerComponent', () => {
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
 
   beforeEach(async () => {
-    vi.stubGlobal('Temporal', {
-      Now: { instant: () => ({ toString: () => '2026-10-23T12:00:00Z' }) },
-      Instant: { from: (value: string) => ({ toString: () => value }) },
-    });
-
     nodesSignal = signal(new Map<string, ChatItem>());
     projectionsSignal = signal(new Map<string, string[]>());
     pendingContextReviewSignal = signal<PreviewContext | null>(null);
@@ -108,7 +105,7 @@ describe('FlowGraphManagerComponent', () => {
                 ) || [];
               return ids
                 .map((id) => nodesSignal().get(id))
-                .filter((item): item is ChatItem => Boolean(item));
+                .filter((item): item is ChatItem => Boolean(item) && !item.tombstoned);
             },
           },
         },
@@ -162,8 +159,8 @@ describe('FlowGraphManagerComponent', () => {
             materializeCandidateDiff: materializeDiffSpy,
             inspectFile: inspectFileSpy,
             getCachedCandidateDiff: vi.fn(() => null),
-            getCachedFilePreview: vi.fn((path: string, ref: string) =>
-              cachedPreviews.get(`${ref}:${path}`) ?? null
+            getCachedFilePreview: vi.fn(
+              (path: string, ref: string) => cachedPreviews.get(`${ref}:${path}`) ?? null
             ),
             materializedDiffs: signal(new Map<string, CachedCandidateDiff>()),
             materializedFiles: signal(new Map<string, CachedFilePreview>()),
@@ -205,6 +202,7 @@ describe('FlowGraphManagerComponent', () => {
 
     nodesSignal.set(new Map([[outcomeNode.id, outcomeNode]]));
     projectionsSignal.set(new Map([['golang:chat-1:flow-1', [outcomeNode.id]]]));
+    fixture.detectChanges();
 
     component.onNodeSelected(outcomeNode);
     fixture.detectChanges();
@@ -309,14 +307,15 @@ describe('FlowGraphManagerComponent', () => {
       })
     );
 
-    // Drill-down parent navigation back to Epic
     inspectedParentGraphIdSignal.set('epic-parent-1');
     fixture.detectChanges();
 
     const returnEmitSpy = vi.spyOn(component.returnToParent, 'emit');
     const backBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((btn: any) => btn.textContent?.includes('Back to Epic')) as HTMLButtonElement;
+    ).find((btn: unknown) =>
+      (btn as HTMLButtonElement).textContent?.includes('Back to Epic')
+    ) as HTMLButtonElement;
     expect(backBtn).toBeTruthy();
     backBtn.click();
 
@@ -461,10 +460,7 @@ describe('FlowGraphManagerComponent', () => {
 
     nodesSignal.set(new Map([[strategyGateNode.id, strategyGateNode]]));
     projectionsSignal.set(new Map([['golang:chat-1:flow-1', [strategyGateNode.id]]]));
-    component.onLayoutChanged({
-      nodes: [{ id: strategyGateNode.id, x: 0, y: 200, isPlanned: false, data: strategyGateNode }],
-      edges: [],
-    });
+    fixture.detectChanges();
 
     pendingStrategySignal.set(true);
     TestBed.flushEffects();

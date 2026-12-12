@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EpicGraphPlan } from '@org/llm-core-facade';
+import { EpicGraphPlan } from '@org/llm-domain-chat';
 import { cloneEpicPlan, updateWorkPackageInPlan } from './epic-plan.helpers';
 import { buildEpicWaveLayout } from './epic-wave-layout';
 

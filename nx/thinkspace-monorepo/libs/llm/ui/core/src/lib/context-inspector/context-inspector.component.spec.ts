@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ContextInspectorComponent } from './context-inspector.component';
-import { ContextStage } from '@org/llm-core-facade';
 import { ComponentRef } from '@angular/core';
 import { vi, describe, beforeEach, afterEach, it, expect } from 'vitest';
+import { ContextStage } from '@org/llm-domain-chat';
+import { ContextInspectorComponent } from './context-inspector.component';
 
 describe('ContextInspectorComponent', () => {
   let component: ContextInspectorComponent;

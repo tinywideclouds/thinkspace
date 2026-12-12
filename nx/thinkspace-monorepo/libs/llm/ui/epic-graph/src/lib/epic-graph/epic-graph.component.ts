@@ -7,7 +7,7 @@ import {
   output,
   viewChild,
 } from '@angular/core';
-import { EpicGraphPlan, WorkPackage } from '@org/llm-core-facade';
+import { EpicGraphPlan, WorkPackage } from '@org/llm-domain-chat';
 import {
   DagEdgesComponent,
   GraphCanvasComponent,

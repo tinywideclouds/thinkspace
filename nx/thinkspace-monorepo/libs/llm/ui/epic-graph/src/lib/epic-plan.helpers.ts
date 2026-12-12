@@ -1,4 +1,4 @@
-import { EpicGraphPlan, FanInMode, WorkPackage } from '@org/llm-core-facade';
+import { EpicGraphPlan, FanInMode, WorkPackage } from '@org/llm-domain-chat';
 import { normalizeRelativePath } from '@org/core-file-utils';
 import { EpicFileOverlapNotice } from './epic-graph.models';
 
@@ -53,10 +53,6 @@ export function getWaveFanInMode(plan: EpicGraphPlan, waveIndex: number): FanInM
   );
 }
 
-/**
- * Detects independent packages (neither depends transitively on the other) that touch
- * the same target file, explaining why Kahn wave scheduling serialized them across waves.
- */
 export function detectIndependentFileOverlaps(
   packages: WorkPackage[]
 ): EpicFileOverlapNotice[] {

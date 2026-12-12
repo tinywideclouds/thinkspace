@@ -1,5 +1,4 @@
-import { PlannedFlowStageNode } from '@org/llm-core-facade';
-import { ChatItem } from '@org/llm-state-chat';
+import { ChatItem, PlannedFlowStageNode } from '@org/llm-domain-chat';
 import { DagEdge } from '@org/core-ui-graph';
 
 export const FLOW_NODE_WIDTH = 280;

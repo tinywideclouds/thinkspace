@@ -1,17 +1,17 @@
 import {
-  FileChangeSummary,
+  CandidateResolutionChatItem,
+  ChatItem,
   FlowChallengePreset,
+  FlowExecutionChatItem,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import {
-  CandidateResolutionChatItem,
-  ChatItem,
-  FlowExecutionChatItem,
+  FileChangeSummary,
   normalizeCandidateId,
   parseGateCandidateIds,
-} from '@org/llm-state-chat';
+} from '@org/llm-domain-workbench';
 import { DagNodeInput } from '@org/core-ui-graph';
 import {
   CandidateNodeBadgeView,
@@ -59,11 +59,6 @@ export function isTerminalCandidateResolutionItem(item: ChatItem): boolean {
   return resStatus !== 'pending';
 }
 
-/**
- * Merges a flow subgraph's local nodes with cross-subgraph parent nodes (e.g. Architect proposal),
- * main-timeline gate/strategy nodes, and main-timeline terminal `candidate_resolution` outcomes
- * (`Proposal ACCEPTED` / `REJECTED`) matching any candidate ID owned by the flow.
- */
 export function resolveFlowNodesWithMainResolutions(params: {
   targetFlowId: string;
   localNodes: ChatItem[];
@@ -125,7 +120,6 @@ export function resolveFlowNodesWithMainResolutions(params: {
     }
   }
 
-  // Collect all candidate IDs belonging to this flow so main-timeline Proposal ACCEPTED/REJECTED nodes join the graph
   const flowCandidateIds = new Set<string>();
   const registerCand = (raw?: string) => {
     if (!raw) return;
@@ -172,11 +166,6 @@ export function resolveFlowNodesWithMainResolutions(params: {
   return Array.from(flowNodesMap.values());
 }
 
-/**
- * Resolves explicit `parent*` edges for a node within `liveMap`, synthesizing a visual edge
- * from the `Review Gate` (or matching `Candidate Outcome` / `Join` node) when a main-timeline
- * terminal `candidate_resolution` node was recorded without a cross-subgraph `parent_id`.
- */
 export function resolveNodeParentIdsInFlow(
   node: ChatItem,
   liveMap: ReadonlyMap<string, ChatItem>
@@ -223,11 +212,6 @@ export function resolveNodeParentIdsInFlow(
   return [];
 }
 
-/**
- * Computes verification, resolution, and file-diff badges for a `candidate_resolution` node,
- * upgrading upstream `PENDING REVIEW` outcomes once a terminal resolution for the same
- * `candidateId` exists in `allNodes`.
- */
 export function buildCandidateNodeBadges(
   item: ChatItem,
   allNodes: ReadonlyArray<ChatItem>

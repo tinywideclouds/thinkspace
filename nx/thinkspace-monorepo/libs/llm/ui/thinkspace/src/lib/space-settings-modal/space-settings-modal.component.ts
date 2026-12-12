@@ -11,7 +11,7 @@ import {
   LLMFallbackConfig,
   LLMFallbackPolicy,
   SpaceSettings,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-thinkspace';
 
 function resolveInitialFallback(
   s: SpaceSettings

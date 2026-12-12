@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { EpicGraphPlan, FanInMode } from '@org/llm-core-facade';
+import { EpicGraphPlan, FanInMode } from '@org/llm-domain-chat';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 
 @Component({

@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { DeskComponent } from './desk.component';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { FileContextMetaData } from '@org/llm-core-facade';
+import { FileContextMetaData } from '@org/llm-domain-chat';
+import { DeskComponent } from './desk.component';
 
 describe('DeskComponent', () => {
   let component: DeskComponent;

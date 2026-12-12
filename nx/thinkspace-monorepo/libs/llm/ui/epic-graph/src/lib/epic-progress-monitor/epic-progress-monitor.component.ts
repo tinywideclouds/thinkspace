@@ -10,7 +10,7 @@ import {
   EpicGraphPlan,
   PhaseGateAction,
   PhaseGateState,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import {
   ChatPhaseGatePromptComponent,
   PhaseGateDecisionEvent,

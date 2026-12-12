@@ -5,21 +5,19 @@ import {
   createFileChangeRecord,
 } from '@org/core-file-utils';
 import {
-  CachedContextRecipe,
-  CachedFilePreview,
-  CandidateDiffCacheMap,
-  CandidateLoadingSet,
-  ContextRecipeCacheMap,
-  ContextRecipeComparison,
-  ContextRecipeMeta,
-  DEFAULT_CANDIDATE_DIFF_TTL_MS,
-  FilePreviewCacheMap,
-  MAX_CACHED_CANDIDATE_DIFFS,
   WorkbenchEntry,
   WorkbenchFilePreview,
   WorkbenchStatus,
   normalizeCandidateId,
-} from '@org/llm-state-chat';
+} from '@org/llm-domain-workbench';
+import {
+  CachedFilePreview,
+  CandidateDiffCacheMap,
+  CandidateLoadingSet,
+  DEFAULT_CANDIDATE_DIFF_TTL_MS,
+  FilePreviewCacheMap,
+  MAX_CACHED_CANDIDATE_DIFFS,
+} from '@org/llm-state-workbench';
 import rawMockGraph from './mock-graph.json';
 
 interface MockGraphWithFiles {
@@ -128,7 +126,6 @@ export class MockWorkbenchService {
 
   public materializedDiffs = signal<CandidateDiffCacheMap>(new Map());
   public materializedFiles = signal<FilePreviewCacheMap>(new Map());
-  public materializedRecipes = signal<ContextRecipeCacheMap>(new Map());
   public loadingCandidateDiffs = signal<CandidateLoadingSet>(new Set());
 
   public effectiveRef = computed<string>(
@@ -159,7 +156,6 @@ export class MockWorkbenchService {
     this.fileError.set(null);
     this.materializedDiffs.set(new Map());
     this.materializedFiles.set(new Map());
-    this.materializedRecipes.set(new Map());
     this.loadingCandidateDiffs.set(new Set());
   }
 
@@ -232,18 +228,6 @@ export class MockWorkbenchService {
       return null;
     }
     return entry.preview;
-  }
-
-  public getCachedContextRecipe(
-    recipeId: string,
-    chatId = 'chat-1',
-    mode: 'compare' | 'sent' = 'compare'
-  ): ContextRecipeComparison | null {
-    const entry = this.materializedRecipes().get(`${chatId}:${recipeId}:${mode}`);
-    if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
-      return null;
-    }
-    return entry.comparison;
   }
 
   public evictExpiredDiffs(now: Temporal.Instant = Temporal.Now.instant()): void {
@@ -326,123 +310,6 @@ export class MockWorkbenchService {
         return next;
       });
     }
-  }
-
-  public async inspectContextRecipe(
-    recipeId: string,
-    options?: { chatId?: string; mode?: 'compare' | 'sent'; forceRefresh?: boolean }
-  ): Promise<ContextRecipeComparison> {
-    const chatId = options?.chatId || 'chat-1';
-    const mode = options?.mode ?? 'compare';
-    const key = `${chatId}:${recipeId}:${mode}`;
-
-    if (!options?.forceRefresh) {
-      const cached = this.getCachedContextRecipe(recipeId, chatId, mode);
-      if (cached) return cached;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    const comparison: ContextRecipeComparison = {
-      mode,
-      recipe: {
-        id: recipeId,
-        targetNodeId: 'mock-node',
-        subGraphName: 'main',
-        role: 'manager',
-        model: 'gemini-3.8-flash',
-        thinkState: 'golang',
-        configScope: 'space',
-        iteration: 0,
-        createdAt: '2026-10-23T12:00:00Z',
-        workbenchHeads: { workbench: 'a1b2c3d' },
-        primaryFocus: ['backend', 'golang'],
-        relatedContext: [],
-        dormantLenses: ['auth'],
-        droppedNodeIds: [],
-        droppedFilePaths: [],
-        tokenSummary: {
-          rulesTokens: 180,
-          mapbookTokens: 45,
-          longTermTokens: 60,
-          workingMemTokens: 90,
-          catalystTokens: 25,
-          workbenchTokens: 110,
-          totalTokens: 510,
-        },
-      },
-      asSent: {
-        persona: 'You are operating within an automated Go ThinkSpace.',
-        formattingConstraints: '',
-        mapbookLayers: [
-          { layer: 'Structural', content: 'Directory Tree:\n- src/\n  - src/main.go' },
-        ],
-        longTermMemory: ['Pinned architecture invariant: standard net/http'],
-        workingMemory: [{ role: 'user', content: 'Scaffold initial HTTP server' }],
-        catalyst: { role: 'user', content: 'Extract pure projection layer' },
-        workbench: [{ path: 'src/main.go', content: 'package main\nfunc main() {}\n', tokenCount: 8 }],
-        activeTags: ['backend'],
-      },
-      asNow: {
-        persona: 'You are operating within an automated Go ThinkSpace.',
-        formattingConstraints: '',
-        mapbookLayers: [
-          {
-            layer: 'Structural',
-            content: 'Directory Tree:\n- src/\n  - src/main.go\n  - src/projection.go',
-          },
-        ],
-        longTermMemory: [
-          'Pinned architecture invariant: standard net/http',
-          'Recent digest: Projection layer extracted into src/projection.go',
-        ],
-        workingMemory: [{ role: 'user', content: 'Scaffold initial HTTP server' }],
-        catalyst: { role: 'user', content: 'Extract pure projection layer' },
-        workbench: [
-          {
-            path: 'src/main.go',
-            content: 'package main\nfunc main() { startServerWithEngine(NewProjectionEngine()) }\n',
-            tokenCount: 18,
-          },
-        ],
-        activeTags: ['backend'],
-      },
-      currentConfigScope: 'space',
-      delta: {
-        identical: false,
-        configChanged: false,
-        oldConfigScope: 'space',
-        newConfigScope: 'space',
-        personaChanged: false,
-        formattingChanged: false,
-        changedMapbookLayers: ['Structural'],
-        addedLongTermCount: 1,
-        removedLongTermCount: 0,
-        workingMemoryOldCount: 1,
-        workingMemoryNewCount: 1,
-        workingMemoryChanged: false,
-        catalystChanged: false,
-        fileDeltas: [{ path: 'src/main.go', status: 'modified', oldTokens: 8, newTokens: 18 }],
-        tokenDelta: 42,
-      },
-    };
-
-    const entry: CachedContextRecipe = {
-      comparison,
-      expiresAt: this.nextExpiry(),
-    };
-
-    this.materializedRecipes.update((map) => {
-      const next: ContextRecipeCacheMap = new Map(map);
-      next.set(key, entry);
-      return next;
-    });
-
-    return comparison;
-  }
-
-  public async listNodeRecipes(_nodeId: string): Promise<ContextRecipeMeta[]> {
-    return [];
   }
 
   public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {

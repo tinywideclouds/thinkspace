@@ -3,7 +3,7 @@ import { ChangeKind } from '@org/core-file-utils';
 import {
   CandidateResolutionStatus,
   CandidateVerificationStatus,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 
 export interface NodeInspectorFileRequest {
   path: string;

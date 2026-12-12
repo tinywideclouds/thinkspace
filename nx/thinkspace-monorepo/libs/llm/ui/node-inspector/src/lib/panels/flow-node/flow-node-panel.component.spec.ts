@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { FlowExecutionChatItem } from '@org/llm-state-chat';
+import { FlowExecutionChatItem } from '@org/llm-domain-chat';
 import { FlowNodePanelComponent } from './flow-node-panel.component';
 
 describe('FlowNodePanelComponent', () => {

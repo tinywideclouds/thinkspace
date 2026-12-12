@@ -1,8 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { ContextStage, FlowStagePlanConfig } from '@org/llm-core-facade';
-import { ChatItem } from '@org/llm-state-chat';
+import { ChatItem, ContextStage, FlowStagePlanConfig } from '@org/llm-domain-chat';
 import { FlowOverviewPanelComponent } from './flow-overview-panel.component';
 
 describe('FlowOverviewPanelComponent', () => {

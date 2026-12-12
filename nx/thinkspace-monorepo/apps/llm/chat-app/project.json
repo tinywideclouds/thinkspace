@@ -4,7 +4,7 @@
   "projectType": "application",
   "prefix": "app",
   "sourceRoot": "apps/llm/chat-app/src",
-  "tags": ["scope:llm"],
+  "tags": ["scope:llm", "type:app"],
   "targets": {
     "generate-mock": {
       "executor": "nx:run-commands",
@@ -57,7 +57,7 @@
       "executor": "@angular/build:dev-server",
       "defaultConfiguration": "development",
       "options": {
-        "port": 4201, 
+        "port": 4201,
         "proxyConfig": "apps/llm/chat-app/proxy.conf.json"
       },
       "configurations": {

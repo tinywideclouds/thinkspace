@@ -15,12 +15,12 @@ import {
   FlowState,
   FlowStore,
 } from '@org/llm-state-chat';
-import { FlowGraphManagerComponent } from '@org/llm-ui-flow-graph';
 import { EpicGraphManagerComponent } from '@org/llm-ui-epic-graph';
+import { FlowGraphManagerComponent } from '../flow-graph-manager/flow-graph-manager.component';
 import { ChatDagObservatoryComponent } from './chat-dag-observatory.component';
 
 @Component({
-  selector: 'llm-flow-graph-manager',
+  selector: 'feature-flow-graph-manager',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: '',
@@ -45,12 +45,14 @@ class MockEpicGraphManagerComponent {
   liveFlow = input<unknown>();
   pendingPhaseGate = input<unknown>();
   pendingFinalResolution = input<unknown>();
+  workbenchBridge = input<unknown>();
   planDecided = output<unknown>();
   phaseGateDecision = output<unknown>();
   phaseGatePauseToggled = output<boolean>();
   finalResolutionDecided = output<EpicFinalAction>();
   openExecutionTrace = output<string>();
   openSubGraph = output<string>();
+  subGraphLoadRequested = output<string>();
 }
 
 describe('ChatDagObservatoryComponent', () => {
@@ -87,6 +89,7 @@ describe('ChatDagObservatoryComponent', () => {
             submitPhaseGateDecision: vi.fn(),
             setPhaseGatePaused: vi.fn(),
             submitPrompt: vi.fn(),
+            loadSubGraph: vi.fn(),
           },
         },
         {

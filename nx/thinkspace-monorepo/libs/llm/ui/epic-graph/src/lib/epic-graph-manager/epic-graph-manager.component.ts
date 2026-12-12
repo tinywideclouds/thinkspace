@@ -21,15 +21,13 @@ import {
   FanInMode,
   PhaseGateState,
   WorkPackage,
+} from '@org/llm-domain-chat';
+import {
+  CandidateDiffLookup,
   WorkbenchFilePreview,
   normalizeCandidateId,
   resolveParentBaselineRef,
-} from '@org/llm-core-facade';
-import {
-  CandidateDiffLookup,
-  ChatConnectionService,
-  WorkbenchService,
-} from '@org/llm-state-chat';
+} from '@org/llm-domain-workbench';
 import { FileViewerComponent } from '@org/core-ui';
 import { PhaseGateDecisionEvent } from '@org/llm-ui-chat';
 import { WaveLaneColumn } from '@org/core-ui-graph';
@@ -39,6 +37,7 @@ import {
   EpicLiveAgentView,
   EpicLiveFlowView,
   EpicWaveLayoutResult,
+  EpicWorkbenchBridge,
 } from '../epic-graph.models';
 import {
   cloneEpicPlan,
@@ -81,8 +80,6 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
   },
 })
 export class EpicGraphManagerComponent {
-  private workbench = inject(WorkbenchService);
-  private connection = inject(ChatConnectionService, { optional: true });
   private destroyRef = inject(DestroyRef);
 
   public plan = input.required<EpicGraphPlan>();
@@ -93,6 +90,7 @@ export class EpicGraphManagerComponent {
   public liveFlow = input<EpicLiveFlowView | undefined>(undefined);
   public pendingPhaseGate = input<PhaseGateState | null>(null);
   public pendingFinalResolution = input<EpicFinalResolutionPrompt | null>(null);
+  public workbenchBridge = input<EpicWorkbenchBridge | null>(null);
 
   public planDecided = output<EpicPlanDecisionEvent>();
   public phaseGateDecision = output<PhaseGateDecisionEvent>();
@@ -121,6 +119,7 @@ export class EpicGraphManagerComponent {
   public isMonitorCollapsed = signal<boolean>(false);
   public isInspectorCollapsed = signal<boolean>(false);
   private isOverviewPinned = signal<boolean>(false);
+  private fileCacheRevision = signal<number>(0);
 
   public latestLayout = signal<EpicWaveLayoutResult>({
     nodes: [],
@@ -157,7 +156,6 @@ export class EpicGraphManagerComponent {
       if (id && !isEditable) {
         untracked(() => {
           this.subGraphLoadRequested.emit(id);
-          this.connection?.loadSubGraph(id);
         });
       }
     });
@@ -205,16 +203,17 @@ export class EpicGraphManagerComponent {
     effect(() => {
       const pkg = this.selectedPackage();
       const changes = this.selectedPackageChanges();
-      if (!pkg?.candidateId || this.editable()) {
+      const bridge = this.workbenchBridge();
+      if (!pkg?.candidateId || this.editable() || !bridge?.materializeCandidateDiff) {
         return;
       }
+      const candidateId = pkg.candidateId;
       const inferredBaseRef = changes[0]?.baseRef;
       untracked(() => {
-        if (typeof this.workbench.materializeCandidateDiff === 'function') {
-          void this.workbench
-            .materializeCandidateDiff(pkg.candidateId!, inferredBaseRef)
-            .catch(() => []);
-        }
+        void bridge
+          .materializeCandidateDiff?.(candidateId, inferredBaseRef)
+          .then(() => this.fileCacheRevision.update((n) => n + 1))
+          .catch(() => []);
       });
     });
 
@@ -322,32 +321,29 @@ export class EpicGraphManagerComponent {
   });
 
   public diffLookup = computed<CandidateDiffLookup>(() => {
-    this.workbench.materializedDiffs?.();
+    this.fileCacheRevision();
+    const bridge = this.workbenchBridge();
     return (candId: string, baseBranch?: string) =>
-      this.workbench.getCachedCandidateDiff
-        ? this.workbench.getCachedCandidateDiff(candId, baseBranch)
-        : null;
+      bridge?.getCachedCandidateDiff ? bridge.getCachedCandidateDiff(candId, baseBranch) : null;
   });
 
   public openedFilePreview = computed<WorkbenchFilePreview | null>(() => {
+    this.fileCacheRevision();
     const req = this.openedFileRequest();
-    if (!req) return null;
-    this.workbench.materializedFiles?.();
-    return this.workbench.getCachedFilePreview
-      ? this.workbench.getCachedFilePreview(req.path, req.ref, req.baseRef)
-      : null;
+    const bridge = this.workbenchBridge();
+    if (!req || !bridge?.getCachedFilePreview) return null;
+    return bridge.getCachedFilePreview(req.path, req.ref, req.baseRef);
   });
 
   public openedBaselineContent = computed<string | null>(() => {
+    this.fileCacheRevision();
     const req = this.openedFileRequest();
-    if (!req || req.status === 'added') return null;
-    this.workbench.materializedFiles?.();
-    const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+    const bridge = this.workbenchBridge();
+    if (!req || req.status === 'added' || !bridge?.getCachedFilePreview) return null;
+    const baseBranch = req.baseRef || bridge.baseRef || 'main';
     const parentRef = resolveParentBaselineRef(req, baseBranch);
     const basePath = req.oldPath || req.path;
-    const preview = this.workbench.getCachedFilePreview
-      ? this.workbench.getCachedFilePreview(basePath, parentRef, baseBranch)
-      : null;
+    const preview = bridge.getCachedFilePreview(basePath, parentRef, baseBranch);
     return preview ? preview.content : null;
   });
 
@@ -695,30 +691,34 @@ export class EpicGraphManagerComponent {
     this.openedFileError.set(null);
     this.isLoadingOpenedFile.set(true);
 
-    const baseBranch = req.baseRef || this.workbench.baseRef?.() || 'main';
+    const bridge = this.workbenchBridge();
+    const baseBranch = req.baseRef || bridge?.baseRef || 'main';
     const parentRef = resolveParentBaselineRef(req, baseBranch);
 
     try {
       const tasks: Promise<unknown>[] = [];
 
-      if (req.candidateId && typeof this.workbench.materializeCandidateDiff === 'function') {
+      if (req.candidateId && bridge?.materializeCandidateDiff) {
         tasks.push(
-          this.workbench.materializeCandidateDiff(req.candidateId, baseBranch).catch(() => [])
+          bridge.materializeCandidateDiff(req.candidateId, baseBranch).catch(() => [])
         );
       }
 
-      if (req.status !== 'deleted' && typeof this.workbench.inspectFile === 'function') {
-        tasks.push(this.workbench.inspectFile(req.path, req.ref, baseBranch));
+      if (req.status !== 'deleted' && bridge?.inspectFile) {
+        tasks.push(bridge.inspectFile(req.path, req.ref, baseBranch));
       }
 
-      if (req.status !== 'added' && typeof this.workbench.inspectFile === 'function') {
+      if (req.status !== 'added' && bridge?.inspectFile) {
         const basePath = req.oldPath || req.path;
         tasks.push(
-          this.workbench.inspectFile(basePath, parentRef, baseBranch).catch(() => null)
+          bridge.inspectFile(basePath, parentRef, baseBranch).catch(() => null)
         );
       }
 
       await Promise.all(tasks);
+      if (reqNonce === this.fileInspectNonce) {
+        this.fileCacheRevision.update((n) => n + 1);
+      }
     } catch {
       if (reqNonce === this.fileInspectNonce && this.openedFileRequest()?.path === req.path) {
         this.openedFileError.set(`Failed to load ${req.path} at ${req.ref}`);

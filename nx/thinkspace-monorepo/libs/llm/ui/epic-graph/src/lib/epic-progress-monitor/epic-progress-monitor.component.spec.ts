@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { EpicGraphPlan, PhaseGateAction } from '@org/llm-core-facade';
+import { EpicGraphPlan, PhaseGateAction } from '@org/llm-domain-chat';
 import { EpicProgressMonitorComponent } from './epic-progress-monitor.component';
 
 describe('EpicProgressMonitorComponent', () => {

@@ -5,9 +5,11 @@ import {
   CandidateVerificationStatus,
   ChatItem,
   PendingScaffoldRequest,
+} from '@org/llm-domain-chat';
+import {
   normalizeCandidateId,
   parseGateCandidateIds,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-workbench';
 import {
   GateCandidateSummary,
   ParsedWorkerProposal,

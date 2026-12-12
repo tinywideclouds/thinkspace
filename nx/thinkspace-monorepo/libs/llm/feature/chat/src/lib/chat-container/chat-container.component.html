@@ -40,7 +40,14 @@
           </feature-linear-feed>
         } @else {
           <div class="w-full h-full">
-            <llm-cognitive-graph></llm-cognitive-graph>
+            <llm-cognitive-graph
+              [digests]="timelineFacade.activeDigests()"
+              [focus]="timelineFacade.activeFocus()"
+              [activeFeed]="timelineFacade.rawFeed()"
+              [flowStates]="timelineFacade.flowStates()"
+              (inspectFlow)="timelineFacade.inspectFlow($event)"
+              (viewGraph)="timelineFacade.viewGraph($event)">
+            </llm-cognitive-graph>
           </div>
         }
       </div>

@@ -1,4 +1,5 @@
 import {
+  DelegationStrategy,
   EpicGraphPlan,
   EpicGraphPlanSchema,
   GraphEventSchema,
@@ -8,7 +9,7 @@ import {
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
-import { FanInMode } from '@org/llm-core-facade';
+import { FanInMode } from '@org/llm-domain-chat';
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
 import { normalizeRelativePath } from '@org/core-file-utils';
 import { scheduleKahnWaves } from '@org/core-ui-graph';
@@ -40,8 +41,19 @@ interface ActivePhaseGateLease {
   resolve: (decision: { action: PhaseGateAction; guidance: string }) => void;
 }
 
+interface PendingEpicFinalContext {
+  spaceId: string;
+  chatId: string;
+  epicFlowId: string;
+  flowEventId: string;
+  parentId: string;
+  stagingBranch: string;
+  plan: EpicGraphPlan;
+}
+
 export class MockEpicSimulator {
   private activePhaseGate: ActivePhaseGateLease | null = null;
+  private pendingFinalContext: PendingEpicFinalContext | null = null;
 
   constructor(private readonly host: MockEpicHost) {}
 
@@ -80,6 +92,67 @@ export class MockEpicSimulator {
       action: PhaseGateAction.STEER,
       guidance: steerText,
     });
+    return true;
+  }
+
+  public handleFinalResolution(actionCase: string, rawPayload: unknown): boolean {
+    if (!this.pendingFinalContext) {
+      return false;
+    }
+    const ctx = this.pendingFinalContext;
+    this.pendingFinalContext = null;
+
+    const payloadRec = (rawPayload ?? {}) as Record<string, unknown>;
+    let action = String(payloadRec['action'] || '');
+    if (!action && actionCase === 'selectStrategy') {
+      const strat = Number(payloadRec['strategyId'] ?? 0);
+      if (strat === DelegationStrategy.REFINE) action = 'auto_refine';
+      else if (strat === DelegationStrategy.REVIEW) action = 'assisted_review';
+      else if (strat === DelegationStrategy.CHALLENGE) action = 'adversarial_audit';
+      else if (strat === DelegationStrategy.SKIP) action = 'cancel';
+      else action = 'manual_review';
+    }
+
+    // Clear active strategy prompt
+    this.host.emit(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestStrategy',
+          value: { active: false, canChallenge: false },
+        },
+      })
+    );
+
+    const summary =
+      action === 'cancel'
+        ? `Left staged changes on \`${ctx.stagingBranch}\` without merging onto \`main\`.`
+        : action === 'adversarial_audit'
+          ? `Adversarial black-box suite passed on \`${ctx.stagingBranch}\` and squash-merged onto \`main\`.`
+          : action === 'assisted_review'
+            ? `Architect summarized all ${ctx.plan.packages.length} verified packages on \`${ctx.stagingBranch}\` and merged onto \`main\`.`
+            : `Squash-merged \`${ctx.stagingBranch}\` (${ctx.plan.packages.length} verified packages) onto \`main\`.`;
+
+    this.emitFlowCard({
+      spaceId: ctx.spaceId,
+      chatId: ctx.chatId,
+      eventId: ctx.flowEventId,
+      parentId: ctx.parentId,
+      flowId: ctx.epicFlowId,
+      task: ctx.plan.goal,
+      status: 2,
+      summary,
+      epicPlan: ctx.plan,
+    });
+
+    this.emitMainMessage(
+      ctx.spaceId,
+      ctx.chatId,
+      `epic-final-${crypto.randomUUID().slice(0, 8)}`,
+      2,
+      `✅ **Guided Epic Complete:** ${summary}`,
+      ['epic', 'architecture'],
+      { parent_id: ctx.flowEventId }
+    );
     return true;
   }
 
@@ -277,6 +350,7 @@ export class MockEpicSimulator {
 
         if (pkg.agentCount > 1) {
           const childSubFlowId = `flow-${epicFlowId}-${pkg.id}`;
+          pkg.subFlowId = childSubFlowId;
           this.seedCompetitiveSubFlowGraph(childSubFlowId, pkg.title, pkg.targetFiles);
         }
 
@@ -615,7 +689,7 @@ export class MockEpicSimulator {
       livePlan.packages.length
     );
 
-    const readySummary = `All ${livePlan.packages.length} package(s) staged on \`${stagingBranch}\` (not yet merged to \`main\`). Choose final resolution.`;
+    const readySummary = `All waves verified on \`${stagingBranch}\` — awaiting final resolution.`;
     this.emitFlowCard({
       spaceId,
       chatId,
@@ -623,10 +697,20 @@ export class MockEpicSimulator {
       parentId: architectNodeId,
       flowId: epicFlowId,
       task: livePlan.goal,
-      status: 2,
+      status: 1,
       summary: readySummary,
       epicPlan: livePlan,
     });
+
+    this.pendingFinalContext = {
+      spaceId,
+      chatId,
+      epicFlowId,
+      flowEventId,
+      parentId: architectNodeId,
+      stagingBranch,
+      plan: livePlan,
+    };
 
     this.host.emit(
       create(WSEventSchema, {

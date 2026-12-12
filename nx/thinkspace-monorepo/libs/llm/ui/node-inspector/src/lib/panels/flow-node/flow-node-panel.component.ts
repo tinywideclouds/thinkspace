@@ -6,7 +6,7 @@ import {
   hasStructuredTrace,
   parseVerificationTrace,
   summarizeTraceOrInstruction,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import { InspectorNodePanel } from '../../node-inspector.models';
 
 @Component({

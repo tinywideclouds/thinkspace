@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { FanInMode, WorkPackage } from '@org/llm-core-facade';
+import { FanInMode, WorkPackage } from '@org/llm-domain-chat';
 import { WaveLaneColumn } from '@org/core-ui-graph';
 import { CollapsibleScopePanel } from '@org/llm-ui-node-inspector';
 

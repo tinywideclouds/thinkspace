@@ -1,8 +1,18 @@
-import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
-import { ChatFlowCardComponent } from '@org/llm-ui-chat';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  AttentionFocus,
+  ChatItem,
+  DigestMeta,
+  FlowExecutionChatItem,
+} from '@org/llm-domain-chat';
+import {
+  ChatFlowCardComponent,
+  FlowExecutionItemView,
+  FlowLiveProgressView,
+} from '@org/llm-ui-chat';
 import { MarkdownComponent } from '@org/core-ui';
-import { CognitiveGraphFacade } from '../cognitive-graph.facade';
-import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
+
+const EMPTY_FLOW_STATES: ReadonlyMap<string, FlowLiveProgressView> = new Map();
 
 @Component({
   selector: 'llm-cognitive-graph',
@@ -20,8 +30,8 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
         </div>
 
         <div class="flex flex-col gap-6">
-          @for (node of facade.stickyNodes(); track node.id) {
-            @let inFocus = facade.isDigestInFocus?.(node) ?? facade.isNodeInFocus(node.summary);
+          @for (node of stickyNodes(); track node.id) {
+            @let inFocus = isDigestInFocus(node);
             <button
               type="button"
               [class]="(inFocus ? 'ring-2 ring-orange-400 ' : '')
@@ -53,8 +63,8 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
         </div>
 
         <div class="flex flex-col gap-8 ml-6 mb-12">
-          @for (node of facade.trajectoryNodes(); track node.id) {
-            @let inFocus = facade.isDigestInFocus?.(node) ?? facade.isNodeInFocus(node.summary);
+          @for (node of trajectoryNodes(); track node.id) {
+            @let inFocus = isDigestInFocus(node);
             <button
               type="button"
               [class]="(inFocus ? 'ring-2 ring-blue-300 ' : '')
@@ -90,7 +100,7 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
         <div class="flex flex-col gap-4 ml-6 relative">
           <div class="absolute -left-6 top-0 bottom-0 w-0.5 bg-blue-400/30 border-l-2 border-dashed border-blue-400/50 -translate-x-1/2"></div>
 
-          @for (item of facade.activeFeed(); track item.id) {
+          @for (item of activeFeed(); track item.id) {
             <div class="relative">
               <div class="absolute top-1/2 -left-6 w-2 h-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.6)] -translate-y-1/2 -translate-x-1/2"></div>
 
@@ -98,9 +108,9 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
                 @let flowItem = asFlowExecution(item);
                 <llm-chat-flow-card
                   [item]="flowItem"
-                  [liveFlow]="facade.flowStates().get(flowItem.flowId)"
-                  (inspect)="facade.inspectFlow($event)"
-                  (viewGraph)="facade.viewGraph($event)">
+                  [liveFlow]="flowStates().get(flowItem.flowId)"
+                  (inspect)="inspectFlow.emit($event)"
+                  (viewGraph)="viewGraph.emit($event)">
                 </llm-chat-flow-card>
               } @else {
                 <div
@@ -126,8 +136,38 @@ import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
   `,
 })
 export class CognitiveGraphComponent {
-  public facade = inject(CognitiveGraphFacade);
-  public nodeSelected = output<string>();
+  public readonly digests = input<Record<string, DigestMeta>>({});
+  public readonly focus = input<AttentionFocus | null>(null);
+  public readonly activeFeed = input<ChatItem[]>([]);
+  public readonly flowStates = input<ReadonlyMap<string, FlowLiveProgressView>>(EMPTY_FLOW_STATES);
+
+  public readonly nodeSelected = output<string>();
+  public readonly inspectFlow = output<FlowExecutionItemView>();
+  public readonly viewGraph = output<string>();
+
+  public readonly stickyNodes = computed<DigestMeta[]>(() =>
+    Object.values(this.digests()).filter((d) => d.isSticky)
+  );
+
+  public readonly trajectoryNodes = computed<DigestMeta[]>(() =>
+    Object.values(this.digests()).filter((d) => !d.isSticky)
+  );
+
+  public isDigestInFocus(node: DigestMeta): boolean {
+    const focusData = this.focus();
+    if (!focusData) return false;
+
+    const activeTags = new Set([
+      ...(focusData.primaryFocus || []),
+      ...(focusData.relatedContext || []),
+    ]);
+    if (activeTags.size === 0) return false;
+
+    if ((node.tags ?? []).some((t) => activeTags.has(t))) {
+      return true;
+    }
+    return Array.from(activeTags).some((tag) => node.summary.includes(`#${tag}`));
+  }
 
   public asFlowExecution(item: ChatItem): FlowExecutionChatItem {
     return item as FlowExecutionChatItem;

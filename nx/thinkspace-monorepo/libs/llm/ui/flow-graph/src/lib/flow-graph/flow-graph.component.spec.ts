@@ -1,72 +1,39 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FlowGraphComponent } from './flow-graph.component';
+import { ComponentRef } from '@angular/core';
+import { describe, beforeEach, it, expect, vi } from 'vitest';
 import {
-  GraphStore,
-  ChatConnectionService,
-  ThinkspaceStateService,
   ChatItem,
+  ContextStage,
   FlowExecutionChatItem,
-} from '@org/llm-state-chat';
-import { ContextStage } from '@org/llm-core-facade';
-import { signal, WritableSignal } from '@angular/core';
-import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
-
-type StringArrayMap = Map<string, string[]>;
-type ChatItemMap = Map<string, ChatItem>;
-
-interface MockGraphStore {
-  projections: WritableSignal<StringArrayMap>;
-  nodes: WritableSignal<ChatItemMap>;
-}
-
-interface MockThinkspaceState {
-  activeSpaceId: WritableSignal<string>;
-  activeChatId: WritableSignal<string>;
-}
+} from '@org/llm-domain-chat';
+import { FlowGraphComponent } from './flow-graph.component';
 
 describe('FlowGraphComponent', () => {
   let component: FlowGraphComponent;
   let fixture: ComponentFixture<FlowGraphComponent>;
-  let mockGraphStore: MockGraphStore;
-  let mockWorkspace: MockThinkspaceState;
-  let connectionLoadSpy: Mock<(graphId: string) => void>;
+  let componentRef: ComponentRef<FlowGraphComponent>;
 
   const mockTime = (s: string) => ({ toString: () => s }) as unknown as Temporal.Instant;
 
   beforeEach(async () => {
-    mockGraphStore = {
-      projections: signal(new Map<string, string[]>()),
-      nodes: signal(new Map<string, ChatItem>()),
-    };
-
-    mockWorkspace = {
-      activeSpaceId: signal('golang'),
-      activeChatId: signal('chat-1'),
-    };
-
-    connectionLoadSpy = vi.fn();
-
     await TestBed.configureTestingModule({
       imports: [FlowGraphComponent],
-      providers: [
-        { provide: GraphStore, useValue: mockGraphStore },
-        { provide: ThinkspaceStateService, useValue: mockWorkspace },
-        { provide: ChatConnectionService, useValue: { loadSubGraph: connectionLoadSpy } },
-      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(FlowGraphComponent);
     component = fixture.componentInstance;
+    componentRef = fixture.componentRef;
 
-    fixture.componentRef.setInput('flowId', 'flow-123');
+    componentRef.setInput('flowId', 'flow-123');
   });
 
-  it('should trigger loadSubGraph on init', () => {
+  it('emits subGraphLoadRequested on init', () => {
+    const loadSpy = vi.spyOn(component.subGraphLoadRequested, 'emit');
     fixture.detectChanges();
-    expect(connectionLoadSpy).toHaveBeenCalledWith('flow-123');
+    expect(loadSpy).toHaveBeenCalledWith('flow-123');
   });
 
-  it('should resolve cross-boundary parent (Manager Node) via the global cache', () => {
+  it('resolves cross-boundary parent (Manager Node) via allNodesCache', () => {
     const managerNode: ChatItem = {
       id: 'manager-1',
       type: 'model',
@@ -83,14 +50,12 @@ describe('FlowGraphComponent', () => {
       tombstoned: false,
     };
 
-    const cache = new Map<string, ChatItem>();
-    cache.set(managerNode.id, managerNode);
-    cache.set(taskNode.id, taskNode);
-    mockGraphStore.nodes.set(cache);
-
-    const projections = new Map<string, string[]>();
-    projections.set('golang:chat-1:flow-123', ['task-1']);
-    mockGraphStore.projections.set(projections);
+    const cache = new Map<string, ChatItem>([
+      [managerNode.id, managerNode],
+      [taskNode.id, taskNode],
+    ]);
+    componentRef.setInput('allNodesCache', cache);
+    componentRef.setInput('localNodes', [taskNode]);
 
     fixture.detectChanges();
 
@@ -126,16 +91,16 @@ describe('FlowGraphComponent', () => {
       tombstoned: false,
     };
 
-    mockGraphStore.nodes.set(
+    componentRef.setInput(
+      'allNodesCache',
       new Map<string, ChatItem>([
         [managerNode.id, managerNode],
         [flowCard.id, flowCard],
       ])
     );
-
-    fixture.componentRef.setInput('flowItem', flowCard);
-    fixture.componentRef.setInput('supportsChallenge', true);
-    fixture.componentRef.setInput('workerPreview', {
+    componentRef.setInput('flowItem', flowCard);
+    componentRef.setInput('supportsChallenge', true);
+    componentRef.setInput('workerPreview', {
       spaceId: 'golang',
       chatId: 'chat-1',
       stage: ContextStage.WORKER,
@@ -145,7 +110,7 @@ describe('FlowGraphComponent', () => {
       fileContexts: [{ path: 'src/parser.go', level: 'injected', tokenCount: 180 }],
       focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
     });
-    fixture.componentRef.setInput('stagePlanConfig', {
+    componentRef.setInput('stagePlanConfig', {
       fanInPreset: 'ask_at_gate',
       autoAccept: false,
       challengePreset: 'on_demand',
@@ -172,15 +137,21 @@ describe('FlowGraphComponent', () => {
     const plannedClickSpy = vi.spyOn(component.plannedStageClicked, 'emit');
     const branchBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('Branch: agent-1')) as HTMLButtonElement;
+    ).find((b: unknown) =>
+      (b as HTMLButtonElement).textContent?.includes('Branch: agent-1')
+    ) as HTMLButtonElement;
     branchBtn.click();
 
     expect(plannedClickSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'planned-branch-agent-1', kind: 'branch', agentId: 'agent-1' })
+      expect.objectContaining({
+        id: 'planned-branch-agent-1',
+        kind: 'branch',
+        agentId: 'agent-1',
+      })
     );
   });
 
-  it('should render distinct VERIFIED / VERIFY FAILED and PENDING REVIEW badges with file stats instead of Proposal ACCEPTED', () => {
+  it('renders distinct VERIFIED / VERIFY FAILED and PENDING REVIEW badges with file stats instead of Proposal ACCEPTED', () => {
     const verifiedPending: ChatItem = {
       id: 'out-1',
       type: 'candidate_resolution',
@@ -219,8 +190,8 @@ describe('FlowGraphComponent', () => {
       [verifiedPending.id, verifiedPending],
       [failedPending.id, failedPending],
     ]);
-    mockGraphStore.nodes.set(cache);
-    mockGraphStore.projections.set(new Map([['golang:chat-1:flow-123', ['out-1', 'out-2']]]));
+    componentRef.setInput('allNodesCache', cache);
+    componentRef.setInput('localNodes', [verifiedPending, failedPending]);
 
     fixture.detectChanges();
 
@@ -280,7 +251,8 @@ describe('FlowGraphComponent', () => {
       tombstoned: false,
     };
 
-    mockGraphStore.nodes.set(
+    componentRef.setInput(
+      'allNodesCache',
       new Map<string, ChatItem>([
         [verifiedOutcome.id, verifiedOutcome],
         [joinNode.id, joinNode],
@@ -288,7 +260,7 @@ describe('FlowGraphComponent', () => {
         [mainAccepted.id, mainAccepted],
       ])
     );
-    mockGraphStore.projections.set(new Map([['golang:chat-1:flow-123', ['out-1', 'join-1']]]));
+    componentRef.setInput('localNodes', [verifiedOutcome, joinNode]);
 
     fixture.detectChanges();
 
@@ -302,7 +274,7 @@ describe('FlowGraphComponent', () => {
     expect(text).not.toContain('PENDING REVIEW');
   });
 
-  it('should keep parallel branches horizontally separated and center the join node beneath them', () => {
+  it('keeps parallel branches horizontally separated and centers the join node beneath them', () => {
     const managerNode: ChatItem = {
       id: 'manager-1',
       type: 'model',
@@ -396,19 +368,16 @@ describe('FlowGraphComponent', () => {
     [managerNode, task1, res1, task2, retryTask2, res2, joinNode, optionsNode, synthPrompt].forEach(
       (n) => cache.set(n.id, n)
     );
-    mockGraphStore.nodes.set(cache);
-
-    const projections = new Map<string, string[]>();
-    projections.set('golang:chat-1:flow-123', [
-      'task-1',
-      'res-1',
-      'task-2',
-      'task-2-retry',
-      'res-2',
-      'join-1',
-      'synth-1',
+    componentRef.setInput('allNodesCache', cache);
+    componentRef.setInput('localNodes', [
+      task1,
+      res1,
+      task2,
+      retryTask2,
+      res2,
+      joinNode,
+      synthPrompt,
     ]);
-    mockGraphStore.projections.set(projections);
 
     fixture.detectChanges();
 
@@ -438,7 +407,7 @@ describe('FlowGraphComponent', () => {
     expect(synthLayout.y).toBeGreaterThan(optionsLayout.y);
   });
 
-  it('should render an amber Action badge on nodes listed in actionRequiredNodeIds', () => {
+  it('renders an amber Action badge on nodes listed in actionRequiredNodeIds', () => {
     const gateNode: ChatItem = {
       id: 'gate-1',
       type: 'system',
@@ -447,9 +416,9 @@ describe('FlowGraphComponent', () => {
       tombstoned: false,
     };
 
-    mockGraphStore.nodes.set(new Map([[gateNode.id, gateNode]]));
-    mockGraphStore.projections.set(new Map([['golang:chat-1:flow-123', ['gate-1']]]));
-    fixture.componentRef.setInput('actionRequiredNodeIds', new Set(['gate-1']));
+    componentRef.setInput('allNodesCache', new Map([[gateNode.id, gateNode]]));
+    componentRef.setInput('localNodes', [gateNode]);
+    componentRef.setInput('actionRequiredNodeIds', new Set(['gate-1']));
 
     fixture.detectChanges();
 

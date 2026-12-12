@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { CandidateReviewRequest } from '@org/llm-core-facade';
+import { CandidateReviewRequest } from '@org/llm-domain-chat';
 import {
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,

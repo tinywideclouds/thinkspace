@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { ContextStage, FlowStagePlanConfig, PreviewContext } from '@org/llm-core-facade';
-import { ChatItem, FlowExecutionChatItem } from '@org/llm-state-chat';
+import {
+  ChatItem,
+  ContextStage,
+  FlowExecutionChatItem,
+  FlowStagePlanConfig,
+  PreviewContext,
+} from '@org/llm-domain-chat';
 import { LayoutNode } from './flow-graph.models';
 import {
   buildCandidateNodeBadges,

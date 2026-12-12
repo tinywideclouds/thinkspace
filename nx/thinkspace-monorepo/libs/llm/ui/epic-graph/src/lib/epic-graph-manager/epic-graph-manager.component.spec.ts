@@ -1,24 +1,23 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ComponentRef, signal } from '@angular/core';
-import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { EpicGraphPlan } from '@org/llm-core-facade';
+import { ComponentRef } from '@angular/core';
+import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
+import { EpicGraphPlan } from '@org/llm-domain-chat';
+import { WorkbenchFilePreview } from '@org/llm-domain-workbench';
 import {
-  CachedCandidateDiff,
-  CachedFilePreview,
-  ChatConnectionService,
-  WorkbenchFilePreview,
-  WorkbenchService,
-} from '@org/llm-state-chat';
+  EpicInspectFileFn,
+  EpicMaterializeDiffFn,
+  EpicWorkbenchBridge,
+} from '../epic-graph.models';
 import { EpicGraphManagerComponent } from './epic-graph-manager.component';
 
 describe('EpicGraphManagerComponent', () => {
   let component: EpicGraphManagerComponent;
   let fixture: ComponentFixture<EpicGraphManagerComponent>;
   let componentRef: ComponentRef<EpicGraphManagerComponent>;
-  let inspectFileSpy: ReturnType<typeof vi.fn>;
-  let materializeDiffSpy: ReturnType<typeof vi.fn>;
-  let loadSubGraphSpy: ReturnType<typeof vi.fn>;
+  let inspectFileSpy: Mock<EpicInspectFileFn>;
+  let materializeDiffSpy: Mock<EpicMaterializeDiffFn>;
   let cachedPreviews: Map<string, WorkbenchFilePreview>;
+  let mockBridge: EpicWorkbenchBridge;
 
   const samplePlan: EpicGraphPlan = {
     goal: 'Stage 1-3 Guided Refactor',
@@ -52,9 +51,8 @@ describe('EpicGraphManagerComponent', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     cachedPreviews = new Map();
-    materializeDiffSpy = vi.fn().mockResolvedValue([]);
-    loadSubGraphSpy = vi.fn();
-    inspectFileSpy = vi.fn().mockImplementation(async (path: string, ref: string) => {
+    materializeDiffSpy = vi.fn<EpicMaterializeDiffFn>().mockResolvedValue([]);
+    inspectFileSpy = vi.fn<EpicInspectFileFn>().mockImplementation(async (path, ref) => {
       const preview: WorkbenchFilePreview = {
         path,
         ref,
@@ -68,35 +66,24 @@ describe('EpicGraphManagerComponent', () => {
       return preview;
     });
 
+    mockBridge = {
+      baseRef: 'main',
+      materializeCandidateDiff: materializeDiffSpy,
+      inspectFile: inspectFileSpy,
+      getCachedCandidateDiff: vi.fn(() => null),
+      getCachedFilePreview: vi.fn(
+        (path: string, ref: string) => cachedPreviews.get(`${ref}:${path}`) ?? null
+      ),
+    };
+
     await TestBed.configureTestingModule({
       imports: [EpicGraphManagerComponent],
-      providers: [
-        {
-          provide: ChatConnectionService,
-          useValue: {
-            loadSubGraph: loadSubGraphSpy,
-          },
-        },
-        {
-          provide: WorkbenchService,
-          useValue: {
-            baseRef: signal('main'),
-            materializeCandidateDiff: materializeDiffSpy,
-            inspectFile: inspectFileSpy,
-            getCachedCandidateDiff: vi.fn(() => null),
-            getCachedFilePreview: vi.fn((path: string, ref: string) =>
-              cachedPreviews.get(`${ref}:${path}`) ?? null
-            ),
-            materializedDiffs: signal(new Map<string, CachedCandidateDiff>()),
-            materializedFiles: signal(new Map<string, CachedFilePreview>()),
-          },
-        },
-      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(EpicGraphManagerComponent);
     component = fixture.componentInstance;
     componentRef = fixture.componentRef;
+    componentRef.setInput('workbenchBridge', mockBridge);
   });
 
   afterEach(() => {
@@ -159,7 +146,8 @@ describe('EpicGraphManagerComponent', () => {
     expect(component.cameraMode()).toBe('auto');
   });
 
-  it('hydrates epic subgraph on open, docks EpicProgressMonitor by default, and materializes package diff on selection', () => {
+  it('emits subGraphLoadRequested on open, docks EpicProgressMonitor by default, and materializes package diff on selection', () => {
+    const loadSpy = vi.spyOn(component.subGraphLoadRequested, 'emit');
     const runningPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -189,7 +177,7 @@ describe('EpicGraphManagerComponent', () => {
     ]);
     fixture.detectChanges();
 
-    expect(loadSubGraphSpy).toHaveBeenCalledWith('epic-0017-guided');
+    expect(loadSpy).toHaveBeenCalledWith('epic-0017-guided');
     expect(component.isMonitorDocked()).toBe(true);
     expect(component.hasLeftSidebar()).toBe(true);
     expect(fixture.nativeElement.querySelector('aside llm-epic-progress-monitor')).toBeTruthy();

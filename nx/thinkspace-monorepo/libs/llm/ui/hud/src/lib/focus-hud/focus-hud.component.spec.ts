@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FocusHudComponent } from './focus-hud.component';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { AttentionFocus } from '@org/llm-core-facade';
+import { AttentionFocus } from '@org/llm-domain-chat';
+import { FocusHudComponent } from './focus-hud.component';
 
 describe('FocusHudComponent', () => {
   let component: FocusHudComponent;

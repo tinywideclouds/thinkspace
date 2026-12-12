@@ -7,7 +7,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { FanInMode, WorkPackage } from '@org/llm-core-facade';
+import { FanInMode, WorkPackage } from '@org/llm-domain-chat';
 import {
   CollapsibleScopePanel,
   FileInspectablePanel,
@@ -70,10 +70,6 @@ export class WorkPackageInspectorComponent
 
   public collapsedSections = signal<Set<InspectorSectionKey>>(new Set());
 
-  /**
-   * Preserves in-progress newlines while editing targetFiles in the textarea,
-   * re-syncing only when switching packages or when external resets alter the parsed file set.
-   */
   public targetFilesDraft = linkedSignal<
     WorkPackage,
     { id: string; text: string }

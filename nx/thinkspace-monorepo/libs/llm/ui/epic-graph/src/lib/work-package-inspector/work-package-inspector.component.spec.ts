@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { WorkPackage } from '@org/llm-core-facade';
+import { WorkPackage } from '@org/llm-domain-chat';
 import { WorkPackageInspectorComponent } from './work-package-inspector.component';
 
 describe('WorkPackageInspectorComponent', () => {
@@ -63,7 +63,6 @@ describe('WorkPackageInspectorComponent', () => {
     component.toggleDependency('wp-1');
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'wp-2', dependsOn: [] }));
 
-    // Pressing Enter in targetFiles textarea preserves trailing newline in draft even after parent echoes parsed array
     const filesTextarea = fixture.nativeElement.querySelector(
       '#wpFilesInput'
     ) as HTMLTextAreaElement;

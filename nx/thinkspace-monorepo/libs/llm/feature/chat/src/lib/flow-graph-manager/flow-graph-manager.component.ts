@@ -14,28 +14,30 @@ import {
 } from '@angular/core';
 import { ChangeBlock } from '@org/core-file-utils';
 import {
+  ChatItem,
   ContextRecipeComparison,
   ContextStage,
   DelegationStrategy,
+  FlowExecutionChatItem,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
-  normalizeCandidateId,
-  resolveParentBaselineRef,
-} from '@org/llm-core-facade';
+  extractNodeFileChanges,
+} from '@org/llm-domain-chat';
 import {
   CandidateDiffLookup,
+  WorkbenchFilePreview,
+  normalizeCandidateId,
+  resolveParentBaselineRef,
+} from '@org/llm-domain-workbench';
+import {
   ChatConnectionService,
-  ChatItem,
   CognitiveStore,
-  FlowExecutionChatItem,
   FlowStore,
   GraphStore,
-  ThinkspaceStateService,
-  WorkbenchFilePreview,
-  WorkbenchService,
-  extractNodeFileChanges,
 } from '@org/llm-state-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import {
   ContextInspectionMode,
   ContextInspectorComponent,
@@ -57,16 +59,14 @@ import {
   FLOW_NODE_HEIGHT,
   FLOW_NODE_WIDTH,
   FlowBranchSummary,
+  FlowGraphComponent,
+  FlowOverviewPanelComponent,
   GraphLayoutResult,
   LayoutNode,
   NodeIdSet,
-} from '../flow-graph.models';
-import {
   buildFlowBranchSummaries,
   createDefaultStagePlanConfig,
-} from '../flow-graph.helpers';
-import { FlowGraphComponent } from '../flow-graph/flow-graph.component';
-import { FlowOverviewPanelComponent } from '../flow-overview-panel/flow-overview-panel.component';
+} from '@org/llm-ui-flow-graph';
 
 export type GraphFollowMode = 'auto' | 'manual';
 export type GraphFollowBehavior = 'pan' | 'zoom-to-show';
@@ -75,7 +75,7 @@ export type FlowSidebarFocusMode = 'overview' | 'node' | 'planned';
 type HtmlContainerRef = ElementRef<HTMLElement>;
 
 @Component({
-  selector: 'llm-flow-graph-manager',
+  selector: 'feature-flow-graph-manager',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -93,11 +93,11 @@ type HtmlContainerRef = ElementRef<HTMLElement>;
   },
 })
 export class FlowGraphManagerComponent {
-  private graphStore = inject(GraphStore);
+  public graphStore = inject(GraphStore);
   private workspace = inject(ThinkspaceStateService);
   private workbench = inject(WorkbenchService);
   private cognitive = inject(CognitiveStore);
-  private connection = inject(ChatConnectionService);
+  public connection = inject(ChatConnectionService);
   private flowStore = inject(FlowStore, { optional: true });
 
   public flowId = input.required<string>();
@@ -150,6 +150,28 @@ export class FlowGraphManagerComponent {
   );
   public pendingReview = this.cognitive.pendingReview;
   public pendingScaffold = this.cognitive.pendingScaffold;
+
+  public localProjectionNodes = computed<ChatItem[]>(() => {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const targetFlowId = this.flowId();
+    if (!spaceId || !chatId || !targetFlowId) {
+      return [];
+    }
+    if (typeof this.graphStore.getProjectionItems === 'function') {
+      return this.graphStore.getProjectionItems({
+        spaceId,
+        chatId,
+        projectionId: targetFlowId,
+      });
+    }
+    const key = GraphStore.makeKey({ spaceId, chatId, projectionId: targetFlowId });
+    const pointers = this.graphStore.projections().get(key) || [];
+    const cache = this.graphStore.nodes();
+    return pointers
+      .map((id) => cache.get(id))
+      .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
+  });
 
   public awaitingResolutionKind = computed<FlowPendingResolutionKind>(() => {
     if (this.pendingReview() !== null) {
@@ -270,11 +292,7 @@ export class FlowGraphManagerComponent {
   );
 
   public subgraphNodes = computed<ChatItem[]>(() => {
-    const spaceId = this.workspace.activeSpaceId();
-    const chatId = this.workspace.activeChatId();
-    const id = this.flowId();
-    if (!spaceId || !chatId || !id) return [];
-    const local = this.graphStore.getProjectionItems({ spaceId, chatId, projectionId: id });
+    const local = this.localProjectionNodes();
     const layoutNodes = this.latestLayout()
       .nodes.map((node) => node.data)
       .filter((item): item is ChatItem => Boolean(item));
@@ -830,20 +848,24 @@ export class FlowGraphManagerComponent {
     const reqNonce = ++this.recipeInspectNonce;
     this.recipeError.set(null);
 
-    if (typeof this.workbench.inspectContextRecipe !== 'function') {
+    if (typeof this.cognitive.inspectContextRecipe !== 'function') {
       this.recipeError.set('Context recipe inspection is unavailable.');
       return;
     }
 
     const fetchMode: 'compare' | 'sent' = mode === 'sent' ? 'sent' : 'compare';
-    const cached = this.workbench.getCachedContextRecipe?.(recipeId, undefined, fetchMode);
+    const activeChatId = this.workspace.activeChatId() || undefined;
+    const cached = this.cognitive.getCachedContextRecipe?.(recipeId, activeChatId, fetchMode);
     if (cached) {
       this.sidebarRecipeInspection.set(cached);
     }
 
     this.isLoadingRecipe.set(!cached);
     try {
-      const result = await this.workbench.inspectContextRecipe(recipeId, { mode: fetchMode });
+      const result = await this.cognitive.inspectContextRecipe(recipeId, {
+        chatId: activeChatId,
+        mode: fetchMode,
+      });
       if (
         reqNonce === this.recipeInspectNonce &&
         this.selectedNode()?.metadata?.['context_recipe_id']?.trim() === recipeId

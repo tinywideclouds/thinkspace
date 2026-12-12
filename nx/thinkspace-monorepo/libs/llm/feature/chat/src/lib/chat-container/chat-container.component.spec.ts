@@ -34,7 +34,14 @@ class MockLinearFeedComponent {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: '',
 })
-class MockCognitiveGraphComponent {}
+class MockCognitiveGraphComponent {
+  digests = input<unknown>();
+  focus = input<unknown>();
+  activeFeed = input<unknown>();
+  flowStates = input<unknown>();
+  inspectFlow = output<unknown>();
+  viewGraph = output<string>();
+}
 
 @Component({
   selector: 'llm-focus-hud',
@@ -130,9 +137,14 @@ describe('ChatContainerComponent', () => {
             fontScale: signal(100),
             hoveredTag: signal(null),
             activeFocus: signal(null),
+            activeDigests: signal({}),
+            rawFeed: signal([]),
+            flowStates: signal(new Map()),
             modalRecipeInspection: signal(null),
             setHoveredTag: vi.fn(),
             toggleTagFilter: vi.fn(),
+            inspectFlow: vi.fn(),
+            viewGraph: vi.fn(),
             uiSettings: {
               isFocusMode: isFocusModeSig,
             },

@@ -7,7 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { FileChangeRecord } from '@org/core-file-utils';
-import { WorkbenchEntry } from '@org/llm-core-facade';
+import { WorkbenchEntry } from '@org/llm-domain-workbench';
 import { WorkbenchTreeRow, buildWorkbenchTreeRows } from './workbench-tree.models';
 
 type StringSet = Set<string>;

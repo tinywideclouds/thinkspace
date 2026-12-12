@@ -9,7 +9,8 @@ import {
   WSEventSchema,
 } from '@org/llm-core-protos';
 import { create, fromJson, JsonValue } from '@bufbuild/protobuf';
-import { ThinkspaceStateService, UiSettingsService } from '@org/llm-state-chat';
+import { UiSettingsService } from '@org/llm-state-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { LoggerService } from '@org/core-logger';
 import rawMockGraph from './mock-graph.json';
 import { MockEpicSimulator } from './turns/mock-epic-simulator';
@@ -147,6 +148,14 @@ export class MockTransportService {
       this.pendingActionResolver = null;
       this.expectedAction = null;
       resolver(message.payload.value);
+      return;
+    }
+
+    if (
+      (actionCase === 'selectStrategy' ||
+        (actionCase as string) === 'epicFinalResolution') &&
+      this.epicSimulator.handleFinalResolution(actionCase, message.payload.value)
+    ) {
       return;
     }
 

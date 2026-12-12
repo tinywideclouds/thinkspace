@@ -1,7 +1,8 @@
 # llm-ui-flow
 
-This library was generated with [Nx](https://nx.dev).
+Pure presentational UI components for inspecting multi-agent orchestration flows (`FlowInspectorComponent`) and live manager/worker telemetry logs (`FlowTrackerComponent`).
 
-## Running unit tests
-
-Run `nx test llm-ui-flow` to execute the unit tests.
+## Rules
+* **MUST** remain 100% presentational (`input()` / `output()` only).
+* **MUST NOT** import `@org/llm-state-*`, `@org/llm-data-access-*`, `@org/llm-facade-*`, or `@org/llm-core-protos`.
+* **MUST** import domain contracts exclusively from `@org/llm-domain-*`.

@@ -3,23 +3,18 @@ import {
   Component,
   computed,
   effect,
-  inject,
   input,
   output,
+  untracked,
   viewChild,
 } from '@angular/core';
 import {
+  ChatItem,
+  FlowExecutionChatItem,
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
-} from '@org/llm-core-facade';
-import {
-  GraphStore,
-  ChatConnectionService,
-  ThinkspaceStateService,
-  ChatItem,
-  FlowExecutionChatItem,
-} from '@org/llm-state-chat';
+} from '@org/llm-domain-chat';
 import {
   DagEdgesComponent,
   DagNodeInput,
@@ -45,6 +40,8 @@ import {
   resolveNodeParentIdsInFlow,
 } from '../flow-graph.helpers';
 
+const EMPTY_NODES_CACHE: ReadonlyMap<string, ChatItem> = new Map();
+
 @Component({
   selector: 'llm-flow-graph',
   standalone: true,
@@ -57,13 +54,11 @@ import {
   },
 })
 export class FlowGraphComponent {
-  private graphStore = inject(GraphStore);
-  private connection = inject(ChatConnectionService);
-  private workspace = inject(ThinkspaceStateService);
-
   public canvasRef = viewChild(GraphCanvasComponent);
 
   public flowId = input.required<string>();
+  public localNodes = input<ChatItem[]>([]);
+  public allNodesCache = input<ReadonlyMap<string, ChatItem>>(EMPTY_NODES_CACHE);
   public selectedNodeId = input<string | null>(null);
   public actionRequiredNodeIds = input<NodeIdSet>(new Set<string>());
 
@@ -73,6 +68,7 @@ export class FlowGraphComponent {
   public supportsChallenge = input<boolean>(false);
   public awaitingResolution = input<FlowPendingResolutionKind>(null);
 
+  public subGraphLoadRequested = output<string>();
   public nodeClicked = output<ChatItem>();
   public plannedStageClicked = output<PlannedFlowStageNode>();
   public nodeZoomRequested = output<LayoutNode>();
@@ -92,7 +88,9 @@ export class FlowGraphComponent {
     effect(() => {
       const id = this.flowId();
       if (id) {
-        this.connection.loadSubGraph(id);
+        untracked(() => {
+          this.subGraphLoadRequested.emit(id);
+        });
       }
     });
 
@@ -196,28 +194,21 @@ export class FlowGraphComponent {
 
   public layout = computed<GraphLayoutResult>(() => {
     const targetFlowId = this.flowId();
-    const spaceId = this.workspace.activeSpaceId();
-    const chatId = this.workspace.activeChatId();
     const planCfg = this.stagePlanConfig();
     const flowMeta = this.flowItem();
     const preview = this.workerPreview();
     const awaitingHuman = this.awaitingResolution() !== null;
+    const cache = this.allNodesCache();
 
-    if (!spaceId || !chatId || !targetFlowId) {
+    if (!targetFlowId) {
       return { nodes: [], edges: [] };
     }
 
-    const key = GraphStore.makeKey({ spaceId, chatId, projectionId: targetFlowId });
-    const pointers = this.graphStore.projections().get(key) || [];
-    const cache = this.graphStore.nodes();
-
-    const localNodes = pointers
-      .map((id) => cache.get(id))
-      .filter((n): n is ChatItem => n !== undefined && !n.tombstoned);
+    const activeLocalNodes = this.localNodes().filter((n) => !n.tombstoned);
 
     const flowNodes = resolveFlowNodesWithMainResolutions({
       targetFlowId,
-      localNodes,
+      localNodes: activeLocalNodes,
       cache,
       flowItem: flowMeta,
     });

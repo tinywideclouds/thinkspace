@@ -4,7 +4,7 @@ import {
   TraceStep,
   hasStructuredTrace,
   parseVerificationTrace,
-} from '@org/llm-core-facade';
+} from '@org/llm-domain-chat';
 import { DiagnosticNodePanel } from '../../node-inspector.models';
 
 @Component({

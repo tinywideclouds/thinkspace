@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { EpicGraphPlan } from '@org/llm-core-facade';
+import { EpicGraphPlan } from '@org/llm-domain-chat';
 import { EpicGraphComponent } from './epic-graph.component';
 
 describe('EpicGraphComponent', () => {
@@ -69,7 +69,9 @@ describe('EpicGraphComponent', () => {
 
     const unlockedGateBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b: any) => b.textContent?.includes('🔓 Gate')) as HTMLButtonElement;
+    ).find((b: unknown) =>
+      (b as HTMLButtonElement).textContent?.includes('🔓 Gate')
+    ) as HTMLButtonElement;
     unlockedGateBtn.click();
 
     expect(gateSpy).toHaveBeenCalledWith(
@@ -95,7 +97,9 @@ describe('EpicGraphComponent', () => {
 
     const phaseHeaderBtn = Array.from(
       fixture.nativeElement.querySelectorAll('ui-wave-lanes button')
-    ).find((b: any) => b.textContent?.includes('Phase 2')) as HTMLButtonElement;
+    ).find((b: unknown) =>
+      (b as HTMLButtonElement).textContent?.includes('Phase 2')
+    ) as HTMLButtonElement;
     phaseHeaderBtn.click();
     expect(phaseSpy).toHaveBeenCalledWith(1);
   });
