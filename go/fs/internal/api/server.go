@@ -257,8 +257,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		server.logger.Error("WebSocket upgrade failed", "error", err)
 		return
 	}
-	// Raise inbound WebSocket message limit from default 32 KiB to 4 MiB so large prompts,
-	// pasted stack traces, and tuned Epic blueprints never drop the connection.
 	connection.SetReadLimit(maxProtoRequestBytes)
 	defer connection.Close(websocket.StatusInternalError, "closing connection")
 
@@ -771,47 +769,31 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			bindBroker(payload.SpaceID, payload.ChatID)
-
-			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
-			if err != nil {
-				server.logger.Error("Failed retrieving session for fork", "error", err)
-				continue
-			}
-
 			targetID, err := uuid.Parse(payload.TargetEventID)
 			if err != nil {
 				server.logger.Error("Failed parsing target event ID for fork", "target_id", payload.TargetEventID, "error", err)
 				continue
 			}
 
-			chatSession.Mu().Lock()
-			parentBranch := chatSession.Meta.ActiveBranch
-			if parentBranch == "" {
-				parentBranch = thinkgraph.MainSubGraphName
-			}
-			id := uuid.NewV7()
-			newBranchID := "branch-" + id.String()[:8]
-			chatSession.Meta.ActiveBranch = newBranchID
-			chatSession.Mu().Unlock()
-
-			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *thinkspace.ChatMeta) {
-				m.ActiveBranch = newBranchID
-			}); err != nil {
-				server.logger.Error("Failed to update chat meta on fork", "error", err)
-			}
-
-			chatAddress := chatSession.GetActiveAddress()
-			if chatAddress == nil {
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			newTrackID, chatAddress, err := server.turnManager.ForkMainTrack(connCtx, payload.SpaceID, payload.ChatID, targetID, broker)
+			if err != nil || chatAddress == nil {
+				server.logger.Error("Failed forking main conversation track", "error", err)
 				continue
-			}
-
-			if err := service.AppendBranchAnchor(connCtx, chatAddress, parentBranch, targetID); err != nil {
-				server.logger.Error("Failed writing branch anchor", "error", err)
 			}
 
 			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
 				server.logger.Error("Failed JIT sync during fork_chat", "error", err)
+			}
+
+			chatSession, sessErr := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
+			var digests []thinkgraph.DigestMeta
+			var focus thinkgraph.AttentionFocus
+			if sessErr == nil {
+				if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
+					focus = gd.Focus
+					digests = gd.Digests
+				}
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
@@ -819,8 +801,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				server.logger.Error("Failed to get timeline after fork", "error", err)
 			} else {
-				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: newBranchID}
-				syncData, marshalErr := facade.MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
+				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: newTrackID}
+				syncData, marshalErr := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
 				if marshalErr != nil {
 					server.logger.Error("Failed to marshal fork sync history", "error", marshalErr)
 				} else {
@@ -900,14 +882,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatSession.Mu().Lock()
-			chatSession.Meta.ActiveBranch = payload.TargetBranch
-			chatSession.Mu().Unlock()
-
-			if err := server.manager.UpdateChatMeta(payload.SpaceID, payload.ChatID, func(m *thinkspace.ChatMeta) {
-				m.ActiveBranch = payload.TargetBranch
-			}); err != nil {
+			if err := chatSession.SetActiveBranch(payload.TargetBranch); err != nil {
 				server.logger.Error("Failed updating meta on switch branch", "error", err)
+				continue
 			}
 
 			chatAddress := chatSession.GetActiveAddress()
@@ -919,14 +896,20 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				server.logger.Error("Failed JIT sync during switch_branch", "error", err)
 			}
 
-			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
+			var digests []thinkgraph.DigestMeta
+			var focus thinkgraph.AttentionFocus
+			if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
+				focus = gd.Focus
+				digests = gd.Digests
+			}
 
+			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
 			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 20)
 			if err != nil {
 				server.logger.Error("Failed getting timeline on switch branch", "error", err)
 			} else {
 				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.TargetBranch}
-				syncData, marshalErr := facade.MarshalSyncHistory(events, nil, thinkgraph.AttentionFocus{}, nextCursor, hasMore, coordinate)
+				syncData, marshalErr := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
 				if marshalErr != nil {
 					server.logger.Error("Failed to marshal switch branch sync history", "error", marshalErr)
 				} else {

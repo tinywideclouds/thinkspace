@@ -349,10 +349,14 @@ func UnmarshalRESTSpaceShortcuts(data []byte) (SpaceShortcutsCatalog, error) {
 	}, nil
 }
 
-func MarshalRESTGraphEvents(nodes []thinkgraph.Node) ([]byte, error) {
+func MarshalRESTGraphEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.GraphEventList{
-		Events: ProjectEvents(nodes),
+		Events: ProjectEventsForTrack(nodes, activeMainTrack),
 	})
+}
+
+func MarshalRESTGraphEvents(nodes []thinkgraph.Node) ([]byte, error) {
+	return MarshalRESTGraphEventsForTrack(nodes, "")
 }
 
 func mapDigestMetaToProto(d thinkgraph.DigestMeta) *pb.DigestMeta {

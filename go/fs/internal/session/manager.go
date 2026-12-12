@@ -125,6 +125,14 @@ func (m *Manager) RejoinAsideBranch(ctx context.Context, spaceID, chatID, asideB
 	return s.RejoinAsideBranch(ctx, asideBranch, mode, sink)
 }
 
+func (m *Manager) ForkMainTrack(ctx context.Context, spaceID, chatID string, targetEventID uuid.UUID, sink gate.EventSink) (string, *thinkgraph.ChatAddress, error) {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return "", nil, err
+	}
+	return s.ForkMainTrack(ctx, targetEventID, sink)
+}
+
 func (m *Manager) RetryTurn(ctx context.Context, spaceID, chatID string, catalystID uuid.UUID, opts TurnOptions, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
 	s, err := m.GetSession(ctx, spaceID, chatID)
 	if err != nil {

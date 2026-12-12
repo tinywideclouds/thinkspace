@@ -60,14 +60,42 @@ func mapFileChangeSummaries(refs []workbench.FileChangeRef) []*pb.FileChangeSumm
 	return out
 }
 
-// ProjectEvents maps raw graph nodes into strongly typed Protobuf GraphEvent envelopes
-// for both Main Timelines and SubGraphs.
-func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
+func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*pb.GraphEvent {
 	var pbEvents []*pb.GraphEvent
 
 	for _, n := range nodes {
-		// EventBranchAnchor is an internal DAG traversal pointer; never render it as a chat message.
 		if n.Type == thinkgraph.EventBranchAnchor {
+			// Inside subgraphs (aside-*, flow-*, epic-*) or unnamed projections, omit internal anchors.
+			// On a forked primary track (e.g. main-01a2370e), project the anchor as an "origin" BranchFork
+			// so the UI shows where this track diverged from its parent track and allows switching back.
+			if activeMainTrack == "" || activeMainTrack == thinkgraph.MainSubGraphName || !thinkgraph.IsMainTrack(activeMainTrack) {
+				continue
+			}
+			var anchor thinkgraph.BranchAnchor
+			if len(n.Data) == 0 || json.Unmarshal(n.Data, &anchor) != nil || anchor.ParentBranch == "" {
+				continue
+			}
+			var forkStr string
+			if anchor.ForkPoint != uuid.Nil() {
+				forkStr = anchor.ForkPoint.String()
+			}
+			pbEvents = append(pbEvents, &pb.GraphEvent{
+				Id:         n.ID.String(),
+				Timestamp:  n.Timestamp.Format(time.RFC3339),
+				Tags:       n.Tags,
+				Tombstoned: n.Tombstoned,
+				Metadata:   n.Metadata,
+				Edges:      n.Edges,
+				Payload: &pb.GraphEvent_BranchFork{
+					BranchFork: &pb.BranchFork{
+						ForkedBranch: activeMainTrack,
+						ParentBranch: anchor.ParentBranch,
+						ForkPoint:    forkStr,
+						Kind:         string(thinkgraph.BranchForkOrigin),
+						Label:        n.Content,
+					},
+				},
+			})
 			continue
 		}
 
@@ -93,6 +121,45 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 				Message: &pb.Message{
 					Type: pb.MessageType_MODEL,
 					Text: n.Content,
+				},
+			}
+		case thinkgraph.EventBranchFork:
+			var fork thinkgraph.BranchFork
+			if len(n.Data) > 0 {
+				if err := json.Unmarshal(n.Data, &fork); err != nil {
+					slog.Warn("skipping branch_fork node with invalid payload", "node_id", n.ID, "error", err)
+					continue
+				}
+			}
+			// When viewing a forked track (e.g. main-01a2370e), suppress its own self-referential
+			// outbound fork marker inherited from the parent track at ForkPoint (since EventBranchAnchor
+			// already projects the "origin" marker for this track).
+			if activeMainTrack != "" && fork.ForkedBranch == activeMainTrack {
+				continue
+			}
+			var forkStr string
+			if fork.ForkPoint != uuid.Nil() {
+				forkStr = fork.ForkPoint.String()
+			}
+			kindStr := string(fork.Kind)
+			if kindStr == "" {
+				if thinkgraph.IsAsideSubGraph(fork.ForkedBranch) {
+					kindStr = string(thinkgraph.BranchForkAside)
+				} else {
+					kindStr = string(thinkgraph.BranchForkMain)
+				}
+			}
+			label := fork.Label
+			if label == "" {
+				label = n.Content
+			}
+			ev.Payload = &pb.GraphEvent_BranchFork{
+				BranchFork: &pb.BranchFork{
+					ForkedBranch: fork.ForkedBranch,
+					ParentBranch: fork.ParentBranch,
+					ForkPoint:    forkStr,
+					Kind:         kindStr,
+					Label:        label,
 				},
 			}
 		case thinkgraph.EventBranchJoin:
@@ -210,6 +277,12 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	return pbEvents
 }
 
+// ProjectEvents maps raw graph nodes into strongly typed Protobuf GraphEvent envelopes
+// for both Main Timelines and SubGraphs.
+func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
+	return ProjectEventsForTrack(nodes, "")
+}
+
 func MarshalSyncHistory(
 	recentEvents []thinkgraph.Node,
 	digests []thinkgraph.DigestMeta,
@@ -218,7 +291,7 @@ func MarshalSyncHistory(
 	hasMore bool,
 	address ProjectionCoordinate,
 ) ([]byte, error) {
-	pbEvents := ProjectEvents(recentEvents)
+	pbEvents := ProjectEventsForTrack(recentEvents, address.ProjectionID)
 
 	pbDigests := make(map[string]*pb.DigestMeta)
 	for _, d := range digests {
@@ -262,7 +335,7 @@ func MarshalSyncHistory(
 }
 
 func MarshalSyncSubGraph(events []thinkgraph.Node, address ProjectionCoordinate) ([]byte, error) {
-	pbEvents := ProjectEvents(events)
+	pbEvents := ProjectEventsForTrack(events, "")
 
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_SyncSubGraph{
@@ -278,7 +351,7 @@ func MarshalSyncSubGraph(events []thinkgraph.Node, address ProjectionCoordinate)
 }
 
 func MarshalStreamedGraphEvent(node thinkgraph.Node, address ProjectionCoordinate) ([]byte, error) {
-	pbEvents := ProjectEvents([]thinkgraph.Node{node})
+	pbEvents := ProjectEventsForTrack([]thinkgraph.Node{node}, "")
 	if len(pbEvents) == 0 {
 		return nil, fmt.Errorf("failed to project node into GraphEvent")
 	}

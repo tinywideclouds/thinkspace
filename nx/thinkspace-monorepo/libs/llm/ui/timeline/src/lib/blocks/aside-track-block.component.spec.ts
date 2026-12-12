@@ -87,6 +87,23 @@ describe('AsideTrackBlockComponent', () => {
     expect(switchSpy).toHaveBeenCalledWith('aside-0195');
   });
 
+  it('renders lazy-load indicator when expanded with empty turns and isLoadingSubGraph is true', async () => {
+    componentRef.setInput(
+      'track',
+      makeTrack({
+        expanded: true,
+        asideTurns: [],
+        isLoadingSubGraph: true,
+      })
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.textContent).toContain('Loading aside turns...');
+    expect(host.textContent).not.toContain('Aside lane open');
+  });
+
   it('renders expanded aside lane, disables promotion while main turn is running, and emits promoteAside, cancelAsideRequested, and switchToMain', async () => {
     const foldSpy = vi.spyOn(component.switchToMain, 'emit');
     const promoteSpy = vi.spyOn(component.promoteAside, 'emit');
@@ -121,7 +138,6 @@ describe('AsideTrackBlockComponent', () => {
     ) as HTMLButtonElement;
     expect(digestBtnBlocked.disabled).toBe(true);
 
-    // Once main and aside turns finish, promotion buttons unlock
     componentRef.setInput(
       'track',
       makeTrack({

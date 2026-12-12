@@ -13,3 +13,4 @@ export * from './lib/blocks/file-delta-block/file-delta-block.component';
 export * from './lib/blocks/model-message-block/model-message-block.component';
 export * from './lib/blocks/block-router/block-router.component';
 export * from './lib/blocks/aside-track-block.component';
+export * from './lib/blocks/track-fork-block.component';

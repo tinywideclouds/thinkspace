@@ -7,6 +7,7 @@ import {
   ProjectionCoordinate as ProtoProjectionCoordinate,
 } from '@org/llm-core-protos';
 import {
+  BranchForkKind,
   BranchJoinMode,
   ContextStage,
   DelegationStrategy,
@@ -33,6 +34,22 @@ export function mapProjectionCoordinateFromProto(
     chatId,
     projectionId: projectionId || 'main',
   };
+}
+
+export function normalizeBranchForkKind(
+  raw: string | undefined,
+  forkedBranch?: string
+): BranchForkKind {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'aside':
+      return 'aside';
+    case 'origin':
+      return 'origin';
+    case 'main':
+      return 'main';
+    default:
+      return (forkedBranch || '').trim().startsWith('aside-') ? 'aside' : 'main';
+  }
 }
 
 export function normalizeBranchJoinMode(raw: string | undefined): BranchJoinMode {

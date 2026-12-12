@@ -66,6 +66,7 @@ export class ChatInputComponent {
   public phaseGateActive = input<boolean>(false);
   public unansweredPromptActive = input<boolean>(false);
   public asideModeActive = input<boolean>(false);
+  public asideHintActive = input<boolean>(false);
   public enableAsideCommand = input<boolean>(false);
 
   public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);
@@ -132,6 +133,19 @@ export class ChatInputComponent {
     });
   }
 
+  public showAsideHint = computed<boolean>(
+    () =>
+      this.asideHintActive() &&
+      !this.phaseGateActive() &&
+      this.activeCommand() === null &&
+      !this.isDrawerVisible() &&
+      !this.isBangActive()
+  );
+
+  public activateAsideFromHint(): void {
+    this.selectCommand(ASIDE_COMPOSER_COMMAND);
+  }
+
   public effectiveCommands = computed<ComposerCommand[]>(() => {
     const provided = this.commands();
     const base =
@@ -139,7 +153,7 @@ export class ChatInputComponent {
         ? provided
         : buildComposerCommandsFromShortcuts(this.shortcuts(), this.hasChatRole());
 
-    if (!this.enableAsideCommand() && !this.asideModeActive()) {
+    if (!this.enableAsideCommand() && !this.asideModeActive() && !this.asideHintActive()) {
       return base;
     }
     if (base.some((cmd) => isAsideComposerCommand(cmd))) {
@@ -317,6 +331,9 @@ export class ChatInputComponent {
     }
     if (this.unansweredPromptActive()) {
       return 'Append follow-up text to your unanswered prompt, or click Retry...';
+    }
+    if (this.asideHintActive()) {
+      return 'Type /aside for an off-record side question while deep thinking runs...';
     }
     if (this.effectiveCommands().length > 0) {
       return 'Type your message, / for commands, or !w for Wikipedia... (Shift+Enter for new line)';

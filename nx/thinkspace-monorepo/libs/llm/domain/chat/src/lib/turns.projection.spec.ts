@@ -8,10 +8,22 @@ import {
 } from './turns.projection';
 
 describe('turns.projection', () => {
-  it('bundles flat items into turns, attaches child file_deltas, propagates inherited tags, and aggregates pins', () => {
+  it('bundles flat items into turns, skips branch_fork topology markers without splitting in-flight turns, attaches child file_deltas, and aggregates pins', () => {
     const ts = Temporal.Now.instant();
     const items: ChatItem[] = [
       { id: 'p-1', type: 'prompt', content: 'Hello', timestamp: ts, tombstoned: false },
+      {
+        id: 'bf-1',
+        type: 'branch_fork',
+        content: 'Aside forked',
+        forkedBranch: 'aside-0195',
+        parentBranch: 'main',
+        forkPoint: '',
+        kind: 'aside',
+        label: 'Aside forked',
+        timestamp: ts,
+        tombstoned: false,
+      },
       {
         id: 'm-1',
         type: 'model',

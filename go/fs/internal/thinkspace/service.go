@@ -823,6 +823,38 @@ func (s *Service) AppendBranchAnchor(ctx context.Context, c *thinkgraph.ChatAddr
 	return s.dispatcher.AppendEvent(ctx, c, anchorEvent)
 }
 
+func (s *Service) AppendBranchFork(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	summary string,
+	fork thinkgraph.BranchFork,
+) (uuid.UUID, error) {
+	if c == nil {
+		return uuid.Nil(), fmt.Errorf("chat address is nil")
+	}
+	if s.dispatcher == nil {
+		return uuid.Nil(), fmt.Errorf("dispatcher is not initialized")
+	}
+	content := strings.TrimSpace(summary)
+	if content == "" {
+		content = fmt.Sprintf("Forked %s (%s)", fork.ForkedBranch, fork.Kind)
+	}
+	forkEvent := thinkgraph.NewEvent(thinkgraph.EventBranchFork, content)
+	if fork.ForkPoint != uuid.Nil() {
+		forkEvent.Edges = map[string]string{"parent_id": fork.ForkPoint.String()}
+	}
+	dataBytes, err := json.Marshal(fork)
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to marshal branch fork data: %w", err)
+	}
+	forkEvent.Data = dataBytes
+
+	if err := s.dispatcher.AppendEvent(ctx, c, forkEvent); err != nil {
+		return uuid.Nil(), err
+	}
+	return forkEvent.ID, nil
+}
+
 func (s *Service) AppendBranchJoin(
 	ctx context.Context,
 	c *thinkgraph.ChatAddress,

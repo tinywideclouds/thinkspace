@@ -56,7 +56,7 @@
               (jumpToDigestRequested)="onJumpToDigestFromDrawer($event)"
               (tagClicked)="timeline.toggleTagFilter($event)"
               (pinChanged)="onDigestPinChangedFromDrawer($event)"
-              (loadPreviousDigests)="connection.loadPreviousDigests()">
+              (loadPreviousDigests)="coordinator.loadPreviousDigests()">
             </llm-digest-toc-drawer>
           }
         </ui-left-drawer>

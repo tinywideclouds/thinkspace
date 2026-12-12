@@ -1,10 +1,15 @@
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
-import { BranchJoinMode, ChatItem, ProjectionCoordinate } from '@org/llm-domain-chat';
+import {
+  BranchJoinMode,
+  ChatItem,
+  ProjectionCoordinate,
+} from '@org/llm-domain-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { GraphStore, ProjectionKey } from './graph.store';
 import { UiSettingsService } from './ui-settings.service';
 
 type ReadonlyProjectionKeySet = ReadonlySet<ProjectionKey>;
+type StringSet = Set<string>;
 
 export type AsideResolutionState = 'ignored' | 'aside_digest' | 'splice';
 
@@ -15,9 +20,17 @@ export interface AsideThreadRecord {
   resolution: AsideResolutionState;
   joinNodeId?: string;
   digestId?: string;
+  label?: string;
 }
 
 type AsideRecordMap = Map<string, AsideThreadRecord>;
+
+function isNonTopologyConversationNode(item: ChatItem): boolean {
+  if (item.tombstoned) {
+    return false;
+  }
+  return item.type !== 'branch_fork' && item.type !== 'branch_join';
+}
 
 @Injectable({ providedIn: 'root' })
 export class AsideStore {
@@ -30,6 +43,8 @@ export class AsideStore {
   public isDrawerOpen = signal<boolean>(false);
   public expandedAsideBranch = signal<string | null>(null);
   public threads = signal<AsideRecordMap>(new Map());
+  public loadingSubGraphBranches = signal<StringSet>(new Set());
+  public hydratedSubGraphBranches = signal<StringSet>(new Set());
 
   public isStartingAside = signal<boolean>(false);
   public isAsideTurnRunning = signal<boolean>(false);
@@ -96,6 +111,42 @@ export class AsideStore {
 
   public hasActiveAside = computed<boolean>(() => Boolean(this.activeAsideBranch()));
 
+  public isBranchSubGraphLoading(asideBranch: string): boolean {
+    return this.loadingSubGraphBranches().has(asideBranch);
+  }
+
+  public isBranchSubGraphHydrated(asideBranch: string): boolean {
+    return this.hydratedSubGraphBranches().has(asideBranch);
+  }
+
+  public markSubGraphLoading(asideBranch: string): void {
+    const trimmed = asideBranch.trim();
+    if (!trimmed) return;
+    this.loadingSubGraphBranches.update((cur) => {
+      if (cur.has(trimmed)) return cur;
+      const next = new Set(cur);
+      next.add(trimmed);
+      return next;
+    });
+  }
+
+  public markSubGraphLoaded(asideBranch: string): void {
+    const trimmed = asideBranch.trim();
+    if (!trimmed) return;
+    this.loadingSubGraphBranches.update((cur) => {
+      if (!cur.has(trimmed)) return cur;
+      const next = new Set(cur);
+      next.delete(trimmed);
+      return next;
+    });
+    this.hydratedSubGraphBranches.update((cur) => {
+      if (cur.has(trimmed)) return cur;
+      const next = new Set(cur);
+      next.add(trimmed);
+      return next;
+    });
+  }
+
   public getAsideItemsForBranch(asideBranch: string, explicitForkPoint?: string): ChatItem[] {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
@@ -108,15 +159,157 @@ export class AsideStore {
       projectionId: asideBranch,
     });
     const forkId =
-      explicitForkPoint ||
-      this.threads().get(asideBranch)?.forkPointId ||
-      (this.activeAsideBranch() === asideBranch ? this.forkPointId() : null);
+      explicitForkPoint !== undefined
+        ? explicitForkPoint
+        : this.threads().get(asideBranch)?.forkPointId ??
+          (this.activeAsideBranch() === asideBranch ? this.forkPointId() ?? '' : '');
 
     if (!forkId) {
       return items;
     }
     const forkIdx = items.findIndex((item) => item.id === forkId);
     return forkIdx >= 0 ? items.slice(forkIdx + 1) : items;
+  }
+
+  /**
+   * Hydrates `branch_fork (kind === 'aside')` and `branch_join` events into `threads`.
+   * When `detectHeadAside` is true (initial history load), returns the latest unjoined aside
+   * branch name if and only if zero primary conversation events exist after its `forkPoint`
+   * (so a freshly typed head aside reloads expanded, while historical or flow-parallel asides stay collapsed).
+   */
+  public hydrateTopologyEvents(
+    events: ReadonlyArray<ChatItem>,
+    options?: { detectHeadAside?: boolean }
+  ): string | null {
+    if (events.length === 0) {
+      return null;
+    }
+
+    const joinedSet = new Set<string>();
+    this.threads.update((current) => {
+      let mutated = false;
+      const next: AsideRecordMap = new Map(current);
+
+      for (const ev of events) {
+        if (ev.tombstoned) continue;
+
+        if (ev.type === 'branch_join' && ev.joinedBranch) {
+          joinedSet.add(ev.joinedBranch);
+          const resMode: AsideResolutionState =
+            ev.mode === 'splice' ? 'splice' : 'aside_digest';
+          const existing = next.get(ev.joinedBranch);
+          if (
+            !existing ||
+            existing.resolution !== resMode ||
+            existing.joinNodeId !== ev.id ||
+            existing.digestId !== ev.digestId ||
+            (ev.forkPoint && existing.forkPointId !== ev.forkPoint)
+          ) {
+            next.set(ev.joinedBranch, {
+              asideBranch: ev.joinedBranch,
+              forkPointId: ev.forkPoint || existing?.forkPointId || '',
+              createdDuringMainTurn: existing?.createdDuringMainTurn ?? false,
+              resolution: resMode,
+              joinNodeId: ev.id,
+              digestId: ev.digestId,
+              label: ev.content || existing?.label,
+            });
+            mutated = true;
+          }
+        }
+      }
+
+      for (const ev of events) {
+        if (ev.tombstoned) continue;
+
+        if (ev.type === 'branch_fork' && ev.kind === 'aside' && ev.forkedBranch) {
+          const existing = next.get(ev.forkedBranch);
+          const isJoined =
+            joinedSet.has(ev.forkedBranch) ||
+            (existing !== undefined && existing.resolution !== 'ignored');
+
+          const forkIdxInSlice = ev.forkPoint
+            ? events.findIndex((candidate) => candidate.id === ev.forkPoint)
+            : -1;
+          const hasSubsequentMainEvent =
+            ev.forkPoint === ''
+              ? events.some(isNonTopologyConversationNode)
+              : forkIdxInSlice >= 0 &&
+                events
+                  .slice(forkIdxInSlice + 1)
+                  .some(isNonTopologyConversationNode);
+
+          if (!existing) {
+            next.set(ev.forkedBranch, {
+              asideBranch: ev.forkedBranch,
+              forkPointId: ev.forkPoint,
+              createdDuringMainTurn: hasSubsequentMainEvent,
+              resolution: 'ignored',
+              label: ev.label || ev.content,
+            });
+            mutated = true;
+          } else if (!isJoined && existing.forkPointId !== ev.forkPoint) {
+            next.set(ev.forkedBranch, {
+              ...existing,
+              forkPointId: ev.forkPoint,
+              label: existing.label || ev.label || ev.content,
+            });
+            mutated = true;
+          }
+        }
+      }
+
+      return mutated ? next : current;
+    });
+
+    if (!options?.detectHeadAside) {
+      return null;
+    }
+
+    const latestMap = this.threads();
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.tombstoned) continue;
+
+      if (ev.type === 'branch_fork' && ev.kind === 'aside' && ev.forkedBranch) {
+        const rec = latestMap.get(ev.forkedBranch);
+        if (!rec || rec.resolution !== 'ignored') {
+          continue;
+        }
+
+        if (!ev.forkPoint) {
+          const anyMainNodes = events.some(isNonTopologyConversationNode);
+          if (!anyMainNodes) {
+            return ev.forkedBranch;
+          }
+          continue;
+        }
+
+        const forkNodeIdx = events.findIndex((n) => n.id === ev.forkPoint);
+        if (forkNodeIdx < 0) {
+          continue;
+        }
+        const hasMainActivityAfterFork = events
+          .slice(forkNodeIdx + 1)
+          .some(isNonTopologyConversationNode);
+        if (!hasMainActivityAfterFork) {
+          return ev.forkedBranch;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  public expandHeadAsideOnHydration(asideBranch: string, forkPointId?: string): void {
+    const trimmed = asideBranch.trim();
+    if (!trimmed) return;
+    this.expandedAsideBranch.set(trimmed);
+    const rec = this.threads().get(trimmed);
+    const resolvedFork = forkPointId ?? rec?.forkPointId ?? null;
+    if (resolvedFork) {
+      this.forkPointId.set(resolvedFork);
+    }
   }
 
   public openDrawer(forkPoint?: string, duringMainTurn = false): void {
@@ -157,14 +350,18 @@ export class AsideStore {
 
     this.expandedAsideBranch.set(asideBranch);
     const rec = this.threads().get(asideBranch);
-    const resolvedFork = forkPointId || rec?.forkPointId || null;
-    if (resolvedFork) {
-      this.forkPointId.set(resolvedFork);
-    }
+    const resolvedFork = forkPointId ?? rec?.forkPointId ?? null;
+    this.forkPointId.set(resolvedFork || null);
 
-    if (activateComposer && (!rec || rec.resolution === 'ignored')) {
+    // Only activate `/aside` composer mode for unjoined ('ignored') asides —
+    // NEVER re-open composer mode when inspecting a historical rejoined ('aside_digest' / 'splice') pill!
+    const isRejoined = rec !== undefined && rec.resolution !== 'ignored';
+    if (activateComposer && !isRejoined) {
       this.activeAsideBranch.set(asideBranch);
       this.isDrawerOpen.set(true);
+    } else if (isRejoined && this.activeAsideBranch() === asideBranch) {
+      this.activeAsideBranch.set(null);
+      this.isDrawerOpen.set(false);
     }
     return true;
   }
@@ -189,6 +386,7 @@ export class AsideStore {
           forkPointId: forkPoint || existing?.forkPointId || '',
           createdDuringMainTurn: existing?.createdDuringMainTurn ?? createdDuringMain,
           resolution: existing?.resolution ?? 'ignored',
+          label: existing?.label,
         });
         return next;
       });
@@ -227,6 +425,7 @@ export class AsideStore {
           resolution: resMode,
           joinNodeId: params?.joinNodeId,
           digestId: params?.digestId,
+          label: existing?.label,
         });
         return next;
       });
@@ -249,6 +448,8 @@ export class AsideStore {
     this.forkPointId.set(null);
     this.isDrawerOpen.set(false);
     this.threads.set(new Map());
+    this.loadingSubGraphBranches.set(new Set());
+    this.hydratedSubGraphBranches.set(new Set());
     this.selectedRejoinMode.set(this.uiSettings.defaultAsideRejoinMode());
   }
 }

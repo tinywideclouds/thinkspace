@@ -24,6 +24,7 @@ import {
 } from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
+  ChatSessionCoordinator,
   TimelineFacade,
   TimelineRecipeInspectionMode,
 } from '@org/llm-state-chat';
@@ -53,6 +54,7 @@ import {
   TimelineGapBlockComponent,
   TimelineRecipeLoader,
   TimelineSettingsMenuComponent,
+  TrackForkBlockComponent,
   TurnGroupComponent,
 } from '@org/llm-ui-timeline';
 
@@ -78,6 +80,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     TurnGroupComponent,
     ActionBarComponent,
     TimelineGapBlockComponent,
+    TrackForkBlockComponent,
     AsideTrackBlockComponent,
     DigestTocDrawerComponent,
     ChatFallbackPromptComponent,
@@ -94,6 +97,7 @@ export class LinearFeedComponent {
   private destroyRef = inject(DestroyRef);
   public facade = inject(TimelineFacade);
   public connection = inject(ChatConnectionService);
+  public coordinator = inject(ChatSessionCoordinator);
 
   public suppressBuiltinToc = input<boolean>(false);
 
@@ -406,17 +410,22 @@ export class LinearFeedComponent {
     if (this.isTocOverlappingChat()) {
       this.facade.isTocOpen.set(false);
     }
-    void this.connection.jumpToDigest(digestId);
+    void this.coordinator.jumpToDigest(digestId);
   }
 
   public onFillGap(gap: TimelineGapItem): void {
     this.activeAnchorTurnId = null;
+    if (gap.isTrailing) {
+      this.viewport()?.scrollState.set('auto');
+      this.connection.loadInitialHistory();
+      return;
+    }
     this.viewport()?.scrollState.set('manual');
-    void this.connection.fillTimelineGap(gap);
+    void this.coordinator.fillTimelineGap(gap);
   }
 
   public onDigestPinChanged(ev: DigestPinChangeEvent): void {
-    void this.connection.setDigestPin(ev.digestId, {
+    void this.coordinator.setDigestPin(ev.digestId, {
       pinUI: ev.pinUI,
       pinContext: ev.pinContext,
     });
@@ -489,13 +498,13 @@ export class LinearFeedComponent {
     const eventIds = this.facade.resolveSelectedEventIds?.() ?? [];
     if (eventIds.length > 0) {
       if (action === 'pin_ui') {
-        void this.connection.setTurnPin?.(eventIds, { pinUI: true });
+        void this.coordinator.setTurnPin(eventIds, { pinUI: true });
       } else if (action === 'pin_context') {
-        void this.connection.setTurnPin?.(eventIds, { pinUI: true, pinContext: true });
+        void this.coordinator.setTurnPin(eventIds, { pinUI: true, pinContext: true });
       } else if (action === 'tombstone') {
-        void this.connection.tombstoneTurns?.(eventIds);
+        void this.coordinator.tombstoneTurns(eventIds);
       } else if (action === 'detach') {
-        void this.connection.detachTurns?.(eventIds);
+        void this.coordinator.detachTurns(eventIds);
       } else if (action === 'fork') {
         this.connection.forkChat?.(eventIds[eventIds.length - 1]);
       }

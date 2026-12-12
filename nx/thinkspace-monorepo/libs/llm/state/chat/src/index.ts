@@ -4,5 +4,6 @@ export * from './lib/flow.store';
 export * from './lib/graph.store';
 export * from './lib/cognitive.store';
 export * from './lib/chat-connection.service';
+export * from './lib/chat-session-coordinator';
 export * from './lib/ui-settings.service';
 export * from './lib/timeline.facade';

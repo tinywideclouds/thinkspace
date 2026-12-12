@@ -2,7 +2,7 @@
   class="grid w-full gap-x-2"
   style="font-size: calc(0.875rem * var(--llm-font-scale, 1)); grid-template-columns: minmax(auto, 1fr) minmax(0, min(88ch, 80rem)) minmax(auto, 1fr);">
 
-  <!-- Center Column: Retry Banner, Drawers, Staged Command Card, & Staged Context Chips -->
+  <!-- Center Column: Retry Banner, Drawers, Staged Command Card, Escalation Aside Hint, & Staged Context Chips -->
   <div class="col-start-2 min-w-0 flex flex-col">
     <!-- Unanswered / Failed Tail Prompt Hint Banner -->
     @if (unansweredPromptActive() && !phaseGateActive()) {
@@ -72,6 +72,18 @@
         (resetRequested)="resetShortcutPrompt()"
         (cleared)="clearCommand()">
       </llm-staged-command-card>
+    } @else if (showAsideHint()) {
+      <div class="mb-1.5 flex items-center justify-end">
+        <button
+          type="button"
+          (click)="activateAsideFromHint()"
+          title="Open an off-record aside question while the escalated turn runs"
+          style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-slate-500 hover:text-teal-800 bg-transparent hover:bg-teal-50/70 border border-transparent hover:border-teal-200 font-mono transition-colors cursor-pointer">
+          <span>⑂ Deep turn running ·</span>
+          <span class="font-semibold underline decoration-dotted underline-offset-2">Ask /aside</span>
+        </button>
+      </div>
     }
 
     <!-- Staged External Context Chips (!w Wikipedia / Web URLs) -->

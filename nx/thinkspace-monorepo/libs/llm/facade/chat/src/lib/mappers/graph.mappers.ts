@@ -21,7 +21,11 @@ import {
   summarizeTraceOrInstruction,
 } from '@org/llm-domain-chat';
 import { mapFileChangeSummaries } from '@org/llm-facade-workbench';
-import { mapDigestMetaFromProto, normalizeBranchJoinMode } from './shared.mappers';
+import {
+  mapDigestMetaFromProto,
+  normalizeBranchForkKind,
+  normalizeBranchJoinMode,
+} from './shared.mappers';
 
 function parseFanInMode(raw: string | undefined): FanInMode | undefined {
   switch ((raw || '').trim()) {
@@ -294,6 +298,28 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
         })),
         epicPlan: mapEpicPlanFromProto(protoEvent.payload.value.epicPlan),
       };
+
+    case 'branchFork': {
+      const bf = protoEvent.payload.value;
+      const forkedBranch = (bf.forkedBranch || '').trim();
+      const parentBranch = (bf.parentBranch || '').trim() || 'main';
+      const kind = normalizeBranchForkKind(bf.kind, forkedBranch);
+      const label =
+        (bf.label || '').trim() ||
+        (kind === 'origin'
+          ? `Branched from ${parentBranch}`
+          : `Forked ${forkedBranch}`);
+      return {
+        ...base,
+        type: 'branch_fork',
+        content: label,
+        forkedBranch,
+        parentBranch,
+        forkPoint: (bf.forkPoint || '').trim(),
+        kind,
+        label,
+      };
+    }
 
     case 'branchJoin': {
       const bj = protoEvent.payload.value;

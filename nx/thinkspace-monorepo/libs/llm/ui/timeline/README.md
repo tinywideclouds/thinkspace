@@ -1,10 +1,10 @@
 # llm-ui-timeline
 
-Pure presentational UI components for chat timelines, scroll physics, turn grouping, TOC drawers, and message/delta/aside blocks.
+Pure presentational UI components for chat timelines, scroll physics, turn grouping, TOC drawers, and message/delta/aside/track-fork blocks.
 
 ## Components
 * **Viewport & Layout:** `ScrollViewportComponent`, `TurnGroupComponent`, `DigestTocDrawerComponent`, `ActionBarComponent`, `TimelineSettingsMenuComponent`, `TagRibbonComponent`, `InlineEditComposerComponent`.
-* **Timeline Blocks:** `BlockRouterComponent`, `UserMessageBlockComponent`, `ModelMessageBlockComponent`, `FileDeltaBlockComponent`, `SystemWhisperBlockComponent`, `TimelineGapBlockComponent`, `AsideTrackBlockComponent`, `SkeletonBlockComponent`.
+* **Timeline Blocks:** `BlockRouterComponent`, `UserMessageBlockComponent`, `ModelMessageBlockComponent`, `FileDeltaBlockComponent`, `SystemWhisperBlockComponent`, `TimelineGapBlockComponent`, `TrackForkBlockComponent`, `AsideTrackBlockComponent`, `SkeletonBlockComponent`.
 
 ## Rules
 * **MUST** remain 100% presentational (`input()` / `output()` only).

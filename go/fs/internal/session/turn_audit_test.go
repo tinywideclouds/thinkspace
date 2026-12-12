@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -35,18 +36,18 @@ func (taNoopEngine) ReadCandidateDiff(context.Context, string, string) (string, 
 }
 
 func TestSummarizeDeliveryError_TruncatesLongMessages(t *testing.T) {
-	if got := summarizeDeliveryError(nil); got != "" {
+	if got := session.SummarizeDeliveryError(nil); got != "" {
 		t.Errorf("expected empty summary for nil error, got %q", got)
 	}
 
 	longErr := errors.New(strings.Repeat("x", 320))
-	got := summarizeDeliveryError(longErr)
+	got := session.SummarizeDeliveryError(longErr)
 	if !strings.HasSuffix(got, "…") || len([]rune(got)) != 281 {
 		t.Errorf("expected 280 chars + ellipsis, got len=%d: %q", len([]rune(got)), got)
 	}
 }
 
-func TestTurnAudit_FailureModesCancelAndFollowOnBadgeClear(t *testing.T) {
+func TestTurnAuditor_FailureModesConcurrentForkSkipCancelAndFollowOnBadgeClear(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
@@ -72,26 +73,35 @@ func TestTurnAudit_FailureModesCancelAndFollowOnBadgeClear(t *testing.T) {
 		t.Fatalf("WriteFile(meta.json) failed: %v", err)
 	}
 
-	chatSession, err := NewChatSession(ctx, logger, config.NewRegistry(), svcMgr, nil, nil, nil, spaceID, chatID)
+	chatSession, err := session.NewChatSession(ctx, logger, config.NewRegistry(), svcMgr, nil, nil, nil, spaceID, chatID)
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
+	auditor := chatSession.GetAuditor()
 	mainAddr := chatSession.GetActiveAddress()
 	sysAddr := chatSession.GetSystemAddress()
 	svc := svcMgr.GetService(spaceID)
 
-	// 1. Pre-chunk 503 failure marks prompt delivery_status="failed" and appends system audit
+	// 1. Pre-chunk 503 failure (even with a concurrent EventBranchFork appended after p1)
+	// still recognizes p1 as unanswered tail, marks delivery_status="failed", and logs system audit.
 	p1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "First unanswered prompt")
 	p1.GraphID = mainAddr.GraphID
 	if err := svc.Dispatcher().AppendEvent(ctx, mainAddr, p1); err != nil {
 		t.Fatalf("AppendEvent(p1) failed: %v", err)
 	}
-	if !chatSession.isPromptStillTail(ctx, mainAddr, p1.ID) {
-		t.Fatalf("expected p1 to be timeline tail")
+	if _, err := svc.AppendBranchFork(ctx, mainAddr, "Concurrent aside fork", thinkgraph.BranchFork{
+		ForkedBranch: "aside-concurrent",
+		ParentBranch: "main",
+		Kind:         thinkgraph.BranchForkAside,
+	}); err != nil {
+		t.Fatalf("AppendBranchFork failed: %v", err)
+	}
+	if !auditor.IsPromptStillTail(ctx, mainAddr, p1.ID) {
+		t.Fatalf("expected p1 to remain unanswered tail across trailing EventBranchFork")
 	}
 
-	chatSession.recordTurnFailure(ctx, mainAddr, p1.ID, errors.New("Error 503: high demand"), nil)
+	auditor.RecordTurnFailure(ctx, mainAddr, p1.ID, errors.New("Error 503: high demand"), nil)
 
 	nodes, _ := graphDB.GetNodes(ctx, mainAddr, []string{p1.ID.String()})
 	if len(nodes) != 1 || nodes[0].Metadata["delivery_status"] != "failed" {
@@ -99,10 +109,10 @@ func TestTurnAudit_FailureModesCancelAndFollowOnBadgeClear(t *testing.T) {
 	}
 
 	// 2. Sending a follow-on message clears the failed badge on p1
-	chatSession.clearRecentFailedPrompts(ctx, mainAddr, nil)
+	auditor.ClearRecentFailedPrompts(ctx, mainAddr, nil)
 	nodesAfterClear, _ := graphDB.GetNodes(ctx, mainAddr, []string{p1.ID.String()})
 	if nodesAfterClear[0].Metadata["delivery_status"] != "" {
-		t.Errorf("expected clearRecentFailedPrompts to clear delivery_status on p1, got %+v", nodesAfterClear[0].Metadata)
+		t.Errorf("expected ClearRecentFailedPrompts to clear delivery_status on p1, got %+v", nodesAfterClear[0].Metadata)
 	}
 
 	// 3. User-cancelled unanswered prompt logs system audit WITHOUT marking prompt as failed error
@@ -110,7 +120,7 @@ func TestTurnAudit_FailureModesCancelAndFollowOnBadgeClear(t *testing.T) {
 	p2.GraphID = mainAddr.GraphID
 	_ = svc.Dispatcher().AppendEvent(ctx, mainAddr, p2)
 
-	chatSession.recordTurnFailure(ctx, mainAddr, p2.ID, context.Canceled, nil)
+	auditor.RecordTurnFailure(ctx, mainAddr, p2.ID, context.Canceled, nil)
 	p2Nodes, _ := graphDB.GetNodes(ctx, mainAddr, []string{p2.ID.String()})
 	if p2Nodes[0].Metadata["delivery_status"] == "failed" {
 		t.Errorf("expected context.Canceled not to stamp delivery_status='failed', got %+v", p2Nodes[0].Metadata)
@@ -122,7 +132,7 @@ func TestTurnAudit_FailureModesCancelAndFollowOnBadgeClear(t *testing.T) {
 	partialModel.GraphID = mainAddr.GraphID
 	_ = svc.Dispatcher().AppendEvent(ctx, mainAddr, partialModel)
 
-	chatSession.recordTurnFailure(ctx, mainAddr, p2.ID, context.DeadlineExceeded, nil)
+	auditor.RecordTurnFailure(ctx, mainAddr, p2.ID, context.DeadlineExceeded, nil)
 
 	sysTimeline, err := graphDB.GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
 	if err != nil || len(sysTimeline) != 3 {

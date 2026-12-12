@@ -16,7 +16,7 @@ import {
 } from './graph.mappers';
 
 describe('graph.mappers', () => {
-  it('maps message, fileDelta, candidateProposal, candidateResolution, branchJoin, and flowExecution events', () => {
+  it('maps message, candidateResolution, branchFork, branchJoin, and flowExecution events', () => {
     const promptEv = mapGraphEvent(
       create(GraphEventSchema, {
         id: 'ev-1',
@@ -45,6 +45,31 @@ describe('graph.mappers', () => {
     );
     expect(resolutionEv?.type).toBe('candidate_resolution');
     expect(resolutionEv?.content).toBe('Candidate verified (1 file changed)');
+
+    const branchForkEv = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-fork',
+        timestamp: '2026-10-23T12:00:30Z',
+        payload: {
+          case: 'branchFork',
+          value: {
+            forkedBranch: 'main-01a2370e',
+            parentBranch: 'main',
+            forkPoint: 'ev-1',
+            kind: 'main',
+            label: 'Forked conversation track main-01a2370e',
+          },
+        },
+      })
+    );
+    expect(branchForkEv).toMatchObject({
+      type: 'branch_fork',
+      forkedBranch: 'main-01a2370e',
+      parentBranch: 'main',
+      forkPoint: 'ev-1',
+      kind: 'main',
+      label: 'Forked conversation track main-01a2370e',
+    });
 
     const branchJoinEv = mapGraphEvent(
       create(GraphEventSchema, {

@@ -59,8 +59,6 @@ func (api *ManagementAPI) syncExistingChatLedger(r *http.Request, chat *thinkgra
 	if svc == nil {
 		return
 	}
-	// Only JIT-sync on REST reads when BadgerDB has no sync state yet (cold boot) or Dispatcher flagged a partial write,
-	// so unit tests that seed BadgerDB directly without writing JSONL shards are never wiped as a divergence.
 	if repo := api.manager.GraphRepository(); repo != nil {
 		if syncState, err := repo.GetSyncState(r.Context(), chat); err == nil && syncState != nil {
 			if svc.Dispatcher() == nil || (!svc.Dispatcher().NeedsRebuild(chat) && !svc.Dispatcher().NeedsSubGraphSync(chat)) {
@@ -348,7 +346,7 @@ func (api *ManagementAPI) handleGetEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	data, err := facade.MarshalRESTGraphEvents(events)
+	data, err := facade.MarshalRESTGraphEventsForTrack(events, activeBranch)
 	if err != nil {
 		http.Error(w, "Failed to encode events", http.StatusInternalServerError)
 		return

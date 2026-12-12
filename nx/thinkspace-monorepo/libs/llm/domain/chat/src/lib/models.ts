@@ -10,6 +10,7 @@ export type GraphEventType =
   | 'flow_execution'
   | 'candidate_proposal'
   | 'candidate_resolution'
+  | 'branch_fork'
   | 'branch_join';
 
 export interface BaseGraphEvent {
@@ -71,6 +72,18 @@ export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   baseRef?: string;
   targetRef?: string;
   files: FileChangeSummary[];
+}
+
+export type BranchForkKind = 'aside' | 'main' | 'origin';
+
+export interface BranchForkGraphEvent extends BaseGraphEvent {
+  type: 'branch_fork';
+  content: string;
+  forkedBranch: string;
+  parentBranch: string;
+  forkPoint: string;
+  kind: BranchForkKind;
+  label: string;
 }
 
 export type BranchJoinMode = 'splice' | 'aside_digest' | 'main_digest';
@@ -203,6 +216,7 @@ export type GraphEvent =
   | CandidateProposalGraphEvent
   | CandidateResolutionGraphEvent
   | FlowExecutionGraphEvent
+  | BranchForkGraphEvent
   | BranchJoinGraphEvent;
 
 export interface ProjectionCoordinate {
@@ -710,6 +724,8 @@ export type CandidateResolutionChatItem = Omit<
     resolutionStatus?: CandidateResolutionStatus;
     files?: CandidateResolutionGraphEvent['files'];
   };
+export type BranchForkChatItem = Omit<BranchForkGraphEvent, 'tags' | 'metadata' | 'edges'> &
+  BaseChatItem;
 export type BranchJoinChatItem = Omit<BranchJoinGraphEvent, 'tags' | 'metadata' | 'edges'> &
   BaseChatItem;
 
@@ -720,6 +736,7 @@ export type ChatItem =
   | FileDeltaChatItem
   | CandidateProposalChatItem
   | CandidateResolutionChatItem
+  | BranchForkChatItem
   | BranchJoinChatItem;
 
 export interface TimelineGapItem {

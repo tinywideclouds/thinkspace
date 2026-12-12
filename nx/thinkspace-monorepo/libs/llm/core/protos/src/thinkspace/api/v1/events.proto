@@ -67,6 +67,14 @@ message ChatMeta {
   string active_branch = 5;
 }
 
+message BranchFork {
+  string forked_branch = 1;
+  string parent_branch = 2;
+  string fork_point = 3;
+  string kind = 4; // "aside" | "main" | "origin"
+  string label = 5;
+}
+
 message ChatMetaList {
   repeated ChatMeta chats = 1;
 }
@@ -273,6 +281,7 @@ message GraphEvent {
     FlowExecution flow_execution = 11;
     FileDelta file_delta = 12;
     BranchJoin branch_join = 13;
+    BranchFork branch_fork = 14;
   }
 }
 

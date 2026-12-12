@@ -20,7 +20,7 @@
       (jumpToDigestRequested)="onJumpToDigest($event)"
       (tagClicked)="facade.toggleTagFilter($event)"
       (pinChanged)="onDigestPinChanged($event)"
-      (loadPreviousDigests)="connection.loadPreviousDigests()">
+      (loadPreviousDigests)="coordinator.loadPreviousDigests()">
     </llm-digest-toc-drawer>
   }
 
@@ -92,12 +92,17 @@
 
     @let blockCtx = blockRenderContext();
 
-    @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.kind === 'aside_track' ? entry.track.id : entry.turn.id) {
+    @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.kind === 'aside_track' ? entry.track.id : entry.kind === 'track_fork' ? entry.fork.id : entry.turn.id) {
       @if (entry.kind === 'gap') {
         <llm-timeline-gap-block
           [gap]="entry.gap"
           (loadGap)="onFillGap($event)">
         </llm-timeline-gap-block>
+      } @else if (entry.kind === 'track_fork') {
+        <llm-track-fork-block
+          [fork]="entry.fork"
+          (switchTrack)="facade.switchToConversationTrack($event)">
+        </llm-track-fork-block>
       } @else if (entry.kind === 'aside_track') {
         <llm-aside-track-block
           [track]="entry.track"

@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
-func summarizeDeliveryError(err error) string {
+func SummarizeDeliveryError(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -24,7 +26,33 @@ func summarizeDeliveryError(err error) string {
 	return msg
 }
 
-func (s *ChatSession) setPromptDeliveryMetadata(
+// TurnAuditor records failed or interrupted turn audit entries onto the isolated "system"
+// subgraph and manages delivery_status / delivery_error metadata badges on catalyst prompts.
+type TurnAuditor struct {
+	logger       *slog.Logger
+	graphRepo    thinkgraph.GraphRepository
+	broadcaster  *topology.Broadcaster
+	sysAddrFn    func() *thinkgraph.ChatAddress
+	thinkStateFn func() string
+}
+
+func NewTurnAuditor(
+	logger *slog.Logger,
+	graphRepo thinkgraph.GraphRepository,
+	broadcaster *topology.Broadcaster,
+	sysAddrFn func() *thinkgraph.ChatAddress,
+	thinkStateFn func() string,
+) *TurnAuditor {
+	return &TurnAuditor{
+		logger:       logger,
+		graphRepo:    graphRepo,
+		broadcaster:  broadcaster,
+		sysAddrFn:    sysAddrFn,
+		thinkStateFn: thinkStateFn,
+	}
+}
+
+func (a *TurnAuditor) SetPromptDeliveryMetadata(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
 	promptID uuid.UUID,
@@ -32,7 +60,7 @@ func (s *ChatSession) setPromptDeliveryMetadata(
 	errMsg string,
 	sink gate.EventSink,
 ) {
-	if s.broadcaster == nil || address == nil || promptID == uuid.Nil() {
+	if a == nil || a.broadcaster == nil || address == nil || promptID == uuid.Nil() {
 		return
 	}
 	mut := thinkgraph.MetadataMutation{
@@ -46,72 +74,96 @@ func (s *ChatSession) setPromptDeliveryMetadata(
 			"delivery_error":  errMsg,
 		},
 	}
-	if err := s.broadcaster.MutateAndStream(ctx, address, mut, promptID, sink); err != nil && s.logger != nil {
-		s.logger.WarnContext(ctx, "failed updating prompt delivery metadata", "prompt_id", promptID, "error", err)
+	if err := a.broadcaster.MutateAndStream(ctx, address, mut, promptID, sink); err != nil && a.logger != nil {
+		a.logger.WarnContext(ctx, "failed updating prompt delivery metadata", "prompt_id", promptID, "error", err)
 	}
 }
 
-func (s *ChatSession) clearRecentFailedPrompts(ctx context.Context, address *thinkgraph.ChatAddress, sink gate.EventSink) {
-	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
+func (a *TurnAuditor) ClearRecentFailedPrompts(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	sink gate.EventSink,
+) {
+	if a == nil || a.graphRepo == nil || address == nil {
 		return
 	}
-	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
+	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
 	checked := 0
 	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
+		if n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+			return true
+		}
 		checked++
 		if checked > 6 {
 			return false
 		}
 		if n.Type == thinkgraph.EventPrompt && n.Metadata["delivery_status"] == "failed" {
-			s.setPromptDeliveryMetadata(ctx, address, n.ID, "", "", sink)
+			a.SetPromptDeliveryMetadata(ctx, address, n.ID, "", "", sink)
 		}
 		return true
 	})
 }
 
-func (s *ChatSession) isPromptStillTail(ctx context.Context, address *thinkgraph.ChatAddress, catalystID uuid.UUID) bool {
-	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil || address == nil {
+func (a *TurnAuditor) IsPromptStillTail(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	catalystID uuid.UUID,
+) bool {
+	if a == nil || a.graphRepo == nil || address == nil {
 		return false
 	}
-	engine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
-	nodes, _, _, err := engine.GetTimelinePage(ctx, address, "", 1)
-	if err != nil || len(nodes) == 0 {
+	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
+	var latestNonTopologyID uuid.UUID
+	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
+		if n.IsHidden() || n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+			return true
+		}
+		latestNonTopologyID = n.ID
 		return false
-	}
-	return nodes[len(nodes)-1].ID == catalystID
+	})
+	return latestNonTopologyID == catalystID
 }
 
-// recordTurnFailure writes a durable EventSystem audit record to the isolated "system" subgraph
-// for every failed or interrupted turn, and stamps delivery_status="failed" onto the catalyst
-// EventPrompt whenever zero response nodes were persisted onto the main timeline.
-func (s *ChatSession) recordTurnFailure(
+func (a *TurnAuditor) RecordTurnFailure(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
 	catalystID uuid.UUID,
 	runErr error,
 	sink gate.EventSink,
 ) {
-	errSummary := summarizeDeliveryError(runErr)
-	unanswered := s.isPromptStillTail(context.Background(), address, catalystID)
+	if a == nil || address == nil {
+		return
+	}
+	errSummary := SummarizeDeliveryError(runErr)
+	unanswered := a.IsPromptStillTail(context.Background(), address, catalystID)
 
-	if sysAddr := s.GetSystemAddress(); sysAddr != nil && s.broadcaster != nil {
+	var sysAddr *thinkgraph.ChatAddress
+	if a.sysAddrFn != nil {
+		sysAddr = a.sysAddrFn()
+	}
+	activeThinkState := ""
+	if a.thinkStateFn != nil {
+		activeThinkState = a.thinkStateFn()
+	}
+
+	if sysAddr != nil && a.broadcaster != nil {
 		auditText := fmt.Sprintf("Turn failed before response: %s", errSummary)
 		if !unanswered {
 			auditText = fmt.Sprintf("Turn interrupted after partial response: %s", errSummary)
 		}
 		sysEv := thinkgraph.NewEvent(thinkgraph.EventSystem, auditText)
 		sysEv.Edges = map[string]string{"parent_id": catalystID.String()}
-		sysEv.Metadata["think_state"] = s.ActiveThinkState()
+		sysEv.Metadata["think_state"] = activeThinkState
 		sysEv.Metadata["branch"] = address.SubGraph.Name
 		if !unanswered {
 			sysEv.Metadata["partial_response"] = "true"
 		}
-		if appendErr := s.broadcaster.AppendAndStream(context.Background(), sysAddr, sysEv, nil); appendErr != nil && s.logger != nil {
-			s.logger.WarnContext(ctx, "failed recording turn failure in system subgraph", "error", appendErr)
+		if appendErr := a.broadcaster.AppendAndStream(context.Background(), sysAddr, sysEv, nil); appendErr != nil && a.logger != nil {
+			a.logger.WarnContext(ctx, "failed recording turn failure in system subgraph", "error", appendErr)
 		}
 	}
 
 	if unanswered && !errors.Is(runErr, context.Canceled) {
-		s.setPromptDeliveryMetadata(context.Background(), address, catalystID, "failed", errSummary, sink)
+		a.SetPromptDeliveryMetadata(context.Background(), address, catalystID, "failed", errSummary, sink)
 	}
 }

@@ -56,6 +56,7 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
       [hasChatRole]="workspaceState.hasChatRole()"
       [enableAsideCommand]="true"
       [asideModeActive]="isAsideComposerActive()"
+      [asideHintActive]="isEscalatedAsideHintActive()"
       [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
       [unansweredPromptActive]="hasUnansweredTailPrompt()"
       [bangSuggestions]="bangSuggestions()"
@@ -86,10 +87,14 @@ export class ChatComposerComponent {
     if (this.cognitive.pendingPhaseGate() !== null) {
       return false;
     }
-    if (this.asideStore?.isDrawerOpen()) {
-      return true;
+    return Boolean(this.asideStore?.isDrawerOpen());
+  });
+
+  public isEscalatedAsideHintActive = computed<boolean>(() => {
+    if (this.cognitive.pendingPhaseGate() !== null || this.asideStore?.isDrawerOpen()) {
+      return false;
     }
-    return Boolean(this.connection.isTurnRunning());
+    return Boolean(this.connection.isDeepTurnEscalated?.());
   });
 
   public hasUnansweredTailPrompt = computed<boolean>(

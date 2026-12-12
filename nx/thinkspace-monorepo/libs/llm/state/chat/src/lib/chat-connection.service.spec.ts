@@ -11,6 +11,7 @@ import {
   DelegationStrategy,
   DigestMeta,
   EpicFinalResolutionPrompt,
+  EscalationFlow,
   FileContextMetaData,
   FlowStagePlanConfig,
   ModelFallbackRequest,
@@ -20,7 +21,7 @@ import {
   PreviewContext,
 } from '@org/llm-domain-chat';
 import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
-import { ChatApiService, ChatSocketService } from '@org/llm-data-access-chat';
+import { ChatSocketService } from '@org/llm-data-access-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { ChatConnectionService } from './chat-connection.service';
 import { GraphStore } from './graph.store';
@@ -81,6 +82,7 @@ interface MockTimelineStore {
 interface MockThinkspaceStateService {
   activeSpaceId: WritableSignal<string | null>;
   activeChatId: WritableSignal<string | null>;
+  hasChatRole: WritableSignal<boolean>;
   supportsChallenge: WritableSignal<boolean>;
   defaultChallengeRetention: WritableSignal<'ephemeral' | 'keep_on_fix' | 'keep_always' | ''>;
   spaceSettings: WritableSignal<typeof DEFAULT_SPACE_SETTINGS>;
@@ -135,15 +137,6 @@ describe('ChatConnectionService', () => {
   let workspaceMock: MockThinkspaceStateService;
   let flowMock: MockFlowStore;
   let cognitiveMock: MockCognitiveStore;
-  let chatApiMock: {
-    getEventsByIds: ReturnType<typeof vi.fn>;
-    getEventsWindow: ReturnType<typeof vi.fn>;
-    getDigests: ReturnType<typeof vi.fn>;
-    patchDigest: ReturnType<typeof vi.fn>;
-    tombstoneEvent: ReturnType<typeof vi.fn>;
-    detachEvent: ReturnType<typeof vi.fn>;
-    pinEvent: ReturnType<typeof vi.fn>;
-  };
   let graphStore: GraphStore;
   let wsSubject: Subject<AppEvent>;
 
@@ -176,23 +169,15 @@ describe('ChatConnectionService', () => {
       switchBranch: vi.fn(),
     };
 
-    chatApiMock = {
-      getEventsByIds: vi.fn().mockResolvedValue([]),
-      getEventsWindow: vi.fn().mockResolvedValue([]),
-      getDigests: vi.fn().mockResolvedValue([]),
-      patchDigest: vi.fn().mockResolvedValue({}),
-      tombstoneEvent: vi.fn().mockResolvedValue(undefined),
-      detachEvent: vi.fn().mockResolvedValue(undefined),
-      pinEvent: vi.fn().mockResolvedValue(undefined),
-    };
-
     timelineMock = {
       isLoadingHistory: signal(false),
       activeProjectionId: signal('main'),
       nextCursor: signal(''),
       hasMore: signal(false),
       coreChat: computed(() => []),
-      setHistoryMetadata: vi.fn(),
+      setHistoryMetadata: vi.fn((_cursor: string, _more: boolean, projId: string) => {
+        timelineMock.activeProjectionId.set(projId);
+      }),
       isActiveView: vi.fn(() => true),
       requestScrollToEvent: vi.fn(),
       reportViewportAnchor: vi.fn(),
@@ -201,6 +186,7 @@ describe('ChatConnectionService', () => {
     workspaceMock = {
       activeSpaceId: signal('space-1'),
       activeChatId: signal('chat-1'),
+      hasChatRole: signal(true),
       supportsChallenge: signal(true),
       defaultChallengeRetention: signal('keep_on_fix'),
       spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
@@ -272,7 +258,6 @@ describe('ChatConnectionService', () => {
         AsideStore,
         GraphStore,
         UiSettingsService,
-        { provide: ChatApiService, useValue: chatApiMock },
         { provide: ChatSocketService, useValue: socketMock },
         { provide: TimelineStore, useValue: timelineMock },
         { provide: ThinkspaceStateService, useValue: workspaceMock },
@@ -314,6 +299,144 @@ describe('ChatConnectionService', () => {
 
     expect(socketMock.loadHistory).toHaveBeenCalledTimes(1);
     expect(socketMock.loadHistory).toHaveBeenCalledWith('space-1', 'chat-1', '', 20, 10);
+  });
+
+  it('keeps isDeepTurnEscalated false on normal chat turns and activates it only on Architect/Flow submissions or escalation telemetry', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    service.submitPrompt('Fast chat question');
+    expect(service.isTurnRunning()).toBe(true);
+    expect(service.isDeepTurnEscalated()).toBe(false);
+
+    wsSubject.next({
+      type: 'telemetry_event',
+      channel: 'manager',
+      id: 'tel-esc-1',
+      eventType: 'escalation',
+      timestamp: Temporal.Instant.from('2026-10-23T12:00:05Z'),
+      message: 'Escalating to Lead Architect',
+      summary: '',
+      payload: {
+        type: 'escalation',
+        objective: 'Refactor session layer',
+        contextBrief: 'Split brancher',
+        recommendedFlow: EscalationFlow.GUIDED_EPIC,
+      },
+    } satisfies AppEvent);
+
+    expect(service.isDeepTurnEscalated()).toBe(true);
+
+    wsSubject.next({
+      type: 'telemetry_event',
+      channel: 'manager',
+      id: 'tel-done-1',
+      eventType: 'turn_complete',
+      timestamp: Temporal.Instant.from('2026-10-23T12:00:10Z'),
+      message: 'Done',
+      summary: '',
+    } satisfies AppEvent);
+
+    expect(service.isTurnRunning()).toBe(false);
+    expect(service.isDeepTurnEscalated()).toBe(false);
+
+    service.submitPrompt({ text: 'Plan refactor', roleOverride: 'manager' });
+    expect(service.isDeepTurnEscalated()).toBe(true);
+  });
+
+  it('lazy-loads historical asides on sync_history while auto-expanding and calling loadSubGraph ONLY for a tail head aside', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+    socketMock.loadSubGraph.mockClear();
+
+    const ts = Temporal.Instant.from('2026-10-23T12:00:00Z');
+    wsSubject.next({
+      type: 'sync_history',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main-01a2370e' },
+      nextCursor: '',
+      hasMore: false,
+      digests: {},
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+      recentEvents: [
+        {
+          id: 'p-1',
+          type: 'prompt',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Turn 1',
+        },
+        {
+          id: 'm-1',
+          type: 'model',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Reply 1',
+        },
+        {
+          id: 'bf-early',
+          type: 'branch_fork',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Aside early',
+          forkedBranch: 'aside-early',
+          parentBranch: 'main',
+          forkPoint: 'm-1',
+          kind: 'aside',
+          label: 'Aside early',
+        },
+        {
+          id: 'p-2',
+          type: 'prompt',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Turn 2',
+        },
+        {
+          id: 'm-2',
+          type: 'model',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Reply 2',
+        },
+        {
+          id: 'bf-head',
+          type: 'branch_fork',
+          timestamp: ts,
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Aside head',
+          forkedBranch: 'aside-head',
+          parentBranch: 'main-01a2370e',
+          forkPoint: 'm-2',
+          kind: 'aside',
+          label: 'Aside head',
+        },
+      ],
+    } satisfies AppEvent);
+
+    expect(timelineMock.activeProjectionId()).toBe('main-01a2370e');
+    expect(asideStore.threads().has('aside-early')).toBe(true);
+    expect(asideStore.threads().has('aside-head')).toBe(true);
+    expect(asideStore.expandedAsideBranch()).toBe('aside-head');
+    expect(socketMock.loadSubGraph).toHaveBeenCalledTimes(1);
+    expect(socketMock.loadSubGraph).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-head');
   });
 
   it('routes concurrent main and aside chat_stream, telemetry, aside_started, and aside_rejoined without cross-projection collision', () => {
@@ -537,102 +660,5 @@ describe('ChatConnectionService', () => {
       'ephemeral'
     );
     expect(cognitiveMock.activeFlowStagePlan()).toBeNull();
-  });
-
-  it('inserts a sparse island with a (...) gap divider on jumpToDigest and seals the gap via fillTimelineGap', async () => {
-    const coord = { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' };
-    graphStore.upsert([
-      {
-        id: 'ev-80',
-        type: 'prompt',
-        timestamp: Temporal.Instant.from('2026-10-23T12:10:00Z'),
-        tombstoned: false,
-        content: 'Recent prompt',
-      },
-    ]);
-    graphStore.resetProjection(coord, ['ev-80'], true);
-
-    cognitiveMock.activeDigests.set({
-      'd-early': {
-        id: 'd-early',
-        title: 'Hittite Archives',
-        summary: 'Tapikka and Sapinuwa',
-        isSticky: false,
-        tags: ['hittites', 'archives'],
-        summarizedEvents: ['ev-10', 'ev-11'],
-      },
-    });
-
-    chatApiMock.getEventsByIds.mockResolvedValueOnce([
-      {
-        id: 'ev-10',
-        type: 'prompt',
-        timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
-        tags: [],
-        tombstoned: false,
-        metadata: {},
-        edges: {},
-        content: 'Where?',
-      },
-      {
-        id: 'ev-11',
-        type: 'flow_execution',
-        timestamp: Temporal.Instant.from('2026-10-23T12:00:05Z'),
-        tags: [],
-        tombstoned: false,
-        metadata: {},
-        edges: {},
-        flowId: 'flow-archive',
-        taskId: 'chat-1',
-        task: 'Archive lookup',
-        status: 'COMPLETED',
-        error: '',
-        content: 'Sapinuwa.',
-        agents: [],
-      },
-    ]);
-
-    expect(await service.jumpToDigest('d-early')).toBe(true);
-    expect(chatApiMock.getEventsByIds).toHaveBeenCalledWith('space-1', 'chat-1', [
-      'ev-10',
-      'ev-11',
-    ]);
-    expect(graphStore.nodes().get('ev-11')?.type).toBe('flow_execution');
-
-    const entries = graphStore.getProjectionStreamEntries(coord);
-    const gapEntry = entries.find((e) => e.kind === 'timeline_gap');
-    expect(gapEntry).toBeTruthy();
-
-    if (gapEntry && gapEntry.kind === 'timeline_gap') {
-      chatApiMock.getEventsWindow.mockResolvedValueOnce([
-        {
-          id: 'ev-40',
-          type: 'prompt',
-          timestamp: Temporal.Instant.from('2026-10-23T12:05:00Z'),
-          tags: [],
-          tombstoned: false,
-          metadata: {},
-          edges: {},
-          content: 'Middle',
-        },
-      ]);
-      await service.fillTimelineGap(gapEntry);
-      expect(chatApiMock.getEventsWindow).toHaveBeenCalledWith(
-        'space-1',
-        'chat-1',
-        'ev-80',
-        20,
-        'ev-11'
-      );
-    }
-
-    const sealed = graphStore.getProjectionStreamEntries(coord);
-    expect(sealed.some((e) => e.kind === 'timeline_gap')).toBe(false);
-    expect(sealed.map((e) => (e.kind === 'item' ? e.item.id : ''))).toEqual([
-      'ev-10',
-      'ev-11',
-      'ev-40',
-      'ev-80',
-    ]);
   });
 });

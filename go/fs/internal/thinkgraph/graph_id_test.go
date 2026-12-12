@@ -38,6 +38,14 @@ func TestGraphID_ParseAndJSONRoundTrip(t *testing.T) {
 	}
 
 	rawID := uuid.NewV7()
+	mainFork := thinkgraph.MainForkSubGraphName(rawID)
+	if !strings.HasPrefix(mainFork, "main-") || len(mainFork) != len("main-")+8 {
+		t.Errorf("expected canonical main-<8char> name, got %q", mainFork)
+	}
+	if !thinkgraph.IsMainTrack("main") || !thinkgraph.IsMainTrack(mainFork) || thinkgraph.IsMainTrack("aside-123") {
+		t.Errorf("unexpected IsMainTrack classification for %q", mainFork)
+	}
+
 	epicName := thinkgraph.EpicSubGraphName(rawID)
 	if !thinkgraph.IsEpicSubGraph(epicName) || thinkgraph.IsFlowSubGraph(epicName) || thinkgraph.IsAsideSubGraph(epicName) {
 		t.Errorf("unexpected subgraph classification for %q", epicName)
@@ -63,7 +71,7 @@ func TestGraphID_ParseAndJSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestContextProjecter_ExcludesBranchAnchorAndBranchJoinTopologyNodes(t *testing.T) {
+func TestContextProjecter_ExcludesBranchAnchorBranchForkAndBranchJoinTopologyNodes(t *testing.T) {
 	projecter := thinkgraph.NewContextProjecter()
 	catalyst := thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Final question")}
 	traj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
@@ -71,6 +79,7 @@ func TestContextProjecter_ExcludesBranchAnchorAndBranchJoinTopologyNodes(t *test
 		RecentEvents: []thinkgraph.Node{
 			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Initial prompt")},
 			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchAnchor, "Branched from main")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchFork, "Forked aside-123")},
 			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Side answer")},
 			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchJoin, "Rejoined aside-123")},
 		},
@@ -83,7 +92,9 @@ func TestContextProjecter_ExcludesBranchAnchorAndBranchJoinTopologyNodes(t *test
 		t.Fatalf("expected 2 clean [user, model] working memory turns without topology markers, got %+v", traj.WorkingMemory)
 	}
 	for _, wm := range traj.WorkingMemory {
-		if strings.Contains(wm.Content, "Branched from main") || strings.Contains(wm.Content, "Rejoined aside-123") {
+		if strings.Contains(wm.Content, "Branched from main") ||
+			strings.Contains(wm.Content, "Forked aside-123") ||
+			strings.Contains(wm.Content, "Rejoined aside-123") {
 			t.Errorf("topology marker leaked into WorkingMemory: %+v", wm)
 		}
 	}

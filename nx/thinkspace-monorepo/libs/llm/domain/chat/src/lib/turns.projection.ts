@@ -28,6 +28,7 @@ export interface AsideTrackViewModel {
   asideActivityLabel: string | null;
   asideError: string | null;
   isRejoining: boolean;
+  isLoadingSubGraph?: boolean;
   expanded: boolean;
   resolution: AsideTrackResolution;
   createdDuringMainTurn: boolean;
@@ -35,10 +36,20 @@ export interface AsideTrackViewModel {
   digestId?: string;
 }
 
+export interface TrackForkViewModel {
+  id: string;
+  direction: 'outbound' | 'origin';
+  targetTrack: string;
+  currentTrack: string;
+  forkPointId: string;
+  label: string;
+}
+
 export type VisibleTimelineBlock =
   | { kind: 'turn'; turn: Turn }
   | { kind: 'gap'; gap: TimelineGapItem }
-  | { kind: 'aside_track'; track: AsideTrackViewModel };
+  | { kind: 'aside_track'; track: AsideTrackViewModel }
+  | { kind: 'track_fork'; fork: TrackForkViewModel };
 
 export interface TocDigestEntry {
   digest: DigestMeta;
@@ -96,7 +107,9 @@ export function enrichSegmentItems(
   const enriched: EnrichedChatItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (getParentId(item) || item.type === 'branch_join') continue;
+    if (getParentId(item) || item.type === 'branch_join' || item.type === 'branch_fork') {
+      continue;
+    }
 
     const mergedItemTags = mergeUniqueStrings(
       item.tags,
@@ -110,15 +123,25 @@ export function enrichSegmentItems(
     };
 
     if (enrichedItem.type === 'prompt') {
-      const nextItem = items[i + 1];
-      if (nextItem && (nextItem.type === 'model' || nextItem.type === 'system')) {
-        const nextCombined = mergeUniqueStrings(
-          nextItem.tags,
-          resolveInheritedTagsForItem(nextItem, inheritedTagsMap)
-        );
-        if (nextCombined.length > 0) {
-          enrichedItem.tags = mergeUniqueStrings(enrichedItem.tags, nextCombined);
+      for (let k = i + 1; k < items.length; k++) {
+        const candidateNext = items[k];
+        if (
+          candidateNext.type === 'branch_fork' ||
+          candidateNext.type === 'branch_join' ||
+          getParentId(candidateNext)
+        ) {
+          continue;
         }
+        if (candidateNext.type === 'model' || candidateNext.type === 'system') {
+          const nextCombined = mergeUniqueStrings(
+            candidateNext.tags,
+            resolveInheritedTagsForItem(candidateNext, inheritedTagsMap)
+          );
+          if (nextCombined.length > 0) {
+            enrichedItem.tags = mergeUniqueStrings(enrichedItem.tags, nextCombined);
+          }
+        }
+        break;
       }
     }
 

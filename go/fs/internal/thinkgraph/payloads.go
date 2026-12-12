@@ -27,7 +27,26 @@ type BranchAnchor struct {
 	ForkPoint    uuid.UUID `json:"fork_point"`
 }
 
-// BranchJoin is the symmetric diamond-closing counterpart to BranchAnchor.
+type BranchForkKind string
+
+const (
+	BranchForkAside  BranchForkKind = "aside"
+	BranchForkMain   BranchForkKind = "main"
+	BranchForkOrigin BranchForkKind = "origin"
+)
+
+// BranchFork records an outbound divergence on the parent timeline at ForkPoint
+// (either an inline aside-<uuid> tangent or a full main-<shortid> conversation track).
+type BranchFork struct {
+	ForkedBranch  string         `json:"forked_branch"`
+	ForkedGraphID GraphID        `json:"forked_graph_id,omitempty"`
+	ParentBranch  string         `json:"parent_branch"`
+	ForkPoint     uuid.UUID      `json:"fork_point,omitempty"`
+	Kind          BranchForkKind `json:"kind"`
+	Label         string         `json:"label,omitempty"`
+}
+
+// BranchJoin is the symmetric diamond-closing counterpart to BranchAnchor / BranchFork.
 type BranchJoin struct {
 	JoinedBranch     string         `json:"joined_branch"`
 	JoinedGraphID    GraphID        `json:"joined_graph_id,omitempty"`

@@ -103,6 +103,84 @@ describe('AsideStore', () => {
     expect(store.protectedProjectionKeys().size).toBe(0);
   });
 
+  it('hydrates branch_fork and branch_join topology events, detects tail head asides, and never activates /aside composer mode when expanding historical rejoined asides', () => {
+    const ts = mockTime('2026-10-23T12:00:00Z');
+    const historyWithHeadAside: ChatItem[] = [
+      { id: 'p-1', type: 'prompt', content: 'Turn 1', timestamp: ts, tombstoned: false },
+      { id: 'm-1', type: 'model', content: 'Reply 1', timestamp: ts, tombstoned: false },
+      {
+        id: 'bf-early',
+        type: 'branch_fork',
+        content: 'Aside early',
+        forkedBranch: 'aside-early',
+        parentBranch: 'main',
+        forkPoint: 'm-1',
+        kind: 'aside',
+        label: 'Aside early',
+        timestamp: ts,
+        tombstoned: false,
+      },
+      {
+        id: 'bj-rejoined',
+        type: 'branch_join',
+        content: 'Distilled note',
+        joinedBranch: 'aside-rejoined',
+        forkPoint: 'm-1',
+        tipNodeId: 'tip-1',
+        mode: 'aside_digest',
+        digestId: 'd-1',
+        compactedNodeIds: [],
+        timestamp: ts,
+        tombstoned: false,
+      },
+      { id: 'p-2', type: 'prompt', content: 'Turn 2', timestamp: ts, tombstoned: false },
+      { id: 'm-2', type: 'model', content: 'Reply 2', timestamp: ts, tombstoned: false },
+      {
+        id: 'bf-head',
+        type: 'branch_fork',
+        content: 'Aside head',
+        forkedBranch: 'aside-head',
+        parentBranch: 'main',
+        forkPoint: 'm-2',
+        kind: 'aside',
+        label: 'Aside head',
+        timestamp: ts,
+        tombstoned: false,
+      },
+    ];
+
+    const headBranch = store.hydrateTopologyEvents(historyWithHeadAside, {
+      detectHeadAside: true,
+    });
+    expect(headBranch).toBe('aside-head');
+    expect(store.threads().get('aside-early')?.resolution).toBe('ignored');
+    expect(store.threads().get('aside-rejoined')?.resolution).toBe('aside_digest');
+
+    // Expanding a historical rejoined aside opens read-only view WITHOUT activating /aside composer mode
+    expect(store.toggleTrackView('aside-rejoined', undefined, true)).toBe(true);
+    expect(store.expandedAsideBranch()).toBe('aside-rejoined');
+    expect(store.activeAsideBranch()).toBeNull();
+    expect(store.isDrawerOpen()).toBe(false);
+
+    // Expanding an unjoined aside activates composer mode
+    expect(store.toggleTrackView('aside-early', undefined, true)).toBe(true);
+    expect(store.expandedAsideBranch()).toBe('aside-early');
+    expect(store.activeAsideBranch()).toBe('aside-early');
+    expect(store.isDrawerOpen()).toBe(true);
+  });
+
+  it('tracks loadingSubGraphBranches and hydratedSubGraphBranches cleanly', () => {
+    expect(store.isBranchSubGraphLoading('aside-0195')).toBe(false);
+    expect(store.isBranchSubGraphHydrated('aside-0195')).toBe(false);
+
+    store.markSubGraphLoading('aside-0195');
+    expect(store.isBranchSubGraphLoading('aside-0195')).toBe(true);
+
+    store.markSubGraphLoaded('aside-0195');
+    expect(store.isBranchSubGraphLoading('aside-0195')).toBe(false);
+    expect(store.isBranchSubGraphHydrated('aside-0195')).toBe(true);
+  });
+
   it('reactively syncs selectedRejoinMode with uiSettings.defaultAsideRejoinMode while allowing per-session overrides', () => {
     expect(store.selectedRejoinMode()).toBe('splice');
 

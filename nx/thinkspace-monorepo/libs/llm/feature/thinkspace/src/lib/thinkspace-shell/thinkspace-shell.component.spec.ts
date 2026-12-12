@@ -5,7 +5,11 @@ import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
-import { ChatConnectionService, TimelineFacade } from '@org/llm-state-chat';
+import {
+  ChatConnectionService,
+  ChatSessionCoordinator,
+  TimelineFacade,
+} from '@org/llm-state-chat';
 import { LeftDrawerComponent } from '@org/core-ui';
 import { ChatListPanelComponent } from '@org/llm-ui-chat';
 import {
@@ -52,6 +56,9 @@ describe('ThinkspaceShellComponent', () => {
     activeSpaceIdSig.set(spaceId);
   });
   const clearSessionSpy = vi.fn();
+  const loadPreviousDigestsSpy = vi.fn().mockResolvedValue([]);
+  const jumpToDigestSpy = vi.fn().mockResolvedValue(true);
+  const setDigestPinSpy = vi.fn().mockResolvedValue(undefined);
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -88,10 +95,15 @@ describe('ThinkspaceShellComponent', () => {
           useValue: {
             connected: connectedSig,
             clearSession: clearSessionSpy,
-            loadPreviousDigests: vi.fn(),
-            jumpToDigest: vi.fn().mockResolvedValue(true),
-            setDigestPin: vi.fn().mockResolvedValue(undefined),
             submitReview: vi.fn(),
+          },
+        },
+        {
+          provide: ChatSessionCoordinator,
+          useValue: {
+            loadPreviousDigests: loadPreviousDigestsSpy,
+            jumpToDigest: jumpToDigestSpy,
+            setDigestPin: setDigestPinSpy,
           },
         },
         {
@@ -180,7 +192,7 @@ describe('ThinkspaceShellComponent', () => {
     expect(clearSessionSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer and deep-links Desk files into Workbench', () => {
+  it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer, wires TOC actions to ChatSessionCoordinator, and deep-links Desk files into Workbench', () => {
     const host = fixture.nativeElement as HTMLElement;
 
     const chatBreadcrumb = Array.from(host.querySelectorAll('button')).find((b) =>
@@ -197,8 +209,22 @@ describe('ThinkspaceShellComponent', () => {
     fixture.detectChanges();
 
     expect(component.activeDrawerPanel()).toBe('toc');
-    expect(fixture.debugElement.query(By.directive(DigestTocDrawerComponent))).toBeTruthy();
+    const tocDebug = fixture.debugElement.query(By.directive(DigestTocDrawerComponent));
+    expect(tocDebug).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(ChatListPanelComponent))).toBeNull();
+
+    const tocInst = tocDebug.componentInstance as DigestTocDrawerComponent;
+    tocInst.jumpToDigestRequested.emit('d-1');
+    expect(jumpToDigestSpy).toHaveBeenCalledWith('d-1');
+
+    tocInst.pinChanged.emit({ digestId: 'd-1', pinContext: true });
+    expect(setDigestPinSpy).toHaveBeenCalledWith('d-1', {
+      pinUI: undefined,
+      pinContext: true,
+    });
+
+    tocInst.loadPreviousDigests.emit();
+    expect(loadPreviousDigestsSpy).toHaveBeenCalledTimes(1);
 
     const chatDebug = fixture.debugElement.query(By.directive(MockChatContainerComponent));
     (chatDebug.componentInstance as MockChatContainerComponent).workbenchFileRequested.emit(

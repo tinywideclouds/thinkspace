@@ -124,7 +124,12 @@ export type { AsideTrackViewModel };
 
         <div class="relative flex items-stretch gap-3 w-full my-1.5">
           <div class="flex-1 min-w-0 rounded-xl border-l-4 border-teal-400 border border-teal-200/90 bg-teal-50/35 p-3.5 flex flex-col gap-3 shadow-2xs">
-            @if (vm.asideTurns.length === 0 && !vm.isAsideRunning) {
+            @if (vm.isLoadingSubGraph && vm.asideTurns.length === 0) {
+              <div class="flex items-center gap-2 text-xs font-mono text-teal-800 animate-pulse px-1 py-2">
+                <span class="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
+                <span>Loading aside turns...</span>
+              </div>
+            } @else if (vm.asideTurns.length === 0 && !vm.isAsideRunning) {
               <div class="text-xs text-teal-900/75 italic px-1 py-2">
                 Aside lane open — ask a side question below without adding clutter to the main conversation context.
               </div>

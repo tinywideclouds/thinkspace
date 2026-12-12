@@ -24,6 +24,7 @@ describe('ChatComposerComponent', () => {
   const pausePhaseGateSpy = vi.fn();
   const closeDrawerSpy = vi.fn();
   const isTurnRunningSig = signal<boolean>(false);
+  const isDeepTurnEscalatedSig = signal<boolean>(false);
   const isAsideDrawerOpenSig = signal<boolean>(false);
   const unansweredTailSig = signal<string | null>(null);
   const searchTitlesSpy = vi.fn(() =>
@@ -41,6 +42,7 @@ describe('ChatComposerComponent', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     isTurnRunningSig.set(false);
+    isDeepTurnEscalatedSig.set(false);
     isAsideDrawerOpenSig.set(false);
     unansweredTailSig.set(null);
 
@@ -51,6 +53,7 @@ describe('ChatComposerComponent', () => {
           provide: ChatConnectionService,
           useValue: {
             isTurnRunning: isTurnRunningSig,
+            isDeepTurnEscalated: isDeepTurnEscalatedSig,
             submitPrompt: submitPromptSpy,
             submitAsidePrompt: submitAsidePromptSpy,
             retryTurn: retryTurnSpy,
@@ -160,18 +163,41 @@ describe('ChatComposerComponent', () => {
     });
   });
 
-  it('routes /aside and auto-signaled thinking turns to submitAsidePrompt, keeps /aside sticky on follow-ups, and folds back to main on Backspace', () => {
+  it('keeps composer un-hijacked on normal chat turns, shows subtle Ask /aside hint only on deep turn escalation, and stages /aside when clicked or typed', () => {
     const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
     const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
-    textarea.value = '/aside modern name for Nimrud';
-    chatInput.onAdditionalInput(textarea);
+    // 1. Normal chat turn running: no /aside card and no escalation hint
+    isTurnRunningSig.set(true);
+    isDeepTurnEscalatedSig.set(false);
+    fixture.detectChanges();
+
+    expect(chatInput.activeCommand()).toBeNull();
+    expect(chatInput.showAsideHint()).toBe(false);
+    expect(fixture.nativeElement.querySelector('llm-staged-command-card')).toBeNull();
+
+    // 2. Real escalation to Architect / Flow: shows compact Ask /aside hint WITHOUT auto-staging StagedCommandCard
+    isDeepTurnEscalatedSig.set(true);
+    fixture.detectChanges();
+
+    expect(chatInput.activeCommand()).toBeNull();
+    expect(chatInput.showAsideHint()).toBe(true);
+    expect(fixture.nativeElement.querySelector('llm-staged-command-card')).toBeNull();
+
+    const hintBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b) => (b as HTMLButtonElement).textContent?.includes('Ask /aside')) as HTMLButtonElement;
+    expect(hintBtn).toBeTruthy();
+
+    // 3. Clicking the hint (or typing /aside) stages the normal /aside command card
+    hintBtn.click();
     fixture.detectChanges();
 
     expect(chatInput.activeCommand()?.slash).toBe('/aside');
-    expect(textarea.value).toBe('modern name for Nimrud');
+    expect(fixture.nativeElement.querySelector('llm-staged-command-card')).toBeTruthy();
 
+    textarea.value = 'modern name for Nimrud';
     chatInput.submitAndReset(textarea);
     fixture.detectChanges();
 
@@ -189,21 +215,6 @@ describe('ChatComposerComponent', () => {
     fixture.detectChanges();
     expect(chatInput.activeCommand()).toBeNull();
     expect(closeDrawerSpy).toHaveBeenCalled();
-
-    submitAsidePromptSpy.mockClear();
-    isTurnRunningSig.set(true);
-    fixture.detectChanges();
-
-    expect(chatInput.activeCommand()?.slash).toBe('/aside');
-    textarea.value = 'Side question while thinking';
-    chatInput.submitAndReset(textarea);
-    fixture.detectChanges();
-
-    expect(submitAsidePromptSpy).toHaveBeenCalledWith({
-      text: 'Side question while thinking',
-      additionalContext: undefined,
-      contextSources: undefined,
-    });
   });
 
   it('pauses active phase gate on user activity and retries unanswered tail prompts', () => {

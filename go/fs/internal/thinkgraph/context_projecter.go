@@ -108,7 +108,7 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 			crossedBranchAnchor = true
 			continue
 		}
-		if node.Type == EventSystem || node.Type == EventBranchJoin {
+		if node.Type == EventSystem || node.Type == EventBranchFork || node.Type == EventBranchJoin {
 			continue
 		}
 

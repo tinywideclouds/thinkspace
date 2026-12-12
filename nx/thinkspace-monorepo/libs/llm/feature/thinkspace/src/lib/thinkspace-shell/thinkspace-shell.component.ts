@@ -16,6 +16,7 @@ import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import {
   ChatConnectionService,
+  ChatSessionCoordinator,
   CognitiveStore,
   GraphStore,
   TimelineFacade,
@@ -112,6 +113,7 @@ function buildProposalMetadataMap(
 export class ThinkspaceShellComponent {
   public workspace = inject(ThinkspaceStateService);
   public connection = inject(ChatConnectionService);
+  public coordinator = inject(ChatSessionCoordinator);
   public timeline = inject(TimelineFacade);
   public workbench = inject(WorkbenchService);
   private graphStore = inject(GraphStore, { optional: true });
@@ -281,11 +283,11 @@ export class ThinkspaceShellComponent {
   }
 
   public onJumpToDigestFromDrawer(digestId: string): void {
-    void this.connection.jumpToDigest(digestId);
+    void this.coordinator.jumpToDigest(digestId);
   }
 
   public onDigestPinChangedFromDrawer(ev: DigestPinChangeEvent): void {
-    void this.connection.setDigestPin(ev.digestId, {
+    void this.coordinator.setDigestPin(ev.digestId, {
       pinUI: ev.pinUI,
       pinContext: ev.pinContext,
     });

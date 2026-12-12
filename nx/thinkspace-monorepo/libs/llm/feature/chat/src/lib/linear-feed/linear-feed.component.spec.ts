@@ -20,6 +20,7 @@ import {
 } from '@org/llm-domain-chat';
 import {
   ChatConnectionService,
+  ChatSessionCoordinator,
   FlowState,
   TimelineFacade,
 } from '@org/llm-state-chat';
@@ -90,6 +91,11 @@ interface MockTimelineFacade {
   toggleFocusMode: Mock<() => void>;
   toggleDigestExpanded: Mock<(id: string) => boolean>;
   resolveSelectedEventIds: Mock<() => string[]>;
+  switchToConversationTrack: Mock<(targetTrack: string) => void>;
+  switchToAsideTrack: Mock<(asideBranch: string) => void>;
+  switchToMainTrack: Mock<(asideBranch?: string) => void>;
+  promoteAsideTrack: Mock<(asideBranch: string, mode: string) => void>;
+  cancelAsideTrackTurn: Mock<(asideBranch: string) => void>;
   inspectFlow: Mock<(flow: FlowExecutionChatItem) => void>;
   viewGraph: Mock<(flowId: string) => void>;
   copyFullContextPreview: Mock<(previewId: string) => void>;
@@ -108,14 +114,8 @@ interface MockConnectionService {
   inlineEdit: Mock<(targetEventId: string, newText: string) => void>;
   forkChat: Mock<(targetEventId: string) => void>;
   cancelTurn: Mock<() => void>;
+  loadInitialHistory: Mock<() => void>;
   loadHistoryPage: Mock<() => void>;
-  loadPreviousDigests: Mock<() => Promise<unknown>>;
-  jumpToDigest: Mock<(digestId: string) => Promise<boolean>>;
-  fillTimelineGap: Mock<(gap: TimelineGapItem) => Promise<void>>;
-  tombstoneTurns: Mock<(ids: string[]) => Promise<void>>;
-  detachTurns: Mock<(ids: string[]) => Promise<void>>;
-  setTurnPin: Mock<(ids: string[], opts: unknown) => Promise<void>>;
-  setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
   submitContextApproval: Mock<(approved: boolean, paths?: string[], indices?: number[]) => void>;
   submitPlanReviewDecision: Mock<(decision: unknown) => void>;
   selectStrategy: Mock<(decision: unknown) => void>;
@@ -128,11 +128,22 @@ interface MockConnectionService {
   setPhaseGatePaused: Mock<(paused: boolean) => void>;
 }
 
+interface MockSessionCoordinator {
+  loadPreviousDigests: Mock<() => Promise<unknown>>;
+  jumpToDigest: Mock<(digestId: string) => Promise<boolean>>;
+  fillTimelineGap: Mock<(gap: TimelineGapItem) => Promise<void>>;
+  tombstoneTurns: Mock<(ids: string[]) => Promise<void>>;
+  detachTurns: Mock<(ids: string[]) => Promise<void>>;
+  setTurnPin: Mock<(ids: string[], opts: unknown) => Promise<void>>;
+  setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
+}
+
 describe('LinearFeedComponent', () => {
   let component: LinearFeedComponent;
   let fixture: ComponentFixture<LinearFeedComponent>;
   let mockFacade: MockTimelineFacade;
   let mockConnection: MockConnectionService;
+  let mockCoordinator: MockSessionCoordinator;
   let customVisibleEntries: WritableSignal<VisibleTimelineBlock[] | null>;
 
   beforeEach(async () => {
@@ -217,6 +228,11 @@ describe('LinearFeedComponent', () => {
       toggleFocusMode: vi.fn(),
       toggleDigestExpanded: vi.fn(() => true),
       resolveSelectedEventIds: vi.fn(() => ['1']),
+      switchToConversationTrack: vi.fn(),
+      switchToAsideTrack: vi.fn(),
+      switchToMainTrack: vi.fn(),
+      promoteAsideTrack: vi.fn(),
+      cancelAsideTrackTurn: vi.fn(),
       inspectFlow: vi.fn(),
       viewGraph: vi.fn(),
       copyFullContextPreview: vi.fn(),
@@ -235,14 +251,8 @@ describe('LinearFeedComponent', () => {
       inlineEdit: vi.fn(),
       forkChat: vi.fn(),
       cancelTurn: vi.fn(),
+      loadInitialHistory: vi.fn(),
       loadHistoryPage: vi.fn(),
-      loadPreviousDigests: vi.fn().mockResolvedValue([]),
-      jumpToDigest: vi.fn().mockResolvedValue(true),
-      fillTimelineGap: vi.fn().mockResolvedValue(undefined),
-      tombstoneTurns: vi.fn().mockResolvedValue(undefined),
-      detachTurns: vi.fn().mockResolvedValue(undefined),
-      setTurnPin: vi.fn().mockResolvedValue(undefined),
-      setDigestPin: vi.fn().mockResolvedValue(undefined),
       submitContextApproval: vi.fn(),
       submitPlanReviewDecision: vi.fn(),
       selectStrategy: vi.fn(),
@@ -253,11 +263,22 @@ describe('LinearFeedComponent', () => {
       setPhaseGatePaused: vi.fn(),
     };
 
+    mockCoordinator = {
+      loadPreviousDigests: vi.fn().mockResolvedValue([]),
+      jumpToDigest: vi.fn().mockResolvedValue(true),
+      fillTimelineGap: vi.fn().mockResolvedValue(undefined),
+      tombstoneTurns: vi.fn().mockResolvedValue(undefined),
+      detachTurns: vi.fn().mockResolvedValue(undefined),
+      setTurnPin: vi.fn().mockResolvedValue(undefined),
+      setDigestPin: vi.fn().mockResolvedValue(undefined),
+    };
+
     await TestBed.configureTestingModule({
       imports: [LinearFeedComponent],
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
         { provide: ChatConnectionService, useValue: mockConnection },
+        { provide: ChatSessionCoordinator, useValue: mockCoordinator },
       ],
     }).compileComponents();
 
@@ -272,7 +293,7 @@ describe('LinearFeedComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('mounts Left Slide-Over DigestTocDrawer, triggers jumpToDigest, renders (...) gap blocks, and wires ActionBar pin/detach actions', async () => {
+  it('mounts Left Slide-Over DigestTocDrawer, renders (...) gap and track_fork blocks, routes trailing gaps to loadInitialHistory, and wires ActionBar pin/detach actions to ChatSessionCoordinator', async () => {
     mockFacade.isTocOpen.set(true);
     mockFacade.hudRelevantTocEntries.set([
       {
@@ -306,6 +327,27 @@ describe('LinearFeedComponent', () => {
         },
       },
       { kind: 'turn', turn: mockFacade.visibleFeed()[0] },
+      {
+        kind: 'track_fork',
+        fork: {
+          id: 'track-fork:bf-1',
+          direction: 'outbound',
+          targetTrack: 'main-01a2370e',
+          currentTrack: 'main',
+          forkPointId: '1',
+          label: 'Forked conversation track main-01a2370e',
+        },
+      },
+      {
+        kind: 'gap',
+        gap: {
+          kind: 'timeline_gap',
+          id: 'gap:1:tail',
+          afterEventId: '1',
+          beforeEventId: '',
+          isTrailing: true,
+        },
+      },
     ]);
 
     fixture.detectChanges();
@@ -320,14 +362,25 @@ describe('LinearFeedComponent', () => {
         b.textContent?.includes('Jump to chat turns')
     ) as HTMLButtonElement;
     jumpBtn.click();
-    expect(mockConnection.jumpToDigest).toHaveBeenCalledWith('d-hittites');
+    expect(mockCoordinator.jumpToDigest).toHaveBeenCalledWith('d-hittites');
 
-    const gapEl = fixture.nativeElement.querySelector('llm-timeline-gap-block') as HTMLElement;
-    expect(gapEl).toBeTruthy();
-    (gapEl.querySelector('button') as HTMLButtonElement).click();
-    expect(mockConnection.fillTimelineGap).toHaveBeenCalledWith(
+    const gapEls = fixture.nativeElement.querySelectorAll(
+      'llm-timeline-gap-block'
+    ) as NodeListOf<HTMLElement>;
+    expect(gapEls.length).toBe(2);
+    (gapEls[0].querySelector('button') as HTMLButtonElement).click();
+    expect(mockCoordinator.fillTimelineGap).toHaveBeenCalledWith(
       expect.objectContaining({ beforeEventId: '1', afterEventId: 'ev-2' })
     );
+
+    (gapEls[1].querySelector('button') as HTMLButtonElement).click();
+    expect(mockConnection.loadInitialHistory).toHaveBeenCalledTimes(1);
+
+    const forkBlockEl = fixture.nativeElement.querySelector('llm-track-fork-block') as HTMLElement;
+    expect(forkBlockEl).toBeTruthy();
+    expect(forkBlockEl.textContent).toContain('main-01a2370e');
+    (forkBlockEl.querySelector('button') as HTMLButtonElement).click();
+    expect(mockFacade.switchToConversationTrack).toHaveBeenCalledWith('main-01a2370e');
 
     mockFacade.isEditMode.set(true);
     mockFacade.selectedTurnIds.set(new Set(['turn-1']));
@@ -338,7 +391,7 @@ describe('LinearFeedComponent', () => {
       b.textContent?.includes('Pin LLM')
     ) as HTMLButtonElement;
     pinLlmBtn.click();
-    expect(mockConnection.setTurnPin).toHaveBeenCalledWith(['1'], {
+    expect(mockCoordinator.setTurnPin).toHaveBeenCalledWith(['1'], {
       pinUI: true,
       pinContext: true,
     });
@@ -347,7 +400,7 @@ describe('LinearFeedComponent', () => {
       b.textContent?.includes('Detach')
     ) as HTMLButtonElement;
     detachBtn.click();
-    expect(mockConnection.detachTurns).toHaveBeenCalledWith(['1']);
+    expect(mockCoordinator.detachTurns).toHaveBeenCalledWith(['1']);
   });
 
   it('nudges chat into available right-side margin, never closes on TOC clicks, and closes on viewport click only when overlapping', () => {

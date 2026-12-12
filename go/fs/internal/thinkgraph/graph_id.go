@@ -19,11 +19,27 @@ const (
 
 const (
 	MainSubGraphName    = "main"
+	MainForkPrefix      = "main-"
 	SystemSubGraphName  = "system"
 	AsideSubGraphPrefix = "aside-"
 	FlowSubGraphPrefix  = "flow-"
 	EpicSubGraphPrefix  = "epic-"
 )
+
+// IsMainTrack reports whether a subgraph name is a primary conversation track ("main" or "main-<shortid>").
+func IsMainTrack(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	return trimmed == "" || trimmed == MainSubGraphName || strings.HasPrefix(trimmed, MainForkPrefix)
+}
+
+// MainForkSubGraphName formats the canonical primary conversation track name for a forked chat UUID.
+func MainForkSubGraphName(id uuid.UUID) string {
+	s := id.String()
+	if len(s) >= 8 {
+		return MainForkPrefix + s[:8]
+	}
+	return MainForkPrefix + s
+}
 
 // IsAsideSubGraph reports whether a subgraph name belongs to a concurrent Aside conversation lane.
 func IsAsideSubGraph(name string) bool {
