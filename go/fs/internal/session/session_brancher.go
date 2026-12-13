@@ -102,9 +102,21 @@ func fallbackSynthesizeDigest(
 	return []thinkgraph.DigestMeta{meta}, nil
 }
 
+type resolvedAsideParentTopology struct {
+	asideAddr     *thinkgraph.ChatAddress
+	asideNodes    []thinkgraph.Node
+	parentBranch  string
+	parentAddr    *thinkgraph.ChatAddress
+	parentNodes   []thinkgraph.Node
+	forkPoint     uuid.UUID
+	forkNodeID    uuid.UUID
+	currentStatus thinkgraph.AsideStatus
+	isSealed      bool
+}
+
 // SessionBrancher manages durable conversation graph branching topology for a ChatSession:
-// spawning off-record aside-<uuid> lanes, promoting/rejoining asides into parent tracks,
-// and forking independent main-<shortid> primary conversation tracks.
+// spawning off-record aside-<uuid> lanes, parking/continuing unmerged asides, sealing rejoined
+// asides onto parent tracks, and forking independent main-<shortid> primary conversation tracks.
 type SessionBrancher struct {
 	logger           *slog.Logger
 	spaceID          string
@@ -165,6 +177,133 @@ func (b *SessionBrancher) activeParentTrack() string {
 		return thinkgraph.MainSubGraphName
 	}
 	return parentBranch
+}
+
+func (b *SessionBrancher) inspectAsideParentTopology(
+	ctx context.Context,
+	asideBranch string,
+) (resolvedAsideParentTopology, error) {
+	if b == nil || b.workspaceService == nil || b.subGraphs == nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("session brancher dependencies are not initialized")
+	}
+	if b.graphRepo == nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("graph repository is nil")
+	}
+
+	trimmedAside := strings.TrimSpace(asideBranch)
+	if !thinkgraph.IsAsideSubGraph(trimmedAside) {
+		return resolvedAsideParentTopology{}, fmt.Errorf("expected an aside-* branch, got %q", asideBranch)
+	}
+
+	asideAddr, exists, err := b.subGraphs.LookupExistingBranch(trimmedAside)
+	if err != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("looking up aside branch %s: %w", trimmedAside, err)
+	}
+	if !exists {
+		return resolvedAsideParentTopology{}, fmt.Errorf("aside branch %q does not exist", trimmedAside)
+	}
+	if syncErr := b.workspaceService.SyncGraphContext(ctx, asideAddr); syncErr != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("syncing aside branch %s: %w", trimmedAside, syncErr)
+	}
+
+	asideNodes, err := b.graphRepo.GetSubGraphTimeline(ctx, asideAddr, asideAddr.GraphID)
+	if err != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("loading aside timeline %s: %w", trimmedAside, err)
+	}
+
+	parentBranch := thinkgraph.MainSubGraphName
+	var forkPoint uuid.UUID
+	for _, n := range asideNodes {
+		if n.Type == thinkgraph.EventBranchAnchor {
+			var anchor thinkgraph.BranchAnchor
+			if json.Unmarshal(n.Data, &anchor) == nil {
+				if strings.TrimSpace(anchor.ParentBranch) != "" {
+					parentBranch = strings.TrimSpace(anchor.ParentBranch)
+				}
+				forkPoint = anchor.ForkPoint
+			}
+			break
+		}
+	}
+
+	parentAddr, err := b.subGraphs.ResolveBranch(parentBranch)
+	if err != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("resolving parent branch %s: %w", parentBranch, err)
+	}
+	if syncErr := b.workspaceService.SyncGraphContext(ctx, parentAddr); syncErr != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("syncing parent branch %s: %w", parentBranch, syncErr)
+	}
+
+	parentNodes, err := b.graphRepo.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
+	if err != nil {
+		return resolvedAsideParentTopology{}, fmt.Errorf("loading parent timeline %s: %w", parentBranch, err)
+	}
+
+	var forkNodeID uuid.UUID
+	currentStatus := thinkgraph.AsideStatusIgnored
+	isSealed := false
+
+	for _, n := range parentNodes {
+		if n.Type == thinkgraph.EventBranchFork {
+			var bf thinkgraph.BranchFork
+			if json.Unmarshal(n.Data, &bf) == nil && bf.ForkedBranch == trimmedAside {
+				forkNodeID = n.ID
+				switch thinkgraph.AsideStatus(strings.TrimSpace(n.Metadata[thinkgraph.AsideStatusMetaKey])) {
+				case thinkgraph.AsideStatusOpen:
+					currentStatus = thinkgraph.AsideStatusOpen
+				case thinkgraph.AsideStatusSealed:
+					currentStatus = thinkgraph.AsideStatusSealed
+					isSealed = true
+				default:
+					currentStatus = thinkgraph.AsideStatusIgnored
+				}
+			}
+		} else if n.Type == thinkgraph.EventBranchJoin {
+			var bj thinkgraph.BranchJoin
+			if json.Unmarshal(n.Data, &bj) == nil && bj.JoinedBranch == trimmedAside {
+				isSealed = true
+				currentStatus = thinkgraph.AsideStatusSealed
+			}
+		}
+	}
+
+	return resolvedAsideParentTopology{
+		asideAddr:     asideAddr,
+		asideNodes:    asideNodes,
+		parentBranch:  parentBranch,
+		parentAddr:    parentAddr,
+		parentNodes:   parentNodes,
+		forkPoint:     forkPoint,
+		forkNodeID:    forkNodeID,
+		currentStatus: currentStatus,
+		isSealed:      isSealed,
+	}, nil
+}
+
+func (b *SessionBrancher) mutateForkAsideStatus(
+	ctx context.Context,
+	parentAddr *thinkgraph.ChatAddress,
+	forkNodeID uuid.UUID,
+	nextStatus thinkgraph.AsideStatus,
+	sink gate.EventSink,
+) error {
+	if forkNodeID == uuid.Nil() || parentAddr == nil {
+		return nil
+	}
+	mut := thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  forkNodeID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: map[string]string{
+			thinkgraph.AsideStatusMetaKey: string(nextStatus),
+		},
+	}
+	if b.broadcaster != nil {
+		return b.broadcaster.MutateAndStream(ctx, parentAddr, mut, forkNodeID, sink)
+	}
+	return b.workspaceService.SaveMutation(ctx, parentAddr, mut)
 }
 
 // StartAsideBranch allocates a new isolated aside-<uuid> subgraph anchored on the active primary track
@@ -297,58 +436,75 @@ func (b *SessionBrancher) StartAsideBranch(
 	return asideAddr, forkPoint, nil
 }
 
-// RejoinAsideBranch closes the diamond between asideBranch and its parent track according to mode.
+// ParkAsideBranch marks an unmerged aside branch as AsideStatusIgnored on its parent-track
+// EventBranchFork node without polluting the parent timeline with a join node. Parked asides
+// remain folded across page reloads while staying appendable at their moving head.
+func (b *SessionBrancher) ParkAsideBranch(
+	ctx context.Context,
+	asideBranch string,
+	sink gate.EventSink,
+) error {
+	topo, err := b.inspectAsideParentTopology(ctx, asideBranch)
+	if err != nil {
+		return err
+	}
+	if topo.isSealed {
+		return fmt.Errorf("aside branch %q has already rejoined %q and is sealed", strings.TrimSpace(asideBranch), topo.parentBranch)
+	}
+	if topo.currentStatus == thinkgraph.AsideStatusIgnored {
+		return nil
+	}
+	return b.mutateForkAsideStatus(ctx, topo.parentAddr, topo.forkNodeID, thinkgraph.AsideStatusIgnored, sink)
+}
+
+// PrepareAsideTurn enforces causal auditability before appending a new turn to asideBranch:
+// any aside already closed by an EventBranchJoin is strictly rejected as sealed, while a parked
+// AsideStatusIgnored branch transitions back to AsideStatusOpen at its moving head.
+func (b *SessionBrancher) PrepareAsideTurn(
+	ctx context.Context,
+	asideBranch string,
+	sink gate.EventSink,
+) error {
+	topo, err := b.inspectAsideParentTopology(ctx, asideBranch)
+	if err != nil {
+		return err
+	}
+	if topo.isSealed {
+		return fmt.Errorf("aside branch %q has already rejoined %q and is sealed", strings.TrimSpace(asideBranch), topo.parentBranch)
+	}
+	if topo.currentStatus != thinkgraph.AsideStatusOpen {
+		if mutErr := b.mutateForkAsideStatus(ctx, topo.parentAddr, topo.forkNodeID, thinkgraph.AsideStatusOpen, sink); mutErr != nil {
+			return fmt.Errorf("marking aside branch %s open: %w", asideBranch, mutErr)
+		}
+	}
+	return nil
+}
+
+// RejoinAsideBranch permanently seals asideBranch and closes the diamond onto its parent track.
 func (b *SessionBrancher) RejoinAsideBranch(
 	ctx context.Context,
 	asideBranch string,
 	mode thinkgraph.BranchJoinMode,
 	sink gate.EventSink,
 ) (AsideRejoinResult, error) {
-	if b == nil || b.workspaceService == nil || b.subGraphs == nil {
-		return AsideRejoinResult{}, fmt.Errorf("session brancher dependencies are not initialized")
-	}
-	trimmedAside := strings.TrimSpace(asideBranch)
-	if !thinkgraph.IsAsideSubGraph(trimmedAside) {
-		return AsideRejoinResult{}, fmt.Errorf("RejoinAsideBranch requires an aside-* branch, got %q", asideBranch)
-	}
 	resolvedMode, err := normalizeRejoinMode(mode)
 	if err != nil {
 		return AsideRejoinResult{}, err
 	}
-	if b.graphRepo == nil {
-		return AsideRejoinResult{}, fmt.Errorf("graph repository is nil")
-	}
 
-	asideAddr, exists, err := b.subGraphs.LookupExistingBranch(trimmedAside)
+	topo, err := b.inspectAsideParentTopology(ctx, asideBranch)
 	if err != nil {
-		return AsideRejoinResult{}, fmt.Errorf("looking up aside branch %s: %w", trimmedAside, err)
+		return AsideRejoinResult{}, err
 	}
-	if !exists {
-		return AsideRejoinResult{}, fmt.Errorf("aside branch %q does not exist", trimmedAside)
-	}
-	if syncErr := b.workspaceService.SyncGraphContext(ctx, asideAddr); syncErr != nil {
-		return AsideRejoinResult{}, fmt.Errorf("syncing aside branch %s: %w", trimmedAside, syncErr)
+	trimmedAside := strings.TrimSpace(asideBranch)
+	if topo.isSealed {
+		return AsideRejoinResult{}, fmt.Errorf("aside branch %q has already been rejoined into %q", trimmedAside, topo.parentBranch)
 	}
 
-	asideNodes, err := b.graphRepo.GetSubGraphTimeline(ctx, asideAddr, asideAddr.GraphID)
-	if err != nil {
-		return AsideRejoinResult{}, fmt.Errorf("loading aside timeline %s: %w", trimmedAside, err)
-	}
-
-	parentBranch := thinkgraph.MainSubGraphName
-	var forkPoint uuid.UUID
 	var tipNodeID uuid.UUID
 	var asideConversationalEvents []thinkgraph.Event
-
-	for _, n := range asideNodes {
+	for _, n := range topo.asideNodes {
 		if n.Type == thinkgraph.EventBranchAnchor {
-			var anchor thinkgraph.BranchAnchor
-			if json.Unmarshal(n.Data, &anchor) == nil {
-				if strings.TrimSpace(anchor.ParentBranch) != "" {
-					parentBranch = strings.TrimSpace(anchor.ParentBranch)
-				}
-				forkPoint = anchor.ForkPoint
-			}
 			continue
 		}
 		tipNodeID = n.ID
@@ -357,33 +513,14 @@ func (b *SessionBrancher) RejoinAsideBranch(
 		}
 	}
 
-	parentAddr, err := b.subGraphs.ResolveBranch(parentBranch)
-	if err != nil {
-		return AsideRejoinResult{}, fmt.Errorf("resolving parent branch %s: %w", parentBranch, err)
-	}
-	if syncErr := b.workspaceService.SyncGraphContext(ctx, parentAddr); syncErr != nil {
-		return AsideRejoinResult{}, fmt.Errorf("syncing parent branch %s: %w", parentBranch, syncErr)
-	}
-
-	parentNodes, err := b.graphRepo.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
-	if err != nil {
-		return AsideRejoinResult{}, fmt.Errorf("loading parent timeline %s: %w", parentBranch, err)
-	}
-
 	var parentTailID uuid.UUID
 	var postForkParentNodes []thinkgraph.Node
-	pastFork := forkPoint == uuid.Nil()
-	for _, n := range parentNodes {
-		if n.Type == thinkgraph.EventBranchJoin {
-			var existingJoin thinkgraph.BranchJoin
-			if json.Unmarshal(n.Data, &existingJoin) == nil && existingJoin.JoinedBranch == trimmedAside {
-				return AsideRejoinResult{}, fmt.Errorf("aside branch %q has already been rejoined into %q", trimmedAside, parentBranch)
-			}
-		}
+	pastFork := topo.forkPoint == uuid.Nil()
+	for _, n := range topo.parentNodes {
 		if n.Type != thinkgraph.EventBranchFork {
 			parentTailID = n.ID
 		}
-		if n.ID == forkPoint {
+		if n.ID == topo.forkPoint {
 			pastFork = true
 			continue
 		}
@@ -405,14 +542,14 @@ func (b *SessionBrancher) RejoinAsideBranch(
 		if len(events) == 0 {
 			return nil, nil
 		}
-		effectiveReg := b.resolveEffectiveRegistry(parentAddr)
+		effectiveReg := b.resolveEffectiveRegistry(topo.parentAddr)
 		if b.digestManager != nil && b.digestManager.client != nil && effectiveReg != nil {
 			if ts, ok := effectiveReg.GetThinkState(activeThinkState); ok && ts != nil {
 				tsCfg := ts.Config()
 				distilled, dErr := b.digestManager.DistillEvents(
 					ctx,
 					b.workspaceService,
-					parentAddr,
+					topo.parentAddr,
 					events,
 					nil,
 					true,
@@ -427,7 +564,7 @@ func (b *SessionBrancher) RejoinAsideBranch(
 				}
 			}
 		}
-		return fallbackSynthesizeDigest(ctx, b.workspaceService, parentAddr, defaultTitle, events)
+		return fallbackSynthesizeDigest(ctx, b.workspaceService, topo.parentAddr, defaultTitle, events)
 	}
 
 	switch resolvedMode {
@@ -469,10 +606,10 @@ func (b *SessionBrancher) RejoinAsideBranch(
 				Metadata: map[string]string{"context_compacted": "true"},
 			}
 			if b.broadcaster != nil {
-				if mutErr := b.broadcaster.MutateAndStream(ctx, parentAddr, mut, cid, sink); mutErr != nil {
+				if mutErr := b.broadcaster.MutateAndStream(ctx, topo.parentAddr, mut, cid, sink); mutErr != nil {
 					return AsideRejoinResult{}, fmt.Errorf("marking node %s context_compacted: %w", cid, mutErr)
 				}
-			} else if mutErr := b.workspaceService.SaveMutation(ctx, parentAddr, mut); mutErr != nil {
+			} else if mutErr := b.workspaceService.SaveMutation(ctx, topo.parentAddr, mut); mutErr != nil {
 				return AsideRejoinResult{}, fmt.Errorf("saving context_compacted mutation on %s: %w", cid, mutErr)
 			}
 		}
@@ -498,28 +635,32 @@ func (b *SessionBrancher) RejoinAsideBranch(
 
 	joinPayload := thinkgraph.BranchJoin{
 		JoinedBranch:     trimmedAside,
-		JoinedGraphID:    asideAddr.GraphID,
-		ForkPoint:        forkPoint,
+		JoinedGraphID:    topo.asideAddr.GraphID,
+		ForkPoint:        topo.forkPoint,
 		TipNodeID:        tipNodeID,
 		Mode:             resolvedMode,
 		DigestID:         primaryDigestID,
 		CompactedNodeIDs: compactedIDs,
 	}
 
-	joinNodeID, err := b.workspaceService.AppendBranchJoin(ctx, parentAddr, summary, joinPayload, edges)
+	joinNodeID, err := b.workspaceService.AppendBranchJoin(ctx, topo.parentAddr, summary, joinPayload, edges)
 	if err != nil {
 		return AsideRejoinResult{}, fmt.Errorf("appending branch join event: %w", err)
 	}
 
+	if err := b.mutateForkAsideStatus(ctx, topo.parentAddr, topo.forkNodeID, thinkgraph.AsideStatusSealed, sink); err != nil && b.logger != nil {
+		b.logger.WarnContext(ctx, "failed marking aside fork sealed after join", "aside_branch", trimmedAside, "error", err)
+	}
+
 	if sink != nil && b.broadcaster != nil {
-		b.broadcaster.StreamNode(ctx, parentAddr, joinNodeID, sink)
+		b.broadcaster.StreamNode(ctx, topo.parentAddr, joinNodeID, sink)
 	}
 
 	return AsideRejoinResult{
 		JoinNodeID:   joinNodeID,
 		JoinedBranch: trimmedAside,
-		ParentBranch: parentBranch,
-		ForkPoint:    forkPoint,
+		ParentBranch: topo.parentBranch,
+		ForkPoint:    topo.forkPoint,
 		TipNodeID:    tipNodeID,
 		Mode:         resolvedMode,
 		Digests:      createdDigests,

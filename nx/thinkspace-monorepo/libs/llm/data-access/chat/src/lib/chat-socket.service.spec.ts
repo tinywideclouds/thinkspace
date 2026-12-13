@@ -56,5 +56,9 @@ describe('ChatSocketService', () => {
     expect(sendSpy).toHaveBeenCalledTimes(1);
     const sentProto = sendSpy.mock.calls[0][0] as WSEvent;
     expect(sentProto.payload.case).toBe('selectStrategy');
+
+    service.parkAside('golang', 'chat-1', 'aside-0195');
+    const parkedProto = sendSpy.mock.calls[1][0] as WSEvent;
+    expect(parkedProto.payload.case).toBe('parkAside');
   });
 });

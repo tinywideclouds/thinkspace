@@ -47,7 +47,7 @@ import {
   mapGraphEvent,
   mapSyncHistory,
   mapSyncSubGraph,
-} from "./mappers/graph.mappers";
+} from './mappers/graph.mappers';
 import {
   mapAsideRejoined,
   mapAsideStarted,
@@ -57,9 +57,8 @@ import {
   mapRequestPlanReview,
   mapRequestReview,
   mapTelemetryEvent,
-} from "./mappers/inbound.mappers"
+} from './mappers/inbound.mappers';
 import {
-  
   buildApproveContextEvent,
   buildCancelAsideTurnEvent,
   buildCancelTurnEvent,
@@ -68,6 +67,7 @@ import {
   buildLoadHistoryEvent,
   buildLoadSubGraphEvent,
   buildModelFallbackDecisionEvent,
+  buildParkAsideEvent,
   buildPausePhaseGateEvent,
   buildPhaseGateDecisionEvent,
   buildPlanReviewDecisionEvent,
@@ -80,7 +80,7 @@ import {
   buildSubmitAsidePromptEvent,
   buildSubmitPromptEvent,
   buildSwitchBranchEvent,
-} from "./mappers/outbound.mappers";
+} from './mappers/outbound.mappers';
 
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
 
@@ -366,6 +366,14 @@ export class ChatWsFacade {
     asideBranch = ''
   ): WSEvent {
     return buildCancelAsideTurnEvent(spaceId, chatId, asideBranch);
+  }
+
+  static createParkAside(
+    spaceId: string,
+    chatId: string,
+    asideBranch: string
+  ): WSEvent {
+    return buildParkAsideEvent(spaceId, chatId, asideBranch);
   }
 
   static createLoadHistory(

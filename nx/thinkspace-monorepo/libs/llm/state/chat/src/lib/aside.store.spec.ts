@@ -86,6 +86,7 @@ describe('AsideStore', () => {
 
     expect(store.hasActiveAside()).toBe(true);
     expect(store.isDrawerOpen()).toBe(true);
+    expect(store.threads().get('aside-0195')?.lifecycle).toBe('open');
     expect(uiSettings.asideHintDismissed()).toBe(true);
     expect(store.protectedProjectionKeys().has('golang:chat-1:aside-0195')).toBe(true);
     expect(store.forkAnchorItem()?.id).toBe('ev-2');
@@ -97,26 +98,28 @@ describe('AsideStore', () => {
     ]);
     expect(store.asideChatItems().map((it) => it.id)).toEqual(['aside-p1', 'aside-m1']);
 
-    store.completeRejoin();
+    store.completeRejoin({ asideBranch: 'aside-0195', mode: 'aside_digest', joinNodeId: 'j-1' });
+    expect(store.threads().get('aside-0195')?.lifecycle).toBe('sealed');
     expect(store.hasActiveAside()).toBe(false);
     expect(store.isDrawerOpen()).toBe(false);
     expect(store.protectedProjectionKeys().size).toBe(0);
   });
 
-  it('hydrates branch_fork and branch_join topology events, detects tail head asides, and never activates /aside composer mode when expanding historical rejoined asides', () => {
+  it('restores only graph-persisted aside_status=open asides on reload, keeps parked ignored tail asides folded, and keeps rejoined asides sealed read-only', () => {
     const ts = mockTime('2026-10-23T12:00:00Z');
-    const historyWithHeadAside: ChatItem[] = [
+    const historyWithFoldedTailAside: ChatItem[] = [
       { id: 'p-1', type: 'prompt', content: 'Turn 1', timestamp: ts, tombstoned: false },
       { id: 'm-1', type: 'model', content: 'Reply 1', timestamp: ts, tombstoned: false },
       {
-        id: 'bf-early',
+        id: 'bf-open',
         type: 'branch_fork',
-        content: 'Aside early',
-        forkedBranch: 'aside-early',
+        content: 'Open aside',
+        forkedBranch: 'aside-open',
         parentBranch: 'main',
         forkPoint: 'm-1',
         kind: 'aside',
-        label: 'Aside early',
+        label: 'Open aside',
+        metadata: { aside_status: 'open' },
         timestamp: ts,
         tombstoned: false,
       },
@@ -136,37 +139,49 @@ describe('AsideStore', () => {
       { id: 'p-2', type: 'prompt', content: 'Turn 2', timestamp: ts, tombstoned: false },
       { id: 'm-2', type: 'model', content: 'Reply 2', timestamp: ts, tombstoned: false },
       {
-        id: 'bf-head',
+        id: 'bf-parked-tail',
         type: 'branch_fork',
-        content: 'Aside head',
-        forkedBranch: 'aside-head',
+        content: 'Folded tail aside',
+        forkedBranch: 'aside-parked-tail',
         parentBranch: 'main',
         forkPoint: 'm-2',
         kind: 'aside',
-        label: 'Aside head',
+        label: 'Folded tail aside',
+        metadata: { aside_status: 'ignored' },
         timestamp: ts,
         tombstoned: false,
       },
     ];
 
-    const headBranch = store.hydrateTopologyEvents(historyWithHeadAside, {
-      detectHeadAside: true,
+    const restoredOpen = store.hydrateTopologyEvents(historyWithFoldedTailAside, {
+      restoreOpenAside: true,
     });
-    expect(headBranch).toBe('aside-head');
-    expect(store.threads().get('aside-early')?.resolution).toBe('ignored');
-    expect(store.threads().get('aside-rejoined')?.resolution).toBe('aside_digest');
+    expect(restoredOpen).toBe('aside-open');
+    expect(store.threads().get('aside-parked-tail')?.lifecycle).toBe('ignored');
+    expect(store.threads().get('aside-rejoined')?.lifecycle).toBe('sealed');
 
-    // Expanding a historical rejoined aside opens read-only view WITHOUT activating /aside composer mode
+    // Expanding a sealed rejoined aside opens read-only view WITHOUT activating /aside composer mode
     expect(store.toggleTrackView('aside-rejoined', undefined, true)).toBe(true);
     expect(store.expandedAsideBranch()).toBe('aside-rejoined');
     expect(store.activeAsideBranch()).toBeNull();
     expect(store.isDrawerOpen()).toBe(false);
 
-    // Expanding an unjoined aside activates composer mode
-    expect(store.toggleTrackView('aside-early', undefined, true)).toBe(true);
-    expect(store.expandedAsideBranch()).toBe('aside-early');
-    expect(store.activeAsideBranch()).toBe('aside-early');
+    // Expanding a parked ('ignored') aside activates composer mode so the user can continue chatting on it
+    expect(store.toggleTrackView('aside-parked-tail', undefined, true)).toBe(true);
+    expect(store.expandedAsideBranch()).toBe('aside-parked-tail');
+    expect(store.activeAsideBranch()).toBe('aside-parked-tail');
     expect(store.isDrawerOpen()).toBe(true);
+
+    // Parking an already-'ignored' aside closes locally with wasOpen=false, whereas parking an 'open' aside returns wasOpen=true
+    expect(store.parkAsideLocally('aside-parked-tail')).toEqual({
+      branchToPark: 'aside-parked-tail',
+      wasOpen: false,
+    });
+    expect(store.parkAsideLocally('aside-open')).toEqual({
+      branchToPark: 'aside-open',
+      wasOpen: true,
+    });
+    expect(store.threads().get('aside-open')?.lifecycle).toBe('ignored');
   });
 
   it('tracks loadingSubGraphBranches and hydratedSubGraphBranches cleanly', () => {

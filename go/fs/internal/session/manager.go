@@ -102,6 +102,14 @@ func (m *Manager) StartAsideBranch(ctx context.Context, spaceID, chatID string, 
 	return s.StartAsideBranch(ctx, explicitForkPoint, sink)
 }
 
+func (m *Manager) ParkAsideBranch(ctx context.Context, spaceID, chatID, asideBranch string, sink gate.EventSink) error {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return err
+	}
+	return s.ParkAsideBranch(ctx, asideBranch, sink)
+}
+
 func (m *Manager) RunAsideTurn(
 	ctx context.Context,
 	spaceID, chatID, asideBranch, prompt string,

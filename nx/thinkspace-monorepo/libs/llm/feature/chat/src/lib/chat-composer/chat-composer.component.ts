@@ -147,7 +147,11 @@ export class ChatComposerComponent {
   }
 
   public onAsideModeExited(): void {
-    this.asideStore?.closeDrawer();
+    if (this.connection.parkAside) {
+      this.connection.parkAside();
+    } else {
+      this.asideStore?.closeDrawer();
+    }
   }
 
   public onSendPrompt(payload: string | ChatInputSubmission): void {
@@ -160,7 +164,11 @@ export class ChatComposerComponent {
       return;
     }
 
-    this.asideStore?.closeDrawer();
+    if (this.connection.parkAside) {
+      this.connection.parkAside();
+    } else {
+      this.asideStore?.closeDrawer();
+    }
     this.connection.submitPrompt(payload);
   }
 }

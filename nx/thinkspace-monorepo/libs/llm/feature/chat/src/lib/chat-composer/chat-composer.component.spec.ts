@@ -20,6 +20,7 @@ describe('ChatComposerComponent', () => {
 
   const submitPromptSpy = vi.fn();
   const submitAsidePromptSpy = vi.fn();
+  const parkAsideSpy = vi.fn();
   const retryTurnSpy = vi.fn();
   const pausePhaseGateSpy = vi.fn();
   const closeDrawerSpy = vi.fn();
@@ -56,6 +57,7 @@ describe('ChatComposerComponent', () => {
             isDeepTurnEscalated: isDeepTurnEscalatedSig,
             submitPrompt: submitPromptSpy,
             submitAsidePrompt: submitAsidePromptSpy,
+            parkAside: parkAsideSpy,
             retryTurn: retryTurnSpy,
             pausePhaseGateOnActivity: pausePhaseGateSpy,
           },
@@ -163,12 +165,11 @@ describe('ChatComposerComponent', () => {
     });
   });
 
-  it('keeps composer un-hijacked on normal chat turns, shows subtle Ask /aside hint only on deep turn escalation, and stages /aside when clicked or typed', () => {
+  it('keeps composer un-hijacked on normal chat turns, shows subtle Ask /aside hint only on deep turn escalation, and parks aside on exit', () => {
     const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
     const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
 
-    // 1. Normal chat turn running: no /aside card and no escalation hint
     isTurnRunningSig.set(true);
     isDeepTurnEscalatedSig.set(false);
     fixture.detectChanges();
@@ -177,7 +178,6 @@ describe('ChatComposerComponent', () => {
     expect(chatInput.showAsideHint()).toBe(false);
     expect(fixture.nativeElement.querySelector('llm-staged-command-card')).toBeNull();
 
-    // 2. Real escalation to Architect / Flow: shows compact Ask /aside hint WITHOUT auto-staging StagedCommandCard
     isDeepTurnEscalatedSig.set(true);
     fixture.detectChanges();
 
@@ -190,7 +190,6 @@ describe('ChatComposerComponent', () => {
     ).find((b) => (b as HTMLButtonElement).textContent?.includes('Ask /aside')) as HTMLButtonElement;
     expect(hintBtn).toBeTruthy();
 
-    // 3. Clicking the hint (or typing /aside) stages the normal /aside command card
     hintBtn.click();
     fixture.detectChanges();
 
@@ -214,7 +213,7 @@ describe('ChatComposerComponent', () => {
     );
     fixture.detectChanges();
     expect(chatInput.activeCommand()).toBeNull();
-    expect(closeDrawerSpy).toHaveBeenCalled();
+    expect(parkAsideSpy).toHaveBeenCalled();
   });
 
   it('pauses active phase gate on user activity and retries unanswered tail prompts', () => {

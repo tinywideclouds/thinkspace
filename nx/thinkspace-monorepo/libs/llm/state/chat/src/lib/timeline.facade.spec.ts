@@ -96,6 +96,7 @@ describe('TimelineFacade', () => {
   let mockThinkspaceState: MockThinkspaceStateService;
   let mockWorkbench: MockWorkbenchService;
   let mockUiSettings: UiSettingsService;
+  let parkAsideSpy: ReturnType<typeof vi.fn>;
   let customStreamSignal: WritableSignal<TimelineStreamEntry[] | null>;
 
   beforeEach(() => {
@@ -103,6 +104,7 @@ describe('TimelineFacade', () => {
 
     const coreChatSig = signal<ChatItem[]>([]);
     customStreamSignal = signal<TimelineStreamEntry[] | null>(null);
+    parkAsideSpy = vi.fn();
 
     mockTimeline = {
       coreChat: coreChatSig,
@@ -207,6 +209,7 @@ describe('TimelineFacade', () => {
             isTurnRunning: signal(false),
             turnActivityMessage: signal(''),
             loadSubGraph: vi.fn(),
+            parkAside: parkAsideSpy,
             rejoinAside: vi.fn(),
             cancelAsideTurn: vi.fn(),
             reportViewportAnchor: vi.fn(),
@@ -219,7 +222,7 @@ describe('TimelineFacade', () => {
     mockUiSettings = TestBed.inject(UiSettingsService);
   });
 
-  it('bundles flat arrays into Turn objects', () => {
+  it('bundles flat arrays into Turn objects and delegates folding an aside to connection.parkAside', () => {
     const timestamp = Temporal.Now.instant();
     mockTimeline.coreChat.set([
       { id: '1', type: 'prompt', content: 'hello', timestamp } as ChatItem,
@@ -233,6 +236,9 @@ describe('TimelineFacade', () => {
     expect(feed[0].blocks[0].id).toBe('2');
     expect(feed[0].tags).toContain('greeting');
     expect(feed[1].leader.id).toBe('3');
+
+    facade.switchToMainTrack('aside-0195');
+    expect(parkAsideSpy).toHaveBeenCalledWith('aside-0195');
   });
 
   it('keeps pure chat turns in visibleFeed, enriches turns with inherited digest tags, and preserves (...) gap blocks in visibleEntries', () => {

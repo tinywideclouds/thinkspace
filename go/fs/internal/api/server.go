@@ -167,6 +167,12 @@ func (server *Server) launchAsideTurn(
 					Message:   fmt.Sprintf("Aside Error: %v", err),
 				})
 			}
+		} else {
+			emitter.Emit("aside", telemetry.Event{
+				ID:        uuid.NewV7(),
+				Type:      "aside_turn_complete",
+				Timestamp: time.Now(),
+			})
 		}
 	}(asideCtx, broker)
 }
@@ -199,6 +205,7 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 	if !started {
 		return
 	}
+	emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 	go func(sID, cID string, rec *session.OrphanedFlow, tCtx context.Context, b *ChatBroker) {
 		defer b.FinishTurn()
 		if recErr := server.turnManager.RecoverOrphanedFlow(tCtx, sID, cID, rec, b, b); recErr != nil && !errors.Is(recErr, context.Canceled) {
@@ -209,6 +216,11 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 				"error", recErr,
 			)
 		}
+		emitter.Emit("manager", telemetry.Event{
+			ID:        uuid.NewV7(),
+			Type:      "turn_complete",
+			Timestamp: time.Now(),
+		})
 	}(spaceID, chatID, orphan, turnCtx, broker)
 }
 
@@ -399,6 +411,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					}
 				} else {
 					server.logger.Info("Finished RunTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
+					emitter.Emit("manager", telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "turn_complete",
+						Timestamp: time.Now(),
+					})
 				}
 			}(*payload, turnCtx, broker)
 
@@ -456,6 +473,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					}
 				} else {
 					server.logger.Info("Finished RetryTurn goroutine successfully", "space_id", req.SpaceID, "chat_id", req.ChatID)
+					emitter.Emit("manager", telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "turn_complete",
+						Timestamp: time.Now(),
+					})
 				}
 			}(*payload, catalystID, turnCtx, broker)
 
@@ -522,6 +544,23 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				AdditionalContext: payload.AdditionalContext,
 				ContextSources:    payload.ContextSources,
 			})
+
+		case "park_aside":
+			payload := inbound.ParkAside
+			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || !isValidPathSegment(payload.AsideBranch) {
+				continue
+			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if err := server.turnManager.ParkAsideBranch(connCtx, payload.SpaceID, payload.ChatID, payload.AsideBranch, broker); err != nil {
+				server.logger.Warn("Failed parking aside branch",
+					"space_id", payload.SpaceID,
+					"chat_id", payload.ChatID,
+					"aside_branch", payload.AsideBranch,
+					"error", err,
+				)
+				server.emitAsideError(broker, fmt.Sprintf("Failed to park aside: %v", err))
+			}
 
 		case "rejoin_aside":
 			payload := inbound.RejoinAside

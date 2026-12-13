@@ -41,6 +41,7 @@ interface MockChatSocketService {
   submitPrompt: Mock;
   startAside: Mock;
   submitAsidePrompt: Mock;
+  parkAside: Mock;
   rejoinAside: Mock;
   cancelAsideTurn: Mock;
   retryTurn: Mock;
@@ -150,6 +151,7 @@ describe('ChatConnectionService', () => {
       submitPrompt: vi.fn(),
       startAside: vi.fn(),
       submitAsidePrompt: vi.fn(),
+      parkAside: vi.fn(),
       rejoinAside: vi.fn(),
       cancelAsideTurn: vi.fn(),
       retryTurn: vi.fn(),
@@ -344,7 +346,7 @@ describe('ChatConnectionService', () => {
     expect(service.isDeepTurnEscalated()).toBe(true);
   });
 
-  it('lazy-loads historical asides on sync_history while auto-expanding and calling loadSubGraph ONLY for a tail head aside', () => {
+  it('restores only graph-persisted aside_status=open asides on sync_history, keeps folded ignored tail asides collapsed, and dispatches parkAside when folding an open aside', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
     socketMock.loadSubGraph.mockClear();
@@ -379,19 +381,19 @@ describe('ChatConnectionService', () => {
           content: 'Reply 1',
         },
         {
-          id: 'bf-early',
+          id: 'bf-open',
           type: 'branch_fork',
           timestamp: ts,
           tags: [],
           tombstoned: false,
-          metadata: {},
+          metadata: { aside_status: 'open' },
           edges: {},
-          content: 'Aside early',
-          forkedBranch: 'aside-early',
+          content: 'Aside open',
+          forkedBranch: 'aside-open',
           parentBranch: 'main',
           forkPoint: 'm-1',
           kind: 'aside',
-          label: 'Aside early',
+          label: 'Aside open',
         },
         {
           id: 'p-2',
@@ -414,29 +416,46 @@ describe('ChatConnectionService', () => {
           content: 'Reply 2',
         },
         {
-          id: 'bf-head',
+          id: 'bf-parked-tail',
           type: 'branch_fork',
           timestamp: ts,
           tags: [],
           tombstoned: false,
-          metadata: {},
+          metadata: { aside_status: 'ignored' },
           edges: {},
-          content: 'Aside head',
-          forkedBranch: 'aside-head',
+          content: 'Folded tail aside',
+          forkedBranch: 'aside-parked-tail',
           parentBranch: 'main-01a2370e',
           forkPoint: 'm-2',
           kind: 'aside',
-          label: 'Aside head',
+          label: 'Folded tail aside',
         },
       ],
     } satisfies AppEvent);
 
     expect(timelineMock.activeProjectionId()).toBe('main-01a2370e');
-    expect(asideStore.threads().has('aside-early')).toBe(true);
-    expect(asideStore.threads().has('aside-head')).toBe(true);
-    expect(asideStore.expandedAsideBranch()).toBe('aside-head');
+    expect(asideStore.threads().get('aside-parked-tail')?.lifecycle).toBe('ignored');
+    expect(asideStore.expandedAsideBranch()).toBe('aside-open');
+    expect(asideStore.activeAsideBranch()).toBe('aside-open');
     expect(socketMock.loadSubGraph).toHaveBeenCalledTimes(1);
-    expect(socketMock.loadSubGraph).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-head');
+    expect(socketMock.loadSubGraph).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-open');
+
+    // Folding the open aside dispatches parkAside to persist aside_status='ignored'
+    service.parkAside('aside-open');
+    expect(socketMock.parkAside).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-open');
+    expect(asideStore.expandedAsideBranch()).toBeNull();
+    expect(asideStore.threads().get('aside-open')?.lifecycle).toBe('ignored');
+
+    // Continuing a parked aside sends submitAsidePrompt on the same branch and marks it open again
+    service.submitAsidePrompt('Continue parked tangent', 'aside-parked-tail');
+    expect(socketMock.submitAsidePrompt).toHaveBeenCalledWith(
+      'space-1',
+      'chat-1',
+      'aside-parked-tail',
+      'Continue parked tangent',
+      { additionalContext: undefined, contextSources: undefined }
+    );
+    expect(asideStore.threads().get('aside-parked-tail')?.lifecycle).toBe('open');
   });
 
   it('routes concurrent main and aside chat_stream, telemetry, aside_started, and aside_rejoined without cross-projection collision', () => {
@@ -561,6 +580,7 @@ describe('ChatConnectionService', () => {
 
     expect(asideStore.hasActiveAside()).toBe(false);
     expect(asideStore.isDrawerOpen()).toBe(false);
+    expect(asideStore.threads().get('aside-0195')?.lifecycle).toBe('sealed');
     expect(cognitiveMock.activeDigests()['d-aside-1']?.title).toBe('Aside Takeaways');
   });
 

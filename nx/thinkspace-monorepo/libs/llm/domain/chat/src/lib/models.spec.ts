@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   EscalationFlow,
   deriveDigestHeading,
+  parseAsideStatusMetadata,
   parseCitationsMetadata,
   parseContextSourcesMetadata,
   parseShortcutEscalationFlow,
@@ -35,7 +36,12 @@ describe('llm-domain-chat models helpers', () => {
     ).toBe('Hittites · Archives');
   });
 
-  it('parses context_sources, url_sources, and citations metadata safely', () => {
+  it('parses aside_status, context_sources, url_sources, and citations metadata safely', () => {
+    expect(parseAsideStatusMetadata({ aside_status: 'open' })).toBe('open');
+    expect(parseAsideStatusMetadata({ aside_status: ' SEALED ' })).toBe('sealed');
+    expect(parseAsideStatusMetadata({ aside_status: 'ignored' })).toBe('ignored');
+    expect(parseAsideStatusMetadata(undefined)).toBe('ignored');
+
     expect(
       parseContextSourcesMetadata({
         context_sources: JSON.stringify([

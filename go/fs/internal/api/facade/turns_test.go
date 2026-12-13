@@ -133,6 +133,14 @@ func TestTurns_AsideInboundAndOutboundCodecs(t *testing.T) {
 		t.Fatalf("UnmarshalInbound(cancelAsideTurn) failed: %+v (err=%v)", cancelAsideInb, err)
 	}
 
+	parkAsideInb, err := facade.UnmarshalInbound([]byte(`{"parkAside":{"spaceId":"s1","chatId":"c1","asideBranch":"aside-123"}}`))
+	if err != nil || parkAsideInb.Type != "park_aside" || parkAsideInb.ParkAside == nil {
+		t.Fatalf("UnmarshalInbound(parkAside) failed: %+v (err=%v)", parkAsideInb, err)
+	}
+	if parkAsideInb.ParkAside.AsideBranch != "aside-123" {
+		t.Errorf("unexpected ParkAside branch: %+v", parkAsideInb.ParkAside)
+	}
+
 	startedBytes, err := facade.MarshalAsideStarted("s1", "c1", "aside-123", "ev-1")
 	if err != nil {
 		t.Fatalf("MarshalAsideStarted failed: %v", err)

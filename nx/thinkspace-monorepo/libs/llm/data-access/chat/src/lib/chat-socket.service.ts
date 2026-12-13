@@ -71,6 +71,10 @@ export class ChatSocketService {
     this.transport.send(ChatWsFacade.createCancelAsideTurn(spaceId, chatId, asideBranch));
   }
 
+  public parkAside(spaceId: string, chatId: string, asideBranch: string): void {
+    this.transport.send(ChatWsFacade.createParkAside(spaceId, chatId, asideBranch));
+  }
+
   public retryTurn(
     spaceId: string,
     chatId: string,

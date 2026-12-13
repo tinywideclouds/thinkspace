@@ -1,8 +1,10 @@
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
 import {
+  AsideStatus,
   BranchJoinMode,
   ChatItem,
   ProjectionCoordinate,
+  parseAsideStatusMetadata,
 } from '@org/llm-domain-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { GraphStore, ProjectionKey } from './graph.store';
@@ -17,6 +19,7 @@ export interface AsideThreadRecord {
   asideBranch: string;
   forkPointId: string;
   createdDuringMainTurn: boolean;
+  lifecycle: AsideStatus;
   resolution: AsideResolutionState;
   joinNodeId?: string;
   digestId?: string;
@@ -172,14 +175,13 @@ export class AsideStore {
   }
 
   /**
-   * Hydrates `branch_fork (kind === 'aside')` and `branch_join` events into `threads`.
-   * When `detectHeadAside` is true (initial history load), returns the latest unjoined aside
-   * branch name if and only if zero primary conversation events exist after its `forkPoint`
-   * (so a freshly typed head aside reloads expanded, while historical or flow-parallel asides stay collapsed).
+   * Hydrates `branch_fork (kind === 'aside')` and `branch_join` topology events into `threads`.
+   * Returns the latest aside branch whose graph-persisted `aside_status` is `'open'` (and not sealed
+   * by a `branch_join`), without guessing from tail node counts.
    */
   public hydrateTopologyEvents(
     events: ReadonlyArray<ChatItem>,
-    options?: { detectHeadAside?: boolean }
+    options?: { restoreOpenAside?: boolean }
   ): string | null {
     if (events.length === 0) {
       return null;
@@ -200,6 +202,7 @@ export class AsideStore {
           const existing = next.get(ev.joinedBranch);
           if (
             !existing ||
+            existing.lifecycle !== 'sealed' ||
             existing.resolution !== resMode ||
             existing.joinNodeId !== ev.id ||
             existing.digestId !== ev.digestId ||
@@ -209,6 +212,7 @@ export class AsideStore {
               asideBranch: ev.joinedBranch,
               forkPointId: ev.forkPoint || existing?.forkPointId || '',
               createdDuringMainTurn: existing?.createdDuringMainTurn ?? false,
+              lifecycle: 'sealed',
               resolution: resMode,
               joinNodeId: ev.id,
               digestId: ev.digestId,
@@ -224,9 +228,14 @@ export class AsideStore {
 
         if (ev.type === 'branch_fork' && ev.kind === 'aside' && ev.forkedBranch) {
           const existing = next.get(ev.forkedBranch);
-          const isJoined =
+          const forkMetaStatus = parseAsideStatusMetadata(ev.metadata);
+          const isSealed =
             joinedSet.has(ev.forkedBranch) ||
-            (existing !== undefined && existing.resolution !== 'ignored');
+            forkMetaStatus === 'sealed' ||
+            (existing !== undefined &&
+              (existing.lifecycle === 'sealed' || existing.resolution !== 'ignored'));
+
+          const nextLifecycle: AsideStatus = isSealed ? 'sealed' : forkMetaStatus;
 
           const forkIdxInSlice = ev.forkPoint
             ? events.findIndex((candidate) => candidate.id === ev.forkPoint)
@@ -244,14 +253,19 @@ export class AsideStore {
               asideBranch: ev.forkedBranch,
               forkPointId: ev.forkPoint,
               createdDuringMainTurn: hasSubsequentMainEvent,
+              lifecycle: nextLifecycle,
               resolution: 'ignored',
               label: ev.label || ev.content,
             });
             mutated = true;
-          } else if (!isJoined && existing.forkPointId !== ev.forkPoint) {
+          } else if (
+            existing.lifecycle !== nextLifecycle ||
+            (!isSealed && existing.forkPointId !== ev.forkPoint)
+          ) {
             next.set(ev.forkedBranch, {
               ...existing,
-              forkPointId: ev.forkPoint,
+              forkPointId: !isSealed ? ev.forkPoint || existing.forkPointId : existing.forkPointId,
+              lifecycle: nextLifecycle,
               label: existing.label || ev.label || ev.content,
             });
             mutated = true;
@@ -262,7 +276,7 @@ export class AsideStore {
       return mutated ? next : current;
     });
 
-    if (!options?.detectHeadAside) {
+    if (!options?.restoreOpenAside) {
       return null;
     }
 
@@ -273,26 +287,7 @@ export class AsideStore {
 
       if (ev.type === 'branch_fork' && ev.kind === 'aside' && ev.forkedBranch) {
         const rec = latestMap.get(ev.forkedBranch);
-        if (!rec || rec.resolution !== 'ignored') {
-          continue;
-        }
-
-        if (!ev.forkPoint) {
-          const anyMainNodes = events.some(isNonTopologyConversationNode);
-          if (!anyMainNodes) {
-            return ev.forkedBranch;
-          }
-          continue;
-        }
-
-        const forkNodeIdx = events.findIndex((n) => n.id === ev.forkPoint);
-        if (forkNodeIdx < 0) {
-          continue;
-        }
-        const hasMainActivityAfterFork = events
-          .slice(forkNodeIdx + 1)
-          .some(isNonTopologyConversationNode);
-        if (!hasMainActivityAfterFork) {
+        if (rec && rec.lifecycle === 'open' && rec.resolution === 'ignored') {
           return ev.forkedBranch;
         }
       }
@@ -301,15 +296,15 @@ export class AsideStore {
     return null;
   }
 
-  public expandHeadAsideOnHydration(asideBranch: string, forkPointId?: string): void {
+  public restoreOpenAsideOnHydration(asideBranch: string, forkPointId?: string): void {
     const trimmed = asideBranch.trim();
     if (!trimmed) return;
-    this.expandedAsideBranch.set(trimmed);
     const rec = this.threads().get(trimmed);
     const resolvedFork = forkPointId ?? rec?.forkPointId ?? null;
-    if (resolvedFork) {
-      this.forkPointId.set(resolvedFork);
-    }
+    this.activeAsideBranch.set(trimmed);
+    this.expandedAsideBranch.set(trimmed);
+    this.forkPointId.set(resolvedFork || null);
+    this.isDrawerOpen.set(true);
   }
 
   public openDrawer(forkPoint?: string, duringMainTurn = false): void {
@@ -333,6 +328,56 @@ export class AsideStore {
     this.forkPointId.set(null);
   }
 
+  /**
+   * Transitions an unsealed aside thread to `'ignored'` locally and closes the drawer.
+   * Returns `true` when the thread was `'open'` and therefore needs a backend `park_aside` write.
+   */
+  public parkAsideLocally(asideBranch?: string): {
+    branchToPark: string | null;
+    wasOpen: boolean;
+  } {
+    const target = (
+      asideBranch ||
+      this.activeAsideBranch() ||
+      this.expandedAsideBranch() ||
+      ''
+    ).trim();
+
+    let wasOpen = false;
+    if (target) {
+      const existing = this.threads().get(target);
+      if (existing && existing.lifecycle !== 'sealed') {
+        wasOpen = existing.lifecycle === 'open';
+        if (wasOpen) {
+          this.threads.update((map) => {
+            const cur = map.get(target);
+            if (!cur || cur.lifecycle === 'sealed') return map;
+            const next: AsideRecordMap = new Map(map);
+            next.set(target, { ...cur, lifecycle: 'ignored' });
+            return next;
+          });
+        }
+      }
+    }
+
+    this.closeDrawer();
+    return { branchToPark: target || null, wasOpen };
+  }
+
+  public markAsideActiveOpen(asideBranch: string): void {
+    const trimmed = asideBranch.trim();
+    if (!trimmed) return;
+    this.threads.update((map) => {
+      const cur = map.get(trimmed);
+      if (!cur || cur.lifecycle === 'sealed' || cur.lifecycle === 'open') {
+        return map;
+      }
+      const next: AsideRecordMap = new Map(map);
+      next.set(trimmed, { ...cur, lifecycle: 'open' });
+      return next;
+    });
+  }
+
   public toggleTrackView(
     asideBranch: string,
     forkPointId?: string,
@@ -353,13 +398,15 @@ export class AsideStore {
     const resolvedFork = forkPointId ?? rec?.forkPointId ?? null;
     this.forkPointId.set(resolvedFork || null);
 
-    // Only activate `/aside` composer mode for unjoined ('ignored') asides —
-    // NEVER re-open composer mode when inspecting a historical rejoined ('aside_digest' / 'splice') pill!
-    const isRejoined = rec !== undefined && rec.resolution !== 'ignored';
-    if (activateComposer && !isRejoined) {
+    // Activate `/aside` composer mode for any unsealed ('open' or 'ignored') aside so parked
+    // asides can continue advancing their head, while sealed ('aside_digest' / 'splice') asides
+    // open strictly read-only!
+    const isSealed =
+      rec !== undefined && (rec.lifecycle === 'sealed' || rec.resolution !== 'ignored');
+    if (activateComposer && !isSealed) {
       this.activeAsideBranch.set(asideBranch);
       this.isDrawerOpen.set(true);
-    } else if (isRejoined && this.activeAsideBranch() === asideBranch) {
+    } else if (isSealed && this.activeAsideBranch() === asideBranch) {
       this.activeAsideBranch.set(null);
       this.isDrawerOpen.set(false);
     }
@@ -385,6 +432,7 @@ export class AsideStore {
           asideBranch,
           forkPointId: forkPoint || existing?.forkPointId || '',
           createdDuringMainTurn: existing?.createdDuringMainTurn ?? createdDuringMain,
+          lifecycle: existing?.lifecycle === 'sealed' ? 'sealed' : 'open',
           resolution: existing?.resolution ?? 'ignored',
           label: existing?.label,
         });
@@ -422,6 +470,7 @@ export class AsideStore {
           asideBranch: targetBranch,
           forkPointId: existing?.forkPointId || this.forkPointId() || '',
           createdDuringMainTurn: existing?.createdDuringMainTurn ?? false,
+          lifecycle: 'sealed',
           resolution: resMode,
           joinNodeId: params?.joinNodeId,
           digestId: params?.digestId,

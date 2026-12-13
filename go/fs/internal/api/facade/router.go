@@ -29,6 +29,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalRejoinAside(payload.RejoinAside), nil
 	case *pb.WSEvent_CancelAsideTurn:
 		return unmarshalCancelAsideTurn(payload.CancelAsideTurn), nil
+	case *pb.WSEvent_ParkAside:
+		return unmarshalParkAside(payload.ParkAside), nil
 	case *pb.WSEvent_SelectStrategy:
 		return unmarshalSelectStrategy(payload.SelectStrategy), nil
 	case *pb.WSEvent_ReviewDecision:

@@ -35,6 +35,18 @@ const (
 	BranchForkOrigin BranchForkKind = "origin"
 )
 
+// AsideStatusMetaKey is the metadata key stamped on EventBranchFork (kind="aside")
+// vertices to track the mutable ref lifecycle ("open" <-> "ignored" -> "sealed").
+const AsideStatusMetaKey = "aside_status"
+
+type AsideStatus string
+
+const (
+	AsideStatusOpen    AsideStatus = "open"
+	AsideStatusIgnored AsideStatus = "ignored"
+	AsideStatusSealed  AsideStatus = "sealed"
+)
+
 // BranchFork records an outbound divergence on the parent timeline at ForkPoint
 // (either an inline aside-<uuid> tangent or a full main-<shortid> conversation track).
 type BranchFork struct {

@@ -13,6 +13,7 @@ import {
   buildApproveContextEvent,
   buildCancelAsideTurnEvent,
   buildModelFallbackDecisionEvent,
+  buildParkAsideEvent,
   buildPhaseGateDecisionEvent,
   buildPlanReviewDecisionEvent,
   buildRejoinAsideEvent,
@@ -69,6 +70,12 @@ describe('outbound.mappers', () => {
 
     const cancelAside = buildCancelAsideTurnEvent('golang', 'chat-1', 'aside-0195');
     expect(cancelAside.payload.case).toBe('cancelAsideTurn');
+
+    const parkAside = buildParkAsideEvent(' golang ', ' chat-1 ', ' aside-0195 ');
+    expect(parkAside.payload.case).toBe('parkAside');
+    if (parkAside.payload.case === 'parkAside') {
+      expect(parkAside.payload.value.asideBranch).toBe('aside-0195');
+    }
 
     const approve = buildApproveContextEvent(true, ['src/a.go'], [0], { 'agent-1': 'Use mutex' });
     expect(approve.payload.case).toBe('approveContext');

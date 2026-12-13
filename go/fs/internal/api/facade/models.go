@@ -65,6 +65,7 @@ type InboundEvent struct {
 	SubmitAsidePrompt     *SubmitAsidePrompt
 	RejoinAside           *RejoinAside
 	CancelAsideTurn       *CancelAsideTurn
+	ParkAside             *ParkAside
 	SelectStrategy        *SelectStrategy
 	ReviewDecision        *ReviewDecision
 	ApproveContext        *ApproveContext
@@ -136,6 +137,12 @@ type RejoinAside struct {
 }
 
 type CancelAsideTurn struct {
+	SpaceID     string
+	ChatID      string
+	AsideBranch string
+}
+
+type ParkAside struct {
 	SpaceID     string
 	ChatID      string
 	AsideBranch string

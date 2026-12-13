@@ -187,6 +187,23 @@ export function buildCancelAsideTurnEvent(
   });
 }
 
+export function buildParkAsideEvent(
+  spaceId: string,
+  chatId: string,
+  asideBranch: string
+): WSEvent {
+  return create(WSEventSchema, {
+    payload: {
+      case: 'parkAside',
+      value: {
+        spaceId: spaceId.trim(),
+        chatId: chatId.trim(),
+        asideBranch: asideBranch.trim(),
+      },
+    },
+  });
+}
+
 export function buildLoadHistoryEvent(
   spaceId: string,
   chatId: string,

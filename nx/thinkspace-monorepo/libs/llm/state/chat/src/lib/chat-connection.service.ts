@@ -79,16 +79,6 @@ function isTurnTerminalTelemetry(eventType: string): boolean {
   );
 }
 
-function isDelegationLeadInMessage(text: string): boolean {
-  return (
-    text.startsWith('Delegating ') ||
-    text.startsWith('Collaborating ') ||
-    text.startsWith('Exploring ') ||
-    text.startsWith('Executing ') ||
-    text.startsWith('Planning ')
-  );
-}
-
 function extractWorkerInstructionsFromPreview(
   previewContext: PreviewContext,
   runningFlow: FlowExecutionChatItem | null
@@ -303,32 +293,49 @@ export class ChatConnectionService {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     const req: SubmitAsidePromptInput = typeof input === 'string' ? { text: input } : input;
-    const branch = (asideBranch || this.aside.activeAsideBranch() || '').trim();
+    const candidateBranch = (asideBranch || this.aside.activeAsideBranch() || '').trim();
     if (!spaceId || !chatId) return;
 
-    if (!branch) {
+    const existingRec = candidateBranch ? this.aside.threads().get(candidateBranch) : undefined;
+    const isSealed =
+      existingRec !== undefined &&
+      (existingRec.lifecycle === 'sealed' || existingRec.resolution !== 'ignored');
+
+    if (!candidateBranch || isSealed) {
       if (this.aside.isStartingAside()) {
         this.queuedAsidePrompts.push(req);
         return;
       }
       this.startAside({
-        forkPoint: this.aside.forkPointId() || undefined,
+        forkPoint: !isSealed ? this.aside.forkPointId() || undefined : undefined,
         initialPrompt: req.text,
         contextSources: req.contextSources,
       });
       return;
     }
 
-    this.aside.expandedAsideBranch.set(branch);
+    this.aside.markAsideActiveOpen(candidateBranch);
+    this.aside.activeAsideBranch.set(candidateBranch);
+    this.aside.expandedAsideBranch.set(candidateBranch);
     this.aside.isDrawerOpen.set(true);
     this.aside.asideError.set(null);
     this.aside.isAsideTurnRunning.set(true);
     this.aside.asideActivityMessage.set('Thinking...');
 
-    this.socket.submitAsidePrompt(spaceId, chatId, branch, req.text, {
+    this.socket.submitAsidePrompt(spaceId, chatId, candidateBranch, req.text, {
       additionalContext: req.additionalContext,
       contextSources: req.contextSources,
     });
+  }
+
+  public parkAside(asideBranch?: string): void {
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    const { branchToPark, wasOpen } = this.aside.parkAsideLocally(asideBranch);
+
+    if (spaceId && chatId && branchToPark && wasOpen) {
+      this.socket.parkAside(spaceId, chatId, branchToPark);
+    }
   }
 
   public rejoinAside(mode?: BranchJoinMode, asideBranch?: string): void {
@@ -929,13 +936,13 @@ export class ChatConnectionService {
                 Object.keys(event.digests).length >= digestLimit
               );
 
-              const headAsideBranch = this.aside.hydrateTopologyEvents(
+              const openAsideBranch = this.aside.hydrateTopologyEvents(
                 event.recentEvents,
-                { detectHeadAside: true }
+                { restoreOpenAside: true }
               );
-              if (headAsideBranch) {
-                this.aside.expandHeadAsideOnHydration(headAsideBranch);
-                this.loadSubGraph(headAsideBranch);
+              if (openAsideBranch) {
+                this.aside.restoreOpenAsideOnHydration(openAsideBranch);
+                this.loadSubGraph(openAsideBranch);
               }
 
               void this.workspace.loadShortcuts({
@@ -1067,16 +1074,6 @@ export class ChatConnectionService {
             this.isTurnRunning.set(true);
             this.isDeepTurnEscalated.set(true);
           } else if (
-            hasCompletedModelContent &&
-            isDelegationLeadInMessage(mergedEvent.content)
-          ) {
-            this.isDeepTurnEscalated.set(true);
-          } else if (
-            hasCompletedModelContent &&
-            !isDelegationLeadInMessage(mergedEvent.content)
-          ) {
-            this.markTurnIdle();
-          } else if (
             mergedEvent.type === 'prompt' &&
             mergedEvent.metadata?.['delivery_status'] === 'failed'
           ) {
@@ -1085,6 +1082,8 @@ export class ChatConnectionService {
             mergedEvent.type === 'flow_execution' &&
             (mergedEvent.status === 'COMPLETED' || mergedEvent.status === 'FAILED')
           ) {
+            this.markTurnIdle();
+          } else if (hasCompletedModelContent && !this.isDeepTurnEscalated()) {
             this.markTurnIdle();
           }
         }

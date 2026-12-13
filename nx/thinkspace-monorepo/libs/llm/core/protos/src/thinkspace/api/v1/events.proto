@@ -859,6 +859,12 @@ message ThinkBundle {
   repeated WorkbenchItem workbench = 7;
 }
 
+message ParkAside {
+  string space_id = 1;
+  string chat_id = 2;
+  string aside_branch = 3;
+}
+
 // --- The Master Envelope ---
 message WSEvent {
   oneof payload {
@@ -904,5 +910,6 @@ message WSEvent {
     SubmitAsidePrompt submit_aside_prompt = 39;
     RejoinAside rejoin_aside = 40;
     CancelAsideTurn cancel_aside_turn = 41;
+    ParkAside park_aside = 44;
   }
 }

@@ -76,6 +76,22 @@ export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
 
 export type BranchForkKind = 'aside' | 'main' | 'origin';
 
+export type AsideStatus = 'open' | 'ignored' | 'sealed';
+export const ASIDE_STATUS_META_KEY = 'aside_status';
+
+export function parseAsideStatusMetadata(
+  metadata?: Record<string, string> | null
+): AsideStatus {
+  switch ((metadata?.[ASIDE_STATUS_META_KEY] || '').trim().toLowerCase()) {
+    case 'open':
+      return 'open';
+    case 'sealed':
+      return 'sealed';
+    default:
+      return 'ignored';
+  }
+}
+
 export interface BranchForkGraphEvent extends BaseGraphEvent {
   type: 'branch_fork';
   content: string;

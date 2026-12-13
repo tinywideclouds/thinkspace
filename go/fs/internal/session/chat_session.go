@@ -515,8 +515,20 @@ func (s *ChatSession) StartAsideBranch(
 	return s.brancher.StartAsideBranch(ctx, explicitForkPoint, sink)
 }
 
-// RunAsideTurn executes a strictly read-only, fast conversational turn on an existing asideBranch
-// without mutating Meta.ActiveBranch, Meta.DigestionHorizon, or workspace files.
+func (s *ChatSession) ParkAsideBranch(
+	ctx context.Context,
+	asideBranch string,
+	sink gate.EventSink,
+) error {
+	if s == nil || s.brancher == nil {
+		return fmt.Errorf("chat session brancher is not initialized")
+	}
+	return s.brancher.ParkAsideBranch(ctx, asideBranch, sink)
+}
+
+// RunAsideTurn executes a strictly read-only, fast conversational turn on an unmerged asideBranch
+// without mutating Meta.ActiveBranch, Meta.DigestionHorizon, or workspace files. Sealed/rejoined
+// aside branches are rejected so new events can never slip behind a causal EventBranchJoin.
 func (s *ChatSession) RunAsideTurn(
 	ctx context.Context,
 	asideBranch string,
@@ -530,10 +542,11 @@ func (s *ChatSession) RunAsideTurn(
 	if !thinkgraph.IsAsideSubGraph(trimmed) {
 		return fmt.Errorf("RunAsideTurn requires an aside-* branch name, got %q", asideBranch)
 	}
-	if _, exists, err := s.LookupBranchAddress(trimmed); err != nil {
-		return fmt.Errorf("checking aside branch %s: %w", trimmed, err)
-	} else if !exists {
-		return fmt.Errorf("aside branch %q does not exist", trimmed)
+	if s == nil || s.brancher == nil {
+		return fmt.Errorf("chat session brancher is not initialized")
+	}
+	if err := s.brancher.PrepareAsideTurn(ctx, trimmed, sink); err != nil {
+		return err
 	}
 	opts.FlowOverride = ""
 	return s.RunBranchTurnWithOptions(ctx, trimmed, promptText, opts, sink, gatekeeper, emitter)

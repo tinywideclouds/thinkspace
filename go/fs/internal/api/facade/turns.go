@@ -215,3 +215,14 @@ func unmarshalCancelAsideTurn(p *pb.CancelAsideTurn) *InboundEvent {
 		},
 	}
 }
+
+func unmarshalParkAside(p *pb.ParkAside) *InboundEvent {
+	return &InboundEvent{
+		Type: "park_aside",
+		ParkAside: &ParkAside{
+			SpaceID:     strings.TrimSpace(p.SpaceId),
+			ChatID:      strings.TrimSpace(p.ChatId),
+			AsideBranch: strings.TrimSpace(p.AsideBranch),
+		},
+	}
+}

@@ -397,8 +397,6 @@ export class TimelineFacade {
           baseBlocks.push({ kind: 'join_marker', join: entry.item });
         }
       } else if (entry.item.type === 'branch_fork') {
-        // Topology markers are anchored logically by `forkPoint` below so they never
-        // split an in-flight `[Prompt, Model]` turn when physically appended mid-turn.
         continue;
       } else {
         segmentBuffer.push(entry.item);
@@ -447,7 +445,6 @@ export class TimelineFacade {
     }
 
     if (!applyVisualFilter) {
-      // 1. Insert primary conversation track fork signposts (`main-*` outbound & `origin` parent portals)
       for (const tf of trackForkEvents) {
         const isOrigin = tf.kind === 'origin';
         const targetTrack = isOrigin ? tf.parentBranch || 'main' : tf.forkedBranch;
@@ -480,7 +477,6 @@ export class TimelineFacade {
           }
           afterJoins.splice(insertAt, 0, forkBlock);
         } else {
-          // ForkPoint turn lies in an unloaded earlier history page -> mount at top of loaded window
           const firstTurnIdx = afterJoins.findIndex((b) => b.kind === 'turn');
           if (firstTurnIdx >= 0) {
             afterJoins.splice(firstTurnIdx, 0, forkBlock);
@@ -490,7 +486,6 @@ export class TimelineFacade {
         }
       }
 
-      // 2. Collect unjoined aside branches from both persisted `branch_fork` events and live `AsideStore.threads`
       const unjoinedAsides = new Map<
         string,
         {
@@ -646,8 +641,10 @@ export class TimelineFacade {
     }
   }
 
-  public switchToMainTrack(_asideBranch?: string): void {
-    this.asideStore.closeDrawer();
+  public switchToMainTrack(asideBranch?: string): void {
+    const target =
+      asideBranch === PENDING_ASIDE_PLACEHOLDER_BRANCH ? undefined : asideBranch;
+    this.connection.parkAside(target);
   }
 
   public promoteAsideTrack(asideBranch: string, mode: BranchJoinMode): void {
