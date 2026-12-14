@@ -18,7 +18,14 @@ import {
 } from '@org/llm-domain-workbench';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
-import { FileViewerComponent } from '@org/core-ui';
+import {
+  FileViewerComponent,
+  FileViewerMode,
+  PinnedWorkbenchFile,
+  loadUiPreferences,
+  makePinnedFileKey,
+  patchUiPreferences,
+} from '@org/core-ui';
 import {
   WorkbenchBatchFileSelection,
   WorkbenchHistoryComponent,
@@ -29,8 +36,10 @@ import {
   WorkbenchProposalMetadata,
   WorkbenchSidebarTab,
   WorkbenchTreeComponent,
+  WorkbenchTreePinToggleEvent,
   buildWorkbenchHistoryEntries,
   buildWorkbenchOpenEntries,
+  extractBranchLabelFromCandidateId,
 } from '@org/llm-ui-workbench';
 import {
   canNavigateWithRouter,
@@ -44,8 +53,34 @@ import {
 
 export type { WorkbenchReviewDecisionRequest };
 
+export interface WorkbenchTabView {
+  key: string;
+  path: string;
+  ref: string;
+  fileName: string;
+  refBadge: string | null;
+  isActive: boolean;
+  isPinned: boolean;
+}
+
+export type PinnedWorkbenchTabView = WorkbenchTabView;
+
 function parseSidebarTab(raw: string | null): WorkbenchSidebarTab {
   return raw === 'history' || raw === 'open' ? raw : 'files';
+}
+
+function parseFullScreenParam(raw: string | null): '1' | null {
+  return raw === '1' || raw === 'true' ? '1' : null;
+}
+
+function parseViewerModeParam(raw: string | null): FileViewerMode | null {
+  return raw === 'preview' || raw === 'new' || raw === 'split' ? raw : null;
+}
+
+function extractFileName(path: string): string {
+  const clean = path.trim();
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? clean : clean.slice(idx + 1);
 }
 
 @Component({
@@ -83,6 +118,9 @@ export class WorkbenchViewerComponent {
   public isLoadingTree = signal<boolean>(false);
   public treeError = signal<string | null>(null);
   public baselineContent = signal<string | null>(null);
+  private pinnedBySpace = signal<Record<string, PinnedWorkbenchFile[]>>(
+    loadUiPreferences().workbench.pinnedFilesBySpace
+  );
 
   public activeTab = queryParamSignal<WorkbenchSidebarTab>('tab', {
     defaultValue: 'files',
@@ -112,6 +150,18 @@ export class WorkbenchViewerComponent {
       }
     },
   });
+  private urlFull = queryParamSignal<'1' | null>('full', {
+    defaultValue: null,
+    parse: parseFullScreenParam,
+    replaceUrl: true,
+  });
+  public viewerMode = queryParamSignal<FileViewerMode | null>('mode', {
+    defaultValue: null,
+    parse: parseViewerModeParam,
+    replaceUrl: true,
+  });
+
+  public isFullScreen = computed<boolean>(() => this.urlFull() === '1');
 
   private lastLoadedCoordKey = '';
   private refreshNonce = 0;
@@ -126,6 +176,84 @@ export class WorkbenchViewerComponent {
   });
 
   public activeRef = computed<string>(() => this.workbench.effectiveRef());
+
+  public pinnedFilesForSpace = computed<PinnedWorkbenchFile[]>(() => {
+    const spaceId = this.workspace.activeSpaceId();
+    if (!spaceId) return [];
+    return this.pinnedBySpace()[spaceId] ?? [];
+  });
+
+  public pinnedPathsForActiveRef = computed<ReadonlySet<string>>(() => {
+    const curRef = this.activeRef() || 'main';
+    const set = new Set<string>();
+    for (const item of this.pinnedFilesForSpace()) {
+      if ((item.ref || 'main') === curRef) {
+        set.add(item.path);
+      }
+    }
+    return set;
+  });
+
+  public isSelectedFilePinned = computed<boolean>(() => {
+    const selected = this.workbench.selectedFilePath();
+    if (!selected) return false;
+    const key = makePinnedFileKey(selected, this.activeRef());
+    return this.pinnedFilesForSpace().some(
+      (p) => makePinnedFileKey(p.path, p.ref) === key
+    );
+  });
+
+  public pinnedTabs = computed<WorkbenchTabView[]>(() => {
+    const selected = this.workbench.selectedFilePath();
+    const curRef = this.activeRef() || 'main';
+    const baseBranch = this.workbench.baseRef() || 'main';
+
+    return this.pinnedFilesForSpace().map((item) => {
+      const ref = item.ref || baseBranch;
+      const isNonBase = ref !== baseBranch && ref !== 'main';
+      return {
+        key: makePinnedFileKey(item.path, ref),
+        path: item.path,
+        ref,
+        fileName: extractFileName(item.path),
+        refBadge: isNonBase ? extractBranchLabelFromCandidateId(ref) : null,
+        isActive: selected === item.path && curRef === ref,
+        isPinned: true,
+      };
+    });
+  });
+
+  /**
+   * All tabs rendered on the top strip: permanent pinned tabs first, followed by a single
+   * unpinned tab slot whenever the currently selected document is not pinned.
+   */
+  public openTabs = computed<WorkbenchTabView[]>(() => {
+    const pinned = this.pinnedTabs();
+    const selected = this.workbench.selectedFilePath();
+    if (!selected) {
+      return pinned;
+    }
+
+    const curRef = this.activeRef() || 'main';
+    const activeKey = makePinnedFileKey(selected, curRef);
+    if (pinned.some((t) => t.key === activeKey)) {
+      return pinned;
+    }
+
+    const baseBranch = this.workbench.baseRef() || 'main';
+    const isNonBase = curRef !== baseBranch && curRef !== 'main';
+    const transientTab: WorkbenchTabView = {
+      key: activeKey,
+      path: selected,
+      ref: curRef,
+      fileName: extractFileName(selected),
+      refBadge: isNonBase ? extractBranchLabelFromCandidateId(curRef) : null,
+      isActive: true,
+      isPinned: false,
+    };
+
+    return [...pinned, transientTab];
+  });
 
   public isCandidateRefActive = computed<boolean>(() => {
     const ref = this.activeRef();
@@ -198,8 +326,6 @@ export class WorkbenchViewerComponent {
   );
 
   constructor() {
-    // Keyed on both spaceId and chatId because WorkbenchService resets entries/selection
-    // whenever activeSpaceId OR activeChatId changes.
     effect(() => {
       const spaceId = this.workspace.activeSpaceId();
       const chatId = this.workspace.activeChatId() || '';
@@ -208,6 +334,7 @@ export class WorkbenchViewerComponent {
       if (this.lastLoadedCoordKey === coordKey) return;
       this.lastLoadedCoordKey = coordKey;
       untracked(() => {
+        this.pinnedBySpace.set(loadUiPreferences().workbench.pinnedFilesBySpace);
         void this.refreshWorkbench(
           this.urlRef() || this.initialRef() || undefined,
           this.urlFile() || this.initialFilePath() || undefined
@@ -235,32 +362,192 @@ export class WorkbenchViewerComponent {
   }
 
   private commitWorkbenchUrl(
-    params: { tab?: WorkbenchSidebarTab; ref?: string | null; file?: string | null },
+    params: {
+      tab?: WorkbenchSidebarTab;
+      ref?: string | null;
+      file?: string | null;
+      full?: '1' | null;
+      mode?: FileViewerMode | null;
+    },
     replaceUrl: boolean
   ): void {
     const nextTab = params.tab ?? this.activeTab();
     const nextRef = params.ref !== undefined ? params.ref : this.activeRef();
     const nextFile =
       params.file !== undefined ? params.file : this.workbench.selectedFilePath();
+    const nextFull = params.full !== undefined ? params.full : this.urlFull();
+    const nextMode = params.mode !== undefined ? params.mode : this.viewerMode();
 
     this.activeTab.set(nextTab, { syncUrl: false });
     this.urlRef.set(nextRef, { syncUrl: false });
     this.urlFile.set(nextFile, { syncUrl: false });
+    this.urlFull.set(nextFull, { syncUrl: false });
+    this.viewerMode.set(nextMode, { syncUrl: false });
 
     if (!canNavigateWithRouter(this.router)) return;
     if (
       (this.readQueryParam('tab') || null) === (nextTab || null) &&
       (this.readQueryParam('ref') || null) === (nextRef || null) &&
-      (this.readQueryParam('file') || null) === (nextFile || null)
+      (this.readQueryParam('file') || null) === (nextFile || null) &&
+      (this.readQueryParam('full') || null) === (nextFull || null) &&
+      (this.readQueryParam('mode') || null) === (nextMode || null)
     ) {
       return;
     }
+
+    const queryParams: Record<string, string | null> = {
+      tab: nextTab,
+      ref: nextRef || null,
+      file: nextFile || null,
+    };
+    if (nextFull || this.readQueryParam('full') !== null) {
+      queryParams['full'] = nextFull;
+    }
+    if (nextMode || this.readQueryParam('mode') !== null) {
+      queryParams['mode'] = nextMode;
+    }
+
     void this.router.navigate([], {
       relativeTo: resolveActiveLeafRoute(this.router, this.route),
-      queryParams: { tab: nextTab, ref: nextRef || null, file: nextFile || null },
+      queryParams,
       queryParamsHandling: 'merge',
       replaceUrl,
     });
+  }
+
+  private updateSpacePins(
+    updater: (current: PinnedWorkbenchFile[]) => PinnedWorkbenchFile[]
+  ): PinnedWorkbenchFile[] {
+    const spaceId = this.workspace.activeSpaceId();
+    if (!spaceId) return [];
+
+    const saved = patchUiPreferences((cur) => {
+      const existing = cur.workbench.pinnedFilesBySpace[spaceId] ?? [];
+      return {
+        ...cur,
+        workbench: {
+          ...cur.workbench,
+          pinnedFilesBySpace: {
+            ...cur.workbench.pinnedFilesBySpace,
+            [spaceId]: updater(existing),
+          },
+        },
+      };
+    });
+
+    this.pinnedBySpace.set(saved.workbench.pinnedFilesBySpace);
+    return saved.workbench.pinnedFilesBySpace[spaceId] ?? [];
+  }
+
+  public pinFile(path: string, explicitRef?: string): void {
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    const ref = (explicitRef || this.activeRef() || 'main').trim() || 'main';
+    const key = makePinnedFileKey(cleanPath, ref);
+
+    this.updateSpacePins((current) => {
+      if (current.some((p) => makePinnedFileKey(p.path, p.ref) === key)) {
+        return current;
+      }
+      return [...current, { path: cleanPath, ref }];
+    });
+  }
+
+  public unpinFile(path: string, explicitRef?: string): void {
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    const ref = (explicitRef || this.activeRef() || 'main').trim() || 'main';
+    const key = makePinnedFileKey(cleanPath, ref);
+    const before = this.pinnedFilesForSpace();
+    const removedIdx = before.findIndex((p) => makePinnedFileKey(p.path, p.ref) === key);
+
+    const remaining = this.updateSpacePins((current) =>
+      current.filter((p) => makePinnedFileKey(p.path, p.ref) !== key)
+    );
+
+    const wasActive =
+      this.workbench.selectedFilePath() === cleanPath &&
+      (this.activeRef() || 'main') === ref;
+
+    if (wasActive) {
+      if (remaining.length > 0) {
+        const nextIdx = Math.min(Math.max(0, removedIdx), remaining.length - 1);
+        const nextTab = remaining[nextIdx];
+        void this.activateTabFile(nextTab.path, nextTab.ref);
+      } else {
+        this.clearSelectedFile();
+      }
+    }
+  }
+
+  public pinTab(event: MouseEvent, tab: WorkbenchTabView): void {
+    event.stopPropagation();
+    this.pinFile(tab.path, tab.ref);
+  }
+
+  public closeTab(event: MouseEvent, tab: WorkbenchTabView): void {
+    event.stopPropagation();
+    if (tab.isPinned) {
+      this.unpinFile(tab.path, tab.ref);
+      return;
+    }
+
+    // Closing an unpinned transient tab activates the rightmost pinned tab if any exist,
+    // otherwise clears the viewer back to the empty desk.
+    const pinned = this.pinnedFilesForSpace();
+    if (pinned.length > 0) {
+      const fallback = pinned[pinned.length - 1];
+      void this.activateTabFile(fallback.path, fallback.ref);
+    } else {
+      this.clearSelectedFile();
+    }
+  }
+
+  public onTreeFilePinToggled(ev: WorkbenchTreePinToggleEvent): void {
+    const ref = this.activeRef() || 'main';
+    if (ev.pinned) {
+      this.pinFile(ev.path, ref);
+      void this.openFile(ev.path, ref);
+    } else {
+      this.unpinFile(ev.path, ref);
+    }
+  }
+
+  public activateTab(tab: WorkbenchTabView): void {
+    void this.activateTabFile(tab.path, tab.ref);
+  }
+
+  private async activateTabFile(path: string, ref: string): Promise<void> {
+    const nextTab: WorkbenchSidebarTab = ref.startsWith('proposal-')
+      ? 'history'
+      : ref.startsWith('candidate/')
+        ? 'open'
+        : 'files';
+
+    if (this.activeRef() !== ref) {
+      this.workbench.setRef(ref);
+      void this.workbench.fetchTree(ref, this.workbench.baseRef()).catch(() => []);
+      if (ref.startsWith('proposal-') || ref.startsWith('candidate/')) {
+        this.expandedBatchRef.set(ref);
+        void this.workbench
+          .materializeCandidateDiff(ref, this.workbench.baseRef())
+          .catch(() => []);
+      }
+    }
+
+    if (this.activeTab() !== nextTab) {
+      this.activeTab.set(nextTab, { syncUrl: false });
+    }
+
+    await this.openFile(path, ref);
+  }
+
+  public onFullScreenChange(full: boolean): void {
+    this.commitWorkbenchUrl({ full: full ? '1' : null }, true);
+  }
+
+  public onViewerModeChange(mode: FileViewerMode): void {
+    this.commitWorkbenchUrl({ mode }, true);
   }
 
   public selectTab(tab: WorkbenchSidebarTab): void {
@@ -331,16 +618,18 @@ export class WorkbenchViewerComponent {
       if (reqNonce !== this.refreshNonce) return;
       if (st) this.status.set(st);
 
-      const targetRef = overrideRef || this.workbench.effectiveRef();
-      if (overrideRef) {
-        this.workbench.setRef(overrideRef);
+      const firstPinned = !autoSelectPath ? this.pinnedFilesForSpace()[0] : undefined;
+      const targetRef =
+        overrideRef || firstPinned?.ref || this.workbench.effectiveRef();
+      if (overrideRef || firstPinned?.ref) {
+        this.workbench.setRef(targetRef);
         const hasExplicitTab = Boolean(this.readQueryParam('tab'));
-        if (overrideRef.startsWith('proposal-')) {
+        if (targetRef.startsWith('proposal-')) {
           if (!hasExplicitTab) this.activeTab.set('history', { syncUrl: false });
-          this.expandedBatchRef.set(overrideRef);
-        } else if (overrideRef.startsWith('candidate/')) {
+          this.expandedBatchRef.set(targetRef);
+        } else if (targetRef.startsWith('candidate/')) {
           if (!hasExplicitTab) this.activeTab.set('open', { syncUrl: false });
-          this.expandedBatchRef.set(overrideRef);
+          this.expandedBatchRef.set(targetRef);
         }
       }
 
@@ -361,15 +650,21 @@ export class WorkbenchViewerComponent {
       const pathToOpen =
         autoSelectPath ||
         this.workbench.selectedFilePath() ||
+        firstPinned?.path ||
         entries.find((e) => !e.isDir && e.path.endsWith('.md'))?.path ||
         entries.find((e) => !e.isDir)?.path ||
         null;
 
       if (
         pathToOpen &&
-        (Boolean(autoSelectPath) || entries.some((e) => !e.isDir && e.path === pathToOpen))
+        (Boolean(autoSelectPath) ||
+          Boolean(firstPinned) ||
+          entries.some((e) => !e.isDir && e.path === pathToOpen))
       ) {
-        await this.openFile(pathToOpen, targetRef, { replaceUrl: true });
+        await this.openFile(pathToOpen, targetRef, {
+          replaceUrl: true,
+          preserveViewerMode: true,
+        });
       }
     } catch {
       if (reqNonce === this.refreshNonce) {
@@ -385,15 +680,26 @@ export class WorkbenchViewerComponent {
   public async openFile(
     path: string,
     explicitRef?: string,
-    options?: { syncUrl?: boolean; replaceUrl?: boolean }
+    options?: { syncUrl?: boolean; replaceUrl?: boolean; preserveViewerMode?: boolean }
   ): Promise<void> {
     const reqNonce = ++this.openFileNonce;
     const ref = explicitRef || this.activeRef();
     const baseBranch = this.workbench.baseRef() || 'main';
+    const isSameFile = this.workbench.selectedFilePath() === path;
     this.baselineContent.set(null);
 
+    if (explicitRef && this.workbench.effectiveRef() !== explicitRef) {
+      this.workbench.setRef(explicitRef);
+    }
+
+    const nextMode =
+      options?.preserveViewerMode || isSameFile ? this.viewerMode() : null;
+
     if (options?.syncUrl !== false) {
-      this.commitWorkbenchUrl({ ref, file: path }, Boolean(options?.replaceUrl));
+      this.commitWorkbenchUrl(
+        { ref, file: path, mode: nextMode },
+        Boolean(options?.replaceUrl)
+      );
     }
 
     try {
@@ -424,6 +730,6 @@ export class WorkbenchViewerComponent {
     this.openFileNonce++;
     this.workbench.selectedFilePath.set(null);
     this.baselineContent.set(null);
-    this.commitWorkbenchUrl({ file: null }, true);
+    this.commitWorkbenchUrl({ file: null, full: null, mode: null }, true);
   }
 }

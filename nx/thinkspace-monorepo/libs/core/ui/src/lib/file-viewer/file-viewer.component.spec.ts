@@ -8,6 +8,10 @@ import {
   extractMarkdownFrontmatter,
   formatLeftEllipsisPath,
 } from './file-viewer.component';
+import {
+  UI_PREFERENCES_STORAGE_KEY,
+  loadUiPreferences,
+} from '../preferences/ui-preferences';
 
 describe('FileViewerComponent', () => {
   let component: FileViewerComponent;
@@ -15,6 +19,7 @@ describe('FileViewerComponent', () => {
   let componentRef: ComponentRef<FileViewerComponent>;
 
   beforeEach(async () => {
+    globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
     globalThis.localStorage?.removeItem(FILE_VIEWER_FONT_SCALE_KEY);
     globalThis.localStorage?.removeItem(FILE_VIEWER_PANEL_ZOOM_KEY);
 
@@ -58,7 +63,7 @@ describe('FileViewerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('truncates long paths from the left keeping filename visible, copies full path on click, and hides full-screen controls when docked', async () => {
+  it('keeps path on the left, places Full/Exit on the right, and suppresses Close (×) when closable is false', async () => {
     expect(
       formatLeftEllipsisPath(
         'src/internal/session/turn/deeply/nested/turn_executor.go',
@@ -67,9 +72,21 @@ describe('FileViewerComponent', () => {
     ).toBe('…/nested/turn_executor.go');
 
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.textContent).toContain('…/nested/turn_executor.go');
-    expect(host.querySelector('button[aria-label="Increase font size"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Zoom in panel"]')).toBeNull();
+    const header = host.querySelector('header') as HTMLElement;
+    const headerButtons = Array.from(header.querySelectorAll('button'));
+
+    expect(headerButtons[0].getAttribute('aria-label')).toContain('Copy path ');
+    expect(
+      headerButtons[headerButtons.length - 2].getAttribute('aria-label')
+    ).toBe('Full screen');
+    expect(
+      headerButtons[headerButtons.length - 1].getAttribute('aria-label')
+    ).toBe('Close file viewer');
+
+    componentRef.setInput('closable', false);
+    fixture.detectChanges();
+    expect(host.querySelector('button[aria-label="Close file viewer"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Full screen"]')).toBeTruthy();
 
     const writeSpy = vi.spyOn(navigator.clipboard, 'writeText');
     const copyPathBtn = host.querySelector(
@@ -88,7 +105,7 @@ describe('FileViewerComponent', () => {
     expect(component.newLines()[3].text).toBe('\treturn ":8080"');
   });
 
-  it('keeps Markdown in raw code view when docked, unlocks rendered Preview + A± + Panel Width Zoom in Full Screen, and steps down on Escape', () => {
+  it('renders Markdown Preview in both docked and Full Screen modes, hides Close (×) in Full Screen, persists Markdown defaultMode & zoom preferences, and steps down on Escape even when hydrated fullScreen=true', () => {
     const mdDoc = [
       '---',
       'title: "Hurrian Hymn No. 6"',
@@ -111,19 +128,24 @@ describe('FileViewerComponent', () => {
 
     const host = fixture.nativeElement as HTMLElement;
     expect(component.isFullScreen()).toBe(false);
-    expect(component.viewMode()).toBe('new');
-    expect(host.querySelector('ui-markdown')).toBeNull();
-
-    const fullBtn = host.querySelector(
-      'button[aria-label="Full screen"]'
-    ) as HTMLButtonElement;
-    fullBtn.click();
-    fixture.detectChanges();
-
-    expect(component.isFullScreen()).toBe(true);
     expect(component.viewMode()).toBe('preview');
     expect(host.querySelector('ui-markdown')).toBeTruthy();
     expect(host.textContent).toContain('Hurrian Hymn No. 6');
+
+    component.setMode('new');
+    fixture.detectChanges();
+    expect(loadUiPreferences().fileViewer.defaultModes.markdown).toBe('new');
+
+    component.setMode('split');
+    expect(loadUiPreferences().fileViewer.defaultModes.markdown).toBe('new');
+
+    component.setMode('preview');
+    componentRef.setInput('fullScreen', true);
+    fixture.detectChanges();
+
+    expect(component.isFullScreen()).toBe(true);
+    expect(host.querySelector('button[aria-label="Close file viewer"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Exit full screen"]')).toBeTruthy();
 
     const initialWidthRem = component.previewPanelMaxWidthRem();
     const incFontBtn = host.querySelector(
@@ -133,6 +155,7 @@ describe('FileViewerComponent', () => {
     fixture.detectChanges();
 
     expect(component.fontScale()).toBe(110);
+    expect(loadUiPreferences().fileViewer.fontScale).toBe(110);
     expect(component.previewPanelMaxWidthRem()).toBe(initialWidthRem);
 
     const zoomInBtn = host.querySelector(
@@ -142,15 +165,19 @@ describe('FileViewerComponent', () => {
     fixture.detectChanges();
 
     expect(component.panelZoom()).toBe(115);
+    expect(loadUiPreferences().fileViewer.panelZoom).toBe(115);
     expect(component.previewPanelMaxWidthRem()).toBeGreaterThan(initialWidthRem);
 
+    const fullScreenSpy = vi.spyOn(component.fullScreenChange, 'emit');
     const closeSpy = vi.spyOn(component.closed, 'emit');
+
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     fixture.detectChanges();
 
     expect(component.isFullScreen()).toBe(false);
-    expect(component.viewMode()).toBe('new');
+    expect(fullScreenSpy).toHaveBeenCalledWith(false);
     expect(closeSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('button[aria-label="Close file viewer"]')).toBeTruthy();
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(closeSpy).toHaveBeenCalledTimes(1);

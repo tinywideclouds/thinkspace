@@ -9,7 +9,13 @@
 
   <!-- Single-Row Top Toolbar -->
   <header class="h-11 px-3 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-2 shrink-0 flex-nowrap">
+    <!-- Left: File Path + Status + Line Stats -->
     <div class="flex items-center gap-2 min-w-0 flex-nowrap">
+      <span
+        [class]="'text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ' + statusBadgeClass()">
+        {{ status() }}
+      </span>
+      
       <div class="relative group/path min-w-0">
         <button
           type="button"
@@ -44,11 +50,6 @@
         </div>
       </div>
 
-      <span
-        [class]="'text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ' + statusBadgeClass()">
-        {{ status() }}
-      </span>
-
       @if (additions() > 0 || deletions() > 0) {
         <span class="text-[11px] font-mono hidden sm:inline-flex items-center gap-1 shrink-0">
           <span class="text-emerald-400">+{{ additions() }}</span>
@@ -57,9 +58,10 @@
       }
     </div>
 
+    <!-- Right: Mode Selector + (Full Screen A± / Zoom) + Copy + Full/Exit + (Docked-Only Close × when closable) -->
     <div class="flex items-center gap-1.5 shrink-0 flex-nowrap">
       <div class="inline-flex rounded-md bg-gray-950 p-0.5 border border-gray-800 shrink-0">
-        @if (isFullScreen() && isMarkdown()) {
+        @if (isMarkdown()) {
           <button
             type="button"
             (click)="setMode('preview')"
@@ -75,7 +77,7 @@
           [class]="viewMode() === 'new'
             ? 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap bg-blue-600 text-white'
             : 'px-2 py-0.5 text-[11px] font-bold rounded cursor-pointer transition-colors whitespace-nowrap text-gray-400 hover:text-gray-200'">
-          {{ isFullScreen() && isMarkdown() ? 'Source' : 'File' }}
+          {{ isMarkdown() ? 'Source' : 'File' }}
         </button>
         <button
           type="button"
@@ -155,17 +157,6 @@
 
       <button
         type="button"
-        (click)="toggleFullScreen()"
-        [attr.aria-label]="isFullScreen() ? 'Exit full screen' : 'Full screen'"
-        [title]="isFullScreen() ? 'Exit full screen (Esc)' : 'Full screen (enables Markdown Preview, A±, and Zoom)'"
-        [class]="isFullScreen()
-          ? 'px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
-          : 'px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'">
-        {{ isFullScreen() ? '⤡ Exit' : '⤢ Full' }}
-      </button>
-
-      <button
-        type="button"
         (click)="copyToClipboard()"
         [disabled]="!content()"
         class="px-2 py-0.5 text-[11px] font-bold rounded border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors whitespace-nowrap shrink-0">
@@ -174,18 +165,32 @@
 
       <button
         type="button"
-        (click)="closed.emit()"
-        aria-label="Close file viewer"
-        class="w-6 h-6 flex items-center justify-center rounded-md text-gray-400 hover:text-white hover:bg-gray-800 text-base leading-none cursor-pointer transition-colors shrink-0">
-        ×
+        (click)="toggleFullScreen()"
+        [attr.aria-label]="isFullScreen() ? 'Exit full screen' : 'Full screen'"
+        [title]="isFullScreen() ? 'Exit full screen (Esc)' : 'Expand to full screen (enables A± and width zoom)'"
+        [class]="isFullScreen()
+          ? 'px-2.5 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
+          : 'px-2 py-0.5 text-[11px] font-bold rounded border cursor-pointer transition-colors whitespace-nowrap shrink-0 border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'">
+        {{ isFullScreen() ? '⤡ Exit' : '⤢ Full' }}
       </button>
+
+      @if (!isFullScreen() && closable()) {
+        <button
+          type="button"
+          (click)="closed.emit()"
+          aria-label="Close file viewer"
+          title="Close file viewer"
+          class="w-6 h-6 flex items-center justify-center rounded-md text-gray-400 hover:text-white hover:bg-gray-800 text-base leading-none cursor-pointer transition-colors shrink-0">
+          ×
+        </button>
+      }
     </div>
   </header>
 
   <!-- Body -->
   <div
     #scrollContainer
-    [class]="isFullScreen() && viewMode() === 'preview' && isMarkdown()
+    [class]="viewMode() === 'preview' && isMarkdown()
       ? 'flex-1 overflow-auto relative bg-gray-100 text-gray-900'
       : 'flex-1 overflow-auto relative bg-gray-950'">
     @if (isLoading() && !content() && !baselineContent()) {
@@ -196,7 +201,7 @@
       <div class="w-full h-full flex items-center justify-center text-xs font-mono text-red-400 p-8">
         {{ error() }}
       </div>
-    } @else if (isFullScreen() && viewMode() === 'preview' && isMarkdown()) {
+    } @else if (viewMode() === 'preview' && isMarkdown()) {
       @if (isDeletedFile()) {
         <div class="p-8 text-center text-xs font-mono text-gray-500">
           This Markdown document was deleted in this revision. Switch to <strong>Old ↔ New</strong> to inspect its prior contents.
@@ -204,10 +209,15 @@
       } @else {
         @let md = parsedMarkdown();
         <div
-          class="mx-auto w-full px-6 py-8 sm:px-10 transition-[max-width] duration-150"
-          [style.max-width.rem]="previewPanelMaxWidthRem()"
+          [class]="isFullScreen()
+            ? 'mx-auto w-full px-6 py-8 sm:px-10 transition-[max-width] duration-150'
+            : 'mx-auto w-full px-4 py-5 sm:px-6 transition-[max-width] duration-150'"
+          [style.max-width.rem]="isFullScreen() ? previewPanelMaxWidthRem() : null"
           style="font-size: calc(0.9375rem * var(--file-viewer-font-scale, 1))">
-          <article class="bg-white border border-gray-200 rounded-xl shadow-xs p-6 sm:p-10">
+          <article
+            [class]="isFullScreen()
+              ? 'bg-white border border-gray-200 rounded-xl shadow-xs p-6 sm:p-10'
+              : 'bg-white border border-gray-200 rounded-xl shadow-xs p-5 sm:p-7'">
             @if (md.title || md.overview || md.tags.length > 0) {
               <header class="mb-6 pb-5 border-b border-gray-200 flex flex-col gap-2">
                 @if (md.title) {

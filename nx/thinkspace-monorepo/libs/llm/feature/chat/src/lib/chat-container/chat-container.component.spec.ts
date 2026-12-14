@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { UI_PREFERENCES_STORAGE_KEY } from '@org/core-ui';
 import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
@@ -102,6 +103,7 @@ describe('ChatContainerComponent', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
     globalThis.localStorage?.removeItem(RIGHT_PANEL_STORAGE_KEY);
     isFocusModeSig.set(false);
     viewModeSig.set('linear');

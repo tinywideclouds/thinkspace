@@ -11,7 +11,15 @@ import { WorkbenchEntry } from '@org/llm-domain-workbench';
 import { WorkbenchTreeRow, buildWorkbenchTreeRows } from './workbench-tree.models';
 
 type StringSet = Set<string>;
+type ReadonlyStringSet = ReadonlySet<string>;
 type ChangeMap = ReadonlyMap<string, FileChangeRecord>;
+
+const EMPTY_STRING_SET: ReadonlyStringSet = new Set<string>();
+
+export interface WorkbenchTreePinToggleEvent {
+  path: string;
+  pinned: boolean;
+}
 
 @Component({
   selector: 'llm-workbench-tree',
@@ -23,10 +31,12 @@ type ChangeMap = ReadonlyMap<string, FileChangeRecord>;
 export class WorkbenchTreeComponent {
   public entries = input<WorkbenchEntry[]>([]);
   public selectedPath = input<string | null>(null);
+  public pinnedPaths = input<ReadonlyStringSet>(EMPTY_STRING_SET);
   public changesByPath = input<ChangeMap>(new Map());
   public isLoading = input<boolean>(false);
 
   public fileSelected = output<string>();
+  public filePinToggled = output<WorkbenchTreePinToggleEvent>();
 
   public filterQuery = signal<string>('');
   public showChangedOnly = signal<boolean>(false);
@@ -38,6 +48,7 @@ export class WorkbenchTreeComponent {
     buildWorkbenchTreeRows({
       entries: this.entries(),
       collapsedDirs: this.collapsedDirs(),
+      pinnedPaths: this.pinnedPaths(),
       filterQuery: this.filterQuery(),
       changesByPath: this.changesByPath(),
       changedOnly: this.showChangedOnly(),
@@ -70,5 +81,15 @@ export class WorkbenchTreeComponent {
       return;
     }
     this.fileSelected.emit(row.path);
+  }
+
+  public onFileIconPinClick(event: MouseEvent, row: WorkbenchTreeRow): void {
+    event.stopPropagation();
+    if (row.isDir) return;
+    const nextPinned = !row.pinned;
+    this.filePinToggled.emit({
+      path: row.path,
+      pinned: nextPinned,
+    });
   }
 }

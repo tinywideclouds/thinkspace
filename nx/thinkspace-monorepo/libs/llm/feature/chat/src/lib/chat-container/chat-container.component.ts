@@ -9,6 +9,11 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import {
+  LEGACY_RIGHT_PANEL_STORAGE_KEY,
+  loadUiPreferences,
+  patchUiPreferences,
+} from '@org/core-ui';
 import { ContextStage } from '@org/llm-domain-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
@@ -24,17 +29,7 @@ import { ChatSidePanelComponent } from '../chat-side-panel/chat-side-panel.compo
 import { ChatModalsComponent } from '../chat-modals/chat-modals.component';
 import { ChatDagObservatoryComponent } from '../chat-dag-observatory/chat-dag-observatory.component';
 
-export const RIGHT_PANEL_STORAGE_KEY = 'llm.shell.rightPanelOpen';
-
-function loadInitialRightPanelOpen(): boolean {
-  try {
-    const raw = globalThis.localStorage?.getItem(RIGHT_PANEL_STORAGE_KEY);
-    if (raw === 'false') return false;
-    return true;
-  } catch {
-    return true;
-  }
-}
+export const RIGHT_PANEL_STORAGE_KEY = LEGACY_RIGHT_PANEL_STORAGE_KEY;
 
 @Component({
   selector: 'feature-chat',
@@ -65,7 +60,7 @@ export class ChatContainerComponent {
   public workspaceState = inject(ThinkspaceStateService);
   public timelineFacade = inject(TimelineFacade);
 
-  public isRightPanelOpen = signal<boolean>(loadInitialRightPanelOpen());
+  public isRightPanelOpen = signal<boolean>(loadUiPreferences().shell.rightPanelOpen);
   private fallbackFocusMode = signal<boolean>(false);
 
   public isFocusMode = computed<boolean>(
@@ -97,11 +92,13 @@ export class ChatContainerComponent {
   public toggleRightPanel(): void {
     const next = !this.isRightPanelOpen();
     this.isRightPanelOpen.set(next);
-    try {
-      globalThis.localStorage?.setItem(RIGHT_PANEL_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage errors in restricted environments
-    }
+    patchUiPreferences((cur) => ({
+      ...cur,
+      shell: {
+        ...cur.shell,
+        rightPanelOpen: next,
+      },
+    }));
   }
 
   public toggleFocusMode(): void {

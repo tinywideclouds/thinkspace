@@ -2,7 +2,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
+import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import {
+  FileViewerComponent,
+  UI_PREFERENCES_STORAGE_KEY,
+  loadUiPreferences,
+} from '@org/core-ui';
 import { WorkbenchEntry, WorkbenchFilePreview } from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
@@ -29,12 +35,13 @@ describe('WorkbenchViewerComponent', () => {
   const selectedPathSig = signal<string | null>(null);
   const fileContentSig = signal<string>('');
   const filePreviewSig = signal<WorkbenchFilePreview | null>(null);
+  const effectiveRefSig = signal<string>('main');
 
   const mockWorkbench = {
     activeBranch: signal('main'),
     branches: signal(['main']),
     baseRef: signal('main'),
-    effectiveRef: signal('main'),
+    effectiveRef: effectiveRefSig,
     entries: entriesSig,
     selectedFilePath: selectedPathSig,
     fileContent: fileContentSig,
@@ -42,7 +49,7 @@ describe('WorkbenchViewerComponent', () => {
     isLoadingFile: signal(false),
     fileError: signal<string | null>(null),
     materializedDiffs: signal(new Map()),
-    setRef: vi.fn(),
+    setRef: vi.fn((ref: string) => effectiveRefSig.set(ref)),
     isCandidateDiffLoading: vi.fn(() => false),
     getCachedCandidateDiff: vi.fn(() => null),
     materializeCandidateDiff: vi.fn().mockResolvedValue([]),
@@ -59,13 +66,13 @@ describe('WorkbenchViewerComponent', () => {
       entriesSig.set(sampleEntries);
       return sampleEntries;
     }),
-    selectFile: vi.fn().mockImplementation(async (path: string) => {
+    selectFile: vi.fn().mockImplementation(async (path: string, ref = 'main') => {
       selectedPathSig.set(path);
       const body = path.endsWith('.md') ? `# ${path}` : 'package main';
       fileContentSig.set(body);
       filePreviewSig.set({
         path,
-        ref: 'main',
+        ref,
         content: body,
         sizeBytes: body.length,
         truncated: false,
@@ -77,10 +84,12 @@ describe('WorkbenchViewerComponent', () => {
   };
 
   beforeEach(async () => {
+    globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
     entriesSig.set([]);
     selectedPathSig.set(null);
     fileContentSig.set('');
     filePreviewSig.set(null);
+    effectiveRefSig.set('main');
     mockWorkbench.inspectFile.mockReset().mockResolvedValue(null);
     vi.clearAllMocks();
 
@@ -105,7 +114,7 @@ describe('WorkbenchViewerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('loads workbench status & tree on init without requiring any Chat stores, auto-opens first Markdown file, and switches files on tree click', async () => {
+  it('shows active unpinned file in a single transient tab with a left Pin button, replacing it on tree browse without tab explosion', async () => {
     expect(mockWorkbench.fetchStatus).toHaveBeenCalled();
     expect(mockWorkbench.fetchTree).toHaveBeenCalled();
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith(
@@ -116,13 +125,90 @@ describe('WorkbenchViewerComponent', () => {
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('ui-file-viewer')).toBeTruthy();
+    expect(
+      host.querySelector('ui-file-viewer button[aria-label="Close file viewer"]')
+    ).toBeNull();
 
+    // Unpinned active file occupies 1 transient tab with a [📌] button on its left
+    expect(component.pinnedTabs()).toHaveLength(0);
+    expect(component.openTabs()).toHaveLength(1);
+    expect(component.openTabs()[0].isPinned).toBe(false);
+    expect(
+      host.querySelector('[role="tablist"][aria-label="Open workbench files"] button[aria-label="Pin docs/hurrian-hymn-6.md"]')
+    ).toBeTruthy();
+
+    // Browsing another unpinned file replaces the single transient tab rather than accumulating tabs
     await component.openFile('src/server.go');
     fixture.detectChanges();
-    expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/server.go', 'main', 'main');
+    expect(component.openTabs()).toHaveLength(1);
+    expect(component.openTabs()[0].path).toBe('src/server.go');
+    expect(component.openTabs()[0].isPinned).toBe(false);
   });
 
-  it('hydrates target file/ref/tab from URL query params on reload instead of falling back to first Markdown file, and updates URL on file/tab interactions', async () => {
+  it('pins from the tab left Pin button (hiding Pin once pinned), pins from the tree icon, and unpins/closes via tab [×]', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+    const tabStripSelector = '[role="tablist"][aria-label="Open workbench files"]';
+
+    // 1. Click left [📌] button on the unpinned tab -> becomes pinned and hides its Pin button
+    const tabPinBtn = host.querySelector(
+      `${tabStripSelector} button[aria-label="Pin docs/hurrian-hymn-6.md"]`
+    ) as HTMLButtonElement;
+    expect(tabPinBtn).toBeTruthy();
+    tabPinBtn.click();
+    fixture.detectChanges();
+
+    expect(component.pinnedTabs()).toHaveLength(1);
+    expect(component.openTabs()).toHaveLength(1);
+    expect(component.openTabs()[0].isPinned).toBe(true);
+    expect(
+      host.querySelector(`${tabStripSelector} button[aria-label="Pin docs/hurrian-hymn-6.md"]`)
+    ).toBeNull();
+
+    // 2. Browsing an unpinned file appends a transient tab alongside the pinned tab
+    await component.openFile('docs/enheduanna/goddess-of-fearsome-power.md');
+    fixture.detectChanges();
+    expect(component.openTabs()).toHaveLength(2);
+    expect(component.openTabs()[0].isPinned).toBe(true);
+    expect(component.openTabs()[1].isPinned).toBe(false);
+
+    // Closing the unpinned transient tab returns focus to the pinned tab
+    const closeTransientBtn = host.querySelector(
+      `${tabStripSelector} button[aria-label="Close docs/enheduanna/goddess-of-fearsome-power.md"]`
+    ) as HTMLButtonElement;
+    closeTransientBtn.click();
+    await flushAsync();
+    fixture.detectChanges();
+    expect(component.openTabs()).toHaveLength(1);
+    expect(selectedPathSig()).toBe('docs/hurrian-hymn-6.md');
+
+    // 3. Clicking doc icon on src/server.go in sidebar tree both pins AND selects src/server.go
+    const treePinServerBtn = host.querySelector(
+      'llm-workbench-tree button[aria-label="Pin src/server.go"]'
+    ) as HTMLButtonElement;
+    treePinServerBtn.click();
+    await flushAsync();
+    fixture.detectChanges();
+
+    expect(component.pinnedTabs()).toHaveLength(2);
+    expect(selectedPathSig()).toBe('src/server.go');
+    expect(loadUiPreferences().workbench.pinnedFilesBySpace['epic-nodes']).toEqual([
+      { path: 'docs/hurrian-hymn-6.md', ref: 'main' },
+      { path: 'src/server.go', ref: 'main' },
+    ]);
+
+    // 4. Unpinning active pinned tab via [×] switches focus back to remaining pinned tab
+    const unpinServerTabBtn = host.querySelector(
+      `${tabStripSelector} button[aria-label="Unpin src/server.go"]`
+    ) as HTMLButtonElement;
+    unpinServerTabBtn.click();
+    await flushAsync();
+    fixture.detectChanges();
+
+    expect(component.pinnedTabs()).toHaveLength(1);
+    expect(selectedPathSig()).toBe('docs/hurrian-hymn-6.md');
+  });
+
+  it('hydrates target file/ref/tab/full/mode from URL query params on reload and syncs full-screen & mode toggles via replaceUrl', async () => {
     TestBed.resetTestingModule();
     selectedPathSig.set(null);
     vi.clearAllMocks();
@@ -132,6 +218,8 @@ describe('WorkbenchViewerComponent', () => {
         tab: 'files',
         ref: 'main',
         file: 'docs/enheduanna/goddess-of-fearsome-power.md',
+        full: '1',
+        mode: 'split',
       })
     );
     const navigateSpy = vi.fn().mockResolvedValue(true);
@@ -166,7 +254,6 @@ describe('WorkbenchViewerComponent', () => {
     await flushAsync();
     routedFixture.detectChanges();
 
-    // Opens Enheduanna directly rather than auto-selecting docs/hurrian-hymn-6.md
     expect(mockWorkbench.selectFile).toHaveBeenCalledTimes(1);
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith(
       'docs/enheduanna/goddess-of-fearsome-power.md',
@@ -174,28 +261,59 @@ describe('WorkbenchViewerComponent', () => {
       'main'
     );
 
-    // User clicking another file pushes a history step (replaceUrl: false)
+    expect(routedComp.isFullScreen()).toBe(true);
+    expect(routedComp.viewerMode()).toBe('split');
+    const fileViewer = routedFixture.debugElement.query(By.directive(FileViewerComponent))
+      .componentInstance as FileViewerComponent;
+    expect(fileViewer.isFullScreen()).toBe(true);
+    expect(fileViewer.viewMode()).toBe('split');
+
+    fileViewer.toggleFullScreen();
+    routedFixture.detectChanges();
+    expect(routedComp.isFullScreen()).toBe(false);
+    expect(navigateSpy).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: expect.objectContaining({
+          tab: 'files',
+          ref: 'main',
+          file: 'docs/enheduanna/goddess-of-fearsome-power.md',
+          full: null,
+          mode: 'split',
+        }),
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      })
+    );
+
     await routedComp.openFile('src/server.go');
     expect(navigateSpy).toHaveBeenLastCalledWith(
       [],
       expect.objectContaining({
-        queryParams: { tab: 'files', ref: 'main', file: 'src/server.go' },
+        queryParams: expect.objectContaining({
+          tab: 'files',
+          ref: 'main',
+          file: 'src/server.go',
+          mode: null,
+        }),
         queryParamsHandling: 'merge',
         replaceUrl: false,
       })
     );
 
-    // Toggling sidebar tab uses replaceUrl: true
     routedComp.selectTab('history');
     expect(navigateSpy).toHaveBeenLastCalledWith(
       [],
       expect.objectContaining({
-        queryParams: { tab: 'history', ref: 'main', file: 'src/server.go' },
+        queryParams: expect.objectContaining({
+          tab: 'history',
+          ref: 'main',
+          file: 'src/server.go',
+        }),
         replaceUrl: true,
       })
     );
 
-    // Browser Back emitting prior queryParamMap restores Enheduanna without re-navigating
     navigateSpy.mockClear();
     querySubject.next(
       convertToParamMap({

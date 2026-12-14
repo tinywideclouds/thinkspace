@@ -28,8 +28,9 @@ describe('WorkbenchTreeComponent', () => {
     fixture.detectChanges();
   });
 
-  it('builds hierarchical folders excluding .git/chats while keeping project dotfiles, collapses folders, filters, and emits fileSelected', () => {
+  it('builds hierarchical folders excluding .git/chats, emits filePinToggled on doc icon click, collapses folders, filters, and emits fileSelected', () => {
     const fileSpy = vi.spyOn(component.fileSelected, 'emit');
+    const pinSpy = vi.spyOn(component.filePinToggled, 'emit');
     const host = fixture.nativeElement as HTMLElement;
 
     expect(host.textContent).toContain('hurrian-hymn-6.md');
@@ -37,6 +38,30 @@ describe('WorkbenchTreeComponent', () => {
     expect(host.textContent).toContain('.gitignore');
     expect(host.textContent).not.toContain('meta.json');
     expect(host.textContent).not.toContain('HEAD');
+
+    // Clicking doc icon emits pin=true
+    const pinBtn = host.querySelector(
+      'button[aria-label="Pin docs/hurrians/hurrian-hymn-6.md"]'
+    ) as HTMLButtonElement;
+    expect(pinBtn).toBeTruthy();
+    pinBtn.click();
+    expect(pinSpy).toHaveBeenCalledWith({
+      path: 'docs/hurrians/hurrian-hymn-6.md',
+      pinned: true,
+    });
+
+    // When marked pinned, clicking doc icon emits pin=false
+    componentRef.setInput('pinnedPaths', new Set(['docs/hurrians/hurrian-hymn-6.md']));
+    fixture.detectChanges();
+    const unpinBtn = host.querySelector(
+      'button[aria-label="Unpin docs/hurrians/hurrian-hymn-6.md"]'
+    ) as HTMLButtonElement;
+    expect(unpinBtn).toBeTruthy();
+    unpinBtn.click();
+    expect(pinSpy).toHaveBeenCalledWith({
+      path: 'docs/hurrians/hurrian-hymn-6.md',
+      pinned: false,
+    });
 
     const hymnBtn = Array.from(host.querySelectorAll('button[role="treeitem"]')).find((b) =>
       b.textContent?.includes('hurrian-hymn-6.md')

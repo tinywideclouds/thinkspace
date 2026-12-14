@@ -7,6 +7,7 @@ export interface WorkbenchTreeRow {
   isDir: boolean;
   depth: number;
   expanded: boolean;
+  pinned?: boolean;
   sizeBytes?: number;
   changeStatus?: string;
   additions?: number;
@@ -44,12 +45,14 @@ export function isIgnoredWorkbenchPath(rawPath: string): boolean {
 export function buildWorkbenchTreeRows(params: {
   entries: ReadonlyArray<WorkbenchEntry>;
   collapsedDirs: ReadonlySet<string>;
+  pinnedPaths?: ReadonlySet<string>;
   filterQuery?: string;
   changesByPath?: ReadonlyMap<string, FileChangeRecord>;
   changedOnly?: boolean;
 }): WorkbenchTreeRow[] {
   const query = (params.filterQuery || '').trim().toLowerCase();
   const changesByPath = params.changesByPath;
+  const pinnedPaths = params.pinnedPaths;
   const changedOnly = Boolean(params.changedOnly && changesByPath && changesByPath.size > 0);
 
   const root: MutableTreeNode = {
@@ -131,6 +134,7 @@ export function buildWorkbenchTreeRows(params: {
         ? forceExpandAll || !params.collapsedDirs.has(child.path)
         : false;
       const change = !child.isDir ? changesByPath?.get(child.path) : undefined;
+      const isPinned = !child.isDir && Boolean(pinnedPaths?.has(child.path));
 
       rows.push({
         path: child.path,
@@ -138,6 +142,7 @@ export function buildWorkbenchTreeRows(params: {
         isDir: child.isDir,
         depth,
         expanded,
+        pinned: isPinned,
         sizeBytes: child.sizeBytes,
         ...(change
           ? {

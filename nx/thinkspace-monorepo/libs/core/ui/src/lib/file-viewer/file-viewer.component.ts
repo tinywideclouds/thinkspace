@@ -21,6 +21,17 @@ import {
   reconstructOldLines,
 } from '@org/core-file-utils';
 import { MarkdownComponent } from '../markdown/markdown.component';
+import {
+  FileViewerDefaultTextMode,
+  LEGACY_FILE_VIEWER_FONT_SCALE_KEY,
+  LEGACY_FILE_VIEWER_PANEL_ZOOM_KEY,
+  MAX_FILE_VIEWER_FONT_SCALE,
+  MAX_FILE_VIEWER_PANEL_ZOOM,
+  MIN_FILE_VIEWER_FONT_SCALE,
+  MIN_FILE_VIEWER_PANEL_ZOOM,
+  loadUiPreferences,
+  patchUiPreferences,
+} from '../preferences/ui-preferences';
 
 export type FileViewerMode = 'preview' | 'new' | 'split';
 
@@ -37,31 +48,14 @@ export interface ParsedMarkdownFrontmatter {
   body: string;
 }
 
-export const FILE_VIEWER_FONT_SCALE_KEY = 'ui.fileViewer.fontScale';
-export const FILE_VIEWER_PANEL_ZOOM_KEY = 'ui.fileViewer.panelZoom';
+export const FILE_VIEWER_FONT_SCALE_KEY = LEGACY_FILE_VIEWER_FONT_SCALE_KEY;
+export const FILE_VIEWER_PANEL_ZOOM_KEY = LEGACY_FILE_VIEWER_PANEL_ZOOM_KEY;
 
-const MIN_FONT_SCALE = 75;
-const MAX_FONT_SCALE = 150;
 const FONT_SCALE_STEP = 10;
-
-const MIN_PANEL_ZOOM = 80;
-const MAX_PANEL_ZOOM = 160;
 const PANEL_ZOOM_STEP = 15;
 const BASE_PREVIEW_WIDTH_REM = 50;
 
 type HtmlScrollRef = ElementRef<HTMLElement>;
-
-function loadStoredNumber(key: string, min: number, max: number, fallback: number): number {
-  try {
-    const raw = Number(globalThis.localStorage?.getItem(key));
-    if (Number.isFinite(raw) && raw >= min && raw <= max) {
-      return Math.round(raw);
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return fallback;
-}
 
 function splitCodeLines(raw: string): string[] {
   if (!raw) return [];
@@ -193,6 +187,7 @@ export function extractMarkdownFrontmatter(raw: string): ParsedMarkdownFrontmatt
 })
 export class FileViewerComponent {
   private destroyRef = inject(DestroyRef);
+  private initialPrefs = loadUiPreferences();
 
   public path = input.required<string>();
   public oldPath = input<string | undefined>(undefined);
@@ -206,29 +201,37 @@ export class FileViewerComponent {
   public blocks = input<ChangeBlock[]>([]);
   public isLoading = input<boolean>(false);
   public error = input<string | null>(null);
+
+  /** Controlled or initial full-screen state (survives reload when bound to URL query param). */
+  public fullScreen = input<boolean | undefined>(undefined);
+  /** Backwards-compatible alias for one-shot initial full-screen hydration. */
   public initialFullScreen = input<boolean>(false);
+  /** Optional externally requested mode (e.g. from `?mode=split` URL query param). */
+  public preferredMode = input<FileViewerMode | null>(null);
+  /** Controls whether the docked `[×]` button is rendered (false when managed by Workbench tab strip). */
+  public closable = input<boolean>(true);
 
   public closed = output<void>();
+  public fullScreenChange = output<boolean>();
+  public viewModeChange = output<FileViewerMode>();
 
   public viewMode = signal<FileViewerMode>('new');
   public isFullScreen = signal<boolean>(false);
-  public fontScale = signal<number>(
-    loadStoredNumber(FILE_VIEWER_FONT_SCALE_KEY, MIN_FONT_SCALE, MAX_FONT_SCALE, 100)
-  );
-  public panelZoom = signal<number>(
-    loadStoredNumber(FILE_VIEWER_PANEL_ZOOM_KEY, MIN_PANEL_ZOOM, MAX_PANEL_ZOOM, 100)
+  public fontScale = signal<number>(this.initialPrefs.fileViewer.fontScale);
+  public panelZoom = signal<number>(this.initialPrefs.fileViewer.panelZoom);
+  public markdownDefaultMode = signal<FileViewerDefaultTextMode>(
+    this.initialPrefs.fileViewer.defaultModes.markdown
   );
   public copied = signal<boolean>(false);
   public copiedPath = signal<boolean>(false);
 
-  public readonly minFontScale = MIN_FONT_SCALE;
-  public readonly maxFontScale = MAX_FONT_SCALE;
-  public readonly minPanelZoom = MIN_PANEL_ZOOM;
-  public readonly maxPanelZoom = MAX_PANEL_ZOOM;
+  public readonly minFontScale = MIN_FILE_VIEWER_FONT_SCALE;
+  public readonly maxFontScale = MAX_FILE_VIEWER_FONT_SCALE;
+  public readonly minPanelZoom = MIN_FILE_VIEWER_PANEL_ZOOM;
+  public readonly maxPanelZoom = MAX_FILE_VIEWER_PANEL_ZOOM;
 
   public scrollContainer = viewChild<HtmlScrollRef>('scrollContainer');
 
-  private userPinnedMode = false;
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   private copyPathResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -269,30 +272,27 @@ export class FileViewerComponent {
     });
 
     effect(() => {
-      if (this.initialFullScreen()) {
-        untracked(() => {
+      const controlled = this.fullScreen();
+      const legacyInitial = this.initialFullScreen();
+      untracked(() => {
+        if (controlled !== undefined) {
+          this.isFullScreen.set(controlled);
+        } else if (legacyInitial) {
           this.isFullScreen.set(true);
-          if (this.isMarkdown() && !this.isDeletedFile() && !this.userPinnedMode) {
-            this.viewMode.set('preview');
-          }
-        });
-      }
+        }
+      });
     });
 
     effect(() => {
       this.path();
       this.refLabel();
+      const explicitMode = this.preferredMode();
       const markdown = this.isMarkdown();
       const deleted = this.isDeletedFile();
-      const fullScreen = this.isFullScreen();
 
       untracked(() => {
-        const current = this.viewMode();
-        if ((!markdown || !fullScreen) && current === 'preview') {
-          this.viewMode.set('new');
-        } else if (!this.userPinnedMode) {
-          this.viewMode.set(fullScreen && markdown && !deleted ? 'preview' : 'new');
-        }
+        const nextMode = this.resolveEffectiveMode(explicitMode, markdown, deleted);
+        this.viewMode.set(nextMode);
 
         const el = this.scrollContainer()?.nativeElement;
         if (el) {
@@ -303,27 +303,64 @@ export class FileViewerComponent {
     });
   }
 
+  private resolveEffectiveMode(
+    explicitMode: FileViewerMode | null,
+    isMd: boolean,
+    isDeleted: boolean
+  ): FileViewerMode {
+    if (explicitMode === 'split') {
+      return 'split';
+    }
+    if (explicitMode === 'new') {
+      return 'new';
+    }
+    if (explicitMode === 'preview') {
+      return isMd && !isDeleted ? 'preview' : 'new';
+    }
+    if (isMd && !isDeleted) {
+      return this.markdownDefaultMode();
+    }
+    return loadUiPreferences().fileViewer.defaultModes.code;
+  }
+
   public setMode(mode: FileViewerMode): void {
-    this.userPinnedMode = true;
-    this.viewMode.set(mode);
+    const validMode: FileViewerMode =
+      mode === 'preview' && (!this.isMarkdown() || this.isDeletedFile()) ? 'new' : mode;
+
+    this.viewMode.set(validMode);
+    this.viewModeChange.emit(validMode);
+
+    if (this.isMarkdown() && (validMode === 'preview' || validMode === 'new')) {
+      this.markdownDefaultMode.set(validMode);
+      patchUiPreferences((cur) => ({
+        ...cur,
+        fileViewer: {
+          ...cur.fileViewer,
+          defaultModes: {
+            ...cur.fileViewer.defaultModes,
+            markdown: validMode,
+          },
+        },
+      }));
+    }
   }
 
   public toggleFullScreen(): void {
     const next = !this.isFullScreen();
     this.isFullScreen.set(next);
-    if (next && this.isMarkdown() && !this.isDeletedFile() && !this.userPinnedMode) {
-      this.viewMode.set('preview');
-    } else if (!next && this.viewMode() === 'preview') {
-      this.viewMode.set('new');
-    }
+    this.fullScreenChange.emit(next);
   }
 
   public increaseFontScale(): void {
-    this.persistFontScale(Math.min(MAX_FONT_SCALE, this.fontScale() + FONT_SCALE_STEP));
+    this.persistFontScale(
+      Math.min(MAX_FILE_VIEWER_FONT_SCALE, this.fontScale() + FONT_SCALE_STEP)
+    );
   }
 
   public decreaseFontScale(): void {
-    this.persistFontScale(Math.max(MIN_FONT_SCALE, this.fontScale() - FONT_SCALE_STEP));
+    this.persistFontScale(
+      Math.max(MIN_FILE_VIEWER_FONT_SCALE, this.fontScale() - FONT_SCALE_STEP)
+    );
   }
 
   public resetFontScale(): void {
@@ -331,11 +368,15 @@ export class FileViewerComponent {
   }
 
   public increasePanelZoom(): void {
-    this.persistPanelZoom(Math.min(MAX_PANEL_ZOOM, this.panelZoom() + PANEL_ZOOM_STEP));
+    this.persistPanelZoom(
+      Math.min(MAX_FILE_VIEWER_PANEL_ZOOM, this.panelZoom() + PANEL_ZOOM_STEP)
+    );
   }
 
   public decreasePanelZoom(): void {
-    this.persistPanelZoom(Math.max(MIN_PANEL_ZOOM, this.panelZoom() - PANEL_ZOOM_STEP));
+    this.persistPanelZoom(
+      Math.max(MIN_FILE_VIEWER_PANEL_ZOOM, this.panelZoom() - PANEL_ZOOM_STEP)
+    );
   }
 
   public resetPanelZoom(): void {
@@ -343,21 +384,25 @@ export class FileViewerComponent {
   }
 
   private persistFontScale(value: number): void {
-    this.fontScale.set(value);
-    try {
-      globalThis.localStorage?.setItem(FILE_VIEWER_FONT_SCALE_KEY, String(value));
-    } catch {
-      // Ignore storage write errors
-    }
+    const saved = patchUiPreferences((cur) => ({
+      ...cur,
+      fileViewer: {
+        ...cur.fileViewer,
+        fontScale: value,
+      },
+    }));
+    this.fontScale.set(saved.fileViewer.fontScale);
   }
 
   private persistPanelZoom(value: number): void {
-    this.panelZoom.set(value);
-    try {
-      globalThis.localStorage?.setItem(FILE_VIEWER_PANEL_ZOOM_KEY, String(value));
-    } catch {
-      // Ignore storage write errors
-    }
+    const saved = patchUiPreferences((cur) => ({
+      ...cur,
+      fileViewer: {
+        ...cur.fileViewer,
+        panelZoom: value,
+      },
+    }));
+    this.panelZoom.set(saved.fileViewer.panelZoom);
   }
 
   public newRanges = computed<LineHighlightRange[]>(() => {
@@ -483,12 +528,14 @@ export class FileViewerComponent {
       return;
     }
 
-    if (this.isFullScreen() && !this.initialFullScreen()) {
+    if (this.isFullScreen()) {
       event?.stopImmediatePropagation?.();
       event?.preventDefault?.();
       this.toggleFullScreen();
       return;
     }
-    this.closed.emit();
+    if (this.closable()) {
+      this.closed.emit();
+    }
   }
 }
