@@ -88,6 +88,7 @@ export function buildEpicWaveLayout(
 
   const editable = Boolean(options.editable);
   const focusedWaveIndex = options.focusedWaveIndex ?? null;
+  const isOrchestratorActive = Boolean(options.isOrchestratorActive);
 
   const schedule = scheduleKahnWaves(
     packages.map((pkg) => ({
@@ -229,26 +230,67 @@ export function buildEpicWaveLayout(
     );
   }
 
+  // Inter-wave transition: when all packages in Phase N finished and no package in Phase N+1
+  // has flipped to 'running' yet, check whether the orchestrator is still active (wave_reviewer / squash).
   if (!editable && activeWaveIndex === null) {
-    const anyCompleted = lanes.some((l) => l.status === 'done');
+    let lastCompletedIdx = -1;
+    for (let i = 0; i < lanes.length; i++) {
+      if (lanes[i].status === 'done') {
+        lastCompletedIdx = i;
+      }
+    }
     const firstPending = lanes.findIndex((l) => l.status === 'not_started');
-    if (anyCompleted && firstPending >= 0) {
+
+    if (isOrchestratorActive && lastCompletedIdx >= 0) {
+      lanes[lastCompletedIdx] = {
+        ...lanes[lastCompletedIdx],
+        status: 'reviewing',
+        badge:
+          firstPending >= 0 ? 'Reviewing Wave' : 'Finalizing Epic',
+        accent: 'sky',
+      };
+      activeWaveIndex = lastCompletedIdx;
+    } else if (isOrchestratorActive && firstPending >= 0) {
+      lanes[firstPending] = {
+        ...lanes[firstPending],
+        status: 'reviewing',
+        badge: 'Starting...',
+        accent: 'sky',
+      };
+      activeWaveIndex = firstPending;
+    } else if (lastCompletedIdx >= 0 && firstPending >= 0) {
       activeWaveIndex = firstPending;
     }
   }
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const nodeStatusById = new Map(nodes.map((n) => [n.id, n.data.status]));
   const edges: DagEdge[] = [];
 
   for (const node of nodes) {
+    const targetStatus = node.data.status;
     for (const rawDep of node.data.dependsOn ?? []) {
       const parent = nodeById.get(rawDep.trim());
       if (parent) {
+        const parentDone = nodeStatusById.get(parent.id) === 'completed';
+        let stroke: string | undefined;
+        let strokeWidth: number | undefined;
+        if (!editable) {
+          if (targetStatus === 'running') {
+            stroke = '#38bdf8';
+            strokeWidth = 2.5;
+          } else if (parentDone && targetStatus === 'completed') {
+            stroke = '#34d399';
+            strokeWidth = 2.25;
+          }
+        }
         edges.push({
           id: `${parent.id}->${node.id}`,
           sourceId: parent.id,
           targetId: node.id,
           pathData: buildConnectorPath(parent, node, 'LR'),
+          ...(stroke ? { stroke } : {}),
+          ...(strokeWidth !== undefined ? { strokeWidth } : {}),
         });
       }
     }

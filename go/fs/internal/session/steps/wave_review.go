@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"uuid"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -225,6 +227,18 @@ func formatBriefWaveReceipt(waveIndex int, completedIDs []string, rework []flows
 	return fmt.Sprintf("Phase %d receipt: %s.", waveIndex, detail)
 }
 
+func emitManagerFlowStatus(emitter telemetry.Emitter, message string) {
+	if emitter == nil || strings.TrimSpace(message) == "" {
+		return
+	}
+	emitter.Emit("manager", telemetry.Event{
+		ID:        uuid.NewV7(),
+		Type:      "flow_status",
+		Timestamp: time.Now(),
+		Message:   message,
+	})
+}
+
 func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	if directive.WaveReview == nil {
 		return flows.StepOutcome{}, fmt.Errorf("review_wave directive is missing WaveReviewSpec")
@@ -283,6 +297,10 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			}
 		}
 	} else {
+		emitManagerFlowStatus(
+			execCtx.Emitter,
+			fmt.Sprintf("Phase %d: assembling & verifying %d wave candidates...", spec.WaveIndex, len(waveCands)),
+		)
 		selections := make([]flows.CandidateFileSelection, 0, len(waveCands))
 		for _, c := range waveCands {
 			selections = append(selections, flows.CandidateFileSelection{
@@ -376,6 +394,11 @@ func (s *WaveReviewStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 		ConfigScope:    string(prov.Scope),
 		ConfigRawYAML:  prov.RawYAML,
 	})
+
+	emitManagerFlowStatus(
+		execCtx.Emitter,
+		fmt.Sprintf("Phase %d: reviewing wave architecture & contracts...", spec.WaveIndex),
+	)
 
 	mux := turn.NewStreamMultiplexer(s.sink, false)
 	sig, err := s.turnExecutor.Execute(

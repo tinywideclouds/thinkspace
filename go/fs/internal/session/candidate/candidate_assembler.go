@@ -17,6 +17,204 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+// CandidateFileConflict describes a file path modified incompatibly by two or more candidates.
+type CandidateFileConflict struct {
+	Path         string   `json:"path"`
+	CandidateIDs []string `json:"candidate_ids"`
+}
+
+func (c CandidateFileConflict) String() string {
+	return fmt.Sprintf("%s (touched by %s)", c.Path, strings.Join(c.CandidateIDs, ", "))
+}
+
+// CandidateCollisionError is returned when attempting a mechanical merge across candidates with conflicting file edits.
+type CandidateCollisionError struct {
+	Conflicts []CandidateFileConflict
+}
+
+func (e *CandidateCollisionError) Error() string {
+	if e == nil || len(e.Conflicts) == 0 {
+		return "candidate file conflict"
+	}
+	parts := make([]string, 0, len(e.Conflicts))
+	for _, c := range e.Conflicts {
+		parts = append(parts, c.String())
+	}
+	return fmt.Sprintf("cannot mechanically merge overlapping candidate changes: %s", strings.Join(parts, "; "))
+}
+
+func extractCandidateTouchedPaths(cand flows.Candidate, rec *flows.AgentRecord) []string {
+	seen := make(map[string]bool)
+	var paths []string
+	add := func(raw string) {
+		clean, err := workbench.SanitizeRelativePath(strings.TrimSpace(raw))
+		if err != nil || clean == "" || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		paths = append(paths, clean)
+	}
+
+	for p := range cand.Files {
+		add(p)
+	}
+	if rec != nil {
+		for _, f := range rec.Files {
+			add(f.Path)
+			if f.OldPath != "" {
+				add(f.OldPath)
+			}
+		}
+	}
+	if len(paths) == 0 && strings.TrimSpace(cand.Diff) != "" {
+		for _, f := range workbench.SummarizeUnifiedDiff(cand.Diff) {
+			add(f.Path)
+			if f.OldPath != "" {
+				add(f.OldPath)
+			}
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// DetectCandidateFileConflicts inspects selectedIDs (or all candidates if selectedIDs is empty)
+// and returns any file paths touched by 2+ candidates whose in-memory file contents are not byte-identical.
+// It also returns hasKnownFiles=false if any inspected candidate has 0 known file paths.
+func DetectCandidateFileConflicts(
+	candidates []flows.Candidate,
+	records []flows.AgentRecord,
+	selectedIDs []string,
+) (conflicts []CandidateFileConflict, inspectedCount int, allHaveKnownFiles bool) {
+	recByCand := make(map[string]*flows.AgentRecord, len(records))
+	recByAgent := make(map[string]*flows.AgentRecord, len(records))
+	for i := range records {
+		r := &records[i]
+		if norm := NormalizeID(r.CandidateID); norm != "" {
+			recByCand[norm] = r
+		}
+		if r.AgentID != "" {
+			recByAgent[r.AgentID] = r
+		}
+	}
+
+	filterSet := make(map[string]bool, len(selectedIDs))
+	for _, id := range selectedIDs {
+		if norm := NormalizeID(id); norm != "" {
+			filterSet[norm] = true
+		}
+	}
+
+	type touchEntry struct {
+		candID     string
+		hasContent bool
+		content    string
+	}
+	touchesByPath := make(map[string][]touchEntry)
+	allHaveKnownFiles = true
+
+	for _, c := range candidates {
+		normID := NormalizeID(c.ID)
+		if normID == "" {
+			continue
+		}
+		if len(filterSet) > 0 && !filterSet[normID] {
+			continue
+		}
+		inspectedCount++
+
+		rec := recByCand[normID]
+		if rec == nil && c.AgentID != "" {
+			rec = recByAgent[c.AgentID]
+		}
+		paths := extractCandidateTouchedPaths(c, rec)
+		if len(paths) == 0 {
+			allHaveKnownFiles = false
+			continue
+		}
+
+		normFiles := make(map[string]string, len(c.Files))
+		for rawP, body := range c.Files {
+			if cleanP, err := workbench.SanitizeRelativePath(rawP); err == nil && cleanP != "" {
+				normFiles[cleanP] = body
+			}
+		}
+
+		for _, p := range paths {
+			body, hasBody := normFiles[p]
+			touchesByPath[p] = append(touchesByPath[p], touchEntry{
+				candID:     normID,
+				hasContent: hasBody,
+				content:    body,
+			})
+		}
+	}
+
+	var conflictPaths []string
+	for p, entries := range touchesByPath {
+		if len(entries) <= 1 {
+			continue
+		}
+		identical := entries[0].hasContent
+		for i := 1; i < len(entries); i++ {
+			if !entries[i].hasContent || entries[i].content != entries[0].content {
+				identical = false
+				break
+			}
+		}
+		if !identical {
+			conflictPaths = append(conflictPaths, p)
+		}
+	}
+	slices.Sort(conflictPaths)
+
+	for _, p := range conflictPaths {
+		entries := touchesByPath[p]
+		ids := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if !slices.Contains(ids, e.candID) {
+				ids = append(ids, e.candID)
+			}
+		}
+		conflicts = append(conflicts, CandidateFileConflict{
+			Path:         p,
+			CandidateIDs: ids,
+		})
+	}
+
+	return conflicts, inspectedCount, allHaveKnownFiles
+}
+
+// CanMechanicallyMergeCandidates reports whether the candidate pool contains 2+ mergeable
+// candidates (preferring passed candidates when >=2 passed, otherwise all candidates)
+// whose touched file sets have zero conflicts.
+func CanMechanicallyMergeCandidates(candidates []flows.Candidate, records []flows.AgentRecord) bool {
+	if len(candidates) < 2 {
+		return false
+	}
+	var passedIDs []string
+	var allIDs []string
+	for _, c := range candidates {
+		norm := NormalizeID(c.ID)
+		if norm == "" {
+			continue
+		}
+		allIDs = append(allIDs, norm)
+		if c.Passed {
+			passedIDs = append(passedIDs, norm)
+		}
+	}
+	targetIDs := allIDs
+	if len(passedIDs) >= 2 {
+		targetIDs = passedIDs
+	}
+	if len(targetIDs) < 2 {
+		return false
+	}
+	conflicts, count, allKnown := DetectCandidateFileConflicts(candidates, records, targetIDs)
+	return count >= 2 && allKnown && len(conflicts) == 0
+}
+
 type adoptFilesJSONEnvelope struct {
 	Thought    string                         `json:"thought"`
 	AdoptFiles []flows.CandidateFileSelection `json:"adopt_files"`

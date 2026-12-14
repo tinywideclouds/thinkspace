@@ -85,6 +85,8 @@ export interface EpicFileOverlapNotice {
 export interface EpicWaveLayoutOptions {
   editable?: boolean;
   focusedWaveIndex?: number | null;
+  /** True when the Epic orchestrator is actively executing (e.g. wave_reviewer, squash, or spawning next phase) */
+  isOrchestratorActive?: boolean;
 }
 
 export interface EpicWaveLayoutResult {

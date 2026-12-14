@@ -1,3 +1,31 @@
 :host {
   display: block;
 }
+
+@keyframes llm-frontier-breathe {
+  0%,
+  100% {
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 0 0 2px rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.72);
+  }
+  50% {
+    box-shadow:
+      0 4px 12px rgba(14, 165, 233, 0.12),
+      0 0 0 4px rgba(56, 189, 248, 0.30);
+    border-color: rgba(14, 165, 233, 0.95);
+  }
+}
+
+.llm-frontier-breathe {
+  animation: llm-frontier-breathe 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .llm-frontier-breathe {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28);
+    border-color: rgba(14, 165, 233, 0.9);
+  }
+}

@@ -16,7 +16,7 @@ describe('DagEdgesComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('renders SVG paths for each edge and supports mixed solid and per-edge dashed styling', () => {
+  it('renders SVG paths for each edge and supports mixed solid, per-edge stroke, and dashed styling', () => {
     componentRef.setInput('edges', [
       {
         id: 'n1->n2',
@@ -31,19 +31,30 @@ describe('DagEdgesComponent', () => {
         pathData: 'M 100 80 C 100 120, 200 120, 200 160',
         dashed: true,
       },
+      {
+        id: 'n3->n4',
+        sourceId: 'n3',
+        targetId: 'n4',
+        pathData: 'M 200 160 L 200 240',
+        stroke: '#38bdf8',
+        strokeWidth: 2.5,
+      },
     ]);
     fixture.detectChanges();
 
     const paths = Array.from(
       fixture.nativeElement.querySelectorAll('path'),
     ) as SVGPathElement[];
-    expect(paths).toHaveLength(2);
+    expect(paths).toHaveLength(3);
     expect(paths[0].getAttribute('d')).toBe('M 0 0 C 0 40, 100 40, 100 80');
     expect(paths[0].getAttribute('stroke')).toBe('#cbd5e1');
     expect(paths[0].getAttribute('stroke-dasharray')).toBeNull();
 
     expect(paths[1].getAttribute('stroke')).toBe('#94a3b8');
     expect(paths[1].getAttribute('stroke-dasharray')).toBe('6 4');
+
+    expect(paths[2].getAttribute('stroke')).toBe('#38bdf8');
+    expect(paths[2].getAttribute('stroke-width')).toBe('2.5');
   });
 
   it('applies global dashed, dashedEdgeStroke, and edgeStrokeWidth when configured', () => {

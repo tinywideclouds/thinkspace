@@ -3,6 +3,8 @@
   [style.--llm-font-scale]="timeline.fontScale() / 100"
   [style.--ui-font-scale]="timeline.fontScale() / 100">
 
+  <router-outlet class="hidden"></router-outlet>
+
   @if (!isFocusMode()) {
     <llm-thinkspace-header
       [activeSpaceLabel]="activeSpaceLabel()"
@@ -70,9 +72,9 @@
       <feature-workbench
         [initialFilePath]="deepLinkedFilePath()"
         [initialRef]="deepLinkedRef()"
-        [proposalMetadata]="workbenchProposalMetadata()"
+        [proposalMetadata]="proposalMetadata()"
         [reviewableCandidateIds]="reviewableCandidateIds()"
-        (reviewDecisionRequested)="onWorkbenchReviewDecision($event)"
+        (reviewDecisionRequested)="submitReviewDecision($event)"
         (backToChatRequested)="switchSurface('chat')">
       </feature-workbench>
     }

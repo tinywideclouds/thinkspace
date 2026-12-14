@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -105,12 +106,16 @@ func (cm *ConnectionManager) ReviewContext(ctxData gate.TurnContext) gate.Contex
 }
 
 func (cm *ConnectionManager) ChooseNextStep() (flows.FlowStrategy, bool) {
-	strategy, autoAccept, _ := cm.ChooseNextStepWithOptions(false)
+	strategy, autoAccept, _ := cm.ChooseNextStepWithCapabilities(false, false)
 	return strategy, autoAccept
 }
 
 func (cm *ConnectionManager) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
-	data, err := facade.MarshalRequestStrategy(canChallenge)
+	return cm.ChooseNextStepWithCapabilities(canChallenge, false)
+}
+
+func (cm *ConnectionManager) ChooseNextStepWithCapabilities(canChallenge bool, canMerge bool) (flows.FlowStrategy, bool, string) {
+	data, err := facade.MarshalRequestStrategy(canChallenge, canMerge)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request strategy", "error", err)
 		return flows.StrategySkip, false, ""
@@ -174,9 +179,27 @@ func (cm *ConnectionManager) PushStrategy(strategy flows.FlowStrategy, autoAccep
 	}
 }
 
-func (cm *ConnectionManager) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
+func (cm *ConnectionManager) PushReviewDecision(selectedBranch string, accepted bool, reason string, selectedBranches ...string) {
+	branches := make([]string, 0, len(selectedBranches))
+	for _, b := range selectedBranches {
+		if trimmed := strings.TrimSpace(b); trimmed != "" {
+			branches = append(branches, trimmed)
+		}
+	}
+	if len(branches) == 0 && strings.TrimSpace(selectedBranch) != "" {
+		branches = []string{strings.TrimSpace(selectedBranch)}
+	}
+	if strings.TrimSpace(selectedBranch) == "" && len(branches) > 0 {
+		selectedBranch = branches[0]
+	}
+
 	select {
-	case cm.reviewChan <- gate.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
+	case cm.reviewChan <- gate.CandidateReviewSelection{
+		SelectedBranch:   selectedBranch,
+		SelectedBranches: branches,
+		Accepted:         accepted,
+		Reason:           reason,
+	}:
 	case <-cm.ctx.Done():
 	default:
 		cm.logger.WarnContext(cm.ctx, "dropped unsolicited review decision")

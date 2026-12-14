@@ -87,6 +87,25 @@ describe('AsideTrackBlockComponent', () => {
     expect(switchSpy).toHaveBeenCalledWith('aside-0195');
   });
 
+  it('keeps parallelMainTurns visible in the DOM even when the aside lane is expanded', async () => {
+    componentRef.setInput(
+      'track',
+      makeTrack({
+        expanded: true,
+        isMainRunningHere: true,
+        parallelMainTurns: [
+          makeTurn('m-new', 'Newly submitted main prompt while aside was expanded'),
+        ],
+      })
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.textContent).toContain('Newly submitted main prompt while aside was expanded');
+    expect(host.textContent).toContain('Main · Thinking…');
+  });
+
   it('renders lazy-load indicator when expanded with empty turns and isLoadingSubGraph is true', async () => {
     componentRef.setInput(
       'track',

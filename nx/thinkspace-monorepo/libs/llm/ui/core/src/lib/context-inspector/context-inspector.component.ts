@@ -2,12 +2,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   computed,
+  effect,
   inject,
   input,
   linkedSignal,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import {
   AttentionFocus,
@@ -65,6 +68,7 @@ export interface SubAgentTaskPreview {
 })
 export class ContextInspectorComponent {
   private destroyRef = inject(DestroyRef);
+  private approveButton = viewChild<ElementRef<HTMLButtonElement>>('approveButton');
 
   public context = input<PreviewContext | null>(null);
   public inspection = input<ContextRecipeInspectionView | null>(null);
@@ -96,8 +100,25 @@ export class ContextInspectorComponent {
   });
 
   private copyTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFocusedContextRef: PreviewContext | null = null;
 
   constructor() {
+    effect(() => {
+      const ctx = this.context();
+      const recipe = this.inspection();
+      const btn = this.approveButton()?.nativeElement;
+
+      if (!ctx || recipe) {
+        this.lastFocusedContextRef = null;
+        return;
+      }
+
+      if (btn && this.lastFocusedContextRef !== ctx) {
+        this.lastFocusedContextRef = ctx;
+        queueMicrotask(() => btn.focus());
+      }
+    });
+
     this.destroyRef.onDestroy(() => {
       if (this.copyTimer !== null) {
         clearTimeout(this.copyTimer);

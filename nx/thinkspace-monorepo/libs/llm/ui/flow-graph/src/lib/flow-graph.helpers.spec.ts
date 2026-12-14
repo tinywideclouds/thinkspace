@@ -11,18 +11,21 @@ import {
   buildCandidateNodeBadges,
   buildFlowBranchSummaries,
   buildPlannedDagInputs,
+  classifyFlowNodeSemanticKind,
   createDefaultStagePlanConfig,
   extractPlannedBranches,
   isFlowGateSystemItem,
+  resolveFlowExecutionFrontier,
   resolveFlowNodesWithMainResolutions,
   resolveNodeParentIdsInFlow,
+  styleFlowDagEdges,
 } from './flow-graph.helpers';
 
 describe('flow-graph.helpers', () => {
   const ts = () => ({ toString: () => '2026-12-08T12:00:00Z' }) as unknown as Temporal.Instant;
 
-  describe('isFlowGateSystemItem', () => {
-    it('classifies review, strategy, and join system items via durable gate_kind metadata or legacy content', () => {
+  describe('isFlowGateSystemItem & classifyFlowNodeSemanticKind', () => {
+    it('classifies review, strategy, join, worker, synthesis, audit, and outcome nodes accurately', () => {
       const reviewByMeta: ChatItem = {
         id: 'g-1',
         type: 'system',
@@ -46,6 +49,30 @@ describe('flow-graph.helpers', () => {
         tombstoned: false,
         content: 'Generated 2 candidate branches.',
       };
+      const workerPrompt: ChatItem = {
+        id: 'w-1',
+        type: 'prompt',
+        timestamp: ts(),
+        tombstoned: false,
+        metadata: { agent_id: 'agent-1' },
+        content: 'Write handler',
+      };
+      const synthModel: ChatItem = {
+        id: 's-1',
+        type: 'model',
+        timestamp: ts(),
+        tombstoned: false,
+        metadata: { agent_id: 'synthesis' },
+        content: '{"thought":"merge"}',
+      };
+      const auditModel: ChatItem = {
+        id: 'a-1',
+        type: 'model',
+        timestamp: ts(),
+        tombstoned: false,
+        metadata: { agent_id: 'challenger' },
+        content: '{"thought":"probe"}',
+      };
       const plainModel: ChatItem = {
         id: 'm-1',
         type: 'model',
@@ -58,6 +85,105 @@ describe('flow-graph.helpers', () => {
       expect(isFlowGateSystemItem(strategyByMeta)).toBe('strategy');
       expect(isFlowGateSystemItem(joinSys)).toBe('join');
       expect(isFlowGateSystemItem(plainModel)).toBeNull();
+
+      expect(classifyFlowNodeSemanticKind(reviewByMeta)).toBe('gate');
+      expect(classifyFlowNodeSemanticKind(joinSys)).toBe('fan_in');
+      expect(classifyFlowNodeSemanticKind(workerPrompt)).toBe('worker');
+      expect(classifyFlowNodeSemanticKind(synthModel)).toBe('synthesis');
+      expect(classifyFlowNodeSemanticKind(auditModel)).toBe('audit');
+      expect(classifyFlowNodeSemanticKind(plainModel)).toBe('root');
+    });
+  });
+
+  describe('resolveFlowExecutionFrontier & styleFlowDagEdges', () => {
+    it('highlights running worker branches and activates planned synthesis/audit nodes from stageHeadline', () => {
+      const nodes: LayoutNode[] = [
+        {
+          id: 'w1-task',
+          x: 0,
+          y: 120,
+          isPlanned: false,
+          data: {
+            id: 'w1-task',
+            type: 'prompt',
+            timestamp: ts(),
+            tombstoned: false,
+            metadata: { agent_id: 'agent-1' },
+            content: 'Task 1',
+          },
+        },
+        {
+          id: 'planned-branch-agent-2',
+          x: 330,
+          y: 120,
+          isPlanned: true,
+          planned: {
+            id: 'planned-branch-agent-2',
+            kind: 'branch',
+            title: 'Branch: agent-2',
+            subtitle: 'Task 2',
+            agentId: 'agent-2',
+          },
+        },
+        {
+          id: 'planned-synthesis',
+          x: 165,
+          y: 320,
+          isPlanned: true,
+          planned: {
+            id: 'planned-synthesis',
+            kind: 'synthesis',
+            title: 'Candidate Synthesis',
+            subtitle: 'Merge',
+          },
+        },
+      ];
+
+      const workerFrontier = resolveFlowExecutionFrontier({
+        nodes,
+        liveStage: {
+          isRunning: true,
+          stageHeadline: 'Agents executing...',
+          agents: new Map([
+            [
+              'agent-1',
+              { agentId: 'agent-1', agentIndex: 1, status: 'running_tests', attempt: 2, passed: false },
+            ],
+            [
+              'agent-2',
+              { agentId: 'agent-2', agentIndex: 2, status: 'generating_patch', attempt: 1, passed: false },
+            ],
+          ]),
+        },
+      });
+
+      expect(workerFrontier.activeNodeIds.has('w1-task')).toBe(true);
+      expect(workerFrontier.activeNodeIds.has('planned-branch-agent-2')).toBe(true);
+      expect(workerFrontier.nodeLiveCaptions.get('w1-task')).toBe('Attempt 2 · running tests');
+
+      const styled = styleFlowDagEdges(
+        [{ id: 'root->w1-task', sourceId: 'root', targetId: 'w1-task', pathData: 'M 0 0 L 0 120' }],
+        nodes,
+        workerFrontier.activeNodeIds
+      );
+      expect(styled[0].stroke).toBe('#38bdf8');
+
+      // Once workers finish and synthesis headline arrives, planned-synthesis lights up
+      const synthFrontier = resolveFlowExecutionFrontier({
+        nodes,
+        liveStage: {
+          isRunning: true,
+          stageHeadline: 'Synthesizing & verifying candidates...',
+          agents: new Map([
+            ['agent-1', { agentId: 'agent-1', agentIndex: 1, status: 'completed', attempt: 1, passed: true }],
+            ['agent-2', { agentId: 'agent-2', agentIndex: 2, status: 'completed', attempt: 1, passed: true }],
+          ]),
+        },
+      });
+      expect(synthFrontier.activeNodeIds.has('planned-synthesis')).toBe(true);
+      expect(synthFrontier.nodeLiveCaptions.get('planned-synthesis')).toBe(
+        'Synthesizing & verifying candidates...'
+      );
     });
   });
 
@@ -202,7 +328,7 @@ describe('flow-graph.helpers', () => {
   });
 
   describe('buildFlowBranchSummaries', () => {
-    it('derives branch statuses (merged, failed, planned) and includes dynamic synthesis branches', () => {
+    it('derives branch statuses (merged, failed, planned, running with liveDetail) and includes dynamic synthesis branches', () => {
       const flowItem: FlowExecutionChatItem = {
         id: 'f-1',
         type: 'flow_execution',
@@ -338,7 +464,7 @@ describe('flow-graph.helpers', () => {
   });
 
   describe('buildPlannedDagInputs', () => {
-    it('suppresses downstream planned synthesis/merge nodes once a live review gate is already present', () => {
+    it('omits planned-fan-in for single-agent runs and suppresses downstream planned stages once a live review gate is present', () => {
       const rootNode: ChatItem = {
         id: 'mgr-1',
         type: 'model',
@@ -346,6 +472,41 @@ describe('flow-graph.helpers', () => {
         tombstoned: false,
         content: 'Plan',
       };
+      const singleBranchCfg: FlowStagePlanConfig = {
+        fanInPreset: 'ask_at_gate',
+        autoAccept: false,
+        challengePreset: 'off',
+        challengeRetention: '',
+        retainedFilePaths: [],
+        branchInstructions: { 'agent-1': 'Do A' },
+      };
+
+      const singleInputs = buildPlannedDagInputs({
+        liveNodes: [rootNode],
+        rootAnchorNode: rootNode,
+        flowItem: {
+          id: 'f-single',
+          type: 'flow_execution',
+          timestamp: ts(),
+          tombstoned: false,
+          content: 'Running',
+          flowId: 'flow-single',
+          taskId: 'chat-1',
+          task: 'Single worker task',
+          status: 'RUNNING',
+          error: '',
+          agents: [],
+        },
+        workerPreview: null,
+        config: singleBranchCfg,
+        supportsChallenge: false,
+      });
+      expect(singleInputs.map((n) => n.id)).toEqual([
+        'mgr-1',
+        'planned-branch-agent-1',
+        'planned-merge',
+      ]);
+
       const reviewGate: ChatItem = {
         id: 'gate-rev-1',
         type: 'system',

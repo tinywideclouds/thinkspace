@@ -40,9 +40,7 @@ import {
   SubmitPromptOptions,
 } from '@org/llm-domain-chat';
 import { mapAvailableSpaces } from '@org/llm-facade-thinkspace';
-import {
-  mapProjectionCoordinateFromProto,
-} from './mappers/shared.mappers';
+import { mapProjectionCoordinateFromProto } from './mappers/shared.mappers';
 import {
   mapGraphEvent,
   mapSyncHistory,
@@ -51,6 +49,7 @@ import {
 import {
   mapAsideRejoined,
   mapAsideStarted,
+  mapChatRuntimeState,
   mapPreviewContext,
   mapRequestModelFallback,
   mapRequestPhaseGate,
@@ -221,12 +220,21 @@ export class ChatWsFacade {
           ...mapAsideRejoined(protocolBufferEvent.payload.value),
         };
 
-      case 'requestStrategy':
+      case 'chatRuntimeState':
+        return {
+          type: 'chat_runtime_state',
+          ...mapChatRuntimeState(protocolBufferEvent.payload.value),
+        };
+
+      case 'requestStrategy': {
+        const val = protocolBufferEvent.payload.value;
         return {
           type: 'request_strategy',
-          active: protocolBufferEvent.payload.value.active,
-          canChallenge: Boolean(protocolBufferEvent.payload.value.canChallenge),
+          active: val.active,
+          canChallenge: Boolean(val.canChallenge),
+          ...(val.canMerge ? { canMerge: true } : {}),
         };
+      }
 
       case 'requestReview':
         return {
@@ -408,8 +416,13 @@ export class ChatWsFacade {
     return buildSelectStrategyEvent(strategy, autoAccept, challengeRetention);
   }
 
-  static createReviewDecision(branch: string, accepted: boolean, reason = ''): WSEvent {
-    return buildReviewDecisionEvent(branch, accepted, reason);
+  static createReviewDecision(
+    branch: string,
+    accepted: boolean,
+    reason = '',
+    selectedBranches: string[] = []
+  ): WSEvent {
+    return buildReviewDecisionEvent(branch, accepted, reason, selectedBranches);
   }
 
   static createLoadSubGraph(spaceId: string, chatId: string, graphId: string): WSEvent {

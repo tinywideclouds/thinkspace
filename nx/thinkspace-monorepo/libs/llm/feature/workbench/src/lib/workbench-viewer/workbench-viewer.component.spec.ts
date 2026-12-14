@@ -1,5 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { WorkbenchEntry, WorkbenchFilePreview } from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
@@ -15,6 +17,11 @@ describe('WorkbenchViewerComponent', () => {
   const sampleEntries: WorkbenchEntry[] = [
     { path: 'docs', name: 'docs', isDir: true },
     { path: 'docs/hurrian-hymn-6.md', name: 'hurrian-hymn-6.md', isDir: false },
+    {
+      path: 'docs/enheduanna/goddess-of-fearsome-power.md',
+      name: 'goddess-of-fearsome-power.md',
+      isDir: false,
+    },
     { path: 'src/server.go', name: 'server.go', isDir: false },
   ];
 
@@ -54,7 +61,7 @@ describe('WorkbenchViewerComponent', () => {
     }),
     selectFile: vi.fn().mockImplementation(async (path: string) => {
       selectedPathSig.set(path);
-      const body = path.endsWith('.md') ? '# Hurrian Hymn No. 6' : 'package main';
+      const body = path.endsWith('.md') ? `# ${path}` : 'package main';
       fileContentSig.set(body);
       filePreviewSig.set({
         path,
@@ -113,6 +120,94 @@ describe('WorkbenchViewerComponent', () => {
     await component.openFile('src/server.go');
     fixture.detectChanges();
     expect(mockWorkbench.selectFile).toHaveBeenCalledWith('src/server.go', 'main', 'main');
+  });
+
+  it('hydrates target file/ref/tab from URL query params on reload instead of falling back to first Markdown file, and updates URL on file/tab interactions', async () => {
+    TestBed.resetTestingModule();
+    selectedPathSig.set(null);
+    vi.clearAllMocks();
+
+    const querySubject = new BehaviorSubject(
+      convertToParamMap({
+        tab: 'files',
+        ref: 'main',
+        file: 'docs/enheduanna/goddess-of-fearsome-power.md',
+      })
+    );
+    const navigateSpy = vi.fn().mockResolvedValue(true);
+
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        {
+          provide: ThinkspaceStateService,
+          useValue: {
+            activeSpaceId: signal('epic-nodes'),
+            activeChatId: signal('chat-1'),
+          },
+        },
+        { provide: WorkbenchService, useValue: mockWorkbench },
+        { provide: Router, useValue: { navigate: navigateSpy } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            get snapshot() {
+              return { queryParamMap: querySubject.value };
+            },
+            queryParamMap: querySubject.asObservable(),
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const routedFixture = TestBed.createComponent(WorkbenchViewerComponent);
+    const routedComp = routedFixture.componentInstance;
+    routedFixture.detectChanges();
+    await flushAsync();
+    routedFixture.detectChanges();
+
+    // Opens Enheduanna directly rather than auto-selecting docs/hurrian-hymn-6.md
+    expect(mockWorkbench.selectFile).toHaveBeenCalledTimes(1);
+    expect(mockWorkbench.selectFile).toHaveBeenCalledWith(
+      'docs/enheduanna/goddess-of-fearsome-power.md',
+      'main',
+      'main'
+    );
+
+    // User clicking another file pushes a history step (replaceUrl: false)
+    await routedComp.openFile('src/server.go');
+    expect(navigateSpy).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { tab: 'files', ref: 'main', file: 'src/server.go' },
+        queryParamsHandling: 'merge',
+        replaceUrl: false,
+      })
+    );
+
+    // Toggling sidebar tab uses replaceUrl: true
+    routedComp.selectTab('history');
+    expect(navigateSpy).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { tab: 'history', ref: 'main', file: 'src/server.go' },
+        replaceUrl: true,
+      })
+    );
+
+    // Browser Back emitting prior queryParamMap restores Enheduanna without re-navigating
+    navigateSpy.mockClear();
+    querySubject.next(
+      convertToParamMap({
+        tab: 'files',
+        ref: 'main',
+        file: 'docs/enheduanna/goddess-of-fearsome-power.md',
+      })
+    );
+    await flushAsync();
+    expect(routedComp.activeTab()).toBe('files');
+    expect(selectedPathSig()).toBe('docs/enheduanna/goddess-of-fearsome-power.md');
+    expect(navigateSpy).not.toHaveBeenCalled();
   });
 
   it('emits reviewDecisionRequested upward when resolving an active review candidate from Open Flows', async () => {

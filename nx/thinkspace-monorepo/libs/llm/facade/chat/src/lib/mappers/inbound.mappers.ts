@@ -1,6 +1,7 @@
 import {
   AsideRejoined as ProtoAsideRejoined,
   AsideStarted as ProtoAsideStarted,
+  ChatRuntimeState as ProtoChatRuntimeState,
   PreviewContext as ProtoPreviewContext,
   RequestModelFallback,
   RequestPhaseGate,
@@ -212,5 +213,21 @@ export function mapAsideRejoined(proto: ProtoAsideRejoined): {
     joinNodeId: proto.joinNodeId || '',
     mode: normalizeBranchJoinMode(proto.mode),
     digests: (proto.digests || []).map(mapDigestMetaFromProto),
+  };
+}
+
+export function mapChatRuntimeState(proto: ProtoChatRuntimeState): {
+  spaceId: string;
+  chatId: string;
+  mainTurnActive: boolean;
+  mainAwaitingHumanGate: boolean;
+  activeAsideBranches: string[];
+} {
+  return {
+    spaceId: proto.spaceId || '',
+    chatId: proto.chatId || '',
+    mainTurnActive: Boolean(proto.mainTurnActive),
+    mainAwaitingHumanGate: Boolean(proto.mainAwaitingHumanGate),
+    activeAsideBranches: (proto.activeAsideBranches || []).filter(Boolean),
   };
 }

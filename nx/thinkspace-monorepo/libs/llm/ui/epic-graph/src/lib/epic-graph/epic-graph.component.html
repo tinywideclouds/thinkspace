@@ -53,8 +53,11 @@
               </span>
             }
             <span
-              [class]="'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ' + st.pillClass">
-              {{ st.label }}
+              [class]="'inline-flex items-center gap-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ' + st.pillClass">
+              @if (st.isRunning) {
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>
+              }
+              <span>{{ st.label }}</span>
             </span>
           </div>
         </div>
@@ -65,8 +68,9 @@
             {{ pkg.title || pkg.id }}
           </div>
           @if (liveMsg) {
-            <div class="text-[11px] font-mono text-blue-700 truncate mt-0.5">
-              ⚡ {{ liveMsg }}
+            <div class="text-[11px] font-mono text-sky-800 truncate mt-0.5 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0"></span>
+              <span class="truncate">{{ liveMsg }}</span>
             </div>
           } @else {
             <p class="text-[11px] text-gray-600 line-clamp-2 m-0 mt-0.5 leading-snug">

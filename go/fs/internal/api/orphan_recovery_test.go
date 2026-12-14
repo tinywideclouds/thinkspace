@@ -153,9 +153,10 @@ func TestServer_RecoversOrphanedRunningFlowOnLoadHistoryAndResolvesOverWS(t *tes
 		t.Fatalf("writing loadHistory failed: %v", err)
 	}
 
-	// Expect syncHistory followed by automatic protojson requestReview for the orphaned candidate
+	// Expect syncHistory + ChatRuntimeState transitions followed by automatic protojson requestReview
+	var gotSyncHistory bool
 	var gotReview *pb.RequestReview
-	for i := 0; i < 4 && gotReview == nil; i++ {
+	for i := 0; i < 12 && (!gotSyncHistory || gotReview == nil); i++ {
 		_, raw, readErr := conn.Read(ctx)
 		if readErr != nil {
 			t.Fatalf("reading ws frame %d failed: %v", i, readErr)
@@ -164,15 +165,18 @@ func TestServer_RecoversOrphanedRunningFlowOnLoadHistoryAndResolvesOverWS(t *tes
 		if err := strictProtoUnmarshaler.Unmarshal(raw, &ev); err != nil {
 			t.Fatalf("strict protojson decode failed: %v\nraw: %s", err, string(raw))
 		}
+		if ev.GetSyncHistory() != nil {
+			gotSyncHistory = true
+		}
 		if rr := ev.GetRequestReview(); rr != nil {
 			gotReview = rr
 		}
 	}
-	if gotReview == nil || len(gotReview.Candidates) != 1 || gotReview.Candidates[0].CandidateId != candID {
-		t.Fatalf("expected recovered RequestReview for %s, got %+v", candID, gotReview)
+	if !gotSyncHistory || gotReview == nil || len(gotReview.Candidates) != 1 || gotReview.Candidates[0].CandidateId != candID {
+		t.Fatalf("expected SyncHistory and recovered RequestReview for %s, gotSync=%v review=%+v", candID, gotSyncHistory, gotReview)
 	}
 
-	// 4. Accept the recovered candidate over WebSocket and verify Git merge + COMPLETED flow update
+	// 4. Accept the recovered candidate over WebSocket and verify Git merge + COMPLETED flow update + turn_complete
 	decisionBytes, _ := protojson.Marshal(&pb.WSEvent{
 		Payload: &pb.WSEvent_ReviewDecision{
 			ReviewDecision: &pb.ReviewDecision{
@@ -187,7 +191,8 @@ func TestServer_RecoversOrphanedRunningFlowOnLoadHistoryAndResolvesOverWS(t *tes
 	}
 
 	var completedFlow *pb.FlowExecution
-	for i := 0; i < 4 && completedFlow == nil; i++ {
+	var gotTurnComplete bool
+	for i := 0; i < 12 && (completedFlow == nil || !gotTurnComplete); i++ {
 		_, raw, readErr := conn.Read(ctx)
 		if readErr != nil {
 			t.Fatalf("reading post-decision frame failed: %v", readErr)
@@ -200,6 +205,9 @@ func TestServer_RecoversOrphanedRunningFlowOnLoadHistoryAndResolvesOverWS(t *tes
 			if fe := sge.GetEvent().GetFlowExecution(); fe != nil && fe.Status == pb.FlowStatus_FLOW_STATUS_COMPLETED {
 				completedFlow = fe
 			}
+		}
+		if te := ev.GetTelemetryEvent(); te != nil && te.GetEvent().GetType() == "turn_complete" {
+			gotTurnComplete = true
 		}
 	}
 	if completedFlow == nil {

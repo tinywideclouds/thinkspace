@@ -8,6 +8,31 @@ export type FlowCanvasPayload =
   | { kind: 'live'; item: ChatItem }
   | { kind: 'planned'; stage: PlannedFlowStageNode };
 
+export type FlowNodeSemanticKind =
+  | 'root'
+  | 'worker'
+  | 'fan_in'
+  | 'gate'
+  | 'synthesis'
+  | 'audit'
+  | 'outcome_ok'
+  | 'outcome_warn'
+  | 'resolution';
+
+export interface FlowLiveAgentSnapshot {
+  agentId: string;
+  agentIndex: number;
+  status: string;
+  attempt: number;
+  passed: boolean;
+}
+
+export interface FlowLiveStageSnapshot {
+  isRunning: boolean;
+  stageHeadline: string;
+  agents: ReadonlyMap<string, FlowLiveAgentSnapshot>;
+}
+
 export interface LayoutNode {
   id: string;
   x: number;
@@ -22,6 +47,8 @@ export type LayoutEdge = DagEdge;
 export interface GraphLayoutResult {
   nodes: LayoutNode[];
   edges: LayoutEdge[];
+  activeNodeIds?: ReadonlySet<string>;
+  nodeLiveCaptions?: ReadonlyMap<string, string>;
 }
 
 export interface CandidateNodeBadgeView {
@@ -45,6 +72,8 @@ export interface FlowBranchSummary {
   agentId: string;
   instruction: string;
   status: FlowBranchStatus;
+  liveDetail?: string;
+  attempt?: number;
   targetNodeId: string | null;
   isPlanned: boolean;
   fileCount: number;

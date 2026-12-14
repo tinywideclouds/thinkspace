@@ -4,9 +4,20 @@
       <strong class="text-xs font-bold uppercase tracking-wider text-emerald-950">
         👀 Candidate Branch Review
       </strong>
-      <span class="text-[10px] font-mono text-emerald-800 bg-white/80 px-2 py-0.5 rounded border border-emerald-200">
-        {{ options().length }} {{ options().length === 1 ? 'option' : 'options' }}
-      </span>
+      <div class="flex items-center gap-1.5 flex-wrap">
+        @if (disjointBranches().length >= 2 && !allDisjointSelected()) {
+          <button
+            type="button"
+            (click)="selectAllDisjoint()"
+            title="Check all non-competing branches to merge them together in one shot"
+            class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-800 cursor-pointer transition-colors">
+            🔀 Select All Disjoint ({{ disjointBranches().length }})
+          </button>
+        }
+        <span class="text-[10px] font-mono text-emerald-800 bg-white/80 px-2 py-0.5 rounded border border-emerald-200">
+          {{ options().length }} {{ options().length === 1 ? 'option' : 'options' }}
+        </span>
+      </div>
     </div>
     <p class="m-0 text-xs text-emerald-900 leading-snug">
       {{ promptText() }}
@@ -15,22 +26,26 @@
 
   <!-- Candidate Roster Cards -->
   <div class="flex flex-col gap-2">
-    @for (opt of options(); track opt.branchRef) {
-      @let isSelected = selectedBranch() === opt.branchRef;
+    @for (opt of options(); track opt.branchRef; let idx = $index) {
+      @let checked = isSelected(opt.branchRef);
+      @let inputId = 'candidate-roster-choice-' + idx;
       <div
-        [class]="isSelected
+        [class]="checked
           ? 'rounded-md border bg-white p-2.5 transition-all flex flex-col gap-2 border-emerald-600 ring-2 ring-emerald-300 shadow-xs'
           : 'rounded-md border bg-white p-2.5 transition-all flex flex-col gap-2 border-gray-200 hover:border-emerald-300'">
 
-        <!-- Accessible Radio Label Row -->
-        <label class="flex items-center justify-between gap-2 flex-wrap cursor-pointer">
+        <label
+          [for]="inputId"
+          class="flex items-center justify-between gap-2 flex-wrap cursor-pointer">
           <span class="flex items-center gap-2 min-w-0">
             <input
-              type="radio"
+              [id]="inputId"
+              [type]="options().length > 1 ? 'checkbox' : 'radio'"
               name="candidateRosterChoice"
               class="accent-emerald-700 cursor-pointer"
-              [checked]="isSelected"
-              (change)="selectOption(opt.branchRef)" />
+              [attr.aria-label]="'Select ' + opt.branchRef"
+              [checked]="checked"
+              (change)="options().length > 1 ? toggleOption(opt.branchRef) : selectOption(opt.branchRef)" />
 
             <span
               [class]="opt.isSynthesis
@@ -79,6 +94,21 @@
     }
   </div>
 
+  @if (hasConflicts()) {
+    <div
+      role="alert"
+      class="px-3 py-2 rounded-md bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-col gap-1">
+      <strong class="text-[11px] uppercase tracking-wider text-amber-900">
+        ⚠️ Overlapping File Conflict (Uncheck one conflicting branch or use Auto-Refine)
+      </strong>
+      @for (conflict of conflicts(); track conflict.path) {
+        <div class="font-mono text-[11px] text-amber-900">
+          {{ conflict.path }} → {{ conflict.branchRefs.join(', ') }}
+        </div>
+      }
+    </div>
+  }
+
   <input
     type="text"
     aria-label="Review comment or reason"
@@ -92,10 +122,10 @@
   <div class="flex items-center gap-2 flex-wrap">
     <button
       type="button"
-      [disabled]="!selectedBranch()"
+      [disabled]="!canSubmitMerge()"
       (click)="decide(true)"
-      class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold cursor-pointer transition-colors">
-      Merge Selected
+      class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer transition-colors">
+      {{ selectedBranches().length > 1 ? 'Merge Selected (' + selectedBranches().length + ')' : 'Merge Selected' }}
     </button>
     <button
       type="button"

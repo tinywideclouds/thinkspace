@@ -48,18 +48,26 @@ export class ThinkspaceStateService {
       }));
       this.spaces.set(parsed);
 
-      const currentSpaces = this.spaces();
-      if (currentSpaces.length > 0 && !this.activeSpaceId()) {
-        await this.loadChats(currentSpaces[0].id);
+      const currentActive = this.activeSpaceId();
+      if (parsed.length > 0) {
+        if (!currentActive || !parsed.some((s) => s.id === currentActive)) {
+          await this.loadChats(parsed[0].id);
+        }
       }
     } catch (error) {
       console.error('Failed to load spaces', error);
     }
   }
 
-  public async loadChats(spaceId: string): Promise<void> {
+  public async loadChats(
+    spaceId: string,
+    preferredChatId?: string | null
+  ): Promise<void> {
     const reqNonce = ++this.loadChatsNonce;
     this.activeSpaceId.set(spaceId);
+    if (preferredChatId) {
+      this.activeChatId.set(preferredChatId);
+    }
 
     try {
       const chats = await this.api.getChats(spaceId);
@@ -68,7 +76,11 @@ export class ThinkspaceStateService {
       }
 
       this.chats.set(chats);
-      this.activeChatId.set(chats.length > 0 ? chats[0].id : null);
+      const keepPreferred =
+        preferredChatId && chats.some((c) => c.id === preferredChatId)
+          ? preferredChatId
+          : null;
+      this.activeChatId.set(keepPreferred ?? (chats.length > 0 ? chats[0].id : null));
     } catch (error) {
       console.error(`Failed to load chats for space ${spaceId}`, error);
     }

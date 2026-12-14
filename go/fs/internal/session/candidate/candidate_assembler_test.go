@@ -21,6 +21,32 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+func TestDetectCandidateFileConflictsAndCanMechanicallyMerge(t *testing.T) {
+	disjoint := []flows.Candidate{
+		{ID: "cand-1", Passed: true, Files: map[string]string{"docs/part-1.md": "# Part 1"}},
+		{ID: "cand-2", Passed: true, Files: map[string]string{"docs/part-2.md": "# Part 2"}},
+	}
+	if !candidate.CanMechanicallyMergeCandidates(disjoint, nil) {
+		t.Errorf("expected disjoint candidates to report CanMechanicallyMergeCandidates=true")
+	}
+	conflicts, count, allKnown := candidate.DetectCandidateFileConflicts(disjoint, nil, nil)
+	if count != 2 || !allKnown || len(conflicts) != 0 {
+		t.Errorf("expected 0 conflicts across disjoint candidates, got count=%d known=%v conflicts=%+v", count, allKnown, conflicts)
+	}
+
+	overlapping := []flows.Candidate{
+		{ID: "cand-a", Passed: true, Files: map[string]string{"src/server.go": "package a"}},
+		{ID: "cand-b", Passed: true, Files: map[string]string{"src/server.go": "package b"}},
+	}
+	if candidate.CanMechanicallyMergeCandidates(overlapping, nil) {
+		t.Errorf("expected overlapping candidates with distinct content to report CanMechanicallyMergeCandidates=false")
+	}
+	ovConflicts, _, _ := candidate.DetectCandidateFileConflicts(overlapping, nil, []string{"cand-a", "cand-b"})
+	if len(ovConflicts) != 1 || ovConflicts[0].Path != "src/server.go" {
+		t.Errorf("expected conflict on src/server.go, got %+v", ovConflicts)
+	}
+}
+
 func TestParseAdoptFilesEnvelope(t *testing.T) {
 	fenced := strings.Join([]string{
 		"```json",
@@ -88,8 +114,9 @@ func TestAssembleCandidatesIntoBranch_CherryPicksAndVerifiesCombinedGoTree(t *te
 	if err := os.MkdirAll(filepath.Join(wbDir, "src"), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
+	modPath := "thinkspace" + "/assembled"
 	goModContent := strings.Join([]string{
-		"module example.com/assembled",
+		"module " + modPath,
 		"",
 		"go 1.24",
 		"",
@@ -118,7 +145,7 @@ func TestAssembleCandidatesIntoBranch_CherryPicksAndVerifiesCombinedGoTree(t *te
 		"",
 		"import (",
 		`	"testing"`,
-		`	"example.com/assembled/tasks"`,
+		`	"` + modPath + `/tasks"`,
 		")",
 		"",
 		"func TestCount(t *testing.T) {",

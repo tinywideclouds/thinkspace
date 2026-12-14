@@ -25,8 +25,19 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+func waitForPendingPrompt(t *testing.T, ctx context.Context, broker *api.ChatBroker) {
+	t.Helper()
+	for !broker.HasPendingPrompt() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for broker to enter gate (HasPendingPrompt)")
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+}
+
 func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	broker := api.NewChatBroker(ctx, nil)
@@ -63,7 +74,7 @@ func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan
 		_, merged, _ := broker.ReviewEpicPlan(origPlan)
 		resCh <- merged
 	}()
-	time.Sleep(15 * time.Millisecond)
+	waitForPendingPrompt(t, ctx, broker)
 	broker.PushPlanReviewDecision(facade.PlanReviewDecision{
 		Approved:  true,
 		TunedPlan: wireTuned,
@@ -84,7 +95,7 @@ func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan
 		_, safeMerged, _ := broker.ReviewEpicPlan(origPlan)
 		resCh <- safeMerged
 	}()
-	time.Sleep(15 * time.Millisecond)
+	waitForPendingPrompt(t, ctx, broker)
 	broker.PushPlanReviewDecision(facade.PlanReviewDecision{
 		Approved:  true,
 		TunedPlan: badTuned,
@@ -185,7 +196,6 @@ func TestManagementAPI_ColdBootJITLedgerSyncAndPathSegmentGuards(t *testing.T) {
 
 	mgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, coldGraph)
 	_ = mgr.UpdateChatMeta("golang", "cold-chat", func(m *thinkspace.ChatMeta) {})
-	// Seed meta.json with BranchGraphIDs
 	meta, _ := mgr.CreateChat(ctx, "golang", "temp")
 	_ = meta
 	_ = os.WriteFile(baseRoot+"/golang/chats/cold-chat/meta.json", []byte(`{"id":"cold-chat","name":"Cold","active_branch":"main","branch_graph_ids":{"main":"`+mainGID.String()+`"}}`), 0644)

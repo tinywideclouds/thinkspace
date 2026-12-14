@@ -43,6 +43,8 @@ class MockEpicGraphManagerComponent {
   flowId = input<unknown>();
   fileChanges = input<unknown>();
   liveFlow = input<unknown>();
+  isTurnRunning = input<boolean>(false);
+  activityMessage = input<string>('');
   pendingPhaseGate = input<unknown>();
   pendingFinalResolution = input<unknown>();
   workbenchBridge = input<unknown>();
@@ -83,6 +85,8 @@ describe('ChatDagObservatoryComponent', () => {
         {
           provide: ChatConnectionService,
           useValue: {
+            isTurnRunning: signal(false),
+            turnActivityMessage: signal(''),
             selectStrategy: selectStrategySpy,
             submitEpicFinalResolution: submitEpicFinalResolutionSpy,
             submitPlanReviewDecision: submitPlanReviewDecisionSpy,

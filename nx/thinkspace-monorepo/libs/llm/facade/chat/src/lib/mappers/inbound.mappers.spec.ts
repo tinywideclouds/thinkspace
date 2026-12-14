@@ -3,6 +3,7 @@ import { create } from '@bufbuild/protobuf';
 import {
   AsideRejoinedSchema,
   AsideStartedSchema,
+  ChatRuntimeStateSchema,
   ContextStage as ProtoContextStage,
   PreviewContextSchema,
   RequestModelFallbackSchema,
@@ -15,6 +16,7 @@ import { ContextStage } from '@org/llm-domain-chat';
 import {
   mapAsideRejoined,
   mapAsideStarted,
+  mapChatRuntimeState,
   mapPreviewContext,
   mapRequestModelFallback,
   mapRequestPhaseGate,
@@ -74,7 +76,7 @@ describe('inbound.mappers', () => {
     expect(fallback.fallbackModel).toBe('gemini-4-hydrogen');
   });
 
-  it('maps AsideStarted, AsideRejoined, and TelemetryEvent payloads', () => {
+  it('maps AsideStarted, AsideRejoined, ChatRuntimeState, and TelemetryEvent payloads', () => {
     expect(
       mapAsideStarted(
         create(AsideStartedSchema, {
@@ -104,6 +106,24 @@ describe('inbound.mappers', () => {
     expect(rejoined.mode).toBe('aside_digest');
     expect(rejoined.parentBranch).toBe('main');
     expect(rejoined.digests).toHaveLength(1);
+
+    expect(
+      mapChatRuntimeState(
+        create(ChatRuntimeStateSchema, {
+          spaceId: 'golang',
+          chatId: 'chat-1',
+          mainTurnActive: true,
+          mainAwaitingHumanGate: false,
+          activeAsideBranches: ['aside-0195', ''],
+        })
+      )
+    ).toEqual({
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      mainTurnActive: true,
+      mainAwaitingHumanGate: false,
+      activeAsideBranches: ['aside-0195'],
+    });
 
     const tel = mapTelemetryEvent(
       create(TelemetryEventSchema, {

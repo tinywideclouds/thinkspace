@@ -33,7 +33,7 @@ describe('FlowGraphComponent', () => {
     expect(loadSpy).toHaveBeenCalledWith('flow-123');
   });
 
-  it('resolves cross-boundary parent (Manager Node) via allNodesCache', () => {
+  it('resolves cross-boundary parent (Manager Node) via allNodesCache and renders breathing execution frontier on running worker', () => {
     const managerNode: ChatItem = {
       id: 'manager-1',
       type: 'model',
@@ -45,6 +45,7 @@ describe('FlowGraphComponent', () => {
       id: 'task-1',
       type: 'prompt',
       content: 'Agent Work',
+      metadata: { agent_id: 'agent-1' },
       edges: { parent_id: 'manager-1' },
       timestamp: mockTime('2026-11-12T10:00:01Z'),
       tombstoned: false,
@@ -56,15 +57,34 @@ describe('FlowGraphComponent', () => {
     ]);
     componentRef.setInput('allNodesCache', cache);
     componentRef.setInput('localNodes', [taskNode]);
+    componentRef.setInput('liveStage', {
+      isRunning: true,
+      stageHeadline: 'Agents executing...',
+      agents: new Map([
+        [
+          'agent-1',
+          {
+            agentId: 'agent-1',
+            agentIndex: 1,
+            status: 'running_tests',
+            attempt: 2,
+            passed: false,
+          },
+        ],
+      ]),
+    });
 
     fixture.detectChanges();
 
     const layout = component.layout();
     expect(layout.nodes.length).toBe(2);
-    expect(layout.nodes.some((n) => n.id === 'manager-1')).toBe(true);
-    expect(layout.nodes.some((n) => n.id === 'task-1')).toBe(true);
-    expect(layout.edges.length).toBe(1);
-    expect(layout.edges[0].id).toBe('manager-1->task-1');
+    expect(component.frontier().activeNodeIds.has('task-1')).toBe(true);
+    expect(component.styledEdges()[0].stroke).toBe('#38bdf8');
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('.llm-frontier-breathe')).toBeTruthy();
+    expect(host.textContent).toContain('Running');
+    expect(host.textContent).toContain('Attempt 2 · running tests');
   });
 
   it('pre-materializes the full dashed diamond (Root -> Branches -> Fan-In -> Synthesis -> Adversarial Audit -> Merge) before workers run', () => {

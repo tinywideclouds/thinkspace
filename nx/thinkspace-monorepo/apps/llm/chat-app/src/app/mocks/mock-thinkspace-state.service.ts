@@ -237,8 +237,16 @@ export class MockThinkspaceStateService {
     console.log('[MockThinkspaceStateService] Intercepted loadSpaces()');
   }
 
-  public async loadChats(spaceId: string): Promise<void> {
+  public async loadChats(
+    spaceId: string,
+    preferredChatId?: string | null
+  ): Promise<void> {
     this.activeSpaceId.set(spaceId);
+    if (preferredChatId && this.chats().some((c) => c.id === preferredChatId)) {
+      this.activeChatId.set(preferredChatId);
+    } else if (!this.activeChatId() && this.chats().length > 0) {
+      this.activeChatId.set(this.chats()[0].id);
+    }
     const isConceptSpace = spaceId === 'project-beta';
     this.applyThinkState(isConceptSpace ? 'concept' : 'golang');
     console.log(`[MockThinkspaceStateService] Intercepted loadChats(${spaceId})`);

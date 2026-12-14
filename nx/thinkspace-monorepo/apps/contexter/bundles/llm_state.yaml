@@ -10,7 +10,6 @@ files:
   - libs/llm/state/chat/src/test-setup.ts
   - libs/llm/state/chat/src/lib/chat-connection.service.spec.ts
   - libs/llm/state/chat/src/lib/chat-connection.service.ts
-  - libs/llm/state/chat/src/lib/chat.models.ts
   - libs/llm/state/chat/src/lib/cognitive.store.ts
   - libs/llm/state/chat/src/lib/flow.store.spec.ts
   - libs/llm/state/chat/src/lib/flow.store.ts
@@ -45,4 +44,8 @@ files:
   - libs/llm/state/workbench/src/test-setup.ts
   - libs/llm/state/workbench/src/lib/workbench.service.spec.ts
   - libs/llm/state/workbench/src/lib/workbench.service.ts
+  - libs/llm/state/chat/src/lib/chat-session-coordinator.spec.ts
+  - libs/llm/state/chat/src/lib/chat-session-coordinator.ts
+  - libs/llm/state/chat/src/lib/timeline.facade.spec.ts
+  - libs/llm/state/chat/src/lib/timeline.facade.ts
 last_context: llm_state_20.md

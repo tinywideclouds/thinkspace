@@ -76,6 +76,33 @@ function findForkAnchorIndex(
   return -2;
 }
 
+function extractParallelMainTurnsFrom(
+  blocks: VisibleTimelineBlock[],
+  startIdx: number
+): Turn[] {
+  if (startIdx < 0 || startIdx >= blocks.length) {
+    return [];
+  }
+  const tailSlice = blocks.slice(startIdx);
+  if (tailSlice.some((b) => b.kind === 'gap')) {
+    return [];
+  }
+  const extractedTurns: Turn[] = [];
+  const keptNonTurnBlocks: VisibleTimelineBlock[] = [];
+  for (const blk of tailSlice) {
+    if (blk.kind === 'turn') {
+      extractedTurns.push(blk.turn);
+    } else {
+      keptNonTurnBlocks.push(blk);
+    }
+  }
+  if (extractedTurns.length === 0) {
+    return [];
+  }
+  blocks.splice(startIdx, blocks.length - startIdx, ...keptNonTurnBlocks);
+  return extractedTurns;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TimelineFacade {
   private destroyRef = inject(DestroyRef);
@@ -124,6 +151,7 @@ export class TimelineFacade {
   public activeFlowStagePlan = this.cognitive.activeFlowStagePlan;
   public pendingStrategy = this.cognitive.pendingStrategy;
   public pendingStrategyCanChallenge = this.cognitive.pendingStrategyCanChallenge;
+  public pendingStrategyCanMerge = this.cognitive.pendingStrategyCanMerge;
   public pendingReview = this.cognitive.pendingReview;
   public pendingReviewBranch = this.cognitive.pendingReviewBranch;
   public pendingScaffold = this.cognitive.pendingScaffold;
@@ -155,6 +183,14 @@ export class TimelineFacade {
         clearTimeout(this.highlightClearTimer);
       }
     });
+  }
+
+  private readMainTurnActive(): boolean {
+    return this.connection.isMainTurnActive?.() ?? this.connection.isTurnRunning();
+  }
+
+  private readMainAwaitingGate(): boolean {
+    return Boolean(this.connection.isMainAwaitingGate?.());
   }
 
   public setFocusMode(enabled: boolean): void {
@@ -280,7 +316,7 @@ export class TimelineFacade {
     asideBranch: string;
     forkPointId: string;
     parallelMainTurns: Turn[];
-    isTailTrack: boolean;
+    canObserveLiveMain: boolean;
     resolution: AsideTrackResolution;
     createdDuringMainTurn: boolean;
     summaryText: string;
@@ -304,10 +340,29 @@ export class TimelineFacade {
     const isActiveAside = isPendingPlaceholder
       ? true
       : this.asideStore.activeAsideBranch() === params.asideBranch;
-    const isMainRunningHere = params.isTailTrack && this.connection.isTurnRunning();
+
+    const mainActiveOnServer = this.readMainTurnActive();
+    const mainAwaitingGate = this.readMainAwaitingGate();
+    const isMainRunningHere = params.canObserveLiveMain && mainActiveOnServer;
+
+    const branchRunningOnServer =
+      !isPendingPlaceholder &&
+      Boolean(this.asideStore.isBranchRunning?.(params.asideBranch));
+    const isAsideRunning =
+      branchRunningOnServer ||
+      (isActiveAside &&
+        (this.asideStore.isAsideTurnRunning() || Boolean(this.asideStore.isStartingAside?.())));
+
     const isLoadingSubGraph =
       !isPendingPlaceholder &&
       Boolean(this.asideStore.isBranchSubGraphLoading?.(params.asideBranch));
+
+    let mainActivityLabel: string | null = null;
+    if (isMainRunningHere) {
+      mainActivityLabel = mainAwaitingGate
+        ? 'Awaiting review...'
+        : this.connection.turnActivityMessage() || 'Thinking...';
+    }
 
     return {
       id: `aside-track:${params.asideBranch}`,
@@ -316,15 +371,13 @@ export class TimelineFacade {
       asideTurns,
       parallelMainTurns: params.parallelMainTurns,
       isMainRunningHere,
-      mainActivityLabel: isMainRunningHere
-        ? this.connection.turnActivityMessage() || 'Thinking...'
-        : null,
-      isAsideRunning:
-        isActiveAside &&
-        (this.asideStore.isAsideTurnRunning() || this.asideStore.isStartingAside()),
+      mainActivityLabel,
+      isAsideRunning,
       asideActivityLabel: isActiveAside
-        ? this.asideStore.asideActivityMessage() || null
-        : null,
+        ? this.asideStore.asideActivityMessage() || (isAsideRunning ? 'Thinking...' : null)
+        : isAsideRunning
+          ? 'Thinking...'
+          : null,
       asideError: isActiveAside ? this.asideStore.asideError() : null,
       isRejoining: isActiveAside && this.asideStore.isRejoining(),
       isLoadingSubGraph,
@@ -416,15 +469,10 @@ export class TimelineFacade {
       const anchorIdx = findForkAnchorIndex(afterJoins, join.forkPoint);
 
       let parallelMainTurns: Turn[] = [];
-      if (anchorIdx === -1 && afterJoins.length > 0 && afterJoins.every((s) => s.kind === 'turn')) {
-        parallelMainTurns = afterJoins.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
-        afterJoins.splice(0);
+      if (anchorIdx === -1) {
+        parallelMainTurns = extractParallelMainTurnsFrom(afterJoins, 0);
       } else if (anchorIdx >= 0 && anchorIdx < afterJoins.length - 1) {
-        const tailSlice = afterJoins.slice(anchorIdx + 1);
-        if (tailSlice.every((s) => s.kind === 'turn')) {
-          parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
-          afterJoins.splice(anchorIdx + 1);
-        }
+        parallelMainTurns = extractParallelMainTurnsFrom(afterJoins, anchorIdx + 1);
       }
 
       afterJoins.push({
@@ -433,7 +481,7 @@ export class TimelineFacade {
           asideBranch: join.joinedBranch,
           forkPointId: join.forkPoint,
           parallelMainTurns,
-          isTailTrack: false,
+          canObserveLiveMain: false,
           resolution: join.mode === 'splice' ? 'splice' : 'aside_digest',
           createdDuringMainTurn: parallelMainTurns.length > 0,
           summaryText: join.content,
@@ -529,25 +577,23 @@ export class TimelineFacade {
         let parallelMainTurns: Turn[] = [];
         const isRootFork = anchorIdx === -1;
         const isUnloadedEarlierFork = anchorIdx === -2;
-        const isAtTailTurn = anchorIdx >= 0 && anchorIdx === afterJoins.length - 1;
 
         if (isActive) {
-          if (isRootFork && afterJoins.length > 0 && afterJoins.every((s) => s.kind === 'turn')) {
-            parallelMainTurns = afterJoins.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
-            afterJoins.splice(0);
+          if (isRootFork) {
+            parallelMainTurns = extractParallelMainTurnsFrom(afterJoins, 0);
           } else if (anchorIdx >= 0 && anchorIdx < afterJoins.length - 1) {
-            const tailSlice = afterJoins.slice(anchorIdx + 1);
-            if (tailSlice.every((s) => s.kind === 'turn')) {
-              parallelMainTurns = tailSlice.map((s) => (s as { kind: 'turn'; turn: Turn }).turn);
-              afterJoins.splice(anchorIdx + 1);
-            }
+            parallelMainTurns = extractParallelMainTurnsFrom(afterJoins, anchorIdx + 1);
           }
         }
 
-        const isTailTrack =
-          isAtTailTurn ||
+        const hasLaterTurnsStillBelow =
+          anchorIdx >= 0 &&
+          afterJoins.slice(anchorIdx + 1).some((b) => b.kind === 'turn');
+
+        const canObserveLiveMain =
+          isActive ||
           parallelMainTurns.length > 0 ||
-          (isRootFork && afterJoins.length === 0);
+          (!isUnloadedEarlierFork && !hasLaterTurnsStillBelow);
 
         const trackBlock: VisibleTimelineBlock = {
           kind: 'aside_track',
@@ -555,7 +601,7 @@ export class TimelineFacade {
             asideBranch: rec.asideBranch,
             forkPointId: rec.forkPointId,
             parallelMainTurns,
-            isTailTrack,
+            canObserveLiveMain,
             resolution: 'ignored',
             createdDuringMainTurn: rec.createdDuringMainTurn || parallelMainTurns.length > 0,
             summaryText: '',
@@ -601,9 +647,9 @@ export class TimelineFacade {
             asideBranch: PENDING_ASIDE_PLACEHOLDER_BRANCH,
             forkPointId: this.asideStore.forkPointId?.() || '',
             parallelMainTurns: [],
-            isTailTrack: true,
+            canObserveLiveMain: true,
             resolution: 'ignored',
-            createdDuringMainTurn: this.connection.isTurnRunning(),
+            createdDuringMainTurn: this.readMainTurnActive(),
             summaryText: '',
             inheritedTagsMap,
             pinnedUiSet,
@@ -699,7 +745,7 @@ export class TimelineFacade {
     }
 
     const turnInFlight =
-      this.connection.isTurnRunning() ||
+      this.readMainTurnActive() ||
       Boolean(this.pendingContextReview()) ||
       Boolean(this.pendingScaffold()) ||
       Boolean(this.pendingModelFallback()) ||

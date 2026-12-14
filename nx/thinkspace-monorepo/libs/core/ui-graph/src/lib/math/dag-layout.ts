@@ -7,6 +7,8 @@ export interface DagNodeInput<T = unknown> {
   width?: number;
   height?: number;
   dashedEdge?: boolean;
+  edgeStroke?: string;
+  edgeStrokeWidth?: number;
   data: T;
 }
 
@@ -26,6 +28,8 @@ export interface DagEdge {
   targetId: string;
   pathData: string;
   dashed?: boolean;
+  stroke?: string;
+  strokeWidth?: number;
 }
 
 export interface DagLayoutOptions {
@@ -243,6 +247,10 @@ export function computeLayeredDagLayout<T = unknown>(
           targetId: node.id,
           pathData: buildConnectorPath(parent, node, orientation),
           dashed: inputItem?.dashedEdge,
+          ...(inputItem?.edgeStroke ? { stroke: inputItem.edgeStroke } : {}),
+          ...(inputItem?.edgeStrokeWidth !== undefined
+            ? { strokeWidth: inputItem.edgeStrokeWidth }
+            : {}),
         });
       }
     }

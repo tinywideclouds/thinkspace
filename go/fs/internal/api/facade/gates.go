@@ -202,13 +202,16 @@ func unmarshalModelFallbackDecision(p *pb.ModelFallbackDecision) *InboundEvent {
 	}
 }
 
-func MarshalRequestStrategy(canChallenge ...bool) ([]byte, error) {
-	allowChallenge := len(canChallenge) > 0 && canChallenge[0]
+// MarshalRequestStrategy serializes RequestStrategy with optional (canChallenge, canMerge) capability flags.
+func MarshalRequestStrategy(flags ...bool) ([]byte, error) {
+	allowChallenge := len(flags) > 0 && flags[0]
+	allowMerge := len(flags) > 1 && flags[1]
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_RequestStrategy{
 			RequestStrategy: &pb.RequestStrategy{
 				Active:       true,
 				CanChallenge: allowChallenge,
+				CanMerge:     allowMerge,
 			},
 		},
 	}
@@ -344,6 +347,8 @@ func unmarshalSelectStrategy(p *pb.SelectStrategy) *InboundEvent {
 		strategy = flows.StrategyRefine
 	case pb.DelegationStrategy_DELEGATION_STRATEGY_CHALLENGE:
 		strategy = flows.StrategyChallenge
+	case pb.DelegationStrategy_DELEGATION_STRATEGY_MERGE:
+		strategy = flows.StrategyMerge
 	default:
 		strategy = flows.StrategyManual
 	}
@@ -358,12 +363,29 @@ func unmarshalSelectStrategy(p *pb.SelectStrategy) *InboundEvent {
 }
 
 func unmarshalReviewDecision(p *pb.ReviewDecision) *InboundEvent {
+	seen := make(map[string]bool)
+	var branches []string
+	for _, b := range p.SelectedBranches {
+		trimmed := strings.TrimSpace(b)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			branches = append(branches, trimmed)
+		}
+	}
+	primary := strings.TrimSpace(p.Branch)
+	if primary == "" && len(branches) > 0 {
+		primary = branches[0]
+	} else if primary != "" && len(branches) == 0 {
+		branches = []string{primary}
+	}
+
 	return &InboundEvent{
 		Type: "review_decision",
 		ReviewDecision: &ReviewDecision{
-			Branch:   p.Branch,
-			Accepted: p.Accepted,
-			Reason:   p.Reason,
+			Branch:           primary,
+			SelectedBranches: branches,
+			Accepted:         p.Accepted,
+			Reason:           p.Reason,
 		},
 	}
 }

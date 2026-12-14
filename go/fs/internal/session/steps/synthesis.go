@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -97,6 +98,10 @@ func (s *SynthesisStep) resolveBaseBranch(execCtx *flows.ExecutionContext) strin
 
 func (s *SynthesisStep) resolveRosterSelection(
 	ctx context.Context,
+	chatSession *thinkgraph.ChatAddress,
+	baseRef string,
+	space thinkstate.ThinkState,
+	records []flows.AgentRecord,
 	gatekeeper gate.Gatekeeper,
 	prompt string,
 	roster []gate.CandidateReviewOption,
@@ -111,9 +116,94 @@ func (s *SynthesisStep) resolveRosterSelection(
 
 	sel := gatekeeper.ReviewCandidateRoster(prompt, roster)
 	trimmedReason := strings.TrimSpace(sel.Reason)
+	selectedIDs := normalizeSelectedCandidateIDs(sel)
+
+	// Multi-select mechanical merge across 2+ candidates at the synthesis fallback/review roster
+	if len(selectedIDs) > 1 && s.service != nil && chatSession != nil {
+		var pool []flows.Candidate
+		if synthCand != nil {
+			pool = append(pool, *synthCand)
+		}
+		pool = append(pool, workers...)
+
+		conflicts, matchedCount, _ := candidate.DetectCandidateFileConflicts(pool, records, selectedIDs)
+		if matchedCount < 2 {
+			return nil, false, "", "", fmt.Errorf("fewer than 2 selected candidates exist in the synthesis roster")
+		}
+		if len(conflicts) > 0 {
+			return nil, false, "", "", &candidate.CandidateCollisionError{Conflicts: conflicts}
+		}
+
+		selectedSet := make(map[string]bool, len(selectedIDs))
+		for _, id := range selectedIDs {
+			selectedSet[id] = true
+		}
+
+		var selectedCands []flows.Candidate
+		var selections []flows.CandidateFileSelection
+		for _, c := range pool {
+			norm := candidate.NormalizeID(c.ID)
+			if selectedSet[norm] {
+				selectedCands = append(selectedCands, c)
+				selections = append(selections, flows.CandidateFileSelection{
+					CandidateID: norm,
+					Paths:       []string{"*"},
+				})
+			}
+		}
+
+		resolutionReason = trimmedReason
+		if resolutionReason == "" {
+			resolutionReason = fmt.Sprintf("Merged %d selected candidate branches", len(selectedCands))
+		}
+		shortID := uuid.NewV7().String()[:8]
+		combinedID := fmt.Sprintf("%s-merged-%s", chatSession.ChatID, shortID)
+
+		assembled, _, asmErr := candidate.AssembleCandidatesIntoBranchOnRef(
+			ctx,
+			s.service,
+			chatSession,
+			baseRef,
+			combinedID,
+			"manual_merge",
+			selectedCands,
+			selections,
+			space,
+			resolutionReason,
+		)
+		if asmErr != nil {
+			return nil, false, "", "", fmt.Errorf("assembling selected synthesis roster branches: %w", asmErr)
+		}
+		if !assembled.Passed {
+			_ = s.service.CleanupCandidateOnBranch(ctx, chatSession, baseRef, assembled.ID, "Combined verification failed")
+			return nil, false, "", "", fmt.Errorf("combined verification failed when merging selected candidates:\n%s", assembled.Trace)
+		}
+
+		if s.tracker != nil {
+			s.tracker.RegisterCandidate(assembled)
+			if resErr := s.tracker.ResolveCandidate(ctx, assembled.ID, true, resolutionReason); resErr != nil {
+				return nil, false, "", "", fmt.Errorf("accepting merged candidate %s: %w", assembled.ID, resErr)
+			}
+			for _, id := range selectedIDs {
+				if retErr := s.tracker.RetireMergedCandidate(ctx, id, resolutionReason, nil); retErr != nil {
+					return nil, false, "", "", fmt.Errorf("retiring merged candidate %s: %w", id, retErr)
+				}
+			}
+			if finErr := s.tracker.Finalize(ctx, "Superseded by multi-candidate merge"); finErr != nil {
+				return nil, false, "", "", fmt.Errorf("finalizing unselected candidates: %w", finErr)
+			}
+		}
+		if synthCand != nil && !slices.Contains(selectedIDs, candidate.NormalizeID(synthCand.ID)) && s.diamond != nil {
+			_, _ = s.diamond.RecordCandidateResolutionWithOutcome(ctx, "synthesis", synthOutcomeParent, synthCand.ID, synthCand.Passed, false, "Rejected in favor of multi-candidate merge", s.sink)
+		}
+
+		decisionContent = fmt.Sprintf("merged %d candidates: %s", len(selectedCands), resolutionReason)
+		return &assembled, true, resolutionReason, decisionContent, nil
+	}
+
 	chosenNorm := ""
-	if sel.Accepted && strings.TrimSpace(sel.SelectedBranch) != "" {
-		chosenNorm = candidate.NormalizeID(sel.SelectedBranch)
+	if len(selectedIDs) == 1 {
+		chosenNorm = selectedIDs[0]
 	}
 
 	if synthCand != nil && chosenNorm != "" && chosenNorm == candidate.NormalizeID(synthCand.ID) {
@@ -456,8 +546,12 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		if len(roster) > 0 && effectiveGatekeeper != nil {
 			winner, accepted, reason, _, resolveErr := s.resolveRosterSelection(
 				ctx,
+				chatSession,
+				baseRef,
+				space,
+				recordsWithSynth,
 				effectiveGatekeeper,
-				fmt.Sprintf("Synthesis failed (%s). Select a surviving candidate branch to merge or reject all.", errMsg),
+				fmt.Sprintf("Synthesis failed (%s). Select surviving candidate branch(es) to merge or reject all.", errMsg),
 				roster,
 				nil,
 				candidates,
@@ -606,13 +700,17 @@ func (s *SynthesisStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	} else if effectiveGatekeeper != nil {
 		roster := gate.BuildCandidateReviewOptions(append([]flows.Candidate{synthResult.Candidate}, candidates...), recordsWithSynth)
-		prompt := "Review the synthesized candidate branch or select a worker candidate instead."
+		prompt := "Review the synthesized candidate branch or select worker candidate(s) instead."
 		if !verified {
-			prompt = "Synthesis failed verification. Accept the synthesized branch anyway, select a worker candidate instead, or reject all."
+			prompt = "Synthesis failed verification. Accept the synthesized branch anyway, select worker candidate(s) instead, or reject all."
 		}
 		var resolveErr error
 		winnerCand, accepted, resolutionReason, userDecisionNodeContent, resolveErr = s.resolveRosterSelection(
 			ctx,
+			chatSession,
+			baseRef,
+			space,
+			recordsWithSynth,
 			effectiveGatekeeper,
 			prompt,
 			roster,

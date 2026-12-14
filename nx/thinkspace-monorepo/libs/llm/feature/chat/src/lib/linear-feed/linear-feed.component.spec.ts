@@ -70,6 +70,7 @@ interface MockTimelineFacade {
   activeFlowStagePlan: WritableSignal<null>;
   pendingStrategy: WritableSignal<boolean>;
   pendingStrategyCanChallenge: WritableSignal<boolean>;
+  pendingStrategyCanMerge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: WritableSignal<string | null>;
   pendingScaffold: WritableSignal<PendingScaffoldRequest | null>;
@@ -121,7 +122,12 @@ interface MockConnectionService {
   selectStrategy: Mock<(decision: unknown) => void>;
   submitEpicFinalResolution: Mock<(action: EpicFinalAction) => void>;
   submitReview: Mock<
-    (decision: { selectedBranch?: string; accepted: boolean; reason: string }) => void
+    (decision: {
+      selectedBranch?: string;
+      selectedBranches?: string[];
+      accepted: boolean;
+      reason: string;
+    }) => void
   >;
   submitScaffoldDecision: Mock<(approved: boolean) => void>;
   submitPhaseGateDecision: Mock<(decision: { action: PhaseGateAction; guidance?: string }) => void>;
@@ -207,6 +213,7 @@ describe('LinearFeedComponent', () => {
       activeFlowStagePlan: signal(null),
       pendingStrategy: signal(false),
       pendingStrategyCanChallenge: signal(false),
+      pendingStrategyCanMerge: signal(false),
       pendingReview: signal(null),
       pendingReviewBranch: signal(null),
       pendingScaffold: signal(null),

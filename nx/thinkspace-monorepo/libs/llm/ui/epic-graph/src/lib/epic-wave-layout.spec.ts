@@ -83,7 +83,7 @@ describe('epic-wave-layout', () => {
     expect(repackedLayout.lanes[2].badge).toBe('2 Parallel');
   });
 
-  it('computes operational phase statuses (Done, Has Issue, Running, Not Started) and activeWaveIndex', () => {
+  it('computes operational phase statuses (Done, Has Issue, Reviewing Wave, Not Started) and activeWaveIndex', () => {
     const operationalPlan: EpicGraphPlan = {
       ...samplePlan,
       packages: [
@@ -113,6 +113,25 @@ describe('epic-wave-layout', () => {
     expect(layout.lanes[2].status).toBe('not_started');
     expect(layout.lanes[2].badge).toBe('Not Started');
     expect(layout.activeWaveIndex).toBe(1);
+
+    // Inter-wave transition: Phase 1 completed, Phase 2 not yet started, orchestrator running wave_reviewer
+    const interWavePlan: EpicGraphPlan = {
+      ...samplePlan,
+      packages: [
+        { ...samplePlan.packages[0], status: 'completed', attempt: 1 },
+        { ...samplePlan.packages[1], status: 'pending', attempt: 0 },
+        { ...samplePlan.packages[2], status: 'pending', attempt: 0 },
+        { ...samplePlan.packages[3], status: 'pending', attempt: 0 },
+        { ...samplePlan.packages[4], status: 'pending', attempt: 0 },
+      ],
+    };
+    const interWaveLayout = buildEpicWaveLayout(interWavePlan, {
+      editable: false,
+      isOrchestratorActive: true,
+    });
+    expect(interWaveLayout.lanes[0].status).toBe('reviewing');
+    expect(interWaveLayout.lanes[0].badge).toBe('Reviewing Wave');
+    expect(interWaveLayout.activeWaveIndex).toBe(0);
   });
 
   it('detects dependency cycles without crashing and places cyclic nodes in an Unscheduled column', () => {

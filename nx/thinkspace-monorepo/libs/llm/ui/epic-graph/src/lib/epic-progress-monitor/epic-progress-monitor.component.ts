@@ -26,6 +26,11 @@ export interface ActivePackageActivity {
   isIssue: boolean;
 }
 
+export interface OrchestratorTransitionView {
+  phaseLabel: string;
+  detail: string;
+}
+
 @Component({
   selector: 'llm-epic-progress-monitor',
   standalone: true,
@@ -41,6 +46,8 @@ export class EpicProgressMonitorComponent implements CollapsibleScopePanel {
   public readonly lanes = input<WaveLaneColumn[]>([]);
   public readonly liveAgentMap = input<ReadonlyMap<string, EpicLiveAgentView>>(new Map());
   public readonly pendingPhaseGate = input<PhaseGateState | null>(null);
+  public readonly isTurnRunning = input<boolean>(false);
+  public readonly activityMessage = input<string>('');
   public readonly docked = input<boolean>(true);
   public readonly collapsed = input<boolean>(false);
 
@@ -97,6 +104,47 @@ export class EpicProgressMonitorComponent implements CollapsibleScopePanel {
     return list;
   });
 
+  public transitionActivity = computed<OrchestratorTransitionView | null>(() => {
+    if (!this.isTurnRunning() || this.pendingPhaseGate() !== null) {
+      return null;
+    }
+    const hasRunningNode = this.activeActivities().some((a) => !a.isIssue);
+    if (hasRunningNode) {
+      return null;
+    }
+
+    const lanes = this.lanes();
+    const reviewingIdx = lanes.findIndex((l) => l.status === 'reviewing');
+    const nextPendingIdx = lanes.findIndex((l) => l.status === 'not_started');
+    const msg = this.activityMessage().trim();
+
+    if (reviewingIdx >= 0 && nextPendingIdx >= 0) {
+      return {
+        phaseLabel: `Phase ${reviewingIdx + 1} → Phase ${nextPendingIdx + 1}`,
+        detail: msg || `Reviewing Phase ${reviewingIdx + 1} & preparing Phase ${nextPendingIdx + 1}...`,
+      };
+    }
+    if (reviewingIdx >= 0) {
+      return {
+        phaseLabel: `Phase ${reviewingIdx + 1}`,
+        detail: msg || 'Assembling final Epic deliverable...',
+      };
+    }
+    if (this.isComplete()) {
+      return {
+        phaseLabel: 'Finalizing Epic',
+        detail: msg || 'Assembling final Epic deliverable from staged waves...',
+      };
+    }
+    if (nextPendingIdx >= 0) {
+      return {
+        phaseLabel: `Phase ${nextPendingIdx + 1}`,
+        detail: msg || `Initializing Phase ${nextPendingIdx + 1} sandboxes...`,
+      };
+    }
+    return msg ? { phaseLabel: 'Orchestrator', detail: msg } : null;
+  });
+
   public isComplete = computed<boolean>(() => {
     const total = this.totalCount();
     return total > 0 && this.completedCount() === total;
@@ -126,7 +174,8 @@ export class EpicProgressMonitorComponent implements CollapsibleScopePanel {
       case 'done':
         return 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100';
       case 'running':
-        return 'bg-blue-50 text-blue-800 border-blue-300 ring-1 ring-blue-200 hover:bg-blue-100';
+      case 'reviewing':
+        return 'bg-sky-50 text-sky-900 border-sky-300 ring-1 ring-sky-200 hover:bg-sky-100';
       case 'has_issue':
       case 'cycle':
         return 'bg-red-50 text-red-800 border-red-300 hover:bg-red-100';

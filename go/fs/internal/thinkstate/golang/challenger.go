@@ -240,27 +240,60 @@ var predeclaredGoIdents = map[string]bool{
 }
 
 func exprReferencesUnexportedIdent(expr ast.Expr) bool {
+	if expr == nil {
+		return false
+	}
 	leaks := false
 	ast.Inspect(expr, func(n ast.Node) bool {
 		if leaks || n == nil {
 			return false
 		}
-		if sel, isSel := n.(*ast.SelectorExpr); isSel {
-			if sel.Sel != nil && !ast.IsExported(sel.Sel.Name) {
+		switch node := n.(type) {
+		case *ast.FuncType:
+			// Inspect ONLY parameter/result/type-param type expressions, never lowercase parameter variable names!
+			if node.TypeParams != nil {
+				for _, f := range node.TypeParams.List {
+					if exprReferencesUnexportedIdent(f.Type) {
+						leaks = true
+						return false
+					}
+				}
+			}
+			if node.Params != nil {
+				for _, f := range node.Params.List {
+					if exprReferencesUnexportedIdent(f.Type) {
+						leaks = true
+						return false
+					}
+				}
+			}
+			if node.Results != nil {
+				for _, f := range node.Results.List {
+					if exprReferencesUnexportedIdent(f.Type) {
+						leaks = true
+						return false
+					}
+				}
+			}
+			return false
+
+		case *ast.SelectorExpr:
+			if node.Sel != nil && !ast.IsExported(node.Sel.Name) {
 				leaks = true
 				return false
 			}
-			// Package qualifier `pkg.ExportedType` has lowercase `pkg`; do not flag `sel.X` as unexported!
-			if _, pkgIdent := sel.X.(*ast.Ident); pkgIdent {
+			// Package qualifier `pkg.ExportedType` has lowercase `pkg`; do not flag `node.X` as unexported!
+			if _, pkgIdent := node.X.(*ast.Ident); pkgIdent {
 				return false
 			}
 			return true
-		}
-		if id, isIdent := n.(*ast.Ident); isIdent {
-			if !predeclaredGoIdents[id.Name] && !ast.IsExported(id.Name) {
+
+		case *ast.Ident:
+			if !predeclaredGoIdents[node.Name] && !ast.IsExported(node.Name) {
 				leaks = true
 				return false
 			}
+			return false
 		}
 		return true
 	})
@@ -445,6 +478,9 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 				continue
 			}
 			if d.Recv != nil && len(d.Recv.List) > 0 && !isExportedTypeExpr(d.Recv.List[0].Type) {
+				continue
+			}
+			if exprReferencesUnexportedIdent(d.Type) {
 				continue
 			}
 			fnCopy := *d

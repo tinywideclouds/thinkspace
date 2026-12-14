@@ -272,7 +272,12 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	if !isEpic {
 		tracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, parentBaseBranch)
+		childCompleted := false
 		defer func() {
+			if !childCompleted && ctx.Err() != nil {
+				// Preserve live candidate/* branches on server shutdown / disconnect so OrphanRecoverer can resume review.
+				return
+			}
 			finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
 			defer cancel()
 			if finalizeErr := tracker.Finalize(finCtx, "Superseded by synthesis"); finalizeErr != nil && s.logger != nil {
@@ -305,6 +310,7 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		if err != nil {
 			return flows.StepOutcome{}, err
 		}
+		childCompleted = true
 
 		return flows.StepOutcome{
 			StepID:       directive.StepID,
@@ -410,6 +416,16 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		}, nil
 	}
 
+	emitManagerFlowStatus(
+		execCtx.Emitter,
+		"Assembling final Epic deliverable from staged waves...",
+	)
+
+	// Clean up any leftover per-wave worker branches before squashing stagingBranch into the final deliverable candidate.
+	if finWavesErr := waveTracker.Finalize(ctx, "Staged into epic branch"); finWavesErr != nil {
+		s.logWarn(ctx, "failed finalizing per-wave worker branches before epic squash", "error", finWavesErr)
+	}
+
 	finalCandID := fmt.Sprintf("%s-%s-final", parentAddr.ChatID, flowName)
 	commitTitle := summary
 	if res.State.EpicPlan != nil && strings.TrimSpace(res.State.EpicPlan.Goal) != "" {
@@ -498,7 +514,13 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	mainTracker := candidate.NewCandidateTrackerOnBranch(s.service, parentAddr, parentBaseBranch)
 	mainTracker.RegisterCandidate(squashedCand)
+	finalFlowFinished := false
 	defer func() {
+		if !finalFlowFinished && ctx.Err() != nil {
+			// Preserve candidate/<chatID>-epic-<flowID>-final if interrupted during Final Resolution
+			// so OrphanRecoverer can recover and merge the squashed Epic deliverable on reconnect!
+			return
+		}
 		finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
 		defer cancel()
 		if finErr := mainTracker.Finalize(finCtx, "Epic final resolution finalized"); finErr != nil {
@@ -562,6 +584,7 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	if finalErr != nil {
 		return flows.StepOutcome{}, finalErr
 	}
+	finalFlowFinished = true
 
 	if finalRes.State.UserStrategy == flows.StrategySkip {
 		if compErr := diamond.LifecycleNode().Complete(ctx, finalRes.Summary, leanFinalRecords, s.sink); compErr != nil {
@@ -579,10 +602,10 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		OptionsID:    finalRes.State.LastOptionsNodeID,
 		Strategy:     finalRes.State.UserStrategy,
 		AutoAccept:   finalRes.State.AutoAccept,
-		Approved:     finalRes.State.PlanApproved,
+		Approved:     res.State.PlanApproved,
 		Reason:       res.State.ApprovalReason,
 		Synthesized:  finalRes.State.Synthesized,
 		Resolved:     finalRes.State.ResolutionDone,
-		Aborted:      finalRes.State.Aborted,
+		Aborted:      res.State.Aborted,
 	}, nil
 }

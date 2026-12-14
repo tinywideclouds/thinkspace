@@ -2,8 +2,8 @@
   <div
     [class]="(lane.isFocused
       ? 'border-indigo-300 bg-indigo-50/35 ring-1 ring-inset ring-indigo-300/60'
-      : lane.status === 'running'
-        ? 'border-blue-200 bg-blue-50/20'
+      : lane.status === 'running' || lane.status === 'reviewing'
+        ? 'border-sky-200 bg-sky-50/20'
         : lane.status === 'has_issue' || lane.status === 'cycle'
           ? 'border-amber-300 bg-amber-50/20'
           : 'border-gray-200/90')
@@ -45,10 +45,8 @@
           <span
             [class]="'text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-1 ' + getBadgeClass(lane)"
           >
-            @if (lane.status === 'running') {
-              <span
-                class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping"
-              ></span>
+            @if (lane.status === 'running' || lane.status === 'reviewing') {
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
             }
             {{ lane.badge }}
           </span>

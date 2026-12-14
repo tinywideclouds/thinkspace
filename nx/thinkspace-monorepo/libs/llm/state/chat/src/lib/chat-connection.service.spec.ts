@@ -105,6 +105,7 @@ interface MockCognitiveStore {
   pendingContextReview: WritableSignal<PreviewContext | null>;
   pendingStrategy: WritableSignal<boolean>;
   pendingStrategyCanChallenge: WritableSignal<boolean>;
+  pendingStrategyCanMerge: WritableSignal<boolean>;
   pendingReview: WritableSignal<CandidateReviewRequest | null>;
   pendingReviewBranch: Signal<string | null>;
   pendingScaffold: WritableSignal<PendingScaffoldRequest | null>;
@@ -221,6 +222,7 @@ describe('ChatConnectionService', () => {
       pendingContextReview: signal(null),
       pendingStrategy: signal(false),
       pendingStrategyCanChallenge: signal(false),
+      pendingStrategyCanMerge: signal(false),
       pendingReview: pendingReviewSig,
       pendingReviewBranch: computed(() => pendingReviewSig()?.branch ?? null),
       pendingScaffold: signal(null),
@@ -303,12 +305,13 @@ describe('ChatConnectionService', () => {
     expect(socketMock.loadHistory).toHaveBeenCalledWith('space-1', 'chat-1', '', 20, 10);
   });
 
-  it('keeps isDeepTurnEscalated false on normal chat turns and activates it only on Architect/Flow submissions or escalation telemetry', () => {
+  it('keeps isDeepTurnEscalated false on normal chat turns, activates on escalation, and reconciles server chat_runtime_state snapshots', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
 
     service.submitPrompt('Fast chat question');
     expect(service.isTurnRunning()).toBe(true);
+    expect(service.isMainTurnActive()).toBe(true);
     expect(service.isDeepTurnEscalated()).toBe(false);
 
     wsSubject.next({
@@ -330,20 +333,50 @@ describe('ChatConnectionService', () => {
     expect(service.isDeepTurnEscalated()).toBe(true);
 
     wsSubject.next({
-      type: 'telemetry_event',
-      channel: 'manager',
-      id: 'tel-done-1',
-      eventType: 'turn_complete',
-      timestamp: Temporal.Instant.from('2026-10-23T12:00:10Z'),
-      message: 'Done',
-      summary: '',
+      type: 'streamed_graph_event',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      event: {
+        id: 'mgr-prose-1',
+        type: 'model',
+        timestamp: Temporal.Instant.from('2026-10-23T12:00:08Z'),
+        tags: [],
+        tombstoned: false,
+        metadata: { context_recipe_id: 'rec-mgr-1' },
+        edges: {},
+        content: 'Direct Architect response without spawning sub-agents.',
+      },
     } satisfies AppEvent);
 
     expect(service.isTurnRunning()).toBe(false);
+    expect(service.isMainTurnActive()).toBe(false);
     expect(service.isDeepTurnEscalated()).toBe(false);
 
-    service.submitPrompt({ text: 'Plan refactor', roleOverride: 'manager' });
-    expect(service.isDeepTurnEscalated()).toBe(true);
+    // Server runtime snapshot with mainAwaitingHumanGate=true pauses spinner while keeping mainTurnActive=true
+    wsSubject.next({
+      type: 'chat_runtime_state',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      mainTurnActive: true,
+      mainAwaitingHumanGate: true,
+      activeAsideBranches: ['aside-0195'],
+    } satisfies AppEvent);
+    expect(service.isMainTurnActive()).toBe(true);
+    expect(service.isMainAwaitingGate()).toBe(true);
+    expect(service.isTurnRunning()).toBe(false);
+    expect(asideStore.isBranchRunning('aside-0195')).toBe(true);
+
+    // Server runtime snapshot with mainTurnActive=false clears any optimistic client "Thinking..." state
+    wsSubject.next({
+      type: 'chat_runtime_state',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      mainTurnActive: false,
+      mainAwaitingHumanGate: false,
+      activeAsideBranches: [],
+    } satisfies AppEvent);
+    expect(service.isMainTurnActive()).toBe(false);
+    expect(service.isTurnRunning()).toBe(false);
+    expect(asideStore.isBranchRunning('aside-0195')).toBe(false);
   });
 
   it('restores only graph-persisted aside_status=open asides on sync_history, keeps folded ignored tail asides collapsed, and dispatches parkAside when folding an open aside', () => {
@@ -440,13 +473,11 @@ describe('ChatConnectionService', () => {
     expect(socketMock.loadSubGraph).toHaveBeenCalledTimes(1);
     expect(socketMock.loadSubGraph).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-open');
 
-    // Folding the open aside dispatches parkAside to persist aside_status='ignored'
     service.parkAside('aside-open');
     expect(socketMock.parkAside).toHaveBeenCalledWith('space-1', 'chat-1', 'aside-open');
     expect(asideStore.expandedAsideBranch()).toBeNull();
     expect(asideStore.threads().get('aside-open')?.lifecycle).toBe('ignored');
 
-    // Continuing a parked aside sends submitAsidePrompt on the same branch and marks it open again
     service.submitAsidePrompt('Continue parked tangent', 'aside-parked-tail');
     expect(socketMock.submitAsidePrompt).toHaveBeenCalledWith(
       'space-1',
@@ -584,7 +615,7 @@ describe('ChatConnectionService', () => {
     expect(cognitiveMock.activeDigests()['d-aside-1']?.title).toBe('Aside Takeaways');
   });
 
-  it('routes request_strategy with canChallenge and dispatches selectStrategy with challengeRetention', () => {
+  it('routes request_strategy with canChallenge & canMerge, dispatches MERGE strategy, and forwards multi-branch submitReview', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
 
@@ -592,22 +623,40 @@ describe('ChatConnectionService', () => {
       type: 'request_strategy',
       active: true,
       canChallenge: true,
+      canMerge: true,
     } satisfies AppEvent);
 
     expect(cognitiveMock.pendingStrategy()).toBe(true);
     expect(cognitiveMock.pendingStrategyCanChallenge()).toBe(true);
+    expect(cognitiveMock.pendingStrategyCanMerge()).toBe(true);
 
     service.selectStrategy({
-      strategy: DelegationStrategy.CHALLENGE,
-      autoAccept: false,
-      challengeRetention: 'ephemeral',
+      strategy: DelegationStrategy.MERGE,
+      autoAccept: true,
     });
 
     expect(cognitiveMock.pendingStrategy()).toBe(false);
+    expect(cognitiveMock.pendingStrategyCanMerge()).toBe(false);
+    expect(service.isTurnRunning()).toBe(true);
     expect(socketMock.selectStrategy).toHaveBeenCalledWith(
-      DelegationStrategy.CHALLENGE,
-      false,
-      'ephemeral'
+      DelegationStrategy.MERGE,
+      true,
+      ''
+    );
+
+    service.submitReview({
+      selectedBranch: 'candidate/cand-1',
+      selectedBranches: ['candidate/cand-1', 'candidate/cand-2'],
+      accepted: true,
+      reason: 'Merge both disjoint files',
+    });
+
+    expect(service.isTurnRunning()).toBe(true);
+    expect(socketMock.submitReviewDecision).toHaveBeenCalledWith(
+      'candidate/cand-1',
+      true,
+      'Merge both disjoint files',
+      ['candidate/cand-1', 'candidate/cand-2']
     );
   });
 

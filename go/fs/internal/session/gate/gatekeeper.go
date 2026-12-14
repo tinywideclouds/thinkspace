@@ -53,8 +53,6 @@ func NewPolicyGatekeeper(
 	}
 }
 
-// NewStaticPolicyGatekeeper constructs a PolicyGatekeeper using explicit worker review policy
-// settings when a full ServiceManager is not present.
 func NewStaticPolicyGatekeeper(
 	logger *slog.Logger,
 	workspaceService *thinkspace.Service,
@@ -184,8 +182,15 @@ func (p *PolicyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
 }
 
 func (p *PolicyGatekeeper) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	return p.ChooseNextStepWithCapabilities(canChallenge, false)
+}
+
+func (p *PolicyGatekeeper) ChooseNextStepWithCapabilities(canChallenge bool, canMerge bool) (flows.FlowStrategy, bool, string) {
 	if p.next == nil {
 		return flows.StrategySkip, false, ""
+	}
+	if scgk, ok := p.next.(StrategyCapabilitiesGatekeeper); ok {
+		return scgk.ChooseNextStepWithCapabilities(canChallenge, canMerge)
 	}
 	if sgk, ok := p.next.(StrategyGatekeeper); ok {
 		return sgk.ChooseNextStepWithOptions(canChallenge)

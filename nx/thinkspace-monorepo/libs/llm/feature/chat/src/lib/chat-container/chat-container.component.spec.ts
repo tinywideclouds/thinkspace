@@ -96,6 +96,7 @@ describe('ChatContainerComponent', () => {
 
   const loadSpaceSettingsSpy = vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS);
   const loadShortcutsSpy = vi.fn().mockResolvedValue([]);
+  const requestOpenInWorkbenchSpy = vi.fn();
   const isFocusModeSig = signal(false);
   const viewModeSig = signal<'linear' | 'cognitive'>('linear');
 
@@ -145,6 +146,7 @@ describe('ChatContainerComponent', () => {
             toggleTagFilter: vi.fn(),
             inspectFlow: vi.fn(),
             viewGraph: vi.fn(),
+            requestOpenInWorkbench: requestOpenInWorkbenchSpy,
             uiSettings: {
               isFocusMode: isFocusModeSig,
             },
@@ -183,7 +185,7 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('hydrates space settings and shortcuts, mounts sub-features, and forwards side-panel file requests', () => {
+  it('hydrates space settings and shortcuts, mounts sub-features, and forwards side-panel file requests to both output and TimelineFacade', () => {
     expect(loadSpaceSettingsSpy).toHaveBeenCalledWith('space-1');
     expect(loadShortcutsSpy).toHaveBeenCalledWith({
       spaceId: 'space-1',
@@ -200,6 +202,7 @@ describe('ChatContainerComponent', () => {
       'docs/hymn.md'
     );
     expect(fileSpy).toHaveBeenCalledWith('docs/hymn.md');
+    expect(requestOpenInWorkbenchSpy).toHaveBeenCalledWith('docs/hymn.md');
   });
 
   it('toggles the right panel and switches between LinearFeed and CognitiveGraph', () => {

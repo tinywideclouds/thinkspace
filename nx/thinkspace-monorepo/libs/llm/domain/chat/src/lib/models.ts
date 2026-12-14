@@ -163,7 +163,7 @@ export type PlannedFlowStageKind =
   | 'adversarial_audit'
   | 'merge';
 
-export type FlowFanInPreset = 'ask_at_gate' | 'manual' | 'review' | 'refine';
+export type FlowFanInPreset = 'ask_at_gate' | 'manual' | 'review' | 'refine' | 'merge';
 export type FlowChallengePreset = 'off' | 'on_demand' | 'auto';
 
 export interface FlowStagePlanConfig {
@@ -302,6 +302,7 @@ export enum DelegationStrategy {
   REVIEW = 3,
   REFINE = 4,
   CHALLENGE = 5,
+  MERGE = 6,
 }
 
 export type ModelFallbackAction = 'retry_primary' | 'use_fallback' | 'cancel';
@@ -355,6 +356,78 @@ export interface CandidateReviewRequest {
   branch: string;
   prompt: string;
   candidates: CandidateReviewOption[];
+}
+
+export interface CandidatePathConflict {
+  path: string;
+  branchRefs: string[];
+}
+
+/**
+ * Inspects a subset of `CandidateReviewOption`s (matching `selectedBranchRefs`) and returns
+ * any file paths modified by 2 or more selected candidates so the UI can warn or block
+ * conflicting mechanical merges (and power future conflict-resolution views).
+ */
+export function detectCandidateReviewConflicts(
+  candidates: ReadonlyArray<CandidateReviewOption>,
+  selectedBranchRefs: ReadonlyArray<string>
+): CandidatePathConflict[] {
+  const selectedSet = new Set(
+    selectedBranchRefs.map((b) => b.trim()).filter(Boolean)
+  );
+  if (selectedSet.size <= 1) {
+    return [];
+  }
+
+  const branchesByPath = new Map<string, string[]>();
+  for (const cand of candidates) {
+    const ref = (cand.branchRef || '').trim();
+    if (!ref || !selectedSet.has(ref)) {
+      continue;
+    }
+    const touchedInCand = new Set<string>();
+    for (const f of cand.files || []) {
+      const clean = (f.path || '').trim();
+      if (clean) touchedInCand.add(clean);
+      const oldClean = (f.oldPath || '').trim();
+      if (oldClean) touchedInCand.add(oldClean);
+    }
+    for (const path of touchedInCand) {
+      const list = branchesByPath.get(path) ?? [];
+      if (!list.includes(ref)) {
+        list.push(ref);
+      }
+      branchesByPath.set(path, list);
+    }
+  }
+
+  const conflicts: CandidatePathConflict[] = [];
+  for (const [path, branchRefs] of branchesByPath.entries()) {
+    if (branchRefs.length > 1) {
+      conflicts.push({ path, branchRefs });
+    }
+  }
+  return conflicts.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Returns all non-synthesis candidate branchRefs when 2+ candidates have known,
+ * completely disjoint file sets (preferring passed candidates when >=2 passed).
+ */
+export function findDisjointCandidateBranches(
+  candidates: ReadonlyArray<CandidateReviewOption>
+): string[] {
+  const workers = candidates.filter((c) => !c.isSynthesis && c.files?.length > 0);
+  if (workers.length < 2) {
+    return [];
+  }
+  const passedWorkers = workers.filter((c) => c.passed);
+  const pool = passedWorkers.length >= 2 ? passedWorkers : workers;
+  const refs = pool.map((c) => c.branchRef.trim()).filter(Boolean);
+  if (refs.length < 2) {
+    return [];
+  }
+  return detectCandidateReviewConflicts(pool, refs).length === 0 ? refs : [];
 }
 
 export interface PhaseGateState {

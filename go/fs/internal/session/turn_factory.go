@@ -124,10 +124,10 @@ func (f *TurnRunnerFactory) NewRunner(
 		sink,
 		gatekeeper,
 	)
-	gateStep := steps.NewGateStep(flows.ActionGate, f.session, tracker, diamond, sink, gatekeeper)
-	strategyGateStep := steps.NewGateStep(flows.ActionRequestStrategy, f.session, tracker, diamond, sink, gatekeeper)
-	manualReviewGateStep := steps.NewGateStep(flows.ActionManualReview, f.session, tracker, diamond, sink, gatekeeper)
-	resolutionStep := steps.NewResolutionStepWithService(tracker, f.workspaceService)
+	gateStep := steps.NewGateStepWithService(f.logger, flows.ActionGate, f.session, f.registry, f.workspaceService, tracker, diamond, sink, gatekeeper)
+	strategyGateStep := steps.NewGateStepWithService(f.logger, flows.ActionRequestStrategy, f.session, f.registry, f.workspaceService, tracker, diamond, sink, gatekeeper)
+	manualReviewGateStep := steps.NewGateStepWithService(f.logger, flows.ActionManualReview, f.session, f.registry, f.workspaceService, tracker, diamond, sink, gatekeeper)
+	resolutionStep := steps.NewResolutionStepWithDomain(f.logger, f.session, f.registry, tracker, f.workspaceService)
 	waveReviewStep := steps.NewWaveReviewStep(
 		f.logger,
 		f.session,

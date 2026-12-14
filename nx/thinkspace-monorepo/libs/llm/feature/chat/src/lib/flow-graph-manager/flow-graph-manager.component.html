@@ -26,14 +26,18 @@
             ? 'bg-indigo-600 text-white'
             : awaitingResolutionKind()
               ? 'bg-amber-100 text-amber-950 border border-amber-300'
-              : 'bg-blue-100 text-blue-900 border border-blue-200')
+              : headerLiveStatus()
+                ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                : 'bg-emerald-100 text-emerald-900 border border-emerald-200')
             + ' text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0'">
           {{
             isBlueprintReviewActive()
               ? '🗺️ Flow Blueprint'
               : awaitingResolutionKind()
                 ? '👀 Awaiting Review'
-                : '⚡ Live Flow'
+                : headerLiveStatus()
+                  ? '⚡ Running'
+                  : '✅ Flow'
           }}
         </span>
 
@@ -49,6 +53,15 @@
 
     <!-- Semantic Navigation Toolbar -->
     <div class="flex items-center gap-1.5 shrink-0 flex-wrap text-xs">
+      @if (headerLiveStatus(); as liveStatus) {
+        <span
+          [title]="liveStatus"
+          class="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-sky-900 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200 max-w-[260px] truncate">
+          <span class="w-1.5 h-1.5 rounded-full bg-sky-600 shrink-0"></span>
+          <span class="truncate">{{ liveStatus }}</span>
+        </span>
+      }
+
       <span class="text-[11px] font-mono text-gray-600 bg-gray-100 px-2 py-1 rounded-md border border-gray-200">
         {{ liveNodeCount() }} live
         @if (plannedNodeCount() > 0) {
@@ -120,6 +133,7 @@
             <llm-gate-action-panel
               [pendingStrategy]="pendingStrategy()"
               [canChallenge]="pendingStrategyCanChallenge()"
+              [canMerge]="pendingStrategyCanMerge()"
               [hasVerificationFailure]="hasVerificationFailureInContext()"
               [pendingReview]="pendingReview()"
               [pendingScaffold]="pendingScaffold()"
@@ -143,6 +157,7 @@
           [supportsChallenge]="supportsChallenge()"
           [baseRef]="baseRef()"
           [collapsed]="isOverviewCollapsed()"
+          [liveStage]="liveStageSnapshot()"
           (collapseToggled)="toggleOverviewCollapse()"
           (branchSelected)="onBranchSelectedFromOverview($event)"
           (rootNodeSelected)="onRootProposalSelected($event)"
@@ -168,6 +183,7 @@
           [recipeError]="recipeError()"
           [pendingStrategy]="pendingStrategy()"
           [pendingStrategyCanChallenge]="pendingStrategyCanChallenge()"
+          [pendingStrategyCanMerge]="pendingStrategyCanMerge()"
           [pendingReview]="pendingReview()"
           [pendingScaffold]="pendingScaffold()"
           (inspectorClosed)="closeInspector()"
@@ -197,6 +213,7 @@
         [flowItem]="activeFlowItem()"
         [supportsChallenge]="supportsChallenge()"
         [awaitingResolution]="awaitingResolutionKind()"
+        [liveStage]="liveStageSnapshot()"
         (subGraphLoadRequested)="connection.loadSubGraph($event)"
         (nodeClicked)="onNodeSelected($event)"
         (plannedStageClicked)="onPlannedStageSelected($event)"

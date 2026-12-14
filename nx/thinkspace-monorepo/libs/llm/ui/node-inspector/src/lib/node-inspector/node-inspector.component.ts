@@ -93,6 +93,7 @@ export class NodeInspectorComponent implements FileInspectablePanel {
 
   public readonly pendingStrategy = input<boolean>(false);
   public readonly pendingStrategyCanChallenge = input<boolean>(false);
+  public readonly pendingStrategyCanMerge = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
   public readonly pendingScaffold = input<ScaffoldRequestView | null>(null);
 

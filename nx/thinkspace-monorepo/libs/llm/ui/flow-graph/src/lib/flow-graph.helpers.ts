@@ -12,7 +12,7 @@ import {
   normalizeCandidateId,
   parseGateCandidateIds,
 } from '@org/llm-domain-workbench';
-import { DagNodeInput } from '@org/core-ui-graph';
+import { DagEdge, DagNodeInput } from '@org/core-ui-graph';
 import {
   CandidateNodeBadgeView,
   FLOW_NODE_HEIGHT,
@@ -21,6 +21,8 @@ import {
   FlowBranchSummary,
   FlowCanvasPayload,
   FlowGateSystemKind,
+  FlowLiveStageSnapshot,
+  FlowNodeSemanticKind,
   LayoutNode,
   PlannedBranchSeed,
 } from './flow-graph.models';
@@ -57,6 +59,248 @@ export function isTerminalCandidateResolutionItem(item: ChatItem): boolean {
     item.resolutionStatus ||
     (item.verificationStatus ? 'pending' : item.accepted ? 'accepted' : 'rejected');
   return resStatus !== 'pending';
+}
+
+export function classifyFlowNodeSemanticKind(
+  item: ChatItem,
+  allNodes: ReadonlyArray<ChatItem> = []
+): FlowNodeSemanticKind {
+  if (item.type === 'system') {
+    const gk = isFlowGateSystemItem(item);
+    if (gk === 'review' || gk === 'strategy') {
+      return 'gate';
+    }
+    return 'fan_in';
+  }
+
+  const agentId = (item.metadata?.['agent_id'] || '').trim().toLowerCase();
+
+  if (item.type === 'candidate_resolution') {
+    if (isTerminalCandidateResolutionItem(item)) {
+      return item.accepted || item.resolutionStatus === 'accepted'
+        ? 'resolution'
+        : 'outcome_warn';
+    }
+    const badges = buildCandidateNodeBadges(item, allNodes);
+    if (badges?.resolutionLabel === 'MERGED') {
+      return 'resolution';
+    }
+    if (item.verificationStatus === 'verify_failed' || item.passed === false) {
+      return 'outcome_warn';
+    }
+    return 'outcome_ok';
+  }
+
+  if (
+    agentId === 'challenger' ||
+    agentId.includes('adversarial') ||
+    agentId.includes('challenge')
+  ) {
+    return 'audit';
+  }
+  if (agentId === 'synthesis' || agentId === 'collaborative' || agentId === 'manual_merge') {
+    return 'synthesis';
+  }
+  if (agentId && agentId !== 'manager') {
+    return 'worker';
+  }
+  return 'root';
+}
+
+function formatAgentLiveCaption(status: string, attempt: number): string {
+  const clean = (status || 'running').split('_').join(' ').trim();
+  if (attempt > 1 && !clean.toLowerCase().includes('attempt')) {
+    return `Attempt ${attempt} · ${clean}`;
+  }
+  return clean;
+}
+
+function isAgentStatusActive(status: string): boolean {
+  const lower = (status || '').trim().toLowerCase();
+  return lower !== '' && lower !== 'completed' && lower !== 'failed';
+}
+
+/**
+ * Identifies which canvas nodes are actively executing right now (the "execution frontier")
+ * and attaches concise live status captions without touching any templates.
+ */
+export function resolveFlowExecutionFrontier(params: {
+  nodes: ReadonlyArray<LayoutNode>;
+  liveStage?: FlowLiveStageSnapshot | null;
+  actionRequiredNodeIds?: ReadonlySet<string>;
+  isBlueprintReview?: boolean;
+}): {
+  activeNodeIds: ReadonlySet<string>;
+  nodeLiveCaptions: ReadonlyMap<string, string>;
+} {
+  const activeIds = new Set<string>();
+  const captions = new Map<string, string>();
+  const { nodes, liveStage, actionRequiredNodeIds, isBlueprintReview } = params;
+
+  if (
+    !liveStage ||
+    !liveStage.isRunning ||
+    isBlueprintReview ||
+    (actionRequiredNodeIds && actionRequiredNodeIds.size > 0) ||
+    nodes.length === 0
+  ) {
+    return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+  }
+
+  // 1. Check per-agent live telemetry (worker branches or synthesis worker)
+  for (const [agentId, agentSnap] of liveStage.agents.entries()) {
+    if (!isAgentStatusActive(agentSnap.status)) {
+      continue;
+    }
+
+    const liveForAgent = nodes.filter(
+      (n) => !n.isPlanned && n.data?.metadata?.['agent_id'] === agentId
+    );
+    const hasOutcomeAlready = liveForAgent.some(
+      (n) => n.data?.type === 'candidate_resolution'
+    );
+    if (hasOutcomeAlready && agentId !== 'synthesis') {
+      continue;
+    }
+
+    const caption = formatAgentLiveCaption(agentSnap.status, agentSnap.attempt);
+    if (liveForAgent.length > 0) {
+      const deepest = liveForAgent.reduce((best, cur) => (cur.y >= best.y ? cur : best));
+      activeIds.add(deepest.id);
+      captions.set(deepest.id, caption);
+      continue;
+    }
+
+    if (agentId === 'synthesis') {
+      const plannedSynth = nodes.find(
+        (n) => n.isPlanned && n.planned?.kind === 'synthesis'
+      );
+      if (plannedSynth) {
+        activeIds.add(plannedSynth.id);
+        captions.set(plannedSynth.id, caption);
+      }
+      continue;
+    }
+
+    const plannedBranch = nodes.find(
+      (n) => n.isPlanned && n.planned?.kind === 'branch' && n.planned.agentId === agentId
+    );
+    if (plannedBranch) {
+      activeIds.add(plannedBranch.id);
+      captions.set(plannedBranch.id, caption);
+    }
+  }
+
+  if (activeIds.size > 0) {
+    return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+  }
+
+  // 2. Post-worker / inter-stage headline routing (Synthesis, Adversarial Audit, Mechanical Merge, Assisted Review)
+  const headline = (liveStage.stageHeadline || '').trim();
+  const lowerHeadline = headline.toLowerCase();
+
+  if (lowerHeadline.includes('adversarial') || lowerHeadline.includes('challenge')) {
+    const plannedAudit = nodes.find(
+      (n) => n.isPlanned && n.planned?.kind === 'adversarial_audit'
+    );
+    if (plannedAudit) {
+      activeIds.add(plannedAudit.id);
+      captions.set(plannedAudit.id, headline);
+      return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+    }
+  }
+
+  if (
+    lowerHeadline.includes('synthesiz') ||
+    lowerHeadline.includes('merg') ||
+    lowerHeadline.includes('assembl')
+  ) {
+    const liveSynth = nodes
+      .filter((n) => !n.isPlanned && n.data?.metadata?.['agent_id'] === 'synthesis')
+      .reduce<LayoutNode | null>((best, cur) => (!best || cur.y >= best.y ? cur : best), null);
+    if (liveSynth) {
+      activeIds.add(liveSynth.id);
+      captions.set(liveSynth.id, headline);
+      return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+    }
+
+    const plannedSynthOrMerge =
+      nodes.find((n) => n.isPlanned && n.planned?.kind === 'synthesis') ??
+      nodes.find((n) => n.isPlanned && n.planned?.kind === 'merge');
+    if (plannedSynthOrMerge) {
+      activeIds.add(plannedSynthOrMerge.id);
+      captions.set(plannedSynthOrMerge.id, headline);
+      return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+    }
+  }
+
+  // 3. Fallback: highlight planned branches if flow just launched before first agent telemetry arrives,
+  // otherwise highlight the deepest non-terminal live node.
+  const plannedBranches = nodes.filter(
+    (n) => n.isPlanned && n.planned?.kind === 'branch'
+  );
+  if (plannedBranches.length > 0) {
+    for (const pb of plannedBranches) {
+      activeIds.add(pb.id);
+      captions.set(pb.id, headline || 'Initializing branch...');
+    }
+    return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+  }
+
+  const nonTerminalLive = nodes.filter(
+    (n) =>
+      !n.isPlanned &&
+      n.data &&
+      !isTerminalCandidateResolutionItem(n.data)
+  );
+  if (nonTerminalLive.length > 0) {
+    const maxY = Math.max(...nonTerminalLive.map((n) => n.y));
+    for (const leaf of nonTerminalLive.filter((n) => n.y === maxY)) {
+      activeIds.add(leaf.id);
+      if (headline) {
+        captions.set(leaf.id, headline);
+      }
+    }
+  }
+
+  return { activeNodeIds: activeIds, nodeLiveCaptions: captions };
+}
+
+export function styleFlowDagEdges(
+  edges: ReadonlyArray<DagEdge>,
+  nodes: ReadonlyArray<LayoutNode>,
+  activeNodeIds: ReadonlySet<string>
+): DagEdge[] {
+  if (edges.length === 0) {
+    return [];
+  }
+  const allLiveItems = nodes
+    .map((n) => n.data)
+    .filter((d): d is ChatItem => Boolean(d));
+  const mergedNodeIds = new Set<string>();
+  for (const n of nodes) {
+    if (n.data && classifyFlowNodeSemanticKind(n.data, allLiveItems) === 'resolution') {
+      mergedNodeIds.add(n.id);
+    }
+  }
+
+  return edges.map((edge) => {
+    if (activeNodeIds.has(edge.targetId)) {
+      return {
+        ...edge,
+        stroke: '#38bdf8',
+        strokeWidth: 2.5,
+      };
+    }
+    if (mergedNodeIds.has(edge.targetId) && !edge.dashed) {
+      return {
+        ...edge,
+        stroke: '#34d399',
+        strokeWidth: 2.25,
+      };
+    }
+    return edge;
+  });
 }
 
 export function resolveFlowNodesWithMainResolutions(params: {
@@ -285,7 +529,7 @@ export function buildCandidateNodeBadges(
   let resolutionClass = 'bg-slate-100 text-slate-700 border-slate-200';
   if (resStatus === 'accepted' || accepted) {
     resolutionLabel = 'MERGED';
-    resolutionClass = 'bg-blue-50 text-blue-800 border-blue-200';
+    resolutionClass = 'bg-emerald-100 text-emerald-900 border-emerald-300';
   } else if (resStatus === 'rejected') {
     resolutionLabel = 'REJECTED';
     resolutionClass = 'bg-red-50 text-red-700 border-red-200';
@@ -381,8 +625,9 @@ export function buildFlowBranchSummaries(params: {
   flowItem: FlowExecutionChatItem | null;
   workerPreview: PreviewContext | null;
   config: FlowStagePlanConfig;
+  liveStage?: FlowLiveStageSnapshot | null;
 }): FlowBranchSummary[] {
-  const { layoutNodes, flowItem, workerPreview, config } = params;
+  const { layoutNodes, flowItem, workerPreview, config, liveStage } = params;
   const seeds = extractPlannedBranches(flowItem, workerPreview);
   const byAgent = new Map<string, FlowBranchSummary>();
 
@@ -414,8 +659,22 @@ export function buildFlowBranchSummaries(params: {
         ? liveNodes.reduce((best, cur) => (cur.y >= best.y ? cur : best))
         : null;
 
-    let status: FlowBranchStatus = plannedNode ? 'planned' : 'running';
+    const liveAgent = liveStage?.agents.get(seed.agentId);
+    const agentActivelyRunning =
+      Boolean(liveStage?.isRunning && liveAgent && isAgentStatusActive(liveAgent.status));
+
+    let status: FlowBranchStatus =
+      agentActivelyRunning ? 'running' : plannedNode ? 'planned' : 'running';
     let fileCount = defaultInjectedCount;
+    let liveDetail: string | undefined;
+    let attempt: number | undefined;
+
+    if (liveAgent && liveAgent.attempt > 1) {
+      attempt = liveAgent.attempt;
+    }
+    if (agentActivelyRunning && liveAgent) {
+      liveDetail = formatAgentLiveCaption(liveAgent.status, liveAgent.attempt);
+    }
 
     const outcomes = liveNodes
       .map((n) => n.data)
@@ -440,23 +699,28 @@ export function buildFlowBranchSummaries(params: {
       if (latest.files?.length) {
         fileCount = latest.files.length;
       }
+      liveDetail = undefined;
     } else if (flowItem?.agents) {
       const rec = flowItem.agents.find((a) => a.agentId === seed.agentId);
       if (rec?.candidateId) {
         const normRec = normalizeCandidateId(rec.candidateId);
         status = acceptedCandIds.has(normRec) ? 'merged' : rec.passed ? 'verified' : 'failed';
         fileCount = rec.files?.length ?? fileCount;
+        liveDetail = undefined;
       }
     }
 
-    byAgent.set(seed.agentId, {
+    const summary: FlowBranchSummary = {
       agentId: seed.agentId,
       instruction: config.branchInstructions[seed.agentId] ?? seed.instruction,
       status,
       targetNodeId: deepestLive?.id ?? plannedNode?.id ?? null,
       isPlanned: Boolean(plannedNode && !deepestLive),
       fileCount,
-    });
+    };
+    if (liveDetail) summary.liveDetail = liveDetail;
+    if (attempt !== undefined) summary.attempt = attempt;
+    byAgent.set(seed.agentId, summary);
   }
 
   for (const ln of layoutNodes) {
@@ -494,14 +758,19 @@ export function buildFlowBranchSummaries(params: {
   return Array.from(byAgent.values());
 }
 
-function fanInPresetLabel(preset: FlowStagePlanConfig['fanInPreset']): string {
+function fanInPresetLabel(
+  preset: FlowStagePlanConfig['fanInPreset'],
+  isSingleBranch = false
+): string {
   switch (preset) {
+    case 'merge':
+      return 'Mechanical Merge';
     case 'refine':
-      return 'Auto-Refine';
+      return isSingleBranch ? 'Auto-Polish' : 'Auto-Refine';
     case 'review':
       return 'Assisted Review';
     case 'manual':
-      return 'Manual Roster';
+      return isSingleBranch ? 'Direct Review' : 'Manual Roster';
     default:
       return 'Pause & Ask';
   }
@@ -563,6 +832,7 @@ export function buildPlannedDagInputs(params: {
     })?.id;
 
   const seeds = extractPlannedBranches(flowItem, workerPreview);
+  const isSingleBranch = seeds.length <= 1;
   const injectedFiles = (workerPreview?.fileContexts ?? []).filter(
     (f) => f.level === 'injected'
   );
@@ -605,7 +875,7 @@ export function buildPlannedDagInputs(params: {
       const stage: PlannedFlowStageNode = {
         id: plannedId,
         kind: 'branch',
-        title: `Branch: ${seed.agentId}`,
+        title: isSingleBranch ? `Worker: ${seed.agentId}` : `Branch: ${seed.agentId}`,
         subtitle: effectiveInst || 'Planned worker execution',
         badge: 'PLANNED',
         agentId: seed.agentId,
@@ -632,8 +902,10 @@ export function buildPlannedDagInputs(params: {
   if (liveJoinOrStrategy.length > 0) {
     const lastGate = liveJoinOrStrategy[liveJoinOrStrategy.length - 1];
     currentTailIds = [lastGate.id];
-  } else if (branchTailIds.length > 0) {
+  } else if (branchTailIds.length > 0 && !isSingleBranch) {
+    // Single-agent runs go straight to review/resolution (no multi-branch "Fan-In" gate!)
     const fanInId = 'planned-fan-in';
+    const presetLbl = fanInPresetLabel(config.fanInPreset, isSingleBranch);
     inputs.push({
       id: fanInId,
       parentIds: branchTailIds,
@@ -646,16 +918,20 @@ export function buildPlannedDagInputs(params: {
           id: fanInId,
           kind: 'fan_in',
           title: 'Fan-In Strategy Gate',
-          subtitle: `Preset: ${fanInPresetLabel(config.fanInPreset)}`,
-          badge: fanInPresetLabel(config.fanInPreset).toUpperCase(),
+          subtitle: `Preset: ${presetLbl}`,
+          badge: presetLbl.toUpperCase(),
         },
       },
     });
     currentTailIds = [fanInId];
+  } else if (branchTailIds.length > 0) {
+    currentTailIds = [...branchTailIds];
   }
 
   const liveSynthNodes = allLive.filter(
-    (n) => n.metadata?.['agent_id'] === 'synthesis'
+    (n) =>
+      n.metadata?.['agent_id'] === 'synthesis' ||
+      n.metadata?.['agent_id'] === 'collaborative'
   );
   const hasReviewGateAlready = liveJoinOrStrategy.some(
     (n) => isFlowGateSystemItem(n) === 'review'
@@ -669,9 +945,10 @@ export function buildPlannedDagInputs(params: {
     !hasReviewGateAlready &&
     currentTailIds.length > 0 &&
     config.fanInPreset !== 'manual' &&
-    (seeds.length > 1 || config.fanInPreset === 'refine')
+    (!isSingleBranch || config.fanInPreset === 'refine')
   ) {
     const synthId = 'planned-synthesis';
+    const isMechanicalMerge = config.fanInPreset === 'merge';
     inputs.push({
       id: synthId,
       parentIds: currentTailIds,
@@ -683,9 +960,16 @@ export function buildPlannedDagInputs(params: {
         stage: {
           id: synthId,
           kind: 'synthesis',
-          title: 'Candidate Synthesis',
-          subtitle: 'Zero-token file adopt + surgical patch merge',
-          badge: config.fanInPreset === 'refine' ? 'QUEUED' : 'OPTIONAL',
+          title: isMechanicalMerge
+            ? 'Combine Disjoint Branches'
+            : isSingleBranch
+              ? 'Refinement Pass'
+              : 'Candidate Synthesis',
+          subtitle: isMechanicalMerge
+            ? 'Zero-token mechanical file assembly across branches'
+            : 'Zero-token file adopt + surgical patch merge',
+          badge:
+            config.fanInPreset === 'refine' || isMechanicalMerge ? 'QUEUED' : 'OPTIONAL',
         },
       },
     });
@@ -736,11 +1020,13 @@ export function buildPlannedDagInputs(params: {
         stage: {
           id: mergeId,
           kind: 'merge',
-          title: 'Final Branch Resolution',
+          title: isSingleBranch ? 'Final Review & Apply' : 'Final Branch Resolution',
           subtitle: config.autoAccept
-            ? 'Auto-accept verified candidate onto base branch'
-            : 'Pause at candidate roster before merging',
-          badge: config.autoAccept ? 'AUTO-MERGE' : 'ROSTER GATE',
+            ? 'Auto-accept verified result onto base branch'
+            : isSingleBranch
+              ? 'Review draft before applying to workspace'
+              : 'Pause at candidate roster before merging',
+          badge: config.autoAccept ? 'AUTO-APPLY' : 'REVIEW GATE',
         },
       },
     });

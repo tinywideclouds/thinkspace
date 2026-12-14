@@ -132,6 +132,10 @@ export function mapDelegationStrategyToProto(
       return ProtoDelegationStrategy.REFINE;
     case DelegationStrategy.CHALLENGE:
       return ProtoDelegationStrategy.CHALLENGE;
+    case DelegationStrategy.MERGE:
+      return ProtoDelegationStrategy.MERGE;
+    default:
+      return ProtoDelegationStrategy.UNSPECIFIED;
   }
 }
 

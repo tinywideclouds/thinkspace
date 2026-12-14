@@ -1,6 +1,7 @@
 package facade
 
 import (
+	"sort"
 	"strings"
 
 	"uuid"
@@ -10,6 +11,37 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
+
+type ChatRuntimeState struct {
+	SpaceID               string
+	ChatID                string
+	MainTurnActive        bool
+	MainAwaitingHumanGate bool
+	ActiveAsideBranches   []string
+}
+
+func MarshalChatRuntimeState(state ChatRuntimeState) ([]byte, error) {
+	branches := make([]string, 0, len(state.ActiveAsideBranches))
+	for _, b := range state.ActiveAsideBranches {
+		if trimmed := strings.TrimSpace(b); trimmed != "" {
+			branches = append(branches, trimmed)
+		}
+	}
+	sort.Strings(branches)
+
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_ChatRuntimeState{
+			ChatRuntimeState: &pb.ChatRuntimeState{
+				SpaceId:               state.SpaceID,
+				ChatId:                state.ChatID,
+				MainTurnActive:        state.MainTurnActive,
+				MainAwaitingHumanGate: state.MainAwaitingHumanGate,
+				ActiveAsideBranches:   branches,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
 
 func MapEscalationFlowToProto(flow flows.EscalationFlow) pb.EscalationFlow {
 	switch flow {

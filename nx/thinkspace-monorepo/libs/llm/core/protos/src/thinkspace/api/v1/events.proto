@@ -11,6 +11,7 @@ enum DelegationStrategy {
   DELEGATION_STRATEGY_REVIEW = 3;
   DELEGATION_STRATEGY_REFINE = 4;
   DELEGATION_STRATEGY_CHALLENGE = 5;
+  DELEGATION_STRATEGY_MERGE = 6;
 }
 
 enum EscalationFlow {
@@ -558,6 +559,7 @@ message LoadSubGraph {
 message RequestStrategy {
   bool active = 1;
   bool can_challenge = 2;
+  bool can_merge = 3;
 }
 
 message RequestReview {
@@ -620,6 +622,14 @@ message AsideRejoined {
   string join_node_id = 5;
   string mode = 6;
   repeated DigestMeta digests = 7;
+}
+
+message ChatRuntimeState {
+  string space_id = 1;
+  string chat_id = 2;
+  bool main_turn_active = 3;
+  bool main_awaiting_human_gate = 4;
+  repeated string active_aside_branches = 5;
 }
 
 message PreviewContext {
@@ -727,6 +737,7 @@ message ReviewDecision {
   string branch = 1;
   bool accepted = 2;
   string reason = 3;
+  repeated string selected_branches = 4;
 }
 
 message ApproveContext {
@@ -885,6 +896,7 @@ message WSEvent {
     PreviewContext preview_context = 18;
     AsideStarted aside_started = 42;
     AsideRejoined aside_rejoined = 43;
+    ChatRuntimeState chat_runtime_state = 45;
 
     ThinkBundle think_bundle = 16;
 

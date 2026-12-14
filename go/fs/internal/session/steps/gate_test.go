@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/dgraph-io/badger/v4"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
+	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
@@ -58,6 +60,106 @@ func (g *midGateInspectingGatekeeper) ReviewCandidateRoster(prompt string, optio
 		g.onReviewRoster()
 	}
 	return g.spyGatekeeper.ReviewCandidateRoster(prompt, options)
+}
+
+func TestGateStep_StrategyCanMergeAndMultiBranchRosterMergeOnGoGitEngine(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	workspaceRoot := t.TempDir()
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	graphDB, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("NewBadgerGraph failed: %v", err)
+	}
+	defer graphDB.Close()
+
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
+		return gitwb.NewGoGitEngine(repoRoot, true)
+	}, graphDB)
+	svc := svcMgr.GetService("concept")
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-multi-merge",
+		ProjectID: "concept",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	for _, seed := range []struct {
+		id   string
+		path string
+		body string
+	}{
+		{"cand-hymn-1", "docs/hymns/part-1.md", "# Part 1\n"},
+		{"cand-hymn-2", "docs/hymns/part-2.md", "# Part 2\n"},
+		{"cand-hymn-3", "docs/hymns/part-3.md", "# Part 3\n"},
+	} {
+		sb, sbErr := svc.SpawnSandbox(ctx, parentAddr.ChatID, seed.id)
+		if sbErr != nil {
+			t.Fatalf("SpawnSandbox(%s) failed: %v", seed.id, sbErr)
+		}
+		_ = sb.WriteFile(ctx, seed.path, []byte(seed.body))
+		_ = sb.ApplyDraft(ctx, "docs: "+seed.id)
+		_ = sb.DeliverForReview(ctx)
+		_ = sb.TearDown(ctx)
+	}
+
+	cands := []flows.Candidate{
+		{ID: "cand-hymn-1", AgentID: "agent-1", Passed: true, Files: map[string]string{"docs/hymns/part-1.md": "# Part 1\n"}},
+		{ID: "cand-hymn-2", AgentID: "agent-2", Passed: true, Files: map[string]string{"docs/hymns/part-2.md": "# Part 2\n"}},
+		{ID: "cand-hymn-3", AgentID: "agent-3", Passed: true, Files: map[string]string{"docs/hymns/part-3.md": "# Part 3\n"}},
+	}
+
+	// 1. Strategy Gate advertises canMerge=true when 2+ candidates touch disjoint files
+	stratSpy := &spyGatekeeper{strategy: flows.StrategyMerge, autoAccept: false}
+	stratStep := steps.NewGateStepWithService(logger, flows.ActionRequestStrategy, nil, nil, svc, nil, nil, nil, stratSpy)
+	stratOut, err := stratStep.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		State:         flows.FlowState{Candidates: cands},
+	}, flows.FlowDirective{StepID: "strat", Action: flows.ActionRequestStrategy})
+	if err != nil {
+		t.Fatalf("GateStep(Strategy canMerge) failed: %v", err)
+	}
+	if !stratSpy.lastCanMerge || stratOut.Strategy != flows.StrategyMerge {
+		t.Fatalf("expected canMerge=true and StrategyMerge, got canMerge=%v out=%+v", stratSpy.lastCanMerge, stratOut)
+	}
+
+	// 2. Manual Review merges 2 selected disjoint branches onto main and rejects unselected 3rd branch
+	tracker := candidate.NewCandidateTracker(svc, parentAddr)
+	for _, c := range cands {
+		tracker.RegisterCandidate(c)
+	}
+
+	reviewSpy := &spyGatekeeper{
+		candidateAccept:  true,
+		selectedBranches: []string{"candidate/cand-hymn-1", "candidate/cand-hymn-2"},
+		candidateReason:  "Merge Part 1 and Part 2 together",
+	}
+	reviewStep := steps.NewGateStepWithService(logger, flows.ActionManualReview, nil, nil, svc, tracker, nil, nil, reviewSpy)
+	revOut, err := reviewStep.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		State:         flows.FlowState{Candidates: cands},
+	}, flows.FlowDirective{StepID: "manual", Action: flows.ActionManualReview})
+	if err != nil {
+		t.Fatalf("GateStep(Multi-branch ManualReview) failed: %v", err)
+	}
+	if !revOut.Resolved || revOut.Text != "Accepted 2 candidate branch(es) via manual review." {
+		t.Errorf("unexpected multi-branch review outcome: %+v", revOut)
+	}
+
+	wbDir := svc.WorkbenchDirectory("concept")
+	if _, err := os.Stat(filepath.Join(wbDir, "docs", "hymns", "part-1.md")); err != nil {
+		t.Errorf("expected part-1.md merged onto main: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wbDir, "docs", "hymns", "part-2.md")); err != nil {
+		t.Errorf("expected part-2.md merged onto main: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wbDir, "docs", "hymns", "part-3.md")); !os.IsNotExist(err) {
+		t.Errorf("expected unselected part-3.md NOT to land on main")
+	}
 }
 
 func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
@@ -225,7 +327,6 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 			t.Errorf("expected LifecycleNode RUNNING with 'Awaiting candidate branch review...' while blocked at gate, got status=%v summary=%q", midGateStatus, midGateSummary)
 		}
 
-		// Verify the durable manual-review gate node carries self-describing metadata
 		parentTimeline, err := graphDB.GetSubGraphTimeline(ctx, parentAddr, parentAddr.GraphID)
 		if err != nil {
 			t.Fatalf("GetSubGraphTimeline failed: %v", err)

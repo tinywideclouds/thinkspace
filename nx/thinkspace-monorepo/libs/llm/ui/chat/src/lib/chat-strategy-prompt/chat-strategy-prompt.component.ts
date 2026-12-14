@@ -28,11 +28,21 @@ export interface StrategySelectionEvent {
             [checked]="autoAccept()"
             (change)="toggleAutoAccept($event)"
           />
-          <span>Auto-accept synthesized result (skip final approval)</span>
+          <span>Auto-accept merged/synthesized result (skip final approval)</span>
         </label>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        @if (canMerge()) {
+          <button
+            type="button"
+            (click)="select(DelegationStrategy.MERGE)"
+            title="Mechanically combine non-competing candidate files into one branch with zero LLM synthesis"
+            class="px-3 py-1.5 rounded-md text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-800 cursor-pointer transition-colors shadow-2xs">
+            🔀 Merge Disjoint
+          </button>
+        }
+
         <button
           type="button"
           (click)="select(DelegationStrategy.MANUAL)"
@@ -90,6 +100,7 @@ export class ChatStrategyPromptComponent {
   public challengeRetention = signal<ChallengeRetention | ''>('');
   public hasVerificationFailure = input<boolean>(false);
   public canChallenge = input<boolean>(false);
+  public canMerge = input<boolean>(false);
   public strategySelected = output<StrategySelectionEvent>();
 
   public toggleAutoAccept(event: Event): void {
@@ -103,9 +114,11 @@ export class ChatStrategyPromptComponent {
   }
 
   public select(strategy: DelegationStrategy): void {
+    const supportsAutoAccept =
+      strategy === DelegationStrategy.REFINE || strategy === DelegationStrategy.MERGE;
     const out: StrategySelectionEvent = {
       strategy,
-      autoAccept: strategy === DelegationStrategy.REFINE ? this.autoAccept() : false,
+      autoAccept: supportsAutoAccept ? this.autoAccept() : false,
     };
     if (strategy === DelegationStrategy.CHALLENGE && this.challengeRetention()) {
       out.challengeRetention = this.challengeRetention();

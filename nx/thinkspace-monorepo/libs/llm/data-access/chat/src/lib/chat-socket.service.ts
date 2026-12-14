@@ -130,8 +130,15 @@ export class ChatSocketService {
     );
   }
 
-  public submitReviewDecision(branch: string, accepted: boolean, reason = ''): void {
-    this.transport.send(ChatWsFacade.createReviewDecision(branch, accepted, reason));
+  public submitReviewDecision(
+    branch: string,
+    accepted: boolean,
+    reason = '',
+    selectedBranches: string[] = []
+  ): void {
+    this.transport.send(
+      ChatWsFacade.createReviewDecision(branch, accepted, reason, selectedBranches)
+    );
   }
 
   public submitScaffoldDecision(approved: boolean): void {

@@ -155,9 +155,10 @@ type SelectStrategy struct {
 }
 
 type ReviewDecision struct {
-	Branch   string
-	Accepted bool
-	Reason   string
+	Branch           string
+	SelectedBranches []string
+	Accepted         bool
+	Reason           string
 }
 
 type ApproveContext struct {

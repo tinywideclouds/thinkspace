@@ -98,9 +98,11 @@ func (server *Server) getOrCreateBroker(spaceID, chatID string) *ChatBroker {
 	defer server.brokersMu.Unlock()
 
 	if broker, ok := server.brokers[key]; ok {
+		broker.SetCoordinate(spaceID, chatID)
 		return broker
 	}
 	broker := NewChatBroker(server.ctx, server.logger)
+	broker.SetCoordinate(spaceID, chatID)
 	server.brokers[key] = broker
 	return broker
 }
@@ -140,8 +142,10 @@ func (server *Server) launchAsideTurn(
 
 	go func(aCtx context.Context, b *ChatBroker) {
 		defer b.FinishAsideTurn(asideBranch)
-		if err := server.turnManager.RunAsideTurn(aCtx, spaceID, chatID, asideBranch, text, opts, b, b, emitter); err != nil {
-			if errors.Is(err, context.Canceled) {
+		runErr := server.turnManager.RunAsideTurn(aCtx, spaceID, chatID, asideBranch, text, opts, b, b, emitter)
+		b.FinishAsideTurn(asideBranch)
+		if runErr != nil {
+			if errors.Is(runErr, context.Canceled) {
 				server.logger.Info("Aside turn cancelled by user",
 					"space_id", spaceID,
 					"chat_id", chatID,
@@ -158,13 +162,13 @@ func (server *Server) launchAsideTurn(
 					"space_id", spaceID,
 					"chat_id", chatID,
 					"aside_branch", asideBranch,
-					"error", err,
+					"error", runErr,
 				)
 				emitter.Emit("aside", telemetry.Event{
 					ID:        uuid.NewV7(),
 					Type:      "error",
 					Timestamp: time.Now(),
-					Message:   fmt.Sprintf("Aside Error: %v", err),
+					Message:   fmt.Sprintf("Aside Error: %v", runErr),
 				})
 			}
 		} else {
@@ -205,18 +209,27 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 	if !started {
 		return
 	}
-	emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
+	managerEmitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
+	systemEmitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("system", data) }}
 	go func(sID, cID string, rec *session.OrphanedFlow, tCtx context.Context, b *ChatBroker) {
 		defer b.FinishTurn()
-		if recErr := server.turnManager.RecoverOrphanedFlow(tCtx, sID, cID, rec, b, b); recErr != nil && !errors.Is(recErr, context.Canceled) {
+		recErr := server.turnManager.RecoverOrphanedFlow(tCtx, sID, cID, rec, b, b)
+		b.FinishTurn()
+		if recErr != nil && !errors.Is(recErr, context.Canceled) {
 			server.logger.Error("orphan flow recovery failed",
 				"space_id", sID,
 				"chat_id", cID,
 				"flow_id", rec.FlowID,
 				"error", recErr,
 			)
+			systemEmitter.Emit("system", telemetry.Event{
+				ID:        uuid.NewV7(),
+				Type:      "error",
+				Timestamp: time.Now(),
+				Message:   fmt.Sprintf("Candidate recovery merge failed: %v", recErr),
+			})
 		}
-		emitter.Emit("manager", telemetry.Event{
+		managerEmitter.Emit("manager", telemetry.Event{
 			ID:        uuid.NewV7(),
 			Type:      "turn_complete",
 			Timestamp: time.Now(),
@@ -280,7 +293,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	var activeBroker *ChatBroker
 	bindBroker := func(spaceID, chatID string) *ChatBroker {
 		broker := server.getOrCreateBroker(spaceID, chatID)
-		if activeBroker != nil && activeBroker != broker {
+		if activeBroker == broker {
+			return broker
+		}
+		if activeBroker != nil {
 			activeBroker.Detach(connectionManager)
 		}
 		activeBroker = broker
@@ -366,9 +382,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			// If a previous turn (or orphan recovery) was parked awaiting a human gate decision and the
+			// user instead submitted a brand-new prompt, cancel the parked gate cleanly before starting!
+			if broker.HasPendingPrompt() {
+				broker.CancelPendingGateAndWait(2 * time.Second)
+			}
+
 			turnCtx, started := broker.TryStartTurnContext()
 			if !started {
 				server.logger.Warn("Ignored prompt submission while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
+				broker.EmitRuntimeState()
 				continue
 			}
 
@@ -391,8 +414,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					AdditionalContext: req.AdditionalContext,
 					ContextSources:    req.ContextSources,
 				}
-				if err := server.turnManager.RunTurnWithOptions(tCtx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter); err != nil {
-					if errors.Is(err, context.Canceled) {
+				runErr := server.turnManager.RunTurnWithOptions(tCtx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter)
+				b.FinishTurn()
+				if runErr != nil {
+					if errors.Is(runErr, context.Canceled) {
 						server.logger.Info("Turn cancelled by user", "space_id", req.SpaceID, "chat_id", req.ChatID)
 						emitter.Emit("manager", telemetry.Event{
 							ID:        uuid.NewV7(),
@@ -401,12 +426,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 							Message:   "Turn cancelled by user.",
 						})
 					} else {
-						server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
+						server.logger.Error("turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", runErr)
 						emitter.Emit("system", telemetry.Event{
 							ID:        uuid.NewV7(),
 							Type:      "error",
 							Timestamp: time.Now(),
-							Message:   fmt.Sprintf("System Error: %v", err),
+							Message:   fmt.Sprintf("System Error: %v", runErr),
 						})
 					}
 				} else {
@@ -431,9 +456,13 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			if broker.HasPendingPrompt() {
+				broker.CancelPendingGateAndWait(2 * time.Second)
+			}
 			turnCtx, started := broker.TryStartTurnContext()
 			if !started {
 				server.logger.Warn("Ignored retry_turn while turn is already active", "space_id", payload.SpaceID, "chat_id", payload.ChatID)
+				broker.EmitRuntimeState()
 				continue
 			}
 
@@ -453,8 +482,10 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					FlowOverride: req.TargetFlow,
 					RoleOverride: req.RoleOverride,
 				}
-				if err := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter); err != nil {
-					if errors.Is(err, context.Canceled) {
+				runErr := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter)
+				b.FinishTurn()
+				if runErr != nil {
+					if errors.Is(runErr, context.Canceled) {
 						server.logger.Info("Retry turn cancelled by user", "space_id", req.SpaceID, "chat_id", req.ChatID)
 						emitter.Emit("manager", telemetry.Event{
 							ID:        uuid.NewV7(),
@@ -463,12 +494,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 							Message:   "Turn cancelled by user.",
 						})
 					} else {
-						server.logger.Error("retry turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", err)
+						server.logger.Error("retry turn failed in execution", "space_id", req.SpaceID, "chat_id", req.ChatID, "error", runErr)
 						emitter.Emit("system", telemetry.Event{
 							ID:        uuid.NewV7(),
 							Type:      "error",
 							Timestamp: time.Now(),
-							Message:   fmt.Sprintf("System Error: %v", err),
+							Message:   fmt.Sprintf("System Error: %v", runErr),
 						})
 					}
 				} else {
@@ -498,17 +529,26 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			broker := bindBroker(payload.SpaceID, payload.ChatID)
 			var explicitFork uuid.UUID
 			if payload.ForkPoint != "" {
 				parsed, parseErr := uuid.Parse(payload.ForkPoint)
 				if parseErr != nil {
 					server.logger.Warn("Invalid fork_point UUID for start_aside", "fork_point", payload.ForkPoint, "error", parseErr)
-					server.emitAsideError(broker, fmt.Sprintf("Invalid fork_point UUID %q: %v", payload.ForkPoint, parseErr))
+					errBytes, mErr := facade.MarshalTelemetryEvent("aside", telemetry.Event{
+						ID:        uuid.NewV7(),
+						Type:      "error",
+						Timestamp: time.Now(),
+						Message:   fmt.Sprintf("Invalid fork_point UUID %q: %v", payload.ForkPoint, parseErr),
+					})
+					if mErr == nil {
+						connectionManager.SendBytes(errBytes)
+					}
 					continue
 				}
 				explicitFork = parsed
 			}
+
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
 
 			asideAddr, forkPoint, err := server.turnManager.StartAsideBranch(connCtx, payload.SpaceID, payload.ChatID, explicitFork, broker)
 			if err != nil {
@@ -593,6 +633,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			go func(req facade.RejoinAside, rCtx context.Context, b *ChatBroker) {
 				defer b.FinishAsideTurn(req.AsideBranch)
 				res, err := server.turnManager.RejoinAsideBranch(rCtx, req.SpaceID, req.ChatID, req.AsideBranch, req.Mode, b)
+				b.FinishAsideTurn(req.AsideBranch)
 				if err != nil {
 					server.logger.Error("Failed rejoining aside branch",
 						"space_id", req.SpaceID,
@@ -968,9 +1009,19 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "review_decision":
 			if inbound.ReviewDecision != nil {
 				if activeBroker != nil {
-					activeBroker.PushReviewDecision(inbound.ReviewDecision.Branch, inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+					activeBroker.PushReviewDecision(
+						inbound.ReviewDecision.Branch,
+						inbound.ReviewDecision.Accepted,
+						inbound.ReviewDecision.Reason,
+						inbound.ReviewDecision.SelectedBranches...,
+					)
 				} else {
-					connectionManager.PushReviewDecision(inbound.ReviewDecision.Branch, inbound.ReviewDecision.Accepted, inbound.ReviewDecision.Reason)
+					connectionManager.PushReviewDecision(
+						inbound.ReviewDecision.Branch,
+						inbound.ReviewDecision.Accepted,
+						inbound.ReviewDecision.Reason,
+						inbound.ReviewDecision.SelectedBranches...,
+					)
 				}
 			}
 

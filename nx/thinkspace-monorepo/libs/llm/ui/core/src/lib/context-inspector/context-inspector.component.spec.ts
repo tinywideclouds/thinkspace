@@ -47,6 +47,16 @@ describe('ContextInspectorComponent', () => {
     vi.restoreAllMocks();
   });
 
+  it('auto-focuses the Approve & Send button when a context preview mounts', async () => {
+    await fixture.whenStable();
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ) as HTMLButtonElement[];
+    const approveBtn = buttons.find((button) => button.textContent?.includes('Approve & Send'));
+    expect(approveBtn).toBeTruthy();
+    expect(document.activeElement).toBe(approveBtn);
+  });
+
   it('splits file contexts into injected and mapbook computed arrays and sums injected tokens', () => {
     expect(component.injectedFiles().length).toBe(2);
     expect(component.mapbookFiles().length).toBe(2);

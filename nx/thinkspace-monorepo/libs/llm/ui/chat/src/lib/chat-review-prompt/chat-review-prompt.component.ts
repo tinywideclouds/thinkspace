@@ -8,13 +8,17 @@ import {
   signal,
 } from '@angular/core';
 import {
+  CandidatePathConflict,
   CandidateReviewOption,
   CandidateReviewRequest,
+  detectCandidateReviewConflicts,
+  findDisjointCandidateBranches,
 } from '@org/llm-domain-chat';
 import { FileChangeSummary } from '@org/llm-domain-workbench';
 
 export interface ReviewDecisionEvent {
   selectedBranch: string;
+  selectedBranches?: string[];
   accepted: boolean;
   reason: string;
 }
@@ -62,29 +66,82 @@ export class ChatReviewPromptComponent {
     ];
   });
 
-  public selectedBranch = linkedSignal<CandidateReviewOption[], string>({
+  public selectedBranches = linkedSignal<CandidateReviewOption[], string[]>({
     source: this.options,
     computation: (opts, previous) => {
       if (opts.length === 0) {
-        return '';
+        return [];
       }
-      if (previous?.value && opts.some((o) => o.branchRef === previous.value)) {
-        return previous.value;
+      const validRefs = new Set(opts.map((o) => o.branchRef));
+      const kept = (previous?.value ?? []).filter((ref) => validRefs.has(ref));
+      if (kept.length > 0) {
+        return kept;
       }
       const firstPassing = opts.find((o) => o.passed);
-      return (firstPassing ?? opts[0]).branchRef;
+      return [(firstPassing ?? opts[0]).branchRef];
     },
   });
+
+  public selectedBranch = computed<string>(() => this.selectedBranches()[0] ?? '');
+
+  public disjointBranches = computed<string[]>(() =>
+    findDisjointCandidateBranches(this.options())
+  );
+
+  public allDisjointSelected = computed<boolean>(() => {
+    const disj = this.disjointBranches();
+    const cur = this.selectedBranches();
+    if (disj.length < 2 || cur.length !== disj.length) {
+      return false;
+    }
+    const curSet = new Set(cur);
+    return disj.every((ref) => curSet.has(ref));
+  });
+
+  public conflicts = computed<CandidatePathConflict[]>(() =>
+    detectCandidateReviewConflicts(this.options(), this.selectedBranches())
+  );
+
+  public hasConflicts = computed<boolean>(() => this.conflicts().length > 0);
+
+  public canSubmitMerge = computed<boolean>(
+    () => this.selectedBranches().length > 0 && !this.hasConflicts()
+  );
 
   public promptText = computed<string>(() => {
     return (
       this.review()?.prompt ||
-      'Select a candidate branch to merge into the timeline, or reject all.'
+      'Select candidate branch(es) to merge into the timeline, or reject all.'
     );
   });
 
+  public isSelected(branchRef: string): boolean {
+    return this.selectedBranches().includes(branchRef);
+  }
+
   public selectOption(branchRef: string): void {
-    this.selectedBranch.set(branchRef);
+    this.selectedBranches.set(branchRef ? [branchRef] : []);
+  }
+
+  public toggleOption(branchRef: string): void {
+    if (!branchRef) return;
+    if (this.options().length <= 1) {
+      this.selectedBranches.set([branchRef]);
+      return;
+    }
+    this.selectedBranches.update((cur) => {
+      if (cur.includes(branchRef)) {
+        return cur.filter((ref) => ref !== branchRef);
+      }
+      return [...cur, branchRef];
+    });
+  }
+
+  public selectAllDisjoint(): void {
+    const disj = this.disjointBranches();
+    if (disj.length >= 2) {
+      this.selectedBranches.set([...disj]);
+    }
   }
 
   public updateReason(event: Event): void {
@@ -93,7 +150,9 @@ export class ChatReviewPromptComponent {
   }
 
   public onFileBadgeClick(opt: CandidateReviewOption, file: FileChangeSummary): void {
-    this.selectOption(opt.branchRef);
+    if (!this.isSelected(opt.branchRef)) {
+      this.selectOption(opt.branchRef);
+    }
     this.fileClicked.emit({
       candidateId: opt.candidateId,
       branchRef: opt.branchRef,
@@ -102,10 +161,18 @@ export class ChatReviewPromptComponent {
   }
 
   public decide(accepted: boolean): void {
-    this.reviewDecided.emit({
-      selectedBranch: accepted ? this.selectedBranch() : '',
+    if (accepted && !this.canSubmitMerge()) {
+      return;
+    }
+    const chosen = accepted ? this.selectedBranches() : [];
+    const out: ReviewDecisionEvent = {
+      selectedBranch: chosen[0] ?? '',
       accepted,
       reason: this.reason().trim(),
-    });
+    };
+    if (chosen.length > 1) {
+      out.selectedBranches = chosen;
+    }
+    this.reviewDecided.emit(out);
   }
 }

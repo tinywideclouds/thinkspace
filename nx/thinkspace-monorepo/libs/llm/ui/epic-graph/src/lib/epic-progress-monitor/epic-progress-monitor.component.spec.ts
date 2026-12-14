@@ -72,6 +72,31 @@ describe('EpicProgressMonitorComponent', () => {
     expect(collapseSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('displays an inter-phase Transition banner when isTurnRunning is true between phases', () => {
+    componentRef.setInput('plan', {
+      ...plan,
+      packages: [
+        { ...plan.packages[0], status: 'completed' },
+        { ...plan.packages[1], status: 'pending' },
+      ],
+    });
+    componentRef.setInput('lanes', [
+      { key: 'wave-0', index: 0, title: 'Phase 1', x: 0, width: 348, status: 'reviewing' },
+      { key: 'wave-1', index: 1, title: 'Phase 2', x: 348, width: 348, status: 'not_started' },
+    ]);
+    componentRef.setInput('isTurnRunning', true);
+    componentRef.setInput(
+      'activityMessage',
+      'Phase 1: reviewing wave architecture & contracts...'
+    );
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Phase 1 → Phase 2');
+    expect(text).toContain('Phase 1: reviewing wave architecture & contracts...');
+    expect(text).toContain('Transition');
+  });
+
   it('hides body when collapsed is true and submits inline Phase Gate steering when expanded', () => {
     componentRef.setInput('collapsed', true);
     fixture.detectChanges();

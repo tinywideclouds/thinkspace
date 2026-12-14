@@ -48,6 +48,7 @@ export class AsideStore {
   public threads = signal<AsideRecordMap>(new Map());
   public loadingSubGraphBranches = signal<StringSet>(new Set());
   public hydratedSubGraphBranches = signal<StringSet>(new Set());
+  public activeRuntimeBranches = signal<StringSet>(new Set());
 
   public isStartingAside = signal<boolean>(false);
   public isAsideTurnRunning = signal<boolean>(false);
@@ -113,6 +114,34 @@ export class AsideStore {
   });
 
   public hasActiveAside = computed<boolean>(() => Boolean(this.activeAsideBranch()));
+
+  public isBranchRunning(asideBranch: string): boolean {
+    const trimmed = (asideBranch || '').trim();
+    if (!trimmed) {
+      return false;
+    }
+    if (this.activeRuntimeBranches().has(trimmed)) {
+      return true;
+    }
+    return this.activeAsideBranch() === trimmed && this.isAsideTurnRunning();
+  }
+
+  public syncActiveAsideBranches(branches: ReadonlyArray<string>): void {
+    const nextSet = new Set(branches.map((b) => b.trim()).filter(Boolean));
+    this.activeRuntimeBranches.set(nextSet);
+
+    const active = this.activeAsideBranch();
+    if (active && nextSet.has(active)) {
+      this.isAsideTurnRunning.set(true);
+      if (!this.asideActivityMessage()) {
+        this.asideActivityMessage.set('Thinking...');
+      }
+    } else if (nextSet.size === 0 && !this.isStartingAside()) {
+      this.isAsideTurnRunning.set(false);
+      this.isRejoining.set(false);
+      this.asideActivityMessage.set('');
+    }
+  }
 
   public isBranchSubGraphLoading(asideBranch: string): boolean {
     return this.loadingSubGraphBranches().has(asideBranch);
@@ -448,6 +477,7 @@ export class AsideStore {
     this.isAsideTurnRunning.set(false);
     this.isRejoining.set(false);
     this.asideActivityMessage.set('');
+    this.activeRuntimeBranches.set(new Set());
   }
 
   public completeRejoin(params?: {

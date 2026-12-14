@@ -14,7 +14,7 @@ import {
   FileInspectablePanel,
   NodeInspectorFileRequest,
 } from '@org/llm-ui-node-inspector';
-import { FlowBranchSummary } from '../flow-graph.models';
+import { FlowBranchSummary, FlowLiveStageSnapshot } from '../flow-graph.models';
 
 @Component({
   selector: 'llm-flow-overview-panel',
@@ -39,12 +39,15 @@ export class FlowOverviewPanelComponent
   public readonly supportsChallenge = input<boolean>(false);
   public readonly baseRef = input<string>('main');
   public readonly collapsed = input<boolean>(false);
+  public readonly liveStage = input<FlowLiveStageSnapshot | null>(null);
 
   public readonly collapseToggled = output<void>();
   public readonly branchSelected = output<string>();
   public readonly rootNodeSelected = output<ChatItem>();
   public readonly configChange = output<FlowStagePlanConfig>();
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
+
+  public isSingleBranch = computed<boolean>(() => this.branches().length <= 1);
 
   public isTerminal = computed<boolean>(() => {
     if (this.awaitingResolution() !== null) {
@@ -54,13 +57,21 @@ export class FlowOverviewPanelComponent
     return st === 'COMPLETED' || st === 'FAILED';
   });
 
+  public activeHeadline = computed<string | null>(() => {
+    const ls = this.liveStage();
+    if (!ls?.isRunning || this.editable() || this.awaitingResolution() !== null) {
+      return null;
+    }
+    return ls.stageHeadline?.trim() || null;
+  });
+
   public displaySummary = computed<string>(() => {
     const raw = (this.flowItem()?.content || '').trim();
     const pending = this.awaitingResolution();
     if (pending && (!raw || raw === 'Flow completed.')) {
       return pending === 'review'
-        ? 'Candidate branch verified — awaiting merge or reject decision above.'
-        : 'Sub-agent execution finished — select Fan-In strategy above.';
+        ? 'Candidate verified — awaiting review decision above.'
+        : 'Worker execution finished — select next step above.';
     }
     return raw;
   });
@@ -99,8 +110,8 @@ export class FlowOverviewPanelComponent
       };
     }
     return {
-      label: 'LIVE',
-      classes: 'bg-blue-100 text-blue-800 border-blue-200',
+      label: 'RUNNING',
+      classes: 'bg-sky-100 text-sky-900 border-sky-300',
     };
   });
 
@@ -189,13 +200,13 @@ export class FlowOverviewPanelComponent
   public getBranchBadgeClass(status: FlowBranchSummary['status']): string {
     switch (status) {
       case 'merged':
-        return 'bg-blue-50 text-blue-800 border-blue-200';
+        return 'bg-emerald-100 text-emerald-900 border-emerald-300';
       case 'verified':
         return 'bg-emerald-50 text-emerald-800 border-emerald-200';
       case 'failed':
         return 'bg-amber-50 text-amber-900 border-amber-200';
       case 'running':
-        return 'bg-blue-100 text-blue-800 border-blue-300 animate-pulse';
+        return 'bg-sky-100 text-sky-900 border-sky-300';
       default:
         return 'bg-indigo-50 text-indigo-700 border-indigo-200';
     }

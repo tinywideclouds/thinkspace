@@ -60,6 +60,8 @@ import {
   FLOW_NODE_WIDTH,
   FlowBranchSummary,
   FlowGraphComponent,
+  FlowLiveAgentSnapshot,
+  FlowLiveStageSnapshot,
   FlowOverviewPanelComponent,
   GraphLayoutResult,
   LayoutNode,
@@ -145,8 +147,11 @@ export class FlowGraphManagerComponent {
   public latestLayout = signal<GraphLayoutResult>({ nodes: [], edges: [] });
 
   public pendingStrategy = this.cognitive.pendingStrategy;
-  public pendingStrategyCanChallenge = computed<boolean>(() =>
-    this.cognitive.pendingStrategyCanChallenge?.() ?? false
+  public pendingStrategyCanChallenge = computed<boolean>(
+    () => this.cognitive.pendingStrategyCanChallenge?.() ?? false
+  );
+  public pendingStrategyCanMerge = computed<boolean>(
+    () => this.cognitive.pendingStrategyCanMerge?.() ?? false
   );
   public pendingReview = this.cognitive.pendingReview;
   public pendingScaffold = this.cognitive.pendingScaffold;
@@ -183,8 +188,8 @@ export class FlowGraphManagerComponent {
     return null;
   });
 
-  public supportsChallenge = computed<boolean>(() =>
-    this.workspace.supportsChallenge?.() ?? false
+  public supportsChallenge = computed<boolean>(
+    () => this.workspace.supportsChallenge?.() ?? false
   );
 
   public effectiveParentGraphId = computed<string | null>(
@@ -209,18 +214,6 @@ export class FlowGraphManagerComponent {
     return null;
   });
 
-  public rootProposalNode = computed<ChatItem | null>(() => {
-    const parentId = this.activeFlowItem()?.edges?.['parent_id'];
-    if (parentId) {
-      const hit = this.graphStore.nodes().get(parentId);
-      if (hit && !hit.tombstoned) return hit;
-    }
-    const topLive = this.latestLayout().nodes.find(
-      (node) => !node.isPlanned && node.y === 0 && node.data
-    );
-    return topLive?.data ?? null;
-  });
-
   public pendingWorkerPreview = computed<PreviewContext | null>(() => {
     if (this.effectiveParentGraphId()) {
       return null;
@@ -233,12 +226,87 @@ export class FlowGraphManagerComponent {
     return this.pendingWorkerPreview() !== null;
   });
 
+  public liveStageSnapshot = computed<FlowLiveStageSnapshot>(() => {
+    const targetId = this.flowId();
+    const liveFlow = this.flowStore?.flowStates?.()?.get(targetId);
+    const card = this.activeFlowItem();
+    const awaitingHuman =
+      this.awaitingResolutionKind() !== null ||
+      this.isBlueprintReviewActive() ||
+      this.pendingScaffold() !== null;
+    const connRunning = Boolean(this.connection.isTurnRunning?.());
+    const cardRunning = card?.status === 'RUNNING';
+    const flowTelemetryRunning = liveFlow?.status === 'running';
+
+    const isRunning =
+      !awaitingHuman &&
+      card?.status !== 'COMPLETED' &&
+      card?.status !== 'FAILED' &&
+      (connRunning || cardRunning || Boolean(flowTelemetryRunning));
+
+    const agents = new Map<string, FlowLiveAgentSnapshot>();
+    if (liveFlow?.agents) {
+      for (const [id, ag] of liveFlow.agents.entries()) {
+        agents.set(id, {
+          agentId: ag.agentId,
+          agentIndex: ag.agentIndex,
+          status: ag.status,
+          attempt: ag.attempt,
+          passed: ag.passed,
+        });
+      }
+    }
+
+    const headline =
+      (this.connection.turnActivityMessage?.() || '').trim() ||
+      (isRunning ? (card?.content || '').trim() : '');
+
+    return {
+      isRunning,
+      stageHeadline: headline,
+      agents,
+    };
+  });
+
+  public headerLiveStatus = computed<string | null>(() => {
+    const snap = this.liveStageSnapshot();
+    if (!snap.isRunning) {
+      return null;
+    }
+    if (snap.stageHeadline) {
+      return snap.stageHeadline;
+    }
+    let runningAgents = 0;
+    for (const ag of snap.agents.values()) {
+      if (ag.status !== 'completed' && ag.status !== 'failed') {
+        runningAgents++;
+      }
+    }
+    if (runningAgents > 0) {
+      return `${runningAgents} ${runningAgents === 1 ? 'worker' : 'branches'} running`;
+    }
+    return 'Executing...';
+  });
+
+  public rootProposalNode = computed<ChatItem | null>(() => {
+    const parentId = this.activeFlowItem()?.edges?.['parent_id'];
+    if (parentId) {
+      const hit = this.graphStore.nodes().get(parentId);
+      if (hit && !hit.tombstoned) return hit;
+    }
+    const topLive = this.latestLayout().nodes.find(
+      (node) => !node.isPlanned && node.y === 0 && node.data
+    );
+    return topLive?.data ?? null;
+  });
+
   public branchSummaries = computed<FlowBranchSummary[]>(() =>
     buildFlowBranchSummaries({
       layoutNodes: this.latestLayout().nodes,
       flowItem: this.activeFlowItem(),
       workerPreview: this.pendingWorkerPreview(),
       config: this.stagePlanConfig(),
+      liveStage: this.liveStageSnapshot(),
     })
   );
 
@@ -450,6 +518,7 @@ export class FlowGraphManagerComponent {
 
       const cfg = this.stagePlanConfig();
       const canChal = this.pendingStrategyCanChallenge();
+      const canMrg = this.pendingStrategyCanMerge();
 
       untracked(() => {
         if (cfg.challengePreset === 'auto' && canChal) {
@@ -465,7 +534,17 @@ export class FlowGraphManagerComponent {
           return;
         }
 
-        if (cfg.fanInPreset !== 'ask_at_gate') {
+        if (cfg.fanInPreset === 'merge' && canMrg) {
+          this.didAutoDispatchPresetForTurn = true;
+          this.connection.selectStrategy({
+            strategy: DelegationStrategy.MERGE,
+            autoAccept: cfg.autoAccept,
+            ...(cfg.challengeRetention ? { challengeRetention: cfg.challengeRetention } : {}),
+          });
+          return;
+        }
+
+        if (cfg.fanInPreset !== 'ask_at_gate' && cfg.fanInPreset !== 'merge') {
           this.didAutoDispatchPresetForTurn = true;
           const mapped =
             cfg.fanInPreset === 'refine'

@@ -1,5 +1,5 @@
 concept:
-  version: 6
+  version: 7
   type: "thinkstate"
   driver: "concept"
   name: "concept"
@@ -60,24 +60,28 @@ concept:
 
         Delegation & Handoff Rules:
         1. Use `inspect_workspace` to verify exact details inside existing Markdown documents before planning updates or answering detailed questions.
-        2. Preserve your reasoning in `context_digest`, keep `instruction` concise: Sub-agents run on faster models without access to your internal reasoning trace. Whenever you have already worked out verified facts, textual reconstructions, translations, citations, or structural outlines, pass those exact findings in `context_digest` so the sub-agent does not have to re-derive them, and give simple, direct formatting/path instructions in `instruction` (or `agent_instructions`). Never write the entire document out twice (once in chat prose and once verbatim inside the tool call).
-        3. For multi-document series, invoke `propose_guided_epic` so each phase pauses on the main timeline for review.
+        2. Preserve your reasoning in `context_digest`, keep `instruction` concise: Sub-agents run on faster models without access to your internal reasoning trace. Whenever you have already worked out verified facts, textual reconstructions, translations, citations, or structural outlines, pass those exact findings in `context_digest` so sub-agents do not have to re-derive them, and give simple, direct formatting/path instructions in `instruction` (or `agent_instructions`). Never write the entire document out twice (once in chat prose and once verbatim inside the tool call).
+        3. Choosing `propose_change` (`direct` vs `collaborative` vs `competitive`) vs `propose_guided_epic`:
+           - Single file (`execution_mode: "direct"`, `agent_count: 1`): Best for creating or updating 1 document (or 2 tiny closely coupled files).
+           - Parallel disjoint files (`execution_mode: "collaborative"`, `2–4` entries in `agent_instructions` each listing its own disjoint `target_files` path): Use this whenever 2–4 documents (e.g., Part 1, Part 2, Part 3) can be written concurrently from your shared `context_digest` in a single wave—their outputs mechanically merge into one combined branch with zero synthesis overhead!
+           - Competing drafts (`execution_mode: "competitive"`): Use ONLY when intentionally exploring distinct interpretations/structures of the SAME document.
+           - Phased series (`propose_guided_epic`): Use ONLY when later waves genuinely depend on reading finished foundational documents from earlier waves, or when the user explicitly asks for a phased plan.
         4. When a topic naturally concludes or a key synthesis is reached, invoke `create_digest` to compress it into long-term memory.
         5. Maintain momentum by delegating directly when instructions are clear; on analytical questions, answer directly and stop cleanly without filler sign-offs.
 
       tools:
         propose_change:
-          description: "Delegate localized Markdown document creation or modification to sub-agents."
+          description: "Delegate Markdown document creation or modification in a single wave using 'direct' (1 agent), 'collaborative' (2+ parallel agents writing disjoint files that mechanically merge), or 'competitive' (competing drafts of the same file)."
           intention_description: "A concise, user-facing explanation of what document(s) are being created or updated."
           assigned_tags_description: "An array of explicit conceptual tags mapping this work to the knowledge base."
-          agent_count_description: "Number of parallel sub-agents to spawn (1 for direct writing; 2+ for disjoint collaborative files or competing drafts)."
-          agent_instructions_description: "Optional per-agent instruction objects when spawning multiple sub-agents."
-          context_digest_description: "Verified findings, source texts/translations, scholarly or analytical notes, and constraints from your reasoning so the sub-agent can write accurately without re-deriving them."
+          agent_count_description: "Number of parallel sub-agents to spawn (1 for 'direct'; 2–4 for 'collaborative' disjoint files or 'competitive' drafts)."
+          agent_instructions_description: "Per-agent instruction objects when spawning multiple sub-agents. For 'collaborative' mode, set each worker's disjoint output path(s) in its own `target_files`."
+          context_digest_description: "Verified findings, source texts/translations, scholarly or analytical notes, and constraints from your reasoning so sub-agents can write accurately without re-deriving them."
           instruction_description: "Brief, directive instructions specifying the exact file path(s) and how to organize the material in `context_digest`."
-          target_files_description: "Optional array of existing file paths from the Mapbook Table of Contents whose full contents sub-agents need to read or update. Do not include brand-new files that do not exist yet."
+          target_files_description: "Optional array of existing file paths from the Mapbook Table of Contents whose full contents sub-agents need to read or update."
 
         propose_guided_epic:
-          description: "Initiate a timeline-paced Guided Epic workflow for multi-document series or research suites."
+          description: "Initiate a timeline-paced Guided Epic workflow ONLY when downstream waves depend on completed upstream documents or the user explicitly asks for a multi-phase plan."
           goal_description: "A clear, user-facing statement of the overarching documentation or research objective."
           assigned_tags_description: "An array of explicit conceptual tags classifying this guided epic in the knowledge graph."
           invariants_description: "Structural rules, terminology conventions, and cross-document invariants that every phase must preserve."

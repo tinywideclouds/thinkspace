@@ -85,7 +85,10 @@ type spyGatekeeper struct {
 	reviewDecision   gate.ContextApprovalDecision
 	strategy         flows.FlowStrategy
 	autoAccept       bool
+	lastCanChallenge bool
+	lastCanMerge     bool
 	selectedBranch   string
+	selectedBranches []string
 	candidateAccept  bool
 	candidateReason  string
 	lastRosterPrompt string
@@ -103,22 +106,35 @@ func (s *spyGatekeeper) ChooseNextStep() (flows.FlowStrategy, bool) {
 	return s.strategy, s.autoAccept
 }
 
+func (s *spyGatekeeper) ChooseNextStepWithCapabilities(canChallenge bool, canMerge bool) (flows.FlowStrategy, bool, string) {
+	s.lastCanChallenge = canChallenge
+	s.lastCanMerge = canMerge
+	return s.strategy, s.autoAccept, ""
+}
+
 func (s *spyGatekeeper) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
 	s.lastRosterPrompt = prompt
 	s.lastRoster = append([]gate.CandidateReviewOption(nil), options...)
 
 	selected := ""
+	var multi []string
 	if s.candidateAccept {
-		if s.selectedBranch != "" {
+		if len(s.selectedBranches) > 0 {
+			multi = append([]string(nil), s.selectedBranches...)
+			selected = multi[0]
+		} else if s.selectedBranch != "" {
 			selected = s.selectedBranch
+			multi = []string{selected}
 		} else if len(options) > 0 {
 			selected = options[0].BranchRef
+			multi = []string{selected}
 		}
 	}
 	return gate.CandidateReviewSelection{
-		SelectedBranch: selected,
-		Accepted:       s.candidateAccept,
-		Reason:         s.candidateReason,
+		SelectedBranch:   selected,
+		SelectedBranches: multi,
+		Accepted:         s.candidateAccept,
+		Reason:           s.candidateReason,
 	}
 }
 

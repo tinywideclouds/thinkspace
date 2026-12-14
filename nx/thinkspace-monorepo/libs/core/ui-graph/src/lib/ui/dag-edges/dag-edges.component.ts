@@ -13,12 +13,15 @@ import { DagEdge } from '../../math/dag-layout';
     <svg class="w-full h-full overflow-visible">
       @for (edge of edges(); track edge.id) {
         @let isDashed = edge.dashed ?? dashed();
+        @let strokeColor = edge.stroke || (isDashed ? dashedEdgeStroke() : edgeStroke());
+        @let strokeW = edge.strokeWidth ?? edgeStrokeWidth();
         <path
           [attr.d]="edge.pathData"
           fill="none"
-          [attr.stroke]="isDashed ? dashedEdgeStroke() : edgeStroke()"
-          [attr.stroke-width]="edgeStrokeWidth()"
+          [attr.stroke]="strokeColor"
+          [attr.stroke-width]="strokeW"
           [attr.stroke-dasharray]="isDashed ? '6 4' : null"
+          class="transition-colors duration-300"
         />
       }
     </svg>

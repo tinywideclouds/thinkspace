@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,16 +27,18 @@ type activePhaseLease struct {
 	expiredCh chan struct{}
 }
 
-// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.ModelFallbackGatekeeper,
-// gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper for a chat session, decoupling active
-// turn execution and human-in-the-loop checkpoints from transient WebSocket connection lifetimes.
+// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.StrategyCapabilitiesGatekeeper,
+// gate.ModelFallbackGatekeeper, gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper for a chat session.
 type ChatBroker struct {
 	ctx               context.Context
 	logger            *slog.Logger
 	mu                sync.Mutex
+	spaceID           string
+	chatID            string
 	activeConn        *ConnectionManager
 	pendingPrompt     []byte
 	activeTurn        bool
+	turnDoneCh        chan struct{}
 	turnCtx           context.Context
 	turnCancel        context.CancelFunc
 	asideTurns        map[string]context.CancelFunc
@@ -68,6 +71,77 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		planReviewChan:    make(chan facade.PlanReviewDecision, 1),
 		modelFallbackChan: make(chan gate.ModelFallbackDecision, 1),
 	}
+}
+
+func (b *ChatBroker) SetCoordinate(spaceID, chatID string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.spaceID = strings.TrimSpace(spaceID)
+	b.chatID = strings.TrimSpace(chatID)
+	b.mu.Unlock()
+}
+
+func (b *ChatBroker) HasPendingPrompt() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.pendingPrompt) > 0 || b.phaseLease != nil
+}
+
+func (b *ChatBroker) EmitRuntimeState() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	rtState, cm := b.runtimeStateLocked()
+	b.mu.Unlock()
+	b.sendRuntimeState(rtState, cm)
+}
+
+func (b *ChatBroker) SnapshotRuntimeState() facade.ChatRuntimeState {
+	if b == nil {
+		return facade.ChatRuntimeState{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st, _ := b.runtimeStateLocked()
+	return st
+}
+
+func (b *ChatBroker) runtimeStateLocked() (facade.ChatRuntimeState, *ConnectionManager) {
+	branches := make([]string, 0, len(b.asideTurns))
+	for br := range b.asideTurns {
+		if br != "" {
+			branches = append(branches, br)
+		}
+	}
+	sort.Strings(branches)
+	awaitingGate := b.activeTurn && (len(b.pendingPrompt) > 0 || b.phaseLease != nil)
+	return facade.ChatRuntimeState{
+		SpaceID:               b.spaceID,
+		ChatID:                b.chatID,
+		MainTurnActive:        b.activeTurn,
+		MainAwaitingHumanGate: awaitingGate,
+		ActiveAsideBranches:   branches,
+	}, b.activeConn
+}
+
+func (b *ChatBroker) sendRuntimeState(st facade.ChatRuntimeState, cm *ConnectionManager) {
+	if cm == nil || st.SpaceID == "" || st.ChatID == "" {
+		return
+	}
+	data, err := facade.MarshalChatRuntimeState(st)
+	if err != nil {
+		if b.logger != nil {
+			b.logger.ErrorContext(b.ctx, "failed marshaling chat runtime state", "error", err)
+		}
+		return
+	}
+	cm.SendBytes(data)
 }
 
 func snapshotPhaseGateStateLocked(lease *activePhaseLease, now time.Time) facade.PhaseGateState {
@@ -150,8 +224,10 @@ func (b *ChatBroker) Attach(cm *ConnectionManager) {
 		}
 	}
 	pending := b.pendingPrompt
+	rtState, _ := b.runtimeStateLocked()
 	b.mu.Unlock()
 
+	b.sendRuntimeState(rtState, cm)
 	if len(pending) > 0 {
 		cm.SendBytes(pending)
 	}
@@ -168,7 +244,6 @@ func (b *ChatBroker) Detach(cm *ConnectionManager) {
 	}
 }
 
-// HasActiveConn reports whether a live WebSocket ConnectionManager is currently attached.
 func (b *ChatBroker) HasActiveConn() bool {
 	if b == nil {
 		return false
@@ -178,7 +253,6 @@ func (b *ChatBroker) HasActiveConn() bool {
 	return b.activeConn != nil
 }
 
-// IsTurnActive reports whether a primary branch turn or gate is currently in flight on this broker.
 func (b *ChatBroker) IsTurnActive() bool {
 	if b == nil {
 		return false
@@ -193,21 +267,24 @@ func (b *ChatBroker) TryStartTurn() bool {
 	return ok
 }
 
-// TryStartTurnContext acquires the single-turn lock and returns a cancellable per-turn context.
 func (b *ChatBroker) TryStartTurnContext() (context.Context, bool) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.activeTurn {
+		b.mu.Unlock()
 		return nil, false
 	}
 	tCtx, cancel := context.WithCancel(b.ctx)
 	b.activeTurn = true
+	b.turnDoneCh = make(chan struct{})
 	b.turnCtx = tCtx
 	b.turnCancel = cancel
+	rtState, cm := b.runtimeStateLocked()
+	b.mu.Unlock()
+
+	b.sendRuntimeState(rtState, cm)
 	return tCtx, true
 }
 
-// CancelActiveTurn cancels any in-flight primary turn context and unblocks any waiting gate on this broker.
 func (b *ChatBroker) CancelActiveTurn() bool {
 	if b == nil {
 		return false
@@ -219,18 +296,62 @@ func (b *ChatBroker) CancelActiveTurn() bool {
 	if b.phaseLease != nil && b.phaseLease.timer != nil {
 		b.phaseLease.timer.Stop()
 	}
+	rtState, cm := b.runtimeStateLocked()
 	b.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
 	}
+	if wasActive {
+		b.sendRuntimeState(rtState, cm)
+	}
 	return wasActive
+}
+
+// CancelPendingGateAndWait cancels an active turn ONLY when it is currently parked at a human gate
+// (e.g. an orphaned candidate review or abandoned strategy prompt) and waits up to timeout for cleanup.
+func (b *ChatBroker) CancelPendingGateAndWait(timeout time.Duration) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	isParkedAtGate := b.activeTurn && (len(b.pendingPrompt) > 0 || b.phaseLease != nil)
+	doneCh := b.turnDoneCh
+	cancel := b.turnCancel
+	if isParkedAtGate {
+		b.pendingPrompt = nil
+		if b.phaseLease != nil && b.phaseLease.timer != nil {
+			b.phaseLease.timer.Stop()
+		}
+	}
+	b.mu.Unlock()
+
+	if !isParkedAtGate {
+		return false
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if doneCh == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-doneCh:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 func (b *ChatBroker) FinishTurn() {
 	b.mu.Lock()
+	wasActive := b.activeTurn
 	cancel := b.turnCancel
+	doneCh := b.turnDoneCh
 	b.activeTurn = false
+	b.turnDoneCh = nil
 	b.turnCtx = nil
 	b.turnCancel = nil
 	b.pendingPrompt = nil
@@ -238,14 +359,20 @@ func (b *ChatBroker) FinishTurn() {
 		b.phaseLease.timer.Stop()
 	}
 	b.phaseLease = nil
+	rtState, cm := b.runtimeStateLocked()
 	b.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
 	}
+	if doneCh != nil {
+		close(doneCh)
+	}
+	if wasActive {
+		b.sendRuntimeState(rtState, cm)
+	}
 }
 
-// IsAsideTurnActive reports whether asideBranch currently has an active turn or rejoin in flight.
 func (b *ChatBroker) IsAsideTurnActive(asideBranch string) bool {
 	if b == nil {
 		return false
@@ -260,8 +387,6 @@ func (b *ChatBroker) IsAsideTurnActive(asideBranch string) bool {
 	return active
 }
 
-// TryStartAsideTurnContext acquires an independent concurrency lock for asideBranch,
-// allowing Aside turns to run concurrently alongside an active primary turn or paused gate.
 func (b *ChatBroker) TryStartAsideTurnContext(asideBranch string) (context.Context, bool) {
 	if b == nil {
 		return nil, false
@@ -271,20 +396,22 @@ func (b *ChatBroker) TryStartAsideTurnContext(asideBranch string) (context.Conte
 		return nil, false
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.asideTurns == nil {
 		b.asideTurns = make(map[string]context.CancelFunc)
 	}
 	if _, exists := b.asideTurns[branch]; exists {
+		b.mu.Unlock()
 		return nil, false
 	}
 	aCtx, cancel := context.WithCancel(b.ctx)
 	b.asideTurns[branch] = cancel
+	rtState, cm := b.runtimeStateLocked()
+	b.mu.Unlock()
+
+	b.sendRuntimeState(rtState, cm)
 	return aCtx, true
 }
 
-// CancelAsideTurn cancels an in-flight turn on asideBranch (or all active Aside turns if asideBranch is empty)
-// without affecting any active primary turn.
 func (b *ChatBroker) CancelAsideTurn(asideBranch string) bool {
 	if b == nil {
 		return false
@@ -312,7 +439,6 @@ func (b *ChatBroker) CancelAsideTurn(asideBranch string) bool {
 	return len(cancels) > 0
 }
 
-// FinishAsideTurn releases the concurrency slot and cancels the context for asideBranch.
 func (b *ChatBroker) FinishAsideTurn(asideBranch string) {
 	if b == nil {
 		return
@@ -323,12 +449,16 @@ func (b *ChatBroker) FinishAsideTurn(asideBranch string) {
 	}
 
 	b.mu.Lock()
-	cancel := b.asideTurns[branch]
+	cancel, existed := b.asideTurns[branch]
 	delete(b.asideTurns, branch)
+	rtState, cm := b.runtimeStateLocked()
 	b.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
+	}
+	if existed {
+		b.sendRuntimeState(rtState, cm)
 	}
 }
 
@@ -350,18 +480,25 @@ func (b *ChatBroker) getActiveConn() *ConnectionManager {
 func (b *ChatBroker) setPendingAndSend(data []byte) {
 	b.mu.Lock()
 	b.pendingPrompt = data
-	cm := b.activeConn
+	rtState, cm := b.runtimeStateLocked()
 	b.mu.Unlock()
 
 	if cm != nil {
+		b.sendRuntimeState(rtState, cm)
 		cm.SendBytes(data)
 	}
 }
 
 func (b *ChatBroker) clearPending() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	wasSet := len(b.pendingPrompt) > 0
 	b.pendingPrompt = nil
+	rtState, cm := b.runtimeStateLocked()
+	b.mu.Unlock()
+
+	if wasSet {
+		b.sendRuntimeState(rtState, cm)
+	}
 }
 
 func (b *ChatBroker) Emit(channel string, eventData []byte) {
@@ -490,13 +627,17 @@ func (b *ChatBroker) PushModelFallbackDecision(decision gate.ModelFallbackDecisi
 }
 
 func (b *ChatBroker) ChooseNextStep() (flows.FlowStrategy, bool) {
-	strategy, autoAccept, _ := b.ChooseNextStepWithOptions(false)
+	strategy, autoAccept, _ := b.ChooseNextStepWithCapabilities(false, false)
 	return strategy, autoAccept
 }
 
 func (b *ChatBroker) ChooseNextStepWithOptions(canChallenge bool) (flows.FlowStrategy, bool, string) {
+	return b.ChooseNextStepWithCapabilities(canChallenge, false)
+}
+
+func (b *ChatBroker) ChooseNextStepWithCapabilities(canChallenge bool, canMerge bool) (flows.FlowStrategy, bool, string) {
 	gateCtx := b.activeGateContext()
-	data, err := facade.MarshalRequestStrategy(canChallenge)
+	data, err := facade.MarshalRequestStrategy(canChallenge, canMerge)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request strategy", "error", err)
 		return flows.StrategySkip, false, ""
@@ -644,23 +785,30 @@ func (b *ChatBroker) AwaitPhaseGateWithDuration(req flows.PhaseGateRequest, auto
 	b.mu.Lock()
 	b.phaseLease = lease
 	b.pendingPrompt = data
-	cm := b.activeConn
+	rtEnter, cm := b.runtimeStateLocked()
 	b.mu.Unlock()
 
 	if cm != nil {
+		b.sendRuntimeState(rtEnter, cm)
 		cm.SendBytes(data)
 	}
 
 	defer func() {
 		b.mu.Lock()
+		cleared := false
 		if b.phaseLease == lease {
 			if lease.timer != nil {
 				lease.timer.Stop()
 			}
 			b.phaseLease = nil
 			b.pendingPrompt = nil
+			cleared = true
 		}
+		rtExit, exitCM := b.runtimeStateLocked()
 		b.mu.Unlock()
+		if cleared {
+			b.sendRuntimeState(rtExit, exitCM)
+		}
 	}()
 
 	select {
@@ -778,9 +926,27 @@ func (b *ChatBroker) SteerPhaseGateIfActive(guidance string) bool {
 	return delivered
 }
 
-func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string) {
+func (b *ChatBroker) PushReviewDecision(selectedBranch string, accepted bool, reason string, selectedBranches ...string) {
+	branches := make([]string, 0, len(selectedBranches))
+	for _, br := range selectedBranches {
+		if trimmed := strings.TrimSpace(br); trimmed != "" {
+			branches = append(branches, trimmed)
+		}
+	}
+	if len(branches) == 0 && strings.TrimSpace(selectedBranch) != "" {
+		branches = []string{strings.TrimSpace(selectedBranch)}
+	}
+	if strings.TrimSpace(selectedBranch) == "" && len(branches) > 0 {
+		selectedBranch = branches[0]
+	}
+
 	select {
-	case b.reviewChan <- gate.CandidateReviewSelection{SelectedBranch: selectedBranch, Accepted: accepted, Reason: reason}:
+	case b.reviewChan <- gate.CandidateReviewSelection{
+		SelectedBranch:   selectedBranch,
+		SelectedBranches: branches,
+		Accepted:         accepted,
+		Reason:           reason,
+	}:
 	case <-b.ctx.Done():
 	default:
 		b.logger.WarnContext(b.ctx, "dropped unsolicited review decision")

@@ -8,17 +8,23 @@ import (
 
 	"uuid"
 
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // ResolutionStep executes ActionResolve directives against candidate.CandidateTracker,
 // assembling multi-candidate waves or collaborative disjoint branches into a single branch commit.
 type ResolutionStep struct {
-	logger  *slog.Logger
-	tracker *candidate.CandidateTracker
-	service *thinkspace.Service
+	logger   *slog.Logger
+	session  SessionState
+	registry *config.Registry
+	tracker  *candidate.CandidateTracker
+	service  *thinkspace.Service
 }
 
 func NewResolutionStep(tracker *candidate.CandidateTracker) *ResolutionStep {
@@ -31,6 +37,22 @@ func NewResolutionStepWithService(tracker *candidate.CandidateTracker, service *
 
 func NewResolutionStepWithLogger(logger *slog.Logger, tracker *candidate.CandidateTracker, service *thinkspace.Service) *ResolutionStep {
 	return &ResolutionStep{logger: logger, tracker: tracker, service: service}
+}
+
+func NewResolutionStepWithDomain(
+	logger *slog.Logger,
+	session SessionState,
+	registry *config.Registry,
+	tracker *candidate.CandidateTracker,
+	service *thinkspace.Service,
+) *ResolutionStep {
+	return &ResolutionStep{
+		logger:   logger,
+		session:  session,
+		registry: registry,
+		tracker:  tracker,
+		service:  service,
+	}
 }
 
 func (s *ResolutionStep) Action() flows.FlowAction {
@@ -48,6 +70,25 @@ func (s *ResolutionStep) resolveBaseBranch(execCtx *flows.ExecutionContext) stri
 		return s.service.DefaultBranch()
 	}
 	return "main"
+}
+
+func (s *ResolutionStep) resolveActiveSpace(parentAddr *thinkgraph.ChatAddress) thinkstate.ThinkState {
+	if s.session == nil || s.registry == nil {
+		return nil
+	}
+	activeTS := strings.TrimSpace(s.session.ActiveThinkState())
+	if activeTS == "" {
+		return nil
+	}
+	effectiveReg := bundle.ResolveEffectiveRegistry(s.registry, s.service, parentAddr)
+	if effectiveReg == nil {
+		return nil
+	}
+	space, ok := effectiveReg.GetThinkState(activeTS)
+	if !ok {
+		return nil
+	}
+	return space
 }
 
 func (s *ResolutionStep) matchCandidatesByID(candidateIDs []string, fallbackPool []flows.Candidate) ([]flows.Candidate, bool) {
@@ -68,26 +109,31 @@ func (s *ResolutionStep) matchCandidatesByID(candidateIDs []string, fallbackPool
 	}
 
 	matched := make([]flows.Candidate, 0, len(candidateIDs))
-	materializedCount := 0
 	for _, rawID := range candidateIDs {
 		norm := candidate.NormalizeID(rawID)
 		cand, ok := byID[norm]
 		if !ok {
 			return nil, false
 		}
-		if len(cand.Files) > 0 {
-			materializedCount++
-		}
 		matched = append(matched, cand)
 	}
-	return matched, materializedCount == len(candidateIDs)
+	return matched, true
 }
 
 func (s *ResolutionStep) canAssembleMultiCandidateWave(candidateIDs []string) ([]flows.Candidate, bool) {
 	if s.tracker == nil || s.service == nil || len(candidateIDs) <= 1 {
 		return nil, false
 	}
-	return s.matchCandidatesByID(candidateIDs, nil)
+	matched, ok := s.matchCandidatesByID(candidateIDs, nil)
+	if !ok {
+		return nil, false
+	}
+	for _, c := range matched {
+		if len(c.Files) == 0 && strings.TrimSpace(c.Diff) == "" {
+			return nil, false
+		}
+	}
+	return matched, true
 }
 
 func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
@@ -103,16 +149,21 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 	spec := directive.Resolution
 	baseBranch := s.resolveBaseBranch(execCtx)
 
-	// Collaborative ("mini-epic") mechanical assembly: merge disjoint worker branches into one
-	// reviewable candidate branch without running an LLM synthesis pass.
+	// Collaborative / StrategyMerge mechanical assembly: merge disjoint worker branches into one
+	// combined candidate branch without running an LLM synthesis pass.
 	if spec.AssembleNewBranch && len(spec.CandidateIDs) > 1 && execCtx != nil && execCtx.ParentAddress != nil && s.service != nil && s.tracker != nil {
 		var fallbackPool []flows.Candidate
 		fallbackPool = append(fallbackPool, execCtx.State.Candidates...)
 		if execCtx.State.LastStep != nil {
 			fallbackPool = append(fallbackPool, execCtx.State.LastStep.Candidates...)
 		}
-		matchedCands, allMaterialized := s.matchCandidatesByID(spec.CandidateIDs, fallbackPool)
-		if allMaterialized && len(matchedCands) > 1 {
+		matchedCands, foundAll := s.matchCandidatesByID(spec.CandidateIDs, fallbackPool)
+		if foundAll && len(matchedCands) > 1 {
+			conflicts, _, _ := candidate.DetectCandidateFileConflicts(matchedCands, execCtx.State.AgentRecords, spec.CandidateIDs)
+			if len(conflicts) > 0 {
+				return flows.StepOutcome{}, &candidate.CandidateCollisionError{Conflicts: conflicts}
+			}
+
 			selections := make([]flows.CandidateFileSelection, 0, len(matchedCands))
 			for _, c := range matchedCands {
 				selections = append(selections, flows.CandidateFileSelection{
@@ -128,6 +179,7 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				reason = fmt.Sprintf("Assembled %d collaborative worker outputs", len(matchedCands))
 			}
 
+			verifySpace := s.resolveActiveSpace(execCtx.ParentAddress)
 			assembled, assembledRec, err := candidate.AssembleCandidatesIntoBranchOnRef(
 				ctx,
 				s.service,
@@ -137,7 +189,7 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 				"collaborative",
 				matchedCands,
 				selections,
-				nil,
+				verifySpace,
 				reason,
 			)
 			if err != nil {
@@ -148,6 +200,37 @@ func (s *ResolutionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCo
 			for _, c := range matchedCands {
 				if err := s.tracker.RetireMergedCandidate(ctx, c.ID, reason, nil); err != nil {
 					return flows.StepOutcome{}, err
+				}
+			}
+
+			// When AutoAccept (spec.Accept) is true AND verification passed, accept onto baseBranch immediately!
+			// If verification failed on the combined tree, leave Resolved=false so FanOutFlow drops into ManualReview.
+			if spec.Accept && assembled.Passed {
+				if err := s.tracker.ResolveCandidate(ctx, assembled.ID, true, reason); err != nil {
+					return flows.StepOutcome{}, fmt.Errorf("auto-accepting assembled branch %s: %w", assembled.ID, err)
+				}
+				if spec.FinalizeRest {
+					if err := s.tracker.Finalize(ctx, "Flow finalized"); err != nil {
+						return flows.StepOutcome{}, err
+					}
+				}
+				return flows.StepOutcome{
+					StepID:       directive.StepID,
+					Text:         fmt.Sprintf("Mechanically merged and accepted %d candidate branches.", len(matchedCands)),
+					Candidates:   []flows.Candidate{assembled},
+					AgentRecords: []flows.AgentRecord{assembledRec},
+					LeafNodeIDs:  []uuid.UUID{assembled.LeafNodeID},
+					Synthesized:  &assembled,
+					Resolved:     true,
+				}, nil
+			}
+
+			if spec.FinalizeRest {
+				// Retire any unselected/failed worker branches while keeping `assembled` live for ManualReview.
+				for _, c := range s.tracker.Candidates() {
+					if candidate.NormalizeID(c.ID) != candidate.NormalizeID(assembled.ID) {
+						_ = s.tracker.ResolveCandidate(ctx, c.ID, false, "Superseded by mechanical merge")
+					}
 				}
 			}
 

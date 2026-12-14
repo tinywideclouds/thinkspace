@@ -63,7 +63,7 @@
 
     @if (!isFocusMode() && isRightPanelOpen()) {
       <feature-chat-side-panel
-        (workbenchFileRequested)="workbenchFileRequested.emit($event)">
+        (workbenchFileRequested)="onSidePanelFileRequested($event)">
       </feature-chat-side-panel>
     }
   </div>

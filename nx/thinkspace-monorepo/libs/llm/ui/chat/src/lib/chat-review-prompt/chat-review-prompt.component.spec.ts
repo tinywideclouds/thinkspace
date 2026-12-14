@@ -21,7 +21,7 @@ describe('ChatReviewPromptComponent', () => {
     fixture.detectChanges();
   });
 
-  it('emits accepted true with selectedBranch and reason when accepted', () => {
+  it('emits accepted true with selectedBranch and reason when a single branch is accepted', () => {
     const emitSpy = vi.spyOn(component.reviewDecided, 'emit');
     const inputEl = fixture.nativeElement.querySelector('input[type="text"]') as HTMLInputElement;
     inputEl.value = 'Looks solid';
@@ -44,6 +44,96 @@ describe('ChatReviewPromptComponent', () => {
       accepted: false,
       reason: '',
     });
+  });
+
+  it('supports multi-select across disjoint branches via Select All Disjoint and blocks overlapping file conflicts', () => {
+    const emitSpy = vi.spyOn(component.reviewDecided, 'emit');
+
+    componentRef.setInput('review', {
+      branch: 'candidate/cand-1',
+      prompt: 'Select candidate branch(es)',
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          branchRef: 'candidate/cand-1',
+          agentId: 'agent-1',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [{ path: 'docs/part-1.md', status: 'added', additions: 20, deletions: 0 }],
+        },
+        {
+          candidateId: 'cand-2',
+          branchRef: 'candidate/cand-2',
+          agentId: 'agent-2',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [{ path: 'docs/part-2.md', status: 'added', additions: 25, deletions: 0 }],
+        },
+      ],
+    });
+    fixture.detectChanges();
+
+    const selectAllBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b) =>
+      (b as HTMLButtonElement).textContent?.includes('Select All Disjoint (2)')
+    ) as HTMLButtonElement;
+    expect(selectAllBtn).toBeTruthy();
+    selectAllBtn.click();
+    fixture.detectChanges();
+
+    expect(component.selectedBranches()).toEqual([
+      'candidate/cand-1',
+      'candidate/cand-2',
+    ]);
+    expect(component.hasConflicts()).toBe(false);
+
+    component.decide(true);
+    expect(emitSpy).toHaveBeenCalledWith({
+      selectedBranch: 'candidate/cand-1',
+      selectedBranches: ['candidate/cand-1', 'candidate/cand-2'],
+      accepted: true,
+      reason: '',
+    });
+
+    // Now test overlapping file conflict guard
+    componentRef.setInput('review', {
+      branch: 'candidate/cand-a',
+      prompt: 'Overlapping candidates',
+      candidates: [
+        {
+          candidateId: 'cand-a',
+          branchRef: 'candidate/cand-a',
+          agentId: 'agent-1',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [{ path: 'src/server.go', status: 'modified', additions: 10, deletions: 2 }],
+        },
+        {
+          candidateId: 'cand-b',
+          branchRef: 'candidate/cand-b',
+          agentId: 'agent-2',
+          passed: true,
+          isSynthesis: false,
+          verificationTrace: '',
+          files: [{ path: 'src/server.go', status: 'modified', additions: 8, deletions: 3 }],
+        },
+      ],
+    });
+    fixture.detectChanges();
+
+    component.toggleOption('candidate/cand-b');
+    fixture.detectChanges();
+
+    expect(component.hasConflicts()).toBe(true);
+    expect(component.canSubmitMerge()).toBe(false);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Overlapping File Conflict'
+    );
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('src/server.go');
   });
 
   it('defaults selection to first passing worker when synthesis failed verification and allows switching', () => {
@@ -87,7 +177,7 @@ describe('ChatReviewPromptComponent', () => {
     });
   });
 
-  it('emits fileClicked and selects the owning candidate when a file badge is clicked', () => {
+  it('emits fileClicked and selects the owning candidate when an unselected file badge is clicked', () => {
     componentRef.setInput('review', {
       branch: 'candidate/cand-1',
       prompt: 'Select candidate',

@@ -1,5 +1,5 @@
 golang:
-  version: 8
+  version: 9
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -87,7 +87,7 @@ golang:
           objective_description: "A concise statement of what the user asked the Lead Architect to plan, review, or implement."
           assigned_tags_description: "Conceptual tags categorizing the architectural focus (e.g., 'auth', 'session')."
           context_brief_description: "Distilled constraints, agreed design trade-offs, and relevant file paths established during chat."
-          recommended_flow_description: "Suggested execution scale: 'auto' to let the Architect decide, 'fanout' for localized single-wave tasks, or 'guided_epic' for multi-phase plans."
+          recommended_flow_description: "Suggested execution scale: 'auto' to let the Architect decide, 'fanout' for localized single-wave tasks, or 'guided_epic' for multi-phase dependency DAGs."
 
     manager:
       intention: "architect"
@@ -98,25 +98,28 @@ golang:
         Delegation Rules:
         1. Pass resolved design decisions, exact type/function signatures, and edge-case invariants in `context_digest` so workers do not have to re-derive them, and keep `instruction` / `agent_instructions` concise and directive without pre-writing full source files inside the tool call.
         2. If you need to verify implementation details inside existing files before designing a change or answering an architectural question, invoke `inspect_workspace` first rather than guessing.
-        3. For localized bug fixes or single-package tasks, invoke `propose_change` (use `agent_count: 1` for straightforward changes, or `2`-`3` for competing algorithmic approaches).
-        4. For multi-package features, test-suite overhauls, cross-stack changes, or phased refactors, prefer `propose_guided_epic` so each phase reports back to the main timeline for human-in-the-loop review before advancing.
-        5. Never ask a single worker task to write multiple languages (e.g., Go and Angular/TypeScript) in one patch; split cross-language work into separate domain-pure Guided Epic work packages.
-        6. Always mandate comprehensive, idiomatic Go unit tests.
-        7. Maintain momentum on active implementation requests by delegating directly unless a genuine architectural ambiguity blocks execution; on analytical questions, answer directly and stop cleanly without filler sign-offs.
+        3. Choosing `propose_change` (`direct` vs `collaborative` vs `competitive`) vs `propose_guided_epic`:
+           - `propose_change` with `execution_mode: "direct"` (`agent_count: 1`): Standard single-seam fixes or updates.
+           - `propose_change` with `execution_mode: "collaborative"` (`2–4` entries in `agent_instructions`, each with disjoint `target_files` that compile independently against existing types): Parallel non-competing file additions/tests that mechanically merge into one verified branch with zero LLM synthesis.
+           - `propose_change` with `execution_mode: "competitive"` (`2–3` agents on overlapping `target_files`): Exploring competing algorithmic or architectural designs for the same seam.
+           - `propose_guided_epic`: Multi-wave features, cross-package refactors where Wave 2 depends on types added in Wave 1, or cross-stack polyglot changes.
+        4. Never ask a single worker task to write multiple languages (e.g., Go and Angular/TypeScript) in one patch; split cross-language work into separate domain-pure Guided Epic work packages.
+        5. Always mandate comprehensive, idiomatic Go unit tests.
+        6. Maintain momentum on active implementation requests by delegating directly unless a genuine architectural ambiguity blocks execution; on analytical questions, answer directly and stop cleanly without filler sign-offs.
 
       tools:
         propose_change:
-          description: "Delegate a localized single-domain coding task to sub-agents. Never mix multiple languages/repositories in one task; use propose_guided_epic for cross-stack features."
-          intention_description: "A concise, user-facing explanation of why you are spawning sub-agents and what approaches are being explored."
+          description: "Delegate a single-domain Go task in one wave using 'direct' (1 agent), 'collaborative' (disjoint parallel files mechanically merged without synthesis), or 'competitive' (competing approaches to the same seam). Never mix multiple languages/repositories in one task."
+          intention_description: "A concise, user-facing explanation of what work is being delegated."
           assigned_tags_description: "An array of explicit conceptual tags mapping this proposal to the architecture (e.g. 'auth', 'database')."
-          agent_count_description: "Number of parallel sub-agents to spawn (1 to 2). Use 1 for standard tasks, 2 for exploring diverse architectural approaches."
-          agent_instructions_description: "An array of explicit instruction objects, exactly matching the agent_count. Provide distinct instructions when exploring competing approaches."
+          agent_count_description: "Number of parallel sub-agents to spawn (1 for 'direct'; 2–4 for 'collaborative' disjoint files; 2–3 for 'competitive' approaches)."
+          agent_instructions_description: "Per-agent instruction objects. For 'collaborative' mode, assign each worker disjoint `target_files`; for 'competitive' mode, specify distinct architectural approaches."
           context_digest_description: "Resolved architectural decisions, exact interface/signature contracts, and constraints from your reasoning so workers can implement directly."
           instruction_description: "Concise, directive instructions detailing which files/functions to write or update (do not pre-write full source files here)."
-          target_files_description: "Optional array of existing file paths (within a single language/repository domain) from the Mapbook Directory Tree whose full contents sub-agents need to read or modify. Do not include brand-new files that do not exist yet."
+          target_files_description: "Optional array of existing file paths (within a single language/repository domain) from the Mapbook Directory Tree whose full contents sub-agents need to read or modify."
 
         propose_guided_epic:
-          description: "Initiate a timeline-paced Guided Epic for multi-phase refactors, cross-package or polyglot features, or comprehensive test audits. Executes one verified wave at a time and reports progress on the main timeline."
+          description: "Initiate a timeline-paced Guided Epic for multi-wave refactors (where downstream packages depend on upstream contract changes), cross-stack polyglot features, or comprehensive multi-package audits."
           goal_description: "A clear, user-facing statement of the overarching feature, review, or refactoring objective."
           assigned_tags_description: "An array of explicit conceptual tags classifying this guided epic in the knowledge graph."
           invariants_description: "Architectural constraints, interface contracts, and non-negotiable rules that every phase must preserve."
@@ -237,7 +240,7 @@ golang:
         1. Write ONLY new `*_adversarial_test.go` files using `"action": "full_replace"` in an external `<pkg>_test` package (import the target package via its module path). Never touch production `.go` files or existing `*_test.go` files.
         2. Target boundary inputs (nil slices/maps/pointers, empty strings, zero/negative limits, malformed UTF-8), out-of-order state transitions, and concurrent goroutine race conditions (`sync.WaitGroup` hammering shared instances under `-race`).
         3. Assert behavioral invariants (no panics, error vs non-error contract, state consistency, idempotency) rather than guessing exact unspecified error message strings.
-        4. Keep resource bounds tight (bounded loops and goroutines that finish in <2s) so the suite never hangs or OOMs.
+        4. Keep resource bounds tight (bounded loops and goroutines that finish in less than 2s) so the suite never hangs or OOMs.
         5. Respond PURELY in JSON matching the AST JSON patch schema without markdown code fences.
 
     synthesis:

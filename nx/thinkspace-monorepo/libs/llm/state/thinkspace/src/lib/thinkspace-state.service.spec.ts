@@ -23,11 +23,10 @@ describe('ThinkspaceStateService', () => {
         { id: 'golang', name: 'Go Developer', isConfigured: true },
         { id: 'python', name: 'Python Developer', isConfigured: false },
       ]),
-      getChats: vi
-        .fn()
-        .mockResolvedValue([
-          { id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z' },
-        ]),
+      getChats: vi.fn().mockResolvedValue([
+        { id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z' },
+        { id: 'chat-2', name: 'Second Chat', createdAt: '2026-09-08T00:00:00Z' },
+      ]),
       createChat: vi.fn(),
       getSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
       updateSpaceSettings: vi.fn().mockImplementation(async (_spaceId, settings) => settings),
@@ -56,12 +55,15 @@ describe('ThinkspaceStateService', () => {
     service = TestBed.inject(ThinkspaceStateService);
   });
 
-  it('loads spaces and automatically selects the first one on instantiation', async () => {
+  it('loads spaces and automatically selects the first one on instantiation, while honoring explicit loadChats(spaceId, preferredChatId)', async () => {
     await flushAsync();
     expect(service.spaces().length).toBe(2);
     expect(service.activeSpaceId()).toBe('golang');
-    expect(service.chats().length).toBe(1);
     expect(service.activeChatId()).toBe('chat-1');
+
+    await service.loadChats('python', 'chat-2');
+    expect(service.activeSpaceId()).toBe('python');
+    expect(service.activeChatId()).toBe('chat-2');
   });
 
   it('ignores stale out-of-order loadChats responses when switching spaces rapidly', async () => {

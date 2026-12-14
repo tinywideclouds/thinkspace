@@ -88,6 +88,8 @@ export class EpicGraphManagerComponent {
   public flowId = input<string | null>(null);
   public fileChanges = input<EpicFileChangeView[]>([]);
   public liveFlow = input<EpicLiveFlowView | undefined>(undefined);
+  public isTurnRunning = input<boolean>(false);
+  public activityMessage = input<string>('');
   public pendingPhaseGate = input<PhaseGateState | null>(null);
   public pendingFinalResolution = input<EpicFinalResolutionPrompt | null>(null);
   public workbenchBridge = input<EpicWorkbenchBridge | null>(null);
@@ -142,6 +144,31 @@ export class EpicGraphManagerComponent {
   private lastAutoFollowedWave: number | null = null;
   private initialZoomTimer: ReturnType<typeof setTimeout> | null = null;
   private fileInspectNonce = 0;
+
+  public isOrchestratorActive = computed<boolean>(
+    () =>
+      !this.editable() &&
+      this.isTurnRunning() &&
+      this.pendingPhaseGate() === null &&
+      this.pendingFinalResolution() === null
+  );
+
+  public headerTransitionStatus = computed<string | null>(() => {
+    if (!this.isOrchestratorActive()) {
+      return null;
+    }
+    const msg = this.activityMessage().trim();
+    if (msg) {
+      return msg;
+    }
+    const runningCount = this.workingPlan().packages.filter(
+      (p) => p.status === 'running'
+    ).length;
+    if (runningCount > 0) {
+      return `${runningCount} ${runningCount === 1 ? 'package' : 'packages'} running`;
+    }
+    return 'Advancing wave...';
+  });
 
   constructor() {
     this.destroyRef.onDestroy(() => {

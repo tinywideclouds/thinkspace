@@ -17,10 +17,12 @@ describe('ChatStrategyPromptComponent', () => {
     fixture.detectChanges();
   });
 
-  it('emits the selected strategy with autoAccept false by default and hides Adversarial Audit when canChallenge is false', () => {
+  it('emits the selected strategy with autoAccept false by default and hides Adversarial Audit and Merge Disjoint when disabled', () => {
     const emitSpy = vi.spyOn(component.strategySelected, 'emit');
 
-    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Adversarial Audit');
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).not.toContain('Adversarial Audit');
+    expect(text).not.toContain('Merge Disjoint');
 
     component.select(DelegationStrategy.REFINE);
 
@@ -30,20 +32,28 @@ describe('ChatStrategyPromptComponent', () => {
     });
   });
 
-  it('emits autoAccept true when toggled before selecting REFINE', () => {
+  it('renders Merge Disjoint when canMerge is true and forwards autoAccept when toggled', () => {
     const emitSpy = vi.spyOn(component.strategySelected, 'emit');
+    fixture.componentRef.setInput('canMerge', true);
+    fixture.detectChanges();
+
     const checkbox = fixture.nativeElement.querySelector(
       'input[type="checkbox"]'
     ) as HTMLInputElement;
-
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    component.select(DelegationStrategy.REFINE);
+    const mergeBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b) =>
+      (b as HTMLButtonElement).textContent?.includes('Merge Disjoint')
+    ) as HTMLButtonElement;
+    expect(mergeBtn).toBeTruthy();
+    mergeBtn.click();
 
     expect(emitSpy).toHaveBeenCalledWith({
-      strategy: DelegationStrategy.REFINE,
+      strategy: DelegationStrategy.MERGE,
       autoAccept: true,
     });
   });
@@ -65,7 +75,9 @@ describe('ChatStrategyPromptComponent', () => {
 
     const auditBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b) => (b as HTMLButtonElement).textContent?.includes('Adversarial Audit')) as HTMLButtonElement;
+    ).find((b) =>
+      (b as HTMLButtonElement).textContent?.includes('Adversarial Audit')
+    ) as HTMLButtonElement;
     auditBtn.click();
 
     expect(emitSpy).toHaveBeenCalledWith({

@@ -28,6 +28,7 @@ import {
 export class GateActionPanelComponent implements FileInspectablePanel {
   public readonly pendingStrategy = input<boolean>(false);
   public readonly canChallenge = input<boolean>(false);
+  public readonly canMerge = input<boolean>(false);
   public readonly hasVerificationFailure = input<boolean>(false);
   public readonly pendingReview = input<CandidateReviewRequest | null>(null);
   public readonly pendingScaffold = input<ScaffoldRequestView | null>(null);

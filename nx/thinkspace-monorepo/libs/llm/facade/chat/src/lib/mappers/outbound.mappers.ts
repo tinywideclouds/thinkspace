@@ -299,12 +299,25 @@ export function buildSelectStrategyEvent(
 export function buildReviewDecisionEvent(
   branch: string,
   accepted: boolean,
-  reason = ''
+  reason = '',
+  selectedBranches: string[] = []
 ): WSEvent {
+  const cleanSelected = Array.from(
+    new Set(selectedBranches.map((b) => b.trim()).filter(Boolean))
+  );
+  const primaryBranch = branch.trim() || cleanSelected[0] || '';
+  if (accepted && primaryBranch && cleanSelected.length === 0) {
+    cleanSelected.push(primaryBranch);
+  }
   return create(WSEventSchema, {
     payload: {
       case: 'reviewDecision',
-      value: { branch, accepted, reason },
+      value: {
+        branch: accepted ? primaryBranch : '',
+        accepted,
+        reason,
+        selectedBranches: accepted ? cleanSelected : [],
+      },
     },
   });
 }

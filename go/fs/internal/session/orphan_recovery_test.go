@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
@@ -122,8 +123,6 @@ func TestOrphanRecoverer_Find_RecoversPrematurelyCompletedLegacyFlowUntilBranchR
 		},
 	}
 
-	// Simulate yesterday's pre-refactor Shuruppak flow: prematurely marked COMPLETED in BadgerDB
-	// while its candidate/* branch is STILL live and unresolved in Git.
 	diamond := topology.NewDiamondObserver(nil, broadcaster, mainAddr, flowAddr, flowUUID)
 	if err := diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{
 		FlowID:      flowName,
@@ -148,12 +147,97 @@ func TestOrphanRecoverer_Find_RecoversPrematurelyCompletedLegacyFlowUntilBranchR
 		t.Fatalf("expected live Git candidate branch %s to be recovered even on legacy COMPLETED node, got ok=%v orphan=%+v", candID, ok, orphan)
 	}
 
-	// Once the candidate branch is resolved in Git (accepted -> merged + branch deleted), Find returns false
 	if err := svc.ResolveCandidate(ctx, mainAddr, candID, true, "Merged"); err != nil {
 		t.Fatalf("ResolveCandidate failed: %v", err)
 	}
 	if _, stillFound := recoverer.Find(ctx, timeline); stillFound {
 		t.Errorf("expected Find to return false once Git candidate branch is resolved")
+	}
+}
+
+func TestOrphanRecoverer_AutoArchivesAlreadyLandedBranchAndRebasesDisjointDivergedCandidate(t *testing.T) {
+	ctx := context.Background()
+	recoverer, svc, graphDB, mainAddr, broadcaster := setupOrphanRecovererEnv(t)
+
+	epicUUID := uuid.NewV7()
+	epicName := thinkgraph.EpicSubGraphName(epicUUID)
+	wp1Cand := mainAddr.ChatID + "-" + epicName + "-wp-1"
+	wp2Cand := mainAddr.ChatID + "-" + epicName + "-wp-2"
+	wp3Cand := mainAddr.ChatID + "-" + epicName + "-wp-3"
+
+	// All 3 work packages branch off initial main before any of them merge!
+	seedLiveCandidateBranch(t, svc, mainAddr.ChatID, wp1Cand, "docs/temple-hymns/part-1.md", "# Part 1 Hymns 1-14\n")
+	seedLiveCandidateBranch(t, svc, mainAddr.ChatID, wp2Cand, "docs/temple-hymns/part-2.md", "# Part 2 Hymns 15-28\n")
+	seedLiveCandidateBranch(t, svc, mainAddr.ChatID, wp3Cand, "docs/temple-hymns/part-3.md", "# Part 3 Hymns 29-42\n")
+
+	// Simulate Part 2 landing on main via fast-forward (advancing main ahead of wp1Cand and wp3Cand!)
+	if err := svc.ResolveCandidate(ctx, mainAddr, wp2Cand, true, "Merged Part 2"); err != nil {
+		t.Fatalf("ResolveCandidate(wp2) failed: %v", err)
+	}
+	// Also write Part 3 directly onto main via Checkpoint (so wp3Cand's exact content is ALREADY on main, while branch candidate/wp3Cand leaked!)
+	wbDir := svc.WorkbenchDirectory(mainAddr.ProjectID)
+	if err := os.MkdirAll(filepath.Join(wbDir, "docs", "temple-hymns"), 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wbDir, "docs", "temple-hymns", "part-3.md"), []byte("# Part 3 Hymns 29-42\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(part-3) failed: %v", err)
+	}
+	if _, err := svc.Checkpoint(ctx, mainAddr, "feat: land part 3"); err != nil {
+		t.Fatalf("Checkpoint(part-3) failed: %v", err)
+	}
+
+	epicAddr := &thinkgraph.ChatAddress{
+		ProjectID: mainAddr.ProjectID,
+		ChatID:    mainAddr.ChatID,
+		SubGraph: thinkgraph.SubGraph{
+			Name:    epicName,
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixEpic, UUID: epicUUID},
+		},
+	}
+	diamond := topology.NewDiamondObserver(nil, broadcaster, mainAddr, epicAddr, epicUUID)
+	_ = diamond.StartFlow(ctx, uuid.NewV7(), flows.FlowContext{
+		FlowID:      epicName,
+		SpaceID:     mainAddr.ProjectID,
+		FlowSummary: "Enheduanna Temple Hymns",
+	}, nil)
+	_ = diamond.LifecycleNode().SetRunning(ctx, "Running waves...", nil, nil)
+
+	timeline, _ := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+
+	// 1. Find() must auto-archive wp3Cand (already identical on main!) and surface ONLY wp1Cand!
+	orphan, ok := recoverer.Find(ctx, timeline)
+	if !ok || orphan == nil {
+		t.Fatalf("expected Find to detect remaining unmerged wp1Cand")
+	}
+	if len(orphan.Candidates) != 1 || orphan.Candidates[0].ID != wp1Cand {
+		t.Fatalf("expected wp3Cand auto-archived and only [%s] surfaced, got %+v", wp1Cand, orphan.Candidates)
+	}
+
+	// 2. Accepting wp1Cand via Recover() must succeed via disjoint file replay onto diverged main without clobbering Part 2 or Part 3!
+	gk := &orphanTestGatekeeper{
+		selection: gate.CandidateReviewSelection{
+			SelectedBranch: "candidate/" + wp1Cand,
+			Accepted:       true,
+			Reason:         "Merge recovered Part 1",
+		},
+	}
+	if err := recoverer.Recover(ctx, mainAddr, orphan, nil, gk); err != nil {
+		t.Fatalf("Recover(diverged disjoint wp1Cand) failed: %v", err)
+	}
+
+	for _, rel := range []string{
+		"docs/temple-hymns/part-1.md",
+		"docs/temple-hymns/part-2.md",
+		"docs/temple-hymns/part-3.md",
+	} {
+		if _, err := os.Stat(filepath.Join(wbDir, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("expected %s to exist on main after disjoint recovery merge: %v", rel, err)
+		}
+	}
+
+	stAfter, err := svc.Explorer(mainAddr.ProjectID).Status(ctx, "main")
+	if err != nil || len(stAfter.ActiveCandidates) != 0 {
+		t.Errorf("expected 0 active candidate branches remaining, got %v (err=%v)", stAfter.ActiveCandidates, err)
 	}
 }
 

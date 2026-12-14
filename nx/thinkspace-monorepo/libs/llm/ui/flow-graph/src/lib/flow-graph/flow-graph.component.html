@@ -5,42 +5,53 @@
   (click)="onCanvasClick($event)"
   (userViewportMoved)="userViewportMoved.emit()">
 
-  <ui-dag-edges [edges]="layout().edges"></ui-dag-edges>
+  <ui-dag-edges [edges]="styledEdges()"></ui-dag-edges>
 
   <div class="absolute top-0 left-0 w-full h-full z-10 pointer-events-none">
     @for (node of layout().nodes; track node.id) {
       @let isSelected = selectedNodeId() === node.id;
+      @let isRunning = isNodeRunning(node.id);
+      @let liveCaption = getLiveCaption(node.id);
 
       @if (node.isPlanned && node.planned; as stage) {
         <button
           type="button"
           title="Click to inspect · Double-click to zoom"
-          [class]="(isSelected
-            ? 'border-indigo-600 ring-2 ring-indigo-300 bg-white shadow-md'
-            : stage.kind === 'adversarial_audit'
-              ? 'border-purple-300 bg-purple-50/40 hover:border-purple-400 hover:bg-white'
-              : 'border-slate-300 bg-white/80 hover:border-indigo-400 hover:bg-white')
-            + ' pointer-events-auto absolute w-[280px] min-h-[116px] rounded-xl p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2 border-2 border-dashed'"
+          [class]="getPlannedCardClasses(stage, isSelected, isRunning)
+            + ' pointer-events-auto absolute w-[280px] min-h-[116px] rounded-xl p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
           [uiGraphNode]="node"
           (nodeSelect)="onCanvasNodeSelected($event)"
           (nodeZoom)="onCanvasNodeZoomed($event)">
 
           <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-800 truncate">
+            <span
+              [class]="(isRunning ? 'text-sky-900' : 'text-indigo-800')
+                + ' text-[10px] font-bold uppercase tracking-wider truncate'">
               {{ getPlannedIcon(stage) }} {{ stage.title }}
             </span>
 
-            @if (stage.badge) {
-              <span class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0">
+            @if (isRunning) {
+              <span class="inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-300 shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>
+                <span>ACTIVE</span>
+              </span>
+            } @else if (stage.badge) {
+              <span class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-white/90 text-slate-700 border border-slate-200 shrink-0">
                 {{ stage.badge }}
               </span>
             }
           </div>
 
-          <p class="text-xs text-gray-700 line-clamp-2 m-0 leading-snug">
-            {{ stage.subtitle }}
-          </p>
+          @if (liveCaption) {
+            <p class="text-[11px] font-mono text-sky-900 line-clamp-2 m-0 leading-snug">
+              {{ liveCaption }}
+            </p>
+          } @else {
+            <p class="text-xs text-gray-700 line-clamp-2 m-0 leading-snug">
+              {{ stage.subtitle }}
+            </p>
+          }
 
           @if (stage.kind === 'branch' && (stage.fileCount !== undefined || stage.tokenCount !== undefined)) {
             <div class="flex items-center justify-between text-[10px] font-mono text-gray-500 pt-1 border-t border-gray-200/70">
@@ -56,11 +67,7 @@
         <button
           type="button"
           title="Click to inspect · Double-click to zoom"
-          [class]="(isSelected
-            ? 'border-2 border-blue-500 ring-2 ring-blue-300 shadow-md bg-white'
-            : needsAction
-              ? 'border-2 border-amber-400 ring-2 ring-amber-200 shadow-md bg-amber-50/30'
-              : 'border border-gray-200 hover:border-blue-300 hover:shadow-md bg-white')
+          [class]="getLiveCardClasses(item, isSelected, needsAction, isRunning)
             + ' pointer-events-auto absolute w-[280px] min-h-[116px] rounded-lg shadow-sm p-3.5 text-left cursor-pointer transition-all focus:outline-none flex flex-col justify-between gap-2'"
           [style.transform]="'translate(' + node.x + 'px, ' + node.y + 'px)'"
           [uiGraphNode]="node"
@@ -69,11 +76,12 @@
 
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate">
+              <span
+                [class]="'text-[10px] font-bold uppercase tracking-wider truncate ' + getHeaderLabelColorClass(item, isRunning)">
                 {{ getNodeHeaderLabel(item) }}
               </span>
               @if (getAgentBadge(item); as agentId) {
-                <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white/90 text-indigo-700 border border-indigo-200 shrink-0">
                   {{ agentId }}
                 </span>
               }
@@ -82,14 +90,19 @@
             <div class="flex items-center gap-1.5 shrink-0">
               @if (hasContextRecipe(item)) {
                 <span
-                  class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
+                  class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/90 text-indigo-700 border border-indigo-200"
                   title="Context recipe captured — click node to inspect">
                   🧠
                 </span>
               }
               @if (needsAction) {
-                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 border border-amber-300">
+                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 border border-amber-300">
                   ⚡ Action
+                </span>
+              } @else if (isRunning) {
+                <span class="inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-300">
+                  <span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>
+                  <span>Running</span>
                 </span>
               }
               <span class="text-[10px] font-mono text-gray-400" [title]="node.id">
@@ -111,7 +124,7 @@
                 {{ badges.resolutionLabel }}
               </span>
               @if (badges.fileCount > 0) {
-                <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
+                <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white/90 text-gray-700 border border-gray-200">
                   {{ badges.fileCount }} {{ badges.fileCount === 1 ? 'file' : 'files' }}
                   <span class="text-emerald-700">+{{ badges.additions }}</span>/<span class="text-red-700">-{{ badges.deletions }}</span>
                 </span>
@@ -122,6 +135,13 @@
           <p class="text-xs text-gray-800 line-clamp-2 m-0 leading-snug">
             {{ item.content }}
           </p>
+
+          @if (liveCaption) {
+            <div class="pt-1 border-t border-sky-200/80 flex items-center gap-1.5 text-[10px] font-mono text-sky-800 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0"></span>
+              <span class="truncate">{{ liveCaption }}</span>
+            </div>
+          }
         </button>
       }
     }

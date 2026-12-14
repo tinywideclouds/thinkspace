@@ -53,6 +53,97 @@ func newBrokerWSHarness(t *testing.T, broker *api.ChatBroker, attached chan<- *a
 	}
 }
 
+func TestChatBroker_BroadcastsAuthoritativeChatRuntimeState(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	broker := api.NewChatBroker(ctx, nil)
+	broker.SetCoordinate("golang", "chat-runtime-1")
+
+	attached := make(chan *api.ConnectionManager, 1)
+	harness := newBrokerWSHarness(t, broker, attached)
+
+	conn, _, err := websocket.Dial(ctx, harness.wsURL, nil)
+	if err != nil {
+		t.Fatalf("websocket.Dial failed: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	<-attached
+
+	readRuntimeFrame := func() *pb.ChatRuntimeState {
+		t.Helper()
+		_, raw, rErr := conn.Read(ctx)
+		if rErr != nil {
+			t.Fatalf("conn.Read(ChatRuntimeState) failed: %v", rErr)
+		}
+		var ev pb.WSEvent
+		if uErr := strictProtoUnmarshaler.Unmarshal(raw, &ev); uErr != nil {
+			t.Fatalf("strict unmarshal WSEvent failed: %v\nraw: %s", uErr, string(raw))
+		}
+		if ev.GetChatRuntimeState() == nil {
+			t.Fatalf("expected ChatRuntimeState payload, got %+v", ev.Payload)
+		}
+		return ev.GetChatRuntimeState()
+	}
+
+	// 1. Initial Attach emits idle snapshot
+	st0 := readRuntimeFrame()
+	if st0.SpaceId != "golang" || st0.ChatId != "chat-runtime-1" || st0.MainTurnActive || st0.MainAwaitingHumanGate || len(st0.ActiveAsideBranches) != 0 {
+		t.Fatalf("expected idle runtime state on initial Attach, got %+v", st0)
+	}
+
+	// 2. Starting primary turn emits MainTurnActive=true, MainAwaitingHumanGate=false
+	if _, ok := broker.TryStartTurnContext(); !ok {
+		t.Fatalf("TryStartTurnContext failed")
+	}
+	st1 := readRuntimeFrame()
+	if !st1.MainTurnActive || st1.MainAwaitingHumanGate {
+		t.Fatalf("expected MainTurnActive=true MainAwaitingHumanGate=false, got %+v", st1)
+	}
+
+	// 3. Starting concurrent aside turn updates ActiveAsideBranches while preserving MainTurnActive
+	if _, ok := broker.TryStartAsideTurnContext("aside-99"); !ok {
+		t.Fatalf("TryStartAsideTurnContext failed")
+	}
+	st2 := readRuntimeFrame()
+	if !st2.MainTurnActive || len(st2.ActiveAsideBranches) != 1 || st2.ActiveAsideBranches[0] != "aside-99" {
+		t.Fatalf("expected ActiveAsideBranches=['aside-99'] with MainTurnActive=true, got %+v", st2)
+	}
+
+	// 4. Entering a human gate emits MainAwaitingHumanGate=true before the gate prompt, and false once resolved
+	gateDone := make(chan gate.ContextApprovalDecision, 1)
+	go func() {
+		gateDone <- broker.ReviewContext(gate.TurnContext{SpaceID: "golang", ChatID: "chat-runtime-1"})
+	}()
+	stGateEnter := readRuntimeFrame()
+	if !stGateEnter.MainTurnActive || !stGateEnter.MainAwaitingHumanGate {
+		t.Fatalf("expected MainTurnActive=true MainAwaitingHumanGate=true on gate entry, got %+v", stGateEnter)
+	}
+	if _, rawPreview, pErr := conn.Read(ctx); pErr != nil || !strings.Contains(string(rawPreview), "previewContext") {
+		t.Fatalf("expected previewContext frame after runtime gate update, got %q (err=%v)", string(rawPreview), pErr)
+	}
+	broker.PushContextApproval(gate.ContextApprovalDecision{Approved: true})
+	<-gateDone
+
+	stGateExit := readRuntimeFrame()
+	if !stGateExit.MainTurnActive || stGateExit.MainAwaitingHumanGate {
+		t.Fatalf("expected MainTurnActive=true MainAwaitingHumanGate=false on gate exit, got %+v", stGateExit)
+	}
+
+	// 5. Finishing aside turn clears ActiveAsideBranches; finishing primary turn sets MainTurnActive=false
+	broker.FinishAsideTurn("aside-99")
+	st3 := readRuntimeFrame()
+	if !st3.MainTurnActive || len(st3.ActiveAsideBranches) != 0 {
+		t.Fatalf("expected empty ActiveAsideBranches while main still active, got %+v", st3)
+	}
+
+	broker.FinishTurn()
+	st4 := readRuntimeFrame()
+	if st4.MainTurnActive || st4.MainAwaitingHumanGate || len(st4.ActiveAsideBranches) != 0 {
+		t.Fatalf("expected completely idle runtime state after FinishTurn, got %+v", st4)
+	}
+}
+
 func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

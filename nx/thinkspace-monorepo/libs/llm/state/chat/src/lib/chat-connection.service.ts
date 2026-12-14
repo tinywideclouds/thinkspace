@@ -126,6 +126,11 @@ export class ChatConnectionService {
   private uiSettings = inject(UiSettingsService);
 
   public connected = signal<boolean>(false);
+  /** True whenever Go's primary turn goroutine is alive (actively thinking OR parked at a human gate). */
+  public isMainTurnActive = signal<boolean>(false);
+  /** True when Go's primary turn goroutine is currently parked awaiting a human gate decision. */
+  public isMainAwaitingGate = signal<boolean>(false);
+  /** True when the primary turn is actively executing/thinking (not idle and not parked at a human gate). */
   public isTurnRunning = signal<boolean>(false);
   public isDeepTurnEscalated = signal<boolean>(false);
   public turnActivityMessage = signal<string>('');
@@ -172,9 +177,27 @@ export class ChatConnectionService {
     });
   }
 
+  private markMainExecuting(activityMessage?: string): void {
+    this.isMainTurnActive.set(true);
+    this.isMainAwaitingGate.set(false);
+    this.isTurnRunning.set(true);
+    if (activityMessage !== undefined) {
+      this.turnActivityMessage.set(activityMessage);
+    }
+  }
+
   private markTurnIdle(): void {
+    this.isMainTurnActive.set(false);
+    this.isMainAwaitingGate.set(false);
     this.isTurnRunning.set(false);
     this.isDeepTurnEscalated.set(false);
+    this.turnActivityMessage.set('');
+  }
+
+  private pauseTurnAtHumanGate(): void {
+    this.isMainTurnActive.set(true);
+    this.isMainAwaitingGate.set(true);
+    this.isTurnRunning.set(false);
     this.turnActivityMessage.set('');
   }
 
@@ -239,11 +262,10 @@ export class ChatConnectionService {
     const req: SubmitPromptInput = typeof input === 'string' ? { text: input } : input;
 
     this.baselineWorkerInstructions = {};
-    this.isTurnRunning.set(true);
+    this.markMainExecuting('Thinking...');
     this.isDeepTurnEscalated.set(
       isExplicitDeepSubmission(req) || !this.workspace.hasChatRole()
     );
-    this.turnActivityMessage.set('Thinking...');
     this.flow.resetTurn();
     this.cognitive.resetTurn();
 
@@ -279,7 +301,7 @@ export class ChatConnectionService {
       Boolean(options?.initialPrompt?.trim()) ||
       Boolean(options?.contextSources && options.contextSources.length > 0);
 
-    this.aside.openDrawer(options?.forkPoint, this.isTurnRunning());
+    this.aside.openDrawer(options?.forkPoint, this.isMainTurnActive());
     this.aside.isStartingAside.set(true);
     if (hasInitialTurn) {
       this.aside.isAsideTurnRunning.set(true);
@@ -382,11 +404,10 @@ export class ChatConnectionService {
     if (!spaceId || !chatId || !targetEventId) return;
 
     this.baselineWorkerInstructions = {};
-    this.isTurnRunning.set(true);
+    this.markMainExecuting('Thinking...');
     this.isDeepTurnEscalated.set(
       isExplicitDeepSubmission(options) || !this.workspace.hasChatRole()
     );
-    this.turnActivityMessage.set('Thinking...');
     this.flow.resetTurn();
     this.cognitive.resetTurn();
 
@@ -494,11 +515,12 @@ export class ChatConnectionService {
       this.cognitive.activeFlowStagePlan.set(null);
       this.flow.appendSystemLog('INFO', 'Context review cancelled by user.');
     } else {
-      this.isTurnRunning.set(true);
-      this.isDeepTurnEscalated.set(true);
-      this.turnActivityMessage.set(
+      this.markMainExecuting(
         isWorkerStage ? 'Running worker branches...' : 'Thinking...'
       );
+      if (isWorkerStage) {
+        this.isDeepTurnEscalated.set(true);
+      }
     }
 
     this.socket.approveContext(approved, paths, indices, effectiveBranchInstructions);
@@ -512,16 +534,18 @@ export class ChatConnectionService {
     this.flow.resetTurn();
     this.cognitive.pendingStrategy.set(false);
     this.cognitive.pendingStrategyCanChallenge.set(false);
+    this.cognitive.pendingStrategyCanMerge?.set(false);
     this.cognitive.pendingEpicFinalResolution.set(null);
-    if (
-      decision.strategy === DelegationStrategy.SKIP ||
-      decision.strategy === DelegationStrategy.MANUAL
-    ) {
+    if (decision.strategy === DelegationStrategy.SKIP) {
       this.markTurnIdle();
-    } else {
-      this.isTurnRunning.set(true);
+    } else if (decision.strategy === DelegationStrategy.MANUAL) {
+      this.pauseTurnAtHumanGate();
+    } else if (decision.strategy === DelegationStrategy.MERGE) {
+      this.markMainExecuting('Merging disjoint candidate branches...');
       this.isDeepTurnEscalated.set(true);
-      this.turnActivityMessage.set('Synthesizing & verifying candidates...');
+    } else {
+      this.markMainExecuting('Synthesizing & verifying candidates...');
+      this.isDeepTurnEscalated.set(true);
     }
     if (decision.strategy !== DelegationStrategy.CHALLENGE) {
       this.cognitive.activeFlowStagePlan.set(null);
@@ -565,6 +589,7 @@ export class ChatConnectionService {
 
   public submitReview(decision: {
     selectedBranch?: string;
+    selectedBranches?: string[];
     accepted: boolean;
     reason: string;
   }): void {
@@ -572,13 +597,37 @@ export class ChatConnectionService {
     const activeReview = this.cognitive.pendingReview();
     this.cognitive.pendingReview.set(null);
     this.cognitive.pendingEpicFinalResolution.set(null);
-    this.markTurnIdle();
 
+    const multi = (decision.selectedBranches ?? [])
+      .map((b) => b.trim())
+      .filter(Boolean);
     const targetBranch = decision.accepted
-      ? decision.selectedBranch || activeReview?.branch || ''
+      ? decision.selectedBranch?.trim() || multi[0] || activeReview?.branch || ''
       : '';
+    const effectiveBranches = decision.accepted
+      ? multi.length > 0
+        ? multi
+        : targetBranch
+          ? [targetBranch]
+          : []
+      : [];
 
-    this.socket.submitReviewDecision(targetBranch, decision.accepted, decision.reason);
+    if (effectiveBranches.length > 1) {
+      this.markMainExecuting(`Merging ${effectiveBranches.length} selected branches...`);
+    } else {
+      this.markTurnIdle();
+    }
+
+    if (effectiveBranches.length > 1) {
+      this.socket.submitReviewDecision(
+        targetBranch,
+        decision.accepted,
+        decision.reason,
+        effectiveBranches
+      );
+    } else {
+      this.socket.submitReviewDecision(targetBranch, decision.accepted, decision.reason);
+    }
   }
 
   public submitScaffoldDecision(approved: boolean): void {
@@ -587,9 +636,8 @@ export class ChatConnectionService {
     if (!approved) {
       this.markTurnIdle();
     } else {
-      this.isTurnRunning.set(true);
+      this.markMainExecuting('Provisioning environment...');
       this.isDeepTurnEscalated.set(true);
-      this.turnActivityMessage.set('Provisioning environment...');
     }
     this.flow.appendSystemLog(
       'INFO',
@@ -607,9 +655,8 @@ export class ChatConnectionService {
     if (decision.action === PhaseGateAction.STOP) {
       this.markTurnIdle();
     } else {
-      this.isTurnRunning.set(true);
+      this.markMainExecuting('Advancing to next phase...');
       this.isDeepTurnEscalated.set(true);
-      this.turnActivityMessage.set('Advancing to next phase...');
     }
     this.socket.submitPhaseGateDecision(decision.action, decision.guidance || '');
   }
@@ -624,9 +671,8 @@ export class ChatConnectionService {
     if (!decision.approved) {
       this.markTurnIdle();
     } else {
-      this.isTurnRunning.set(true);
+      this.markMainExecuting('Executing planned waves...');
       this.isDeepTurnEscalated.set(true);
-      this.turnActivityMessage.set('Executing planned waves...');
     }
     this.flow.appendSystemLog(
       'INFO',
@@ -649,15 +695,14 @@ export class ChatConnectionService {
     if (decision.action === 'cancel') {
       this.markTurnIdle();
     } else {
-      this.isTurnRunning.set(true);
-      if (pending?.role === 'manager') {
-        this.isDeepTurnEscalated.set(true);
-      }
       const chosenModel =
         decision.action === 'use_fallback'
           ? pending?.fallbackModel || 'fallback model'
           : pending?.primaryModel || 'primary model';
-      this.turnActivityMessage.set(`Thinking (${chosenModel})...`);
+      this.markMainExecuting(`Thinking (${chosenModel})...`);
+      if (pending?.role === 'manager') {
+        this.isDeepTurnEscalated.set(true);
+      }
     }
 
     this.socket.submitModelFallbackDecision(decision.action, decision.scope || '');
@@ -763,10 +808,15 @@ export class ChatConnectionService {
     };
   }
 
-  private handleRequestStrategyGate(active: boolean, canChallenge: boolean): void {
+  private handleRequestStrategyGate(
+    active: boolean,
+    canChallenge: boolean,
+    canMerge: boolean
+  ): void {
     if (!active) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
+      this.cognitive.pendingStrategyCanMerge?.set(false);
       this.cognitive.pendingEpicFinalResolution.set(null);
       return;
     }
@@ -784,7 +834,16 @@ export class ChatConnectionService {
         return;
       }
 
-      if (stagePlan.fanInPreset !== 'ask_at_gate') {
+      if (stagePlan.fanInPreset === 'merge' && canMerge) {
+        this.selectStrategy({
+          strategy: DelegationStrategy.MERGE,
+          autoAccept: stagePlan.autoAccept,
+          challengeRetention: stagePlan.challengeRetention,
+        });
+        return;
+      }
+
+      if (stagePlan.fanInPreset !== 'ask_at_gate' && stagePlan.fanInPreset !== 'merge') {
         const mappedStrategy =
           stagePlan.fanInPreset === 'refine'
             ? DelegationStrategy.REFINE
@@ -800,10 +859,13 @@ export class ChatConnectionService {
       }
     }
 
+    this.pauseTurnAtHumanGate();
+
     const runningEpic = this.findActiveRunningFlow('epic-');
     if (runningEpic) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
+      this.cognitive.pendingStrategyCanMerge?.set(false);
       this.cognitive.pendingEpicFinalResolution.set(
         this.buildEpicFinalResolutionPrompt(runningEpic, canChallenge)
       );
@@ -813,6 +875,7 @@ export class ChatConnectionService {
     const allowChallengeAtGate = canChallenge && stagePlan?.challengePreset !== 'off';
     this.cognitive.pendingStrategy.set(true);
     this.cognitive.pendingStrategyCanChallenge.set(allowChallengeAtGate);
+    this.cognitive.pendingStrategyCanMerge?.set(canMerge);
   }
 
   private resolveChatStreamCoordinate(
@@ -843,8 +906,34 @@ export class ChatConnectionService {
     );
   }
 
+  private applyServerRuntimeState(event: Extract<AppEvent, { type: 'chat_runtime_state' }>): void {
+    if (!this.isCurrentChat(event.spaceId, event.chatId)) {
+      return;
+    }
+
+    this.aside.syncActiveAsideBranches(event.activeAsideBranches);
+
+    if (!event.mainTurnActive) {
+      this.markTurnIdle();
+      return;
+    }
+
+    this.isMainTurnActive.set(true);
+    this.isMainAwaitingGate.set(event.mainAwaitingHumanGate);
+    this.isTurnRunning.set(!event.mainAwaitingHumanGate);
+
+    if (!event.mainAwaitingHumanGate && !this.turnActivityMessage()) {
+      this.turnActivityMessage.set('Thinking...');
+    }
+  }
+
   private routeIncomingEvent(event: AppEvent): void {
     switch (event.type) {
+      case 'chat_runtime_state': {
+        this.applyServerRuntimeState(event);
+        break;
+      }
+
       case 'aside_started': {
         if (!this.isCurrentChat(event.spaceId, event.chatId)) {
           this.queuedAsidePrompts = [];
@@ -907,7 +996,6 @@ export class ChatConnectionService {
               );
             }
           } else {
-            this.markTurnIdle();
             this.graphStore.resetProjection(
               event.coordinate,
               historyIds,
@@ -976,15 +1064,17 @@ export class ChatConnectionService {
             this.isCurrentChat(event.coordinate.spaceId, event.coordinate.chatId)
           ) {
             this.aside.markSubGraphLoaded(event.coordinate.projectionId);
-            const asideItems = this.aside.getAsideItemsForBranch(event.coordinate.projectionId);
-            const tailAsideItem = asideItems[asideItems.length - 1];
-            if (
-              tailAsideItem?.type === 'model' &&
-              (tailAsideItem.content.trim().length > 0 ||
-                Boolean(tailAsideItem.metadata?.['context_recipe_id']))
-            ) {
-              this.aside.isAsideTurnRunning.set(false);
-              this.aside.asideActivityMessage.set('');
+            if (!this.aside.activeRuntimeBranches().has(event.coordinate.projectionId)) {
+              const asideItems = this.aside.getAsideItemsForBranch(event.coordinate.projectionId);
+              const tailAsideItem = asideItems[asideItems.length - 1];
+              if (
+                tailAsideItem?.type === 'model' &&
+                (tailAsideItem.content.trim().length > 0 ||
+                  Boolean(tailAsideItem.metadata?.['context_recipe_id']))
+              ) {
+                this.aside.isAsideTurnRunning.set(false);
+                this.aside.asideActivityMessage.set('');
+              }
             }
           }
         }
@@ -1042,7 +1132,7 @@ export class ChatConnectionService {
             this.aside.onAsideStarted(
               projId,
               this.aside.forkPointId() || '',
-              this.isTurnRunning()
+              this.isMainTurnActive()
             );
           }
 
@@ -1071,7 +1161,10 @@ export class ChatConnectionService {
           projId === activeProj
         ) {
           if (mergedEvent.type === 'flow_execution' && mergedEvent.status === 'RUNNING') {
-            this.isTurnRunning.set(true);
+            this.isMainTurnActive.set(true);
+            if (!this.isMainAwaitingGate()) {
+              this.isTurnRunning.set(true);
+            }
             this.isDeepTurnEscalated.set(true);
           } else if (
             mergedEvent.type === 'prompt' &&
@@ -1083,7 +1176,11 @@ export class ChatConnectionService {
             (mergedEvent.status === 'COMPLETED' || mergedEvent.status === 'FAILED')
           ) {
             this.markTurnIdle();
-          } else if (hasCompletedModelContent && !this.isDeepTurnEscalated()) {
+          } else if (
+            hasCompletedModelContent &&
+            (!this.isDeepTurnEscalated() ||
+              (mergedEvent.content.trim().length > 0 && !this.findActiveRunningFlow()))
+          ) {
             this.markTurnIdle();
           }
         }
@@ -1137,6 +1234,7 @@ export class ChatConnectionService {
           const historyIndices = event.context.recentHistory.map((_, i) => i);
           this.submitContextApproval(true, injectedPaths, historyIndices);
         } else {
+          this.pauseTurnAtHumanGate();
           this.cognitive.pendingContextReview.set(event.context);
         }
         break;
@@ -1192,6 +1290,9 @@ export class ChatConnectionService {
         if (isAsideStream) {
           this.aside.asideActivityMessage.set('');
         } else {
+          this.isMainTurnActive.set(true);
+          this.isMainAwaitingGate.set(false);
+          this.isTurnRunning.set(true);
           this.turnActivityMessage.set('');
         }
         break;
@@ -1238,7 +1339,7 @@ export class ChatConnectionService {
         ) {
           this.markTurnIdle();
         } else if (
-          this.isTurnRunning() &&
+          this.isMainTurnActive() &&
           event.channel === 'manager' &&
           event.message &&
           !event.message.startsWith('Raw propose_change payload:')
@@ -1254,10 +1355,15 @@ export class ChatConnectionService {
       }
 
       case 'request_strategy':
-        this.handleRequestStrategyGate(event.active, Boolean(event.canChallenge));
+        this.handleRequestStrategyGate(
+          event.active,
+          Boolean(event.canChallenge),
+          Boolean(event.canMerge)
+        );
         break;
 
       case 'request_review':
+        this.pauseTurnAtHumanGate();
         this.cognitive.pendingReview.set({
           branch: event.branch,
           prompt: event.prompt,
@@ -1266,6 +1372,7 @@ export class ChatConnectionService {
         break;
 
       case 'request_scaffold':
+        this.pauseTurnAtHumanGate();
         this.cognitive.pendingScaffold.set({
           targetThinkState: event.targetThinkState,
           reasoning: event.reasoning,
@@ -1276,14 +1383,17 @@ export class ChatConnectionService {
         break;
 
       case 'request_phase_gate':
+        this.pauseTurnAtHumanGate();
         this.cognitive.pendingPhaseGate.set(event.gate);
         break;
 
       case 'request_plan_review':
+        this.pauseTurnAtHumanGate();
         this.cognitive.pendingPlanReview.set(event.review);
         break;
 
       case 'request_model_fallback':
+        this.pauseTurnAtHumanGate();
         this.cognitive.pendingModelFallback.set(event.request);
         break;
     }

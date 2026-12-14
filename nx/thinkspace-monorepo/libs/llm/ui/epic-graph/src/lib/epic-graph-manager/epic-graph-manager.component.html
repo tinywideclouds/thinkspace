@@ -15,9 +15,21 @@
         <span
           [class]="(editable()
             ? 'bg-indigo-600 text-white'
-            : 'bg-emerald-100 text-emerald-900 border border-emerald-200')
+            : pendingPhaseGate() || pendingFinalResolution()
+              ? 'bg-amber-100 text-amber-950 border border-amber-300'
+              : isOrchestratorActive()
+                ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                : 'bg-emerald-100 text-emerald-900 border border-emerald-200')
             + ' text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0'">
-          {{ editable() ? '🗺️ Epic Blueprint' : '⚡ Live Epic' }}
+          {{
+            editable()
+              ? '🗺️ Epic Blueprint'
+              : pendingPhaseGate() || pendingFinalResolution()
+                ? '👀 Awaiting Gate'
+                : isOrchestratorActive()
+                  ? '⚡ Running'
+                  : '✅ Epic'
+          }}
         </span>
 
         <h3 class="text-xs sm:text-sm font-bold text-gray-900 group-hover:text-indigo-900 m-0 truncate">
@@ -31,6 +43,15 @@
 
       <!-- Semantic Scope & Phase Navigator Toolbar -->
       <div class="flex items-center gap-1.5 shrink-0 flex-wrap text-xs">
+        @if (headerTransitionStatus(); as liveStatus) {
+          <span
+            [title]="liveStatus"
+            class="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-sky-900 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200 max-w-[260px] truncate">
+            <span class="w-1.5 h-1.5 rounded-full bg-sky-600 shrink-0"></span>
+            <span class="truncate">{{ liveStatus }}</span>
+          </span>
+        }
+
         <span class="text-[11px] font-mono text-gray-600 bg-gray-100 px-2 py-1 rounded-md border border-gray-200">
           {{ latestLayout().lanes.length }} {{ latestLayout().lanes.length === 1 ? 'phase' : 'phases' }} ·
           @if (editable()) {
@@ -178,6 +199,8 @@
             [lanes]="latestLayout().lanes"
             [liveAgentMap]="liveAgentMap()"
             [pendingPhaseGate]="pendingPhaseGate()"
+            [isTurnRunning]="isTurnRunning()"
+            [activityMessage]="activityMessage()"
             [docked]="true"
             [collapsed]="isMonitorCollapsed()"
             (dockToggled)="toggleMonitorDock()"
@@ -253,6 +276,7 @@
         [selectedPackageId]="selectedPackageId()"
         [editable]="editable()"
         [focusedWaveIndex]="focusedWaveIndex()"
+        [isOrchestratorActive]="isOrchestratorActive()"
         [liveAgentMap]="liveAgentMap()"
         (packageClicked)="onSelectPackage($event)"
         (packageZoomRequested)="onPackageZoomRequested($event)"
@@ -331,6 +355,8 @@
             [lanes]="latestLayout().lanes"
             [liveAgentMap]="liveAgentMap()"
             [pendingPhaseGate]="pendingPhaseGate()"
+            [isTurnRunning]="isTurnRunning()"
+            [activityMessage]="activityMessage()"
             [docked]="false"
             [collapsed]="isMonitorCollapsed()"
             (dockToggled)="toggleMonitorDock()"

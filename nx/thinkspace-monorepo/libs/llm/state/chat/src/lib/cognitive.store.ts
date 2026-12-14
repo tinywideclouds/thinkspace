@@ -104,6 +104,7 @@ export class CognitiveStore {
   public pendingContextReview = signal<PreviewContext | null>(null);
   public pendingStrategy = signal<boolean>(false);
   public pendingStrategyCanChallenge = signal<boolean>(false);
+  public pendingStrategyCanMerge = signal<boolean>(false);
   public pendingReview = signal<CandidateReviewRequest | null>(null);
   public pendingReviewBranch = computed<string | null>(() => this.pendingReview()?.branch ?? null);
   public pendingScaffold = signal<PendingScaffoldRequest | null>(null);
@@ -380,6 +381,7 @@ export class CognitiveStore {
     this.pendingContextReview.set(null);
     this.pendingStrategy.set(false);
     this.pendingStrategyCanChallenge.set(false);
+    this.pendingStrategyCanMerge.set(false);
     this.pendingReview.set(null);
     this.pendingScaffold.set(null);
     this.pendingPhaseGate.set(null);

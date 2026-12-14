@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
+import { Router, RouterOutlet, provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
@@ -17,13 +18,14 @@ import {
   ThinkspaceHeaderComponent,
 } from '@org/llm-ui-thinkspace';
 import { DigestTocDrawerComponent } from '@org/llm-ui-timeline';
+import { THINKSPACE_ROUTES } from '../thinkspace.routes';
 import { ThinkspaceShellComponent } from './thinkspace-shell.component';
 
 @Component({
   selector: 'feature-chat',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: '',
+  template: '<div class="mock-routed-chat"></div>',
 })
 class MockChatContainerComponent {
   suppressBuiltinToc = input<boolean>(false);
@@ -34,7 +36,7 @@ class MockChatContainerComponent {
   selector: 'feature-workbench',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: '',
+  template: '<div class="mock-routed-workbench"></div>',
 })
 class MockWorkbenchViewerComponent {
   initialFilePath = input<string | null>(null);
@@ -52,13 +54,102 @@ describe('ThinkspaceShellComponent', () => {
   const activeSpaceIdSig = signal<string | null>('epic-nodes');
   const activeChatIdSig = signal<string | null>('chat-1');
   const connectedSig = signal<boolean>(true);
-  const loadChatsSpy = vi.fn().mockImplementation(async (spaceId: string) => {
-    activeSpaceIdSig.set(spaceId);
-  });
+  const loadChatsSpy = vi.fn().mockImplementation(
+    async (spaceId: string, preferredChatId?: string | null) => {
+      activeSpaceIdSig.set(spaceId);
+      if (preferredChatId) {
+        activeChatIdSig.set(preferredChatId);
+      }
+    }
+  );
   const clearSessionSpy = vi.fn();
   const loadPreviousDigestsSpy = vi.fn().mockResolvedValue([]);
   const jumpToDigestSpy = vi.fn().mockResolvedValue(true);
   const setDigestPinSpy = vi.fn().mockResolvedValue(undefined);
+
+  const buildProviders = () => [
+    {
+      provide: ThinkspaceStateService,
+      useValue: {
+        spaces: signal([
+          { id: 'epic-nodes', name: 'Bronze Age Archives', isConfigured: true },
+          { id: 'golang', name: 'Go Backend', isConfigured: true },
+        ]),
+        activeSpaceId: activeSpaceIdSig,
+        chats: signal([
+          { id: 'chat-1', name: 'Hurrian Hymn No. 6', createdAt: '2026-12-06T10:00:00Z' },
+          { id: 'chat-2', name: 'Enheduanna Hymns', createdAt: '2026-12-07T10:00:00Z' },
+        ]),
+        activeChatId: activeChatIdSig,
+        spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
+        supportsChallenge: signal(false),
+        loadChats: loadChatsSpy,
+        createChat: vi.fn().mockResolvedValue(undefined),
+        loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
+        updateSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
+        loadShortcuts: vi.fn().mockResolvedValue([]),
+      },
+    },
+    {
+      provide: ChatConnectionService,
+      useValue: {
+        connected: connectedSig,
+        clearSession: clearSessionSpy,
+        submitReview: vi.fn(),
+      },
+    },
+    {
+      provide: ChatSessionCoordinator,
+      useValue: {
+        loadPreviousDigests: loadPreviousDigestsSpy,
+        jumpToDigest: jumpToDigestSpy,
+        setDigestPin: setDigestPinSpy,
+      },
+    },
+    {
+      provide: TimelineFacade,
+      useValue: {
+        viewMode: signal('linear'),
+        fontScale: signal(100),
+        isFocusMode: signal(false),
+        isEditMode: signal(false),
+        externalLeftDrawerOpen: signal(false),
+        workbenchOpenRequest: signal(null),
+        pinnedTocEntries: signal([]),
+        hudRelevantTocEntries: signal([]),
+        otherTocEntries: signal([]),
+        hasMoreDigests: signal(false),
+        isLoadingMoreDigests: signal(false),
+        toggleFocusMode: vi.fn(),
+        toggleEditMode: vi.fn(),
+        toggleTocFollowHud: vi.fn(),
+        toggleDigestExpanded: vi.fn(),
+        toggleTagFilter: vi.fn(),
+        uiSettings: {
+          tagFilterMode: signal('visual'),
+          tocFollowHud: signal(true),
+        },
+      },
+    },
+    {
+      provide: WorkbenchService,
+      useValue: {
+        effectiveRef: signal('main'),
+        selectedFilePath: signal(null),
+      },
+    },
+  ];
+
+  const shellOverrideImports = [
+    RouterOutlet,
+    MockChatContainerComponent,
+    MockWorkbenchViewerComponent,
+    LeftDrawerComponent,
+    ChatListPanelComponent,
+    DigestTocDrawerComponent,
+    ThinkspaceHeaderComponent,
+    SpaceSettingsModalComponent,
+  ];
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -68,89 +159,10 @@ describe('ThinkspaceShellComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [ThinkspaceShellComponent],
-      providers: [
-        {
-          provide: ThinkspaceStateService,
-          useValue: {
-            spaces: signal([
-              { id: 'epic-nodes', name: 'Bronze Age Archives', isConfigured: true },
-              { id: 'golang', name: 'Go Backend', isConfigured: true },
-            ]),
-            activeSpaceId: activeSpaceIdSig,
-            chats: signal([
-              { id: 'chat-1', name: 'Hurrian Hymn No. 6', createdAt: '2026-12-06T10:00:00Z' },
-            ]),
-            activeChatId: activeChatIdSig,
-            spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
-            supportsChallenge: signal(false),
-            loadChats: loadChatsSpy,
-            createChat: vi.fn().mockResolvedValue(undefined),
-            loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
-            updateSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
-            loadShortcuts: vi.fn().mockResolvedValue([]),
-          },
-        },
-        {
-          provide: ChatConnectionService,
-          useValue: {
-            connected: connectedSig,
-            clearSession: clearSessionSpy,
-            submitReview: vi.fn(),
-          },
-        },
-        {
-          provide: ChatSessionCoordinator,
-          useValue: {
-            loadPreviousDigests: loadPreviousDigestsSpy,
-            jumpToDigest: jumpToDigestSpy,
-            setDigestPin: setDigestPinSpy,
-          },
-        },
-        {
-          provide: TimelineFacade,
-          useValue: {
-            viewMode: signal('linear'),
-            fontScale: signal(100),
-            isFocusMode: signal(false),
-            isEditMode: signal(false),
-            externalLeftDrawerOpen: signal(false),
-            workbenchOpenRequest: signal(null),
-            pinnedTocEntries: signal([]),
-            hudRelevantTocEntries: signal([]),
-            otherTocEntries: signal([]),
-            hasMoreDigests: signal(false),
-            isLoadingMoreDigests: signal(false),
-            toggleFocusMode: vi.fn(),
-            toggleEditMode: vi.fn(),
-            toggleTocFollowHud: vi.fn(),
-            toggleDigestExpanded: vi.fn(),
-            toggleTagFilter: vi.fn(),
-            uiSettings: {
-              tagFilterMode: signal('visual'),
-              tocFollowHud: signal(true),
-            },
-          },
-        },
-        {
-          provide: WorkbenchService,
-          useValue: {
-            effectiveRef: signal('main'),
-          },
-        },
-      ],
+      providers: buildProviders(),
     })
       .overrideComponent(ThinkspaceShellComponent, {
-        set: {
-          imports: [
-            MockChatContainerComponent,
-            MockWorkbenchViewerComponent,
-            LeftDrawerComponent,
-            ChatListPanelComponent,
-            DigestTocDrawerComponent,
-            ThinkspaceHeaderComponent,
-            SpaceSettingsModalComponent,
-          ],
-        },
+        set: { imports: shellOverrideImports },
       })
       .compileComponents();
 
@@ -237,6 +249,43 @@ describe('ThinkspaceShellComponent', () => {
     expect(wbDebug).toBeTruthy();
     expect((wbDebug.componentInstance as MockWorkbenchViewerComponent).initialFilePath()).toBe(
       'docs/hurrians/hurrian-hymn-6.md'
+    );
+  });
+
+  it('restores workbench surface, spaceId, chatId, and deep-linked file on cold URL reload', async () => {
+    TestBed.resetTestingModule();
+    activeSpaceIdSig.set('golang');
+    activeChatIdSig.set('chat-1');
+
+    await TestBed.configureTestingModule({
+      imports: [ThinkspaceShellComponent],
+      providers: [provideRouter(THINKSPACE_ROUTES), ...buildProviders()],
+    })
+      .overrideComponent(ThinkspaceShellComponent, {
+        set: { imports: shellOverrideImports },
+      })
+      .compileComponents();
+
+    const router = TestBed.inject(Router);
+    const routedFixture = TestBed.createComponent(ThinkspaceShellComponent);
+    routedFixture.detectChanges();
+
+    await router.navigateByUrl(
+      '/epic-nodes/workbench?chat=chat-2&file=docs/enheduanna/goddess-of-fearsome-power.md'
+    );
+    routedFixture.detectChanges();
+    await routedFixture.whenStable();
+    routedFixture.detectChanges();
+
+    expect(loadChatsSpy).toHaveBeenCalledWith('epic-nodes', 'chat-2');
+    expect(activeSpaceIdSig()).toBe('epic-nodes');
+    expect(activeChatIdSig()).toBe('chat-2');
+    expect(routedFixture.componentInstance.activeSurface()).toBe('workbench');
+
+    const wbDebug = routedFixture.debugElement.query(By.directive(MockWorkbenchViewerComponent));
+    expect(wbDebug).toBeTruthy();
+    expect((wbDebug.componentInstance as MockWorkbenchViewerComponent).initialFilePath()).toBe(
+      'docs/enheduanna/goddess-of-fearsome-power.md'
     );
   });
 });

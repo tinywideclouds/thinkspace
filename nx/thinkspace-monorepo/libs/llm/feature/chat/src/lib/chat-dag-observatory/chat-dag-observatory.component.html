@@ -73,6 +73,8 @@
           [flowId]="graphId"
           [fileChanges]="flow.inspectedFileChanges()"
           [liveFlow]="flow.flowStates().get(graphId)"
+          [isTurnRunning]="connection.isTurnRunning()"
+          [activityMessage]="connection.turnActivityMessage()"
           [pendingPhaseGate]="cognitive.pendingPhaseGate()"
           [pendingFinalResolution]="effectiveEpicFinalResolution()"
           [workbenchBridge]="epicWorkbenchBridge()"

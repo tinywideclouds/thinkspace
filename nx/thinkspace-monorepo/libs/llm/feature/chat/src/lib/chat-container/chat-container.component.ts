@@ -57,7 +57,7 @@ function loadInitialRightPanelOpen(): boolean {
   },
 })
 export class ChatContainerComponent {
-  public suppressBuiltinToc = input<boolean>(false);
+  public suppressBuiltinToc = input<boolean>(true);
   public workbenchFileRequested = output<string>();
 
   public flow = inject(FlowStore);
@@ -86,6 +86,12 @@ export class ChatContainerComponent {
         void this.workspaceState.loadShortcuts({ spaceId, chatId });
       });
     });
+  }
+
+  public onSidePanelFileRequested(path: string): void {
+    if (!path) return;
+    this.workbenchFileRequested.emit(path);
+    this.timelineFacade.requestOpenInWorkbench?.(path);
   }
 
   public toggleRightPanel(): void {

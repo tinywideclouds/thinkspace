@@ -21,6 +21,7 @@ export interface EpicStatusStyle {
   label: string;
   pillClass: string;
   cardBorderClass: string;
+  isRunning?: boolean;
 }
 
 @Component({
@@ -34,6 +35,7 @@ export interface EpicStatusStyle {
     GraphNodeDirective,
   ],
   templateUrl: './epic-graph.component.html',
+  styleUrl: './epic-graph.component.scss',
   host: {
     class: 'block w-full h-full',
   },
@@ -45,6 +47,7 @@ export class EpicGraphComponent {
   public selectedPackageId = input<string | null>(null);
   public editable = input<boolean>(false);
   public focusedWaveIndex = input<number | null>(null);
+  public isOrchestratorActive = input<boolean>(false);
   public liveAgentMap = input<ReadonlyMap<string, EpicLiveAgentView>>(new Map());
 
   public packageClicked = output<WorkPackage>();
@@ -62,6 +65,7 @@ export class EpicGraphComponent {
     buildEpicWaveLayout(this.plan(), {
       editable: this.editable(),
       focusedWaveIndex: this.focusedWaveIndex(),
+      isOrchestratorActive: this.isOrchestratorActive(),
     })
   );
 
@@ -157,7 +161,7 @@ export class EpicGraphComponent {
       return {
         label: 'REWORK QUEUED',
         pillClass: 'bg-amber-100 text-amber-900 border-amber-300',
-        cardBorderClass: 'border-2 border-amber-400 bg-amber-50/20',
+        cardBorderClass: 'border border-amber-400 border-l-[3px] border-l-amber-500 bg-amber-50/25',
       };
     }
 
@@ -165,26 +169,30 @@ export class EpicGraphComponent {
       case 'running':
         return {
           label: 'RUNNING',
-          pillClass: 'bg-blue-100 text-blue-800 border-blue-300 animate-pulse',
-          cardBorderClass: 'border-2 border-blue-400 bg-blue-50/20',
+          pillClass: 'bg-sky-100 text-sky-900 border-sky-300',
+          cardBorderClass:
+            'border border-sky-400 border-l-[3px] border-l-sky-500 bg-sky-50/30 llm-epic-frontier-breathe',
+          isRunning: true,
         };
       case 'completed':
         return {
           label: 'DONE',
           pillClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-          cardBorderClass: 'border border-emerald-300 bg-white',
+          cardBorderClass:
+            'border border-emerald-200/90 border-l-[3px] border-l-emerald-500 bg-emerald-50/15',
         };
       case 'failed':
         return {
           label: 'HAS ISSUE',
           pillClass: 'bg-red-50 text-red-800 border-red-200',
-          cardBorderClass: 'border-2 border-red-400 bg-red-50/20',
+          cardBorderClass: 'border border-red-300 border-l-[3px] border-l-red-500 bg-red-50/20',
         };
       case 'blocked':
         return {
           label: 'BLOCKED',
           pillClass: 'bg-amber-50 text-amber-800 border-amber-200',
-          cardBorderClass: 'border border-amber-300 bg-amber-50/10 opacity-80',
+          cardBorderClass:
+            'border border-amber-300 border-l-[3px] border-l-amber-400 bg-amber-50/15 opacity-85',
         };
       case 'skipped':
         return {
@@ -192,12 +200,20 @@ export class EpicGraphComponent {
           pillClass: 'bg-gray-100 text-gray-600 border-gray-200',
           cardBorderClass: 'border border-gray-200 bg-gray-50 opacity-70',
         };
-      default:
+      default: {
+        // Subtle zoomed-out semantic accent: gate-pinned packages show a warm amber left accent;
+        // competitive multi-agent packages show a violet left accent.
+        const plannedAccent = pkg.requireGate
+          ? 'border border-amber-200/90 border-l-[3px] border-l-amber-400 bg-amber-50/15 hover:border-amber-300'
+          : pkg.agentCount > 1
+            ? 'border border-purple-200/85 border-l-[3px] border-l-purple-400 bg-white hover:border-purple-300'
+            : 'border border-gray-200 border-l-[3px] border-l-slate-300 bg-white hover:border-indigo-300';
         return {
           label: this.editable() ? 'PLANNED' : 'NOT STARTED',
           pillClass: 'bg-slate-100 text-slate-700 border-slate-200',
-          cardBorderClass: 'border border-gray-200 bg-white hover:border-indigo-300',
+          cardBorderClass: plannedAccent,
         };
+      }
     }
   }
 }

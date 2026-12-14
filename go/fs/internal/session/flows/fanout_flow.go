@@ -120,6 +120,19 @@ func collectPassedCandidateIDs(candidates []Candidate) []string {
 	return ids
 }
 
+func collectMergeableCandidateIDs(candidates []Candidate) []string {
+	if passed := collectPassedCandidateIDs(candidates); len(passed) > 0 {
+		return passed
+	}
+	var all []string
+	for _, c := range candidates {
+		if strings.TrimSpace(c.ID) != "" {
+			all = append(all, c.ID)
+		}
+	}
+	return all
+}
+
 func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	if state.ResolutionDone || state.SynthesisDone || state.Aborted {
 		summary := ""
@@ -191,8 +204,6 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 	}
 
 	if len(state.Candidates) > 0 && state.UserStrategy == "" {
-		// Direct (1 agent) and assembled Collaborative runs skip Strategy Gate directly to review;
-		// un-assembled Collaborative runs with partial/total failures fall back to Strategy Gate so the user can Refine.
 		if mode == ExecutionModeDirect || (mode == ExecutionModeCollaborative && (state.CollaborativeAssembled || len(state.Candidates) == 1)) {
 			return FlowDirective{Action: ActionManualReview}
 		}
@@ -203,6 +214,35 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		switch state.UserStrategy {
 		case StrategySkip:
 			return FlowDirective{Action: ActionFinish}
+
+		case StrategyMerge:
+			mergeIDs := collectMergeableCandidateIDs(state.Candidates)
+			if !state.CollaborativeAssembled && len(mergeIDs) > 1 {
+				return FlowDirective{
+					StepID: "merge_candidates",
+					Action: ActionResolve,
+					Resolution: &ResolutionSpec{
+						CandidateIDs:      mergeIDs,
+						Accept:            state.AutoAccept,
+						AssembleNewBranch: true,
+						Reason:            "Mechanically merged non-competing candidate branches",
+						FinalizeRest:      true,
+					},
+				}
+			}
+			if state.AutoAccept && len(mergeIDs) == 1 {
+				return FlowDirective{
+					StepID: "accept_merged_candidate",
+					Action: ActionResolve,
+					Resolution: &ResolutionSpec{
+						CandidateIDs: mergeIDs,
+						Accept:       true,
+						Reason:       "Accepted merged candidate branch",
+						FinalizeRest: true,
+					},
+				}
+			}
+			return FlowDirective{Action: ActionManualReview}
 
 		case StrategyReview:
 			if reviewPrompt := f.renderAssistedReviewPrompt(state); reviewPrompt != "" && !state.CompletedSteps["assisted_review"] {

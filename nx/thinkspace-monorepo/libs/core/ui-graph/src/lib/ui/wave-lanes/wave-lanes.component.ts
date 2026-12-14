@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 export type WaveLaneStatus =
   | 'not_started'
   | 'running'
+  | 'reviewing'
   | 'done'
   | 'has_issue'
   | 'cycle'
@@ -16,7 +17,7 @@ export interface WaveLaneColumn {
   x: number;
   width: number;
   badge?: string;
-  accent?: 'default' | 'indigo' | 'amber' | 'emerald' | 'red';
+  accent?: 'default' | 'indigo' | 'sky' | 'amber' | 'emerald' | 'red';
   status?: WaveLaneStatus;
   isFocused?: boolean;
 }
@@ -54,6 +55,9 @@ export class WaveLanesComponent {
     }
     if (lane.accent === 'amber') {
       return 'bg-amber-50 text-amber-800 border-amber-200';
+    }
+    if (lane.status === 'reviewing' || lane.accent === 'sky') {
+      return 'bg-sky-50 text-sky-800 border-sky-200';
     }
     if (lane.status === 'running' || lane.accent === 'indigo') {
       return 'bg-indigo-50 text-indigo-700 border-indigo-200';

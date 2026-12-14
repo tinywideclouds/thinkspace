@@ -9,6 +9,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
 import { Space, SpaceSettings } from '@org/llm-domain-thinkspace';
 import { ChatItem } from '@org/llm-domain-chat';
 import { normalizeCandidateId } from '@org/llm-domain-workbench';
@@ -35,9 +36,12 @@ import {
 import { WorkbenchProposalMetadata } from '@org/llm-ui-workbench';
 import { ChatContainerComponent } from '@org/llm-feature-chat';
 import {
+  WORKBENCH_SHELL_BRIDGE,
   WorkbenchReviewDecisionRequest,
+  WorkbenchShellBridge,
   WorkbenchViewerComponent,
 } from '@org/llm-feature-workbench';
+import { ThinkspaceUrlCoordinator } from '../thinkspace-url.coordinator';
 
 export type { ThinkspaceSurfaceMode };
 export type ChatLeftDrawerPanel = 'chats' | 'toc' | null;
@@ -46,9 +50,7 @@ function buildProposalMetadataMap(
   nodes: ReadonlyMap<string, ChatItem> | null | undefined
 ): ReadonlyMap<string, WorkbenchProposalMetadata> {
   const map = new Map<string, WorkbenchProposalMetadata>();
-  if (!nodes || nodes.size === 0) {
-    return map;
-  }
+  if (!nodes || nodes.size === 0) return map;
 
   for (const item of nodes.values()) {
     if (item.type === 'flow_execution') {
@@ -57,19 +59,11 @@ function buildProposalMetadataMap(
         item.content?.trim() && item.content.trim() !== 'Flow completed.'
           ? item.content.trim()
           : undefined;
-      const meta: WorkbenchProposalMetadata = {
-        title,
-        explanation,
-        flowId: item.flowId,
-      };
-      if (item.flowId) {
-        map.set(item.flowId, meta);
-      }
+      const meta: WorkbenchProposalMetadata = { title, explanation, flowId: item.flowId };
+      if (item.flowId) map.set(item.flowId, meta);
       for (const ag of item.agents) {
         const normCand = ag.candidateId ? normalizeCandidateId(ag.candidateId) : '';
-        if (normCand) {
-          map.set(normCand, { ...map.get(normCand), ...meta });
-        }
+        if (normCand) map.set(normCand, { ...map.get(normCand), ...meta });
       }
     } else if (item.type === 'candidate_resolution' && item.candidateId) {
       const normCand = normalizeCandidateId(item.candidateId);
@@ -79,15 +73,10 @@ function buildProposalMetadataMap(
           ? item.reason.trim()
           : undefined;
       if (reason) {
-        const existing = map.get(normCand);
-        map.set(normCand, {
-          ...existing,
-          explanation: reason,
-        });
+        map.set(normCand, { ...map.get(normCand), explanation: reason });
       }
     }
   }
-
   return map;
 }
 
@@ -95,7 +84,12 @@ function buildProposalMetadataMap(
   selector: 'feature-thinkspace',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [
+    ThinkspaceUrlCoordinator,
+    { provide: WORKBENCH_SHELL_BRIDGE, useExisting: ThinkspaceShellComponent },
+  ],
   imports: [
+    RouterOutlet,
     ChatContainerComponent,
     WorkbenchViewerComponent,
     LeftDrawerComponent,
@@ -110,7 +104,8 @@ function buildProposalMetadataMap(
     '(document:keydown.escape)': 'onEscapeKey($event)',
   },
 })
-export class ThinkspaceShellComponent {
+export class ThinkspaceShellComponent implements WorkbenchShellBridge {
+  public urlCoordinator = inject(ThinkspaceUrlCoordinator);
   public workspace = inject(ThinkspaceStateService);
   public connection = inject(ChatConnectionService);
   public coordinator = inject(ChatSessionCoordinator);
@@ -121,24 +116,23 @@ export class ThinkspaceShellComponent {
 
   private spaceFilterInput = viewChild<ElementRef<HTMLInputElement>>('spaceFilterInput');
 
-  public activeSurface = signal<ThinkspaceSurfaceMode>('chat');
+  public activeSurface = this.urlCoordinator.activeSurface;
+  public deepLinkedFilePath = this.urlCoordinator.deepLinkedFilePath;
+  public deepLinkedRef = this.urlCoordinator.deepLinkedRef;
   public activeDrawerPanel = signal<ChatLeftDrawerPanel>(null);
   public isSpacePickerOpen = signal<boolean>(false);
   public isSettingsOpen = signal<boolean>(false);
   public spaceFilterQuery = signal<string>('');
-  public deepLinkedFilePath = signal<string | null>(null);
-  public deepLinkedRef = signal<string | null>(null);
 
   private lastWorkbenchOpenNonce = 0;
 
-  public workbenchProposalMetadata = computed<ReadonlyMap<string, WorkbenchProposalMetadata>>(
+  public proposalMetadata = computed<ReadonlyMap<string, WorkbenchProposalMetadata>>(
     () => buildProposalMetadataMap(this.graphStore?.nodes?.())
   );
 
   public reviewableCandidateIds = computed<ReadonlyArray<string>>(() => {
     const pending = this.cognitive?.pendingReview?.();
-    if (!pending) return [];
-    return (pending.candidates ?? []).map((c) => c.candidateId || c.branchRef);
+    return pending ? (pending.candidates ?? []).map((c) => c.candidateId || c.branchRef) : [];
   });
 
   public activeSpace = computed<Space | null>(() => {
@@ -146,24 +140,15 @@ export class ThinkspaceShellComponent {
     return this.workspace.spaces().find((s) => s.id === id) ?? null;
   });
 
-  public activeSpaceLabel = computed<string>(() => {
-    const sp = this.activeSpace();
-    return sp?.name || this.workspace.activeSpaceId() || 'Select ThinkSpace';
-  });
+  public activeSpaceLabel = computed<string>(
+    () => this.activeSpace()?.name || this.workspace.activeSpaceId() || 'Select ThinkSpace'
+  );
 
   public activeChatLabel = computed<string>(() => {
     const id = this.workspace.activeChatId();
     if (!id) return 'Conversations';
-    const hit = this.workspace.chats().find((c) => c.id === id);
-    return hit?.name || id;
+    return this.workspace.chats().find((c) => c.id === id)?.name || id;
   });
-
-  public totalDigestCount = computed<number>(
-    () =>
-      this.timeline.pinnedTocEntries().length +
-      this.timeline.hudRelevantTocEntries().length +
-      this.timeline.otherTocEntries().length
-  );
 
   public leftDrawerTabs = computed<LeftDrawerEdgeTab[]>(() => [
     {
@@ -178,7 +163,10 @@ export class ThinkspaceShellComponent {
       id: 'toc',
       icon: '📑',
       label: 'TOC',
-      badgeCount: this.totalDigestCount(),
+      badgeCount:
+        this.timeline.pinnedTocEntries().length +
+        this.timeline.hudRelevantTocEntries().length +
+        this.timeline.otherTocEntries().length,
       accent: 'indigo',
       ariaLabel: 'Open Table of Contents',
     },
@@ -187,10 +175,9 @@ export class ThinkspaceShellComponent {
   public filteredSpaces = computed<Space[]>(() => {
     const q = this.spaceFilterQuery().trim().toLowerCase();
     const all = this.workspace.spaces();
-    if (!q) return all;
-    return all.filter(
-      (s) => s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q)
-    );
+    return q
+      ? all.filter((s) => s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+      : all;
   });
 
   public isFocusMode = computed<boolean>(
@@ -199,8 +186,7 @@ export class ThinkspaceShellComponent {
 
   constructor() {
     effect(() => {
-      const panel = this.activeDrawerPanel();
-      this.timeline.externalLeftDrawerOpen.set(panel !== null);
+      this.timeline.externalLeftDrawerOpen.set(this.activeDrawerPanel() !== null);
     });
 
     effect(() => {
@@ -212,22 +198,16 @@ export class ThinkspaceShellComponent {
 
     effect(() => {
       const req = this.timeline.workbenchOpenRequest();
-      if (!req || req.nonce === this.lastWorkbenchOpenNonce) {
-        return;
-      }
+      if (!req || req.nonce === this.lastWorkbenchOpenNonce) return;
       this.lastWorkbenchOpenNonce = req.nonce;
-      untracked(() => {
-        this.openFileInWorkbench(req.path, req.ref ?? null);
-      });
+      untracked(() => this.openFileInWorkbench(req.path, req.ref ?? null));
     });
   }
 
   public toggleSpacePicker(): void {
     const next = !this.isSpacePickerOpen();
     this.isSpacePickerOpen.set(next);
-    if (next) {
-      this.spaceFilterQuery.set('');
-    }
+    if (next) this.spaceFilterQuery.set('');
   }
 
   public onSpaceFilterInput(event: Event): void {
@@ -236,19 +216,20 @@ export class ThinkspaceShellComponent {
 
   public async selectSpace(spaceId: string): Promise<void> {
     this.isSpacePickerOpen.set(false);
-    if (!spaceId || spaceId === this.workspace.activeSpaceId()) {
-      return;
-    }
-    this.deepLinkedFilePath.set(null);
-    this.deepLinkedRef.set(null);
+    if (!spaceId || spaceId === this.workspace.activeSpaceId()) return;
     await this.workspace.loadChats(spaceId);
     if (!this.workspace.activeChatId() || !this.connection.connected()) {
       this.connection.clearSession();
     }
+    this.urlCoordinator.navigateToSpace(spaceId, this.workspace.activeChatId());
   }
 
   public switchSurface(mode: ThinkspaceSurfaceMode): void {
-    this.activeSurface.set(mode);
+    this.urlCoordinator.navigateToSurface(mode);
+  }
+
+  public returnToChat(): void {
+    this.switchSurface('chat');
   }
 
   public onDrawerTabSelected(tabId: string): void {
@@ -261,25 +242,23 @@ export class ThinkspaceShellComponent {
   }
 
   public openConversationsDrawer(): void {
-    this.activeSurface.set('chat');
+    this.switchSurface('chat');
     this.activeDrawerPanel.update((cur) => (cur === 'chats' ? null : 'chats'));
   }
 
   public onChatSelectedFromDrawer(chatId: string): void {
-    if (!chatId || chatId === this.workspace.activeChatId()) {
-      return;
-    }
+    if (!chatId || chatId === this.workspace.activeChatId()) return;
     this.workspace.activeChatId.set(chatId);
-    if (!this.connection.connected()) {
-      this.connection.clearSession();
-    }
+    if (!this.connection.connected()) this.connection.clearSession();
+    const spaceId = this.workspace.activeSpaceId();
+    if (spaceId) this.urlCoordinator.navigateToChat(spaceId, chatId);
   }
 
   public async onNewChatCreatedFromDrawer(name: string): Promise<void> {
     await this.workspace.createChat(name);
-    if (!this.connection.connected()) {
-      this.connection.clearSession();
-    }
+    if (!this.connection.connected()) this.connection.clearSession();
+    const spaceId = this.workspace.activeSpaceId();
+    if (spaceId) this.urlCoordinator.navigateToChat(spaceId, this.workspace.activeChatId());
   }
 
   public onJumpToDigestFromDrawer(digestId: string): void {
@@ -294,12 +273,10 @@ export class ThinkspaceShellComponent {
   }
 
   public openFileInWorkbench(path: string, ref: string | null = null): void {
-    this.deepLinkedRef.set(ref);
-    this.deepLinkedFilePath.set(path);
-    this.activeSurface.set('workbench');
+    this.urlCoordinator.openFileInWorkbench(path, ref);
   }
 
-  public onWorkbenchReviewDecision(req: WorkbenchReviewDecisionRequest): void {
+  public submitReviewDecision(req: WorkbenchReviewDecisionRequest): void {
     this.connection.submitReview?.({
       selectedBranch: req.selectedBranch,
       accepted: req.accepted,
@@ -309,10 +286,9 @@ export class ThinkspaceShellComponent {
 
   public openSettings(): void {
     const spaceId = this.workspace.activeSpaceId();
-    const chatId = this.workspace.activeChatId();
     if (spaceId) {
       void this.workspace.loadSpaceSettings(spaceId);
-      void this.workspace.loadShortcuts({ spaceId, chatId });
+      void this.workspace.loadShortcuts({ spaceId, chatId: this.workspace.activeChatId() });
     }
     this.isSettingsOpen.set(true);
   }
@@ -320,9 +296,8 @@ export class ThinkspaceShellComponent {
   public async onSettingsSaved(settings: SpaceSettings): Promise<void> {
     await this.workspace.updateSpaceSettings(settings);
     const spaceId = this.workspace.activeSpaceId();
-    const chatId = this.workspace.activeChatId();
     if (spaceId) {
-      await this.workspace.loadShortcuts({ spaceId, chatId });
+      await this.workspace.loadShortcuts({ spaceId, chatId: this.workspace.activeChatId() });
     }
     this.isSettingsOpen.set(false);
   }

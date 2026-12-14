@@ -50,7 +50,6 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 			t.Fatalf("Expected ActionManualReview for direct mode, got %s", directive.Action)
 		}
 
-		// Implicit 1-task / 1-candidate state also resolves to Direct
 		implicitDirect := flow.Next(FlowState{
 			InitialTasks: []SubAgentTask{{AgentID: "agent-1", Instruction: "Write tales"}},
 			Candidates:   []Candidate{{ID: "cand-direct-1", AgentID: "agent-1", Passed: true}},
@@ -84,12 +83,46 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 			t.Errorf("Unexpected CandidateIDs in collaborative assembly: %v", step1.Resolution.CandidateIDs)
 		}
 
-		// Once assembled into 1 combined candidate, next step skips Strategy Gate & Synthesis -> ManualReview
 		state.CollaborativeAssembled = true
 		state.Candidates = []Candidate{{ID: "cand-collab-combined", AgentID: "collaborative", Passed: true}}
 		step2 := flow.Next(state)
 		if step2.Action != ActionManualReview {
 			t.Errorf("Expected ActionManualReview after collaborative assembly, got %s", step2.Action)
+		}
+	})
+
+	t.Run("User Chose Merge Strategy -> Mechanically Assembles Candidates And Respects AutoAccept", func(t *testing.T) {
+		state := FlowState{
+			UserStrategy: StrategyMerge,
+			AutoAccept:   false,
+			Candidates: []Candidate{
+				{ID: "cand-1", AgentID: "agent-1", Passed: true},
+				{ID: "cand-2", AgentID: "agent-2", Passed: true},
+			},
+		}
+		step1 := flow.Next(state)
+		if step1.Action != ActionResolve || step1.Resolution == nil || !step1.Resolution.AssembleNewBranch || step1.Resolution.Accept {
+			t.Fatalf("Expected StrategyMerge (AutoAccept=false) to assemble onto staging branch for review, got %+v", step1)
+		}
+
+		state.CollaborativeAssembled = true
+		state.Candidates = []Candidate{{ID: "cand-merged", Passed: true}}
+		step2 := flow.Next(state)
+		if step2.Action != ActionManualReview {
+			t.Errorf("Expected ActionManualReview after StrategyMerge assembly when AutoAccept=false, got %s", step2.Action)
+		}
+
+		autoState := FlowState{
+			UserStrategy: StrategyMerge,
+			AutoAccept:   true,
+			Candidates: []Candidate{
+				{ID: "cand-1", AgentID: "agent-1", Passed: true},
+				{ID: "cand-2", AgentID: "agent-2", Passed: true},
+			},
+		}
+		autoStep := flow.Next(autoState)
+		if autoStep.Action != ActionResolve || autoStep.Resolution == nil || !autoStep.Resolution.AssembleNewBranch || !autoStep.Resolution.Accept {
+			t.Errorf("Expected StrategyMerge (AutoAccept=true) to assemble and accept onto base branch, got %+v", autoStep)
 		}
 	})
 

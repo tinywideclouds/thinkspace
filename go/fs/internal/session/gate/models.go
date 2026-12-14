@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strings"
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -57,10 +58,35 @@ type CandidateReviewOption struct {
 }
 
 // CandidateReviewSelection captures the user's choice across a candidate review roster.
+// When multiple disjoint branches are selected for mechanical merge, SelectedBranches contains
+// all chosen branches (and SelectedBranch mirrors SelectedBranches[0] for backwards compatibility).
 type CandidateReviewSelection struct {
-	SelectedBranch string `json:"selected_branch"`
-	Accepted       bool   `json:"accepted"`
-	Reason         string `json:"reason,omitempty"`
+	SelectedBranch   string   `json:"selected_branch"`
+	SelectedBranches []string `json:"selected_branches,omitempty"`
+	Accepted         bool     `json:"accepted"`
+	Reason           string   `json:"reason,omitempty"`
+}
+
+// EffectiveSelectedBranches returns the deduplicated list of selected branch refs (falling back to SelectedBranch).
+func (s CandidateReviewSelection) EffectiveSelectedBranches() []string {
+	if !s.Accepted {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, b := range s.SelectedBranches {
+		trimmed := strings.TrimSpace(b)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		if single := strings.TrimSpace(s.SelectedBranch); single != "" {
+			out = append(out, single)
+		}
+	}
+	return out
 }
 
 // ModelFallbackAction identifies how a pre-chunk primary model failure should be handled.
@@ -126,6 +152,11 @@ type ModelFallbackGatekeeper interface {
 // to advertise ThinkState-neutral adversarial challenge availability and return any user retention override.
 type StrategyGatekeeper interface {
 	ChooseNextStepWithOptions(canChallenge bool) (strategy flows.FlowStrategy, autoAccept bool, challengeRetention string)
+}
+
+// StrategyCapabilitiesGatekeeper extends StrategyGatekeeper with canMerge when 2+ candidates touch disjoint files.
+type StrategyCapabilitiesGatekeeper interface {
+	ChooseNextStepWithCapabilities(canChallenge bool, canMerge bool) (strategy flows.FlowStrategy, autoAccept bool, challengeRetention string)
 }
 
 // ChallengeCapabilityProvider is optionally implemented by SessionState to report whether the

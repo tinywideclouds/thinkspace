@@ -52,7 +52,7 @@ export type { AsideTrackViewModel };
           <div class="flex-1 border-t border-dashed border-teal-300/90"></div>
         </div>
 
-        @if (hasParallelMain()) {
+        @if (vm.parallelMainTurns.length > 0) {
           <div class="relative flex items-stretch gap-3 w-full">
             <div class="flex-1 min-w-0 flex flex-col gap-3">
               @for (mTurn of vm.parallelMainTurns; track mTurn.id) {
@@ -258,6 +258,49 @@ export type { AsideTrackViewModel };
             </div>
           }
         </div>
+
+        @if (vm.parallelMainTurns.length > 0) {
+          <div class="flex flex-col gap-3 mt-2 pl-2">
+            @for (mTurn of vm.parallelMainTurns; track mTurn.id) {
+              <div class="flex flex-col gap-2">
+                <llm-block-router
+                  [chatItem]="mTurn.leader"
+                  [renderContext]="renderContext()"
+                  (tagHover)="tagHover.emit($event)"
+                  (tagClick)="tagClick.emit($event)"
+                  (retryRequested)="retryRequested.emit($event)"
+                  (inlineEditSaved)="inlineEditSaved.emit($event)"
+                  (forkRequested)="forkRequested.emit($event)"
+                  (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                  (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                  (viewGraphRequested)="viewGraphRequested.emit($event)"
+                  (flowFileClicked)="flowFileClicked.emit($event)"
+                  (approvePlanRequested)="approvePlanRequested.emit()"
+                  (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                  (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                </llm-block-router>
+                @for (b of mTurn.blocks; track b.id) {
+                  <llm-block-router
+                    [chatItem]="b"
+                    [renderContext]="renderContext()"
+                    (tagHover)="tagHover.emit($event)"
+                    (tagClick)="tagClick.emit($event)"
+                    (retryRequested)="retryRequested.emit($event)"
+                    (inlineEditSaved)="inlineEditSaved.emit($event)"
+                    (forkRequested)="forkRequested.emit($event)"
+                    (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+                    (inspectFlowRequested)="inspectFlowRequested.emit($event)"
+                    (viewGraphRequested)="viewGraphRequested.emit($event)"
+                    (flowFileClicked)="flowFileClicked.emit($event)"
+                    (approvePlanRequested)="approvePlanRequested.emit()"
+                    (approveWorkerReviewRequested)="approveWorkerReviewRequested.emit()"
+                    (cancelFlowRequested)="cancelFlowRequested.emit($event)">
+                  </llm-block-router>
+                }
+              </div>
+            }
+          </div>
+        }
       </div>
     }
   `,

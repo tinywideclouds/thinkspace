@@ -37,7 +37,20 @@ export type AppEvent =
       mode: BranchJoinMode;
       digests: DigestMeta[];
     }
-  | { type: 'request_strategy'; active: boolean; canChallenge: boolean }
+  | {
+      type: 'chat_runtime_state';
+      spaceId: string;
+      chatId: string;
+      mainTurnActive: boolean;
+      mainAwaitingHumanGate: boolean;
+      activeAsideBranches: string[];
+    }
+  | {
+      type: 'request_strategy';
+      active: boolean;
+      canChallenge: boolean;
+      canMerge?: boolean;
+    }
   | {
       type: 'request_review';
       branch: string;

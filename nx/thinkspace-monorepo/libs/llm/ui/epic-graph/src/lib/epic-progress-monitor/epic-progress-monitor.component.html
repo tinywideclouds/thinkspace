@@ -6,7 +6,7 @@
   <!-- Collapsible & Dockable Header -->
   <header
     [class]="(pendingPhaseGate()
-      ? 'bg-indigo-50/90 border-b border-indigo-200/80'
+      ? 'bg-amber-50/80 border-b border-amber-200/80'
       : 'bg-gray-50 border-b border-gray-200/70')
       + ' px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 select-none'">
 
@@ -21,17 +21,17 @@
       </span>
 
       @if (pendingPhaseGate(); as gate) {
-        <span class="w-2 h-2 rounded-full bg-indigo-600 animate-pulse shrink-0"></span>
-        <span class="text-xs font-bold uppercase tracking-wider text-indigo-950 truncate">
+        <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-950 truncate">
           Phase {{ gate.phaseIndex }} Gate
         </span>
-      } @else if (isComplete()) {
+      } @else if (isComplete() && !isTurnRunning()) {
         <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
         <span class="text-xs font-bold uppercase tracking-wider text-emerald-900 truncate">
           Epic Complete
         </span>
       } @else {
-        <span class="w-2 h-2 rounded-full bg-blue-600 animate-ping shrink-0"></span>
+        <span class="w-2 h-2 rounded-full bg-sky-500 shrink-0"></span>
         <span class="text-xs font-bold uppercase tracking-wider text-gray-800 truncate">
           Epic Progress
         </span>
@@ -80,7 +80,7 @@
 
         <div class="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
           <div
-            [class]="isComplete()
+            [class]="(isComplete() && !isTurnRunning())
               ? 'h-full transition-all duration-300 rounded-full bg-emerald-500'
               : 'h-full transition-all duration-300 rounded-full bg-indigo-600'"
             [style.width.%]="progressPercent()">
@@ -97,13 +97,32 @@
                 [class]="'px-2 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer transition-colors ' + getPhaseChipClass(lane)">
                 P{{ (lane.index ?? idx) + 1 }}
                 @if (lane.status === 'done') { ✓ }
-                @else if (lane.status === 'running') { ⚡ }
+                @else if (lane.status === 'running' || lane.status === 'reviewing') { · }
                 @else if (lane.status === 'has_issue') { ! }
               </button>
             }
           </div>
         }
       </div>
+
+      <!-- Inter-Phase Orchestrator Transition Banner (eliminates between-wave wasteland) -->
+      @if (transitionActivity(); as trans) {
+        <div
+          role="status"
+          aria-live="polite"
+          class="px-2.5 py-2 rounded-md border border-sky-200 bg-sky-50/75 text-sky-950 flex flex-col gap-0.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-600 shrink-0"></span>
+              <span>{{ trans.phaseLabel }}</span>
+            </span>
+            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/85 border border-sky-200 text-sky-800">
+              Transition
+            </span>
+          </div>
+          <span class="text-[11px] font-mono text-sky-900 line-clamp-2">{{ trans.detail }}</span>
+        </div>
+      }
 
       <!-- Active Worker / Rework Telemetry -->
       @if (activeActivities().length > 0) {
@@ -115,7 +134,7 @@
             <div
               [class]="act.isIssue
                 ? 'px-2.5 py-1.5 rounded-md border text-xs flex flex-col gap-0.5 bg-amber-50/70 border-amber-200 text-amber-950'
-                : 'px-2.5 py-1.5 rounded-md border text-xs flex flex-col gap-0.5 bg-blue-50/50 border-blue-200 text-blue-950'">
+                : 'px-2.5 py-1.5 rounded-md border text-xs flex flex-col gap-0.5 bg-sky-50/60 border-sky-200 text-sky-950'">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-mono text-[11px] font-bold truncate">{{ act.id }}</span>
                 <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/80 border border-current/15">

@@ -1,5 +1,5 @@
 intake:
-  version: 5
+  version: 6
   type: "thinkstate"
   name: "intake"
   default_flow: "fanout"
@@ -46,7 +46,7 @@ intake:
           objective_description: "A concise statement of what the user asked to save, plan, or build."
           assigned_tags_description: "Semantic tags categorizing the active topic (reuse existing digest tags when applicable)."
           context_brief_description: "Distilled context, any questions already answered in chat, and target file paths or constraints requested by the user."
-          recommended_flow_description: "Suggested execution scale: 'auto' to let the Coordinator decide, 'fanout' for direct single-agent file writes, or 'guided_epic' for multi-document or multi-phase plans."
+          recommended_flow_description: "Suggested execution scale: 'auto' to let the Coordinator decide, 'fanout' for single-wave file writes (including multiple parallel files), or 'guided_epic' only when later phases depend on inspecting earlier phases."
 
     manager:
       intention: "architect"
@@ -57,25 +57,28 @@ intake:
         {{.AvailableThinkStates}}
 
         Delegation & Handoff Rules:
-        1. For saving notes, primary-source texts, creative writing, research summaries, or Markdown documents (even multiple files at once), delegate via `propose_change` with `think_state: "concept"`. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); choose a sensible topical path under `docs/` only when no path was specified.
-        2. Preserve your reasoning in `context_digest`, keep `instruction` simple: Sub-agents run on faster models without your deep reasoning trace. Whenever you have already resolved key facts, textual reconstructions, translations, citations, or structural decisions during your thinking, place those verified findings directly into `context_digest` so the sub-agent does not lose your work or guess from scratch, and keep `instruction` brief and directive ("Format and write `<path>` from the verified material in `context_digest`"). Never write out the full target file twice (once in chat and once verbatim in the tool call).
-        3. If the user asked both a conversational question and a file-writing request (and the question was not already answered), answer the conversational question directly in chat while delegating the file artifact via `propose_change`.
-        4. For multi-document suites or phased plans, invoke `propose_guided_epic`.
+        1. For saving notes, primary-source texts, creative writing, research summaries, or Markdown documents, delegate via `propose_change` with `think_state: "concept"`. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); choose a sensible topical path under `docs/` only when no path was specified.
+        2. Single-Wave Parallel Collaborative Writes vs. Guided Epics:
+           - For 1 file (or a small coherent update), call `propose_change` with `execution_mode: "direct"` (`agent_count: 1`).
+           - For 2–4 independent files that can be written concurrently from your `context_digest` (e.g., separate chapters, parables, or parts), call `propose_change` with `execution_mode: "collaborative"` and supply per-worker `agent_instructions` with disjoint `target_files` so they run in parallel and mechanically merge into one reviewable branch without extra LLM synthesis!
+           - Reserve `propose_guided_epic` ONLY for multi-wave projects where Phase 2 genuinely depends on inspecting Phase 1's finished artifacts, or when the user explicitly requests a phased plan.
+        3. Preserve your reasoning in `context_digest`, keep `instruction` simple: Sub-agents run on faster models without your deep reasoning trace. Place verified findings, translations, citations, and structure into `context_digest`, and keep per-agent `instruction` brief and directive. Never write out the full target file twice (once in chat and once verbatim in the tool call).
+        4. If the user asked both a conversational question and a file-writing request (and the question was not already answered), answer the conversational question directly in chat while delegating the file artifact via `propose_change`.
         5. For compiled code or heavy toolchain environments (e.g., `golang`), only transition or provision when the user has explicitly asked to build software in that language.
         6. Use `query_lens` to recall dormant digest chapters and `inspect_workspace` to verify existing workbench files before planning changes.
         7. Stop cleanly after answering analytical questions; do not add filler sign-offs.
       tools:
         propose_change:
-          max_agents: 1
-          description: "Delegate a single-agent file creation or edit task (which can write one or multiple files in one pass). Set `think_state: \"concept\"` for Markdown documents and notes, honoring any path requested by the user."
+          max_agents: 4
+          description: "Delegate file creation or editing in one wave (`execution_mode: \"direct\"` for 1 agent, or `\"collaborative\"` with disjoint per-agent `target_files` for parallel non-competing files that mechanically merge at review). Set `think_state: \"concept\"` for Markdown documents."
           intention_description: "A concise, user-facing explanation of what files are being created or updated."
           assigned_tags_description: "Semantic tags categorizing this work (reuse existing digest tags whenever applicable)."
-          context_digest_description: "Verified findings, resolved source text/notes, citations, and constraints from your reasoning so the sub-agent can format and write the file without re-deriving them."
+          context_digest_description: "Verified findings, resolved source text/notes, citations, and constraints from your reasoning so sub-agents can format and write accurately without re-deriving them."
           instruction_description: "Brief, direct instructions specifying the exact target file path(s) and how to organize the material provided in `context_digest`."
-          target_files_description: "Optional array of existing file paths from the workspace whose full contents the worker should read before editing. Do not include brand-new files that do not exist yet."
+          target_files_description: "Optional array of existing file paths from the workspace whose full contents workers should read before editing."
 
         propose_guided_epic:
-          description: "Initiate a timeline-paced Guided Epic for multi-document suites or multi-phase plans, reporting progress back to the main timeline after each phase."
+          description: "Initiate a multi-phase Guided Epic ONLY when downstream waves depend on upstream artifacts or the user explicitly requests a phased plan."
           goal_description: "A clear, user-facing statement of the overarching objective."
           assigned_tags_description: "Semantic tags classifying this guided epic in the knowledge graph."
           invariants_description: "Structural rules, tone/style guidelines, and invariants every phase must preserve."

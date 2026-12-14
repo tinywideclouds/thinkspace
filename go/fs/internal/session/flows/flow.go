@@ -17,6 +17,7 @@ const (
 	StrategyReview    FlowStrategy = "review"
 	StrategyRefine    FlowStrategy = "refine"
 	StrategyChallenge FlowStrategy = "challenge"
+	StrategyMerge     FlowStrategy = "merge"
 )
 
 // ExecutionMode distinguishes single-worker direct work, disjoint parallel collaborative assembly
@@ -35,7 +36,7 @@ func NormalizeExecutionMode(raw string) ExecutionMode {
 	switch ExecutionMode(strings.ToLower(strings.TrimSpace(raw))) {
 	case ExecutionModeDirect, "single":
 		return ExecutionModeDirect
-	case ExecutionModeCollaborative, "collaborate", "parallel", "mini_epic", "disjoint":
+	case ExecutionModeCollaborative, "collaborate", "parallel", "mini_epic", "disjoint", "merge":
 		return ExecutionModeCollaborative
 	case ExecutionModeCompetitive, "compete", "fanout":
 		return ExecutionModeCompetitive
