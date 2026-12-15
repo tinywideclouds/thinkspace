@@ -23,7 +23,7 @@ type mockGraphRepo struct {
 	digests []thinkgraph.DigestMeta
 }
 
-func (m *mockGraphRepo) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress, tag string) (thinkgraph.LensResult, error) {
+func (m *mockGraphRepo) GetLenses(_ context.Context, _ *thinkgraph.ChatAddress, tag string) (thinkgraph.LensResult, error) {
 	if tag == "digest-only" {
 		return thinkgraph.LensResult{Digests: m.digests}, nil
 	}
@@ -40,77 +40,76 @@ func (m *mockGraphRepo) GetLenses(ctx context.Context, c *thinkgraph.ChatAddress
 	}, nil
 }
 
-func TestQueryLensTool_Execute(t *testing.T) {
+func TestQueryLensTool_ExecuteAndAsideTelemetryRouting(t *testing.T) {
+	ctx := context.Background()
 	ws := &mockWorkspace{
 		graph: &mockGraphRepo{
-			digests: []thinkgraph.DigestMeta{
-				{Summary: "Archived security digest"},
-			},
+			digests: []thinkgraph.DigestMeta{{Summary: "Archived security digest"}},
 		},
 	}
 	tool := tools.NewQueryLensTool(ws)
 	emitter := &mockToolEmitter{}
-
-	rawArgs := map[string]any{
-		tools.Tag:       "security",
-		tools.Reasoning: "Need to check auth history",
-	}
-
 	bundle := &cognition.ThinkBundle{}
 
-	ec := tools.ExecutionContext{
-		RawArguments: rawArgs,
-		Bundle:       bundle,
-		Gate:         &mockTransitionGate{confirmResult: true},
-		Emitter:      emitter,
-	}
-
-	result, err := tool.Execute(context.Background(), ec)
+	result, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.Tag:       "security",
+			tools.Reasoning: "Need to check auth history",
+		},
+		Bundle:  bundle,
+		Gate:    &mockTransitionGate{confirmResult: true},
+		Emitter: emitter,
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if result.Signal != nil {
 		t.Errorf("expected tool to return a nil signal (continue turn)")
 	}
-
 	if len(bundle.Trajectory.WorkingMemory) != 1 {
 		t.Fatalf("expected 1 event injected into working memory, got %d", len(bundle.Trajectory.WorkingMemory))
 	}
-
 	injected := bundle.Trajectory.WorkingMemory[0]
-	if injected.Role != "user" {
-		t.Errorf("expected role 'user', got %q", injected.Role)
+	if injected.Role != "user" || !strings.Contains(injected.Content, "Historical context about security") {
+		t.Errorf("unexpected injected WorkingMemory event: %+v", injected)
 	}
-	if !strings.Contains(injected.Content, "Historical context about security") {
-		t.Errorf("expected tool response to contain queried history, got: %s", injected.Content)
-	}
-
-	foundStatus := false
-	for _, e := range emitter.events {
-		if e.Type == "tool_status" {
-			foundStatus = true
-		}
-	}
-	if !foundStatus {
-		t.Errorf("expected tool_status telemetry event to be fired")
+	if len(emitter.events) == 0 || emitter.events[0].Type != "tool_status" || emitter.channels[0] != "manager" {
+		t.Errorf("expected tool_status event on 'manager' channel, got events=%+v channels=%v", emitter.events, emitter.channels)
 	}
 
-	// Verify digest-only lens hits also render into WorkingMemory
+	// Verify digest-only lens hits render into WorkingMemory.
 	digestBundle := &cognition.ThinkBundle{}
-	_, err = tool.Execute(context.Background(), tools.ExecutionContext{
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
 		RawArguments: map[string]any{tools.Tag: "digest-only"},
 		Bundle:       digestBundle,
 		Gate:         &mockTransitionGate{confirmResult: true},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("digest-only query_lens failed: %v", err)
 	}
 	if len(digestBundle.Trajectory.WorkingMemory) != 1 || !strings.Contains(digestBundle.Trajectory.WorkingMemory[0].Content, "Archived security digest") {
 		t.Errorf("expected digest summary in WorkingMemory, got %+v", digestBundle.Trajectory.WorkingMemory)
 	}
 
-	// Empty tag must fail validation
-	if _, err := tool.Execute(context.Background(), tools.ExecutionContext{RawArguments: map[string]any{tools.Tag: "  "}}); err == nil {
+	// Regression: Aside subgraph address routes query_lens telemetry to "aside" channel.
+	asideEmitter := &mockToolEmitter{}
+	if _, err := tools.NewQueryLensTool(nil).Execute(ctx, tools.ExecutionContext{
+		Address: &thinkgraph.ChatAddress{
+			ProjectID: "golang",
+			ChatID:    "chat-1",
+			SubGraph:  thinkgraph.SubGraph{Name: "aside-0195"},
+		},
+		Bundle:       &cognition.ThinkBundle{},
+		Emitter:      asideEmitter,
+		RawArguments: map[string]any{tools.Tag: "#auth"},
+	}); err != nil {
+		t.Fatalf("query_lens on aside failed: %v", err)
+	}
+	if len(asideEmitter.channels) != 1 || asideEmitter.channels[0] != "aside" {
+		t.Errorf("expected aside query_lens telemetry on 'aside' channel, got %v", asideEmitter.channels)
+	}
+
+	// Empty tag must fail validation.
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{RawArguments: map[string]any{tools.Tag: "  "}}); err == nil {
 		t.Errorf("expected error for empty query_lens tag")
 	}
 }

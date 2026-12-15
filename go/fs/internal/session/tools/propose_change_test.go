@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -34,15 +35,12 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 		},
 	}
 
-	ec := tools.ExecutionContext{
-		Address:      nil,
+	result, err := tool.Execute(context.Background(), tools.ExecutionContext{
 		RawArguments: rawArgs,
 		Bundle:       &cognition.ThinkBundle{},
 		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
-	}
-
-	result, err := tool.Execute(context.Background(), ec)
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -51,7 +49,6 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 	if !ok {
 		t.Fatalf("expected SignalDispatchFlow, got %T", result.Signal)
 	}
-
 	if signal.ExecutionMode != flows.ExecutionModeCompetitive {
 		t.Errorf("expected overlapping target_files across 2 agents to resolve to %q, got %q", flows.ExecutionModeCompetitive, signal.ExecutionMode)
 	}
@@ -61,23 +58,20 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 	if len(signal.Tags) != 2 || signal.Tags[0] != "auth" || signal.Tags[1] != "middleware" {
 		t.Errorf("expected normalized deduplicated tags [auth middleware], got %v", signal.Tags)
 	}
-
 	if len(signal.Tasks) != 2 {
 		t.Fatalf("expected 2 distinct agent tasks, got %d", len(signal.Tasks))
 	}
 	if signal.Tasks[0].ThinkState != "golang" || signal.Tasks[1].ThinkState != "golang" {
 		t.Errorf("expected explicit action think_state 'golang' propagated to tasks, got %+v", signal.Tasks)
 	}
-
 	if signal.Tasks[0].AgentID != "agent-1" || !strings.Contains(signal.Tasks[0].Instruction, "iterative loop") {
 		t.Errorf("expected agent-1 to receive iterative instruction, got %+v", signal.Tasks[0])
 	}
-
 	if signal.Tasks[1].AgentID != "agent-2" || !strings.Contains(signal.Tasks[1].Instruction, "tail recursion") {
 		t.Errorf("expected agent-2 to receive recursive instruction, got %+v", signal.Tasks[1])
 	}
 
-	// Unknown think_state self-corrects cleanly into WorkingMemory
+	// Unknown think_state self-corrects cleanly into WorkingMemory.
 	badBundle := &cognition.ThinkBundle{}
 	resBad, err := tool.Execute(context.Background(), tools.ExecutionContext{
 		Bundle: badBundle,
@@ -193,62 +187,68 @@ func TestProposeChangeTool_ExecutionModesAndMaxAgentsGuardrail(t *testing.T) {
 
 func TestProposeChangeTool_Execute_AgentInstructionsAuthoritative(t *testing.T) {
 	tool := tools.NewProposeChangeTool()
-	emitter := &mockToolEmitter{}
-
-	rawArgs := map[string]any{
-		tools.AgentCount:    float64(2),
-		tools.ContextDigest: "Testing context",
-		tools.TargetFiles:   []any{"src/main.go"},
-		tools.AgentInstructions: []any{
-			map[string]any{
-				tools.Approach:    "iterative",
-				tools.Instruction: "Implement using an iterative loop",
+	result, err := tool.Execute(context.Background(), tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.AgentCount:    float64(2),
+			tools.ContextDigest: "Testing context",
+			tools.TargetFiles:   []any{"src/main.go"},
+			tools.AgentInstructions: []any{
+				map[string]any{
+					tools.Approach:    "iterative",
+					tools.Instruction: "Implement using an iterative loop",
+				},
 			},
 		},
-	}
-
-	ec := tools.ExecutionContext{
-		Address:      nil,
-		RawArguments: rawArgs,
-		Bundle:       &cognition.ThinkBundle{},
-		Gate:         &mockTransitionGate{confirmResult: true},
-		Emitter:      emitter,
-	}
-
-	result, err := tool.Execute(context.Background(), ec)
+		Bundle:  &cognition.ThinkBundle{},
+		Gate:    &mockTransitionGate{confirmResult: true},
+		Emitter: &mockToolEmitter{},
+	})
 	if err != nil {
 		t.Fatalf("expected agent_instructions length to be authoritative without erroring, got: %v", err)
 	}
-
 	signal, ok := result.Signal.(*signals.SignalDispatchFlow)
-	if !ok {
-		t.Fatalf("expected SignalDispatchFlow, got %T", result.Signal)
-	}
-
-	if len(signal.Tasks) != 1 || signal.ExecutionMode != flows.ExecutionModeDirect {
-		t.Fatalf("expected 1 direct task matching len(agent_instructions), got count=%d mode=%q", len(signal.Tasks), signal.ExecutionMode)
+	if !ok || len(signal.Tasks) != 1 || signal.ExecutionMode != flows.ExecutionModeDirect {
+		t.Fatalf("expected 1 direct task matching len(agent_instructions), got %+v", result.Signal)
 	}
 }
 
-func TestProposeChangeTool_EmptyInstruction(t *testing.T) {
+func TestProposeChangeTool_ValidationPathTraversalAndMultiByteUTF8Truncation(t *testing.T) {
+	ctx := context.Background()
 	tool := tools.NewProposeChangeTool()
-	emitter := &mockToolEmitter{}
 
-	rawArgs := map[string]any{
-		tools.Instruction: "",
-	}
-
-	ec := tools.ExecutionContext{
-		RawArguments: rawArgs,
+	// 1. Empty instruction fails validation.
+	resEmpty, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{tools.Instruction: ""},
 		Gate:         &mockTransitionGate{confirmResult: true},
-		Emitter:      emitter,
+		Emitter:      &mockToolEmitter{},
+	})
+	if err == nil || resEmpty.Signal != nil {
+		t.Fatalf("expected error and nil signal on empty instruction, got res=%+v err=%v", resEmpty, err)
 	}
 
-	result, err := tool.Execute(context.Background(), ec)
-	if err == nil {
-		t.Fatalf("expected error on empty instruction")
+	// 2. Regression: Path traversal in target_files must be rejected.
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.Intention:   "Escape workspace",
+			tools.Instruction: "Read secret",
+			tools.TargetFiles: []any{"../../etc/passwd"},
+		},
+	}); err == nil {
+		t.Errorf("expected propose_change to reject '../' path traversal in target_files")
 	}
-	if result.Signal != nil {
-		t.Errorf("expected nil signal on error")
+
+	// 3. Regression: Multi-byte cuneiform UTF-8 truncation preserves valid runes.
+	longCuneiform := strings.Repeat("𒀭𒉀𒍠𒊩", 60)
+	resUTF8, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.Intention:   longCuneiform,
+			tools.Instruction: "Translate",
+		},
+	})
+	if err != nil {
+		t.Fatalf("propose_change UTF-8 execute failed: %v", err)
+	}
+	if !utf8.ValidString(resUTF8.Content) || !strings.HasSuffix(resUTF8.Content, "...") {
+		t.Errorf("expected valid truncated UTF-8 content on propose_change, got %q", resUTF8.Content)
 	}
 }

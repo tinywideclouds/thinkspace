@@ -108,7 +108,7 @@ func TestCompositeHealer_PreservesInnerTripleBackticksInBothFencedAndUnfencedJSO
 		t.Errorf("inner code string was corrupted during fenced healing: %+v", parsed.Patches)
 	}
 
-	// Case 2 (CRITICAL REGRESSION): Pure UNFENCED JSON containing inner ```go ... ``` inside "code"!
+	// Case 2 (Regression): Pure UNFENCED JSON containing inner ```go ... ``` inside "code"
 	unfencedPureJSON := `{"thought":"Write README without outer fences","patches":[{"file":"README.md","action":"full_replace","code":"# Docs\n` + "```go\\nfunc main() {}\\n```" + `\nDone."}]}`
 	healedUnfenced, modUnfenced := healer.Heal(unfencedPureJSON)
 	if modUnfenced || healedUnfenced != unfencedPureJSON {
@@ -123,6 +123,36 @@ func TestCompositeHealer_PreservesInnerTripleBackticksInBothFencedAndUnfencedJSO
 	}
 	if err := json.Unmarshal([]byte(healedFromProse), &parsed); err != nil {
 		t.Fatalf("expected prose-wrapped unfenced JSON with inner backticks to unmarshal cleanly, got: %v\nhealed:\n%s", err, healedFromProse)
+	}
+}
+
+func TestCompositeHealer_TrailingProseCodeFenceNonHexUnicodeAndRawMultilineControlChars(t *testing.T) {
+	healer := llm.DefaultJSONHealer()
+
+	// Regression: Fenced JSON followed by trailing prose containing a second ```bash ... ``` fence,
+	// non-hex \users escape, and raw newline/tab inside string literal.
+	rawWithSecondFence := "```json\n" +
+		"{\"thought\":\"Path C:\\users\\tim\nline two\tindented\",\"patches\":[]}\n" +
+		"```\n" +
+		"Run verification:\n```bash\ngo test ./...\n```\n"
+
+	healed, modified := healer.Heal(rawWithSecondFence)
+	if !modified {
+		t.Fatalf("expected healer to report modified=true")
+	}
+
+	var parsed struct {
+		Thought string `json:"thought"`
+		Patches []any  `json:"patches"`
+	}
+	if err := json.Unmarshal([]byte(healed), &parsed); err != nil {
+		t.Fatalf("expected healed JSON to unmarshal cleanly, got error: %v\nhealed:\n%s", err, healed)
+	}
+	if !strings.Contains(parsed.Thought, "users") {
+		t.Errorf("expected non-hex \\users escape to preserve 'u' character, got %q", parsed.Thought)
+	}
+	if !strings.Contains(parsed.Thought, "line two\tindented") {
+		t.Errorf("expected raw newline/tab inside string literal to be escaped into valid JSON, got %q", parsed.Thought)
 	}
 }
 

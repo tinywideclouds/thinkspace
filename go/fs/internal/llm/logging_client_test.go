@@ -78,8 +78,8 @@ func TestLoggingModelClient_WritesTempFileWithSourcesInTurnToolsAndLogsOnlyPoint
 			{
 				Kind:         "wikipedia",
 				Title:        "Hurrian songs",
-				URL:          "https://en.wikipedia.org/wiki/Hurrian_songs",
-				RetrievalURL: "https://en.wikipedia.org/wiki/Hurrian_songs",
+				URL:          "[https://en.wikipedia.org/wiki/Hurrian_songs](https://en.wikipedia.org/wiki/Hurrian_songs)",
+				RetrievalURL: "[https://en.wikipedia.org/wiki/Hurrian_songs](https://en.wikipedia.org/wiki/Hurrian_songs)",
 			},
 		},
 		ActiveTags: []string{"golang", "http"},
@@ -161,6 +161,35 @@ func TestLoggingModelClient_WritesTempFileWithSourcesInTurnToolsAndLogsOnlyPoint
 	}
 }
 
+func TestLoggingModelClient_DynamicBacktickFencePreventsBrokenMarkdown(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	debugDir := t.TempDir()
+
+	client := llm.NewLoggingModelClient(logger, debugDir, &MockModelClient{})
+	bundle := cognition.ThinkBundle{
+		Workbench: []cognition.WorkbenchItem{{
+			Path:    "docs/fences.md",
+			Content: "Nested 4-backtick block:\n````markdown\nhello\n````",
+		}},
+	}
+
+	for range client.GenerateContentStream(context.Background(), thinkstate.ModelSpec{Name: "gemini-4-neon"}, bundle, nil, thinkstate.Config{}) {
+	}
+
+	var entry map[string]any
+	if err := json.Unmarshal(logBuf.Bytes(), &entry); err != nil {
+		t.Fatalf("unmarshal log entry failed: %v", err)
+	}
+	raw, err := os.ReadFile(entry["file"].(string))
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if !strings.Contains(string(raw), "`````\nNested 4-backtick block:") {
+		t.Errorf("expected 5-backtick outer fence when file content contains 4-backtick fence, got:\n%s", string(raw))
+	}
+}
+
 func TestLoggingModelClient_DefaultTempDirPruningAndErrorPropagation(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
@@ -191,7 +220,6 @@ func TestLoggingModelClient_DefaultTempDirPruningAndErrorPropagation(t *testing.
 		t.Errorf("expected default temp file path to be logged")
 	}
 
-	// Verify pruning keeps at most 50 .md files
 	pruneDir := t.TempDir()
 	pruneClient := llm.NewLoggingModelClient(logger, pruneDir, &MockModelClient{})
 	for i := 0; i < 55; i++ {

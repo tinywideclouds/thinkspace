@@ -161,7 +161,6 @@ func TestAdapter_RoundTripsFunctionCallIDAndThoughtSignatureAndCoalescesRoles(t 
 		nil,
 	)
 
-	// Pass 1: Verify parseResponseChunk extracts ID, ThoughtSignature, Args, and UsageMetadata
 	var streamCalls []llm.ToolCall
 	var usage *llm.UsageMetadata
 	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon", Thinking: "high"}, cognition.ThinkBundle{}, tools.NewRegistry(), thinkstate.Config{}) {
@@ -184,7 +183,6 @@ func TestAdapter_RoundTripsFunctionCallIDAndThoughtSignatureAndCoalescesRoles(t 
 		t.Errorf("unexpected UsageMetadata: %+v", usage)
 	}
 
-	// Pass 2: Replay InTurnEvents (with model prose + FunctionCall + parallel FunctionCall + 2 FunctionResponses)
 	bundle := cognition.ThinkBundle{
 		Trajectory: cognition.Trajectory{
 			LongTermMemory: []string{"Workspace rule"},
@@ -244,9 +242,6 @@ func TestAdapter_RoundTripsFunctionCallIDAndThoughtSignatureAndCoalescesRoles(t 
 		}
 	}
 
-	// Expected strict user/model alternation:
-	// [0] user (LTM), [1] model (LTM ack), [2] user (WM), [3] model (WM),
-	// [4] user (Catalyst), [5] model (Prose + 2 FunctionCalls), [6] user (2 FunctionResponses)
 	if len(capturedHistory) != 7 {
 		t.Fatalf("expected 7 strictly alternating Content messages, got %d", len(capturedHistory))
 	}
@@ -282,6 +277,60 @@ func TestAdapter_RoundTripsFunctionCallIDAndThoughtSignatureAndCoalescesRoles(t 
 	}
 	if userRespTurn.Parts[1].FunctionResponse == nil || userRespTurn.Parts[1].FunctionResponse.ID != "call-lens-2" {
 		t.Errorf("expected FunctionResponse 2 with ID 'call-lens-2', got %+v", userRespTurn.Parts[1])
+	}
+}
+
+func TestAdapter_LeadingModelWorkingMemoryPrependsUserAnchorAndSurfacesMalformedFunctionCall(t *testing.T) {
+	ctx := context.Background()
+
+	var capturedHistory []*genai.Content
+	adapter := gemini.NewAdapterWithStreamFunc(
+		gemini.Config{},
+		func(_ context.Context, _ string, history []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			capturedHistory = history
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						FinishReason: genai.FinishReasonMalformedFunctionCall,
+						Content:      &genai.Content{Role: "model"},
+					}},
+				}, nil)
+			}
+		},
+		nil,
+	)
+
+	// Regression: WorkingMemory starting with Role="model" (e.g. after DigestionHorizon splits mid-pair)
+	// with empty LongTermMemory must still compile history starting with Role="user".
+	bundle := cognition.ThinkBundle{
+		Trajectory: cognition.Trajectory{
+			WorkingMemory: []cognition.TrajectoryEvent{
+				{Role: "model", Content: "Prior assistant reply after horizon"},
+			},
+			Catalyst: cognition.TrajectoryEvent{
+				Role:    "user",
+				Content: "Follow-up question",
+			},
+		},
+	}
+
+	var gotErr error
+	for _, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon"}, bundle, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			gotErr = err
+		}
+	}
+
+	if len(capturedHistory) == 0 || capturedHistory[0].Role != "user" {
+		t.Fatalf("expected compiled Gemini history to ALWAYS start with Role='user', got %+v", capturedHistory)
+	}
+	for i := 1; i < len(capturedHistory); i++ {
+		if capturedHistory[i].Role == capturedHistory[i-1].Role {
+			t.Errorf("role alternation violated at [%d]: %q", i, capturedHistory[i].Role)
+		}
+	}
+	if gotErr == nil || !strings.Contains(gotErr.Error(), "MALFORMED_FUNCTION_CALL") {
+		t.Errorf("expected MALFORMED_FUNCTION_CALL with empty output to surface error, got: %v", gotErr)
 	}
 }
 

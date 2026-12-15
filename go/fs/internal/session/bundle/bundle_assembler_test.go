@@ -1,18 +1,22 @@
-package bundle
+package bundle_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -21,11 +25,12 @@ import (
 
 type baMockGraphRepo struct {
 	thinkgraph.GraphRepository
-	nodes   []thinkgraph.Node
-	digests []thinkgraph.DigestMeta
+	nodes         []thinkgraph.Node
+	digests       []thinkgraph.DigestMeta
+	spaceContexts []thinkgraph.SpaceContext
 }
 
-func (m *baMockGraphRepo) WalkSubGraphReverse(ctx context.Context, c *thinkgraph.ChatAddress, graphID thinkgraph.GraphID, startCursor string, fn func(thinkgraph.Node) bool) error {
+func (m *baMockGraphRepo) WalkSubGraphReverse(_ context.Context, _ *thinkgraph.ChatAddress, _ thinkgraph.GraphID, _ string, fn func(thinkgraph.Node) bool) error {
 	for i := len(m.nodes) - 1; i >= 0; i-- {
 		if !fn(m.nodes[i]) {
 			break
@@ -34,7 +39,7 @@ func (m *baMockGraphRepo) WalkSubGraphReverse(ctx context.Context, c *thinkgraph
 	return nil
 }
 
-func (m *baMockGraphRepo) GetStickyDigests(ctx context.Context, c *thinkgraph.ChatAddress) ([]thinkgraph.DigestMeta, error) {
+func (m *baMockGraphRepo) GetStickyDigests(_ context.Context, _ *thinkgraph.ChatAddress) ([]thinkgraph.DigestMeta, error) {
 	var sticky []thinkgraph.DigestMeta
 	for _, d := range m.digests {
 		if d.IsSticky {
@@ -44,15 +49,15 @@ func (m *baMockGraphRepo) GetStickyDigests(ctx context.Context, c *thinkgraph.Ch
 	return sticky, nil
 }
 
-func (m *baMockGraphRepo) GetDigests(ctx context.Context, c *thinkgraph.ChatAddress) ([]thinkgraph.DigestMeta, error) {
+func (m *baMockGraphRepo) GetDigests(_ context.Context, _ *thinkgraph.ChatAddress) ([]thinkgraph.DigestMeta, error) {
 	return m.digests, nil
 }
 
-func (m *baMockGraphRepo) GetSpaceContexts(ctx context.Context, c *thinkgraph.ChatAddress) ([]thinkgraph.SpaceContext, error) {
-	return nil, nil
+func (m *baMockGraphRepo) GetSpaceContexts(_ context.Context, _ *thinkgraph.ChatAddress) ([]thinkgraph.SpaceContext, error) {
+	return m.spaceContexts, nil
 }
 
-func (m *baMockGraphRepo) GetNodes(ctx context.Context, c *thinkgraph.ChatAddress, ids []string) ([]thinkgraph.Node, error) {
+func (m *baMockGraphRepo) GetNodes(_ context.Context, _ *thinkgraph.ChatAddress, ids []string) ([]thinkgraph.Node, error) {
 	var result []thinkgraph.Node
 	for _, id := range ids {
 		for _, n := range m.nodes {
@@ -65,13 +70,19 @@ func (m *baMockGraphRepo) GetNodes(ctx context.Context, c *thinkgraph.ChatAddres
 }
 
 type baMockThinkSpace struct {
+	systemPrompt    string
 	lastMapbookRoot string
 }
 
 func (s *baMockThinkSpace) Config() thinkstate.Config {
+	prompt := s.systemPrompt
+	if prompt == "" {
+		prompt = "test prompt"
+	}
 	cfg := thinkstate.Config{
+		Name: "golang",
 		Roles: thinkstate.RolesConfig{
-			Manager: thinkstate.ManagerConfig{SystemPrompt: "test prompt"},
+			Manager: thinkstate.ManagerConfig{SystemPrompt: prompt},
 		},
 	}
 	cfg.ApplyDefaults()
@@ -79,7 +90,7 @@ func (s *baMockThinkSpace) Config() thinkstate.Config {
 }
 func (s *baMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (s *baMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
-func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+func (s *baMockThinkSpace) GenerateLayers(_ context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	if workspace != nil {
 		s.lastMapbookRoot = workspace.ResolvePath(".")
 	}
@@ -87,15 +98,13 @@ func (s *baMockThinkSpace) GenerateLayers(ctx context.Context, workspace workben
 		thinkstate.LayerStructural: "├── src/go.mod",
 	}, nil
 }
-func (s *baMockThinkSpace) Patcher() workbench.Patcher { return nil }
-func (s *baMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-func (s *baMockThinkSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
+func (s *baMockThinkSpace) Patcher() workbench.Patcher                              { return nil }
+func (s *baMockThinkSpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (s *baMockThinkSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
 	return nil
 }
 
-func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
+func TestBundleAssembler_ResolvesWorkbenchLocationAndFormatsPersonaTemplate(t *testing.T) {
 	ctx := context.Background()
 	baseRoot := t.TempDir()
 	repo := &baMockGraphRepo{
@@ -104,13 +113,30 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 		},
 	}
 
-	assembler := NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), baseRoot)
+	reg := config.NewRegistry()
+	if err := reg.LoadFS(fstest.MapFS{
+		"states.yaml": &fstest.MapFile{
+			Data: []byte(`
+golang:
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  description: "Go development"
+`),
+		},
+	}, "."); err != nil {
+		t.Fatalf("LoadFS failed: %v", err)
+	}
+
+	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), reg, baseRoot)
 	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-1", ProjectID: "space-1"}
-	space := &baMockThinkSpace{}
+	space := &baMockThinkSpace{
+		systemPrompt: "Welcome. Routing options:\n{{.AvailableThinkStates}}",
+	}
 
 	expectedWorkbenchDir := filepath.Join(baseRoot, "space-1", thinkspace.WorkbenchLocation)
 
-	assembled, _, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "golang", space)
+	assembled, _, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "intake", space)
 	if err != nil {
 		t.Fatalf("Assemble failed: %v", err)
 	}
@@ -119,6 +145,11 @@ func TestBundleAssembler_ResolvesWorkbenchLocationForMapbook(t *testing.T) {
 	}
 	if assembled.Mapbook.Maps[string(thinkstate.LayerStructural)] != "├── src/go.mod" {
 		t.Errorf("expected structural Mapbook layer to be populated, got %+v", assembled.Mapbook.Maps)
+	}
+	if !strings.Contains(assembled.Rules.Persona, "golang") ||
+		!strings.Contains(assembled.Rules.Persona, "Active think state is 'intake'") ||
+		!strings.Contains(assembled.Rules.Persona, "scaffold_thinkstate") {
+		t.Errorf("unexpected formatted persona:\n%s", assembled.Rules.Persona)
 	}
 
 	space.lastMapbookRoot = ""
@@ -144,10 +175,7 @@ func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 	}
 
 	repo := &baMockGraphRepo{nodes: mockNodes}
-	registry := config.NewRegistry()
-	projecter := thinkgraph.NewContextProjecter()
-	assembler := NewBundleAssembler(nil, repo, projecter, registry, "/tmp")
-
+	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
 	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-1", ProjectID: "space-1"}
 	thinkState := &baMockThinkSpace{}
 
@@ -156,21 +184,17 @@ func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Assemble failed: %v", err)
 		}
-
 		if assembled.Trajectory.Catalyst.Content != "Active explicit catalyst" {
 			t.Errorf("Expected catalyst content 'Active explicit catalyst', got %q", assembled.Trajectory.Catalyst.Content)
 		}
-
 		for _, mem := range assembled.Trajectory.WorkingMemory {
 			if mem.Content == "Active explicit catalyst" {
 				t.Errorf("Catalyst node was not filtered out of working memory")
 			}
 		}
-
 		if len(assembled.Trajectory.WorkingMemory) != 2 {
 			t.Errorf("Expected 2 historical nodes in working memory, got %d", len(assembled.Trajectory.WorkingMemory))
 		}
-
 		for _, n := range graphData.Timeline {
 			if n.ID == catalystID {
 				t.Errorf("Catalyst node leaked into graphData.Timeline")
@@ -183,14 +207,13 @@ func TestBundleAssembler_Assemble_CatalystResolution(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Assemble failed: %v", err)
 		}
-
 		if assembled.Trajectory.Catalyst.Content != "Active explicit catalyst" {
 			t.Errorf("Expected fallback catalyst content 'Active explicit catalyst', got %q", assembled.Trajectory.Catalyst.Content)
 		}
 	})
 }
 
-func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *testing.T) {
+func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsSpaceContextsAndDormantLenses(t *testing.T) {
 	ctx := context.Background()
 
 	pinnedDigest := thinkgraph.DigestMeta{
@@ -198,6 +221,12 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		Summary:  "Pinned architecture invariant",
 		Tags:     []string{"core-invariant"},
 		IsSticky: true,
+	}
+	time.Sleep(2 * time.Millisecond)
+	globalDigest := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Summary: "Global untagged workspace digest",
+		Tags:    []string{},
 	}
 	time.Sleep(2 * time.Millisecond)
 	authDigest := thinkgraph.DigestMeta{
@@ -247,10 +276,15 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 
 	repo := &baMockGraphRepo{
 		nodes:   mockNodes,
-		digests: []thinkgraph.DigestMeta{pinnedDigest, authDigest, mathDigest, recent1, recent2, recent3},
+		digests: []thinkgraph.DigestMeta{pinnedDigest, globalDigest, authDigest, mathDigest, recent1, recent2, recent3},
+		spaceContexts: []thinkgraph.SpaceContext{
+			{ID: uuid.NewV7(), Content: "GLOBAL_SPACE_CONTEXT_DOC", Tags: nil},
+			{ID: uuid.NewV7(), Content: "MATH_SPACE_CONTEXT_DOC", Tags: []string{"internal/math"}},
+			{ID: uuid.NewV7(), Content: "UNSELECTED_DB_SPACE_CONTEXT", Tags: []string{"database"}},
+		},
 	}
 
-	assembler := NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
+	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
 	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-1", ProjectID: "space-1"}
 
 	assembled, graphData, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "golang", &baMockThinkSpace{})
@@ -258,29 +292,33 @@ func TestBundleAssembler_Assemble_DynamicTagSensitiveDigestsAndDormantLenses(t *
 		t.Fatalf("Assemble failed: %v", err)
 	}
 
-	if len(graphData.Digests) != 5 {
-		t.Fatalf("expected 5 active digests (pinned + math + 3 recent buffer), got %d: %+v", len(graphData.Digests), graphData.Digests)
+	if len(graphData.Digests) != 6 {
+		t.Fatalf("expected 6 active digests (pinned + global + math + 3 recent buffer), got %d: %+v", len(graphData.Digests), graphData.Digests)
 	}
-	if graphData.Digests[0].ID != pinnedDigest.ID || graphData.Digests[1].ID != mathDigest.ID {
-		t.Errorf("unexpected leading active digests selected: %+v", graphData.Digests)
-	}
-
 	if !slices.Contains(graphData.Focus.DormantLenses, "auth") || !slices.Contains(graphData.Focus.DormantLenses, "middleware") {
 		t.Errorf("expected unselected digest tags [auth, middleware] in DormantLenses, got %v", graphData.Focus.DormantLenses)
 	}
 
 	joinedLTM := strings.Join(assembled.Trajectory.LongTermMemory, "\n")
-	if !strings.Contains(joinedLTM, "Pinned architecture invariant") {
-		t.Errorf("expected sticky digest in LongTermMemory")
+	for _, mustInclude := range []string{
+		"Pinned architecture invariant",
+		"Global untagged workspace digest",
+		"Internal math package handles arithmetic",
+		"Recent session milestone 3",
+		"GLOBAL_SPACE_CONTEXT_DOC",
+		"MATH_SPACE_CONTEXT_DOC",
+	} {
+		if !strings.Contains(joinedLTM, mustInclude) {
+			t.Errorf("expected %q in LongTermMemory, got:\n%s", mustInclude, joinedLTM)
+		}
 	}
-	if !strings.Contains(joinedLTM, "Internal math package handles arithmetic") {
-		t.Errorf("expected focus-matched non-sticky digest in LongTermMemory")
-	}
-	if !strings.Contains(joinedLTM, "Recent session milestone 3") {
-		t.Errorf("expected recent short-term buffer digest in LongTermMemory")
-	}
-	if strings.Contains(joinedLTM, "Bearer auth middleware implemented") {
-		t.Errorf("expected out-of-focus older non-sticky digest to be excluded from LongTermMemory")
+	for _, mustExclude := range []string{
+		"Bearer auth middleware implemented",
+		"UNSELECTED_DB_SPACE_CONTEXT",
+	} {
+		if strings.Contains(joinedLTM, mustExclude) {
+			t.Errorf("expected out-of-focus item %q excluded from LongTermMemory, got:\n%s", mustExclude, joinedLTM)
+		}
 	}
 }
 
@@ -289,8 +327,6 @@ func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testin
 	chatObj := &thinkgraph.ChatAddress{ChatID: "chat-inertia", ProjectID: "space-1"}
 	space := &baMockThinkSpace{}
 
-	// Case 1: Tagged node 4 turns (8 events) ago followed by 3 untagged conversational turns
-	// must stay in PrimaryFocus rather than decaying on blank turns.
 	taggedEarly := thinkgraph.Node{
 		Event: thinkgraph.Event{
 			ID:        uuid.NewV7(),
@@ -317,7 +353,7 @@ func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testin
 	}
 
 	repo := &baMockGraphRepo{nodes: nodes}
-	assembler := NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
+	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), config.NewRegistry(), "/tmp")
 
 	_, graphData1, err := assembler.Assemble(ctx, chatObj, uuid.Nil(), uuid.Nil(), "golang", space)
 	if err != nil {
@@ -327,8 +363,6 @@ func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testin
 		t.Errorf("expected PrimaryFocus [archives hittites] to persist across untagged turns, got %v", graphData1.Focus.PrimaryFocus)
 	}
 
-	// Case 2: Once digestionHorizon advances past taggedEarly so only untagged ActiveBuffer turns
-	// remain, focus smoothly inherits from the most recent background digests.
 	earlyArchivesDigest := thinkgraph.DigestMeta{
 		ID:      uuid.NewV7(),
 		Title:   "Early Provincial Archives",
@@ -372,12 +406,10 @@ func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testin
 		recent3,
 	}
 
-	// Set digestionHorizon to taggedEarly.ID so all remaining volatile nodes have empty Tags
 	_, graphData2, err := assembler.Assemble(ctx, chatObj, taggedEarly.ID, uuid.Nil(), "golang", space)
 	if err != nil {
 		t.Fatalf("Assemble(case 2) failed: %v", err)
 	}
-
 	if !slices.Equal(graphData2.Focus.PrimaryFocus, []string{"hittites", "linguistics"}) {
 		t.Errorf("expected PrimaryFocus from newest digest [hittites linguistics], got %v", graphData2.Focus.PrimaryFocus)
 	}
@@ -389,65 +421,251 @@ func TestBundleAssembler_TagInertiaAcrossUntaggedTurnsAndDigestHorizon(t *testin
 	}
 }
 
-func TestBundleAssembler_SelectActiveDigests(t *testing.T) {
-	primaryTags := map[string]bool{"backend": true, "database": true}
-	relatedTags := map[string]bool{"ui": true}
-
-	globalDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{}}
-	time.Sleep(2 * time.Millisecond)
-	unrelatedDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"marketing"}}
-	time.Sleep(2 * time.Millisecond)
-	backendDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"backend", "performance"}}
-	time.Sleep(2 * time.Millisecond)
-	uiDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"ui"}}
-	time.Sleep(2 * time.Millisecond)
-	recentMiscDigest := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"ops"}}
-	time.Sleep(2 * time.Millisecond)
-	stickyUnrelated := thinkgraph.DigestMeta{ID: uuid.NewV7(), Tags: []string{"policy"}, IsSticky: true}
-
-	allDigests := []thinkgraph.DigestMeta{globalDigest, unrelatedDigest, backendDigest, uiDigest, recentMiscDigest, stickyUnrelated}
-
-	active, dormant := selectActiveDigests(allDigests, primaryTags, relatedTags)
-
-	if len(active) != 5 {
-		t.Fatalf("Expected exactly 5 active digests, got %d", len(active))
-	}
-
-	if !slices.Contains(dormant, "marketing") {
-		t.Errorf("Expected 'marketing' to appear in dormant lenses, got %v", dormant)
-	}
+type countingMapbookSpace struct {
+	cfg   thinkstate.Config
+	calls atomic.Int32
 }
 
-func TestBundleAssembler_FilterActiveContexts(t *testing.T) {
-	primaryTags := map[string]bool{"api": true}
-	relatedTags := map[string]bool{}
-
-	globalContext := thinkgraph.SpaceContext{ID: uuid.NewV7(), Tags: []string{}}
-	apiContext := thinkgraph.SpaceContext{ID: uuid.NewV7(), Tags: []string{"api"}}
-	dbContext := thinkgraph.SpaceContext{ID: uuid.NewV7(), Tags: []string{"database"}}
-
-	allContexts := []thinkgraph.SpaceContext{globalContext, apiContext, dbContext}
-
-	active := filterActiveContexts(allContexts, primaryTags, relatedTags)
-
-	if len(active) != 2 {
-		t.Fatalf("Expected exactly 2 active contexts, got %d", len(active))
-	}
+func (s *countingMapbookSpace) Config() thinkstate.Config                               { return s.cfg }
+func (s *countingMapbookSpace) Verifier() thinkstate.Verifier                           { return nil }
+func (s *countingMapbookSpace) Patcher() workbench.Patcher                              { return nil }
+func (s *countingMapbookSpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (s *countingMapbookSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
+	return nil
+}
+func (s *countingMapbookSpace) Mapbook() thinkstate.Mapbook { return s }
+func (s *countingMapbookSpace) GenerateLayers(context.Context, workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+	n := s.calls.Add(1)
+	return map[thinkstate.MapbookLayer]string{
+		thinkstate.LayerStructural: "snapshot-" + string(rune('0'+n)),
+	}, nil
 }
 
-func TestBundleAssembler_FormatPersona(t *testing.T) {
-	t.Run("Executes Template Successfully", func(t *testing.T) {
-		rawPrompt := "Welcome. Here are your routing options:\n{{.AvailableThinkStates}}"
-		available := "- golang: Go dev\n- concept: Ideation"
+func TestBundleAssembler_CachesMapbookByHeadSHAAndInvalidatesOnCommit(t *testing.T) {
+	ctx := context.Background()
+	graphDB := newInMemoryBadger(t)
 
-		result := formatPersona(nil, rawPrompt, available, "intake")
+	var currentSHA atomic.Value
+	currentSHA.Store("sha-commit-1")
 
-		if !strings.Contains(result, available) ||
-			!strings.Contains(result, "Active think state is 'intake'") ||
-			!strings.Contains(result, "scaffold_thinkstate") {
-			t.Errorf("Unexpected formatted persona:\n%s", result)
-		}
+	assembler := bundle.NewBundleAssembler(nil, graphDB, thinkgraph.NewContextProjecter(), nil, t.TempDir())
+	assembler.SetHeadResolver(func(_ context.Context, _ string) string {
+		return currentSHA.Load().(string)
 	})
+
+	cfg := thinkstate.Config{Name: "golang"}
+	cfg.ApplyDefaults()
+	space := &countingMapbookSpace{cfg: cfg}
+
+	addr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-1",
+		ProjectID: "space-1",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+
+	catalystEv := thinkgraph.NewEvent(thinkgraph.EventPrompt, "What should we work on next?")
+	catalystEv.GraphID = addr.GraphID
+	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
+	if err := graphStore.AppendEvent(ctx, addr, catalystEv); err != nil {
+		t.Fatalf("AppendEvent failed: %v", err)
+	}
+
+	b1, _, err := assembler.Assemble(ctx, addr, uuid.Nil(), catalystEv.ID, "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble 1 failed: %v", err)
+	}
+	b2, _, err := assembler.Assemble(ctx, addr, uuid.Nil(), catalystEv.ID, "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble 2 failed: %v", err)
+	}
+	if space.calls.Load() != 1 || b1.Mapbook.Maps["Structural"] != b2.Mapbook.Maps["Structural"] {
+		t.Fatalf("expected 1 GenerateLayers call across unchanged HEAD SHA, got %d", space.calls.Load())
+	}
+
+	currentSHA.Store("sha-commit-2")
+	b3, _, err := assembler.Assemble(ctx, addr, uuid.Nil(), catalystEv.ID, "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble 3 failed: %v", err)
+	}
+	if space.calls.Load() != 2 || b3.Mapbook.Maps["Structural"] == b1.Mapbook.Maps["Structural"] {
+		t.Fatalf("expected cache invalidation on new HEAD SHA, calls=%d", space.calls.Load())
+	}
+}
+
+type compactTestSpace struct{}
+
+func (compactTestSpace) Config() thinkstate.Config {
+	cfg := thinkstate.Config{
+		Name:         "golang",
+		SystemPrompt: "Architect rules.",
+		Roles: thinkstate.RolesConfig{
+			Manager: thinkstate.ManagerConfig{Model: "gemini-4-carbon"},
+			Worker:  thinkstate.WorkerConfig{Model: "gemini-4-hydrogen"},
+		},
+	}
+	cfg.ApplyDefaults()
+	return cfg
+}
+func (compactTestSpace) Verifier() thinkstate.Verifier                           { return nil }
+func (compactTestSpace) Mapbook() thinkstate.Mapbook                             { return nil }
+func (compactTestSpace) Patcher() workbench.Patcher                              { return nil }
+func (compactTestSpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (compactTestSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
+	return nil
+}
+
+func TestBundleAssembler_SkipsContextCompactedNodesRespectsPinnedContextAndSplicesJoinedAside(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	mainAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-compact",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainGID},
+	}
+
+	asideUUID := uuid.NewV7()
+	asideName := thinkgraph.AsideSubGraphName(asideUUID)
+	asideGID := thinkgraph.GraphID{Prefix: thinkgraph.PrefixAside, UUID: asideUUID}
+	asideAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-compact",
+		SubGraph:  thinkgraph.SubGraph{Name: asideName, GraphID: asideGID},
+	}
+
+	t0 := time.Now().UTC().Add(-5 * time.Minute)
+
+	p1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "P1: Design storage engine")
+	p1.Timestamp = t0
+	p1.GraphID = mainGID
+	_ = graphDB.AppendNode(ctx, mainAddr, thinkgraph.Node{Event: p1})
+
+	anchor := thinkgraph.NewEvent(thinkgraph.EventBranchAnchor, "Fork aside")
+	anchor.Timestamp = t0.Add(time.Second)
+	anchor.GraphID = asideGID
+	anchor.Data, _ = json.Marshal(thinkgraph.BranchAnchor{ParentBranch: "main", ForkPoint: p1.ID})
+	_ = graphDB.AppendNode(ctx, asideAddr, thinkgraph.Node{Event: anchor})
+
+	a1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "ASIDE_PROMPT_VERBATIM: Use striped locks")
+	a1.Timestamp = t0.Add(2 * time.Second)
+	a1.GraphID = asideGID
+	_ = graphDB.AppendNode(ctx, asideAddr, thinkgraph.Node{Event: a1})
+
+	a1Reply := thinkgraph.NewEvent(thinkgraph.EventModel, "ASIDE_REPLY_VERBATIM: 256-way striped mutexes work cleanly")
+	a1Reply.Timestamp = t0.Add(3 * time.Second)
+	a1Reply.GraphID = asideGID
+	_ = graphDB.AppendNode(ctx, asideAddr, thinkgraph.Node{Event: a1Reply})
+
+	mDeep := thinkgraph.NewEvent(thinkgraph.EventModel, "COMPACTED_DEEP_TREATISE_RAW_TEXT_5000_TOKENS")
+	mDeep.Timestamp = t0.Add(4 * time.Second)
+	mDeep.GraphID = mainGID
+	mDeep.Metadata["context_compacted"] = "true"
+	_ = graphDB.AppendNode(ctx, mainAddr, thinkgraph.Node{Event: mDeep})
+
+	digestID := uuid.NewV7()
+	_ = graphDB.SaveDigest(ctx, mainAddr, thinkgraph.DigestMeta{
+		ID:               digestID,
+		Title:            "Storage Engine Treatise Digest",
+		Summary:          "DISTILLED_TREATISE_DIGEST_SUMMARY",
+		Tags:             []string{"storage"},
+		SummarizedEvents: []uuid.UUID{mDeep.ID},
+	})
+
+	join := thinkgraph.NewEvent(thinkgraph.EventBranchJoin, "Rejoined with main_digest")
+	join.Timestamp = t0.Add(5 * time.Second)
+	join.GraphID = mainGID
+	join.Data, _ = json.Marshal(thinkgraph.BranchJoin{
+		JoinedBranch:     asideName,
+		JoinedGraphID:    asideGID,
+		ForkPoint:        p1.ID,
+		TipNodeID:        a1Reply.ID,
+		Mode:             thinkgraph.BranchJoinMainDigest,
+		DigestID:         digestID,
+		CompactedNodeIDs: []uuid.UUID{mDeep.ID},
+	})
+	_ = graphDB.AppendNode(ctx, mainAddr, thinkgraph.Node{Event: join})
+
+	p2 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "P2: Now implement FileLedger")
+	p2.Timestamp = t0.Add(6 * time.Second)
+	p2.Tags = []string{"storage"}
+	p2.GraphID = mainGID
+	_ = graphDB.AppendNode(ctx, mainAddr, thinkgraph.Node{Event: p2})
+
+	reg := config.NewRegistry()
+	space := compactTestSpace{}
+	reg.RegisterThinkState("golang", space)
+	reg.RegisterConfig("golang", space.Config())
+
+	assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), reg, workspaceRoot)
+
+	uiTimeline, err := thinkgraph.NewTraversalEngine(graphDB).GetFullTimeline(ctx, mainAddr)
+	if err != nil {
+		t.Fatalf("GetFullTimeline failed: %v", err)
+	}
+	foundDeepInUI := false
+	for _, n := range uiTimeline {
+		if n.ID == mDeep.ID {
+			foundDeepInUI = true
+		}
+	}
+	if !foundDeepInUI {
+		t.Errorf("expected context_compacted node %s to remain visible in UI timeline", mDeep.ID)
+	}
+
+	assembled, _, err := assembler.Assemble(ctx, mainAddr, uuid.Nil(), p2.ID, "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble failed: %v", err)
+	}
+
+	var wmJoined strings.Builder
+	for _, ev := range assembled.Trajectory.WorkingMemory {
+		wmJoined.WriteString(ev.Content)
+		wmJoined.WriteByte('\n')
+	}
+	wmStr := wmJoined.String()
+
+	if strings.Contains(wmStr, "COMPACTED_DEEP_TREATISE_RAW_TEXT_5000_TOKENS") {
+		t.Errorf("expected context_compacted node omitted from WorkingMemory, got:\n%s", wmStr)
+	}
+	if !strings.Contains(wmStr, "ASIDE_PROMPT_VERBATIM") || !strings.Contains(wmStr, "ASIDE_REPLY_VERBATIM") {
+		t.Errorf("expected spliced Aside turns verbatim in WorkingMemory, got:\n%s", wmStr)
+	}
+	if strings.Contains(wmStr, "Fork aside") || strings.Contains(wmStr, "Rejoined with main_digest") {
+		t.Errorf("structural EventBranchAnchor / EventBranchJoin text leaked into WorkingMemory:\n%s", wmStr)
+	}
+	if !strings.Contains(strings.Join(assembled.Trajectory.LongTermMemory, "\n"), "DISTILLED_TREATISE_DIGEST_SUMMARY") {
+		t.Errorf("expected distilled treatise digest in LongTermMemory, got: %+v", assembled.Trajectory.LongTermMemory)
+	}
+
+	if err := graphDB.SaveMutation(ctx, mainAddr, thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  mDeep.ID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: map[string]string{"pinned_context": "true"},
+	}); err != nil {
+		t.Fatalf("SaveMutation(pinned_context) failed: %v", err)
+	}
+
+	pinnedBundle, _, err := assembler.Assemble(ctx, mainAddr, uuid.Nil(), p2.ID, "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble(pinned override) failed: %v", err)
+	}
+	var pinnedWM strings.Builder
+	for _, ev := range pinnedBundle.Trajectory.WorkingMemory {
+		pinnedWM.WriteString(ev.Content)
+		pinnedWM.WriteByte('\n')
+	}
+	if !strings.Contains(pinnedWM.String(), "COMPACTED_DEEP_TREATISE_RAW_TEXT_5000_TOKENS") {
+		t.Errorf("expected pinned_context='true' to re-include node in WorkingMemory, got:\n%s", pinnedWM.String())
+	}
 }
 
 func TestResolveEffectiveRegistry_OverlaysChatConfig(t *testing.T) {
@@ -475,7 +693,7 @@ func TestResolveEffectiveRegistry_OverlaysChatConfig(t *testing.T) {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
-	resolved := ResolveEffectiveRegistry(base, svc, addr)
+	resolved := bundle.ResolveEffectiveRegistry(base, svc, addr)
 	cfg, ok := resolved.GetConfig("golang")
 	if !ok || cfg.SystemPrompt != "Chat config override." {
 		t.Errorf("expected chat-scoped override prompt, got %+v", cfg)

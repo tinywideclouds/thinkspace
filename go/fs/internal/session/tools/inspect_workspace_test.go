@@ -32,7 +32,8 @@ func (s *stubWorkspaceInspector) InspectWorkspace(
 	return s.reply, nil
 }
 
-func TestInspectWorkspaceTool_InjectsGroundedScoutFindingsIntoWorkingMemory(t *testing.T) {
+func TestInspectWorkspaceTool_InjectsGroundedScoutFindingsAndRoutesAsideTelemetry(t *testing.T) {
+	ctx := context.Background()
 	inspector := &stubWorkspaceInspector{
 		reply: "src/cmd/server/main.go calls bare http.ListenAndServe(\":8080\", router) with no timeouts or signal handling.",
 	}
@@ -40,7 +41,7 @@ func TestInspectWorkspaceTool_InjectsGroundedScoutFindingsIntoWorkingMemory(t *t
 	emitter := &mockToolEmitter{}
 	bundle := &cognition.ThinkBundle{}
 
-	res, err := tool.Execute(context.Background(), tools.ExecutionContext{
+	res, err := tool.Execute(ctx, tools.ExecutionContext{
 		Address: &thinkgraph.ChatAddress{ProjectID: "epic-nodes", ChatID: "basic-server"},
 		Bundle:  bundle,
 		Emitter: emitter,
@@ -62,10 +63,32 @@ func TestInspectWorkspaceTool_InjectsGroundedScoutFindingsIntoWorkingMemory(t *t
 	if len(bundle.Trajectory.WorkingMemory) != 1 || !strings.Contains(bundle.Trajectory.WorkingMemory[0].Content, "bare http.ListenAndServe") {
 		t.Errorf("expected scout answer injected into WorkingMemory, got %+v", bundle.Trajectory.WorkingMemory)
 	}
+	if len(emitter.channels) != 1 || emitter.channels[0] != "manager" {
+		t.Errorf("expected main turn telemetry on 'manager' channel, got %v", emitter.channels)
+	}
 
-	// Unknown think_state self-corrects cleanly in WorkingMemory without crashing the turn
+	// Regression: Aside subgraph address routes inspect_workspace telemetry to "aside" channel.
+	asideEmitter := &mockToolEmitter{}
+	_, err = tool.Execute(ctx, tools.ExecutionContext{
+		Address: &thinkgraph.ChatAddress{
+			ProjectID: "golang",
+			ChatID:    "chat-1",
+			SubGraph:  thinkgraph.SubGraph{Name: "aside-0195"},
+		},
+		Bundle:       &cognition.ThinkBundle{},
+		Emitter:      asideEmitter,
+		RawArguments: map[string]any{tools.InspectQuestion: "Where is main.go?"},
+	})
+	if err != nil {
+		t.Fatalf("inspect_workspace on aside failed: %v", err)
+	}
+	if len(asideEmitter.channels) != 1 || asideEmitter.channels[0] != "aside" {
+		t.Errorf("expected aside inspect_workspace telemetry on 'aside' channel, got %v", asideEmitter.channels)
+	}
+
+	// Unknown think_state self-corrects cleanly in WorkingMemory without crashing the turn.
 	badBundle := &cognition.ThinkBundle{}
-	if _, err := tool.Execute(context.Background(), tools.ExecutionContext{
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
 		Bundle: badBundle,
 		RawArguments: map[string]any{
 			tools.InspectQuestion:   "Check rust",
@@ -78,8 +101,8 @@ func TestInspectWorkspaceTool_InjectsGroundedScoutFindingsIntoWorkingMemory(t *t
 		t.Errorf("expected valid states guidance in WorkingMemory, got %+v", badBundle.Trajectory.WorkingMemory)
 	}
 
-	// Empty question returns validation error
-	if _, err := tool.Execute(context.Background(), tools.ExecutionContext{
+	// Empty question returns validation error.
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
 		RawArguments: map[string]any{tools.InspectQuestion: "   "},
 	}); err == nil {
 		t.Errorf("expected error on empty question")

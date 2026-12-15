@@ -2,6 +2,9 @@ package config_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -20,14 +24,12 @@ type mockRegistryThinkSpace struct {
 	cfg thinkstate.Config
 }
 
-func (m *mockRegistryThinkSpace) Config() thinkstate.Config     { return m.cfg }
-func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier { return nil }
-func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook   { return nil }
-func (m *mockRegistryThinkSpace) Patcher() workbench.Patcher    { return nil }
-func (m *mockRegistryThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-func (m *mockRegistryThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
+func (m *mockRegistryThinkSpace) Config() thinkstate.Config                               { return m.cfg }
+func (m *mockRegistryThinkSpace) Verifier() thinkstate.Verifier                           { return nil }
+func (m *mockRegistryThinkSpace) Mapbook() thinkstate.Mapbook                             { return nil }
+func (m *mockRegistryThinkSpace) Patcher() workbench.Patcher                              { return nil }
+func (m *mockRegistryThinkSpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (m *mockRegistryThinkSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -235,13 +237,229 @@ models:
 	}
 }
 
+func TestRegistry_ResolveForChat_TwoTierSpaceAndChatOverrides(t *testing.T) {
+	base, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	workspaceRoot := t.TempDir()
+	spaceID := "space-alpha"
+	spaceCfgDir := filepath.Join(workspaceRoot, spaceID, "chats", "configs")
+	config.ScaffoldDefaults(nil, spaceCfgDir)
+
+	spaceGolangOverride := `golang:
+  version: 3
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  system_prompt: "Space-level Go rules."
+  roles:
+    chat:
+      intention: "simple_chat"
+    manager:
+      intention: "architect"
+    worker:
+      intention: "code_generation"
+`
+	if err := os.WriteFile(filepath.Join(spaceCfgDir, "golang.yaml"), []byte(spaceGolangOverride), 0644); err != nil {
+		t.Fatalf("WriteFile(space golang.yaml) failed: %v", err)
+	}
+
+	chatOverrideDir := filepath.Join(workspaceRoot, spaceID, "chats", "chat-special", "configs")
+	if err := os.MkdirAll(chatOverrideDir, 0755); err != nil {
+		t.Fatalf("MkdirAll(chatOverrideDir) failed: %v", err)
+	}
+	chatGolangOverride := `golang:
+  version: 3
+  type: "thinkstate"
+  driver: "golang"
+  name: "golang"
+  system_prompt: "Chat-specific strict CGO-free Go rules."
+  roles:
+    chat:
+      intention: "simple_chat"
+    manager:
+      intention: "architect"
+      thinking: "max"
+    worker:
+      intention: "code_generation"
+`
+	if err := os.WriteFile(filepath.Join(chatOverrideDir, "golang.yaml"), []byte(chatGolangOverride), 0644); err != nil {
+		t.Fatalf("WriteFile(chat golang.yaml) failed: %v", err)
+	}
+
+	normalReg, err := base.ResolveForChat(workspaceRoot, spaceID, "chat-normal")
+	if err != nil {
+		t.Fatalf("ResolveForChat(chat-normal) failed: %v", err)
+	}
+	normalCfg, _ := normalReg.GetConfig("golang")
+	normalProv, _ := normalReg.GetProvenance("golang")
+	if normalCfg.SystemPrompt != "Space-level Go rules." || normalProv.Scope != config.ConfigScopeSpace {
+		t.Errorf("expected space-level golang config for chat-normal, got prompt=%q scope=%q", normalCfg.SystemPrompt, normalProv.Scope)
+	}
+
+	specialReg, err := base.ResolveForChat(workspaceRoot, spaceID, "chat-special")
+	if err != nil {
+		t.Fatalf("ResolveForChat(chat-special) failed: %v", err)
+	}
+	specialCfg, _ := specialReg.GetConfig("golang")
+	specialProv, _ := specialReg.GetProvenance("golang")
+	if specialCfg.SystemPrompt != "Chat-specific strict CGO-free Go rules." || specialProv.Scope != config.ConfigScopeChat {
+		t.Errorf("expected chat-level golang override for chat-special, got prompt=%q scope=%q", specialCfg.SystemPrompt, specialProv.Scope)
+	}
+
+	chatRoleSpec := specialCfg.RoleModelSpec("chat")
+	if chatRoleSpec.Name != "gemini-4-neon" || chatRoleSpec.Thinking != "low" {
+		t.Errorf("expected inherited models.yaml intention resolution on chat role, got %+v", chatRoleSpec)
+	}
+
+	mgrRoleSpec := specialCfg.RoleModelSpec("manager")
+	if mgrRoleSpec.Name != "gemini-4-carbon" || mgrRoleSpec.Thinking != "max" {
+		t.Errorf("expected chat-level thinking override 'max' on manager role, got %+v", mgrRoleSpec)
+	}
+
+	wrkRoleSpec := specialCfg.RoleModelSpec("worker")
+	if wrkRoleSpec.Name != "gemini-4-hydrogen" || wrkRoleSpec.Thinking != "medium" {
+		t.Errorf("expected inherited models.yaml intention resolution on worker role, got %+v", wrkRoleSpec)
+	}
+
+	conceptProv, _ := specialReg.GetProvenance("concept")
+	if conceptProv.Scope != config.ConfigScopeSpace {
+		t.Errorf("expected non-overridden concept config to retain space scope, got %q", conceptProv.Scope)
+	}
+}
+
+func TestRegistry_LoadsPluginDriverThinkStateAlongsideLocalGolang(t *testing.T) {
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	err = reg.LoadFS(fstest.MapFS{
+		"python.yaml": &fstest.MapFile{
+			Data: []byte(`
+python:
+  version: 1
+  type: "thinkstate"
+  driver: "plugin"
+  runtime: "container"
+  name: "python"
+  system_prompt: "Python & Jupyter Notebook environment."
+  plugin:
+    endpoint: "ts-python:50052"
+    workbench_endpoint: "ts-workbenchd:50051"
+    challenge_file_suffix: "_adversarial_test.py"
+  challenge:
+    enabled: true
+  roles:
+    manager:
+      intention: "architect"
+    worker:
+      intention: "code_generation"
+`),
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("LoadFS(python.yaml) failed: %v", err)
+	}
+
+	goCfg, ok := reg.GetConfig("golang")
+	if !ok || goCfg.EffectiveRuntime() != thinkstate.RuntimeLocal {
+		t.Fatalf("expected default golang RuntimeLocal, got %+v", goCfg)
+	}
+
+	pyTS, ok := reg.GetThinkState("python")
+	if !ok || pyTS == nil {
+		t.Fatalf("expected 'python' ThinkState to be registered")
+	}
+	if _, isPlugin := pyTS.(*plugin.ThinkStateClient); !isPlugin {
+		t.Errorf("expected 'python' to instantiate *plugin.ThinkStateClient, got %T", pyTS)
+	}
+	if pyTS.Config().EffectiveRuntime() != thinkstate.RuntimeContainer {
+		t.Errorf("expected python RuntimeContainer, got %q", pyTS.Config().EffectiveRuntime())
+	}
+	if pyTS.Config().Plugin.Endpoint != "ts-python:50052" {
+		t.Errorf("unexpected plugin endpoint: %q", pyTS.Config().Plugin.Endpoint)
+	}
+	if thinkstate.ResolveChallenger(pyTS) == nil {
+		t.Errorf("expected plugin ThinkState with challenge.enabled=true to expose Challenger")
+	}
+}
+
+func TestRegistry_SlashRegistryForThinkState_CombinesBuiltInsCustomPipelinesAndShortcuts(t *testing.T) {
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	err = reg.LoadFS(fstest.MapFS{
+		"custom_pipeline.yaml": &fstest.MapFile{
+			Data: []byte(`
+audit_race:
+  type: "flow"
+  driver: "pipeline"
+  name: "Adversarial Race Audit"
+  description: "Build candidate and run black-box race detector"
+  slash_command:
+    slash: "/race-audit"
+    require_arg: true
+  steps:
+    - id: "build"
+      kind: "workers"
+      prompt: "Implement {{ .Prompt }}"
+    - id: "challenge"
+      kind: "challenge"
+`),
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("LoadFS(custom_pipeline.yaml) failed: %v", err)
+	}
+
+	goSlash := reg.SlashRegistryForThinkState("golang")
+	goCommands := goSlash.Available(flows.SlashGateContext{
+		ThinkState:        "golang",
+		HasChatRole:       true,
+		SupportsChallenge: true,
+		AllowGuidedEpic:   true,
+		AllowAgenticEpic:  false,
+	})
+
+	var goSlashes []string
+	for _, c := range goCommands {
+		goSlashes = append(goSlashes, c.Slash)
+	}
+	for _, want := range []string{"/guided", "/architect", "/chat", "/race-audit", "/review-codebase", "/review-tests", "/guided-refactor"} {
+		if !slices.Contains(goSlashes, want) {
+			t.Errorf("expected golang slash catalog to contain %q, got %v", want, goSlashes)
+		}
+	}
+	if slices.Contains(goSlashes, "/epic") {
+		t.Errorf("expected /epic to be omitted when AllowAgenticEpic=false, got %v", goSlashes)
+	}
+
+	conceptSlash := reg.SlashRegistryForThinkState("concept")
+	conceptCommands := conceptSlash.Available(flows.SlashGateContext{
+		ThinkState:        "concept",
+		HasChatRole:       true,
+		SupportsChallenge: false,
+		AllowGuidedEpic:   true,
+	})
+	for _, c := range conceptCommands {
+		if c.Slash == "/race-audit" {
+			t.Errorf("expected challenge pipeline /race-audit to be hidden when SupportsChallenge=false")
+		}
+	}
+}
+
 type customDriverFlow struct {
 	label string
 }
 
 func (f *customDriverFlow) Name() string  { return f.label }
 func (f *customDriverFlow) MaxSteps() int { return 1 }
-func (f *customDriverFlow) Next(state flows.FlowState) flows.FlowDirective {
+func (f *customDriverFlow) Next(flows.FlowState) flows.FlowDirective {
 	return flows.FlowDirective{Action: flows.ActionFinish}
 }
 

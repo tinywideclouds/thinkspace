@@ -14,18 +14,16 @@ func TestProposeEpicTool_Execute(t *testing.T) {
 	tool := tools.NewProposeEpicTool()
 	emitter := &mockToolEmitter{}
 
-	rawArgs := map[string]any{
-		tools.EpicGoal:       "Implement wave-scheduled Epic orchestration",
-		tools.AssignedTags:   []any{"Epic", "#orchestration", "epic"},
-		tools.EpicInvariants: "Keep domain ThinkStates decoupled from flow orchestration.",
-		tools.EpicScopeFiles: []any{"internal/session/flows/flow.go"},
-	}
-
 	res, err := tool.Execute(context.Background(), tools.ExecutionContext{
-		RawArguments: rawArgs,
-		Bundle:       &cognition.ThinkBundle{},
-		Gate:         &mockTransitionGate{confirmResult: true},
-		Emitter:      emitter,
+		RawArguments: map[string]any{
+			tools.EpicGoal:       "Implement wave-scheduled Epic orchestration",
+			tools.AssignedTags:   []any{"Epic", "#orchestration", "epic"},
+			tools.EpicInvariants: "Keep domain ThinkStates decoupled from flow orchestration.",
+			tools.EpicScopeFiles: []any{"internal/session/flows/flow.go"},
+		},
+		Bundle:  &cognition.ThinkBundle{},
+		Gate:    &mockTransitionGate{confirmResult: true},
+		Emitter: emitter,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -55,15 +53,24 @@ func TestProposeEpicTool_Execute(t *testing.T) {
 	}
 }
 
-func TestProposeEpicTool_EmptyGoalErrors(t *testing.T) {
+func TestProposeEpicTool_EmptyGoalAndPathTraversalValidation(t *testing.T) {
+	ctx := context.Background()
 	tool := tools.NewProposeEpicTool()
-	emitter := &mockToolEmitter{}
 
-	_, err := tool.Execute(context.Background(), tools.ExecutionContext{
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
 		RawArguments: map[string]any{tools.EpicGoal: "   "},
-		Emitter:      emitter,
-	})
-	if err == nil {
+		Emitter:      &mockToolEmitter{},
+	}); err == nil {
 		t.Fatalf("expected error on empty epic goal")
+	}
+
+	// Regression: Path traversal in scope_files must be rejected.
+	if _, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.EpicGoal:       "Escape epic",
+			tools.EpicScopeFiles: []any{"../outside.go"},
+		},
+	}); err == nil {
+		t.Errorf("expected propose_epic to reject '../' path traversal in scope_files")
 	}
 }

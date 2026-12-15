@@ -3,6 +3,7 @@ package golang_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -23,10 +24,8 @@ func TestResolveChallenger_ThinkStateNeutrality(t *testing.T) {
 	}
 
 	enabledCfg := thinkstate.Config{
-		Name: "golang",
-		Challenge: thinkstate.ChallengeConfig{
-			Enabled: true,
-		},
+		Name:      "golang",
+		Challenge: thinkstate.ChallengeConfig{Enabled: true},
 	}
 	enabledCfg.ApplyDefaults()
 	enabledGo := golang.New(enabledCfg)
@@ -43,12 +42,18 @@ func TestResolveChallenger_ThinkStateNeutrality(t *testing.T) {
 	}
 }
 
-func TestGolangChallenger_ExtractPublicSurface_StripsBodiesPrivateSymbolsConstLeaksAndUnexportedInterfaceMethods(t *testing.T) {
+func TestGolangChallenger_ExtractPublicSurface_StripsBodiesPrivateSymbolsConstLeaksAndBodyOnlyImports(t *testing.T) {
 	ctx := context.Background()
 	ws := newMockPatcherWorkspace(t.TempDir())
 
 	_ = ws.WriteFile(ctx, "src/go.mod", []byte("module example.com/vault\n\ngo 1.27\n"))
 	_ = ws.WriteFile(ctx, "src/token/token.go", []byte(`package token
+
+import (
+	"context"
+	"crypto/hmac"
+	"net/http"
+)
 
 const MaxTTLSeconds = 3600
 const secretSigningSalt = "never-leak-this-salt"
@@ -80,7 +85,13 @@ func NewService(secret string) *Service {
 
 type Service struct {
 	PublicName string
+	Store      *internalCache
 	secret     string
+}
+
+func NewMiddleware(ctx context.Context, next http.Handler) http.Handler {
+	_ = hmac.New
+	return next
 }
 
 func (s *Service) VerifyToken(tok string) bool {
@@ -114,16 +125,18 @@ func TestExistingUnit(t *testing.T) {}
 		t.Fatalf("ExtractPublicSurface failed: %v", err)
 	}
 
-	// Must include module path + exported types, exported fields, and body-less exported signatures
 	for _, want := range []string{
 		"module example.com/vault",
 		"package token_test",
+		`"context"`,
+		`"net/http"`,
 		"MaxTTLSeconds = 3600",
 		"type Validator interface",
 		"Validate(raw string) (Claims, error)",
 		"Subject string",
 		"PublicName string",
 		"func NewService(secret string) *Service",
+		"func NewMiddleware(ctx context.Context, next http.Handler) http.Handler",
 		"func (s *Service) VerifyToken(tok string) bool",
 	} {
 		if !strings.Contains(surface, want) {
@@ -131,8 +144,8 @@ func TestExistingUnit(t *testing.T) {}
 		}
 	}
 
-	// Must NEVER leak function bodies, private constants, private const RHS expressions, unexported interface methods, or *_test.go
 	for _, forbidden := range []string{
+		`"crypto/hmac"`,
 		"never-leak-this-salt",
 		"secretSigningSalt",
 		"secretMultiplier",
@@ -140,6 +153,7 @@ func TestExistingUnit(t *testing.T) {}
 		"privateSealHook",
 		"rawHMAC",
 		"internalCache",
+		"Store",
 		"secret implementation branch",
 		"checkInternal",
 		"TestExistingUnit",
@@ -147,6 +161,51 @@ func TestExistingUnit(t *testing.T) {}
 		if strings.Contains(surface, forbidden) {
 			t.Errorf("implementation detail %q leaked into black-box surface:\n%s", forbidden, surface)
 		}
+	}
+}
+
+func TestGolangChallenger_RaceVerifierRunsRaceFirstAndFallsBackOnlyOnMissingCGOCompiler(t *testing.T) {
+	ctx := context.Background()
+	cfg := thinkstate.Config{
+		Name: "golang",
+		Challenge: thinkstate.ChallengeConfig{
+			Enabled:        true,
+			Verify:         []string{"go test -race -count=1 ./..."},
+			TimeoutSeconds: 5,
+		},
+	}
+	cfg.ApplyDefaults()
+	space := golang.New(cfg)
+
+	// 1. Missing gcc / CGO retries cleanly without -race
+	cgoMissingRunner := &recordingCommandRunner{
+		onExec: func(_ string, args []string) (string, error) {
+			if strings.Contains(strings.Join(args, " "), "-race") {
+				return `cgo: C compiler "gcc" not found: exec: "gcc": executable file not found in %PATH%`, fmt.Errorf("exit status 2")
+			}
+			return "ok  \texample.com/safemath\t0.01s", nil
+		},
+	}
+	if err := space.ChallengeVerifier().Verify(ctx, cgoMissingRunner); err != nil {
+		t.Fatalf("expected ChallengeVerifier to retry cleanly without -race when gcc/CGO is unavailable, got: %v", err)
+	}
+	if len(cgoMissingRunner.calls) != 2 ||
+		strings.Join(cgoMissingRunner.calls[0], " ") != "go test -race -count=1 ./..." ||
+		strings.Join(cgoMissingRunner.calls[1], " ") != "go test -count=1 ./..." {
+		t.Errorf("unexpected command sequence on missing CGO fallback: %+v", cgoMissingRunner.calls)
+	}
+
+	// 2. Real race/test failure MUST NOT retry without -race
+	realRaceRunner := &recordingCommandRunner{
+		onExec: func(_ string, _ []string) (string, error) {
+			return "WARNING: DATA RACE\nFAIL example.com/safemath", fmt.Errorf("exit status 1")
+		},
+	}
+	if err := space.ChallengeVerifier().Verify(ctx, realRaceRunner); err == nil {
+		t.Fatalf("expected real race detector failure to fail verification")
+	}
+	if len(realRaceRunner.calls) != 1 {
+		t.Errorf("expected real test/race failure NOT to retry without -race, got %d calls", len(realRaceRunner.calls))
 	}
 }
 
@@ -165,7 +224,6 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 	space := golang.New(cfg)
 	chPatcher := space.ChallengePatcher("gemini-4-hydrogen")
 
-	// 1. Reject attempts to touch production .go or standard *_test.go files
 	prodAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/token/token.go", "action": "full_replace", "code": "package token\n"},
@@ -175,7 +233,6 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Fatalf("expected ChallengePatcher to block production file write, got: %v", err)
 	}
 
-	// 2. Reject missing/garbled package clause (must NOT bypass validation on parse error!)
 	garbledAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/token/token_adversarial_test.go", "action": "full_replace", "code": "not valid go without package clause"},
@@ -185,7 +242,6 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Fatalf("expected ChallengePatcher to reject file missing valid Go package clause")
 	}
 
-	// 3. Reject white-box package name (must end in _test)
 	whiteBoxAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{
 			{"file": "src/token/token_adversarial_test.go", "action": "full_replace", "code": "package token\nimport \"testing\"\nfunc TestWhiteBox(t *testing.T) {}\n"},
@@ -195,15 +251,12 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Fatalf("expected ChallengePatcher to block non-external package clause, got: %v", err)
 	}
 
-	// 4. Accept valid external black-box *_adversarial_test.go
 	validAdv, _ := json.Marshal(map[string]any{
-		"patches": []map[string]string{
-			{
-				"file":   "src/token/token_adversarial_test.go",
-				"action": "full_replace",
-				"code":   "package token_test\n\nimport \"testing\"\n\nfunc TestHostileBoundary(t *testing.T) {}\n",
-			},
-		},
+		"patches": []map[string]string{{
+			"file":   "src/token/token_adversarial_test.go",
+			"action": "full_replace",
+			"code":   "package token_test\n\nimport \"testing\"\n\nfunc TestHostileBoundary(t *testing.T) {}\n",
+		}},
 	})
 	if err := chPatcher.Apply(ctx, ws, string(validAdv)); err != nil {
 		t.Fatalf("expected valid external *_adversarial_test.go to succeed, got: %v", err)
@@ -212,7 +265,6 @@ func TestGolangChallenger_PatcherGuardsAndLockedRepairPatcher(t *testing.T) {
 		t.Errorf("expected IsChallengeFile to return true for *_adversarial_test.go")
 	}
 
-	// 5. LockedRepairPatcher blocks tampering with *_adversarial_test.go while allowing production + unit test fixes
 	repairPatcher := space.LockedRepairPatcher("gemini-4-hydrogen", []string{"src/token/token_adversarial_test.go"})
 	tamperAttempt, _ := json.Marshal(map[string]any{
 		"patches": []map[string]string{

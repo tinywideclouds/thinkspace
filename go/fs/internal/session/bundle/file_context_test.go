@@ -2,8 +2,6 @@ package bundle_test
 
 import (
 	"context"
-	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -106,8 +104,8 @@ func TestResolveExistingTargetFiles_ExtensionFallbackAndMissingSkip(t *testing.T
 
 	got, err := bundle.ResolveExistingTargetFiles(ctx, nil, wb, []string{
 		"src/internal/handler/handler.go",
-		"src/internal/handler/handler_test", // Missing .go extension from LLM tool call
-		"src/internal/math/math.go",         // Brand-new file not created yet
+		"src/internal/handler/handler_test",
+		"src/internal/math/math.go",
 	})
 	if err != nil {
 		t.Fatalf("ResolveExistingTargetFiles failed: %v", err)
@@ -128,10 +126,9 @@ func TestResolveExistingTargetFiles_ExtensionFallbackAndMissingSkip(t *testing.T
 
 func TestReadFileContexts_WithThinkSpaceWorkbenchReader(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	workspaceRoot := t.TempDir()
 
-	svc := thinkspace.NewService(logger, nil, workspaceRoot, nil)
+	svc := thinkspace.NewService(testLogger(), nil, workspaceRoot, nil)
 	chat := &thinkgraph.ChatAddress{
 		ChatID:    "turn-chat-1",
 		ProjectID: "space-alpha",

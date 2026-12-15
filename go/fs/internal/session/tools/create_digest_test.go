@@ -7,25 +7,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
-
-type mockTransitionGate struct {
-	confirmResult bool
-}
-
-func (m *mockTransitionGate) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	return m.confirmResult
-}
-
-type mockToolEmitter struct {
-	events []telemetry.Event
-}
-
-func (m *mockToolEmitter) Emit(channel string, event telemetry.Event) {
-	m.events = append(m.events, event)
-}
 
 type mockDigestCommitter struct {
 	lastTopic       string
@@ -36,7 +19,7 @@ type mockDigestCommitter struct {
 	lastBundle      *cognition.ThinkBundle
 }
 
-func (m *mockDigestCommitter) CommitDigest(ctx context.Context, address *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string, bundle *cognition.ThinkBundle) error {
+func (m *mockDigestCommitter) CommitDigest(_ context.Context, _ *thinkgraph.ChatAddress, topicName string, tags []string, isSticky bool, instruction string, contextData string, bundle *cognition.ThinkBundle) error {
 	m.lastTopic = topicName
 	m.lastTags = tags
 	m.lastIsSticky = isSticky
@@ -83,7 +66,6 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 	if _, ok := result.Signal.(*signals.SignalTerminal); !ok {
 		t.Errorf("expected tool to yield SignalTerminal, got %T", result.Signal)
 	}
-
 	if committer.lastTopic != "Architecture Decision" {
 		t.Errorf("expected topic 'Architecture Decision', got %q", committer.lastTopic)
 	}
@@ -103,7 +85,6 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 		t.Errorf("expected active ThinkBundle to be passed through to DigestCommitter")
 	}
 
-	// Explicit is_sticky: true pins the digest
 	stickyArgs := map[string]any{
 		tools.TopicName:         "Invariant",
 		tools.DigestInstruction: "Pin rule",
@@ -118,22 +99,29 @@ func TestCreateDigestTool_Execute(t *testing.T) {
 	}
 }
 
-func TestCreateDigestTool_InvalidSchema(t *testing.T) {
+func TestCreateDigestTool_InvalidSchemaAndNilCommitterGuard(t *testing.T) {
+	ctx := context.Background()
+
+	// Regression: nil DigestCommitter must return a clean error without panicking.
+	nilDigestTool := tools.NewCreateDigestTool(nil)
+	if _, err := nilDigestTool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.TopicName:         "Topic",
+			tools.DigestInstruction: "Summarize",
+		},
+	}); err == nil {
+		t.Errorf("expected error when DigestCommitter is nil")
+	}
+
 	committer := &mockDigestCommitter{}
 	tool := tools.NewCreateDigestTool(committer)
 	emitter := &mockToolEmitter{}
 
-	rawArgs := map[string]any{
-		"unknown_field": "data",
-	}
-
-	ec := tools.ExecutionContext{
-		RawArguments: rawArgs,
+	result, err := tool.Execute(ctx, tools.ExecutionContext{
+		RawArguments: map[string]any{"unknown_field": "data"},
 		Gate:         &mockTransitionGate{confirmResult: true},
 		Emitter:      emitter,
-	}
-
-	result, err := tool.Execute(context.Background(), ec)
+	})
 	if err == nil {
 		t.Fatalf("expected error on missing required fields")
 	}

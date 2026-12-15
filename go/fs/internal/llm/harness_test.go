@@ -17,11 +17,11 @@ type MockModelClient struct {
 }
 
 func (m *MockModelClient) GenerateContentStream(
-	ctx context.Context,
+	_ context.Context,
 	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	m.CapturedSpecs = append(m.CapturedSpecs, model)
 	return func(yield func(llm.StreamChunk, error) bool) {
