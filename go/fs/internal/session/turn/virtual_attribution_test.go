@@ -51,7 +51,6 @@ func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus
 		},
 	}
 
-	// Run multiple iterations to defeat randomized Go map iteration ordering and ensure `.md` never leaks onto rewritten URLs.
 	var lastRespID uuid.UUID
 	for i := 0; i < 25; i++ {
 		client.callIndex = 0
@@ -105,5 +104,65 @@ func TestTurnExecutor_VirtualWorkbenchAttachesCanonicalCitationsAndFailureStatus
 	}
 	if len(savedCitations) != 2 || savedCitations[0].URL != "https://en.wikipedia.org/wiki/Hurrian_songs#Hurrian_Hymn_No._6" {
 		t.Errorf("unexpected persisted citations: %+v", savedCitations)
+	}
+}
+
+func TestTurnExecutor_VirtualURIBoundaryHTMLTitleAndBalancedParenthesesCitations(t *testing.T) {
+	ctx := context.Background()
+	executor, wsService, client := setupExecutorTest(t, "intake", "test-virtual-boundary")
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-virtual-boundary",
+		ProjectID: "intake",
+		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+
+	bundle := cognition.ThinkBundle{
+		Workbench: []cognition.WorkbenchItem{
+			{
+				Path:    "wiki://en/Go.md",
+				Content: "<article data-uri=\"wiki://en/Go.md\" data-source=\"https://en.wikipedia.org/wiki/Go_(game)\">\n<h1>Go & Baduk</h1>\n<p>Board game.</p>\n</article>\n",
+			},
+			{
+				Path:    "wiki://en/Golang.md",
+				Content: "---\nsource: https://en.wikipedia.org/wiki/Go_(programming_language)\ntitle: \"Go (programming language)\"\n---\nLanguage.\n",
+			},
+		},
+	}
+	client.responses = []llm.StreamChunk{{
+		Text: "Compare [Board](wiki://en/Go) with [Lang](wiki://en/Golang.md#Concurrency) and unloaded wiki://en/Goblin.md.",
+	}}
+
+	respID := uuid.NewV7()
+	if _, err := executor.Execute(ctx, address, respID, uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-neon"}, true, nil, bundle, tools.NewRegistry(), &teTestUI{}, &teTestUI{}, nil); err != nil {
+		t.Fatalf("Execute(nil thinkState + virtual boundary) failed: %v", err)
+	}
+
+	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+	wantContent := "Compare [Board](https://en.wikipedia.org/wiki/Go_(game)) with [Lang](https://en.wikipedia.org/wiki/Go_(programming_language)#Concurrency) and unloaded wiki://en/Goblin.md."
+	if nodes[0].Content != wantContent {
+		t.Errorf("virtual URI boundary rewrite mismatch:\ngot:  %q\nwant: %q", nodes[0].Content, wantContent)
+	}
+
+	var savedSources []llm.URLSourceStatus
+	if err := json.Unmarshal([]byte(nodes[0].Metadata["url_sources"]), &savedSources); err != nil {
+		t.Fatalf("unmarshal url_sources failed: %v", err)
+	}
+	if len(savedSources) != 2 || savedSources[0].Title != "Go & Baduk" {
+		t.Errorf("expected unescaped HTML <h1> title 'Go & Baduk', got %+v", savedSources)
+	}
+
+	var savedCitations []llm.CitationSpan
+	if err := json.Unmarshal([]byte(nodes[0].Metadata["citations"]), &savedCitations); err != nil {
+		t.Fatalf("unmarshal citations failed: %v", err)
+	}
+	if len(savedCitations) != 2 {
+		t.Fatalf("expected 2 citations, got %d: %+v", len(savedCitations), savedCitations)
+	}
+	if savedCitations[0].URL != "https://en.wikipedia.org/wiki/Go_(game)" ||
+		savedCitations[1].URL != "https://en.wikipedia.org/wiki/Go_(programming_language)#Concurrency" {
+		t.Errorf("unexpected balanced-parentheses citation URLs: %+v", savedCitations)
 	}
 }

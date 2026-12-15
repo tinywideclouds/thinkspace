@@ -10,33 +10,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
 
-func TestEpicGraphPlan_ValidationAndCycleDetection(t *testing.T) {
-	t.Run("Rejects Dependency Cycles", func(t *testing.T) {
-		cyclicJSON := `{
-			"goal": "Cyclic test",
-			"packages": [
-				{"id": "wp-1", "title": "A", "instruction": "Do A", "depends_on": ["wp-2"]},
-				{"id": "wp-2", "title": "B", "instruction": "Do B", "depends_on": ["wp-1"]}
-			]
-		}`
-		if _, err := flows.ParseEpicPlanJSON(cyclicJSON); err == nil || !strings.Contains(err.Error(), "cycle") {
-			t.Fatalf("expected cycle detection error, got: %v", err)
-		}
-	})
-
-	t.Run("Rejects Unknown Dependency Reference", func(t *testing.T) {
-		badDepJSON := `{
-			"goal": "Missing dep",
-			"packages": [
-				{"id": "wp-1", "title": "A", "instruction": "Do A", "depends_on": ["wp-missing"]}
-			]
-		}`
-		if _, err := flows.ParseEpicPlanJSON(badDepJSON); err == nil || !strings.Contains(err.Error(), "unknown package") {
-			t.Fatalf("expected unknown package error, got: %v", err)
-		}
-	})
-}
-
 func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 	ctx := context.Background()
 	epic := flows.NewEpicFlow(nil, flows.EpicConfig{RetryPrompt: "Fix trace: {{.ErrorTrace}}"})
@@ -83,7 +56,7 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 
 	llmExec := &stubStepExecutor{
 		action: flows.ActionRunLLM,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if directive.Cognition.Role != "planner" {
 				t.Errorf("expected planner role, got %q", directive.Cognition.Role)
 			}
@@ -93,7 +66,7 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 
 	gateExec := &stubStepExecutor{
 		action: flows.ActionGate,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			switch directive.Gate.Kind {
 			case flows.GateKindPlanReview:
 				planReviewCalls++
@@ -126,10 +99,9 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 		},
 	}
 
-	authAttempts := 0
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if len(directive.Tasks) == 1 && directive.Tasks[0].AgentID == "wp-core" {
 				return flows.StepOutcome{
 					Candidates: []flows.Candidate{
@@ -140,7 +112,6 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 
 			if len(directive.Tasks) == 2 {
 				capturedWave1Predecessors = directive.Tasks[0].ParentNodeIDs
-				authAttempts++
 				return flows.StepOutcome{
 					Candidates: []flows.Candidate{
 						{ID: "cand-wp-auth-1", AgentID: "wp-auth", Passed: false, Trace: "expected 401 on lowercase bearer"},
@@ -168,7 +139,7 @@ func TestEpicFlow_EndToEndWaveSchedulingTuningAndRecovery(t *testing.T) {
 	var acceptedBatches [][]string
 	resolveExec := &stubStepExecutor{
 		action: flows.ActionResolve,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			acceptedBatches = append(acceptedBatches, directive.Resolution.CandidateIDs)
 			return flows.StepOutcome{Resolved: true}, nil
 		},
@@ -229,14 +200,14 @@ func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T
 
 	llmExec := &stubStepExecutor{
 		action: flows.ActionRunLLM,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{Text: plannerJSON, NodeID: uuid.NewV7()}, nil
 		},
 	}
 
 	gateExec := &stubStepExecutor{
 		action: flows.ActionGate,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if strings.HasPrefix(directive.StepID, "wave_gate_") {
 				waveGateCalls++
 			}
@@ -246,7 +217,7 @@ func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T
 
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if len(directive.Tasks) == 2 {
 				return flows.StepOutcome{
 					Candidates: []flows.Candidate{
@@ -270,10 +241,9 @@ func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T
 
 	reviewExec := &stubStepExecutor{
 		action: flows.ActionReviewWave,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			reviewCalls++
 			if reviewCalls == 1 {
-				// Carbon accepts wp-tasks via cherry-pick (which has require_gate: true) and sends wp-broker back for rework!
 				return flows.StepOutcome{
 					WaveReview: &flows.WaveReviewDecision{
 						Rationale:        "cand-1101 is clean, but cand-2013 imported pb directly.",
@@ -305,7 +275,7 @@ func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T
 
 	resolveExec := &stubStepExecutor{
 		action: flows.ActionResolve,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			acceptedBatches = append(acceptedBatches, directive.Resolution.CandidateIDs)
 			return flows.StepOutcome{Resolved: true}, nil
 		},
@@ -331,5 +301,173 @@ func TestEpicFlow_WaveReviewerCherryPickSelectiveReworkAndHumanGate(t *testing.T
 	}
 	if !strings.Contains(res.Summary, "2 package(s) merged") {
 		t.Errorf("unexpected completion summary: %q", res.Summary)
+	}
+}
+
+func TestEpicFlow_NodeGateEvaluatesBeforeMergeAndRecoveryReplanClearsDecision(t *testing.T) {
+	ctx := context.Background()
+	epic := flows.NewEpicFlow(nil, flows.EpicConfig{RetryPrompt: "Retry: {{.ErrorTrace}}"})
+
+	initialPlan := `{
+		"goal": "Gated package + recovery replan",
+		"packages": [
+			{"id": "wp-1", "title": "Gated Core", "instruction": "Write core", "target_files": ["src/core.go"], "require_gate": true}
+		]
+	}`
+	replannedPlan := `{
+		"goal": "Gated package + recovery replan",
+		"packages": [
+			{"id": "wp-1-safe", "title": "Safe Core", "instruction": "Write safe core", "target_files": ["src/core.go"], "require_gate": false}
+		]
+	}`
+
+	approved := true
+	rejected := false
+	var mergedBatches [][]string
+	replanLLMCalls := 0
+
+	llmExec := &stubStepExecutor{
+		action: flows.ActionRunLLM,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			if dir.StepID == "plan" {
+				return flows.StepOutcome{Text: initialPlan, NodeID: uuid.NewV7()}, nil
+			}
+			if strings.HasPrefix(dir.StepID, "replan_recovery_") {
+				replanLLMCalls++
+				return flows.StepOutcome{Text: replannedPlan, NodeID: uuid.NewV7()}, nil
+			}
+			t.Fatalf("unexpected LLM step: %+v", dir)
+			return flows.StepOutcome{}, nil
+		},
+	}
+
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			switch {
+			case dir.Gate.Kind == flows.GateKindPlanReview:
+				return flows.StepOutcome{Approved: &approved}, nil
+			case dir.StepID == "node_gate_wp-1":
+				if len(mergedBatches) != 0 {
+					t.Fatalf("wp-1 was merged via ActionResolve BEFORE node_gate_wp-1 ran: %v", mergedBatches)
+				}
+				return flows.StepOutcome{Approved: &rejected, Reason: "Unsafe approach"}, nil
+			case dir.Gate.Kind == flows.GateKindNodeRecovery:
+				return flows.StepOutcome{
+					Recovery: &flows.NodeRecoveryDecision{
+						Action:   flows.RecoveryReplan,
+						Guidance: "Replace wp-1 with wp-1-safe",
+					},
+				}, nil
+			case dir.StepID == "final_epic_review":
+				return flows.StepOutcome{Approved: &approved}, nil
+			default:
+				t.Fatalf("unexpected gate: %+v", dir)
+				return flows.StepOutcome{}, nil
+			}
+		},
+	}
+
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			agID := dir.Tasks[0].AgentID
+			return flows.StepOutcome{
+				Candidates: []flows.Candidate{{ID: "cand-" + agID, AgentID: agID, Passed: true}},
+			}, nil
+		},
+	}
+
+	resolveExec := &stubStepExecutor{
+		action: flows.ActionResolve,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			mergedBatches = append(mergedBatches, dir.Resolution.CandidateIDs)
+			return flows.StepOutcome{Resolved: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, llmExec, gateExec, workersExec, resolveExec)
+	res, err := runner.Run(ctx, epic, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Build safe core"})
+	if err != nil {
+		t.Fatalf("EpicFlow(node_gate reject -> RecoveryReplan) failed: %v", err)
+	}
+	if replanLLMCalls != 1 {
+		t.Errorf("expected exactly 1 replan LLM call (RecoveryDecision cleared after replan), got %d", replanLLMCalls)
+	}
+	if len(mergedBatches) != 1 || mergedBatches[0][0] != "cand-wp-1-safe" {
+		t.Errorf("expected only cand-wp-1-safe to merge, got %v", mergedBatches)
+	}
+	if !strings.Contains(res.Summary, "1 package(s) merged") {
+		t.Errorf("unexpected summary: %q", res.Summary)
+	}
+}
+
+func TestEpicFlow_CapsAutomatedWaveReviewerReworkLoops(t *testing.T) {
+	ctx := context.Background()
+	epic := flows.NewEpicFlow(nil, flows.EpicConfig{WaveReviewPrompt: "Review wave"})
+
+	planJSON := `{
+		"goal": "Cap rework loop",
+		"packages": [{"id": "wp-loop", "title": "Loop", "instruction": "Write code", "target_files": ["src/a.go"]}]
+	}`
+
+	approved := true
+	reviewCalls := 0
+	recoveryTriggered := false
+
+	llmExec := &stubStepExecutor{
+		action: flows.ActionRunLLM,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Text: planJSON, NodeID: uuid.NewV7()}, nil
+		},
+	}
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{
+				Candidates: []flows.Candidate{{ID: "cand-loop", AgentID: "wp-loop", Passed: true}},
+			}, nil
+		},
+	}
+	reviewExec := &stubStepExecutor{
+		action: flows.ActionReviewWave,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+			reviewCalls++
+			return flows.StepOutcome{
+				WaveReview: &flows.WaveReviewDecision{
+					Rationale: "Still unhappy",
+					ReworkPackages: []flows.WaveReworkSpec{{
+						PackageID: "wp-loop",
+						Critique:  "Refactor again",
+					}},
+				},
+			}, nil
+		},
+	}
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			if dir.Gate.Kind == flows.GateKindNodeRecovery {
+				recoveryTriggered = true
+				return flows.StepOutcome{
+					Recovery: &flows.NodeRecoveryDecision{Action: flows.RecoverySkip},
+				}, nil
+			}
+			return flows.StepOutcome{Approved: &approved}, nil
+		},
+	}
+	resolveExec := &stubStepExecutor{
+		action: flows.ActionResolve,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Resolved: true}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(nil, nil, llmExec, workersExec, reviewExec, gateExec, resolveExec)
+	if _, err := runner.Run(ctx, epic, &flows.ExecutionContext{}, flows.FlowState{Prompt: "Test cap"}); err != nil {
+		t.Fatalf("EpicFlow rework cap test failed: %v", err)
+	}
+	if !recoveryTriggered || reviewCalls != 3 {
+		t.Errorf("expected rework loop capped at 3 attempts and escalated to NodeRecovery, got reviewCalls=%d recovery=%v", reviewCalls, recoveryTriggered)
 	}
 }

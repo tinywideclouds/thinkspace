@@ -2,17 +2,12 @@ package turn_test
 
 import (
 	"context"
-	"log/slog"
-	"os"
 	"strings"
 	"testing"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
@@ -25,15 +20,9 @@ import (
 
 func TestExecuteParentMilestoneSummary_StreamsOnMainAndStripsWorkerConstraints(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
 		return &teTestChatEngine{}

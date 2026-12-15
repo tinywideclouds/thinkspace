@@ -51,7 +51,7 @@ steps:
 
 	llmExec := &stubStepExecutor{
 		action: flows.ActionRunLLM,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if !strings.Contains(directive.Cognition.Prompt, "Build rate limiter") {
 				t.Errorf("expected rendered prompt with initial request, got %q", directive.Cognition.Prompt)
 			}
@@ -60,7 +60,7 @@ steps:
 	}
 	gateExec := &stubStepExecutor{
 		action: flows.ActionGate,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if directive.Gate.Prompt != "Token bucket middleware in internal/ratelimit" {
 				t.Errorf("expected GateSpec.Prompt from 'plan' step output, got %q", directive.Gate.Prompt)
 			}
@@ -69,7 +69,7 @@ steps:
 	}
 	subFlowExec := &stubStepExecutor{
 		action: flows.ActionSubFlow,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if directive.SubFlow != fanOut {
 				t.Errorf("expected SubFlow to resolve to FanOutFlow")
 			}
@@ -109,13 +109,13 @@ func TestPipelineFlow_WhenGuardSkipsSubFlowOnRejection(t *testing.T) {
 
 	llmExec := &stubStepExecutor{
 		action: flows.ActionRunLLM,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{Text: "Risky migration plan"}, nil
 		},
 	}
 	gateExec := &stubStepExecutor{
 		action: flows.ActionGate,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{Approved: &rejected, Reason: "Too risky"}, nil
 		},
 	}
@@ -130,9 +130,13 @@ func TestPipelineFlow_WhenGuardSkipsSubFlowOnRejection(t *testing.T) {
 	}
 }
 
-func TestPipelineFlow_ChallengeStepKind(t *testing.T) {
+func TestPipelineFlow_ChallengeStepKindAndSlashCommandRegistration(t *testing.T) {
 	cfg := flows.PipelineConfig{
-		Name: "Worker + Challenge Pipeline",
+		Name: "audit_race",
+		SlashCommand: &flows.SlashCommandSpec{
+			Slash:      "/audit-race",
+			RequireArg: false,
+		},
 		Steps: []flows.PipelineStep{
 			{ID: "build", Kind: flows.PipelineStepWorkers, Prompt: "Implement {{ .Prompt }}"},
 			{ID: "audit", Kind: flows.PipelineStepChallenge, Retention: "keep_on_fix", Prompt: "Focus on races", When: "any_passed"},
@@ -140,16 +144,24 @@ func TestPipelineFlow_ChallengeStepKind(t *testing.T) {
 	}
 	pipeline := flows.NewPipelineFlow(nil, cfg, nil)
 
+	cmds := pipeline.SlashCommands()
+	if len(cmds) != 1 || cmds[0].FlowOverride != "audit_race" || cmds[0].ID == "" {
+		t.Fatalf("expected PipelineFlow.SlashCommands() to populate ID and FlowOverride='audit_race', got %+v", cmds)
+	}
+	if cmds[0].IsEnabled == nil || cmds[0].IsEnabled(flows.SlashGateContext{SupportsChallenge: false}) || !cmds[0].IsEnabled(flows.SlashGateContext{SupportsChallenge: true}) {
+		t.Errorf("expected challenge pipeline slash command to gate on SupportsChallenge")
+	}
+
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{Candidates: []flows.Candidate{{ID: "cand-1", Passed: true}}}, nil
 		},
 	}
 	var capturedChallenge *flows.ChallengeSpec
 	challengeExec := &stubStepExecutor{
 		action: flows.ActionChallenge,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			capturedChallenge = directive.Challenge
 			return flows.StepOutcome{Text: "Adversarial audit passed", ChallengeDone: true}, nil
 		},

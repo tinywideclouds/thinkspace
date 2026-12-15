@@ -139,11 +139,7 @@ export default [
             },
             {
               sourceTag: 'type:ui',
-              onlyDependOnLibsWithTags: [
-                'type:ui',
-                'type:domain',
-                'type:util',
-              ],
+              onlyDependOnLibsWithTags: ['type:ui', 'type:domain', 'type:util'],
               notDependOnLibsWithTags: [
                 'type:protos',
                 'type:facade',

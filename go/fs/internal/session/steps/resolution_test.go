@@ -1,15 +1,15 @@
 package steps_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dgraph-io/badger/v4"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -70,15 +70,9 @@ func TestResolutionStep_AcceptRejectAndFinalizeRest(t *testing.T) {
 
 func TestResolutionStep_MergesDisjointMultiCandidateWaveOnGoGitEngine(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
 		return gitwb.NewGoGitEngine(repoRoot, true)
@@ -142,33 +136,24 @@ func TestResolutionStep_MergesDisjointMultiCandidateWaveOnGoGitEngine(t *testing
 			Reason:       "Merged wave 1",
 		},
 	})
-	if err != nil {
-		t.Fatalf("ResolutionStep(multi-candidate wave) failed: %v", err)
-	}
-	if !out.Resolved {
-		t.Errorf("expected Resolved=true")
+	if err != nil || !out.Resolved {
+		t.Fatalf("ResolutionStep(multi-candidate wave) failed: out=%+v err=%v", out, err)
 	}
 
 	wbDir := svc.WorkbenchDirectory("golang")
 	if _, err := os.Stat(filepath.Join(wbDir, "src", "pkg1", "a.go")); err != nil {
-		t.Errorf("expected src/pkg1/a.go from cand-wp-1 to be preserved on main: %v", err)
+		t.Errorf("expected src/pkg1/a.go from cand-wp-1 on main: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(wbDir, "src", "pkg2", "b.go")); err != nil {
-		t.Errorf("expected src/pkg2/b.go from cand-wp-2 to be preserved on main: %v", err)
+		t.Errorf("expected src/pkg2/b.go from cand-wp-2 on main: %v", err)
 	}
 }
 
 func TestResolutionStep_AssembleNewBranchForCollaborativeModeWithoutPrematureAccept(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
 		return gitwb.NewGoGitEngine(repoRoot, true)
@@ -187,36 +172,20 @@ func TestResolutionStep_AssembleNewBranchForCollaborativeModeWithoutPrematureAcc
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	sb1, err := svc.SpawnSandbox(ctx, chatAddr.ChatID, "cand-doc-1")
-	if err != nil {
-		t.Fatalf("SpawnSandbox(cand-doc-1) failed: %v", err)
-	}
+	sb1, _ := svc.SpawnSandbox(ctx, chatAddr.ChatID, "cand-doc-1")
 	_ = sb1.WriteFile(ctx, "docs/deer.md", []byte("# Deer Parable\n"))
 	_ = sb1.ApplyDraft(ctx, "docs: deer")
 	_ = sb1.DeliverForReview(ctx)
 	_ = sb1.TearDown(ctx)
 
-	sb2, err := svc.SpawnSandbox(ctx, chatAddr.ChatID, "cand-doc-2")
-	if err != nil {
-		t.Fatalf("SpawnSandbox(cand-doc-2) failed: %v", err)
-	}
+	sb2, _ := svc.SpawnSandbox(ctx, chatAddr.ChatID, "cand-doc-2")
 	_ = sb2.WriteFile(ctx, "docs/tower.md", []byte("# Tower Parable\n"))
 	_ = sb2.ApplyDraft(ctx, "docs: tower")
 	_ = sb2.DeliverForReview(ctx)
 	_ = sb2.TearDown(ctx)
 
-	c1 := flows.Candidate{
-		ID:      "cand-doc-1",
-		AgentID: "agent-1",
-		Passed:  true,
-		Files:   map[string]string{"docs/deer.md": "# Deer Parable\n"},
-	}
-	c2 := flows.Candidate{
-		ID:      "cand-doc-2",
-		AgentID: "agent-2",
-		Passed:  true,
-		Files:   map[string]string{"docs/tower.md": "# Tower Parable\n"},
-	}
+	c1 := flows.Candidate{ID: "cand-doc-1", AgentID: "agent-1", Passed: true, Files: map[string]string{"docs/deer.md": "# Deer Parable\n"}}
+	c2 := flows.Candidate{ID: "cand-doc-2", AgentID: "agent-2", Passed: true, Files: map[string]string{"docs/tower.md": "# Tower Parable\n"}}
 
 	tracker := candidate.NewCandidateTracker(svc, chatAddr)
 	tracker.RegisterCandidate(c1)
@@ -250,18 +219,72 @@ func TestResolutionStep_AssembleNewBranchForCollaborativeModeWithoutPrematureAcc
 		t.Fatalf("expected 1 combined -collab- candidate, got %+v", out.Candidates)
 	}
 
-	// Main branch must NOT have the files merged yet (awaiting ActionManualReview)
 	wbDir := svc.WorkbenchDirectory("concept")
 	if _, statErr := os.Stat(filepath.Join(wbDir, "docs", "deer.md")); statErr == nil {
 		t.Errorf("expected main branch to stay untouched until user approves assembled candidate")
 	}
 
-	// Combined candidate diff must include both disjoint files
 	combinedDiff, err := svc.ReadCandidate(ctx, chatAddr, out.Candidates[0].ID)
 	if err != nil {
 		t.Fatalf("ReadCandidate(%s) failed: %v", out.Candidates[0].ID, err)
 	}
 	if !strings.Contains(combinedDiff, "docs/deer.md") || !strings.Contains(combinedDiff, "docs/tower.md") {
 		t.Errorf("expected combined candidate diff to contain both files, got:\n%s", combinedDiff)
+	}
+}
+
+type failingSnapshotVersioner struct {
+	ctMockVersioner
+}
+
+func (f *failingSnapshotVersioner) Snapshot(context.Context, string, string) (string, error) {
+	return "", errors.New("git index locked")
+}
+
+func TestResolutionStep_LogsPreMergeCheckpointFailureWithoutAbortingWave(t *testing.T) {
+	ctx := context.Background()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	ver := &failingSnapshotVersioner{}
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return ver
+	}, graphDB)
+	svc := svcMgr.GetService("golang")
+
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-res-warn",
+		ProjectID: "golang",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	_ = svc.InitializeChat(ctx, chatAddr)
+
+	tracker := candidate.NewCandidateTracker(svc, chatAddr)
+	tracker.RegisterCandidate(flows.Candidate{ID: "cand-1", Passed: true})
+
+	step := steps.NewResolutionStepWithLogger(logger, tracker, svc)
+	out, err := step.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: chatAddr,
+		BaseBranch:    "main",
+		State: flows.FlowState{
+			WaveIndex: 1,
+			EpicPlan:  &flows.EpicGraphPlan{Goal: "Test"},
+		},
+	}, flows.FlowDirective{
+		StepID: "res",
+		Action: flows.ActionResolve,
+		Resolution: &flows.ResolutionSpec{
+			CandidateIDs: []string{"cand-1"},
+			Accept:       true,
+			Reason:       "Merge wave",
+		},
+	})
+	if err != nil || !out.Resolved {
+		t.Fatalf("expected ResolutionStep to succeed while logging checkpoint warning, out=%+v err=%v", out, err)
+	}
+	if !strings.Contains(logBuf.String(), "pre-merge checkpoint on epic staging branch skipped or failed") {
+		t.Errorf("expected checkpoint warning log, got:\n%s", logBuf.String())
 	}
 }

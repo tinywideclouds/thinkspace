@@ -2,7 +2,6 @@ package steps_test
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +9,7 @@ import (
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -32,17 +29,11 @@ func (s *scoutSessionWithSysAddr) GetSystemAddress() *thinkgraph.ChatAddress {
 	return s.sysAddr
 }
 
-func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGraph(t *testing.T) {
+func TestWorkspaceScout_MissingPathFastReturnIgnoredAndBinaryFilesAndCanonicalSystemSubGraph(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("NewBadgerGraph failed: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
 		return &teTestChatEngine{}
@@ -52,18 +43,12 @@ func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGr
 	parentAddr := &thinkgraph.ChatAddress{
 		ProjectID: "epic-nodes",
 		ChatID:    "chat-scout-1",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    thinkgraph.MainSubGraphName,
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
-		},
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
 	}
 	sysAddr := &thinkgraph.ChatAddress{
 		ProjectID: "epic-nodes",
 		ChatID:    "chat-scout-1",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    thinkgraph.SystemSubGraphName,
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixSystem),
-		},
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.SystemSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixSystem)},
 	}
 	if err := svc.InitializeChat(ctx, parentAddr); err != nil {
 		t.Fatalf("InitializeChat failed: %v", err)
@@ -71,18 +56,19 @@ func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGr
 	_ = svc.AppendUserPrompt(ctx, parentAddr, "Inspect workspace")
 
 	wbDir := svc.WorkbenchDirectory("epic-nodes")
-	seedFiles := map[string]string{
-		"docs/hittites/song-of-release/deer.md": "# The Greedy Deer\n",
-		".env":                                  "SECRET_ENV=never-read",
-		".git/config":                           "SECRET_GIT=never-read",
-		"chats/chat-scout-1/meta.json":          `{"secret":"never-read"}`,
+	seedFiles := map[string][]byte{
+		"docs/hittites/song-of-release/deer.md": []byte("# The Greedy Deer\n"),
+		"assets/logo.png":                       {0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a},
+		".env":                                  []byte("SECRET_ENV=never-read"),
+		".git/config":                           []byte("SECRET_GIT=never-read"),
+		"chats/chat-scout-1/meta.json":          []byte(`{"secret":"never-read"}`),
 	}
 	for rel, content := range seedFiles {
 		full := filepath.Join(wbDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
 			t.Fatalf("MkdirAll failed: %v", err)
 		}
-		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+		if err := os.WriteFile(full, content, 0644); err != nil {
 			t.Fatalf("WriteFile(%s) failed: %v", rel, err)
 		}
 	}
@@ -133,7 +119,7 @@ func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGr
 		t.Fatalf("CognitionStep(missing scout path) failed: %v", err)
 	}
 	if len(zeroScoutClient.capturedBundles) != 2 {
-		t.Fatalf("expected exactly 2 LLM calls (manager -> manager, 0 scout LLM calls on missing path), got %d", len(zeroScoutClient.capturedBundles))
+		t.Fatalf("expected exactly 2 LLM calls (0 scout LLM calls on missing path), got %d", len(zeroScoutClient.capturedBundles))
 	}
 	inTurn := zeroScoutClient.capturedBundles[1].Trajectory.InTurnEvents
 	if len(inTurn) < 2 || !strings.Contains(inTurn[len(inTurn)-1].Content, "docs/hittites/song-of-release") {
@@ -143,7 +129,7 @@ func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGr
 		t.Errorf("unexpected manager output: %q", out1.Text)
 	}
 
-	// 2. Root "." inspection filters out .env, .git/, and chats/ AND writes audit node to logs/system (zero scout-* dirs)
+	// 2. Root "." inspection filters out binary .png, .env, .git/, and chats/ AND writes audit node to logs/system
 	dotClient := &toolInspectingModelClient{
 		responses: []llm.StreamChunk{
 			{
@@ -183,7 +169,7 @@ func TestWorkspaceScout_MissingPathFastReturnIgnoredFilesAndCanonicalSystemSubGr
 	}
 	scoutWorkbench := dotClient.capturedBundles[1].Workbench
 	if len(scoutWorkbench) != 1 || scoutWorkbench[0].Path != "docs/hittites/song-of-release/deer.md" {
-		t.Errorf("expected only visible deer.md materialized (filtering .env, .git, chats/), got %+v", scoutWorkbench)
+		t.Errorf("expected only visible text deer.md materialized (excluding binary logo.png, .env, .git, chats/), got %+v", scoutWorkbench)
 	}
 
 	logsRoot := filepath.Join(workspaceRoot, "epic-nodes", "chats", "chat-scout-1", "ledger", "logs")

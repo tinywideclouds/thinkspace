@@ -1,12 +1,54 @@
 package flows_test
 
 import (
+	"strings"
 	"testing"
 
 	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
+
+func TestEpicGraphPlan_ValidationCyclesAndUnsafeTargetFiles(t *testing.T) {
+	t.Run("Rejects Dependency Cycles", func(t *testing.T) {
+		cyclicJSON := `{
+			"goal": "Cyclic test",
+			"packages": [
+				{"id": "wp-1", "title": "A", "instruction": "Do A", "depends_on": ["wp-2"]},
+				{"id": "wp-2", "title": "B", "instruction": "Do B", "depends_on": ["wp-1"]}
+			]
+		}`
+		if _, err := flows.ParseEpicPlanJSON(cyclicJSON); err == nil || !strings.Contains(err.Error(), "cycle") {
+			t.Fatalf("expected cycle detection error, got: %v", err)
+		}
+	})
+
+	t.Run("Rejects Unknown Dependency Reference", func(t *testing.T) {
+		badDepJSON := `{
+			"goal": "Missing dep",
+			"packages": [
+				{"id": "wp-1", "title": "A", "instruction": "Do A", "depends_on": ["wp-missing"]}
+			]
+		}`
+		if _, err := flows.ParseEpicPlanJSON(badDepJSON); err == nil || !strings.Contains(err.Error(), "unknown package") {
+			t.Fatalf("expected unknown package error, got: %v", err)
+		}
+	})
+
+	t.Run("Rejects Path Traversal And Git Metadata In TargetFiles", func(t *testing.T) {
+		for _, badPath := range []string{"../../etc/passwd", ".git/hooks/pre-commit", "/abs/path.go"} {
+			rawJSON := `{
+				"goal": "Unsafe target path",
+				"packages": [
+					{"id": "wp-1", "title": "Bad", "instruction": "Do x", "target_files": ["` + badPath + `"]}
+				]
+			}`
+			if _, err := flows.ParseEpicPlanJSON(rawJSON); err == nil {
+				t.Errorf("expected ParseEpicPlanJSON to reject unsafe target_file %q", badPath)
+			}
+		}
+	})
+}
 
 func TestEpicGraphPlan_FanInModePrecedenceNormalizationCloneAndMergeReplan(t *testing.T) {
 	rawJSON := `{
@@ -49,7 +91,6 @@ func TestEpicGraphPlan_FanInModePrecedenceNormalizationCloneAndMergeReplan(t *te
 		t.Fatalf("ParseEpicPlanJSON failed: %v", err)
 	}
 
-	// 1. ValidateAndNormalize cleans casing and strips invalid/negative phase entries
 	if plan.DefaultFanInMode != flows.FanInBriefReceipt {
 		t.Errorf("expected DefaultFanInMode=%q, got %q", flows.FanInBriefReceipt, plan.DefaultFanInMode)
 	}
@@ -63,7 +104,6 @@ func TestEpicGraphPlan_FanInModePrecedenceNormalizationCloneAndMergeReplan(t *te
 		t.Errorf("expected invalid wp-3 FanInMode to normalize to empty, got %q", plan.Packages[2].FanInMode)
 	}
 
-	// 2. EffectiveFanInMode precedence: package override -> phase override -> plan default -> timeline_review
 	if got := plan.EffectiveFanInMode(0, []string{"wp-1"}); got != flows.FanInTimelineReview {
 		t.Errorf("wave 0 (wp-1): expected phase override %q, got %q", flows.FanInTimelineReview, got)
 	}
@@ -78,14 +118,12 @@ func TestEpicGraphPlan_FanInModePrecedenceNormalizationCloneAndMergeReplan(t *te
 		t.Errorf("nil plan: expected fallback %q, got %q", flows.FanInTimelineReview, got)
 	}
 
-	// 3. Clone isolates PhaseFanInModes map mutations
 	cloned := plan.Clone()
 	cloned.PhaseFanInModes[2] = flows.FanInGraphOnly
 	if _, leaked := plan.PhaseFanInModes[2]; leaked {
 		t.Errorf("mutating cloned PhaseFanInModes leaked back into original plan")
 	}
 
-	// 4. MergeReplan preserves completed packages & PhaseFanInModes while clearing SubFlowID on revised tail
 	plan.Packages[0].Status = flows.WorkPackageCompleted
 	plan.Packages[0].CandidateID = "cand-wp-1"
 	plan.Packages[0].LeafNodeID = uuid.NewV7()

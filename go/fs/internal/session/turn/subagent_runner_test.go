@@ -1,23 +1,20 @@
 package turn_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
@@ -26,6 +23,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
@@ -35,11 +33,11 @@ type srMockModelClient struct {
 }
 
 func (c *srMockModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
+	_ context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		for _, resp := range c.responses {
@@ -50,113 +48,58 @@ func (c *srMockModelClient) GenerateContentStream(
 	}
 }
 
-type srMockSandbox struct {
-	candidateID string
-	delivered   bool
+type modelCapturingClient struct {
+	capturedSpecs   []thinkstate.ModelSpec
+	capturedModels  []string
+	capturedBundles []cognition.ThinkBundle
+	responses       []llm.StreamChunk
+	idx             int
 }
 
-func (m *srMockSandbox) ResolvePath(path string) string                                { return path }
-func (m *srMockSandbox) WriteFile(ctx context.Context, path string, data []byte) error { return nil }
-func (m *srMockSandbox) RemoveFile(ctx context.Context, path string) error             { return nil }
-func (m *srMockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	return []byte("mock file content"), nil
-}
-func (m *srMockSandbox) ExecuteCommand(ctx context.Context, cmd string, args ...string) (string, error) {
-	return "", nil
-}
-func (m *srMockSandbox) ApplyDraft(ctx context.Context, message string) error { return nil }
-func (m *srMockSandbox) DeliverForReview(ctx context.Context) error           { m.delivered = true; return nil }
-func (m *srMockSandbox) TearDown(ctx context.Context) error                   { return nil }
-
-type srMockChatEngine struct {
-	mu         sync.Mutex
-	sandbox    *srMockSandbox
-	diffOutput string
-}
-
-func (m *srMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
-func (m *srMockChatEngine) Snapshot(ctx context.Context, chatID, msg string) (string, error) {
-	return "", nil
-}
-func (m *srMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
-	return nil
-}
-func (m *srMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.diffOutput != "" {
-		return m.diffOutput, nil
+func (c *modelCapturingClient) GenerateContentStream(
+	_ context.Context,
+	model thinkstate.ModelSpec,
+	bundle cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	c.capturedSpecs = append(c.capturedSpecs, model)
+	c.capturedModels = append(c.capturedModels, model.Name)
+	c.capturedBundles = append(c.capturedBundles, bundle)
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if c.idx < len(c.responses) {
+			resp := c.responses[c.idx]
+			c.idx++
+			yield(resp, nil)
+		}
 	}
-	return strings.Join([]string{
-		"diff --git a/src/feature.go b/src/feature.go",
-		"new file mode 100644",
-		"--- /dev/null",
-		"+++ b/src/feature.go",
-		"@@ -0,0 +1,2 @@",
-		"+package feature",
-		"+func SecretBodyLine() {}",
-	}, "\n"), nil
-}
-func (m *srMockChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (m *srMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (m *srMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sandbox = &srMockSandbox{candidateID: candidateID}
-	return m.sandbox, nil
 }
 
-type srMockPatcher struct{}
-
-func (p *srMockPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
-	return nil
-}
-func (p *srMockPatcher) SystemInstructions() string { return "" }
-
-type srMockThinkSpace struct {
-	errsToReturn []error
-	verifyCalls  int
+type realPatchingSpace struct {
+	cfg     thinkstate.Config
+	patcher workbench.Patcher
 }
 
-func (m *srMockThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+func (s *realPatchingSpace) Config() thinkstate.Config     { return s.cfg }
+func (s *realPatchingSpace) Verifier() thinkstate.Verifier { return nil }
+func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook   { return s }
+func (s *realPatchingSpace) Patcher() workbench.Patcher    { return s.patcher }
+func (s *realPatchingSpace) Initialize(context.Context, workbench.WorkspaceFS) error {
 	return nil
 }
-func (m *srMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
-func (m *srMockThinkSpace) Patcher() workbench.Patcher    { return &srMockPatcher{} }
-func (m *srMockThinkSpace) Verifier() thinkstate.Verifier { return m }
-func (m *srMockThinkSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
-	if m.verifyCalls < len(m.errsToReturn) {
-		err := m.errsToReturn[m.verifyCalls]
-		m.verifyCalls++
-		return err
-	}
-	m.verifyCalls++
-	return nil
-}
-func (m *srMockThinkSpace) Mapbook() thinkstate.Mapbook { return m }
-func (m *srMockThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+func (s *realPatchingSpace) GenerateLayers(context.Context, workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (m *srMockThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
+func (s *realPatchingSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
 	return nil
 }
 
 func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	emitter := &teTestEmitter{}
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
@@ -271,16 +214,10 @@ func TestSubAgentRunner_RetryAndVerificationSuccess(t *testing.T) {
 
 func TestSubAgentRunner_VerificationFailureStillDeliversAndRecordsFilePointers(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
@@ -367,64 +304,12 @@ func TestSubAgentRunner_VerificationFailureStillDeliversAndRecordsFilePointers(t
 	}
 }
 
-type modelCapturingClient struct {
-	capturedSpecs   []thinkstate.ModelSpec
-	capturedModels  []string
-	capturedBundles []cognition.ThinkBundle
-	responses       []llm.StreamChunk
-	idx             int
-}
-
-func (c *modelCapturingClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedSpecs = append(c.capturedSpecs, model)
-	c.capturedModels = append(c.capturedModels, model.Name)
-	c.capturedBundles = append(c.capturedBundles, bundle)
-	return func(yield func(llm.StreamChunk, error) bool) {
-		if c.idx < len(c.responses) {
-			resp := c.responses[c.idx]
-			c.idx++
-			yield(resp, nil)
-		}
-	}
-}
-
-type realPatchingSpace struct {
-	cfg     thinkstate.Config
-	patcher workbench.Patcher
-}
-
-func (s *realPatchingSpace) Config() thinkstate.Config     { return s.cfg }
-func (s *realPatchingSpace) Verifier() thinkstate.Verifier { return nil }
-func (s *realPatchingSpace) Mapbook() thinkstate.Mapbook   { return s }
-func (s *realPatchingSpace) Patcher() workbench.Patcher    { return s.patcher }
-func (s *realPatchingSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-func (s *realPatchingSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
-	return map[thinkstate.MapbookLayer]string{}, nil
-}
-func (s *realPatchingSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-
 func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
@@ -504,68 +389,12 @@ func TestSubAgentRunner_UsesWorkerModelAndHealsBackslashSpace(t *testing.T) {
 	}
 }
 
-type recordingCandidateSandbox struct {
-	rootDir   string
-	files     map[string][]byte
-	delivered bool
-}
-
-func newRecordingCandidateSandbox(rootDir string) *recordingCandidateSandbox {
-	return &recordingCandidateSandbox{
-		rootDir: rootDir,
-		files:   make(map[string][]byte),
-	}
-}
-
-func (s *recordingCandidateSandbox) ResolvePath(path string) string {
-	if path == "." {
-		return s.rootDir
-	}
-	return filepath.Join(s.rootDir, filepath.FromSlash(path))
-}
-func (s *recordingCandidateSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
-	s.files[path] = data
-	full := s.ResolvePath(path)
-	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(full, data, 0644)
-}
-func (s *recordingCandidateSandbox) RemoveFile(ctx context.Context, path string) error {
-	delete(s.files, path)
-	if err := os.Remove(s.ResolvePath(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-func (s *recordingCandidateSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	if data, ok := s.files[path]; ok {
-		return data, nil
-	}
-	return os.ReadFile(s.ResolvePath(path))
-}
-func (s *recordingCandidateSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
-	return "", nil
-}
-func (s *recordingCandidateSandbox) ApplyDraft(ctx context.Context, message string) error { return nil }
-func (s *recordingCandidateSandbox) DeliverForReview(ctx context.Context) error {
-	s.delivered = true
-	return nil
-}
-func (s *recordingCandidateSandbox) TearDown(ctx context.Context) error { return nil }
-
 func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	engine := &srMockChatEngine{}
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)
 	service := svcManager.GetService("golang")
@@ -661,14 +490,206 @@ func TestSubAgentRunner_ResolvesModelSpecificPatcher(t *testing.T) {
 	}
 }
 
+type tearDownTrackingSandbox struct {
+	*recordingCandidateSandbox
+	tornDown bool
+}
+
+func (s *tearDownTrackingSandbox) TearDown(context.Context) error {
+	s.tornDown = true
+	return nil
+}
+
+type twoAttemptVerifySpace struct {
+	cfg     thinkstate.Config
+	patcher workbench.Patcher
+	calls   int
+}
+
+func (s *twoAttemptVerifySpace) Config() thinkstate.Config     { return s.cfg }
+func (s *twoAttemptVerifySpace) Mapbook() thinkstate.Mapbook   { return nil }
+func (s *twoAttemptVerifySpace) Patcher() workbench.Patcher    { return s.patcher }
+func (s *twoAttemptVerifySpace) Verifier() thinkstate.Verifier { return s }
+func (s *twoAttemptVerifySpace) Verify(context.Context, workbench.CommandRunner) error {
+	s.calls++
+	if s.calls == 1 {
+		return errors.New("attempt 1 test failed")
+	}
+	return nil
+}
+func (s *twoAttemptVerifySpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (s *twoAttemptVerifySpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
+	return nil
+}
+
+func TestSubAgentRunner_KeepPrebuiltSandboxAndRetryRefreshesWorkbench(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &srMockChatEngine{}
+	}, graphDB)
+	service := svcManager.GetService("golang")
+
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-audit-turn",
+		ProjectID: "golang",
+		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	_ = service.InitializeChat(ctx, chatAddr)
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-audit-turn",
+		ProjectID: "golang",
+		SubGraph:  thinkgraph.SubGraph{Name: "flow-" + flowID.String(), GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID}},
+	}
+
+	prebuilt := &tearDownTrackingSandbox{
+		recordingCandidateSandbox: newRecordingCandidateSandbox(t.TempDir()),
+	}
+	_ = prebuilt.WriteFile(ctx, "docs/spec.md", []byte("Line v0\n"))
+
+	client := &modelCapturingClient{
+		responses: []llm.StreamChunk{
+			{Text: "### docs/spec.md\n<<<< SEARCH\nLine v0\n====\nLine v1\n>>>> REPLACE"},
+			{Text: "### docs/spec.md\n<<<< SEARCH\nLine v1\n====\nLine v2\n>>>> REPLACE"},
+		},
+	}
+
+	cfg := thinkstate.Config{Name: "concept"}
+	cfg.ApplyDefaults()
+	space := &twoAttemptVerifySpace{
+		cfg:     cfg,
+		patcher: generic.NewSearchReplacePatcher(""),
+	}
+
+	turnExec := turn.NewTurnExecutor(logger, client, service)
+	runner := turn.NewSubAgentRunner(logger, service, turnExec, nil, nil)
+
+	res := runner.Run(ctx, turn.SubAgentRunRequest{
+		ChatSession:          chatAddr,
+		FlowAddress:          flowAddr,
+		Space:                space,
+		PrebuiltSandbox:      prebuilt,
+		KeepPrebuiltSandbox:  true,
+		DeferResolutionEvent: true,
+		FlowContext:          flows.FlowContext{FlowID: "flow-" + flowID.String(), SpaceID: "golang"},
+		Task: flows.SubAgentTask{
+			AgentID:     "agent-1",
+			Instruction: "Update spec",
+			TargetFiles: []string{"docs/spec.md"},
+			RetryPrompt: "Fix: {{.ErrorTrace}}",
+		},
+		AgentIndex:   1,
+		ParentNodeID: uuid.NewV7(),
+	})
+
+	if res.Err != nil || !res.Passed {
+		t.Fatalf("expected retry against refreshed sandbox Workbench to pass, err=%v passed=%v trace=%q", res.Err, res.Passed, res.Trace)
+	}
+	if prebuilt.tornDown {
+		t.Errorf("expected SubAgentRunner NOT to tear down PrebuiltSandbox when KeepPrebuiltSandbox=true")
+	}
+	if got := string(prebuilt.files["docs/spec.md"]); !strings.Contains(got, "Line v2") {
+		t.Errorf("expected docs/spec.md updated to Line v2 on Attempt 2, got %q", got)
+	}
+}
+
+type cancelSpySandbox struct {
+	srMockSandbox
+	tornDown     bool
+	tearDownCtxE error
+	teardownFail error
+}
+
+func (s *cancelSpySandbox) TearDown(ctx context.Context) error {
+	s.tornDown = true
+	s.tearDownCtxE = ctx.Err()
+	return s.teardownFail
+}
+
+func TestSubAgentRunner_PropagatesContextCancellationWithoutDeliveringAndLogsTeardownErrors(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &srMockChatEngine{}
+	}, graphDB)
+	svc := svcMgr.GetService("golang")
+
+	chatAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-cancel-sub",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(context.Background(), chatAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-cancel-sub",
+		ProjectID: "golang",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "flow-" + flowID.String(),
+			GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID},
+		},
+	}
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	cancelClient := &teScriptedStreamClient{
+		fn: func(streamCtx context.Context, yield func(llm.StreamChunk, error) bool) {
+			cancelRun()
+			<-streamCtx.Done()
+			yield(llm.StreamChunk{}, streamCtx.Err())
+		},
+	}
+
+	sb := &cancelSpySandbox{teardownFail: errors.New("worktree busy")}
+	turnExecutor := turn.NewTurnExecutor(logger, cancelClient, svc)
+	runner := turn.NewSubAgentRunner(logger, svc, turnExecutor, nil, nil)
+
+	res := runner.Run(runCtx, turn.SubAgentRunRequest{
+		ChatSession:     chatAddr,
+		FlowAddress:     flowAddr,
+		Space:           &srMockThinkSpace{},
+		PrebuiltSandbox: sb,
+		FlowContext:     flows.FlowContext{FlowID: flowAddr.SubGraph.Name, SpaceID: "golang"},
+		Task:            flows.SubAgentTask{AgentID: "agent-1", Instruction: "Cancelled task"},
+		AgentIndex:      1,
+		ParentNodeID:    uuid.NewV7(),
+	})
+
+	if !errors.Is(res.Err, context.Canceled) {
+		t.Fatalf("expected SubAgentResult.Err to wrap context.Canceled, got: %v", res.Err)
+	}
+	if sb.delivered {
+		t.Errorf("cancelled sub-agent must NOT deliver partial/empty sandbox for review")
+	}
+	if !sb.tornDown || sb.tearDownCtxE != nil {
+		t.Errorf("expected TearDown called with live detached cleanup context, tornDown=%v ctxErr=%v", sb.tornDown, sb.tearDownCtxE)
+	}
+	if !strings.Contains(logBuf.String(), "failed to teardown sandbox") {
+		t.Errorf("expected TearDown error to be logged, got:\n%s", logBuf.String())
+	}
+}
+
 type concurrentSafeModelClient struct{}
 
 func (c *concurrentSafeModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
+	_ context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		yield(llm.StreamChunk{Text: "concurrent output"}, nil)
@@ -677,25 +698,19 @@ func (c *concurrentSafeModelClient) GenerateContentStream(
 
 type concurrentSafeChatEngine struct{}
 
-func (m *concurrentSafeChatEngine) InitWorkbench(ctx context.Context, chatID string) error {
-	return nil
-}
-func (m *concurrentSafeChatEngine) Snapshot(ctx context.Context, chatID string, msg string) (string, error) {
+func (m *concurrentSafeChatEngine) InitWorkbench(context.Context, string) error { return nil }
+func (m *concurrentSafeChatEngine) Snapshot(context.Context, string, string) (string, error) {
 	return "", nil
 }
-func (m *concurrentSafeChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
+func (m *concurrentSafeChatEngine) PreviewCandidate(context.Context, string, string) error {
 	return nil
 }
-func (m *concurrentSafeChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
+func (m *concurrentSafeChatEngine) ReadCandidateDiff(context.Context, string, string) (string, error) {
 	return "+ concurrent diff", nil
 }
-func (m *concurrentSafeChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (m *concurrentSafeChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
+func (m *concurrentSafeChatEngine) Accept(context.Context, string, string, string) error { return nil }
+func (m *concurrentSafeChatEngine) Reject(context.Context, string, string, string) error { return nil }
+func (m *concurrentSafeChatEngine) SpawnCandidateSandbox(_ context.Context, _, candidateID string) (workbench.CandidateSandbox, error) {
 	return &srMockSandbox{candidateID: candidateID}, nil
 }
 
@@ -704,7 +719,7 @@ type threadSafeEmitter struct {
 	events []telemetry.Event
 }
 
-func (e *threadSafeEmitter) Emit(channel string, event telemetry.Event) {
+func (e *threadSafeEmitter) Emit(_ string, event telemetry.Event) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.events = append(e.events, event)
@@ -712,15 +727,9 @@ func (e *threadSafeEmitter) Emit(channel string, event telemetry.Event) {
 
 func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
 		return &concurrentSafeChatEngine{}
@@ -760,7 +769,6 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			agentEmitter := &threadSafeEmitter{}
 			results[idx] = runner.Run(ctx, turn.SubAgentRunRequest{
 				ChatSession: chatAddr,
 				FlowAddress: flowAddr,
@@ -776,7 +784,7 @@ func TestSubAgentRunner_ConcurrentRaceSafety(t *testing.T) {
 				},
 				AgentIndex:   idx + 1,
 				ParentNodeID: uuid.NewV7(),
-				Emitter:      agentEmitter,
+				Emitter:      &threadSafeEmitter{},
 			})
 		}(i)
 	}

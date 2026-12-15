@@ -5,20 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
@@ -34,65 +29,27 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type sbMockEngine struct {
-	mu          sync.Mutex
-	diffsByCand map[string]string
-}
-
-func (e *sbMockEngine) InitWorkbench(ctx context.Context, baseBranch string) error { return nil }
-func (e *sbMockEngine) Snapshot(ctx context.Context, baseBranch, msg string) (string, error) {
-	return "", nil
-}
-func (e *sbMockEngine) PreviewCandidate(ctx context.Context, baseBranch, candidateID string) error {
-	return nil
-}
-func (e *sbMockEngine) Accept(ctx context.Context, baseBranch, candidateID, reason string) error {
-	return nil
-}
-func (e *sbMockEngine) Reject(ctx context.Context, baseBranch, candidateID, reason string) error {
-	return nil
-}
-func (e *sbMockEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch, candidateID string) (workbench.CandidateSandbox, error) {
-	return &srMockSandbox{candidateID: candidateID}, nil
-}
-func (e *sbMockEngine) ReadCandidateDiff(ctx context.Context, baseBranch, candidateID string) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if diff, ok := e.diffsByCand[candidateID]; ok {
-		return diff, nil
-	}
-	return strings.Join([]string{
-		"diff --git a/src/handler.go b/src/handler.go",
-		"new file mode 100644",
-		"--- /dev/null",
-		"+++ b/src/handler.go",
-		"@@ -0,0 +1,2 @@",
-		"+package handler",
-		"+func NeverPersistThisRawDiffLine() {}",
-	}, "\n"), nil
-}
-
 type sbAlwaysPassOrFailSpace struct {
 	failAll bool
 }
 
-func (s *sbAlwaysPassOrFailSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
+func (s *sbAlwaysPassOrFailSpace) Initialize(context.Context, workbench.WorkspaceFS) error {
 	return nil
 }
 func (s *sbAlwaysPassOrFailSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
 func (s *sbAlwaysPassOrFailSpace) Patcher() workbench.Patcher    { return &srMockPatcher{} }
 func (s *sbAlwaysPassOrFailSpace) Verifier() thinkstate.Verifier { return s }
-func (s *sbAlwaysPassOrFailSpace) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+func (s *sbAlwaysPassOrFailSpace) Verify(context.Context, workbench.CommandRunner) error {
 	if s.failAll {
 		return errors.New("[VERIFY] go test ./...: FAILED\nsrc/handler.go:4: broken")
 	}
 	return nil
 }
 func (s *sbAlwaysPassOrFailSpace) Mapbook() thinkstate.Mapbook { return s }
-func (s *sbAlwaysPassOrFailSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+func (s *sbAlwaysPassOrFailSpace) GenerateLayers(context.Context, workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *sbAlwaysPassOrFailSpace) EnrichBundle(ctx context.Context, b *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
+func (s *sbAlwaysPassOrFailSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
 	return nil
 }
 
@@ -101,11 +58,11 @@ type sbStaticModelClient struct {
 }
 
 func (c *sbStaticModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	b cognition.ThinkBundle,
-	registry *tools.Registry,
-	cfg thinkstate.Config,
+	_ context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	return func(yield func(llm.StreamChunk, error) bool) {
 		yield(llm.StreamChunk{Text: c.text}, nil)
@@ -114,15 +71,9 @@ func (c *sbStaticModelClient) GenerateContentStream(
 
 func TestSandboxStep_SpawnsParallelWorkersJoinsDiamondAndStripsPersistedDiffs(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	engine := &sbMockEngine{}
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return engine }, graphDB)

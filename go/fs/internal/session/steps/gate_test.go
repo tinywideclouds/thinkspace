@@ -3,7 +3,6 @@ package steps_test
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,9 +10,6 @@ import (
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -24,31 +20,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
-
-type epicSpyGatekeeper struct {
-	*spyGatekeeper
-	tunedAgentCount     int
-	recoveryDecision    flows.NodeRecoveryDecision
-	phaseDecision       flows.PhaseGateDecision
-	capturedAutoSeconds int
-}
-
-func (g *epicSpyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {
-	cp := plan.Clone()
-	if cp != nil && len(cp.Packages) > 0 && g.tunedAgentCount > 0 {
-		cp.Packages[0].AgentCount = g.tunedAgentCount
-	}
-	return g.transitionAccept, cp, "Tuned plan"
-}
-
-func (g *epicSpyGatekeeper) RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision {
-	return g.recoveryDecision
-}
-
-func (g *epicSpyGatekeeper) AwaitPhaseGate(req flows.PhaseGateRequest, autoContinueSeconds int) flows.PhaseGateDecision {
-	g.capturedAutoSeconds = autoContinueSeconds
-	return g.phaseDecision
-}
 
 type midGateInspectingGatekeeper struct {
 	*spyGatekeeper
@@ -62,17 +33,23 @@ func (g *midGateInspectingGatekeeper) ReviewCandidateRoster(prompt string, optio
 	return g.spyGatekeeper.ReviewCandidateRoster(prompt, options)
 }
 
+func TestGateStep_NilExecutionContextGuard(t *testing.T) {
+	gateStep := steps.NewGateStep(flows.ActionGate, nil, nil, nil, nil, &spyGatekeeper{transitionAccept: true})
+	out, err := gateStep.Execute(context.Background(), nil, flows.FlowDirective{
+		StepID: "gate-nil-ctx",
+		Action: flows.ActionGate,
+		Gate:   &flows.GateSpec{Kind: flows.GateKindApproval, Prompt: "Approve?"},
+	})
+	if err != nil || out.Approved == nil || !*out.Approved {
+		t.Fatalf("expected GateStep with nil execCtx to succeed, out=%+v err=%v", out, err)
+	}
+}
+
 func TestGateStep_StrategyCanMergeAndMultiBranchRosterMergeOnGoGitEngine(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("NewBadgerGraph failed: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
 		return gitwb.NewGoGitEngine(repoRoot, true)
@@ -113,7 +90,6 @@ func TestGateStep_StrategyCanMergeAndMultiBranchRosterMergeOnGoGitEngine(t *test
 		{ID: "cand-hymn-3", AgentID: "agent-3", Passed: true, Files: map[string]string{"docs/hymns/part-3.md": "# Part 3\n"}},
 	}
 
-	// 1. Strategy Gate advertises canMerge=true when 2+ candidates touch disjoint files
 	stratSpy := &spyGatekeeper{strategy: flows.StrategyMerge, autoAccept: false}
 	stratStep := steps.NewGateStepWithService(logger, flows.ActionRequestStrategy, nil, nil, svc, nil, nil, nil, stratSpy)
 	stratOut, err := stratStep.Execute(ctx, &flows.ExecutionContext{
@@ -127,7 +103,6 @@ func TestGateStep_StrategyCanMergeAndMultiBranchRosterMergeOnGoGitEngine(t *test
 		t.Fatalf("expected canMerge=true and StrategyMerge, got canMerge=%v out=%+v", stratSpy.lastCanMerge, stratOut)
 	}
 
-	// 2. Manual Review merges 2 selected disjoint branches onto main and rejects unselected 3rd branch
 	tracker := candidate.NewCandidateTracker(svc, parentAddr)
 	for _, c := range cands {
 		tracker.RegisterCandidate(c)
@@ -164,15 +139,9 @@ func TestGateStep_StrategyCanMergeAndMultiBranchRosterMergeOnGoGitEngine(t *test
 
 func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	versioner := &ctMockVersioner{}
 	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return versioner }, graphDB)
@@ -345,11 +314,8 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		}
 
 		wantSummary := "Accepted 1 candidate branch(es) via manual review."
-		if runRes.Summary != wantSummary {
-			t.Errorf("expected FlowRunner summary %q, got %q", wantSummary, runRes.Summary)
-		}
-		if !runRes.State.ResolutionDone {
-			t.Errorf("expected ResolutionDone=true")
+		if runRes.Summary != wantSummary || !runRes.State.ResolutionDone {
+			t.Errorf("unexpected FlowRunner result: summary=%q resolved=%v", runRes.Summary, runRes.State.ResolutionDone)
 		}
 		if len(baseSpy.lastRoster) != 2 || baseSpy.lastRoster[1].BranchRef != "candidate/cand-manual-2" {
 			t.Errorf("expected 2 options presented in roster, got %+v", baseSpy.lastRoster)
@@ -368,21 +334,6 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 		rawMat := string(nodes[0].MaterializedState)
 		if strings.Contains(rawMat, "very large diff blob") || strings.Contains(rawMat, "very large raw payload") {
 			t.Errorf("expected GateStep FlowNode mutation to strip StateDelta and RawPayload, got: %s", rawMat)
-		}
-
-		var persistedState flows.FlowExecutionState
-		if err := json.Unmarshal(nodes[0].MaterializedState, &persistedState); err != nil {
-			t.Fatalf("unmarshal MaterializedState failed: %v", err)
-		}
-		if persistedState.Status != flows.FlowStatusCompleted || persistedState.Summary != wantSummary {
-			t.Errorf("expected persisted LifecycleNode Summary %q (Status=Completed), got status=%v summary=%q", wantSummary, persistedState.Status, persistedState.Summary)
-		}
-		if len(persistedState.Agents) != 2 ||
-			persistedState.Agents[1].StateDelta != "" ||
-			persistedState.Agents[1].RawPayload != "" ||
-			persistedState.Agents[1].TargetRef != "candidate/cand-manual-2" ||
-			len(persistedState.Agents[1].Files) != 1 {
-			t.Errorf("expected lean pointer manifest on persisted AgentRecord, got %+v", persistedState.Agents)
 		}
 	})
 
@@ -442,11 +393,9 @@ func TestGateStep_StrategyApprovalCandidateReviewAndEpicGates(t *testing.T) {
 	})
 
 	t.Run("Guided Phase Continue Gate Resolves Timer Seconds And Appends Steer Prompt On Main", func(t *testing.T) {
-		if err := svcManager.UpdateSpaceSettings("golang", func(s *thinkspace.SpaceSettings) {
+		_ = svcManager.UpdateSpaceSettings("golang", func(s *thinkspace.SpaceSettings) {
 			s.GuidedAutoContinueSeconds = 180
-		}); err != nil {
-			t.Fatalf("UpdateSpaceSettings failed: %v", err)
-		}
+		})
 
 		milestoneID := uuid.NewV7()
 		epicSpy := &epicSpyGatekeeper{

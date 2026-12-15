@@ -14,6 +14,20 @@ import {
   validateIdentifierSegment,
 } from './path-guards';
 
+async function createDirectoryLink(targetDir: string, linkPath: string): Promise<void> {
+  try {
+    await fs.symlink(targetDir, linkPath, 'dir');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EPERM' && process.platform === 'win32') {
+      // Unprivileged Windows accounts allow directory junctions without Developer Mode
+      await fs.symlink(targetDir, linkPath, 'junction');
+      return;
+    }
+    throw err;
+  }
+}
+
 export class DiskFileWorkspace implements PluginFileWorkspace {
   constructor(public readonly rootDir: string) {}
 
@@ -268,16 +282,11 @@ async function ensureGitExcludeEntry(repoDir: string, pattern: string): Promise<
   }
 }
 
-function platformDirLinkType(): 'junction' | 'dir' {
-  return process.platform === 'win32' ? 'junction' : 'dir';
-}
-
 export async function linkFrozenNodeModulesIntoSandbox(
   spaceRootDir: string,
   sandboxRootDir: string,
 ): Promise<string[]> {
   const linked: string[] = [];
-  const linkType = platformDirLinkType();
 
   const linkAtRelativeRoot = async (relSubDir: string): Promise<void> => {
     const srcModules =
@@ -302,7 +311,7 @@ export async function linkFrozenNodeModulesIntoSandbox(
       return;
     }
 
-    await fs.symlink(srcModules, dstModules, linkType);
+    await createDirectoryLink(srcModules, dstModules);
     await ensureGitExcludeEntry(dstRepoDir, '/node_modules');
     linked.push(relSubDir === '.' ? 'node_modules' : `${relSubDir}/node_modules`);
   };
@@ -372,11 +381,10 @@ export class SharedVolumeResolver {
     if (matchedRepos.length > 0 && (matchedRepos.length > 1 || !rootGitStat)) {
       const compositeViewDir = path.join(spaceSandboxesDir, `.composite-${cleanSandbox}`);
       await fs.mkdir(compositeViewDir, { recursive: true });
-      const linkType = platformDirLinkType();
       for (const m of matchedRepos) {
         const linkPath = path.join(compositeViewDir, m.name);
         if (!(await fs.lstat(linkPath).catch(() => null))) {
-          await fs.symlink(m.sandboxPath, linkPath, linkType);
+          await createDirectoryLink(m.sandboxPath, linkPath);
         }
       }
       return compositeViewDir;
@@ -397,29 +405,49 @@ export class SharedVolumeResolver {
   }
 }
 
-function quoteWinCmdArg(arg: string): string {
-  if (!/[\s"&|<>^()]/.test(arg)) {
-    return arg;
-  }
-  return `"${arg.replace(/"/g, '""')}"`;
-}
-
-function resolveWindowsCmdInvocation(
+/**
+ * Resolves common JS CLI tools (`tsc`, `vitest`, `nx`) directly to their cross-platform
+ * Node JS entrypoints inside local `node_modules` when available, so execution invokes
+ * `process.execPath` (`node`) directly without OS-specific `.cmd`/shell shims on Windows, macOS, or Linux.
+ */
+async function resolveCrossPlatformInvocation(
+  cwd: string,
   command: string,
   args: readonly string[],
-): { bin: string; argv: string[]; windowsVerbatimArguments: boolean } {
-  const isBareName = !command.includes('/') && !command.includes('\\') && !command.endsWith('.exe');
-  const isBatchFile = /\.(cmd|bat)$/i.test(command);
-  if (process.platform === 'win32' && (isBareName || isBatchFile)) {
-    const comspec = process.env['ComSpec'] || 'cmd.exe';
-    const cmdLine = [quoteWinCmdArg(command), ...args.map(quoteWinCmdArg)].join(' ');
-    return {
-      bin: comspec,
-      argv: ['/d', '/s', '/c', `"${cmdLine}"`],
-      windowsVerbatimArguments: true,
-    };
+): Promise<{ bin: string; argv: string[] }> {
+  const normalizedCmd = command.trim();
+
+  if (normalizedCmd === 'npx' && args.length > 0) {
+    return resolveCrossPlatformInvocation(cwd, args[0], args.slice(1));
   }
-  return { bin: command, argv: [...args], windowsVerbatimArguments: false };
+
+  const knownNodeEntrypoints: Record<string, string[]> = {
+    tsc: ['typescript/bin/tsc'],
+    vitest: ['vitest/vitest.mjs'],
+    nx: ['nx/bin/nx.js'],
+    prettier: ['prettier/bin/prettier.cjs', 'prettier/index.cjs'],
+  };
+
+  const candidates = knownNodeEntrypoints[normalizedCmd];
+  if (candidates) {
+    let dir = path.resolve(cwd);
+    while (true) {
+      for (const relEntry of candidates) {
+        const scriptPath = path.join(dir, 'node_modules', ...relEntry.split('/'));
+        const st = await fs.stat(scriptPath).catch(() => null);
+        if (st?.isFile()) {
+          return { bin: process.execPath, argv: [scriptPath, ...args] };
+        }
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        break;
+      }
+      dir = parent;
+    }
+  }
+
+  return { bin: normalizedCmd, argv: [...args] };
 }
 
 export async function executeScopedCommand(
@@ -433,7 +461,7 @@ export async function executeScopedCommand(
   } = {},
 ): Promise<CommandExecutionResult> {
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 20_000;
-  const { bin, argv, windowsVerbatimArguments } = resolveWindowsCmdInvocation(command, args);
+  const { bin, argv } = await resolveCrossPlatformInvocation(cwd, command, args);
 
   return new Promise<CommandExecutionResult>((resolve) => {
     execFile(
@@ -444,7 +472,6 @@ export async function executeScopedCommand(
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
         signal: opts.signal,
-        windowsVerbatimArguments,
         env: {
           ...process.env,
           CI: 'true',

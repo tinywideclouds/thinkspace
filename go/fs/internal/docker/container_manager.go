@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	DefaultWorkbenchImage = "thinkspace/workbench-server:latest"
-	DefaultGolangImage    = "thinkspace/golang-plugin:latest"
-	DefaultAngularImage   = "thinkspace/angular-plugin:latest"
+	DefaultWorkbenchImage  = "thinkspace/workbench-server:latest"
+	DefaultGolangImage     = "thinkspace/golang-plugin:latest"
+	DefaultTypeScriptImage = "thinkspace/typescript-plugin:latest"
+	DefaultAngularImage    = "thinkspace/angular-plugin:latest"
 
 	DefaultWorkspaceVolume = "thinkspace-workspace"
 	DefaultGoModCacheVol   = "thinkspace-cache-gomod"
@@ -228,7 +229,7 @@ func defaultCacheMountsForThinkState(tsName string, cfg thinkstate.Config) map[s
 	switch {
 	case tsName == "golang" || strings.EqualFold(cfg.Driver, "golang"):
 		mounts[DefaultGoModCacheVol] = "/go/pkg/mod"
-	case tsName == "angular" || tsName == "typescript" || tsName == "node":
+	case tsName == "typescript" || tsName == "angular" || tsName == "react" || tsName == "node":
 		mounts[DefaultNpmCacheVol] = "/home/thinkspace/.npm"
 	}
 	for vol, target := range cfg.Plugin.CacheMounts {
@@ -316,7 +317,6 @@ func (m *ContainerManager) discoverOrRestartExisting(
 		return "", false
 	}
 
-	// 1. Container already running in Docker daemon -> adopt it directly.
 	if insp.State != nil && insp.State.Running {
 		hostPort, portErr := extractBoundHostPort(insp, spec.ContainerPort)
 		if portErr == nil {
@@ -337,7 +337,6 @@ func (m *ContainerManager) discoverOrRestartExisting(
 		}
 	}
 
-	// 2. Stopped container exists with matching image -> start it without rebuilding.
 	if insp.State != nil && !insp.State.Running {
 		if startErr := m.client.ContainerStart(ctx, insp.ID, container.StartOptions{}); startErr == nil {
 			if startedInsp, reErr := m.client.ContainerInspect(ctx, insp.ID); reErr == nil {
@@ -374,12 +373,10 @@ func (m *ContainerManager) ensureServiceContainer(
 		return "", fmt.Errorf("docker container manager is not initialized")
 	}
 
-	// Serialize spin-up per service name so concurrent parallel workers never race on ContainerRemove/ContainerCreate.
 	svcLk := m.serviceMutex(spec.Name)
 	svcLk.Lock()
 	defer svcLk.Unlock()
 
-	// Fast path: check in-memory cache first and verify container is still alive.
 	m.mu.Lock()
 	if existing, ok := m.running[spec.Name]; ok {
 		existingID := existing.id
@@ -398,12 +395,10 @@ func (m *ContainerManager) ensureServiceContainer(
 
 	reporter := NewProgressReporter(emitter, 250*time.Millisecond)
 
-	// Daemon discovery: check if Docker already has spec.Name running (or stopped & startable).
 	if ep, ok := m.discoverOrRestartExisting(ctx, spec, reporter); ok {
 		return ep, nil
 	}
 
-	// Slow path: ensure image exists (pull/build per policy), ensure volumes, and create container.
 	if err := m.images.EnsureImage(ctx, spec.Image, policy, reporter); err != nil {
 		return "", err
 	}
@@ -436,7 +431,6 @@ func (m *ContainerManager) ensureServiceContainer(
 		})
 	}
 
-	// Clean up any stale or mismatched container with the same name before creating a fresh one.
 	_ = m.client.ContainerRemove(ctx, spec.Name, container.RemoveOptions{Force: true})
 
 	pidsLimit := spec.PidsLimit

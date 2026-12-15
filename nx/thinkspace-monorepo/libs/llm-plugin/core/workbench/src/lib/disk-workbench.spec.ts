@@ -72,7 +72,7 @@ describe('disk-workbench', () => {
     expect(await backing.readTextFile('src/new-dir/mod.ts')).toBe('export const mod = 2;\n');
   });
 
-  it('zero-copy links frozen node_modules for single-repo and mounted multi-repo sandboxes', async () => {
+  it('zero-copy symlinks frozen node_modules for single-repo and mounted multi-repo sandboxes', async () => {
     const root = await makeTempDir();
     const spaceDir = path.join(root, 'polyglot-space');
     const sandboxDir = path.join(root, '.sandboxes', 'polyglot-space', 'cand-1');
@@ -94,7 +94,7 @@ describe('disk-workbench', () => {
     expect(exclude).toContain('/node_modules');
   });
 
-  it('resolves both direct single-repo sandboxes and multi-repo sandboxes via SharedVolumeResolver', async () => {
+  it('resolves both direct single-repo sandboxes and CompositeVersioner multi-repo sandboxes via SharedVolumeResolver', async () => {
     const volumeRoot = await makeTempDir();
     const resolver = new SharedVolumeResolver(volumeRoot);
 
@@ -119,7 +119,7 @@ describe('disk-workbench', () => {
     );
   });
 
-  it('executes scoped commands with NX_DAEMON=false and captures exit status', async () => {
+  it('executes scoped commands cross-platform without a shell, sets NX_DAEMON=false, and resolves node_modules JS CLIs', async () => {
     const dir = await makeTempDir();
     const okRes = await executeScopedCommand(dir, process.execPath, [
       '-e',
@@ -128,6 +128,16 @@ describe('disk-workbench', () => {
     expect(okRes.exitCode).toBe(0);
     expect(okRes.timedOut).toBe(false);
     expect(okRes.output).toBe('false');
+
+    // Also verify cross-platform `npx tsc` resolution via node_modules/typescript/bin/tsc
+    await fs.mkdir(path.join(dir, 'node_modules', 'typescript', 'bin'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc'),
+      'process.stdout.write("tsc-ok:" + process.argv.slice(2).join(","));',
+    );
+    const tscRes = await executeScopedCommand(dir, 'npx', ['tsc', '--noEmit']);
+    expect(tscRes.exitCode).toBe(0);
+    expect(tscRes.output).toBe('tsc-ok:--noEmit');
 
     const failRes = await executeScopedCommand(dir, process.execPath, [
       '-e',

@@ -86,6 +86,9 @@
       ],
       "@org/llm-plugin-core-transport": [
         "./libs/llm-plugin/core/transport/src/index.ts"
+      ],
+      "@org/llm-plugin-domain-typescript": [
+        "./libs/llm-plugin/domain/typescript/src/index.ts"
       ]
     }
   },

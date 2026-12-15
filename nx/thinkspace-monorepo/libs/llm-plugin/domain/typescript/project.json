@@ -1,0 +1,13 @@
+{
+  "name": "llm-plugin-domain-typescript",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/llm-plugin/domain/typescript/src",
+  "prefix": "lib",
+  "projectType": "library",
+  "tags": ["scope:llm-plugin", "type:domain"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

@@ -2,8 +2,6 @@ package steps_test
 
 import (
 	"context"
-	"iter"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,18 +10,13 @@ import (
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
-	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/steps"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -31,31 +24,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
-
-type stubSessionState struct {
-	thinkState       string
-	horizon          uuid.UUID
-	branch           string
-	allowGuidedEpic  bool
-	allowAgenticEpic bool
-	gk               gate.Gatekeeper
-	evicted          []string
-}
-
-func (s *stubSessionState) ActiveThinkState() string    { return s.thinkState }
-func (s *stubSessionState) DigestionHorizon() uuid.UUID { return s.horizon }
-func (s *stubSessionState) ActiveBranch() string        { return s.branch }
-func (s *stubSessionState) AllowGuidedEpic() bool       { return s.allowGuidedEpic }
-func (s *stubSessionState) AllowAgenticEpic() bool      { return s.allowAgenticEpic }
-func (s *stubSessionState) WrapPolicyGatekeeper(g gate.Gatekeeper) gate.Gatekeeper {
-	if s.gk != nil {
-		return s.gk
-	}
-	return g
-}
-func (s *stubSessionState) EvictSubGraph(branch string) {
-	s.evicted = append(s.evicted, branch)
-}
 
 type spyDigestionTrigger struct {
 	calls int
@@ -65,67 +33,15 @@ func (s *spyDigestionTrigger) EvaluateAndTrigger(context.Context, *thinkgraph.Ch
 	s.calls++
 }
 
-type toolInspectingModelClient struct {
-	responses       []llm.StreamChunk
-	idx             int
-	capturedSpecs   []thinkstate.ModelSpec
-	capturedModels  []string
-	capturedTools   [][]string
-	capturedBundles []cognition.ThinkBundle
-}
-
-func (c *toolInspectingModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	thinkBundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	cfg thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedSpecs = append(c.capturedSpecs, model)
-	c.capturedModels = append(c.capturedModels, model.Name)
-	c.capturedBundles = append(c.capturedBundles, thinkBundle)
-
-	var names []string
-	if registry != nil {
-		for _, candidateTool := range []tools.ToolName{
-			tools.ScaffoldThinkState,
-			tools.EscalateToArchitect,
-			tools.ProposeChange,
-			tools.ProposeGuidedEpic,
-			tools.ProposeEpic,
-			tools.InspectWorkspace,
-			tools.QueryLens,
-			tools.CreateDigest,
-		} {
-			if _, ok := registry.Get(string(candidateTool)); ok {
-				names = append(names, string(candidateTool))
-			}
-		}
-	}
-	c.capturedTools = append(c.capturedTools, names)
-
-	return func(yield func(llm.StreamChunk, error) bool) {
-		if c.idx < len(c.responses) {
-			resp := c.responses[c.idx]
-			c.idx++
-			yield(resp, nil)
-		}
-	}
-}
-
 func TestCognitionStep_DirectResponseAndToolYield(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &teTestChatEngine{} }, graphDB)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &teTestChatEngine{}
+	}, graphDB)
 	svc := svcManager.GetService("golang")
 
 	registry := config.NewRegistry()

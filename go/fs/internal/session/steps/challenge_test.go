@@ -1,9 +1,9 @@
 package steps_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"iter"
 	"log/slog"
 	"os"
@@ -13,17 +13,13 @@ import (
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/steps"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
@@ -32,92 +28,15 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/generic"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type chalSessionState struct {
-	activeState string
-	retention   thinkstate.ChallengeRetention
-}
-
-func (s *chalSessionState) ActiveThinkState() string                                { return s.activeState }
-func (s *chalSessionState) DigestionHorizon() uuid.UUID                             { return uuid.Nil() }
-func (s *chalSessionState) ActiveBranch() string                                    { return "main" }
-func (s *chalSessionState) AllowGuidedEpic() bool                                   { return true }
-func (s *chalSessionState) AllowAgenticEpic() bool                                  { return false }
-func (s *chalSessionState) WrapPolicyGatekeeper(gk gate.Gatekeeper) gate.Gatekeeper { return gk }
-func (s *chalSessionState) EvictSubGraph(branch string)                             {}
-func (s *chalSessionState) ChallengeRetention() thinkstate.ChallengeRetention       { return s.retention }
-
-type chalSequenceModelClient struct {
-	turns           [][]llm.StreamChunk
-	callIdx         int
-	capturedSpecs   []thinkstate.ModelSpec
-	capturedBundles []cognition.ThinkBundle
-}
-
-func (c *chalSequenceModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	thinkBundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	cfg thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedSpecs = append(c.capturedSpecs, model)
-	c.capturedBundles = append(c.capturedBundles, thinkBundle)
-	idx := c.callIdx
-	c.callIdx++
-	return func(yield func(llm.StreamChunk, error) bool) {
-		if idx >= len(c.turns) {
-			return
-		}
-		for _, ch := range c.turns[idx] {
-			if !yield(ch, nil) {
-				return
-			}
-		}
-	}
-}
-
-type scriptedChallengeVerifier struct {
-	failOnCall map[int]string
-	calls      int
-}
-
-func (v *scriptedChallengeVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
-	v.calls++
-	if msg, shouldFail := v.failOnCall[v.calls]; shouldFail {
-		return fmt.Errorf("%s", msg)
-	}
-	return nil
-}
-
-type scriptedChallengerSpace struct {
-	*golang.ThinkState
-	ver *scriptedChallengeVerifier
-}
-
-func (s *scriptedChallengerSpace) ChallengeVerifier() thinkstate.Verifier {
-	return s.ver
-}
-
-func (s *scriptedChallengerSpace) Verifier() thinkstate.Verifier {
-	return generic.NewNoOpVerifier()
-}
-
 func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	badgerOpts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(badgerOpts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
 		return gitwb.NewGoGitEngine(repoRoot, true)
@@ -154,10 +73,8 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 		},
 	}
 	goCfg := thinkstate.Config{
-		Name: "golang",
-		Options: map[string]any{
-			"format_imports": false,
-		},
+		Name:    "golang",
+		Options: map[string]any{"format_imports": false},
 		Roles: thinkstate.RolesConfig{
 			Manager:      thinkstate.ManagerConfig{Family: "gemini", Model: "gemini-4-carbon", Thinking: "high"},
 			WaveReviewer: thinkstate.RoleConfig{Family: "gemini", Model: "gemini-4-carbon", Thinking: "high", SystemPrompt: "Arbitrate failures."},
@@ -207,13 +124,11 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 
 	advPatchJSON, _ := json.Marshal(map[string]any{
 		"thought": "Attack nil slice boundary",
-		"patches": []map[string]string{
-			{
-				"file":   "src/calc/calc_adversarial_test.go",
-				"action": "full_replace",
-				"code":   "package calc_test\n\nimport \"testing\"\n\nfunc TestNilInput(t *testing.T) {}\n",
-			},
-		},
+		"patches": []map[string]string{{
+			"file":   "src/calc/calc_adversarial_test.go",
+			"action": "full_replace",
+			"code":   "package calc_test\n\nimport \"testing\"\n\nfunc TestNilInput(t *testing.T) {}\n",
+		}},
 	})
 	repairPatchJSON, _ := json.Marshal(map[string]any{
 		"thought": "Guard empty/nil slice and add local regression test",
@@ -337,14 +252,10 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 	if ambigOut.ChallengeDecision == nil || ambigOut.ChallengeDecision.Verdict != flows.ChallengeVerdictSpecAmbiguity {
 		t.Errorf("expected spec_ambiguity verdict, got %+v", ambigOut.ChallengeDecision)
 	}
-	if len(ambigOut.Candidates) != 0 {
-		t.Errorf("expected spec_ambiguity to leave existing candidate untouched without creating repair candidate")
-	}
-	if client.callIdx != 5 {
-		t.Errorf("expected exactly 5 total LLM calls (no repair call on spec_ambiguity), got %d", client.callIdx)
+	if len(ambigOut.Candidates) != 0 || client.callIdx != 5 {
+		t.Errorf("expected spec_ambiguity to leave candidate untouched with 5 total LLM calls, cands=%d calls=%d", len(ambigOut.Candidates), client.callIdx)
 	}
 
-	// Clean pass (call 4 on verifier) resolves retention via ChallengeRetentionProvider and reports distinct "passed" verdict
 	sessState.retention = thinkstate.ChallengeRetentionKeepAlways
 	passOut, err := chalStep.Execute(ctx, &flows.ExecutionContext{
 		ParentAddress: parentAddr,
@@ -359,7 +270,7 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 		Action: flows.ActionChallenge,
 	})
 	if err != nil {
-		t.Fatalf("ChallengeStep(clean pass + keep_always via session provider) failed: %v", err)
+		t.Fatalf("ChallengeStep(clean pass + keep_always) failed: %v", err)
 	}
 	if passOut.ChallengeDecision == nil || string(passOut.ChallengeDecision.Verdict) != "passed" {
 		t.Errorf("expected distinct 'passed' verdict on clean adversarial pass, got %+v", passOut.ChallengeDecision)
@@ -367,4 +278,151 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 	if passOut.ChallengeRetention != "keep_always" || len(passOut.Candidates) != 1 {
 		t.Errorf("expected keep_always retention from session provider to deliver retained suite candidate, got %+v", passOut)
 	}
+}
+
+type cancelingDuringLLMClient struct {
+	cancelFn context.CancelFunc
+}
+
+func (c *cancelingDuringLLMClient) GenerateContentStream(
+	ctx context.Context,
+	_ thinkstate.ModelSpec,
+	_ cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	return func(yield func(llm.StreamChunk, error) bool) {
+		if c.cancelFn != nil {
+			c.cancelFn()
+		}
+		yield(llm.StreamChunk{}, ctx.Err())
+	}
+}
+
+func TestChallengeStep_ArbitratorFallbackLogAndDetachedSandboxTeardownOnCancel(t *testing.T) {
+	ctx := context.Background()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
+		return gitwb.NewGoGitEngine(repoRoot, true)
+	}, graphDB)
+	svc := svcMgr.GetService("golang")
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-chal-edge",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	_ = svc.InitializeChat(ctx, parentAddr)
+
+	wbDir := svc.WorkbenchDirectory("golang")
+	_ = os.MkdirAll(filepath.Join(wbDir, "src"), 0755)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module example.com/chal\n\ngo 1.24\n"), 0644)
+	_, _ = svc.Checkpoint(ctx, parentAddr, "seed")
+
+	ver := &scriptedChallengeVerifier{failOnCall: map[int]string{1: "FAIL: panic on nil"}}
+	goCfg := thinkstate.Config{
+		Name:    "golang",
+		Options: map[string]any{"format_imports": false},
+		Roles: thinkstate.RolesConfig{
+			Manager:      thinkstate.ManagerConfig{Model: "gemini-4-carbon"},
+			WaveReviewer: thinkstate.RoleConfig{Model: "gemini-4-carbon"},
+			Challenger:   thinkstate.RoleConfig{Model: "gemini-4-hydrogen"},
+			Worker:       thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", PatchFormat: "ast_json"},
+		},
+		Challenge: thinkstate.ChallengeConfig{Enabled: true},
+	}
+	goCfg.ApplyDefaults()
+	goSpace := &scriptedChallengerSpace{ThinkState: golang.New(goCfg), ver: ver}
+
+	reg := config.NewRegistry()
+	reg.RegisterConfig("golang", goCfg)
+	reg.RegisterThinkState("golang", goSpace)
+
+	assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), reg, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+
+	t.Run("LogsWarningWhenArbitratorOmitsAdjudicateTool", func(t *testing.T) {
+		advPatch, _ := json.Marshal(map[string]any{
+			"patches": []map[string]string{{
+				"file":   "src/calc/calc_adversarial_test.go",
+				"action": "full_replace",
+				"code":   "package calc_test\n",
+			}},
+		})
+		repairPatch, _ := json.Marshal(map[string]any{
+			"patches": []map[string]string{{
+				"file":   "src/calc/calc.go",
+				"action": "full_replace",
+				"code":   "package calc\nfunc Sum() int { return 0 }\n",
+			}},
+		})
+		client := &chalSequenceModelClient{
+			turns: [][]llm.StreamChunk{
+				{{Text: string(advPatch)}},
+				{{Text: "Plain text without tool call"}},
+				{{Text: string(repairPatch)}},
+			},
+		}
+
+		turnExec := turn.NewTurnExecutor(logger, client, svc)
+		tracker := candidate.NewCandidateTracker(svc, parentAddr)
+		cand := flows.Candidate{
+			ID:      "cand-1",
+			AgentID: "agent-1",
+			Passed:  true,
+			Files:   map[string]string{"src/calc/calc.go": "package calc\n"},
+		}
+		tracker.RegisterCandidate(cand)
+
+		flowID := uuid.NewV7()
+		flowAddr := &thinkgraph.ChatAddress{
+			ProjectID: "golang",
+			ChatID:    "chat-chal-edge",
+			SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.FlowSubGraphName(flowID), GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID}},
+		}
+		diamond := topology.NewDiamondObserver(logger, broadcaster, parentAddr, flowAddr, flowID)
+
+		step := steps.NewChallengeStep(logger, &chalSessionState{activeState: "golang"}, reg, svc, assembler, turnExec, broadcaster, tracker, diamond, nil, nil)
+		if _, err := step.Execute(ctx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			FlowAddress:   flowAddr,
+			TurnID:        uuid.NewV7(),
+			State:         flows.FlowState{Candidates: []flows.Candidate{cand}},
+		}, flows.FlowDirective{StepID: "chal", Action: flows.ActionChallenge}); err != nil {
+			t.Fatalf("ChallengeStep failed: %v", err)
+		}
+		if !strings.Contains(logBuf.String(), "challenge arbitrator completed without invoking adjudicate_challenge") {
+			t.Errorf("expected arbitrator missing-tool warning in logs, got:\n%s", logBuf.String())
+		}
+	})
+
+	t.Run("DetachedTeardownRemovesSandboxAfterContextCancellation", func(t *testing.T) {
+		turnCtx, cancelFn := context.WithCancel(ctx)
+		cancelExec := turn.NewTurnExecutor(logger, &cancelingDuringLLMClient{cancelFn: cancelFn}, svc)
+
+		step := steps.NewChallengeStep(logger, &chalSessionState{activeState: "golang"}, reg, svc, assembler, cancelExec, nil, nil, nil, nil, nil)
+		_, cErr := step.Execute(turnCtx, &flows.ExecutionContext{
+			ParentAddress: parentAddr,
+			TurnID:        uuid.NewV7(),
+			State: flows.FlowState{
+				Candidates: []flows.Candidate{{
+					ID:     "cand-cancel-cleanup",
+					Passed: true,
+					Files:  map[string]string{"src/pkg/x.go": "package pkg\nfunc X() int { return 1 }\n"},
+				}},
+			},
+		}, flows.FlowDirective{StepID: "chal-cancel", Action: flows.ActionChallenge})
+		if cErr == nil {
+			t.Fatalf("expected error when ChallengeStep context is cancelled mid-execution")
+		}
+
+		sandboxesDir := filepath.Join(wbDir, ".sandboxes")
+		if entries, readErr := os.ReadDir(sandboxesDir); readErr == nil && len(entries) > 0 {
+			t.Errorf("expected detached TearDown to remove temporary challenge sandbox even after context cancellation, leftover: %v", entries)
+		}
+	})
 }

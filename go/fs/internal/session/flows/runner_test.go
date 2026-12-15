@@ -11,105 +11,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
 
-type stubStepExecutor struct {
-	action flows.FlowAction
-	execFn func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error)
-}
-
-func (e *stubStepExecutor) Action() flows.FlowAction {
-	return e.action
-}
-
-func (e *stubStepExecutor) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
-	return e.execFn(ctx, execCtx, directive)
-}
-
-type recordingTopologyObserver struct {
-	startedCount   int
-	completedSteps []flows.FlowAction
-	completedSum   string
-	failedSum      string
-	failedTrace    string
-}
-
-func (o *recordingTopologyObserver) OnFlowStarted(ctx context.Context, execCtx *flows.ExecutionContext) error {
-	o.startedCount++
-	return nil
-}
-
-func (o *recordingTopologyObserver) OnStepCompleted(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective, outcome flows.StepOutcome) error {
-	o.completedSteps = append(o.completedSteps, directive.Action)
-	return nil
-}
-
-func (o *recordingTopologyObserver) OnFlowCompleted(ctx context.Context, execCtx *flows.ExecutionContext, summary string) error {
-	o.completedSum = summary
-	return nil
-}
-
-func (o *recordingTopologyObserver) OnFlowFailed(ctx context.Context, execCtx *flows.ExecutionContext, summary string, errTrace string) error {
-	o.failedSum = summary
-	o.failedTrace = errTrace
-	return nil
-}
-
-type planAndExecuteTestFlow struct{}
-
-func (f *planAndExecuteTestFlow) Name() string  { return "PlanAndExecute" }
-func (f *planAndExecuteTestFlow) MaxSteps() int { return 10 }
-func (f *planAndExecuteTestFlow) Next(state flows.FlowState) flows.FlowDirective {
-	if !state.CompletedSteps["plan"] {
-		return flows.FlowDirective{
-			StepID: "plan",
-			Action: flows.ActionRunLLM,
-			Cognition: &flows.CognitionSpec{
-				Role:   "manager",
-				Prompt: "Draft implementation plan",
-			},
-		}
-	}
-	if state.PlanApproved == nil {
-		return flows.FlowDirective{
-			StepID: "approve_plan",
-			Action: flows.ActionGate,
-			Gate: &flows.GateSpec{
-				Kind:   flows.GateKindApproval,
-				Prompt: state.StepOutputs["plan"].Text,
-			},
-		}
-	}
-	if !*state.PlanApproved {
-		return flows.FlowDirective{
-			Action:  flows.ActionFinish,
-			Summary: "Plan rejected: " + state.ApprovalReason,
-		}
-	}
-	if len(state.Candidates) == 0 {
-		return flows.FlowDirective{
-			StepID: "execute",
-			Action: flows.ActionSpawnAgents,
-			Tasks: []flows.SubAgentTask{
-				{AgentID: "agent-1", Instruction: state.StepOutputs["plan"].Text},
-			},
-		}
-	}
-	if !state.ResolutionDone {
-		return flows.FlowDirective{
-			StepID: "resolve",
-			Action: flows.ActionResolve,
-			Resolution: &flows.ResolutionSpec{
-				CandidateIDs: []string{state.Candidates[0].ID},
-				Accept:       true,
-				Reason:       "Approved plan executed",
-			},
-		}
-	}
-	return flows.FlowDirective{
-		Action:  flows.ActionFinish,
-		Summary: "Completed approved plan",
-	}
-}
-
 func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	ctx := context.Background()
 	observer := &recordingTopologyObserver{}
@@ -117,7 +18,7 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	approved := true
 	llmExec := &stubStepExecutor{
 		action: flows.ActionRunLLM,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{
 				Text:   "1. Add auth middleware\n2. Add tests",
 				NodeID: uuid.NewV7(),
@@ -126,7 +27,7 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	}
 	gateExec := &stubStepExecutor{
 		action: flows.ActionGate,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if !strings.Contains(directive.Gate.Prompt, "Add auth middleware") {
 				t.Errorf("expected GateSpec.Prompt to receive prior LLM plan output, got %q", directive.Gate.Prompt)
 			}
@@ -138,7 +39,7 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	}
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{
 				Candidates: []flows.Candidate{
 					{ID: "cand-plan-1", AgentID: "agent-1", Passed: true},
@@ -148,7 +49,7 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	}
 	resolveExec := &stubStepExecutor{
 		action: flows.ActionResolve,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 			if len(directive.Resolution.CandidateIDs) != 1 || directive.Resolution.CandidateIDs[0] != "cand-plan-1" {
 				t.Errorf("unexpected candidate IDs in resolution directive: %v", directive.Resolution.CandidateIDs)
 			}
@@ -163,7 +64,6 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FlowRunner.Run failed: %v", err)
 	}
-
 	if res.Summary != "Completed approved plan" {
 		t.Errorf("expected summary 'Completed approved plan', got %q", res.Summary)
 	}
@@ -178,6 +78,23 @@ func TestFlowRunner_ExecutesMultiStepFlowAndFoldsState(t *testing.T) {
 	}
 }
 
+type parentDelegatingFlow struct {
+	child flows.Flow
+}
+
+func (f *parentDelegatingFlow) Name() string  { return "ParentDelegating" }
+func (f *parentDelegatingFlow) MaxSteps() int { return 5 }
+func (f *parentDelegatingFlow) Next(state flows.FlowState) flows.FlowDirective {
+	if !state.CompletedSteps["delegate"] {
+		return flows.FlowDirective{
+			StepID:  "delegate",
+			Action:  flows.ActionSubFlow,
+			SubFlow: f.child,
+		}
+	}
+	return flows.FlowDirective{Action: flows.ActionFinish, Summary: "Parent finished"}
+}
+
 func TestFlowRunner_NestedSubFlowExecution(t *testing.T) {
 	ctx := context.Background()
 	observer := &recordingTopologyObserver{}
@@ -187,7 +104,7 @@ func TestFlowRunner_NestedSubFlowExecution(t *testing.T) {
 
 	workersExec := &stubStepExecutor{
 		action: flows.ActionSpawnAgents,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{
 				Candidates: []flows.Candidate{{ID: "cand-sub-1", AgentID: "agent-1", Passed: true}},
 			}, nil
@@ -195,7 +112,7 @@ func TestFlowRunner_NestedSubFlowExecution(t *testing.T) {
 	}
 	manualReviewExec := &stubStepExecutor{
 		action: flows.ActionManualReview,
-		execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 			return flows.StepOutcome{Resolved: true}, nil
 		},
 	}
@@ -217,32 +134,15 @@ func TestFlowRunner_NestedSubFlowExecution(t *testing.T) {
 	}
 }
 
-type parentDelegatingFlow struct {
-	child flows.Flow
-}
-
-func (f *parentDelegatingFlow) Name() string  { return "ParentDelegating" }
-func (f *parentDelegatingFlow) MaxSteps() int { return 5 }
-func (f *parentDelegatingFlow) Next(state flows.FlowState) flows.FlowDirective {
-	if !state.CompletedSteps["delegate"] {
-		return flows.FlowDirective{
-			StepID:  "delegate",
-			Action:  flows.ActionSubFlow,
-			SubFlow: f.child,
-		}
-	}
-	return flows.FlowDirective{Action: flows.ActionFinish, Summary: "Parent finished"}
-}
-
 type infiniteLoopFlow struct{}
 
 func (f *infiniteLoopFlow) Name() string  { return "InfiniteLoop" }
 func (f *infiniteLoopFlow) MaxSteps() int { return 3 }
-func (f *infiniteLoopFlow) Next(state flows.FlowState) flows.FlowDirective {
+func (f *infiniteLoopFlow) Next(flows.FlowState) flows.FlowDirective {
 	return flows.FlowDirective{Action: flows.ActionRunLLM}
 }
 
-func TestFlowRunner_ErrorMissingExecutorAndMaxSteps(t *testing.T) {
+func TestFlowRunner_ErrorAbortMissingExecutorAndMaxSteps(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("Missing Executor Notifies Failure", func(t *testing.T) {
@@ -261,7 +161,7 @@ func TestFlowRunner_ErrorMissingExecutorAndMaxSteps(t *testing.T) {
 		observer := &recordingTopologyObserver{}
 		failingExec := &stubStepExecutor{
 			action: flows.ActionRunLLM,
-			execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 				return flows.StepOutcome{}, errors.New("upstream model timeout")
 			},
 		}
@@ -275,11 +175,29 @@ func TestFlowRunner_ErrorMissingExecutorAndMaxSteps(t *testing.T) {
 		}
 	})
 
+	t.Run("Aborted Step Notifies OnFlowFailed So Lifecycle Never Hangs In RUNNING", func(t *testing.T) {
+		observer := &recordingTopologyObserver{}
+		abortingLLM := &stubStepExecutor{
+			action: flows.ActionRunLLM,
+			execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+				return flows.StepOutcome{Aborted: true, Text: "Context review cancelled", Reason: "User aborted"}, nil
+			},
+		}
+		runner := flows.NewFlowRunner(nil, observer, abortingLLM)
+		_, err := runner.Run(ctx, &planAndExecuteTestFlow{}, &flows.ExecutionContext{EmitLifecycle: true}, flows.FlowState{})
+		if err != nil {
+			t.Fatalf("unexpected error on clean abort: %v", err)
+		}
+		if observer.failedSum != "Context review cancelled" {
+			t.Errorf("expected OnFlowFailed called on aborted lifecycle flow, got failedSum=%q", observer.failedSum)
+		}
+	})
+
 	t.Run("Enforces MaxSteps Bound", func(t *testing.T) {
 		observer := &recordingTopologyObserver{}
 		noopLLM := &stubStepExecutor{
 			action: flows.ActionRunLLM,
-			execFn: func(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
+			execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
 				return flows.StepOutcome{Text: "tick"}, nil
 			},
 		}

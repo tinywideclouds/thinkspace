@@ -5,18 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
@@ -25,148 +21,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
-	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
-	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
-
-type teTestModelClient struct {
-	// responses streams all chunks in a single GenerateContentStream call (multi-chunk streaming tests).
-	responses []llm.StreamChunk
-	// turns streams one []llm.StreamChunk slice per GenerateContentStream call (multi-iteration tool-loop tests).
-	turns           [][]llm.StreamChunk
-	callIndex       int
-	turnIndex       int
-	capturedSpec    thinkstate.ModelSpec
-	capturedModel   string
-	capturedBundle  cognition.ThinkBundle
-	capturedHasInsp []bool
-}
-
-func (client *teTestModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	client.capturedSpec = model
-	client.capturedModel = model.Name
-	client.capturedBundle = bundle
-	_, hasInsp := registry.GetInspectWorkspace()
-	client.capturedHasInsp = append(client.capturedHasInsp, hasInsp)
-
-	if len(client.turns) > 0 {
-		idx := client.turnIndex
-		client.turnIndex++
-		return func(yield func(llm.StreamChunk, error) bool) {
-			if idx >= len(client.turns) {
-				return
-			}
-			for _, chunk := range client.turns[idx] {
-				if !yield(chunk, nil) {
-					return
-				}
-			}
-		}
-	}
-
-	return func(yield func(llm.StreamChunk, error) bool) {
-		for client.callIndex < len(client.responses) {
-			resp := client.responses[client.callIndex]
-			client.callIndex++
-			if !yield(resp, nil) {
-				return
-			}
-		}
-	}
-}
-
-type teTestChatEngine struct{}
-
-func (engine *teTestChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
-func (engine *teTestChatEngine) Snapshot(ctx context.Context, chatID, message string) (string, error) {
-	return "mock-sha", nil
-}
-func (engine *teTestChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
-	return nil, nil
-}
-func (engine *teTestChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
-	return nil
-}
-func (engine *teTestChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (engine *teTestChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (engine *teTestChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	return "+ mock diff", nil
-}
-
-type teTestThinkSpace struct {
-	customTimeouts *thinkstate.TimeoutsConfig
-}
-
-func (space *teTestThinkSpace) Config() thinkstate.Config {
-	timeouts := thinkstate.TimeoutsConfig{TurnSeconds: 300, IdleSeconds: 60}
-	if space.customTimeouts != nil {
-		timeouts = *space.customTimeouts
-	}
-	cfg := thinkstate.Config{
-		Roles: thinkstate.RolesConfig{
-			Manager: thinkstate.ManagerConfig{Model: "test-manager"},
-			Worker:  thinkstate.WorkerConfig{Model: "test-worker"},
-		},
-		Timeouts: timeouts,
-	}
-	cfg.ApplyDefaults()
-	return cfg
-}
-func (space *teTestThinkSpace) Verifier() thinkstate.Verifier { return nil }
-func (space *teTestThinkSpace) Mapbook() thinkstate.Mapbook   { return space }
-func (space *teTestThinkSpace) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
-	return map[thinkstate.MapbookLayer]string{}, nil
-}
-func (space *teTestThinkSpace) Patcher() workbench.Patcher { return nil }
-func (space *teTestThinkSpace) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-func (space *teTestThinkSpace) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-
-type teCapturedChunk struct {
-	address *thinkgraph.ChatAddress
-	nodeID  uuid.UUID
-	text    string
-}
-
-type teTestUI struct {
-	streamedNodes []thinkgraph.Node
-	chunks        []teCapturedChunk
-}
-
-func (ui *teTestUI) StreamTextChunk(address *thinkgraph.ChatAddress, nodeID uuid.UUID, text string) {
-	ui.chunks = append(ui.chunks, teCapturedChunk{address: address, nodeID: nodeID, text: text})
-}
-func (ui *teTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
-	ui.streamedNodes = append(ui.streamedNodes, node)
-}
-func (ui *teTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool { return true }
-func (ui *teTestUI) ChooseNextStep() (flows.FlowStrategy, bool) {
-	return flows.StrategyManual, false
-}
-func (ui *teTestUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
-	var branch string
-	if len(options) > 0 {
-		branch = options[0].BranchRef
-	}
-	return gate.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
-}
-func (ui *teTestUI) ReviewContext(ctxData gate.TurnContext) gate.ContextApprovalDecision {
-	return gate.ContextApprovalDecision{Approved: true}
-}
 
 type teInteractiveFallbackUI struct {
 	teTestUI
@@ -184,67 +40,19 @@ func (ui *teInteractiveFallbackUI) ResolveModelFallback(req gate.ModelFallbackRe
 	return next
 }
 
-type teTestEmitter struct {
-	channels []string
-	events   []telemetry.Event
-}
-
-func (emitter *teTestEmitter) Emit(channel string, event telemetry.Event) {
-	emitter.channels = append(emitter.channels, channel)
-	emitter.events = append(emitter.events, event)
-}
-
-func setupExecutorTest(t *testing.T, spaceID, chatID string) (*turn.TurnExecutor, *thinkspace.Service, *teTestModelClient) {
-	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := graphDB.Close(); closeErr != nil {
-			t.Errorf("failed closing badger graph: %v", closeErr)
-		}
-	})
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &teTestChatEngine{} }, graphDB)
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-
-	client := &teTestModelClient{}
-	workspaceService := svcManager.GetService(spaceID)
-
-	executor := turn.NewTurnExecutor(logger, client, workspaceService)
-
-	return executor, workspaceService, client
-}
-
-type teScriptedStreamClient struct {
-	fn func(ctx context.Context, yield func(llm.StreamChunk, error) bool)
-}
-
-func (c *teScriptedStreamClient) GenerateContentStream(
-	ctx context.Context,
-	_ thinkstate.ModelSpec,
-	_ cognition.ThinkBundle,
-	_ *tools.Registry,
-	_ thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	return func(yield func(llm.StreamChunk, error) bool) {
-		c.fn(ctx, yield)
-	}
-}
-
 type teStubInspector struct {
 	reply string
 }
 
 func (s teStubInspector) InspectWorkspace(context.Context, *thinkgraph.ChatAddress, string, string, []string, telemetry.Emitter) (string, error) {
 	return s.reply, nil
+}
+
+func TestTurnExecutor_NilModelClientGuard(t *testing.T) {
+	nilClientExec := turn.NewTurnExecutor(nil, nil, nil)
+	if _, err := nilClientExec.Execute(context.Background(), nil, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{}, false, nil, cognition.ThinkBundle{}, nil, nil, nil, nil); err == nil {
+		t.Errorf("expected error when TurnExecutor modelClient is nil")
+	}
 }
 
 func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t *testing.T) {
@@ -336,6 +144,82 @@ func TestTurnExecutor_SlidingIdleWatchdogAndUserCancelBothPersistPartialProse(t 
 	}
 }
 
+func TestTurnExecutor_MultiByteUTF8TruncationPreservesValidRunes(t *testing.T) {
+	ctx := context.Background()
+	_, wsService, _ := setupExecutorTest(t, "intake", "test-utf8-truncation")
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-utf8-truncation",
+		ProjectID: "intake",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "main",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := wsService.InitializeChat(ctx, address); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	// Regression: 4-byte cuneiform signs across byte offsets 117 and 280 must truncate on rune boundaries.
+	cuneiformThought := strings.Repeat("𒀭𒉀𒍠𒊩", 45)
+	cuneiformErrMsg := "upstream stream abort: " + strings.Repeat("𒀭𒌓𒋤𒁺", 90)
+
+	scripted := &teScriptedStreamClient{
+		fn: func(_ context.Context, yield func(llm.StreamChunk, error) bool) {
+			if !yield(llm.StreamChunk{Thought: cuneiformThought}, nil) {
+				return
+			}
+			if !yield(llm.StreamChunk{Text: "Partial Hurrian response before error."}, nil) {
+				return
+			}
+			yield(llm.StreamChunk{}, errors.New(cuneiformErrMsg))
+		},
+	}
+
+	executor := turn.NewTurnExecutor(nil, scripted, wsService)
+	emitter := &teTestEmitter{}
+	ui := &teTestUI{}
+	respID := uuid.NewV7()
+
+	if _, err := executor.Execute(
+		ctx,
+		address,
+		respID,
+		uuid.Nil(),
+		thinkstate.ModelSpec{Name: "gemini-4-neon"},
+		true,
+		&teTestThinkSpace{},
+		cognition.ThinkBundle{},
+		tools.NewRegistry(),
+		ui,
+		ui,
+		emitter,
+	); err == nil {
+		t.Fatalf("expected scripted stream error")
+	}
+
+	var thoughtSummary string
+	for _, ev := range emitter.events {
+		if ev.Type == "thought" {
+			thoughtSummary = ev.Summary
+			if !utf8.ValidString(ev.Summary) || !utf8.ValidString(ev.Message) {
+				t.Fatalf("invalid UTF-8 produced in thought telemetry summary: %q", ev.Summary)
+			}
+		}
+	}
+	if thoughtSummary == "" || !strings.HasSuffix(thoughtSummary, "...") {
+		t.Errorf("expected truncated valid UTF-8 thought summary ending in '...', got %q", thoughtSummary)
+	}
+
+	nodes, getErr := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	if getErr != nil || len(nodes) != 1 {
+		t.Fatalf("expected persisted partial response node, got %d (err=%v)", len(nodes), getErr)
+	}
+	streamErrMeta := nodes[0].Metadata["stream_error"]
+	if !utf8.ValidString(streamErrMeta) || !strings.HasSuffix(streamErrMeta, "…") {
+		t.Errorf("expected valid UTF-8 truncated stream_error metadata ending in '…', got %q", streamErrMeta)
+	}
+}
+
 func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -363,7 +247,6 @@ func TestTurnExecutor_Execute_UsesExplicitTargetModelSpec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
-
 	if client.capturedSpec != wantSpec {
 		t.Errorf("expected TurnExecutor to dispatch %+v, got %+v", wantSpec, client.capturedSpec)
 	}
@@ -471,7 +354,6 @@ func TestTurnExecutor_StreamsThoughtsToTelemetryWithoutPersistingToResponse(t *t
 	if !foundThought {
 		t.Errorf("expected thought telemetry event in emitter, got %+v", emitter.events)
 	}
-
 	if len(ui.chunks) != 1 || ui.chunks[0].text != "Clean response." || ui.chunks[0].address != address {
 		t.Errorf("expected only addressed answer text streamed to UI chunks, got %+v", ui.chunks)
 	}
@@ -504,15 +386,13 @@ func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(
 		{Text: "world"},
 	}
 
-	registry := tools.NewRegistry()
 	ui := &teTestUI{}
 	emitter := &teTestEmitter{}
 
-	signal, err := executor.Execute(ctx, address, responseID, parentID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, emitter)
+	signal, err := executor.Execute(ctx, address, responseID, parentID, thinkstate.ModelSpec{Name: "test-manager"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), ui, ui, emitter)
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
-
 	if _, ok := signal.(*signals.SignalTerminal); !ok {
 		t.Errorf("Expected SignalTerminal for standard response, got %T", signal)
 	}
@@ -531,13 +411,8 @@ func TestTurnExecutor_Execute_StandardResponse_StreamsChunksAndFinalDurableNode(
 		}
 	}
 
-	if len(ui.streamedNodes) != 1 {
-		t.Fatalf("Expected exactly 1 durable node stream (no fake shell node), got %d", len(ui.streamedNodes))
-	}
-
-	finalNode := ui.streamedNodes[0]
-	if finalNode.ID != responseID || finalNode.Content != "Hello world" {
-		t.Errorf("Unexpected final node: %+v", finalNode)
+	if len(ui.streamedNodes) != 1 || ui.streamedNodes[0].ID != responseID || ui.streamedNodes[0].Content != "Hello world" {
+		t.Fatalf("Unexpected streamed final nodes: %+v", ui.streamedNodes)
 	}
 
 	timeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
@@ -585,7 +460,6 @@ func TestTurnExecutor_Execute_RoutesToToolWithoutOrphanShellNode(t *testing.T) {
 	if !ok || tr.TargetThinkState != "concept" {
 		t.Fatalf("Expected SignalTransition to concept, got %+v", signal)
 	}
-
 	if len(ui.streamedNodes) != 0 {
 		t.Errorf("Expected zero streamed UI graph nodes on silent tool yield, got %d", len(ui.streamedNodes))
 	}
@@ -631,11 +505,9 @@ func TestTurnExecutor_Execute_InTurnToolFeedbackAndFinalPassStripsReadOnlyScoutT
 	if _, ok := signal.(*signals.SignalTerminal); !ok {
 		t.Errorf("expected SignalTerminal, got %T", signal)
 	}
-
 	if len(client.capturedHasInsp) != 5 || !client.capturedHasInsp[0] || !client.capturedHasInsp[3] || client.capturedHasInsp[4] {
 		t.Errorf("expected inspect_workspace stripped on final iteration, got %v", client.capturedHasInsp)
 	}
-
 	if len(client.capturedBundle.Trajectory.WorkingMemory) != 0 {
 		t.Errorf("expected pre-catalyst WorkingMemory to stay clean, got %+v", client.capturedBundle.Trajectory.WorkingMemory)
 	}
@@ -651,7 +523,7 @@ func TestTurnExecutor_Execute_InTurnToolFeedbackAndFinalPassStripsReadOnlyScoutT
 	}
 }
 
-func TestTurnExecutor_StampsAssignedTagsOnPromptAndModelNodes(t *testing.T) {
+func TestTurnExecutor_StampsAssignedTagsAndDowngradesOverlappingParallelProposeChangeToCompetitive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -702,6 +574,43 @@ func TestTurnExecutor_StampsAssignedTagsOnPromptAndModelNodes(t *testing.T) {
 	dispatchSig, ok := sig.(*signals.SignalDispatchFlow)
 	if !ok || len(dispatchSig.Tags) != 2 || dispatchSig.Tags[0] != "auth" {
 		t.Fatalf("expected SignalDispatchFlow with [auth middleware], got %+v", sig)
+	}
+
+	// Regression: 2 parallel propose_change calls targeting the SAME file must downgrade to ExecutionModeCompetitive
+	client.callIndex = 0
+	client.responses = []llm.StreamChunk{{
+		ToolCalls: []llm.ToolCall{
+			{
+				ID:   "p1",
+				Name: "propose_change",
+				Args: map[string]any{
+					"intention":      "Approach A",
+					"assigned_tags":  []any{"server"},
+					"context_digest": "ctx",
+					"instruction":    "Edit server A",
+					"target_files":   []any{"src/server.go"},
+				},
+			},
+			{
+				ID:   "p2",
+				Name: "propose_change",
+				Args: map[string]any{
+					"intention":      "Approach B",
+					"assigned_tags":  []any{"server"},
+					"context_digest": "ctx",
+					"instruction":    "Edit server B",
+					"target_files":   []any{"src/server.go"},
+				},
+			},
+		},
+	}}
+	overlapSig, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), thinkstate.ModelSpec{Name: "gemini-4-carbon"}, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, registry, ui, ui, nil)
+	if err != nil {
+		t.Fatalf("Execute(parallel propose_change) failed: %v", err)
+	}
+	overlapDisp, ok := overlapSig.(*signals.SignalDispatchFlow)
+	if !ok || len(overlapDisp.Tasks) != 2 || overlapDisp.ExecutionMode != flows.ExecutionModeCompetitive {
+		t.Errorf("expected 2 overlapping parallel propose_change calls to resolve to ExecutionModeCompetitive, got %+v", overlapSig)
 	}
 }
 
@@ -767,7 +676,6 @@ func TestTurnExecutor_FallsBackToSecondaryModelOnPreChunkFailureAndRecordsActual
 	if err != nil {
 		t.Fatalf("expected fallback model to rescue pre-chunk 503, got error: %v", err)
 	}
-
 	if len(fbClient.seenSpecs) != 2 || fbClient.seenSpecs[0].Name != "gemini-4-neon" || fbClient.seenSpecs[1].Name != "gemini-4-hydrogen" {
 		t.Fatalf("expected [gemini-4-neon -> gemini-4-hydrogen], got %+v", fbClient.seenSpecs)
 	}
@@ -856,9 +764,7 @@ func TestTurnExecutor_InteractiveModelFallbackGate_RetryPrimaryThenSwitchToFallb
 	}
 
 	cancelUI := &teInteractiveFallbackUI{
-		decisions: []gate.ModelFallbackDecision{
-			{Action: gate.ModelFallbackCancel},
-		},
+		decisions: []gate.ModelFallbackDecision{{Action: gate.ModelFallbackCancel}},
 	}
 	if _, err := executor.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), spec, true, &teTestThinkSpace{}, cognition.ThinkBundle{}, tools.NewRegistry(), cancelUI, cancelUI, nil); err == nil {
 		t.Errorf("expected error when user cancels at model fallback prompt")

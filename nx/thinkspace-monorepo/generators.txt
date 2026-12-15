@@ -1,11 +1,7 @@
 
 npx nx g @nx/angular:library --name=core-logger --directory=libs/core/logger
 
-nx g @nx/workspace:move --project=llm-ui-chat --destination=libs/llm/ui/core
-
 npx nx g @nx/angular:library --name=llm-ui-cognitive-graph --directory=libs/llm/ui/cognitive-graph --tags="scope:llm"
-
-nx g @nx/workspace:move --project=llm-ui-graph --destination=libs/llm/ui/graph
 
 npx nx g @nx/angular:library --name=llm-ui-graph --directory=libs/llm/ui/graph
 
@@ -23,9 +19,6 @@ npx nx g @nx/angular:library --name=llm-feature-workbench --directory=libs/llm/f
 
 
 npx nx g @nx/angular:library --name=core-ui --directory=libs/core/ui
-
-
-npx nx g @nx/workspace:move --project=llm-ui-graph --destination=libs/core/ui-graph
 
 npx nx g @nx/angular:library libs/core/ui --directory=libs/core/ui --name=core-ui --importPath=@org/core-ui --prefix=ui  --tags="scope:core,type:ui" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
 
@@ -73,3 +66,7 @@ npx nx g @nx/angular:library --directory=libs/llm-plugin/domain/contracts --name
 npx nx g @nx/angular:library --directory=libs/llm-plugin/facade/plugin --name=llm-plugin-facade-plugin --importPath=@org/llm-plugin-facade-plugin --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
 
 npx nx g @nx/angular:library --directory=libs/llm-plugin/core/transport --name=llm-plugin-core-transport --importPath=@org/llm-plugin-core-transport --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+npx nx g @nx/angular:library --directory=libs/llm-plugin/domain/typescript --name=llm-plugin-domain-typescript --importPath=@org/llm-plugin-domain-typescript --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
+
+nx g @nx/angular:application --directory=apps/llm-plugins/typescript
