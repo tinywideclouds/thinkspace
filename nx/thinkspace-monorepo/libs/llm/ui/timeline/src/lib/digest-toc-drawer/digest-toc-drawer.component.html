@@ -80,68 +80,75 @@
     </div>
   </header>
 
+  @if (pinnedEntries().length > 0) {
+    <div class="px-3 py-2 bg-amber-50/40 border-b border-amber-200/70 flex flex-col gap-1.5 shrink-0 max-h-[35%] overflow-y-auto">
+      <div
+        style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+        class="font-bold uppercase tracking-wider text-amber-800 px-1">
+        📌 Pinned ({{ pinnedEntries().length }})
+      </div>
+      @for (entry of pinnedEntries(); track entry.digest.id) {
+        <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
+      }
+    </div>
+  }
+
   <div class="flex-1 overflow-hidden">
     <llm-scroll-viewport
-      initialScrollPosition="top"
-      [compactPadding]="true">
-
-      @if (hasMoreDigests()) {
-        <button
-          type="button"
-          [disabled]="isLoadingMore()"
-          (click)="loadPreviousDigests.emit()"
-          style="font-size: calc(0.6875rem * var(--llm-font-scale, 1))"
-          class="mb-1.5 w-full py-1.5 px-3 rounded-lg bg-white hover:bg-gray-100 border border-gray-200 font-semibold text-gray-600 cursor-pointer disabled:opacity-50 transition-colors">
-          {{ isLoadingMore() ? 'Loading previous chapters...' : 'Load previous chapters ↑' }}
-        </button>
-      }
+      #tocViewport
+      initialScrollPosition="bottom"
+      [compactPadding]="true"
+      (contentGrowth)="onViewportContentGrowth()">
 
       @if (totalCount() === 0) {
         <div
           style="font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-          class="p-6 text-center text-gray-400 italic leading-relaxed">
+          class="my-auto p-6 text-center text-gray-400 italic leading-relaxed">
           No digests yet. As the conversation grows, chapter headings and summaries appear here automatically.
         </div>
       } @else {
-        @if (pinnedEntries().length > 0) {
-          <div
-            style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-            class="font-bold uppercase tracking-wider text-amber-800 px-1 pt-1">
-            📌 Pinned Chapters ({{ pinnedEntries().length }})
-          </div>
-          @for (entry of pinnedEntries(); track entry.digest.id) {
-            <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
+        <div class="mt-auto flex flex-col gap-1.5 w-full">
+          @if (hasMoreDigests()) {
+            <button
+              type="button"
+              [disabled]="isLoadingMore()"
+              (click)="onLoadOlderClick()"
+              aria-label="Load older digests"
+              style="font-size: calc(0.6875rem * var(--llm-font-scale, 1))"
+              class="mb-1 w-full py-1.5 px-3 rounded-lg bg-white hover:bg-indigo-50 border border-dashed border-gray-300 hover:border-indigo-300 font-semibold text-gray-600 hover:text-indigo-700 cursor-pointer disabled:opacity-50 transition-colors">
+              {{ isLoadingMore() ? 'Loading older digests...' : '↑ Load older' }}
+            </button>
           }
-        }
 
-        @if (primaryEntries().length > 0) {
-          @if (otherEntries().length > 0 || pinnedEntries().length > 0) {
-            <div
-              style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-              class="font-bold uppercase tracking-wider text-indigo-700 px-1 pt-1.5">
-              {{ followHud() && otherEntries().length > 0 ? '🎯 Relevant to Focus' : 'Chapters' }}
-              ({{ primaryEntries().length }})
-            </div>
+          @if (otherEntries().length > 0) {
+            <details class="mb-1 group" [open]="primaryEntries().length === 0">
+              <summary
+                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                class="px-1 py-1 font-bold uppercase tracking-wider text-gray-400 hover:text-gray-700 cursor-pointer select-none">
+                Other Digests ({{ otherEntries().length }})
+              </summary>
+              <div class="flex flex-col gap-1.5 mt-1">
+                @for (entry of otherEntries(); track entry.digest.id) {
+                  <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
+                }
+              </div>
+            </details>
           }
-          @for (entry of primaryEntries(); track entry.digest.id) {
-            <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
-          }
-        }
 
-        @if (otherEntries().length > 0) {
-          <details class="mt-2 group" [open]="primaryEntries().length === 0">
-            <summary
-              style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
-              class="px-1 py-1 font-bold uppercase tracking-wider text-gray-400 hover:text-gray-700 cursor-pointer select-none">
-              Other Chapters ({{ otherEntries().length }})
-            </summary>
-            <div class="flex flex-col gap-1.5 mt-1">
-              @for (entry of otherEntries(); track entry.digest.id) {
-                <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
-              }
-            </div>
-          </details>
-        }
+          @if (primaryEntries().length > 0) {
+            @if (otherEntries().length > 0 || pinnedEntries().length > 0) {
+              <div
+                style="font-size: calc(0.625rem * var(--llm-font-scale, 1))"
+                class="font-bold uppercase tracking-wider text-indigo-700 px-1 pt-1">
+                {{ followHud() && otherEntries().length > 0 ? '🎯 Relevant to Focus' : 'Timeline Digests' }}
+                ({{ primaryEntries().length }})
+              </div>
+            }
+            @for (entry of primaryEntries(); track entry.digest.id) {
+              <ng-container *ngTemplateOutlet="tocRowTemplate; context: { $implicit: entry }"></ng-container>
+            }
+          }
+        </div>
       }
     </llm-scroll-viewport>
   </div>

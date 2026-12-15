@@ -175,7 +175,7 @@
                 "baseRef": "main",
                 "targetRef": "candidate/cand-jwt-1",
                 "files": [
-                  { "path": "src/auth.go", "status": "added", "additions": 8, "deletions": 0 }
+                  { "path": "src/auth.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 8, "deletions": 0 }
                 ]
               },
               {
@@ -187,7 +187,7 @@
                 "baseRef": "main",
                 "targetRef": "candidate/cand-mw-1",
                 "files": [
-                  { "path": "src/main.go", "status": "modified", "additions": 3, "deletions": 1 }
+                  { "path": "src/main.go", "status": "FILE_CHANGE_STATUS_MODIFIED", "additions": 3, "deletions": 1 }
                 ]
               }
             ]

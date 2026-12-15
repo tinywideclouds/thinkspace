@@ -113,6 +113,7 @@ type ChatSession struct {
 	workspaceService   *thinkspace.Service
 	bundleAssembler    *bundle.BundleAssembler
 	digestManager      *DigestManager
+	sessionDigestor    *SessionDigestor
 	subGraphs          *SubGraphResolver
 	turnFactory        *TurnRunnerFactory
 	systemEngine       *SystemEngine
@@ -248,6 +249,7 @@ func NewChatSession(
 	if digestManager != nil {
 		sessionDigestor = digestManager.ForSession(session, registry, workspaceService)
 	}
+	session.sessionDigestor = sessionDigestor
 
 	session.turnFactory = NewTurnRunnerFactory(
 		logger,
@@ -263,6 +265,13 @@ func NewChatSession(
 	session.systemEngine = NewSystemEngine(logger, session, registry, workspaceService)
 
 	return session, nil
+}
+
+// SetDigestionRunner overrides the background goroutine launcher on the session's digestor (for deterministic tests).
+func (s *ChatSession) SetDigestionRunner(launchFn func(func())) {
+	if s != nil && s.sessionDigestor != nil {
+		s.sessionDigestor.SetRunner(launchFn)
+	}
 }
 
 func (s *ChatSession) RepoMounts() []workbench.RepoMount {
@@ -760,6 +769,26 @@ func (s *ChatSession) RetryTurnOnBranch(
 	return s.executeTurnOnCatalyst(ctx, address, catalystID, cleanPrompt, targetNode.Content, effectiveOpts, sink, gatekeeper, emitter)
 }
 
+func (s *ChatSession) triggerPostTurnDigestion(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	effectiveReg *config.Registry,
+) {
+	if s == nil || s.sessionDigestor == nil || address == nil || thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		return
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	var memCfg thinkstate.MemoryConfig
+	if effectiveReg != nil {
+		if ts, ok := effectiveReg.GetThinkState(s.ActiveThinkState()); ok && ts != nil {
+			memCfg = ts.Config().Memory
+		}
+	}
+	s.sessionDigestor.EvaluateAndTrigger(ctx, address, memCfg)
+}
+
 func (s *ChatSession) executeTurnOnCatalyst(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -858,6 +887,10 @@ func (s *ChatSession) executeTurnOnCatalyst(
 				return sysErr
 			}
 			continue
+		}
+
+		if !isAside && !res.State.Aborted {
+			s.triggerPostTurnDigestion(ctx, address, effectiveReg)
 		}
 
 		return nil

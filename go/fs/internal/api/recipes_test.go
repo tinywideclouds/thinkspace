@@ -146,7 +146,9 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(sentRR.Body.Bytes(), &sentResp); err != nil {
 		t.Fatalf("strict protojson decode sentResp failed: %v", err)
 	}
-	if sentResp.Mode != "sent" || sentResp.AsNow != nil || sentResp.AsSent.GetCatalyst().GetContent() != "Original API design prompt" {
+	if sentResp.Mode != pb.RecipeInspectionMode_RECIPE_INSPECTION_MODE_SENT ||
+		sentResp.AsNow != nil ||
+		sentResp.AsSent.GetCatalyst().GetContent() != "Original API design prompt" {
 		t.Errorf("unexpected sent response: %+v", &sentResp)
 	}
 
@@ -168,8 +170,10 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 	if !cmpResp.Delta.CatalystChanged || cmpResp.AsNow.GetCatalyst().GetContent() != "Amended API design prompt v2" {
 		t.Errorf("expected CatalystChanged with amended content, got %+v", cmpResp.AsNow.GetCatalyst())
 	}
-	if !cmpResp.Delta.ConfigChanged || cmpResp.CurrentConfigScope != "chat" || !strings.Contains(cmpResp.AsNow.Persona, "Chat override Go rules.") {
-		t.Errorf("expected ConfigChanged with chat scope override, got scope=%q delta=%+v", cmpResp.CurrentConfigScope, cmpResp.Delta)
+	if !cmpResp.Delta.ConfigChanged ||
+		cmpResp.CurrentConfigScope != pb.ConfigScope_CONFIG_SCOPE_CHAT ||
+		!strings.Contains(cmpResp.AsNow.Persona, "Chat override Go rules.") {
+		t.Errorf("expected ConfigChanged with chat scope override, got scope=%v delta=%+v", cmpResp.CurrentConfigScope, cmpResp.Delta)
 	}
 
 	// 3. Test listing recipes by target node ID

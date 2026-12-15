@@ -42,8 +42,18 @@
   "digests": {
     "e9b8c110-1234-7000-8000-000000000000": {
       "id": "e9b8c110-1234-7000-8000-000000000000",
+      "kind": "DIGEST_KIND_MAIN",
+      "title": "Angular 22 Signals & AnalogJS",
       "summary": "Decided to build the timeline using Angular 22 Signals and AnalogJS.",
-      "isSticky": true
+      "isSticky": true,
+      "tags": [
+        "ui",
+        "angular"
+      ],
+      "summarizedEvents": [
+        "e9b8c110-1234-7000-8000-000000000003",
+        "e9b8c110-1234-7000-8000-000000000004"
+      ]
     }
   },
   "focus": {
@@ -237,17 +247,17 @@
             "fileContexts": [
               {
                 "path": "src/main.go",
-                "level": "injected",
+                "level": "FILE_CONTEXT_LEVEL_INJECTED",
                 "tokenCount": 145
               },
               {
                 "path": "src/user.go",
-                "level": "injected",
+                "level": "FILE_CONTEXT_LEVEL_INJECTED",
                 "tokenCount": 95
               },
               {
                 "path": "src/go.mod",
-                "level": "structural",
+                "level": "FILE_CONTEXT_LEVEL_STRUCTURAL",
                 "tokenCount": 18
               }
             ],
@@ -286,21 +296,21 @@
                 "candidateId": "cand-proj-1",
                 "accepted": false,
                 "passed": true,
-                "verificationStatus": "verified",
-                "resolutionStatus": "pending",
+                "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+                "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
                 "baseRef": "main",
                 "targetRef": "candidate/cand-proj-1",
                 "reason": "[VERIFY] go test ./...: OK",
                 "files": [
                   {
                     "path": "src/projection.go",
-                    "status": "added",
+                    "status": "FILE_CHANGE_STATUS_ADDED",
                     "additions": 6,
                     "deletions": 0
                   },
                   {
                     "path": "src/main.go",
-                    "status": "modified",
+                    "status": "FILE_CHANGE_STATUS_MODIFIED",
                     "additions": 2,
                     "deletions": 1
                   }
@@ -332,15 +342,15 @@
                 "candidateId": "cand-proj-2",
                 "accepted": false,
                 "passed": false,
-                "verificationStatus": "verify_failed",
-                "resolutionStatus": "pending",
+                "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED",
+                "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
                 "baseRef": "main",
                 "targetRef": "candidate/cand-proj-2",
                 "reason": "[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
                 "files": [
                   {
                     "path": "src/reflect_proj.go",
-                    "status": "added",
+                    "status": "FILE_CHANGE_STATUS_ADDED",
                     "additions": 5,
                     "deletions": 0
                   }
@@ -475,13 +485,13 @@
                     "files": [
                       {
                         "path": "src/projection.go",
-                        "status": "added",
+                        "status": "FILE_CHANGE_STATUS_ADDED",
                         "additions": 6,
                         "deletions": 0
                       },
                       {
                         "path": "src/main.go",
-                        "status": "modified",
+                        "status": "FILE_CHANGE_STATUS_MODIFIED",
                         "additions": 2,
                         "deletions": 1
                       }
@@ -498,7 +508,7 @@
                     "files": [
                       {
                         "path": "src/reflect_proj.go",
-                        "status": "added",
+                        "status": "FILE_CHANGE_STATUS_ADDED",
                         "additions": 5,
                         "deletions": 0
                       }
@@ -692,7 +702,7 @@
                     "files": [
                       {
                         "path": "src/db/config.go",
-                        "status": "modified",
+                        "status": "FILE_CHANGE_STATUS_MODIFIED",
                         "additions": 4,
                         "deletions": 1
                       }
@@ -709,7 +719,7 @@
                     "files": [
                       {
                         "path": "src/db/pool.go",
-                        "status": "modified",
+                        "status": "FILE_CHANGE_STATUS_MODIFIED",
                         "additions": 3,
                         "deletions": 1
                       }
@@ -924,7 +934,7 @@
                     "files": [
                       {
                         "path": "src/auth.go",
-                        "status": "added",
+                        "status": "FILE_CHANGE_STATUS_ADDED",
                         "additions": 8,
                         "deletions": 0
                       }
@@ -941,7 +951,7 @@
                     "files": [
                       {
                         "path": "src/main.go",
-                        "status": "modified",
+                        "status": "FILE_CHANGE_STATUS_MODIFIED",
                         "additions": 3,
                         "deletions": 1
                       }
@@ -1679,11 +1689,17 @@
       },
       {
         "offsetMs": 1000,
-        "awaitAction": "transitionDecision",
+        "awaitAction": "scaffoldDecision",
         "payload": {
-          "requestTransition": {
+          "requestScaffold": {
             "targetThinkState": "golang",
-            "reasoning": "The user is requesting a Go HTTP server. I need to transition to the golang engineering domain to execute this."
+            "reasoning": "The user is requesting a Go HTTP server. I need to scaffold the golang engineering environment to execute this.",
+            "runtime": "RUNTIME_KIND_CONTAINER",
+            "image": "thinkspace/golang-plugin:latest",
+            "scaffoldDirectories": [
+              "cmd",
+              "internal"
+            ]
           }
         }
       },
@@ -1815,21 +1831,21 @@
           "candidateId": "cand-proj-1",
           "accepted": false,
           "passed": true,
-          "verificationStatus": "verified",
-          "resolutionStatus": "pending",
+          "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+          "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
           "baseRef": "main",
           "targetRef": "candidate/cand-proj-1",
           "reason": "[VERIFY] go test ./...: OK",
           "files": [
             {
               "path": "src/projection.go",
-              "status": "added",
+              "status": "FILE_CHANGE_STATUS_ADDED",
               "additions": 6,
               "deletions": 0
             },
             {
               "path": "src/main.go",
-              "status": "modified",
+              "status": "FILE_CHANGE_STATUS_MODIFIED",
               "additions": 2,
               "deletions": 1
             }
@@ -1874,15 +1890,15 @@
           "candidateId": "cand-proj-2",
           "accepted": false,
           "passed": false,
-          "verificationStatus": "verify_failed",
-          "resolutionStatus": "pending",
+          "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED",
+          "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
           "baseRef": "main",
           "targetRef": "candidate/cand-proj-2",
           "reason": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
           "files": [
             {
               "path": "src/reflect_proj.go",
-              "status": "added",
+              "status": "FILE_CHANGE_STATUS_ADDED",
               "additions": 5,
               "deletions": 0
             }
@@ -1914,20 +1930,21 @@
           "candidateId": "cand-proj-1",
           "accepted": true,
           "passed": true,
-          "resolutionStatus": "accepted",
+          "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+          "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_ACCEPTED",
           "baseRef": "main",
           "targetRef": "proposal-cand-proj-1",
           "reason": "Clean separation of projection engine",
           "files": [
             {
               "path": "src/projection.go",
-              "status": "added",
+              "status": "FILE_CHANGE_STATUS_ADDED",
               "additions": 6,
               "deletions": 0
             },
             {
               "path": "src/main.go",
-              "status": "modified",
+              "status": "FILE_CHANGE_STATUS_MODIFIED",
               "additions": 2,
               "deletions": 1
             }
@@ -1953,7 +1970,7 @@
           "agentCount": 1,
           "requireGate": true,
           "riskReason": "Foundational domain contract imported by config, llm, cognition, and session; human sign-off prevents cascading signature churn.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -1984,7 +2001,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2009,7 +2026,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2030,7 +2047,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2060,7 +2077,7 @@
           "agentCount": 2,
           "requireGate": false,
           "riskReason": "Git branch fast-forward semantics across GoGitEngine and GoExecEngine benefit from exploring 2 candidate approaches.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2088,7 +2105,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2117,7 +2134,7 @@
           "agentCount": 1,
           "requireGate": true,
           "riskReason": "Final end-to-end orchestration seam; pause before merging into main.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2142,7 +2159,7 @@
           "agentCount": 1,
           "requireGate": true,
           "riskReason": "Foundational domain contract imported by config, llm, cognition, and session; human sign-off prevents cascading signature churn.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2173,7 +2190,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2198,7 +2215,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2219,7 +2236,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2249,7 +2266,7 @@
           "agentCount": 2,
           "requireGate": false,
           "riskReason": "Git branch fast-forward semantics across GoGitEngine and GoExecEngine benefit from exploring 2 candidate approaches.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2277,7 +2294,7 @@
           "agentCount": 1,
           "requireGate": false,
           "riskReason": "",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",
@@ -2306,7 +2323,7 @@
           "agentCount": 1,
           "requireGate": true,
           "riskReason": "Final end-to-end orchestration seam; pause before merging into main.",
-          "status": "pending",
+          "status": "WORK_PACKAGE_STATUS_PENDING",
           "candidateId": "",
           "leafNodeId": "",
           "failureTrace": "",

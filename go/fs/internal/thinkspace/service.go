@@ -438,8 +438,6 @@ func (s *Service) Workbench(projectID string) *workbench.Workbench {
 	return workbench.New(s.WorkbenchDirectory(projectID))
 }
 
-// WorkspaceFS returns the configured WorkspaceFS (e.g. a remote container volume client)
-// or falls back to the local disk Workbench rooted at <workspaceRoot>/<projectID>/workbench.
 func (s *Service) WorkspaceFS(projectID string) workbench.WorkspaceFS {
 	if s != nil && s.workspaceFS != nil {
 		return s.workspaceFS
@@ -547,8 +545,6 @@ func (s *Service) ExitWorkbenchPreview(ctx context.Context) error {
 	return s.engine.InitWorkbench(ctx, s.DefaultBranch())
 }
 
-// EnsureWorkbenchBranch checks out (or creates from current HEAD) the specified branch in the
-// workbench WITHOUT mutating s.DefaultBranch(), allowing isolated Epic staging branches.
 func (s *Service) EnsureWorkbenchBranch(ctx context.Context, branch string) error {
 	if s == nil || s.engine == nil {
 		return fmt.Errorf("workbench versioner is not initialized")
@@ -583,8 +579,6 @@ func (s *Service) ResolveCandidateOnBranch(
 	return s.ResolveCandidateOutcomeOnBranch(ctx, c, baseBranch, candidateID, false, accept, reason)
 }
 
-// ResolveCandidateOutcomeOnBranch accepts or rejects candidateID against baseBranch while
-// preserving the candidate's verification status (`passed`) on the recorded resolution event.
 func (s *Service) ResolveCandidateOutcomeOnBranch(
 	ctx context.Context,
 	c *thinkgraph.ChatAddress,
@@ -940,13 +934,26 @@ func (s *Service) AppendDigest(
 	isSticky bool,
 	summarized []uuid.UUID,
 ) error {
-	_, err := s.AppendDigestReturningMeta(ctx, c, title, summary, tags, isSticky, summarized)
+	_, err := s.AppendDigestWithKindReturningMeta(ctx, c, thinkgraph.DigestKindMain, title, summary, tags, isSticky, summarized)
 	return err
 }
 
 func (s *Service) AppendDigestReturningMeta(
 	ctx context.Context,
 	c *thinkgraph.ChatAddress,
+	title string,
+	summary string,
+	tags []string,
+	isSticky bool,
+	summarized []uuid.UUID,
+) (thinkgraph.DigestMeta, error) {
+	return s.AppendDigestWithKindReturningMeta(ctx, c, thinkgraph.DigestKindMain, title, summary, tags, isSticky, summarized)
+}
+
+func (s *Service) AppendDigestWithKindReturningMeta(
+	ctx context.Context,
+	c *thinkgraph.ChatAddress,
+	kind thinkgraph.DigestKind,
 	title string,
 	summary string,
 	tags []string,
@@ -961,6 +968,7 @@ func (s *Service) AppendDigestReturningMeta(
 	}
 	meta := thinkgraph.DigestMeta{
 		ID:               uuid.NewV7(),
+		Kind:             thinkgraph.NormalizeDigestKind(kind),
 		Title:            strings.TrimSpace(title),
 		Summary:          summary,
 		Tags:             tags,

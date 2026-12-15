@@ -34,7 +34,7 @@ describe('MockThinkspaceStateService & Mock DI Wiring', () => {
     expect(narrowed.map((c) => c.slash)).toEqual(['/d paginate']);
   });
 
-  it('binds all 4 mock services to the exact DI tokens and serves mock context recipes through CognitiveStore', async () => {
+  it('validates all generated mock-graph.json schemas cleanly and binds all 4 mock services to their DI tokens', async () => {
     TestBed.configureTestingModule({
       providers: [
         CognitiveStore,
@@ -45,10 +45,13 @@ describe('MockThinkspaceStateService & Mock DI Wiring', () => {
       ],
     });
 
+    const transport = TestBed.inject(TransportService) as unknown as MockTransportService;
+    expect(transport).toBeInstanceOf(MockTransportService);
+    expect(transport.validateMockGraph()).toBe(true);
+
     expect(TestBed.inject(ThinkspaceStateService)).toBeInstanceOf(MockThinkspaceStateService);
     expect(TestBed.inject(WorkbenchService)).toBeInstanceOf(MockWorkbenchService);
     expect(TestBed.inject(ChatApiService)).toBeInstanceOf(MockChatApiService);
-    expect(TestBed.inject(TransportService)).toBeInstanceOf(MockTransportService);
 
     const cognitive = TestBed.inject(CognitiveStore);
     const recipe = await cognitive.inspectContextRecipe('rec-worker-agent-1');

@@ -62,11 +62,45 @@ describe('turns.projection', () => {
     expect(resolveTurnTailNodeId(turns[1])).toBe('p-2');
   });
 
-  it('builds numbered TOC entries with HUD and hover tag matching', () => {
-    const entries = buildTocDigestEntries({
+  it('excludes aside digests from TOC, omits unstable chapter numbers while hasMoreDigests is true, and numbers chapters once full horizon is loaded', () => {
+    const partialEntries = buildTocDigestEntries({
+      chapters: [
+        {
+          id: 'd-10',
+          kind: 'main',
+          title: 'Latest Horizon Digest',
+          summary: 'Tapikka',
+          isSticky: false,
+          tags: ['hittites', 'archives'],
+          summarizedEvents: ['ev-10', 'ev-11'],
+        },
+        {
+          id: 'd-aside',
+          kind: 'aside',
+          title: 'Aside Tangent',
+          summary: 'Should not appear in TOC',
+          isSticky: false,
+          tags: ['aside'],
+          summarizedEvents: ['aside-1'],
+        },
+      ],
+      expandedIds: new Set(['d-10']),
+      loadingIds: new Set(),
+      pinnedUiIds: new Set(),
+      hudTags: new Set(),
+      hoveredTag: 'archives',
+      hasMoreDigests: true,
+    });
+
+    expect(partialEntries).toHaveLength(1);
+    expect(partialEntries[0].chapterNumber).toBeNull();
+    expect(partialEntries[0].hoverMatch).toBe(true);
+
+    const completeEntries = buildTocDigestEntries({
       chapters: [
         {
           id: 'd-1',
+          kind: 'main',
           title: 'Provincial Archives',
           summary: 'Tapikka',
           isSticky: false,
@@ -74,9 +108,10 @@ describe('turns.projection', () => {
           summarizedEvents: ['ev-1', 'ev-2'],
         },
         {
-          id: 'd-aside',
-          title: 'Off-record note',
-          summary: 'Unnumbered',
+          id: 'd-note',
+          kind: 'main',
+          title: 'Sticky Rule',
+          summary: 'Unnumbered sticky note',
           isSticky: true,
           tags: ['diplomacy'],
           summarizedEvents: [],
@@ -87,16 +122,16 @@ describe('turns.projection', () => {
       pinnedUiIds: new Set(),
       hudTags: new Set(['diplomacy']),
       hoveredTag: 'archives',
+      hasMoreDigests: false,
     });
 
-    expect(entries).toHaveLength(2);
-    expect(entries[0].chapterNumber).toBe(1);
-    expect(entries[0].expanded).toBe(true);
-    expect(entries[0].hoverMatch).toBe(true);
-    expect(entries[0].matchesHud).toBe(false);
-    expect(entries[1].chapterNumber).toBeNull();
-    expect(entries[1].pinnedContext).toBe(true);
-    expect(entries[1].pinnedUI).toBe(true);
-    expect(entries[1].matchesHud).toBe(true);
+    expect(completeEntries).toHaveLength(2);
+    expect(completeEntries[0].chapterNumber).toBe(1);
+    expect(completeEntries[0].expanded).toBe(true);
+    expect(completeEntries[0].matchesHud).toBe(false);
+    expect(completeEntries[1].chapterNumber).toBeNull();
+    expect(completeEntries[1].pinnedContext).toBe(true);
+    expect(completeEntries[1].pinnedUI).toBe(true);
+    expect(completeEntries[1].matchesHud).toBe(true);
   });
 });

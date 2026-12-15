@@ -10,10 +10,15 @@ import {
   AvailableSpaces,
   AvailableSpacesSchema,
   BundleSettingsSchema,
+  ChallengeRetention as ProtoChallengeRetention,
+  ChallengeTrigger as ProtoChallengeTrigger,
   ChatMeta as ProtoChatMeta,
   ChatMetaListSchema,
   ChatMetaSchema,
+  ComposerCommandKind as ProtoComposerCommandKind,
   CreateChatRequestSchema,
+  ImagePolicy as ProtoImagePolicy,
+  LlmFallbackPolicy as ProtoLlmFallbackPolicy,
   LLMFallbackSettingsSchema,
   ReviewPolicySettingsSchema,
   SpaceSettingsSchema,
@@ -55,60 +60,142 @@ function mapProtoChatMeta(proto: ProtoChatMeta): ChatMeta {
   };
 }
 
-function normalizeChallengeTrigger(raw?: string): ChallengeTrigger | '' {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'off':
+export function mapChallengeTriggerFromProto(
+  trigger: ProtoChallengeTrigger
+): ChallengeTrigger | '' {
+  switch (trigger) {
+    case ProtoChallengeTrigger.OFF:
       return 'off';
-    case 'on_demand':
+    case ProtoChallengeTrigger.ON_DEMAND:
       return 'on_demand';
-    case 'auto_before_review':
+    case ProtoChallengeTrigger.AUTO_BEFORE_REVIEW:
       return 'auto_before_review';
+    case ProtoChallengeTrigger.UNSPECIFIED:
     default:
       return '';
   }
 }
 
-function normalizeChallengeRetention(raw?: string): ChallengeRetention | '' {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'ephemeral':
-      return 'ephemeral';
-    case 'keep_on_fix':
-      return 'keep_on_fix';
-    case 'keep_always':
-      return 'keep_always';
-    default:
-      return '';
-  }
-}
-
-function normalizeFallbackPolicy(raw?: string): LLMFallbackPolicy {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'ask':
-      return 'ask';
-    case 'always':
-    case 'auto':
-      return 'always';
-    case 'lease':
-      return 'lease';
-    case 'disabled':
+export function mapChallengeTriggerToProto(
+  trigger: ChallengeTrigger | '' | undefined
+): ProtoChallengeTrigger {
+  switch (trigger) {
     case 'off':
-    case 'never':
-      return 'disabled';
+      return ProtoChallengeTrigger.OFF;
+    case 'on_demand':
+      return ProtoChallengeTrigger.ON_DEMAND;
+    case 'auto_before_review':
+      return ProtoChallengeTrigger.AUTO_BEFORE_REVIEW;
+    default:
+      return ProtoChallengeTrigger.UNSPECIFIED;
+  }
+}
+
+export function mapChallengeRetentionFromProto(
+  retention: ProtoChallengeRetention
+): ChallengeRetention | '' {
+  switch (retention) {
+    case ProtoChallengeRetention.EPHEMERAL:
+      return 'ephemeral';
+    case ProtoChallengeRetention.KEEP_ON_FIX:
+      return 'keep_on_fix';
+    case ProtoChallengeRetention.KEEP_ALWAYS:
+      return 'keep_always';
+    case ProtoChallengeRetention.UNSPECIFIED:
     default:
       return '';
   }
 }
 
-function normalizeImagePolicy(raw?: string): ImagePolicy {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'always':
+export function mapChallengeRetentionToProto(
+  retention: ChallengeRetention | '' | undefined
+): ProtoChallengeRetention {
+  switch (retention) {
+    case 'ephemeral':
+      return ProtoChallengeRetention.EPHEMERAL;
+    case 'keep_on_fix':
+      return ProtoChallengeRetention.KEEP_ON_FIX;
+    case 'keep_always':
+      return ProtoChallengeRetention.KEEP_ALWAYS;
+    default:
+      return ProtoChallengeRetention.UNSPECIFIED;
+  }
+}
+
+function mapFallbackPolicyFromProto(
+  policy: ProtoLlmFallbackPolicy
+): LLMFallbackPolicy {
+  switch (policy) {
+    case ProtoLlmFallbackPolicy.ASK:
+      return 'ask';
+    case ProtoLlmFallbackPolicy.ALWAYS:
       return 'always';
-    case 'on_approve':
-      return 'on_approve';
-    case 'never':
-      return 'never';
+    case ProtoLlmFallbackPolicy.LEASE:
+      return 'lease';
+    case ProtoLlmFallbackPolicy.DISABLED:
+      return 'disabled';
+    case ProtoLlmFallbackPolicy.UNSPECIFIED:
     default:
       return '';
+  }
+}
+
+function mapFallbackPolicyToProto(
+  policy: LLMFallbackPolicy | undefined
+): ProtoLlmFallbackPolicy {
+  switch (policy) {
+    case 'ask':
+      return ProtoLlmFallbackPolicy.ASK;
+    case 'always':
+      return ProtoLlmFallbackPolicy.ALWAYS;
+    case 'lease':
+      return ProtoLlmFallbackPolicy.LEASE;
+    case 'disabled':
+      return ProtoLlmFallbackPolicy.DISABLED;
+    default:
+      return ProtoLlmFallbackPolicy.UNSPECIFIED;
+  }
+}
+
+function mapImagePolicyFromProto(policy: ProtoImagePolicy): ImagePolicy {
+  switch (policy) {
+    case ProtoImagePolicy.ALWAYS:
+      return 'always';
+    case ProtoImagePolicy.ON_APPROVE:
+      return 'on_approve';
+    case ProtoImagePolicy.NEVER:
+      return 'never';
+    case ProtoImagePolicy.UNSPECIFIED:
+    default:
+      return '';
+  }
+}
+
+function mapImagePolicyToProto(
+  policy: ImagePolicy | undefined
+): ProtoImagePolicy {
+  switch (policy) {
+    case 'always':
+      return ProtoImagePolicy.ALWAYS;
+    case 'on_approve':
+      return ProtoImagePolicy.ON_APPROVE;
+    case 'never':
+      return ProtoImagePolicy.NEVER;
+    default:
+      return ProtoImagePolicy.UNSPECIFIED;
+  }
+}
+
+function mapComposerCommandKindFromProto(
+  kind: ProtoComposerCommandKind
+): ComposerCommandKind {
+  switch (kind) {
+    case ProtoComposerCommandKind.TEMPLATE:
+      return 'template';
+    case ProtoComposerCommandKind.MODE:
+    case ProtoComposerCommandKind.UNSPECIFIED:
+    default:
+      return 'mode';
   }
 }
 
@@ -148,7 +235,7 @@ export class SpaceRestFacade {
     const proto = decodeProto(SpaceSettingsSchema, raw);
     let llmFallback: LLMFallbackConfig | undefined;
     if (proto.llmFallback) {
-      const policy = normalizeFallbackPolicy(proto.llmFallback.policy);
+      const policy = mapFallbackPolicyFromProto(proto.llmFallback.policy);
       const until = (proto.llmFallback.until || '').trim();
       const disabled = Boolean(proto.llmFallback.disabled);
       if (disabled || policy || until) {
@@ -160,7 +247,7 @@ export class SpaceRestFacade {
       }
     }
 
-    const imagePolicy = normalizeImagePolicy(proto.imagePolicy);
+    const imagePolicy = mapImagePolicyFromProto(proto.imagePolicy);
 
     return {
       reviewPolicy: {
@@ -185,8 +272,8 @@ export class SpaceRestFacade {
       allowGuidedEpic: proto.allowGuidedEpic,
       allowAgenticEpic: Boolean(proto.allowAgenticEpic),
       guidedAutoContinueSeconds: Math.max(0, proto.guidedAutoContinueSeconds ?? 300),
-      challengeTrigger: normalizeChallengeTrigger(proto.challengeTrigger),
-      challengeRetention: normalizeChallengeRetention(proto.challengeRetention),
+      challengeTrigger: mapChallengeTriggerFromProto(proto.challengeTrigger),
+      challengeRetention: mapChallengeRetentionFromProto(proto.challengeRetention),
       ...(imagePolicy ? { imagePolicy } : {}),
     };
   }
@@ -215,7 +302,7 @@ export class SpaceRestFacade {
         ? {
             llmFallback: create(LLMFallbackSettingsSchema, {
               disabled: Boolean(settings.llmFallback.disabled),
-              policy: normalizeFallbackPolicy(settings.llmFallback.policy),
+              policy: mapFallbackPolicyToProto(settings.llmFallback.policy),
               until: (settings.llmFallback.until || '').trim(),
             }),
           }
@@ -223,9 +310,9 @@ export class SpaceRestFacade {
       allowGuidedEpic: settings.allowGuidedEpic,
       allowAgenticEpic: settings.allowAgenticEpic,
       guidedAutoContinueSeconds: Math.max(0, Math.round(settings.guidedAutoContinueSeconds)),
-      challengeTrigger: settings.challengeTrigger || '',
-      challengeRetention: settings.challengeRetention || '',
-      imagePolicy: settings.imagePolicy || '',
+      challengeTrigger: mapChallengeTriggerToProto(settings.challengeTrigger),
+      challengeRetention: mapChallengeRetentionToProto(settings.challengeRetention),
+      imagePolicy: mapImagePolicyToProto(settings.imagePolicy),
     });
     return toJson(SpaceSettingsSchema, msg);
   }
@@ -242,29 +329,28 @@ export class SpaceRestFacade {
       prompt: sc.prompt,
     }));
 
-    const commands: ComposerCommand[] = (proto.commands || []).map((cmd) => {
-      const kind: ComposerCommandKind = cmd.kind === 'template' ? 'template' : 'mode';
-      return {
-        id: cmd.id,
-        slash: cmd.slash,
-        ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: [...cmd.aliases] } : {}),
-        label: cmd.label,
-        description: cmd.description,
-        ...(cmd.placeholder ? { placeholder: cmd.placeholder } : {}),
-        kind,
-        ...(cmd.role ? { role: cmd.role } : {}),
-        ...(cmd.flow ? { flow: cmd.flow } : {}),
-        ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
-        ...(cmd.requireArg ? { requireArg: true } : {}),
-      };
-    });
+    const commands: ComposerCommand[] = (proto.commands || []).map((cmd) => ({
+      id: cmd.id,
+      slash: cmd.slash,
+      ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: [...cmd.aliases] } : {}),
+      label: cmd.label,
+      description: cmd.description,
+      ...(cmd.placeholder ? { placeholder: cmd.placeholder } : {}),
+      kind: mapComposerCommandKindFromProto(cmd.kind),
+      ...(cmd.role ? { role: cmd.role } : {}),
+      ...(cmd.flow ? { flow: cmd.flow } : {}),
+      ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
+      ...(cmd.requireArg ? { requireArg: true } : {}),
+    }));
 
     return {
       thinkState: proto.thinkState || 'intake',
       hasChatRole: Boolean(proto.hasChatRole),
       supportsChallenge: Boolean(proto.supportsChallenge),
-      defaultChallengeTrigger: normalizeChallengeTrigger(proto.defaultChallengeTrigger),
-      defaultChallengeRetention: normalizeChallengeRetention(proto.defaultChallengeRetention),
+      defaultChallengeTrigger: mapChallengeTriggerFromProto(proto.defaultChallengeTrigger),
+      defaultChallengeRetention: mapChallengeRetentionFromProto(
+        proto.defaultChallengeRetention
+      ),
       shortcuts,
       commands,
     };

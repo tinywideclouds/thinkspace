@@ -49,16 +49,14 @@ export type CandidateVerificationStatus =
   | ''
   | 'verified'
   | 'verify_failed'
-  | 'no_changes'
-  | string;
+  | 'no_changes';
 
 export type CandidateResolutionStatus =
   | ''
   | 'pending'
   | 'accepted'
   | 'rejected'
-  | 'superseded'
-  | string;
+  | 'superseded';
 
 export interface CandidateResolutionGraphEvent extends BaseGraphEvent {
   type: 'candidate_resolution';
@@ -134,8 +132,7 @@ export type WorkPackageStatus =
   | 'completed'
   | 'failed'
   | 'blocked'
-  | 'skipped'
-  | string;
+  | 'skipped';
 
 export type FanInMode = 'timeline_review' | 'brief_receipt' | 'graph_only';
 
@@ -241,8 +238,11 @@ export interface ProjectionCoordinate {
   projectionId: string;
 }
 
+export type DigestKind = 'main' | 'aside';
+
 export interface DigestMeta {
   id: string;
+  kind?: DigestKind;
   title?: string;
   summary: string;
   isSticky: boolean;
@@ -324,9 +324,11 @@ export enum PhaseGateAction {
   STOP = 3,
 }
 
+export type FileContextLevel = 'injected' | 'structural' | 'summary' | 'skeleton';
+
 export interface FileContextMetaData {
   path: string;
-  level: string;
+  level: FileContextLevel;
   tokenCount: number;
 }
 
@@ -363,11 +365,6 @@ export interface CandidatePathConflict {
   branchRefs: string[];
 }
 
-/**
- * Inspects a subset of `CandidateReviewOption`s (matching `selectedBranchRefs`) and returns
- * any file paths modified by 2 or more selected candidates so the UI can warn or block
- * conflicting mechanical merges (and power future conflict-resolution views).
- */
 export function detectCandidateReviewConflicts(
   candidates: ReadonlyArray<CandidateReviewOption>,
   selectedBranchRefs: ReadonlyArray<string>
@@ -410,10 +407,6 @@ export function detectCandidateReviewConflicts(
   return conflicts.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/**
- * Returns all non-synthesis candidate branchRefs when 2+ candidates have known,
- * completely disjoint file sets (preferring passed candidates when >=2 passed).
- */
 export function findDisjointCandidateBranches(
   candidates: ReadonlyArray<CandidateReviewOption>
 ): string[] {
@@ -730,6 +723,11 @@ export interface RecipeTokenSummary {
   totalTokens: number;
 }
 
+export type ConfigScope = 'default' | 'space' | 'chat';
+export type FileContextDeltaStatus = 'added' | 'removed' | 'modified';
+export type RecipeInspectionMode = 'compare' | 'sent';
+export type RuntimeKind = 'local' | 'container';
+
 export interface ContextRecipeMeta {
   id: string;
   targetNodeId: string;
@@ -738,7 +736,7 @@ export interface ContextRecipeMeta {
   role: string;
   model: string;
   thinkState: string;
-  configScope?: string;
+  configScope?: ConfigScope;
   configBlobSha?: string;
   iteration: number;
   createdAt: string;
@@ -753,7 +751,7 @@ export interface ContextRecipeMeta {
 
 export interface FileContextDelta {
   path: string;
-  status: 'added' | 'removed' | 'modified' | string;
+  status: FileContextDeltaStatus;
   oldTokens: number;
   newTokens: number;
 }
@@ -761,8 +759,8 @@ export interface FileContextDelta {
 export interface ContextRecipeDelta {
   identical: boolean;
   configChanged: boolean;
-  oldConfigScope?: string;
-  newConfigScope?: string;
+  oldConfigScope?: ConfigScope;
+  newConfigScope?: ConfigScope;
   personaChanged: boolean;
   formattingChanged: boolean;
   changedMapbookLayers: string[];
@@ -777,11 +775,11 @@ export interface ContextRecipeDelta {
 }
 
 export interface ContextRecipeComparison {
-  mode: 'compare' | 'sent' | string;
+  mode: RecipeInspectionMode;
   recipe: ContextRecipeMeta;
   asSent: CompiledThinkBundle;
   asNow?: CompiledThinkBundle;
-  currentConfigScope?: string;
+  currentConfigScope?: ConfigScope;
   currentConfigSha?: string;
   delta?: ContextRecipeDelta;
 }
@@ -856,7 +854,7 @@ export interface InspectedFileChange extends FileChangeRecord {
 export interface PendingScaffoldRequest {
   targetThinkState: string;
   reasoning: string;
-  runtime?: string;
+  runtime?: RuntimeKind;
   image?: string;
   scaffoldDirectories?: string[];
 }

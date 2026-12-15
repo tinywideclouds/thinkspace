@@ -27,14 +27,14 @@
       "candidateId": "cand-proj-1",
       "accepted": false,
       "passed": true,
-      "verificationStatus": "verified",
-      "resolutionStatus": "pending",
+      "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+      "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
       "baseRef": "main",
       "targetRef": "candidate/cand-proj-1",
       "reason": "[VERIFY] go test ./...: OK",
       "files": [
-        { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
-        { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+        { "path": "src/projection.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 6, "deletions": 0 },
+        { "path": "src/main.go", "status": "FILE_CHANGE_STATUS_MODIFIED", "additions": 2, "deletions": 1 }
       ]
     }
   },
@@ -66,13 +66,13 @@
       "candidateId": "cand-proj-2",
       "accepted": false,
       "passed": false,
-      "verificationStatus": "verify_failed",
-      "resolutionStatus": "pending",
+      "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED",
+      "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
       "baseRef": "main",
       "targetRef": "candidate/cand-proj-2",
       "reason": "verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
       "files": [
-        { "path": "src/reflect_proj.go", "status": "added", "additions": 5, "deletions": 0 }
+        { "path": "src/reflect_proj.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 5, "deletions": 0 }
       ]
     }
   },
@@ -97,13 +97,14 @@
       "candidateId": "cand-proj-1",
       "accepted": true,
       "passed": true,
-      "resolutionStatus": "accepted",
+      "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+      "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_ACCEPTED",
       "baseRef": "main",
       "targetRef": "proposal-cand-proj-1",
       "reason": "Clean separation of projection engine",
       "files": [
-        { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
-        { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+        { "path": "src/projection.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 6, "deletions": 0 },
+        { "path": "src/main.go", "status": "FILE_CHANGE_STATUS_MODIFIED", "additions": 2, "deletions": 1 }
       ]
     }
   }

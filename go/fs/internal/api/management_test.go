@@ -14,7 +14,6 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
@@ -26,11 +25,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-var strictProtoUnmarshaler = protojson.UnmarshalOptions{DiscardUnknown: false}
-
 func setupManagementAPI(t *testing.T) (*http.ServeMux, *thinkspace.ServiceManager) {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
 	factory := func(repoRoot string) workbench.Versioner { return nil }
@@ -165,7 +162,7 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 }
 
 func TestManagementAPI_GetSpaces(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 	configsDir := filepath.Join(t.TempDir(), "configs")
 	_ = os.MkdirAll(configsDir, 0755)
@@ -293,6 +290,75 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 	}
 }
 
+func TestManagementAPI_GetDigests_KindFilteringAndBackwardCursorHorizon(t *testing.T) {
+	mux, manager := setupManagementAPI(t)
+	ctx := context.Background()
+	spaceID := "sandbox"
+	chatID := "chat-digests"
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	svc := manager.GetService(spaceID)
+
+	id1 := uuid.MustParse("01950000-0000-7000-8000-000000000001")
+	id2 := uuid.MustParse("01950000-0000-7000-8000-000000000002")
+	id3 := uuid.MustParse("01950000-0000-7000-8000-000000000003")
+
+	for _, d := range []thinkgraph.DigestMeta{
+		{ID: id1, Kind: "", Title: "Legacy Implicit Main", Summary: "Defaults to main"},
+		{ID: id2, Kind: thinkgraph.DigestKindAside, Title: "Aside Tangent", Summary: "Off-record tangent"},
+		{ID: id3, Kind: thinkgraph.DigestKindMain, Title: "Latest Main Chapter", Summary: "Newest chapter"},
+	} {
+		if err := svc.Dispatcher().SaveDigest(ctx, chat, d); err != nil {
+			t.Fatalf("SaveDigest(%s) failed: %v", d.Title, err)
+		}
+	}
+
+	fetch := func(query string) *pb.DigestList {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/digests"+query, nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET digests%s returned %d: %s", query, rr.Code, rr.Body.String())
+		}
+		var list pb.DigestList
+		if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+			t.Fatalf("strict DigestList decode failed: %v", err)
+		}
+		return &list
+	}
+
+	// 1. Unfiltered returns all 3 in chronological order with explicit pb.DigestKind enum values
+	all := fetch("")
+	if len(all.Digests) != 3 ||
+		all.Digests[0].Kind != pb.DigestKind_DIGEST_KIND_MAIN ||
+		all.Digests[1].Kind != pb.DigestKind_DIGEST_KIND_ASIDE ||
+		all.Digests[2].Kind != pb.DigestKind_DIGEST_KIND_MAIN {
+		t.Fatalf("unexpected unfiltered digests: %+v", all.Digests)
+	}
+
+	// 2. ?kind=main excludes aside digests while keeping legacy empty-kind digests as DIGEST_KIND_MAIN
+	mainOnly := fetch("?kind=main")
+	if len(mainOnly.Digests) != 2 ||
+		mainOnly.Digests[0].Id != id1.String() ||
+		mainOnly.Digests[1].Id != id3.String() {
+		t.Fatalf("expected 2 main digests [id1, id3], got %+v", mainOnly.Digests)
+	}
+
+	// 3. ?kind=aside returns only aside digests
+	asideOnly := fetch("?kind=aside")
+	if len(asideOnly.Digests) != 1 ||
+		asideOnly.Digests[0].Id != id2.String() ||
+		asideOnly.Digests[0].Kind != pb.DigestKind_DIGEST_KIND_ASIDE {
+		t.Fatalf("expected 1 aside digest [id2], got %+v", asideOnly.Digests)
+	}
+
+	// 4. Backward TOC pagination (?kind=main&cursor=id3&limit=1) returns older main digest before cursor
+	olderPage := fetch("?kind=main&cursor=" + id3.String() + "&limit=1")
+	if len(olderPage.Digests) != 1 || olderPage.Digests[0].Id != id1.String() {
+		t.Fatalf("expected older page before id3 to return [id1], got %+v", olderPage.Digests)
+	}
+}
+
 func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 	mux, manager := setupManagementAPI(t)
 	spaceID := "sandbox"
@@ -400,7 +466,9 @@ func TestManagementAPI_GetEvents_GapFillAndPinMutations(t *testing.T) {
 		if err := strictProtoUnmarshaler.Unmarshal(patchDigestRR.Body.Bytes(), &patchedProto); err != nil {
 			t.Fatalf("strict protojson DigestMeta decode failed: %v", err)
 		}
-		if !patchedProto.IsSticky || patchedProto.Title != "Pinned Chapter" {
+		if !patchedProto.IsSticky ||
+			patchedProto.Title != "Pinned Chapter" ||
+			patchedProto.Kind != pb.DigestKind_DIGEST_KIND_MAIN {
 			t.Errorf("unexpected patched digest proto: %+v", &patchedProto)
 		}
 	})
@@ -514,5 +582,67 @@ func TestManagementAPI_ContextsLensesAndEventMutations(t *testing.T) {
 	nodes, err := manager.GraphRepository().GetNodes(ctx, chat, []string{ev.ID.String()})
 	if err != nil || len(nodes) != 1 || nodes[0].Content != "Edited prompt" {
 		t.Errorf("expected updated node content 'Edited prompt', got %+v (err=%v)", nodes, err)
+	}
+}
+
+func TestManagementAPI_ColdBootJITLedgerSyncAndPathSegmentGuards(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	baseRoot := t.TempDir()
+
+	// Regression: Write an event ONLY to FileLedger on disk and boot with an empty BadgerDB
+	diskLedger := thinkgraph.NewFileLedger(100, baseRoot)
+	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	addr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "cold-chat",
+		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: mainGID},
+	}
+	ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Cold boot disk-only prompt")
+	ev.GraphID = mainGID
+	if err := diskLedger.AppendEvent(ctx, addr, ev); err != nil {
+		t.Fatalf("diskLedger.AppendEvent failed: %v", err)
+	}
+
+	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
+	coldGraph, err := db.NewBadgerGraph(opts)
+	if err != nil {
+		t.Fatalf("NewBadgerGraph failed: %v", err)
+	}
+	defer coldGraph.Close()
+
+	mgr := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner { return nil }, coldGraph)
+	_ = mgr.UpdateChatMeta("golang", "cold-chat", func(m *thinkspace.ChatMeta) {})
+	_, _ = mgr.CreateChat(ctx, "golang", "temp")
+	_ = os.WriteFile(
+		filepath.Join(baseRoot, "golang", "chats", "cold-chat", "meta.json"),
+		[]byte(`{"id":"cold-chat","name":"Cold","active_branch":"main","branch_graph_ids":{"main":"`+mainGID.String()+`"}}`),
+		0644,
+	)
+
+	reg, _ := config.NewDefaultRegistry()
+	mgmt := api.NewManagementAPI(reg, mgr, thinkspace.AppConfig{SupportedThinkStates: []string{"golang"}})
+	mux := http.NewServeMux()
+	mgmt.RegisterHandlers(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/spaces/golang/chats/cold-chat/events", nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d (%s)", rr.Code, rr.Body.String())
+	}
+	var evList pb.GraphEventList
+	if err := strictProtoUnmarshaler.Unmarshal(rr.Body.Bytes(), &evList); err != nil {
+		t.Fatalf("decode GraphEventList failed: %v", err)
+	}
+	if len(evList.Events) != 1 || evList.Events[0].Id != ev.ID.String() {
+		t.Errorf("expected cold-boot REST GET /events to JIT-sync disk event %s, got %+v", ev.ID, evList.Events)
+	}
+
+	badReq := httptest.NewRequest(http.MethodGet, "/api/spaces/golang/chats/configs/events", nil)
+	badRR := httptest.NewRecorder()
+	mux.ServeHTTP(badRR, badReq)
+	if badRR.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 Bad Request for reserved chat_id 'configs', got %d", badRR.Code)
 	}
 }

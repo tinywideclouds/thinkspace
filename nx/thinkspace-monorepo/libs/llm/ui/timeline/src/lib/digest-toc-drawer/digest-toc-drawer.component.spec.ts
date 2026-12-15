@@ -9,17 +9,23 @@ describe('DigestTocDrawerComponent', () => {
   let fixture: ComponentFixture<DigestTocDrawerComponent>;
   let componentRef: ComponentRef<DigestTocDrawerComponent>;
 
-  const sampleEntry: TocDigestEntry = {
+  const makeEntry = (
+    id: string,
+    heading: string,
+    summary: string,
+    chapterNumber: number | null = null
+  ): TocDigestEntry => ({
     digest: {
-      id: 'd-1',
-      title: 'Hittite Archives',
-      summary: 'Explored tablet archives in Tapikka and Sapinuwa.',
+      id,
+      kind: 'main',
+      title: heading,
+      summary,
       isSticky: false,
       tags: ['hittites', 'archives'],
       summarizedEvents: ['ev-1', 'ev-2'],
     },
-    heading: 'Hittite Archives',
-    chapterNumber: 1,
+    heading,
+    chapterNumber,
     expanded: true,
     loading: false,
     pinnedUI: false,
@@ -27,7 +33,20 @@ describe('DigestTocDrawerComponent', () => {
     matchesHud: true,
     hoverMatch: false,
     turnCount: 1,
-  };
+  });
+
+  const olderEntry = makeEntry(
+    'd-1',
+    'Hittite Archives',
+    'Explored tablet archives in Tapikka and Sapinuwa.',
+    1
+  );
+  const latestEntry = makeEntry(
+    'd-2',
+    'Treaty of Kadesh',
+    'Examined silver tablet parity clauses.',
+    2
+  );
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -38,9 +57,34 @@ describe('DigestTocDrawerComponent', () => {
     component = fixture.componentInstance;
     componentRef = fixture.componentRef;
     componentRef.setInput('isOpen', true);
-    componentRef.setInput('primaryEntries', [sampleEntry]);
+    componentRef.setInput('primaryEntries', [olderEntry, latestEntry]);
     await fixture.whenStable();
     fixture.detectChanges();
+  });
+
+  it('anchors the scroll viewport to bottom with older digests first, latest digest at the bottom, and "Load older" at the top', () => {
+    const loadOlderSpy = vi.spyOn(component.loadPreviousDigests, 'emit');
+
+    expect(component.viewport()?.initialScrollPosition()).toBe('bottom');
+
+    componentRef.setInput('hasMoreDigests', true);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const loadOlderBtn = host.querySelector(
+      'button[aria-label="Load older digests"]'
+    ) as HTMLButtonElement;
+    expect(loadOlderBtn).toBeTruthy();
+    expect(loadOlderBtn.textContent).toContain('↑ Load older');
+
+    const headings = Array.from(
+      host.querySelectorAll('button[aria-expanded] .font-bold.text-gray-800')
+    ).map((el) => el.textContent?.trim());
+    expect(headings).toEqual(['Hittite Archives', 'Treaty of Kadesh']);
+
+    loadOlderBtn.click();
+    expect(loadOlderSpy).toHaveBeenCalledTimes(1);
+    expect(component.viewport()?.scrollState()).toBe('manual');
   });
 
   it('renders TOC headings, Follow HUD toggle, expanded summary, and emits jump, tag, and pin events', () => {
@@ -52,7 +96,7 @@ describe('DigestTocDrawerComponent', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('Table of Contents');
     expect(text).toContain('Hittite Archives');
-    expect(text).toContain('Explored tablet archives');
+    expect(text).toContain('Treaty of Kadesh');
 
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('button')

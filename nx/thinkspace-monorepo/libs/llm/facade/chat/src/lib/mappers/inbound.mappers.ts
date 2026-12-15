@@ -2,6 +2,7 @@ import {
   AsideRejoined as ProtoAsideRejoined,
   AsideStarted as ProtoAsideStarted,
   ChatRuntimeState as ProtoChatRuntimeState,
+  DigestsUpserted as ProtoDigestsUpserted,
   PreviewContext as ProtoPreviewContext,
   RequestModelFallback,
   RequestPhaseGate,
@@ -26,10 +27,11 @@ import {
 import { mapFileChangeSummaries } from '@org/llm-facade-workbench';
 import { mapEpicPlanFromProto } from './graph.mappers';
 import {
+  mapBranchJoinModeFromProto,
   mapContextStageFromProto,
   mapDigestMetaFromProto,
   mapEscalationFlowFromProto,
-  normalizeBranchJoinMode,
+  mapFileContextLevelFromProto,
 } from './shared.mappers';
 
 export function mapPreviewContext(val: ProtoPreviewContext): PreviewContext {
@@ -43,7 +45,7 @@ export function mapPreviewContext(val: ProtoPreviewContext): PreviewContext {
     recentHistory: val.recentHistory || [],
     fileContexts: (val.fileContexts || []).map((context) => ({
       path: context.path,
-      level: context.level,
+      level: mapFileContextLevelFromProto(context.level),
       tokenCount: context.tokenCount,
     })),
     focus: {
@@ -211,7 +213,19 @@ export function mapAsideRejoined(proto: ProtoAsideRejoined): {
     asideBranch: proto.asideBranch || '',
     parentBranch: proto.parentBranch || 'main',
     joinNodeId: proto.joinNodeId || '',
-    mode: normalizeBranchJoinMode(proto.mode),
+    mode: mapBranchJoinModeFromProto(proto.mode),
+    digests: (proto.digests || []).map(mapDigestMetaFromProto),
+  };
+}
+
+export function mapDigestsUpserted(proto: ProtoDigestsUpserted): {
+  spaceId: string;
+  chatId: string;
+  digests: DigestMeta[];
+} {
+  return {
+    spaceId: proto.spaceId || '',
+    chatId: proto.chatId || '',
     digests: (proto.digests || []).map(mapDigestMetaFromProto),
   };
 }

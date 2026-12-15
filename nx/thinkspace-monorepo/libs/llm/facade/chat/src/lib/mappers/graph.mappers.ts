@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import {
   EpicGraphPlan as ProtoEpicGraphPlan,
   EpicGraphPlanSchema,
+  FanInMode as ProtoFanInMode,
   FlowStatus,
   GraphEvent as ProtoGraphEvent,
   MessageType,
@@ -11,6 +12,8 @@ import {
 } from '@org/llm-core-protos';
 import {
   AttentionFocus,
+  CandidateResolutionStatus,
+  CandidateVerificationStatus,
   DigestMeta,
   EpicGraphPlan,
   FanInMode,
@@ -22,23 +25,16 @@ import {
 } from '@org/llm-domain-chat';
 import { mapFileChangeSummaries } from '@org/llm-facade-workbench';
 import {
+  mapBranchForkKindFromProto,
+  mapBranchJoinModeFromProto,
+  mapCandidateResolutionStatusFromProto,
+  mapCandidateVerificationStatusFromProto,
   mapDigestMetaFromProto,
-  normalizeBranchForkKind,
-  normalizeBranchJoinMode,
+  mapFanInModeFromProto,
+  mapFanInModeToProto,
+  mapWorkPackageStatusFromProto,
+  mapWorkPackageStatusToProto,
 } from './shared.mappers';
-
-function parseFanInMode(raw: string | undefined): FanInMode | undefined {
-  switch ((raw || '').trim()) {
-    case 'timeline_review':
-      return 'timeline_review';
-    case 'brief_receipt':
-      return 'brief_receipt';
-    case 'graph_only':
-      return 'graph_only';
-    default:
-      return undefined;
-  }
-}
 
 export function mapEpicPlanFromProto(
   proto: ProtoEpicGraphPlan | undefined
@@ -55,21 +51,21 @@ export function mapEpicPlanFromProto(
     agentCount: wp.agentCount && wp.agentCount > 0 ? wp.agentCount : 1,
     requireGate: Boolean(wp.requireGate),
     riskReason: wp.riskReason || undefined,
-    status: wp.status || 'pending',
+    status: mapWorkPackageStatusFromProto(wp.status),
     candidateId: wp.candidateId || undefined,
     leafNodeId: wp.leafNodeId || undefined,
     failureTrace: wp.failureTrace || undefined,
     recoveryGuidance: wp.recoveryGuidance || undefined,
     attempt: wp.attempt ?? 0,
     subFlowId: wp.subFlowId || undefined,
-    fanInMode: parseFanInMode(wp.fanInMode),
+    fanInMode: mapFanInModeFromProto(wp.fanInMode),
   }));
 
   let phaseFanInModes: Record<number, FanInMode> | undefined;
   if (proto.phaseFanInModes) {
     for (const [rawIdx, rawMode] of Object.entries(proto.phaseFanInModes)) {
       const idx = Number(rawIdx);
-      const parsed = parseFanInMode(rawMode);
+      const parsed = mapFanInModeFromProto(rawMode);
       if (Number.isInteger(idx) && idx >= 0 && parsed) {
         if (!phaseFanInModes) {
           phaseFanInModes = {};
@@ -83,7 +79,7 @@ export function mapEpicPlanFromProto(
     goal: proto.goal || '',
     invariants: proto.invariants || '',
     packages,
-    defaultFanInMode: parseFanInMode(proto.defaultFanInMode),
+    defaultFanInMode: mapFanInModeFromProto(proto.defaultFanInMode),
     phaseFanInModes,
   };
 }
@@ -95,12 +91,13 @@ export function mapEpicPlanToProto(
     return undefined;
   }
 
-  const protoPhaseModes: { [key: number]: string } = {};
+  const protoPhaseModes: { [key: number]: ProtoFanInMode } = {};
   if (plan.phaseFanInModes) {
     for (const [rawIdx, mode] of Object.entries(plan.phaseFanInModes)) {
       const idx = Number(rawIdx);
-      if (Number.isInteger(idx) && idx >= 0 && mode) {
-        protoPhaseModes[idx] = mode;
+      const protoMode = mapFanInModeToProto(mode);
+      if (Number.isInteger(idx) && idx >= 0 && protoMode !== ProtoFanInMode.UNSPECIFIED) {
+        protoPhaseModes[idx] = protoMode;
       }
     }
   }
@@ -108,7 +105,7 @@ export function mapEpicPlanToProto(
   return create(EpicGraphPlanSchema, {
     goal: plan.goal || '',
     invariants: plan.invariants || '',
-    defaultFanInMode: plan.defaultFanInMode || '',
+    defaultFanInMode: mapFanInModeToProto(plan.defaultFanInMode),
     phaseFanInModes: protoPhaseModes,
     packages: (plan.packages || []).map((wp) =>
       create(WorkPackageSchema, {
@@ -120,14 +117,14 @@ export function mapEpicPlanToProto(
         agentCount: wp.agentCount > 0 ? wp.agentCount : 1,
         requireGate: Boolean(wp.requireGate),
         riskReason: wp.riskReason || '',
-        status: wp.status || 'pending',
+        status: mapWorkPackageStatusToProto(wp.status),
         candidateId: wp.candidateId || '',
         leafNodeId: wp.leafNodeId || '',
         failureTrace: wp.failureTrace || '',
         recoveryGuidance: wp.recoveryGuidance || '',
         attempt: wp.attempt ?? 0,
         subFlowId: wp.subFlowId || '',
-        fanInMode: wp.fanInMode || '',
+        fanInMode: mapFanInModeToProto(wp.fanInMode),
       })
     ),
   });
@@ -149,8 +146,8 @@ function mapFlowStatus(status: FlowStatus): 'UNSPECIFIED' | 'RUNNING' | 'COMPLET
 function formatCandidateResolutionContent(params: {
   accepted: boolean;
   passed: boolean;
-  verificationStatus: string;
-  resolutionStatus: string;
+  verificationStatus: CandidateVerificationStatus;
+  resolutionStatus: CandidateResolutionStatus;
   filesCount: number;
   reason: string;
 }): string {
@@ -244,10 +241,10 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
     case 'candidateResolution': {
       const val = protoEvent.payload.value;
       const reason = val.reason || '';
-      const verificationStatus = val.verificationStatus || '';
-      const resolutionStatus =
-        val.resolutionStatus ||
-        (verificationStatus ? 'pending' : val.accepted ? 'accepted' : 'rejected');
+      const verificationStatus = mapCandidateVerificationStatusFromProto(val.verificationStatus);
+      const mappedRes = mapCandidateResolutionStatusFromProto(val.resolutionStatus);
+      const resolutionStatus: CandidateResolutionStatus =
+        mappedRes || (verificationStatus ? 'pending' : val.accepted ? 'accepted' : 'rejected');
       const files = mapFileChangeSummaries(val.files);
       const passed = val.passed || verificationStatus === 'verified';
 
@@ -303,7 +300,7 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
       const bf = protoEvent.payload.value;
       const forkedBranch = (bf.forkedBranch || '').trim();
       const parentBranch = (bf.parentBranch || '').trim() || 'main';
-      const kind = normalizeBranchForkKind(bf.kind, forkedBranch);
+      const kind = mapBranchForkKindFromProto(bf.kind, forkedBranch);
       const label =
         (bf.label || '').trim() ||
         (kind === 'origin'
@@ -323,7 +320,7 @@ export function mapGraphEvent(protoEvent: ProtoGraphEvent): GraphEvent | null {
 
     case 'branchJoin': {
       const bj = protoEvent.payload.value;
-      const mode = normalizeBranchJoinMode(bj.mode);
+      const mode = mapBranchJoinModeFromProto(bj.mode);
       return {
         ...base,
         type: 'branch_join',

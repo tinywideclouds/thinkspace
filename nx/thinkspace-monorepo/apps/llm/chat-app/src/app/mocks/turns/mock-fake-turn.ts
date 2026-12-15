@@ -1,4 +1,11 @@
-import { WSEvent, WSEventSchema } from '@org/llm-core-protos';
+import {
+  DigestKind,
+  FileChangeStatus,
+  FlowStatus,
+  MessageType,
+  WSEvent,
+  WSEventSchema,
+} from '@org/llm-core-protos';
 import { create, fromJson } from '@bufbuild/protobuf';
 
 const PROTO_PARSE_OPTS = { ignoreUnknownFields: true } as const;
@@ -37,7 +44,7 @@ export function playMockFakeTurn(params: {
                 flowId,
                 taskId,
                 task: 'Synthesize Response',
-                status: 1,
+                status: FlowStatus.RUNNING,
                 error: '',
                 agents: [],
               },
@@ -88,7 +95,7 @@ export function playMockFakeTurn(params: {
             metadata: {},
             payload: {
               case: 'message',
-              value: { type: 2, text: '' },
+              value: { type: MessageType.MODEL, text: '' },
             },
           },
         },
@@ -159,7 +166,7 @@ export function playMockFakeTurn(params: {
                 flowId,
                 taskId,
                 task: 'Synthesize Response',
-                status: 2,
+                status: FlowStatus.COMPLETED,
                 error: '',
                 agents: [
                   {
@@ -173,7 +180,7 @@ export function playMockFakeTurn(params: {
                     files: [
                       {
                         path: 'src/main.go',
-                        status: 'modified',
+                        status: FileChangeStatus.MODIFIED,
                         additions: 3,
                         deletions: 1,
                       },
@@ -188,6 +195,31 @@ export function playMockFakeTurn(params: {
     });
     emit(endAnchor);
   }, 1300);
+
+  setTimeout(() => {
+    emit(
+      create(WSEventSchema, {
+        payload: {
+          case: 'digestsUpserted',
+          value: {
+            spaceId,
+            chatId,
+            digests: [
+              {
+                id: `019d-${crypto.randomUUID().slice(0, 8)}`,
+                kind: DigestKind.MAIN,
+                title: promptText.slice(0, 42) || 'Mock Turn Digest',
+                summary: `Background memory distillation for: "${promptText}"`,
+                isSticky: false,
+                tags: ['mock'],
+                summarizedEvents: [messageNodeId],
+              },
+            ],
+          },
+        },
+      })
+    );
+  }, 1600);
 }
 
 export function showMockToast(message: string): void {

@@ -61,7 +61,9 @@ describe('ChatSessionCoordinator', () => {
 
     const activeDigestsSig = signal<Record<string, DigestMeta>>({});
     const digestChaptersSig = computed(() =>
-      Object.values(activeDigestsSig()).sort((a, b) => a.id.localeCompare(b.id))
+      Object.values(activeDigestsSig())
+        .filter((d) => d.kind !== 'aside')
+        .sort((a, b) => a.id.localeCompare(b.id))
     );
 
     cognitiveMock = {
@@ -109,10 +111,11 @@ describe('ChatSessionCoordinator', () => {
     graphStore = TestBed.inject(GraphStore);
   });
 
-  it('loads previous digests using oldestDigestCursor and updates hasMoreDigests', async () => {
+  it('loads previous main digests using oldestDigestCursor and updates hasMoreDigests', async () => {
     cognitiveMock.activeDigests.set({
       'd-10': {
         id: 'd-10',
+        kind: 'main',
         title: 'Chapter 10',
         summary: 'Latest',
         isSticky: false,
@@ -124,6 +127,7 @@ describe('ChatSessionCoordinator', () => {
     chatApiMock.getDigests.mockResolvedValueOnce([
       {
         id: 'd-09',
+        kind: 'main',
         title: 'Chapter 9',
         summary: 'Earlier',
         isSticky: false,
@@ -134,7 +138,7 @@ describe('ChatSessionCoordinator', () => {
 
     const result = await coordinator.loadPreviousDigests();
     expect(result).toHaveLength(1);
-    expect(chatApiMock.getDigests).toHaveBeenCalledWith('space-1', 'chat-1', 'd-10', 10);
+    expect(chatApiMock.getDigests).toHaveBeenCalledWith('space-1', 'chat-1', 'd-10', 10, 'main');
     expect(cognitiveMock.activeDigests()['d-09']?.title).toBe('Chapter 9');
     expect(cognitiveMock.hasMoreDigests()).toBe(false);
     expect(cognitiveMock.isLoadingMoreDigests()).toBe(false);
@@ -158,6 +162,7 @@ describe('ChatSessionCoordinator', () => {
     cognitiveMock.activeDigests.set({
       'd-1': {
         id: 'd-1',
+        kind: 'main',
         title: 'Early',
         summary: 'Summary',
         isSticky: false,
@@ -247,6 +252,7 @@ describe('ChatSessionCoordinator', () => {
     cognitiveMock.activeDigests.set({
       'd-1': {
         id: 'd-1',
+        kind: 'main',
         title: 'Digest 1',
         summary: 'Body',
         isSticky: false,
@@ -256,6 +262,7 @@ describe('ChatSessionCoordinator', () => {
     });
     chatApiMock.patchDigest.mockResolvedValueOnce({
       id: 'd-1',
+      kind: 'main',
       title: 'Digest 1',
       summary: 'Body',
       isSticky: true,

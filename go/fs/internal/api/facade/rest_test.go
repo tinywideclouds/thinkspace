@@ -200,7 +200,10 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("MarshalRESTDigestList failed: %v", err)
 	}
 	var pbDigList pb.DigestList
-	if err := strict.Unmarshal(digListBytes, &pbDigList); err != nil || len(pbDigList.Digests) != 1 || !pbDigList.Digests[0].IsSticky {
+	if err := strict.Unmarshal(digListBytes, &pbDigList); err != nil ||
+		len(pbDigList.Digests) != 1 ||
+		!pbDigList.Digests[0].IsSticky ||
+		pbDigList.Digests[0].Kind != pb.DigestKind_DIGEST_KIND_MAIN {
 		t.Fatalf("strict DigestList unmarshal failed: %+v (err=%v)", &pbDigList, err)
 	}
 
@@ -255,7 +258,10 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("MarshalRESTWorkbenchStatus failed: %v", err)
 	}
 	var pbWBStatus pb.WorkbenchStatus
-	if err := strict.Unmarshal(wbStatusBytes, &pbWBStatus); err != nil || !pbWBStatus.IsPreview || len(pbWBStatus.Proposals) != 1 {
+	if err := strict.Unmarshal(wbStatusBytes, &pbWBStatus); err != nil ||
+		!pbWBStatus.IsPreview ||
+		len(pbWBStatus.Proposals) != 1 ||
+		pbWBStatus.Proposals[0].Status != pb.ProposalStatus_PROPOSAL_STATUS_ACCEPTED {
 		t.Fatalf("strict WorkbenchStatus unmarshal failed: %+v (err=%v)", &pbWBStatus, err)
 	}
 
@@ -277,7 +283,10 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("MarshalRESTCandidateDiff failed: %v", err)
 	}
 	var pbDiff pb.CandidateDiffResponse
-	if err := strict.Unmarshal(diffBytes, &pbDiff); err != nil || len(pbDiff.Files) != 1 || pbDiff.Files[0].OldPath != "draft.md" {
+	if err := strict.Unmarshal(diffBytes, &pbDiff); err != nil ||
+		len(pbDiff.Files) != 1 ||
+		pbDiff.Files[0].OldPath != "draft.md" ||
+		pbDiff.Files[0].Status != pb.FileChangeStatus_FILE_CHANGE_STATUS_RENAMED {
 		t.Fatalf("strict CandidateDiffResponse unmarshal failed: %+v (err=%v)", &pbDiff, err)
 	}
 
@@ -313,7 +322,10 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("MarshalRESTRecipeComparison failed: %v", err)
 	}
 	var pbCmp pb.RecipeInspectionResponse
-	if err := strict.Unmarshal(cmpBytes, &pbCmp); err != nil || pbCmp.Mode != "compare" || !pbCmp.GetDelta().GetIdentical() {
+	if err := strict.Unmarshal(cmpBytes, &pbCmp); err != nil ||
+		pbCmp.Mode != pb.RecipeInspectionMode_RECIPE_INSPECTION_MODE_COMPARE ||
+		pbCmp.CurrentConfigScope != pb.ConfigScope_CONFIG_SCOPE_SPACE ||
+		!pbCmp.GetDelta().GetIdentical() {
 		t.Fatalf("strict RecipeInspectionResponse unmarshal failed: %+v (err=%v)", &pbCmp, err)
 	}
 

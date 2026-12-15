@@ -126,11 +126,8 @@ export class ChatConnectionService {
   private uiSettings = inject(UiSettingsService);
 
   public connected = signal<boolean>(false);
-  /** True whenever Go's primary turn goroutine is alive (actively thinking OR parked at a human gate). */
   public isMainTurnActive = signal<boolean>(false);
-  /** True when Go's primary turn goroutine is currently parked awaiting a human gate decision. */
   public isMainAwaitingGate = signal<boolean>(false);
-  /** True when the primary turn is actively executing/thinking (not idle and not parked at a human gate). */
   public isTurnRunning = signal<boolean>(false);
   public isDeepTurnEscalated = signal<boolean>(false);
   public turnActivityMessage = signal<string>('');
@@ -970,6 +967,16 @@ export class ChatConnectionService {
         break;
       }
 
+      case 'digests_upserted': {
+        if (!this.isCurrentChat(event.spaceId, event.chatId)) {
+          break;
+        }
+        if (event.digests.length > 0) {
+          this.cognitive.upsertDigests(event.digests);
+        }
+        break;
+      }
+
       case 'sync_history': {
         this.graphStore.upsert(event.recentEvents);
 
@@ -1396,6 +1403,7 @@ export class ChatConnectionService {
         this.pauseTurnAtHumanGate();
         this.cognitive.pendingModelFallback.set(event.request);
         break;
+
     }
   }
 }

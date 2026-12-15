@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"text/template"
 	"time"
 
@@ -16,10 +18,15 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
+
+// DigestObserver notifies listeners (such as the WebSocket API layer) whenever new main-track
+// memory digests are committed manually or via background sliding-window compression.
+type DigestObserver func(address *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta)
 
 type DigestConfig struct {
 	ManualPrompt     string `yaml:"manual_prompt"`
@@ -36,9 +43,11 @@ type HorizonStore interface {
 }
 
 type DigestManager struct {
-	logger *slog.Logger
-	client llm.ModelClient
-	config DigestConfig
+	logger     *slog.Logger
+	client     llm.ModelClient
+	config     DigestConfig
+	observerMu sync.RWMutex
+	observer   DigestObserver
 }
 
 func NewDigestManager(logger *slog.Logger, client llm.ModelClient, config DigestConfig) *DigestManager {
@@ -46,6 +55,27 @@ func NewDigestManager(logger *slog.Logger, client llm.ModelClient, config Digest
 		logger: logger,
 		client: client,
 		config: config,
+	}
+}
+
+func (m *DigestManager) SetObserver(obs DigestObserver) {
+	if m == nil {
+		return
+	}
+	m.observerMu.Lock()
+	m.observer = obs
+	m.observerMu.Unlock()
+}
+
+func (m *DigestManager) notifyObserver(address *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta) {
+	if m == nil || address == nil || len(digests) == 0 {
+		return
+	}
+	m.observerMu.RLock()
+	obs := m.observer
+	m.observerMu.RUnlock()
+	if obs != nil {
+		obs(address, digests)
 	}
 }
 
@@ -69,6 +99,7 @@ type SessionDigestor struct {
 	registry *config.Registry
 	service  *thinkspace.Service
 	launchFn func(func())
+	inFlight atomic.Bool
 }
 
 // SetRunner overrides the background goroutine launcher (useful for deterministic unit tests).
@@ -87,7 +118,7 @@ func (d *SessionDigestor) CommitDigest(
 	isSticky bool,
 	instruction string,
 	contextData string,
-	bundle *cognition.ThinkBundle,
+	thinkBundle *cognition.ThinkBundle,
 ) error {
 	if d == nil || d.manager == nil {
 		return fmt.Errorf("digest manager is nil")
@@ -104,13 +135,13 @@ func (d *SessionDigestor) CommitDigest(
 
 	var workbench []cognition.WorkbenchItem
 	var mapbook cognition.Mapbook
-	if bundle != nil {
-		workbench = bundle.Workbench
-		mapbook = bundle.Mapbook
+	if thinkBundle != nil {
+		workbench = thinkBundle.Workbench
+		mapbook = thinkBundle.Mapbook
 	}
 
 	tsCfg := thinkState.Config()
-	return d.manager.CreateManualDigest(
+	meta, err := d.manager.CreateManualDigestReturningMeta(
 		ctx,
 		d.service,
 		address,
@@ -124,16 +155,53 @@ func (d *SessionDigestor) CommitDigest(
 		tsCfg.RoleModelSpec("memory_distiller"),
 		tsCfg.RoleSystemPrompt("memory_distiller"),
 	)
+	if err != nil {
+		return err
+	}
+	d.manager.notifyObserver(address, []thinkgraph.DigestMeta{meta})
+	return nil
+}
+
+func isTopologyOnlyEvent(evType thinkgraph.EventType) bool {
+	return evType == thinkgraph.EventBranchAnchor ||
+		evType == thinkgraph.EventBranchFork ||
+		evType == thinkgraph.EventBranchJoin
 }
 
 // EvaluateAndTrigger implements turn.DigestionTrigger.
 func (d *SessionDigestor) EvaluateAndTrigger(ctx context.Context, address *thinkgraph.ChatAddress, memoryConfig thinkstate.MemoryConfig) {
-	if d == nil || d.manager == nil || d.store == nil || d.service == nil {
+	if d == nil || d.manager == nil || d.store == nil || d.service == nil || address == nil {
 		return
 	}
+	if thinkgraph.IsAsideSubGraph(address.SubGraph.Name) ||
+		thinkgraph.IsFlowSubGraph(address.SubGraph.Name) ||
+		thinkgraph.IsEpicSubGraph(address.SubGraph.Name) {
+		return
+	}
+
 	graphRepository := d.service.Graph()
 	if graphRepository == nil {
 		return
+	}
+
+	if !d.inFlight.CompareAndSwap(false, true) {
+		return
+	}
+	releaseOnEarlyReturn := true
+	defer func() {
+		if releaseOnEarlyReturn {
+			d.inFlight.Store(false)
+		}
+	}()
+
+	if memoryConfig.TriggerThreshold <= 0 {
+		memoryConfig.TriggerThreshold = 12
+	}
+	if memoryConfig.MaxVolatile <= 0 {
+		memoryConfig.MaxVolatile = 20
+	}
+	if memoryConfig.ActiveBuffer <= 0 {
+		memoryConfig.ActiveBuffer = 6
 	}
 
 	traversalEngine := thinkgraph.NewTraversalEngine(graphRepository)
@@ -151,26 +219,29 @@ func (d *SessionDigestor) EvaluateAndTrigger(ctx context.Context, address *think
 	digestionHorizon := d.store.DigestionHorizon()
 	evaluationHorizon := d.store.EvaluationHorizon()
 
-	var volatileEvents []thinkgraph.Event
 	horizonIndex, evalIndex := -1, -1
-
 	for i, ev := range timeline {
-		if ev.ID == digestionHorizon {
+		if digestionHorizon != uuid.Nil() && ev.ID == digestionHorizon {
 			horizonIndex = i
 		}
-		if ev.ID == evaluationHorizon {
+		if evaluationHorizon != uuid.Nil() && ev.ID == evaluationHorizon {
 			evalIndex = i
 		}
 	}
 
+	var sliceAfterHorizon []thinkgraph.Node
 	if horizonIndex >= 0 && horizonIndex+1 < len(timeline) {
-		for _, n := range timeline[horizonIndex+1:] {
-			volatileEvents = append(volatileEvents, n.Event)
-		}
+		sliceAfterHorizon = timeline[horizonIndex+1:]
 	} else if horizonIndex == -1 {
-		for _, n := range timeline {
-			volatileEvents = append(volatileEvents, n.Event)
+		sliceAfterHorizon = timeline
+	}
+
+	var volatileEvents []thinkgraph.Event
+	for _, n := range sliceAfterHorizon {
+		if isTopologyOnlyEvent(n.Type) {
+			continue
 		}
+		volatileEvents = append(volatileEvents, n.Event)
 	}
 
 	if len(volatileEvents) == 0 {
@@ -181,9 +252,16 @@ func (d *SessionDigestor) EvaluateAndTrigger(ctx context.Context, address *think
 	if len(volatileEvents) >= memoryConfig.MaxVolatile {
 		forceDigest = true
 	} else if len(volatileEvents) >= memoryConfig.TriggerThreshold {
-		evalDistance := len(timeline) - 1 - evalIndex
-		if evalIndex != -1 && evalDistance < 4 {
-			return
+		if evalIndex != -1 {
+			substantiveSinceEval := 0
+			for _, n := range timeline[evalIndex+1:] {
+				if !isTopologyOnlyEvent(n.Type) {
+					substantiveSinceEval++
+				}
+			}
+			if substantiveSinceEval < 4 {
+				return
+			}
 		}
 	} else {
 		return
@@ -203,7 +281,9 @@ func (d *SessionDigestor) EvaluateAndTrigger(ctx context.Context, address *think
 		d.manager.logger.ErrorContext(ctx, "failed to flush evaluation horizon metadata", "error", err)
 	}
 
+	releaseOnEarlyReturn = false
 	d.launchFn(func() {
+		defer d.inFlight.Store(false)
 		d.executeBackgroundDigestion(address, targetWindow, activeBuffer, forceDigest, targetWindowHorizonEvent.ID)
 	})
 }
@@ -218,18 +298,19 @@ func (d *SessionDigestor) executeBackgroundDigestion(
 	bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	if d.registry == nil {
+	effectiveReg := bundle.ResolveEffectiveRegistry(d.registry, d.service, address)
+	if effectiveReg == nil {
 		return
 	}
 
 	activeThinkState := d.store.ActiveThinkState()
-	thinkState, ok := d.registry.GetThinkState(activeThinkState)
+	thinkState, ok := effectiveReg.GetThinkState(activeThinkState)
 	if !ok {
 		return
 	}
 
 	tsCfg := thinkState.Config()
-	count, digestErr := d.manager.CreateBackgroundDigest(
+	created, digestErr := d.manager.CreateBackgroundDigests(
 		bgCtx,
 		d.service,
 		address,
@@ -246,15 +327,17 @@ func (d *SessionDigestor) executeBackgroundDigestion(
 		return
 	}
 
-	if count > 0 {
+	if len(created) > 0 {
 		if flushErr := d.store.SetDigestionHorizon(bgCtx, targetWindowHorizonEventID); flushErr != nil && d.manager.logger != nil {
 			d.manager.logger.ErrorContext(bgCtx, "failed to flush digestion horizon metadata", "error", flushErr)
 		}
 
-		commitMsg := fmt.Sprintf("digest(background): compressed %d event(s) into %d digest(s)", len(targetWindow), count)
+		commitMsg := fmt.Sprintf("digest(background): compressed %d event(s) into %d digest(s)", len(targetWindow), len(created))
 		if _, archiveErr := d.service.ArchiveLedger(bgCtx, address, commitMsg); archiveErr != nil && d.manager.logger != nil {
 			d.manager.logger.WarnContext(bgCtx, "failed archiving background digest to chats git timeline", "error", archiveErr)
 		}
+
+		d.manager.notifyObserver(address, created)
 	}
 }
 
@@ -316,14 +399,45 @@ func (m *DigestManager) CreateManualDigest(
 	model thinkstate.ModelSpec,
 	basePersona string,
 ) error {
+	_, err := m.CreateManualDigestReturningMeta(
+		ctx,
+		svc,
+		chatSession,
+		topicName,
+		tags,
+		isSticky,
+		instruction,
+		contextData,
+		workbench,
+		mapbook,
+		model,
+		basePersona,
+	)
+	return err
+}
+
+func (m *DigestManager) CreateManualDigestReturningMeta(
+	ctx context.Context,
+	svc *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	topicName string,
+	tags []string,
+	isSticky bool,
+	instruction string,
+	contextData string,
+	workbench []cognition.WorkbenchItem,
+	mapbook cognition.Mapbook,
+	model thinkstate.ModelSpec,
+	basePersona string,
+) (thinkgraph.DigestMeta, error) {
 	if m.client == nil {
-		return fmt.Errorf("model client is nil")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("model client is nil")
 	}
 	if svc == nil {
-		return fmt.Errorf("workspace service is nil")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("workspace service is nil")
 	}
 	if strings.TrimSpace(m.config.ManualPrompt) == "" {
-		return fmt.Errorf("digest manual_prompt configuration is empty")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("digest manual_prompt configuration is empty")
 	}
 
 	if m.logger != nil {
@@ -332,7 +446,7 @@ func (m *DigestManager) CreateManualDigest(
 
 	tmpl, err := template.New("manual").Parse(m.config.ManualPrompt)
 	if err != nil {
-		return fmt.Errorf("failed to parse manual digest prompt: %w", err)
+		return thinkgraph.DigestMeta{}, fmt.Errorf("failed to parse manual digest prompt: %w", err)
 	}
 
 	var promptBuf bytes.Buffer
@@ -341,10 +455,10 @@ func (m *DigestManager) CreateManualDigest(
 		"Instruction": instruction,
 		"Context":     contextData,
 	}); err != nil {
-		return fmt.Errorf("failed to execute manual digest prompt: %w", err)
+		return thinkgraph.DigestMeta{}, fmt.Errorf("failed to execute manual digest prompt: %w", err)
 	}
 
-	bundle := cognition.ThinkBundle{
+	thinkBundle := cognition.ThinkBundle{
 		Rules: cognition.SystemRules{
 			Persona: basePersona,
 		},
@@ -358,23 +472,33 @@ func (m *DigestManager) CreateManualDigest(
 		Workbench: workbench,
 	}
 
-	stream := m.client.GenerateContentStream(ctx, model, bundle, nil, thinkstate.Config{})
+	stream := m.client.GenerateContentStream(ctx, model, thinkBundle, nil, thinkstate.Config{})
 	var summaryBuilder strings.Builder
 
 	for chunk, err := range stream {
 		if err != nil {
-			return fmt.Errorf("manual digest generation failed: %w", err)
+			return thinkgraph.DigestMeta{}, fmt.Errorf("manual digest generation failed: %w", err)
 		}
 		summaryBuilder.WriteString(chunk.Text)
 	}
 
 	summary := strings.TrimSpace(summaryBuilder.String())
 	if summary == "" {
-		return fmt.Errorf("manual digest generation returned empty string")
+		return thinkgraph.DigestMeta{}, fmt.Errorf("manual digest generation returned empty string")
 	}
 
-	if err := svc.AppendDigest(ctx, chatSession, topicName, summary, normalizeDigestTags(tags), isSticky, nil); err != nil {
-		return err
+	meta, err := svc.AppendDigestWithKindReturningMeta(
+		ctx,
+		chatSession,
+		thinkgraph.DigestKindMain,
+		topicName,
+		summary,
+		normalizeDigestTags(tags),
+		isSticky,
+		nil,
+	)
+	if err != nil {
+		return thinkgraph.DigestMeta{}, err
 	}
 
 	topic := strings.TrimSpace(topicName)
@@ -386,7 +510,7 @@ func (m *DigestManager) CreateManualDigest(
 		m.logger.WarnContext(ctx, "failed archiving manual digest to chats git timeline", "topic", topic, "error", archiveErr)
 	}
 
-	return nil
+	return meta, nil
 }
 
 type generatedDigest struct {
@@ -400,12 +524,37 @@ type backgroundDigestResponse struct {
 	Digests []generatedDigest `json:"digests"`
 }
 
-// DistillEvents runs structured memory distillation over targetWindow and persists the resulting
-// DigestMeta records onto chatSession, returning the newly created digests.
+// DistillEvents runs structured memory distillation with DigestKindMain by default.
 func (m *DigestManager) DistillEvents(
 	ctx context.Context,
 	svc *thinkspace.Service,
 	chatSession *thinkgraph.ChatAddress,
+	targetWindow []thinkgraph.Event,
+	activeBuffer []thinkgraph.Event,
+	force bool,
+	model thinkstate.ModelSpec,
+	basePersona string,
+) ([]thinkgraph.DigestMeta, error) {
+	return m.DistillEventsWithKind(
+		ctx,
+		svc,
+		chatSession,
+		thinkgraph.DigestKindMain,
+		targetWindow,
+		activeBuffer,
+		force,
+		model,
+		basePersona,
+	)
+}
+
+// DistillEventsWithKind runs structured memory distillation over targetWindow and persists
+// the resulting DigestMeta records with the specified DigestKind ("main" or "aside").
+func (m *DigestManager) DistillEventsWithKind(
+	ctx context.Context,
+	svc *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	kind thinkgraph.DigestKind,
 	targetWindow []thinkgraph.Event,
 	activeBuffer []thinkgraph.Event,
 	force bool,
@@ -427,20 +576,29 @@ func (m *DigestManager) DistillEvents(
 		promptTmplStr = "Distill the following conversation events into concise, tagged memory digests.\nExisting Tags: {{.ExistingTags}}\nEvents:\n{{.TargetWindow}}"
 	}
 
-	if m.logger != nil {
-		m.logger.InfoContext(ctx, "Creating context digest", "events", len(targetWindow), "forced", force, "model", model.Name, "thinking", model.Thinking)
-	}
-
 	var targetSb strings.Builder
 	var targetIDs []uuid.UUID
 	for _, ev := range targetWindow {
-		targetSb.WriteString(fmt.Sprintf("[%s]: %s\n", ev.Type, ev.Content))
+		if isTopologyOnlyEvent(ev.Type) {
+			continue
+		}
+		fmt.Fprintf(&targetSb, "[%s]: %s\n", ev.Type, ev.Content)
 		targetIDs = append(targetIDs, ev.ID)
+	}
+	if len(targetIDs) == 0 {
+		return nil, nil
+	}
+
+	if m.logger != nil {
+		m.logger.InfoContext(ctx, "Creating context digest", "kind", kind, "events", len(targetIDs), "forced", force, "model", model.Name, "thinking", model.Thinking)
 	}
 
 	var bufferSb strings.Builder
 	for _, ev := range activeBuffer {
-		bufferSb.WriteString(fmt.Sprintf("[%s]: %s\n", ev.Type, ev.Content))
+		if isTopologyOnlyEvent(ev.Type) {
+			continue
+		}
+		fmt.Fprintf(&bufferSb, "[%s]: %s\n", ev.Type, ev.Content)
 	}
 
 	existingTags := m.existingCanonicalTags(ctx, svc, chatSession)
@@ -470,7 +628,7 @@ func (m *DigestManager) DistillEvents(
 
 	schemaInstruction := "\n\n[FORMATTING]: You MUST reply with ONLY a JSON object matching this schema: {\"thought\": \"...\", \"digests\": [{\"topic_name\": \"...\", \"tags\": [\"...\"], \"summary\": \"...\"}]}"
 
-	bundle := cognition.ThinkBundle{
+	thinkBundle := cognition.ThinkBundle{
 		Rules: cognition.SystemRules{
 			Persona: basePersona + schemaInstruction,
 		},
@@ -482,7 +640,7 @@ func (m *DigestManager) DistillEvents(
 		},
 	}
 
-	stream := m.client.GenerateContentStream(ctx, model, bundle, nil, thinkstate.Config{})
+	stream := m.client.GenerateContentStream(ctx, model, thinkBundle, nil, thinkstate.Config{})
 	var jsonBuilder strings.Builder
 
 	for chunk, err := range stream {
@@ -507,14 +665,16 @@ func (m *DigestManager) DistillEvents(
 		return nil, fmt.Errorf("failed to parse background digest JSON: %w (raw: %s)", err, rawResponse)
 	}
 
+	normalizedKind := thinkgraph.NormalizeDigestKind(kind)
 	var created []thinkgraph.DigestMeta
 	for _, d := range response.Digests {
 		if strings.TrimSpace(d.Summary) == "" {
 			continue
 		}
-		meta, appendErr := svc.AppendDigestReturningMeta(
+		meta, appendErr := svc.AppendDigestWithKindReturningMeta(
 			ctx,
 			chatSession,
+			normalizedKind,
 			d.TopicName,
 			d.Summary,
 			normalizeDigestTags(d.Tags),
@@ -530,6 +690,32 @@ func (m *DigestManager) DistillEvents(
 	return created, nil
 }
 
+func (m *DigestManager) CreateBackgroundDigests(
+	ctx context.Context,
+	svc *thinkspace.Service,
+	chatSession *thinkgraph.ChatAddress,
+	targetWindow []thinkgraph.Event,
+	activeBuffer []thinkgraph.Event,
+	force bool,
+	model thinkstate.ModelSpec,
+	basePersona string,
+) ([]thinkgraph.DigestMeta, error) {
+	if strings.TrimSpace(m.config.BackgroundPrompt) == "" {
+		return nil, fmt.Errorf("digest background_prompt configuration is empty")
+	}
+	return m.DistillEventsWithKind(
+		ctx,
+		svc,
+		chatSession,
+		thinkgraph.DigestKindMain,
+		targetWindow,
+		activeBuffer,
+		force,
+		model,
+		basePersona,
+	)
+}
+
 func (m *DigestManager) CreateBackgroundDigest(
 	ctx context.Context,
 	svc *thinkspace.Service,
@@ -540,9 +726,6 @@ func (m *DigestManager) CreateBackgroundDigest(
 	model thinkstate.ModelSpec,
 	basePersona string,
 ) (int, error) {
-	if strings.TrimSpace(m.config.BackgroundPrompt) == "" {
-		return 0, fmt.Errorf("digest background_prompt configuration is empty")
-	}
-	created, err := m.DistillEvents(ctx, svc, chatSession, targetWindow, activeBuffer, force, model, basePersona)
+	created, err := m.CreateBackgroundDigests(ctx, svc, chatSession, targetWindow, activeBuffer, force, model, basePersona)
 	return len(created), err
 }

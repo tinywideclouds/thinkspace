@@ -129,8 +129,29 @@ func MarshalAsideRejoined(
 				AsideBranch:  asideBranch,
 				ParentBranch: parentBranch,
 				JoinNodeId:   joinNodeID,
-				Mode:         string(mode),
+				Mode:         mapBranchJoinModeToProto(mode),
 				Digests:      pbDigests,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func MarshalDigestsUpserted(
+	spaceID string,
+	chatID string,
+	digests []thinkgraph.DigestMeta,
+) ([]byte, error) {
+	pbDigests := make([]*pb.DigestMeta, 0, len(digests))
+	for _, d := range digests {
+		pbDigests = append(pbDigests, mapDigestMetaToProto(d))
+	}
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_DigestsUpserted{
+			DigestsUpserted: &pb.DigestsUpserted{
+				SpaceId: spaceID,
+				ChatId:  chatID,
+				Digests: pbDigests,
 			},
 		},
 	}
@@ -232,7 +253,7 @@ func unmarshalRejoinAside(p *pb.RejoinAside) *InboundEvent {
 			SpaceID:     strings.TrimSpace(p.SpaceId),
 			ChatID:      strings.TrimSpace(p.ChatId),
 			AsideBranch: strings.TrimSpace(p.AsideBranch),
-			Mode:        thinkgraph.BranchJoinMode(strings.TrimSpace(p.Mode)),
+			Mode:        mapBranchJoinModeFromProto(p.Mode),
 		},
 	}
 }

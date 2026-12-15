@@ -31,8 +31,12 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		{4, flows.StrategyRefine},
 		{99, flows.StrategyManual},
 	} {
-		inb, err := facade.UnmarshalInbound([]byte(`{"selectStrategy":{"strategyId":` + strconv.Itoa(tc.val) + `,"autoAccept":true}}`))
-		if err != nil || inb.SelectStrategy == nil || inb.SelectStrategy.StrategyID != tc.want || !inb.SelectStrategy.AutoAccept {
+		inb, err := facade.UnmarshalInbound([]byte(`{"selectStrategy":{"strategyId":` + strconv.Itoa(tc.val) + `,"autoAccept":true,"challengeRetention":"CHALLENGE_RETENTION_EPHEMERAL"}}`))
+		if err != nil ||
+			inb.SelectStrategy == nil ||
+			inb.SelectStrategy.StrategyID != tc.want ||
+			!inb.SelectStrategy.AutoAccept ||
+			inb.SelectStrategy.ChallengeRetention != "ephemeral" {
 			t.Errorf("selectStrategy(%d) = %+v (err=%v), want %q", tc.val, inb, err, tc.want)
 		}
 	}
@@ -42,8 +46,6 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("MarshalRequestStrategy failed: %s (err=%v)", string(stratBytes), err)
 	}
 
-	// Regression guard: MarshalRequestReview MUST produce strict protojson (camelCase oldPath, branchRef, etc.)
-	// that unmarshals cleanly into pb.WSEvent with DiscardUnknown: false (catching any raw encoding/json snake_case leak).
 	revBytes, err := facade.MarshalRequestReview("Pick winner", []facade.CandidateReviewOption{
 		{
 			CandidateID:       "cand-1",
@@ -80,7 +82,8 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		gotRev.Prompt != "Pick winner" ||
 		len(gotRev.Candidates) != 1 ||
 		len(gotRev.Candidates[0].Files) != 1 ||
-		gotRev.Candidates[0].Files[0].OldPath != "sumerian/draft-part-1.md" {
+		gotRev.Candidates[0].Files[0].OldPath != "sumerian/draft-part-1.md" ||
+		gotRev.Candidates[0].Files[0].Status != pb.FileChangeStatus_FILE_CHANGE_STATUS_RENAMED {
 		t.Errorf("unexpected decoded pb.RequestReview: %+v", gotRev)
 	}
 
@@ -117,7 +120,10 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		Image:               "thinkspace/golang-plugin:latest",
 		ScaffoldDirectories: []string{"src"},
 	})
-	if err != nil || !strings.Contains(string(scaffBytes), "golang") || !strings.Contains(string(scaffBytes), "thinkspace/golang-plugin:latest") {
+	if err != nil ||
+		!strings.Contains(string(scaffBytes), "golang") ||
+		!strings.Contains(string(scaffBytes), "RUNTIME_KIND_CONTAINER") ||
+		!strings.Contains(string(scaffBytes), "thinkspace/golang-plugin:latest") {
 		t.Errorf("MarshalRequestScaffold failed: %s (err=%v)", string(scaffBytes), err)
 	}
 	scaffIn, err := facade.UnmarshalInbound([]byte(`{"scaffoldDecision":{"approved":true}}`))
@@ -137,7 +143,7 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Fatalf("MarshalRequestModelFallback failed: %s (err=%v)", string(fbBytes), err)
 	}
 
-	fbIn, err := facade.UnmarshalInbound([]byte(`{"modelFallbackDecision":{"action":"use_fallback","scope":"next_hour"}}`))
+	fbIn, err := facade.UnmarshalInbound([]byte(`{"modelFallbackDecision":{"action":"MODEL_FALLBACK_ACTION_USE_FALLBACK","scope":"MODEL_FALLBACK_SCOPE_NEXT_HOUR"}}`))
 	if err != nil || fbIn.Type != "model_fallback_decision" || fbIn.ModelFallbackDecision == nil {
 		t.Fatalf("unexpected ModelFallbackDecision decode: %+v (err=%v)", fbIn, err)
 	}
@@ -209,7 +215,7 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 	}
 	if !strings.Contains(string(planRevBytes), "requestPlanReview") ||
 		!strings.Contains(string(planRevBytes), "flow-sub-1") ||
-		!strings.Contains(string(planRevBytes), "brief_receipt") {
+		!strings.Contains(string(planRevBytes), "FAN_IN_MODE_BRIEF_RECEIPT") {
 		t.Errorf("unexpected RequestPlanReview JSON: %s", string(planRevBytes))
 	}
 
@@ -220,8 +226,8 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 			"tunedPlan": {
 				"goal": "Decouple model intentions",
 				"invariants": "Keep wire strings in YAML.",
-				"defaultFanInMode": "timeline_review",
-				"phaseFanInModes": { "1": "brief_receipt" },
+				"defaultFanInMode": "FAN_IN_MODE_TIMELINE_REVIEW",
+				"phaseFanInModes": { "1": "FAN_IN_MODE_BRIEF_RECEIPT" },
 				"packages": [
 					{
 						"id": "wp-role-specs",
@@ -232,7 +238,7 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 						"requireGate": false,
 						"leafNodeId": "` + leafUUID.String() + `",
 						"subFlowId": "flow-sub-1",
-						"fanInMode": "graph_only"
+						"fanInMode": "FAN_IN_MODE_GRAPH_ONLY"
 					}
 				]
 			}

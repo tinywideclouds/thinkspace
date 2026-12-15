@@ -1,10 +1,16 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import {
-  AttentionFocus,
+  AttentionFocusSchema,
+  BranchForkKind,
+  BranchJoinMode,
+  DigestKind,
   DigestMeta,
+  DigestMetaSchema,
+  EpicGraphPlanSchema,
   EscalationFlow,
   GraphEventSchema,
+  MessageType,
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
@@ -32,8 +38,8 @@ export interface MockScenarioStep {
 
 export interface MockGraphData {
   events: JsonValue[];
-  digests: Record<string, DigestMeta>;
-  focus: AttentionFocus;
+  digests: Record<string, JsonValue>;
+  focus: JsonValue;
   scenarios: Record<string, MockScenarioStep[]>;
   files: Record<string, string>;
   diffs?: Record<string, string>;
@@ -50,9 +56,13 @@ export class MockTransportService {
   private inbound$ = new Subject<WSEvent>();
   private allEvents: JsonValue[] = [...mockGraph.events];
   private dynamicSubgraphs = new Map<string, JsonValue[]>();
+  private asideForkPoints = new Map<string, string>();
   private uiSettings = inject(UiSettingsService);
   private workspaceState = inject(ThinkspaceStateService);
   private currentLatencyMs = 500;
+
+  private readonly _connected = signal<boolean>(true);
+  public readonly connected = this._connected.asReadonly();
 
   private pendingActionResolver: ((value: unknown) => void) | null = null;
   private expectedAction: string | null = null;
@@ -84,9 +94,9 @@ export class MockTransportService {
     this.validateMockGraph();
   }
 
-  private validateMockGraph(): void {
+  public validateMockGraph(): boolean {
     let hasErrors = false;
-    this.logger.info('MockTransport', 'Validating mock-graph.json structure...');
+    this.logger.info('MockTransport', 'Validating mock-graph.json structure against Protobuf schemas...');
 
     this.allEvents.forEach((event, index) => {
       const ev = event as Record<string, unknown>;
@@ -104,7 +114,62 @@ export class MockTransportService {
         );
         hasErrors = true;
       }
+      try {
+        fromJson(GraphEventSchema, event, PROTO_PARSE_OPTS);
+      } catch (err) {
+        this.logger.error('MockTransport', `[Invalid GraphEvent] Index ${index}:`, err);
+        hasErrors = true;
+      }
     });
+
+    for (const [id, rawDigest] of Object.entries(mockGraph.digests ?? {})) {
+      try {
+        fromJson(DigestMetaSchema, rawDigest, PROTO_PARSE_OPTS);
+      } catch (err) {
+        this.logger.error('MockTransport', `[Invalid DigestMeta] ${id}:`, err);
+        hasErrors = true;
+      }
+    }
+
+    for (const [subId, nodes] of Object.entries(mockGraph.subgraphs ?? {})) {
+      nodes.forEach((node, idx) => {
+        try {
+          fromJson(GraphEventSchema, node, PROTO_PARSE_OPTS);
+        } catch (err) {
+          this.logger.error(
+            'MockTransport',
+            `[Invalid Subgraph Node] ${subId}[${idx}]:`,
+            err
+          );
+          hasErrors = true;
+        }
+      });
+    }
+
+    for (const [epicId, rawPlan] of Object.entries(mockGraph.epics ?? {})) {
+      try {
+        fromJson(EpicGraphPlanSchema, rawPlan, PROTO_PARSE_OPTS);
+      } catch (err) {
+        this.logger.error('MockTransport', `[Invalid EpicGraphPlan] ${epicId}:`, err);
+        hasErrors = true;
+      }
+    }
+
+    for (const [scenarioName, steps] of Object.entries(mockGraph.scenarios ?? {})) {
+      steps.forEach((step, idx) => {
+        if (!step.payload) return;
+        try {
+          fromJson(WSEventSchema, step.payload, PROTO_PARSE_OPTS);
+        } catch (err) {
+          this.logger.error(
+            'MockTransport',
+            `[Invalid Scenario Step] ${scenarioName}[${idx}]:`,
+            err
+          );
+          hasErrors = true;
+        }
+      });
+    }
 
     if (hasErrors) {
       this.logger.error(
@@ -114,9 +179,11 @@ export class MockTransportService {
     } else {
       this.logger.success('MockTransport', 'Mock graph is valid Protobuf JSON.');
     }
+    return !hasErrors;
   }
 
   public connect(_url: string): Observable<WSEvent> {
+    this._connected.set(true);
     this.logger.info(
       'MockTransport',
       '🔌 Connected. Type "/" for commands or "/d" to browse mock scenarios.'
@@ -166,8 +233,32 @@ export class MockTransportService {
     }
 
     if (actionCase === 'loadSubGraph') {
-      showMockToast(`🕸️ DAG Projection Triggered: Loading SubGraph ${message.payload.value.graphId}`);
+      showMockToast(
+        `🕸️ DAG Projection Triggered: Loading SubGraph ${message.payload.value.graphId}`
+      );
       this.handleLoadSubGraph(message.payload.value);
+      return;
+    }
+
+    if (actionCase === 'startAside') {
+      this.handleStartAside(message.payload.value);
+      return;
+    }
+
+    if (actionCase === 'submitAsidePrompt') {
+      this.handleSubmitAsidePrompt(
+        message.payload.value.asideBranch,
+        message.payload.value.text
+      );
+      return;
+    }
+
+    if (actionCase === 'rejoinAside') {
+      this.handleRejoinAside(message.payload.value.asideBranch, message.payload.value.mode);
+      return;
+    }
+
+    if (actionCase === 'parkAside' || actionCase === 'cancelAsideTurn') {
       return;
     }
 
@@ -252,7 +343,167 @@ export class MockTransportService {
   }
 
   public disconnect(): void {
+    this._connected.set(false);
     this.inbound$.complete();
+  }
+
+  private handleStartAside(val: { forkPoint: string; initialPrompt: string }): void {
+    const { spaceId, chatId } = this.activeCoord();
+    const asideBranch = `aside-${crypto.randomUUID().slice(0, 8)}`;
+    const tailEvent = this.allEvents[this.allEvents.length - 1] as
+      | Record<string, unknown>
+      | undefined;
+    const forkPoint = val.forkPoint || String(tailEvent?.['id'] || '');
+    this.asideForkPoints.set(asideBranch, forkPoint);
+    this.dynamicSubgraphs.set(asideBranch, []);
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'streamedGraphEvent',
+          value: {
+            spaceId,
+            chatId,
+            projectionId: 'main',
+            event: {
+              id: `bf-${asideBranch}`,
+              timestamp: this.nowIso(),
+              metadata: { aside_status: 'open' },
+              payload: {
+                case: 'branchFork',
+                value: {
+                  forkedBranch: asideBranch,
+                  parentBranch: 'main',
+                  forkPoint,
+                  kind: BranchForkKind.ASIDE,
+                  label: `Aside ${asideBranch}`,
+                },
+              },
+            },
+          },
+        },
+      })
+    );
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'asideStarted',
+          value: { spaceId, chatId, asideBranch, forkPoint },
+        },
+      })
+    );
+
+    if (val.initialPrompt?.trim()) {
+      this.handleSubmitAsidePrompt(asideBranch, val.initialPrompt.trim());
+    }
+  }
+
+  private handleSubmitAsidePrompt(asideBranch: string, text: string): void {
+    const promptId = `aside-p-${crypto.randomUUID().slice(0, 8)}`;
+    const replyId = `aside-m-${crypto.randomUUID().slice(0, 8)}`;
+
+    this.appendSubgraphEvent(asideBranch, {
+      id: promptId,
+      timestamp: this.nowIso(),
+      message: { type: 'PROMPT', text },
+    });
+
+    setTimeout(() => {
+      this.appendSubgraphEvent(asideBranch, {
+        id: replyId,
+        timestamp: this.nowIso(),
+        edges: { parent_id: promptId },
+        message: {
+          type: 'MODEL',
+          text: `Mock aside answer on \`${asideBranch}\`: ${text}`,
+        },
+      });
+      this.inbound$.next(
+        create(WSEventSchema, {
+          payload: {
+            case: 'telemetryEvent',
+            value: {
+              channel: 'aside',
+              event: {
+                id: crypto.randomUUID(),
+                type: 'aside_turn_complete',
+                timestamp: this.nowIso(),
+                message: '',
+              },
+            },
+          },
+        })
+      );
+    }, 250);
+  }
+
+  private handleRejoinAside(asideBranch: string, mode: BranchJoinMode): void {
+    const { spaceId, chatId } = this.activeCoord();
+    const forkPoint = this.asideForkPoints.get(asideBranch) || '';
+    const joinNodeId = `bj-${crypto.randomUUID().slice(0, 8)}`;
+    const digestId = `d-aside-${crypto.randomUUID().slice(0, 8)}`;
+
+    const digests: DigestMeta[] =
+      mode === BranchJoinMode.SPLICE
+        ? []
+        : [
+            create(DigestMetaSchema, {
+              id: digestId,
+              kind: DigestKind.ASIDE,
+              title: 'Aside Takeaways',
+              summary: `Distilled takeaways from ${asideBranch}.`,
+              isSticky: false,
+              tags: ['aside'],
+              summarizedEvents: [],
+            }),
+          ];
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'streamedGraphEvent',
+          value: {
+            spaceId,
+            chatId,
+            projectionId: 'main',
+            event: {
+              id: joinNodeId,
+              timestamp: this.nowIso(),
+              payload: {
+                case: 'branchJoin',
+                value: {
+                  joinedBranch: asideBranch,
+                  forkPoint,
+                  tipNodeId: '',
+                  mode,
+                  digestId: digests[0]?.id || '',
+                  summary:
+                    digests[0]?.summary || `Spliced ${asideBranch} onto main timeline.`,
+                },
+              },
+            },
+          },
+        },
+      })
+    );
+
+    this.inbound$.next(
+      create(WSEventSchema, {
+        payload: {
+          case: 'asideRejoined',
+          value: {
+            spaceId,
+            chatId,
+            asideBranch,
+            parentBranch: 'main',
+            joinNodeId,
+            mode,
+            digests,
+          },
+        },
+      })
+    );
   }
 
   private launchScenarioByName(scenarioName: string): void {
@@ -325,6 +576,14 @@ export class MockTransportService {
     this.inbound$.next(envelope);
   }
 
+  private decodeDigestsMap(): Record<string, DigestMeta> {
+    const out: Record<string, DigestMeta> = {};
+    for (const [id, raw] of Object.entries(mockGraph.digests ?? {})) {
+      out[id] = fromJson(DigestMetaSchema, raw, PROTO_PARSE_OPTS);
+    }
+    return out;
+  }
+
   private handleLoadHistory(payload: { cursor?: string; limit: number }): void {
     setTimeout(() => {
       let endIndex = this.allEvents.length;
@@ -346,13 +605,18 @@ export class MockTransportService {
 
       try {
         const mappedEvents = page.map((e) => fromJson(GraphEventSchema, e, PROTO_PARSE_OPTS));
+        const mappedDigests = payload.cursor ? {} : this.decodeDigestsMap();
+        const mappedFocus = payload.cursor
+          ? undefined
+          : fromJson(AttentionFocusSchema, mockGraph.focus, PROTO_PARSE_OPTS);
+
         const syncMsg = create(WSEventSchema, {
           payload: {
             case: 'syncHistory',
             value: {
               recentEvents: mappedEvents,
-              digests: payload.cursor ? {} : mockGraph.digests,
-              focus: payload.cursor ? undefined : mockGraph.focus,
+              digests: mappedDigests,
+              focus: mappedFocus,
               nextCursor,
               hasMore,
               spaceId,

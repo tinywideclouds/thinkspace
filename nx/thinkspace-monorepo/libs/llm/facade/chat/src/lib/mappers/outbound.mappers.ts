@@ -19,12 +19,16 @@ import {
   parseShortcutEscalationFlow,
   resolveTargetFlowName,
 } from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
+import { mapChallengeRetentionToProto } from '@org/llm-facade-thinkspace';
 import { mapEpicPlanToProto } from './graph.mappers';
 import {
+  mapBranchJoinModeToProto,
   mapDelegationStrategyToProto,
   mapEscalationFlowToProto,
+  mapModelFallbackActionToProto,
+  mapModelFallbackScopeToProto,
   mapPhaseGateActionToProto,
-  normalizeBranchJoinMode,
 } from './shared.mappers';
 
 function mapContextSourcesToProto(sources?: ContextSource[]): ProtoContextSource[] {
@@ -164,7 +168,7 @@ export function buildRejoinAsideEvent(
         spaceId: spaceId.trim(),
         chatId: chatId.trim(),
         asideBranch: asideBranch.trim(),
-        mode: normalizeBranchJoinMode(mode),
+        mode: mapBranchJoinModeToProto(mode),
       },
     },
   });
@@ -282,7 +286,7 @@ export function buildApproveContextEvent(
 export function buildSelectStrategyEvent(
   strategy: DelegationStrategy,
   autoAccept = false,
-  challengeRetention = ''
+  challengeRetention: ChallengeRetention | '' = ''
 ): WSEvent {
   return create(WSEventSchema, {
     payload: {
@@ -290,7 +294,7 @@ export function buildSelectStrategyEvent(
       value: {
         strategyId: mapDelegationStrategyToProto(strategy),
         autoAccept,
-        challengeRetention,
+        challengeRetention: mapChallengeRetentionToProto(challengeRetention),
       },
     },
   });
@@ -377,8 +381,8 @@ export function buildModelFallbackDecisionEvent(
     payload: {
       case: 'modelFallbackDecision',
       value: {
-        action,
-        scope,
+        action: mapModelFallbackActionToProto(action),
+        scope: mapModelFallbackScopeToProto(scope),
       },
     },
   });

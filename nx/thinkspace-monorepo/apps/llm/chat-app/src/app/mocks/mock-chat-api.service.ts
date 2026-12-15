@@ -3,7 +3,9 @@ import {
   ChatItem,
   ContextRecipeComparison,
   ContextRecipeMeta,
+  DigestKind,
   DigestMeta,
+  RecipeInspectionMode,
 } from '@org/llm-domain-chat';
 
 @Injectable({ providedIn: 'root' })
@@ -30,7 +32,8 @@ export class MockChatApiService {
     _spaceId: string,
     _chatId: string,
     _beforeId: string,
-    _limit: number
+    _limit: number,
+    _kind?: DigestKind
   ): Promise<DigestMeta[]> {
     return [];
   }
@@ -39,12 +42,14 @@ export class MockChatApiService {
     _spaceId: string,
     _chatId: string,
     digestId: string,
-    patch: { isSticky: boolean }
+    patch: { isSticky?: boolean; title?: string }
   ): Promise<DigestMeta> {
     return {
       id: digestId,
+      kind: 'main',
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
       summary: '',
-      isSticky: patch.isSticky,
+      isSticky: Boolean(patch.isSticky),
       tags: [],
       summarizedEvents: [],
     };
@@ -96,7 +101,7 @@ export class MockChatApiService {
     _spaceId: string,
     _chatId: string,
     recipeId: string,
-    mode: 'compare' | 'sent' = 'compare'
+    mode: RecipeInspectionMode = 'compare'
   ): Promise<ContextRecipeComparison> {
     await new Promise((resolve) => setTimeout(resolve, 60));
 
@@ -143,7 +148,9 @@ export class MockChatApiService {
         longTermMemory: ['Pinned architecture invariant: standard net/http'],
         workingMemory: [{ role: 'user', content: 'Scaffold initial HTTP server' }],
         catalyst: { role: 'user', content: 'Extract pure projection layer' },
-        workbench: [{ path: 'src/main.go', content: 'package main\nfunc main() {}\n', tokenCount: 8 }],
+        workbench: [
+          { path: 'src/main.go', content: 'package main\nfunc main() {}\n', tokenCount: 8 },
+        ],
         activeTags: ['backend'],
       },
       asNow: {
@@ -164,7 +171,8 @@ export class MockChatApiService {
         workbench: [
           {
             path: 'src/main.go',
-            content: 'package main\nfunc main() { startServerWithEngine(NewProjectionEngine()) }\n',
+            content:
+              'package main\nfunc main() { startServerWithEngine(NewProjectionEngine()) }\n',
             tokenCount: 18,
           },
         ],

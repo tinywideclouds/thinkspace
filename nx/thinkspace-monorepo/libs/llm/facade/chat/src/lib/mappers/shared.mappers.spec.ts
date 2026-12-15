@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import {
+  BranchJoinMode as ProtoBranchJoinMode,
   ContextStage as ProtoContextStage,
   DelegationStrategy as ProtoDelegationStrategy,
+  DigestKind as ProtoDigestKind,
   DigestMetaSchema,
   EscalationFlow as ProtoEscalationFlow,
   PhaseGateAction as ProtoPhaseGateAction,
@@ -15,6 +17,8 @@ import {
   PhaseGateAction,
 } from '@org/llm-domain-chat';
 import {
+  mapBranchJoinModeFromProto,
+  mapBranchJoinModeToProto,
   mapContextStageFromProto,
   mapDelegationStrategyToProto,
   mapDigestMetaFromProto,
@@ -22,7 +26,6 @@ import {
   mapEscalationFlowToProto,
   mapPhaseGateActionToProto,
   mapProjectionCoordinateFromProto,
-  normalizeBranchJoinMode,
 } from './shared.mappers';
 
 describe('shared.mappers', () => {
@@ -59,7 +62,7 @@ describe('shared.mappers', () => {
     expect(mapPhaseGateActionToProto(PhaseGateAction.STOP)).toBe(ProtoPhaseGateAction.STOP);
   });
 
-  it('normalizes projection coordinates, branch join modes, and digest metadata', () => {
+  it('maps projection coordinates, BranchJoinMode enums, and DigestMeta (including DigestKind enum)', () => {
     expect(mapProjectionCoordinateFromProto(undefined)).toBeUndefined();
     expect(mapProjectionCoordinateFromProto(create(ProjectionCoordinateSchema))).toBeUndefined();
     expect(
@@ -76,14 +79,15 @@ describe('shared.mappers', () => {
       projectionId: 'main',
     });
 
-    expect(normalizeBranchJoinMode('aside_digest')).toBe('aside_digest');
-    expect(normalizeBranchJoinMode('MAIN_DIGEST')).toBe('main_digest');
-    expect(normalizeBranchJoinMode('unknown')).toBe('splice');
-    expect(normalizeBranchJoinMode(undefined)).toBe('splice');
+    expect(mapBranchJoinModeFromProto(ProtoBranchJoinMode.ASIDE_DIGEST)).toBe('aside_digest');
+    expect(mapBranchJoinModeFromProto(ProtoBranchJoinMode.MAIN_DIGEST)).toBe('main_digest');
+    expect(mapBranchJoinModeFromProto(ProtoBranchJoinMode.UNSPECIFIED)).toBe('splice');
+    expect(mapBranchJoinModeToProto('aside_digest')).toBe(ProtoBranchJoinMode.ASIDE_DIGEST);
 
     const digest = mapDigestMetaFromProto(
       create(DigestMetaSchema, {
         id: 'd-1',
+        kind: ProtoDigestKind.MAIN,
         title: 'Hittite Archives',
         summary: 'Tapikka tablets',
         isSticky: true,
@@ -93,11 +97,21 @@ describe('shared.mappers', () => {
     );
     expect(digest).toEqual({
       id: 'd-1',
+      kind: 'main',
       title: 'Hittite Archives',
       summary: 'Tapikka tablets',
       isSticky: true,
       tags: ['hittites'],
       summarizedEvents: ['ev-1'],
     });
+
+    const asideDigest = mapDigestMetaFromProto(
+      create(DigestMetaSchema, {
+        id: 'd-aside',
+        kind: ProtoDigestKind.ASIDE,
+        summary: 'Aside note',
+      })
+    );
+    expect(asideDigest.kind).toBe('aside');
   });
 });

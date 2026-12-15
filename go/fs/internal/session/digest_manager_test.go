@@ -3,58 +3,32 @@ package session_test
 import (
 	"context"
 	"iter"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
-	"uuid"
-
-	"github.com/dgraph-io/badger/v4"
 	"gopkg.in/yaml.v3"
+	"uuid"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type dmMockChatEngine struct{}
-
-func (m *dmMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
-func (m *dmMockChatEngine) Snapshot(ctx context.Context, chatID string, message string) (string, error) {
-	return "mock-sha", nil
-}
-func (m *dmMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID string, candidateID string) (workbench.CandidateSandbox, error) {
-	return nil, nil
-}
-func (m *dmMockChatEngine) PreviewCandidate(ctx context.Context, chatID string, candidateID string) error {
-	return nil
-}
-func (m *dmMockChatEngine) Accept(ctx context.Context, chatID string, candidateID string, reason string) error {
-	return nil
-}
-func (m *dmMockChatEngine) Reject(ctx context.Context, chatID string, candidateID string, reason string) error {
-	return nil
-}
-func (m *dmMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	return "+ mock diff", nil
-}
-
 type dmMockLedgerArchiver struct {
 	commits []string
 }
 
-func (a *dmMockLedgerArchiver) Init(ctx context.Context) error { return nil }
-func (a *dmMockLedgerArchiver) Commit(ctx context.Context, message string, workbenchHeadSHA string) (string, error) {
+func (a *dmMockLedgerArchiver) Init(context.Context) error { return nil }
+func (a *dmMockLedgerArchiver) Commit(_ context.Context, message string, _ string) (string, error) {
 	a.commits = append(a.commits, message)
 	return "mock-commit-sha", nil
 }
@@ -67,11 +41,11 @@ type dmMockModelClient struct {
 }
 
 func (c *dmMockModelClient) GenerateContentStream(
-	ctx context.Context,
+	_ context.Context,
 	model thinkstate.ModelSpec,
 	bundle cognition.ThinkBundle,
-	registry *tools.Registry,
-	config thinkstate.Config,
+	_ *tools.Registry,
+	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
 	c.capturedSpecs = append(c.capturedSpecs, model)
 	c.capturedPrompts = append(c.capturedPrompts, bundle.Trajectory.Catalyst.Content)
@@ -83,12 +57,48 @@ func (c *dmMockModelClient) GenerateContentStream(
 	}
 }
 
-type dmTestEmitter struct{}
+type stubHorizonStore struct {
+	thinkState  string
+	digestionID uuid.UUID
+	evalID      uuid.UUID
+}
 
-func (emitter *dmTestEmitter) Emit(channel string, event telemetry.Event) {}
+func (s *stubHorizonStore) ActiveThinkState() string     { return s.thinkState }
+func (s *stubHorizonStore) DigestionHorizon() uuid.UUID  { return s.digestionID }
+func (s *stubHorizonStore) EvaluationHorizon() uuid.UUID { return s.evalID }
+func (s *stubHorizonStore) SetEvaluationHorizon(_ context.Context, id uuid.UUID) error {
+	s.evalID = id
+	return nil
+}
+func (s *stubHorizonStore) SetDigestionHorizon(_ context.Context, id uuid.UUID) error {
+	s.digestionID = id
+	return nil
+}
+
+type dmMockThinkState struct{}
+
+func (dmMockThinkState) Config() thinkstate.Config {
+	return thinkstate.Config{
+		Roles: thinkstate.RolesConfig{
+			Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", Thinking: "medium"},
+			MemoryDistiller: thinkstate.RoleConfig{
+				Family:   "gemini",
+				Model:    "gemini-4-neon",
+				Thinking: "low",
+			},
+		},
+	}
+}
+func (dmMockThinkState) Verifier() thinkstate.Verifier                           { return nil }
+func (dmMockThinkState) Mapbook() thinkstate.Mapbook                             { return nil }
+func (dmMockThinkState) Patcher() workbench.Patcher                              { return nil }
+func (dmMockThinkState) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (dmMockThinkState) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
+	return nil
+}
 
 func TestDigestManager_CreateManualDigest(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "test-space"
 	chatID := "test-digest-thread"
@@ -96,7 +106,7 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
 
-	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &mockVersioner{}, workspaceRoot, dispatcher)
 	archiver := &dmMockLedgerArchiver{}
 	svc.SetLedgerArchiver(archiver)
 
@@ -139,11 +149,9 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0] != distillSpec {
 		t.Errorf("expected CreateManualDigest to dispatch %+v, got %+v", distillSpec, client.capturedSpecs)
 	}
-
 	if len(archiver.commits) != 1 || archiver.commits[0] != "digest(Topic A): Summarize this" {
 		t.Errorf("expected manual digest creation to trigger ledger archive commit, got %v", archiver.commits)
 	}
-
 	if len(client.capturedBundles) != 1 || len(client.capturedBundles[0].Workbench) != 1 || client.capturedBundles[0].Workbench[0].Path != "src/db.go" {
 		t.Errorf("expected CreateManualDigest to pass active workbench files into LLM bundle")
 	}
@@ -163,35 +171,24 @@ func TestDigestManager_CreateManualDigest(t *testing.T) {
 	}
 
 	contentStr := string(content)
-	if !strings.Contains(contentStr, "title: Topic A") {
-		t.Errorf("expected title: Topic A in markdown frontmatter, got:\n%s", contentStr)
-	}
-	if !strings.Contains(contentStr, "Manual summary content") {
-		t.Errorf("expected content match in markdown file, got:\n%s", contentStr)
-	}
-	if !strings.Contains(contentStr, "sticky: false") {
-		t.Errorf("expected sticky: false in markdown frontmatter, got:\n%s", contentStr)
+	if !strings.Contains(contentStr, "title: Topic A") ||
+		!strings.Contains(contentStr, "Manual summary content") ||
+		!strings.Contains(contentStr, "sticky: false") {
+		t.Errorf("unexpected markdown frontmatter/body:\n%s", contentStr)
 	}
 }
 
 func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEventsFallbackPrompt(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "test-space"
 	chatID := "test-bg-digest-thread"
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-
-	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &mockVersioner{}, workspaceRoot, dispatcher)
 
 	chatAddress := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
@@ -209,8 +206,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEvents
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 
-	jsonResponse := `
-	{
+	jsonResponse := `{
 		"thought": "I will summarize",
 		"digests": [
 			{"topic_name": "Auth Login Flow", "tags": ["Security", "#auth"], "summary": "Added login"}
@@ -241,16 +237,13 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEvents
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
 	if count != 1 {
 		t.Errorf("expected 1 digest created, got %d", count)
 	}
-
 	if len(client.capturedPrompts) == 0 || !strings.Contains(client.capturedPrompts[0], "auth, http") {
 		t.Errorf("expected background digest prompt to include existing canonical tags 'auth, http', got: %v", client.capturedPrompts)
 	}
 
-	// DistillEvents works even when BackgroundPrompt is empty and returns the persisted DigestMeta slice
 	fallbackManager := session.NewDigestManager(logger, client, session.DigestConfig{})
 	distilled, err := fallbackManager.DistillEvents(
 		context.Background(),
@@ -316,64 +309,16 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEvents
 	}
 }
 
-type stubHorizonStore struct {
-	thinkState  string
-	digestionID uuid.UUID
-	evalID      uuid.UUID
-}
-
-func (s *stubHorizonStore) ActiveThinkState() string     { return s.thinkState }
-func (s *stubHorizonStore) DigestionHorizon() uuid.UUID  { return s.digestionID }
-func (s *stubHorizonStore) EvaluationHorizon() uuid.UUID { return s.evalID }
-func (s *stubHorizonStore) SetEvaluationHorizon(ctx context.Context, id uuid.UUID) error {
-	s.evalID = id
-	return nil
-}
-func (s *stubHorizonStore) SetDigestionHorizon(ctx context.Context, id uuid.UUID) error {
-	s.digestionID = id
-	return nil
-}
-
-type dmMockThinkState struct{}
-
-func (dmMockThinkState) Config() thinkstate.Config {
-	return thinkstate.Config{
-		Roles: thinkstate.RolesConfig{
-			Worker: thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", Thinking: "medium"},
-			MemoryDistiller: thinkstate.RoleConfig{
-				Family:   "gemini",
-				Model:    "gemini-4-neon",
-				Thinking: "low",
-			},
-		},
-	}
-}
-func (dmMockThinkState) Verifier() thinkstate.Verifier { return nil }
-func (dmMockThinkState) Mapbook() thinkstate.Mapbook   { return nil }
-func (dmMockThinkState) Patcher() workbench.Patcher    { return nil }
-func (dmMockThinkState) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-func (dmMockThinkState) EnrichBundle(ctx context.Context, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus, workspace workbench.WorkspaceFS) error {
-	return nil
-}
-
 func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistillerRole(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	defer graphDB.Close()
+	graphDB := newInMemoryBadger(t)
 
 	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
 	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-	svc := thinkspace.NewService(logger, &dmMockChatEngine{}, workspaceRoot, dispatcher)
+	svc := thinkspace.NewService(logger, &mockVersioner{}, workspaceRoot, dispatcher)
 
 	addr := &thinkgraph.ChatAddress{
 		ChatID:    "chat-horizon",
@@ -422,5 +367,110 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistille
 	}
 	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "gemini-4-neon" || client.capturedSpecs[0].Thinking != "low" {
 		t.Errorf("expected SessionDigestor to use memory_distiller ModelSpec gemini-4-neon (low), got %+v", client.capturedSpecs)
+	}
+}
+
+func TestSessionDigestor_ObserverFiresOnCommitDigestAndBackgroundDigestionAndStripsTopologyEvents(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
+	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+	svc := thinkspace.NewService(logger, &mockVersioner{}, workspaceRoot, dispatcher)
+
+	addr := &thinkgraph.ChatAddress{
+		ChatID:    "chat-obs",
+		ProjectID: "space-obs",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, addr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	client := &dmMockModelClient{
+		responses: []llm.StreamChunk{
+			{Text: `{"thought":"ok","digests":[{"topic_name":"Observer Topic","tags":["go"],"summary":"Observer summary"}]}`},
+		},
+	}
+	dm := session.NewDigestManager(logger, client, session.DigestConfig{
+		ManualPrompt:     "Manual {{.TopicName}}: {{.Context}}",
+		BackgroundPrompt: "Events:\n{{.TargetWindow}}",
+	})
+
+	var observedMu sync.Mutex
+	var observedBatches [][]thinkgraph.DigestMeta
+	dm.SetObserver(func(_ *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta) {
+		observedMu.Lock()
+		observedBatches = append(observedBatches, append([]thinkgraph.DigestMeta(nil), digests...))
+		observedMu.Unlock()
+	})
+
+	reg := config.NewRegistry()
+	reg.RegisterThinkState("golang", dmMockThinkState{})
+	store := &stubHorizonStore{thinkState: "golang"}
+	digestor := dm.ForSession(store, reg, svc)
+	digestor.SetRunner(func(fn func()) { fn() })
+
+	for i := 0; i < 2; i++ {
+		p := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Substantive prompt")
+		p.GraphID = addr.GraphID
+		_ = dispatcher.AppendEvent(ctx, addr, p)
+
+		fork := thinkgraph.NewEvent(thinkgraph.EventBranchFork, "TOPOLOGY_FORK_NOISE")
+		fork.GraphID = addr.GraphID
+		_ = dispatcher.AppendEvent(ctx, addr, fork)
+
+		m := thinkgraph.NewEvent(thinkgraph.EventModel, "Substantive reply")
+		m.GraphID = addr.GraphID
+		_ = dispatcher.AppendEvent(ctx, addr, m)
+	}
+
+	// Aside/Flow/Epic subgraphs must be ignored by EvaluateAndTrigger
+	digestor.EvaluateAndTrigger(ctx, &thinkgraph.ChatAddress{
+		ChatID:    "chat-obs",
+		ProjectID: "space-obs",
+		SubGraph:  thinkgraph.SubGraph{Name: "aside-ignored"},
+	}, thinkstate.MemoryConfig{TriggerThreshold: 2, MaxVolatile: 4, ActiveBuffer: 1})
+
+	observedMu.Lock()
+	if len(observedBatches) != 0 {
+		t.Fatalf("expected 0 observer calls for aside-* subgraph, got %d", len(observedBatches))
+	}
+	observedMu.Unlock()
+
+	digestor.EvaluateAndTrigger(ctx, addr, thinkstate.MemoryConfig{
+		TriggerThreshold: 4,
+		MaxVolatile:      10,
+		ActiveBuffer:     2,
+	})
+
+	if len(client.capturedPrompts) != 1 || strings.Contains(client.capturedPrompts[0], "TOPOLOGY_FORK_NOISE") {
+		t.Fatalf("expected background prompt to exclude EventBranchFork topology noise, got: %v", client.capturedPrompts)
+	}
+
+	observedMu.Lock()
+	if len(observedBatches) != 1 || len(observedBatches[0]) != 1 || observedBatches[0][0].EffectiveKind() != thinkgraph.DigestKindMain {
+		t.Fatalf("expected 1 observed main digest batch from background digestion, got %+v", observedBatches)
+	}
+	observedMu.Unlock()
+
+	client.responses = []llm.StreamChunk{{Text: "Manual observer summary"}}
+	if err := digestor.CommitDigest(ctx, addr, "Manual Topic", []string{"manual"}, true, "Pin invariant", "Context", nil); err != nil {
+		t.Fatalf("CommitDigest failed: %v", err)
+	}
+
+	observedMu.Lock()
+	defer observedMu.Unlock()
+	if len(observedBatches) != 2 ||
+		observedBatches[1][0].Title != "Manual Topic" ||
+		observedBatches[1][0].EffectiveKind() != thinkgraph.DigestKindMain ||
+		!observedBatches[1][0].IsSticky {
+		t.Fatalf("expected manual CommitDigest to notify observer with sticky main digest, got %+v", observedBatches)
 	}
 }

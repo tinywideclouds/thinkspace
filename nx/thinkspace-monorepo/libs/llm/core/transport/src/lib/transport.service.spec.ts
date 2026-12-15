@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { TransportService } from './transport.service';
 import { create } from '@bufbuild/protobuf';
-import { WSEvent, WSEventSchema } from '@org/llm-core-protos';
+import { FileChangeStatus, WSEvent, WSEventSchema } from '@org/llm-core-protos';
 import { take } from 'rxjs/operators';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
@@ -144,7 +144,7 @@ describe('TransportService', () => {
                 {
                   path: 'sumerian/Illa/Shuruppak/part-1.md',
                   oldPath: 'sumerian/draft.md',
-                  status: 'renamed',
+                  status: 'FILE_CHANGE_STATUS_RENAMED',
                   additions: 140,
                   deletions: 0,
                   unknownFileMetric: 42,
@@ -163,6 +163,9 @@ describe('TransportService', () => {
       expect(event.payload.value.branch).toBe('candidate/cand-shuruppak');
       expect(event.payload.value.candidates).toHaveLength(1);
       expect(event.payload.value.candidates[0].files[0].oldPath).toBe('sumerian/draft.md');
+      expect(event.payload.value.candidates[0].files[0].status).toBe(
+        FileChangeStatus.RENAMED
+      );
     }
     expect(sock.close).not.toHaveBeenCalled();
   });

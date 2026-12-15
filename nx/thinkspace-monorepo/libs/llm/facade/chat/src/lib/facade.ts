@@ -13,7 +13,6 @@ import {
   ContextRecipeListSchema,
   DetachEventRequestSchema,
   DigestListSchema,
-  DigestMeta as ProtoDigestMeta,
   DigestMetaSchema,
   GraphEventListSchema,
   PatchDigestRequestSchema,
@@ -39,8 +38,16 @@ import {
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
 } from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import { mapAvailableSpaces } from '@org/llm-facade-thinkspace';
-import { mapProjectionCoordinateFromProto } from './mappers/shared.mappers';
+import {
+  mapConfigScopeFromProto,
+  mapDigestMetaFromProto,
+  mapFileContextDeltaStatusFromProto,
+  mapProjectionCoordinateFromProto,
+  mapRecipeInspectionModeFromProto,
+  mapRuntimeKindFromProto,
+} from './mappers/shared.mappers';
 import {
   mapGraphEvent,
   mapSyncHistory,
@@ -50,6 +57,7 @@ import {
   mapAsideRejoined,
   mapAsideStarted,
   mapChatRuntimeState,
+  mapDigestsUpserted,
   mapPreviewContext,
   mapRequestModelFallback,
   mapRequestPhaseGate,
@@ -94,19 +102,9 @@ function decodeProto<Desc extends DescMessage>(
   return fromJson(schema, jsonVal, PROTO_PARSE_OPTS);
 }
 
-function mapProtoDigestMeta(proto: ProtoDigestMeta): DigestMeta {
-  return {
-    id: proto.id || '',
-    ...(proto.title ? { title: proto.title } : {}),
-    summary: proto.summary || '',
-    isSticky: Boolean(proto.isSticky),
-    tags: proto.tags ? [...proto.tags] : [],
-    summarizedEvents: proto.summarizedEvents ? [...proto.summarizedEvents] : [],
-  };
-}
-
 function mapProtoContextRecipe(proto: ProtoContextRecipe | undefined): ContextRecipeMeta {
   const summary = proto?.tokenSummary;
+  const configScope = mapConfigScopeFromProto(proto?.configScope);
   return {
     id: proto?.id || '',
     targetNodeId: proto?.targetNodeId || '',
@@ -115,7 +113,7 @@ function mapProtoContextRecipe(proto: ProtoContextRecipe | undefined): ContextRe
     role: proto?.role || '',
     model: proto?.model || '',
     thinkState: proto?.thinkState || '',
-    ...(proto?.configScope ? { configScope: proto.configScope } : {}),
+    ...(configScope ? { configScope } : {}),
     ...(proto?.configBlobSha ? { configBlobSha: proto.configBlobSha } : {}),
     iteration: proto?.iteration ?? 0,
     createdAt: proto?.createdAt || '',
@@ -166,11 +164,13 @@ function mapProtoCompiledBundle(proto: ProtoCompiledBundle | undefined): Compile
 }
 
 function mapProtoContextDelta(proto: ProtoContextDelta): ContextRecipeDelta {
+  const oldConfigScope = mapConfigScopeFromProto(proto.oldConfigScope);
+  const newConfigScope = mapConfigScopeFromProto(proto.newConfigScope);
   return {
     identical: Boolean(proto.identical),
     configChanged: Boolean(proto.configChanged),
-    ...(proto.oldConfigScope ? { oldConfigScope: proto.oldConfigScope } : {}),
-    ...(proto.newConfigScope ? { newConfigScope: proto.newConfigScope } : {}),
+    ...(oldConfigScope ? { oldConfigScope } : {}),
+    ...(newConfigScope ? { newConfigScope } : {}),
     personaChanged: Boolean(proto.personaChanged),
     formattingChanged: Boolean(proto.formattingChanged),
     changedMapbookLayers: proto.changedMapbookLayers ? [...proto.changedMapbookLayers] : [],
@@ -182,7 +182,7 @@ function mapProtoContextDelta(proto: ProtoContextDelta): ContextRecipeDelta {
     catalystChanged: Boolean(proto.catalystChanged),
     fileDeltas: (proto.fileDeltas || []).map((fd) => ({
       path: fd.path,
-      status: fd.status,
+      status: mapFileContextDeltaStatusFromProto(fd.status),
       oldTokens: fd.oldTokens ?? 0,
       newTokens: fd.newTokens ?? 0,
     })),
@@ -220,6 +220,12 @@ export class ChatWsFacade {
           ...mapAsideRejoined(protocolBufferEvent.payload.value),
         };
 
+      case 'digestsUpserted':
+        return {
+          type: 'digests_upserted',
+          ...mapDigestsUpserted(protocolBufferEvent.payload.value),
+        };
+
       case 'chatRuntimeState':
         return {
           type: 'chat_runtime_state',
@@ -244,13 +250,14 @@ export class ChatWsFacade {
 
       case 'requestScaffold': {
         const val = protocolBufferEvent.payload.value;
+        const runtime = mapRuntimeKindFromProto(val.runtime);
         const event: Extract<AppEvent, { type: 'request_scaffold' }> = {
           type: 'request_scaffold',
           targetThinkState: val.targetThinkState,
           reasoning: val.reasoning,
         };
-        if (val.runtime) {
-          event.runtime = val.runtime;
+        if (runtime) {
+          event.runtime = runtime;
         }
         if (val.image) {
           event.image = val.image;
@@ -411,7 +418,7 @@ export class ChatWsFacade {
   static createSelectStrategy(
     strategy: DelegationStrategy,
     autoAccept = false,
-    challengeRetention = ''
+    challengeRetention: ChallengeRetention | '' = ''
   ): WSEvent {
     return buildSelectStrategyEvent(strategy, autoAccept, challengeRetention);
   }
@@ -497,11 +504,11 @@ export class ChatRestFacade {
 
   static parseDigestList(raw: unknown): DigestMeta[] {
     const proto = decodeProto(DigestListSchema, raw);
-    return (proto.digests || []).map(mapProtoDigestMeta);
+    return (proto.digests || []).map(mapDigestMetaFromProto);
   }
 
   static parseDigestMeta(raw: unknown): DigestMeta {
-    return mapProtoDigestMeta(decodeProto(DigestMetaSchema, raw));
+    return mapDigestMetaFromProto(decodeProto(DigestMetaSchema, raw));
   }
 
   static buildPatchDigestBody(patch: { isSticky?: boolean; title?: string }): JsonValue {
@@ -527,12 +534,13 @@ export class ChatRestFacade {
 
   static parseRecipeInspection(raw: unknown): ContextRecipeComparison {
     const proto = decodeProto(RecipeInspectionResponseSchema, raw);
+    const currentConfigScope = mapConfigScopeFromProto(proto.currentConfigScope);
     return {
-      mode: proto.mode || 'compare',
+      mode: mapRecipeInspectionModeFromProto(proto.mode),
       recipe: mapProtoContextRecipe(proto.recipe),
       asSent: mapProtoCompiledBundle(proto.asSent),
       ...(proto.asNow ? { asNow: mapProtoCompiledBundle(proto.asNow) } : {}),
-      ...(proto.currentConfigScope ? { currentConfigScope: proto.currentConfigScope } : {}),
+      ...(currentConfigScope ? { currentConfigScope } : {}),
       ...(proto.currentConfigSha ? { currentConfigSha: proto.currentConfigSha } : {}),
       ...(proto.delta ? { delta: mapProtoContextDelta(proto.delta) } : {}),
     };

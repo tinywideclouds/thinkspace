@@ -95,7 +95,16 @@ func fallbackSynthesizeDigest(
 	if summary == "" {
 		summary = title
 	}
-	meta, err := svc.AppendDigestReturningMeta(ctx, targetAddr, title, summary, tags, false, ids)
+	meta, err := svc.AppendDigestWithKindReturningMeta(
+		ctx,
+		targetAddr,
+		thinkgraph.DigestKindAside,
+		title,
+		summary,
+		tags,
+		false,
+		ids,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -481,6 +490,7 @@ func (b *SessionBrancher) PrepareAsideTurn(
 }
 
 // RejoinAsideBranch permanently seals asideBranch and closes the diamond onto its parent track.
+// Every digest produced during an aside rejoin is strictly stamped with DigestKindAside.
 func (b *SessionBrancher) RejoinAsideBranch(
 	ctx context.Context,
 	asideBranch string,
@@ -546,10 +556,11 @@ func (b *SessionBrancher) RejoinAsideBranch(
 		if b.digestManager != nil && b.digestManager.client != nil && effectiveReg != nil {
 			if ts, ok := effectiveReg.GetThinkState(activeThinkState); ok && ts != nil {
 				tsCfg := ts.Config()
-				distilled, dErr := b.digestManager.DistillEvents(
+				distilled, dErr := b.digestManager.DistillEventsWithKind(
 					ctx,
 					b.workspaceService,
 					topo.parentAddr,
+					thinkgraph.DigestKindAside,
 					events,
 					nil,
 					true,

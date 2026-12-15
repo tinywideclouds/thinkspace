@@ -1,0 +1,95 @@
+package thinkspace_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+)
+
+func TestService_AppendDigestWithKindReturningMeta(t *testing.T) {
+	svc, _, graphDB, workspaceRoot := setupServiceTestWithGraph(t)
+	ctx := context.Background()
+
+	chat := &thinkgraph.ChatAddress{
+		ChatID:    "digest-kind-chat",
+		ProjectID: "test-space",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, chat); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	mainMeta, err := svc.AppendDigestReturningMeta(
+		ctx,
+		chat,
+		"Main Topic",
+		"Main summary body",
+		[]string{"golang"},
+		false,
+		[]uuid.UUID{uuid.NewV7()},
+	)
+	if err != nil {
+		t.Fatalf("AppendDigestReturningMeta failed: %v", err)
+	}
+	if mainMeta.Kind != thinkgraph.DigestKindMain || mainMeta.IsAside() {
+		t.Errorf("expected AppendDigestReturningMeta to default to DigestKindMain, got %+v", mainMeta)
+	}
+
+	asideMeta, err := svc.AppendDigestWithKindReturningMeta(
+		ctx,
+		chat,
+		thinkgraph.DigestKindAside,
+		"Aside Topic",
+		"Aside summary body",
+		[]string{"aside"},
+		false,
+		[]uuid.UUID{uuid.NewV7()},
+	)
+	if err != nil {
+		t.Fatalf("AppendDigestWithKindReturningMeta(aside) failed: %v", err)
+	}
+	if asideMeta.Kind != thinkgraph.DigestKindAside || !asideMeta.IsAside() {
+		t.Errorf("expected DigestKindAside, got %+v", asideMeta)
+	}
+
+	digests, err := graphDB.GetDigests(ctx, chat)
+	if err != nil || len(digests) != 2 {
+		t.Fatalf("expected 2 digests in BadgerDB, got %+v (err=%v)", digests, err)
+	}
+
+	asidePath := filepath.Join(
+		workspaceRoot,
+		chat.ProjectID,
+		"chats",
+		chat.ChatID,
+		"ledger",
+		"digests",
+		asideMeta.ID.String()+".md",
+	)
+	raw, err := os.ReadFile(asidePath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) failed: %v", asidePath, err)
+	}
+	if !strings.Contains(string(raw), "kind: aside") {
+		t.Errorf("expected persisted Markdown frontmatter to contain 'kind: aside', got:\n%s", string(raw))
+	}
+
+	// Nil dependency guards
+	nilSvc := thinkspace.NewService(nil, nil, t.TempDir(), nil)
+	if _, err := nilSvc.AppendDigestWithKindReturningMeta(ctx, nil, thinkgraph.DigestKindMain, "T", "S", nil, false, nil); err == nil {
+		t.Errorf("expected error on nil ChatAddress")
+	}
+	if _, err := nilSvc.AppendDigestWithKindReturningMeta(ctx, chat, thinkgraph.DigestKindMain, "T", "S", nil, false, nil); err == nil {
+		t.Errorf("expected error on nil dispatcher")
+	}
+}

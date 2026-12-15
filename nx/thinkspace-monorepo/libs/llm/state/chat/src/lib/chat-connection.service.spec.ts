@@ -213,7 +213,9 @@ describe('ChatConnectionService', () => {
     const activeStagePlanSig = signal<FlowStagePlanConfig | null>(null);
     const activeDigestsSig = signal<Record<string, DigestMeta>>({});
     const digestChaptersSig = computed(() =>
-      Object.values(activeDigestsSig()).sort((a, b) => a.id.localeCompare(b.id))
+      Object.values(activeDigestsSig())
+        .filter((d) => d.kind !== 'aside')
+        .sort((a, b) => a.id.localeCompare(b.id))
     );
 
     cognitiveMock = {
@@ -305,6 +307,49 @@ describe('ChatConnectionService', () => {
     expect(socketMock.loadHistory).toHaveBeenCalledWith('space-1', 'chat-1', '', 20, 10);
   });
 
+  it('upserts live main digests on digests_upserted for the active chat and ignores other chats', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    wsSubject.next({
+      type: 'digests_upserted',
+      spaceId: 'space-1',
+      chatId: 'other-chat',
+      digests: [
+        {
+          id: 'd-ignore',
+          kind: 'main',
+          title: 'Other Chat Digest',
+          summary: 'Ignored',
+          isSticky: false,
+          tags: [],
+          summarizedEvents: [],
+        },
+      ],
+    } satisfies AppEvent);
+    expect(cognitiveMock.activeDigests()['d-ignore']).toBeUndefined();
+
+    wsSubject.next({
+      type: 'digests_upserted',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      digests: [
+        {
+          id: 'd-live-main',
+          kind: 'main',
+          title: 'Ur III Administration',
+          summary: 'Live background digest',
+          isSticky: false,
+          tags: ['sumerian'],
+          summarizedEvents: ['ev-1', 'ev-2'],
+        },
+      ],
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.activeDigests()['d-live-main']?.title).toBe('Ur III Administration');
+    expect(cognitiveMock.digestChapters().map((d) => d.id)).toEqual(['d-live-main']);
+  });
+
   it('keeps isDeepTurnEscalated false on normal chat turns, activates on escalation, and reconciles server chat_runtime_state snapshots', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
@@ -351,7 +396,6 @@ describe('ChatConnectionService', () => {
     expect(service.isMainTurnActive()).toBe(false);
     expect(service.isDeepTurnEscalated()).toBe(false);
 
-    // Server runtime snapshot with mainAwaitingHumanGate=true pauses spinner while keeping mainTurnActive=true
     wsSubject.next({
       type: 'chat_runtime_state',
       spaceId: 'space-1',
@@ -365,7 +409,6 @@ describe('ChatConnectionService', () => {
     expect(service.isTurnRunning()).toBe(false);
     expect(asideStore.isBranchRunning('aside-0195')).toBe(true);
 
-    // Server runtime snapshot with mainTurnActive=false clears any optimistic client "Thinking..." state
     wsSubject.next({
       type: 'chat_runtime_state',
       spaceId: 'space-1',
@@ -600,6 +643,7 @@ describe('ChatConnectionService', () => {
       digests: [
         {
           id: 'd-aside-1',
+          kind: 'aside',
           title: 'Aside Takeaways',
           summary: 'Distilled findings',
           isSticky: false,
@@ -613,6 +657,7 @@ describe('ChatConnectionService', () => {
     expect(asideStore.isDrawerOpen()).toBe(false);
     expect(asideStore.threads().get('aside-0195')?.lifecycle).toBe('sealed');
     expect(cognitiveMock.activeDigests()['d-aside-1']?.title).toBe('Aside Takeaways');
+    expect(cognitiveMock.digestChapters()).toEqual([]);
   });
 
   it('routes request_strategy with canChallenge & canMerge, dispatches MERGE strategy, and forwards multi-branch submitReview', () => {

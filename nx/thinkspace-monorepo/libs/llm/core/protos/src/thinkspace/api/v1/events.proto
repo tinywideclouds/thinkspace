@@ -49,6 +49,158 @@ enum ContextStage {
   CONTEXT_STAGE_WORKER = 2;
 }
 
+enum DigestKind {
+  DIGEST_KIND_UNSPECIFIED = 0;
+  DIGEST_KIND_MAIN = 1;
+  DIGEST_KIND_ASIDE = 2;
+}
+
+enum BranchForkKind {
+  BRANCH_FORK_KIND_UNSPECIFIED = 0;
+  BRANCH_FORK_KIND_ASIDE = 1;
+  BRANCH_FORK_KIND_MAIN = 2;
+  BRANCH_FORK_KIND_ORIGIN = 3;
+}
+
+enum BranchJoinMode {
+  BRANCH_JOIN_MODE_UNSPECIFIED = 0;
+  BRANCH_JOIN_MODE_SPLICE = 1;
+  BRANCH_JOIN_MODE_ASIDE_DIGEST = 2;
+  BRANCH_JOIN_MODE_MAIN_DIGEST = 3;
+}
+
+enum FileChangeStatus {
+  FILE_CHANGE_STATUS_UNSPECIFIED = 0;
+  FILE_CHANGE_STATUS_ADDED = 1;
+  FILE_CHANGE_STATUS_MODIFIED = 2;
+  FILE_CHANGE_STATUS_DELETED = 3;
+  FILE_CHANGE_STATUS_RENAMED = 4;
+}
+
+enum FileContextDeltaStatus {
+  FILE_CONTEXT_DELTA_STATUS_UNSPECIFIED = 0;
+  FILE_CONTEXT_DELTA_STATUS_ADDED = 1;
+  FILE_CONTEXT_DELTA_STATUS_REMOVED = 2;
+  FILE_CONTEXT_DELTA_STATUS_MODIFIED = 3;
+}
+
+enum FileContextLevel {
+  FILE_CONTEXT_LEVEL_UNSPECIFIED = 0;
+  FILE_CONTEXT_LEVEL_INJECTED = 1;
+  FILE_CONTEXT_LEVEL_STRUCTURAL = 2;
+  FILE_CONTEXT_LEVEL_SUMMARY = 3;
+  FILE_CONTEXT_LEVEL_SKELETON = 4;
+}
+
+enum CandidateVerificationStatus {
+  CANDIDATE_VERIFICATION_STATUS_UNSPECIFIED = 0;
+  CANDIDATE_VERIFICATION_STATUS_VERIFIED = 1;
+  CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED = 2;
+  CANDIDATE_VERIFICATION_STATUS_NO_CHANGES = 3;
+}
+
+enum CandidateResolutionStatus {
+  CANDIDATE_RESOLUTION_STATUS_UNSPECIFIED = 0;
+  CANDIDATE_RESOLUTION_STATUS_PENDING = 1;
+  CANDIDATE_RESOLUTION_STATUS_ACCEPTED = 2;
+  CANDIDATE_RESOLUTION_STATUS_REJECTED = 3;
+  CANDIDATE_RESOLUTION_STATUS_SUPERSEDED = 4;
+}
+
+enum ProposalStatus {
+  PROPOSAL_STATUS_UNSPECIFIED = 0;
+  PROPOSAL_STATUS_ACCEPTED = 1;
+  PROPOSAL_STATUS_REJECTED = 2;
+  PROPOSAL_STATUS_IN_FLIGHT = 3;
+  PROPOSAL_STATUS_ARCHIVED = 4;
+}
+
+enum WorkPackageStatus {
+  WORK_PACKAGE_STATUS_UNSPECIFIED = 0;
+  WORK_PACKAGE_STATUS_PENDING = 1;
+  WORK_PACKAGE_STATUS_RUNNING = 2;
+  WORK_PACKAGE_STATUS_COMPLETED = 3;
+  WORK_PACKAGE_STATUS_FAILED = 4;
+  WORK_PACKAGE_STATUS_BLOCKED = 5;
+  WORK_PACKAGE_STATUS_SKIPPED = 6;
+}
+
+enum FanInMode {
+  FAN_IN_MODE_UNSPECIFIED = 0;
+  FAN_IN_MODE_TIMELINE_REVIEW = 1;
+  FAN_IN_MODE_BRIEF_RECEIPT = 2;
+  FAN_IN_MODE_GRAPH_ONLY = 3;
+}
+
+enum ChallengeTrigger {
+  CHALLENGE_TRIGGER_UNSPECIFIED = 0;
+  CHALLENGE_TRIGGER_OFF = 1;
+  CHALLENGE_TRIGGER_ON_DEMAND = 2;
+  CHALLENGE_TRIGGER_AUTO_BEFORE_REVIEW = 3;
+}
+
+enum ChallengeRetention {
+  CHALLENGE_RETENTION_UNSPECIFIED = 0;
+  CHALLENGE_RETENTION_EPHEMERAL = 1;
+  CHALLENGE_RETENTION_KEEP_ON_FIX = 2;
+  CHALLENGE_RETENTION_KEEP_ALWAYS = 3;
+}
+
+enum ImagePolicy {
+  IMAGE_POLICY_UNSPECIFIED = 0;
+  IMAGE_POLICY_ALWAYS = 1;
+  IMAGE_POLICY_ON_APPROVE = 2;
+  IMAGE_POLICY_NEVER = 3;
+}
+
+enum LlmFallbackPolicy {
+  LLM_FALLBACK_POLICY_UNSPECIFIED = 0;
+  LLM_FALLBACK_POLICY_ASK = 1;
+  LLM_FALLBACK_POLICY_ALWAYS = 2;
+  LLM_FALLBACK_POLICY_LEASE = 3;
+  LLM_FALLBACK_POLICY_DISABLED = 4;
+}
+
+enum ModelFallbackAction {
+  MODEL_FALLBACK_ACTION_UNSPECIFIED = 0;
+  MODEL_FALLBACK_ACTION_RETRY_PRIMARY = 1;
+  MODEL_FALLBACK_ACTION_USE_FALLBACK = 2;
+  MODEL_FALLBACK_ACTION_CANCEL = 3;
+}
+
+enum ModelFallbackScope {
+  MODEL_FALLBACK_SCOPE_UNSPECIFIED = 0;
+  MODEL_FALLBACK_SCOPE_ASK = 1;
+  MODEL_FALLBACK_SCOPE_NEXT_HOUR = 2;
+  MODEL_FALLBACK_SCOPE_TODAY = 3;
+  MODEL_FALLBACK_SCOPE_ALWAYS = 4;
+}
+
+enum ComposerCommandKind {
+  COMPOSER_COMMAND_KIND_UNSPECIFIED = 0;
+  COMPOSER_COMMAND_KIND_MODE = 1;
+  COMPOSER_COMMAND_KIND_TEMPLATE = 2;
+}
+
+enum RuntimeKind {
+  RUNTIME_KIND_UNSPECIFIED = 0;
+  RUNTIME_KIND_LOCAL = 1;
+  RUNTIME_KIND_CONTAINER = 2;
+}
+
+enum ConfigScope {
+  CONFIG_SCOPE_UNSPECIFIED = 0;
+  CONFIG_SCOPE_DEFAULT = 1;
+  CONFIG_SCOPE_SPACE = 2;
+  CONFIG_SCOPE_CHAT = 3;
+}
+
+enum RecipeInspectionMode {
+  RECIPE_INSPECTION_MODE_UNSPECIFIED = 0;
+  RECIPE_INSPECTION_MODE_COMPARE = 1;
+  RECIPE_INSPECTION_MODE_SENT = 2;
+}
+
 // --- Shared Domain & Wire Types ---
 message AppConfig {
   repeated string supported_think_states = 1;
@@ -72,7 +224,7 @@ message BranchFork {
   string forked_branch = 1;
   string parent_branch = 2;
   string fork_point = 3;
-  string kind = 4; // "aside" | "main" | "origin"
+  BranchForkKind kind = 4;
   string label = 5;
 }
 
@@ -97,7 +249,7 @@ message BundleSettings {
 
 message LLMFallbackSettings {
   bool disabled = 1;
-  string policy = 2;
+  LlmFallbackPolicy policy = 2;
   string until = 3;
 }
 
@@ -109,9 +261,9 @@ message SpaceSettings {
   bool allow_guided_epic = 5;
   bool allow_agentic_epic = 6;
   int32 guided_auto_continue_seconds = 7;
-  string challenge_trigger = 8;
-  string challenge_retention = 9;
-  string image_policy = 10;
+  ChallengeTrigger challenge_trigger = 8;
+  ChallengeRetention challenge_retention = 9;
+  ImagePolicy image_policy = 10;
 }
 
 message ThinkStateShortcut {
@@ -131,7 +283,7 @@ message ComposerCommand {
   string label = 4;
   string description = 5;
   string placeholder = 6;
-  string kind = 7;
+  ComposerCommandKind kind = 7;
   string role = 8;
   string flow = 9;
   string prompt = 10;
@@ -142,8 +294,8 @@ message SpaceShortcutsCatalog {
   string think_state = 1;
   bool has_chat_role = 2;
   bool supports_challenge = 3;
-  string default_challenge_trigger = 4;
-  string default_challenge_retention = 5;
+  ChallengeTrigger default_challenge_trigger = 4;
+  ChallengeRetention default_challenge_retention = 5;
   repeated ThinkStateShortcut shortcuts = 6;
   repeated ComposerCommand commands = 7;
 }
@@ -171,7 +323,7 @@ message CandidateProposal {
 message FileChangeSummary {
   string path = 1;
   string old_path = 2;
-  string status = 3;
+  FileChangeStatus status = 3;
   int32 additions = 4;
   int32 deletions = 5;
 }
@@ -191,8 +343,8 @@ message CandidateResolution {
   bool accepted = 2;
   string reason = 3;
   bool passed = 4;
-  string verification_status = 5;
-  string resolution_status = 6;
+  CandidateVerificationStatus verification_status = 5;
+  CandidateResolutionStatus resolution_status = 6;
   string base_ref = 7;
   string target_ref = 8;
   repeated FileChangeSummary files = 9;
@@ -207,22 +359,22 @@ message WorkPackage {
   int32 agent_count = 6;
   bool require_gate = 7;
   string risk_reason = 8;
-  string status = 9;
+  WorkPackageStatus status = 9;
   string candidate_id = 10;
   string leaf_node_id = 11;
   string failure_trace = 12;
   string recovery_guidance = 13;
   int32 attempt = 14;
   string sub_flow_id = 15;
-  string fan_in_mode = 16;
+  FanInMode fan_in_mode = 16;
 }
 
 message EpicGraphPlan {
   string goal = 1;
   string invariants = 2;
   repeated WorkPackage packages = 3;
-  string default_fan_in_mode = 4;
-  map<int32, string> phase_fan_in_modes = 5;
+  FanInMode default_fan_in_mode = 4;
+  map<int32, FanInMode> phase_fan_in_modes = 5;
 }
 
 message FlowExecution {
@@ -261,7 +413,7 @@ message BranchJoin {
   string joined_branch = 1;
   string fork_point = 2;
   string tip_node_id = 3;
-  string mode = 4;
+  BranchJoinMode mode = 4;
   string digest_id = 5;
   repeated string compacted_node_ids = 6;
   string summary = 7;
@@ -297,6 +449,7 @@ message DigestMeta {
   repeated string tags = 4;
   repeated string summarized_events = 5;
   string title = 6;
+  DigestKind kind = 7;
 }
 
 message DigestList {
@@ -306,6 +459,12 @@ message DigestList {
 message PatchDigestRequest {
   optional bool is_sticky = 1;
   optional string title = 2;
+}
+
+message DigestsUpserted {
+  string space_id = 1;
+  string chat_id = 2;
+  repeated DigestMeta digests = 3;
 }
 
 message PinEventRequest {
@@ -362,7 +521,7 @@ message RepoMountList {
 
 message ProposalRecord {
   string candidate_id = 1;
-  string status = 2;
+  ProposalStatus status = 2;
   string commit_sha = 3;
   string message = 4;
 }
@@ -448,7 +607,7 @@ message ContextRecipe {
   string role = 5;
   string model = 6;
   string think_state = 7;
-  string config_scope = 8;
+  ConfigScope config_scope = 8;
   string config_blob_sha = 9;
   int32 iteration = 10;
   string created_at = 11;
@@ -467,7 +626,7 @@ message ContextRecipeList {
 
 message FileContextDelta {
   string path = 1;
-  string status = 2;
+  FileContextDeltaStatus status = 2;
   int32 old_tokens = 3;
   int32 new_tokens = 4;
 }
@@ -475,8 +634,8 @@ message FileContextDelta {
 message ContextDelta {
   bool identical = 1;
   bool config_changed = 2;
-  string old_config_scope = 3;
-  string new_config_scope = 4;
+  ConfigScope old_config_scope = 3;
+  ConfigScope new_config_scope = 4;
   bool persona_changed = 5;
   bool formatting_changed = 6;
   repeated string changed_mapbook_layers = 7;
@@ -491,11 +650,11 @@ message ContextDelta {
 }
 
 message RecipeInspectionResponse {
-  string mode = 1;
+  RecipeInspectionMode mode = 1;
   ContextRecipe recipe = 2;
   CompiledBundle as_sent = 3;
   CompiledBundle as_now = 4;
-  string current_config_scope = 5;
+  ConfigScope current_config_scope = 5;
   string current_config_sha = 6;
   ContextDelta delta = 7;
 }
@@ -571,7 +730,7 @@ message RequestReview {
 message RequestScaffold {
   string target_think_state = 1;
   string reasoning = 2;
-  string runtime = 3;
+  RuntimeKind runtime = 3;
   string image = 4;
   repeated string scaffold_directories = 5;
 }
@@ -620,7 +779,7 @@ message AsideRejoined {
   string aside_branch = 3;
   string parent_branch = 4;
   string join_node_id = 5;
-  string mode = 6;
+  BranchJoinMode mode = 6;
   repeated DigestMeta digests = 7;
 }
 
@@ -646,7 +805,7 @@ message PreviewContext {
 
 message FileContextMetaData {
   string path = 1;
-  string level = 2;
+  FileContextLevel level = 2;
   int32 token_count = 3;
 }
 
@@ -730,7 +889,7 @@ message SubmitPrompt {
 message SelectStrategy {
   DelegationStrategy strategy_id = 1;
   bool auto_accept = 2;
-  string challenge_retention = 3;
+  ChallengeRetention challenge_retention = 3;
 }
 
 message ReviewDecision {
@@ -767,8 +926,8 @@ message PlanReviewDecision {
 }
 
 message ModelFallbackDecision {
-  string action = 1;
-  string scope = 2;
+  ModelFallbackAction action = 1;
+  ModelFallbackScope scope = 2;
 }
 
 message ForkChat {
@@ -824,7 +983,7 @@ message RejoinAside {
   string space_id = 1;
   string chat_id = 2;
   string aside_branch = 3;
-  string mode = 4;
+  BranchJoinMode mode = 4;
 }
 
 message CancelAsideTurn {
@@ -897,6 +1056,7 @@ message WSEvent {
     AsideStarted aside_started = 42;
     AsideRejoined aside_rejoined = 43;
     ChatRuntimeState chat_runtime_state = 45;
+    DigestsUpserted digests_upserted = 46;
 
     ThinkBundle think_bundle = 16;
 

@@ -27,6 +27,63 @@ function parseInlineStringArray(frontmatter, key) {
     .filter(Boolean);
 }
 
+function parseScalarField(frontmatter, key) {
+  const regex = new RegExp(`^${key}:\\s*(.+?)\\s*$`, 'm');
+  const match = regex.exec(frontmatter);
+  if (!match) return '';
+  return match[1].trim().replace(/^["']|["']$/g, '');
+}
+
+function toProtoDigestKind(raw) {
+  const norm = String(raw || '').trim().toLowerCase();
+  if (norm === 'aside' || norm === 'digest_kind_aside') {
+    return 'DIGEST_KIND_ASIDE';
+  }
+  return 'DIGEST_KIND_MAIN';
+}
+
+function toProtoWorkPackageStatus(raw) {
+  const norm = String(raw || '').trim().toLowerCase();
+  switch (norm) {
+    case 'running':
+    case 'work_package_status_running':
+      return 'WORK_PACKAGE_STATUS_RUNNING';
+    case 'completed':
+    case 'work_package_status_completed':
+      return 'WORK_PACKAGE_STATUS_COMPLETED';
+    case 'failed':
+    case 'work_package_status_failed':
+      return 'WORK_PACKAGE_STATUS_FAILED';
+    case 'blocked':
+    case 'work_package_status_blocked':
+      return 'WORK_PACKAGE_STATUS_BLOCKED';
+    case 'skipped':
+    case 'work_package_status_skipped':
+      return 'WORK_PACKAGE_STATUS_SKIPPED';
+    case 'pending':
+    case 'work_package_status_pending':
+    default:
+      return 'WORK_PACKAGE_STATUS_PENDING';
+  }
+}
+
+function toProtoFanInMode(raw) {
+  const norm = String(raw || '').trim().toLowerCase();
+  switch (norm) {
+    case 'timeline_review':
+    case 'fan_in_mode_timeline_review':
+      return 'FAN_IN_MODE_TIMELINE_REVIEW';
+    case 'brief_receipt':
+    case 'fan_in_mode_brief_receipt':
+      return 'FAN_IN_MODE_BRIEF_RECEIPT';
+    case 'graph_only':
+    case 'fan_in_mode_graph_only':
+      return 'FAN_IN_MODE_GRAPH_ONLY';
+    default:
+      return undefined;
+  }
+}
+
 // 1. Parse JSONL Shards
 const logsDir = path.join(DATA_DIR, 'logs');
 if (fs.existsSync(logsDir)) {
@@ -55,6 +112,8 @@ if (fs.existsSync(digestsDir)) {
     const lines = content.split('\n');
 
     let isSticky = false;
+    let kind = 'DIGEST_KIND_MAIN';
+    let title = '';
     let tags = [];
     let summarizedEvents = [];
     let summary = content;
@@ -64,6 +123,8 @@ if (fs.existsSync(digestsDir)) {
       if (endIdx !== -1) {
         const frontmatter = lines.slice(1, endIdx).join('\n');
         isSticky = /sticky:\s*true/.test(frontmatter);
+        kind = toProtoDigestKind(parseScalarField(frontmatter, 'kind'));
+        title = parseScalarField(frontmatter, 'title');
         tags = parseInlineStringArray(frontmatter, 'tags');
         summarizedEvents = parseInlineStringArray(frontmatter, 'summarizes');
         summary = lines.slice(endIdx + 1).join('\n').trim();
@@ -71,7 +132,15 @@ if (fs.existsSync(digestsDir)) {
     }
 
     const id = file.replace('.md', '');
-    graph.digests[id] = { id, summary, isSticky, tags, summarizedEvents };
+    graph.digests[id] = {
+      id,
+      kind,
+      ...(title ? { title } : {}),
+      summary,
+      isSticky,
+      tags,
+      summarizedEvents,
+    };
   }
 }
 
@@ -155,28 +224,35 @@ if (fs.existsSync(subgraphsDir)) {
 // 6. Parse Epic Blueprints
 function normalizeEpicPlanJson(raw) {
   const packages = Array.isArray(raw.packages)
-    ? raw.packages.map((pkg) => ({
-        id: pkg.id || '',
-        title: pkg.title || '',
-        instruction: pkg.instruction || '',
-        dependsOn: pkg.dependsOn ?? pkg.depends_on ?? [],
-        targetFiles: pkg.targetFiles ?? pkg.target_files ?? [],
-        agentCount: pkg.agentCount ?? pkg.agent_count ?? 1,
-        requireGate: Boolean(pkg.requireGate ?? pkg.require_gate),
-        riskReason: pkg.riskReason ?? pkg.risk_reason ?? '',
-        status: pkg.status || 'pending',
-        candidateId: pkg.candidateId ?? pkg.candidate_id ?? '',
-        leafNodeId: pkg.leafNodeId ?? pkg.leaf_node_id ?? '',
-        failureTrace: pkg.failureTrace ?? pkg.failure_trace ?? '',
-        recoveryGuidance: pkg.recoveryGuidance ?? pkg.recovery_guidance ?? '',
-        attempt: pkg.attempt ?? 0,
-      }))
+    ? raw.packages.map((pkg) => {
+        const fanInMode = toProtoFanInMode(pkg.fanInMode ?? pkg.fan_in_mode);
+        return {
+          id: pkg.id || '',
+          title: pkg.title || '',
+          instruction: pkg.instruction || '',
+          dependsOn: pkg.dependsOn ?? pkg.depends_on ?? [],
+          targetFiles: pkg.targetFiles ?? pkg.target_files ?? [],
+          agentCount: pkg.agentCount ?? pkg.agent_count ?? 1,
+          requireGate: Boolean(pkg.requireGate ?? pkg.require_gate),
+          riskReason: pkg.riskReason ?? pkg.risk_reason ?? '',
+          status: toProtoWorkPackageStatus(pkg.status),
+          candidateId: pkg.candidateId ?? pkg.candidate_id ?? '',
+          leafNodeId: pkg.leafNodeId ?? pkg.leaf_node_id ?? '',
+          failureTrace: pkg.failureTrace ?? pkg.failure_trace ?? '',
+          recoveryGuidance: pkg.recoveryGuidance ?? pkg.recovery_guidance ?? '',
+          attempt: pkg.attempt ?? 0,
+          ...(fanInMode ? { fanInMode } : {}),
+        };
+      })
     : [];
+
+  const defaultFanInMode = toProtoFanInMode(raw.defaultFanInMode ?? raw.default_fan_in_mode);
 
   return {
     goal: raw.goal || '',
     invariants: raw.invariants || '',
     packages,
+    ...(defaultFanInMode ? { defaultFanInMode } : {}),
   };
 }
 

@@ -37,11 +37,14 @@
   },
   {
     "offsetMs": 1000,
-    "awaitAction": "transitionDecision",
+    "awaitAction": "scaffoldDecision",
     "payload": {
-      "requestTransition": {
+      "requestScaffold": {
         "targetThinkState": "golang",
-        "reasoning": "The user is requesting a Go HTTP server. I need to transition to the golang engineering domain to execute this."
+        "reasoning": "The user is requesting a Go HTTP server. I need to scaffold the golang engineering environment to execute this.",
+        "runtime": "RUNTIME_KIND_CONTAINER",
+        "image": "thinkspace/golang-plugin:latest",
+        "scaffoldDirectories": ["cmd", "internal"]
       }
     }
   },

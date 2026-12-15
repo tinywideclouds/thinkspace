@@ -1,0 +1,380 @@
+package facade
+
+import (
+	"strings"
+
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+)
+
+func mapDigestKindToProto(kind thinkgraph.DigestKind) pb.DigestKind {
+	if kind == thinkgraph.DigestKindAside {
+		return pb.DigestKind_DIGEST_KIND_ASIDE
+	}
+	return pb.DigestKind_DIGEST_KIND_MAIN
+}
+
+func mapBranchForkKindToProto(kind thinkgraph.BranchForkKind, forkedBranch string) pb.BranchForkKind {
+	switch kind {
+	case thinkgraph.BranchForkAside:
+		return pb.BranchForkKind_BRANCH_FORK_KIND_ASIDE
+	case thinkgraph.BranchForkOrigin:
+		return pb.BranchForkKind_BRANCH_FORK_KIND_ORIGIN
+	case thinkgraph.BranchForkMain:
+		return pb.BranchForkKind_BRANCH_FORK_KIND_MAIN
+	default:
+		if thinkgraph.IsAsideSubGraph(forkedBranch) {
+			return pb.BranchForkKind_BRANCH_FORK_KIND_ASIDE
+		}
+		return pb.BranchForkKind_BRANCH_FORK_KIND_MAIN
+	}
+}
+
+func mapBranchJoinModeToProto(mode thinkgraph.BranchJoinMode) pb.BranchJoinMode {
+	switch mode {
+	case thinkgraph.BranchJoinAsideDigest:
+		return pb.BranchJoinMode_BRANCH_JOIN_MODE_ASIDE_DIGEST
+	case thinkgraph.BranchJoinMainDigest:
+		return pb.BranchJoinMode_BRANCH_JOIN_MODE_MAIN_DIGEST
+	case thinkgraph.BranchJoinSplice:
+		return pb.BranchJoinMode_BRANCH_JOIN_MODE_SPLICE
+	default:
+		return pb.BranchJoinMode_BRANCH_JOIN_MODE_SPLICE
+	}
+}
+
+func mapBranchJoinModeFromProto(mode pb.BranchJoinMode) thinkgraph.BranchJoinMode {
+	switch mode {
+	case pb.BranchJoinMode_BRANCH_JOIN_MODE_ASIDE_DIGEST:
+		return thinkgraph.BranchJoinAsideDigest
+	case pb.BranchJoinMode_BRANCH_JOIN_MODE_MAIN_DIGEST:
+		return thinkgraph.BranchJoinMainDigest
+	case pb.BranchJoinMode_BRANCH_JOIN_MODE_SPLICE:
+		return thinkgraph.BranchJoinSplice
+	default:
+		return thinkgraph.BranchJoinSplice
+	}
+}
+
+func mapFileChangeStatusToProto(raw string) pb.FileChangeStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "added":
+		return pb.FileChangeStatus_FILE_CHANGE_STATUS_ADDED
+	case "deleted":
+		return pb.FileChangeStatus_FILE_CHANGE_STATUS_DELETED
+	case "renamed":
+		return pb.FileChangeStatus_FILE_CHANGE_STATUS_RENAMED
+	case "modified":
+		return pb.FileChangeStatus_FILE_CHANGE_STATUS_MODIFIED
+	default:
+		return pb.FileChangeStatus_FILE_CHANGE_STATUS_MODIFIED
+	}
+}
+
+func mapFileContextDeltaStatusToProto(raw string) pb.FileContextDeltaStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "added":
+		return pb.FileContextDeltaStatus_FILE_CONTEXT_DELTA_STATUS_ADDED
+	case "removed":
+		return pb.FileContextDeltaStatus_FILE_CONTEXT_DELTA_STATUS_REMOVED
+	case "modified":
+		return pb.FileContextDeltaStatus_FILE_CONTEXT_DELTA_STATUS_MODIFIED
+	default:
+		return pb.FileContextDeltaStatus_FILE_CONTEXT_DELTA_STATUS_MODIFIED
+	}
+}
+
+func mapFileContextLevelToProto(raw string) pb.FileContextLevel {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "structural":
+		return pb.FileContextLevel_FILE_CONTEXT_LEVEL_STRUCTURAL
+	case "summary":
+		return pb.FileContextLevel_FILE_CONTEXT_LEVEL_SUMMARY
+	case "skeleton":
+		return pb.FileContextLevel_FILE_CONTEXT_LEVEL_SKELETON
+	case "injected":
+		return pb.FileContextLevel_FILE_CONTEXT_LEVEL_INJECTED
+	default:
+		return pb.FileContextLevel_FILE_CONTEXT_LEVEL_INJECTED
+	}
+}
+
+func mapCandidateVerificationStatusToProto(raw string) pb.CandidateVerificationStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "verified":
+		return pb.CandidateVerificationStatus_CANDIDATE_VERIFICATION_STATUS_VERIFIED
+	case "verify_failed":
+		return pb.CandidateVerificationStatus_CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED
+	case "no_changes":
+		return pb.CandidateVerificationStatus_CANDIDATE_VERIFICATION_STATUS_NO_CHANGES
+	default:
+		return pb.CandidateVerificationStatus_CANDIDATE_VERIFICATION_STATUS_UNSPECIFIED
+	}
+}
+
+func mapCandidateResolutionStatusToProto(raw string) pb.CandidateResolutionStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "pending":
+		return pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_PENDING
+	case "accepted":
+		return pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_ACCEPTED
+	case "rejected":
+		return pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_REJECTED
+	case "superseded":
+		return pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_SUPERSEDED
+	default:
+		return pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_UNSPECIFIED
+	}
+}
+
+func mapProposalStatusToProto(raw string) pb.ProposalStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "accepted":
+		return pb.ProposalStatus_PROPOSAL_STATUS_ACCEPTED
+	case "rejected":
+		return pb.ProposalStatus_PROPOSAL_STATUS_REJECTED
+	case "in_flight":
+		return pb.ProposalStatus_PROPOSAL_STATUS_IN_FLIGHT
+	case "archived":
+		return pb.ProposalStatus_PROPOSAL_STATUS_ARCHIVED
+	default:
+		return pb.ProposalStatus_PROPOSAL_STATUS_UNSPECIFIED
+	}
+}
+
+func mapWorkPackageStatusToProto(status flows.WorkPackageStatus) pb.WorkPackageStatus {
+	switch status {
+	case flows.WorkPackageRunning:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_RUNNING
+	case flows.WorkPackageCompleted:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_COMPLETED
+	case flows.WorkPackageFailed:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_FAILED
+	case flows.WorkPackageBlocked:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_BLOCKED
+	case flows.WorkPackageSkipped:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_SKIPPED
+	case flows.WorkPackagePending, "":
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_PENDING
+	default:
+		return pb.WorkPackageStatus_WORK_PACKAGE_STATUS_PENDING
+	}
+}
+
+func mapWorkPackageStatusFromProto(status pb.WorkPackageStatus) flows.WorkPackageStatus {
+	switch status {
+	case pb.WorkPackageStatus_WORK_PACKAGE_STATUS_RUNNING:
+		return flows.WorkPackageRunning
+	case pb.WorkPackageStatus_WORK_PACKAGE_STATUS_COMPLETED:
+		return flows.WorkPackageCompleted
+	case pb.WorkPackageStatus_WORK_PACKAGE_STATUS_FAILED:
+		return flows.WorkPackageFailed
+	case pb.WorkPackageStatus_WORK_PACKAGE_STATUS_BLOCKED:
+		return flows.WorkPackageBlocked
+	case pb.WorkPackageStatus_WORK_PACKAGE_STATUS_SKIPPED:
+		return flows.WorkPackageSkipped
+	default:
+		return flows.WorkPackagePending
+	}
+}
+
+func mapFanInModeToProto(mode flows.FanInMode) pb.FanInMode {
+	switch flows.NormalizeFanInMode(mode) {
+	case flows.FanInTimelineReview:
+		return pb.FanInMode_FAN_IN_MODE_TIMELINE_REVIEW
+	case flows.FanInBriefReceipt:
+		return pb.FanInMode_FAN_IN_MODE_BRIEF_RECEIPT
+	case flows.FanInGraphOnly:
+		return pb.FanInMode_FAN_IN_MODE_GRAPH_ONLY
+	default:
+		return pb.FanInMode_FAN_IN_MODE_UNSPECIFIED
+	}
+}
+
+func mapFanInModeFromProto(mode pb.FanInMode) flows.FanInMode {
+	switch mode {
+	case pb.FanInMode_FAN_IN_MODE_TIMELINE_REVIEW:
+		return flows.FanInTimelineReview
+	case pb.FanInMode_FAN_IN_MODE_BRIEF_RECEIPT:
+		return flows.FanInBriefReceipt
+	case pb.FanInMode_FAN_IN_MODE_GRAPH_ONLY:
+		return flows.FanInGraphOnly
+	default:
+		return flows.FanInUnspecified
+	}
+}
+
+func mapChallengeTriggerToProto(raw string) pb.ChallengeTrigger {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off":
+		return pb.ChallengeTrigger_CHALLENGE_TRIGGER_OFF
+	case "on_demand":
+		return pb.ChallengeTrigger_CHALLENGE_TRIGGER_ON_DEMAND
+	case "auto_before_review":
+		return pb.ChallengeTrigger_CHALLENGE_TRIGGER_AUTO_BEFORE_REVIEW
+	default:
+		return pb.ChallengeTrigger_CHALLENGE_TRIGGER_UNSPECIFIED
+	}
+}
+
+func mapChallengeTriggerFromProto(trigger pb.ChallengeTrigger) string {
+	switch trigger {
+	case pb.ChallengeTrigger_CHALLENGE_TRIGGER_OFF:
+		return "off"
+	case pb.ChallengeTrigger_CHALLENGE_TRIGGER_ON_DEMAND:
+		return "on_demand"
+	case pb.ChallengeTrigger_CHALLENGE_TRIGGER_AUTO_BEFORE_REVIEW:
+		return "auto_before_review"
+	default:
+		return ""
+	}
+}
+
+func mapChallengeRetentionToProto(raw string) pb.ChallengeRetention {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ephemeral":
+		return pb.ChallengeRetention_CHALLENGE_RETENTION_EPHEMERAL
+	case "keep_on_fix":
+		return pb.ChallengeRetention_CHALLENGE_RETENTION_KEEP_ON_FIX
+	case "keep_always":
+		return pb.ChallengeRetention_CHALLENGE_RETENTION_KEEP_ALWAYS
+	default:
+		return pb.ChallengeRetention_CHALLENGE_RETENTION_UNSPECIFIED
+	}
+}
+
+func mapChallengeRetentionFromProto(retention pb.ChallengeRetention) string {
+	switch retention {
+	case pb.ChallengeRetention_CHALLENGE_RETENTION_EPHEMERAL:
+		return "ephemeral"
+	case pb.ChallengeRetention_CHALLENGE_RETENTION_KEEP_ON_FIX:
+		return "keep_on_fix"
+	case pb.ChallengeRetention_CHALLENGE_RETENTION_KEEP_ALWAYS:
+		return "keep_always"
+	default:
+		return ""
+	}
+}
+
+func mapImagePolicyToProto(policy thinkspace.ImagePolicy) pb.ImagePolicy {
+	switch strings.ToLower(strings.TrimSpace(string(policy))) {
+	case "always":
+		return pb.ImagePolicy_IMAGE_POLICY_ALWAYS
+	case "on_approve":
+		return pb.ImagePolicy_IMAGE_POLICY_ON_APPROVE
+	case "never":
+		return pb.ImagePolicy_IMAGE_POLICY_NEVER
+	default:
+		return pb.ImagePolicy_IMAGE_POLICY_UNSPECIFIED
+	}
+}
+
+func mapImagePolicyFromProto(policy pb.ImagePolicy) thinkspace.ImagePolicy {
+	switch policy {
+	case pb.ImagePolicy_IMAGE_POLICY_ALWAYS:
+		return thinkspace.ImagePolicy("always")
+	case pb.ImagePolicy_IMAGE_POLICY_ON_APPROVE:
+		return thinkspace.PullOnApprove
+	case pb.ImagePolicy_IMAGE_POLICY_NEVER:
+		return thinkspace.ImagePolicy("never")
+	default:
+		return ""
+	}
+}
+
+func mapLlmFallbackPolicyToProto(raw string) pb.LlmFallbackPolicy {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ask":
+		return pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_ASK
+	case "always", "auto":
+		return pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_ALWAYS
+	case "lease":
+		return pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_LEASE
+	case "disabled", "off", "never":
+		return pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_DISABLED
+	default:
+		return pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_UNSPECIFIED
+	}
+}
+
+func mapLlmFallbackPolicyFromProto(policy pb.LlmFallbackPolicy) string {
+	switch policy {
+	case pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_ASK:
+		return "ask"
+	case pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_ALWAYS:
+		return "always"
+	case pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_LEASE:
+		return "lease"
+	case pb.LlmFallbackPolicy_LLM_FALLBACK_POLICY_DISABLED:
+		return "disabled"
+	default:
+		return ""
+	}
+}
+
+func mapModelFallbackActionFromProto(action pb.ModelFallbackAction) gate.ModelFallbackAction {
+	switch action {
+	case pb.ModelFallbackAction_MODEL_FALLBACK_ACTION_RETRY_PRIMARY:
+		return gate.ModelFallbackRetryPrimary
+	case pb.ModelFallbackAction_MODEL_FALLBACK_ACTION_USE_FALLBACK:
+		return gate.ModelFallbackUseFallback
+	default:
+		return gate.ModelFallbackCancel
+	}
+}
+
+func mapModelFallbackScopeFromProto(scope pb.ModelFallbackScope) gate.ModelFallbackScope {
+	switch scope {
+	case pb.ModelFallbackScope_MODEL_FALLBACK_SCOPE_ASK:
+		return gate.FallbackScopeAsk
+	case pb.ModelFallbackScope_MODEL_FALLBACK_SCOPE_NEXT_HOUR:
+		return gate.FallbackScopeNextHour
+	case pb.ModelFallbackScope_MODEL_FALLBACK_SCOPE_TODAY:
+		return gate.FallbackScopeToday
+	case pb.ModelFallbackScope_MODEL_FALLBACK_SCOPE_ALWAYS:
+		return gate.FallbackScopeAlways
+	default:
+		return gate.FallbackScopeUnspecified
+	}
+}
+
+func mapComposerCommandKindToProto(kind flows.SlashCommandKind) pb.ComposerCommandKind {
+	if kind == flows.SlashKindTemplate {
+		return pb.ComposerCommandKind_COMPOSER_COMMAND_KIND_TEMPLATE
+	}
+	return pb.ComposerCommandKind_COMPOSER_COMMAND_KIND_MODE
+}
+
+func mapComposerCommandKindFromProto(kind pb.ComposerCommandKind) flows.SlashCommandKind {
+	if kind == pb.ComposerCommandKind_COMPOSER_COMMAND_KIND_TEMPLATE {
+		return flows.SlashKindTemplate
+	}
+	return flows.SlashKindMode
+}
+
+func mapRuntimeKindToProto(raw string) pb.RuntimeKind {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "local":
+		return pb.RuntimeKind_RUNTIME_KIND_LOCAL
+	case "container":
+		return pb.RuntimeKind_RUNTIME_KIND_CONTAINER
+	default:
+		return pb.RuntimeKind_RUNTIME_KIND_UNSPECIFIED
+	}
+}
+
+func mapConfigScopeToProto(raw string) pb.ConfigScope {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "default":
+		return pb.ConfigScope_CONFIG_SCOPE_DEFAULT
+	case "space":
+		return pb.ConfigScope_CONFIG_SCOPE_SPACE
+	case "chat":
+		return pb.ConfigScope_CONFIG_SCOPE_CHAT
+	default:
+		return pb.ConfigScope_CONFIG_SCOPE_UNSPECIFIED
+	}
+}

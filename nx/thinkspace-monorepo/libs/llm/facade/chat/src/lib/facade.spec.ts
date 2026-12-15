@@ -3,6 +3,8 @@ import { create } from '@bufbuild/protobuf';
 import {
   ContextStage as ProtoContextStage,
   DelegationStrategy as ProtoDelegationStrategy,
+  DigestKind as ProtoDigestKind,
+  DigestsUpsertedSchema,
   EscalationFlow as ProtoEscalationFlow,
   FlowStatus,
   GraphEventSchema,
@@ -20,7 +22,7 @@ import {
 import { ChatRestFacade, ChatWsFacade } from './facade';
 
 describe('ChatWsFacade & ChatRestFacade', () => {
-  it('routes inbound WSEvent payloads and builds outbound WSEvent commands', () => {
+  it('routes inbound WSEvent payloads (including digestsUpserted) and builds outbound WSEvent commands', () => {
     expect(ChatWsFacade.toDomain(create(WSEventSchema))).toBeNull();
 
     expect(
@@ -41,6 +43,43 @@ describe('ChatWsFacade & ChatRestFacade', () => {
       nodeId: 'n-2',
       text: 'aside chunk',
       coordinate: { spaceId: 'golang', chatId: 'chat-1', projectionId: 'aside-0195' },
+    });
+
+    expect(
+      ChatWsFacade.toDomain(
+        create(WSEventSchema, {
+          payload: {
+            case: 'digestsUpserted',
+            value: create(DigestsUpsertedSchema, {
+              spaceId: 'golang',
+              chatId: 'chat-1',
+              digests: [
+                {
+                  id: 'd-1',
+                  kind: ProtoDigestKind.MAIN,
+                  title: 'Ur III',
+                  summary: 'Summary',
+                },
+              ],
+            }),
+          },
+        })
+      )
+    ).toEqual({
+      type: 'digests_upserted',
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      digests: [
+        {
+          id: 'd-1',
+          kind: 'main',
+          title: 'Ur III',
+          summary: 'Summary',
+          isSticky: false,
+          tags: [],
+          summarizedEvents: [],
+        },
+      ],
     });
 
     expect(
@@ -152,7 +191,7 @@ describe('ChatWsFacade & ChatRestFacade', () => {
     expect(syncSub?.type).toBe('sync_subgraph');
 
     const recipeCmp = ChatRestFacade.parseRecipeInspection({
-      mode: 'compare',
+      mode: 'RECIPE_INSPECTION_MODE_COMPARE',
       recipe: {
         id: 'rec-1',
         targetNodeId: 'node-1',
@@ -160,6 +199,7 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         role: 'manager',
         model: 'gemini-4-carbon',
         thinkState: 'concept',
+        configScope: 'CONFIG_SCOPE_SPACE',
         tokenSummary: { totalTokens: 512 },
       },
       asSent: {
@@ -168,6 +208,8 @@ describe('ChatWsFacade & ChatRestFacade', () => {
       },
       delta: { identical: true },
     });
+    expect(recipeCmp.mode).toBe('compare');
+    expect(recipeCmp.recipe.configScope).toBe('space');
     expect(recipeCmp.recipe.tokenSummary.totalTokens).toBe(512);
     expect(recipeCmp.delta?.identical).toBe(true);
   });

@@ -4,8 +4,10 @@ import { firstValueFrom } from 'rxjs';
 import {
   ContextRecipeComparison,
   ContextRecipeMeta,
+  DigestKind,
   DigestMeta,
   GraphEvent,
+  RecipeInspectionMode,
 } from '@org/llm-domain-chat';
 import { ChatRestFacade } from '@org/llm-facade-chat';
 
@@ -17,9 +19,13 @@ export class ChatApiService {
     spaceId: string,
     chatId: string,
     cursor: string,
-    limit: number
+    limit: number,
+    kind?: DigestKind
   ): Promise<DigestMeta[]> {
-    const params = new HttpParams().set('cursor', cursor).set('limit', String(limit));
+    let params = new HttpParams().set('cursor', cursor).set('limit', String(limit));
+    if (kind) {
+      params = params.set('kind', kind);
+    }
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
       chatId
     )}/digests`;
@@ -116,7 +122,7 @@ export class ChatApiService {
     spaceId: string,
     chatId: string,
     recipeId: string,
-    mode: 'compare' | 'sent' = 'compare'
+    mode: RecipeInspectionMode = 'compare'
   ): Promise<ContextRecipeComparison> {
     const params = new HttpParams().set('mode', mode);
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(

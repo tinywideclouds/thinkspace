@@ -1,9 +1,30 @@
 package thinkgraph
 
-import "uuid"
+import (
+	"strings"
+
+	"uuid"
+)
+
+type DigestKind string
+
+const (
+	DigestKindMain  DigestKind = "main"
+	DigestKindAside DigestKind = "aside"
+)
+
+func NormalizeDigestKind(raw DigestKind) DigestKind {
+	switch DigestKind(strings.ToLower(strings.TrimSpace(string(raw)))) {
+	case DigestKindAside:
+		return DigestKindAside
+	default:
+		return DigestKindMain
+	}
+}
 
 type DigestMeta struct {
 	ID               uuid.UUID   `json:"id"`
+	Kind             DigestKind  `json:"kind,omitempty"`
 	Title            string      `json:"title,omitempty"`
 	Summary          string      `json:"summary"`
 	Tags             []string    `json:"tags,omitempty"`
@@ -11,6 +32,14 @@ type DigestMeta struct {
 	SummarizedEvents []uuid.UUID `json:"summarized_events,omitempty"`
 	Tombstoned       bool        `json:"tombstoned"`
 	Detached         bool        `json:"detached,omitempty"`
+}
+
+func (d DigestMeta) EffectiveKind() DigestKind {
+	return NormalizeDigestKind(d.Kind)
+}
+
+func (d DigestMeta) IsAside() bool {
+	return d.EffectiveKind() == DigestKindAside
 }
 
 func (d DigestMeta) IsTombstoned() bool {

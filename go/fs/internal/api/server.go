@@ -24,11 +24,54 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
+type Server struct {
+	ctx         context.Context
+	logger      *slog.Logger
+	registry    *config.Registry
+	manager     *thinkspace.ServiceManager
+	turnManager *session.Manager
+
+	brokersMu sync.Mutex
+	brokers   map[string]*ChatBroker
+}
+
+func NewServer(
+	logger *slog.Logger,
+	registry *config.Registry,
+	manager *thinkspace.ServiceManager,
+	turnManager *session.Manager,
+) *Server {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	srv := &Server{
+		ctx:         context.Background(),
+		logger:      logger,
+		registry:    registry,
+		manager:     manager,
+		turnManager: turnManager,
+		brokers:     make(map[string]*ChatBroker),
+	}
+	if turnManager != nil {
+		turnManager.SetDigestObserver(srv.broadcastDigestsUpserted)
+	}
+	return srv
+}
+
 func selectDigestsForHistorySync(all []thinkgraph.DigestMeta, digestLimit int) []thinkgraph.DigestMeta {
 	if len(all) == 0 {
 		return nil
 	}
-	sorted := append([]thinkgraph.DigestMeta(nil), all...)
+	mainOnly := make([]thinkgraph.DigestMeta, 0, len(all))
+	for _, d := range all {
+		if !d.IsAside() {
+			mainOnly = append(mainOnly, d)
+		}
+	}
+	if len(mainOnly) == 0 {
+		return nil
+	}
+	sorted := mainOnly
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].ID.String() < sorted[j].ID.String()
 	})
@@ -62,34 +105,34 @@ func isValidWSChatCoordinate(spaceID, chatID string) bool {
 		!strings.HasPrefix(chatID, ".")
 }
 
-type Server struct {
-	ctx         context.Context
-	logger      *slog.Logger
-	registry    *config.Registry
-	manager     *thinkspace.ServiceManager
-	turnManager *session.Manager
-
-	brokersMu sync.Mutex
-	brokers   map[string]*ChatBroker
-}
-
-func NewServer(
-	logger *slog.Logger,
-	registry *config.Registry,
-	manager *thinkspace.ServiceManager,
-	turnManager *session.Manager,
-) *Server {
-	if logger == nil {
-		logger = slog.Default()
+func (server *Server) broadcastDigestsUpserted(address *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta) {
+	if server == nil || address == nil || len(digests) == 0 {
+		return
 	}
-	return &Server{
-		ctx:         context.Background(),
-		logger:      logger,
-		registry:    registry,
-		manager:     manager,
-		turnManager: turnManager,
-		brokers:     make(map[string]*ChatBroker),
+	var mainDigests []thinkgraph.DigestMeta
+	for _, d := range digests {
+		if !d.IsAside() {
+			mainDigests = append(mainDigests, d)
+		}
 	}
+	if len(mainDigests) == 0 {
+		return
+	}
+
+	key := address.ProjectID + ":" + address.ChatID
+	server.brokersMu.Lock()
+	broker := server.brokers[key]
+	server.brokersMu.Unlock()
+	if broker == nil || !broker.HasActiveConn() {
+		return
+	}
+
+	payload, err := facade.MarshalDigestsUpserted(address.ProjectID, address.ChatID, mainDigests)
+	if err != nil {
+		server.logger.Error("Failed marshaling digests_upserted", "error", err)
+		return
+	}
+	broker.Emit("manager", payload)
 }
 
 func (server *Server) getOrCreateBroker(spaceID, chatID string) *ChatBroker {
@@ -872,7 +915,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if sessErr == nil {
 				if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
 					focus = gd.Focus
-					digests = gd.Digests
+					digests = selectDigestsForHistorySync(gd.Digests, 0)
 				}
 			}
 
@@ -980,7 +1023,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var focus thinkgraph.AttentionFocus
 			if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
 				focus = gd.Focus
-				digests = gd.Digests
+				digests = selectDigestsForHistorySync(gd.Digests, 0)
 			}
 
 			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())

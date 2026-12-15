@@ -14,6 +14,7 @@ import {
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
 } from '@org/llm-domain-chat';
+import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import { ChatWsFacade } from '@org/llm-facade-chat';
 
 @Injectable({ providedIn: 'root' })
@@ -123,7 +124,7 @@ export class ChatSocketService {
   public selectStrategy(
     strategy: DelegationStrategy,
     autoAccept = false,
-    challengeRetention = ''
+    challengeRetention: ChallengeRetention | '' = ''
   ): void {
     this.transport.send(
       ChatWsFacade.createSelectStrategy(strategy, autoAccept, challengeRetention)

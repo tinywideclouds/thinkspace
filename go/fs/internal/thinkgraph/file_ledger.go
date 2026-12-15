@@ -172,6 +172,7 @@ func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest Dige
 
 	fm := struct {
 		ID         string   `yaml:"id"`
+		Kind       string   `yaml:"kind,omitempty"`
 		Title      string   `yaml:"title,omitempty"`
 		Sticky     bool     `yaml:"sticky"`
 		Tags       []string `yaml:"tags,omitempty"`
@@ -179,6 +180,7 @@ func (l *FileLedger) SaveDigest(ctx context.Context, c *ChatAddress, digest Dige
 		Tombstoned bool     `yaml:"tombstoned"`
 	}{
 		ID:         digest.ID.String(),
+		Kind:       string(digest.EffectiveKind()),
 		Title:      strings.TrimSpace(digest.Title),
 		Sticky:     digest.IsSticky,
 		Tags:       digest.Tags,

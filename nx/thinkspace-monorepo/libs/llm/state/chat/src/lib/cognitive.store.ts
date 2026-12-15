@@ -71,7 +71,9 @@ export class CognitiveStore {
   public materializedRecipes = signal<ContextRecipeCacheMap>(new Map());
 
   public digestChapters = computed<DigestMeta[]>(() =>
-    Object.values(this.activeDigests()).sort((a, b) => a.id.localeCompare(b.id))
+    Object.values(this.activeDigests())
+      .filter((d) => d.kind !== 'aside')
+      .sort((a, b) => a.id.localeCompare(b.id))
   );
 
   public oldestDigestCursor = computed<string>(() => {
@@ -81,7 +83,10 @@ export class CognitiveStore {
 
   public eventInheritedTags = computed<DigestTagsByEventMap>(() => {
     const map: DigestTagsByEventMap = new Map();
-    for (const digest of this.digestChapters()) {
+    const allSorted = Object.values(this.activeDigests()).sort((a, b) =>
+      a.id.localeCompare(b.id)
+    );
+    for (const digest of allSorted) {
       const tags = digest.tags || [];
       if (tags.length === 0) continue;
       for (const eventId of digest.summarizedEvents || []) {

@@ -5,10 +5,18 @@ import {
   parseUnifiedDiffFiles,
 } from '@org/core-file-utils';
 
+export type FileChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed';
+
+export type WorkbenchProposalStatus =
+  | 'accepted'
+  | 'rejected'
+  | 'in_flight'
+  | 'archived';
+
 export interface FileChangeSummary {
   path: string;
   oldPath?: string;
-  status: 'added' | 'modified' | 'deleted' | 'renamed' | string;
+  status: FileChangeStatus;
   additions: number;
   deletions: number;
 }
@@ -23,7 +31,7 @@ export interface WorkbenchEntry {
 
 export interface WorkbenchProposal {
   candidateId: string;
-  status: string;
+  status: WorkbenchProposalStatus;
   commitSha: string;
   message: string;
 }

@@ -282,6 +282,7 @@ export class TimelineFacade {
       pinnedUiIds: this.cognitive.pinnedDigestUiIds(),
       hudTags: this.committedHudTags(),
       hoveredTag: this.hoveredTag(),
+      hasMoreDigests: this.hasMoreDigests(),
     })
   );
 

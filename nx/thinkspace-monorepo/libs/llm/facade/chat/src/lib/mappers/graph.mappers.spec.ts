@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import {
+  BranchForkKind as ProtoBranchForkKind,
+  BranchJoinMode as ProtoBranchJoinMode,
+  CandidateResolutionStatus as ProtoCandidateResolutionStatus,
+  CandidateVerificationStatus as ProtoCandidateVerificationStatus,
+  FanInMode as ProtoFanInMode,
+  FileChangeStatus as ProtoFileChangeStatus,
   FlowStatus,
   GraphEventSchema,
   MessageType,
   SyncHistorySchema,
   SyncSubGraphSchema,
+  WorkPackageStatus as ProtoWorkPackageStatus,
 } from '@org/llm-core-protos';
 import {
   mapEpicPlanFromProto,
@@ -36,9 +43,16 @@ describe('graph.mappers', () => {
             candidateId: 'cand-1',
             accepted: false,
             passed: true,
-            verificationStatus: 'verified',
-            resolutionStatus: 'pending',
-            files: [{ path: 'src/a.go', status: 'added', additions: 10, deletions: 0 }],
+            verificationStatus: ProtoCandidateVerificationStatus.VERIFIED,
+            resolutionStatus: ProtoCandidateResolutionStatus.PENDING,
+            files: [
+              {
+                path: 'src/a.go',
+                status: ProtoFileChangeStatus.ADDED,
+                additions: 10,
+                deletions: 0,
+              },
+            ],
           },
         },
       })
@@ -56,7 +70,7 @@ describe('graph.mappers', () => {
             forkedBranch: 'main-01a2370e',
             parentBranch: 'main',
             forkPoint: 'ev-1',
-            kind: 'main',
+            kind: ProtoBranchForkKind.MAIN,
             label: 'Forked conversation track main-01a2370e',
           },
         },
@@ -81,7 +95,7 @@ describe('graph.mappers', () => {
             joinedBranch: 'aside-0195',
             forkPoint: 'ev-1',
             tipNodeId: 'aside-tip',
-            mode: 'aside_digest',
+            mode: ProtoBranchJoinMode.ASIDE_DIGEST,
             digestId: 'd-aside',
             summary: 'Distilled aside note',
           },
@@ -111,8 +125,8 @@ describe('graph.mappers', () => {
             epicPlan: {
               goal: 'Refactor API',
               invariants: 'Pure',
-              defaultFanInMode: 'timeline_review',
-              phaseFanInModes: { 1: 'brief_receipt' },
+              defaultFanInMode: ProtoFanInMode.TIMELINE_REVIEW,
+              phaseFanInModes: { 1: ProtoFanInMode.BRIEF_RECEIPT },
               packages: [
                 {
                   id: 'wp-1',
@@ -121,7 +135,7 @@ describe('graph.mappers', () => {
                   targetFiles: ['src/contracts.go'],
                   agentCount: 2,
                   requireGate: true,
-                  status: 'completed',
+                  status: ProtoWorkPackageStatus.COMPLETED,
                 },
               ],
             },

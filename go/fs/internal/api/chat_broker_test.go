@@ -3,6 +3,8 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,13 +88,11 @@ func TestChatBroker_BroadcastsAuthoritativeChatRuntimeState(t *testing.T) {
 		return ev.GetChatRuntimeState()
 	}
 
-	// 1. Initial Attach emits idle snapshot
 	st0 := readRuntimeFrame()
 	if st0.SpaceId != "golang" || st0.ChatId != "chat-runtime-1" || st0.MainTurnActive || st0.MainAwaitingHumanGate || len(st0.ActiveAsideBranches) != 0 {
 		t.Fatalf("expected idle runtime state on initial Attach, got %+v", st0)
 	}
 
-	// 2. Starting primary turn emits MainTurnActive=true, MainAwaitingHumanGate=false
 	if _, ok := broker.TryStartTurnContext(); !ok {
 		t.Fatalf("TryStartTurnContext failed")
 	}
@@ -101,7 +101,6 @@ func TestChatBroker_BroadcastsAuthoritativeChatRuntimeState(t *testing.T) {
 		t.Fatalf("expected MainTurnActive=true MainAwaitingHumanGate=false, got %+v", st1)
 	}
 
-	// 3. Starting concurrent aside turn updates ActiveAsideBranches while preserving MainTurnActive
 	if _, ok := broker.TryStartAsideTurnContext("aside-99"); !ok {
 		t.Fatalf("TryStartAsideTurnContext failed")
 	}
@@ -110,7 +109,6 @@ func TestChatBroker_BroadcastsAuthoritativeChatRuntimeState(t *testing.T) {
 		t.Fatalf("expected ActiveAsideBranches=['aside-99'] with MainTurnActive=true, got %+v", st2)
 	}
 
-	// 4. Entering a human gate emits MainAwaitingHumanGate=true before the gate prompt, and false once resolved
 	gateDone := make(chan gate.ContextApprovalDecision, 1)
 	go func() {
 		gateDone <- broker.ReviewContext(gate.TurnContext{SpaceID: "golang", ChatID: "chat-runtime-1"})
@@ -130,7 +128,6 @@ func TestChatBroker_BroadcastsAuthoritativeChatRuntimeState(t *testing.T) {
 		t.Fatalf("expected MainTurnActive=true MainAwaitingHumanGate=false on gate exit, got %+v", stGateExit)
 	}
 
-	// 5. Finishing aside turn clears ActiveAsideBranches; finishing primary turn sets MainTurnActive=false
 	broker.FinishAsideTurn("aside-99")
 	st3 := readRuntimeFrame()
 	if !st3.MainTurnActive || len(st3.ActiveAsideBranches) != 0 {
@@ -167,7 +164,7 @@ func TestChatBroker_TurnConcurrencyLockCancelAndReuse(t *testing.T) {
 		gateRes <- approved
 	}()
 
-	time.Sleep(20 * time.Millisecond)
+	waitForPendingPrompt(t, ctx, broker)
 	if !broker.CancelActiveTurn() {
 		t.Errorf("expected CancelActiveTurn() to report active turn cancelled")
 	}
@@ -456,6 +453,163 @@ func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *tes
 	case <-time.After(1 * time.Second):
 		t.Fatal("ChatBroker blocked after context cancellation")
 	}
+}
+
+func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	broker := api.NewChatBroker(ctx, nil)
+	origPlan := &flows.EpicGraphPlan{
+		Goal: "Polyglot stack feature",
+		Packages: []flows.WorkPackage{
+			{
+				ID:          "wp-backend",
+				Title:       "Go Server",
+				ThinkState:  "golang",
+				Instruction: "Add endpoint",
+				TargetFiles: []string{"go-server/src/api.go"},
+				AgentCount:  1,
+			},
+			{
+				ID:          "wp-frontend",
+				Title:       "Angular View",
+				ThinkState:  "angular",
+				Instruction: "Add component",
+				DependsOn:   []string{"wp-backend"},
+				TargetFiles: []string{"angular-view/src/app.ts"},
+				AgentCount:  1,
+			},
+		},
+	}
+
+	// Regression: Protobuf round-trip omits server-only ThinkState; ReviewEpicPlan must preserve it
+	pbPlan := facade.MapEpicPlanToProto(origPlan)
+	pbPlan.Packages[0].AgentCount = 2
+	wireTuned := facade.MapEpicPlanFromProto(pbPlan)
+
+	resCh := make(chan *flows.EpicGraphPlan, 1)
+	go func() {
+		_, merged, _ := broker.ReviewEpicPlan(origPlan)
+		resCh <- merged
+	}()
+	waitForPendingPrompt(t, ctx, broker)
+	broker.PushPlanReviewDecision(facade.PlanReviewDecision{
+		Approved:  true,
+		TunedPlan: wireTuned,
+	})
+
+	merged := <-resCh
+	if merged == nil || merged.Packages[0].AgentCount != 2 {
+		t.Fatalf("expected tuned AgentCount=2, got %+v", merged)
+	}
+	if merged.Packages[0].ThinkState != "golang" || merged.Packages[1].ThinkState != "angular" {
+		t.Fatalf("ReviewEpicPlan lost ThinkState domain assignments after UI tuning: %+v", merged.Packages)
+	}
+
+	// Malicious/invalid tunedPlan (path traversal) falls back safely to origPlan
+	badTuned := origPlan.Clone()
+	badTuned.Packages[0].TargetFiles = []string{"../../etc/passwd"}
+	go func() {
+		_, safeMerged, _ := broker.ReviewEpicPlan(origPlan)
+		resCh <- safeMerged
+	}()
+	waitForPendingPrompt(t, ctx, broker)
+	broker.PushPlanReviewDecision(facade.PlanReviewDecision{
+		Approved:  true,
+		TunedPlan: badTuned,
+	})
+	safeMerged := <-resCh
+	if safeMerged == nil || safeMerged.Packages[0].TargetFiles[0] != "go-server/src/api.go" {
+		t.Errorf("expected invalid tunedPlan to fall back to origPlan, got %+v", safeMerged)
+	}
+}
+
+func TestChatBroker_CancelPendingGateAndWait_AndMultiBranchReviewCapabilities(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	broker := api.NewChatBroker(ctx, logger)
+	broker.SetCoordinate("concept", "chat-preempt")
+
+	t.Run("PreemptsParkedGateButNotActivelyExecutingTurn", func(t *testing.T) {
+		if _, started := broker.TryStartTurnContext(); !started {
+			t.Fatalf("expected initial TryStartTurnContext to succeed")
+		}
+
+		gateExited := make(chan gate.CandidateReviewSelection, 1)
+		go func() {
+			defer broker.FinishTurn()
+			gateExited <- broker.ReviewCandidateRoster("Recovered orphan candidates", []gate.CandidateReviewOption{
+				{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
+			})
+		}()
+
+		waitForPendingPrompt(t, ctx, broker)
+		snap := broker.SnapshotRuntimeState()
+		if !snap.MainTurnActive || !snap.MainAwaitingHumanGate {
+			t.Fatalf("expected MainTurnActive=true and MainAwaitingHumanGate=true while parked, got %+v", snap)
+		}
+
+		if !broker.CancelPendingGateAndWait(2 * time.Second) {
+			t.Fatalf("expected CancelPendingGateAndWait to preempt parked review gate")
+		}
+		if sel := <-gateExited; sel.Accepted {
+			t.Errorf("expected preempted review gate to resolve with Accepted=false, got %+v", sel)
+		}
+
+		if _, startedAfterPreempt := broker.TryStartTurnContext(); !startedAfterPreempt {
+			t.Fatalf("expected TryStartTurnContext to succeed immediately after preempting parked gate")
+		}
+		if broker.CancelPendingGateAndWait(30 * time.Millisecond) {
+			t.Errorf("expected CancelPendingGateAndWait to return false when turn is actively executing")
+		}
+		broker.FinishTurn()
+	})
+
+	t.Run("MultiBranchReviewAndMergeStrategyCapabilities", func(t *testing.T) {
+		if _, started := broker.TryStartTurnContext(); !started {
+			t.Fatalf("TryStartTurnContext failed")
+		}
+		defer broker.FinishTurn()
+
+		type stratResult struct {
+			strategy   flows.FlowStrategy
+			autoAccept bool
+			retention  string
+		}
+		stratCh := make(chan stratResult, 1)
+		go func() {
+			s, auto, ret := broker.ChooseNextStepWithCapabilities(true, true)
+			stratCh <- stratResult{strategy: s, autoAccept: auto, retention: ret}
+		}()
+
+		waitForPendingPrompt(t, ctx, broker)
+		broker.PushStrategy(flows.StrategyMerge, true)
+		gotStrat := <-stratCh
+		if gotStrat.strategy != flows.StrategyMerge || !gotStrat.autoAccept {
+			t.Fatalf("expected StrategyMerge with autoAccept=true, got %+v", gotStrat)
+		}
+
+		revCh := make(chan gate.CandidateReviewSelection, 1)
+		go func() {
+			revCh <- broker.ReviewCandidateRoster("Select branches", []gate.CandidateReviewOption{
+				{CandidateID: "cand-1", BranchRef: "candidate/cand-1", Passed: true},
+				{CandidateID: "cand-2", BranchRef: "candidate/cand-2", Passed: true},
+			})
+		}()
+
+		waitForPendingPrompt(t, ctx, broker)
+		broker.PushReviewDecision("", true, "Merge both chapters", "candidate/cand-1", "candidate/cand-2")
+		gotRev := <-revCh
+		if !gotRev.Accepted || gotRev.SelectedBranch != "candidate/cand-1" {
+			t.Fatalf("unexpected primary branch on multi-select review decision: %+v", gotRev)
+		}
+		if eff := gotRev.EffectiveSelectedBranches(); len(eff) != 2 || eff[0] != "candidate/cand-1" || eff[1] != "candidate/cand-2" {
+			t.Errorf("expected EffectiveSelectedBranches=[candidate/cand-1, candidate/cand-2], got %v", eff)
+		}
+	})
 }
 
 func TestChatBroker_PhaseGatePauseResumeAndZeroDurationManualMode(t *testing.T) {

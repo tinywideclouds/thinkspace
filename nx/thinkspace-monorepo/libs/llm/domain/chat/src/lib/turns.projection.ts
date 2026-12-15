@@ -234,18 +234,23 @@ export function buildTocDigestEntries(params: {
   pinnedUiIds: ReadonlySet<string>;
   hudTags: ReadonlySet<string>;
   hoveredTag: string | null;
+  hasMoreDigests?: boolean;
 }): TocDigestEntry[] {
   if (params.chapters.length === 0) {
     return [];
   }
 
+  const mainChapters = params.chapters.filter((d) => d.kind !== 'aside');
+  const assignChapterNumbers = !params.hasMoreDigests;
   let chapterCounter = 0;
-  return params.chapters.map((digest) => {
+
+  return mainChapters.map((digest) => {
     const turnCount = Math.max(
       0,
       Math.ceil((digest.summarizedEvents?.length ?? 0) / 2)
     );
-    const isNumbered = (digest.summarizedEvents?.length ?? 0) > 0;
+    const isNumbered =
+      assignChapterNumbers && (digest.summarizedEvents?.length ?? 0) > 0;
     const chapterNumber = isNumbered ? ++chapterCounter : null;
     const pinnedContext = Boolean(digest.isSticky);
     const pinnedUI = pinnedContext || params.pinnedUiIds.has(digest.id);

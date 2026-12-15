@@ -3,8 +3,12 @@ import { create } from '@bufbuild/protobuf';
 import {
   AsideRejoinedSchema,
   AsideStartedSchema,
+  BranchJoinMode as ProtoBranchJoinMode,
   ChatRuntimeStateSchema,
   ContextStage as ProtoContextStage,
+  DigestKind as ProtoDigestKind,
+  DigestsUpsertedSchema,
+  FileContextLevel as ProtoFileContextLevel,
   PreviewContextSchema,
   RequestModelFallbackSchema,
   RequestPhaseGateSchema,
@@ -17,6 +21,7 @@ import {
   mapAsideRejoined,
   mapAsideStarted,
   mapChatRuntimeState,
+  mapDigestsUpserted,
   mapPreviewContext,
   mapRequestModelFallback,
   mapRequestPhaseGate,
@@ -32,11 +37,14 @@ describe('inbound.mappers', () => {
         spaceId: 'golang',
         chatId: 'chat-1',
         stage: ProtoContextStage.WORKER,
-        fileContexts: [{ path: 'src/main.go', level: 'injected', tokenCount: 120 }],
+        fileContexts: [
+          { path: 'src/main.go', level: ProtoFileContextLevel.INJECTED, tokenCount: 120 },
+        ],
       })
     );
     expect(preview.stage).toBe(ContextStage.WORKER);
     expect(preview.fileContexts[0].path).toBe('src/main.go');
+    expect(preview.fileContexts[0].level).toBe('injected');
 
     const review = mapRequestReview(
       create(RequestReviewSchema, { branch: 'candidate/cand-legacy' })
@@ -76,7 +84,7 @@ describe('inbound.mappers', () => {
     expect(fallback.fallbackModel).toBe('gemini-4-hydrogen');
   });
 
-  it('maps AsideStarted, AsideRejoined, ChatRuntimeState, and TelemetryEvent payloads', () => {
+  it('maps AsideStarted, AsideRejoined, DigestsUpserted, ChatRuntimeState, and TelemetryEvent payloads', () => {
     expect(
       mapAsideStarted(
         create(AsideStartedSchema, {
@@ -98,14 +106,38 @@ describe('inbound.mappers', () => {
         spaceId: 'golang',
         chatId: 'chat-1',
         asideBranch: 'aside-0195',
-        mode: 'aside_digest',
+        mode: ProtoBranchJoinMode.ASIDE_DIGEST,
         joinNodeId: 'join-1',
-        digests: [{ id: 'd-1', summary: 'Digest' }],
+        digests: [{ id: 'd-1', kind: ProtoDigestKind.ASIDE, summary: 'Digest' }],
       })
     );
     expect(rejoined.mode).toBe('aside_digest');
     expect(rejoined.parentBranch).toBe('main');
-    expect(rejoined.digests).toHaveLength(1);
+    expect(rejoined.digests[0].kind).toBe('aside');
+
+    const upserted = mapDigestsUpserted(
+      create(DigestsUpsertedSchema, {
+        spaceId: 'golang',
+        chatId: 'chat-1',
+        digests: [
+          {
+            id: 'd-main-1',
+            kind: ProtoDigestKind.MAIN,
+            title: 'Ur III',
+            summary: 'Main digest',
+          },
+        ],
+      })
+    );
+    expect(upserted.digests[0]).toEqual({
+      id: 'd-main-1',
+      kind: 'main',
+      title: 'Ur III',
+      summary: 'Main digest',
+      isSticky: false,
+      tags: [],
+      summarizedEvents: [],
+    });
 
     expect(
       mapChatRuntimeState(

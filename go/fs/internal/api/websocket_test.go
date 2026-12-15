@@ -186,19 +186,15 @@ func TestWebSocketUI_RoutingAndBlocking(t *testing.T) {
 		t.Fatalf("failed to read scaffold request: %v", err)
 	}
 
-	var scaffPayload struct {
-		RequestScaffold struct {
-			TargetThinkState string `json:"targetThinkState"`
-			Reasoning        string `json:"reasoning"`
-			Runtime          string `json:"runtime"`
-		} `json:"requestScaffold"`
+	var pbScaffEv pb.WSEvent
+	if err := strictProtoUnmarshaler.Unmarshal(data, &pbScaffEv); err != nil {
+		t.Fatalf("strict protojson decode of RequestScaffold failed: %v", err)
 	}
-
-	if err := json.Unmarshal(data, &scaffPayload); err != nil {
-		t.Fatalf("failed to unmarshal scaffold request: %v", err)
-	}
-	if scaffPayload.RequestScaffold.TargetThinkState != "golang" || scaffPayload.RequestScaffold.Runtime != "container" {
-		t.Errorf("expected golang/container, got %+v", scaffPayload.RequestScaffold)
+	scaffReq := pbScaffEv.GetRequestScaffold()
+	if scaffReq == nil ||
+		scaffReq.TargetThinkState != "golang" ||
+		scaffReq.Runtime != pb.RuntimeKind_RUNTIME_KIND_CONTAINER {
+		t.Errorf("expected golang / RUNTIME_KIND_CONTAINER, got %+v", scaffReq)
 	}
 
 	connectionManager.PushScaffoldDecision(true)

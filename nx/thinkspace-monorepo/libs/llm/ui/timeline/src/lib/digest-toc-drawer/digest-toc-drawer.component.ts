@@ -3,9 +3,11 @@ import {
   Component,
   ElementRef,
   computed,
+  effect,
   inject,
   input,
   output,
+  viewChild,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { TocDigestEntry } from '@org/llm-domain-chat';
@@ -27,6 +29,8 @@ export interface DigestPinChangeEvent {
 })
 export class DigestTocDrawerComponent {
   private hostEl = inject(ElementRef<HTMLElement>);
+
+  public viewport = viewChild<ScrollViewportComponent>('tocViewport');
 
   public isOpen = input<boolean>(false);
   /** When true, renders purely as an inner panel inside <ui-left-drawer> without its own outer <aside> */
@@ -53,9 +57,63 @@ export class DigestTocDrawerComponent {
       this.otherEntries().length
   );
 
+  private prependSnapshot: { scrollHeight: number; scrollTop: number } | null = null;
+  private wasOpen = false;
+
+  constructor() {
+    effect(() => {
+      const openNow = this.embedded() || this.isOpen();
+      const vp = this.viewport();
+      if (openNow && !this.wasOpen && vp) {
+        queueMicrotask(() => vp.scrollToBottom('instant'));
+      }
+      this.wasOpen = openNow;
+    });
+
+    effect(() => {
+      const count = this.totalCount();
+      const loading = this.isLoadingMore();
+      const vp = this.viewport();
+      if (!loading && this.prependSnapshot && vp && count > 0) {
+        const snap = this.prependSnapshot;
+        this.prependSnapshot = null;
+        queueMicrotask(() => {
+          const el = vp.containerRef().nativeElement;
+          const heightDelta = el.scrollHeight - snap.scrollHeight;
+          if (heightDelta > 0) {
+            el.scrollTop = snap.scrollTop + heightDelta;
+          }
+        });
+      }
+    });
+  }
+
   public getPanelWidth(): number {
     const aside = this.hostEl.nativeElement.querySelector('aside') as HTMLElement | null;
     return aside?.offsetWidth || this.hostEl.nativeElement.offsetWidth || 0;
+  }
+
+  public onLoadOlderClick(): void {
+    const vp = this.viewport();
+    if (vp) {
+      const el = vp.containerRef().nativeElement;
+      this.prependSnapshot = {
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+      };
+      vp.scrollState.set('manual');
+    }
+    this.loadPreviousDigests.emit();
+  }
+
+  public onViewportContentGrowth(): void {
+    if (this.prependSnapshot || this.isLoadingMore()) {
+      return;
+    }
+    const vp = this.viewport();
+    if (vp && vp.scrollState() === 'auto') {
+      vp.scrollToBottom('instant');
+    }
   }
 
   public onDigestBodyClick(entry: TocDigestEntry): void {

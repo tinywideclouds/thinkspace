@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  BranchJoinMode as ProtoBranchJoinMode,
+  ChallengeRetention as ProtoChallengeRetention,
   DelegationStrategy as ProtoDelegationStrategy,
   EscalationFlow as ProtoEscalationFlow,
+  ModelFallbackAction as ProtoModelFallbackAction,
+  ModelFallbackScope as ProtoModelFallbackScope,
   PhaseGateAction as ProtoPhaseGateAction,
 } from '@org/llm-core-protos';
 import {
@@ -67,6 +71,9 @@ describe('outbound.mappers', () => {
 
     const rejoin = buildRejoinAsideEvent('golang', 'chat-1', 'aside-0195', 'aside_digest');
     expect(rejoin.payload.case).toBe('rejoinAside');
+    if (rejoin.payload.case === 'rejoinAside') {
+      expect(rejoin.payload.value.mode).toBe(ProtoBranchJoinMode.ASIDE_DIGEST);
+    }
 
     const cancelAside = buildCancelAsideTurnEvent('golang', 'chat-1', 'aside-0195');
     expect(cancelAside.payload.case).toBe('cancelAsideTurn');
@@ -87,7 +94,9 @@ describe('outbound.mappers', () => {
     if (strat.payload.case === 'selectStrategy') {
       expect(strat.payload.value.strategyId).toBe(ProtoDelegationStrategy.REFINE);
       expect(strat.payload.value.autoAccept).toBe(true);
-      expect(strat.payload.value.challengeRetention).toBe('ephemeral');
+      expect(strat.payload.value.challengeRetention).toBe(
+        ProtoChallengeRetention.EPHEMERAL
+      );
     }
 
     const rev = buildReviewDecisionEvent('candidate/cand-1', true, 'LGTM');
@@ -104,5 +113,9 @@ describe('outbound.mappers', () => {
 
     const fallback = buildModelFallbackDecisionEvent('use_fallback', 'next_hour');
     expect(fallback.payload.case).toBe('modelFallbackDecision');
+    if (fallback.payload.case === 'modelFallbackDecision') {
+      expect(fallback.payload.value.action).toBe(ProtoModelFallbackAction.USE_FALLBACK);
+      expect(fallback.payload.value.scope).toBe(ProtoModelFallbackScope.NEXT_HOUR);
+    }
   });
 });

@@ -3,202 +3,49 @@ package session_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"iter"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
-	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
-	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type csMockSandbox struct{}
-
-func (csMockSandbox) ResolvePath(path string) string                   { return path }
-func (csMockSandbox) WriteFile(context.Context, string, []byte) error  { return nil }
-func (csMockSandbox) RemoveFile(context.Context, string) error         { return nil }
-func (csMockSandbox) ReadFile(context.Context, string) ([]byte, error) { return nil, os.ErrNotExist }
-func (csMockSandbox) ExecuteCommand(context.Context, string, ...string) (string, error) {
-	return "", nil
-}
-func (csMockSandbox) ApplyDraft(context.Context, string) error { return nil }
-func (csMockSandbox) DeliverForReview(context.Context) error   { return nil }
-func (csMockSandbox) TearDown(context.Context) error           { return nil }
-
-type csNoopThinkState struct {
-	cfg thinkstate.Config
-}
-
-func (s *csNoopThinkState) Config() thinkstate.Config                               { return s.cfg }
-func (s *csNoopThinkState) Verifier() thinkstate.Verifier                           { return nil }
-func (s *csNoopThinkState) Mapbook() thinkstate.Mapbook                             { return nil }
-func (s *csNoopThinkState) Patcher() workbench.Patcher                              { return nil }
-func (s *csNoopThinkState) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
-func (s *csNoopThinkState) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
-	return nil
-}
-
-type csMockChatEngine struct{}
-
-func (e *csMockChatEngine) InitWorkbench(ctx context.Context, chatID string) error { return nil }
-func (e *csMockChatEngine) Snapshot(ctx context.Context, chatID, message string) (string, error) {
-	return "", nil
-}
-func (e *csMockChatEngine) SpawnCandidateSandbox(ctx context.Context, chatID, candidateID string) (workbench.CandidateSandbox, error) {
-	return csMockSandbox{}, nil
-}
-func (e *csMockChatEngine) PreviewCandidate(ctx context.Context, chatID, candidateID string) error {
-	return nil
-}
-func (e *csMockChatEngine) Accept(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (e *csMockChatEngine) Reject(ctx context.Context, chatID, candidateID, reason string) error {
-	return nil
-}
-func (e *csMockChatEngine) ReadCandidateDiff(ctx context.Context, chatID, candidateID string) (string, error) {
-	return "", nil
-}
-
-type csStreamClient struct {
-	responses         []llm.StreamChunk
-	idx               int
-	capturedSpecs     []thinkstate.ModelSpec
-	capturedModels    []string
-	capturedPrompts   []string
-	capturedBundles   []cognition.ThinkBundle
-	capturedToolNames [][]string
-}
-
-func (c *csStreamClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
-	b cognition.ThinkBundle,
-	registry *tools.Registry,
-	cfg thinkstate.Config,
-) iter.Seq2[llm.StreamChunk, error] {
-	c.capturedSpecs = append(c.capturedSpecs, model)
-	c.capturedModels = append(c.capturedModels, model.Name)
-	c.capturedPrompts = append(c.capturedPrompts, b.Trajectory.Catalyst.Content)
-	c.capturedBundles = append(c.capturedBundles, b)
-	var names []string
-	if registry != nil {
-		if _, ok := registry.GetEscalateToArchitect(); ok {
-			names = append(names, "escalate_to_architect")
-		}
-		if _, ok := registry.GetProposeGuidedEpic(); ok {
-			names = append(names, "propose_guided_epic")
-		}
-		if _, ok := registry.GetProposeEpic(); ok {
-			names = append(names, "propose_epic")
-		}
-		if _, ok := registry.GetProposeChange(); ok {
-			names = append(names, "propose_change")
-		}
-	}
-	c.capturedToolNames = append(c.capturedToolNames, names)
-	return func(yield func(llm.StreamChunk, error) bool) {
-		if c.idx < len(c.responses) {
-			resp := c.responses[c.idx]
-			c.idx++
-			yield(resp, nil)
-		}
-	}
-}
-
-type csTestUI struct {
-	reviewApproved bool
-}
-
-func (ui *csTestUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, _ string)       {}
-func (ui *csTestUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {}
-func (ui *csTestUI) ReviewContext(turnContext gate.TurnContext) gate.ContextApprovalDecision {
-	return gate.ContextApprovalDecision{Approved: ui.reviewApproved}
-}
-func (ui *csTestUI) ChooseNextStep() (flows.FlowStrategy, bool) { return flows.StrategyManual, true }
-func (ui *csTestUI) ReviewCandidateRoster(prompt string, options []gate.CandidateReviewOption) gate.CandidateReviewSelection {
-	var branch string
-	if len(options) > 0 {
-		branch = options[0].BranchRef
-	}
-	return gate.CandidateReviewSelection{SelectedBranch: branch, Accepted: len(options) > 0}
-}
-func (ui *csTestUI) ConfirmTransition(targetThinkState string, reasoning string) bool {
-	return true
-}
-
-type csTestEmitter struct{}
-
-func (e *csTestEmitter) Emit(channel string, event telemetry.Event) {}
-
-func csScaffoldChat(t *testing.T, workspaceRoot, spaceID, chatID string) {
-	t.Helper()
-	metaPath := filepath.Join(workspaceRoot, spaceID, "chats", chatID)
-	if err := os.MkdirAll(metaPath, 0755); err != nil {
-		t.Fatalf("failed to create chat meta dir: %v", err)
-	}
-	metaJSON := fmt.Sprintf(`{"id":"%s", "name":"%s", "active_branch": "main"}`, chatID, chatID)
-	if err := os.WriteFile(filepath.Join(metaPath, "meta.json"), []byte(metaJSON), 0644); err != nil {
-		t.Fatalf("failed to write meta.json: %v", err)
-	}
-}
-
 func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-init-test"
 	chatID := "chat-123"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := graphDB.Close(); closeErr != nil {
-			t.Errorf("failed closing badger graph: %v", closeErr)
-		}
-	})
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
 		t.Fatalf("UpdateSpaceState failed: %v", err)
 	}
 
-	registry := config.NewRegistry()
-
 	chatSession, err := session.NewChatSession(
 		ctx,
 		logger,
-		registry,
+		config.NewRegistry(),
 		svcManager,
 		nil,
 		nil,
@@ -210,25 +57,16 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 		t.Fatalf("Failed to initialize ChatSession: %v", err)
 	}
 
-	if chatSession.ChatID != chatID {
-		t.Errorf("Expected ChatID %s, got %s", chatID, chatSession.ChatID)
+	if chatSession.ChatID != chatID || chatSession.SpaceID != spaceID {
+		t.Errorf("Unexpected coordinates: space=%s chat=%s", chatSession.SpaceID, chatSession.ChatID)
 	}
-	if chatSession.SpaceID != spaceID {
-		t.Errorf("Expected SpaceID %s, got %s", spaceID, chatSession.SpaceID)
-	}
-
 	if chatSession.Meta.ActiveThinkState != "golang" {
 		t.Errorf("Expected initialized ActiveThinkState to be 'golang', got %s", chatSession.Meta.ActiveThinkState)
 	}
-	if !chatSession.AllowGuidedEpic() {
-		t.Errorf("Expected default AllowGuidedEpic() to be true")
+	if !chatSession.AllowGuidedEpic() || chatSession.AllowAgenticEpic() {
+		t.Errorf("Unexpected default epic flags: guided=%v agentic=%v", chatSession.AllowGuidedEpic(), chatSession.AllowAgenticEpic())
 	}
-	if chatSession.AllowAgenticEpic() {
-		t.Errorf("Expected default AllowAgenticEpic() to be false")
-	}
-
-	mu := chatSession.Mu()
-	if mu == nil {
+	if chatSession.Mu() == nil {
 		t.Errorf("Expected Mu() to return a valid RWMutex pointer")
 	}
 
@@ -241,9 +79,9 @@ func TestChatSession_InitializationAndMetaFallback(t *testing.T) {
 	}
 }
 
-type csPartialTimeoutClient struct{}
+type partialTimeoutClient struct{}
 
-func (csPartialTimeoutClient) GenerateContentStream(
+func (partialTimeoutClient) GenerateContentStream(
 	_ context.Context,
 	model thinkstate.ModelSpec,
 	_ cognition.ThinkBundle,
@@ -273,34 +111,29 @@ func (csPartialTimeoutClient) GenerateContentStream(
 
 func TestChatSession_PartialStreamTimeoutSavesModelNodeToDiskLedgerAndRecordsSystemAudit(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "epic-nodes"
 	chatID := "chat-hurrian-partial"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry failed: %v", err)
 	}
 
-	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, csPartialTimeoutClient{}, nil, nil, spaceID, chatID)
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, partialTimeoutClient{}, nil, nil, spaceID, chatID)
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
-	runErr := chatSession.RunTurn(ctx, "What did Hurrian Hymn No. 6 sound like? Write it to a file.", ui, ui, &csTestEmitter{})
+	ui := &testUI{reviewApproved: true}
+	runErr := chatSession.RunTurn(ctx, "What did Hurrian Hymn No. 6 sound like? Write it to a file.", ui, ui, testEmitter{})
 	if runErr == nil || !errors.Is(runErr, context.DeadlineExceeded) {
 		t.Fatalf("expected context.DeadlineExceeded, got: %v", runErr)
 	}
@@ -365,28 +198,23 @@ func TestChatSession_PartialStreamTimeoutSavesModelNodeToDiskLedgerAndRecordsSys
 
 func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTurn(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-wiki"
 	chatID := "chat-wiki-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry failed: %v", err)
 	}
 
-	client := &csStreamClient{
+	client := &streamClient{
 		responses: []llm.StreamChunk{
 			{Text: "Grounded answer 1"},
 			{Text: "Grounded answer on retry"},
@@ -398,7 +226,7 @@ func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTur
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
+	ui := &testUI{reviewApproved: true}
 	wikiURL := "https://en.wikipedia.org/wiki/Epic_of_Gilgamesh"
 
 	err = chatSession.RunTurnWithOptions(ctx, "Compare Enkidu and Humbaba", session.TurnOptions{
@@ -409,7 +237,7 @@ func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTur
 			RetrievalURL: wikiURL,
 			Description:  "Epic poem from ancient Mesopotamia",
 		}},
-	}, ui, ui, &csTestEmitter{})
+	}, ui, ui, testEmitter{})
 	if err != nil {
 		t.Fatalf("RunTurnWithOptions(ContextSources) failed: %v", err)
 	}
@@ -431,7 +259,7 @@ func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTur
 		t.Errorf("expected custom FunctionDeclarations suppressed on !w grounded turn, got %v", client.capturedToolNames[0])
 	}
 
-	if err := chatSession.RetryTurn(ctx, promptNode.ID, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RetryTurn(ctx, promptNode.ID, session.TurnOptions{}, ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RetryTurn failed: %v", err)
 	}
 	if len(client.capturedBundles) != 2 || len(client.capturedBundles[1].ContextSources) != 1 || client.capturedBundles[1].ContextSources[0].Title != "Epic of Gilgamesh" {
@@ -441,26 +269,19 @@ func TestChatSession_ContextSourcesPersistOnPromptDisableToolsAndSurviveRetryTur
 
 func TestChatSession_ResolvesDefaultYAMLPipelineFlowPerThinkState(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-pipeline-flow"
 	chatID := "chat-pipeline-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry := config.NewRegistry()
-	err = registry.LoadFS(fstest.MapFS{
+	err := registry.LoadFS(fstest.MapFS{
 		"workflow.yaml": &fstest.MapFile{
 			Data: []byte(`
 plan_then_research:
@@ -502,13 +323,10 @@ concept:
 	}
 
 	conceptCfg, _ := registry.GetConfig("concept")
-	registry.RegisterThinkState("concept", &csNoopThinkState{cfg: conceptCfg})
+	registry.RegisterThinkState("concept", &noopThinkState{cfg: conceptCfg})
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" })
 
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" }); err != nil {
-		t.Fatalf("UpdateSpaceState failed: %v", err)
-	}
-
-	client := &csStreamClient{
+	client := &streamClient{
 		responses: []llm.StreamChunk{
 			{
 				ToolCalls: []llm.ToolCall{{
@@ -534,8 +352,8 @@ concept:
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
-	if err := chatSession.RunTurn(ctx, "Explore Raft", ui, ui, &csTestEmitter{}); err != nil {
+	ui := &testUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Explore Raft", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
@@ -552,26 +370,19 @@ concept:
 
 func TestChatSession_AllowAgenticEpicSettingAndSlashOverrides(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-epic-gate"
 	chatID := "chat-epic-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry := config.NewRegistry()
-	err = registry.LoadFS(fstest.MapFS{
+	err := registry.LoadFS(fstest.MapFS{
 		"golang.yaml": &fstest.MapFile{
 			Data: []byte(`
 golang:
@@ -595,13 +406,10 @@ golang:
 	if err != nil {
 		t.Fatalf("LoadFS failed: %v", err)
 	}
-
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
-		t.Fatalf("UpdateSpaceState failed: %v", err)
-	}
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
 
 	var epicReceivedPrompt string
-	registry.RegisterFlow("epic", &csRecordingFlow{
+	registry.RegisterFlow("epic", &recordingFlow{
 		name: "EpicFlow",
 		onNext: func(state flows.FlowState) flows.FlowDirective {
 			epicReceivedPrompt = state.Prompt
@@ -610,7 +418,7 @@ golang:
 	})
 
 	var guidedReceivedPrompt string
-	registry.RegisterFlow("guided_epic", &csRecordingFlow{
+	registry.RegisterFlow("guided_epic", &recordingFlow{
 		name: "GuidedEpicFlow",
 		onNext: func(state flows.FlowState) flows.FlowDirective {
 			guidedReceivedPrompt = state.Prompt
@@ -618,37 +426,34 @@ golang:
 		},
 	})
 
-	client := &csStreamClient{
-		responses: []llm.StreamChunk{{Text: "Normal response"}},
-	}
-
+	client := &streamClient{responses: []llm.StreamChunk{{Text: "Normal response"}}}
 	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
-	if err := chatSession.RunTurn(ctx, "Hello", ui, ui, &csTestEmitter{}); err != nil {
+	ui := &testUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Hello", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 	if len(client.capturedToolNames) != 1 {
 		t.Fatalf("expected 1 manager LLM call, got %d", len(client.capturedToolNames))
 	}
 	if !slices.Contains(client.capturedToolNames[0], "propose_guided_epic") {
-		t.Errorf("expected propose_guided_epic to be enabled by default, got %v", client.capturedToolNames[0])
+		t.Errorf("expected propose_guided_epic enabled by default, got %v", client.capturedToolNames[0])
 	}
 	if slices.Contains(client.capturedToolNames[0], "propose_epic") {
-		t.Errorf("expected autonomous propose_epic to be withheld by default when AllowAgenticEpic is false")
+		t.Errorf("expected autonomous propose_epic withheld when AllowAgenticEpic is false")
 	}
 
-	if err := chatSession.RunTurn(ctx, "/epic Build multi-wave orchestrator", ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurn(ctx, "/epic Build multi-wave orchestrator", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn(/epic) failed: %v", err)
 	}
 	if epicReceivedPrompt != "Build multi-wave orchestrator" {
 		t.Errorf("expected /epic command to invoke EpicFlow with stripped goal, got %q", epicReceivedPrompt)
 	}
 
-	if err := chatSession.RunTurn(ctx, "/guided Audit session tests", ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurn(ctx, "/guided Audit session tests", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn(/guided) failed: %v", err)
 	}
 	if guidedReceivedPrompt != "Audit session tests" {
@@ -658,26 +463,19 @@ golang:
 
 func TestChatSession_ChatToArchitectEscalationAndShortcutTurnOptions(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-role-split"
 	chatID := "chat-role-split-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry := config.NewRegistry()
-	err = registry.LoadFS(fstest.MapFS{
+	err := registry.LoadFS(fstest.MapFS{
 		"models.yaml": &fstest.MapFile{
 			Data: []byte(`
 models:
@@ -725,13 +523,10 @@ golang:
 	if err != nil {
 		t.Fatalf("LoadFS failed: %v", err)
 	}
-
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
-		t.Fatalf("UpdateSpaceState failed: %v", err)
-	}
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
 
 	var launchedGuidedGoal string
-	registry.RegisterFlow("guided_epic", &csRecordingFlow{
+	registry.RegisterFlow("guided_epic", &recordingFlow{
 		name: "GuidedEpicFlow",
 		onNext: func(state flows.FlowState) flows.FlowDirective {
 			if len(state.InitialTasks) > 0 {
@@ -741,7 +536,7 @@ golang:
 		},
 	})
 
-	client := &csStreamClient{
+	client := &streamClient{
 		responses: []llm.StreamChunk{
 			{Text: "Let's clarify the module boundaries first."},
 			{
@@ -773,16 +568,16 @@ golang:
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
-	ui := &csTestUI{reviewApproved: true}
+	ui := &testUI{reviewApproved: true}
 
-	if err := chatSession.RunTurn(ctx, "How should we structure turn models?", ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurn(ctx, "How should we structure turn models?", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("Turn 1 failed: %v", err)
 	}
 	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "neon-chat-model" || client.capturedSpecs[0].Thinking != "low" {
 		t.Fatalf("expected Turn 1 to use neon-chat-model (low), got %+v", client.capturedSpecs)
 	}
 
-	if err := chatSession.RunTurn(ctx, "Great, draft the refactor plan now.", ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurn(ctx, "Great, draft the refactor plan now.", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("Turn 2 failed: %v", err)
 	}
 	if len(client.capturedSpecs) != 3 ||
@@ -799,7 +594,7 @@ golang:
 	err = chatSession.RunTurnWithOptions(ctx, "Review architecture.", session.TurnOptions{
 		RoleOverride:      "manager",
 		AdditionalContext: "Focus specifically on internal/session/turn.",
-	}, ui, ui, &csTestEmitter{})
+	}, ui, ui, testEmitter{})
 	if err != nil {
 		t.Fatalf("Turn 3 failed: %v", err)
 	}
@@ -813,26 +608,19 @@ golang:
 
 func TestChatSession_PropagatesChallengePolicyOnlyForChallengerThinkStates(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-challenge-policy"
 	chatID := "chat-challenge-policy-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	if err := os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755); err != nil {
-		t.Fatalf("failed creating space dir: %v", err)
-	}
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry := config.NewRegistry()
-	err = registry.LoadFS(fstest.MapFS{
+	err := registry.LoadFS(fstest.MapFS{
 		"states.yaml": &fstest.MapFile{
 			Data: []byte(`
 golang:
@@ -875,7 +663,7 @@ audit_pipe:
 
 	var capturedAuto bool
 	var capturedRetention string
-	registry.RegisterFlow("epic", &csRecordingFlow{
+	registry.RegisterFlow("epic", &recordingFlow{
 		name: "EpicFlow",
 		onNext: func(state flows.FlowState) flows.FlowDirective {
 			capturedAuto = state.AutoChallengeBeforeReview
@@ -884,31 +672,26 @@ audit_pipe:
 		},
 	})
 
-	if err := svcManager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
+	_ = svcManager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ChallengeTrigger = "auto_before_review"
 		s.ChallengeRetention = "ephemeral"
-	}); err != nil {
-		t.Fatalf("UpdateSpaceSettings failed: %v", err)
-	}
-	if err := svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" }); err != nil {
-		t.Fatalf("UpdateSpaceState failed: %v", err)
-	}
+	})
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
 
-	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, &csStreamClient{}, nil, nil, spaceID, chatID)
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, &streamClient{}, nil, nil, spaceID, chatID)
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
-
-	if err := chatSession.RunTurn(ctx, "/epic Harden parser", ui, ui, &csTestEmitter{}); err != nil {
+	ui := &testUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "/epic Harden parser", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn(/epic in golang) failed: %v", err)
 	}
 	if !capturedAuto || capturedRetention != "ephemeral" {
 		t.Errorf("expected golang turn to propagate auto=true retention='ephemeral', got auto=%v retention=%q", capturedAuto, capturedRetention)
 	}
 
-	if err := chatSession.RunTurnWithOptions(ctx, "Audit", session.TurnOptions{FlowOverride: "audit_pipe"}, ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurnWithOptions(ctx, "Audit", session.TurnOptions{FlowOverride: "audit_pipe"}, ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("expected ActionChallenge pipeline step to execute cleanly via TurnRunnerFactory, got: %v", err)
 	}
 
@@ -916,7 +699,7 @@ audit_pipe:
 	chatSession.Meta.ActiveThinkState = "concept"
 	chatSession.Mu().Unlock()
 
-	if err := chatSession.RunTurn(ctx, "/epic Draft spec suite", ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RunTurn(ctx, "/epic Draft spec suite", ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RunTurn(/epic in concept) failed: %v", err)
 	}
 	if capturedAuto || capturedRetention != "" {
@@ -924,12 +707,12 @@ audit_pipe:
 	}
 }
 
-type csFlakyClient struct {
+type flakyClient struct {
 	shouldFail bool
 	reply      string
 }
 
-func (c *csFlakyClient) GenerateContentStream(
+func (c *flakyClient) GenerateContentStream(
 	_ context.Context,
 	_ thinkstate.ModelSpec,
 	_ cognition.ThinkBundle,
@@ -947,35 +730,30 @@ func (c *csFlakyClient) GenerateContentStream(
 
 func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryTurnRecoversInPlace(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
 	spaceID := "space-retry"
 	chatID := "chat-retry-1"
+	graphDB := newInMemoryBadger(t)
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner { return &csMockChatEngine{} }, graphDB)
-	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
 
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry failed: %v", err)
 	}
 
-	flaky := &csFlakyClient{shouldFail: true, reply: "Song of Release output"}
+	flaky := &flakyClient{shouldFail: true, reply: "Song of Release output"}
 	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, flaky, nil, nil, spaceID, chatID)
 	if err != nil {
 		t.Fatalf("NewChatSession failed: %v", err)
 	}
 
-	ui := &csTestUI{reviewApproved: true}
-	if err := chatSession.RunTurn(ctx, "Output Song of Release tales", ui, ui, &csTestEmitter{}); err == nil {
+	ui := &testUI{reviewApproved: true}
+	if err := chatSession.RunTurn(ctx, "Output Song of Release tales", ui, ui, testEmitter{}); err == nil {
 		t.Fatalf("expected first RunTurn to fail with 503")
 	}
 
@@ -996,7 +774,7 @@ func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryT
 	}
 
 	flaky.shouldFail = false
-	if err := chatSession.RetryTurn(ctx, promptID, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
+	if err := chatSession.RetryTurn(ctx, promptID, session.TurnOptions{}, ui, ui, testEmitter{}); err != nil {
 		t.Fatalf("RetryTurn failed: %v", err)
 	}
 
@@ -1012,191 +790,72 @@ func TestChatSession_PreChunkFailureRecordsSystemAuditMarksPromptFailedAndRetryT
 	}
 }
 
-type csRecordingFlow struct {
-	name   string
-	onNext func(state flows.FlowState) flows.FlowDirective
-}
+type flowTurnAndDigestClient struct{}
 
-func (f *csRecordingFlow) Name() string  { return f.name }
-func (f *csRecordingFlow) MaxSteps() int { return 5 }
-func (f *csRecordingFlow) Next(state flows.FlowState) flows.FlowDirective {
-	return f.onNext(state)
-}
-
-type asideConcurrentModelClient struct {
-	mu              sync.Mutex
-	blockMainCh     chan struct{}
-	mainStartedCh   chan struct{}
-	mainOnce        sync.Once
-	capturedSpecs   []thinkstate.ModelSpec
-	capturedTools   map[string][]string
-	capturedBundles map[string]cognition.ThinkBundle
-}
-
-func newAsideConcurrentModelClient() *asideConcurrentModelClient {
-	return &asideConcurrentModelClient{
-		blockMainCh:     make(chan struct{}),
-		mainStartedCh:   make(chan struct{}),
-		capturedTools:   make(map[string][]string),
-		capturedBundles: make(map[string]cognition.ThinkBundle),
-	}
-}
-
-func (c *asideConcurrentModelClient) recordTools(key string, reg *tools.Registry) {
-	var names []string
-	if reg != nil {
-		for _, toolName := range []tools.ToolName{
-			tools.ScaffoldThinkState,
-			tools.EscalateToArchitect,
-			tools.ProposeChange,
-			tools.ProposeGuidedEpic,
-			tools.ProposeEpic,
-			tools.CreateDigest,
-			tools.InspectWorkspace,
-			tools.QueryLens,
-		} {
-			if _, ok := reg.Get(string(toolName)); ok {
-				names = append(names, string(toolName))
-			}
-		}
-	}
-	c.capturedTools[key] = names
-}
-
-func (c *asideConcurrentModelClient) GenerateContentStream(
-	ctx context.Context,
-	model thinkstate.ModelSpec,
+func (flowTurnAndDigestClient) GenerateContentStream(
+	_ context.Context,
+	_ thinkstate.ModelSpec,
 	b cognition.ThinkBundle,
-	registry *tools.Registry,
+	reg *tools.Registry,
 	_ thinkstate.Config,
 ) iter.Seq2[llm.StreamChunk, error] {
-	prompt := b.Trajectory.Catalyst.Content
-
-	c.mu.Lock()
-	c.capturedSpecs = append(c.capturedSpecs, model)
-	c.capturedBundles[prompt] = b
-	c.recordTools(prompt, registry)
-	c.mu.Unlock()
-
 	return func(yield func(llm.StreamChunk, error) bool) {
 		if strings.Contains(b.Rules.Persona, "[FORMATTING]: You MUST reply with ONLY a JSON object") {
 			yield(llm.StreamChunk{
-				Text: `{"thought":"Distill","digests":[{"topic_name":"Rejoin Digest","tags":["storage","aside"],"summary":"DISTILLED_REJOIN_DIGEST_BODY"}]}`,
+				Text: `{"thought":"Main","digests":[{"topic_name":"Post-Flow Main Digest","tags":["epic"],"summary":"POST_FLOW_MAIN_SUMMARY"}]}`,
 			}, nil)
 			return
 		}
-
-		if model.Name == "gemini-4-carbon" && strings.Contains(prompt, "MAIN_DEEP:") {
-			c.mainOnce.Do(func() { close(c.mainStartedCh) })
-			select {
-			case <-c.blockMainCh:
-			case <-ctx.Done():
-				yield(llm.StreamChunk{}, ctx.Err())
+		if reg != nil {
+			if _, ok := reg.GetProposeGuidedEpic(); ok {
+				yield(llm.StreamChunk{
+					ToolCalls: []llm.ToolCall{{
+						Name: "propose_guided_epic",
+						Args: map[string]any{"goal": "Write Ur III tablet", "assigned_tags": []any{"epic"}},
+					}},
+				}, nil)
 				return
 			}
-			yield(llm.StreamChunk{Text: "DEEP_ARCHITECT_TREATISE_OUTPUT"}, nil)
-			return
 		}
-
-		yield(llm.StreamChunk{Text: "FAST_ASIDE_REPLY_FOR: " + prompt}, nil)
+		yield(llm.StreamChunk{Text: "Done"}, nil)
 	}
 }
 
-type blockingMainGateUI struct {
-	csTestUI
-	mu             sync.Mutex
-	streamedEvents map[string][]thinkgraph.Node
-}
-
-func (ui *blockingMainGateUI) StreamGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
-	if address == nil {
-		return
-	}
-	ui.mu.Lock()
-	defer ui.mu.Unlock()
-	if ui.streamedEvents == nil {
-		ui.streamedEvents = make(map[string][]thinkgraph.Node)
-	}
-	ui.streamedEvents[address.SubGraph.Name] = append(ui.streamedEvents[address.SubGraph.Name], node)
-}
-
-func setupAsideSessionTest(t *testing.T, chatID string) (*session.ChatSession, *asideConcurrentModelClient, *db.BadgerGraph) {
-	t.Helper()
+func TestChatSession_PostTurnDigestionFiresAfterDelegatedFlowsAndNotifiesManagerObserver(t *testing.T) {
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	logger := testLogger()
 	workspaceRoot := t.TempDir()
-	spaceID := "golang-space"
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("NewBadgerGraph failed: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
+	spaceID := "concept-space"
+	chatID := "chat-post-flow-digest"
+	graphDB := newInMemoryBadger(t)
 
 	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
-		return &csMockChatEngine{}
+		return &mockVersioner{spawnSandbox: true}
 	}, graphDB)
-	_ = os.MkdirAll(filepath.Join(workspaceRoot, spaceID), 0755)
-	csScaffoldChat(t, workspaceRoot, spaceID, chatID)
-	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" })
 
 	reg := config.NewRegistry()
-	err = reg.LoadFS(fstest.MapFS{
-		"models.yaml": &fstest.MapFile{
+	err := reg.LoadFS(fstest.MapFS{
+		"concept.yaml": &fstest.MapFile{
 			Data: []byte(`
-models:
-  version: 3
-  type: "core"
-  name: "Model Intentions"
-  intentions:
-    simple_chat:
-      family: "gemini"
-      name: "gemini-4-neon"
-      thinking: "low"
-    architect:
-      family: "gemini"
-      name: "gemini-4-carbon"
-      thinking: "high"
-    memory_distillation:
-      family: "gemini"
-      name: "gemini-4-neon"
-      thinking: "low"
-`),
-		},
-		"golang.yaml": &fstest.MapFile{
-			Data: []byte(`
-golang:
+concept:
   type: "thinkstate"
-  name: "golang"
+  driver: "concept"
+  name: "concept"
+  memory:
+    trigger_threshold: 4
+    max_volatile: 8
+    active_buffer: 2
   roles:
-    chat:
-      intention: "simple_chat"
-      system_prompt: "Fast conversational partner."
-      tools:
-        escalate_to_architect:
-          description: "Escalate"
-        inspect_workspace:
-          description: "Inspect"
-        query_lens:
-          description: "Query lens"
     manager:
-      intention: "architect"
-      system_prompt: "Lead Architect."
+      model: "gemini-4-carbon"
       tools:
-        propose_change:
-          description: "Propose change"
         propose_guided_epic:
-          description: "Propose guided epic"
-        inspect_workspace:
-          description: "Inspect"
-        query_lens:
-          description: "Query lens"
-        create_digest:
-          description: "Create digest"
+          description: "Guided epic"
     memory_distiller:
-      intention: "memory_distillation"
-      system_prompt: "Distill conversations."
+      model: "gemini-4-neon"
+      thinking: "low"
     worker:
       model: "gemini-4-hydrogen"
 `),
@@ -1206,297 +865,48 @@ golang:
 		t.Fatalf("LoadFS failed: %v", err)
 	}
 
-	client := newAsideConcurrentModelClient()
-	dm := session.NewDigestManager(logger, client, session.DigestConfig{
-		BackgroundPrompt: "Tags: {{.ExistingTags}}\nEvents:\n{{.TargetWindow}}",
-	})
-
-	chatSess, err := session.NewChatSession(ctx, logger, reg, svcMgr, client, nil, dm, spaceID, chatID)
-	if err != nil {
-		t.Fatalf("NewChatSession failed: %v", err)
-	}
-	return chatSess, client, graphDB
-}
-func TestChatSession_IdleAsideAnchorsAtCompletedModelReplyAndNeverReAnswersPreviousPrompt(t *testing.T) {
-	ctx := context.Background()
-	chatSess, client, _ := setupAsideSessionTest(t, "chat-aside-idle-nineveh")
-	close(client.blockMainCh)
-	ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
-
-	// 1. Complete a normal turn on main (e.g. Enheduanna question -> model reply)
-	enheduannaPrompt := "Is the relegation of goddesses an accident of conquest or deliberate change?"
-	if err := chatSess.RunTurn(ctx, enheduannaPrompt, ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("main RunTurn failed: %v", err)
-	}
-
-	mainAddr := chatSess.GetActiveAddress()
-	mainNodes, err := thinkgraph.NewTraversalEngine(
-		// Verify forkPoint lands on the completed EventModel node, NOT the EventPrompt node!
-		func() thinkgraph.GraphRepository {
-			return nil
-		}(),
-	), error(nil)
-	_ = mainNodes
-	_ = err
-
-	asideAddr, forkPoint, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
-	if err != nil {
-		t.Fatalf("StartAsideBranch on idle completed chat failed: %v", err)
-	}
-	if forkPoint == uuid.Nil() {
-		t.Fatalf("expected non-nil forkPoint anchored to completed model response on mainAddr=%+v", mainAddr)
-	}
-
-	// 2. Run the Aside turn ("what is the modern name for Nineva?")
-	ninevehPrompt := "what is the modern name for Nineva?"
-	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, ninevehPrompt, session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("RunAsideTurn failed: %v", err)
-	}
-
-	client.mu.Lock()
-	asideBundle, ok := client.capturedBundles[ninevehPrompt]
-	client.mu.Unlock()
-	if !ok {
-		t.Fatalf("expected Catalyst.Content to be strictly %q (never concatenated with previous main prompt!), captured keys: %+v", ninevehPrompt, client.capturedBundles)
-	}
-
-	if strings.Contains(asideBundle.Trajectory.Catalyst.Content, "accident of conquest") {
-		t.Fatalf("previous main prompt leaked into Aside Catalyst: %q", asideBundle.Trajectory.Catalyst.Content)
-	}
-	if len(asideBundle.Trajectory.WorkingMemory) != 2 ||
-		asideBundle.Trajectory.WorkingMemory[0].Role != "user" ||
-		asideBundle.Trajectory.WorkingMemory[1].Role != "model" ||
-		!strings.Contains(asideBundle.Trajectory.WorkingMemory[1].Content, "FAST_ASIDE_REPLY_FOR: "+enheduannaPrompt) {
-		t.Fatalf("expected WorkingMemory to retain both completed Enheduanna [user, model] pair, got: %+v", asideBundle.Trajectory.WorkingMemory)
-	}
-}
-
-func TestChatSession_ConcurrentAsideForkReadOnlyToolIsolationAndSpliceRejoin(t *testing.T) {
-	ctx := context.Background()
-	chatSess, client, graphDB := setupAsideSessionTest(t, "chat-aside-splice")
-	ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
-
-	close(client.blockMainCh)
-	if err := chatSess.RunTurn(ctx, "Initial context question", ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("seed RunTurn failed: %v", err)
-	}
-
-	mainAddr := chatSess.GetActiveAddress()
-	seedNodes, _ := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
-	completedSeedModelID := seedNodes[len(seedNodes)-1].ID
-
-	client.blockMainCh = make(chan struct{})
-	mainErrCh := make(chan error, 1)
-	go func() {
-		mainErrCh <- chatSess.RunTurnWithOptions(ctx, "MAIN_DEEP: Design distributed lock service", session.TurnOptions{
-			RoleOverride: "manager",
-		}, ui, ui, &csTestEmitter{})
-	}()
-
-	<-client.mainStartedCh
-
-	// Starting an Aside while MAIN_DEEP is in flight MUST anchor at completedSeedModelID,
-	// NEVER inheriting the unanswered in-flight "MAIN_DEEP" prompt!
-	asideAddr, forkPoint, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
-	if err != nil {
-		t.Fatalf("StartAsideBranch failed: %v", err)
-	}
-	if forkPoint != completedSeedModelID {
-		t.Fatalf("expected concurrent Aside forkPoint to anchor at last completed model node %s (excluding in-flight prompt), got %s", completedSeedModelID, forkPoint)
-	}
-	if !thinkgraph.IsAsideSubGraph(asideAddr.SubGraph.Name) || asideAddr.GraphID.Prefix != thinkgraph.PrefixAside {
-		t.Fatalf("expected PrefixAside aside-* subgraph, got %+v", asideAddr)
-	}
-	if chatSess.ActiveBranch() != thinkgraph.MainSubGraphName {
-		t.Errorf("StartAsideBranch must NOT mutate session ActiveBranch, got %q", chatSess.ActiveBranch())
-	}
-
-	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "Aside Q1: What does striped locking avoid?", session.TurnOptions{
-		RoleOverride: "manager",
-		FlowOverride: "guided_epic",
-	}, ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("RunAsideTurn(Q1) failed: %v", err)
-	}
-
-	if err := chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "/guided Aside Q2: Even slash commands stay read-only", session.TurnOptions{}, ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("RunAsideTurn(Q2) failed: %v", err)
-	}
-
-	client.mu.Lock()
-	var q1Tools []string
-	for promptKey, toolList := range client.capturedTools {
-		if strings.Contains(promptKey, "Aside Q1: What does striped locking avoid?") {
-			q1Tools = toolList
-			break
-		}
-	}
-	q1Bundle := client.capturedBundles["Aside Q1: What does striped locking avoid?"]
-	q2Bundle := client.capturedBundles["/guided Aside Q2: Even slash commands stay read-only"]
-	client.mu.Unlock()
-
-	for _, ev := range q1Bundle.Trajectory.WorkingMemory {
-		if strings.Contains(ev.Content, "MAIN_DEEP") {
-			t.Errorf("in-flight unanswered MAIN_DEEP prompt leaked into Aside Q1 WorkingMemory: %+v", q1Bundle.Trajectory.WorkingMemory)
-		}
-	}
-
-	for _, forbidden := range []string{
-		"escalate_to_architect",
-		"scaffold_thinkstate",
-		"propose_change",
-		"propose_guided_epic",
-		"propose_epic",
-		"create_digest",
-	} {
-		if slices.Contains(q1Tools, forbidden) {
-			t.Errorf("forbidden mutating/escalating tool %q leaked onto Aside lane: %v", forbidden, q1Tools)
-		}
-	}
-	if !slices.Contains(q1Tools, "inspect_workspace") || !slices.Contains(q1Tools, "query_lens") {
-		t.Errorf("expected read-only tools [inspect_workspace, query_lens] on Aside lane, got %v", q1Tools)
-	}
-
-	var q2WM strings.Builder
-	for _, ev := range q2Bundle.Trajectory.WorkingMemory {
-		q2WM.WriteString(ev.Content + "\n")
-	}
-	if !strings.Contains(q2WM.String(), "Initial context question") ||
-		!strings.Contains(q2WM.String(), "FAST_ASIDE_REPLY_FOR: Aside Q1") {
-		t.Errorf("expected Aside Q2 WorkingMemory to include completed seed history and Aside Q1, got:\n%s", q2WM.String())
-	}
-
-	close(client.blockMainCh)
-	if mainErr := <-mainErrCh; mainErr != nil {
-		t.Fatalf("MAIN_DEEP RunTurn failed: %v", mainErr)
-	}
-
-	rejoinRes, err := chatSess.RejoinAsideBranch(ctx, asideAddr.SubGraph.Name, thinkgraph.BranchJoinSplice, ui)
-	if err != nil {
-		t.Fatalf("RejoinAsideBranch(splice) failed: %v", err)
-	}
-	if rejoinRes.JoinNodeID == uuid.Nil() || rejoinRes.ForkPoint != forkPoint || rejoinRes.Mode != thinkgraph.BranchJoinSplice {
-		t.Errorf("unexpected AsideRejoinResult: %+v", rejoinRes)
-	}
-
-	if err := chatSess.RunTurn(ctx, "Post-rejoin follow-up", ui, ui, &csTestEmitter{}); err != nil {
-		t.Fatalf("post-rejoin RunTurn failed: %v", err)
-	}
-	client.mu.Lock()
-	postBundle := client.capturedBundles["Post-rejoin follow-up"]
-	client.mu.Unlock()
-
-	var postWM strings.Builder
-	for _, ev := range postBundle.Trajectory.WorkingMemory {
-		postWM.WriteString(ev.Content + "\n")
-	}
-	if !strings.Contains(postWM.String(), "DEEP_ARCHITECT_TREATISE_OUTPUT") ||
-		!strings.Contains(postWM.String(), "FAST_ASIDE_REPLY_FOR:") {
-		t.Errorf("expected post-splice WorkingMemory to contain both deep treatise and aside turns, got:\n%s", postWM.String())
-	}
-}
-
-func TestChatSession_RejoinAsideDigestAndMainDigestModes(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("AsideDigestDistillsAsideAndKeepsMainVerbatim", func(t *testing.T) {
-		chatSess, client, _ := setupAsideSessionTest(t, "chat-rejoin-aside-digest")
-		close(client.blockMainCh)
-		ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
-
-		_ = chatSess.RunTurnWithOptions(ctx, "MAIN_DEEP: Primary design", session.TurnOptions{RoleOverride: "manager"}, ui, ui, &csTestEmitter{})
-		asideAddr, _, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
-		if err != nil {
-			t.Fatalf("StartAsideBranch failed: %v", err)
-		}
-		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "RAW_ASIDE_TANGENT_TEXT", session.TurnOptions{}, ui, ui, &csTestEmitter{})
-
-		res, err := chatSess.RejoinAsideBranch(ctx, asideAddr.SubGraph.Name, thinkgraph.BranchJoinAsideDigest, ui)
-		if err != nil {
-			t.Fatalf("RejoinAsideBranch(aside_digest) failed: %v", err)
-		}
-		if len(res.Digests) != 1 || res.Digests[0].Summary != "DISTILLED_REJOIN_DIGEST_BODY" {
-			t.Fatalf("expected 1 distilled aside digest, got %+v", res.Digests)
-		}
-
-		_ = chatSess.RunTurn(ctx, "After aside_digest", ui, ui, &csTestEmitter{})
-		client.mu.Lock()
-		b := client.capturedBundles["After aside_digest"]
-		client.mu.Unlock()
-
-		var wm strings.Builder
-		for _, ev := range b.Trajectory.WorkingMemory {
-			wm.WriteString(ev.Content + "\n")
-		}
-		if !strings.Contains(wm.String(), "DEEP_ARCHITECT_TREATISE_OUTPUT") {
-			t.Errorf("expected deep output kept verbatim in WorkingMemory, got:\n%s", wm.String())
-		}
-		if strings.Contains(wm.String(), "RAW_ASIDE_TANGENT_TEXT") {
-			t.Errorf("expected raw aside turns omitted from WorkingMemory in aside_digest mode, got:\n%s", wm.String())
-		}
-		if !strings.Contains(strings.Join(b.Trajectory.LongTermMemory, "\n"), "DISTILLED_REJOIN_DIGEST_BODY") {
-			t.Errorf("expected distilled aside digest in LongTermMemory, got %+v", b.Trajectory.LongTermMemory)
-		}
-	})
-
-	t.Run("MainDigestCompactsDeepTurnFromWorkingMemoryAndSplicesAside", func(t *testing.T) {
-		chatSess, client, graphDB := setupAsideSessionTest(t, "chat-rejoin-main-digest")
-		ui := &blockingMainGateUI{csTestUI: csTestUI{reviewApproved: true}}
-
-		client.blockMainCh = make(chan struct{})
-		mainDone := make(chan error, 1)
-		go func() {
-			mainDone <- chatSess.RunTurnWithOptions(ctx, "MAIN_DEEP: Long treatise prompt", session.TurnOptions{RoleOverride: "manager"}, ui, ui, &csTestEmitter{})
-		}()
-		<-client.mainStartedCh
-
-		asideAddr, _, err := chatSess.StartAsideBranch(ctx, uuid.Nil(), ui)
-		if err != nil {
-			t.Fatalf("StartAsideBranch failed: %v", err)
-		}
-		_ = chatSess.RunAsideTurn(ctx, asideAddr.SubGraph.Name, "KEEP_THIS_ASIDE_TURN_VERBATIM", session.TurnOptions{}, ui, ui, &csTestEmitter{})
-
-		close(client.blockMainCh)
-		if err := <-mainDone; err != nil {
-			t.Fatalf("main turn failed: %v", err)
-		}
-
-		res, err := chatSess.RejoinAsideBranch(ctx, asideAddr.SubGraph.Name, thinkgraph.BranchJoinMainDigest, ui)
-		if err != nil {
-			t.Fatalf("RejoinAsideBranch(main_digest) failed: %v", err)
-		}
-		if len(res.Digests) != 1 {
-			t.Fatalf("expected 1 distilled main digest, got %+v", res.Digests)
-		}
-
-		mainAddr := chatSess.GetActiveAddress()
-		mainNodes, _ := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
-		foundCompactedDeep := false
-		for _, n := range mainNodes {
-			if strings.Contains(n.Content, "DEEP_ARCHITECT_TREATISE_OUTPUT") && n.Metadata["context_compacted"] == "true" && !n.Tombstoned {
-				foundCompactedDeep = true
+	svc := svcMgr.GetService(spaceID)
+	reg.RegisterFlow("guided_epic", &recordingFlow{
+		name: "GuidedEpicFlow",
+		onNext: func(_ flows.FlowState) flows.FlowDirective {
+			mainAddr := &thinkgraph.ChatAddress{
+				ProjectID: spaceID,
+				ChatID:    chatID,
+				SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName},
 			}
-		}
-		if !foundCompactedDeep {
-			t.Errorf("expected deep model node to be marked context_compacted=true while remaining non-tombstoned in UI timeline")
-		}
-
-		_ = chatSess.RunTurn(ctx, "After main_digest", ui, ui, &csTestEmitter{})
-		client.mu.Lock()
-		b := client.capturedBundles["After main_digest"]
-		client.mu.Unlock()
-
-		var wm strings.Builder
-		for _, ev := range b.Trajectory.WorkingMemory {
-			wm.WriteString(ev.Content + "\n")
-		}
-		if strings.Contains(wm.String(), "DEEP_ARCHITECT_TREATISE_OUTPUT") {
-			t.Errorf("expected compacted deep treatise omitted from WorkingMemory, got:\n%s", wm.String())
-		}
-		if !strings.Contains(wm.String(), "KEEP_THIS_ASIDE_TURN_VERBATIM") {
-			t.Errorf("expected aside turn spliced verbatim into WorkingMemory, got:\n%s", wm.String())
-		}
-		if !strings.Contains(strings.Join(b.Trajectory.LongTermMemory, "\n"), "DISTILLED_REJOIN_DIGEST_BODY") {
-			t.Errorf("expected distilled deep digest in LongTermMemory, got %+v", b.Trajectory.LongTermMemory)
-		}
+			_ = svc.AppendModelResponse(ctx, mainAddr, uuid.NewV7(), "Completed Ur III document.", nil, uuid.Nil())
+			return flows.FlowDirective{Action: flows.ActionFinish, Summary: "Finished"}
+		},
 	})
+
+	dm := session.NewDigestManager(logger, flowTurnAndDigestClient{}, session.DigestConfig{
+		BackgroundPrompt: "Events:\n{{.TargetWindow}}",
+	})
+	mgr := session.NewManager(logger, reg, svcMgr, flowTurnAndDigestClient{}, nil, dm)
+
+	var observed []thinkgraph.DigestMeta
+	mgr.SetDigestObserver(func(_ *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta) {
+		observed = append(observed, digests...)
+	})
+
+	sess, err := mgr.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("GetSession failed: %v", err)
+	}
+	sess.SetDigestionRunner(func(fn func()) { fn() })
+
+	ui := &testUI{reviewApproved: true}
+	if err := mgr.RunTurn(ctx, spaceID, chatID, "Draft Ur III Part 1", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 1 failed: %v", err)
+	}
+	if err := mgr.RunTurn(ctx, spaceID, chatID, "Draft Ur III Part 2", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 2 failed: %v", err)
+	}
+
+	if len(observed) != 1 || observed[0].Title != "Post-Flow Main Digest" || observed[0].Kind != thinkgraph.DigestKindMain {
+		t.Fatalf("expected post-flow main digestion to create & observe 1 main digest, got %+v", observed)
+	}
+	if sess.DigestionHorizon() == uuid.Nil() {
+		t.Errorf("expected ChatSession.DigestionHorizon() to advance after delegated flow turns")
+	}
 }

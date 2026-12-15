@@ -148,6 +148,67 @@ func TestFileRecipeStore_DeduplicatesBlobsAndReconstructsBitForBit(t *testing.T)
 	}
 }
 
+func TestFileRecipeStore_RoundTripsInTurnToolExchangesAndThoughtSignaturesBitForBit(t *testing.T) {
+	store := cognition.NewFileRecipeStore(t.TempDir())
+	bundle := cognition.ThinkBundle{
+		Rules: cognition.SystemRules{Persona: "Architect"},
+		Trajectory: cognition.Trajectory{
+			Catalyst: cognition.TrajectoryEvent{ID: uuid.NewV7(), Role: "user", Content: "Inspect and plan"},
+			InTurnEvents: []cognition.TrajectoryEvent{
+				{
+					Role:    "model",
+					Content: "ToolCall inspect_workspace({\"paths\":[\"docs\"]})",
+					ToolCall: &cognition.ToolCallRecord{
+						ID:               "call-1",
+						Name:             "inspect_workspace",
+						Args:             map[string]any{"paths": []any{"docs"}},
+						ThoughtSignature: []byte("encrypted-sig-bytes"),
+					},
+				},
+				{
+					Role:    "user",
+					Content: "Found docs/spec.md",
+					ToolResponse: &cognition.ToolResponseRecord{
+						ID:     "call-1",
+						Name:   "inspect_workspace",
+						Output: "Found docs/spec.md",
+					},
+				},
+			},
+		},
+	}
+
+	rec, err := cognition.BuildRecipeFromBundle(store, cognition.RecipeTurnMeta{
+		TargetNodeID: uuid.NewV7(),
+		SubGraphName: "main",
+		Role:         "manager",
+		Model:        "gemini-4-carbon",
+		Iteration:    1,
+	}, bundle)
+	if err != nil {
+		t.Fatalf("BuildRecipeFromBundle failed: %v", err)
+	}
+	if rec.TokenSummary.InTurnTokens <= 0 {
+		t.Errorf("expected positive InTurnTokens in RecipeTokenSummary, got %+v", rec.TokenSummary)
+	}
+	if err := store.SaveRecipe(rec); err != nil {
+		t.Fatalf("SaveRecipe failed: %v", err)
+	}
+
+	loaded, err := store.LoadRecipe(rec.ID.String())
+	if err != nil {
+		t.Fatalf("LoadRecipe failed: %v", err)
+	}
+	reconstructed, err := cognition.ReconstructBundleFromRecipe(store, loaded)
+	if err != nil {
+		t.Fatalf("ReconstructBundleFromRecipe failed: %v", err)
+	}
+	if !reflect.DeepEqual(reconstructed.Trajectory.InTurnEvents, bundle.Trajectory.InTurnEvents) {
+		t.Errorf("InTurnEvents mismatch after recipe reconstruction:\ngot:  %+v\nwant: %+v",
+			reconstructed.Trajectory.InTurnEvents, bundle.Trajectory.InTurnEvents)
+	}
+}
+
 func TestComputeContextDelta_DetectsDriftAcrossAllSections(t *testing.T) {
 	asSent := cognition.ThinkBundle{
 		Rules: cognition.SystemRules{Persona: "Old persona"},

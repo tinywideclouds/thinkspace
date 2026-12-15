@@ -25,10 +25,6 @@ func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
 		if agentCount < 1 {
 			agentCount = 1
 		}
-		status := string(wp.Status)
-		if status == "" {
-			status = string(flows.WorkPackagePending)
-		}
 		pkgs = append(pkgs, &pb.WorkPackage{
 			Id:               wp.ID,
 			Title:            wp.Title,
@@ -38,23 +34,23 @@ func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
 			AgentCount:       int32(agentCount),
 			RequireGate:      wp.RequireGate,
 			RiskReason:       wp.RiskReason,
-			Status:           status,
+			Status:           mapWorkPackageStatusToProto(wp.Status),
 			CandidateId:      wp.CandidateID,
 			LeafNodeId:       leafID,
 			FailureTrace:     wp.FailureTrace,
 			RecoveryGuidance: wp.RecoveryGuidance,
 			Attempt:          int32(wp.Attempt),
 			SubFlowId:        wp.SubFlowID,
-			FanInMode:        string(flows.NormalizeFanInMode(wp.FanInMode)),
+			FanInMode:        mapFanInModeToProto(wp.FanInMode),
 		})
 	}
 
-	var phaseModes map[int32]string
+	var phaseModes map[int32]pb.FanInMode
 	if len(plan.PhaseFanInModes) > 0 {
-		phaseModes = make(map[int32]string, len(plan.PhaseFanInModes))
+		phaseModes = make(map[int32]pb.FanInMode, len(plan.PhaseFanInModes))
 		for k, v := range plan.PhaseFanInModes {
-			if norm := flows.NormalizeFanInMode(v); k >= 0 && norm != flows.FanInUnspecified {
-				phaseModes[int32(k)] = string(norm)
+			if mapped := mapFanInModeToProto(v); k >= 0 && mapped != pb.FanInMode_FAN_IN_MODE_UNSPECIFIED {
+				phaseModes[int32(k)] = mapped
 			}
 		}
 	}
@@ -63,7 +59,7 @@ func MapEpicPlanToProto(plan *flows.EpicGraphPlan) *pb.EpicGraphPlan {
 		Goal:             plan.Goal,
 		Invariants:       plan.Invariants,
 		Packages:         pkgs,
-		DefaultFanInMode: string(flows.NormalizeFanInMode(plan.DefaultFanInMode)),
+		DefaultFanInMode: mapFanInModeToProto(plan.DefaultFanInMode),
 		PhaseFanInModes:  phaseModes,
 	}
 }
@@ -84,10 +80,6 @@ func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
 		if agentCount < 1 {
 			agentCount = 1
 		}
-		status := flows.WorkPackageStatus(p.Status)
-		if status == "" {
-			status = flows.WorkPackagePending
-		}
 		pkgs = append(pkgs, flows.WorkPackage{
 			ID:               p.Id,
 			Title:            p.Title,
@@ -97,14 +89,14 @@ func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
 			AgentCount:       agentCount,
 			RequireGate:      p.RequireGate,
 			RiskReason:       p.RiskReason,
-			Status:           status,
+			Status:           mapWorkPackageStatusFromProto(p.Status),
 			CandidateID:      p.CandidateId,
 			LeafNodeID:       leafID,
 			FailureTrace:     p.FailureTrace,
 			RecoveryGuidance: p.RecoveryGuidance,
 			Attempt:          int(p.Attempt),
 			SubFlowID:        p.SubFlowId,
-			FanInMode:        flows.NormalizeFanInMode(flows.FanInMode(p.FanInMode)),
+			FanInMode:        mapFanInModeFromProto(p.FanInMode),
 		})
 	}
 
@@ -112,7 +104,7 @@ func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
 	if len(pbPlan.PhaseFanInModes) > 0 {
 		phaseModes = make(map[int]flows.FanInMode, len(pbPlan.PhaseFanInModes))
 		for k, v := range pbPlan.PhaseFanInModes {
-			if norm := flows.NormalizeFanInMode(flows.FanInMode(v)); k >= 0 && norm != flows.FanInUnspecified {
+			if norm := mapFanInModeFromProto(v); k >= 0 && norm != flows.FanInUnspecified {
 				phaseModes[int(k)] = norm
 			}
 		}
@@ -122,7 +114,7 @@ func MapEpicPlanFromProto(pbPlan *pb.EpicGraphPlan) *flows.EpicGraphPlan {
 		Goal:             pbPlan.Goal,
 		Invariants:       pbPlan.Invariants,
 		Packages:         pkgs,
-		DefaultFanInMode: flows.NormalizeFanInMode(flows.FanInMode(pbPlan.DefaultFanInMode)),
+		DefaultFanInMode: mapFanInModeFromProto(pbPlan.DefaultFanInMode),
 		PhaseFanInModes:  phaseModes,
 	}
 }
@@ -166,43 +158,16 @@ func MarshalRequestModelFallback(req gate.ModelFallbackRequest) ([]byte, error) 
 	return protoMarshaler.Marshal(event)
 }
 
-func normalizeInboundFallbackAction(raw string) gate.ModelFallbackAction {
-	switch gate.ModelFallbackAction(strings.ToLower(strings.TrimSpace(raw))) {
-	case gate.ModelFallbackRetryPrimary:
-		return gate.ModelFallbackRetryPrimary
-	case gate.ModelFallbackUseFallback:
-		return gate.ModelFallbackUseFallback
-	default:
-		return gate.ModelFallbackCancel
-	}
-}
-
-func normalizeInboundFallbackScope(raw string) gate.ModelFallbackScope {
-	switch gate.ModelFallbackScope(strings.ToLower(strings.TrimSpace(raw))) {
-	case gate.FallbackScopeAsk:
-		return gate.FallbackScopeAsk
-	case gate.FallbackScopeNextHour:
-		return gate.FallbackScopeNextHour
-	case gate.FallbackScopeToday:
-		return gate.FallbackScopeToday
-	case gate.FallbackScopeAlways:
-		return gate.FallbackScopeAlways
-	default:
-		return gate.FallbackScopeUnspecified
-	}
-}
-
 func unmarshalModelFallbackDecision(p *pb.ModelFallbackDecision) *InboundEvent {
 	return &InboundEvent{
 		Type: "model_fallback_decision",
 		ModelFallbackDecision: &ModelFallbackDecision{
-			Action: normalizeInboundFallbackAction(p.Action),
-			Scope:  normalizeInboundFallbackScope(p.Scope),
+			Action: mapModelFallbackActionFromProto(p.Action),
+			Scope:  mapModelFallbackScopeFromProto(p.Scope),
 		},
 	}
 }
 
-// MarshalRequestStrategy serializes RequestStrategy with optional (canChallenge, canMerge) capability flags.
 func MarshalRequestStrategy(flags ...bool) ([]byte, error) {
 	allowChallenge := len(flags) > 0 && flags[0]
 	allowMerge := len(flags) > 1 && flags[1]
@@ -255,7 +220,7 @@ func MarshalRequestScaffold(req tools.ScaffoldApprovalRequest) ([]byte, error) {
 			RequestScaffold: &pb.RequestScaffold{
 				TargetThinkState:    req.TargetThinkState,
 				Reasoning:           req.Reasoning,
-				Runtime:             req.Runtime,
+				Runtime:             mapRuntimeKindToProto(req.Runtime),
 				Image:               req.Image,
 				ScaffoldDirectories: append([]string(nil), req.ScaffoldDirectories...),
 			},
@@ -305,7 +270,7 @@ func MarshalPreviewContext(ctxData gate.TurnContext) ([]byte, error) {
 	for _, fc := range ctxData.FileContexts {
 		fileContexts = append(fileContexts, &pb.FileContextMetaData{
 			Path:       fc.Path,
-			Level:      fc.Level,
+			Level:      mapFileContextLevelToProto(fc.Level),
 			TokenCount: int32(fc.TokenCount),
 		})
 	}
@@ -357,7 +322,7 @@ func unmarshalSelectStrategy(p *pb.SelectStrategy) *InboundEvent {
 		SelectStrategy: &SelectStrategy{
 			StrategyID:         strategy,
 			AutoAccept:         p.AutoAccept,
-			ChallengeRetention: p.ChallengeRetention,
+			ChallengeRetention: mapChallengeRetentionFromProto(p.ChallengeRetention),
 		},
 	}
 }

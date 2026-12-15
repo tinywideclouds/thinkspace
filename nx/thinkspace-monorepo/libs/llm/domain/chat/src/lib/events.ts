@@ -10,6 +10,7 @@ import {
   PlanReviewRequest,
   PreviewContext,
   ProjectionCoordinate,
+  RuntimeKind,
   TelemetryEvent,
 } from './models';
 
@@ -38,6 +39,12 @@ export type AppEvent =
       digests: DigestMeta[];
     }
   | {
+      type: 'digests_upserted';
+      spaceId: string;
+      chatId: string;
+      digests: DigestMeta[];
+    }
+  | {
       type: 'chat_runtime_state';
       spaceId: string;
       chatId: string;
@@ -61,7 +68,7 @@ export type AppEvent =
       type: 'request_scaffold';
       targetThinkState: string;
       reasoning: string;
-      runtime?: string;
+      runtime?: RuntimeKind;
       image?: string;
       scaffoldDirectories?: string[];
     }

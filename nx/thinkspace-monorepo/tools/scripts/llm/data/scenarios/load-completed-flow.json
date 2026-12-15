@@ -29,8 +29,8 @@
                 "baseRef": "main",
                 "targetRef": "proposal-cand-proj-1",
                 "files": [
-                  { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
-                  { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+                  { "path": "src/projection.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 6, "deletions": 0 },
+                  { "path": "src/main.go", "status": "FILE_CHANGE_STATUS_MODIFIED", "additions": 2, "deletions": 1 }
                 ]
               },
               {
@@ -42,7 +42,7 @@
                 "baseRef": "main",
                 "targetRef": "candidate/cand-proj-2",
                 "files": [
-                  { "path": "src/reflect_proj.go", "status": "added", "additions": 5, "deletions": 0 }
+                  { "path": "src/reflect_proj.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 5, "deletions": 0 }
                 ]
               }
             ]

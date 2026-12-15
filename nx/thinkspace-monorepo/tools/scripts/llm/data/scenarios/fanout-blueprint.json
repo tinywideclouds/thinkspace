@@ -96,9 +96,9 @@
           "[agent-2] Explore generic reflection adapter in src/reflect_proj.go."
         ],
         "fileContexts": [
-          { "path": "src/main.go", "level": "injected", "tokenCount": 145 },
-          { "path": "src/user.go", "level": "injected", "tokenCount": 95 },
-          { "path": "src/go.mod", "level": "structural", "tokenCount": 18 }
+          { "path": "src/main.go", "level": "FILE_CONTEXT_LEVEL_INJECTED", "tokenCount": 145 },
+          { "path": "src/user.go", "level": "FILE_CONTEXT_LEVEL_INJECTED", "tokenCount": 95 },
+          { "path": "src/go.mod", "level": "FILE_CONTEXT_LEVEL_STRUCTURAL", "tokenCount": 18 }
         ],
         "focus": {
           "primaryFocus": ["backend", "golang"],
@@ -126,14 +126,14 @@
             "candidateId": "cand-proj-1",
             "accepted": false,
             "passed": true,
-            "verificationStatus": "verified",
-            "resolutionStatus": "pending",
+            "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFIED",
+            "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
             "baseRef": "main",
             "targetRef": "candidate/cand-proj-1",
             "reason": "[VERIFY] go test ./...: OK",
             "files": [
-              { "path": "src/projection.go", "status": "added", "additions": 6, "deletions": 0 },
-              { "path": "src/main.go", "status": "modified", "additions": 2, "deletions": 1 }
+              { "path": "src/projection.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 6, "deletions": 0 },
+              { "path": "src/main.go", "status": "FILE_CHANGE_STATUS_MODIFIED", "additions": 2, "deletions": 1 }
             ]
           }
         }
@@ -158,13 +158,13 @@
             "candidateId": "cand-proj-2",
             "accepted": false,
             "passed": false,
-            "verificationStatus": "verify_failed",
-            "resolutionStatus": "pending",
+            "verificationStatus": "CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED",
+            "resolutionStatus": "CANDIDATE_RESOLUTION_STATUS_PENDING",
             "baseRef": "main",
             "targetRef": "candidate/cand-proj-2",
             "reason": "[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect",
             "files": [
-              { "path": "src/reflect_proj.go", "status": "added", "additions": 5, "deletions": 0 }
+              { "path": "src/reflect_proj.go", "status": "FILE_CHANGE_STATUS_ADDED", "additions": 5, "deletions": 0 }
             ]
           }
         }

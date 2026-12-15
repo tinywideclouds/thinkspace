@@ -1,20 +1,46 @@
 import {
+  BranchForkKind as ProtoBranchForkKind,
+  BranchJoinMode as ProtoBranchJoinMode,
+  CandidateResolutionStatus as ProtoCandidateResolutionStatus,
+  CandidateVerificationStatus as ProtoCandidateVerificationStatus,
+  ConfigScope as ProtoConfigScope,
   ContextStage as ProtoContextStage,
   DelegationStrategy as ProtoDelegationStrategy,
+  DigestKind as ProtoDigestKind,
   DigestMeta as ProtoDigestMeta,
   EscalationFlow as ProtoEscalationFlow,
+  FanInMode as ProtoFanInMode,
+  FileContextDeltaStatus as ProtoFileContextDeltaStatus,
+  FileContextLevel as ProtoFileContextLevel,
+  ModelFallbackAction as ProtoModelFallbackAction,
+  ModelFallbackScope as ProtoModelFallbackScope,
   PhaseGateAction as ProtoPhaseGateAction,
   ProjectionCoordinate as ProtoProjectionCoordinate,
+  RecipeInspectionMode as ProtoRecipeInspectionMode,
+  RuntimeKind as ProtoRuntimeKind,
+  WorkPackageStatus as ProtoWorkPackageStatus,
 } from '@org/llm-core-protos';
 import {
   BranchForkKind,
   BranchJoinMode,
+  CandidateResolutionStatus,
+  CandidateVerificationStatus,
+  ConfigScope,
   ContextStage,
   DelegationStrategy,
+  DigestKind,
   DigestMeta,
   EscalationFlow,
+  FanInMode,
+  FileContextDeltaStatus,
+  FileContextLevel,
+  ModelFallbackAction,
+  ModelFallbackScope,
   PhaseGateAction,
   ProjectionCoordinate,
+  RecipeInspectionMode,
+  RuntimeKind,
+  WorkPackageStatus,
 } from '@org/llm-domain-chat';
 
 export function mapProjectionCoordinateFromProto(
@@ -36,36 +62,266 @@ export function mapProjectionCoordinateFromProto(
   };
 }
 
-export function normalizeBranchForkKind(
-  raw: string | undefined,
+export function mapDigestKindFromProto(kind: ProtoDigestKind): DigestKind {
+  return kind === ProtoDigestKind.ASIDE ? 'aside' : 'main';
+}
+
+export function mapBranchForkKindFromProto(
+  kind: ProtoBranchForkKind,
   forkedBranch?: string
 ): BranchForkKind {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'aside':
+  switch (kind) {
+    case ProtoBranchForkKind.ASIDE:
       return 'aside';
-    case 'origin':
+    case ProtoBranchForkKind.ORIGIN:
       return 'origin';
-    case 'main':
+    case ProtoBranchForkKind.MAIN:
       return 'main';
+    case ProtoBranchForkKind.UNSPECIFIED:
     default:
       return (forkedBranch || '').trim().startsWith('aside-') ? 'aside' : 'main';
   }
 }
 
-export function normalizeBranchJoinMode(raw: string | undefined): BranchJoinMode {
-  switch ((raw || '').trim().toLowerCase()) {
-    case 'aside_digest':
+export function mapBranchJoinModeFromProto(
+  mode: ProtoBranchJoinMode
+): BranchJoinMode {
+  switch (mode) {
+    case ProtoBranchJoinMode.ASIDE_DIGEST:
       return 'aside_digest';
-    case 'main_digest':
+    case ProtoBranchJoinMode.MAIN_DIGEST:
       return 'main_digest';
+    case ProtoBranchJoinMode.SPLICE:
+    case ProtoBranchJoinMode.UNSPECIFIED:
     default:
       return 'splice';
+  }
+}
+
+export function mapBranchJoinModeToProto(
+  mode: BranchJoinMode
+): ProtoBranchJoinMode {
+  switch (mode) {
+    case 'aside_digest':
+      return ProtoBranchJoinMode.ASIDE_DIGEST;
+    case 'main_digest':
+      return ProtoBranchJoinMode.MAIN_DIGEST;
+    case 'splice':
+    default:
+      return ProtoBranchJoinMode.SPLICE;
+  }
+}
+
+export function mapCandidateVerificationStatusFromProto(
+  status: ProtoCandidateVerificationStatus
+): CandidateVerificationStatus {
+  switch (status) {
+    case ProtoCandidateVerificationStatus.VERIFIED:
+      return 'verified';
+    case ProtoCandidateVerificationStatus.VERIFY_FAILED:
+      return 'verify_failed';
+    case ProtoCandidateVerificationStatus.NO_CHANGES:
+      return 'no_changes';
+    case ProtoCandidateVerificationStatus.UNSPECIFIED:
+    default:
+      return '';
+  }
+}
+
+export function mapCandidateResolutionStatusFromProto(
+  status: ProtoCandidateResolutionStatus
+): CandidateResolutionStatus {
+  switch (status) {
+    case ProtoCandidateResolutionStatus.PENDING:
+      return 'pending';
+    case ProtoCandidateResolutionStatus.ACCEPTED:
+      return 'accepted';
+    case ProtoCandidateResolutionStatus.REJECTED:
+      return 'rejected';
+    case ProtoCandidateResolutionStatus.SUPERSEDED:
+      return 'superseded';
+    case ProtoCandidateResolutionStatus.UNSPECIFIED:
+    default:
+      return '';
+  }
+}
+
+export function mapWorkPackageStatusFromProto(
+  status: ProtoWorkPackageStatus
+): WorkPackageStatus {
+  switch (status) {
+    case ProtoWorkPackageStatus.RUNNING:
+      return 'running';
+    case ProtoWorkPackageStatus.COMPLETED:
+      return 'completed';
+    case ProtoWorkPackageStatus.FAILED:
+      return 'failed';
+    case ProtoWorkPackageStatus.BLOCKED:
+      return 'blocked';
+    case ProtoWorkPackageStatus.SKIPPED:
+      return 'skipped';
+    case ProtoWorkPackageStatus.PENDING:
+    case ProtoWorkPackageStatus.UNSPECIFIED:
+    default:
+      return 'pending';
+  }
+}
+
+export function mapWorkPackageStatusToProto(
+  status: WorkPackageStatus
+): ProtoWorkPackageStatus {
+  switch (status) {
+    case 'running':
+      return ProtoWorkPackageStatus.RUNNING;
+    case 'completed':
+      return ProtoWorkPackageStatus.COMPLETED;
+    case 'failed':
+      return ProtoWorkPackageStatus.FAILED;
+    case 'blocked':
+      return ProtoWorkPackageStatus.BLOCKED;
+    case 'skipped':
+      return ProtoWorkPackageStatus.SKIPPED;
+    case 'pending':
+    default:
+      return ProtoWorkPackageStatus.PENDING;
+  }
+}
+
+export function mapFanInModeFromProto(
+  mode: ProtoFanInMode
+): FanInMode | undefined {
+  switch (mode) {
+    case ProtoFanInMode.TIMELINE_REVIEW:
+      return 'timeline_review';
+    case ProtoFanInMode.BRIEF_RECEIPT:
+      return 'brief_receipt';
+    case ProtoFanInMode.GRAPH_ONLY:
+      return 'graph_only';
+    case ProtoFanInMode.UNSPECIFIED:
+    default:
+      return undefined;
+  }
+}
+
+export function mapFanInModeToProto(
+  mode: FanInMode | undefined
+): ProtoFanInMode {
+  switch (mode) {
+    case 'timeline_review':
+      return ProtoFanInMode.TIMELINE_REVIEW;
+    case 'brief_receipt':
+      return ProtoFanInMode.BRIEF_RECEIPT;
+    case 'graph_only':
+      return ProtoFanInMode.GRAPH_ONLY;
+    default:
+      return ProtoFanInMode.UNSPECIFIED;
+  }
+}
+
+export function mapFileContextLevelFromProto(
+  level: ProtoFileContextLevel
+): FileContextLevel {
+  switch (level) {
+    case ProtoFileContextLevel.STRUCTURAL:
+      return 'structural';
+    case ProtoFileContextLevel.SUMMARY:
+      return 'summary';
+    case ProtoFileContextLevel.SKELETON:
+      return 'skeleton';
+    case ProtoFileContextLevel.INJECTED:
+    case ProtoFileContextLevel.UNSPECIFIED:
+    default:
+      return 'injected';
+  }
+}
+
+export function mapRuntimeKindFromProto(
+  runtime: ProtoRuntimeKind
+): RuntimeKind | undefined {
+  switch (runtime) {
+    case ProtoRuntimeKind.LOCAL:
+      return 'local';
+    case ProtoRuntimeKind.CONTAINER:
+      return 'container';
+    case ProtoRuntimeKind.UNSPECIFIED:
+    default:
+      return undefined;
+  }
+}
+
+export function mapConfigScopeFromProto(
+  scope: ProtoConfigScope | undefined
+): ConfigScope | undefined {
+  switch (scope) {
+    case ProtoConfigScope.DEFAULT:
+      return 'default';
+    case ProtoConfigScope.SPACE:
+      return 'space';
+    case ProtoConfigScope.CHAT:
+      return 'chat';
+    case ProtoConfigScope.UNSPECIFIED:
+    case undefined:
+    default:
+      return undefined;
+  }
+}
+
+export function mapFileContextDeltaStatusFromProto(
+  status: ProtoFileContextDeltaStatus
+): FileContextDeltaStatus {
+  switch (status) {
+    case ProtoFileContextDeltaStatus.ADDED:
+      return 'added';
+    case ProtoFileContextDeltaStatus.REMOVED:
+      return 'removed';
+    case ProtoFileContextDeltaStatus.MODIFIED:
+    case ProtoFileContextDeltaStatus.UNSPECIFIED:
+    default:
+      return 'modified';
+  }
+}
+
+export function mapRecipeInspectionModeFromProto(
+  mode: ProtoRecipeInspectionMode
+): RecipeInspectionMode {
+  return mode === ProtoRecipeInspectionMode.SENT ? 'sent' : 'compare';
+}
+
+export function mapModelFallbackActionToProto(
+  action: ModelFallbackAction
+): ProtoModelFallbackAction {
+  switch (action) {
+    case 'retry_primary':
+      return ProtoModelFallbackAction.RETRY_PRIMARY;
+    case 'use_fallback':
+      return ProtoModelFallbackAction.USE_FALLBACK;
+    case 'cancel':
+    default:
+      return ProtoModelFallbackAction.CANCEL;
+  }
+}
+
+export function mapModelFallbackScopeToProto(
+  scope: ModelFallbackScope | ''
+): ProtoModelFallbackScope {
+  switch (scope) {
+    case 'ask':
+      return ProtoModelFallbackScope.ASK;
+    case 'next_hour':
+      return ProtoModelFallbackScope.NEXT_HOUR;
+    case 'today':
+      return ProtoModelFallbackScope.TODAY;
+    case 'always':
+      return ProtoModelFallbackScope.ALWAYS;
+    default:
+      return ProtoModelFallbackScope.UNSPECIFIED;
   }
 }
 
 export function mapDigestMetaFromProto(digest: ProtoDigestMeta): DigestMeta {
   const mapped: DigestMeta = {
     id: digest.id || '',
+    kind: mapDigestKindFromProto(digest.kind),
     summary: digest.summary || '',
     isSticky: Boolean(digest.isSticky),
     tags: digest.tags ? [...digest.tags] : [],

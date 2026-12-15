@@ -16,7 +16,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// SpaceShortcutsCatalog holds the domain data serialized by MarshalRESTSpaceShortcuts.
 type SpaceShortcutsCatalog struct {
 	ThinkState                string
 	HasChatRole               bool
@@ -27,13 +26,11 @@ type SpaceShortcutsCatalog struct {
 	Commands                  []flows.SlashCommand
 }
 
-// PatchDigestInput represents optional updates sent via PATCH /digests/{id}.
 type PatchDigestInput struct {
 	IsSticky *bool
 	Title    *string
 }
 
-// PinEventInput represents optional updates sent via PATCH /events/{id}/pin.
 type PinEventInput struct {
 	PinUI      *bool
 	PinContext *bool
@@ -202,15 +199,15 @@ func MarshalRESTSpaceSettings(s thinkspace.SpaceSettings) ([]byte, error) {
 		},
 		LlmFallback: &pb.LLMFallbackSettings{
 			Disabled: s.LLMFallback.Disabled,
-			Policy:   s.LLMFallback.Policy,
+			Policy:   mapLlmFallbackPolicyToProto(s.LLMFallback.Policy),
 			Until:    s.LLMFallback.Until,
 		},
 		AllowGuidedEpic:           s.AllowGuidedEpic,
 		AllowAgenticEpic:          s.AllowAgenticEpic,
 		GuidedAutoContinueSeconds: int32(s.GuidedAutoContinueSeconds),
-		ChallengeTrigger:          s.ChallengeTrigger,
-		ChallengeRetention:        s.ChallengeRetention,
-		ImagePolicy:               string(s.ImagePolicy),
+		ChallengeTrigger:          mapChallengeTriggerToProto(s.ChallengeTrigger),
+		ChallengeRetention:        mapChallengeRetentionToProto(s.ChallengeRetention),
+		ImagePolicy:               mapImagePolicyToProto(s.ImagePolicy),
 	}
 	return protoMarshaler.Marshal(msg)
 }
@@ -244,16 +241,16 @@ func UnmarshalRESTSpaceSettings(data []byte) (thinkspace.SpaceSettings, error) {
 	if msg.LlmFallback != nil {
 		out.LLMFallback = thinkspace.LLMFallbackSettings{
 			Disabled: msg.LlmFallback.Disabled,
-			Policy:   msg.LlmFallback.Policy,
+			Policy:   mapLlmFallbackPolicyFromProto(msg.LlmFallback.Policy),
 			Until:    msg.LlmFallback.Until,
 		}
 	}
 	out.AllowGuidedEpic = msg.AllowGuidedEpic
 	out.AllowAgenticEpic = msg.AllowAgenticEpic
 	out.GuidedAutoContinueSeconds = int(msg.GuidedAutoContinueSeconds)
-	out.ChallengeTrigger = msg.ChallengeTrigger
-	out.ChallengeRetention = msg.ChallengeRetention
-	out.ImagePolicy = thinkspace.ImagePolicy(msg.ImagePolicy)
+	out.ChallengeTrigger = mapChallengeTriggerFromProto(msg.ChallengeTrigger)
+	out.ChallengeRetention = mapChallengeRetentionFromProto(msg.ChallengeRetention)
+	out.ImagePolicy = mapImagePolicyFromProto(msg.ImagePolicy)
 	return out, nil
 }
 
@@ -280,7 +277,7 @@ func MarshalRESTSpaceShortcuts(cat SpaceShortcutsCatalog) ([]byte, error) {
 			Label:       cmd.Label,
 			Description: cmd.Description,
 			Placeholder: cmd.Placeholder,
-			Kind:        string(cmd.Kind),
+			Kind:        mapComposerCommandKindToProto(cmd.Kind),
 			Role:        cmd.RoleOverride,
 			Flow:        cmd.FlowOverride,
 			Prompt:      cmd.Prompt,
@@ -292,8 +289,8 @@ func MarshalRESTSpaceShortcuts(cat SpaceShortcutsCatalog) ([]byte, error) {
 		ThinkState:                cat.ThinkState,
 		HasChatRole:               cat.HasChatRole,
 		SupportsChallenge:         cat.SupportsChallenge,
-		DefaultChallengeTrigger:   cat.DefaultChallengeTrigger,
-		DefaultChallengeRetention: cat.DefaultChallengeRetention,
+		DefaultChallengeTrigger:   mapChallengeTriggerToProto(cat.DefaultChallengeTrigger),
+		DefaultChallengeRetention: mapChallengeRetentionToProto(cat.DefaultChallengeRetention),
 		Shortcuts:                 pbShortcuts,
 		Commands:                  pbCommands,
 	})
@@ -331,7 +328,7 @@ func UnmarshalRESTSpaceShortcuts(data []byte) (SpaceShortcutsCatalog, error) {
 			Label:        cmd.Label,
 			Description:  cmd.Description,
 			Placeholder:  cmd.Placeholder,
-			Kind:         flows.SlashCommandKind(cmd.Kind),
+			Kind:         mapComposerCommandKindFromProto(cmd.Kind),
 			RoleOverride: cmd.Role,
 			FlowOverride: cmd.Flow,
 			Prompt:       cmd.Prompt,
@@ -342,8 +339,8 @@ func UnmarshalRESTSpaceShortcuts(data []byte) (SpaceShortcutsCatalog, error) {
 		ThinkState:                msg.ThinkState,
 		HasChatRole:               msg.HasChatRole,
 		SupportsChallenge:         msg.SupportsChallenge,
-		DefaultChallengeTrigger:   msg.DefaultChallengeTrigger,
-		DefaultChallengeRetention: msg.DefaultChallengeRetention,
+		DefaultChallengeTrigger:   mapChallengeTriggerFromProto(msg.DefaultChallengeTrigger),
+		DefaultChallengeRetention: mapChallengeRetentionFromProto(msg.DefaultChallengeRetention),
 		Shortcuts:                 shortcuts,
 		Commands:                  commands,
 	}, nil
@@ -368,6 +365,7 @@ func mapDigestMetaToProto(d thinkgraph.DigestMeta) *pb.DigestMeta {
 	}
 	return &pb.DigestMeta{
 		Id:               d.ID.String(),
+		Kind:             mapDigestKindToProto(d.EffectiveKind()),
 		Title:            d.Title,
 		Summary:          d.Summary,
 		IsSticky:         d.IsSticky,
@@ -479,7 +477,7 @@ func MarshalRESTWorkbenchStatus(st workbench.Status) ([]byte, error) {
 	for _, p := range st.Proposals {
 		pbProposals = append(pbProposals, &pb.ProposalRecord{
 			CandidateId: p.CandidateID,
-			Status:      p.Status,
+			Status:      mapProposalStatusToProto(p.Status),
 			CommitSha:   p.CommitSHA,
 			Message:     p.Message,
 		})
@@ -575,7 +573,7 @@ func mapContextRecipeToProto(r cognition.ContextRecipe) *pb.ContextRecipe {
 		Role:             r.Role,
 		Model:            r.Model,
 		ThinkState:       r.ThinkState,
-		ConfigScope:      r.ConfigScope,
+		ConfigScope:      mapConfigScopeToProto(r.ConfigScope),
 		ConfigBlobSha:    r.ConfigBlobSHA,
 		Iteration:        int32(r.Iteration),
 		CreatedAt:        r.CreatedAt.UTC().Format(time.RFC3339),
@@ -664,7 +662,7 @@ func mapContextDeltaToProto(d cognition.ContextDelta) *pb.ContextDelta {
 	for _, fd := range d.FileDeltas {
 		fileDeltas = append(fileDeltas, &pb.FileContextDelta{
 			Path:      fd.Path,
-			Status:    fd.Status,
+			Status:    mapFileContextDeltaStatusToProto(fd.Status),
 			OldTokens: int32(fd.OldTokens),
 			NewTokens: int32(fd.NewTokens),
 		})
@@ -672,8 +670,8 @@ func mapContextDeltaToProto(d cognition.ContextDelta) *pb.ContextDelta {
 	return &pb.ContextDelta{
 		Identical:             d.Identical,
 		ConfigChanged:         d.ConfigChanged,
-		OldConfigScope:        d.OldConfigScope,
-		NewConfigScope:        d.NewConfigScope,
+		OldConfigScope:        mapConfigScopeToProto(d.OldConfigScope),
+		NewConfigScope:        mapConfigScopeToProto(d.NewConfigScope),
 		PersonaChanged:        d.PersonaChanged,
 		FormattingChanged:     d.FormattingChanged,
 		ChangedMapbookLayers:  append([]string(nil), d.ChangedMapbookLayers...),
@@ -690,7 +688,7 @@ func mapContextDeltaToProto(d cognition.ContextDelta) *pb.ContextDelta {
 
 func MarshalRESTRecipeSent(recipe cognition.ContextRecipe, sent cognition.ThinkBundle) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.RecipeInspectionResponse{
-		Mode:   "sent",
+		Mode:   pb.RecipeInspectionMode_RECIPE_INSPECTION_MODE_SENT,
 		Recipe: mapContextRecipeToProto(recipe),
 		AsSent: mapCompiledBundleToProto(sent),
 	})
@@ -705,11 +703,11 @@ func MarshalRESTRecipeComparison(
 	currentSHA string,
 ) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.RecipeInspectionResponse{
-		Mode:               "compare",
+		Mode:               pb.RecipeInspectionMode_RECIPE_INSPECTION_MODE_COMPARE,
 		Recipe:             mapContextRecipeToProto(recipe),
 		AsSent:             mapCompiledBundleToProto(sent),
 		AsNow:              mapCompiledBundleToProto(now),
-		CurrentConfigScope: currentScope,
+		CurrentConfigScope: mapConfigScopeToProto(currentScope),
 		CurrentConfigSha:   currentSHA,
 		Delta:              mapContextDeltaToProto(delta),
 	})

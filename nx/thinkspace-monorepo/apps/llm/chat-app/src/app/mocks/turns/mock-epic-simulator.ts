@@ -2,14 +2,17 @@ import {
   DelegationStrategy,
   EpicGraphPlan,
   EpicGraphPlanSchema,
+  FanInMode as ProtoFanInMode,
+  FlowStatus,
   GraphEventSchema,
+  MessageType,
   PhaseGateAction,
   PhaseGateDecision,
   PlanReviewDecision,
+  WorkPackageStatus,
   WSEvent,
   WSEventSchema,
 } from '@org/llm-core-protos';
-import { FanInMode } from '@org/llm-domain-chat';
 import { create, fromJson, JsonValue, toJson } from '@bufbuild/protobuf';
 import { normalizeRelativePath } from '@org/core-file-utils';
 import { scheduleKahnWaves } from '@org/core-ui-graph';
@@ -113,7 +116,6 @@ export class MockEpicSimulator {
       else action = 'manual_review';
     }
 
-    // Clear active strategy prompt
     this.host.emit(
       create(WSEventSchema, {
         payload: {
@@ -139,7 +141,7 @@ export class MockEpicSimulator {
       parentId: ctx.parentId,
       flowId: ctx.epicFlowId,
       task: ctx.plan.goal,
-      status: 2,
+      status: FlowStatus.COMPLETED,
       summary,
       epicPlan: ctx.plan,
     });
@@ -148,7 +150,7 @@ export class MockEpicSimulator {
       ctx.spaceId,
       ctx.chatId,
       `epic-final-${crypto.randomUUID().slice(0, 8)}`,
-      2,
+      MessageType.MODEL,
       `✅ **Guided Epic Complete:** ${summary}`,
       ['epic', 'architecture'],
       { parent_id: ctx.flowEventId }
@@ -168,7 +170,14 @@ export class MockEpicSimulator {
     const architectNodeId = `mgr-${crypto.randomUUID().slice(0, 8)}`;
     const stagingBranch = `candidate/${epicFlowId}`;
 
-    this.emitMainMessage(spaceId, chatId, userPromptId, 1, promptText, ['epic', 'architecture']);
+    this.emitMainMessage(
+      spaceId,
+      chatId,
+      userPromptId,
+      MessageType.PROMPT,
+      promptText,
+      ['epic', 'architecture']
+    );
 
     await this.delay(250);
     const seedPlan = this.loadSeedEpicPlan(epicKey, seedEpics);
@@ -177,7 +186,7 @@ export class MockEpicSimulator {
       spaceId,
       chatId,
       architectNodeId,
-      2,
+      MessageType.MODEL,
       `Escalated to Architect — compiling a multi-phase Guided Epic blueprint on branch \`${stagingBranch}\` for: **${seedPlan.goal}**`,
       ['epic', 'architecture'],
       { parent_id: userPromptId }
@@ -191,7 +200,7 @@ export class MockEpicSimulator {
       parentId: architectNodeId,
       flowId: epicFlowId,
       task: seedPlan.goal,
-      status: 1,
+      status: FlowStatus.RUNNING,
       summary: 'Planner compiling dependency DAG and verifying file-disjoint waves...',
     });
 
@@ -206,7 +215,7 @@ export class MockEpicSimulator {
     await this.delay(1100);
 
     let livePlan = create(EpicGraphPlanSchema, seedPlan);
-    const fanInOverrides = new Map<number, FanInMode>();
+    const fanInOverrides = new Map<number, ProtoFanInMode>();
 
     const planNodeId = `${epicFlowId}-planner`;
     this.host.upsertSubgraphEvent(epicFlowId, {
@@ -226,7 +235,7 @@ export class MockEpicSimulator {
       parentId: architectNodeId,
       flowId: epicFlowId,
       task: livePlan.goal,
-      status: 1,
+      status: FlowStatus.RUNNING,
       summary: `Epic ready for approval (${livePlan.packages.length} work packages compiled). Click Edit Graph to inspect & tune.`,
       epicPlan: livePlan,
     });
@@ -254,7 +263,7 @@ export class MockEpicSimulator {
         parentId: architectNodeId,
         flowId: epicFlowId,
         task: livePlan.goal,
-        status: 3,
+        status: FlowStatus.FAILED,
         summary: `Guided Epic cancelled: ${reason}`,
         epicPlan: livePlan,
       });
@@ -263,12 +272,11 @@ export class MockEpicSimulator {
 
     if (reviewDecision.tunedPlan && reviewDecision.tunedPlan.packages.length > 0) {
       livePlan = create(EpicGraphPlanSchema, reviewDecision.tunedPlan);
-      const rawTuned = reviewDecision.tunedPlan as unknown as {
-        phaseFanInModes?: Record<number, FanInMode>;
-      };
-      if (rawTuned.phaseFanInModes) {
-        for (const [k, v] of Object.entries(rawTuned.phaseFanInModes)) {
-          fanInOverrides.set(Number(k), v);
+      if (reviewDecision.tunedPlan.phaseFanInModes) {
+        for (const [k, v] of Object.entries(reviewDecision.tunedPlan.phaseFanInModes)) {
+          if (v !== ProtoFanInMode.UNSPECIFIED) {
+            fanInOverrides.set(Number(k), v);
+          }
         }
       }
     }
@@ -291,11 +299,15 @@ export class MockEpicSimulator {
       const wave = schedule.waves[wIdx];
       const waveNumber = wIdx + 1;
       const wavePkgIds = wave.nodes.map((n) => n.id);
-      const fanInMode: FanInMode = fanInOverrides.get(wIdx) ?? 'timeline_review';
+      const fanInMode: ProtoFanInMode =
+        fanInOverrides.get(wIdx) ??
+        (livePlan.defaultFanInMode !== ProtoFanInMode.UNSPECIFIED
+          ? livePlan.defaultFanInMode
+          : ProtoFanInMode.TIMELINE_REVIEW);
 
       for (const pkg of livePlan.packages) {
         if (wavePkgIds.includes(pkg.id)) {
-          pkg.status = 'running';
+          pkg.status = WorkPackageStatus.RUNNING;
           pkg.attempt = (pkg.attempt || 0) + 1;
           this.emitAgentTelemetry({
             flowId: epicFlowId,
@@ -319,7 +331,7 @@ export class MockEpicSimulator {
         parentId: architectNodeId,
         flowId: epicFlowId,
         task: livePlan.goal,
-        status: 1,
+        status: FlowStatus.RUNNING,
         summary: `Executing Phase ${waveNumber}/${schedule.waves.length} on \`${stagingBranch}\`: ${wavePkgIds.join(', ')}...`,
         epicPlan: livePlan,
       });
@@ -381,8 +393,8 @@ export class MockEpicSimulator {
             candidateId: candId,
             accepted: false,
             passed: true,
-            verificationStatus: 'verified',
-            resolutionStatus: 'pending',
+            verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+            resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_PENDING',
             baseRef: stagingBranch,
             targetRef: `candidate/${candId}`,
             reason: '[VERIFY] go build ./... && go test ./...: OK',
@@ -390,7 +402,7 @@ export class MockEpicSimulator {
               touchedFiles.push(filePath);
               return {
                 path: filePath,
-                status: 'modified',
+                status: 'FILE_CHANGE_STATUS_MODIFIED',
                 additions: 18,
                 deletions: 4,
               };
@@ -409,7 +421,7 @@ export class MockEpicSimulator {
 
         for (const pkg of livePlan.packages) {
           if (survivingIds.includes(pkg.id)) {
-            pkg.status = 'completed';
+            pkg.status = WorkPackageStatus.COMPLETED;
             this.emitAgentTelemetry({
               flowId: epicFlowId,
               agentId: pkg.id,
@@ -422,7 +434,7 @@ export class MockEpicSimulator {
               passed: true,
             });
           } else if (pkg.id === reworkTargetId) {
-            pkg.status = 'pending';
+            pkg.status = WorkPackageStatus.PENDING;
             pkg.recoveryGuidance =
               'wave_reviewer: Filter part.Thought chunks before appending text in GenerateContentStream.';
             this.emitAgentTelemetry({
@@ -462,7 +474,7 @@ export class MockEpicSimulator {
           parentId: architectNodeId,
           flowId: epicFlowId,
           task: livePlan.goal,
-          status: 1,
+          status: FlowStatus.RUNNING,
           summary: `Wave ${waveNumber} Reviewer: Staged ${survivingIds.length} package(s); reworking ${reworkTargetId}...`,
           epicPlan: livePlan,
         });
@@ -470,7 +482,7 @@ export class MockEpicSimulator {
 
         const reworkPkg = livePlan.packages.find((p) => p.id === reworkTargetId);
         if (reworkPkg) {
-          reworkPkg.status = 'running';
+          reworkPkg.status = WorkPackageStatus.RUNNING;
           reworkPkg.attempt = (reworkPkg.attempt || 1) + 1;
           this.emitAgentTelemetry({
             flowId: epicFlowId,
@@ -489,7 +501,7 @@ export class MockEpicSimulator {
             parentId: architectNodeId,
             flowId: epicFlowId,
             task: livePlan.goal,
-            status: 1,
+            status: FlowStatus.RUNNING,
             summary: `Reworking ${reworkTargetId} (attempt ${reworkPkg.attempt})...`,
             epicPlan: livePlan,
           });
@@ -505,21 +517,21 @@ export class MockEpicSimulator {
               candidateId: `cand-${reworkPkg.id}-v${reworkPkg.attempt}`,
               accepted: true,
               passed: true,
-              verificationStatus: 'verified',
-              resolutionStatus: 'accepted',
+              verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+              resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_ACCEPTED',
               baseRef: stagingBranch,
               targetRef: `proposal-cand-${reworkPkg.id}-v${reworkPkg.attempt}`,
               reason: `wave_reviewer verified rework and staged onto ${stagingBranch}.`,
               files: reworkPkg.targetFiles.slice(0, 2).map((filePath) => ({
                 path: filePath,
-                status: 'modified',
+                status: 'FILE_CHANGE_STATUS_MODIFIED',
                 additions: 12,
                 deletions: 2,
               })),
             },
           });
           lastSubgraphAnchor = retryOutId;
-          reworkPkg.status = 'completed';
+          reworkPkg.status = WorkPackageStatus.COMPLETED;
           reworkPkg.candidateId = `cand-${reworkPkg.id}-v${reworkPkg.attempt}`;
           this.emitAgentTelemetry({
             flowId: epicFlowId,
@@ -548,8 +560,8 @@ export class MockEpicSimulator {
             candidateId: `cand-wave-${waveNumber}-merged`,
             accepted: true,
             passed: true,
-            verificationStatus: 'verified',
-            resolutionStatus: 'accepted',
+            verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+            resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_ACCEPTED',
             baseRef: stagingBranch,
             targetRef: `proposal-cand-wave-${waveNumber}-merged`,
             reason: `adjudicate_wave: Wave ${waveNumber} verified & staged onto ${stagingBranch}.`,
@@ -560,7 +572,7 @@ export class MockEpicSimulator {
 
         for (const pkg of livePlan.packages) {
           if (wavePkgIds.includes(pkg.id)) {
-            pkg.status = 'completed';
+            pkg.status = WorkPackageStatus.COMPLETED;
             this.emitAgentTelemetry({
               flowId: epicFlowId,
               agentId: pkg.id,
@@ -576,7 +588,9 @@ export class MockEpicSimulator {
         }
       }
 
-      const completedCount = livePlan.packages.filter((p) => p.status === 'completed').length;
+      const completedCount = livePlan.packages.filter(
+        (p) => p.status === WorkPackageStatus.COMPLETED
+      ).length;
       const nextWave = schedule.waves[wIdx + 1];
       const nextIds = nextWave ? nextWave.nodes.map((n) => n.id) : [];
 
@@ -587,13 +601,13 @@ export class MockEpicSimulator {
         parentId: architectNodeId,
         flowId: epicFlowId,
         task: livePlan.goal,
-        status: 1,
+        status: FlowStatus.RUNNING,
         summary: `Phase ${waveNumber} staged on \`${stagingBranch}\` (${completedCount}/${livePlan.packages.length} packages complete).`,
         epicPlan: livePlan,
       });
 
       const milestoneId = `milestone-${epicFlowId}-${waveNumber}`;
-      if (fanInMode === 'timeline_review') {
+      if (fanInMode === ProtoFanInMode.TIMELINE_REVIEW) {
         const milestoneText =
           nextIds.length > 0
             ? `### Phase ${waveNumber} Verified on \`${stagingBranch}\`\nStaged **${wavePkgIds.join('**, **')}** (${completedCount}/${livePlan.packages.length} packages). Up next in Phase ${waveNumber + 1}: \`${nextIds.join('`, `')}\`.`
@@ -603,20 +617,20 @@ export class MockEpicSimulator {
           spaceId,
           chatId,
           milestoneId,
-          2,
+          MessageType.MODEL,
           milestoneText,
           ['epic'],
           { parent_id: lastMilestoneNodeId }
         );
         lastMilestoneNodeId = milestoneId;
-      } else if (fanInMode === 'brief_receipt') {
+      } else if (fanInMode === ProtoFanInMode.BRIEF_RECEIPT) {
         const filesNote =
           touchedFiles.length > 0 ? ` (${touchedFiles.slice(0, 3).join(', ')})` : '';
         this.emitMainMessage(
           spaceId,
           chatId,
           milestoneId,
-          3,
+          MessageType.SYSTEM,
           `Phase ${waveNumber} receipt: staged ${wavePkgIds.join(', ')}${filesNote} onto ${stagingBranch}.`,
           ['epic'],
           { parent_id: lastMilestoneNodeId }
@@ -653,7 +667,7 @@ export class MockEpicSimulator {
             parentId: architectNodeId,
             flowId: epicFlowId,
             task: livePlan.goal,
-            status: 2,
+            status: FlowStatus.COMPLETED,
             summary: `Guided Epic stopped after phase ${waveNumber} on \`${stagingBranch}\` (${completedCount}/${livePlan.packages.length} package(s) staged; \`main\` untouched).`,
             epicPlan: livePlan,
           });
@@ -666,7 +680,7 @@ export class MockEpicSimulator {
             spaceId,
             chatId,
             steerNodeId,
-            1,
+            MessageType.PROMPT,
             gateDecision.guidance.trim(),
             ['epic'],
             { parent_id: milestoneId }
@@ -697,7 +711,7 @@ export class MockEpicSimulator {
       parentId: architectNodeId,
       flowId: epicFlowId,
       task: livePlan.goal,
-      status: 1,
+      status: FlowStatus.RUNNING,
       summary: readySummary,
       epicPlan: livePlan,
     });
@@ -737,7 +751,7 @@ export class MockEpicSimulator {
               flowId: epicFlowId,
               taskId: 'epic-0017',
               task: livePlan.goal,
-              status: 2,
+              status: FlowStatus.COMPLETED,
               summary: readySummary,
               epicPlan: livePlan,
             },
@@ -769,7 +783,7 @@ export class MockEpicSimulator {
             targetFiles: ['internal/thinkstate/config.go'],
             agentCount: 1,
             requireGate: true,
-            status: 'pending',
+            status: 'WORK_PACKAGE_STATUS_PENDING',
           },
           {
             id: 'wp-2',
@@ -779,7 +793,7 @@ export class MockEpicSimulator {
             targetFiles: ['internal/llm/gemini/adapter.go'],
             agentCount: 1,
             requireGate: false,
-            status: 'pending',
+            status: 'WORK_PACKAGE_STATUS_PENDING',
           },
         ],
       };
@@ -791,7 +805,7 @@ export class MockEpicSimulator {
     spaceId: string,
     chatId: string,
     nodeId: string,
-    msgType: number,
+    msgType: MessageType,
     text: string,
     tags: string[] = [],
     edges: Record<string, string> = {}
@@ -824,7 +838,7 @@ export class MockEpicSimulator {
     parentId: string;
     flowId: string;
     task: string;
-    status: number;
+    status: FlowStatus;
     summary: string;
     error?: string;
     epicPlan?: EpicGraphPlan;
@@ -988,14 +1002,14 @@ export class MockEpicSimulator {
           candidateId: `cand-${subFlowId}-1`,
           accepted: false,
           passed: true,
-          verificationStatus: 'verified',
-          resolutionStatus: 'superseded',
+          verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+          resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_SUPERSEDED',
           baseRef: 'main',
           targetRef: `candidate/cand-${subFlowId}-1`,
           reason: '[VERIFY] go test ./...: OK',
           files: files.slice(0, 2).map((filePath) => ({
             path: filePath,
-            status: 'modified',
+            status: 'FILE_CHANGE_STATUS_MODIFIED',
             additions: 22,
             deletions: 3,
           })),
@@ -1010,14 +1024,14 @@ export class MockEpicSimulator {
           candidateId: `cand-${subFlowId}-2`,
           accepted: false,
           passed: true,
-          verificationStatus: 'verified',
-          resolutionStatus: 'superseded',
+          verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+          resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_SUPERSEDED',
           baseRef: 'main',
           targetRef: `candidate/cand-${subFlowId}-2`,
           reason: '[VERIFY] go test ./...: OK',
           files: files.slice(0, 2).map((filePath) => ({
             path: filePath,
-            status: 'modified',
+            status: 'FILE_CHANGE_STATUS_MODIFIED',
             additions: 19,
             deletions: 4,
           })),
@@ -1032,14 +1046,14 @@ export class MockEpicSimulator {
           candidateId: `cand-${subFlowId}-synth`,
           accepted: true,
           passed: true,
-          verificationStatus: 'verified',
-          resolutionStatus: 'accepted',
+          verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+          resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_ACCEPTED',
           baseRef: 'main',
           targetRef: `proposal-cand-${subFlowId}-synth`,
           reason: 'Zero-token adopt_files synthesis verified and merged.',
           files: files.slice(0, 3).map((filePath) => ({
             path: filePath,
-            status: 'modified',
+            status: 'FILE_CHANGE_STATUS_MODIFIED',
             additions: 24,
             deletions: 4,
           })),

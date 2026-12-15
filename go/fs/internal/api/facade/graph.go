@@ -52,7 +52,7 @@ func mapFileChangeSummaries(refs []workbench.FileChangeRef) []*pb.FileChangeSumm
 		out = append(out, &pb.FileChangeSummary{
 			Path:      ref.Path,
 			OldPath:   ref.OldPath,
-			Status:    ref.Status,
+			Status:    mapFileChangeStatusToProto(ref.Status),
 			Additions: int32(ref.Additions),
 			Deletions: int32(ref.Deletions),
 		})
@@ -65,9 +65,6 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 
 	for _, n := range nodes {
 		if n.Type == thinkgraph.EventBranchAnchor {
-			// Inside subgraphs (aside-*, flow-*, epic-*) or unnamed projections, omit internal anchors.
-			// On a forked primary track (e.g. main-01a2370e), project the anchor as an "origin" BranchFork
-			// so the UI shows where this track diverged from its parent track and allows switching back.
 			if activeMainTrack == "" || activeMainTrack == thinkgraph.MainSubGraphName || !thinkgraph.IsMainTrack(activeMainTrack) {
 				continue
 			}
@@ -91,7 +88,7 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 						ForkedBranch: activeMainTrack,
 						ParentBranch: anchor.ParentBranch,
 						ForkPoint:    forkStr,
-						Kind:         string(thinkgraph.BranchForkOrigin),
+						Kind:         pb.BranchForkKind_BRANCH_FORK_KIND_ORIGIN,
 						Label:        n.Content,
 					},
 				},
@@ -131,23 +128,12 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 					continue
 				}
 			}
-			// When viewing a forked track (e.g. main-01a2370e), suppress its own self-referential
-			// outbound fork marker inherited from the parent track at ForkPoint (since EventBranchAnchor
-			// already projects the "origin" marker for this track).
 			if activeMainTrack != "" && fork.ForkedBranch == activeMainTrack {
 				continue
 			}
 			var forkStr string
 			if fork.ForkPoint != uuid.Nil() {
 				forkStr = fork.ForkPoint.String()
-			}
-			kindStr := string(fork.Kind)
-			if kindStr == "" {
-				if thinkgraph.IsAsideSubGraph(fork.ForkedBranch) {
-					kindStr = string(thinkgraph.BranchForkAside)
-				} else {
-					kindStr = string(thinkgraph.BranchForkMain)
-				}
 			}
 			label := fork.Label
 			if label == "" {
@@ -158,7 +144,7 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 					ForkedBranch: fork.ForkedBranch,
 					ParentBranch: fork.ParentBranch,
 					ForkPoint:    forkStr,
-					Kind:         kindStr,
+					Kind:         mapBranchForkKindToProto(fork.Kind, fork.ForkedBranch),
 					Label:        label,
 				},
 			}
@@ -185,7 +171,7 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 					JoinedBranch:     join.JoinedBranch,
 					ForkPoint:        forkStr,
 					TipNodeId:        tipStr,
-					Mode:             string(join.Mode),
+					Mode:             mapBranchJoinModeToProto(join.Mode),
 					DigestId:         digestStr,
 					CompactedNodeIds: uuidsToStrings(join.CompactedNodeIDs),
 					Summary:          n.Content,
@@ -203,8 +189,8 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 					Accepted:           payload.Accepted,
 					Reason:             payload.Reason,
 					Passed:             payload.Passed,
-					VerificationStatus: payload.VerificationStatus,
-					ResolutionStatus:   payload.ResolutionStatus,
+					VerificationStatus: mapCandidateVerificationStatusToProto(payload.VerificationStatus),
+					ResolutionStatus:   mapCandidateResolutionStatusToProto(payload.ResolutionStatus),
 					BaseRef:            payload.BaseRef,
 					TargetRef:          payload.TargetRef,
 					Files:              mapFileChangeSummaries(payload.Files),
@@ -277,8 +263,6 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 	return pbEvents
 }
 
-// ProjectEvents maps raw graph nodes into strongly typed Protobuf GraphEvent envelopes
-// for both Main Timelines and SubGraphs.
 func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	return ProjectEventsForTrack(nodes, "")
 }
@@ -293,22 +277,9 @@ func MarshalSyncHistory(
 ) ([]byte, error) {
 	pbEvents := ProjectEventsForTrack(recentEvents, address.ProjectionID)
 
-	pbDigests := make(map[string]*pb.DigestMeta)
+	pbDigests := make(map[string]*pb.DigestMeta, len(digests))
 	for _, d := range digests {
-		summarized := make([]string, 0, len(d.SummarizedEvents))
-		for _, id := range d.SummarizedEvents {
-			if id != uuid.Nil() {
-				summarized = append(summarized, id.String())
-			}
-		}
-		pbDigests[d.ID.String()] = &pb.DigestMeta{
-			Id:               d.ID.String(),
-			Title:            d.Title,
-			Summary:          d.Summary,
-			IsSticky:         d.IsSticky,
-			Tags:             append([]string(nil), d.Tags...),
-			SummarizedEvents: summarized,
-		}
+		pbDigests[d.ID.String()] = mapDigestMetaToProto(d)
 	}
 
 	pbFocus := &pb.AttentionFocus{

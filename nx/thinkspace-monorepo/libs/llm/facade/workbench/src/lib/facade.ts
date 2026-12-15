@@ -6,16 +6,20 @@ import {
 } from '@bufbuild/protobuf';
 import {
   CandidateDiffResponseSchema,
+  FileChangeStatus as ProtoFileChangeStatus,
   FileChangeSummary as ProtoFileChangeSummary,
   FilePreviewSchema,
+  ProposalStatus as ProtoProposalStatus,
   WorkbenchStatusSchema,
   WorkbenchTreeSchema,
 } from '@org/llm-core-protos';
 import {
   CandidateDiffResult,
+  FileChangeStatus,
   FileChangeSummary,
   WorkbenchEntry,
   WorkbenchFilePreview,
+  WorkbenchProposalStatus,
   WorkbenchStatus,
 } from '@org/llm-domain-workbench';
 
@@ -32,6 +36,40 @@ function decodeProto<Desc extends DescMessage>(
   return fromJson(schema, jsonVal, PROTO_PARSE_OPTS);
 }
 
+export function mapFileChangeStatusFromProto(
+  status: ProtoFileChangeStatus
+): FileChangeStatus {
+  switch (status) {
+    case ProtoFileChangeStatus.ADDED:
+      return 'added';
+    case ProtoFileChangeStatus.DELETED:
+      return 'deleted';
+    case ProtoFileChangeStatus.RENAMED:
+      return 'renamed';
+    case ProtoFileChangeStatus.MODIFIED:
+    case ProtoFileChangeStatus.UNSPECIFIED:
+    default:
+      return 'modified';
+  }
+}
+
+export function mapProposalStatusFromProto(
+  status: ProtoProposalStatus
+): WorkbenchProposalStatus {
+  switch (status) {
+    case ProtoProposalStatus.ACCEPTED:
+      return 'accepted';
+    case ProtoProposalStatus.REJECTED:
+      return 'rejected';
+    case ProtoProposalStatus.IN_FLIGHT:
+      return 'in_flight';
+    case ProtoProposalStatus.ARCHIVED:
+    case ProtoProposalStatus.UNSPECIFIED:
+    default:
+      return 'archived';
+  }
+}
+
 export function mapFileChangeSummaries(
   files: ProtoFileChangeSummary[] | undefined
 ): FileChangeSummary[] {
@@ -41,7 +79,7 @@ export function mapFileChangeSummaries(
   return files.map((f) => ({
     path: f.path,
     oldPath: f.oldPath || undefined,
-    status: f.status || 'modified',
+    status: mapFileChangeStatusFromProto(f.status),
     additions: f.additions ?? 0,
     deletions: f.deletions ?? 0,
   }));
@@ -59,7 +97,7 @@ export class WorkbenchRestFacade {
       activeCandidates: proto.activeCandidates ? [...proto.activeCandidates] : [],
       proposals: (proto.proposals || []).map((p) => ({
         candidateId: p.candidateId,
-        status: p.status,
+        status: mapProposalStatusFromProto(p.status),
         commitSha: p.commitSha,
         message: p.message,
       })),

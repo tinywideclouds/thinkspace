@@ -373,6 +373,17 @@ func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	kindFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	if kindFilter == string(thinkgraph.DigestKindMain) || kindFilter == string(thinkgraph.DigestKindAside) {
+		filtered := digests[:0]
+		for _, d := range digests {
+			if string(d.EffectiveKind()) == kindFilter {
+				filtered = append(filtered, d)
+			}
+		}
+		digests = filtered
+	}
+
 	sort.Slice(digests, func(i, j int) bool {
 		return digests[i].ID.String() < digests[j].ID.String()
 	})

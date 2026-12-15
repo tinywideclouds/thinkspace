@@ -192,6 +192,45 @@ func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManif
 	return nil
 }
 
+func (r *Rehydrator) collectJoinReferencedDigestIDs(logsBaseDir string, subGraphs []os.DirEntry) map[uuid.UUID]bool {
+	asideDigestIDs := make(map[uuid.UUID]bool)
+	for _, branchDir := range subGraphs {
+		if !branchDir.IsDir() {
+			continue
+		}
+		branchLogsPath := filepath.Join(logsBaseDir, branchDir.Name())
+		shardEntries, err := os.ReadDir(branchLogsPath)
+		if err != nil {
+			continue
+		}
+		for _, se := range shardEntries {
+			if se.IsDir() || !strings.HasSuffix(se.Name(), ".jsonl") {
+				continue
+			}
+			f, openErr := os.Open(filepath.Join(branchLogsPath, se.Name()))
+			if openErr != nil {
+				continue
+			}
+			scanner := bufio.NewScanner(f)
+			scanner.Buffer(make([]byte, 256*1024), maxLedgerLineBytes)
+			for scanner.Scan() {
+				if len(scanner.Bytes()) == 0 {
+					continue
+				}
+				var ev Event
+				if json.Unmarshal(scanner.Bytes(), &ev) == nil && ev.Type == EventBranchJoin && len(ev.Data) > 0 {
+					var join BranchJoin
+					if json.Unmarshal(ev.Data, &join) == nil && join.DigestID != uuid.Nil() {
+						asideDigestIDs[join.DigestID] = true
+					}
+				}
+			}
+			_ = f.Close()
+		}
+	}
+	return asideDigestIDs
+}
+
 func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 	if c == nil {
 		return fmt.Errorf("chat address is nil")
@@ -227,6 +266,9 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 		}
 	}
 
+	var parsedDigests []DigestMeta
+	digestsWithoutExplicitKind := make(map[uuid.UUID]bool)
+
 	digestsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "digests")
 	entries, err = os.ReadDir(digestsDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -240,13 +282,14 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 			if readErr != nil {
 				return fmt.Errorf("reading digest %s: %w", filePath, readErr)
 			}
-			digestMeta, parseErr := r.parseDigestMarkdown(e.Name(), string(content))
+			digestMeta, hasExplicitKind, parseErr := r.parseDigestMarkdownWithKindFlag(e.Name(), string(content))
 			if parseErr != nil {
 				return fmt.Errorf("parsing digest %s: %w", filePath, parseErr)
 			}
-			if saveErr := r.store.SaveDigest(ctx, c, digestMeta); saveErr != nil {
-				return fmt.Errorf("saving digest %s: %w", digestMeta.ID, saveErr)
+			if !hasExplicitKind {
+				digestsWithoutExplicitKind[digestMeta.ID] = true
 			}
+			parsedDigests = append(parsedDigests, digestMeta)
 		}
 	}
 
@@ -269,6 +312,44 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 			if ffErr := r.FastForward(ctx, subGraphChat, emptyGraphManifest, diskManifest); ffErr != nil {
 				return fmt.Errorf("fast-forwarding subgraph %s: %w", subGraphName, ffErr)
 			}
+		}
+	}
+
+	var joinDigestIDs map[uuid.UUID]bool
+	if len(digestsWithoutExplicitKind) > 0 {
+		joinDigestIDs = r.collectJoinReferencedDigestIDs(logsBaseDir, subGraphs)
+	}
+
+	for i := range parsedDigests {
+		d := &parsedDigests[i]
+		if digestsWithoutExplicitKind[d.ID] {
+			if joinDigestIDs[d.ID] {
+				d.Kind = DigestKindAside
+			} else if len(d.SummarizedEvents) > 0 {
+				var ids []string
+				for _, id := range d.SummarizedEvents {
+					if id != uuid.Nil() {
+						ids = append(ids, id.String())
+					}
+				}
+				if len(ids) > 0 {
+					if nodes, gErr := r.store.Repository().GetNodes(ctx, c, ids); gErr == nil && len(nodes) > 0 {
+						allAside := true
+						for _, n := range nodes {
+							if n.GraphID.Prefix != PrefixAside {
+								allAside = false
+								break
+							}
+						}
+						if allAside {
+							d.Kind = DigestKindAside
+						}
+					}
+				}
+			}
+		}
+		if saveErr := r.store.SaveDigest(ctx, c, *d); saveErr != nil {
+			return fmt.Errorf("saving digest %s: %w", d.ID, saveErr)
 		}
 	}
 
@@ -326,16 +407,25 @@ func splitYAMLFrontmatterAndBody(raw string) (frontmatter string, body string, h
 }
 
 func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, error) {
+	meta, _, err := r.parseDigestMarkdownWithKindFlag(filename, content)
+	return meta, err
+}
+
+func (r *Rehydrator) parseDigestMarkdownWithKindFlag(filename, content string) (DigestMeta, bool, error) {
 	idStr := strings.TrimSuffix(filename, ".md")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
-		return DigestMeta{}, fmt.Errorf("invalid digest UUID filename %q: %w", filename, err)
+		return DigestMeta{}, false, fmt.Errorf("invalid digest UUID filename %q: %w", filename, err)
 	}
 
-	meta := DigestMeta{ID: id}
+	meta := DigestMeta{
+		ID:   id,
+		Kind: DigestKindMain,
+	}
 
 	if frontmatter, body, ok := splitYAMLFrontmatterAndBody(content); ok {
 		var fm struct {
+			Kind       string   `yaml:"kind"`
 			Title      string   `yaml:"title"`
 			Sticky     bool     `yaml:"sticky"`
 			Tags       []string `yaml:"tags"`
@@ -343,8 +433,10 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 			Tombstoned bool     `yaml:"tombstoned"`
 		}
 		if err := yaml.Unmarshal([]byte(frontmatter), &fm); err != nil {
-			return DigestMeta{}, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
+			return DigestMeta{}, false, fmt.Errorf("unmarshaling digest frontmatter in %q: %w", filename, err)
 		}
+		hasExplicitKind := strings.TrimSpace(fm.Kind) != ""
+		meta.Kind = NormalizeDigestKind(DigestKind(fm.Kind))
 		meta.Title = strings.TrimSpace(fm.Title)
 		meta.IsSticky = fm.Sticky
 		meta.Tags = fm.Tags
@@ -355,11 +447,11 @@ func (r *Rehydrator) parseDigestMarkdown(filename, content string) (DigestMeta, 
 			}
 		}
 		meta.Summary = strings.TrimSpace(body)
-		return meta, nil
+		return meta, hasExplicitKind, nil
 	}
 
 	meta.Summary = content
-	return meta, nil
+	return meta, false, nil
 }
 
 func (r *Rehydrator) parseSpaceContextMarkdown(filename, content string) (SpaceContext, error) {

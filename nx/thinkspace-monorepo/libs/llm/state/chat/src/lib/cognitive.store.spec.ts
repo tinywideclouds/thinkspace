@@ -130,10 +130,11 @@ describe('CognitiveStore', () => {
     expect(store.autoApproveContext()).toBe(false);
   });
 
-  it('sorts digestChapters chronologically, unions tags across multiple digests sharing an event window, and tracks UI expansion and pins', () => {
+  it('sorts main digestChapters chronologically, excludes aside digests from chapters while retaining inherited tags, and tracks UI expansion and pins', () => {
     store.activeDigests.set({
       '01a2-fables': {
         id: '01a2-fables',
+        kind: 'main',
         title: 'Song of Release Fables',
         summary: 'Parables from Hurrian-Hittite bilingual.',
         isSticky: false,
@@ -142,6 +143,7 @@ describe('CognitiveStore', () => {
       },
       '01a2-nesili': {
         id: '01a2-nesili',
+        kind: 'main',
         title: 'Nesili & PIE Cognates',
         summary: 'Hrozny 1915 decipherment.',
         isSticky: false,
@@ -150,6 +152,18 @@ describe('CognitiveStore', () => {
       },
     });
 
+    store.upsertDigests([
+      {
+        id: '01a0-aside',
+        kind: 'aside',
+        title: 'Aside Nineveh Note',
+        summary: 'Modern Mosul.',
+        isSticky: false,
+        tags: ['geography'],
+        summarizedEvents: ['ev-aside-1'],
+      },
+    ]);
+
     expect(store.digestChapters().map((d) => d.id)).toEqual(['01a2-fables', '01a2-nesili']);
     expect(store.oldestDigestCursor()).toBe('01a2-fables');
     expect(store.eventInheritedTags().get('ev-10')).toEqual([
@@ -157,6 +171,7 @@ describe('CognitiveStore', () => {
       'literature',
       'linguistics',
     ]);
+    expect(store.eventInheritedTags().get('ev-aside-1')).toEqual(['geography']);
 
     expect(store.toggleDigestExpanded('01a2-fables')).toBe(true);
     expect(store.isDigestExpanded('01a2-fables')).toBe(true);
@@ -279,25 +294,20 @@ describe('CognitiveStore', () => {
     expect(cmp1).toEqual(cmp2);
     expect(store.getCachedContextRecipe('rec-1')?.recipe.tokenSummary.totalTokens).toBe(512);
 
-    // Subsequent call within TTL hits cache without calling API
     await store.inspectContextRecipe('rec-1');
     expect(mockChatApi.inspectContextRecipe).toHaveBeenCalledTimes(1);
 
-    // forceRefresh bypasses cache
     mockChatApi.inspectContextRecipe.mockResolvedValueOnce(makeComparison('rec-1', 640));
     const refreshed = await store.inspectContextRecipe('rec-1', { forceRefresh: true });
     expect(mockChatApi.inspectContextRecipe).toHaveBeenCalledTimes(2);
     expect(refreshed.recipe.tokenSummary.totalTokens).toBe(640);
 
-    // Advance past 10-minute TTL
     fakeNow = fakeNow.add({ minutes: 11 });
     expect(store.getCachedContextRecipe('rec-1')).toBeNull();
 
-    // listNodeRecipes delegates cleanly
     await store.listNodeRecipes('node-9');
     expect(mockChatApi.listNodeRecipes).toHaveBeenCalledWith('golang', 'chat-1', 'node-9');
 
-    // Repopulate and verify clearSession wipes all session & recipe state
     await store.inspectContextRecipe('rec-2');
     store.activeFocus.set({ primaryFocus: ['auth'] } as AttentionFocus);
     store.activeDigests.set({

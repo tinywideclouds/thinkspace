@@ -1,8 +1,6 @@
 package api_test
 
 import (
-	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,63 +15,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
-
-type wbTestInspector struct {
-	status       workbench.Status
-	entriesByRef map[string][]workbench.TreeEntry
-	filesByRef   map[string]map[string][]byte
-}
-
-func (i *wbTestInspector) InspectWorkbench(ctx context.Context, baseBranch string) (workbench.Status, error) {
-	st := i.status
-	if st.BaseBranch == "" {
-		st.BaseBranch = baseBranch
-	}
-	if st.CurrentRef == "" {
-		st.CurrentRef = st.BaseBranch
-	}
-	return st, nil
-}
-
-func (i *wbTestInspector) ListTreeAtRef(ctx context.Context, baseBranch string, ref string) ([]workbench.TreeEntry, error) {
-	return i.entriesByRef[ref], nil
-}
-
-func (i *wbTestInspector) ReadFileAtRef(ctx context.Context, baseBranch string, ref string, filePath string) ([]byte, error) {
-	if m, ok := i.filesByRef[ref]; ok {
-		if data, exists := m[filePath]; exists {
-			return data, nil
-		}
-	}
-	return nil, os.ErrNotExist
-}
-
-type wbTestVersioner struct {
-	diffsByCand map[string]string
-}
-
-func (v *wbTestVersioner) InitWorkbench(ctx context.Context, baseBranch string) error { return nil }
-func (v *wbTestVersioner) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
-	return "snap-sha", nil
-}
-func (v *wbTestVersioner) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
-	return nil, nil
-}
-func (v *wbTestVersioner) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
-	return nil
-}
-func (v *wbTestVersioner) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
-	if d, ok := v.diffsByCand[candidateID]; ok {
-		return d, nil
-	}
-	return "", errors.New("candidate not found")
-}
-func (v *wbTestVersioner) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	return nil
-}
-func (v *wbTestVersioner) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	return nil
-}
 
 func setupWorkbenchAPI(t *testing.T) (*http.ServeMux, string) {
 	t.Helper()
@@ -206,7 +147,10 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	if diffResp.BaseBranch != "main" || !strings.Contains(diffResp.Diff, "+// candidate 10") {
 		t.Fatalf("unexpected diff response: %+v", &diffResp)
 	}
-	if len(diffResp.Files) != 1 || diffResp.Files[0].Path != "src/app.go" || diffResp.Files[0].Additions != 1 {
+	if len(diffResp.Files) != 1 ||
+		diffResp.Files[0].Path != "src/app.go" ||
+		diffResp.Files[0].Status != pb.FileChangeStatus_FILE_CHANGE_STATUS_MODIFIED ||
+		diffResp.Files[0].Additions != 1 {
 		t.Fatalf("unexpected diff files summary: %+v", diffResp.Files)
 	}
 

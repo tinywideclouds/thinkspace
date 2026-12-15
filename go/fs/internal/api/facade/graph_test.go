@@ -127,7 +127,12 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 		t.Errorf("unexpected prompt projection: %+v", pbEvents[0].Payload)
 	}
 
-	if cr, ok := pbEvents[1].Payload.(*pb.GraphEvent_CandidateResolution); !ok || cr.CandidateResolution.CandidateId != "c-123" || len(cr.CandidateResolution.Files) != 1 {
+	if cr, ok := pbEvents[1].Payload.(*pb.GraphEvent_CandidateResolution); !ok ||
+		cr.CandidateResolution.CandidateId != "c-123" ||
+		cr.CandidateResolution.VerificationStatus != pb.CandidateVerificationStatus_CANDIDATE_VERIFICATION_STATUS_VERIFIED ||
+		cr.CandidateResolution.ResolutionStatus != pb.CandidateResolutionStatus_CANDIDATE_RESOLUTION_STATUS_PENDING ||
+		len(cr.CandidateResolution.Files) != 1 ||
+		cr.CandidateResolution.Files[0].Status != pb.FileChangeStatus_FILE_CHANGE_STATUS_ADDED {
 		t.Errorf("unexpected CandidateResolution projection: %+v", pbEvents[1].Payload)
 	}
 
@@ -141,7 +146,7 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 	if flowEv.FlowExecution.EpicPlan == nil ||
 		flowEv.FlowExecution.EpicPlan.Goal != "Auth Epic" ||
 		len(flowEv.FlowExecution.EpicPlan.Packages) != 1 ||
-		flowEv.FlowExecution.EpicPlan.Packages[0].Status != "completed" {
+		flowEv.FlowExecution.EpicPlan.Packages[0].Status != pb.WorkPackageStatus_WORK_PACKAGE_STATUS_COMPLETED {
 		t.Errorf("expected EpicPlan projected onto FlowExecution, got %+v", flowEv.FlowExecution.EpicPlan)
 	}
 
@@ -154,7 +159,7 @@ func TestProjectEvents_AndCompletedSubGraphPointers(t *testing.T) {
 		bj.BranchJoin.JoinedBranch != "aside-0195" ||
 		bj.BranchJoin.ForkPoint != forkID.String() ||
 		bj.BranchJoin.TipNodeId != tipID.String() ||
-		bj.BranchJoin.Mode != "main_digest" ||
+		bj.BranchJoin.Mode != pb.BranchJoinMode_BRANCH_JOIN_MODE_MAIN_DIGEST ||
 		bj.BranchJoin.DigestId != digestID.String() ||
 		len(bj.BranchJoin.CompactedNodeIds) != 1 ||
 		bj.BranchJoin.CompactedNodeIds[0] != compactedID.String() {
@@ -191,7 +196,7 @@ func TestGraphSyncStreamAndNavigationCommands(t *testing.T) {
 		true,
 		coord,
 	)
-	if err != nil || len(histBytes) == 0 || !strings.Contains(string(histBytes), "Core Rules") {
+	if err != nil || len(histBytes) == 0 || !strings.Contains(string(histBytes), "Core Rules") || !strings.Contains(string(histBytes), "DIGEST_KIND_MAIN") {
 		t.Fatalf("MarshalSyncHistory failed: %v (%s)", err, string(histBytes))
 	}
 

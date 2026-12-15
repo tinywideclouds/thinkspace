@@ -49,6 +49,12 @@ func NewManager(
 	}
 }
 
+func (m *Manager) SetDigestObserver(obs DigestObserver) {
+	if m != nil && m.digestManager != nil {
+		m.digestManager.SetObserver(obs)
+	}
+}
+
 func (m *Manager) GetSession(ctx context.Context, spaceID, chatID string) (*ChatSession, error) {
 	sessionID := spaceID + ":" + chatID
 

@@ -1,8 +1,16 @@
 import {
+  AgentRecord,
+  AgentRecordSchema,
   ApproveContext,
+  ChallengeRetention,
   ContextStage,
   DelegationStrategy,
+  FileChangeStatus,
+  FileChangeSummarySchema,
+  FileContextLevel,
+  FlowStatus,
   GraphEventSchema,
+  MessageType,
   ReviewDecision,
   SelectStrategy,
   WSEvent,
@@ -20,6 +28,19 @@ export interface MockFlowHost {
   nowIso(): string;
 }
 
+function formatRetentionLabel(retention: ChallengeRetention): string {
+  switch (retention) {
+    case ChallengeRetention.EPHEMERAL:
+      return 'ephemeral';
+    case ChallengeRetention.KEEP_ALWAYS:
+      return 'keep_always';
+    case ChallengeRetention.KEEP_ON_FIX:
+    case ChallengeRetention.UNSPECIFIED:
+    default:
+      return 'keep_on_fix';
+  }
+}
+
 export class MockFlowSimulator {
   constructor(private readonly host: MockFlowHost) {}
 
@@ -32,16 +53,26 @@ export class MockFlowSimulator {
     const taskTitle =
       promptText.trim() || 'Explore 2 competing approaches for data projection';
 
-    // 1. User Catalyst Prompt on main
-    this.emitMainMessage(spaceId, chatId, userPromptId, 1, taskTitle, ['backend', 'golang']);
+    const agent1Instruction =
+      '[Approach: struct-engine]\nExtract pure ProjectionEngine struct into src/projection.go and wire into src/main.go.';
+    const agent2Instruction =
+      '[Approach: reflection-adapter]\nExplore generic reflection-based projection adapter in src/reflect_proj.go.';
+
+    this.emitMainMessage(
+      spaceId,
+      chatId,
+      userPromptId,
+      MessageType.PROMPT,
+      taskTitle,
+      ['backend', 'golang']
+    );
     await this.delay(200);
 
-    // 2. Architect Proposal on main WITH context_recipe_id (inspectable as Rank 0 root in flow-graph!)
     this.emitMainMessage(
       spaceId,
       chatId,
       architectNodeId,
-      2,
+      MessageType.MODEL,
       `Proposing a 2-branch competitive FanOut (\`${flowId}\`) to evaluate an isolated struct engine vs. a generic adapter.`,
       ['backend', 'golang'],
       { parent_id: userPromptId },
@@ -49,34 +80,19 @@ export class MockFlowSimulator {
     );
     await this.delay(200);
 
-    // 3. Pre-materialize FlowExecution card on main BEFORE blocking on worker context review
-    const plannedAgents = [
-      {
+    const plannedAgents: AgentRecord[] = [
+      create(AgentRecordSchema, {
         agentId: 'agent-1',
         passed: false,
-        instruction:
-          '[Approach: struct-engine]\nExtract pure ProjectionEngine struct into src/projection.go and wire into src/main.go.',
-        rawPayload: '',
-        verificationTrace: '',
-        stateDelta: '',
-        candidateId: '',
+        instruction: agent1Instruction,
         baseRef: 'main',
-        targetRef: '',
-        files: [],
-      },
-      {
+      }),
+      create(AgentRecordSchema, {
         agentId: 'agent-2',
         passed: false,
-        instruction:
-          '[Approach: reflection-adapter]\nExplore generic reflection-based projection adapter in src/reflect_proj.go.',
-        rawPayload: '',
-        verificationTrace: '',
-        stateDelta: '',
-        candidateId: '',
+        instruction: agent2Instruction,
         baseRef: 'main',
-        targetRef: '',
-        files: [],
-      },
+      }),
     ];
 
     this.emitFlowCard({
@@ -86,12 +102,11 @@ export class MockFlowSimulator {
       parentId: architectNodeId,
       flowId,
       task: taskTitle,
-      status: 1,
+      status: FlowStatus.RUNNING,
       summary: 'Awaiting blueprint & context review...',
       agents: plannedAgents,
     });
 
-    // 4. Emit Worker PreviewContext (renders on ChatFlowCard + FlowGraph Blueprint instead of modal!)
     this.host.emit(
       create(WSEventSchema, {
         payload: {
@@ -107,13 +122,13 @@ export class MockFlowSimulator {
               'Architectural Invariant: Keep projection logic pure and decoupled from HTTP transport.',
             ],
             recentHistory: [
-              `[agent-1] ${plannedAgents[0].instruction}`,
-              `[agent-2] ${plannedAgents[1].instruction}`,
+              `[agent-1] ${agent1Instruction}`,
+              `[agent-2] ${agent2Instruction}`,
             ],
             fileContexts: [
-              { path: 'src/main.go', level: 'injected', tokenCount: 145 },
-              { path: 'src/user.go', level: 'injected', tokenCount: 95 },
-              { path: 'src/go.mod', level: 'structural', tokenCount: 18 },
+              { path: 'src/main.go', level: FileContextLevel.INJECTED, tokenCount: 145 },
+              { path: 'src/user.go', level: FileContextLevel.INJECTED, tokenCount: 95 },
+              { path: 'src/go.mod', level: FileContextLevel.STRUCTURAL, tokenCount: 18 },
             ],
             focus: {
               primaryFocus: ['backend', 'golang'],
@@ -134,14 +149,13 @@ export class MockFlowSimulator {
         parentId: architectNodeId,
         flowId,
         task: taskTitle,
-        status: 3,
+        status: FlowStatus.FAILED,
         summary: 'Flow cancelled during blueprint & context review.',
         agents: plannedAgents,
       });
       return;
     }
 
-    // 5. Execute Parallel Sub-Agents on flow-<uuid> SubGraph
     this.emitFlowTelemetry(flowId, 'flow_start', 'Starting Flow Execution', taskTitle, 2);
     this.emitFlowCard({
       spaceId,
@@ -150,7 +164,7 @@ export class MockFlowSimulator {
       parentId: architectNodeId,
       flowId,
       task: taskTitle,
-      status: 1,
+      status: FlowStatus.RUNNING,
       summary: `Running 2 parallel branches (${approval.retainedFilePaths.length} context file(s) retained)...`,
       agents: plannedAgents,
     });
@@ -162,14 +176,14 @@ export class MockFlowSimulator {
       timestamp: this.host.nowIso(),
       metadata: { agent_id: 'agent-1' },
       edges: { parent_id: architectNodeId },
-      message: { type: 'PROMPT', text: plannedAgents[0].instruction },
+      message: { type: 'PROMPT', text: agent1Instruction },
     });
     this.host.upsertSubgraphEvent(flowId, {
       id: t2Id,
       timestamp: this.host.nowIso(),
       metadata: { agent_id: 'agent-2' },
       edges: { parent_id: architectNodeId },
-      message: { type: 'PROMPT', text: plannedAgents[1].instruction },
+      message: { type: 'PROMPT', text: agent2Instruction },
     });
 
     this.emitAgentStatus(flowId, 'agent-1', 1, 'Generating AST patches...');
@@ -218,7 +232,6 @@ export class MockFlowSimulator {
     this.emitAgentStatus(flowId, 'agent-2', 2, 'Running go build && go test ./...');
     await this.delay(850);
 
-    // Use cand-proj-1 & cand-proj-2 so clicking files in NodeInspector loads real diffs from mock-graph.json!
     const out1Id = `${flowId}-outcome-1`;
     const out2Id = `${flowId}-outcome-2`;
     this.host.upsertSubgraphEvent(flowId, {
@@ -230,14 +243,24 @@ export class MockFlowSimulator {
         candidateId: 'cand-proj-1',
         accepted: false,
         passed: true,
-        verificationStatus: 'verified',
-        resolutionStatus: 'pending',
+        verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+        resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_PENDING',
         baseRef: 'main',
         targetRef: 'candidate/cand-proj-1',
         reason: '[VERIFY] go build ./...: OK\n[VERIFY] go test ./...: OK',
         files: [
-          { path: 'src/projection.go', status: 'added', additions: 6, deletions: 0 },
-          { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+          {
+            path: 'src/projection.go',
+            status: 'FILE_CHANGE_STATUS_ADDED',
+            additions: 6,
+            deletions: 0,
+          },
+          {
+            path: 'src/main.go',
+            status: 'FILE_CHANGE_STATUS_MODIFIED',
+            additions: 2,
+            deletions: 1,
+          },
         ],
       },
     });
@@ -250,17 +273,31 @@ export class MockFlowSimulator {
         candidateId: 'cand-proj-2',
         accepted: false,
         passed: false,
-        verificationStatus: 'verify_failed',
-        resolutionStatus: 'pending',
+        verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED',
+        resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_PENDING',
         baseRef: 'main',
         targetRef: 'candidate/cand-proj-2',
         reason:
           'verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect',
-        files: [{ path: 'src/reflect_proj.go', status: 'added', additions: 5, deletions: 0 }],
+        files: [
+          {
+            path: 'src/reflect_proj.go',
+            status: 'FILE_CHANGE_STATUS_ADDED',
+            additions: 5,
+            deletions: 0,
+          },
+        ],
       },
     });
 
-    this.emitAgentComplete(flowId, 'agent-1', 1, 'cand-proj-1', true, '[VERIFY] go test ./...: OK');
+    this.emitAgentComplete(
+      flowId,
+      'agent-1',
+      1,
+      'cand-proj-1',
+      true,
+      '[VERIFY] go test ./...: OK'
+    );
     this.emitAgentComplete(
       flowId,
       'agent-2',
@@ -270,27 +307,48 @@ export class MockFlowSimulator {
       '[VERIFY] go build ./...: FAILED'
     );
 
-    const completedAgents = [
-      {
-        ...plannedAgents[0],
+    const completedAgents: AgentRecord[] = [
+      create(AgentRecordSchema, {
+        agentId: 'agent-1',
+        instruction: agent1Instruction,
+        baseRef: 'main',
         passed: true,
         candidateId: 'cand-proj-1',
         targetRef: 'candidate/cand-proj-1',
         verificationTrace: '[VERIFY] go test ./...: OK',
         files: [
-          { path: 'src/projection.go', status: 'added', additions: 6, deletions: 0 },
-          { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+          create(FileChangeSummarySchema, {
+            path: 'src/projection.go',
+            status: FileChangeStatus.ADDED,
+            additions: 6,
+            deletions: 0,
+          }),
+          create(FileChangeSummarySchema, {
+            path: 'src/main.go',
+            status: FileChangeStatus.MODIFIED,
+            additions: 2,
+            deletions: 1,
+          }),
         ],
-      },
-      {
-        ...plannedAgents[1],
+      }),
+      create(AgentRecordSchema, {
+        agentId: 'agent-2',
+        instruction: agent2Instruction,
+        baseRef: 'main',
         passed: false,
         candidateId: 'cand-proj-2',
         targetRef: 'candidate/cand-proj-2',
         verificationTrace:
           'verification failed:\n[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect',
-        files: [{ path: 'src/reflect_proj.go', status: 'added', additions: 5, deletions: 0 }],
-      },
+        files: [
+          create(FileChangeSummarySchema, {
+            path: 'src/reflect_proj.go',
+            status: FileChangeStatus.ADDED,
+            additions: 5,
+            deletions: 0,
+          }),
+        ],
+      }),
     ];
 
     const joinId = `${flowId}-join`;
@@ -311,12 +369,12 @@ export class MockFlowSimulator {
       parentId: architectNodeId,
       flowId,
       task: taskTitle,
-      status: 1,
-      summary: 'Generated 2 candidate branches (1 passed verification). Awaiting Fan-In strategy...',
+      status: FlowStatus.RUNNING,
+      summary:
+        'Generated 2 candidate branches (1 passed verification). Awaiting Fan-In strategy...',
       agents: completedAgents,
     });
 
-    // 6. Fan-In Strategy Loop (supports Adversarial Audit -> Strategy re-prompt!)
     let challengeCompleted = false;
     let lastAnchorId = joinId;
     let stratDecision: SelectStrategy;
@@ -348,7 +406,7 @@ export class MockFlowSimulator {
 
       if (stratDecision.strategyId === DelegationStrategy.CHALLENGE && !challengeCompleted) {
         challengeCompleted = true;
-        const retentionLabel = stratDecision.challengeRetention || 'keep_on_fix';
+        const retentionLabel = formatRetentionLabel(stratDecision.challengeRetention);
 
         const chalNodeId = `${flowId}-challenger`;
         this.host.upsertSubgraphEvent(flowId, {
@@ -393,14 +451,24 @@ export class MockFlowSimulator {
             candidateId: 'cand-proj-1',
             accepted: false,
             passed: true,
-            verificationStatus: 'verified',
-            resolutionStatus: 'pending',
+            verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+            resolutionStatus: 'CANDIDATE_RESOLUTION_STATUS_PENDING',
             baseRef: 'main',
             targetRef: 'candidate/cand-proj-1',
             reason: `[VERIFY] go test -race ./...: OK (adversarial bug fixed; retention=${retentionLabel})`,
             files: [
-              { path: 'src/projection.go', status: 'added', additions: 8, deletions: 0 },
-              { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+              {
+                path: 'src/projection.go',
+                status: 'FILE_CHANGE_STATUS_ADDED',
+                additions: 8,
+                deletions: 0,
+              },
+              {
+                path: 'src/main.go',
+                status: 'FILE_CHANGE_STATUS_MODIFIED',
+                additions: 2,
+                deletions: 1,
+              },
             ],
           },
         });
@@ -419,7 +487,7 @@ export class MockFlowSimulator {
         parentId: architectNodeId,
         flowId,
         task: taskTitle,
-        status: 2,
+        status: FlowStatus.COMPLETED,
         summary: 'Flow skipped by user; main branch left untouched.',
         agents: completedAgents,
       });
@@ -460,14 +528,28 @@ export class MockFlowSimulator {
           candidateId: 'cand-proj-1',
           accepted: Boolean(stratDecision.autoAccept),
           passed: true,
-          verificationStatus: 'verified',
-          resolutionStatus: stratDecision.autoAccept ? 'accepted' : 'pending',
+          verificationStatus: 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+          resolutionStatus: stratDecision.autoAccept
+            ? 'CANDIDATE_RESOLUTION_STATUS_ACCEPTED'
+            : 'CANDIDATE_RESOLUTION_STATUS_PENDING',
           baseRef: 'main',
-          targetRef: stratDecision.autoAccept ? 'proposal-cand-proj-1' : 'candidate/cand-proj-1',
+          targetRef: stratDecision.autoAccept
+            ? 'proposal-cand-proj-1'
+            : 'candidate/cand-proj-1',
           reason: '[VERIFY] go test ./...: OK',
           files: [
-            { path: 'src/projection.go', status: 'added', additions: 6, deletions: 0 },
-            { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+            {
+              path: 'src/projection.go',
+              status: 'FILE_CHANGE_STATUS_ADDED',
+              additions: 6,
+              deletions: 0,
+            },
+            {
+              path: 'src/main.go',
+              status: 'FILE_CHANGE_STATUS_MODIFIED',
+              additions: 2,
+              deletions: 1,
+            },
           ],
         },
       });
@@ -475,7 +557,16 @@ export class MockFlowSimulator {
 
       if (stratDecision.autoAccept) {
         const finalSummary = 'Refined solution synthesized and auto-accepted onto main.';
-        this.finishFlow(spaceId, chatId, flowEventId, architectNodeId, flowId, taskTitle, finalSummary, completedAgents);
+        this.finishFlow(
+          spaceId,
+          chatId,
+          flowEventId,
+          architectNodeId,
+          flowId,
+          taskTitle,
+          finalSummary,
+          completedAgents
+        );
         return;
       }
     }
@@ -485,14 +576,13 @@ export class MockFlowSimulator {
         spaceId,
         chatId,
         `review-${flowId}`,
-        2,
+        MessageType.MODEL,
         `### Assisted Candidate Review\n- **\`candidate/cand-proj-1\` (agent-1 — PASSED):** Cleanly isolates \`ProjectionEngine\` in \`src/projection.go\` with passing verification.\n- **\`candidate/cand-proj-2\` (agent-2 — FAILED):** Fails compilation on undefined \`ProjectReflect\`.`,
         ['backend'],
         { parent_id: architectNodeId }
       );
     }
 
-    // 7. Final Candidate Roster Review
     const rosterGateId = `${flowId}-manual-review`;
     this.host.upsertSubgraphEvent(flowId, {
       id: rosterGateId,
@@ -522,8 +612,18 @@ export class MockFlowSimulator {
                 isSynthesis: synthesisCreated,
                 verificationTrace: '[VERIFY] go test ./...: OK',
                 files: [
-                  { path: 'src/projection.go', status: 'added', additions: 6, deletions: 0 },
-                  { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+                  {
+                    path: 'src/projection.go',
+                    status: FileChangeStatus.ADDED,
+                    additions: 6,
+                    deletions: 0,
+                  },
+                  {
+                    path: 'src/main.go',
+                    status: FileChangeStatus.MODIFIED,
+                    additions: 2,
+                    deletions: 1,
+                  },
                 ],
               },
               {
@@ -535,7 +635,12 @@ export class MockFlowSimulator {
                 verificationTrace:
                   '[VERIFY] go build ./...: FAILED\nsrc/reflect_proj.go:9: undefined: ProjectReflect',
                 files: [
-                  { path: 'src/reflect_proj.go', status: 'added', additions: 5, deletions: 0 },
+                  {
+                    path: 'src/reflect_proj.go',
+                    status: FileChangeStatus.ADDED,
+                    additions: 5,
+                    deletions: 0,
+                  },
                 ],
               },
             ],
@@ -556,19 +661,43 @@ export class MockFlowSimulator {
         candidateId: chosenCand,
         accepted: revDecision.accepted,
         passed: chosenCand !== 'cand-proj-2',
-        verificationStatus: chosenCand === 'cand-proj-2' ? 'verify_failed' : 'verified',
-        resolutionStatus: revDecision.accepted ? 'accepted' : 'rejected',
+        verificationStatus:
+          chosenCand === 'cand-proj-2'
+            ? 'CANDIDATE_VERIFICATION_STATUS_VERIFY_FAILED'
+            : 'CANDIDATE_VERIFICATION_STATUS_VERIFIED',
+        resolutionStatus: revDecision.accepted
+          ? 'CANDIDATE_RESOLUTION_STATUS_ACCEPTED'
+          : 'CANDIDATE_RESOLUTION_STATUS_REJECTED',
         baseRef: 'main',
         targetRef: `proposal-${chosenCand}`,
         reason:
           revDecision.reason ||
-          (revDecision.accepted ? 'Merged via candidate roster' : 'Rejected via candidate roster'),
+          (revDecision.accepted
+            ? 'Merged via candidate roster'
+            : 'Rejected via candidate roster'),
         files:
           chosenCand === 'cand-proj-2'
-            ? [{ path: 'src/reflect_proj.go', status: 'added', additions: 5, deletions: 0 }]
+            ? [
+                {
+                  path: 'src/reflect_proj.go',
+                  status: 'FILE_CHANGE_STATUS_ADDED',
+                  additions: 5,
+                  deletions: 0,
+                },
+              ]
             : [
-                { path: 'src/projection.go', status: 'added', additions: 6, deletions: 0 },
-                { path: 'src/main.go', status: 'modified', additions: 2, deletions: 1 },
+                {
+                  path: 'src/projection.go',
+                  status: 'FILE_CHANGE_STATUS_ADDED',
+                  additions: 6,
+                  deletions: 0,
+                },
+                {
+                  path: 'src/main.go',
+                  status: 'FILE_CHANGE_STATUS_MODIFIED',
+                  additions: 2,
+                  deletions: 1,
+                },
               ],
       },
     });
@@ -596,7 +725,7 @@ export class MockFlowSimulator {
     flowId: string,
     task: string,
     summary: string,
-    agents: Record<string, unknown>[]
+    agents: AgentRecord[]
   ): void {
     this.emitFlowCard({
       spaceId,
@@ -605,7 +734,7 @@ export class MockFlowSimulator {
       parentId,
       flowId,
       task,
-      status: 2,
+      status: FlowStatus.COMPLETED,
       summary,
       agents,
     });
@@ -625,7 +754,7 @@ export class MockFlowSimulator {
               flowId,
               taskId: chatId,
               task,
-              status: 2,
+              status: FlowStatus.COMPLETED,
               summary,
             },
           },
@@ -642,7 +771,7 @@ export class MockFlowSimulator {
     spaceId: string,
     chatId: string,
     nodeId: string,
-    msgType: number,
+    msgType: MessageType,
     text: string,
     tags: string[] = [],
     edges: Record<string, string> = {},
@@ -677,9 +806,9 @@ export class MockFlowSimulator {
     parentId: string;
     flowId: string;
     task: string;
-    status: number;
+    status: FlowStatus;
     summary: string;
-    agents: Record<string, unknown>[];
+    agents: AgentRecord[];
   }): void {
     this.host.emit(
       create(WSEventSchema, {
@@ -703,7 +832,7 @@ export class MockFlowSimulator {
                   status: params.status,
                   summary: params.summary,
                   error: '',
-                  agents: params.agents as never,
+                  agents: params.agents,
                 },
               },
             },

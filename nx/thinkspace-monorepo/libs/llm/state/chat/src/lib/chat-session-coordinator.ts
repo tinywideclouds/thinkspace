@@ -32,7 +32,7 @@ export class ChatSessionCoordinator {
     const limit = this.uiSettings.digestLimit();
     this.cognitive.isLoadingMoreDigests.set(true);
     try {
-      const mapped = await this.chatApi.getDigests(spaceId, chatId, cursor, limit);
+      const mapped = await this.chatApi.getDigests(spaceId, chatId, cursor, limit, 'main');
       this.cognitive.upsertDigests(mapped);
       this.cognitive.hasMoreDigests.set(mapped.length >= limit);
       return mapped;
