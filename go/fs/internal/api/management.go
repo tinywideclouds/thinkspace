@@ -98,7 +98,17 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 }
 
 func (api *ManagementAPI) handleGetConfig(w http.ResponseWriter, r *http.Request) {
-	data, err := facade.MarshalRESTAppConfig(api.appCfg)
+	effCfg := api.appCfg
+	if len(effCfg.SupportedThinkStates) == 0 && api.registry != nil {
+		all := api.registry.GetAllThinkStates()
+		states := make([]string, 0, len(all))
+		for k := range all {
+			states = append(states, k)
+		}
+		sort.Strings(states)
+		effCfg.SupportedThinkStates = states
+	}
+	data, err := facade.MarshalRESTAppConfig(effCfg)
 	if err != nil {
 		http.Error(w, "Failed to encode config", http.StatusInternalServerError)
 		return

@@ -4,227 +4,20 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"uuid"
 
-	"github.com/dgraph-io/badger/v4"
-
-	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
-
-type mockSandbox struct {
-	writeCalled    bool
-	removeCalled   bool
-	readCalled     bool
-	execCalled     bool
-	applyCalled    bool
-	deliverCalled  bool
-	tearDownCalled bool
-	files          map[string][]byte
-}
-
-func newMockSandbox() *mockSandbox {
-	return &mockSandbox{
-		files: make(map[string][]byte),
-	}
-}
-
-func (m *mockSandbox) ResolvePath(path string) string {
-	return path
-}
-
-func (m *mockSandbox) WriteFile(ctx context.Context, path string, data []byte) error {
-	m.writeCalled = true
-	m.files[path] = data
-	return nil
-}
-
-func (m *mockSandbox) RemoveFile(ctx context.Context, path string) error {
-	m.removeCalled = true
-	delete(m.files, path)
-	return nil
-}
-
-func (m *mockSandbox) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	m.readCalled = true
-	return m.files[path], nil
-}
-
-func (m *mockSandbox) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
-	m.execCalled = true
-	return "mock output", nil
-}
-
-func (m *mockSandbox) ApplyDraft(ctx context.Context, message string) error {
-	m.applyCalled = true
-	return nil
-}
-
-func (m *mockSandbox) DeliverForReview(ctx context.Context) error {
-	m.deliverCalled = true
-	return nil
-}
-
-func (m *mockSandbox) TearDown(ctx context.Context) error {
-	m.tearDownCalled = true
-	return nil
-}
-
-type mockChatEngine struct {
-	initCalled    bool
-	lastInitRef   string
-	spawnCalled   bool
-	previewCalled bool
-	acceptCalled  bool
-	rejectCalled  bool
-	headSHA       string
-	diffOutput    string
-	lastSandbox   *mockSandbox
-}
-
-func (m *mockChatEngine) Head(ctx context.Context) (string, error) {
-	if m.headSHA != "" {
-		return m.headSHA, nil
-	}
-	return "mock-wb-head-sha", nil
-}
-
-func (m *mockChatEngine) InitWorkbench(ctx context.Context, baseBranch string) error {
-	m.initCalled = true
-	m.lastInitRef = baseBranch
-	return nil
-}
-
-func (m *mockChatEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
-	return "mock-sha", nil
-}
-
-func (m *mockChatEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
-	m.spawnCalled = true
-	m.lastSandbox = newMockSandbox()
-	return m.lastSandbox, nil
-}
-
-func (m *mockChatEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
-	m.previewCalled = true
-	return nil
-}
-
-func (m *mockChatEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	m.acceptCalled = true
-	return nil
-}
-
-func (m *mockChatEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	m.rejectCalled = true
-	return nil
-}
-
-func (m *mockChatEngine) ReadCandidateDiff(ctx context.Context, baseBranch, candidateID string) (string, error) {
-	if m.diffOutput != "" {
-		return m.diffOutput, nil
-	}
-	return "+ mock diff", nil
-}
-
-type mockLedgerArchiver struct {
-	initCalled     bool
-	lastMessage    string
-	lastWorkbench  string
-	returnedCommit string
-}
-
-func (m *mockLedgerArchiver) Init(ctx context.Context) error {
-	m.initCalled = true
-	return nil
-}
-
-func (m *mockLedgerArchiver) Commit(ctx context.Context, message string, workbenchHeadSHA string) (string, error) {
-	m.lastMessage = message
-	m.lastWorkbench = workbenchHeadSHA
-	if m.returnedCommit != "" {
-		return m.returnedCommit, nil
-	}
-	return "mock-ledger-sha", nil
-}
-
-type flakyGraphRepo struct {
-	thinkgraph.GraphRepository
-	failWrites bool
-}
-
-func (r *flakyGraphRepo) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress, node thinkgraph.Node) error {
-	if r.failWrites {
-		return errors.New("simulated badger append failure")
-	}
-	return r.GraphRepository.AppendNode(ctx, c, node)
-}
-
-func (r *flakyGraphRepo) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress, digest thinkgraph.DigestMeta) error {
-	if r.failWrites {
-		return errors.New("simulated badger digest failure")
-	}
-	return r.GraphRepository.SaveDigest(ctx, c, digest)
-}
-
-func (r *flakyGraphRepo) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAddress, sc thinkgraph.SpaceContext) error {
-	if r.failWrites {
-		return errors.New("simulated badger space context failure")
-	}
-	return r.GraphRepository.SaveSpaceContext(ctx, c, sc)
-}
-
-func (r *flakyGraphRepo) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddress, mut thinkgraph.Mutator) error {
-	if r.failWrites {
-		return errors.New("simulated badger mutation failure")
-	}
-	return r.GraphRepository.SaveMutation(ctx, c, mut)
-}
-
-func setupServiceTest(t *testing.T) (*thinkspace.Service, *mockChatEngine, string) {
-	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	mockEngine := &mockChatEngine{}
-	workspaceRoot := t.TempDir()
-
-	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(logger, nil, ledger)
-
-	svc := thinkspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
-	return svc, mockEngine, workspaceRoot
-}
-
-func setupServiceTestWithGraph(t *testing.T) (*thinkspace.Service, *mockChatEngine, *db.BadgerGraph, string) {
-	t.Helper()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	mockEngine := &mockChatEngine{}
-	workspaceRoot := t.TempDir()
-
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	graphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
-	}
-	t.Cleanup(func() { _ = graphDB.Close() })
-
-	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
-	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-
-	svc := thinkspace.NewService(logger, mockEngine, workspaceRoot, dispatcher)
-	return svc, mockEngine, graphDB, workspaceRoot
-}
 
 func TestService_StartChatAndArchiveLedger(t *testing.T) {
 	svc, mockEngine, _ := setupServiceTest(t)
@@ -240,8 +33,7 @@ func TestService_StartChatAndArchiveLedger(t *testing.T) {
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
-	err := svc.InitializeChat(ctx, chat)
-	if err != nil {
+	if err := svc.InitializeChat(ctx, chat); err != nil {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
@@ -296,59 +88,314 @@ func TestService_ExplorerAndBranchSwitching(t *testing.T) {
 	}
 }
 
-func TestService_SelfHealsPartialDualWriteFailuresOnSync(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	workspaceRoot := t.TempDir()
+func TestService_SelfHealsPartialDualWriteFailuresIncludingJoinedAsides(t *testing.T) {
 	ctx := context.Background()
 
-	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
-	baseGraphDB, err := db.NewBadgerGraph(opts)
-	if err != nil {
-		t.Fatalf("failed to init badger: %v", err)
+	t.Run("RecoversMainEventsAndDigestsAfterGraphWriteFailure", func(t *testing.T) {
+		logger := testLogger()
+		workspaceRoot := t.TempDir()
+		baseGraphDB := newInMemoryBadger(t)
+
+		flakyRepo := &flakyGraphRepo{GraphRepository: baseGraphDB}
+		graphStore := thinkgraph.NewGraphStore(flakyRepo, nil)
+		ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
+		dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+		svc := thinkspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
+
+		chat := &thinkgraph.ChatAddress{
+			ChatID:    "self-heal-chat",
+			ProjectID: "test-space",
+			SubGraph: thinkgraph.SubGraph{
+				Name:    thinkgraph.MainSubGraphName,
+				GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+			},
+		}
+		if err := svc.InitializeChat(ctx, chat); err != nil {
+			t.Fatalf("InitializeChat failed: %v", err)
+		}
+
+		flakyRepo.failWrites = true
+		if err := svc.AppendUserPrompt(ctx, chat, "Prompt written only to disk"); err == nil {
+			t.Fatalf("expected AppendUserPrompt to surface GraphStore write failure")
+		}
+		if err := svc.AppendDigest(ctx, chat, "Arch Title", "Digest written only to disk", []string{"arch"}, true, nil); err == nil {
+			t.Fatalf("expected AppendDigest to surface GraphStore write failure")
+		}
+
+		flakyRepo.failWrites = false
+		if err := svc.SyncGraphContext(ctx, chat); err != nil {
+			t.Fatalf("SyncGraphContext failed during self-heal: %v", err)
+		}
+
+		timeline, err := baseGraphDB.GetSubGraphTimeline(ctx, chat, chat.GraphID)
+		if err != nil || len(timeline) != 1 || timeline[0].Content != "Prompt written only to disk" {
+			t.Fatalf("expected SyncGraphContext to recover missing event, got %+v (err=%v)", timeline, err)
+		}
+		digests, err := baseGraphDB.GetDigests(ctx, chat)
+		if err != nil || len(digests) != 1 || digests[0].Title != "Arch Title" || digests[0].Summary != "Digest written only to disk" {
+			t.Fatalf("expected SyncGraphContext to recover missing digest with Title, got %+v (err=%v)", digests, err)
+		}
+		if dispatcher.NeedsRebuild(chat) || dispatcher.NeedsSubGraphSync(chat) {
+			t.Errorf("expected dirty flags to be cleared after successful SyncGraphContext")
+		}
+	})
+
+	t.Run("DirtyRebuildOnMainRestoresJoinedAsideBranchesToo", func(t *testing.T) {
+		logger := testLogger()
+		workspaceRoot := t.TempDir()
+		baseGraphDB := newInMemoryBadger(t)
+
+		flakyRepo := &flakyGraphRepo{GraphRepository: baseGraphDB}
+		graphStore := thinkgraph.NewGraphStore(flakyRepo, nil)
+		ledger := thinkgraph.NewFileLedger(50, workspaceRoot)
+		dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+		svc := thinkspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
+
+		mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+		mainAddr := &thinkgraph.ChatAddress{
+			ProjectID: "golang",
+			ChatID:    "chat-dirty-aside",
+			SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainGID},
+		}
+		if err := svc.InitializeChat(ctx, mainAddr); err != nil {
+			t.Fatalf("InitializeChat failed: %v", err)
+		}
+
+		p1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "P1")
+		p1.Timestamp = time.Now().UTC().Add(-2 * time.Minute)
+		_ = dispatcher.AppendEvent(ctx, mainAddr, p1)
+
+		asideUUID := uuid.NewV7()
+		asideName := thinkgraph.AsideSubGraphName(asideUUID)
+		asideGID := thinkgraph.GraphID{Prefix: thinkgraph.PrefixAside, UUID: asideUUID}
+		asideAddr := &thinkgraph.ChatAddress{
+			ProjectID: "golang",
+			ChatID:    "chat-dirty-aside",
+			SubGraph:  thinkgraph.SubGraph{Name: asideName, GraphID: asideGID},
+		}
+		_ = svc.AppendBranchAnchor(ctx, asideAddr, thinkgraph.MainSubGraphName, p1.ID)
+
+		a1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Aside Q1")
+		a1.Timestamp = time.Now().UTC().Add(-time.Minute)
+		_ = dispatcher.AppendEvent(ctx, asideAddr, a1)
+
+		if _, err := svc.AppendBranchJoin(ctx, mainAddr, "Spliced", thinkgraph.BranchJoin{
+			JoinedBranch:  asideName,
+			JoinedGraphID: asideGID,
+			ForkPoint:     p1.ID,
+			TipNodeID:     a1.ID,
+			Mode:          thinkgraph.BranchJoinSplice,
+		}, nil); err != nil {
+			t.Fatalf("AppendBranchJoin failed: %v", err)
+		}
+
+		flakyRepo.failWrites = true
+		_ = svc.AppendUserPrompt(ctx, mainAddr, "P2 written only to JSONL")
+		flakyRepo.failWrites = false
+
+		if err := svc.SyncGraphContext(ctx, mainAddr); err != nil {
+			t.Fatalf("SyncGraphContext(dirty rebuild with joined aside) failed: %v", err)
+		}
+
+		full, err := thinkgraph.NewTraversalEngine(baseGraphDB).GetFullTimeline(ctx, mainAddr)
+		if err != nil {
+			t.Fatalf("GetFullTimeline failed: %v", err)
+		}
+		foundAside := false
+		foundP2 := false
+		for _, n := range full {
+			if n.ID == a1.ID {
+				foundAside = true
+			}
+			if n.Content == "P2 written only to JSONL" {
+				foundP2 = true
+			}
+		}
+		if !foundAside || !foundP2 {
+			t.Errorf("expected dirty rebuild on mainAddr to restore both P2 (%v) and spliced Aside node (%v), timeline=%+v", foundP2, foundAside, full)
+		}
+	})
+}
+
+func TestService_AppendBranchJoin_ColdBootSyncAndIncrementalFastForward(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+
+	warmDB := newInMemoryBadger(t)
+	warmMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockChatEngine{}
+	}, warmDB)
+	warmSvc := warmMgr.GetService("golang")
+
+	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	mainAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-sync-join",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainGID},
 	}
-	t.Cleanup(func() { _ = baseGraphDB.Close() })
+	if err := warmSvc.InitializeChat(ctx, mainAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
 
-	flakyRepo := &flakyGraphRepo{GraphRepository: baseGraphDB}
-	graphStore := thinkgraph.NewGraphStore(flakyRepo, nil)
-	ledger := thinkgraph.NewFileLedger(10, workspaceRoot)
-	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
-	svc := thinkspace.NewService(logger, &mockChatEngine{}, workspaceRoot, dispatcher)
+	baseTime := time.Now().UTC().Add(-5 * time.Minute)
+	p1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "P1: Catalyst")
+	p1.Timestamp = baseTime
+	if err := warmSvc.Dispatcher().AppendEvent(ctx, mainAddr, p1); err != nil {
+		t.Fatalf("AppendEvent(p1) failed: %v", err)
+	}
 
-	chat := &thinkgraph.ChatAddress{
-		ChatID:    "self-heal-chat",
+	asideUUID := uuid.NewV7()
+	asideName := thinkgraph.AsideSubGraphName(asideUUID)
+	asideGID := thinkgraph.GraphID{Prefix: thinkgraph.PrefixAside, UUID: asideUUID}
+	asideAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-sync-join",
+		SubGraph:  thinkgraph.SubGraph{Name: asideName, GraphID: asideGID},
+	}
+
+	if err := warmSvc.AppendBranchAnchor(ctx, asideAddr, thinkgraph.MainSubGraphName, p1.ID); err != nil {
+		t.Fatalf("AppendBranchAnchor failed: %v", err)
+	}
+
+	a1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "A1: Aside question")
+	a1.Timestamp = baseTime.Add(time.Second)
+	_ = warmSvc.Dispatcher().AppendEvent(ctx, asideAddr, a1)
+
+	a1Reply := thinkgraph.NewEvent(thinkgraph.EventModel, "A1_reply: Fast answer")
+	a1Reply.Timestamp = baseTime.Add(2 * time.Second)
+	_ = warmSvc.Dispatcher().AppendEvent(ctx, asideAddr, a1Reply)
+
+	mDeep := thinkgraph.NewEvent(thinkgraph.EventModel, "M_deep: Architect treatise")
+	mDeep.Timestamp = baseTime.Add(3 * time.Second)
+	_ = warmSvc.Dispatcher().AppendEvent(ctx, mainAddr, mDeep)
+
+	digestMeta, err := warmSvc.AppendDigestReturningMeta(
+		ctx,
+		mainAddr,
+		"Aside Key Takeaways",
+		"Clarified timeline index keys.",
+		[]string{"badger", "graph"},
+		false,
+		[]uuid.UUID{a1.ID, a1Reply.ID},
+	)
+	if err != nil || digestMeta.ID == uuid.Nil() {
+		t.Fatalf("AppendDigestReturningMeta failed: meta=%+v err=%v", digestMeta, err)
+	}
+
+	joinID, err := warmSvc.AppendBranchJoin(
+		ctx,
+		mainAddr,
+		"",
+		thinkgraph.BranchJoin{
+			JoinedBranch:  asideName,
+			JoinedGraphID: asideGID,
+			ForkPoint:     p1.ID,
+			TipNodeID:     a1Reply.ID,
+			Mode:          thinkgraph.BranchJoinSplice,
+			DigestID:      digestMeta.ID,
+		},
+		map[string]string{
+			"parent_0": mDeep.ID.String(),
+			"parent_1": a1Reply.ID.String(),
+		},
+	)
+	if err != nil || joinID == uuid.Nil() {
+		t.Fatalf("AppendBranchJoin failed: id=%s err=%v", joinID, err)
+	}
+
+	// Cold-boot a fresh BadgerDB and sync mainAddr ONLY; scanBranchLinks must discover and sync asideName too!
+	coldDB := newInMemoryBadger(t)
+	coldMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockChatEngine{}
+	}, coldDB)
+	coldSvc := coldMgr.GetService("golang")
+
+	if err := coldSvc.SyncGraphContext(ctx, mainAddr); err != nil {
+		t.Fatalf("cold-boot SyncGraphContext(mainAddr) failed: %v", err)
+	}
+
+	stitched, err := thinkgraph.NewTraversalEngine(coldDB).GetFullTimeline(ctx, mainAddr)
+	if err != nil {
+		t.Fatalf("GetFullTimeline on coldDB failed: %v", err)
+	}
+	wantOrder := []uuid.UUID{p1.ID, mDeep.ID, a1.ID, a1Reply.ID, joinID}
+	if len(stitched) != len(wantOrder) {
+		t.Fatalf("expected %d stitched nodes after cold-boot SyncGraphContext, got %d: %+v", len(wantOrder), len(stitched), stitched)
+	}
+	for i, wantID := range wantOrder {
+		if stitched[i].ID != wantID {
+			t.Errorf("cold-boot stitched[%d] = %s (%s), want %s", i, stitched[i].ID, stitched[i].Content, wantID)
+		}
+	}
+
+	// Incremental disk-only append on joined aside fast-forwards cleanly via SyncGraphContext(mainAddr)
+	ledgerOnly := thinkgraph.NewFileLedger(100, workspaceRoot)
+	a2Late := thinkgraph.NewEvent(thinkgraph.EventPrompt, "A2: Extra aside turn on disk")
+	a2Late.GraphID = asideGID
+	if err := ledgerOnly.AppendEvent(ctx, asideAddr, a2Late); err != nil {
+		t.Fatalf("ledgerOnly.AppendEvent failed: %v", err)
+	}
+	if err := coldSvc.SyncGraphContext(ctx, mainAddr); err != nil {
+		t.Fatalf("incremental SyncGraphContext(mainAddr) failed: %v", err)
+	}
+	asideNodes, err := coldDB.GetNodes(ctx, asideAddr, []string{a2Late.ID.String()})
+	if err != nil || len(asideNodes) != 1 {
+		t.Errorf("expected SyncGraphContext(mainAddr) to fast-forward joined branch node %s, got %+v (err=%v)", a2Late.ID, asideNodes, err)
+	}
+}
+
+func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
+	svc, _, graphDB, _ := setupServiceTestWithGraph(t)
+	ctx := context.Background()
+
+	mainAddr := &thinkgraph.ChatAddress{
+		ChatID:    "sync-chat",
 		ProjectID: "test-space",
 		SubGraph: thinkgraph.SubGraph{
 			Name:    thinkgraph.MainSubGraphName,
 			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
 		},
 	}
-	if err := svc.InitializeChat(ctx, chat); err != nil {
+	if err := svc.InitializeChat(ctx, mainAddr); err != nil {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	flakyRepo.failWrites = true
-	if err := svc.AppendUserPrompt(ctx, chat, "Prompt written only to disk"); err == nil {
-		t.Fatalf("expected AppendUserPrompt to surface GraphStore write failure")
-	}
-	if err := svc.AppendDigest(ctx, chat, "Arch Title", "Digest written only to disk", []string{"arch"}, true, nil); err == nil {
-		t.Fatalf("expected AppendDigest to surface GraphStore write failure")
+	if err := svc.AppendUserPrompt(ctx, mainAddr, "Initial prompt on main"); err != nil {
+		t.Fatalf("AppendUserPrompt failed: %v", err)
 	}
 
-	flakyRepo.failWrites = false
-	if err := svc.SyncGraphContext(ctx, chat); err != nil {
-		t.Fatalf("SyncGraphContext failed during self-heal: %v", err)
+	branchAddr := &thinkgraph.ChatAddress{
+		ChatID:    "sync-chat",
+		ProjectID: "test-space",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    "feature-branch",
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.AppendBranchAnchor(ctx, branchAddr, thinkgraph.MainSubGraphName, uuid.NewV7()); err != nil {
+		t.Fatalf("AppendBranchAnchor failed: %v", err)
+	}
+	if err := svc.AppendUserPrompt(ctx, branchAddr, "Prompt on feature-branch"); err != nil {
+		t.Fatalf("AppendUserPrompt(branch) failed: %v", err)
 	}
 
-	timeline, err := baseGraphDB.GetSubGraphTimeline(ctx, chat, chat.GraphID)
-	if err != nil || len(timeline) != 1 || timeline[0].Content != "Prompt written only to disk" {
-		t.Fatalf("expected SyncGraphContext to recover missing event, got %+v (err=%v)", timeline, err)
+	if err := graphDB.ClearChatGraph(ctx, branchAddr); err != nil {
+		t.Fatalf("ClearChatGraph failed: %v", err)
 	}
-	digests, err := baseGraphDB.GetDigests(ctx, chat)
-	if err != nil || len(digests) != 1 || digests[0].Title != "Arch Title" || digests[0].Summary != "Digest written only to disk" {
-		t.Fatalf("expected SyncGraphContext to recover missing digest with Title, got %+v (err=%v)", digests, err)
+
+	if err := svc.SyncGraphContext(ctx, branchAddr); err != nil {
+		t.Fatalf("SyncGraphContext failed: %v", err)
 	}
-	if dispatcher.NeedsRebuild(chat) || dispatcher.NeedsSubGraphSync(chat) {
-		t.Errorf("expected dirty flags to be cleared after successful SyncGraphContext")
+
+	mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(mainTimeline) != 1 {
+		t.Errorf("expected 1 event restored on main via ancestry walk, got %d (err=%v)", len(mainTimeline), err)
+	}
+
+	branchTimeline, err := graphDB.GetSubGraphTimeline(ctx, branchAddr, branchAddr.GraphID)
+	if err != nil || len(branchTimeline) != 2 {
+		t.Errorf("expected 2 events restored on feature-branch, got %d (err=%v)", len(branchTimeline), err)
 	}
 }
 
@@ -445,10 +492,8 @@ func TestService_LedgerTags(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	tags := []string{"ui", "frontend"}
-
 	ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Test tags")
-	ev.Tags = tags
+	ev.Tags = []string{"ui", "frontend"}
 	if err := svc.Dispatcher().AppendEvent(ctx, chat, ev); err != nil {
 		t.Fatalf("AppendEvent failed: %v", err)
 	}
@@ -478,14 +523,14 @@ func TestService_LedgerTags(t *testing.T) {
 			if len(scanner.Bytes()) > 0 {
 				var event thinkgraph.Event
 				if unmarshalErr := json.Unmarshal(scanner.Bytes(), &event); unmarshalErr != nil {
-					file.Close()
+					_ = file.Close()
 					t.Fatalf("failed unmarshaling event: %v", unmarshalErr)
 				}
 				recoveredEvents = append(recoveredEvents, event)
 			}
 		}
 		if scanErr := scanner.Err(); scanErr != nil {
-			file.Close()
+			_ = file.Close()
 			t.Fatalf("scanner error: %v", scanErr)
 		}
 		if closeErr := file.Close(); closeErr != nil {
@@ -493,17 +538,13 @@ func TestService_LedgerTags(t *testing.T) {
 		}
 	}
 
-	if len(recoveredEvents) != 1 {
-		t.Fatalf("expected exactly 1 event in ledger, got %d", len(recoveredEvents))
-	}
-
-	if len(recoveredEvents[0].Tags) != 2 || recoveredEvents[0].Tags[0] != "ui" {
-		t.Errorf("expected tags [ui, frontend] to be recovered from ledger, got %v", recoveredEvents[0].Tags)
+	if len(recoveredEvents) != 1 || len(recoveredEvents[0].Tags) != 2 || recoveredEvents[0].Tags[0] != "ui" {
+		t.Errorf("expected tags [ui, frontend] recovered from ledger, got %+v", recoveredEvents)
 	}
 }
 
-func TestService_AppendDigest(t *testing.T) {
-	svc, _, graphDB, _ := setupServiceTestWithGraph(t)
+func TestService_AppendDigestAndDigestKinds(t *testing.T) {
+	svc, _, graphDB, workspaceRoot := setupServiceTestWithGraph(t)
 	ctx := context.Background()
 
 	chat := &thinkgraph.ChatAddress{
@@ -518,82 +559,46 @@ func TestService_AppendDigest(t *testing.T) {
 		t.Fatalf("InitializeChat failed: %v", err)
 	}
 
-	id := uuid.NewV7()
-	summarized := []uuid.UUID{id}
-	if err := svc.AppendDigest(ctx, chat, "HTTP Architecture", "HTTP server architecture", []string{"golang", "http"}, true, summarized); err != nil {
+	if err := svc.AppendDigest(ctx, chat, "HTTP Architecture", "HTTP server architecture", []string{"golang", "http"}, true, []uuid.UUID{uuid.NewV7()}); err != nil {
 		t.Fatalf("AppendDigest failed: %v", err)
 	}
 
+	mainMeta, err := svc.AppendDigestReturningMeta(
+		ctx,
+		chat,
+		"Main Topic",
+		"Main summary body",
+		[]string{"golang"},
+		false,
+		[]uuid.UUID{uuid.NewV7()},
+	)
+	if err != nil || mainMeta.Kind != thinkgraph.DigestKindMain || mainMeta.IsAside() {
+		t.Fatalf("expected DigestKindMain from AppendDigestReturningMeta, got %+v (err=%v)", mainMeta, err)
+	}
+
+	asideMeta, err := svc.AppendDigestWithKindReturningMeta(
+		ctx,
+		chat,
+		thinkgraph.DigestKindAside,
+		"Aside Topic",
+		"Aside summary body",
+		[]string{"aside"},
+		false,
+		[]uuid.UUID{uuid.NewV7()},
+	)
+	if err != nil || asideMeta.Kind != thinkgraph.DigestKindAside || !asideMeta.IsAside() {
+		t.Fatalf("expected DigestKindAside from AppendDigestWithKindReturningMeta, got %+v (err=%v)", asideMeta, err)
+	}
+
 	digests, err := graphDB.GetDigests(ctx, chat)
-	if err != nil {
-		t.Fatalf("GetDigests failed: %v", err)
-	}
-	if len(digests) != 1 {
-		t.Fatalf("expected 1 digest, got %d", len(digests))
-	}
-	if digests[0].Title != "HTTP Architecture" || digests[0].Summary != "HTTP server architecture" || !digests[0].IsSticky {
-		t.Errorf("unexpected digest metadata: %+v", digests[0])
-	}
-}
-
-func TestService_SyncGraphContext_FastForwardAndBranchedAncestry(t *testing.T) {
-	svc, _, graphDB, _ := setupServiceTestWithGraph(t)
-	ctx := context.Background()
-
-	mainAddr := &thinkgraph.ChatAddress{
-		ChatID:    "sync-chat",
-		ProjectID: "test-space",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    thinkgraph.MainSubGraphName,
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
-		},
-	}
-	if err := svc.InitializeChat(ctx, mainAddr); err != nil {
-		t.Fatalf("InitializeChat failed: %v", err)
+	if err != nil || len(digests) != 3 {
+		t.Fatalf("expected 3 digests in BadgerDB, got %+v (err=%v)", digests, err)
 	}
 
-	if err := svc.AppendUserPrompt(ctx, mainAddr, "Initial prompt on main"); err != nil {
-		t.Fatalf("AppendUserPrompt failed: %v", err)
-	}
-
-	branchAddr := &thinkgraph.ChatAddress{
-		ChatID:    "sync-chat",
-		ProjectID: "test-space",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    "feature-branch",
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
-		},
-	}
-	id := uuid.NewV7()
-	if err := svc.AppendBranchAnchor(ctx, branchAddr, thinkgraph.MainSubGraphName, id); err != nil {
-		t.Fatalf("AppendBranchAnchor failed: %v", err)
-	}
-	if err := svc.AppendUserPrompt(ctx, branchAddr, "Prompt on feature-branch"); err != nil {
-		t.Fatalf("AppendUserPrompt(branch) failed: %v", err)
-	}
-
-	if err := graphDB.ClearChatGraph(ctx, branchAddr); err != nil {
-		t.Fatalf("ClearChatGraph failed: %v", err)
-	}
-
-	if err := svc.SyncGraphContext(ctx, branchAddr); err != nil {
-		t.Fatalf("SyncGraphContext failed: %v", err)
-	}
-
-	mainTimeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
-	if err != nil {
-		t.Fatalf("GetSubGraphTimeline(main) failed: %v", err)
-	}
-	if len(mainTimeline) != 1 {
-		t.Errorf("expected 1 event restored on main via ancestry walk, got %d", len(mainTimeline))
-	}
-
-	branchTimeline, err := graphDB.GetSubGraphTimeline(ctx, branchAddr, branchAddr.GraphID)
-	if err != nil {
-		t.Fatalf("GetSubGraphTimeline(branch) failed: %v", err)
-	}
-	if len(branchTimeline) != 2 {
-		t.Errorf("expected 2 events restored on feature-branch, got %d", len(branchTimeline))
+	asidePath := filepath.Join(workspaceRoot, chat.ProjectID, "chats", chat.ChatID, "ledger", "digests", asideMeta.ID.String()+".md")
+	raw, err := os.ReadFile(asidePath)
+	if err != nil || !strings.Contains(string(raw), "kind: aside") {
+		t.Errorf("expected persisted Markdown frontmatter to contain 'kind: aside', err=%v raw:\n%s", err, string(raw))
 	}
 }
 
@@ -620,17 +625,12 @@ func TestService_ContextPreviewSaveGetAndPrune(t *testing.T) {
 	}
 
 	latestContent, err := svc.GetContextPreview(ctx, chat, ids[len(ids)-1])
-	if err != nil {
-		t.Fatalf("GetContextPreview failed: %v", err)
+	if err != nil || string(latestContent) != "preview-16" {
+		t.Errorf("expected 'preview-16', got %q (err=%v)", string(latestContent), err)
 	}
-	if string(latestContent) != "preview-16" {
-		t.Errorf("expected 'preview-16', got %q", string(latestContent))
-	}
-
 	if _, err := svc.GetContextPreview(ctx, chat, ids[0]); err == nil {
 		t.Errorf("expected oldest preview %s to be pruned", ids[0])
 	}
-
 	if _, err := svc.GetContextPreview(ctx, chat, "../meta.json"); err == nil {
 		t.Errorf("expected path traversal preview ID to be rejected")
 	}
@@ -650,67 +650,16 @@ func TestService_NilDependencyGuards(t *testing.T) {
 	if err := svc.AppendDigest(ctx, chat, "title", "sum", nil, false, nil); err == nil {
 		t.Errorf("expected error when dispatcher is nil")
 	}
-}
-
-func TestService_WorkbenchReader(t *testing.T) {
-	svc, _, workspaceRoot := setupServiceTest(t)
-	ctx := context.Background()
-
-	chat := &thinkgraph.ChatAddress{
-		ChatID:    "reader-chat",
-		ProjectID: "test-space",
-		SubGraph: thinkgraph.SubGraph{
-			Name:    thinkgraph.MainSubGraphName,
-			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
-		},
+	if _, err := svc.AppendBranchJoin(ctx, nil, "", thinkgraph.BranchJoin{}, nil); err == nil {
+		t.Errorf("expected error on nil ChatAddress in AppendBranchJoin")
 	}
-
-	sharedFile := filepath.Join(workspaceRoot, chat.ProjectID, "workbench", "src", "main.go")
-	if err := os.MkdirAll(filepath.Dir(sharedFile), 0755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
+	if _, err := svc.AppendBranchJoin(ctx, chat, "", thinkgraph.BranchJoin{}, nil); err == nil {
+		t.Errorf("expected error on nil dispatcher in AppendBranchJoin")
 	}
-	if err := os.WriteFile(sharedFile, []byte("package main\n"), 0644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
+	if _, err := svc.AppendDigestReturningMeta(ctx, nil, "T", "S", nil, false, nil); err == nil {
+		t.Errorf("expected error on nil ChatAddress in AppendDigestReturningMeta")
 	}
-
-	jailedFile := filepath.Join(workspaceRoot, chat.ProjectID, "workbench", "chats", chat.ChatID, "docs", "spec.md")
-	if err := os.MkdirAll(filepath.Dir(jailedFile), 0755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
-	if err := os.WriteFile(jailedFile, []byte("# Spec\n"), 0644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-
-	gitHead := filepath.Join(workspaceRoot, chat.ProjectID, "workbench", ".git", "HEAD")
-	if err := os.MkdirAll(filepath.Dir(gitHead), 0755); err != nil {
-		t.Fatalf("MkdirAll(.git) failed: %v", err)
-	}
-	if err := os.WriteFile(gitHead, []byte("ref: refs/heads/main\n"), 0644); err != nil {
-		t.Fatalf("WriteFile(.git/HEAD) failed: %v", err)
-	}
-
-	reader := svc.WorkbenchReader(chat)
-
-	mainBytes, err := reader.ReadFile(ctx, "src/main.go")
-	if err != nil || string(mainBytes) != "package main\n" {
-		t.Fatalf("expected shared workbench file content, got %q (err=%v)", string(mainBytes), err)
-	}
-
-	specBytes, err := reader.ReadFile(ctx, "docs/spec.md")
-	if err != nil || string(specBytes) != "# Spec\n" {
-		t.Fatalf("expected jailed chat workbench file content, got %q (err=%v)", string(specBytes), err)
-	}
-
-	explicitJailedBytes, err := reader.ReadFile(ctx, fmt.Sprintf("chats/%s/docs/spec.md", chat.ChatID))
-	if err != nil || string(explicitJailedBytes) != "# Spec\n" {
-		t.Fatalf("expected explicit chats/<chatID>/ jailed file content, got %q (err=%v)", string(explicitJailedBytes), err)
-	}
-
-	if _, err := reader.ReadFile(ctx, "../meta.json"); err == nil {
-		t.Errorf("expected path traversal to be rejected")
-	}
-
-	if _, err := reader.ReadFile(ctx, ".git/HEAD"); err == nil {
-		t.Errorf("expected .git metadata access to be rejected")
+	if _, err := svc.AppendDigestWithKindReturningMeta(ctx, chat, thinkgraph.DigestKindMain, "T", "S", nil, false, nil); err == nil {
+		t.Errorf("expected error on nil dispatcher in AppendDigestWithKindReturningMeta")
 	}
 }

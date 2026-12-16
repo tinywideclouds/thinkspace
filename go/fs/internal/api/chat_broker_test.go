@@ -308,7 +308,7 @@ func TestChatBroker_DetachedNilSafetyAndStreamForwarding(t *testing.T) {
 	}
 }
 
-func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *testing.T) {
+func TestChatBroker_GatekeeperMethodsModelFallbackFlowRecoveryAndContextCancelUnblock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -344,6 +344,24 @@ func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *tes
 	gotFB := <-fbDone
 	if gotFB.Action != gate.ModelFallbackUseFallback || gotFB.Scope != gate.FallbackScopeToday {
 		t.Errorf("unexpected ResolveModelFallback decision: %+v", gotFB)
+	}
+
+	recDone := make(chan flows.NodeRecoveryDecision, 1)
+	go func() {
+		recDone <- broker.RecoverEpicNodes([]flows.WorkPackage{
+			{ID: "agent-1", Title: "agent-1", Status: flows.WorkPackageFailed, FailureTrace: "429 RESOURCE_EXHAUSTED"},
+		}, "Auto-retry failed. Retry or cancel?")
+	}()
+	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "requestFlowRecovery") {
+		t.Fatalf("expected requestFlowRecovery frame, got %q (err=%v)", string(msg), readErr)
+	}
+	broker.PushFlowRecoveryDecision(flows.NodeRecoveryDecision{
+		Action:   flows.RecoveryRetry,
+		Guidance: "Budget topped up",
+	})
+	gotRec := <-recDone
+	if gotRec.Action != flows.RecoveryRetry || gotRec.Guidance != "Budget topped up" {
+		t.Errorf("unexpected RecoverEpicNodes decision: %+v", gotRec)
 	}
 
 	scaffDone := make(chan bool, 1)
@@ -429,6 +447,9 @@ func TestChatBroker_GatekeeperMethodsModelFallbackAndContextCancelUnblock(t *tes
 		if fbDec := cancelledBroker.ResolveModelFallback(gate.ModelFallbackRequest{PrimaryModel: "m1"}); fbDec.Action != gate.ModelFallbackCancel {
 			t.Errorf("expected ModelFallbackCancel on cancelled broker, got %+v", fbDec)
 		}
+		if recDec := cancelledBroker.RecoverEpicNodes(nil, "recover"); recDec.Action != flows.RecoverySkip {
+			t.Errorf("expected RecoverySkip on cancelled broker, got %+v", recDec)
+		}
 		if cancelledBroker.ConfirmScaffold(tools.ScaffoldApprovalRequest{TargetThinkState: "golang", Reasoning: "x"}) {
 			t.Errorf("expected false ConfirmScaffold on cancelled broker")
 		}
@@ -483,7 +504,6 @@ func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan
 		},
 	}
 
-	// Regression: Protobuf round-trip omits server-only ThinkState; ReviewEpicPlan must preserve it
 	pbPlan := facade.MapEpicPlanToProto(origPlan)
 	pbPlan.Packages[0].AgentCount = 2
 	wireTuned := facade.MapEpicPlanFromProto(pbPlan)
@@ -507,7 +527,6 @@ func TestChatBroker_ReviewEpicPlan_PreservesThinkStateAndRejectsInvalidTunedPlan
 		t.Fatalf("ReviewEpicPlan lost ThinkState domain assignments after UI tuning: %+v", merged.Packages)
 	}
 
-	// Malicious/invalid tunedPlan (path traversal) falls back safely to origPlan
 	badTuned := origPlan.Clone()
 	badTuned.Packages[0].TargetFiles = []string{"../../etc/passwd"}
 	go func() {

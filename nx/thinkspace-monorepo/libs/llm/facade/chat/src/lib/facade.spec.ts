@@ -10,9 +10,12 @@ import {
   GraphEventSchema,
   MessageType,
   PhaseGateAction as ProtoPhaseGateAction,
+  RecoveryAction as ProtoRecoveryAction,
+  RequestFlowRecoverySchema,
   SyncHistorySchema,
   SyncSubGraphSchema,
   WSEventSchema,
+  WorkPackageStatus as ProtoWorkPackageStatus,
 } from '@org/llm-core-protos';
 import {
   DelegationStrategy,
@@ -22,7 +25,7 @@ import {
 import { ChatRestFacade, ChatWsFacade } from './facade';
 
 describe('ChatWsFacade & ChatRestFacade', () => {
-  it('routes inbound WSEvent payloads (including digestsUpserted) and builds outbound WSEvent commands', () => {
+  it('routes inbound WSEvent payloads (including digestsUpserted and requestFlowRecovery) and builds outbound WSEvent commands', () => {
     expect(ChatWsFacade.toDomain(create(WSEventSchema))).toBeNull();
 
     expect(
@@ -81,6 +84,46 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         },
       ],
     });
+
+    const mappedRecovery = ChatWsFacade.toDomain(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestFlowRecovery',
+          value: create(RequestFlowRecoverySchema, {
+            prompt: 'Automatic retry failed: 429 RESOURCE_EXHAUSTED',
+            failedPackages: [
+              {
+                id: 'agent-1',
+                title: 'agent-1',
+                instruction: 'Write Ur-Nammu',
+                targetFiles: ['sumerian/ur-3/code-of-ur-nammu.md'],
+                status: ProtoWorkPackageStatus.FAILED,
+                failureTrace: '429 RESOURCE_EXHAUSTED',
+              },
+            ],
+          }),
+        },
+      })
+    );
+    expect(mappedRecovery?.type).toBe('request_flow_recovery');
+    if (mappedRecovery?.type === 'request_flow_recovery') {
+      expect(mappedRecovery.request.prompt).toContain('429 RESOURCE_EXHAUSTED');
+      expect(mappedRecovery.request.failedPackages).toHaveLength(1);
+      expect(mappedRecovery.request.failedPackages[0].id).toBe('agent-1');
+    }
+
+    const recoveryOut = ChatWsFacade.createFlowRecoveryDecision({
+      action: 'retry',
+      targetPackageIds: ['agent-1'],
+      guidance: 'Budget topped up',
+      agentCount: 2,
+    });
+    expect(recoveryOut.payload.case).toBe('flowRecoveryDecision');
+    if (recoveryOut.payload.case === 'flowRecoveryDecision') {
+      expect(recoveryOut.payload.value.action).toBe(ProtoRecoveryAction.RETRY);
+      expect(recoveryOut.payload.value.guidance).toBe('Budget topped up');
+      expect(recoveryOut.payload.value.targetPackageIds).toEqual(['agent-1']);
+    }
 
     expect(
       ChatWsFacade.toDomain(

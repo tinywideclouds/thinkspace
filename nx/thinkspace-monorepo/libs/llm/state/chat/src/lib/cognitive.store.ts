@@ -7,6 +7,7 @@ import {
   DigestMeta,
   EpicFinalResolutionPrompt,
   FileContextMetaData,
+  FlowRecoveryRequest,
   FlowStagePlanConfig,
   ModelFallbackRequest,
   PendingScaffoldRequest,
@@ -117,6 +118,7 @@ export class CognitiveStore {
   public pendingPlanReview = signal<PlanReviewRequest | null>(null);
   public pendingEpicFinalResolution = signal<EpicFinalResolutionPrompt | null>(null);
   public pendingModelFallback = signal<ModelFallbackRequest | null>(null);
+  public pendingFlowRecovery = signal<FlowRecoveryRequest | null>(null);
 
   public activeFlowStagePlan = signal<FlowStagePlanConfig | null>(null);
   public activeTurnAutoChallenged = signal<boolean>(false);
@@ -393,6 +395,7 @@ export class CognitiveStore {
     this.pendingPlanReview.set(null);
     this.pendingEpicFinalResolution.set(null);
     this.pendingModelFallback.set(null);
+    this.pendingFlowRecovery.set(null);
     this.activeFlowStagePlan.set(null);
     this.activeTurnAutoChallenged.set(false);
   }

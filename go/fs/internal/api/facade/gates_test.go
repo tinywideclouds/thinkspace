@@ -151,6 +151,41 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected ModelFallbackDecision fields: %+v", fbIn.ModelFallbackDecision)
 	}
 
+	flowRecBytes, err := facade.MarshalRequestFlowRecovery([]flows.WorkPackage{
+		{
+			ID:           "agent-1",
+			Title:        "agent-1",
+			Instruction:  "Create sumerian/ur-3/code-of-ur-nammu.md",
+			TargetFiles:  []string{"sumerian/ur-3/code-of-ur-nammu.md"},
+			Status:       flows.WorkPackageFailed,
+			FailureTrace: "429 RESOURCE_EXHAUSTED",
+		},
+	}, "Automatic flow retry failed. Retry again or cancel?")
+	if err != nil {
+		t.Fatalf("MarshalRequestFlowRecovery failed: %v", err)
+	}
+	var strictRecEv pb.WSEvent
+	if err := strictProtoUnmarshaler.Unmarshal(flowRecBytes, &strictRecEv); err != nil {
+		t.Fatalf("strict unmarshal RequestFlowRecovery failed: %v\npayload: %s", err, string(flowRecBytes))
+	}
+	if strictRecEv.GetRequestFlowRecovery() == nil ||
+		len(strictRecEv.GetRequestFlowRecovery().GetFailedPackages()) != 1 ||
+		strictRecEv.GetRequestFlowRecovery().GetFailedPackages()[0].GetFailureTrace() != "429 RESOURCE_EXHAUSTED" {
+		t.Errorf("unexpected decoded RequestFlowRecovery: %+v", strictRecEv.GetRequestFlowRecovery())
+	}
+
+	recIn, err := facade.UnmarshalInbound([]byte(`{"flowRecoveryDecision":{"action":"RECOVERY_ACTION_RETRY","targetPackageIds":["agent-1"],"guidance":"Budget replenished","agentCount":2}}`))
+	if err != nil || recIn.Type != "flow_recovery_decision" || recIn.FlowRecoveryDecision == nil {
+		t.Fatalf("unexpected FlowRecoveryDecision decode: %+v (err=%v)", recIn, err)
+	}
+	if recIn.FlowRecoveryDecision.Action != flows.RecoveryRetry ||
+		recIn.FlowRecoveryDecision.Guidance != "Budget replenished" ||
+		recIn.FlowRecoveryDecision.AgentCount != 2 ||
+		len(recIn.FlowRecoveryDecision.TargetPackageIDs) != 1 ||
+		recIn.FlowRecoveryDecision.TargetPackageIDs[0] != "agent-1" {
+		t.Errorf("unexpected FlowRecoveryDecision fields: %+v", recIn.FlowRecoveryDecision)
+	}
+
 	summaryID := uuid.NewV7()
 	pgBytes, err := facade.MarshalRequestPhaseGate(facade.PhaseGateState{
 		Request: flows.PhaseGateRequest{

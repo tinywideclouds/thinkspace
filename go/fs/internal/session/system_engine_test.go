@@ -2,6 +2,8 @@ package session_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,16 +20,22 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-type seMockThinkSpace struct{}
+type seMockThinkSpace struct {
+	cfg        thinkstate.Config
+	initCalled bool
+}
 
-func (s *seMockThinkSpace) Config() thinkstate.Config     { return thinkstate.Config{} }
+func (s *seMockThinkSpace) Config() thinkstate.Config     { return s.cfg }
 func (s *seMockThinkSpace) Verifier() thinkstate.Verifier { return nil }
 func (s *seMockThinkSpace) Mapbook() thinkstate.Mapbook   { return s }
 func (s *seMockThinkSpace) GenerateLayers(context.Context, workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
 	return map[thinkstate.MapbookLayer]string{}, nil
 }
-func (s *seMockThinkSpace) Patcher() workbench.Patcher                              { return nil }
-func (s *seMockThinkSpace) Initialize(context.Context, workbench.WorkspaceFS) error { return nil }
+func (s *seMockThinkSpace) Patcher() workbench.Patcher { return nil }
+func (s *seMockThinkSpace) Initialize(context.Context, workbench.WorkspaceFS) error {
+	s.initCalled = true
+	return nil
+}
 func (s *seMockThinkSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
 	return nil
 }
@@ -148,6 +156,68 @@ func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 		if n.ID == catalystID && n.Metadata["transitioned_to"] != "golang" {
 			t.Errorf("Expected catalyst prompt to receive 'transitioned_to: golang' metadata badge, got: %v", n.Metadata)
 		}
+	}
+}
+
+func TestSystemEngine_Execute_LazilyScaffoldsPluginYAMLAndReportsEditablePath(t *testing.T) {
+	ctx := context.Background()
+	systemEngine, _, wsService, registry, spaceID, chatID := setupSystemEngineTest(t)
+
+	var builtFromSpaceYAML *seMockThinkSpace
+	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
+		builtFromSpaceYAML = &seMockThinkSpace{cfg: cfg}
+		return builtFromSpaceYAML
+	})
+
+	_, err := registry.RegisterAdvertisedPluginYAML([]byte(`
+typescript:
+  version: 1
+  type: "thinkstate"
+  driver: "plugin"
+  runtime: "local"
+  name: "typescript"
+  system_prompt: "TypeScript rules."
+  roles:
+    manager:
+      model: "gemini-4-carbon"
+    worker:
+      model: "gemini-4-hydrogen"
+`), "127.0.0.1:50099", ".adversarial.spec.ts")
+	if err != nil {
+		t.Fatalf("RegisterAdvertisedPluginYAML failed: %v", err)
+	}
+
+	expectedYAMLPath := filepath.Join(wsService.WorkspaceRoot(), spaceID, "chats", "configs", "typescript.yaml")
+	if _, statErr := os.Stat(expectedYAMLPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected typescript.yaml not to exist before transition")
+	}
+
+	address := &thinkgraph.ChatAddress{
+		ChatID:    chatID,
+		ProjectID: spaceID,
+		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	ui := &seRecordingUI{testUI: testUI{reviewApproved: true}}
+	emitter := &seMockEmitter{}
+
+	if _, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), &signals.SignalTransition{
+		TargetThinkState: "typescript",
+	}, ui, ui, emitter); err != nil {
+		t.Fatalf("Execute(typescript) failed: %v", err)
+	}
+
+	if _, statErr := os.Stat(expectedYAMLPath); statErr != nil {
+		t.Fatalf("expected lazy transition to materialize %s: %v", expectedYAMLPath, statErr)
+	}
+	if builtFromSpaceYAML == nil || !builtFromSpaceYAML.initCalled || builtFromSpaceYAML.cfg.Plugin.Endpoint != "127.0.0.1:50099" {
+		t.Errorf("expected plugin ThinkState rebuilt from space YAML with preserved live endpoint 127.0.0.1:50099, got %+v", builtFromSpaceYAML)
+	}
+	slashExpected := filepath.ToSlash(expectedYAMLPath)
+	if len(ui.textChunks) == 0 || !strings.Contains(ui.textChunks[0], slashExpected) {
+		t.Errorf("expected UI notice announcing exact editable YAML path %q, got %v", slashExpected, ui.textChunks)
+	}
+	if len(emitter.events) == 0 || !strings.Contains(emitter.events[0].Message, slashExpected) {
+		t.Errorf("expected transition telemetry message to include %q, got %+v", slashExpected, emitter.events)
 	}
 }
 

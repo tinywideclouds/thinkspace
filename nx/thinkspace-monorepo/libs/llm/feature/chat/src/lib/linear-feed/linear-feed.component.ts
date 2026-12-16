@@ -17,6 +17,7 @@ import {
   ContextStage,
   EpicFinalAction,
   EpicFinalResolutionPrompt,
+  FlowRecoveryRequest,
   ModelFallbackRequest,
   TimelineGapItem,
   Turn,
@@ -30,6 +31,7 @@ import {
 } from '@org/llm-state-chat';
 import {
   ChatFallbackPromptComponent,
+  ChatFlowRecoveryPromptComponent,
   ChatPhaseGatePromptComponent,
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,
@@ -84,6 +86,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     AsideTrackBlockComponent,
     DigestTocDrawerComponent,
     ChatFallbackPromptComponent,
+    ChatFlowRecoveryPromptComponent,
     ChatStrategyPromptComponent,
     ChatReviewPromptComponent,
     ChatScaffoldPromptComponent,
@@ -283,6 +286,10 @@ export class LinearFeedComponent {
 
   public pendingModelFallback(): ModelFallbackRequest | null {
     return this.facade.pendingModelFallback?.() ?? null;
+  }
+
+  public pendingFlowRecovery(): FlowRecoveryRequest | null {
+    return this.facade.pendingFlowRecovery?.() ?? null;
   }
 
   private isAnyLeftDrawerOpen(): boolean {

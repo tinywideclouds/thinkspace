@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"uuid"
 
@@ -16,28 +17,80 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// OrphanedFlow describes an interrupted flow whose candidate branches
-// are still alive in the workbench after a server restart.
+// OrphanedFlow describes an interrupted flow after a server restart:
+//   - If Candidates is non-empty, live candidate/* branches survived and resume at ReviewCandidateRoster.
+//   - If Candidates is empty and PendingTasks is non-empty, the flow was interrupted before workers
+//     delivered branches and auto-resumes execution in-place on FlowNodeID / FlowID.
 type OrphanedFlow struct {
-	FlowNodeID uuid.UUID
-	FlowID     string
-	Agents     []flows.AgentRecord
-	Candidates []flows.Candidate
+	FlowNodeID     uuid.UUID
+	ProposalNodeID uuid.UUID
+	CatalystID     uuid.UUID
+	CatalystPrompt string
+	FlowID         string
+	Summary        string
+	ExecutionMode  flows.ExecutionMode
+	PendingTasks   []flows.SubAgentTask
+	Agents         []flows.AgentRecord
+	Candidates     []flows.Candidate
 }
 
-// OrphanRecoverer detects and resolves interrupted flows that still have
-// live candidate/* branches in the workbench.
+// FlowResumeExecutor executes an in-place flow resume Flow on the parent ChatAddress.
+type FlowResumeExecutor func(
+	ctx context.Context,
+	parentAddr *thinkgraph.ChatAddress,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error
+
+// inPlaceFlowResume dispatches an interrupted pre-candidate flow directly on its existing
+// EventFlowLifecycle node and flow-<uuid> subgraph without re-running Manager planning.
+type inPlaceFlowResume struct {
+	existingFlowID uuid.UUID
+	subFlow        flows.Flow
+	summary        string
+	initialState   flows.FlowState
+}
+
+func (f *inPlaceFlowResume) Name() string  { return "InPlaceFlowResume" }
+func (f *inPlaceFlowResume) MaxSteps() int { return 3 }
+
+func (f *inPlaceFlowResume) Next(state flows.FlowState) flows.FlowDirective {
+	if !state.CompletedSteps["delegate"] {
+		subState := f.initialState
+		subState.InitialTasks = append([]flows.SubAgentTask(nil), f.initialState.InitialTasks...)
+		return flows.FlowDirective{
+			StepID:         "delegate",
+			Action:         flows.ActionSubFlow,
+			ExistingFlowID: f.existingFlowID,
+			Summary:        f.summary,
+			SubFlow:        f.subFlow,
+			SubGraphPrefix: thinkgraph.PrefixFlow,
+			SubFlowState:   &subState,
+		}
+	}
+	return flows.FlowDirective{
+		Action:  flows.ActionFinish,
+		Summary: state.StepOutputs["delegate"].Text,
+	}
+}
+
+// OrphanRecoverer detects and resolves interrupted flows after a server restart or disconnect,
+// handling both post-worker candidate branch recovery and pre-worker in-place task auto-resume.
 type OrphanRecoverer struct {
 	logger           *slog.Logger
 	spaceID          string
 	chatID           string
 	workspaceService *thinkspace.Service
 	broadcaster      *topology.Broadcaster
+	resumeExecutor   FlowResumeExecutor
 }
 
 func NewOrphanRecoverer(
@@ -53,6 +106,14 @@ func NewOrphanRecoverer(
 		chatID:           chatID,
 		workspaceService: workspaceService,
 		broadcaster:      broadcaster,
+	}
+}
+
+// SetResumeExecutor binds the session-scoped flow runner callback used when an interrupted flow
+// has zero live candidate/* branches and needs to auto-resume its saved SubAgentTasks in-place.
+func (r *OrphanRecoverer) SetResumeExecutor(fn FlowResumeExecutor) {
+	if r != nil {
+		r.resumeExecutor = fn
 	}
 }
 
@@ -309,6 +370,105 @@ func (r *OrphanRecoverer) replayDisjointCandidateOntoBase(
 	)
 }
 
+func inferOrphanExecutionMode(tasks []flows.SubAgentTask) flows.ExecutionMode {
+	if len(tasks) <= 1 {
+		return flows.ExecutionModeDirect
+	}
+	claimed := make(map[string]bool)
+	for _, t := range tasks {
+		if len(t.TargetFiles) == 0 {
+			return flows.ExecutionModeCompetitive
+		}
+		for _, p := range t.TargetFiles {
+			clean := strings.TrimSpace(p)
+			if clean == "" || claimed[clean] {
+				return flows.ExecutionModeCompetitive
+			}
+			claimed[clean] = true
+		}
+	}
+	return flows.ExecutionModeCollaborative
+}
+
+func findInterruptedPreCandidateFlow(timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
+	nodesByID := make(map[uuid.UUID]thinkgraph.Node, len(timeline))
+	for _, n := range timeline {
+		nodesByID[n.ID] = n
+	}
+
+	// Only auto-resume an interrupted pre-candidate flow if it sits at the latest conversational turn
+	// (never resurrect older flows if the user has already moved on with newer prompts or resolutions).
+	for i := len(timeline) - 1; i >= 0; i-- {
+		n := timeline[i]
+		if n.IsHidden() || n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+			continue
+		}
+		if n.Type == thinkgraph.EventPrompt || n.Type == thinkspace.EventCandidateResolution {
+			return nil, false
+		}
+		if n.Type != flows.EventFlowLifecycle {
+			continue
+		}
+
+		var cfg flows.FlowData
+		if err := json.Unmarshal(n.Data, &cfg); err != nil {
+			return nil, false
+		}
+		if thinkgraph.IsEpicSubGraph(cfg.FlowID) {
+			return nil, false
+		}
+		var st flows.FlowExecutionState
+		if len(n.MaterializedState) > 0 {
+			_ = json.Unmarshal(n.MaterializedState, &st)
+		}
+		if st.Status == flows.FlowStatusCompleted || st.Status == flows.FlowStatusFailed {
+			return nil, false
+		}
+
+		parentIDStr := strings.TrimSpace(n.Edges["parent_id"])
+		parentID, err := uuid.Parse(parentIDStr)
+		if err != nil || parentID == uuid.Nil() {
+			return nil, false
+		}
+		propNode, ok := nodesByID[parentID]
+		if !ok || propNode.Type != thinkgraph.EventModel || len(propNode.Data) == 0 {
+			return nil, false
+		}
+
+		var proposal flows.FileProposalPayload
+		if err := json.Unmarshal(propNode.Data, &proposal); err != nil || len(proposal.Tasks) == 0 {
+			return nil, false
+		}
+
+		var catalystID uuid.UUID
+		var catalystPrompt string
+		for j := i - 1; j >= 0; j-- {
+			if timeline[j].Type == thinkgraph.EventPrompt {
+				catalystID = timeline[j].ID
+				catalystPrompt = timeline[j].Content
+				break
+			}
+		}
+
+		summary := strings.TrimSpace(cfg.TaskPrompt)
+		if summary == "" {
+			summary = strings.TrimSpace(n.Content)
+		}
+		return &OrphanedFlow{
+			FlowNodeID:     n.ID,
+			ProposalNodeID: propNode.ID,
+			CatalystID:     catalystID,
+			CatalystPrompt: catalystPrompt,
+			FlowID:         cfg.FlowID,
+			Summary:        summary,
+			ExecutionMode:  inferOrphanExecutionMode(proposal.Tasks),
+			PendingTasks:   append([]flows.SubAgentTask(nil), proposal.Tasks...),
+			Agents:         st.Agents,
+		}, true
+	}
+	return nil, false
+}
+
 func (r *OrphanRecoverer) Find(ctx context.Context, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
 	if r == nil || r.workspaceService == nil || len(timeline) == 0 {
 		return nil, false
@@ -317,7 +477,7 @@ func (r *OrphanRecoverer) Find(ctx context.Context, timeline []thinkgraph.Node) 
 	baseBranch := r.workspaceService.DefaultBranch()
 	wbStatus, err := r.workspaceService.Explorer(r.spaceID).Status(ctx, baseBranch)
 	if err != nil || len(wbStatus.ActiveCandidates) == 0 {
-		return nil, false
+		return findInterruptedPreCandidateFlow(timeline)
 	}
 
 	chatAddr := &thinkgraph.ChatAddress{
@@ -350,7 +510,7 @@ func (r *OrphanRecoverer) Find(ctx context.Context, timeline []thinkgraph.Node) 
 		}
 	}
 	if len(liveOrder) == 0 {
-		return nil, false
+		return findInterruptedPreCandidateFlow(timeline)
 	}
 
 	for i := len(timeline) - 1; i >= 0; i-- {
@@ -459,7 +619,7 @@ func (r *OrphanRecoverer) Find(ctx context.Context, timeline []thinkgraph.Node) 
 		}, true
 	}
 
-	return nil, false
+	return findInterruptedPreCandidateFlow(timeline)
 }
 
 func (r *OrphanRecoverer) Recover(
@@ -469,11 +629,77 @@ func (r *OrphanRecoverer) Recover(
 	sink gate.EventSink,
 	gatekeeper gate.Gatekeeper,
 ) error {
-	if r == nil || orphan == nil || gatekeeper == nil {
+	return r.RecoverWithEmitter(ctx, addr, orphan, sink, gatekeeper, nil)
+}
+
+func (r *OrphanRecoverer) RecoverWithEmitter(
+	ctx context.Context,
+	addr *thinkgraph.ChatAddress,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	if r == nil || orphan == nil {
 		return nil
 	}
 	if addr == nil {
 		return fmt.Errorf("active chat address unavailable for orphan recovery")
+	}
+
+	// Branch 1: Interrupted BEFORE workers delivered candidate/* branches -> auto-resume saved tasks in-place!
+	if len(orphan.Candidates) == 0 && len(orphan.PendingTasks) > 0 {
+		if r.resumeExecutor == nil {
+			return fmt.Errorf("flow resume executor is not configured on OrphanRecoverer")
+		}
+
+		flowName := orphan.FlowID
+		if flowName == "" {
+			flowName = thinkgraph.FlowSubGraphName(orphan.FlowNodeID)
+		}
+		flowAddr := &thinkgraph.ChatAddress{
+			ProjectID: r.spaceID,
+			ChatID:    r.chatID,
+			SubGraph: thinkgraph.SubGraph{
+				Name:    flowName,
+				GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: orphan.FlowNodeID},
+			},
+		}
+
+		if r.broadcaster != nil {
+			interruptEv := thinkgraph.NewEvent(
+				thinkgraph.EventSystem,
+				"Previous flow attempt interrupted before candidate branches were delivered; automatically resuming planned tasks.",
+			)
+			if orphan.ProposalNodeID != uuid.Nil() {
+				interruptEv.Edges = map[string]string{"parent_id": orphan.ProposalNodeID.String()}
+			}
+			if err := r.broadcaster.AppendAndStream(ctx, flowAddr, interruptEv, sink); err != nil && r.logger != nil {
+				r.logger.WarnContext(ctx, "failed recording flow interruption audit node", "flow_id", flowName, "error", err)
+			}
+		}
+
+		if emitter != nil {
+			emitter.Emit("manager", telemetry.Event{
+				ID:        uuid.NewV7(),
+				Type:      "flow_retry",
+				Timestamp: time.Now(),
+				Message:   "Flow interrupted before completion — automatically retrying planned tasks...",
+				Summary:   orphan.Summary,
+				Payload: flows.FlowTelemetry{
+					FlowID:     flowName,
+					TaskID:     r.chatID,
+					AgentCount: len(orphan.PendingTasks),
+				},
+			})
+		}
+
+		return r.resumeExecutor(ctx, addr, orphan, sink, gatekeeper, emitter)
+	}
+
+	// Branch 2: Live candidate/* branches survived -> resume directly at ReviewCandidateRoster!
+	if gatekeeper == nil {
+		return nil
 	}
 
 	roster := gate.BuildCandidateReviewOptions(orphan.Candidates, orphan.Agents)

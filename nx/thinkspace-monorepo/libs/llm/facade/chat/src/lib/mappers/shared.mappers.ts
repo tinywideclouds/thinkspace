@@ -17,6 +17,7 @@ import {
   PhaseGateAction as ProtoPhaseGateAction,
   ProjectionCoordinate as ProtoProjectionCoordinate,
   RecipeInspectionMode as ProtoRecipeInspectionMode,
+  RecoveryAction as ProtoRecoveryAction,
   RuntimeKind as ProtoRuntimeKind,
   WorkPackageStatus as ProtoWorkPackageStatus,
 } from '@org/llm-core-protos';
@@ -39,6 +40,7 @@ import {
   PhaseGateAction,
   ProjectionCoordinate,
   RecipeInspectionMode,
+  RecoveryAction,
   RuntimeKind,
   WorkPackageStatus,
 } from '@org/llm-domain-chat';
@@ -315,6 +317,22 @@ export function mapModelFallbackScopeToProto(
       return ProtoModelFallbackScope.ALWAYS;
     default:
       return ProtoModelFallbackScope.UNSPECIFIED;
+  }
+}
+
+export function mapRecoveryActionToProto(
+  action: RecoveryAction
+): ProtoRecoveryAction {
+  switch (action) {
+    case 'retry':
+      return ProtoRecoveryAction.RETRY;
+    case 'force_accept':
+      return ProtoRecoveryAction.FORCE_ACCEPT;
+    case 'replan':
+      return ProtoRecoveryAction.REPLAN;
+    case 'skip':
+    default:
+      return ProtoRecoveryAction.SKIP;
   }
 }
 

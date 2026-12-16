@@ -300,6 +300,40 @@ message SpaceShortcutsCatalog {
   repeated ComposerCommand commands = 7;
 }
 
+// --- Full ThinkState Scaffolding & Container Readiness REST Payloads ---
+message ThinkStateScaffoldPreview {
+  string space_id = 1;
+  string think_state = 2;
+  RuntimeKind default_runtime = 3;
+  RuntimeKind space_runtime = 4;
+  bool local_safe_mode = 5;
+  string image = 6;
+  repeated string scaffold_directories = 7;
+  string config_target_path = 8;
+  bool config_exists_on_disk = 9;
+  string config_yaml = 10;
+  string default_config_yaml = 11;
+  repeated string verify_commands = 12;
+  repeated string local_safe_verify_commands = 13;
+  repeated string skipped_in_local_safe_commands = 14;
+  bool docker_available = 15;
+}
+
+message SaveThinkStateConfigRequest {
+  string config_yaml = 1;
+  RuntimeKind selected_runtime = 2;
+  optional bool local_safe_mode = 3;
+}
+
+message ContainerReadinessResponse {
+  string space_id = 1;
+  string think_state = 2;
+  bool ready = 3;
+  string endpoint = 4;
+  string image = 5;
+  string message = 6;
+}
+
 message ContextSource {
   string kind = 1;
   string title = 2;
@@ -733,6 +767,12 @@ message RequestScaffold {
   RuntimeKind runtime = 3;
   string image = 4;
   repeated string scaffold_directories = 5;
+  string config_target_path = 6;
+  bool config_exists_on_disk = 7;
+  bool supports_local_safe_mode = 8;
+  bool default_local_safe_mode = 9;
+  repeated string verify_commands = 10;
+  repeated string skipped_in_local_safe_commands = 11;
 }
 
 message RequestPhaseGate {
@@ -828,6 +868,9 @@ message AgentTelemetryPayload {
 
 message TransitionTelemetryPayload {
   string target_think_state = 1;
+  string config_path = 2;
+  RuntimeKind runtime = 3;
+  bool local_safe_mode = 4;
 }
 
 message EscalationTelemetryPayload {
@@ -908,6 +951,9 @@ message ApproveContext {
 
 message ScaffoldDecision {
   bool approved = 1;
+  RuntimeKind selected_runtime = 2;
+  bool local_safe_mode = 3;
+  string custom_config_yaml = 4;
 }
 
 message PhaseGateDecision {
@@ -1035,6 +1081,29 @@ message ParkAside {
   string aside_branch = 3;
 }
 
+// 1. Add under Enums (right after PhaseGateAction):
+enum RecoveryAction {
+  RECOVERY_ACTION_UNSPECIFIED = 0;
+  RECOVERY_ACTION_RETRY = 1;
+  RECOVERY_ACTION_FORCE_ACCEPT = 2;
+  RECOVERY_ACTION_REPLAN = 3;
+  RECOVERY_ACTION_SKIP = 4;
+}
+
+// 2. Add under Outbound Data (right after RequestModelFallback):
+message RequestFlowRecovery {
+  string prompt = 1;
+  repeated WorkPackage failed_packages = 2;
+}
+
+// 3. Add under Inbound Commands (right after ModelFallbackDecision):
+message FlowRecoveryDecision {
+  RecoveryAction action = 1;
+  repeated string target_package_ids = 2;
+  string guidance = 3;
+  int32 agent_count = 4;
+}
+
 // --- The Master Envelope ---
 message WSEvent {
   oneof payload {
@@ -1083,5 +1152,7 @@ message WSEvent {
     RejoinAside rejoin_aside = 40;
     CancelAsideTurn cancel_aside_turn = 41;
     ParkAside park_aside = 44;
+    RequestFlowRecovery request_flow_recovery = 47;
+    FlowRecoveryDecision flow_recovery_decision = 48;
   }
 }

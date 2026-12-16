@@ -9,7 +9,11 @@
     "generate": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx buf generate ../../go/proto --template libs/llm-plugin/core/protos/buf.gen.yaml"
+        "commands": [
+          "npx buf generate ../../go/proto --template ../../go/proto/buf.gen.yaml --output ../../go/api",
+          "npx buf generate ../../go/proto --template libs/llm-plugin/core/protos/buf.gen.yaml"
+        ],
+        "parallel": false
       }
     },
     "lint": {

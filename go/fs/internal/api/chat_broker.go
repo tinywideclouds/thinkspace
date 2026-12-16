@@ -50,6 +50,7 @@ type ChatBroker struct {
 	phaseGateChan     chan flows.PhaseGateDecision
 	planReviewChan    chan facade.PlanReviewDecision
 	modelFallbackChan chan gate.ModelFallbackDecision
+	flowRecoveryChan  chan flows.NodeRecoveryDecision
 }
 
 func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
@@ -70,6 +71,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		phaseGateChan:     make(chan flows.PhaseGateDecision, 1),
 		planReviewChan:    make(chan facade.PlanReviewDecision, 1),
 		modelFallbackChan: make(chan gate.ModelFallbackDecision, 1),
+		flowRecoveryChan:  make(chan flows.NodeRecoveryDecision, 1),
 	}
 }
 
@@ -968,5 +970,39 @@ func (b *ChatBroker) PushScaffoldDecision(approved bool) {
 	case <-b.ctx.Done():
 	default:
 		b.logger.WarnContext(b.ctx, "dropped unsolicited scaffold decision")
+	}
+}
+
+func (b *ChatBroker) RecoverEpicNodes(failedPackages []flows.WorkPackage, prompt string) flows.NodeRecoveryDecision {
+	gateCtx := b.activeGateContext()
+	data, err := facade.MarshalRequestFlowRecovery(failedPackages, prompt)
+	if err != nil {
+		b.logger.ErrorContext(b.ctx, "failed marshaling request flow recovery", "error", err)
+		return flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
+	}
+	select {
+	case <-b.flowRecoveryChan:
+	default:
+	}
+	b.setPendingAndSend(data)
+	defer b.clearPending()
+
+	select {
+	case decision := <-b.flowRecoveryChan:
+		return decision
+	case <-gateCtx.Done():
+		return flows.NodeRecoveryDecision{Action: flows.RecoverySkip}
+	}
+}
+
+func (b *ChatBroker) PushFlowRecoveryDecision(decision flows.NodeRecoveryDecision) {
+	if b == nil {
+		return
+	}
+	select {
+	case b.flowRecoveryChan <- decision:
+	case <-b.ctx.Done():
+	default:
+		b.logger.WarnContext(b.ctx, "dropped unsolicited flow recovery decision")
 	}
 }

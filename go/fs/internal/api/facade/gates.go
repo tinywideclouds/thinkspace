@@ -416,3 +416,40 @@ func unmarshalPausePhaseGate(p *pb.PausePhaseGate) *InboundEvent {
 		},
 	}
 }
+
+func MarshalRequestFlowRecovery(failedPackages []flows.WorkPackage, prompt string) ([]byte, error) {
+	var pbPkgs []*pb.WorkPackage
+	if len(failedPackages) > 0 {
+		mapped := MapEpicPlanToProto(&flows.EpicGraphPlan{Packages: failedPackages})
+		if mapped != nil {
+			pbPkgs = mapped.Packages
+		}
+	}
+	event := &pb.WSEvent{
+		Payload: &pb.WSEvent_RequestFlowRecovery{
+			RequestFlowRecovery: &pb.RequestFlowRecovery{
+				Prompt:         prompt,
+				FailedPackages: pbPkgs,
+			},
+		},
+	}
+	return protoMarshaler.Marshal(event)
+}
+
+func unmarshalFlowRecoveryDecision(p *pb.FlowRecoveryDecision) *InboundEvent {
+	var targetIDs []string
+	for _, id := range p.TargetPackageIds {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			targetIDs = append(targetIDs, trimmed)
+		}
+	}
+	return &InboundEvent{
+		Type: "flow_recovery_decision",
+		FlowRecoveryDecision: &FlowRecoveryDecision{
+			Action:           mapRecoveryActionFromProto(p.Action),
+			TargetPackageIDs: targetIDs,
+			Guidance:         strings.TrimSpace(p.Guidance),
+			AgentCount:       int(p.AgentCount),
+		},
+	}
+}

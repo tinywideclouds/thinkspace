@@ -16,6 +16,13 @@
         "bundle": true,
         "main": "apps/llm-plugins/typescript/src/main.ts",
         "tsConfig": "apps/llm-plugins/typescript/tsconfig.app.json",
+        "assets": [
+          {
+            "glob": "*.yaml",
+            "input": "apps/llm-plugins/typescript/src/assets",
+            "output": "assets"
+          }
+        ],
         "thirdParty": true,
         "external": ["typescript", "prettier"],
         "esbuildOptions": {

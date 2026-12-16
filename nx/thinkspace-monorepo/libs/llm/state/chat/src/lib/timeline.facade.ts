@@ -159,6 +159,7 @@ export class TimelineFacade {
   public pendingPlanReview = this.cognitive.pendingPlanReview;
   public pendingEpicFinalResolution = this.cognitive.pendingEpicFinalResolution;
   public pendingModelFallback = this.cognitive.pendingModelFallback;
+  public pendingFlowRecovery = this.cognitive.pendingFlowRecovery;
 
   public hasMoreDigests = computed<boolean>(() => this.cognitive.hasMoreDigests());
   public isLoadingMoreDigests = computed<boolean>(() => this.cognitive.isLoadingMoreDigests());
@@ -750,6 +751,7 @@ export class TimelineFacade {
       Boolean(this.pendingContextReview()) ||
       Boolean(this.pendingScaffold()) ||
       Boolean(this.pendingModelFallback()) ||
+      Boolean(this.pendingFlowRecovery?.()) ||
       this.pendingStrategy() ||
       Boolean(this.pendingReview()) ||
       Boolean(this.pendingPhaseGate()) ||
@@ -757,10 +759,6 @@ export class TimelineFacade {
 
     return turnInFlight ? null : tailTurn.leader.id;
   });
-
-  public isPromptUnanswered(promptId: string): boolean {
-    return this.unansweredTailPromptId() === promptId;
-  }
 
   public activeTurnStatus = computed<string | null>(() => {
     if (!this.connection.isTurnRunning()) {
@@ -781,6 +779,7 @@ export class TimelineFacade {
       Boolean(this.pendingContextReview()) ||
       Boolean(this.pendingScaffold()) ||
       Boolean(this.pendingModelFallback()) ||
+      Boolean(this.pendingFlowRecovery?.()) ||
       this.pendingStrategy() ||
       Boolean(this.pendingReview()) ||
       Boolean(this.pendingPhaseGate()) ||
@@ -804,6 +803,10 @@ export class TimelineFacade {
     const msg = this.connection.turnActivityMessage().trim();
     return msg || null;
   });
+
+  public isPromptUnanswered(promptId: string): boolean {
+    return this.unansweredTailPromptId() === promptId;
+  }
 
   public toggleToc(): void {
     this.isTocOpen.update((open) => !open);

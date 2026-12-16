@@ -74,6 +74,7 @@ type InboundEvent struct {
 	PausePhaseGate        *PausePhaseGate
 	PlanReviewDecision    *PlanReviewDecision
 	ModelFallbackDecision *ModelFallbackDecision
+	FlowRecoveryDecision  *FlowRecoveryDecision
 	LoadHistory           *LoadHistory
 	LoadSubGraph          *LoadSubGraph
 	ForkChat              *ForkChat
@@ -190,6 +191,13 @@ type PlanReviewDecision struct {
 type ModelFallbackDecision struct {
 	Action gate.ModelFallbackAction
 	Scope  gate.ModelFallbackScope
+}
+
+type FlowRecoveryDecision struct {
+	Action           flows.RecoveryAction
+	TargetPackageIDs []string
+	Guidance         string
+	AgentCount       int
 }
 
 type LoadHistory struct {

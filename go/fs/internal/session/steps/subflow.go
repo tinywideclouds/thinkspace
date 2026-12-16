@@ -22,8 +22,8 @@ import (
 
 const subFlowCleanupTimeout = 15 * time.Second
 
-// SubFlowStep executes ActionSubFlow directives by spinning up an isolated flow-<uuid> or epic-<uuid> SubGraph,
-// candidate.CandidateTracker, and topology.DiamondObserver.
+// SubFlowStep executes ActionSubFlow directives by spinning up (or resuming in-place via ExistingFlowID)
+// an isolated flow-<uuid> or epic-<uuid> SubGraph, candidate.CandidateTracker, and topology.DiamondObserver.
 type SubFlowStep struct {
 	logger        *slog.Logger
 	session       SessionState
@@ -202,7 +202,11 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	}
 
 	parentAddr := execCtx.ParentAddress
-	flowID := uuid.NewV7()
+	resumingExisting := directive.ExistingFlowID != uuid.Nil()
+	flowID := directive.ExistingFlowID
+	if !resumingExisting {
+		flowID = uuid.NewV7()
+	}
 
 	prefix := directive.SubGraphPrefix
 	if prefix == "" {
@@ -263,6 +267,9 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	broadcaster := topology.NewBroadcasterFromService(s.logger, s.service)
 	diamond := topology.NewDiamondObserver(s.logger, broadcaster, diamondParentAddr, flowAddress, flowID)
 	diamond.SetStreamer(s.sink)
+	if resumingExisting {
+		diamond.MarkAlreadyStarted()
+	}
 
 	defer func() {
 		if s.session != nil {
@@ -311,6 +318,15 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			return flows.StepOutcome{}, err
 		}
 		childCompleted = true
+		if res.State.Aborted {
+			abortMsg := strings.TrimSpace(res.Summary)
+			if abortMsg == "" {
+				abortMsg = "Flow cancelled after recovery failure."
+			}
+			if failErr := diamond.LifecycleNode().Fail(ctx, abortMsg, res.State.ApprovalReason, candidate.LeanAgentRecords(res.State.AgentRecords), s.sink); failErr != nil {
+				s.logWarn(ctx, "failed marking aborted sub-flow lifecycle node failed", "flow", flowName, "error", failErr)
+			}
+		}
 
 		return flows.StepOutcome{
 			StepID:       directive.StepID,
@@ -421,7 +437,6 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		"Assembling final Epic deliverable from staged waves...",
 	)
 
-	// Clean up any leftover per-wave worker branches before squashing stagingBranch into the final deliverable candidate.
 	if finWavesErr := waveTracker.Finalize(ctx, "Staged into epic branch"); finWavesErr != nil {
 		s.logWarn(ctx, "failed finalizing per-wave worker branches before epic squash", "error", finWavesErr)
 	}
@@ -517,8 +532,6 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	finalFlowFinished := false
 	defer func() {
 		if !finalFlowFinished && ctx.Err() != nil {
-			// Preserve candidate/<chatID>-epic-<flowID>-final if interrupted during Final Resolution
-			// so OrphanRecoverer can recover and merge the squashed Epic deliverable on reconnect!
 			return
 		}
 		finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subFlowCleanupTimeout)
@@ -606,6 +619,6 @@ func (s *SubFlowStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		Reason:       res.State.ApprovalReason,
 		Synthesized:  finalRes.State.Synthesized,
 		Resolved:     finalRes.State.ResolutionDone,
-		Aborted:      res.State.Aborted,
+		Aborted:      finalRes.State.Aborted,
 	}, nil
 }

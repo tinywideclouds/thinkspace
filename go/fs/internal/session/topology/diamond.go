@@ -138,6 +138,14 @@ func (d *DiamondObserver) IsStarted() bool {
 	return d.started
 }
 
+// MarkAlreadyStarted marks the EventFlowLifecycle anchor as already persisted on parentAddress
+// so resuming an interrupted flow updates the existing lifecycle node in-place without re-appending it.
+func (d *DiamondObserver) MarkAlreadyStarted() {
+	d.mu.Lock()
+	d.started = true
+	d.mu.Unlock()
+}
+
 func (d *DiamondObserver) LifecycleNode() *FlowNode {
 	return d.lifecycleNode
 }

@@ -2,8 +2,11 @@ package thinkstate
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Runtime identifies whether a ThinkState executes in-process on the host or inside an isolated container.
@@ -37,7 +40,6 @@ func (c Config) EffectiveRuntime() Runtime {
 
 // ModelSpec describes the resolved model family, concrete model identifier, semantic intention,
 // reasoning effort level, and optional pre-chunk fallback model for a cognitive role invocation.
-// All fields are flat value types so ModelSpec remains directly comparable with `==`.
 type ModelSpec struct {
 	Intention        string `yaml:"intention,omitempty" json:"intention,omitempty"`
 	Family           string `yaml:"family" json:"family"`
@@ -74,7 +76,7 @@ func (m ModelSpec) FallbackSpec() (ModelSpec, bool) {
 }
 
 // ShortcutConfig defines a ThinkState-scoped UI shortcut that pairs a canned
-// core instruction with explicit role/flow routing (e.g., routing straight to "manager" + "guided_epic").
+// core instruction with explicit role/flow routing.
 type ShortcutConfig struct {
 	ID          string `yaml:"id" json:"id"`
 	Slash       string `yaml:"slash,omitempty" json:"slash,omitempty"`
@@ -116,10 +118,88 @@ type Config struct {
 	Challenge           ChallengeConfig  `yaml:"challenge,omitempty"`
 }
 
+// AllUnsafeLocalCommands returns the ordered, deduplicated list of commands across
+// toolchain.pre_verify, toolchain.verify, and challenge.verify marked `unsafe_local: true`.
+func (c Config) AllUnsafeLocalCommands() []string {
+	seen := make(map[string]bool)
+	var out []string
+	addIfUnsafe := func(cmds []string, unsafeMap map[string]bool) {
+		for _, cmd := range cmds {
+			if unsafeMap[cmd] && !seen[cmd] {
+				seen[cmd] = true
+				out = append(out, cmd)
+			}
+		}
+	}
+	addIfUnsafe(c.Toolchain.PreVerify, c.Toolchain.UnsafeLocalCommands)
+	addIfUnsafe(c.Toolchain.Verify, c.Toolchain.UnsafeLocalCommands)
+	addIfUnsafe(c.Challenge.Verify, c.Challenge.UnsafeLocalVerify)
+	return out
+}
+
 type ToolchainConfig struct {
-	MarkerFiles []string `yaml:"marker_files,omitempty"`
-	PreVerify   []string `yaml:"pre_verify"`
-	Verify      []string `yaml:"verify"`
+	MarkerFiles         []string        `yaml:"marker_files,omitempty"`
+	PreVerify           []string        `yaml:"pre_verify"`
+	Verify              []string        `yaml:"verify"`
+	UnsafeLocalCommands map[string]bool `yaml:"-"`
+}
+
+func (t *ToolchainConfig) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		MarkerFiles []string  `yaml:"marker_files"`
+		PreVerify   yaml.Node `yaml:"pre_verify"`
+		Verify      yaml.Node `yaml:"verify"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	preCmds, preUnsafe, err := decodeVerifyCommandListNode(&raw.PreVerify)
+	if err != nil {
+		return err
+	}
+	verCmds, verUnsafe, err := decodeVerifyCommandListNode(&raw.Verify)
+	if err != nil {
+		return err
+	}
+	var mergedUnsafe map[string]bool
+	if len(preUnsafe) > 0 || len(verUnsafe) > 0 {
+		mergedUnsafe = make(map[string]bool, len(preUnsafe)+len(verUnsafe))
+		maps.Copy(mergedUnsafe, preUnsafe)
+		maps.Copy(mergedUnsafe, verUnsafe)
+	}
+	t.MarkerFiles = raw.MarkerFiles
+	t.PreVerify = preCmds
+	t.Verify = verCmds
+	t.UnsafeLocalCommands = mergedUnsafe
+	return nil
+}
+
+func (t ToolchainConfig) MarshalYAML() (any, error) {
+	return struct {
+		MarkerFiles []string `yaml:"marker_files,omitempty"`
+		PreVerify   []any    `yaml:"pre_verify,omitempty"`
+		Verify      []any    `yaml:"verify,omitempty"`
+	}{
+		MarkerFiles: t.MarkerFiles,
+		PreVerify:   encodeVerifyCommandList(t.PreVerify, t.UnsafeLocalCommands),
+		Verify:      encodeVerifyCommandList(t.Verify, t.UnsafeLocalCommands),
+	}, nil
+}
+
+func (t ToolchainConfig) Clone() ToolchainConfig {
+	out := ToolchainConfig{
+		MarkerFiles: slices.Clone(t.MarkerFiles),
+		PreVerify:   slices.Clone(t.PreVerify),
+		Verify:      slices.Clone(t.Verify),
+	}
+	if t.UnsafeLocalCommands != nil {
+		out.UnsafeLocalCommands = maps.Clone(t.UnsafeLocalCommands)
+	}
+	return out
+}
+
+func (t ToolchainConfig) IsCommandUnsafeLocal(cmd string) bool {
+	return len(t.UnsafeLocalCommands) > 0 && t.UnsafeLocalCommands[cmd]
 }
 
 type TimeoutsConfig struct {
@@ -129,7 +209,6 @@ type TimeoutsConfig struct {
 	VerifySeconds int `yaml:"verify_seconds"`
 }
 
-// RoleConfig defines the model intention/spec and persona for a specialized cognitive role.
 type RoleConfig struct {
 	Intention        string `yaml:"intention,omitempty"`
 	Family           string `yaml:"family,omitempty"`
@@ -160,8 +239,6 @@ func (r RoleConfig) spec() ModelSpec {
 	}
 }
 
-// ChatConfig defines the fast conversational partner role used for ideation and exploration
-// before escalating to the Lead Architect / Manager.
 type ChatConfig struct {
 	Intention        string      `yaml:"intention,omitempty"`
 	Family           string      `yaml:"family,omitempty"`
@@ -204,7 +281,6 @@ type WorkerConfig struct {
 	RetryPrompt              string            `yaml:"retry_prompt,omitempty"`
 }
 
-// RolesConfig defines all first-class cognitive roles for a ThinkState, plus optional custom Extra roles.
 type RolesConfig struct {
 	Chat            ChatConfig            `yaml:"chat,omitempty"`
 	Manager         ManagerConfig         `yaml:"manager"`
@@ -218,8 +294,6 @@ type RolesConfig struct {
 	Extra           map[string]RoleConfig `yaml:",inline"`
 }
 
-// PatcherSpecForModel resolves the effective patch format and formatting instructions for workerModel,
-// applying any model-specific YAML overrides before falling back to the worker defaults.
 func (w WorkerConfig) PatcherSpecForModel(workerModel string, defaultFormat string) (format string, instructions string) {
 	format = strings.TrimSpace(w.PatchFormat)
 	if format == "" {
@@ -304,8 +378,6 @@ type MemoryConfig struct {
 	FocusDepth       int `yaml:"focus_depth"`
 }
 
-// HasChatRole reports whether this ThinkState explicitly configures a dedicated conversational
-// "chat" role distinct from "manager".
 func (c Config) HasChatRole() bool {
 	return strings.TrimSpace(c.Roles.Chat.Intention) != "" ||
 		strings.TrimSpace(c.Roles.Chat.Model) != "" ||
@@ -315,8 +387,6 @@ func (c Config) HasChatRole() bool {
 		strings.TrimSpace(c.Roles.Chat.Tools.QueryLens.Description) != ""
 }
 
-// EffectiveInspectWorkspaceTools returns InspectWorkspace tool metadata for the given role,
-// inheriting Manager's InspectWorkspace configuration when Chat omits an override.
 func (c Config) EffectiveInspectWorkspaceTools(role string) ToolInspectWorkspaceConfig {
 	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.InspectWorkspace.Description != "" {
 		return c.Roles.Chat.Tools.InspectWorkspace
@@ -324,8 +394,6 @@ func (c Config) EffectiveInspectWorkspaceTools(role string) ToolInspectWorkspace
 	return c.Roles.Manager.Tools.InspectWorkspace
 }
 
-// EffectiveQueryLensTools returns QueryLens tool metadata for the given role, inheriting
-// Manager's QueryLens configuration when Chat omits an override.
 func (c Config) EffectiveQueryLensTools(role string) ToolQueryLensConfig {
 	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.QueryLens.Description != "" {
 		return c.Roles.Chat.Tools.QueryLens
@@ -333,8 +401,6 @@ func (c Config) EffectiveQueryLensTools(role string) ToolQueryLensConfig {
 	return c.Roles.Manager.Tools.QueryLens
 }
 
-// EffectiveCreateDigestTools returns CreateDigest tool metadata for the given role, inheriting
-// Manager's CreateDigest configuration when Chat omits an override.
 func (c Config) EffectiveCreateDigestTools(role string) ToolCreateDigestConfig {
 	if strings.EqualFold(strings.TrimSpace(role), "chat") && c.Roles.Chat.Tools.CreateDigest.Description != "" {
 		return c.Roles.Chat.Tools.CreateDigest
@@ -460,7 +526,6 @@ const defaultScoutSystemPrompt = `You are a Read-Only Codebase & Workspace Scout
 Answer the caller's exact question concisely and accurately using ONLY the materialized workspace files and mapbook in your context.
 Cite concrete file paths, types, functions, and implementation details, and explicitly state if any requested detail is absent from the inspected files. Do not propose or generate patch blocks.`
 
-// RoleSystemPrompt returns the combined root + role system prompt for any core or custom role.
 func (c Config) RoleSystemPrompt(role string) string {
 	key := strings.ToLower(strings.TrimSpace(role))
 	switch key {
@@ -530,7 +595,6 @@ func inheritSpec(candidate ModelSpec, fallback ModelSpec) ModelSpec {
 	return out
 }
 
-// RoleModelSpec returns the resolved ModelSpec (Intention, Family, Name, Thinking, and Fallback) for any role.
 func (c Config) RoleModelSpec(role string) ModelSpec {
 	mgrSpec := ModelSpec{
 		Intention:        strings.TrimSpace(c.Roles.Manager.Intention),
@@ -600,7 +664,6 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 	}
 }
 
-// RoleModel returns the resolved concrete model identifier for any named role.
 func (c Config) RoleModel(role string) string {
 	spec := c.RoleModelSpec(role)
 	if spec.Name != "" {
@@ -616,8 +679,6 @@ func (c Config) TurnTimeout() time.Duration {
 	return time.Duration(c.Timeouts.TurnSeconds) * time.Second
 }
 
-// IdleTimeout returns the maximum silence permitted between consecutive stream chunks
-// (Thought, Text, or ToolCalls) before an LLM stream is considered stalled.
 func (c Config) IdleTimeout() time.Duration {
 	idle := c.Timeouts.IdleSeconds
 	if idle <= 0 {

@@ -36,7 +36,7 @@ describe('ChatSocketService', () => {
     service = TestBed.inject(ChatSocketService);
   });
 
-  it('filters empty WSEvents, maps valid frames to AppEvent, and encodes outbound commands', async () => {
+  it('filters empty WSEvents, maps valid frames to AppEvent, and encodes outbound commands including flowRecoveryDecision', async () => {
     const nextEvent = firstValueFrom(service.connect('ws://localhost:8080/ws').pipe(take(1)));
 
     protoStream$.next(create(WSEventSchema));
@@ -60,5 +60,12 @@ describe('ChatSocketService', () => {
     service.parkAside('golang', 'chat-1', 'aside-0195');
     const parkedProto = sendSpy.mock.calls[1][0] as WSEvent;
     expect(parkedProto.payload.case).toBe('parkAside');
+
+    service.submitFlowRecoveryDecision({
+      action: 'retry',
+      guidance: 'Quota restored',
+    });
+    const recoveryProto = sendSpy.mock.calls[2][0] as WSEvent;
+    expect(recoveryProto.payload.case).toBe('flowRecoveryDecision');
   });
 });

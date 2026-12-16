@@ -317,6 +317,20 @@ export interface ModelFallbackRequest {
   reason: string;
 }
 
+export type RecoveryAction = 'retry' | 'force_accept' | 'replan' | 'skip';
+
+export interface FlowRecoveryRequest {
+  prompt: string;
+  failedPackages: WorkPackage[];
+}
+
+export interface FlowRecoveryDecision {
+  action: RecoveryAction;
+  targetPackageIds?: string[];
+  guidance?: string;
+  agentCount?: number;
+}
+
 export enum PhaseGateAction {
   UNSPECIFIED = 0,
   CONTINUE = 1,

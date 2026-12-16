@@ -139,10 +139,12 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		flowUUID = execCtx.FlowAddress.GraphID.UUID
 	}
 
+	isRetryAttempt := execCtx.State.SpawnAttempts > 0
 	isEpicWaveOrSubFlow := execCtx.State.EpicPlan != nil ||
 		strings.HasPrefix(strings.TrimSpace(execCtx.BaseBranch), "candidate/epic-stage-") ||
 		(execCtx.FlowAddress != nil && execCtx.FlowAddress.GraphID.Prefix == thinkgraph.PrefixEpic) ||
-		execCtx.State.UserStrategy != ""
+		execCtx.State.UserStrategy != "" ||
+		isRetryAttempt
 
 	initialRecords := make([]flows.AgentRecord, 0, len(tasksWithDomain))
 	for _, task := range tasksWithDomain {
@@ -159,6 +161,14 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		if !isEpicWaveOrSubFlow {
 			if setErr := s.diamond.LifecycleNode().SetRunning(ctx, "Preparing sub-agent branches...", candidate.LeanAgentRecords(initialRecords), s.sink); setErr != nil && s.logger != nil {
 				s.logger.WarnContext(ctx, "failed setting initial flow preparation status", "error", setErr)
+			}
+		} else if isRetryAttempt {
+			retrySummary := strings.TrimSpace(directive.Summary)
+			if retrySummary == "" {
+				retrySummary = fmt.Sprintf("Auto-retrying sub-agent tasks (attempt %d)...", execCtx.State.SpawnAttempts+1)
+			}
+			if setErr := s.diamond.LifecycleNode().SetRunning(ctx, retrySummary, candidate.LeanAgentRecords(initialRecords), s.sink); setErr != nil && s.logger != nil {
+				s.logger.WarnContext(ctx, "failed setting retry status on flow lifecycle node", "error", setErr)
 			}
 		}
 	}
@@ -190,11 +200,20 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	}
 
 	if execCtx.Emitter != nil {
+		evType := "flow_start"
+		evMsg := "Starting Flow Execution"
+		if isRetryAttempt {
+			evType = "flow_retry"
+			evMsg = strings.TrimSpace(directive.Summary)
+			if evMsg == "" {
+				evMsg = fmt.Sprintf("Retrying Flow Execution (attempt %d)", execCtx.State.SpawnAttempts+1)
+			}
+		}
 		execCtx.Emitter.Emit("manager", telemetry.Event{
 			ID:        uuid.NewV7(),
-			Type:      "flow_start",
+			Type:      evType,
 			Timestamp: time.Now(),
-			Message:   "Starting Flow Execution",
+			Message:   evMsg,
 			Summary:   baseFlowContext.FlowSummary,
 			Payload: flows.FlowTelemetry{
 				FlowID:     baseFlowContext.FlowID,
@@ -204,9 +223,10 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		})
 	}
 
-	var candidates []flows.Candidate
+	var deliverableCandidates []flows.Candidate
 	var records []flows.AgentRecord
 	var errMsgs []string
+	var failedTraces []string
 	var joinEdges []string
 	var leafIDs []uuid.UUID
 
@@ -265,10 +285,6 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 		if res.Err != nil {
 			errMsgs = append(errMsgs, res.Err.Error())
 		} else {
-			if s.tracker != nil {
-				s.tracker.RegisterCandidate(res.Candidate)
-			}
-			candidates = append(candidates, res.Candidate)
 			for j := range records {
 				if records[j].AgentID == res.Record.AgentID {
 					records[j] = res.Record
@@ -278,6 +294,25 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			for _, id := range res.LeafEventIDs {
 				joinEdges = append(joinEdges, id.String())
 				leafIDs = append(leafIDs, id)
+			}
+
+			hasDeliverableBranch := res.Candidate.Passed ||
+				len(res.Candidate.Files) > 0 ||
+				strings.TrimSpace(res.Candidate.Diff) != "" ||
+				strings.TrimSpace(res.Record.TargetRef) != ""
+
+			if hasDeliverableBranch {
+				if s.tracker != nil {
+					s.tracker.RegisterCandidate(res.Candidate)
+				}
+				deliverableCandidates = append(deliverableCandidates, res.Candidate)
+			}
+			if !res.Candidate.Passed && strings.TrimSpace(res.Candidate.Trace) != "" {
+				label := res.Record.AgentID
+				if label == "" {
+					label = res.Candidate.BranchRef()
+				}
+				failedTraces = append(failedTraces, fmt.Sprintf("[%s]\n%s", label, strings.TrimSpace(res.Candidate.Trace)))
 			}
 		}
 
@@ -301,22 +336,47 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	}
 
 	passedCount := 0
-	var failedTraces []string
-	for _, c := range candidates {
+	for _, c := range deliverableCandidates {
 		if c.Passed {
 			passedCount++
-		} else if strings.TrimSpace(c.Trace) != "" {
-			failedTraces = append(failedTraces, fmt.Sprintf("[%s]\n%s", c.BranchRef(), c.Trace))
 		}
 	}
 
+	errSummary := strings.Join(failedTraces, "\n\n")
 	var joinSummary string
 	var statePayload flows.FlowExecutionState
-	isEpic := execCtx.State.EpicPlan != nil
 
-	if passedCount == 0 {
-		joinSummary = fmt.Sprintf("Generated %d candidate branch(es), but verification failed. Candidate available for review.", len(candidates))
-		errSummary := strings.Join(failedTraces, "\n\n")
+	switch {
+	case len(deliverableCandidates) == 0:
+		joinSummary = fmt.Sprintf("Attempt %d failed before delivering any candidate branches.", execCtx.State.SpawnAttempts+1)
+		statePayload = flows.FlowExecutionState{
+			Status:  flows.FlowStatusFailed,
+			Summary: joinSummary,
+			Error:   errSummary,
+			Agents:  leanRecords,
+		}
+		if execCtx.Emitter != nil {
+			execCtx.Emitter.Emit("manager", telemetry.Event{
+				ID:        uuid.NewV7(),
+				Type:      "flow_attempt_failed",
+				Timestamp: time.Now(),
+				Message:   joinSummary,
+				Summary:   errSummary,
+				Payload: flows.FlowTelemetry{
+					FlowID:     baseFlowContext.FlowID,
+					TaskID:     execCtx.ParentAddress.ChatID,
+					AgentCount: len(resolvedTasks),
+				},
+			})
+		}
+		if s.diamond != nil {
+			if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, leanRecords, s.sink); err != nil {
+				return flows.StepOutcome{}, err
+			}
+		}
+
+	case passedCount == 0:
+		joinSummary = fmt.Sprintf("Generated %d candidate branch(es), but verification failed. Candidate available for review.", len(deliverableCandidates))
 		statePayload = flows.FlowExecutionState{
 			Status:  flows.FlowStatusFailed,
 			Summary: joinSummary,
@@ -324,18 +384,13 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 			Agents:  leanRecords,
 		}
 		if s.diamond != nil {
-			if isEpic {
-				if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, leanRecords, s.sink); err != nil {
-					return flows.StepOutcome{}, err
-				}
-			} else {
-				if err := s.diamond.LifecycleNode().Fail(ctx, joinSummary, errSummary, leanRecords, s.sink); err != nil {
-					return flows.StepOutcome{}, err
-				}
+			if err := s.diamond.LifecycleNode().SetRunning(ctx, joinSummary, leanRecords, s.sink); err != nil {
+				return flows.StepOutcome{}, err
 			}
 		}
-	} else {
-		joinSummary = fmt.Sprintf("Generated %d candidate branches (%d passed verification).", len(candidates), passedCount)
+
+	default:
+		joinSummary = fmt.Sprintf("Generated %d candidate branches (%d passed verification).", len(deliverableCandidates), passedCount)
 		statePayload = flows.FlowExecutionState{
 			Status:  flows.FlowStatusCompleted,
 			Summary: joinSummary,
@@ -359,10 +414,11 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 
 	return flows.StepOutcome{
 		StepID:       directive.StepID,
-		Candidates:   candidates,
+		Candidates:   deliverableCandidates,
 		AgentRecords: records,
 		LeafNodeIDs:  leafIDs,
 		JoinNodeID:   joinID,
+		FailureTrace: errSummary,
 	}, nil
 }
 

@@ -30,6 +30,7 @@ type InspectorFactory func(repoRoot string) workbench.Inspector
 type WorkspaceFSFactory func(repoRoot string) workbench.WorkspaceFS
 type ArchiverFactory func(chatsRoot string) LedgerArchiver
 type ConfigScaffolder func(configsDir string)
+type ThinkStateConfigScaffolder func(configsDir string, thinkState string) (configPath string, createdOrUpgraded bool, err error)
 
 type serviceEntry struct {
 	ready   chan struct{}
@@ -37,18 +38,19 @@ type serviceEntry struct {
 }
 
 type ServiceManager struct {
-	logger             *slog.Logger
-	baseRoot           string
-	engineFactory      EngineFactory
-	inspectorFactory   InspectorFactory
-	workspaceFSFactory WorkspaceFSFactory
-	archiverFactory    ArchiverFactory
-	configScaffolder   ConfigScaffolder
-	repoCloner         workbench.RepoCloner
-	graphRepo          thinkgraph.GraphRepository
-	virtualRegistry    *workbench.VirtualRegistry
-	services           map[string]*serviceEntry
-	mu                 sync.RWMutex
+	logger                     *slog.Logger
+	baseRoot                   string
+	engineFactory              EngineFactory
+	inspectorFactory           InspectorFactory
+	workspaceFSFactory         WorkspaceFSFactory
+	archiverFactory            ArchiverFactory
+	configScaffolder           ConfigScaffolder
+	thinkStateConfigScaffolder ThinkStateConfigScaffolder
+	repoCloner                 workbench.RepoCloner
+	graphRepo                  thinkgraph.GraphRepository
+	virtualRegistry            *workbench.VirtualRegistry
+	services                   map[string]*serviceEntry
+	mu                         sync.RWMutex
 }
 
 func NewServiceManager(
@@ -125,10 +127,48 @@ func (sm *ServiceManager) SetConfigScaffolder(scaffolder ConfigScaffolder) {
 	sm.configScaffolder = scaffolder
 }
 
+// SetThinkStateConfigScaffolder registers a lazy per-ThinkState YAML scaffolder invoked
+// whenever a space activates, mounts, or transitions into a specific ThinkState.
+func (sm *ServiceManager) SetThinkStateConfigScaffolder(scaffolder ThinkStateConfigScaffolder) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.thinkStateConfigScaffolder = scaffolder
+}
+
 func (sm *ServiceManager) SetRepoCloner(cloner workbench.RepoCloner) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.repoCloner = cloner
+}
+
+// SpaceConfigsDirectory returns the <baseRoot>/<spaceID>/chats/configs directory path.
+func (sm *ServiceManager) SpaceConfigsDirectory(spaceID string) string {
+	if sm == nil || strings.TrimSpace(spaceID) == "" {
+		return ""
+	}
+	return filepath.Join(sm.baseRoot, strings.TrimSpace(spaceID), "chats", ConfigsLocation)
+}
+
+// EnsureThinkStateConfig lazily scaffolds <spaceID>/chats/configs/<thinkState>.yaml using the
+// configured ThinkStateConfigScaffolder, returning the exact file path on disk.
+func (sm *ServiceManager) EnsureThinkStateConfig(spaceID string, thinkState string) (string, bool, error) {
+	if sm == nil {
+		return "", false, nil
+	}
+	if err := validateID(spaceID); err != nil {
+		return "", false, err
+	}
+	tsID := strings.TrimSpace(thinkState)
+	if tsID == "" {
+		return "", false, nil
+	}
+	sm.mu.RLock()
+	scaffolder := sm.thinkStateConfigScaffolder
+	sm.mu.RUnlock()
+	if scaffolder == nil {
+		return "", false, nil
+	}
+	return scaffolder(sm.SpaceConfigsDirectory(spaceID), tsID)
 }
 
 func validateID(id string) error {
@@ -232,6 +272,7 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	workspaceFSFactory := sm.workspaceFSFactory
 	archiverFactory := sm.archiverFactory
 	configScaffolder := sm.configScaffolder
+	tsConfigScaffolder := sm.thinkStateConfigScaffolder
 	virtualRegistry := sm.virtualRegistry
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
 	entry = &serviceEntry{ready: make(chan struct{})}
@@ -241,12 +282,23 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	spaceRoot := filepath.Join(sm.baseRoot, spaceID)
 	workbenchDirectory := filepath.Join(spaceRoot, WorkbenchLocation)
 	chatsDirectory := filepath.Join(spaceRoot, "chats")
+	configsDirectory := filepath.Join(chatsDirectory, ConfigsLocation)
 	if err := os.MkdirAll(workbenchDirectory, 0755); err != nil && sm.logger != nil {
 		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
 	}
 
 	if configScaffolder != nil {
-		configScaffolder(filepath.Join(chatsDirectory, ConfigsLocation))
+		configScaffolder(configsDirectory)
+	}
+	if stateErr == nil && tsConfigScaffolder != nil {
+		if state.ThinkState != "" {
+			_, _, _ = tsConfigScaffolder(configsDirectory, state.ThinkState)
+		}
+		for _, r := range state.Repos {
+			if r.ThinkState != "" {
+				_, _, _ = tsConfigScaffolder(configsDirectory, r.ThinkState)
+			}
+		}
 	}
 
 	var engine workbench.Versioner
@@ -304,7 +356,8 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 }
 
 // MountRepo clones (if needed) and mounts an external Git repository under <spaceID>/workbench/<mount.Name>/,
-// persists the mount in space.json, and registers it with any active workspace Service.
+// persists the mount in space.json, lazily scaffolds <mount.ThinkState>.yaml into chats/configs/,
+// and registers it with any active workspace Service.
 func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount workbench.RepoMount) error {
 	if err := validateID(spaceID); err != nil {
 		return err
@@ -362,6 +415,10 @@ func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount w
 		}
 	}); err != nil {
 		return fmt.Errorf("persisting repo mount in space.json: %w", err)
+	}
+
+	if mount.ThinkState != "" {
+		_, _, _ = sm.EnsureThinkStateConfig(spaceID, mount.ThinkState)
 	}
 
 	sm.mu.RLock()
@@ -422,6 +479,7 @@ func (sm *ServiceManager) getSpaceStateLocked(spaceID string) (SpaceState, error
 	if err := json.Unmarshal(data, &state); err != nil {
 		return state, fmt.Errorf("unmarshaling space state: %w", err)
 	}
+	state.Runtime = state.NormalizedRuntime()
 	return state, nil
 }
 
@@ -447,6 +505,7 @@ func (sm *ServiceManager) UpdateSpaceState(spaceID string, updateFn func(*SpaceS
 	}
 
 	updateFn(&state)
+	state.Runtime = state.NormalizedRuntime()
 
 	path := filepath.Join(sm.baseRoot, spaceID, "space.json")
 	data, err := json.MarshalIndent(state, "", "  ")

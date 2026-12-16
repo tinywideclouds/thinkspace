@@ -1,6 +1,7 @@
 package flows_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"strings"
@@ -165,7 +166,7 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 		}
 	})
 
-	t.Run("All Agents Failed -> Still Requests Strategy For User Review/Accept", func(t *testing.T) {
+	t.Run("All Deliverable Branches Failed Verification -> Still Requests Strategy For User Review/Accept", func(t *testing.T) {
 		state := flows.FlowState{
 			Candidates: []flows.Candidate{
 				{ID: "cand-1", Passed: false, Trace: "go.mod version mismatch"},
@@ -244,4 +245,81 @@ func TestFanOutFlow_StateTransitions(t *testing.T) {
 			t.Errorf("Unexpected finish directive after synthesis: %+v", done)
 		}
 	})
+}
+
+func TestFanOutFlow_ZeroDeliverableCandidatesAutoRetriesOnceThenEscalatesToNodeRecoveryGate(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	flow := flows.NewFanOutFlow(logger, flows.FanOutConfig{
+		RetryPrompt: "Retry: {{.ErrorTrace}}",
+	})
+
+	attempts := 0
+	gatePrompts := 0
+	userChoseRetryOnce := false
+
+	workersExec := &stubStepExecutor{
+		action: flows.ActionSpawnAgents,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			attempts++
+			if attempts <= 2 {
+				return flows.StepOutcome{
+					Candidates:   nil,
+					FailureTrace: "Error 429: RESOURCE_EXHAUSTED",
+				}, nil
+			}
+			if !strings.Contains(dir.Tasks[0].Instruction, "Budget topped up") {
+				t.Errorf("expected recovery guidance appended on manual retry, got %q", dir.Tasks[0].Instruction)
+			}
+			return flows.StepOutcome{
+				Candidates: []flows.Candidate{{ID: "cand-ur3", AgentID: "agent-1", Passed: true}},
+			}, nil
+		},
+	}
+
+	gateExec := &stubStepExecutor{
+		action: flows.ActionGate,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, dir flows.FlowDirective) (flows.StepOutcome, error) {
+			if dir.Gate == nil || dir.Gate.Kind != flows.GateKindNodeRecovery {
+				t.Fatalf("expected GateKindNodeRecovery, got %+v", dir.Gate)
+			}
+			gatePrompts++
+			if !userChoseRetryOnce {
+				userChoseRetryOnce = true
+				return flows.StepOutcome{
+					Recovery: &flows.NodeRecoveryDecision{
+						Action:   flows.RecoveryRetry,
+						Guidance: "Budget topped up",
+					},
+				}, nil
+			}
+			return flows.StepOutcome{
+				Recovery: &flows.NodeRecoveryDecision{Action: flows.RecoverySkip},
+			}, nil
+		},
+	}
+
+	manualReviewExec := &stubStepExecutor{
+		action: flows.ActionManualReview,
+		execFn: func(_ context.Context, _ *flows.ExecutionContext, _ flows.FlowDirective) (flows.StepOutcome, error) {
+			return flows.StepOutcome{Resolved: true, Text: "Merged Ur 3 files"}, nil
+		},
+	}
+
+	runner := flows.NewFlowRunner(logger, nil, workersExec, gateExec, manualReviewExec)
+	res, err := runner.Run(context.Background(), flow, &flows.ExecutionContext{}, flows.FlowState{
+		ExecutionMode: flows.ExecutionModeDirect,
+		InitialTasks:  []flows.SubAgentTask{{AgentID: "agent-1", Instruction: "Write Ur-Nammu"}},
+	})
+	if err != nil {
+		t.Fatalf("FlowRunner failed: %v", err)
+	}
+	if attempts != 3 {
+		t.Errorf("expected 3 spawn attempts (1 initial + 1 silent auto-retry + 1 user-confirmed retry), got %d", attempts)
+	}
+	if gatePrompts != 1 {
+		t.Errorf("expected user to be prompted ONLY once after auto-retry failed, got %d", gatePrompts)
+	}
+	if !res.State.ResolutionDone {
+		t.Errorf("expected flow to resolve cleanly on 3rd attempt")
+	}
 }

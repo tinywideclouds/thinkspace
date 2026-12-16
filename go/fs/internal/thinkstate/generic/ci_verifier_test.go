@@ -19,7 +19,7 @@ func TestCIVerifier_PreVerifyNonStrictStrictVerifyAndContextCancellation(t *test
 	verifier := generic.NewCIVerifier(thinkstate.ToolchainConfig{
 		PreVerify: []string{"fmt-tool"},
 		Verify:    []string{"check-tool"},
-	}, 0) // <= 0 defaults safely to 15s
+	}, 0)
 
 	if err := verifier.Verify(ctx, nil); err == nil {
 		t.Fatalf("expected error when command runner is nil")
@@ -40,11 +40,45 @@ func TestCIVerifier_PreVerifyNonStrictStrictVerifyAndContextCancellation(t *test
 		t.Fatalf("expected strict Verify failure trace, got: %v", err)
 	}
 
-	// Cancelled parent context must propagate context.Canceled directly (not masked as TIMEOUT string)
 	cancelCtx, cancel := context.WithCancel(ctx)
 	cancel()
 	if cancelErr := verifier.Verify(cancelCtx, ws); !errors.Is(cancelErr, context.Canceled) {
 		t.Fatalf("expected CIVerifier to propagate context.Canceled on cancelled turn, got: %v", cancelErr)
+	}
+}
+
+func TestCIVerifier_SafeLocalSkipsUnsafeLocalOperationsAndContinuesWhenZeroRemain(t *testing.T) {
+	ws := newGenericMockWorkspace()
+	ws.failCmds["npx vitest run"] = errors.New("should never execute in safe local mode")
+
+	ver := generic.NewCIVerifier(thinkstate.ToolchainConfig{
+		PreVerify: []string{"npm ci"},
+		Verify:    []string{"npx tsc --noEmit", "npx vitest run"},
+		UnsafeLocalCommands: map[string]bool{
+			"npm ci":         true,
+			"npx vitest run": true,
+		},
+	}, 5*time.Second)
+
+	safeCtx := thinkstate.WithSafeLocal(context.Background(), true)
+	if err := ver.Verify(safeCtx, ws); err != nil {
+		t.Fatalf("expected SafeLocal Verify to skip unsafe_local commands and run safe tsc check, got: %v", err)
+	}
+	if len(ws.executedCmds) != 1 || ws.executedCmds[0] != "npx tsc --noEmit" {
+		t.Fatalf("expected only ['npx tsc --noEmit'] to execute in safe local mode, got %v", ws.executedCmds)
+	}
+
+	// Zero runnable operations remaining -> continues cleanly with 0 executions
+	wsAllUnsafe := newGenericMockWorkspace()
+	verAllUnsafe := generic.NewCIVerifier(thinkstate.ToolchainConfig{
+		Verify:              []string{"npx vitest run"},
+		UnsafeLocalCommands: map[string]bool{"npx vitest run": true},
+	}, 5*time.Second)
+	if err := verAllUnsafe.Verify(safeCtx, wsAllUnsafe); err != nil {
+		t.Fatalf("expected zero runnable operations in safe local mode to continue cleanly, got: %v", err)
+	}
+	if len(wsAllUnsafe.executedCmds) != 0 {
+		t.Errorf("expected 0 executed commands, got %v", wsAllUnsafe.executedCmds)
 	}
 }
 

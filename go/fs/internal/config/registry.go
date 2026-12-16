@@ -30,6 +30,7 @@ type ConfigScope string
 const (
 	ConfigScopeMemory   ConfigScope = "memory"
 	ConfigScopeEmbedded ConfigScope = "embedded"
+	ConfigScopePlugin   ConfigScope = "plugin"
 	ConfigScopeSpace    ConfigScope = "space"
 	ConfigScopeChat     ConfigScope = "chat"
 )
@@ -62,22 +63,24 @@ type Registry struct {
 	core                        map[string]yaml.Node
 	providers                   map[string]yaml.Node
 	provenance                  map[string]ConfigProvenance
+	defaultTemplates            map[string]string
 	models                      ModelsConfig
 	availableThinkStatesSummary string
 }
 
 func NewRegistry() *Registry {
 	r := &Registry{
-		factories:     make(map[string]ThinkStateFactory),
-		flowFactories: make(map[string]FlowFactory),
-		flowInstances: make(map[string]flows.Flow),
-		thinkStates:   make(map[string]thinkstate.ThinkState),
-		rawConfigs:    make(map[string]thinkstate.Config),
-		configs:       make(map[string]thinkstate.Config),
-		flows:         make(map[string]yaml.Node),
-		core:          make(map[string]yaml.Node),
-		providers:     make(map[string]yaml.Node),
-		provenance:    make(map[string]ConfigProvenance),
+		factories:        make(map[string]ThinkStateFactory),
+		flowFactories:    make(map[string]FlowFactory),
+		flowInstances:    make(map[string]flows.Flow),
+		thinkStates:      make(map[string]thinkstate.ThinkState),
+		rawConfigs:       make(map[string]thinkstate.Config),
+		configs:          make(map[string]thinkstate.Config),
+		flows:            make(map[string]yaml.Node),
+		core:             make(map[string]yaml.Node),
+		providers:        make(map[string]yaml.Node),
+		provenance:       make(map[string]ConfigProvenance),
+		defaultTemplates: make(map[string]string),
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
 	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
@@ -177,6 +180,7 @@ func (r *Registry) Clone() *Registry {
 		core:                        maps.Clone(r.core),
 		providers:                   maps.Clone(r.providers),
 		provenance:                  maps.Clone(r.provenance),
+		defaultTemplates:            maps.Clone(r.defaultTemplates),
 		models:                      clonedModels,
 		availableThinkStatesSummary: r.availableThinkStatesSummary,
 	}
@@ -452,6 +456,18 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
 		}
 		for k, v := range parsed.ThinkStates {
+			if scope == ConfigScopeEmbedded || scope == ConfigScopePlugin {
+				r.defaultTemplates[k] = parsed.RawBlocks[k]
+			}
+			// Preserve live registered plugin endpoint & challenge suffix when a user's space/chat YAML edits prompts without hardcoding ephemeral ports!
+			if existingRaw, hasExisting := r.rawConfigs[k]; hasExisting {
+				if strings.TrimSpace(v.Plugin.Endpoint) == "" && strings.TrimSpace(existingRaw.Plugin.Endpoint) != "" {
+					v.Plugin.Endpoint = existingRaw.Plugin.Endpoint
+				}
+				if strings.TrimSpace(v.Plugin.ChallengeFileSuffix) == "" && strings.TrimSpace(existingRaw.Plugin.ChallengeFileSuffix) != "" {
+					v.Plugin.ChallengeFileSuffix = existingRaw.Plugin.ChallengeFileSuffix
+				}
+			}
 			pendingThinkStates[k] = v
 			r.rawConfigs[k] = cloneThinkStateConfig(v)
 			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
@@ -606,6 +622,95 @@ func (r *Registry) RegisterConfig(id string, cfg thinkstate.Config) {
 	rawBytes, _ := yaml.Marshal(map[string]thinkstate.Config{id: cfg})
 	r.provenance[id] = ConfigProvenance{Scope: ConfigScopeMemory, RawYAML: string(rawBytes)}
 	r.thinkStatesSummaries()
+}
+
+// RegisterAdvertisedPluginYAML parses a plugin's self-advertised ThinkState YAML, retains its
+// clean raw YAML template (without ephemeral port numbers) for lazy per-space disk scaffolding,
+// attaches its live gRPC endpoint in memory, resolves model intentions, and registers it under ConfigScopePlugin.
+func (r *Registry) RegisterAdvertisedPluginYAML(
+	rawYAML []byte,
+	endpoint string,
+	challengeSuffix string,
+) ([]string, error) {
+	parsed, err := ParseConfigBytes(rawYAML)
+	if err != nil {
+		return nil, err
+	}
+	if len(parsed.ThinkStates) == 0 {
+		return nil, fmt.Errorf("advertised plugin YAML contains no type: \"thinkstate\" blocks")
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	registered := make([]string, 0, len(parsed.ThinkStates))
+	for id, cfg := range parsed.ThinkStates {
+		cleanTemplate := parsed.RawBlocks[id]
+		r.defaultTemplates[id] = cleanTemplate
+
+		cfg.Driver = "plugin"
+		cfg.Plugin.Endpoint = strings.TrimSpace(endpoint)
+		if strings.TrimSpace(cfg.Plugin.ChallengeFileSuffix) == "" && strings.TrimSpace(challengeSuffix) != "" {
+			cfg.Plugin.ChallengeFileSuffix = strings.TrimSpace(challengeSuffix)
+		}
+		cfg.ApplyDefaults()
+
+		r.rawConfigs[id] = cloneThinkStateConfig(cfg)
+		r.provenance[id] = ConfigProvenance{
+			Scope:   ConfigScopePlugin,
+			RawYAML: cleanTemplate,
+		}
+
+		resolved := cloneThinkStateConfig(cfg)
+		r.resolveConfigModels(&resolved)
+		r.configs[id] = resolved
+		r.thinkStates[id] = r.buildThinkStateLocked(id, resolved)
+		registered = append(registered, id)
+	}
+	sort.Strings(registered)
+	r.thinkStatesSummaries()
+	return registered, nil
+}
+
+// DefaultThinkStateYAML returns the clean base YAML template for thinkStateID (from embedded defaults
+// or an advertised plugin manifest), suitable for lazy disk scaffolding into <space>/chats/configs/<id>.yaml.
+func (r *Registry) DefaultThinkStateYAML(thinkStateID string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	key := strings.TrimSpace(thinkStateID)
+	if key == "" {
+		return "", false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if tmpl, ok := r.defaultTemplates[key]; ok && strings.TrimSpace(tmpl) != "" {
+		return tmpl, true
+	}
+	return "", false
+}
+
+// ScaffoldThinkStateConfig lazily materializes (or version-upgrades with a .bak backup)
+// <configurationsDirectory>/<thinkStateID>.yaml from the Registry's base template for thinkStateID,
+// returning the exact disk path and ScaffoldAction so the UI/timeline can inform the user where to edit it.
+func (r *Registry) ScaffoldThinkStateConfig(
+	logger *slog.Logger,
+	configurationsDirectory string,
+	thinkStateID string,
+) (ScaffoldResult, bool, error) {
+	key := strings.TrimSpace(thinkStateID)
+	if key == "" {
+		return ScaffoldResult{}, false, nil
+	}
+	rawTemplate, ok := r.DefaultThinkStateYAML(key)
+	if !ok {
+		return ScaffoldResult{}, false, nil
+	}
+	res, err := ScaffoldYAMLFile(logger, configurationsDirectory, key+".yaml", []byte(rawTemplate))
+	if err != nil {
+		return ScaffoldResult{}, false, err
+	}
+	return res, true, nil
 }
 
 func (r *Registry) HasFlow(id string) bool {

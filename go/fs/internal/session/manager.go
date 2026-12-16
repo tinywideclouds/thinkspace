@@ -164,9 +164,20 @@ func (m *Manager) FindOrphanedFlow(ctx context.Context, spaceID, chatID string, 
 }
 
 func (m *Manager) RecoverOrphanedFlow(ctx context.Context, spaceID, chatID string, orphan *OrphanedFlow, sink gate.EventSink, gatekeeper gate.Gatekeeper) error {
+	return m.RecoverOrphanedFlowWithEmitter(ctx, spaceID, chatID, orphan, sink, gatekeeper, nil)
+}
+
+func (m *Manager) RecoverOrphanedFlowWithEmitter(
+	ctx context.Context,
+	spaceID, chatID string,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
 	s, err := m.GetSession(ctx, spaceID, chatID)
 	if err != nil {
 		return err
 	}
-	return s.RecoverOrphanedFlow(ctx, orphan, sink, gatekeeper)
+	return s.RecoverOrphanedFlowWithEmitter(ctx, orphan, sink, gatekeeper, emitter)
 }

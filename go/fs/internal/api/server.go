@@ -256,7 +256,7 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 	systemEmitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("system", data) }}
 	go func(sID, cID string, rec *session.OrphanedFlow, tCtx context.Context, b *ChatBroker) {
 		defer b.FinishTurn()
-		recErr := server.turnManager.RecoverOrphanedFlow(tCtx, sID, cID, rec, b, b)
+		recErr := server.turnManager.RecoverOrphanedFlowWithEmitter(tCtx, sID, cID, rec, b, b, managerEmitter)
 		b.FinishTurn()
 		if recErr != nil && !errors.Is(recErr, context.Canceled) {
 			server.logger.Error("orphan flow recovery failed",
@@ -269,7 +269,7 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 				ID:        uuid.NewV7(),
 				Type:      "error",
 				Timestamp: time.Now(),
-				Message:   fmt.Sprintf("Candidate recovery merge failed: %v", recErr),
+				Message:   fmt.Sprintf("Flow recovery failed: %v", recErr),
 			})
 		}
 		managerEmitter.Emit("manager", telemetry.Event{
@@ -425,8 +425,6 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// If a previous turn (or orphan recovery) was parked awaiting a human gate decision and the
-			// user instead submitted a brand-new prompt, cancel the parked gate cleanly before starting!
 			if broker.HasPendingPrompt() {
 				broker.CancelPendingGateAndWait(2 * time.Second)
 			}
@@ -492,7 +490,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) || payload.TargetEventID == "" {
 				continue
 			}
-			catalystID, parseErr := uuid.Parse(payload.TargetEventID)
+			targetID, parseErr := uuid.Parse(payload.TargetEventID)
 			if parseErr != nil {
 				server.logger.Warn("Invalid target_event_id for retry_turn", "target_event_id", payload.TargetEventID, "error", parseErr)
 				continue
@@ -511,12 +509,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			emitter := &WebSocketEmitter{sendFn: func(data []byte) { broker.Emit("manager", data) }}
 
-			go func(req facade.RetryTurn, targetID uuid.UUID, tCtx context.Context, b *ChatBroker) {
+			go func(req facade.RetryTurn, evID uuid.UUID, tCtx context.Context, b *ChatBroker) {
 				defer b.FinishTurn()
 				server.logger.Info("Starting RetryTurn goroutine",
 					"space_id", req.SpaceID,
 					"chat_id", req.ChatID,
-					"target_event_id", targetID,
+					"target_event_id", evID,
 					"role_override", req.RoleOverride,
 					"target_flow", req.TargetFlow,
 				)
@@ -525,7 +523,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					FlowOverride: req.TargetFlow,
 					RoleOverride: req.RoleOverride,
 				}
-				runErr := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, targetID, turnOpts, b, b, emitter)
+				runErr := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, evID, turnOpts, b, b, emitter)
 				b.FinishTurn()
 				if runErr != nil {
 					if errors.Is(runErr, context.Canceled) {
@@ -553,7 +551,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 						Timestamp: time.Now(),
 					})
 				}
-			}(*payload, catalystID, turnCtx, broker)
+			}(*payload, targetID, turnCtx, broker)
 
 		case "cancel_turn":
 			var targetBroker *ChatBroker
@@ -1108,6 +1106,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "plan_review_decision":
 			if inbound.PlanReviewDecision != nil && activeBroker != nil {
 				activeBroker.PushPlanReviewDecision(*inbound.PlanReviewDecision)
+			}
+
+		case "flow_recovery_decision":
+			if inbound.FlowRecoveryDecision != nil && activeBroker != nil {
+				activeBroker.PushFlowRecoveryDecision(flows.NodeRecoveryDecision{
+					Action:           inbound.FlowRecoveryDecision.Action,
+					TargetPackageIDs: inbound.FlowRecoveryDecision.TargetPackageIDs,
+					Guidance:         inbound.FlowRecoveryDecision.Guidance,
+					AgentCount:       inbound.FlowRecoveryDecision.AgentCount,
+				})
 			}
 
 		case "model_fallback_decision":

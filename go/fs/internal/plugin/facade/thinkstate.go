@@ -28,6 +28,8 @@ type PluginCapabilities struct {
 	SupportsPublicSurface      bool
 	SupportsVerify             bool
 	SupportsChallenge          bool
+	DefaultConfigYAML          string
+	SharedVolumeMounted        bool
 }
 
 // FileMutation describes a single file write or deletion returned by a ThinkState plugin RPC.
@@ -54,6 +56,8 @@ func MapCapabilitiesToProto(c PluginCapabilities) *pb.PluginCapabilities {
 		SupportsPublicSurface:      c.SupportsPublicSurface,
 		SupportsVerify:             c.SupportsVerify,
 		SupportsChallenge:          c.SupportsChallenge,
+		DefaultConfigYaml:          c.DefaultConfigYAML,
+		SharedVolumeMounted:        c.SharedVolumeMounted,
 	}
 }
 
@@ -77,10 +81,11 @@ func MapCapabilitiesFromProto(p *pb.PluginCapabilities) PluginCapabilities {
 		SupportsPublicSurface:      p.SupportsPublicSurface,
 		SupportsVerify:             p.SupportsVerify,
 		SupportsChallenge:          p.SupportsChallenge,
+		DefaultConfigYAML:          p.DefaultConfigYaml,
+		SharedVolumeMounted:        p.SharedVolumeMounted,
 	}
 }
 
-// OptionsToStringMap deterministically encodes arbitrary YAML Config.Options values into string pairs.
 func OptionsToStringMap(raw map[string]any) map[string]string {
 	if len(raw) == 0 {
 		return nil
@@ -109,7 +114,6 @@ func OptionsToStringMap(raw map[string]any) map[string]string {
 	return out
 }
 
-// OptionsFromStringMap restores scalar booleans/ints or JSON values from RPC string options.
 func OptionsFromStringMap(in map[string]string) map[string]any {
 	if len(in) == 0 {
 		return nil

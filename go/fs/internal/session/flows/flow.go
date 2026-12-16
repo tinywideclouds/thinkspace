@@ -336,6 +336,7 @@ type StepOutcome struct {
 	AssembledCandidate  *Candidate
 	RetiredCandidateIDs []string
 	Synthesized         *Candidate
+	FailureTrace        string
 	Resolved            bool
 	Aborted             bool
 }
@@ -384,6 +385,10 @@ type FlowState struct {
 	LastMilestoneNodeID       uuid.UUID
 	FinalSignOffDone          bool
 	DeferFinalSignOff         bool
+	SpawnAttempts             int
+	AutoRetryCount            int
+	MaxAutoRetries            int
+	LastFailureTrace          string
 }
 
 // FlowDirective is the command a Flow returns to direct FlowRunner.
@@ -403,6 +408,7 @@ type FlowDirective struct {
 	SubGraphPrefix   thinkgraph.GraphPrefix
 	Plan             *EpicGraphPlan
 	TargetPackageIDs []string
+	ExistingFlowID   uuid.UUID
 	Error            error
 }
 

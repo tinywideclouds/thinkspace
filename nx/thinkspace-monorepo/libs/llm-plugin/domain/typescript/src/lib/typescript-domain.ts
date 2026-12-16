@@ -37,7 +37,17 @@ function normalizeFocusTag(raw: string): string {
   return raw.trim().replace(/^#+/, '').toLowerCase();
 }
 
+export interface TypeScriptPluginDomainOptions {
+  defaultConfigYaml?: string;
+}
+
 export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
+  private readonly defaultConfigYaml: string;
+
+  constructor(opts: TypeScriptPluginDomainOptions = {}) {
+    this.defaultConfigYaml = opts.defaultConfigYaml ?? '';
+  }
+
   getCapabilities(thinkState: string, options: PluginOptionsMap): PluginCapabilitiesModel {
     const challengeSuffix =
       typeof options['challenge_file_suffix'] === 'string' &&
@@ -61,6 +71,7 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
       supportsPublicSurface: true,
       supportsVerify: true,
       supportsChallenge: true,
+      defaultConfigYaml: this.defaultConfigYaml,
     };
   }
 
@@ -123,7 +134,6 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
     }
 
     const alreadyLoaded = new Set(input.existingWorkbench.map((i) => i.path));
-    // Never enrich huge lockfiles (package-lock.json / pnpm-lock.yaml) into LLM context!
     const candidates = ['nx.json', 'tsconfig.base.json', 'tsconfig.json', 'package.json'];
 
     const addedWorkbench: WorkbenchItemModel[] = [];

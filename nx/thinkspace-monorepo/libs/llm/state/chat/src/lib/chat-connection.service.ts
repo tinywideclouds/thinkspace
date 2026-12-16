@@ -19,6 +19,7 @@ import {
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
+  FlowRecoveryDecision,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import { ChatSocketService } from '@org/llm-data-access-chat';
@@ -707,6 +708,21 @@ export class ChatConnectionService {
     if (decision.scope && decision.scope !== 'ask') {
       void this.workspace.loadSpaceSettings();
     }
+  }
+
+  public submitFlowRecoveryDecision(decision: FlowRecoveryDecision): void {
+    this.cognitive.pendingFlowRecovery?.set(null);
+
+    if (decision.action === 'skip') {
+      this.markTurnIdle();
+      this.flow.appendSystemLog('INFO', 'Flow recovery cancelled by user.');
+    } else {
+      this.markMainExecuting('Retrying flow tasks...');
+      this.isDeepTurnEscalated.set(true);
+      this.flow.appendSystemLog('INFO', 'Retrying failed flow tasks...');
+    }
+
+    this.socket.submitFlowRecoveryDecision(decision);
   }
 
   public setPhaseGatePaused(paused: boolean): void {
@@ -1403,7 +1419,11 @@ export class ChatConnectionService {
         this.pauseTurnAtHumanGate();
         this.cognitive.pendingModelFallback.set(event.request);
         break;
-
+        
+      case 'request_flow_recovery':
+        this.pauseTurnAtHumanGate();
+        this.cognitive.pendingFlowRecovery?.set(event.request);
+        break;
     }
   }
 }

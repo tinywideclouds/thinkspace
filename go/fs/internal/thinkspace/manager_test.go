@@ -2,7 +2,6 @@ package thinkspace_test
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,35 +17,26 @@ type mockFactoryEngine struct {
 	headsByRepo  map[string]string
 }
 
-func (m *mockFactoryEngine) InitWorkbench(ctx context.Context, baseBranch string) error { return nil }
-func (m *mockFactoryEngine) Snapshot(ctx context.Context, baseBranch string, message string) (string, error) {
-	return "", nil
-}
-func (m *mockFactoryEngine) SpawnCandidateSandbox(ctx context.Context, baseBranch string, candidateID string) (workbench.CandidateSandbox, error) {
+func (m *mockFactoryEngine) InitWorkbench(context.Context, string) error              { return nil }
+func (m *mockFactoryEngine) Snapshot(context.Context, string, string) (string, error) { return "", nil }
+func (m *mockFactoryEngine) SpawnCandidateSandbox(context.Context, string, string) (workbench.CandidateSandbox, error) {
 	return nil, nil
 }
-func (m *mockFactoryEngine) PreviewCandidate(ctx context.Context, baseBranch string, candidateID string) error {
-	return nil
-}
-func (m *mockFactoryEngine) ReadCandidateDiff(ctx context.Context, baseBranch string, candidateID string) (string, error) {
+func (m *mockFactoryEngine) PreviewCandidate(context.Context, string, string) error { return nil }
+func (m *mockFactoryEngine) ReadCandidateDiff(context.Context, string, string) (string, error) {
 	return "", nil
 }
-func (m *mockFactoryEngine) Accept(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	return nil
-}
-func (m *mockFactoryEngine) Reject(ctx context.Context, baseBranch string, candidateID string, reason string) error {
-	return nil
-}
-func (m *mockFactoryEngine) MountRepo(ctx context.Context, mount workbench.RepoMount) error {
+func (m *mockFactoryEngine) Accept(context.Context, string, string, string) error { return nil }
+func (m *mockFactoryEngine) Reject(context.Context, string, string, string) error { return nil }
+func (m *mockFactoryEngine) MountRepo(_ context.Context, mount workbench.RepoMount) error {
 	m.mountedRepos = append(m.mountedRepos, mount)
 	return nil
 }
-func (m *mockFactoryEngine) Heads(ctx context.Context) (map[string]string, error) {
+func (m *mockFactoryEngine) Heads(context.Context) (map[string]string, error) {
 	return m.headsByRepo, nil
 }
 
 func TestServiceManager_LazyLoading(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 
 	var capturedRoots []string
@@ -55,7 +45,7 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 		return &mockFactoryEngine{repoRoot: repoRoot}
 	}
 
-	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, nil)
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, factory, nil)
 
 	golangService := manager.GetService("golang")
 	if golangService == nil {
@@ -79,7 +69,6 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 }
 
 func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 	ctx := context.Background()
 
@@ -95,8 +84,8 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		return createdEngine
 	}
 
-	manager := thinkspace.NewServiceManager(logger, baseRoot, factory, nil)
-	manager.SetRepoCloner(func(ctx context.Context, repoURL string, branch string, destDir string) error {
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, factory, nil)
+	manager.SetRepoCloner(func(_ context.Context, _ string, _ string, destDir string) error {
 		return os.MkdirAll(filepath.Join(destDir, ".git"), 0755)
 	})
 
@@ -158,10 +147,8 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 }
 
 func TestServiceManager_ChatManagement(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
-
-	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, func(string) workbench.Versioner { return nil }, nil)
 	ctx := context.Background()
 
 	spaceID := "golang"
@@ -227,7 +214,6 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 	if len(chats) != 6 {
 		t.Fatalf("Expected 6 chats, got %d", len(chats))
 	}
-
 	if chats[0].ID != autoMeta2.ID {
 		t.Errorf("Expected newest chat first in list")
 	}
@@ -237,39 +223,25 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 }
 
 func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
-
-	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, func(string) workbench.Versioner { return nil }, nil)
 	spaceID := "golang"
 
 	settings, err := manager.GetSpaceSettings(spaceID)
 	if err != nil {
 		t.Fatalf("Expected safe defaults for missing settings, got error: %v", err)
 	}
-	if !settings.ReviewPolicy.Active {
-		t.Errorf("Expected default ReviewPolicy.Active to be true")
+	if !settings.ReviewPolicy.Active || settings.ReviewPolicy.MinTokens != 200 || settings.ReviewPolicy.IncludePersona {
+		t.Errorf("Unexpected default ReviewPolicy: %+v", settings.ReviewPolicy)
 	}
-	if settings.ReviewPolicy.MinTokens != 200 {
-		t.Errorf("Expected default ReviewPolicy.MinTokens to be 200, got %d", settings.ReviewPolicy.MinTokens)
+	if !settings.WorkerReviewPolicy.Active || settings.WorkerReviewPolicy.MinTokens != 200 {
+		t.Errorf("Unexpected default WorkerReviewPolicy: %+v", settings.WorkerReviewPolicy)
 	}
-	if settings.ReviewPolicy.IncludePersona {
-		t.Errorf("Expected default ReviewPolicy.IncludePersona to be false")
-	}
-	if !settings.WorkerReviewPolicy.Active {
-		t.Errorf("Expected default WorkerReviewPolicy.Active to be true")
-	}
-	if settings.WorkerReviewPolicy.MinTokens != 200 {
-		t.Errorf("Expected default WorkerReviewPolicy.MinTokens to be 200, got %d", settings.WorkerReviewPolicy.MinTokens)
-	}
-	if !settings.AllowGuidedEpic {
-		t.Errorf("Expected default AllowGuidedEpic to be true")
-	}
-	if settings.AllowAgenticEpic {
-		t.Errorf("Expected default AllowAgenticEpic to be false")
+	if !settings.AllowGuidedEpic || settings.AllowAgenticEpic {
+		t.Errorf("Unexpected default epic permissions: guided=%v agentic=%v", settings.AllowGuidedEpic, settings.AllowAgenticEpic)
 	}
 	if settings.GuidedAutoContinueSeconds != thinkspace.DefaultGuidedAutoContinueSeconds {
-		t.Errorf("Expected default GuidedAutoContinueSeconds to be %d (5 minutes), got %d",
+		t.Errorf("Expected default GuidedAutoContinueSeconds=%d, got %d",
 			thinkspace.DefaultGuidedAutoContinueSeconds, settings.GuidedAutoContinueSeconds)
 	}
 
@@ -291,14 +263,8 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSpaceSettings failed after update: %v", err)
 	}
-	if updated.ReviewPolicy.Active {
-		t.Errorf("Expected ReviewPolicy.Active to be false after update")
-	}
-	if updated.ReviewPolicy.MinTokens != 500 {
-		t.Errorf("Expected ReviewPolicy.MinTokens to be 500, got %d", updated.ReviewPolicy.MinTokens)
-	}
-	if !updated.ReviewPolicy.IncludePersona {
-		t.Errorf("Expected ReviewPolicy.IncludePersona to be true after update")
+	if updated.ReviewPolicy.Active || updated.ReviewPolicy.MinTokens != 500 || !updated.ReviewPolicy.IncludePersona {
+		t.Errorf("Unexpected updated ReviewPolicy: %+v", updated.ReviewPolicy)
 	}
 	if !updated.WorkerReviewPolicy.Active || updated.WorkerReviewPolicy.MinTokens != 50 || !updated.WorkerReviewPolicy.IncludePersona {
 		t.Errorf("Expected independent WorkerReviewPolicy update, got %+v", updated.WorkerReviewPolicy)
@@ -309,10 +275,8 @@ func TestServiceManager_SpaceSettingsManagement(t *testing.T) {
 }
 
 func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
-
-	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, func(string) workbench.Versioner { return nil }, nil)
 	spaceID := "golang"
 
 	if err := manager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
@@ -351,11 +315,10 @@ func TestServiceManager_SpaceStateAndErrorPropagation(t *testing.T) {
 }
 
 func TestServiceManager_ChatMetaUpdateListSpacesAndConcurrentCreate(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	baseRoot := t.TempDir()
 	ctx := context.Background()
 
-	manager := thinkspace.NewServiceManager(logger, baseRoot, func(r string) workbench.Versioner { return nil }, nil)
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, func(string) workbench.Versioner { return nil }, nil)
 
 	const numConcurrent = 5
 	var wg sync.WaitGroup

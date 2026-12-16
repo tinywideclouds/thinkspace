@@ -65,6 +65,8 @@ export function mapCapabilitiesToProto(model: PluginCapabilitiesModel): PluginCa
     supportsPublicSurface: model.supportsPublicSurface,
     supportsVerify: model.supportsVerify,
     supportsChallenge: model.supportsChallenge,
+    defaultConfigYaml: model.defaultConfigYaml ?? '',
+    sharedVolumeMounted: Boolean(model.sharedVolumeMounted),
   });
 }
 
@@ -134,11 +136,6 @@ export function mapMutationsToProto(muts: readonly FileMutationRecord[]): FileMu
   );
 }
 
-/**
- * ThinkStateRpcDispatcher bridges raw proto requests onto a pure ThinkStatePluginDomain,
- * honoring shared-volume single-write semantics (zero echoed mutation bytes when writing
- * directly to `/workspace`) and falling back cleanly to stateless in-memory overlays.
- */
 export class ThinkStateRpcDispatcher {
   constructor(
     private readonly domain: ThinkStatePluginDomain,
@@ -146,9 +143,11 @@ export class ThinkStateRpcDispatcher {
   ) {}
 
   getCapabilities(thinkState: string, rawOpts: Record<string, string>): PluginCapabilities {
-    return mapCapabilitiesToProto(
-      this.domain.getCapabilities(thinkState, parseOptionsStringMap(rawOpts)),
-    );
+    const model = this.domain.getCapabilities(thinkState, parseOptionsStringMap(rawOpts));
+    return mapCapabilitiesToProto({
+      ...model,
+      sharedVolumeMounted: model.sharedVolumeMounted ?? Boolean(this.volumeResolver),
+    });
   }
 
   async initialize(req: {
@@ -304,7 +303,6 @@ export class ThinkStateRpcDispatcher {
 
     if (sharedSandbox) {
       await overlay.flushToBacking();
-      // Shared-volume single-write contract: return zero echoed bytes!
       return { mutations: [] };
     }
 

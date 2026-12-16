@@ -13,9 +13,8 @@ import (
 )
 
 // CIVerifier executes a YAML-defined list of commands inside the candidate workspace.
-// When ToolchainConfig.MarkerFiles is configured (e.g. ["go.mod"]), CIVerifier discovers
-// all matching module roots via TreeLister and executes verification through ScopedCommandRunner
-// without touching host OS paths directly.
+// When thinkstate.IsSafeLocal(ctx) is active, commands flagged with `unsafe_local: true`
+// in ToolchainConfig.UnsafeLocalCommands are skipped cleanly without failing verification.
 type CIVerifier struct {
 	toolchain thinkstate.ToolchainConfig
 	timeout   time.Duration
@@ -145,6 +144,15 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 		return ctx.Err()
 	}
 
+	safeLocal := thinkstate.IsSafeLocal(ctx)
+	runnablePre, _ := thinkstate.FilterCommandsForSafeLocal(v.toolchain.PreVerify, v.toolchain.UnsafeLocalCommands, safeLocal)
+	runnableVer, _ := thinkstate.FilterCommandsForSafeLocal(v.toolchain.Verify, v.toolchain.UnsafeLocalCommands, safeLocal)
+
+	// If no runnable operations remain (e.g. all commands were marked unsafe_local in safe local mode), continue immediately.
+	if len(runnablePre) == 0 && len(runnableVer) == 0 {
+		return nil
+	}
+
 	verifyCtx, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
 
@@ -218,13 +226,13 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 	}
 
 	for _, target := range targets {
-		runPhase(target, "PRE-VERIFY", v.toolchain.PreVerify, false)
+		runPhase(target, "PRE-VERIFY", runnablePre, false)
 		if canceledErr != nil {
 			return canceledErr
 		}
 
 		if verifyCtx.Err() == nil {
-			runPhase(target, "VERIFY", v.toolchain.Verify, true)
+			runPhase(target, "VERIFY", runnableVer, true)
 			if canceledErr != nil {
 				return canceledErr
 			}

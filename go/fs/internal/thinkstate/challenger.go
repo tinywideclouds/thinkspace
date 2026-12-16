@@ -2,10 +2,12 @@ package thinkstate
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+	"gopkg.in/yaml.v3"
 )
 
 // ChallengeTrigger controls when adversarial black-box testing runs for a ThinkState.
@@ -54,11 +56,88 @@ func NormalizeChallengeRetention(raw ChallengeRetention) ChallengeRetention {
 
 // ChallengeConfig configures domain-specific adversarial black-box testing in a ThinkState YAML.
 type ChallengeConfig struct {
-	Enabled          bool               `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger,omitempty" json:"default_trigger,omitempty"`
-	DefaultRetention ChallengeRetention `yaml:"default_retention,omitempty" json:"default_retention,omitempty"`
-	Verify           []string           `yaml:"verify,omitempty" json:"verify,omitempty"`
-	TimeoutSeconds   int                `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	Enabled           bool               `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	DefaultTrigger    ChallengeTrigger   `yaml:"default_trigger,omitempty" json:"default_trigger,omitempty"`
+	DefaultRetention  ChallengeRetention `yaml:"default_retention,omitempty" json:"default_retention,omitempty"`
+	Verify            []string           `yaml:"verify,omitempty" json:"verify,omitempty"`
+	UnsafeLocalVerify map[string]bool    `yaml:"-" json:"-"`
+	TimeoutSeconds    int                `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+}
+
+func (c *ChallengeConfig) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Enabled          bool               `yaml:"enabled"`
+		DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger"`
+		DefaultRetention ChallengeRetention `yaml:"default_retention"`
+		Verify           yaml.Node          `yaml:"verify"`
+		TimeoutSeconds   int                `yaml:"timeout_seconds"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	cmds, unsafeSet, err := decodeVerifyCommandListNode(&raw.Verify)
+	if err != nil {
+		return err
+	}
+	c.Enabled = raw.Enabled
+	c.DefaultTrigger = raw.DefaultTrigger
+	c.DefaultRetention = raw.DefaultRetention
+	c.Verify = cmds
+	c.UnsafeLocalVerify = unsafeSet
+	c.TimeoutSeconds = raw.TimeoutSeconds
+	return nil
+}
+
+func (c ChallengeConfig) MarshalYAML() (any, error) {
+	return struct {
+		Enabled          bool               `yaml:"enabled,omitempty"`
+		DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger,omitempty"`
+		DefaultRetention ChallengeRetention `yaml:"default_retention,omitempty"`
+		Verify           []any              `yaml:"verify,omitempty"`
+		TimeoutSeconds   int                `yaml:"timeout_seconds,omitempty"`
+	}{
+		Enabled:          c.Enabled,
+		DefaultTrigger:   c.DefaultTrigger,
+		DefaultRetention: c.DefaultRetention,
+		Verify:           encodeVerifyCommandList(c.Verify, c.UnsafeLocalVerify),
+		TimeoutSeconds:   c.TimeoutSeconds,
+	}, nil
+}
+
+func (c ChallengeConfig) Clone() ChallengeConfig {
+	out := c
+	if c.Verify != nil {
+		out.Verify = append([]string(nil), c.Verify...)
+	}
+	if c.UnsafeLocalVerify != nil {
+		out.UnsafeLocalVerify = maps.Clone(c.UnsafeLocalVerify)
+	}
+	return out
+}
+
+// CanRunInSafeLocal peeks at ChallengeConfig to determine whether the full adversarial
+// challenge verification suite is permitted to execute under the current safeLocal posture.
+// If any configured challenge.verify command is marked unsafe_local: true while safeLocal is active,
+// CanRunInSafeLocal returns false so ThinkSpace disables/skips challenge rather than burning tokens
+// or claiming an unexecuted adversarial suite "passed".
+func (c ChallengeConfig) CanRunInSafeLocal(safeLocal bool) bool {
+	if !c.Enabled {
+		return false
+	}
+	if !safeLocal {
+		return true
+	}
+	if len(c.Verify) == 0 {
+		// Built-in Go challenger synthesizes `go test -race` when Verify is omitted, which runs code;
+		// only allow when commands are explicitly declared without unsafe_local.
+		return len(c.UnsafeLocalVerify) == 0
+	}
+	for _, cmd := range c.Verify {
+		if c.UnsafeLocalVerify[cmd] {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *ChallengeConfig) ApplyDefaults() {
@@ -87,25 +166,13 @@ func (c ChallengeConfig) Timeout() time.Duration {
 	return time.Duration(c.TimeoutSeconds) * time.Second
 }
 
-// Challenger is optionally implemented by coding ThinkStates (such as golang) that support
+// Challenger is optionally implemented by coding ThinkStates (such as golang or plugins) that support
 // blindfolded black-box adversarial testing against a staged candidate workspace.
 type Challenger interface {
-	// ExtractPublicSurface reads non-test source files in reader (scoped to targetPaths)
-	// and renders only public API contracts/signatures with all implementation bodies stripped.
 	ExtractPublicSurface(ctx context.Context, reader workbench.FileReader, targetPaths []string) (string, error)
-
-	// ChallengePatcher wraps the challenger model's patcher to reject edits to production
-	// or standard test files and enforce external black-box test conventions.
 	ChallengePatcher(challengerModel string) workbench.Patcher
-
-	// LockedRepairPatcher wraps the worker/synthesis patcher to block modifications to generated
-	// adversarial test files while repairing implementation code and local unit tests.
 	LockedRepairPatcher(workerModel string, lockedChallengePaths []string) workbench.Patcher
-
-	// IsChallengeFile reports whether slashPath is an adversarial harness file (for post-verify stripping).
 	IsChallengeFile(slashPath string) bool
-
-	// ChallengeVerifier returns the bounded test runner (e.g. go test -race with strict timeout).
 	ChallengeVerifier() Verifier
 }
 

@@ -8,6 +8,9 @@ import {
   EpicFinalAction,
   EpicFinalResolutionPrompt,
   FlowExecutionChatItem,
+  FlowRecoveryDecision,
+  FlowRecoveryRequest,
+  ModelFallbackRequest,
   PendingScaffoldRequest,
   PhaseGateAction,
   PhaseGateState,
@@ -77,6 +80,8 @@ interface MockTimelineFacade {
   pendingPhaseGate: WritableSignal<PhaseGateState | null>;
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
+  pendingModelFallback: WritableSignal<ModelFallbackRequest | null>;
+  pendingFlowRecovery: WritableSignal<FlowRecoveryRequest | null>;
   inspectedFlow: WritableSignal<FlowExecutionChatItem | null>;
   inspectedGraphId: WritableSignal<string | null>;
 
@@ -131,6 +136,8 @@ interface MockConnectionService {
   >;
   submitScaffoldDecision: Mock<(approved: boolean) => void>;
   submitPhaseGateDecision: Mock<(decision: { action: PhaseGateAction; guidance?: string }) => void>;
+  submitModelFallbackDecision: Mock<(decision: unknown) => void>;
+  submitFlowRecoveryDecision: Mock<(decision: FlowRecoveryDecision) => void>;
   setPhaseGatePaused: Mock<(paused: boolean) => void>;
 }
 
@@ -220,6 +227,8 @@ describe('LinearFeedComponent', () => {
       pendingPhaseGate: signal(null),
       pendingPlanReview: signal(null),
       pendingEpicFinalResolution: signal(null),
+      pendingModelFallback: signal(null),
+      pendingFlowRecovery: signal(null),
       inspectedFlow: signal(null),
       inspectedGraphId: signal(null),
 
@@ -267,6 +276,8 @@ describe('LinearFeedComponent', () => {
       submitReview: vi.fn(),
       submitScaffoldDecision: vi.fn(),
       submitPhaseGateDecision: vi.fn(),
+      submitModelFallbackDecision: vi.fn(),
+      submitFlowRecoveryDecision: vi.fn(),
       setPhaseGatePaused: vi.fn(),
     };
 
@@ -467,6 +478,42 @@ describe('LinearFeedComponent', () => {
     const buttons = Array.from(promptEl.querySelectorAll('button')) as HTMLButtonElement[];
     buttons.find((b) => b.textContent?.includes('Approve'))?.click();
     expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith(true);
+  });
+
+  it('renders ChatFlowRecoveryPromptComponent when pendingFlowRecovery is active and forwards submitFlowRecoveryDecision', async () => {
+    mockFacade.pendingFlowRecovery.set({
+      prompt: 'Automatic retry failed: 429 RESOURCE_EXHAUSTED',
+      failedPackages: [
+        {
+          id: 'agent-1',
+          title: 'agent-1',
+          instruction: 'Create Ur-Nammu',
+          dependsOn: [],
+          targetFiles: ['sumerian/ur-3/code-of-ur-nammu.md'],
+          agentCount: 1,
+          requireGate: false,
+          status: 'failed',
+          failureTrace: '429 RESOURCE_EXHAUSTED',
+          attempt: 2,
+        },
+      ],
+    });
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const promptEl = fixture.nativeElement.querySelector(
+      'llm-chat-flow-recovery-prompt'
+    ) as HTMLElement;
+    expect(promptEl).toBeTruthy();
+    expect(promptEl.textContent).toContain('429 RESOURCE_EXHAUSTED');
+
+    const buttons = Array.from(promptEl.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons.find((b) => b.textContent?.includes('Retry Flow Tasks'))?.click();
+    expect(mockConnection.submitFlowRecoveryDecision).toHaveBeenCalledWith({
+      action: 'retry',
+      targetPackageIds: ['agent-1'],
+    });
   });
 
   it('binds --llm-font-scale on the feed wrapper and wires the settings menu to facade font actions', () => {

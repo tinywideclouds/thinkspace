@@ -263,6 +263,7 @@ func NewChatSession(
 		fanOutFlow,
 	)
 	session.systemEngine = NewSystemEngine(logger, session, registry, workspaceService)
+	session.orphanRecoverer.SetResumeExecutor(session.executeInterruptedFlowResume)
 
 	return session, nil
 }
@@ -507,10 +508,86 @@ func (s *ChatSession) RecoverOrphanedFlow(
 	sink gate.EventSink,
 	gatekeeper gate.Gatekeeper,
 ) error {
+	return s.RecoverOrphanedFlowWithEmitter(ctx, orphan, sink, gatekeeper, nil)
+}
+
+func (s *ChatSession) RecoverOrphanedFlowWithEmitter(
+	ctx context.Context,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
 	if s == nil || s.orphanRecoverer == nil {
 		return nil
 	}
-	return s.orphanRecoverer.Recover(ctx, s.GetActiveAddress(), orphan, sink, gatekeeper)
+	return s.orphanRecoverer.RecoverWithEmitter(ctx, s.GetActiveAddress(), orphan, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) executeInterruptedFlowResume(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	effectiveReg := s.resolveEffectiveRegistry(address)
+	delegateFlow := s.turnFactory.ResolveDelegateFlowWithRegistry(effectiveReg)
+	if delegateFlow == nil {
+		return fmt.Errorf("no delegation flow available to resume interrupted flow %s", orphan.FlowID)
+	}
+
+	flowName := orphan.FlowID
+	if flowName == "" {
+		flowName = thinkgraph.FlowSubGraphName(orphan.FlowNodeID)
+	}
+	autoChallenge, challengeRetention := s.resolveChallengePolicy(address)
+	wrappedGK := s.WrapPolicyGatekeeper(gatekeeper)
+	runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, wrappedGK)
+
+	// SpawnAttempts=1 marks the interrupted pre-restart run while AutoRetryCount=0 allows
+	// FanOutFlow.Next (0 < MaxAutoRetries=1) to execute this resumed run as the single automatic
+	// retry (ApplyDirective increments AutoRetryCount to 1); if it fails again, it opens GateKindNodeRecovery.
+	resumeFlow := &inPlaceFlowResume{
+		existingFlowID: orphan.FlowNodeID,
+		subFlow:        delegateFlow,
+		summary:        orphan.Summary,
+		initialState: flows.FlowState{
+			Prompt:                    orphan.CatalystPrompt,
+			ExecutionMode:             orphan.ExecutionMode,
+			InitialTasks:              orphan.PendingTasks,
+			SpawnAttempts:             1,
+			AutoRetryCount:            0,
+			MaxAutoRetries:            1,
+			AutoChallengeBeforeReview: autoChallenge,
+			ChallengeRetention:        challengeRetention,
+		},
+	}
+
+	turnID := orphan.ProposalNodeID
+	if turnID == uuid.Nil() {
+		turnID = orphan.CatalystID
+	}
+	res, err := runner.Run(ctx, resumeFlow, &flows.ExecutionContext{
+		ParentAddress: address,
+		TurnID:        turnID,
+		CatalystID:    orphan.CatalystID,
+		FlowContext: flows.FlowContext{
+			FlowID:      flowName,
+			SpaceID:     s.SpaceID,
+			FlowSummary: orphan.Summary,
+		},
+		Emitter:       emitter,
+		EmitLifecycle: false,
+	}, flows.FlowState{Prompt: orphan.CatalystPrompt})
+	if err != nil {
+		return err
+	}
+	if !res.State.Aborted {
+		s.triggerPostTurnDigestion(ctx, address, effectiveReg)
+	}
+	return nil
 }
 
 func (s *ChatSession) StartAsideBranch(

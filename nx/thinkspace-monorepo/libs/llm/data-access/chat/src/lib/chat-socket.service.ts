@@ -7,6 +7,7 @@ import {
   BranchJoinMode,
   DelegationStrategy,
   EpicGraphPlan,
+  FlowRecoveryDecision,
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
@@ -167,6 +168,10 @@ export class ChatSocketService {
     scope: ModelFallbackScope | '' = ''
   ): void {
     this.transport.send(ChatWsFacade.createModelFallbackDecision(action, scope));
+  }
+
+  public submitFlowRecoveryDecision(decision: FlowRecoveryDecision): void {
+    this.transport.send(ChatWsFacade.createFlowRecoveryDecision(decision));
   }
 
   public forkChat(spaceId: string, chatId: string, targetEventId: string): void {

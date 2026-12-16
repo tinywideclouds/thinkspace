@@ -205,6 +205,13 @@
       </llm-chat-fallback-prompt>
     }
 
+    @if (pendingFlowRecovery(); as recoveryReq) {
+      <llm-chat-flow-recovery-prompt
+        [request]="recoveryReq"
+        (recoveryDecided)="connection.submitFlowRecoveryDecision($event)">
+      </llm-chat-flow-recovery-prompt>
+    }
+
     @if (facade.pendingScaffold(); as scaffoldReq) {
       <llm-chat-scaffold-prompt
         [request]="scaffoldReq"

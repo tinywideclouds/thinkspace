@@ -47,6 +47,8 @@ func UnmarshalInbound(data []byte) (*InboundEvent, error) {
 		return unmarshalPlanReviewDecision(payload.PlanReviewDecision), nil
 	case *pb.WSEvent_ModelFallbackDecision:
 		return unmarshalModelFallbackDecision(payload.ModelFallbackDecision), nil
+	case *pb.WSEvent_FlowRecoveryDecision:
+		return unmarshalFlowRecoveryDecision(payload.FlowRecoveryDecision), nil
 	case *pb.WSEvent_LoadHistory:
 		return unmarshalLoadHistory(payload.LoadHistory), nil
 	case *pb.WSEvent_LoadSubGraph:

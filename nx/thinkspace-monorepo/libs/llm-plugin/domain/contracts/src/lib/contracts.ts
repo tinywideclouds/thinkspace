@@ -22,6 +22,8 @@ export interface PluginCapabilitiesModel {
   supportsPublicSurface: boolean;
   supportsVerify: boolean;
   supportsChallenge: boolean;
+  defaultConfigYaml?: string;
+  sharedVolumeMounted?: boolean;
 }
 
 export interface WorkbenchItemModel {

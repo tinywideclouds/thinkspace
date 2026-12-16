@@ -8,11 +8,14 @@ import (
 	"text/template"
 )
 
+const defaultMaxFanOutAutoRetries = 1
+
 type FanOutConfig struct {
-	MaxSteps     int    `yaml:"max_steps"`
-	RetryPrompt  string `yaml:"retry_prompt"`
-	ReviewPrompt string `yaml:"review_prompt"`
-	RefinePrompt string `yaml:"refine_prompt"`
+	MaxSteps       int    `yaml:"max_steps"`
+	MaxAutoRetries *int   `yaml:"max_auto_retries,omitempty"`
+	RetryPrompt    string `yaml:"retry_prompt"`
+	ReviewPrompt   string `yaml:"review_prompt"`
+	RefinePrompt   string `yaml:"refine_prompt"`
 }
 
 type fanOutReviewBranchView struct {
@@ -48,9 +51,104 @@ func (f *FanOutFlow) Name() string {
 
 func (f *FanOutFlow) MaxSteps() int {
 	if f.config.MaxSteps <= 0 {
-		return 15
+		return 20
 	}
 	return f.config.MaxSteps
+}
+
+func (f *FanOutFlow) effectiveMaxAutoRetries(state FlowState) int {
+	if state.MaxAutoRetries > 0 {
+		return state.MaxAutoRetries
+	}
+	if f.config.MaxAutoRetries != nil {
+		if *f.config.MaxAutoRetries < 0 {
+			return 0
+		}
+		return *f.config.MaxAutoRetries
+	}
+	return defaultMaxFanOutAutoRetries
+}
+
+// ApplyDirective implements StatefulFlow so FanOutFlow tracks auto-retries and user recovery retries cleanly.
+func (f *FanOutFlow) ApplyDirective(state *FlowState, directive FlowDirective) {
+	if directive.Action == ActionSpawnAgents {
+		if state.SpawnAttempts > 0 && state.RecoveryDecision == nil {
+			state.AutoRetryCount++
+		}
+		if state.RecoveryDecision != nil {
+			guidance := strings.TrimSpace(state.RecoveryDecision.Guidance)
+			if guidance != "" {
+				for i := range state.InitialTasks {
+					state.InitialTasks[i].Instruction = strings.TrimSpace(state.InitialTasks[i].Instruction) + "\n\nRecovery Guidance:\n" + guidance
+				}
+			}
+			state.RecoveryDecision = nil
+		}
+	}
+}
+
+// ReduceOutcome implements StatefulFlow.
+func (f *FanOutFlow) ReduceOutcome(state *FlowState, directive FlowDirective, outcome StepOutcome) {
+	if directive.Action == ActionGate && directive.Gate != nil && directive.Gate.Kind == GateKindNodeRecovery {
+		if outcome.Recovery == nil || outcome.Recovery.Action != RecoveryRetry {
+			state.Aborted = true
+			if outcome.Recovery != nil && strings.TrimSpace(outcome.Recovery.Guidance) != "" {
+				state.ApprovalReason = strings.TrimSpace(outcome.Recovery.Guidance)
+			} else if state.LastFailureTrace != "" {
+				state.ApprovalReason = state.LastFailureTrace
+			}
+		}
+	}
+}
+
+func (f *FanOutFlow) cloneSpawnTasks(initial []SubAgentTask, extraGuidance string) []SubAgentTask {
+	tasks := make([]SubAgentTask, len(initial))
+	guidance := strings.TrimSpace(extraGuidance)
+	for i, t := range initial {
+		tCopy := t
+		if t.TargetFiles != nil {
+			tCopy.TargetFiles = append([]string(nil), t.TargetFiles...)
+		}
+		if t.ParentNodeIDs != nil {
+			tCopy.ParentNodeIDs = append(tCopy.ParentNodeIDs[:0:0], t.ParentNodeIDs...)
+		}
+		if guidance != "" {
+			tCopy.Instruction = strings.TrimSpace(tCopy.Instruction) + "\n\nRecovery Guidance:\n" + guidance
+		}
+		tCopy.RetryPrompt = f.config.RetryPrompt
+		tasks[i] = tCopy
+	}
+	return tasks
+}
+
+func buildFailedPackagesSummary(tasks []SubAgentTask, records []AgentRecord, fallbackTrace string) []WorkPackage {
+	recByAgent := make(map[string]AgentRecord, len(records))
+	for _, r := range records {
+		if r.AgentID != "" {
+			recByAgent[r.AgentID] = r
+		}
+	}
+	pkgs := make([]WorkPackage, 0, len(tasks))
+	for i, t := range tasks {
+		id := strings.TrimSpace(t.AgentID)
+		if id == "" {
+			id = fmt.Sprintf("agent-%d", i+1)
+		}
+		trace := fallbackTrace
+		if rec, ok := recByAgent[id]; ok && strings.TrimSpace(rec.VerificationTrace) != "" {
+			trace = strings.TrimSpace(rec.VerificationTrace)
+		}
+		pkgs = append(pkgs, WorkPackage{
+			ID:           id,
+			Title:        id,
+			Instruction:  t.Instruction,
+			TargetFiles:  append([]string(nil), t.TargetFiles...),
+			AgentCount:   1,
+			Status:       WorkPackageFailed,
+			FailureTrace: trace,
+		})
+	}
+	return pkgs
 }
 
 func (f *FanOutFlow) renderAssistedReviewPrompt(state FlowState) string {
@@ -139,6 +237,9 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 		if state.LastStep != nil {
 			summary = state.LastStep.Text
 		}
+		if state.Aborted && summary == "" {
+			summary = "Flow cancelled after recovery failure."
+		}
 		return FlowDirective{
 			Action:  ActionFinish,
 			Summary: summary,
@@ -153,22 +254,49 @@ func (f *FanOutFlow) Next(state FlowState) FlowDirective {
 			}
 		}
 
-		tasks := make([]SubAgentTask, len(state.InitialTasks))
-		for i, t := range state.InitialTasks {
-			tCopy := t
-			if t.TargetFiles != nil {
-				tCopy.TargetFiles = append([]string(nil), t.TargetFiles...)
+		// First attempt
+		if state.SpawnAttempts == 0 {
+			return FlowDirective{
+				StepID: "spawn_initial",
+				Action: ActionSpawnAgents,
+				Tasks:  f.cloneSpawnTasks(state.InitialTasks, ""),
 			}
-			if t.ParentNodeIDs != nil {
-				tCopy.ParentNodeIDs = append(tCopy.ParentNodeIDs[:0:0], t.ParentNodeIDs...)
-			}
-			tCopy.RetryPrompt = f.config.RetryPrompt
-			tasks[i] = tCopy
 		}
 
+		// User explicitly chose RecoveryRetry at the after-the-fact recovery gate
+		if state.RecoveryDecision != nil && state.RecoveryDecision.Action == RecoveryRetry {
+			return FlowDirective{
+				StepID:  fmt.Sprintf("spawn_manual_recovery_%d", state.SpawnAttempts),
+				Action:  ActionSpawnAgents,
+				Summary: "Retrying flow tasks after user recovery confirmation...",
+				Tasks:   f.cloneSpawnTasks(state.InitialTasks, state.RecoveryDecision.Guidance),
+			}
+		}
+
+		// Automatic self-retry before ever bothering the user
+		maxAuto := f.effectiveMaxAutoRetries(state)
+		if state.AutoRetryCount < maxAuto {
+			return FlowDirective{
+				StepID:  fmt.Sprintf("spawn_auto_retry_%d", state.AutoRetryCount+1),
+				Action:  ActionSpawnAgents,
+				Summary: fmt.Sprintf("Sub-agents failed before delivering candidates; auto-retrying (attempt %d/%d)...", state.AutoRetryCount+2, maxAuto+1),
+				Tasks:   f.cloneSpawnTasks(state.InitialTasks, ""),
+			}
+		}
+
+		// Auto-retry exhausted -> escalate to user via after-the-fact GateKindNodeRecovery
+		prompt := "Automatic flow retry failed before delivering candidate branches. Retry again or cancel?"
+		if state.LastFailureTrace != "" {
+			prompt = fmt.Sprintf("Automatic flow retry failed before delivering candidate branches:\n\n%s\n\nRetry again or cancel?", state.LastFailureTrace)
+		}
 		return FlowDirective{
-			Action: ActionSpawnAgents,
-			Tasks:  tasks,
+			StepID: fmt.Sprintf("flow_recovery_gate_%d", state.SpawnAttempts),
+			Action: ActionGate,
+			Gate: &GateSpec{
+				Kind:           GateKindNodeRecovery,
+				Prompt:         prompt,
+				FailedPackages: buildFailedPackagesSummary(state.InitialTasks, state.AgentRecords, state.LastFailureTrace),
+			},
 		}
 	}
 

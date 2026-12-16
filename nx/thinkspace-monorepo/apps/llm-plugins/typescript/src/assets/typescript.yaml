@@ -10,21 +10,14 @@ typescript:
     - "docs"
 
   plugin:
-    image: "thinkspace/typescript-plugin:latest"
     challenge_file_suffix: ".adversarial.spec.ts"
-    cache_mounts:
-      thinkspace-cache-nx: "/home/thinkspace/.cache/nx"
-    env:
-      NX_DAEMON: "false"
-    memory_mb: 2048
-    cpus: 2.0
 
   options:
     format_code: true
     challenge_file_suffix: ".adversarial.spec.ts"
 
   system_prompt: |
-    You are operating within a containerized TypeScript & Nx ThinkSpace.
+    You are operating within a TypeScript & Nx ThinkSpace.
     - Language: Strict TypeScript (ESM, `strict: true`), tested with Vitest.
     - Paths: Always use Unix-style forward slashes relative to the workbench root.
     - Nx & Project Boundaries: When `nx.json` and `tsconfig.base.json` are present in the Mapbook, respect library tags/boundaries and import across libraries strictly via their `@org/*` public barrel aliases (`index.ts`), never via deep relative paths into another library's `src/lib/`.
@@ -36,8 +29,9 @@ typescript:
     default_retention: "keep_on_fix"
     timeout_seconds: 30
     verify:
-      - "tsc --noEmit --pretty false"
-      - "vitest run"
+      - "npx tsc --noEmit --pretty false"
+      - cmd: "npx vitest run"
+        unsafe_local: true
 
   shortcuts:
     - id: "review_codebase"
@@ -64,8 +58,9 @@ typescript:
       - "nx.json"
       - "tsconfig.json"
     verify:
-      - "tsc --noEmit --pretty false"
-      - "vitest run"
+      - "npx tsc --noEmit --pretty false"
+      - cmd: "npx vitest run"
+        unsafe_local: true
 
   timeouts:
     turn_seconds: 900

@@ -148,8 +148,38 @@ func TestContextProjecter_RoleCollapsingAndFiltering(t *testing.T) {
 	}
 }
 
-func TestContextProjecter_NeverMergesParentUnansweredPromptAcrossBranchAnchorIntoAsideCatalyst(t *testing.T) {
-	req := thinkgraph.ContextRequest{
+func TestContextProjecter_ExcludesBranchTopologyNodesAndIsolatesAsideCatalyst(t *testing.T) {
+	projecter := thinkgraph.NewContextProjecter()
+
+	// 1. Topology markers (BranchAnchor, BranchFork, BranchJoin) are excluded from WorkingMemory
+	catalyst := thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Final question")}
+	traj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
+		Manifest: thinkgraph.NewChatManifest(),
+		RecentEvents: []thinkgraph.Node{
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Initial prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchAnchor, "Branched from main")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchFork, "Forked aside-123")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Side answer")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventBranchJoin, "Rejoined aside-123")},
+		},
+		Catalyst: &catalyst,
+	})
+	if err != nil {
+		t.Fatalf("ContextProjecter.Build failed: %v", err)
+	}
+	if len(traj.WorkingMemory) != 2 {
+		t.Fatalf("expected 2 clean [user, model] working memory turns without topology markers, got %+v", traj.WorkingMemory)
+	}
+	for _, wm := range traj.WorkingMemory {
+		if strings.Contains(wm.Content, "Branched from main") ||
+			strings.Contains(wm.Content, "Forked aside-123") ||
+			strings.Contains(wm.Content, "Rejoined aside-123") {
+			t.Errorf("topology marker leaked into WorkingMemory: %+v", wm)
+		}
+	}
+
+	// 2. Never merges a dangling parent unanswered prompt across a BranchAnchor into an Aside catalyst
+	asideTraj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
 		Manifest: thinkgraph.NewChatManifest(),
 		RecentEvents: []thinkgraph.Node{
 			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Earlier answered prompt")},
@@ -160,24 +190,20 @@ func TestContextProjecter_NeverMergesParentUnansweredPromptAcrossBranchAnchorInt
 		Catalyst: &thinkgraph.Node{
 			Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "what is the modern name for Nineva?"),
 		},
-	}
-
-	projecter := thinkgraph.NewContextProjecter()
-	trajectory, err := projecter.Build(context.Background(), req)
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
-	if trajectory.Catalyst.Content != "what is the modern name for Nineva?" {
-		t.Fatalf("expected Aside catalyst to remain strictly isolated from parent prompt, got: %q", trajectory.Catalyst.Content)
+	if asideTraj.Catalyst.Content != "what is the modern name for Nineva?" {
+		t.Fatalf("expected Aside catalyst to remain strictly isolated from parent prompt, got: %q", asideTraj.Catalyst.Content)
 	}
-	for _, wm := range trajectory.WorkingMemory {
+	for _, wm := range asideTraj.WorkingMemory {
 		if strings.Contains(wm.Content, "Accident of conquest") {
-			t.Errorf("expected dangling unanswered parent prompt dropped across BranchAnchor, got WorkingMemory: %+v", trajectory.WorkingMemory)
+			t.Errorf("expected dangling unanswered parent prompt dropped across BranchAnchor, got WorkingMemory: %+v", asideTraj.WorkingMemory)
 		}
 	}
-	if len(trajectory.WorkingMemory) != 2 || trajectory.WorkingMemory[1].Role != "model" {
-		t.Errorf("expected clean [user, model] WorkingMemory before Aside catalyst, got %+v", trajectory.WorkingMemory)
+	if len(asideTraj.WorkingMemory) != 2 || asideTraj.WorkingMemory[1].Role != "model" {
+		t.Errorf("expected clean [user, model] WorkingMemory before Aside catalyst, got %+v", asideTraj.WorkingMemory)
 	}
 }
 

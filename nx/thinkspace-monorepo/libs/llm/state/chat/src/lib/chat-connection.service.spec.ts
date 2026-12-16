@@ -13,6 +13,8 @@ import {
   EpicFinalResolutionPrompt,
   EscalationFlow,
   FileContextMetaData,
+  FlowRecoveryDecision,
+  FlowRecoveryRequest,
   FlowStagePlanConfig,
   ModelFallbackRequest,
   PendingScaffoldRequest,
@@ -56,6 +58,7 @@ interface MockChatSocketService {
   pausePhaseGate: Mock;
   submitPlanReviewDecision: Mock;
   submitModelFallbackDecision: Mock;
+  submitFlowRecoveryDecision: Mock<(decision: FlowRecoveryDecision) => void>;
   forkChat: Mock;
   inlineEdit: Mock;
   switchBranch: Mock;
@@ -113,6 +116,7 @@ interface MockCognitiveStore {
   pendingPlanReview: WritableSignal<PlanReviewRequest | null>;
   pendingEpicFinalResolution: WritableSignal<EpicFinalResolutionPrompt | null>;
   pendingModelFallback: WritableSignal<ModelFallbackRequest | null>;
+  pendingFlowRecovery: WritableSignal<FlowRecoveryRequest | null>;
   activeFlowStagePlan: WritableSignal<FlowStagePlanConfig | null>;
   activeTurnAutoChallenged: WritableSignal<boolean>;
   setFlowStagePlan: Mock<(plan: FlowStagePlanConfig | null) => void>;
@@ -167,6 +171,7 @@ describe('ChatConnectionService', () => {
       pausePhaseGate: vi.fn(),
       submitPlanReviewDecision: vi.fn(),
       submitModelFallbackDecision: vi.fn(),
+      submitFlowRecoveryDecision: vi.fn(),
       forkChat: vi.fn(),
       inlineEdit: vi.fn(),
       switchBranch: vi.fn(),
@@ -232,6 +237,7 @@ describe('ChatConnectionService', () => {
       pendingPlanReview: signal(null),
       pendingEpicFinalResolution: signal(null),
       pendingModelFallback: signal(null),
+      pendingFlowRecovery: signal(null),
       activeFlowStagePlan: activeStagePlanSig,
       activeTurnAutoChallenged: signal(false),
       setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) => activeStagePlanSig.set(plan)),
@@ -774,5 +780,63 @@ describe('ChatConnectionService', () => {
       'ephemeral'
     );
     expect(cognitiveMock.activeFlowStagePlan()).toBeNull();
+  });
+
+  it('pauses at request_flow_recovery gate and resumes or cancels via submitFlowRecoveryDecision', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    wsSubject.next({
+      type: 'request_flow_recovery',
+      request: {
+        prompt: 'Automatic retry failed: 429 RESOURCE_EXHAUSTED. Retry again or cancel?',
+        failedPackages: [
+          {
+            id: 'agent-1',
+            title: 'agent-1',
+            instruction: 'Create Ur-Nammu',
+            dependsOn: [],
+            targetFiles: ['sumerian/ur-3/code-of-ur-nammu.md'],
+            agentCount: 1,
+            requireGate: false,
+            status: 'failed',
+            failureTrace: '429 RESOURCE_EXHAUSTED',
+            attempt: 2,
+          },
+        ],
+      },
+    } satisfies AppEvent);
+
+    expect(service.isMainAwaitingGate()).toBe(true);
+    expect(service.isTurnRunning()).toBe(false);
+    expect(cognitiveMock.pendingFlowRecovery()?.failedPackages).toHaveLength(1);
+
+    service.submitFlowRecoveryDecision({
+      action: 'retry',
+      targetPackageIds: ['agent-1'],
+      guidance: 'Budget replenished',
+    });
+
+    expect(cognitiveMock.pendingFlowRecovery()).toBeNull();
+    expect(service.isTurnRunning()).toBe(true);
+    expect(service.isDeepTurnEscalated()).toBe(true);
+    expect(socketMock.submitFlowRecoveryDecision).toHaveBeenCalledWith({
+      action: 'retry',
+      targetPackageIds: ['agent-1'],
+      guidance: 'Budget replenished',
+    });
+
+    wsSubject.next({
+      type: 'request_flow_recovery',
+      request: {
+        prompt: 'Retry failed again.',
+        failedPackages: [],
+      },
+    } satisfies AppEvent);
+
+    service.submitFlowRecoveryDecision({ action: 'skip' });
+    expect(cognitiveMock.pendingFlowRecovery()).toBeNull();
+    expect(service.isMainTurnActive()).toBe(false);
+    expect(service.isTurnRunning()).toBe(false);
   });
 });

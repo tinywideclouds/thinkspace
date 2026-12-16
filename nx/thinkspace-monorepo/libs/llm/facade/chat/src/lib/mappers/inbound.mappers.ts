@@ -1,9 +1,12 @@
+import { create } from '@bufbuild/protobuf';
 import {
   AsideRejoined as ProtoAsideRejoined,
   AsideStarted as ProtoAsideStarted,
   ChatRuntimeState as ProtoChatRuntimeState,
   DigestsUpserted as ProtoDigestsUpserted,
+  EpicGraphPlanSchema,
   PreviewContext as ProtoPreviewContext,
+  RequestFlowRecovery,
   RequestModelFallback,
   RequestPhaseGate,
   RequestPlanReview,
@@ -15,6 +18,7 @@ import {
   CandidateReviewOption,
   CandidateReviewRequest,
   DigestMeta,
+  FlowRecoveryRequest,
   ModelFallbackRequest,
   PhaseGateState,
   PlanReviewRequest,
@@ -125,6 +129,20 @@ export function mapRequestModelFallback(val: RequestModelFallback): ModelFallbac
     primaryModel: val.primaryModel || '',
     fallbackModel: val.fallbackModel || '',
     reason: val.reason || '',
+  };
+}
+
+export function mapRequestFlowRecovery(val: RequestFlowRecovery): FlowRecoveryRequest {
+  const mappedPlan = mapEpicPlanFromProto(
+    create(EpicGraphPlanSchema, {
+      packages: val.failedPackages ?? [],
+    })
+  );
+  return {
+    prompt:
+      val.prompt ||
+      'Automatic flow retry failed before delivering candidate branches. Retry again or cancel?',
+    failedPackages: mappedPlan?.packages ?? [],
   };
 }
 

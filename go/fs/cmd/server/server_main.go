@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,9 +41,11 @@ import (
 )
 
 func main() {
-	port := flag.Int("port", 8080, "Port for the ThinkSpace WebServer")
+	port := flag.Int("port", 8080, "Preferred port for the ThinkSpace WebServer (0 or busy port auto-selects a free OS port)")
+	bindHost := flag.String("host", "", "Host interface to bind for the Web/API server ('' for all interfaces matching ':port', or '127.0.0.1' for loopback only)")
 	rootName := flag.String("root", "thinkspace-root", "Root directory for the ThinkSpace repositories")
 	engineType := flag.String("engine", "gogit", "State engine backend ('gogit' or 'exec')")
+	enablePlugins := flag.Bool("enable-plugins", true, "Enable external loopback plugin control plane, lease file, and containerized workbenches")
 
 	useSkeleton := flag.Bool("use-skeleton", false, "DEV SHORTCUT: Seed local directories using the internal skeleton configuration")
 	cleanDB := flag.Bool("clean", false, "DEV SHORTCUT: Wipe local BadgerDB graph index on startup for a fresh clean state")
@@ -56,7 +57,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, logger, *port, *rootName, *engineType, *useSkeleton, *cleanDB, *debugLLM, *stopContainers); err != nil {
+	if err := run(ctx, logger, *bindHost, *port, *rootName, *engineType, *enablePlugins, *useSkeleton, *cleanDB, *debugLLM, *stopContainers); err != nil {
 		logger.Error("Server terminated with error", "error", err)
 		os.Exit(1)
 	}
@@ -82,12 +83,8 @@ func locateDevGoWorkspaceRoot() string {
 	return ""
 }
 
-func registerDockerfilesInContextRoot(
-	logger *slog.Logger,
-	imgMgr *docker.ImageManager,
-	contextRoot string,
-) {
-	dockerDir := filepath.Join(contextRoot, "docker")
+func registerDevBuildSources(logger *slog.Logger, imgMgr *docker.ImageManager, goRoot string) {
+	dockerDir := filepath.Join(goRoot, "docker")
 	entries, err := os.ReadDir(dockerDir)
 	if err != nil {
 		return
@@ -102,25 +99,10 @@ func registerDockerfilesInContextRoot(
 		}
 		imageTag := fmt.Sprintf("thinkspace/%s:latest", serviceName)
 		relDockerfile := "docker/" + entry.Name()
-		imgMgr.RegisterBuildSource(imageTag, docker.NewDirectoryBuildSource(contextRoot, relDockerfile))
+		imgMgr.RegisterBuildSource(imageTag, docker.NewDirectoryBuildSource(goRoot, relDockerfile))
 		if logger != nil {
-			logger.Info("🐳 Registered local Dockerfile build source",
-				"image", imageTag,
-				"context_root", contextRoot,
-				"dockerfile", relDockerfile,
-			)
+			logger.Info("🐳 Registered local Dockerfile build source", "image", imageTag, "dockerfile", relDockerfile)
 		}
-	}
-}
-
-// registerDevBuildSources registers Dockerfiles from both `go/docker/` (Go services/plugins)
-// and sibling `nx/thinkspace-monorepo/docker/` (Node/TypeScript/Angular plugins).
-func registerDevBuildSources(logger *slog.Logger, imgMgr *docker.ImageManager, goRoot string) {
-	registerDockerfilesInContextRoot(logger, imgMgr, goRoot)
-
-	nxMonorepoRoot := filepath.Join(filepath.Dir(goRoot), "nx", "thinkspace-monorepo")
-	if info, err := os.Stat(nxMonorepoRoot); err == nil && info.IsDir() {
-		registerDockerfilesInContextRoot(logger, imgMgr, nxMonorepoRoot)
 	}
 }
 
@@ -137,91 +119,20 @@ func spaceIDFromWorkbenchPath(baseRoot string, workbenchDir string) string {
 	return ""
 }
 
-// spaceContainerRequirement inspects space.json AND active chat meta.json files in spaceID
-// so both initially-containerized spaces and chats that transitioned from `intake` -> `typescript`/`golang`
-// automatically activate the containerized workbench.
-func spaceContainerRequirement(
-	ctx context.Context,
-	baseRoot string,
-	spaceID string,
-	baseRegistry *config.Registry,
-	sm *thinkspace.ServiceManager,
-) (needsContainer bool, explicitWBEndpoint string) {
-	if spaceID == "" || sm == nil {
-		return false, ""
-	}
-	effReg, _ := baseRegistry.ResolveForChat(baseRoot, spaceID, "")
-	if effReg == nil {
-		effReg = baseRegistry
-	}
-
-	seen := make(map[string]bool)
-	var thinkStates []string
-	addState := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
-			thinkStates = append(thinkStates, trimmed)
-		}
-	}
-
-	if state, err := sm.GetSpaceState(spaceID); err == nil {
-		addState(state.ThinkState)
-		for _, r := range state.Repos {
-			addState(r.ThinkState)
-		}
-	}
-	if chats, err := sm.ListChats(ctx, spaceID); err == nil {
-		for _, ch := range chats {
-			addState(ch.ActiveThinkState)
-			for _, initTS := range ch.InitializedThinkStates {
-				addState(initTS)
-			}
-		}
-	}
-
-	for _, tsID := range thinkStates {
-		if cfg, ok := effReg.GetConfig(tsID); ok && cfg.EffectiveRuntime() == thinkstate.RuntimeContainer {
-			return true, cfg.Plugin.WorkbenchEndpoint
-		}
-	}
-	return false, ""
-}
-
 func run(
 	ctx context.Context,
 	logger *slog.Logger,
-	port int,
+	bindHost string,
+	preferredPort int,
 	rootName string,
 	engineType string,
+	enablePlugins bool,
 	useSkeleton bool,
 	cleanDB bool,
 	debugLLM bool,
 	stopContainers bool,
 ) error {
 	_ = godotenv.Load()
-
-	grpcPool := plugin.NewConnectionPool()
-	defer func() { _ = grpcPool.Close() }()
-
-	var containerMgr *docker.ContainerManager
-	if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
-		imgMgr := docker.NewImageManager(dockerCli, nil)
-		if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
-			registerDevBuildSources(logger, imgMgr, goRoot)
-		}
-		containerMgr = docker.NewContainerManager(logger, dockerCli, imgMgr)
-		containerMgr.SetStopOnClose(stopContainers)
-		defer func() {
-			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if closeErr := containerMgr.Close(stopCtx); closeErr != nil {
-				logger.Warn("Failed stopping managed Docker containers", "error", closeErr)
-			}
-		}()
-	} else {
-		logger.Warn("Docker client unavailable; containerized ThinkStates will require explicit endpoints", "error", dockerErr)
-	}
 
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
@@ -230,22 +141,69 @@ func run(
 
 	sysEmitter := telemetry.NewSlogEmitter(logger)
 
-	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
-		return plugin.NewThinkStateClientWithDialer(cfg, func(endpoint string) (grpc.ClientConnInterface, error) {
-			target := strings.TrimSpace(endpoint)
-			if target == "" {
-				if containerMgr == nil {
-					return nil, fmt.Errorf("thinkstate %q requires runtime: container, but Docker is unavailable and plugin.endpoint is unset", cfg.Name)
-				}
-				startedEndpoint, startErr := containerMgr.EnsurePlugin(ctx, cfg, thinkspace.PullAlways, sysEmitter)
-				if startErr != nil {
-					return nil, startErr
-				}
-				target = startedEndpoint
+	var grpcPool *plugin.ConnectionPool
+	var containerMgr *docker.ContainerManager
+
+	if enablePlugins {
+		grpcPool = plugin.NewConnectionPool()
+		defer func() { _ = grpcPool.Close() }()
+
+		if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
+			imgMgr := docker.NewImageManager(dockerCli, nil)
+			if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
+				registerDevBuildSources(logger, imgMgr, goRoot)
 			}
-			return grpcPool.Dial(target)
+			containerMgr = docker.NewContainerManager(logger, dockerCli, imgMgr)
+			containerMgr.SetStopOnClose(stopContainers)
+			defer func() {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if closeErr := containerMgr.Close(stopCtx); closeErr != nil {
+					logger.Warn("Failed stopping managed Docker containers", "error", closeErr)
+				}
+			}()
+		} else {
+			logger.Warn("Docker client unavailable; containerized workbenches will require explicit endpoints or runtime: local", "error", dockerErr)
+		}
+
+		registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
+			return plugin.NewThinkStateClientWithDialer(cfg, func(endpoint string) (grpc.ClientConnInterface, error) {
+				target := strings.TrimSpace(endpoint)
+				if target == "" {
+					if containerMgr == nil {
+						return nil, fmt.Errorf("thinkstate %q has no registered plugin endpoint", cfg.Name)
+					}
+					startedEndpoint, startErr := containerMgr.EnsurePlugin(ctx, cfg, thinkspace.PullAlways, sysEmitter)
+					if startErr != nil {
+						return nil, startErr
+					}
+					target = startedEndpoint
+				}
+				return grpcPool.Dial(target)
+			})
 		})
-	})
+
+		controlSrv, ctrlErr := plugin.StartControlServer(
+			logger,
+			"",
+			grpcPool.Dial,
+			registry.RegisterAdvertisedPluginYAML,
+		)
+		if ctrlErr != nil {
+			return fmt.Errorf("starting loopback plugin control server: %w", ctrlErr)
+		}
+		defer func() {
+			ctrlShutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = controlSrv.Close(ctrlShutdownCtx)
+		}()
+		logger.Info("🔌 Loopback plugin control plane active",
+			"lease_file", controlSrv.LeasePath(),
+			"register_url", controlSrv.Lease().RegisterURL,
+		)
+	} else {
+		logger.Info("🔒 Plugin subsystem disabled (-enable-plugins=false); running built-in ThinkStates only")
+	}
 
 	var geminiProviderCfg gemini.Config
 	if err := registry.DecodeProviderConfig("gemini", &geminiProviderCfg); err != nil {
@@ -318,7 +276,14 @@ func run(
 		localInsp := gitwb.NewGoGitInspector(workbenchRoot)
 
 		router := plugin.NewWorkbenchRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*plugin.WorkbenchClient, error) {
-			needsContainer, explicitEndpoint := spaceContainerRequirement(callCtx, baseRoot, spaceID, registry, serviceManager)
+			if !enablePlugins || grpcPool == nil {
+				return nil, nil
+			}
+			effReg, _ := registry.ResolveForChat(baseRoot, spaceID, "")
+			if effReg == nil {
+				effReg = registry
+			}
+			needsContainer, explicitEndpoint := plugin.ResolveSpaceContainerRequirement(callCtx, spaceID, effReg, serviceManager)
 			if !needsContainer {
 				return nil, nil
 			}
@@ -326,7 +291,7 @@ func run(
 			targetEndpoint := strings.TrimSpace(explicitEndpoint)
 			if targetEndpoint == "" {
 				if containerMgr == nil {
-					return nil, fmt.Errorf("space %q requires containerized workbench-server, but Docker is unavailable", spaceID)
+					return nil, fmt.Errorf("space %q requires containerized workbench-server, but Docker is unavailable (switch space runtime to 'local' to run without Docker)", spaceID)
 				}
 				policy := thinkspace.PullAlways
 				if settings, setErr := serviceManager.GetSpaceSettings(spaceID); setErr == nil {
@@ -371,7 +336,15 @@ func run(
 		return getOrCreateRouter(repoRoot)
 	})
 	serviceManager.SetConfigScaffolder(func(configsDir string) {
-		config.ScaffoldDefaults(logger, configsDir)
+		config.ScaffoldCoreDefaults(logger, configsDir)
+	})
+	serviceManager.SetThinkStateConfigScaffolder(func(configsDir string, thinkState string) (string, bool, error) {
+		res, found, scErr := registry.ScaffoldThinkStateConfig(logger, configsDir, thinkState)
+		if scErr != nil || !found {
+			return "", false, scErr
+		}
+		changed := res.Action == config.ScaffoldActionCreated || res.Action == config.ScaffoldActionUpgraded
+		return res.Path, changed, nil
 	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
@@ -394,16 +367,6 @@ func run(
 		cmdconfig.ApplyDevSkeleton(logger, serviceManager)
 	}
 
-	allConfigs := registry.GetAllThinkStates()
-	supportedThinkStates := make([]string, 0, len(allConfigs))
-	for thinkState := range allConfigs {
-		supportedThinkStates = append(supportedThinkStates, thinkState)
-	}
-	sort.Strings(supportedThinkStates)
-	appConfig := thinkspace.AppConfig{
-		SupportedThinkStates: supportedThinkStates,
-	}
-
 	var fanOutCfg flows.FanOutConfig
 	if err := registry.DecodeFlowConfig("fanout", &fanOutCfg); err != nil {
 		logger.Warn("Failed to decode fanout config, using defaults", "error", err)
@@ -418,9 +381,18 @@ func run(
 
 	turnManager := session.NewManager(logger, registry, serviceManager, modelClient, fanOutFlow, digestManager)
 
+	listener, actualPort, err := plugin.ListenPreferredOrDynamic(bindHost, preferredPort)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+	if preferredPort > 0 && actualPort != preferredPort {
+		logger.Warn("Preferred port was busy; bound dynamic OS port instead", "preferred_port", preferredPort, "actual_port", actualPort)
+	}
+
 	mux := http.NewServeMux()
 
-	managementAPI := api.NewManagementAPI(registry, serviceManager, appConfig)
+	managementAPI := api.NewManagementAPI(registry, serviceManager, thinkspace.AppConfig{})
 	managementAPI.RegisterHandlers(mux)
 
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
@@ -433,15 +405,15 @@ func run(
 	webSocketServer.RegisterHandlers(mux)
 
 	httpServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              listener.Addr().String(),
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("🚀 ThinkSpace Server listening", "addr", httpServer.Addr)
-		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		logger.Info("🚀 ThinkSpace Server listening", "addr", httpServer.Addr, "port", actualPort)
+		if serveErr := httpServer.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
 		close(errCh)

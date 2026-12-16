@@ -22,6 +22,8 @@ message PluginCapabilities {
   bool supports_public_surface = 13;
   bool supports_verify = 14;
   bool supports_challenge = 15;
+  string default_config_yaml = 16;
+  bool shared_volume_mounted = 17;
 }
 
 message GetCapabilitiesRequest {
@@ -86,8 +88,6 @@ message EnrichBundleResponse {
   repeated FileSnapshot added_workbench = 2;
 }
 
-// DecodeDocument virtualizes structured files (e.g. .ipynb JSON -> clean literate cells)
-// before injecting them into a ThinkBundle.
 message DecodeDocumentRequest {
   string think_state = 1;
   string path = 2;
@@ -100,8 +100,6 @@ message DecodeDocumentResponse {
   bool transformed = 2;
 }
 
-// ApplyPatch parses an LLM worker payload (AST JSON, literate notebook cell ops, etc.)
-// against base_files and returns physical FileMutations (formatted/encoded bytes) to write.
 message ApplyPatchRequest {
   string space_id = 1;
   string sandbox_id = 2;

@@ -10,6 +10,7 @@ import {
   ContextSource,
   DelegationStrategy,
   EpicGraphPlan,
+  FlowRecoveryDecision,
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
@@ -29,6 +30,7 @@ import {
   mapModelFallbackActionToProto,
   mapModelFallbackScopeToProto,
   mapPhaseGateActionToProto,
+  mapRecoveryActionToProto,
 } from './shared.mappers';
 
 function mapContextSourcesToProto(sources?: ContextSource[]): ProtoContextSource[] {
@@ -383,6 +385,25 @@ export function buildModelFallbackDecisionEvent(
       value: {
         action: mapModelFallbackActionToProto(action),
         scope: mapModelFallbackScopeToProto(scope),
+      },
+    },
+  });
+}
+
+export function buildFlowRecoveryDecisionEvent(
+  decision: FlowRecoveryDecision
+): WSEvent {
+  const cleanIds = Array.from(
+    new Set((decision.targetPackageIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+  return create(WSEventSchema, {
+    payload: {
+      case: 'flowRecoveryDecision',
+      value: {
+        action: mapRecoveryActionToProto(decision.action),
+        targetPackageIds: cleanIds,
+        guidance: (decision.guidance || '').trim(),
+        agentCount: decision.agentCount && decision.agentCount > 0 ? decision.agentCount : 0,
       },
     },
   });

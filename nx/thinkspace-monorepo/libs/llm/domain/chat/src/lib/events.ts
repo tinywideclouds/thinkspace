@@ -4,6 +4,7 @@ import {
   BranchJoinMode,
   CandidateReviewOption,
   DigestMeta,
+  FlowRecoveryRequest,
   GraphEvent,
   ModelFallbackRequest,
   PhaseGateState,
@@ -75,6 +76,7 @@ export type AppEvent =
   | { type: 'request_phase_gate'; gate: PhaseGateState }
   | { type: 'request_plan_review'; review: PlanReviewRequest }
   | { type: 'request_model_fallback'; request: ModelFallbackRequest }
+  | { type: 'request_flow_recovery'; request: FlowRecoveryRequest }
   | { type: 'available_spaces'; spaces: SpaceInfo[] }
   | {
       type: 'sync_history';

@@ -1,6 +1,9 @@
 package thinkspace
 
-import "github.com/tinywideclouds.com/thinkspace/internal/workbench"
+import (
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
 
 // AppConfig defines the server's global capabilities and supported domain environments.
 type AppConfig struct {
@@ -8,12 +11,19 @@ type AppConfig struct {
 }
 
 // SpaceState stores the persistent environmental configuration for a physical ThinkSpace,
-// including optional references to one or more external Git repositories mounted in workbench/.
+// including optional explicit Runtime selection ("local" vs "container") and external Git repositories.
 type SpaceState struct {
 	ThinkState    string                `json:"think_state"`
+	Runtime       thinkstate.Runtime    `json:"runtime,omitempty"`
 	RepoURL       string                `json:"repo_url,omitempty"`
 	DefaultBranch string                `json:"default_branch,omitempty"`
 	Repos         []workbench.RepoMount `json:"repos,omitempty"`
+}
+
+// NormalizedRuntime returns RuntimeLocal or RuntimeContainer when explicitly set on the space,
+// or RuntimeUnspecified ("") when the space inherits its ThinkState's default runtime.
+func (s SpaceState) NormalizedRuntime() thinkstate.Runtime {
+	return thinkstate.NormalizeRuntime(s.Runtime)
 }
 
 // ReviewPolicySettings controls the human-in-the-loop context review heuristic.

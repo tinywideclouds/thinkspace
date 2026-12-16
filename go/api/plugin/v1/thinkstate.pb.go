@@ -38,6 +38,8 @@ type PluginCapabilities struct {
 	SupportsPublicSurface      bool                   `protobuf:"varint,13,opt,name=supports_public_surface,json=supportsPublicSurface,proto3" json:"supports_public_surface,omitempty"`
 	SupportsVerify             bool                   `protobuf:"varint,14,opt,name=supports_verify,json=supportsVerify,proto3" json:"supports_verify,omitempty"`
 	SupportsChallenge          bool                   `protobuf:"varint,15,opt,name=supports_challenge,json=supportsChallenge,proto3" json:"supports_challenge,omitempty"`
+	DefaultConfigYaml          string                 `protobuf:"bytes,16,opt,name=default_config_yaml,json=defaultConfigYaml,proto3" json:"default_config_yaml,omitempty"`
+	SharedVolumeMounted        bool                   `protobuf:"varint,17,opt,name=shared_volume_mounted,json=sharedVolumeMounted,proto3" json:"shared_volume_mounted,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -173,6 +175,20 @@ func (x *PluginCapabilities) GetSupportsVerify() bool {
 func (x *PluginCapabilities) GetSupportsChallenge() bool {
 	if x != nil {
 		return x.SupportsChallenge
+	}
+	return false
+}
+
+func (x *PluginCapabilities) GetDefaultConfigYaml() string {
+	if x != nil {
+		return x.DefaultConfigYaml
+	}
+	return ""
+}
+
+func (x *PluginCapabilities) GetSharedVolumeMounted() bool {
+	if x != nil {
+		return x.SharedVolumeMounted
 	}
 	return false
 }
@@ -793,8 +809,6 @@ func (x *EnrichBundleResponse) GetAddedWorkbench() []*FileSnapshot {
 	return nil
 }
 
-// DecodeDocument virtualizes structured files (e.g. .ipynb JSON -> clean literate cells)
-// before injecting them into a ThinkBundle.
 type DecodeDocumentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ThinkState    string                 `protobuf:"bytes,1,opt,name=think_state,json=thinkState,proto3" json:"think_state,omitempty"`
@@ -915,8 +929,6 @@ func (x *DecodeDocumentResponse) GetTransformed() bool {
 	return false
 }
 
-// ApplyPatch parses an LLM worker payload (AST JSON, literate notebook cell ops, etc.)
-// against base_files and returns physical FileMutations (formatted/encoded bytes) to write.
 type ApplyPatchRequest struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	SpaceId              string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
@@ -1473,7 +1485,7 @@ var File_thinkspace_plugin_v1_thinkstate_proto protoreflect.FileDescriptor
 
 const file_thinkspace_plugin_v1_thinkstate_proto_rawDesc = "" +
 	"\n" +
-	"%thinkspace/plugin/v1/thinkstate.proto\x12\x14thinkspace.plugin.v1\x1a$thinkspace/plugin/v1/workbench.proto\"\xdd\x05\n" +
+	"%thinkspace/plugin/v1/thinkstate.proto\x12\x14thinkspace.plugin.v1\x1a$thinkspace/plugin/v1/workbench.proto\"\xc1\x06\n" +
 	"\x12PluginCapabilities\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
 	"\n" +
@@ -1492,7 +1504,9 @@ const file_thinkspace_plugin_v1_thinkstate_proto_rawDesc = "" +
 	"\x1asupports_project_candidate\x18\f \x01(\bR\x18supportsProjectCandidate\x126\n" +
 	"\x17supports_public_surface\x18\r \x01(\bR\x15supportsPublicSurface\x12'\n" +
 	"\x0fsupports_verify\x18\x0e \x01(\bR\x0esupportsVerify\x12-\n" +
-	"\x12supports_challenge\x18\x0f \x01(\bR\x11supportsChallenge\"\xca\x01\n" +
+	"\x12supports_challenge\x18\x0f \x01(\bR\x11supportsChallenge\x12.\n" +
+	"\x13default_config_yaml\x18\x10 \x01(\tR\x11defaultConfigYaml\x122\n" +
+	"\x15shared_volume_mounted\x18\x11 \x01(\bR\x13sharedVolumeMounted\"\xca\x01\n" +
 	"\x16GetCapabilitiesRequest\x12\x1f\n" +
 	"\vthink_state\x18\x01 \x01(\tR\n" +
 	"thinkState\x12S\n" +

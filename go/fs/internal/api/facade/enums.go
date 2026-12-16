@@ -378,3 +378,18 @@ func mapConfigScopeToProto(raw string) pb.ConfigScope {
 		return pb.ConfigScope_CONFIG_SCOPE_UNSPECIFIED
 	}
 }
+
+func mapRecoveryActionFromProto(action pb.RecoveryAction) flows.RecoveryAction {
+	switch action {
+	case pb.RecoveryAction_RECOVERY_ACTION_RETRY:
+		return flows.RecoveryRetry
+	case pb.RecoveryAction_RECOVERY_ACTION_FORCE_ACCEPT:
+		return flows.RecoveryForceAccept
+	case pb.RecoveryAction_RECOVERY_ACTION_REPLAN:
+		return flows.RecoveryReplan
+	case pb.RecoveryAction_RECOVERY_ACTION_SKIP:
+		return flows.RecoverySkip
+	default:
+		return flows.RecoverySkip
+	}
+}

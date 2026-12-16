@@ -92,6 +92,9 @@ func (s *ThinkStateServer) GetCapabilities(ctx context.Context, req *pb.GetCapab
 	if caps.Name == "" {
 		caps.Name = strings.TrimSpace(req.GetThinkState())
 	}
+	if s.targets.ResolveFS != nil || s.targets.ResolveSandbox != nil {
+		caps.SharedVolumeMounted = true
+	}
 	return &pb.GetCapabilitiesResponse{
 		Capabilities: facade.MapCapabilitiesToProto(caps),
 	}, nil
@@ -289,8 +292,6 @@ func (s *ThinkStateServer) ApplyPatch(ctx context.Context, req *pb.ApplyPatchReq
 				}
 			}
 		}
-		// Match Initialize: mutations have already been committed directly to the shared-volume
-		// sandbox, so return an empty response rather than echoing file bytes back over gRPC.
 		return &pb.ApplyPatchResponse{}, nil
 	}
 
@@ -408,8 +409,6 @@ func (s *ThinkStateServer) Verify(ctx context.Context, req *pb.VerifyRequest) (*
 	}
 	return &pb.VerifyResponse{Passed: true}, nil
 }
-
-// --- Ephemeral In-Memory & Overlay Workspaces for Stateless Plugin Calls ---
 
 type memoryWorkspaceFS struct {
 	tree        []workbench.TreeEntry

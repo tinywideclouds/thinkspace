@@ -133,11 +133,15 @@ export class FlowStore {
 
   public processTelemetry(event: TelemetryEvent): void {
     if (event.channel === 'manager') {
-      this.appendSystemLog('INFO', event.message || event.summary || event.eventType);
+      const logLevel =
+        event.eventType === 'flow_attempt_failed' || event.eventType.includes('error')
+          ? 'WARN'
+          : 'INFO';
+      this.appendSystemLog(logLevel, event.message || event.summary || event.eventType);
 
       if (event.payload?.type === 'flow') {
         const payload = event.payload;
-        if (event.eventType === 'flow_start') {
+        if (event.eventType === 'flow_start' || event.eventType === 'flow_retry') {
           this.flowStates.update((map) => {
             const newMap = new Map(map);
             newMap.set(payload.flowId, {

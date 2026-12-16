@@ -20,10 +20,9 @@ import (
 )
 
 const (
-	DefaultWorkbenchImage  = "thinkspace/workbench-server:latest"
-	DefaultGolangImage     = "thinkspace/golang-plugin:latest"
-	DefaultTypeScriptImage = "thinkspace/typescript-plugin:latest"
-	DefaultAngularImage    = "thinkspace/angular-plugin:latest"
+	DefaultWorkbenchImage = "thinkspace/workbench-server:latest"
+	DefaultGolangImage    = "thinkspace/golang-plugin:latest"
+	DefaultAngularImage   = "thinkspace/angular-plugin:latest"
 
 	DefaultWorkspaceVolume = "thinkspace-workspace"
 	DefaultGoModCacheVol   = "thinkspace-cache-gomod"
@@ -34,7 +33,6 @@ const (
 	pluginContainerPort    = "50052/tcp"
 )
 
-// ReadinessProber waits for a bound host endpoint ("127.0.0.1:port") to accept TCP connections.
 type ReadinessProber func(ctx context.Context, hostPort string) error
 
 func defaultTCPReadinessProbe(ctx context.Context, addr string) error {
@@ -56,14 +54,13 @@ func defaultTCPReadinessProbe(ctx context.Context, addr string) error {
 	}
 }
 
-// ContainerSpec describes a managed ThinkSpace service container.
 type ContainerSpec struct {
 	Name          string
 	Image         string
 	ContainerPort nat.Port
 	Cmd           []string
 	Env           []string
-	CacheMounts   map[string]string // volumeName -> containerTargetPath
+	CacheMounts   map[string]string
 	MemoryMB      int64
 	CPUs          float64
 	PidsLimit     int64
@@ -76,8 +73,6 @@ type runningContainer struct {
 	adopted  bool
 }
 
-// ContainerManager discovers existing ThinkSpace containers in Docker (or provisions volumes,
-// pulls/builds missing images, and spins them up on demand with dynamic 127.0.0.1 ports).
 type ContainerManager struct {
 	logger          *slog.Logger
 	client          APIClient
@@ -124,8 +119,6 @@ func NewContainerManager(
 	}
 }
 
-// SetStopOnClose controls whether Close() stops and removes containers spawned during this
-// process lifetime (false keeps warm plugin containers running across server restarts).
 func (m *ContainerManager) SetStopOnClose(stop bool) {
 	if m != nil {
 		m.mu.Lock()
@@ -134,14 +127,12 @@ func (m *ContainerManager) SetStopOnClose(stop bool) {
 	}
 }
 
-// SetReadinessProber overrides the TCP port readiness check (useful in unit tests).
 func (m *ContainerManager) SetReadinessProber(prober ReadinessProber) {
 	if m != nil && prober != nil {
 		m.prober = prober
 	}
 }
 
-// SetWorkbenchImage overrides the default workbench-server container image tag.
 func (m *ContainerManager) SetWorkbenchImage(imageRef string) {
 	if m != nil && strings.TrimSpace(imageRef) != "" {
 		m.workbenchImage = strings.TrimSpace(imageRef)
@@ -195,8 +186,6 @@ func (m *ContainerManager) ensureVolume(ctx context.Context, volumeName string) 
 	return err
 }
 
-// EnsureWorkbenchServer discovers a running workbench-server container (or spins one up)
-// and returns its loopback gRPC address ("127.0.0.1:<port>").
 func (m *ContainerManager) EnsureWorkbenchServer(
 	ctx context.Context,
 	policy thinkspace.ImagePolicy,
@@ -212,7 +201,6 @@ func (m *ContainerManager) EnsureWorkbenchServer(
 	}, policy, emitter)
 }
 
-// DefaultImageForThinkState resolves the configured container image or sensible built-in default.
 func DefaultImageForThinkState(cfg thinkstate.Config) string {
 	if explicit := strings.TrimSpace(cfg.Plugin.Image); explicit != "" {
 		return explicit
@@ -229,7 +217,7 @@ func defaultCacheMountsForThinkState(tsName string, cfg thinkstate.Config) map[s
 	switch {
 	case tsName == "golang" || strings.EqualFold(cfg.Driver, "golang"):
 		mounts[DefaultGoModCacheVol] = "/go/pkg/mod"
-	case tsName == "typescript" || tsName == "angular" || tsName == "react" || tsName == "node":
+	case tsName == "angular" || tsName == "node":
 		mounts[DefaultNpmCacheVol] = "/home/thinkspace/.npm"
 	}
 	for vol, target := range cfg.Plugin.CacheMounts {
@@ -260,8 +248,6 @@ func compilePluginEnv(envMap map[string]string) []string {
 	return out
 }
 
-// EnsurePlugin discovers an already-running container for a runtime: "container" ThinkState
-// (or starts/builds one if none is running) and returns its loopback gRPC address ("127.0.0.1:<port>").
 func (m *ContainerManager) EnsurePlugin(
 	ctx context.Context,
 	cfg thinkstate.Config,
@@ -305,8 +291,6 @@ func containerImageMatches(insp container.InspectResponse, expectedImage string)
 	return strings.TrimSpace(insp.Config.Image) == strings.TrimSpace(expectedImage)
 }
 
-// discoverOrRestartExisting checks the Docker daemon for an existing container named spec.Name.
-// If it is already running (or stopped with a matching image and can be started), it returns its ready endpoint.
 func (m *ContainerManager) discoverOrRestartExisting(
 	ctx context.Context,
 	spec ContainerSpec,
@@ -524,7 +508,6 @@ func extractBoundHostPort(insp container.InspectResponse, port nat.Port) (string
 	return strings.TrimSpace(bindings[0].HostPort), nil
 }
 
-// StopAll explicitly stops and removes all tracked containers managed by this instance.
 func (m *ContainerManager) StopAll(ctx context.Context) error {
 	if m == nil || m.client == nil {
 		return nil
@@ -552,8 +535,6 @@ func (m *ContainerManager) StopAll(ctx context.Context) error {
 	return firstErr
 }
 
-// Close stops containers on shutdown only when SetStopOnClose(true) is configured;
-// otherwise it detaches host log tailers and leaves warm plugin containers running for instant adoption on next boot.
 func (m *ContainerManager) Close(ctx context.Context) error {
 	if m == nil {
 		return nil

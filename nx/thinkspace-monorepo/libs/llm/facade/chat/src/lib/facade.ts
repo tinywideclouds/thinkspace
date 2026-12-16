@@ -30,6 +30,7 @@ import {
   DelegationStrategy,
   DigestMeta,
   EpicGraphPlan,
+  FlowRecoveryDecision,
   GraphEvent,
   ModelFallbackAction,
   ModelFallbackScope,
@@ -59,6 +60,7 @@ import {
   mapChatRuntimeState,
   mapDigestsUpserted,
   mapPreviewContext,
+  mapRequestFlowRecovery,
   mapRequestModelFallback,
   mapRequestPhaseGate,
   mapRequestPlanReview,
@@ -69,6 +71,7 @@ import {
   buildApproveContextEvent,
   buildCancelAsideTurnEvent,
   buildCancelTurnEvent,
+  buildFlowRecoveryDecisionEvent,
   buildForkChatEvent,
   buildInlineEditEvent,
   buildLoadHistoryEvent,
@@ -286,6 +289,12 @@ export class ChatWsFacade {
           request: mapRequestModelFallback(protocolBufferEvent.payload.value),
         };
 
+      case 'requestFlowRecovery':
+        return {
+          type: 'request_flow_recovery',
+          request: mapRequestFlowRecovery(protocolBufferEvent.payload.value),
+        };
+
       case 'availableSpaces':
         return {
           type: 'available_spaces',
@@ -461,6 +470,10 @@ export class ChatWsFacade {
     scope: ModelFallbackScope | '' = ''
   ): WSEvent {
     return buildModelFallbackDecisionEvent(action, scope);
+  }
+
+  static createFlowRecoveryDecision(decision: FlowRecoveryDecision): WSEvent {
+    return buildFlowRecoveryDecisionEvent(decision);
   }
 
   static createForkChat(spaceId: string, chatId: string, targetEventId: string): WSEvent {

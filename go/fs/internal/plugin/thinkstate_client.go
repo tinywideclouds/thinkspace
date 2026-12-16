@@ -22,12 +22,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// MaxPluginGRPCMessageBytes permits 64 MB gRPC payloads for large lockfiles (package-lock.json),
-// multi-package wave diffs, and rich workspace snapshots.
 const MaxPluginGRPCMessageBytes = 64 * 1024 * 1024
 
-// DefaultServerOptions returns standard gRPC server options with 64 MB send/receive limits
-// for containerized workbench and ThinkState plugin servers.
 func DefaultServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(MaxPluginGRPCMessageBytes),
@@ -35,7 +31,6 @@ func DefaultServerOptions() []grpc.ServerOption {
 	}
 }
 
-// DefaultDialCallOptions returns standard gRPC client call options with 64 MB send/receive limits.
 func DefaultDialCallOptions() grpc.DialOption {
 	return grpc.WithDefaultCallOptions(
 		grpc.MaxCallRecvMsgSize(MaxPluginGRPCMessageBytes),
@@ -53,8 +48,10 @@ var (
 var commonProjectMarkers = []string{
 	"go.mod",
 	"go.work",
+	"nx.json",
 	"angular.json",
 	"package.json",
+	"tsconfig.base.json",
 	"tsconfig.json",
 	"pyproject.toml",
 }
@@ -66,7 +63,7 @@ func isIgnoredPluginSnapshotPath(rawPath string) bool {
 	}
 	for _, seg := range strings.Split(clean, "/") {
 		switch seg {
-		case "", ".git", ".angular", "chats", "node_modules", "dist", "coverage", "vendor":
+		case "", ".git", ".nx", ".angular", "chats", "node_modules", "dist", "coverage", "vendor":
 			return true
 		}
 		if strings.HasPrefix(seg, ".") && seg != ".browserslistrc" {
@@ -76,10 +73,8 @@ func isIgnoredPluginSnapshotPath(rawPath string) bool {
 	return false
 }
 
-// Dialer resolves or pools a gRPC ClientConnInterface for a plugin endpoint address.
 type Dialer func(endpoint string) (grpc.ClientConnInterface, error)
 
-// ConnectionPool caches lazy gRPC client connections keyed by endpoint string.
 type ConnectionPool struct {
 	mu    sync.Mutex
 	conns map[string]*grpc.ClientConn
@@ -128,7 +123,26 @@ func (p *ConnectionPool) Close() error {
 	return firstErr
 }
 
-// NewRegistryFactory returns a config.ThinkStateFactory for driver: "plugin" backed by dialer.
+// ProbeCapabilities dials a newly-registered plugin endpoint and fetches its advertised PluginCapabilities
+// (including its self-contained DefaultConfigYAML).
+func ProbeCapabilities(ctx context.Context, dialer Dialer, endpoint string, thinkStateHint string) (facade.PluginCapabilities, error) {
+	if dialer == nil {
+		return facade.PluginCapabilities{}, fmt.Errorf("plugin gRPC dialer is nil")
+	}
+	cc, err := dialer(endpoint)
+	if err != nil {
+		return facade.PluginCapabilities{}, err
+	}
+	cli := pb.NewThinkStatePluginServiceClient(cc)
+	resp, err := cli.GetCapabilities(ctx, &pb.GetCapabilitiesRequest{
+		ThinkState: strings.TrimSpace(thinkStateHint),
+	})
+	if err != nil {
+		return facade.PluginCapabilities{}, unwrapRPCError(err)
+	}
+	return facade.MapCapabilitiesFromProto(resp.GetCapabilities()), nil
+}
+
 func NewRegistryFactory(dialer Dialer) func(cfg thinkstate.Config) thinkstate.ThinkState {
 	if dialer == nil {
 		pool := NewConnectionPool()
@@ -139,8 +153,6 @@ func NewRegistryFactory(dialer Dialer) func(cfg thinkstate.Config) thinkstate.Th
 	}
 }
 
-// ThinkStateClient implements thinkstate.ThinkState (plus CandidateProjector and Challenger)
-// over gRPC, gracefully degrading to generic local helpers when optional RPCs are unimplemented.
 type ThinkStateClient struct {
 	config thinkstate.Config
 	dialer Dialer
@@ -219,6 +231,11 @@ func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapab
 	c.caps = &mapped
 	c.mu.Unlock()
 	return mapped, nil
+}
+
+func (c *ThinkStateClient) pluginSharesVolume(ctx context.Context) bool {
+	caps, err := c.Capabilities(ctx)
+	return err == nil && caps.SharedVolumeMounted
 }
 
 func (c *ThinkStateClient) defaultPatchFormat() string {
@@ -310,8 +327,12 @@ func (c *ThinkStateClient) Initialize(ctx context.Context, workspace workbench.W
 		return thinkstate.ScaffoldDirectories(ctx, workspace, c.config.ScaffoldDirectories)
 	}
 
-	spaceID := extractSpaceID(workspace)
+	sharesVol := c.pluginSharesVolume(ctx)
+	var spaceID string
 	var existingTree []*pb.TreeEntry
+	if sharesVol {
+		spaceID = extractSpaceID(workspace)
+	}
 	if spaceID == "" {
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
 			existingTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
@@ -365,7 +386,10 @@ func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.
 		return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
 	}
 
-	spaceID := extractSpaceID(workspace)
+	var spaceID string
+	if m.parent.pluginSharesVolume(ctx) {
+		spaceID = extractSpaceID(workspace)
+	}
 	var pbTree []*pb.TreeEntry
 	var pbFiles []*pb.FileSnapshot
 	if spaceID == "" && workspace != nil {
@@ -405,7 +429,10 @@ func (c *ThinkStateClient) EnrichBundle(
 		return nil
 	}
 
-	spaceID := extractSpaceID(workspace)
+	var spaceID string
+	if c.pluginSharesVolume(ctx) {
+		spaceID = extractSpaceID(workspace)
+	}
 	var pbTree []*pb.TreeEntry
 	existingSnaps := facade.MapWorkbenchItemsToProto(bundle.Workbench)
 	if spaceID == "" {
@@ -463,7 +490,6 @@ func (c *ThinkStateClient) EnrichBundle(
 	return nil
 }
 
-// DecodeDocument transforms structured files (such as .ipynb) into virtual LLM text when supported by the plugin.
 func (c *ThinkStateClient) DecodeDocument(ctx context.Context, slashPath string, raw []byte) (string, bool, error) {
 	cli, err := c.rpcClient()
 	if err != nil {
@@ -558,7 +584,11 @@ func (p *remotePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, l
 		return generic.NewSearchReplacePatcher(p.instructions).Apply(ctx, fs, llmOutput)
 	}
 
-	spaceID, sandboxID := extractSandboxHandle(fs)
+	var spaceID, sandboxID string
+	if p.parent.pluginSharesVolume(ctx) {
+		spaceID, sandboxID = extractSandboxHandle(fs)
+	}
+
 	var baseFiles []*pb.FileSnapshot
 	seenBase := make(map[string]bool)
 	addBaseFile := func(rel string, raw []byte) {
@@ -651,11 +681,16 @@ func (v *remoteVerifier) fallbackVerifier() thinkstate.Verifier {
 }
 
 func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	// If the plugin runs on the host (does not mount /workspace), skip the extra round-trip
+	// and execute toolchain.verify directly inside the containerized workbench via runner!
+	if !v.parent.pluginSharesVolume(ctx) {
+		return v.fallbackVerifier().Verify(ctx, runner)
+	}
+
 	spaceID, sandboxID := extractSandboxHandle(runner)
 	if spaceID == "" {
 		spaceID = extractSpaceID(runner)
 	}
-
 	if spaceID == "" && sandboxID == "" {
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
@@ -704,8 +739,6 @@ func cTimeoutSeconds(sec int) int {
 	return sec
 }
 
-// --- CandidateProjector ---
-
 func (c *ThinkStateClient) ProjectCandidate(ctx context.Context, candidate thinkstate.CandidateSnapshot) (string, error) {
 	cli, err := c.rpcClient()
 	if err != nil {
@@ -726,8 +759,6 @@ func (c *ThinkStateClient) ProjectCandidate(ctx context.Context, candidate think
 	}
 	return resp.GetProjection(), nil
 }
-
-// --- Challenger ---
 
 func (c *ThinkStateClient) challengeSuffix(ctx context.Context) string {
 	if s := strings.TrimSpace(c.config.Plugin.ChallengeFileSuffix); s != "" {
@@ -765,12 +796,18 @@ func (c *ThinkStateClient) ExtractPublicSurface(
 			}
 		}
 	}
-	for _, modCandidate := range []string{"src/go.mod", "go.mod", "angular.json", "package.json", "tsconfig.json", "pyproject.toml"} {
+	for _, modCandidate := range commonProjectMarkers {
 		if _, already := files[modCandidate]; !already {
 			if raw, rErr := reader.ReadFile(ctx, modCandidate); rErr == nil {
 				files[modCandidate] = raw
 				targetPaths = append(targetPaths, modCandidate)
 			}
+		}
+	}
+	if _, already := files["src/go.mod"]; !already {
+		if raw, rErr := reader.ReadFile(ctx, "src/go.mod"); rErr == nil {
+			files["src/go.mod"] = raw
+			targetPaths = append(targetPaths, "src/go.mod")
 		}
 	}
 

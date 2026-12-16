@@ -354,6 +354,13 @@ func foldStepOutcome(state *FlowState, directive FlowDirective, outcome StepOutc
 	if stepID == "" {
 		stepID = strings.TrimSpace(directive.StepID)
 	}
+	if directive.Action == ActionSpawnAgents {
+		state.SpawnAttempts++
+		state.LastFailureTrace = strings.TrimSpace(outcome.FailureTrace)
+		if len(outcome.Candidates) == 0 {
+			state.Candidates = nil
+		}
+	}
 
 	res := StepResult{
 		StepID:            stepID,
