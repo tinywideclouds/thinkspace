@@ -14,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -114,20 +115,31 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 	}
 
 	scaffBytes, err := facade.MarshalRequestScaffold(tools.ScaffoldApprovalRequest{
-		TargetThinkState:    "golang",
-		Reasoning:           "code task",
-		Runtime:             "container",
-		Image:               "thinkspace/golang-plugin:latest",
-		ScaffoldDirectories: []string{"src"},
+		TargetThinkState:       "typescript",
+		Reasoning:              "code task",
+		Runtime:                "container",
+		Image:                  "thinkspace/typescript:latest",
+		ScaffoldDirectories:    []string{"src"},
+		ConfigTargetPath:       "/space/chats/configs/typescript.yaml",
+		SupportsLocalSafeMode:  true,
+		DefaultLocalSafeMode:   true,
+		VerifyCommands:         []string{"npx tsc --noEmit", "npx vitest run"},
+		SkippedInLocalSafeCmds: []string{"npx vitest run"},
+		DefaultConfigYAML:      "typescript:\n  version: 2\n",
 	})
 	if err != nil ||
-		!strings.Contains(string(scaffBytes), "golang") ||
+		!strings.Contains(string(scaffBytes), "typescript") ||
 		!strings.Contains(string(scaffBytes), "RUNTIME_KIND_CONTAINER") ||
-		!strings.Contains(string(scaffBytes), "thinkspace/golang-plugin:latest") {
+		!strings.Contains(string(scaffBytes), "skippedInLocalSafeCommands") {
 		t.Errorf("MarshalRequestScaffold failed: %s (err=%v)", string(scaffBytes), err)
 	}
-	scaffIn, err := facade.UnmarshalInbound([]byte(`{"scaffoldDecision":{"approved":true}}`))
-	if err != nil || scaffIn.ScaffoldDecision == nil || !scaffIn.ScaffoldDecision.Approved {
+	scaffIn, err := facade.UnmarshalInbound([]byte(`{"scaffoldDecision":{"approved":true,"selectedRuntime":"RUNTIME_KIND_LOCAL","localSafeMode":true,"customConfigYaml":"typescript:\n  version: 2\n"}}`))
+	if err != nil ||
+		scaffIn.ScaffoldDecision == nil ||
+		!scaffIn.ScaffoldDecision.Approved ||
+		scaffIn.ScaffoldDecision.SelectedRuntime != thinkstate.RuntimeLocal ||
+		!scaffIn.ScaffoldDecision.LocalSafeMode ||
+		!strings.Contains(scaffIn.ScaffoldDecision.CustomConfigYAML, "version: 2") {
 		t.Errorf("unexpected ScaffoldDecision: %+v (err=%v)", scaffIn, err)
 	}
 

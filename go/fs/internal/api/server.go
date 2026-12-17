@@ -19,6 +19,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -1083,10 +1084,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		case "scaffold_decision":
 			if inbound.ScaffoldDecision != nil {
+				decision := tools.ScaffoldApprovalDecision{
+					Approved:         inbound.ScaffoldDecision.Approved,
+					SelectedRuntime:  inbound.ScaffoldDecision.SelectedRuntime,
+					LocalSafeMode:    inbound.ScaffoldDecision.LocalSafeMode,
+					CustomConfigYAML: inbound.ScaffoldDecision.CustomConfigYAML,
+				}
 				if activeBroker != nil {
-					activeBroker.PushScaffoldDecision(inbound.ScaffoldDecision.Approved)
+					activeBroker.PushScaffoldDecisionResult(decision)
 				} else {
-					connectionManager.PushScaffoldDecision(inbound.ScaffoldDecision.Approved)
+					connectionManager.PushScaffoldDecisionResult(decision)
 				}
 			}
 

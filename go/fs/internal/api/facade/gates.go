@@ -218,11 +218,18 @@ func MarshalRequestScaffold(req tools.ScaffoldApprovalRequest) ([]byte, error) {
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_RequestScaffold{
 			RequestScaffold: &pb.RequestScaffold{
-				TargetThinkState:    req.TargetThinkState,
-				Reasoning:           req.Reasoning,
-				Runtime:             mapRuntimeKindToProto(req.Runtime),
-				Image:               req.Image,
-				ScaffoldDirectories: append([]string(nil), req.ScaffoldDirectories...),
+				TargetThinkState:           req.TargetThinkState,
+				Reasoning:                  req.Reasoning,
+				Runtime:                    mapRuntimeKindToProto(req.Runtime),
+				Image:                      req.Image,
+				ScaffoldDirectories:        append([]string(nil), req.ScaffoldDirectories...),
+				ConfigTargetPath:           req.ConfigTargetPath,
+				ConfigExistsOnDisk:         req.ConfigExistsOnDisk,
+				SupportsLocalSafeMode:      req.SupportsLocalSafeMode,
+				DefaultLocalSafeMode:       req.DefaultLocalSafeMode,
+				VerifyCommands:             append([]string(nil), req.VerifyCommands...),
+				SkippedInLocalSafeCommands: append([]string(nil), req.SkippedInLocalSafeCmds...),
+				DefaultConfigYaml:          req.DefaultConfigYAML,
 			},
 		},
 	}
@@ -382,7 +389,10 @@ func unmarshalScaffoldDecision(p *pb.ScaffoldDecision) *InboundEvent {
 	return &InboundEvent{
 		Type: "scaffold_decision",
 		ScaffoldDecision: &ScaffoldDecision{
-			Approved: p.Approved,
+			Approved:         p.Approved,
+			SelectedRuntime:  mapRuntimeKindFromProto(p.SelectedRuntime),
+			LocalSafeMode:    p.LocalSafeMode,
+			CustomConfigYAML: p.CustomConfigYaml,
 		},
 	}
 }

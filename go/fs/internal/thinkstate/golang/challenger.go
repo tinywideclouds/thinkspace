@@ -26,7 +26,6 @@ const adversarialTestSuffix = "_adversarial_test.go"
 
 var _ thinkstate.Challenger = (*ThinkState)(nil)
 
-// IsChallengeFile reports whether slashPath is a Go adversarial test suite (*_adversarial_test.go).
 func (s *ThinkState) IsChallengeFile(slashPath string) bool {
 	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(slashPath)))
 	return strings.HasSuffix(clean, adversarialTestSuffix)
@@ -38,11 +37,11 @@ func isRaceUnsupportedToolchainOutput(msg string) bool {
 		strings.Contains(msg, "-race is not supported")
 }
 
-func stripRaceFlagFromCommands(cmds []string) ([]string, bool) {
-	out := make([]string, 0, len(cmds))
+func stripRaceFlagFromCommands(cmds []thinkstate.VerifyCommand) ([]thinkstate.VerifyCommand, bool) {
+	out := make([]thinkstate.VerifyCommand, 0, len(cmds))
 	changed := false
-	for _, cmd := range cmds {
-		fields := strings.Fields(cmd)
+	for _, entry := range cmds {
+		fields := strings.Fields(entry.Cmd)
 		filtered := make([]string, 0, len(fields))
 		for _, f := range fields {
 			if f == "-race" || strings.HasPrefix(f, "-race=") {
@@ -52,7 +51,10 @@ func stripRaceFlagFromCommands(cmds []string) ([]string, bool) {
 			filtered = append(filtered, f)
 		}
 		if len(filtered) > 0 {
-			out = append(out, strings.Join(filtered, " "))
+			out = append(out, thinkstate.VerifyCommand{
+				Cmd:         strings.Join(filtered, " "),
+				UnsafeLocal: entry.UnsafeLocal,
+			})
 		}
 	}
 	return out, changed
@@ -60,7 +62,7 @@ func stripRaceFlagFromCommands(cmds []string) ([]string, bool) {
 
 type goChallengeVerifier struct {
 	markers []string
-	cmds    []string
+	cmds    []thinkstate.VerifyCommand
 	timeout time.Duration
 }
 
@@ -87,11 +89,10 @@ func (v *goChallengeVerifier) Verify(ctx context.Context, runner workbench.Comma
 	return fallback.Verify(ctx, runner)
 }
 
-// ChallengeVerifier returns a module-aware CIVerifier configured with `-race` and a strict timeout.
 func (s *ThinkState) ChallengeVerifier() thinkstate.Verifier {
 	verifyCmds := s.config.Challenge.Verify
 	if len(verifyCmds) == 0 {
-		verifyCmds = []string{"go test -race -count=1 ./..."}
+		verifyCmds = []thinkstate.VerifyCommand{{Cmd: "go test -race -count=1 ./...", UnsafeLocal: true}}
 	}
 	markers := s.config.Toolchain.MarkerFiles
 	if len(markers) == 0 {
@@ -113,9 +114,6 @@ func (s *ThinkState) rawBasePatcherForModel(modelName string) workbench.Patcher 
 	return base
 }
 
-// ChallengePatcher wraps the model's patcher so the adversarial agent can ONLY write
-// valid Go `*_adversarial_test.go` files belonging to an external `<pkg>_test` package.
-// Path and package-clause guards execute BEFORE any goimports filesystem post-processing.
 func (s *ThinkState) ChallengePatcher(challengerModel string) workbench.Patcher {
 	base := s.rawBasePatcherForModel(challengerModel)
 	return &guardedPatcher{
@@ -144,8 +142,6 @@ func (s *ThinkState) ChallengePatcher(challengerModel string) workbench.Patcher 
 	}
 }
 
-// LockedRepairPatcher wraps the worker/synthesis patcher to block modifications or deletions
-// of locked adversarial test files so a repair worker must fix the implementation rather than weakening the test.
 func (s *ThinkState) LockedRepairPatcher(workerModel string, lockedChallengePaths []string) workbench.Patcher {
 	base := s.rawBasePatcherForModel(workerModel)
 	locked := make(map[string]bool, len(lockedChallengePaths))
@@ -169,10 +165,6 @@ func (s *ThinkState) LockedRepairPatcher(workerModel string, lockedChallengePath
 	}
 }
 
-// ExtractPublicSurface reads non-test Go source files (plus go.mod) from reader and renders
-// ONLY exported package declarations, referenced imports, exported types/struct fields/interfaces,
-// exported constants/vars, and exported function/method signatures with all implementation bodies
-// and unexported references stripped.
 func (s *ThinkState) ExtractPublicSurface(
 	ctx context.Context,
 	reader workbench.FileReader,
@@ -250,7 +242,6 @@ func exprReferencesUnexportedIdent(expr ast.Expr) bool {
 		}
 		switch node := n.(type) {
 		case *ast.FuncType:
-			// Inspect ONLY parameter/result/type-param type expressions, never lowercase parameter variable names!
 			if node.TypeParams != nil {
 				for _, f := range node.TypeParams.List {
 					if exprReferencesUnexportedIdent(f.Type) {
@@ -282,7 +273,6 @@ func exprReferencesUnexportedIdent(expr ast.Expr) bool {
 				leaks = true
 				return false
 			}
-			// Package qualifier `pkg.ExportedType` has lowercase `pkg`; do not flag `node.X` as unexported!
 			if _, pkgIdent := node.X.(*ast.Ident); pkgIdent {
 				return false
 			}
@@ -327,7 +317,6 @@ func importLocalName(spec *ast.ImportSpec) string {
 	}
 	rawPath := strings.Trim(spec.Path.Value, `"`)
 	base := path.Base(rawPath)
-	// Strip major version suffix like /v2 -> parent segment
 	if len(base) >= 2 && base[0] == 'v' && base[1] >= '0' && base[1] <= '9' {
 		dir := path.Dir(rawPath)
 		if dir != "." && dir != "/" {
@@ -493,8 +482,6 @@ func extractExportedGoSkeleton(filename string, src string) (skeleton string, pk
 		return "", pkgName
 	}
 
-	// Retain only import specs referenced by exported API signatures so external packages
-	// (like context.Context, http.Handler, uuid.UUID) are clear without leaking body-only imports.
 	refPkgs := collectReferencedSelectorPackages(keptDecls)
 	var finalDecls []ast.Decl
 	if len(refPkgs) > 0 {

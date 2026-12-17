@@ -4,9 +4,12 @@ import {
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
+  ContainerReadinessStatus,
   DEFAULT_SPACE_SETTINGS,
+  SaveThinkStateConfigRequest,
   Space,
   SpaceSettings,
+  ThinkStateScaffoldPreview,
   ThinkStateShortcut,
   buildFallbackCommandsFromShortcuts,
 } from '@org/llm-domain-thinkspace';
@@ -31,9 +34,15 @@ export class ThinkspaceStateService {
   public shortcuts = signal<ThinkStateShortcut[]>([]);
   public commands = signal<ComposerCommand[]>([]);
 
+  public activeScaffoldPreview = signal<ThinkStateScaffoldPreview | null>(null);
+  public containerReadiness = signal<ContainerReadinessStatus | null>(null);
+  public isPreparingContainer = signal<boolean>(false);
+
   private loadChatsNonce = 0;
   private loadSettingsNonce = 0;
   private loadShortcutsNonce = 0;
+  private loadScaffoldNonce = 0;
+  private prepareContainerNonce = 0;
 
   constructor() {
     void this.loadSpaces();
@@ -64,7 +73,13 @@ export class ThinkspaceStateService {
     preferredChatId?: string | null
   ): Promise<void> {
     const reqNonce = ++this.loadChatsNonce;
+    const spaceChanged = this.activeSpaceId() !== spaceId;
     this.activeSpaceId.set(spaceId);
+    if (spaceChanged) {
+      this.activeScaffoldPreview.set(null);
+      this.containerReadiness.set(null);
+      this.isPreparingContainer.set(false);
+    }
     if (preferredChatId) {
       this.activeChatId.set(preferredChatId);
     }
@@ -192,5 +207,116 @@ export class ThinkspaceStateService {
       console.error(`Failed to load shortcuts for space ${targetSpace}`, error);
       return this.shortcuts();
     }
+  }
+
+  public async loadScaffoldPreview(
+    thinkState?: string,
+    spaceId?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    const targetState = (thinkState || this.activeThinkState() || '').trim();
+    if (!targetSpace || !targetState) {
+      return null;
+    }
+
+    const reqNonce = ++this.loadScaffoldNonce;
+    try {
+      const preview = await this.api.getScaffoldPreview(targetSpace, targetState);
+      if (reqNonce === this.loadScaffoldNonce && this.activeSpaceId() === targetSpace) {
+        this.activeScaffoldPreview.set(preview);
+      }
+      return preview;
+    } catch (error) {
+      console.error(`Failed to load scaffold preview for ${targetSpace}/${targetState}`, error);
+      return null;
+    }
+  }
+
+  public async saveScaffoldConfig(
+    thinkState: string,
+    req: SaveThinkStateConfigRequest,
+    spaceId?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    const targetState = thinkState.trim();
+    if (!targetSpace || !targetState) {
+      return null;
+    }
+
+    const updated = await this.api.saveScaffoldConfig(targetSpace, targetState, req);
+    if (this.activeSpaceId() === targetSpace) {
+      this.activeScaffoldPreview.set(updated);
+      await this.loadShortcuts({
+        spaceId: targetSpace,
+        chatId: this.activeChatId(),
+        thinkState: targetState,
+      });
+    }
+    return updated;
+  }
+
+  public async prepareContainerInBackground(
+    thinkState: string,
+    spaceId?: string
+  ): Promise<ContainerReadinessStatus | null> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    const targetState = thinkState.trim();
+    if (!targetSpace || !targetState) {
+      return null;
+    }
+
+    const reqNonce = ++this.prepareContainerNonce;
+    this.isPreparingContainer.set(true);
+    try {
+      const status = await this.api.checkContainerReadiness(targetSpace, targetState);
+      if (reqNonce === this.prepareContainerNonce && this.activeSpaceId() === targetSpace) {
+        this.containerReadiness.set(status);
+      }
+      return status;
+    } catch (error) {
+      const failedStatus: ContainerReadinessStatus = {
+        spaceId: targetSpace,
+        thinkState: targetState,
+        ready: false,
+        message: error instanceof Error ? error.message : 'Container readiness check failed.',
+      };
+      if (reqNonce === this.prepareContainerNonce && this.activeSpaceId() === targetSpace) {
+        this.containerReadiness.set(failedStatus);
+      }
+      return failedStatus;
+    } finally {
+      if (reqNonce === this.prepareContainerNonce) {
+        this.isPreparingContainer.set(false);
+      }
+    }
+  }
+
+  public async activatePreparedContainer(
+    thinkState?: string,
+    spaceId?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const ready = this.containerReadiness();
+    const targetSpace = spaceId || ready?.spaceId || this.activeSpaceId() || '';
+    const targetState = (thinkState || ready?.thinkState || this.activeThinkState() || '').trim();
+    if (!targetSpace || !targetState) {
+      return null;
+    }
+
+    const updated = await this.saveScaffoldConfig(
+      targetState,
+      {
+        selectedRuntime: 'container',
+        localSafeMode: false,
+      },
+      targetSpace
+    );
+    if (this.activeSpaceId() === targetSpace) {
+      this.containerReadiness.set(null);
+    }
+    return updated;
+  }
+
+  public dismissContainerReadiness(): void {
+    this.containerReadiness.set(null);
   }
 }

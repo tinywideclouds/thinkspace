@@ -3,6 +3,7 @@ package signals
 import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 // GraphStreamer is the minimal UI capability needed to push graph node updates.
@@ -40,7 +41,7 @@ func (s *SignalEscalate) EscalationRecommendedFlow() flows.EscalationFlow { retu
 
 // SignalDispatchFlow indicates the Manager wants to delegate tasks to a sub-flow.
 type SignalDispatchFlow struct {
-	FlowName      string // Optional target flow name (e.g. "guided_epic", "epic", "fanout"); empty uses ThinkState default_flow
+	FlowName      string
 	Intention     string
 	Goal          string
 	Invariants    string
@@ -54,9 +55,13 @@ func (s *SignalDispatchFlow) SubAgentTasks() []flows.SubAgentTask      { return 
 func (s *SignalDispatchFlow) TargetFlowName() string                   { return s.FlowName }
 func (s *SignalDispatchFlow) TargetExecutionMode() flows.ExecutionMode { return s.ExecutionMode }
 
-// SignalTransition indicates the LLM wants to reboot the workspace into a new ThinkState.
+// SignalTransition indicates the LLM wants to reboot the workspace into a new ThinkState,
+// optionally carrying the user's scaffolding runtime, safe-local mode, and custom YAML edits.
 type SignalTransition struct {
 	TargetThinkState string
+	SelectedRuntime  thinkstate.Runtime
+	LocalSafeMode    bool
+	CustomConfigYAML string
 }
 
 func (s *SignalTransition) IsTerminal() bool { return false }

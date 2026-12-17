@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Runtime identifies whether a ThinkState executes in-process on the host or inside an isolated container.
@@ -123,83 +121,33 @@ type Config struct {
 func (c Config) AllUnsafeLocalCommands() []string {
 	seen := make(map[string]bool)
 	var out []string
-	addIfUnsafe := func(cmds []string, unsafeMap map[string]bool) {
-		for _, cmd := range cmds {
-			if unsafeMap[cmd] && !seen[cmd] {
-				seen[cmd] = true
-				out = append(out, cmd)
+	addIfUnsafe := func(cmds []VerifyCommand) {
+		for _, entry := range cmds {
+			trimmed := strings.TrimSpace(entry.Cmd)
+			if entry.UnsafeLocal && trimmed != "" && !seen[trimmed] {
+				seen[trimmed] = true
+				out = append(out, trimmed)
 			}
 		}
 	}
-	addIfUnsafe(c.Toolchain.PreVerify, c.Toolchain.UnsafeLocalCommands)
-	addIfUnsafe(c.Toolchain.Verify, c.Toolchain.UnsafeLocalCommands)
-	addIfUnsafe(c.Challenge.Verify, c.Challenge.UnsafeLocalVerify)
+	addIfUnsafe(c.Toolchain.PreVerify)
+	addIfUnsafe(c.Toolchain.Verify)
+	addIfUnsafe(c.Challenge.Verify)
 	return out
 }
 
 type ToolchainConfig struct {
-	MarkerFiles         []string        `yaml:"marker_files,omitempty"`
-	PreVerify           []string        `yaml:"pre_verify"`
-	Verify              []string        `yaml:"verify"`
-	UnsafeLocalCommands map[string]bool `yaml:"-"`
-}
-
-func (t *ToolchainConfig) UnmarshalYAML(value *yaml.Node) error {
-	var raw struct {
-		MarkerFiles []string  `yaml:"marker_files"`
-		PreVerify   yaml.Node `yaml:"pre_verify"`
-		Verify      yaml.Node `yaml:"verify"`
-	}
-	if err := value.Decode(&raw); err != nil {
-		return err
-	}
-	preCmds, preUnsafe, err := decodeVerifyCommandListNode(&raw.PreVerify)
-	if err != nil {
-		return err
-	}
-	verCmds, verUnsafe, err := decodeVerifyCommandListNode(&raw.Verify)
-	if err != nil {
-		return err
-	}
-	var mergedUnsafe map[string]bool
-	if len(preUnsafe) > 0 || len(verUnsafe) > 0 {
-		mergedUnsafe = make(map[string]bool, len(preUnsafe)+len(verUnsafe))
-		maps.Copy(mergedUnsafe, preUnsafe)
-		maps.Copy(mergedUnsafe, verUnsafe)
-	}
-	t.MarkerFiles = raw.MarkerFiles
-	t.PreVerify = preCmds
-	t.Verify = verCmds
-	t.UnsafeLocalCommands = mergedUnsafe
-	return nil
-}
-
-func (t ToolchainConfig) MarshalYAML() (any, error) {
-	return struct {
-		MarkerFiles []string `yaml:"marker_files,omitempty"`
-		PreVerify   []any    `yaml:"pre_verify,omitempty"`
-		Verify      []any    `yaml:"verify,omitempty"`
-	}{
-		MarkerFiles: t.MarkerFiles,
-		PreVerify:   encodeVerifyCommandList(t.PreVerify, t.UnsafeLocalCommands),
-		Verify:      encodeVerifyCommandList(t.Verify, t.UnsafeLocalCommands),
-	}, nil
+	MarkerFiles []string        `yaml:"marker_files,omitempty" json:"marker_files,omitempty"`
+	PreVerify   []VerifyCommand `yaml:"pre_verify,omitempty" json:"pre_verify,omitempty"`
+	Verify      []VerifyCommand `yaml:"verify,omitempty" json:"verify,omitempty"`
 }
 
 func (t ToolchainConfig) Clone() ToolchainConfig {
-	out := ToolchainConfig{
+	return ToolchainConfig{
 		MarkerFiles: slices.Clone(t.MarkerFiles),
 		PreVerify:   slices.Clone(t.PreVerify),
 		Verify:      slices.Clone(t.Verify),
 	}
-	if t.UnsafeLocalCommands != nil {
-		out.UnsafeLocalCommands = maps.Clone(t.UnsafeLocalCommands)
-	}
-	return out
-}
-
-func (t ToolchainConfig) IsCommandUnsafeLocal(cmd string) bool {
-	return len(t.UnsafeLocalCommands) > 0 && t.UnsafeLocalCommands[cmd]
 }
 
 type TimeoutsConfig struct {

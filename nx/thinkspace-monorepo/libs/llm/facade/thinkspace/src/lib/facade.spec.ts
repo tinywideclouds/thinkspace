@@ -62,4 +62,48 @@ describe('SpaceRestFacade', () => {
     expect(catalog.defaultChallengeRetention).toBe('keep_on_fix');
     expect(catalog.commands?.[0].kind).toBe('template');
   });
+
+  it('parses ThinkStateScaffoldPreview, builds SaveThinkStateConfigRequest body, and parses ContainerReadinessResponse', () => {
+    const preview = SpaceRestFacade.parseScaffoldPreview({
+      spaceId: 'ts-space',
+      thinkState: 'typescript',
+      defaultRuntime: 'RUNTIME_KIND_CONTAINER',
+      spaceRuntime: 'RUNTIME_KIND_LOCAL',
+      localSafeMode: true,
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/root/ts-space/chats/configs/typescript.yaml',
+      configExistsOnDisk: true,
+      configYaml: 'typescript:\n  version: 2\n',
+      defaultConfigYaml: 'typescript:\n  version: 2\n',
+      verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
+      localSafeVerifyCommands: ['npx tsc --noEmit'],
+      skippedInLocalSafeCommands: ['npx vitest run'],
+      dockerAvailable: true,
+    });
+    expect(preview.defaultRuntime).toBe('container');
+    expect(preview.spaceRuntime).toBe('local');
+    expect(preview.localSafeMode).toBe(true);
+    expect(preview.skippedInLocalSafeCommands).toEqual(['npx vitest run']);
+
+    const saveBody = SpaceRestFacade.buildSaveThinkStateConfigBody({
+      configYaml: 'typescript:\n  version: 2\n',
+      selectedRuntime: 'local',
+      localSafeMode: true,
+    });
+    expect(saveBody).toMatchObject({
+      configYaml: 'typescript:\n  version: 2\n',
+      selectedRuntime: 'RUNTIME_KIND_LOCAL',
+      localSafeMode: true,
+    });
+
+    const readiness = SpaceRestFacade.parseContainerReadiness({
+      spaceId: 'ts-space',
+      thinkState: 'typescript',
+      ready: true,
+      endpoint: '127.0.0.1:50051',
+      message: 'Workbench container is ready.',
+    });
+    expect(readiness.ready).toBe(true);
+    expect(readiness.endpoint).toBe('127.0.0.1:50051');
+  });
 });

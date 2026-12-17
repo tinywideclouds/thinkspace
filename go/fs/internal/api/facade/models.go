@@ -5,6 +5,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -170,7 +171,10 @@ type ApproveContext struct {
 }
 
 type ScaffoldDecision struct {
-	Approved bool
+	Approved         bool
+	SelectedRuntime  thinkstate.Runtime
+	LocalSafeMode    bool
+	CustomConfigYAML string
 }
 
 type PhaseGateDecision struct {

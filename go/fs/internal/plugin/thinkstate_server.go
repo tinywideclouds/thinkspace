@@ -23,23 +23,17 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ThinkStateBuilder constructs a domain ThinkState for an incoming RPC's decoded Config.
 type ThinkStateBuilder func(cfg thinkstate.Config) thinkstate.ThinkState
 
-// DocumentCodec is optionally implemented by ThinkStates that virtualize structured files
-// (such as .ipynb JSON notebooks into literate cells) before bundle assembly.
 type DocumentCodec interface {
 	DecodeDocument(ctx context.Context, slashPath string, raw []byte) (virtualText string, transformed bool, err error)
 }
 
-// WorkbenchTargetResolver optionally resolves a shared container volume WorkspaceFS or active
-// CandidateSandbox by (spaceID, sandboxID) when ThinkStateServer runs alongside the workbench volume.
 type WorkbenchTargetResolver struct {
 	ResolveFS      func(spaceID string) (workbench.WorkspaceFS, error)
 	ResolveSandbox func(spaceID string, sandboxID string) (workbench.CandidateSandbox, error)
 }
 
-// ThinkStateServer wraps any pure-domain thinkstate.ThinkState behind pb.ThinkStatePluginServiceServer.
 type ThinkStateServer struct {
 	pb.UnimplementedThinkStatePluginServiceServer
 
@@ -367,20 +361,23 @@ func (s *ThinkStateServer) Verify(ctx context.Context, req *pb.VerifyRequest) (*
 		timeout = 15 * time.Second
 	}
 
+	preCmds := thinkstate.CommandsFromStrings(req.GetPreVerify())
+	verCmds := thinkstate.CommandsFromStrings(req.GetVerify())
+
 	cfg := thinkstate.Config{
 		Name:    strings.TrimSpace(req.GetThinkState()),
 		Options: facade.OptionsFromStringMap(req.GetOptions()),
 		Toolchain: thinkstate.ToolchainConfig{
 			MarkerFiles: req.GetMarkerFiles(),
-			PreVerify:   req.GetPreVerify(),
-			Verify:      req.GetVerify(),
+			PreVerify:   preCmds,
+			Verify:      verCmds,
 		},
 		Timeouts: thinkstate.TimeoutsConfig{
 			VerifySeconds: int(timeout.Seconds()),
 		},
 		Challenge: thinkstate.ChallengeConfig{
 			Enabled:        req.GetChallengeMode(),
-			Verify:         req.GetVerify(),
+			Verify:         verCmds,
 			TimeoutSeconds: int(timeout.Seconds()),
 		},
 	}

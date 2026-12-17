@@ -25,12 +25,16 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-const challengeVerdictPassed = flows.ChallengeVerdict("passed")
+const (
+	challengeVerdictPassed  = flows.ChallengeVerdict("passed")
+	challengeVerdictSkipped = flows.ChallengeVerdict("skipped")
+)
 
 type ChallengeStep struct {
 	logger          *slog.Logger
@@ -79,6 +83,59 @@ func NewChallengeStep(
 
 func (s *ChallengeStep) Action() flows.FlowAction {
 	return flows.ActionChallenge
+}
+
+func (s *ChallengeStep) isSpaceSafeLocal(ctx context.Context, spaceID string, defaultRuntime thinkstate.Runtime) bool {
+	if thinkstate.IsSafeLocal(ctx) {
+		return true
+	}
+	if s.service == nil || strings.TrimSpace(spaceID) == "" {
+		return false
+	}
+	statePath := filepath.Join(s.service.WorkspaceRoot(), strings.TrimSpace(spaceID), "space.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		return false
+	}
+	var st thinkspace.SpaceState
+	if json.Unmarshal(raw, &st) != nil {
+		return false
+	}
+	return st.IsEffectiveSafeLocal(defaultRuntime)
+}
+
+func (s *ChallengeStep) recordSkippedChallengeNode(
+	ctx context.Context,
+	execCtx *flows.ExecutionContext,
+	reason string,
+) uuid.UUID {
+	targetSubGraph := execCtx.FlowAddress
+	if targetSubGraph == nil {
+		targetSubGraph = execCtx.ParentAddress
+	}
+	if s.broadcaster == nil || targetSubGraph == nil {
+		return uuid.Nil()
+	}
+	ev := thinkgraph.NewEvent(thinkgraph.EventSystem, reason)
+	ev.Tags = []string{"challenge", "skipped"}
+	ev.Metadata = map[string]string{
+		"challenge_status": "skipped",
+		"verdict":          string(challengeVerdictSkipped),
+	}
+	parentID := execCtx.State.LastJoinNodeID
+	if parentID == uuid.Nil() {
+		parentID = execCtx.TurnID
+	}
+	if parentID != uuid.Nil() {
+		ev.Edges = map[string]string{"parent_id": parentID.String()}
+	}
+	if err := s.broadcaster.AppendAndStream(ctx, targetSubGraph, ev, s.sink); err != nil {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "failed appending skipped challenge node to graph", "error", err)
+		}
+		return uuid.Nil()
+	}
+	return ev.ID
 }
 
 func (s *ChallengeStep) resolveBaseBranch(execCtx *flows.ExecutionContext) string {
@@ -253,6 +310,32 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
+	tsCfg := space.Config()
+	safeLocal := s.isSpaceSafeLocal(ctx, execCtx.ParentAddress.ProjectID, tsCfg.EffectiveRuntime())
+	if !tsCfg.Challenge.CanRunInSafeLocal(safeLocal) {
+		skipMsg := fmt.Sprintf("Adversarial challenge skipped: challenge verification commands are marked unsafe_local in safe local mode for ThinkState %q.", activeThinkState)
+		skippedNodeID := s.recordSkippedChallengeNode(ctx, execCtx, skipMsg)
+		if execCtx.Emitter != nil {
+			execCtx.Emitter.Emit("manager", telemetry.Event{
+				ID:        uuid.NewV7(),
+				Type:      "flow_status",
+				Timestamp: time.Now(),
+				Message:   skipMsg,
+			})
+		}
+		return flows.StepOutcome{
+			StepID:        directive.StepID,
+			Text:          skipMsg,
+			NodeID:        skippedNodeID,
+			ChallengeDone: true,
+			ChallengeDecision: &flows.ChallengeDecision{
+				Verdict:   challengeVerdictSkipped,
+				Rationale: skipMsg,
+				Summary:   skipMsg,
+			},
+		}, nil
+	}
+
 	if s.bundleAssembler == nil || s.turnExecutor == nil {
 		return flows.StepOutcome{}, fmt.Errorf("bundle assembler and turn executor are required when Challenger is enabled")
 	}
@@ -315,7 +398,6 @@ func (s *ChallengeStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		return flows.StepOutcome{}, fmt.Errorf("extracting public surface for challenger: %w", surfErr)
 	}
 
-	tsCfg := space.Config()
 	challengerPersona := tsCfg.RoleSystemPrompt("challenger")
 	challengerSpec := tsCfg.RoleModelSpec("challenger")
 

@@ -1,5 +1,5 @@
 typescript:
-  version: 1
+  version: 2
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
@@ -29,7 +29,7 @@ typescript:
     default_retention: "keep_on_fix"
     timeout_seconds: 30
     verify:
-      - "npx tsc --noEmit --pretty false"
+      - cmd: "npx tsc --noEmit --pretty false"
       - cmd: "npx vitest run"
         unsafe_local: true
 
@@ -58,7 +58,7 @@ typescript:
       - "nx.json"
       - "tsconfig.json"
     verify:
-      - "npx tsc --noEmit --pretty false"
+      - cmd: "npx tsc --noEmit --pretty false"
       - cmd: "npx vitest run"
         unsafe_local: true
 

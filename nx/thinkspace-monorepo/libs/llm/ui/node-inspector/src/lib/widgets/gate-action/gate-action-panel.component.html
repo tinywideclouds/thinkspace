@@ -12,7 +12,8 @@
     @if (pendingScaffold(); as scaffoldReq) {
       <llm-chat-scaffold-prompt
         [request]="scaffoldReq"
-        (scaffoldDecided)="scaffoldDecided.emit($event)">
+        (scaffoldDecided)="scaffoldDecided.emit($event)"
+        (configureRequested)="scaffoldConfigureRequested.emit($event)">
       </llm-chat-scaffold-prompt>
     }
 

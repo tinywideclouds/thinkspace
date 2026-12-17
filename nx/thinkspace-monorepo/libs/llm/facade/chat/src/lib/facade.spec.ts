@@ -12,6 +12,8 @@ import {
   PhaseGateAction as ProtoPhaseGateAction,
   RecoveryAction as ProtoRecoveryAction,
   RequestFlowRecoverySchema,
+  RequestScaffoldSchema,
+  RuntimeKind as ProtoRuntimeKind,
   SyncHistorySchema,
   SyncSubGraphSchema,
   WSEventSchema,
@@ -25,7 +27,7 @@ import {
 import { ChatRestFacade, ChatWsFacade } from './facade';
 
 describe('ChatWsFacade & ChatRestFacade', () => {
-  it('routes inbound WSEvent payloads (including digestsUpserted and requestFlowRecovery) and builds outbound WSEvent commands', () => {
+  it('routes inbound WSEvent payloads (including digestsUpserted, requestScaffold, and requestFlowRecovery) and builds outbound WSEvent commands', () => {
     expect(ChatWsFacade.toDomain(create(WSEventSchema))).toBeNull();
 
     expect(
@@ -84,6 +86,51 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         },
       ],
     });
+
+    const mappedScaffold = ChatWsFacade.toDomain(
+      create(WSEventSchema, {
+        payload: {
+          case: 'requestScaffold',
+          value: create(RequestScaffoldSchema, {
+            targetThinkState: 'typescript',
+            reasoning: 'Setup TypeScript AST & tests',
+            runtime: ProtoRuntimeKind.CONTAINER,
+            scaffoldDirectories: ['src', 'docs'],
+            configTargetPath: '/space/chats/configs/typescript.yaml',
+            supportsLocalSafeMode: true,
+            defaultLocalSafeMode: true,
+            verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
+            skippedInLocalSafeCommands: ['npx vitest run'],
+          }),
+        },
+      })
+    );
+    expect(mappedScaffold).toEqual({
+      type: 'request_scaffold',
+      targetThinkState: 'typescript',
+      reasoning: 'Setup TypeScript AST & tests',
+      runtime: 'container',
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/space/chats/configs/typescript.yaml',
+      supportsLocalSafeMode: true,
+      defaultLocalSafeMode: true,
+      verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
+      skippedInLocalSafeCommands: ['npx vitest run'],
+    });
+
+    const scaffoldOut = ChatWsFacade.createScaffoldDecision({
+      approved: true,
+      selectedRuntime: 'local',
+      localSafeMode: true,
+      customConfigYaml: 'typescript:\n  version: 2\n',
+    });
+    expect(scaffoldOut.payload.case).toBe('scaffoldDecision');
+    if (scaffoldOut.payload.case === 'scaffoldDecision') {
+      expect(scaffoldOut.payload.value.approved).toBe(true);
+      expect(scaffoldOut.payload.value.selectedRuntime).toBe(ProtoRuntimeKind.LOCAL);
+      expect(scaffoldOut.payload.value.localSafeMode).toBe(true);
+      expect(scaffoldOut.payload.value.customConfigYaml).toContain('version: 2');
+    }
 
     const mappedRecovery = ChatWsFacade.toDomain(
       create(WSEventSchema, {

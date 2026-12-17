@@ -3,10 +3,12 @@ package turn
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
@@ -28,8 +30,6 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// SubAgentRunRequest encapsulates all inputs needed to execute a single sub-agent
-// inside an isolated candidate sandbox.
 type SubAgentRunRequest struct {
 	ChatSession          *thinkgraph.ChatAddress
 	FlowAddress          *thinkgraph.ChatAddress
@@ -54,8 +54,6 @@ type SubAgentRunRequest struct {
 	Emitter              telemetry.Emitter
 }
 
-// SubAgentResult reports the outcome, canonical candidate value object, verification trace,
-// and leaf graph nodes produced by a SubAgentRunner execution.
 type SubAgentResult struct {
 	Candidate    flows.Candidate
 	CandidateID  string
@@ -70,9 +68,6 @@ type SubAgentResult struct {
 	LeafEventIDs []uuid.UUID
 }
 
-// SubAgentRunner executes an isolated sub-agent task inside a CandidateSandbox,
-// handling context assembly, response healing, zero-token file adoption, patch application,
-// verification retries, subgraph node streaming, and candidate delivery.
 type SubAgentRunner struct {
 	logger          *slog.Logger
 	service         *thinkspace.Service
@@ -108,6 +103,29 @@ func NewSubAgentRunner(
 		bundleAssembler: bundleAssembler,
 		broadcaster:     broadcaster,
 	}
+}
+
+func (r *SubAgentRunner) resolveSafeLocal(ctx context.Context, req SubAgentRunRequest) bool {
+	if thinkstate.IsSafeLocal(ctx) {
+		return true
+	}
+	if r.service == nil || req.ChatSession == nil || strings.TrimSpace(req.ChatSession.ProjectID) == "" {
+		return false
+	}
+	statePath := filepath.Join(r.service.WorkspaceRoot(), strings.TrimSpace(req.ChatSession.ProjectID), "space.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		return false
+	}
+	var st thinkspace.SpaceState
+	if json.Unmarshal(raw, &st) != nil {
+		return false
+	}
+	var defaultRuntime thinkstate.Runtime
+	if req.Space != nil {
+		defaultRuntime = req.Space.Config().EffectiveRuntime()
+	}
+	return st.IsEffectiveSafeLocal(defaultRuntime)
 }
 
 func extractChangedFilesFromRefs(fileRefs []workbench.FileChangeRef) []string {
@@ -232,7 +250,6 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 		if !shouldTearDown || sandbox == nil {
 			return
 		}
-		// Use a detached background context for teardown if the parent turn context was cancelled.
 		tdCtx := ctx
 		if tdCtx == nil || tdCtx.Err() != nil {
 			var cancel context.CancelFunc
@@ -318,7 +335,7 @@ func (r *SubAgentRunner) Run(ctx context.Context, req SubAgentRunRequest) SubAge
 	if len(droppedFiles) > 0 && len(existingMeta.DroppedFilePaths) == 0 {
 		existingMeta.DroppedFilePaths = droppedFiles
 	}
-	runCtx := WithRecipeMeta(ctx, existingMeta)
+	runCtx := thinkstate.WithSafeLocal(WithRecipeMeta(ctx, existingMeta), r.resolveSafeLocal(ctx, req))
 
 	patchApplied, passed, finalTrace, rawPayload, genNodeID, loopErr := r.attemptLoop(runCtx, req, effectiveBase, role, diamond, sandbox, workerBundle, taskEventID, maxAttempts)
 	if loopErr != nil {
@@ -464,8 +481,6 @@ func (r *SubAgentRunner) attemptLoop(
 
 		if attempt > 1 {
 			if anyPatchApplied {
-				// Keep Workbench snapshots synchronized with Attempt 1's on-disk edits so SEARCH/REPLACE
-				// or replace_function repairs match the actual files currently in the sandbox!
 				workerBundle.Workbench = refreshWorkbenchFromSandbox(ctx, sandbox, workerBundle.Workbench)
 			}
 			if req.Task.RetryPrompt != "" {

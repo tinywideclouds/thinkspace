@@ -32,6 +32,77 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+func TestChallengeStep_SafeLocalSkipsUnsafeChallengeAndRecordsGraphSkippedNode(t *testing.T) {
+	ctx := thinkstate.WithSafeLocal(context.Background(), true)
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
+		return gitwb.NewGoGitEngine(repoRoot, true)
+	}, graphDB)
+	svc := svcMgr.GetService("golang")
+
+	parentAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-chal-safe-skip",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	_ = svc.InitializeChat(ctx, parentAddr)
+
+	goCfg := thinkstate.Config{
+		Name: "golang",
+		Challenge: thinkstate.ChallengeConfig{
+			Enabled: true,
+			Verify: []thinkstate.VerifyCommand{
+				{Cmd: "go test -race -count=1 ./...", UnsafeLocal: true},
+			},
+		},
+	}
+	goCfg.ApplyDefaults()
+
+	reg := config.NewRegistry()
+	reg.RegisterConfig("golang", goCfg)
+	reg.RegisterThinkState("golang", golang.New(goCfg))
+
+	client := &chalSequenceModelClient{}
+	turnExec := turn.NewTurnExecutor(logger, client, svc)
+	assembler := bundle.NewBundleAssembler(logger, graphDB, thinkgraph.NewContextProjecter(), reg, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+
+	flowID := uuid.NewV7()
+	flowAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-chal-safe-skip",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.FlowSubGraphName(flowID), GraphID: thinkgraph.GraphID{Prefix: thinkgraph.PrefixFlow, UUID: flowID}},
+	}
+
+	step := steps.NewChallengeStep(logger, &chalSessionState{activeState: "golang"}, reg, svc, assembler, turnExec, broadcaster, nil, nil, nil, nil)
+	out, err := step.Execute(ctx, &flows.ExecutionContext{
+		ParentAddress: parentAddr,
+		FlowAddress:   flowAddr,
+		TurnID:        uuid.NewV7(),
+		State:         flows.FlowState{Candidates: []flows.Candidate{{ID: "cand-1", Passed: true}}},
+	}, flows.FlowDirective{StepID: "chal_skip", Action: flows.ActionChallenge})
+	if err != nil {
+		t.Fatalf("ChallengeStep(safe local skip) failed: %v", err)
+	}
+	if client.callIdx != 0 {
+		t.Fatalf("expected 0 Challenger LLM calls when challenge is skipped in Safe Local mode, got %d", client.callIdx)
+	}
+	if !out.ChallengeDone || out.ChallengeDecision == nil || string(out.ChallengeDecision.Verdict) != "skipped" || out.NodeID == uuid.Nil() {
+		t.Fatalf("expected ChallengeDone=true with verdict='skipped' and non-nil NodeID, got %+v", out)
+	}
+
+	flowTimeline, err := graphDB.GetSubGraphTimeline(ctx, flowAddr, flowAddr.GraphID)
+	if err != nil || len(flowTimeline) != 1 {
+		t.Fatalf("expected 1 skipped EventSystem node on flow subgraph, got %d (err=%v)", len(flowTimeline), err)
+	}
+	if flowTimeline[0].Type != thinkgraph.EventSystem || flowTimeline[0].Metadata["challenge_status"] != "skipped" {
+		t.Errorf("unexpected skipped challenge graph node: %+v", flowTimeline[0])
+	}
+}
+
 func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) {
 	ctx := context.Background()
 	logger := testLogger()
@@ -85,6 +156,7 @@ func TestChallengeStep_NeutralityBlindfoldArbitrationAndRetention(t *testing.T) 
 			Enabled:          true,
 			DefaultTrigger:   thinkstate.ChallengeTriggerOnDemand,
 			DefaultRetention: thinkstate.ChallengeRetentionEphemeral,
+			Verify:           []thinkstate.VerifyCommand{{Cmd: "go test -race -count=1 ./...", UnsafeLocal: true}},
 			TimeoutSeconds:   10,
 		},
 	}
@@ -333,7 +405,10 @@ func TestChallengeStep_ArbitratorFallbackLogAndDetachedSandboxTeardownOnCancel(t
 			Challenger:   thinkstate.RoleConfig{Model: "gemini-4-hydrogen"},
 			Worker:       thinkstate.WorkerConfig{Model: "gemini-4-hydrogen", PatchFormat: "ast_json"},
 		},
-		Challenge: thinkstate.ChallengeConfig{Enabled: true},
+		Challenge: thinkstate.ChallengeConfig{
+			Enabled: true,
+			Verify:  []thinkstate.VerifyCommand{{Cmd: "go test -race -count=1 ./...", UnsafeLocal: true}},
+		},
 	}
 	goCfg.ApplyDefaults()
 	goSpace := &scriptedChallengerSpace{ThinkState: golang.New(goCfg), ver: ver}

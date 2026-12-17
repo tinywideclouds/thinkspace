@@ -107,7 +107,10 @@ func setupContainerizedGolangStack(t *testing.T) (*plugin.WorkbenchClient, *plug
 		Options: map[string]any{"format_imports": true},
 		Toolchain: thinkstate.ToolchainConfig{
 			MarkerFiles: []string{"go.mod"},
-			Verify:      []string{"go build ./...", "go test ./..."},
+			Verify: []thinkstate.VerifyCommand{
+				{Cmd: "go build ./..."},
+				{Cmd: "go test ./..."},
+			},
 		},
 		Roles: thinkstate.RolesConfig{
 			Worker: thinkstate.WorkerConfig{
@@ -117,7 +120,7 @@ func setupContainerizedGolangStack(t *testing.T) (*plugin.WorkbenchClient, *plug
 		},
 		Challenge: thinkstate.ChallengeConfig{
 			Enabled:        true,
-			Verify:         []string{"go test -count=1 ./..."},
+			Verify:         []thinkstate.VerifyCommand{{Cmd: "go test -count=1 ./..."}},
 			TimeoutSeconds: 15,
 		},
 	}
@@ -134,7 +137,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("InitWorkbench failed: %v", err)
 	}
 
-	// 1. Initialize scaffolds src/go.mod inside the container volume
 	if err := tsClient.Initialize(ctx, wbClient); err != nil {
 		t.Fatalf("ThinkStateClient.Initialize failed: %v", err)
 	}
@@ -142,7 +144,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("Snapshot failed: %v", err)
 	}
 
-	// 2. EnrichBundle loads src/go.mod when #dependencies is in focus
 	bundle := &cognition.ThinkBundle{}
 	if err := tsClient.EnrichBundle(ctx, bundle, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, wbClient); err != nil {
 		t.Fatalf("EnrichBundle failed: %v", err)
@@ -151,7 +152,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("expected src/go.mod in enriched bundle, got %+v", bundle.Workbench)
 	}
 
-	// 3. Spawn remote sandbox, apply unformatted Go AST JSON patch (auto-injecting "fmt"), and Verify
 	sb, err := wbClient.SpawnCandidateSandbox(ctx, "main", "cand-plugin-1")
 	if err != nil {
 		t.Fatalf("SpawnCandidateSandbox failed: %v", err)
@@ -187,7 +187,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("Verifier.Verify over gRPC failed: %v", err)
 	}
 
-	// 4. ProjectCandidate extracts Go AST symbols over gRPC
 	proj, err := tsClient.ProjectCandidate(ctx, thinkstate.CandidateSnapshot{
 		Files: map[string]string{"src/greet/greet.go": string(formattedBytes)},
 	})
@@ -195,7 +194,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("ProjectCandidate over gRPC failed: %q (err=%v)", proj, err)
 	}
 
-	// 5. Challenger blindfold + patch guard + ChallengeVerifier over gRPC
 	chal := thinkstate.ResolveChallenger(tsClient)
 	if chal == nil {
 		t.Fatalf("expected ResolveChallenger(tsClient) to succeed when Challenge.Enabled=true")
@@ -233,7 +231,6 @@ func TestThinkStateClient_EndToEndContainerizedGolangWorkflow(t *testing.T) {
 		t.Fatalf("ChallengeVerifier.Verify failed: %v", err)
 	}
 
-	// 6. Commit, Accept, and verify Mapbook over gRPC sees the new package
 	if err := sb.ApplyDraft(ctx, "feat: greet"); err != nil {
 		t.Fatalf("ApplyDraft failed: %v", err)
 	}

@@ -11,6 +11,7 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
@@ -143,8 +144,8 @@ export class ChatSocketService {
     );
   }
 
-  public submitScaffoldDecision(approved: boolean): void {
-    this.transport.send(ChatWsFacade.createScaffoldDecision(approved));
+  public submitScaffoldDecision(decision: ScaffoldDecisionInput): void {
+    this.transport.send(ChatWsFacade.createScaffoldDecision(decision));
   }
 
   public submitPhaseGateDecision(action: PhaseGateAction, guidance = ''): void {

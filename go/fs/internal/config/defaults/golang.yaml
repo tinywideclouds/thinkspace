@@ -1,5 +1,5 @@
 golang:
-  version: 9
+  version: 10
   type: "thinkstate"
   driver: "golang"
   name: "golang"
@@ -20,7 +20,8 @@ golang:
     default_retention: "keep_on_fix"
     timeout_seconds: 20
     verify:
-      - "go test -race -count=1 ./..."
+      - cmd: "go test -race -count=1 ./..."
+        unsafe_local: true
 
   shortcuts:
     - id: "review_codebase"
@@ -46,9 +47,10 @@ golang:
     marker_files:
       - "go.mod"
     verify:
-      - "go build ./..."
-      - "go test ./..."
-      - "go clean"
+      - cmd: "go build ./..."
+      - cmd: "go test ./..."
+        unsafe_local: true
+      - cmd: "go clean"
 
   timeouts:
     turn_seconds: 900

@@ -1,5 +1,6 @@
 export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
 export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
+export type ScaffoldRuntimeKind = 'local' | 'container';
 
 export interface SpaceInfo {
   id: string;
@@ -100,3 +101,36 @@ export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
   challengeTrigger: '',
   challengeRetention: '',
 };
+
+export interface ThinkStateScaffoldPreview {
+  spaceId: string;
+  thinkState: string;
+  defaultRuntime?: ScaffoldRuntimeKind;
+  spaceRuntime?: ScaffoldRuntimeKind;
+  localSafeMode: boolean;
+  image?: string;
+  scaffoldDirectories: string[];
+  configTargetPath: string;
+  configExistsOnDisk: boolean;
+  configYaml: string;
+  defaultConfigYaml: string;
+  verifyCommands: string[];
+  localSafeVerifyCommands: string[];
+  skippedInLocalSafeCommands: string[];
+  dockerAvailable: boolean;
+}
+
+export interface SaveThinkStateConfigRequest {
+  configYaml?: string;
+  selectedRuntime?: ScaffoldRuntimeKind;
+  localSafeMode?: boolean;
+}
+
+export interface ContainerReadinessStatus {
+  spaceId: string;
+  thinkState: string;
+  ready: boolean;
+  endpoint?: string;
+  image?: string;
+  message: string;
+}

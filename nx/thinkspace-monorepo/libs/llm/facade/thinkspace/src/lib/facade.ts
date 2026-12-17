@@ -16,13 +16,17 @@ import {
   ChatMetaListSchema,
   ChatMetaSchema,
   ComposerCommandKind as ProtoComposerCommandKind,
+  ContainerReadinessResponseSchema,
   CreateChatRequestSchema,
   ImagePolicy as ProtoImagePolicy,
   LlmFallbackPolicy as ProtoLlmFallbackPolicy,
   LLMFallbackSettingsSchema,
   ReviewPolicySettingsSchema,
+  RuntimeKind as ProtoRuntimeKind,
+  SaveThinkStateConfigRequestSchema,
   SpaceSettingsSchema,
   SpaceShortcutsCatalogSchema,
+  ThinkStateScaffoldPreviewSchema,
 } from '@org/llm-core-protos';
 import {
   ChallengeRetention,
@@ -30,12 +34,16 @@ import {
   ChatMeta,
   ComposerCommand,
   ComposerCommandKind,
+  ContainerReadinessStatus,
   ImagePolicy,
   LLMFallbackConfig,
   LLMFallbackPolicy,
+  SaveThinkStateConfigRequest,
+  ScaffoldRuntimeKind,
   SpaceInfo,
   SpaceSettings,
   SpaceShortcutsCatalog,
+  ThinkStateScaffoldPreview,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
 
@@ -58,6 +66,33 @@ function mapProtoChatMeta(proto: ProtoChatMeta): ChatMeta {
     name: proto.name || proto.id || '',
     createdAt: proto.createdAt || '',
   };
+}
+
+export function mapScaffoldRuntimeFromProto(
+  runtime: ProtoRuntimeKind
+): ScaffoldRuntimeKind | undefined {
+  switch (runtime) {
+    case ProtoRuntimeKind.LOCAL:
+      return 'local';
+    case ProtoRuntimeKind.CONTAINER:
+      return 'container';
+    case ProtoRuntimeKind.UNSPECIFIED:
+    default:
+      return undefined;
+  }
+}
+
+export function mapScaffoldRuntimeToProto(
+  runtime: ScaffoldRuntimeKind | undefined
+): ProtoRuntimeKind {
+  switch (runtime) {
+    case 'local':
+      return ProtoRuntimeKind.LOCAL;
+    case 'container':
+      return ProtoRuntimeKind.CONTAINER;
+    default:
+      return ProtoRuntimeKind.UNSPECIFIED;
+  }
 }
 
 export function mapChallengeTriggerFromProto(
@@ -353,6 +388,54 @@ export class SpaceRestFacade {
       ),
       shortcuts,
       commands,
+    };
+  }
+
+  static parseScaffoldPreview(raw: unknown): ThinkStateScaffoldPreview {
+    const proto = decodeProto(ThinkStateScaffoldPreviewSchema, raw);
+    const defaultRuntime = mapScaffoldRuntimeFromProto(proto.defaultRuntime);
+    const spaceRuntime = mapScaffoldRuntimeFromProto(proto.spaceRuntime);
+    return {
+      spaceId: proto.spaceId || '',
+      thinkState: proto.thinkState || '',
+      ...(defaultRuntime ? { defaultRuntime } : {}),
+      ...(spaceRuntime ? { spaceRuntime } : {}),
+      localSafeMode: Boolean(proto.localSafeMode),
+      ...(proto.image ? { image: proto.image } : {}),
+      scaffoldDirectories: proto.scaffoldDirectories ? [...proto.scaffoldDirectories] : [],
+      configTargetPath: proto.configTargetPath || '',
+      configExistsOnDisk: Boolean(proto.configExistsOnDisk),
+      configYaml: proto.configYaml || '',
+      defaultConfigYaml: proto.defaultConfigYaml || '',
+      verifyCommands: proto.verifyCommands ? [...proto.verifyCommands] : [],
+      localSafeVerifyCommands: proto.localSafeVerifyCommands
+        ? [...proto.localSafeVerifyCommands]
+        : [],
+      skippedInLocalSafeCommands: proto.skippedInLocalSafeCommands
+        ? [...proto.skippedInLocalSafeCommands]
+        : [],
+      dockerAvailable: Boolean(proto.dockerAvailable),
+    };
+  }
+
+  static buildSaveThinkStateConfigBody(req: SaveThinkStateConfigRequest): JsonValue {
+    const msg = create(SaveThinkStateConfigRequestSchema, {
+      configYaml: req.configYaml ?? '',
+      selectedRuntime: mapScaffoldRuntimeToProto(req.selectedRuntime),
+      ...(req.localSafeMode !== undefined ? { localSafeMode: req.localSafeMode } : {}),
+    });
+    return toJson(SaveThinkStateConfigRequestSchema, msg);
+  }
+
+  static parseContainerReadiness(raw: unknown): ContainerReadinessStatus {
+    const proto = decodeProto(ContainerReadinessResponseSchema, raw);
+    return {
+      spaceId: proto.spaceId || '',
+      thinkState: proto.thinkState || '',
+      ready: Boolean(proto.ready),
+      ...(proto.endpoint ? { endpoint: proto.endpoint } : {}),
+      ...(proto.image ? { image: proto.image } : {}),
+      message: proto.message || '',
     };
   }
 }

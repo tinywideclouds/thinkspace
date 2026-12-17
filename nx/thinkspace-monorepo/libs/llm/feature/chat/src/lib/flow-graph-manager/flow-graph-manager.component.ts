@@ -22,6 +22,7 @@ import {
   FlowStagePlanConfig,
   PlannedFlowStageNode,
   PreviewContext,
+  ScaffoldDecisionInput,
   extractNodeFileChanges,
 } from '@org/llm-domain-chat';
 import {
@@ -892,8 +893,8 @@ export class FlowGraphManagerComponent {
     this.connection.submitReview(decision);
   }
 
-  public onScaffoldDecided(approved: boolean): void {
-    this.connection.submitScaffoldDecision(approved);
+  public onScaffoldDecided(decision: ScaffoldDecisionInput): void {
+    this.connection.submitScaffoldDecision(decision);
   }
 
   public closeInspector(): void {

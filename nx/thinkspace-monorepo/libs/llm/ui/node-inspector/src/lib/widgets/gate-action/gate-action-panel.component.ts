@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { CandidateReviewRequest } from '@org/llm-domain-chat';
+import { CandidateReviewRequest, ScaffoldDecisionPayload } from '@org/llm-domain-chat';
 import {
   ChatReviewPromptComponent,
   ChatScaffoldPromptComponent,
@@ -35,7 +35,8 @@ export class GateActionPanelComponent implements FileInspectablePanel {
 
   public readonly strategySelected = output<StrategySelectionEvent>();
   public readonly reviewDecided = output<ReviewDecisionEvent>();
-  public readonly scaffoldDecided = output<boolean>();
+  public readonly scaffoldDecided = output<ScaffoldDecisionPayload>();
+  public readonly scaffoldConfigureRequested = output<ScaffoldRequestView>();
   public readonly requestFileInspect = output<NodeInspectorFileRequest>();
 
   public hasActiveGate = computed<boolean>(

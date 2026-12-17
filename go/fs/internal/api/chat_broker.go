@@ -16,6 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type activePhaseLease struct {
@@ -27,8 +28,9 @@ type activePhaseLease struct {
 	expiredCh chan struct{}
 }
 
-// ChatBroker implements gate.EventSink, gate.Gatekeeper, gate.StrategyCapabilitiesGatekeeper,
-// gate.ModelFallbackGatekeeper, gate.PhaseGatekeeper, and gate.PlanReviewGatekeeper for a chat session.
+// ChatBroker implements gate.EventSink, gate.Gatekeeper, tools.DetailedProvisioningGate,
+// gate.StrategyCapabilitiesGatekeeper, gate.ModelFallbackGatekeeper, gate.PhaseGatekeeper,
+// gate.NodeRecoveryGatekeeper, and gate.PlanReviewGatekeeper for a chat session.
 type ChatBroker struct {
 	ctx               context.Context
 	logger            *slog.Logger
@@ -46,7 +48,7 @@ type ChatBroker struct {
 	strategyChan      chan strategySelection
 	reviewChan        chan gate.CandidateReviewSelection
 	approveChan       chan gate.ContextApprovalDecision
-	scaffoldChan      chan bool
+	scaffoldChan      chan tools.ScaffoldApprovalDecision
 	phaseGateChan     chan flows.PhaseGateDecision
 	planReviewChan    chan facade.PlanReviewDecision
 	modelFallbackChan chan gate.ModelFallbackDecision
@@ -67,7 +69,7 @@ func NewChatBroker(ctx context.Context, logger *slog.Logger) *ChatBroker {
 		strategyChan:      make(chan strategySelection, 1),
 		reviewChan:        make(chan gate.CandidateReviewSelection, 1),
 		approveChan:       make(chan gate.ContextApprovalDecision, 1),
-		scaffoldChan:      make(chan bool, 1),
+		scaffoldChan:      make(chan tools.ScaffoldApprovalDecision, 1),
 		phaseGateChan:     make(chan flows.PhaseGateDecision, 1),
 		planReviewChan:    make(chan facade.PlanReviewDecision, 1),
 		modelFallbackChan: make(chan gate.ModelFallbackDecision, 1),
@@ -310,8 +312,6 @@ func (b *ChatBroker) CancelActiveTurn() bool {
 	return wasActive
 }
 
-// CancelPendingGateAndWait cancels an active turn ONLY when it is currently parked at a human gate
-// (e.g. an orphaned candidate review or abandoned strategy prompt) and waits up to timeout for cleanup.
 func (b *ChatBroker) CancelPendingGateAndWait(timeout time.Duration) bool {
 	if b == nil {
 		return false
@@ -551,11 +551,15 @@ func (b *ChatBroker) ConfirmTransition(targetThinkState string, reasoning string
 }
 
 func (b *ChatBroker) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	return b.ConfirmScaffoldWithDecision(req).Approved
+}
+
+func (b *ChatBroker) ConfirmScaffoldWithDecision(req tools.ScaffoldApprovalRequest) tools.ScaffoldApprovalDecision {
 	gateCtx := b.activeGateContext()
 	data, err := facade.MarshalRequestScaffold(req)
 	if err != nil {
 		b.logger.ErrorContext(b.ctx, "failed marshaling request scaffold", "error", err)
-		return false
+		return tools.ScaffoldApprovalDecision{Approved: false}
 	}
 	select {
 	case <-b.scaffoldChan:
@@ -565,10 +569,13 @@ func (b *ChatBroker) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
 	defer b.clearPending()
 
 	select {
-	case approved := <-b.scaffoldChan:
-		return approved
+	case decision := <-b.scaffoldChan:
+		if decision.Approved && decision.SelectedRuntime == thinkstate.RuntimeUnspecified {
+			decision.SelectedRuntime = thinkstate.NormalizeRuntime(thinkstate.Runtime(req.Runtime))
+		}
+		return decision
 	case <-gateCtx.Done():
-		return false
+		return tools.ScaffoldApprovalDecision{Approved: false}
 	}
 }
 
@@ -965,8 +972,15 @@ func (b *ChatBroker) PushContextApproval(decision gate.ContextApprovalDecision) 
 }
 
 func (b *ChatBroker) PushScaffoldDecision(approved bool) {
+	b.PushScaffoldDecisionResult(tools.ScaffoldApprovalDecision{Approved: approved})
+}
+
+func (b *ChatBroker) PushScaffoldDecisionResult(decision tools.ScaffoldApprovalDecision) {
+	if b == nil {
+		return
+	}
 	select {
-	case b.scaffoldChan <- approved:
+	case b.scaffoldChan <- decision:
 	case <-b.ctx.Done():
 	default:
 		b.logger.WarnContext(b.ctx, "dropped unsolicited scaffold decision")

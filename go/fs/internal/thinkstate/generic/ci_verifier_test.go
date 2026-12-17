@@ -17,8 +17,8 @@ func TestCIVerifier_PreVerifyNonStrictStrictVerifyAndContextCancellation(t *test
 	ctx := context.Background()
 
 	verifier := generic.NewCIVerifier(thinkstate.ToolchainConfig{
-		PreVerify: []string{"fmt-tool"},
-		Verify:    []string{"check-tool"},
+		PreVerify: []thinkstate.VerifyCommand{{Cmd: "fmt-tool"}},
+		Verify:    []thinkstate.VerifyCommand{{Cmd: "check-tool"}},
 	}, 0)
 
 	if err := verifier.Verify(ctx, nil); err == nil {
@@ -52,11 +52,12 @@ func TestCIVerifier_SafeLocalSkipsUnsafeLocalOperationsAndContinuesWhenZeroRemai
 	ws.failCmds["npx vitest run"] = errors.New("should never execute in safe local mode")
 
 	ver := generic.NewCIVerifier(thinkstate.ToolchainConfig{
-		PreVerify: []string{"npm ci"},
-		Verify:    []string{"npx tsc --noEmit", "npx vitest run"},
-		UnsafeLocalCommands: map[string]bool{
-			"npm ci":         true,
-			"npx vitest run": true,
+		PreVerify: []thinkstate.VerifyCommand{
+			{Cmd: "npm ci", UnsafeLocal: true},
+		},
+		Verify: []thinkstate.VerifyCommand{
+			{Cmd: "npx tsc --noEmit"},
+			{Cmd: "npx vitest run", UnsafeLocal: true},
 		},
 	}, 5*time.Second)
 
@@ -68,11 +69,11 @@ func TestCIVerifier_SafeLocalSkipsUnsafeLocalOperationsAndContinuesWhenZeroRemai
 		t.Fatalf("expected only ['npx tsc --noEmit'] to execute in safe local mode, got %v", ws.executedCmds)
 	}
 
-	// Zero runnable operations remaining -> continues cleanly with 0 executions
 	wsAllUnsafe := newGenericMockWorkspace()
 	verAllUnsafe := generic.NewCIVerifier(thinkstate.ToolchainConfig{
-		Verify:              []string{"npx vitest run"},
-		UnsafeLocalCommands: map[string]bool{"npx vitest run": true},
+		Verify: []thinkstate.VerifyCommand{
+			{Cmd: "npx vitest run", UnsafeLocal: true},
+		},
 	}, 5*time.Second)
 	if err := verAllUnsafe.Verify(safeCtx, wsAllUnsafe); err != nil {
 		t.Fatalf("expected zero runnable operations in safe local mode to continue cleanly, got: %v", err)
@@ -85,7 +86,7 @@ func TestCIVerifier_SafeLocalSkipsUnsafeLocalOperationsAndContinuesWhenZeroRemai
 func TestCIVerifier_PreservesQuotedCommandArguments(t *testing.T) {
 	ws := newGenericMockWorkspace()
 	ver := generic.NewCIVerifier(thinkstate.ToolchainConfig{
-		Verify: []string{`go test -ldflags "-X main.env=ci" -run 'TestAlpha|TestBeta' ./...`},
+		Verify: []thinkstate.VerifyCommand{{Cmd: `go test -ldflags "-X main.env=ci" -run 'TestAlpha|TestBeta' ./...`}},
 	}, 5*time.Second)
 
 	if err := ver.Verify(context.Background(), ws); err != nil {
@@ -119,7 +120,7 @@ func TestCIVerifier_MarkerFilesScopedExecution(t *testing.T) {
 
 	verifier := generic.NewCIVerifier(thinkstate.ToolchainConfig{
 		MarkerFiles: []string{"go.mod"},
-		Verify:      []string{"go version"},
+		Verify:      []thinkstate.VerifyCommand{{Cmd: "go version"}},
 	}, 5*time.Second)
 
 	if err := verifier.Verify(ctx, ws); err != nil {

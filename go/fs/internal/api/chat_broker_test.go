@@ -21,6 +21,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type wsHarness struct {
@@ -378,6 +379,31 @@ func TestChatBroker_GatekeeperMethodsModelFallbackFlowRecoveryAndContextCancelUn
 	broker.PushScaffoldDecision(true)
 	if !<-scaffDone {
 		t.Errorf("expected ConfirmScaffold to return true")
+	}
+
+	richScaffDone := make(chan tools.ScaffoldApprovalDecision, 1)
+	go func() {
+		richScaffDone <- broker.ConfirmScaffoldWithDecision(tools.ScaffoldApprovalRequest{
+			TargetThinkState:       "typescript",
+			Reasoning:              "TypeScript safe local setup",
+			Runtime:                "container",
+			SupportsLocalSafeMode:  true,
+			DefaultLocalSafeMode:   true,
+			SkippedInLocalSafeCmds: []string{"npx vitest run"},
+		})
+	}()
+	if _, msg, readErr := conn.Read(ctx); readErr != nil || !strings.Contains(string(msg), "skippedInLocalSafeCommands") {
+		t.Fatalf("expected enriched requestScaffold frame, got %q (err=%v)", string(msg), readErr)
+	}
+	broker.PushScaffoldDecisionResult(tools.ScaffoldApprovalDecision{
+		Approved:         true,
+		SelectedRuntime:  thinkstate.RuntimeLocal,
+		LocalSafeMode:    true,
+		CustomConfigYAML: "typescript:\n  version: 2\n",
+	})
+	gotRichScaff := <-richScaffDone
+	if !gotRichScaff.Approved || gotRichScaff.SelectedRuntime != thinkstate.RuntimeLocal || !gotRichScaff.LocalSafeMode || !strings.Contains(gotRichScaff.CustomConfigYAML, "version: 2") {
+		t.Errorf("unexpected ConfirmScaffoldWithDecision result: %+v", gotRichScaff)
 	}
 
 	ctxDone := make(chan gate.ContextApprovalDecision, 1)

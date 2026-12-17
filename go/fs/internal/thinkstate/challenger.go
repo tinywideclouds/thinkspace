@@ -2,12 +2,11 @@ package thinkstate
 
 import (
 	"context"
-	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
-	"gopkg.in/yaml.v3"
 )
 
 // ChallengeTrigger controls when adversarial black-box testing runs for a ThinkState.
@@ -56,70 +55,24 @@ func NormalizeChallengeRetention(raw ChallengeRetention) ChallengeRetention {
 
 // ChallengeConfig configures domain-specific adversarial black-box testing in a ThinkState YAML.
 type ChallengeConfig struct {
-	Enabled           bool               `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	DefaultTrigger    ChallengeTrigger   `yaml:"default_trigger,omitempty" json:"default_trigger,omitempty"`
-	DefaultRetention  ChallengeRetention `yaml:"default_retention,omitempty" json:"default_retention,omitempty"`
-	Verify            []string           `yaml:"verify,omitempty" json:"verify,omitempty"`
-	UnsafeLocalVerify map[string]bool    `yaml:"-" json:"-"`
-	TimeoutSeconds    int                `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
-}
-
-func (c *ChallengeConfig) UnmarshalYAML(value *yaml.Node) error {
-	var raw struct {
-		Enabled          bool               `yaml:"enabled"`
-		DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger"`
-		DefaultRetention ChallengeRetention `yaml:"default_retention"`
-		Verify           yaml.Node          `yaml:"verify"`
-		TimeoutSeconds   int                `yaml:"timeout_seconds"`
-	}
-	if err := value.Decode(&raw); err != nil {
-		return err
-	}
-	cmds, unsafeSet, err := decodeVerifyCommandListNode(&raw.Verify)
-	if err != nil {
-		return err
-	}
-	c.Enabled = raw.Enabled
-	c.DefaultTrigger = raw.DefaultTrigger
-	c.DefaultRetention = raw.DefaultRetention
-	c.Verify = cmds
-	c.UnsafeLocalVerify = unsafeSet
-	c.TimeoutSeconds = raw.TimeoutSeconds
-	return nil
-}
-
-func (c ChallengeConfig) MarshalYAML() (any, error) {
-	return struct {
-		Enabled          bool               `yaml:"enabled,omitempty"`
-		DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger,omitempty"`
-		DefaultRetention ChallengeRetention `yaml:"default_retention,omitempty"`
-		Verify           []any              `yaml:"verify,omitempty"`
-		TimeoutSeconds   int                `yaml:"timeout_seconds,omitempty"`
-	}{
-		Enabled:          c.Enabled,
-		DefaultTrigger:   c.DefaultTrigger,
-		DefaultRetention: c.DefaultRetention,
-		Verify:           encodeVerifyCommandList(c.Verify, c.UnsafeLocalVerify),
-		TimeoutSeconds:   c.TimeoutSeconds,
-	}, nil
+	Enabled          bool               `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	DefaultTrigger   ChallengeTrigger   `yaml:"default_trigger,omitempty" json:"default_trigger,omitempty"`
+	DefaultRetention ChallengeRetention `yaml:"default_retention,omitempty" json:"default_retention,omitempty"`
+	Verify           []VerifyCommand    `yaml:"verify,omitempty" json:"verify,omitempty"`
+	TimeoutSeconds   int                `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 }
 
 func (c ChallengeConfig) Clone() ChallengeConfig {
 	out := c
-	if c.Verify != nil {
-		out.Verify = append([]string(nil), c.Verify...)
-	}
-	if c.UnsafeLocalVerify != nil {
-		out.UnsafeLocalVerify = maps.Clone(c.UnsafeLocalVerify)
-	}
+	out.Verify = slices.Clone(c.Verify)
 	return out
 }
 
 // CanRunInSafeLocal peeks at ChallengeConfig to determine whether the full adversarial
 // challenge verification suite is permitted to execute under the current safeLocal posture.
-// If any configured challenge.verify command is marked unsafe_local: true while safeLocal is active,
-// CanRunInSafeLocal returns false so ThinkSpace disables/skips challenge rather than burning tokens
-// or claiming an unexecuted adversarial suite "passed".
+// If any configured challenge.verify command is marked unsafe_local: true (or no runnable commands exist)
+// while safeLocal is active, CanRunInSafeLocal returns false so ThinkSpace disables/skips challenge
+// rather than burning tokens or claiming an unexecuted adversarial suite "passed".
 func (c ChallengeConfig) CanRunInSafeLocal(safeLocal bool) bool {
 	if !c.Enabled {
 		return false
@@ -128,16 +81,10 @@ func (c ChallengeConfig) CanRunInSafeLocal(safeLocal bool) bool {
 		return true
 	}
 	if len(c.Verify) == 0 {
-		// Built-in Go challenger synthesizes `go test -race` when Verify is omitted, which runs code;
-		// only allow when commands are explicitly declared without unsafe_local.
-		return len(c.UnsafeLocalVerify) == 0
+		return false
 	}
-	for _, cmd := range c.Verify {
-		if c.UnsafeLocalVerify[cmd] {
-			return false
-		}
-	}
-	return true
+	runnable, skipped := FilterVerifyCommands(c.Verify, true)
+	return len(runnable) > 0 && len(skipped) == 0
 }
 
 func (c *ChallengeConfig) ApplyDefaults() {

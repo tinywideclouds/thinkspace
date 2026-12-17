@@ -101,7 +101,10 @@ func setupGoThinkState(t *testing.T, verifyTimeout int) *golang.ThinkState {
 			"format_imports": true,
 		},
 		Toolchain: thinkstate.ToolchainConfig{
-			Verify: []string{"go build -C src ./...", "go test -C src ./..."},
+			Verify: []thinkstate.VerifyCommand{
+				{Cmd: "go build -C src ./..."},
+				{Cmd: "go test -C src ./..."},
+			},
 		},
 		Timeouts: thinkstate.TimeoutsConfig{
 			VerifySeconds: verifyTimeout,
@@ -437,7 +440,6 @@ func TestGoThinkState_EnrichBundle(t *testing.T) {
 	wsFS := workbench.New(workspaceRoot)
 	space := setupGoThinkState(t, 15)
 
-	// Nil bundle safety check
 	if err := space.EnrichBundle(ctx, nil, thinkgraph.AttentionFocus{PrimaryFocus: []string{"dependencies"}}, wsFS); err != nil {
 		t.Fatalf("expected nil bundle to be ignored safely, got: %v", err)
 	}

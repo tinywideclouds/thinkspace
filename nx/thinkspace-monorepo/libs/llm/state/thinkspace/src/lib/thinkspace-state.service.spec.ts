@@ -15,6 +15,9 @@ describe('ThinkspaceStateService', () => {
     getSpaceSettings: ReturnType<typeof vi.fn>;
     updateSpaceSettings: ReturnType<typeof vi.fn>;
     getShortcuts: ReturnType<typeof vi.fn>;
+    getScaffoldPreview: ReturnType<typeof vi.fn>;
+    saveScaffoldConfig: ReturnType<typeof vi.fn>;
+    checkContainerReadiness: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -33,6 +36,7 @@ describe('ThinkspaceStateService', () => {
       getShortcuts: vi.fn().mockResolvedValue({
         thinkState: 'golang',
         hasChatRole: true,
+        supportsChallenge: true,
         shortcuts: [
           {
             id: 'review_tests',
@@ -42,6 +46,44 @@ describe('ThinkspaceStateService', () => {
             prompt: 'Audit and expand unit tests.',
           },
         ],
+      }),
+      getScaffoldPreview: vi.fn().mockResolvedValue({
+        spaceId: 'golang',
+        thinkState: 'typescript',
+        defaultRuntime: 'container',
+        localSafeMode: true,
+        scaffoldDirectories: ['src', 'docs'],
+        configTargetPath: '/root/golang/chats/configs/typescript.yaml',
+        configExistsOnDisk: false,
+        configYaml: 'typescript:\n  version: 2\n',
+        defaultConfigYaml: 'typescript:\n  version: 2\n',
+        verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        localSafeVerifyCommands: ['npx tsc --noEmit'],
+        skippedInLocalSafeCommands: ['npx vitest run'],
+        dockerAvailable: true,
+      }),
+      saveScaffoldConfig: vi.fn().mockImplementation(async (spaceId, thinkState, req) => ({
+        spaceId,
+        thinkState,
+        defaultRuntime: 'container',
+        spaceRuntime: req.selectedRuntime ?? 'container',
+        localSafeMode: Boolean(req.localSafeMode),
+        scaffoldDirectories: ['src', 'docs'],
+        configTargetPath: `/root/${spaceId}/chats/configs/${thinkState}.yaml`,
+        configExistsOnDisk: true,
+        configYaml: req.configYaml || 'typescript:\n  version: 2\n',
+        defaultConfigYaml: 'typescript:\n  version: 2\n',
+        verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        localSafeVerifyCommands: ['npx tsc --noEmit'],
+        skippedInLocalSafeCommands: ['npx vitest run'],
+        dockerAvailable: true,
+      })),
+      checkContainerReadiness: vi.fn().mockResolvedValue({
+        spaceId: 'golang',
+        thinkState: 'typescript',
+        ready: true,
+        endpoint: '127.0.0.1:50051',
+        message: 'Workbench container is ready.',
       }),
     };
 
@@ -93,7 +135,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.chats().map((c) => c.id)).toEqual(['fast-chat']);
   });
 
-  it('updates SpaceSettings and builds fallback slash commands from shortcuts', async () => {
+  it('updates SpaceSettings, builds fallback slash commands, and prepares + activates a background container', async () => {
     await flushAsync();
 
     await service.updateSpaceSettings({
@@ -111,5 +153,18 @@ describe('ThinkspaceStateService', () => {
       '/chat',
       '/review-tests',
     ]);
+
+    const readiness = await service.prepareContainerInBackground('typescript');
+    expect(readiness?.ready).toBe(true);
+    expect(service.containerReadiness()?.endpoint).toBe('127.0.0.1:50051');
+    expect(service.isPreparingContainer()).toBe(false);
+
+    const switched = await service.activatePreparedContainer();
+    expect(apiMock.saveScaffoldConfig).toHaveBeenCalledWith('golang', 'typescript', {
+      selectedRuntime: 'container',
+      localSafeMode: false,
+    });
+    expect(switched?.spaceRuntime).toBe('container');
+    expect(service.containerReadiness()).toBeNull();
   });
 });

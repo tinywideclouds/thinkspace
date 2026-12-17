@@ -179,6 +179,54 @@
       }
     }
 
+    @if (isPreparingContainer()) {
+      <div
+        role="status"
+        aria-live="polite"
+        class="my-2 px-3.5 py-2 rounded-xl bg-indigo-50/90 border border-indigo-200 flex items-center justify-between gap-2 text-xs text-indigo-900">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse shrink-0"></span>
+          <span class="truncate">
+            🐳 Preparing containerized workbench in the background while continuing in Safe Local mode...
+          </span>
+        </div>
+      </div>
+    } @else if (containerReadiness(); as readiness) {
+      <div
+        role="status"
+        aria-live="polite"
+        [class]="readiness.ready
+          ? 'my-2 px-3.5 py-2.5 rounded-xl bg-emerald-50/95 border border-emerald-300 flex items-center justify-between gap-2.5 flex-wrap text-xs text-emerald-950'
+          : 'my-2 px-3.5 py-2.5 rounded-xl bg-amber-50/95 border border-amber-300 flex items-center justify-between gap-2.5 flex-wrap text-xs text-amber-950'">
+        <div class="flex items-center gap-2 min-w-0">
+          <span>{{ readiness.ready ? '🐳' : '⚠️' }}</span>
+          <span class="font-medium">
+            @if (readiness.ready) {
+              Containerized <strong>{{ readiness.thinkState }}</strong> workbench is ready ({{ readiness.endpoint || 'connected' }}). Switch from Safe Local to unlock full test &amp; adversarial suites?
+            } @else {
+              Containerized <strong>{{ readiness.thinkState }}</strong> workbench unavailable ({{ readiness.message }}). Continuing in Safe Local mode.
+            }
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          @if (readiness.ready) {
+            <button
+              type="button"
+              (click)="onActivatePreparedContainer()"
+              class="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer transition-colors">
+              Switch to Container
+            </button>
+          }
+          <button
+            type="button"
+            (click)="onDismissContainerReadiness()"
+            class="px-2 py-1 rounded-md text-[11px] font-semibold bg-white hover:bg-gray-100 text-gray-600 border border-gray-300 cursor-pointer transition-colors">
+            Dismiss
+          </button>
+        </div>
+      </div>
+    }
+
     @if (activeTurnStatus(); as statusText) {
       <div
         role="status"
@@ -215,7 +263,9 @@
     @if (facade.pendingScaffold(); as scaffoldReq) {
       <llm-chat-scaffold-prompt
         [request]="scaffoldReq"
-        (scaffoldDecided)="connection.submitScaffoldDecision($event)">
+        [containerReady]="isContainerReadyForPendingScaffold()"
+        (scaffoldDecided)="connection.submitScaffoldDecision($event)"
+        (configureRequested)="onScaffoldConfigureRequested($event)">
       </llm-chat-scaffold-prompt>
     }
 

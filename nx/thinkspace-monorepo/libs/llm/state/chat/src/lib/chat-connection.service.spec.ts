@@ -21,6 +21,7 @@ import {
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
+  ScaffoldDecisionInput,
 } from '@org/llm-domain-chat';
 import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
 import { ChatSocketService } from '@org/llm-data-access-chat';
@@ -53,7 +54,7 @@ interface MockChatSocketService {
   approveContext: Mock;
   selectStrategy: Mock;
   submitReviewDecision: Mock;
-  submitScaffoldDecision: Mock;
+  submitScaffoldDecision: Mock<(decision: ScaffoldDecisionInput) => void>;
   submitPhaseGateDecision: Mock;
   pausePhaseGate: Mock;
   submitPlanReviewDecision: Mock;
@@ -92,6 +93,7 @@ interface MockThinkspaceStateService {
   spaceSettings: WritableSignal<typeof DEFAULT_SPACE_SETTINGS>;
   loadShortcuts: Mock<(options?: unknown) => Promise<unknown>>;
   loadSpaceSettings: Mock<() => Promise<unknown>>;
+  prepareContainerInBackground: Mock<(thinkState: string) => Promise<unknown>>;
 }
 
 interface MockFlowStore {
@@ -200,6 +202,7 @@ describe('ChatConnectionService', () => {
       spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
       loadShortcuts: vi.fn().mockResolvedValue([]),
       loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
+      prepareContainerInBackground: vi.fn().mockResolvedValue({ ready: true }),
     };
 
     flowMock = {
@@ -780,6 +783,51 @@ describe('ChatConnectionService', () => {
       'ephemeral'
     );
     expect(cognitiveMock.activeFlowStagePlan()).toBeNull();
+  });
+
+  it('stores enriched request_scaffold metadata and launches background container preparation when prepareContainerInBackground is requested', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    wsSubject.next({
+      type: 'request_scaffold',
+      targetThinkState: 'typescript',
+      reasoning: 'TypeScript AST & test setup',
+      runtime: 'container',
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/space/chats/configs/typescript.yaml',
+      supportsLocalSafeMode: true,
+      defaultLocalSafeMode: true,
+      skippedInLocalSafeCommands: ['npx vitest run'],
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.pendingScaffold()).toEqual({
+      targetThinkState: 'typescript',
+      reasoning: 'TypeScript AST & test setup',
+      runtime: 'container',
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/space/chats/configs/typescript.yaml',
+      supportsLocalSafeMode: true,
+      defaultLocalSafeMode: true,
+      skippedInLocalSafeCommands: ['npx vitest run'],
+    });
+
+    service.submitScaffoldDecision({
+      approved: true,
+      selectedRuntime: 'local',
+      localSafeMode: true,
+      prepareContainerInBackground: true,
+    });
+
+    expect(cognitiveMock.pendingScaffold()).toBeNull();
+    expect(service.isTurnRunning()).toBe(true);
+    expect(socketMock.submitScaffoldDecision).toHaveBeenCalledWith({
+      approved: true,
+      selectedRuntime: 'local',
+      localSafeMode: true,
+      prepareContainerInBackground: true,
+    });
+    expect(workspaceMock.prepareContainerInBackground).toHaveBeenCalledWith('typescript');
   });
 
   it('pauses at request_flow_recovery gate and resumes or cancels via submitFlowRecoveryDecision', () => {

@@ -10,16 +10,18 @@ import {
   EpicGraphPlan,
   EscalationFlow,
   FlowExecutionChatItem,
+  FlowRecoveryDecision,
   FlowStagePlanConfig,
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
   PreviewContext,
   ProjectionCoordinate,
+  ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
-  FlowRecoveryDecision,
+  normalizeScaffoldDecision,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import { ChatSocketService } from '@org/llm-data-access-chat';
@@ -628,20 +630,48 @@ export class ChatConnectionService {
     }
   }
 
-  public submitScaffoldDecision(approved: boolean): void {
+  public submitScaffoldDecision(input: ScaffoldDecisionInput): void {
+    const normalized = normalizeScaffoldDecision(input);
+    const pendingReq = this.cognitive.pendingScaffold();
+    const targetThinkState = pendingReq?.targetThinkState || '';
+
     this.flow.resetTurn();
     this.cognitive.pendingScaffold.set(null);
-    if (!approved) {
+
+    if (!normalized.approved) {
       this.markTurnIdle();
     } else {
-      this.markMainExecuting('Provisioning environment...');
+      this.markMainExecuting(
+        normalized.localSafeMode
+          ? 'Provisioning environment (Safe Local)...'
+          : 'Provisioning environment...'
+      );
       this.isDeepTurnEscalated.set(true);
     }
+
     this.flow.appendSystemLog(
       'INFO',
-      approved ? 'Environment scaffolding approved.' : 'Environment scaffolding denied.'
+      normalized.approved
+        ? normalized.localSafeMode
+          ? 'Environment scaffolding approved in Safe Local mode.'
+          : 'Environment scaffolding approved.'
+        : 'Environment scaffolding denied.'
     );
-    this.socket.submitScaffoldDecision(approved);
+
+    this.socket.submitScaffoldDecision(input);
+
+    if (
+      normalized.approved &&
+      normalized.prepareContainerInBackground &&
+      targetThinkState &&
+      typeof this.workspace.prepareContainerInBackground === 'function'
+    ) {
+      this.flow.appendSystemLog(
+        'INFO',
+        `Preparing containerized ${targetThinkState} workbench in the background...`
+      );
+      void this.workspace.prepareContainerInBackground(targetThinkState);
+    }
   }
 
   public submitPhaseGateDecision(decision: {
@@ -1394,16 +1424,12 @@ export class ChatConnectionService {
         });
         break;
 
-      case 'request_scaffold':
+      case 'request_scaffold': {
         this.pauseTurnAtHumanGate();
-        this.cognitive.pendingScaffold.set({
-          targetThinkState: event.targetThinkState,
-          reasoning: event.reasoning,
-          runtime: event.runtime,
-          image: event.image,
-          scaffoldDirectories: event.scaffoldDirectories,
-        });
+        const { type: _ignoredType, ...scaffoldRequest } = event;
+        this.cognitive.pendingScaffold.set(scaffoldRequest);
         break;
+      }
 
       case 'request_phase_gate':
         this.pauseTurnAtHumanGate();
@@ -1419,7 +1445,7 @@ export class ChatConnectionService {
         this.pauseTurnAtHumanGate();
         this.cognitive.pendingModelFallback.set(event.request);
         break;
-        
+
       case 'request_flow_recovery':
         this.pauseTurnAtHumanGate();
         this.cognitive.pendingFlowRecovery?.set(event.request);

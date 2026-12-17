@@ -35,6 +35,7 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
@@ -258,16 +259,23 @@ export class ChatWsFacade {
           type: 'request_scaffold',
           targetThinkState: val.targetThinkState,
           reasoning: val.reasoning,
+          ...(runtime ? { runtime } : {}),
+          ...(val.image ? { image: val.image } : {}),
+          ...(val.scaffoldDirectories && val.scaffoldDirectories.length > 0
+            ? { scaffoldDirectories: [...val.scaffoldDirectories] }
+            : {}),
+          ...(val.configTargetPath ? { configTargetPath: val.configTargetPath } : {}),
+          ...(val.configExistsOnDisk ? { configExistsOnDisk: true } : {}),
+          ...(val.supportsLocalSafeMode ? { supportsLocalSafeMode: true } : {}),
+          ...(val.defaultLocalSafeMode ? { defaultLocalSafeMode: true } : {}),
+          ...(val.verifyCommands && val.verifyCommands.length > 0
+            ? { verifyCommands: [...val.verifyCommands] }
+            : {}),
+          ...(val.skippedInLocalSafeCommands && val.skippedInLocalSafeCommands.length > 0
+            ? { skippedInLocalSafeCommands: [...val.skippedInLocalSafeCommands] }
+            : {}),
+          ...(val.defaultConfigYaml ? { defaultConfigYaml: val.defaultConfigYaml } : {}),
         };
-        if (runtime) {
-          event.runtime = runtime;
-        }
-        if (val.image) {
-          event.image = val.image;
-        }
-        if (val.scaffoldDirectories && val.scaffoldDirectories.length > 0) {
-          event.scaffoldDirectories = [...val.scaffoldDirectories];
-        }
         return event;
       }
 
@@ -445,8 +453,8 @@ export class ChatWsFacade {
     return buildLoadSubGraphEvent(spaceId, chatId, graphId);
   }
 
-  static createScaffoldDecision(approved: boolean): WSEvent {
-    return buildScaffoldDecisionEvent(approved);
+  static createScaffoldDecision(decision: ScaffoldDecisionInput): WSEvent {
+    return buildScaffoldDecisionEvent(decision);
   }
 
   static createPhaseGateDecision(action: PhaseGateAction, guidance = ''): WSEvent {

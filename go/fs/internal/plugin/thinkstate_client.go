@@ -123,8 +123,6 @@ func (p *ConnectionPool) Close() error {
 	return firstErr
 }
 
-// ProbeCapabilities dials a newly-registered plugin endpoint and fetches its advertised PluginCapabilities
-// (including its self-contained DefaultConfigYAML).
 func ProbeCapabilities(ctx context.Context, dialer Dialer, endpoint string, thinkStateHint string) (facade.PluginCapabilities, error) {
 	if dialer == nil {
 		return facade.PluginCapabilities{}, fmt.Errorf("plugin gRPC dialer is nil")
@@ -681,8 +679,6 @@ func (v *remoteVerifier) fallbackVerifier() thinkstate.Verifier {
 }
 
 func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
-	// If the plugin runs on the host (does not mount /workspace), skip the extra round-trip
-	// and execute toolchain.verify directly inside the containerized workbench via runner!
 	if !v.parent.pluginSharesVolume(ctx) {
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
@@ -700,13 +696,20 @@ func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRun
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
 
-	verifyCmds := v.parent.config.Toolchain.Verify
+	safeLocal := thinkstate.IsSafeLocal(ctx)
+	preCmds, _ := thinkstate.FilterVerifyCommands(v.parent.config.Toolchain.PreVerify, safeLocal)
+	verifySource := v.parent.config.Toolchain.Verify
 	timeoutSec := cTimeoutSeconds(int(v.parent.config.VerifyTimeout().Seconds()))
 	if v.challengeMode {
 		if len(v.parent.config.Challenge.Verify) > 0 {
-			verifyCmds = v.parent.config.Challenge.Verify
+			verifySource = v.parent.config.Challenge.Verify
 		}
 		timeoutSec = cTimeoutSeconds(int(v.parent.config.Challenge.Timeout().Seconds()))
+	}
+	verifyCmds, _ := thinkstate.FilterVerifyCommands(verifySource, safeLocal)
+
+	if len(preCmds) == 0 && len(verifyCmds) == 0 {
+		return nil
 	}
 
 	resp, rpcErr := cli.Verify(ctx, &pb.VerifyRequest{
@@ -714,7 +717,7 @@ func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRun
 		SandboxId:      sandboxID,
 		ThinkState:     v.parent.config.Name,
 		MarkerFiles:    v.parent.config.Toolchain.MarkerFiles,
-		PreVerify:      v.parent.config.Toolchain.PreVerify,
+		PreVerify:      preCmds,
 		Verify:         verifyCmds,
 		TimeoutSeconds: int32(timeoutSec),
 		ChallengeMode:  v.challengeMode,

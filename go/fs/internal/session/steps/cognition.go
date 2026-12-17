@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -23,9 +25,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// CognitionStep executes ActionRunLLM steps using bundle.BundleAssembler, gate.PolicyGatekeeper, and turn.TurnExecutor.
 type CognitionStep struct {
 	logger           *slog.Logger
 	session          SessionState
@@ -90,6 +92,64 @@ func extractGraphDataPointers(gd *thinkgraph.GraphData) (digestIDs []uuid.UUID, 
 
 func isParentConversationalRole(role string) bool {
 	return role == "manager" || role == "chat"
+}
+
+func (s *CognitionStep) buildProvisionSpec(
+	reg *config.Registry,
+	parentAddr *thinkgraph.ChatAddress,
+	stateName string,
+	cfg thinkstate.Config,
+) tools.ThinkStateProvisionSpec {
+	var allVerifyCmds []string
+	for _, cmd := range cfg.Toolchain.PreVerify {
+		if trimmed := strings.TrimSpace(cmd.Cmd); trimmed != "" && !slices.Contains(allVerifyCmds, trimmed) {
+			allVerifyCmds = append(allVerifyCmds, trimmed)
+		}
+	}
+	for _, cmd := range cfg.Toolchain.Verify {
+		if trimmed := strings.TrimSpace(cmd.Cmd); trimmed != "" && !slices.Contains(allVerifyCmds, trimmed) {
+			allVerifyCmds = append(allVerifyCmds, trimmed)
+		}
+	}
+	skippedUnsafe := cfg.AllUnsafeLocalCommands()
+
+	var targetPath string
+	var existsOnDisk bool
+	if s.workspaceService != nil && s.workspaceService.WorkspaceRoot() != "" && parentAddr != nil && strings.TrimSpace(parentAddr.ProjectID) != "" {
+		targetPath = filepath.ToSlash(filepath.Join(
+			s.workspaceService.WorkspaceRoot(),
+			strings.TrimSpace(parentAddr.ProjectID),
+			"chats",
+			thinkspace.ConfigsLocation,
+			stateName+".yaml",
+		))
+		if _, err := os.Stat(filepath.FromSlash(targetPath)); err == nil {
+			existsOnDisk = true
+		}
+	}
+
+	var defaultYAML string
+	if reg != nil {
+		defaultYAML, _ = reg.DefaultThinkStateYAML(stateName)
+	}
+	if strings.TrimSpace(defaultYAML) == "" && reg != nil {
+		if prov, ok := reg.GetProvenance(stateName); ok {
+			defaultYAML = prov.RawYAML
+		}
+	}
+
+	return tools.ThinkStateProvisionSpec{
+		Runtime:                string(cfg.EffectiveRuntime()),
+		Image:                  cfg.Plugin.Image,
+		ScaffoldDirectories:    slices.Clone(cfg.ScaffoldDirectories),
+		ConfigTargetPath:       targetPath,
+		ConfigExistsOnDisk:     existsOnDisk,
+		SupportsLocalSafeMode:  len(skippedUnsafe) > 0,
+		DefaultLocalSafeMode:   len(skippedUnsafe) > 0,
+		VerifyCommands:         allVerifyCmds,
+		SkippedInLocalSafeCmds: skippedUnsafe,
+		DefaultConfigYAML:      defaultYAML,
+	}
 }
 
 func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
@@ -384,8 +444,6 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	tsCfg := thinkState.Config()
 	toolRegistry := tools.NewRegistry()
 
-	// When bang-attached ContextSources (e.g. !w Wikipedia URLs) are present, omit custom
-	// FunctionDeclarations so Gemini's built-in URLContext grounding tool runs cleanly.
 	if spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
 		allConfigs := effectiveRegistry.GetAllThinkStates()
 		validStates := make([]string, 0, len(allConfigs))
@@ -398,11 +456,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 				continue
 			}
 			scaffoldStates = append(scaffoldStates, k)
-			provisionSpecs[k] = tools.ThinkStateProvisionSpec{
-				Runtime:             string(cfg.EffectiveRuntime()),
-				Image:               cfg.Plugin.Image,
-				ScaffoldDirectories: slices.Clone(cfg.ScaffoldDirectories),
-			}
+			provisionSpecs[k] = s.buildProvisionSpec(effectiveRegistry, execCtx.ParentAddress, k, cfg)
 		}
 		sort.Strings(validStates)
 		sort.Strings(scaffoldStates)
@@ -425,8 +479,6 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			toolRegistry.Register(tools.NewQueryLensTool(s.workspaceService))
 		}
 
-		// Aside conversation lanes are strictly read-only on the workspace and cannot mutate
-		// Digests, escalate to Architect, scaffold runtimes, or spawn candidate branches.
 		if !isAsideLane {
 			if tsCfg.EffectiveCreateDigestTools(role).Description != "" && s.digestCommitter != nil {
 				toolRegistry.Register(tools.NewCreateDigestTool(s.digestCommitter))

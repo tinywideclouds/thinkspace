@@ -3,9 +3,12 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
   ChatMeta,
+  ContainerReadinessStatus,
+  SaveThinkStateConfigRequest,
   SpaceInfo,
   SpaceSettings,
   SpaceShortcutsCatalog,
+  ThinkStateScaffoldPreview,
 } from '@org/llm-domain-thinkspace';
 import { SpaceRestFacade } from '@org/llm-facade-thinkspace';
 
@@ -72,5 +75,46 @@ export class ThinkspaceApiService {
       )
     );
     return SpaceRestFacade.parseSpaceShortcuts(raw);
+  }
+
+  public async getScaffoldPreview(
+    spaceId: string,
+    thinkState: string
+  ): Promise<ThinkStateScaffoldPreview> {
+    const raw = await firstValueFrom(
+      this.httpClient.get<unknown>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(thinkState)}`
+      )
+    );
+    return SpaceRestFacade.parseScaffoldPreview(raw);
+  }
+
+  public async saveScaffoldConfig(
+    spaceId: string,
+    thinkState: string,
+    req: SaveThinkStateConfigRequest
+  ): Promise<ThinkStateScaffoldPreview> {
+    const raw = await firstValueFrom(
+      this.httpClient.put<unknown>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(thinkState)}`,
+        SpaceRestFacade.buildSaveThinkStateConfigBody(req)
+      )
+    );
+    return SpaceRestFacade.parseScaffoldPreview(raw);
+  }
+
+  public async checkContainerReadiness(
+    spaceId: string,
+    thinkState: string
+  ): Promise<ContainerReadinessStatus> {
+    const raw = await firstValueFrom(
+      this.httpClient.post<unknown>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(
+          thinkState
+        )}/readiness`,
+        {}
+      )
+    );
+    return SpaceRestFacade.parseContainerReadiness(raw);
   }
 }

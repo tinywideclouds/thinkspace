@@ -12,9 +12,9 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// CIVerifier executes a YAML-defined list of commands inside the candidate workspace.
+// CIVerifier executes a YAML-defined list of VerifyCommands inside the candidate workspace.
 // When thinkstate.IsSafeLocal(ctx) is active, commands flagged with `unsafe_local: true`
-// in ToolchainConfig.UnsafeLocalCommands are skipped cleanly without failing verification.
+// are skipped cleanly without failing verification.
 type CIVerifier struct {
 	toolchain thinkstate.ToolchainConfig
 	timeout   time.Duration
@@ -145,10 +145,9 @@ func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner)
 	}
 
 	safeLocal := thinkstate.IsSafeLocal(ctx)
-	runnablePre, _ := thinkstate.FilterCommandsForSafeLocal(v.toolchain.PreVerify, v.toolchain.UnsafeLocalCommands, safeLocal)
-	runnableVer, _ := thinkstate.FilterCommandsForSafeLocal(v.toolchain.Verify, v.toolchain.UnsafeLocalCommands, safeLocal)
+	runnablePre, _ := thinkstate.FilterVerifyCommands(v.toolchain.PreVerify, safeLocal)
+	runnableVer, _ := thinkstate.FilterVerifyCommands(v.toolchain.Verify, safeLocal)
 
-	// If no runnable operations remain (e.g. all commands were marked unsafe_local in safe local mode), continue immediately.
 	if len(runnablePre) == 0 && len(runnableVer) == 0 {
 		return nil
 	}

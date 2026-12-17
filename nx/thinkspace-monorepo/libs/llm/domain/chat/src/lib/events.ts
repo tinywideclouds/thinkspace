@@ -7,11 +7,11 @@ import {
   FlowRecoveryRequest,
   GraphEvent,
   ModelFallbackRequest,
+  PendingScaffoldRequest,
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
   ProjectionCoordinate,
-  RuntimeKind,
   TelemetryEvent,
 } from './models';
 
@@ -65,14 +65,7 @@ export type AppEvent =
       prompt: string;
       candidates: CandidateReviewOption[];
     }
-  | {
-      type: 'request_scaffold';
-      targetThinkState: string;
-      reasoning: string;
-      runtime?: RuntimeKind;
-      image?: string;
-      scaffoldDirectories?: string[];
-    }
+  | ({ type: 'request_scaffold' } & PendingScaffoldRequest)
   | { type: 'request_phase_gate'; gate: PhaseGateState }
   | { type: 'request_plan_review'; review: PlanReviewRequest }
   | { type: 'request_model_fallback'; request: ModelFallbackRequest }

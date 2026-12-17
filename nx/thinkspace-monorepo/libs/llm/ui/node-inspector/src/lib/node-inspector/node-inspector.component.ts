@@ -18,6 +18,7 @@ import {
   MessageChatItem,
   PlannedFlowStageNode,
   PreviewContext,
+  ScaffoldDecisionPayload,
   extractNodeFileChanges,
 } from '@org/llm-domain-chat';
 import { CandidateDiffLookup } from '@org/llm-domain-workbench';
@@ -107,7 +108,8 @@ export class NodeInspectorComponent implements FileInspectablePanel {
   public readonly stagePlanConfigChange = output<FlowStagePlanConfig>();
   public readonly strategySelected = output<StrategySelectionEvent>();
   public readonly reviewDecided = output<ReviewDecisionEvent>();
-  public readonly scaffoldDecided = output<boolean>();
+  public readonly scaffoldDecided = output<ScaffoldDecisionPayload>();
+  public readonly scaffoldConfigureRequested = output<ScaffoldRequestView>();
 
   private readonly selectionKey = computed<string>(() => {
     const n = this.node();

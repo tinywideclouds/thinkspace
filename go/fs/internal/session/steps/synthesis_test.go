@@ -428,7 +428,7 @@ fanout:
 	tracker.RegisterCandidate(cand1)
 
 	spy := &spyGatekeeper{
-		reviewDecision: gate.ContextApprovalDecision{Approved: false}, // Must not block synthesis after user chose Refine!
+		reviewDecision: gate.ContextApprovalDecision{Approved: false},
 	}
 	sess := &stubSessionState{thinkState: "golang", branch: "main"}
 
@@ -550,7 +550,10 @@ func TestSynthesisStep_ZeroTokenAdoptFilesAcrossCandidatesOnGoGitEngine(t *testi
 		Name: "golang",
 		Toolchain: thinkstate.ToolchainConfig{
 			MarkerFiles: []string{"go.mod"},
-			Verify:      []string{"go build ./...", "go test ./..."},
+			Verify: []thinkstate.VerifyCommand{
+				{Cmd: "go build ./..."},
+				{Cmd: "go test ./..."},
+			},
 		},
 		Roles: thinkstate.RolesConfig{
 			Manager:   thinkstate.ManagerConfig{Family: "gemini", Model: "gemini-4-carbon", Thinking: "high"},

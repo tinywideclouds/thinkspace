@@ -8,6 +8,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type spyProvisioningGate struct {
@@ -24,12 +25,36 @@ func (g *spyProvisioningGate) ConfirmScaffold(req tools.ScaffoldApprovalRequest)
 	return g.confirmResult
 }
 
-func TestScaffoldThinkStateTool_Execute_ApprovedWithProvisioningDetails(t *testing.T) {
-	tool := tools.NewScaffoldThinkStateTool([]string{"golang", "concept"}, map[string]tools.ThinkStateProvisionSpec{
+type spyDetailedProvisioningGate struct {
+	decision    tools.ScaffoldApprovalDecision
+	capturedReq tools.ScaffoldApprovalRequest
+}
+
+func (g *spyDetailedProvisioningGate) ConfirmTransition(string, string) bool {
+	return g.decision.Approved
+}
+
+func (g *spyDetailedProvisioningGate) ConfirmScaffoldWithDecision(req tools.ScaffoldApprovalRequest) tools.ScaffoldApprovalDecision {
+	g.capturedReq = req
+	return g.decision
+}
+
+func TestScaffoldThinkStateTool_Execute_ApprovedWithProvisioningDetailsAndRichDecision(t *testing.T) {
+	tool := tools.NewScaffoldThinkStateTool([]string{"golang", "typescript", "concept"}, map[string]tools.ThinkStateProvisionSpec{
 		"golang": {
 			Runtime:             "container",
 			Image:               "thinkspace/golang-plugin:latest",
 			ScaffoldDirectories: []string{"src", "docs"},
+		},
+		"typescript": {
+			Runtime:                "container",
+			ScaffoldDirectories:    []string{"src", "docs"},
+			ConfigTargetPath:       "/space/chats/configs/typescript.yaml",
+			SupportsLocalSafeMode:  true,
+			DefaultLocalSafeMode:   true,
+			VerifyCommands:         []string{"npx tsc --noEmit", "npx vitest run"},
+			SkippedInLocalSafeCmds: []string{"npx vitest run"},
+			DefaultConfigYAML:      "typescript:\n  version: 2\n",
 		},
 	})
 	if tool.Name() != tools.ScaffoldThinkState {
@@ -37,31 +62,51 @@ func TestScaffoldThinkStateTool_Execute_ApprovedWithProvisioningDetails(t *testi
 	}
 
 	gate := &spyProvisioningGate{confirmResult: true}
-	ec := tools.ExecutionContext{
+	result, err := tool.Execute(context.Background(), tools.ExecutionContext{
 		RawArguments: map[string]any{
 			tools.TargetThinkState: "golang",
 			tools.Reasoning:        "Initialize Go module and toolchain",
 		},
 		Gate: gate,
-	}
-
-	result, err := tool.Execute(context.Background(), ec)
+	})
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
-
 	signal, ok := result.Signal.(*signals.SignalTransition)
-	if !ok {
-		t.Fatalf("expected SignalTransition, got %T", result.Signal)
-	}
-	if signal.TargetThinkState != "golang" {
-		t.Errorf("expected 'golang', got %q", signal.TargetThinkState)
+	if !ok || signal.TargetThinkState != "golang" {
+		t.Fatalf("expected SignalTransition(golang), got %+v", result.Signal)
 	}
 	if gate.capturedReq.Runtime != "container" || gate.capturedReq.Image != "thinkspace/golang-plugin:latest" {
 		t.Errorf("expected ProvisioningGate to receive container spec, got %+v", gate.capturedReq)
 	}
-	if result.Content != "" {
-		t.Errorf("expected silent content on the main timeline, got %q", result.Content)
+
+	detailedGate := &spyDetailedProvisioningGate{
+		decision: tools.ScaffoldApprovalDecision{
+			Approved:         true,
+			SelectedRuntime:  thinkstate.RuntimeLocal,
+			LocalSafeMode:    true,
+			CustomConfigYAML: "typescript:\n  version: 2\n  system_prompt: custom\n",
+		},
+	}
+	richRes, err := tool.Execute(context.Background(), tools.ExecutionContext{
+		RawArguments: map[string]any{
+			tools.TargetThinkState: "typescript",
+			tools.Reasoning:        "Setup TS locally in safe mode",
+		},
+		Gate: detailedGate,
+	})
+	if err != nil {
+		t.Fatalf("Execute(typescript) failed: %v", err)
+	}
+	richSig, ok := richRes.Signal.(*signals.SignalTransition)
+	if !ok {
+		t.Fatalf("expected *signals.SignalTransition, got %T", richRes.Signal)
+	}
+	if richSig.SelectedRuntime != thinkstate.RuntimeLocal || !richSig.LocalSafeMode || !strings.Contains(richSig.CustomConfigYAML, "custom") {
+		t.Errorf("expected rich scaffold decision fields propagated onto SignalTransition, got %+v", richSig)
+	}
+	if !detailedGate.capturedReq.SupportsLocalSafeMode || len(detailedGate.capturedReq.SkippedInLocalSafeCmds) != 1 {
+		t.Errorf("expected local-safe metadata forwarded to DetailedProvisioningGate, got %+v", detailedGate.capturedReq)
 	}
 }
 

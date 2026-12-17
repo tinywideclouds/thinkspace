@@ -21,7 +21,7 @@ describe('ThinkspaceApiService', () => {
     httpMock.verify();
   });
 
-  it('decodes spaces, chats, settings, and shortcuts via SpaceRestFacade', async () => {
+  it('decodes spaces, chats, settings, shortcuts, and scaffold preview/readiness via SpaceRestFacade', async () => {
     const spacesPromise = service.getSpaces();
     httpMock.expectOne('/api/spaces').flush({
       spaces: [{ id: 'golang', name: 'Go', isConfigured: true }],
@@ -41,5 +41,27 @@ describe('ThinkspaceApiService', () => {
     const putReq = httpMock.expectOne('/api/spaces/golang/settings');
     putReq.flush(putReq.request.body);
     expect((await updatePromise).guidedAutoContinueSeconds).toBe(180);
+
+    const previewPromise = service.getScaffoldPreview('ts-space', 'typescript');
+    httpMock.expectOne('/api/spaces/ts-space/scaffold/typescript').flush({
+      spaceId: 'ts-space',
+      thinkState: 'typescript',
+      defaultRuntime: 'RUNTIME_KIND_CONTAINER',
+      localSafeMode: true,
+      skippedInLocalSafeCommands: ['npx vitest run'],
+    });
+    const preview = await previewPromise;
+    expect(preview.defaultRuntime).toBe('container');
+    expect(preview.skippedInLocalSafeCommands).toEqual(['npx vitest run']);
+
+    const readinessPromise = service.checkContainerReadiness('ts-space', 'typescript');
+    httpMock.expectOne('/api/spaces/ts-space/scaffold/typescript/readiness').flush({
+      spaceId: 'ts-space',
+      thinkState: 'typescript',
+      ready: true,
+      endpoint: '127.0.0.1:50051',
+      message: 'Workbench container is ready.',
+    });
+    expect((await readinessPromise).ready).toBe(true);
   });
 });

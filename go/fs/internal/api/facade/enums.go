@@ -8,6 +8,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func mapDigestKindToProto(kind thinkgraph.DigestKind) pb.DigestKind {
@@ -363,6 +364,17 @@ func mapRuntimeKindToProto(raw string) pb.RuntimeKind {
 		return pb.RuntimeKind_RUNTIME_KIND_CONTAINER
 	default:
 		return pb.RuntimeKind_RUNTIME_KIND_UNSPECIFIED
+	}
+}
+
+func mapRuntimeKindFromProto(rt pb.RuntimeKind) thinkstate.Runtime {
+	switch rt {
+	case pb.RuntimeKind_RUNTIME_KIND_LOCAL:
+		return thinkstate.RuntimeLocal
+	case pb.RuntimeKind_RUNTIME_KIND_CONTAINER:
+		return thinkstate.RuntimeContainer
+	default:
+		return thinkstate.RuntimeUnspecified
 	}
 }
 

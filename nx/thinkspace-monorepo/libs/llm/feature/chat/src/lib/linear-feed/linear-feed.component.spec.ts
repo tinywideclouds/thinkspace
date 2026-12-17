@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal, Signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
+import { ContainerReadinessStatus } from '@org/llm-domain-thinkspace';
 import {
   CandidateReviewRequest,
   ChatItem,
@@ -16,11 +17,13 @@ import {
   PhaseGateState,
   PlanReviewRequest,
   PreviewContext,
+  ScaffoldDecisionInput,
   TimelineGapItem,
   TocDigestEntry,
   Turn,
   VisibleTimelineBlock,
 } from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   ChatConnectionService,
   ChatSessionCoordinator,
@@ -134,7 +137,7 @@ interface MockConnectionService {
       reason: string;
     }) => void
   >;
-  submitScaffoldDecision: Mock<(approved: boolean) => void>;
+  submitScaffoldDecision: Mock<(decision: ScaffoldDecisionInput) => void>;
   submitPhaseGateDecision: Mock<(decision: { action: PhaseGateAction; guidance?: string }) => void>;
   submitModelFallbackDecision: Mock<(decision: unknown) => void>;
   submitFlowRecoveryDecision: Mock<(decision: FlowRecoveryDecision) => void>;
@@ -151,12 +154,21 @@ interface MockSessionCoordinator {
   setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
 }
 
+interface MockThinkspaceState {
+  isPreparingContainer: WritableSignal<boolean>;
+  containerReadiness: WritableSignal<ContainerReadinessStatus | null>;
+  loadScaffoldPreview: Mock<(thinkState?: string) => Promise<unknown>>;
+  activatePreparedContainer: Mock<() => Promise<unknown>>;
+  dismissContainerReadiness: Mock<() => void>;
+}
+
 describe('LinearFeedComponent', () => {
   let component: LinearFeedComponent;
   let fixture: ComponentFixture<LinearFeedComponent>;
   let mockFacade: MockTimelineFacade;
   let mockConnection: MockConnectionService;
   let mockCoordinator: MockSessionCoordinator;
+  let mockWorkspaceState: MockThinkspaceState;
   let customVisibleEntries: WritableSignal<VisibleTimelineBlock[] | null>;
 
   beforeEach(async () => {
@@ -291,12 +303,21 @@ describe('LinearFeedComponent', () => {
       setDigestPin: vi.fn().mockResolvedValue(undefined),
     };
 
+    mockWorkspaceState = {
+      isPreparingContainer: signal(false),
+      containerReadiness: signal<ContainerReadinessStatus | null>(null),
+      loadScaffoldPreview: vi.fn().mockResolvedValue(null),
+      activatePreparedContainer: vi.fn().mockResolvedValue(null),
+      dismissContainerReadiness: vi.fn(() => mockWorkspaceState.containerReadiness.set(null)),
+    };
+
     await TestBed.configureTestingModule({
       imports: [LinearFeedComponent],
       providers: [
         { provide: TimelineFacade, useValue: mockFacade },
         { provide: ChatConnectionService, useValue: mockConnection },
         { provide: ChatSessionCoordinator, useValue: mockCoordinator },
+        { provide: ThinkspaceStateService, useValue: mockWorkspaceState },
       ],
     }).compileComponents();
 
@@ -459,7 +480,7 @@ describe('LinearFeedComponent', () => {
     expect(mockFacade.isTocOpen()).toBe(false);
   });
 
-  it('renders ChatScaffoldPromptComponent when pendingScaffold is active and forwards submitScaffoldDecision', async () => {
+  it('renders ChatScaffoldPromptComponent when pendingScaffold is active, forwards rich ScaffoldDecisionPayload, and renders background container readiness switchover banner', async () => {
     mockFacade.pendingScaffold.set({
       targetThinkState: 'golang',
       reasoning: 'Initialize Go module',
@@ -477,7 +498,46 @@ describe('LinearFeedComponent', () => {
 
     const buttons = Array.from(promptEl.querySelectorAll('button')) as HTMLButtonElement[];
     buttons.find((b) => b.textContent?.includes('Approve'))?.click();
-    expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith(true);
+    expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith({
+      approved: true,
+      selectedRuntime: 'container',
+      localSafeMode: false,
+    });
+
+    buttons.find((b) => b.textContent?.includes('Configure'))?.click();
+    expect(mockWorkspaceState.loadScaffoldPreview).toHaveBeenCalledWith('golang');
+
+    mockFacade.pendingScaffold.set(null);
+    mockWorkspaceState.isPreparingContainer.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Preparing containerized workbench in the background'
+    );
+
+    mockWorkspaceState.isPreparingContainer.set(false);
+    mockWorkspaceState.containerReadiness.set({
+      spaceId: 'golang',
+      thinkState: 'typescript',
+      ready: true,
+      endpoint: '127.0.0.1:50051',
+      message: 'Workbench container is ready.',
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('127.0.0.1:50051');
+    const switchBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>
+    ).find((b) => b.textContent?.includes('Switch to Container'));
+    expect(switchBtn).toBeTruthy();
+    switchBtn?.click();
+    expect(mockWorkspaceState.activatePreparedContainer).toHaveBeenCalledTimes(1);
+
+    const dismissBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>
+    ).find((b) => b.textContent?.includes('Dismiss'));
+    dismissBtn?.click();
+    fixture.detectChanges();
+    expect(mockWorkspaceState.dismissContainerReadiness).toHaveBeenCalledTimes(1);
   });
 
   it('renders ChatFlowRecoveryPromptComponent when pendingFlowRecovery is active and forwards submitFlowRecoveryDecision', async () => {

@@ -12,6 +12,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type strategySelection struct {
@@ -29,7 +30,7 @@ type ConnectionManager struct {
 	strategyChan chan strategySelection
 	reviewChan   chan gate.CandidateReviewSelection
 	approveChan  chan gate.ContextApprovalDecision
-	scaffoldChan chan bool
+	scaffoldChan chan tools.ScaffoldApprovalDecision
 }
 
 func NewConnectionManager(ctx context.Context, conn *websocket.Conn, logger *slog.Logger) *ConnectionManager {
@@ -43,7 +44,7 @@ func NewConnectionManager(ctx context.Context, conn *websocket.Conn, logger *slo
 		strategyChan: make(chan strategySelection, 1),
 		reviewChan:   make(chan gate.CandidateReviewSelection, 1),
 		approveChan:  make(chan gate.ContextApprovalDecision, 1),
-		scaffoldChan: make(chan bool, 1),
+		scaffoldChan: make(chan tools.ScaffoldApprovalDecision, 1),
 	}
 }
 
@@ -66,10 +67,14 @@ func (cm *ConnectionManager) ConfirmTransition(targetThinkState string, reasonin
 }
 
 func (cm *ConnectionManager) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	return cm.ConfirmScaffoldWithDecision(req).Approved
+}
+
+func (cm *ConnectionManager) ConfirmScaffoldWithDecision(req tools.ScaffoldApprovalRequest) tools.ScaffoldApprovalDecision {
 	data, err := facade.MarshalRequestScaffold(req)
 	if err != nil {
 		cm.logger.ErrorContext(cm.ctx, "failed marshaling request scaffold", "error", err)
-		return false
+		return tools.ScaffoldApprovalDecision{Approved: false}
 	}
 	select {
 	case <-cm.scaffoldChan:
@@ -78,10 +83,13 @@ func (cm *ConnectionManager) ConfirmScaffold(req tools.ScaffoldApprovalRequest) 
 	cm.SendBytes(data)
 
 	select {
-	case approved := <-cm.scaffoldChan:
-		return approved
+	case decision := <-cm.scaffoldChan:
+		if decision.Approved && decision.SelectedRuntime == thinkstate.RuntimeUnspecified {
+			decision.SelectedRuntime = thinkstate.NormalizeRuntime(thinkstate.Runtime(req.Runtime))
+		}
+		return decision
 	case <-cm.ctx.Done():
-		return false
+		return tools.ScaffoldApprovalDecision{Approved: false}
 	}
 }
 
@@ -216,8 +224,12 @@ func (cm *ConnectionManager) PushContextApproval(decision gate.ContextApprovalDe
 }
 
 func (cm *ConnectionManager) PushScaffoldDecision(approved bool) {
+	cm.PushScaffoldDecisionResult(tools.ScaffoldApprovalDecision{Approved: approved})
+}
+
+func (cm *ConnectionManager) PushScaffoldDecisionResult(decision tools.ScaffoldApprovalDecision) {
 	select {
-	case cm.scaffoldChan <- approved:
+	case cm.scaffoldChan <- decision:
 	case <-cm.ctx.Done():
 	default:
 		cm.logger.WarnContext(cm.ctx, "dropped unsolicited scaffold decision")

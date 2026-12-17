@@ -3,6 +3,8 @@ syntax = "proto3";
 package thinkspace.api.v1;
 option go_package = "github.com/tinywideclouds/thinkspace/api/v1;api_v1";
 
+import "src/thinkspace/api/v1/recipes.proto";
+
 // --- Enums ---
 enum DelegationStrategy {
   DELEGATION_STRATEGY_UNSPECIFIED = 0;
@@ -27,6 +29,14 @@ enum PhaseGateAction {
   PHASE_GATE_ACTION_CONTINUE = 1;
   PHASE_GATE_ACTION_STEER = 2;
   PHASE_GATE_ACTION_STOP = 3;
+}
+
+enum RecoveryAction {
+  RECOVERY_ACTION_UNSPECIFIED = 0;
+  RECOVERY_ACTION_RETRY = 1;
+  RECOVERY_ACTION_FORCE_ACCEPT = 2;
+  RECOVERY_ACTION_REPLAN = 3;
+  RECOVERY_ACTION_SKIP = 4;
 }
 
 enum MessageType {
@@ -75,13 +85,6 @@ enum FileChangeStatus {
   FILE_CHANGE_STATUS_MODIFIED = 2;
   FILE_CHANGE_STATUS_DELETED = 3;
   FILE_CHANGE_STATUS_RENAMED = 4;
-}
-
-enum FileContextDeltaStatus {
-  FILE_CONTEXT_DELTA_STATUS_UNSPECIFIED = 0;
-  FILE_CONTEXT_DELTA_STATUS_ADDED = 1;
-  FILE_CONTEXT_DELTA_STATUS_REMOVED = 2;
-  FILE_CONTEXT_DELTA_STATUS_MODIFIED = 3;
 }
 
 enum FileContextLevel {
@@ -186,19 +189,6 @@ enum RuntimeKind {
   RUNTIME_KIND_UNSPECIFIED = 0;
   RUNTIME_KIND_LOCAL = 1;
   RUNTIME_KIND_CONTAINER = 2;
-}
-
-enum ConfigScope {
-  CONFIG_SCOPE_UNSPECIFIED = 0;
-  CONFIG_SCOPE_DEFAULT = 1;
-  CONFIG_SCOPE_SPACE = 2;
-  CONFIG_SCOPE_CHAT = 3;
-}
-
-enum RecipeInspectionMode {
-  RECIPE_INSPECTION_MODE_UNSPECIFIED = 0;
-  RECIPE_INSPECTION_MODE_COMPARE = 1;
-  RECIPE_INSPECTION_MODE_SENT = 2;
 }
 
 // --- Shared Domain & Wire Types ---
@@ -600,99 +590,6 @@ message CandidateDiffResponse {
   repeated FileChangeSummary files = 4;
 }
 
-// --- Glass-Box Context Recipe Inspection Types ---
-message RecipeTrajectoryEvent {
-  string id = 1;
-  string role = 2;
-  string content = 3;
-}
-
-message MapbookLayerEntry {
-  string layer = 1;
-  string content = 2;
-}
-
-message CompiledBundle {
-  string persona = 1;
-  string formatting_constraints = 2;
-  repeated MapbookLayerEntry mapbook_layers = 3;
-  repeated string long_term_memory = 4;
-  repeated RecipeTrajectoryEvent working_memory = 5;
-  RecipeTrajectoryEvent catalyst = 6;
-  repeated WorkbenchItem workbench = 7;
-  repeated string active_tags = 8;
-}
-
-message RecipeTokenSummary {
-  int32 rules_tokens = 1;
-  int32 mapbook_tokens = 2;
-  int32 long_term_tokens = 3;
-  int32 working_mem_tokens = 4;
-  int32 catalyst_tokens = 5;
-  int32 workbench_tokens = 6;
-  int32 total_tokens = 7;
-}
-
-message ContextRecipe {
-  string id = 1;
-  string target_node_id = 2;
-  string catalyst_node_id = 3;
-  string sub_graph_name = 4;
-  string role = 5;
-  string model = 6;
-  string think_state = 7;
-  ConfigScope config_scope = 8;
-  string config_blob_sha = 9;
-  int32 iteration = 10;
-  string created_at = 11;
-  map<string, string> workbench_heads = 12;
-  repeated string primary_focus = 13;
-  repeated string related_context = 14;
-  repeated string dormant_lenses = 15;
-  repeated string dropped_node_ids = 16;
-  repeated string dropped_file_paths = 17;
-  RecipeTokenSummary token_summary = 18;
-}
-
-message ContextRecipeList {
-  repeated ContextRecipe recipes = 1;
-}
-
-message FileContextDelta {
-  string path = 1;
-  FileContextDeltaStatus status = 2;
-  int32 old_tokens = 3;
-  int32 new_tokens = 4;
-}
-
-message ContextDelta {
-  bool identical = 1;
-  bool config_changed = 2;
-  ConfigScope old_config_scope = 3;
-  ConfigScope new_config_scope = 4;
-  bool persona_changed = 5;
-  bool formatting_changed = 6;
-  repeated string changed_mapbook_layers = 7;
-  int32 added_long_term_count = 8;
-  int32 removed_long_term_count = 9;
-  int32 working_memory_old_count = 10;
-  int32 working_memory_new_count = 11;
-  bool working_memory_changed = 12;
-  bool catalyst_changed = 13;
-  repeated FileContextDelta file_deltas = 14;
-  int32 token_delta = 15;
-}
-
-message RecipeInspectionResponse {
-  RecipeInspectionMode mode = 1;
-  ContextRecipe recipe = 2;
-  CompiledBundle as_sent = 3;
-  CompiledBundle as_now = 4;
-  ConfigScope current_config_scope = 5;
-  string current_config_sha = 6;
-  ContextDelta delta = 7;
-}
-
 // --- Outbound Data (Server -> Client) ---
 
 message ProjectionCoordinate {
@@ -773,6 +670,7 @@ message RequestScaffold {
   bool default_local_safe_mode = 9;
   repeated string verify_commands = 10;
   repeated string skipped_in_local_safe_commands = 11;
+  string default_config_yaml = 12;
 }
 
 message RequestPhaseGate {
@@ -800,6 +698,11 @@ message RequestModelFallback {
   string primary_model = 4;
   string fallback_model = 5;
   string reason = 6;
+}
+
+message RequestFlowRecovery {
+  string prompt = 1;
+  repeated WorkPackage failed_packages = 2;
 }
 
 message AvailableSpaces {
@@ -976,6 +879,13 @@ message ModelFallbackDecision {
   ModelFallbackScope scope = 2;
 }
 
+message FlowRecoveryDecision {
+  RecoveryAction action = 1;
+  repeated string target_package_ids = 2;
+  string guidance = 3;
+  int32 agent_count = 4;
+}
+
 message ForkChat {
   string space_id = 1;
   string chat_id = 2;
@@ -1038,70 +948,10 @@ message CancelAsideTurn {
   string aside_branch = 3;
 }
 
-// --- Internal Debug / Core Logic (Optional) ---
-message SystemRules {
-  string persona = 1;
-  string formatting_constraints = 2;
-}
-
-message Mapbook {
-  map<string, string> maps = 1;
-}
-
-message TrajectoryEvent {
-  string role = 1;
-  string content = 2;
-}
-
-message Trajectory {
-  repeated string long_term_memory = 1;
-  repeated TrajectoryEvent working_memory = 2;
-  TrajectoryEvent catalyst = 3;
-}
-
-message WorkbenchItem {
-  string path = 1;
-  string content = 2;
-  int32 token_count = 3;
-}
-
-message ThinkBundle {
-  string space_id = 1;
-  string chat_id = 2;
-  string preview_id = 3;
-  SystemRules rules = 4;
-  Mapbook mapbook = 5;
-  Trajectory trajectory = 6;
-  repeated WorkbenchItem workbench = 7;
-}
-
 message ParkAside {
   string space_id = 1;
   string chat_id = 2;
   string aside_branch = 3;
-}
-
-// 1. Add under Enums (right after PhaseGateAction):
-enum RecoveryAction {
-  RECOVERY_ACTION_UNSPECIFIED = 0;
-  RECOVERY_ACTION_RETRY = 1;
-  RECOVERY_ACTION_FORCE_ACCEPT = 2;
-  RECOVERY_ACTION_REPLAN = 3;
-  RECOVERY_ACTION_SKIP = 4;
-}
-
-// 2. Add under Outbound Data (right after RequestModelFallback):
-message RequestFlowRecovery {
-  string prompt = 1;
-  repeated WorkPackage failed_packages = 2;
-}
-
-// 3. Add under Inbound Commands (right after ModelFallbackDecision):
-message FlowRecoveryDecision {
-  RecoveryAction action = 1;
-  repeated string target_package_ids = 2;
-  string guidance = 3;
-  int32 agent_count = 4;
 }
 
 // --- The Master Envelope ---
@@ -1117,6 +967,7 @@ message WSEvent {
     RequestPhaseGate request_phase_gate = 29;
     RequestPlanReview request_plan_review = 32;
     RequestModelFallback request_model_fallback = 35;
+    RequestFlowRecovery request_flow_recovery = 47;
 
     AvailableSpaces available_spaces = 10;
     SyncHistory sync_history = 15;
@@ -1138,6 +989,7 @@ message WSEvent {
     PausePhaseGate pause_phase_gate = 31;
     PlanReviewDecision plan_review_decision = 33;
     ModelFallbackDecision model_fallback_decision = 36;
+    FlowRecoveryDecision flow_recovery_decision = 48;
     LoadHistory load_history = 22;
     LoadSubGraph load_sub_graph = 28;
 
@@ -1152,7 +1004,5 @@ message WSEvent {
     RejoinAside rejoin_aside = 40;
     CancelAsideTurn cancel_aside_turn = 41;
     ParkAside park_aside = 44;
-    RequestFlowRecovery request_flow_recovery = 47;
-    FlowRecoveryDecision flow_recovery_decision = 48;
   }
 }

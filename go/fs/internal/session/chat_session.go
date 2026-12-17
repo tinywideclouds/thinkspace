@@ -50,9 +50,6 @@ type primaryTurnActivityChecker interface {
 	IsTurnActive() bool
 }
 
-// asideGatekeeperWrapper keeps Aside turns strictly read-only with respect to workspace transitions
-// and candidate merges, while delegating ReviewContext (and ModelFallbackGatekeeper) to the underlying
-// PolicyGatekeeper whenever the primary main turn is idle (avoiding approveChan collisions when main is busy).
 type asideGatekeeperWrapper struct {
 	delegate    gate.Gatekeeper
 	rawDelegate gate.Gatekeeper
@@ -268,7 +265,6 @@ func NewChatSession(
 	return session, nil
 }
 
-// SetDigestionRunner overrides the background goroutine launcher on the session's digestor (for deterministic tests).
 func (s *ChatSession) SetDigestionRunner(launchFn func(func())) {
 	if s != nil && s.sessionDigestor != nil {
 		s.sessionDigestor.SetRunner(launchFn)
@@ -289,7 +285,6 @@ func (s *ChatSession) RepoMounts() []workbench.RepoMount {
 	return repos
 }
 
-// ChallengeRetention resolves any space-scoped adversarial test retention override via the live ServiceManager.
 func (s *ChatSession) ChallengeRetention() thinkstate.ChallengeRetention {
 	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
 		return ""
@@ -546,9 +541,6 @@ func (s *ChatSession) executeInterruptedFlowResume(
 	wrappedGK := s.WrapPolicyGatekeeper(gatekeeper)
 	runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, wrappedGK)
 
-	// SpawnAttempts=1 marks the interrupted pre-restart run while AutoRetryCount=0 allows
-	// FanOutFlow.Next (0 < MaxAutoRetries=1) to execute this resumed run as the single automatic
-	// retry (ApplyDirective increments AutoRetryCount to 1); if it fails again, it opens GateKindNodeRecovery.
 	resumeFlow := &inPlaceFlowResume{
 		existingFlowID: orphan.FlowNodeID,
 		subFlow:        delegateFlow,
@@ -569,7 +561,9 @@ func (s *ChatSession) executeInterruptedFlowResume(
 	if turnID == uuid.Nil() {
 		turnID = orphan.CatalystID
 	}
-	res, err := runner.Run(ctx, resumeFlow, &flows.ExecutionContext{
+
+	runCtx := thinkstate.WithSafeLocal(ctx, s.isSpaceSafeLocal(effectiveReg))
+	res, err := runner.Run(runCtx, resumeFlow, &flows.ExecutionContext{
 		ParentAddress: address,
 		TurnID:        turnID,
 		CatalystID:    orphan.CatalystID,
@@ -612,9 +606,6 @@ func (s *ChatSession) ParkAsideBranch(
 	return s.brancher.ParkAsideBranch(ctx, asideBranch, sink)
 }
 
-// RunAsideTurn executes a strictly read-only, fast conversational turn on an unmerged asideBranch
-// without mutating Meta.ActiveBranch, Meta.DigestionHorizon, or workspace files. Sealed/rejoined
-// aside branches are rejected so new events can never slip behind a causal EventBranchJoin.
 func (s *ChatSession) RunAsideTurn(
 	ctx context.Context,
 	asideBranch string,
@@ -682,6 +673,23 @@ func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddres
 	return ok && cfg.HasChatRole()
 }
 
+func (s *ChatSession) isSpaceSafeLocal(effectiveReg *config.Registry) bool {
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		return false
+	}
+	st, err := s.workspaceManager.GetSpaceState(s.SpaceID)
+	if err != nil {
+		return false
+	}
+	var defaultRuntime thinkstate.Runtime
+	if effectiveReg != nil {
+		if cfg, ok := effectiveReg.GetConfig(s.ActiveThinkState()); ok {
+			defaultRuntime = cfg.EffectiveRuntime()
+		}
+	}
+	return st.IsEffectiveSafeLocal(defaultRuntime)
+}
+
 func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (autoBeforeReview bool, retention string) {
 	effective := s.resolveEffectiveRegistry(address)
 	if effective == nil {
@@ -692,7 +700,13 @@ func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (a
 		return false, ""
 	}
 
-	chalCfg := ts.Config().Challenge
+	tsCfg := ts.Config()
+	safeLocal := s.isSpaceSafeLocal(effective)
+	if !tsCfg.Challenge.CanRunInSafeLocal(safeLocal) {
+		return false, ""
+	}
+
+	chalCfg := tsCfg.Challenge
 	trigger := chalCfg.DefaultTrigger
 	if trigger == "" {
 		trigger = thinkstate.ChallengeTriggerOnDemand
@@ -894,6 +908,8 @@ func (s *ChatSession) executeTurnOnCatalyst(
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
 		effectiveReg := s.resolveEffectiveRegistry(address)
+		hopCtx := thinkstate.WithSafeLocal(ctx, s.isSpaceSafeLocal(effectiveReg))
+
 		var flowResolver flows.FlowResolver
 		if effectiveReg != nil && !isAside {
 			flowResolver = effectiveReg.ResolveFlow
@@ -942,7 +958,7 @@ func (s *ChatSession) executeTurnOnCatalyst(
 			}
 		}
 
-		res, runErr := runner.Run(ctx, convFlow, execCtx, flows.FlowState{
+		res, runErr := runner.Run(hopCtx, convFlow, execCtx, flows.FlowState{
 			Prompt:                    cleanPrompt,
 			RoleOverride:              roleOverride,
 			FlowOverride:              flowOverride,
@@ -985,6 +1001,10 @@ func (s *ChatSession) CanChallenge(address *thinkgraph.ChatAddress) bool {
 	if !ok || thinkstate.ResolveChallenger(ts) == nil {
 		return false
 	}
+	tsCfg := ts.Config()
+	if !tsCfg.Challenge.CanRunInSafeLocal(s.isSpaceSafeLocal(effective)) {
+		return false
+	}
 	if s.workspaceManager != nil && s.SpaceID != "" {
 		if settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID); err == nil {
 			if thinkstate.NormalizeChallengeTrigger(thinkstate.ChallengeTrigger(settings.ChallengeTrigger)) == thinkstate.ChallengeTriggerOff {
@@ -992,7 +1012,7 @@ func (s *ChatSession) CanChallenge(address *thinkgraph.ChatAddress) bool {
 			}
 		}
 	}
-	return ts.Config().Challenge.DefaultTrigger != thinkstate.ChallengeTriggerOff
+	return tsCfg.Challenge.DefaultTrigger != thinkstate.ChallengeTriggerOff
 }
 
 func (s *ChatSession) GetAuditor() *TurnAuditor {

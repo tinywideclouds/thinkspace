@@ -214,10 +214,14 @@ func (p *PolicyGatekeeper) ConfirmTransition(targetThinkState string, reasoning 
 }
 
 func (p *PolicyGatekeeper) ConfirmScaffold(req tools.ScaffoldApprovalRequest) bool {
+	return p.ConfirmScaffoldWithDecision(req).Approved
+}
+
+func (p *PolicyGatekeeper) ConfirmScaffoldWithDecision(req tools.ScaffoldApprovalRequest) tools.ScaffoldApprovalDecision {
 	if p.next == nil {
-		return false
+		return tools.ScaffoldApprovalDecision{Approved: false}
 	}
-	return tools.ConfirmThinkStateScaffold(p.next, req)
+	return tools.ConfirmThinkStateScaffoldWithDecision(p.next, req)
 }
 
 func (p *PolicyGatekeeper) ReviewEpicPlan(plan *flows.EpicGraphPlan) (bool, *flows.EpicGraphPlan, string) {

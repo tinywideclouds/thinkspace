@@ -17,7 +17,6 @@ import (
 func TestGenericThinkState_VerifierSelectionMapbookPatcherAndInitialize(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Without Toolchain commands -> NoOpVerifier
 	noopState := generic.New(thinkstate.Config{
 		Name:                "intake",
 		ScaffoldDirectories: []string{"docs"},
@@ -31,16 +30,14 @@ func TestGenericThinkState_VerifierSelectionMapbookPatcherAndInitialize(t *testi
 		t.Errorf("expected *generic.NoOpVerifier when Toolchain is empty, got %T", noopState.Verifier())
 	}
 
-	// 2. With Toolchain commands -> CIVerifier
 	ciState := generic.New(thinkstate.Config{
 		Name:      "custom-ci",
-		Toolchain: thinkstate.ToolchainConfig{Verify: []string{"echo ok"}},
+		Toolchain: thinkstate.ToolchainConfig{Verify: []thinkstate.VerifyCommand{{Cmd: "echo ok"}}},
 	})
 	if _, isCI := ciState.Verifier().(*generic.CIVerifier); !isCI {
 		t.Errorf("expected *generic.CIVerifier when Toolchain.Verify is configured, got %T", ciState.Verifier())
 	}
 
-	// 3. Mapbook, Patcher, Initialize, EnrichBundle
 	root := t.TempDir()
 	ws := workbench.New(root)
 	if err := noopState.Initialize(ctx, ws); err != nil {

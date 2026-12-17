@@ -73,7 +73,10 @@ func TestWaveReviewStep_MechanicalMergeCherryPickReworkAndMainTimelineMilestone(
 		Name: "golang",
 		Toolchain: thinkstate.ToolchainConfig{
 			MarkerFiles: []string{"go.mod"},
-			Verify:      []string{"go build ./...", "go test ./..."},
+			Verify: []thinkstate.VerifyCommand{
+				{Cmd: "go build ./..."},
+				{Cmd: "go test ./..."},
+			},
 		},
 		Roles: thinkstate.RolesConfig{
 			Manager:      thinkstate.ManagerConfig{Family: "gemini", Model: "gemini-4-carbon", Thinking: "high"},

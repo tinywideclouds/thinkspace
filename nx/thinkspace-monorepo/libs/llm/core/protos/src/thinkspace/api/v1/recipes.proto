@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package thinkspace.api.v1;
+option go_package = "github.com/tinywideclouds/thinkspace/api/v1;api_v1";
+
+// --- Context Recipe & Bundle Inspection Enums ---
+enum FileContextDeltaStatus {
+  FILE_CONTEXT_DELTA_STATUS_UNSPECIFIED = 0;
+  FILE_CONTEXT_DELTA_STATUS_ADDED = 1;
+  FILE_CONTEXT_DELTA_STATUS_REMOVED = 2;
+  FILE_CONTEXT_DELTA_STATUS_MODIFIED = 3;
+}
+
+enum ConfigScope {
+  CONFIG_SCOPE_UNSPECIFIED = 0;
+  CONFIG_SCOPE_DEFAULT = 1;
+  CONFIG_SCOPE_SPACE = 2;
+  CONFIG_SCOPE_CHAT = 3;
+}
+
+enum RecipeInspectionMode {
+  RECIPE_INSPECTION_MODE_UNSPECIFIED = 0;
+  RECIPE_INSPECTION_MODE_COMPARE = 1;
+  RECIPE_INSPECTION_MODE_SENT = 2;
+}
+
+// --- Core ThinkBundle Types ---
+message SystemRules {
+  string persona = 1;
+  string formatting_constraints = 2;
+}
+
+message Mapbook {
+  map<string, string> maps = 1;
+}
+
+message TrajectoryEvent {
+  string role = 1;
+  string content = 2;
+}
+
+message Trajectory {
+  repeated string long_term_memory = 1;
+  repeated TrajectoryEvent working_memory = 2;
+  TrajectoryEvent catalyst = 3;
+}
+
+message WorkbenchItem {
+  string path = 1;
+  string content = 2;
+  int32 token_count = 3;
+}
+
+message ThinkBundle {
+  string space_id = 1;
+  string chat_id = 2;
+  string preview_id = 3;
+  SystemRules rules = 4;
+  Mapbook mapbook = 5;
+  Trajectory trajectory = 6;
+  repeated WorkbenchItem workbench = 7;
+}
+
+// --- Glass-Box Context Recipe Inspection Types ---
+message RecipeTrajectoryEvent {
+  string id = 1;
+  string role = 2;
+  string content = 3;
+}
+
+message MapbookLayerEntry {
+  string layer = 1;
+  string content = 2;
+}
+
+message CompiledBundle {
+  string persona = 1;
+  string formatting_constraints = 2;
+  repeated MapbookLayerEntry mapbook_layers = 3;
+  repeated string long_term_memory = 4;
+  repeated RecipeTrajectoryEvent working_memory = 5;
+  RecipeTrajectoryEvent catalyst = 6;
+  repeated WorkbenchItem workbench = 7;
+  repeated string active_tags = 8;
+}
+
+message RecipeTokenSummary {
+  int32 rules_tokens = 1;
+  int32 mapbook_tokens = 2;
+  int32 long_term_tokens = 3;
+  int32 working_mem_tokens = 4;
+  int32 catalyst_tokens = 5;
+  int32 workbench_tokens = 6;
+  int32 total_tokens = 7;
+}
+
+message ContextRecipe {
+  string id = 1;
+  string target_node_id = 2;
+  string catalyst_node_id = 3;
+  string sub_graph_name = 4;
+  string role = 5;
+  string model = 6;
+  string think_state = 7;
+  ConfigScope config_scope = 8;
+  string config_blob_sha = 9;
+  int32 iteration = 10;
+  string created_at = 11;
+  map<string, string> workbench_heads = 12;
+  repeated string primary_focus = 13;
+  repeated string related_context = 14;
+  repeated string dormant_lenses = 15;
+  repeated string dropped_node_ids = 16;
+  repeated string dropped_file_paths = 17;
+  RecipeTokenSummary token_summary = 18;
+}
+
+message ContextRecipeList {
+  repeated ContextRecipe recipes = 1;
+}
+
+message FileContextDelta {
+  string path = 1;
+  FileContextDeltaStatus status = 2;
+  int32 old_tokens = 3;
+  int32 new_tokens = 4;
+}
+
+message ContextDelta {
+  bool identical = 1;
+  bool config_changed = 2;
+  ConfigScope old_config_scope = 3;
+  ConfigScope new_config_scope = 4;
+  bool persona_changed = 5;
+  bool formatting_changed = 6;
+  repeated string changed_mapbook_layers = 7;
+  int32 added_long_term_count = 8;
+  int32 removed_long_term_count = 9;
+  int32 working_memory_old_count = 10;
+  int32 working_memory_new_count = 11;
+  bool working_memory_changed = 12;
+  bool catalyst_changed = 13;
+  repeated FileContextDelta file_deltas = 14;
+  int32 token_delta = 15;
+}
+
+message RecipeInspectionResponse {
+  RecipeInspectionMode mode = 1;
+  ContextRecipe recipe = 2;
+  CompiledBundle as_sent = 3;
+  CompiledBundle as_now = 4;
+  ConfigScope current_config_scope = 5;
+  string current_config_sha = 6;
+  ContextDelta delta = 7;
+}

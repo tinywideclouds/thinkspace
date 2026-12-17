@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"uuid"
@@ -17,6 +19,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type SystemEngine struct {
@@ -42,15 +45,48 @@ func NewSystemEngine(
 	}
 }
 
-func (e *SystemEngine) scaffoldTargetThinkStateYAML(targetThinkState string) (config.ScaffoldResult, bool) {
+func (e *SystemEngine) scaffoldOrWriteThinkStateYAML(
+	targetThinkState string,
+	customYAML string,
+) (config.ScaffoldResult, bool, error) {
 	if e == nil || e.registry == nil || e.workspaceService == nil || e.session == nil {
-		return config.ScaffoldResult{}, false
+		return config.ScaffoldResult{}, false, nil
 	}
 	root := e.workspaceService.WorkspaceRoot()
 	if root == "" || e.session.SpaceID == "" {
-		return config.ScaffoldResult{}, false
+		return config.ScaffoldResult{}, false, nil
 	}
 	configsDir := filepath.Join(root, e.session.SpaceID, "chats", thinkspace.ConfigsLocation)
+
+	if trimmedCustom := strings.TrimSpace(customYAML); trimmedCustom != "" {
+		parsed, parseErr := config.ParseConfigBytes([]byte(trimmedCustom))
+		if parseErr != nil {
+			return config.ScaffoldResult{}, false, fmt.Errorf("invalid custom %s.yaml configuration: %w", targetThinkState, parseErr)
+		}
+		if _, ok := parsed.ThinkStates[targetThinkState]; !ok {
+			return config.ScaffoldResult{}, false, fmt.Errorf("custom configuration must define top-level ThinkState key %q", targetThinkState)
+		}
+		if err := os.MkdirAll(configsDir, 0755); err != nil {
+			return config.ScaffoldResult{}, false, err
+		}
+		destPath := filepath.Join(configsDir, targetThinkState+".yaml")
+		action := config.ScaffoldActionCreated
+		if _, statErr := os.Stat(destPath); statErr == nil {
+			action = config.ScaffoldActionUpgraded
+		}
+		payload := trimmedCustom
+		if !strings.HasSuffix(payload, "\n") {
+			payload += "\n"
+		}
+		if err := os.WriteFile(destPath, []byte(payload), 0644); err != nil {
+			return config.ScaffoldResult{}, false, err
+		}
+		return config.ScaffoldResult{
+			Path:   destPath,
+			Action: action,
+		}, true, nil
+	}
+
 	res, found, err := e.registry.ScaffoldThinkStateConfig(e.logger, configsDir, targetThinkState)
 	if err != nil {
 		if e.logger != nil {
@@ -60,9 +96,44 @@ func (e *SystemEngine) scaffoldTargetThinkStateYAML(targetThinkState string) (co
 				"error", err,
 			)
 		}
-		return config.ScaffoldResult{}, false
+		return config.ScaffoldResult{}, false, nil
 	}
-	return res, found
+	return res, found, nil
+}
+
+func (e *SystemEngine) persistSpaceRuntimeChoice(
+	targetThinkState string,
+	selectedRuntime thinkstate.Runtime,
+	localSafeMode bool,
+) {
+	if e == nil || e.session == nil || e.session.workspaceManager == nil || e.session.SpaceID == "" {
+		return
+	}
+	normRuntime := thinkstate.NormalizeRuntime(selectedRuntime)
+	if normRuntime == thinkstate.RuntimeUnspecified && !localSafeMode {
+		return
+	}
+	if err := e.session.workspaceManager.UpdateSpaceState(e.session.SpaceID, func(st *thinkspace.SpaceState) {
+		if strings.TrimSpace(st.ThinkState) == "" || st.ThinkState == "intake" {
+			st.ThinkState = targetThinkState
+		}
+		if normRuntime != thinkstate.RuntimeUnspecified {
+			st.Runtime = normRuntime
+		}
+		if normRuntime == thinkstate.RuntimeContainer {
+			st.SafeLocal = false
+		} else {
+			st.SafeLocal = localSafeMode
+		}
+	}); err != nil && e.logger != nil {
+		e.logger.Warn("failed persisting space runtime selection on transition",
+			"space_id", e.session.SpaceID,
+			"think_state", targetThinkState,
+			"runtime", normRuntime,
+			"safe_local", localSafeMode,
+			"error", err,
+		)
+	}
 }
 
 func (e *SystemEngine) Execute(
@@ -89,11 +160,18 @@ func (e *SystemEngine) Execute(
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
 
-	// Lazily materialize <spaceID>/chats/configs/<targetThinkState>.yaml so user-editable prompts
-	// exist on disk immediately for this space without cluttering unrelated spaces!
-	scaffoldRes, hasScaffoldedYAML := e.scaffoldTargetThinkStateYAML(targetThinkState)
+	// Persist runtime ("local" vs "container") and SafeLocal mode BEFORE Initialize so WorkbenchRouter
+	// routes Initialize to local disk (zero Docker) or containerized workbench-server immediately.
+	e.persistSpaceRuntimeChoice(targetThinkState, sig.SelectedRuntime, sig.LocalSafeMode)
 
-	// Re-resolve against the space tier in case the space already had a customized <targetThinkState>.yaml
+	scaffoldRes, hasScaffoldedYAML, yamlErr := e.scaffoldOrWriteThinkStateYAML(targetThinkState, sig.CustomConfigYAML)
+	if yamlErr != nil {
+		if sink != nil {
+			sink.StreamTextChunk(address, turnID, fmt.Sprintf("\n\n⚠️ **Configuration Error:** %v\n", yamlErr))
+		}
+		return nil, yamlErr
+	}
+
 	effectiveReg := e.session.resolveEffectiveRegistry(address)
 	if effectiveReg != nil {
 		if resolvedTarget, rOk := effectiveReg.GetThinkState(targetThinkState); rOk && resolvedTarget != nil {
@@ -101,8 +179,6 @@ func (e *SystemEngine) Execute(
 		}
 	}
 
-	// Record ActiveThinkState BEFORE Initialize so WorkbenchRouter immediately knows if this space
-	// now needs a containerized workbench (unless SpaceState.Runtime explicitly pinned "local")!
 	e.session.mu.Lock()
 	previousThinkState := e.session.Meta.ActiveThinkState
 	hasInitialized := false
@@ -121,9 +197,10 @@ func (e *SystemEngine) Execute(
 	e.session.mu.Unlock()
 
 	workspaceFS := e.workspaceService.WorkspaceFS(e.session.SpaceID)
+	initCtx := thinkstate.WithSafeLocal(ctx, e.session.isSpaceSafeLocal(effectiveReg))
 
 	if !hasInitialized {
-		if initErr := targetSpace.Initialize(ctx, workspaceFS); initErr != nil {
+		if initErr := targetSpace.Initialize(initCtx, workspaceFS); initErr != nil {
 			e.session.mu.Lock()
 			e.session.Meta.ActiveThinkState = previousThinkState
 			_ = e.session.flushMetaLocked()
@@ -149,7 +226,11 @@ func (e *SystemEngine) Execute(
 				sink.StreamTextChunk(address, turnID, fmt.Sprintf("\n\n> **ThinkState `%s` configured:** Default configuration written to `%s` (edit anytime to customize prompts, roles, or verification commands).\n\n", targetThinkState, displayPath))
 			}
 		case config.ScaffoldActionUpgraded:
-			transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Upgraded %s.yaml (previous version backed up to %s).", targetThinkState, targetThinkState, filepath.ToSlash(scaffoldRes.BackupPath))
+			if scaffoldRes.BackupPath != "" {
+				transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Upgraded %s.yaml (previous version backed up to %s).", targetThinkState, targetThinkState, filepath.ToSlash(scaffoldRes.BackupPath))
+			} else {
+				transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Updated %s.yaml at %s.", targetThinkState, targetThinkState, displayPath)
+			}
 		default:
 			transitionMsg = fmt.Sprintf("Workspace transitioned to %s (using config at %s).", targetThinkState, displayPath)
 		}
@@ -176,6 +257,12 @@ func (e *SystemEngine) Execute(
 	if hasScaffoldedYAML && scaffoldRes.Path != "" {
 		sysEv.Metadata["config_path"] = filepath.ToSlash(scaffoldRes.Path)
 		sysEv.Metadata["config_action"] = string(scaffoldRes.Action)
+	}
+	if normRuntime := thinkstate.NormalizeRuntime(sig.SelectedRuntime); normRuntime != thinkstate.RuntimeUnspecified {
+		sysEv.Metadata["runtime"] = string(normRuntime)
+	}
+	if sig.LocalSafeMode {
+		sysEv.Metadata["safe_local"] = "true"
 	}
 	if err := e.broadcaster.AppendAndStream(ctx, sysAddress, sysEv, nil); err != nil {
 		return nil, fmt.Errorf("appending transition system event: %w", err)

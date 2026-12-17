@@ -93,16 +93,27 @@ func (t *ScaffoldThinkStateTool) Execute(ctx context.Context, executionContext E
 
 	spec := t.ProvisionSpec(request.TargetThinkState)
 	approvalReq := ScaffoldApprovalRequest{
-		TargetThinkState:    request.TargetThinkState,
-		Reasoning:           strings.TrimSpace(request.Reasoning),
-		Runtime:             spec.Runtime,
-		Image:               spec.Image,
-		ScaffoldDirectories: slices.Clone(spec.ScaffoldDirectories),
+		TargetThinkState:       request.TargetThinkState,
+		Reasoning:              strings.TrimSpace(request.Reasoning),
+		Runtime:                spec.Runtime,
+		Image:                  spec.Image,
+		ScaffoldDirectories:    slices.Clone(spec.ScaffoldDirectories),
+		ConfigTargetPath:       spec.ConfigTargetPath,
+		ConfigExistsOnDisk:     spec.ConfigExistsOnDisk,
+		SupportsLocalSafeMode:  spec.SupportsLocalSafeMode,
+		DefaultLocalSafeMode:   spec.DefaultLocalSafeMode,
+		VerifyCommands:         slices.Clone(spec.VerifyCommands),
+		SkippedInLocalSafeCmds: slices.Clone(spec.SkippedInLocalSafeCmds),
+		DefaultConfigYAML:      spec.DefaultConfigYAML,
 	}
 
-	if ConfirmThinkStateScaffold(executionContext.Gate, approvalReq) {
+	decision := ConfirmThinkStateScaffoldWithDecision(executionContext.Gate, approvalReq)
+	if decision.Approved {
 		sig := signals.SignalTransition{
 			TargetThinkState: request.TargetThinkState,
+			SelectedRuntime:  decision.SelectedRuntime,
+			LocalSafeMode:    decision.LocalSafeMode,
+			CustomConfigYAML: decision.CustomConfigYAML,
 		}
 		return ToolResponse{
 			Signal:  &sig,

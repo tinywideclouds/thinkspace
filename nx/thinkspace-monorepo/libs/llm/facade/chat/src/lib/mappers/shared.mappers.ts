@@ -251,6 +251,19 @@ export function mapRuntimeKindFromProto(
   }
 }
 
+export function mapRuntimeKindToProto(
+  runtime: RuntimeKind | undefined
+): ProtoRuntimeKind {
+  switch (runtime) {
+    case 'local':
+      return ProtoRuntimeKind.LOCAL;
+    case 'container':
+      return ProtoRuntimeKind.CONTAINER;
+    default:
+      return ProtoRuntimeKind.UNSPECIFIED;
+  }
+}
+
 export function mapConfigScopeFromProto(
   scope: ProtoConfigScope | undefined
 ): ConfigScope | undefined {

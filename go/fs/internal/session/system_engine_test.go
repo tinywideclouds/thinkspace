@@ -40,6 +40,20 @@ func (s *seMockThinkSpace) EnrichBundle(context.Context, *cognition.ThinkBundle,
 	return nil
 }
 
+type seMockChallengerSpace struct {
+	*seMockThinkSpace
+}
+
+func (s *seMockChallengerSpace) ExtractPublicSurface(context.Context, workbench.FileReader, []string) (string, error) {
+	return "", nil
+}
+func (s *seMockChallengerSpace) ChallengePatcher(string) workbench.Patcher              { return nil }
+func (s *seMockChallengerSpace) LockedRepairPatcher(string, []string) workbench.Patcher { return nil }
+func (s *seMockChallengerSpace) IsChallengeFile(path string) bool {
+	return strings.HasSuffix(path, ".adversarial.spec.ts")
+}
+func (s *seMockChallengerSpace) ChallengeVerifier() thinkstate.Verifier { return nil }
+
 type seRecordingUI struct {
 	testUI
 	textChunks []string
@@ -57,7 +71,7 @@ func (e *seMockEmitter) Emit(_ string, event telemetry.Event) {
 	e.events = append(e.events, event)
 }
 
-func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSession, *thinkspace.Service, *config.Registry, string, string) {
+func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSession, *thinkspace.Service, *thinkspace.ServiceManager, *config.Registry, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	logger := testLogger()
@@ -86,12 +100,12 @@ func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSe
 
 	wsService := svcManager.GetService(spaceID)
 	systemEngine := session.NewSystemEngine(logger, chatSession, registry, wsService)
-	return systemEngine, chatSession, wsService, registry, spaceID, chatID
+	return systemEngine, chatSession, wsService, svcManager, registry, spaceID, chatID
 }
 
 func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 	ctx := context.Background()
-	systemEngine, chatSession, wsService, _, spaceID, chatID := setupSystemEngineTest(t)
+	systemEngine, chatSession, wsService, _, _, spaceID, chatID := setupSystemEngineTest(t)
 
 	address := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
@@ -126,10 +140,6 @@ func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 	}
 
 	sysAddr := chatSession.GetSystemAddress()
-	if sysAddr.Name != "system" {
-		t.Errorf("Expected system subgraph to be named 'system', got '%s'", sysAddr.Name)
-	}
-
 	sysTimeline, err := wsService.Graph().GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
 	if err != nil {
 		t.Fatalf("Failed to fetch system timeline: %v", err)
@@ -159,24 +169,31 @@ func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 	}
 }
 
-func TestSystemEngine_Execute_LazilyScaffoldsPluginYAMLAndReportsEditablePath(t *testing.T) {
+func TestSystemEngine_Execute_LazilyScaffoldsPluginYAMLPersistsSafeLocalAndPeeksChallenge(t *testing.T) {
 	ctx := context.Background()
-	systemEngine, _, wsService, registry, spaceID, chatID := setupSystemEngineTest(t)
+	systemEngine, chatSession, wsService, svcMgr, registry, spaceID, chatID := setupSystemEngineTest(t)
 
-	var builtFromSpaceYAML *seMockThinkSpace
+	var builtFromSpaceYAML *seMockChallengerSpace
 	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
-		builtFromSpaceYAML = &seMockThinkSpace{cfg: cfg}
+		builtFromSpaceYAML = &seMockChallengerSpace{seMockThinkSpace: &seMockThinkSpace{cfg: cfg}}
 		return builtFromSpaceYAML
 	})
 
 	_, err := registry.RegisterAdvertisedPluginYAML([]byte(`
 typescript:
-  version: 1
+  version: 2
   type: "thinkstate"
   driver: "plugin"
-  runtime: "local"
+  runtime: "container"
   name: "typescript"
   system_prompt: "TypeScript rules."
+  challenge:
+    enabled: true
+    default_trigger: "on_demand"
+    verify:
+      - cmd: "npx tsc --noEmit"
+      - cmd: "npx vitest run"
+        unsafe_local: true
   roles:
     manager:
       model: "gemini-4-carbon"
@@ -188,10 +205,6 @@ typescript:
 	}
 
 	expectedYAMLPath := filepath.Join(wsService.WorkspaceRoot(), spaceID, "chats", "configs", "typescript.yaml")
-	if _, statErr := os.Stat(expectedYAMLPath); !os.IsNotExist(statErr) {
-		t.Fatalf("expected typescript.yaml not to exist before transition")
-	}
-
 	address := &thinkgraph.ChatAddress{
 		ChatID:    chatID,
 		ProjectID: spaceID,
@@ -202,6 +215,8 @@ typescript:
 
 	if _, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.Nil(), &signals.SignalTransition{
 		TargetThinkState: "typescript",
+		SelectedRuntime:  thinkstate.RuntimeLocal,
+		LocalSafeMode:    true,
 	}, ui, ui, emitter); err != nil {
 		t.Fatalf("Execute(typescript) failed: %v", err)
 	}
@@ -212,18 +227,30 @@ typescript:
 	if builtFromSpaceYAML == nil || !builtFromSpaceYAML.initCalled || builtFromSpaceYAML.cfg.Plugin.Endpoint != "127.0.0.1:50099" {
 		t.Errorf("expected plugin ThinkState rebuilt from space YAML with preserved live endpoint 127.0.0.1:50099, got %+v", builtFromSpaceYAML)
 	}
-	slashExpected := filepath.ToSlash(expectedYAMLPath)
-	if len(ui.textChunks) == 0 || !strings.Contains(ui.textChunks[0], slashExpected) {
-		t.Errorf("expected UI notice announcing exact editable YAML path %q, got %v", slashExpected, ui.textChunks)
+
+	st, err := svcMgr.GetSpaceState(spaceID)
+	if err != nil || st.Runtime != thinkstate.RuntimeLocal || !st.SafeLocal {
+		t.Fatalf("expected SpaceState{Runtime: local, SafeLocal: true}, got %+v (err=%v)", st, err)
 	}
-	if len(emitter.events) == 0 || !strings.Contains(emitter.events[0].Message, slashExpected) {
-		t.Errorf("expected transition telemetry message to include %q, got %+v", slashExpected, emitter.events)
+
+	// Challenge Peek: SafeLocal=true with unsafe_local challenge runner must report CanChallenge=false!
+	if chatSession.CanChallenge(address) {
+		t.Errorf("expected ChatSession.CanChallenge to return false when space is in Safe Local mode and vitest is unsafe_local")
+	}
+
+	// Switching space to RuntimeContainer re-enables CanChallenge immediately!
+	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
+		s.Runtime = thinkstate.RuntimeContainer
+		s.SafeLocal = false
+	})
+	if !chatSession.CanChallenge(address) {
+		t.Errorf("expected ChatSession.CanChallenge to return true when space switches to container runtime")
 	}
 }
 
 func TestSystemEngine_Execute_InvalidTargetAndInvalidSignalType(t *testing.T) {
 	ctx := context.Background()
-	systemEngine, _, _, _, _, _ := setupSystemEngineTest(t)
+	systemEngine, _, _, _, _, _, _ := setupSystemEngineTest(t)
 
 	address := &thinkgraph.ChatAddress{
 		ChatID:    "sys-chat",

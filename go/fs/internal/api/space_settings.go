@@ -5,19 +5,39 @@ import (
 	"strings"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
+// SpaceSettingsAPI serves space-level workflow settings and ThinkState-scoped shortcut/slash catalogs.
+type SpaceSettingsAPI struct {
+	registry *config.Registry
+	manager  *thinkspace.ServiceManager
+}
+
+func NewSpaceSettingsAPI(registry *config.Registry, manager *thinkspace.ServiceManager) *SpaceSettingsAPI {
+	return &SpaceSettingsAPI{
+		registry: registry,
+		manager:  manager,
+	}
+}
+
+func (s *SpaceSettingsAPI) RegisterHandlers(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/spaces/{space_id}/settings", s.handleGetSpaceSettings)
+	mux.HandleFunc("PUT /api/spaces/{space_id}/settings", s.handleUpdateSpaceSettings)
+	mux.HandleFunc("GET /api/spaces/{space_id}/shortcuts", s.handleGetSpaceShortcuts)
+}
+
+func (s *SpaceSettingsAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
 	if spaceID == "" {
 		http.Error(w, "Missing space_id", http.StatusBadRequest)
 		return
 	}
 
-	settings, err := api.manager.GetSpaceSettings(spaceID)
+	settings, err := s.manager.GetSpaceSettings(spaceID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -31,7 +51,7 @@ func (api *ManagementAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.
 	writeProtoJSON(w, http.StatusOK, data)
 }
 
-func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *http.Request) {
+func (s *SpaceSettingsAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
 	if spaceID == "" {
 		http.Error(w, "Missing space_id", http.StatusBadRequest)
@@ -49,14 +69,14 @@ func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *ht
 		return
 	}
 
-	if err := api.manager.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
-		*s = incoming
+	if err := s.manager.UpdateSpaceSettings(spaceID, func(st *thinkspace.SpaceSettings) {
+		*st = incoming
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	updated, err := api.manager.GetSpaceSettings(spaceID)
+	updated, err := s.manager.GetSpaceSettings(spaceID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -70,7 +90,7 @@ func (api *ManagementAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *ht
 	writeProtoJSON(w, http.StatusOK, data)
 }
 
-func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http.Request) {
+func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http.Request) {
 	spaceID := r.PathValue("space_id")
 	if !isValidPathSegment(spaceID) {
 		http.Error(w, "Invalid space_id", http.StatusBadRequest)
@@ -83,16 +103,21 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 		return
 	}
 
+	var spaceState thinkspace.SpaceState
+	if s.manager != nil {
+		if st, err := s.manager.GetSpaceState(spaceID); err == nil {
+			spaceState = st
+		}
+	}
+
 	targetThinkState := strings.TrimSpace(r.URL.Query().Get("think_state"))
-	if targetThinkState == "" && chatID != "" {
-		if meta, err := api.manager.GetChatMeta(spaceID, chatID); err == nil && meta.ActiveThinkState != "" {
+	if targetThinkState == "" && chatID != "" && s.manager != nil {
+		if meta, err := s.manager.GetChatMeta(spaceID, chatID); err == nil && meta.ActiveThinkState != "" {
 			targetThinkState = meta.ActiveThinkState
 		}
 	}
-	if targetThinkState == "" {
-		if state, err := api.manager.GetSpaceState(spaceID); err == nil && state.ThinkState != "" {
-			targetThinkState = state.ThinkState
-		}
+	if targetThinkState == "" && spaceState.ThinkState != "" {
+		targetThinkState = spaceState.ThinkState
 	}
 	if targetThinkState == "" {
 		targetThinkState = "intake"
@@ -101,8 +126,8 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 	allowGuidedEpic := true
 	allowAgenticEpic := false
 	challengeDisabledBySpace := false
-	if api.manager != nil {
-		if settings, err := api.manager.GetSpaceSettings(spaceID); err == nil {
+	if s.manager != nil {
+		if settings, err := s.manager.GetSpaceSettings(spaceID); err == nil {
 			allowGuidedEpic = settings.AllowGuidedEpic
 			allowAgenticEpic = settings.AllowAgenticEpic
 			challengeDisabledBySpace = thinkstate.NormalizeChallengeTrigger(
@@ -111,9 +136,9 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 		}
 	}
 
-	effectiveRegistry := api.registry
-	if effectiveRegistry != nil && api.manager != nil {
-		if resolved, err := effectiveRegistry.ResolveForChat(api.manager.WorkspaceRoot(), spaceID, chatID); err == nil && resolved != nil {
+	effectiveRegistry := s.registry
+	if effectiveRegistry != nil && s.manager != nil {
+		if resolved, err := effectiveRegistry.ResolveForChat(s.manager.WorkspaceRoot(), spaceID, chatID); err == nil && resolved != nil {
 			effectiveRegistry = resolved
 		}
 	}
@@ -129,9 +154,13 @@ func (api *ManagementAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *http
 			}
 		}
 		if ts, ok := effectiveRegistry.GetThinkState(targetThinkState); ok && thinkstate.ResolveChallenger(ts) != nil {
-			catalog.SupportsChallenge = true
-			catalog.DefaultChallengeTrigger = string(ts.Config().Challenge.DefaultTrigger)
-			catalog.DefaultChallengeRetention = string(ts.Config().Challenge.DefaultRetention)
+			tsCfg := ts.Config()
+			safeLocal := spaceState.IsEffectiveSafeLocal(tsCfg.EffectiveRuntime())
+			if tsCfg.Challenge.CanRunInSafeLocal(safeLocal) {
+				catalog.SupportsChallenge = true
+			}
+			catalog.DefaultChallengeTrigger = string(tsCfg.Challenge.DefaultTrigger)
+			catalog.DefaultChallengeRetention = string(tsCfg.Challenge.DefaultRetention)
 		}
 
 		slashReg := effectiveRegistry.SlashRegistryForThinkState(targetThinkState)

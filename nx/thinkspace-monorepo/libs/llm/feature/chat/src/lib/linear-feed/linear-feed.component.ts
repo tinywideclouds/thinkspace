@@ -12,6 +12,7 @@ import {
   viewChild,
   viewChildren,
 } from '@angular/core';
+import { ContainerReadinessStatus } from '@org/llm-domain-thinkspace';
 import {
   ChatItem,
   ContextStage,
@@ -23,6 +24,7 @@ import {
   Turn,
   VisibleTimelineBlock,
 } from '@org/llm-domain-chat';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   ChatConnectionService,
   ChatSessionCoordinator,
@@ -38,6 +40,7 @@ import {
   ChatStrategyPromptComponent,
   FlowExecutionItemView,
   FlowFileInspectEvent,
+  ScaffoldRequestView,
 } from '@org/llm-ui-chat';
 import {
   ActionBarComponent,
@@ -98,6 +101,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
 })
 export class LinearFeedComponent {
   private destroyRef = inject(DestroyRef);
+  private workspaceState = inject(ThinkspaceStateService, { optional: true });
   public facade = inject(TimelineFacade);
   public connection = inject(ChatConnectionService);
   public coordinator = inject(ChatSessionCoordinator);
@@ -112,6 +116,23 @@ export class LinearFeedComponent {
 
   public tocNudgePx = signal<number>(0);
   public isTocOverlappingChat = signal<boolean>(false);
+
+  public isPreparingContainer = computed<boolean>(
+    () => Boolean(this.workspaceState?.isPreparingContainer?.())
+  );
+
+  public containerReadiness = computed<ContainerReadinessStatus | null>(
+    () => this.workspaceState?.containerReadiness?.() ?? null
+  );
+
+  public isContainerReadyForPendingScaffold = computed<boolean>(() => {
+    const req = this.facade.pendingScaffold();
+    const ready = this.containerReadiness();
+    if (!req || !ready?.ready) {
+      return false;
+    }
+    return ready.thinkState === req.targetThinkState;
+  });
 
   private readonly fileLoaderFn: TimelineFileContentLoader = (path, ref) =>
     this.facade.getFileContent(path, ref);
@@ -290,6 +311,20 @@ export class LinearFeedComponent {
 
   public pendingFlowRecovery(): FlowRecoveryRequest | null {
     return this.facade.pendingFlowRecovery?.() ?? null;
+  }
+
+  public onScaffoldConfigureRequested(req: ScaffoldRequestView): void {
+    if (req.targetThinkState) {
+      void this.workspaceState?.loadScaffoldPreview?.(req.targetThinkState);
+    }
+  }
+
+  public onActivatePreparedContainer(): void {
+    void this.workspaceState?.activatePreparedContainer?.();
+  }
+
+  public onDismissContainerReadiness(): void {
+    this.workspaceState?.dismissContainerReadiness?.();
   }
 
   private isAnyLeftDrawerOpen(): boolean {

@@ -22,6 +22,7 @@ type ManagementAPI struct {
 	registry *config.Registry
 	manager  *thinkspace.ServiceManager
 	appCfg   thinkspace.AppConfig
+	settings *SpaceSettingsAPI
 }
 
 func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceManager, appCfg thinkspace.AppConfig) *ManagementAPI {
@@ -29,6 +30,7 @@ func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceMana
 		registry: registry,
 		manager:  manager,
 		appCfg:   appCfg,
+		settings: NewSpaceSettingsAPI(registry, manager),
 	}
 }
 
@@ -72,11 +74,11 @@ func (api *ManagementAPI) syncExistingChatLedger(r *http.Request, chat *thinkgra
 }
 
 func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
+	if api.settings != nil {
+		api.settings.RegisterHandlers(mux)
+	}
 	mux.HandleFunc("GET /api/config", api.handleGetConfig)
 	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
-	mux.HandleFunc("GET /api/spaces/{space_id}/settings", api.handleGetSpaceSettings)
-	mux.HandleFunc("PUT /api/spaces/{space_id}/settings", api.handleUpdateSpaceSettings)
-	mux.HandleFunc("GET /api/spaces/{space_id}/shortcuts", api.handleGetSpaceShortcuts)
 	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
 	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)

@@ -14,9 +14,11 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
+  normalizeScaffoldDecision,
   parseShortcutEscalationFlow,
   resolveTargetFlowName,
 } from '@org/llm-domain-chat';
@@ -31,6 +33,7 @@ import {
   mapModelFallbackScopeToProto,
   mapPhaseGateActionToProto,
   mapRecoveryActionToProto,
+  mapRuntimeKindToProto,
 } from './shared.mappers';
 
 function mapContextSourcesToProto(sources?: ContextSource[]): ProtoContextSource[] {
@@ -328,9 +331,18 @@ export function buildReviewDecisionEvent(
   });
 }
 
-export function buildScaffoldDecisionEvent(approved: boolean): WSEvent {
+export function buildScaffoldDecisionEvent(decision: ScaffoldDecisionInput): WSEvent {
+  const normalized = normalizeScaffoldDecision(decision);
   return create(WSEventSchema, {
-    payload: { case: 'scaffoldDecision', value: { approved } },
+    payload: {
+      case: 'scaffoldDecision',
+      value: {
+        approved: normalized.approved,
+        selectedRuntime: mapRuntimeKindToProto(normalized.selectedRuntime),
+        localSafeMode: Boolean(normalized.localSafeMode),
+        customConfigYaml: normalized.customConfigYaml || '',
+      },
+    },
   });
 }
 

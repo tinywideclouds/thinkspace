@@ -25,7 +25,7 @@ describe('GateActionPanelComponent', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('section')).toBeNull();
   });
 
-  it('renders scaffold prompt with container metadata and emits scaffoldDecided', () => {
+  it('renders scaffold prompt with container metadata and emits scaffoldDecided payload', () => {
     const spy = vi.spyOn(component.scaffoldDecided, 'emit');
     componentRef.setInput('pendingScaffold', {
       targetThinkState: 'golang',
@@ -46,7 +46,11 @@ describe('GateActionPanelComponent', () => {
     ).find((b: unknown) => (b as HTMLButtonElement).textContent?.includes('Approve')) as HTMLButtonElement;
     approveBtn.click();
 
-    expect(spy).toHaveBeenCalledWith(true);
+    expect(spy).toHaveBeenCalledWith({
+      approved: true,
+      selectedRuntime: 'container',
+      localSafeMode: false,
+    });
   });
 
   it('renders strategy prompt with verification warning and canChallenge and emits strategySelected', () => {

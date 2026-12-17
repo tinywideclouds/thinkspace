@@ -673,6 +673,9 @@ export interface AgentTelemetryPayload {
 export interface TransitionTelemetryPayload {
   type: 'transition';
   targetThinkState: string;
+  configPath?: string;
+  runtime?: RuntimeKind;
+  localSafeMode?: boolean;
 }
 
 export interface EscalationTelemetryPayload {
@@ -871,4 +874,40 @@ export interface PendingScaffoldRequest {
   runtime?: RuntimeKind;
   image?: string;
   scaffoldDirectories?: string[];
+  configTargetPath?: string;
+  configExistsOnDisk?: boolean;
+  supportsLocalSafeMode?: boolean;
+  defaultLocalSafeMode?: boolean;
+  verifyCommands?: string[];
+  skippedInLocalSafeCommands?: string[];
+  defaultConfigYaml?: string;
+}
+
+export interface ScaffoldDecisionPayload {
+  approved: boolean;
+  selectedRuntime?: RuntimeKind;
+  localSafeMode?: boolean;
+  customConfigYaml?: string;
+  prepareContainerInBackground?: boolean;
+}
+
+export type ScaffoldDecisionInput = boolean | ScaffoldDecisionPayload;
+
+export function normalizeScaffoldDecision(
+  input: ScaffoldDecisionInput
+): ScaffoldDecisionPayload {
+  if (typeof input === 'boolean') {
+    return { approved: input };
+  }
+  return {
+    approved: Boolean(input.approved),
+    ...(input.selectedRuntime ? { selectedRuntime: input.selectedRuntime } : {}),
+    ...(input.localSafeMode !== undefined ? { localSafeMode: Boolean(input.localSafeMode) } : {}),
+    ...(input.customConfigYaml?.trim()
+      ? { customConfigYaml: input.customConfigYaml }
+      : {}),
+    ...(input.prepareContainerInBackground
+      ? { prepareContainerInBackground: true }
+      : {}),
+  };
 }

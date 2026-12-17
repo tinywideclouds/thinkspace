@@ -170,14 +170,13 @@ func TestGolangChallenger_RaceVerifierRunsRaceFirstAndFallsBackOnlyOnMissingCGOC
 		Name: "golang",
 		Challenge: thinkstate.ChallengeConfig{
 			Enabled:        true,
-			Verify:         []string{"go test -race -count=1 ./..."},
+			Verify:         []thinkstate.VerifyCommand{{Cmd: "go test -race -count=1 ./..."}},
 			TimeoutSeconds: 5,
 		},
 	}
 	cfg.ApplyDefaults()
 	space := golang.New(cfg)
 
-	// 1. Missing gcc / CGO retries cleanly without -race
 	cgoMissingRunner := &recordingCommandRunner{
 		onExec: func(_ string, args []string) (string, error) {
 			if strings.Contains(strings.Join(args, " "), "-race") {
@@ -195,7 +194,6 @@ func TestGolangChallenger_RaceVerifierRunsRaceFirstAndFallsBackOnlyOnMissingCGOC
 		t.Errorf("unexpected command sequence on missing CGO fallback: %+v", cgoMissingRunner.calls)
 	}
 
-	// 2. Real race/test failure MUST NOT retry without -race
 	realRaceRunner := &recordingCommandRunner{
 		onExec: func(_ string, _ []string) (string, error) {
 			return "WARNING: DATA RACE\nFAIL example.com/safemath", fmt.Errorf("exit status 1")
