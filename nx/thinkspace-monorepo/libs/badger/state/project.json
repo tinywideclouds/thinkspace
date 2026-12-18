@@ -1,0 +1,13 @@
+{
+  "name": "badger-state",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/badger/state/src",
+  "prefix": "badger",
+  "projectType": "library",
+  "tags": ["scope:badger", "type:state"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

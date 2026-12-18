@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,9 +21,21 @@ const maxRegistrationBodyBytes = 64 * 1024
 // into the host configuration registry without coupling internal/plugin to internal/config.
 type YAMLRegistrar func(rawYAML []byte, endpoint string, challengeSuffix string) ([]string, error)
 
+// ContainerBuildHint allows a self-registering host plugin daemon to advertise how to build
+// its containerized counterpart locally when promoted from Safe Local to Container runtime.
+type ContainerBuildHint struct {
+	Image      string `json:"image,omitempty"`
+	ContextDir string `json:"context_dir"`
+	Dockerfile string `json:"dockerfile"`
+}
+
+// ContainerBuildRegistrar registers a plugin-advertised local Docker build context with the host ImageManager.
+type ContainerBuildRegistrar func(imageRef string, contextDir string, dockerfile string)
+
 type RegistrationRequest struct {
-	Endpoint   string `json:"endpoint"`
-	ThinkState string `json:"think_state,omitempty"`
+	Endpoint       string              `json:"endpoint"`
+	ThinkState     string              `json:"think_state,omitempty"`
+	ContainerBuild *ContainerBuildHint `json:"container_build,omitempty"`
 }
 
 type RegistrationResponse struct {
@@ -41,6 +54,9 @@ type ControlServer struct {
 	httpServer   *http.Server
 	dialer       Dialer
 	registrar    YAMLRegistrar
+
+	mu             sync.RWMutex
+	buildRegistrar ContainerBuildRegistrar
 }
 
 // StartControlServer binds an ephemeral 127.0.0.1:0 listener, writes the atomic server.json
@@ -115,6 +131,17 @@ func writeControlLease(path string, controlPort int) (ServerLease, func(), error
 		return ServerLease{}, nil, err
 	}
 	return lease, cleanup, nil
+}
+
+// SetContainerBuildRegistrar attaches an optional callback that records plugin-advertised
+// Docker build contexts whenever a host plugin self-registers.
+func (c *ControlServer) SetContainerBuildRegistrar(fn ContainerBuildRegistrar) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.buildRegistrar = fn
+	c.mu.Unlock()
 }
 
 func (c *ControlServer) Lease() ServerLease {
@@ -205,6 +232,21 @@ func (c *ControlServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if regErr != nil {
 		http.Error(w, "Invalid advertised plugin YAML: "+regErr.Error(), http.StatusUnprocessableEntity)
 		return
+	}
+
+	if req.ContainerBuild != nil {
+		ctxDir := strings.TrimSpace(req.ContainerBuild.ContextDir)
+		dfPath := strings.TrimSpace(req.ContainerBuild.Dockerfile)
+		imgRef := strings.TrimSpace(req.ContainerBuild.Image)
+		if imgRef == "" && len(registered) > 0 {
+			imgRef = fmt.Sprintf("thinkspace/%s-plugin:latest", strings.ToLower(registered[0]))
+		}
+		c.mu.RLock()
+		buildReg := c.buildRegistrar
+		c.mu.RUnlock()
+		if buildReg != nil && imgRef != "" && ctxDir != "" && dfPath != "" {
+			buildReg(imgRef, ctxDir, dfPath)
+		}
 	}
 
 	c.logger.InfoContext(r.Context(), "🔌 Registered external ThinkState plugin",

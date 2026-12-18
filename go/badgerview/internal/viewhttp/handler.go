@@ -72,6 +72,7 @@ func registerRoutes(mux *http.ServeMux, reg *engine.Registry) {
 			r.Context(),
 			q.Get("store"),
 			q.Get("prefix"),
+			q.Get("filter"),
 			q.Get("cursor"),
 			limit,
 			reverse,
@@ -113,6 +114,7 @@ func registerRoutes(mux *http.ServeMux, reg *engine.Registry) {
 		q := r.URL.Query()
 		snap, err := reg.BuildGraph(r.Context(), q.Get("store"), engine.GraphQuery{
 			Prefix:         q.Get("prefix"),
+			Filter:         q.Get("filter"),
 			SeedKey:        q.Get("seed"),
 			Hops:           parseIntQuery(q.Get("hops"), 1),
 			Limit:          parseIntQuery(q.Get("limit"), 0),

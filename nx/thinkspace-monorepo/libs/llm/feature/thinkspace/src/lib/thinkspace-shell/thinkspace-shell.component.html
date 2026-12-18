@@ -16,6 +16,7 @@
       [tagFilterMode]="timeline.uiSettings.tagFilterMode()"
       [viewMode]="timeline.viewMode()"
       [isEditMode]="timeline.isEditMode()"
+      [isBadgerExplorerOpen]="isBadgerExplorerOpen()"
       [connected]="connection.connected()"
       (spacePickerToggled)="toggleSpacePicker()"
       (conversationsDrawerRequested)="openConversationsDrawer()"
@@ -24,6 +25,7 @@
       (viewModeChanged)="timeline.viewMode.set($event)"
       (focusModeToggled)="timeline.toggleFocusMode()"
       (editModeToggled)="timeline.toggleEditMode()"
+      (badgerExplorerRequested)="toggleBadgerExplorer()"
       (settingsRequested)="openSettings()">
     </llm-thinkspace-header>
   }
@@ -235,5 +237,18 @@
       (saved)="onSettingsSaved($event)"
       (closed)="isSettingsOpen.set(false)">
     </llm-space-settings-modal>
+  }
+
+  @if (isBadgerExplorerOpen()) {
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="BadgerDB Graph Explorer"
+      class="fixed inset-0 z-50 bg-white shadow-2xl">
+      <badger-explorer
+        [initialScopeFilter]="workspace.activeSpaceId() || ''"
+        (closed)="closeBadgerExplorer()">
+      </badger-explorer>
+    </div>
   }
 </div>

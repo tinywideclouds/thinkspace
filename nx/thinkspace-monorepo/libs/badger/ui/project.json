@@ -1,0 +1,13 @@
+{
+  "name": "badger-ui",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/badger/ui/src",
+  "prefix": "badger",
+  "projectType": "library",
+  "tags": ["scope:badger", "type:ui"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

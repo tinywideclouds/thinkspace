@@ -1,0 +1,81 @@
+@let rec = entry();
+
+@if (rec || isLoading()) {
+  <ui-node-inspector-shell
+    [title]="title()"
+    [typeLabel]="rec?.namespace || rec?.encoding || 'badger'"
+    [nodeId]="rec?.key ?? null"
+    [shortNodeId]="rec ? (rec.encoding.toUpperCase()) : null"
+    badgeVariant="indigo"
+    (closed)="closed.emit()">
+
+    @if (rec) {
+      <div inspectorHeaderActions class="flex items-center gap-1.5">
+        <button
+          type="button"
+          (click)="expandNeighborsRequested.emit(rec.key)"
+          title="Pull 1 hop of connected records onto the graph canvas"
+          class="px-2 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100">
+          +1 Hop
+        </button>
+
+        <button
+          type="button"
+          (click)="seedGraphRequested.emit(rec.key)"
+          title="Re-center graph strictly around this record"
+          class="px-2 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-white text-gray-700 border-gray-200 hover:bg-gray-100">
+          🕸️ Seed
+        </button>
+      </div>
+    }
+
+    @if (isLoading() && !rec) {
+      <div class="p-3 rounded-lg bg-white border border-gray-200 text-xs font-mono text-gray-500 animate-pulse">
+        Reading Badger key & decoding value...
+      </div>
+    }
+
+    @if (rec) {
+      <!-- Full Key Card -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-1.5">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+          Raw Badger Key
+        </span>
+        <code class="text-[11px] font-mono text-gray-900 bg-gray-50 px-2 py-1.5 rounded border border-gray-200 break-all">
+          {{ rec.key }}
+        </code>
+      </section>
+
+      <!-- Value Payload Card -->
+      <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
+            Value Payload
+          </h3>
+          @if (rec.truncated) {
+            <span class="text-[10px] font-mono font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+              truncated preview
+            </span>
+          }
+        </div>
+
+        @if (rec.encoding === 'empty' || rec.sizeBytes === 0) {
+          <div class="px-2.5 py-2 rounded bg-gray-50 border border-dashed border-gray-200 text-xs font-mono text-gray-500">
+            0-byte value (key-only index record)
+          </div>
+        } @else {
+          <pre class="m-0 p-2.5 rounded-md bg-gray-900 text-gray-100 text-[11px] font-mono overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">{{ rec.valuePreview }}</pre>
+        }
+      </section>
+
+      <!-- Promoted Core Topology & Metadata Card -->
+      <ui-node-topology-card
+        heading="Key Segments & Graph Edges"
+        [metadata]="metadataRows()"
+        [edges]="combinedEdges()"
+        [interactiveEdges]="true"
+        (edgeClicked)="onEdgeClicked($event)">
+      </ui-node-topology-card>
+    }
+  </ui-node-inspector-shell>
+}

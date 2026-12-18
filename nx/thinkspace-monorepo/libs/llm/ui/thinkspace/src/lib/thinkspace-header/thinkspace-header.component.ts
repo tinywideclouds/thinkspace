@@ -19,6 +19,7 @@ export class ThinkspaceHeaderComponent {
   public tagFilterMode = input<'visual' | 'context'>('visual');
   public viewMode = input<'linear' | 'cognitive'>('linear');
   public isEditMode = input<boolean>(false);
+  public isBadgerExplorerOpen = input<boolean>(false);
   public connected = input<boolean>(false);
 
   public spacePickerToggled = output<void>();
@@ -28,5 +29,6 @@ export class ThinkspaceHeaderComponent {
   public viewModeChanged = output<'linear' | 'cognitive'>();
   public focusModeToggled = output<void>();
   public editModeToggled = output<void>();
+  public badgerExplorerRequested = output<void>();
   public settingsRequested = output<void>();
 }

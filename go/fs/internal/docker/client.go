@@ -2,7 +2,9 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"io"
+	"strings"
 
 	"github.com/docker/docker/api/types/build"
 	"github.com/docker/docker/api/types/container"
@@ -103,4 +105,20 @@ func NewClientFromEnv() (APIClient, error) {
 		return nil, err
 	}
 	return &sdkClientAdapter{raw: raw}, nil
+}
+
+// FriendlyError converts raw Docker daemon socket/pipe connection errors into a concise,
+// user-facing message while leaving other errors unchanged.
+func FriendlyError(err error) error {
+	if err == nil {
+		return nil
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "error during connect") ||
+		strings.Contains(lower, "docker_engine") ||
+		strings.Contains(lower, "docker.sock") ||
+		strings.Contains(lower, "cannot connect to the docker daemon") {
+		return errors.New("could not connect to Docker — is it running?")
+	}
+	return err
 }

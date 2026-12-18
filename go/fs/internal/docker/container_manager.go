@@ -22,11 +22,9 @@ import (
 const (
 	DefaultWorkbenchImage = "thinkspace/workbench-server:latest"
 	DefaultGolangImage    = "thinkspace/golang-plugin:latest"
-	DefaultAngularImage   = "thinkspace/angular-plugin:latest"
 
 	DefaultWorkspaceVolume = "thinkspace-workspace"
 	DefaultGoModCacheVol   = "thinkspace-cache-gomod"
-	DefaultNpmCacheVol     = "thinkspace-cache-npm"
 	ContainerWorkspacePath = "/workspace"
 
 	workbenchContainerPort = "50051/tcp"
@@ -212,13 +210,10 @@ func DefaultImageForThinkState(cfg thinkstate.Config) string {
 	return fmt.Sprintf("thinkspace/%s-plugin:latest", name)
 }
 
-func defaultCacheMountsForThinkState(tsName string, cfg thinkstate.Config) map[string]string {
+func cacheMountsForThinkState(tsName string, cfg thinkstate.Config) map[string]string {
 	mounts := make(map[string]string)
-	switch {
-	case tsName == "golang" || strings.EqualFold(cfg.Driver, "golang"):
+	if tsName == "golang" || strings.EqualFold(cfg.Driver, "golang") {
 		mounts[DefaultGoModCacheVol] = "/go/pkg/mod"
-	case tsName == "angular" || tsName == "node":
-		mounts[DefaultNpmCacheVol] = "/home/thinkspace/.npm"
 	}
 	for vol, target := range cfg.Plugin.CacheMounts {
 		trimmedVol := strings.TrimSpace(vol)
@@ -257,7 +252,18 @@ func (m *ContainerManager) EnsurePlugin(
 	if explicitEndpoint := strings.TrimSpace(cfg.Plugin.Endpoint); explicitEndpoint != "" {
 		return explicitEndpoint, nil
 	}
+	return m.EnsurePluginContainer(ctx, cfg, policy, emitter)
+}
 
+// EnsurePluginContainer unconditionally ensures the managed Docker container for cfg (mounting /workspace
+// and all YAML-advertised cache_mounts), ignoring any stateless host-daemon Endpoint recorded during
+// host self-registration so promoted container workbenches run against the shared-volume container.
+func (m *ContainerManager) EnsurePluginContainer(
+	ctx context.Context,
+	cfg thinkstate.Config,
+	policy thinkspace.ImagePolicy,
+	emitter telemetry.Emitter,
+) (string, error) {
 	tsName := strings.ToLower(strings.TrimSpace(cfg.Name))
 	if tsName == "" {
 		return "", fmt.Errorf("thinkstate config name is empty")
@@ -277,7 +283,7 @@ func (m *ContainerManager) EnsurePlugin(
 		Image:         DefaultImageForThinkState(cfg),
 		ContainerPort: pluginContainerPort,
 		Env:           compilePluginEnv(cfg.Plugin.Env),
-		CacheMounts:   defaultCacheMountsForThinkState(tsName, cfg),
+		CacheMounts:   cacheMountsForThinkState(tsName, cfg),
 		MemoryMB:      memMB,
 		CPUs:          cpus,
 		PidsLimit:     512,
@@ -491,10 +497,14 @@ func (m *ContainerManager) ensureServiceContainer(
 		endpoint: endpoint,
 		adopted:  false,
 	}
-	m.mu.Unlock()
+	m.UnlockAfterRecord()
 
 	reporter.EmitStatus("container_status", fmt.Sprintf("Container %s ready on %s", spec.Name, endpoint), true)
 	return endpoint, nil
+}
+
+func (m *ContainerManager) UnlockAfterRecord() {
+	m.mu.Unlock()
 }
 
 func extractBoundHostPort(insp container.InspectResponse, port nat.Port) (string, error) {
@@ -533,6 +543,30 @@ func (m *ContainerManager) StopAll(ctx context.Context) error {
 		_ = m.client.ContainerRemove(ctx, rc.id, container.RemoveOptions{Force: true})
 	}
 	return firstErr
+}
+
+// EnsureThinkStateReady ensures both the shared workbench-server container and (when required)
+// the ThinkState's plugin container are running, logging raw daemon errors and returning a
+// concise user-facing error if Docker is unreachable.
+func (m *ContainerManager) EnsureThinkStateReady(
+	ctx context.Context,
+	tsCfg thinkstate.Config,
+	policy thinkspace.ImagePolicy,
+	emitter telemetry.Emitter,
+) (string, error) {
+	if _, err := m.EnsureWorkbenchServer(ctx, policy, emitter); err != nil {
+		m.logger.WarnContext(ctx, "Container workbench readiness probe failed", "error", err)
+		return "", FriendlyError(err)
+	}
+	if tsCfg.Driver == "plugin" || tsCfg.EffectiveRuntime() == thinkstate.RuntimeContainer {
+		ep, err := m.EnsurePluginContainer(ctx, tsCfg, policy, emitter)
+		if err != nil {
+			m.logger.WarnContext(ctx, "Container plugin readiness probe failed", "think_state", tsCfg.Name, "error", err)
+			return "", FriendlyError(err)
+		}
+		return ep, nil
+	}
+	return "ready", nil
 }
 
 func (m *ContainerManager) Close(ctx context.Context) error {

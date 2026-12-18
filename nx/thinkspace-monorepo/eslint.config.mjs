@@ -26,9 +26,18 @@ export default [
               onlyDependOnLibsWithTags: ['scope:core', 'scope:shared'],
             },
             {
+              sourceTag: 'scope:badger',
+              onlyDependOnLibsWithTags: [
+                'scope:badger',
+                'scope:core',
+                'scope:shared',
+              ],
+            },
+            {
               sourceTag: 'scope:llm',
               onlyDependOnLibsWithTags: [
                 'scope:llm',
+                'scope:badger',
                 'scope:core',
                 'scope:shared',
               ],

@@ -7,6 +7,7 @@ namespaces:
     description: "Conversational prompts, model responses, tool calls, branch anchors/joins, and candidate resolutions."
     segments: ["space", "chat", "id"]
     value_encoding: "json"
+    priority: 30
     subtitle_field: "content"
     kind_field: "type"
     tags_field: "tags"
@@ -17,12 +18,25 @@ namespaces:
         json_field: "edges"
         target_prefixes: ["node:event"]
         scope_segments: 2
+      - name: "fork_point"
+        source_kind: "json_field"
+        json_field: "data.fork_point"
+        target_prefixes: ["node:event"]
+        scope_segments: 2
+        dashed: true
+      - name: "tip_node"
+        source_kind: "json_field"
+        json_field: "data.tip_node_id"
+        target_prefixes: ["node:event"]
+        scope_segments: 2
+        dashed: true
 
   - prefix: "node:digest"
     label: "Memory Digests"
     description: "Distilled long-term memory chapters and sticky architectural invariants."
     segments: ["space", "chat", "id"]
     value_encoding: "json"
+    priority: 20
     title_field: "title"
     subtitle_field: "summary"
     kind_field: "kind"
@@ -41,6 +55,7 @@ namespaces:
     description: "Persistent space-scoped grounding rules and domain notes."
     segments: ["space", "chat", "id"]
     value_encoding: "json"
+    priority: 10
     subtitle_field: "content"
     tags_field: "tags"
     accent: "emerald"
@@ -57,6 +72,13 @@ namespaces:
         target_prefixes: ["node:event"]
         scope_segments: 2
         dashed: true
+    sequence_edge:
+      label: "next"
+      group_segments: 4
+      target_prefixes: ["node:event"]
+      scope_segments: 2
+      only_if_unlinked: true
+      dashed: false
 
   - prefix: "idx:lens"
     label: "Tag Lens Index"
@@ -76,5 +98,6 @@ namespaces:
     description: "Per-branch JSONL shard sync checkpoints."
     segments: ["space", "chat", "branch"]
     value_encoding: "json"
+    include_in_graph: false
     title_field: "active_shard"
     accent: "slate"

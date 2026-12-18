@@ -22,13 +22,14 @@ describe('ThinkspaceHeaderComponent', () => {
     fixture.detectChanges();
   });
 
-  it('uses a 3-column grid so the Chat/Workbench switcher stays centered and emits navigation events', () => {
+  it('uses a 3-column grid so the Chat/Workbench switcher stays centered and emits navigation & explorer events', () => {
     const host = fixture.nativeElement as HTMLElement;
     const header = host.querySelector('header') as HTMLElement;
     expect(header.className).toContain('grid-cols-[1fr_auto_1fr]');
 
     const spaceSpy = vi.spyOn(component.spacePickerToggled, 'emit');
     const surfaceSpy = vi.spyOn(component.surfaceChanged, 'emit');
+    const badgerSpy = vi.spyOn(component.badgerExplorerRequested, 'emit');
     const settingsSpy = vi.spyOn(component.settingsRequested, 'emit');
 
     (host.querySelector('button[aria-label="Switch ThinkSpace"]') as HTMLButtonElement).click();
@@ -40,11 +41,14 @@ describe('ThinkspaceHeaderComponent', () => {
     wbBtn.click();
     expect(surfaceSpy).toHaveBeenCalledWith('workbench');
 
+    (host.querySelector('button[aria-label="Open Badger Explorer"]') as HTMLButtonElement).click();
+    expect(badgerSpy).toHaveBeenCalledTimes(1);
+
     (host.querySelector('button[aria-label="Open Space Settings"]') as HTMLButtonElement).click();
     expect(settingsSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('hides chat-only controls and shows workbenchRef when activeSurface is workbench', () => {
+  it('hides chat-only controls while keeping Badger Explorer & Settings visible when activeSurface is workbench', () => {
     componentRef.setInput('activeSurface', 'workbench');
     componentRef.setInput('workbenchRef', 'proposal-cand-1');
     fixture.detectChanges();
@@ -52,5 +56,6 @@ describe('ThinkspaceHeaderComponent', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).toContain('proposal-cand-1');
     expect(host.querySelector('button[aria-label="Enter Full Focus mode"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Open Badger Explorer"]')).toBeTruthy();
   });
 });

@@ -1,0 +1,168 @@
+<div class="w-full h-full flex flex-col bg-gray-50 overflow-hidden font-sans">
+  <!-- Top Explorer Toolbar -->
+  <header class="px-4 py-2 bg-white border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20 shadow-2xs">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white shrink-0">
+        🦡 Badger Explorer
+      </span>
+      <span class="text-xs font-mono font-semibold text-gray-700 truncate">
+        {{ store.activeStoreName() || 'connecting...' }}/{{ store.activePrefix() || '*' }}
+      </span>
+      @if (store.visibleGraph().seedKey; as seed) {
+        <button
+          type="button"
+          (click)="store.navigateToPrefix(store.activePrefix())"
+          title="Exit seed mode and return to prefix graph"
+          class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 cursor-pointer shrink-0">
+          seed: {{ seed.split(':').pop() }} ×
+        </button>
+      }
+    </div>
+
+    <div class="flex items-center gap-1.5 flex-wrap text-xs">
+      <span class="text-[11px] font-mono text-gray-600 bg-gray-100 px-2 py-1 rounded border border-gray-200">
+        {{ store.visibleGraph().nodes.length }} nodes · {{ store.visibleGraph().edges.length }} edges
+      </span>
+
+      <!-- Orientation Toggle (TB / LR) -->
+      <div class="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
+        <button
+          type="button"
+          (click)="store.setOrientation('TB')"
+          [class]="(store.orientation() === 'TB'
+            ? 'bg-indigo-600 text-white'
+            : 'text-gray-700 hover:bg-white')
+            + ' px-2 py-0.5 rounded text-[11px] font-mono font-bold cursor-pointer transition-colors'">
+          TB ↓
+        </button>
+        <button
+          type="button"
+          (click)="store.setOrientation('LR')"
+          [class]="(store.orientation() === 'LR'
+            ? 'bg-indigo-600 text-white'
+            : 'text-gray-700 hover:bg-white')
+            + ' px-2 py-0.5 rounded text-[11px] font-mono font-bold cursor-pointer transition-colors'">
+          LR →
+        </button>
+      </div>
+
+      <!-- Hop Depth Selector -->
+      <div class="inline-flex items-center rounded-md border border-gray-200 bg-gray-50 p-0.5">
+        @for (h of [1, 2, 3]; track h) {
+          <button
+            type="button"
+            (click)="store.setHops(h)"
+            [class]="(store.hops() === h
+              ? 'bg-indigo-600 text-white'
+              : 'text-gray-700 hover:bg-white')
+              + ' px-2 py-0.5 rounded text-[11px] font-mono font-bold cursor-pointer transition-colors'">
+            {{ h }}h
+          </button>
+        }
+      </div>
+
+      <!-- Secondary Index Toggle -->
+      <button
+        type="button"
+        (click)="store.toggleIncludeIndexes()"
+        [class]="(store.includeIndexes()
+          ? 'bg-cyan-600 text-white border-cyan-600'
+          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100')
+          + ' px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer transition-colors'">
+        idx:*
+      </button>
+
+      <button
+        type="button"
+        (click)="fitGraph(true)"
+        class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 cursor-pointer">
+        Fit
+      </button>
+
+      <button
+        type="button"
+        (click)="store.refreshCurrentView()"
+        title="Refresh live Badger snapshot"
+        class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 cursor-pointer">
+        ↻
+      </button>
+
+      @if (showCloseButton()) {
+        <button
+          type="button"
+          (click)="closed.emit()"
+          aria-label="Close Badger Explorer"
+          class="ml-1 px-2.5 py-1 rounded-md text-xs font-bold bg-gray-900 hover:bg-gray-700 text-white cursor-pointer">
+          ✕ Close
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (store.errorMessage(); as errMsg) {
+    <div class="px-4 py-1.5 bg-red-50 border-b border-red-200 text-xs font-semibold text-red-800">
+      {{ errMsg }}
+    </div>
+  }
+
+  <!-- 3-Column Workspace: Left Key Browser | Center Graph Canvas | Right Record Inspector -->
+  <div class="flex-1 flex overflow-hidden relative">
+    <div class="w-80 max-w-[28%] h-full shrink-0 z-10">
+      <badger-key-browser
+        [stores]="store.stores()"
+        [activeStore]="store.activeStoreName()"
+        [activePrefix]="store.activePrefix()"
+        [scopeFilter]="store.scopeFilter()"
+        [breadcrumbs]="store.breadcrumbs()"
+        [buckets]="store.buckets()"
+        [totalKeys]="store.totalTreeKeys()"
+        [entries]="store.filteredEntries()"
+        [selectedKey]="store.selectedKey()"
+        [hasMoreEntries]="store.entriesHasMore()"
+        [isLoading]="store.isLoadingStores() || store.isLoadingBrowse()"
+        [isLoadingMore]="store.isLoadingMoreEntries()"
+        (storeSelected)="store.selectStore($event)"
+        (prefixSelected)="store.navigateToPrefix($event)"
+        (scopeFilterChanged)="store.setScopeFilter($event)"
+        (keySelected)="store.inspectKey($event)"
+        (keySeedRequested)="store.inspectKey($event, { focusGraphSeed: true })"
+        (loadMoreRequested)="store.loadMoreEntries()">
+      </badger-key-browser>
+    </div>
+
+    <div #viewportContainer class="flex-1 h-full relative overflow-hidden">
+      <badger-graph-view
+        #graphView
+        [snapshot]="store.visibleGraph()"
+        [selectedKey]="store.selectedKey()"
+        [orientation]="store.orientation()"
+        (nodeSelected)="onCanvasNodeSelected($event)"
+        (nodeZoomRequested)="onCanvasNodeZoomed($event)"
+        (backgroundClicked)="store.clearSelection()"
+        (layoutChanged)="onLayoutChanged($event)">
+      </badger-graph-view>
+
+      @if (!store.isLoadingGraph() && store.visibleGraph().nodes.length === 0) {
+        <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div class="px-4 py-3 rounded-xl bg-white/90 border border-gray-200 shadow-sm text-xs text-gray-600">
+            No graph nodes under current prefix/filter — toggle <code class="font-mono">idx:*</code> or choose another prefix.
+          </div>
+        </div>
+      }
+    </div>
+
+    @if (store.selectedKey()) {
+      <div class="w-96 max-w-[34%] h-full shrink-0 z-20 border-l border-gray-200 shadow-lg">
+        <badger-record-inspector
+          [entry]="store.selectedEntry()"
+          [inboundEdges]="store.inboundEdgesForSelected()"
+          [isLoading]="store.isLoadingEntry()"
+          (closed)="store.clearSelection()"
+          (expandNeighborsRequested)="store.expandNeighborhood($event)"
+          (seedGraphRequested)="store.focusSeedGraph($event)"
+          (edgeTargetClicked)="store.inspectKey($event)">
+        </badger-record-inspector>
+      </div>
+    }
+  </div>
+</div>

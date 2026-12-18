@@ -72,3 +72,8 @@ npx nx g @nx/angular:library --directory=libs/llm-plugin/core/transport --name=l
 npx nx g @nx/angular:library --directory=libs/llm-plugin/domain/typescript --name=llm-plugin-domain-typescript --importPath=@org/llm-plugin-domain-typescript --prefix=llm  --tags="scope:llm-plugin" --unitTestRunner=vitest-analog  --linter=eslint  --skipModule  --strict --no-interactive
 
 nx g @nx/angular:application --directory=apps/llm-plugins/typescript
+
+
+npx nx g @nx/angular:library --name=badger-state --directory=libs/badger/state
+
+npx nx g @nx/angular:library --name=badger-ui --directory=libs/badger/ui

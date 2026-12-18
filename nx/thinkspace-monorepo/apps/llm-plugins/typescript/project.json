@@ -40,6 +40,13 @@
         }
       }
     },
+    "serve": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/llm-plugins/typescript/main.mjs --host-plugin"
+      }
+    },
     "lint": {
       "executor": "@nx/eslint:lint"
     }

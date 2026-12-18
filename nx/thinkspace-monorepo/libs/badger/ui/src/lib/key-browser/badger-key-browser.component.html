@@ -1,0 +1,174 @@
+<aside class="w-full h-full bg-white border-r border-gray-200 flex flex-col font-sans overflow-hidden">
+  <!-- Store Picker & Substring Filter -->
+  <div class="p-3 border-b border-gray-200 bg-gray-50 flex flex-col gap-2 shrink-0">
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+        🗄️ Badger Store
+      </span>
+      <span class="text-[10px] font-mono text-gray-500">
+        {{ totalKeys() }} {{ totalKeys() === 1 ? 'key' : 'keys' }}
+      </span>
+    </div>
+
+    @if (stores().length > 1) {
+      <select
+        aria-label="Select Badger store"
+        [value]="activeStore()"
+        (change)="onStoreChange($event)"
+        class="w-full px-2.5 py-1.5 text-xs font-mono font-semibold bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        @for (st of stores(); track st.name) {
+          <option [value]="st.name">{{ st.name }}</option>
+        }
+      </select>
+    } @else if (activeStore()) {
+      <div class="px-2.5 py-1 rounded bg-white border border-gray-200 text-xs font-mono font-bold text-indigo-800">
+        {{ activeStore() }}
+      </div>
+    }
+
+    <!-- Filter Input (e.g. active space ID) -->
+    <div class="relative flex items-center">
+      <input
+        type="text"
+        aria-label="Filter keys or nodes"
+        [value]="scopeFilter()"
+        (input)="onFilterInput($event)"
+        placeholder="Filter keys / space (e.g. epic-nodes)..."
+        class="w-full pl-2.5 pr-7 py-1.5 text-xs font-mono bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      @if (scopeFilter()) {
+        <button
+          type="button"
+          (click)="clearFilter()"
+          aria-label="Clear key filter"
+          class="absolute right-1.5 w-5 h-5 rounded flex items-center justify-center text-gray-400 hover:text-gray-700 cursor-pointer">
+          ×
+        </button>
+      }
+    </div>
+
+    <!-- Prefix Breadcrumbs -->
+    <div class="flex items-center gap-1 flex-wrap text-[11px] font-mono pt-0.5">
+      <button
+        type="button"
+        (click)="prefixSelected.emit('')"
+        [class]="!activePrefix()
+          ? 'px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold cursor-pointer'
+          : 'px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 cursor-pointer'">
+        root
+      </button>
+      @for (crumb of breadcrumbs(); track crumb.prefix) {
+        <span class="text-gray-400">:</span>
+        <button
+          type="button"
+          (click)="prefixSelected.emit(crumb.prefix)"
+          [class]="activePrefix() === crumb.prefix
+            ? 'px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold cursor-pointer truncate max-w-[140px]'
+            : 'px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 cursor-pointer truncate max-w-[140px]'">
+          {{ crumb.label }}
+        </button>
+      }
+    </div>
+  </div>
+
+  <!-- Scrollable Prefix Buckets & Keys -->
+  <div class="flex-1 overflow-y-auto p-2.5 flex flex-col gap-3 bg-gray-50/40">
+    @if (isLoading()) {
+      <div class="p-3 text-xs font-mono text-gray-500 animate-pulse">
+        Scanning prefix tree...
+      </div>
+    } @else {
+      @if (buckets().length > 0) {
+        <section class="flex flex-col gap-1">
+          <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+            Prefix Namespaces ({{ buckets().length }})
+          </div>
+          @for (bucket of buckets(); track bucket.prefix) {
+            <button
+              type="button"
+              (click)="onBucketClick(bucket)"
+              class="w-full text-left px-2.5 py-1.5 rounded-md bg-white hover:bg-indigo-50/70 border border-gray-200 hover:border-indigo-300 transition-colors cursor-pointer flex items-center justify-between gap-2">
+              <div class="min-w-0 flex flex-col">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-mono font-bold text-gray-800 truncate">
+                    {{ bucket.segment }}{{ bucket.hasChildren ? ':' : '' }}
+                  </span>
+                  @if (bucket.isIndex) {
+                    <span class="text-[9px] font-mono font-bold uppercase px-1 py-0.2 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 shrink-0">
+                      idx
+                    </span>
+                  }
+                </div>
+                @if (bucket.label && bucket.label !== bucket.segment) {
+                  <span class="text-[10px] text-gray-500 truncate">{{ bucket.label }}</span>
+                }
+              </div>
+
+              <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 shrink-0">
+                {{ bucket.keyCount }}
+              </span>
+            </button>
+          }
+        </section>
+      }
+
+      <section class="flex flex-col gap-1">
+        <div class="px-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-gray-500">
+          <span>Keys ({{ entries().length }})</span>
+          @if (scopeFilter()) {
+            <span class="font-mono text-indigo-700 normal-case">filtered</span>
+          }
+        </div>
+
+        @if (entries().length === 0) {
+          <div class="p-3 rounded-md bg-white border border-dashed border-gray-200 text-xs text-gray-500">
+            No keys matching current prefix/filter.
+          </div>
+        } @else {
+          @for (entry of entries(); track entry.key) {
+            @let active = selectedKey() === entry.key;
+            <div
+              [class]="(active
+                ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-200'
+                : 'bg-white border-gray-200 hover:border-indigo-300')
+                + ' rounded-md border px-2 py-1.5 flex items-center justify-between gap-1.5 transition-colors'">
+              <button
+                type="button"
+                (click)="keySelected.emit(entry.key)"
+                [title]="entry.key"
+                class="min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer flex flex-col">
+                <span
+                  [class]="active
+                    ? 'text-[11px] font-mono font-bold text-indigo-900 truncate'
+                    : 'text-[11px] font-mono text-gray-800 truncate'">
+                  {{ formatRelativeKey(entry.key) }}
+                </span>
+                <span class="text-[10px] font-mono text-gray-400">
+                  {{ formatSize(entry.sizeBytes) }}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                (click)="keySeedRequested.emit(entry.key)"
+                title="Seed multi-hop graph around this key"
+                aria-label="Seed graph from key"
+                class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 cursor-pointer shrink-0">
+                🕸️
+              </button>
+            </div>
+          }
+
+          @if (hasMoreEntries()) {
+            <button
+              type="button"
+              [disabled]="isLoadingMore()"
+              (click)="loadMoreRequested.emit()"
+              class="mt-1 py-1.5 px-3 rounded-md bg-white hover:bg-gray-100 border border-gray-300 text-xs font-semibold text-gray-700 cursor-pointer disabled:opacity-50">
+              {{ isLoadingMore() ? 'Loading...' : 'Load More Keys' }}
+            </button>
+          }
+        }
+      </section>
+    }
+  </div>
+</aside>

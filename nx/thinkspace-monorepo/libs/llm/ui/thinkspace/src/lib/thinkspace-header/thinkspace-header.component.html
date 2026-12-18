@@ -123,6 +123,18 @@
 
     <button
       type="button"
+      (click)="badgerExplorerRequested.emit()"
+      aria-label="Open Badger Explorer"
+      title="BadgerDB Graph & KV Explorer"
+      [class]="(isBadgerExplorerOpen()
+        ? 'border-indigo-400 bg-indigo-50 text-indigo-800'
+        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600')
+        + ' w-7 h-7 flex items-center justify-center rounded-md border text-xs cursor-pointer transition-colors'">
+      🕸️
+    </button>
+
+    <button
+      type="button"
       (click)="settingsRequested.emit()"
       aria-label="Open Space Settings"
       title="Space workflow settings"

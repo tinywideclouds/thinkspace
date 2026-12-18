@@ -32,6 +32,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
+const testAdvertisedAngularImage = "thinkspace/angular-plugin:latest"
+
 type angularContainerMock struct {
 	created        bool
 	lastMountCount int
@@ -74,7 +76,7 @@ func (m *angularContainerMock) ContainerInspect(_ context.Context, id string) (c
 	}
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{ID: "cid-ng", State: &container.State{Running: true}},
-		Config:            &container.Config{Image: docker.DefaultAngularImage},
+		Config:            &container.Config{Image: testAdvertisedAngularImage},
 		NetworkSettings: &container.NetworkSettings{
 			NetworkSettingsBase: container.NetworkSettingsBase{
 				Ports: nat.PortMap{"50052/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "55200"}}},
@@ -243,17 +245,21 @@ func TestAngularPluginReadiness_LargePayloadsNodeModulesExclusionCapabilitiesAnd
 		t.Errorf("expected Patcher to negotiate remote DefaultPatchFormat 'ts_ast_json', got %q", angularSrv.receivedFmt)
 	}
 
-	// 5. ContainerManager mounts DefaultNpmCacheVol + custom Plugin.CacheMounts + Env for Angular
+	// 5. ContainerManager mounts plugin-advertised Plugin.CacheMounts + Image + Env without hardcoding language names in Go
 	mockDocker := &angularContainerMock{}
 	cm := docker.NewContainerManager(nil, mockDocker, nil)
 	cm.SetReadinessProber(func(context.Context, string) error { return nil })
-	ngCfg.Plugin.CacheMounts = map[string]string{"thinkspace-cache-ng": "/workspace/.angular/cache"}
+	ngCfg.Plugin.Image = testAdvertisedAngularImage
+	ngCfg.Plugin.CacheMounts = map[string]string{
+		"thinkspace-cache-npm": "/home/thinkspace/.npm",
+		"thinkspace-cache-ng":  "/workspace/.angular/cache",
+	}
 	ngCfg.Plugin.Env = map[string]string{"NG_CLI_ANALYTICS": "false"}
 	if _, err := cm.EnsurePlugin(ctx, ngCfg, thinkspace.PullAlways, nil); err != nil {
 		t.Fatalf("EnsurePlugin(angular) failed: %v", err)
 	}
 	if mockDocker.lastMountCount != 3 {
-		t.Errorf("expected 3 mounts (/workspace + npm cache + custom angular cache), got %d", mockDocker.lastMountCount)
+		t.Errorf("expected 3 mounts (/workspace + 2 plugin-advertised cache_mounts), got %d", mockDocker.lastMountCount)
 	}
 	if len(mockDocker.lastEnv) != 1 || mockDocker.lastEnv[0] != "NG_CLI_ANALYTICS=false" {
 		t.Errorf("expected NG_CLI_ANALYTICS=false env var on container, got %v", mockDocker.lastEnv)

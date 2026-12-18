@@ -38,20 +38,42 @@ type EdgeRule struct {
 	Dashed         bool           `yaml:"dashed,omitempty" json:"dashed,omitempty"`
 }
 
+// SequenceEdgeRule projects ordered secondary-index keys into sequential edges between
+// consecutive target primary records within the same partition (GroupSegments).
+type SequenceEdgeRule struct {
+	Label          string   `yaml:"label,omitempty" json:"label,omitempty"`
+	GroupSegments  int      `yaml:"group_segments" json:"groupSegments"`
+	TargetSegment  int      `yaml:"target_segment,omitempty" json:"targetSegment,omitempty"` // 0 or negative = trailing segment
+	TargetPrefixes []string `yaml:"target_prefixes" json:"targetPrefixes"`
+	ScopeSegments  int      `yaml:"scope_segments,omitempty" json:"scopeSegments,omitempty"`
+	OnlyIfUnlinked bool     `yaml:"only_if_unlinked,omitempty" json:"onlyIfUnlinked,omitempty"`
+	Dashed         bool     `yaml:"dashed,omitempty" json:"dashed,omitempty"`
+}
+
 type NamespaceSpec struct {
-	Prefix        string        `yaml:"prefix" json:"prefix"`
-	Label         string        `yaml:"label" json:"label"`
-	Description   string        `yaml:"description,omitempty" json:"description,omitempty"`
-	Delimiter     string        `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`
-	Segments      []string      `yaml:"segments,omitempty" json:"segments,omitempty"`
-	ValueEncoding ValueEncoding `yaml:"value_encoding,omitempty" json:"valueEncoding,omitempty"`
-	IsIndex       bool          `yaml:"is_index,omitempty" json:"isIndex,omitempty"`
-	TitleField    string        `yaml:"title_field,omitempty" json:"titleField,omitempty"`
-	SubtitleField string        `yaml:"subtitle_field,omitempty" json:"subtitleField,omitempty"`
-	KindField     string        `yaml:"kind_field,omitempty" json:"kindField,omitempty"`
-	TagsField     string        `yaml:"tags_field,omitempty" json:"tagsField,omitempty"`
-	Accent        string        `yaml:"accent,omitempty" json:"accent,omitempty"`
-	Edges         []EdgeRule    `yaml:"edges,omitempty" json:"edges,omitempty"`
+	Prefix         string            `yaml:"prefix" json:"prefix"`
+	Label          string            `yaml:"label" json:"label"`
+	Description    string            `yaml:"description,omitempty" json:"description,omitempty"`
+	Delimiter      string            `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`
+	Segments       []string          `yaml:"segments,omitempty" json:"segments,omitempty"`
+	ValueEncoding  ValueEncoding     `yaml:"value_encoding,omitempty" json:"valueEncoding,omitempty"`
+	IsIndex        bool              `yaml:"is_index,omitempty" json:"isIndex,omitempty"`
+	IncludeInGraph *bool             `yaml:"include_in_graph,omitempty" json:"includeInGraph,omitempty"`
+	Priority       int               `yaml:"priority,omitempty" json:"priority,omitempty"`
+	TitleField     string            `yaml:"title_field,omitempty" json:"titleField,omitempty"`
+	SubtitleField  string            `yaml:"subtitle_field,omitempty" json:"subtitleField,omitempty"`
+	KindField      string            `yaml:"kind_field,omitempty" json:"kindField,omitempty"`
+	TagsField      string            `yaml:"tags_field,omitempty" json:"tagsField,omitempty"`
+	Accent         string            `yaml:"accent,omitempty" json:"accent,omitempty"`
+	Edges          []EdgeRule        `yaml:"edges,omitempty" json:"edges,omitempty"`
+	SequenceEdge   *SequenceEdgeRule `yaml:"sequence_edge,omitempty" json:"sequenceEdge,omitempty"`
+}
+
+func (n NamespaceSpec) GraphEnabled() bool {
+	if n.IncludeInGraph == nil {
+		return true
+	}
+	return *n.IncludeInGraph
 }
 
 type Descriptor struct {
@@ -107,6 +129,9 @@ func ParseYAML(raw []byte) (Descriptor, error) {
 			} else {
 				ns.ValueEncoding = EncodingAuto
 			}
+		}
+		if ns.SequenceEdge != nil && strings.TrimSpace(ns.SequenceEdge.Label) == "" {
+			ns.SequenceEdge.Label = "next"
 		}
 		normalized = append(normalized, ns)
 	}

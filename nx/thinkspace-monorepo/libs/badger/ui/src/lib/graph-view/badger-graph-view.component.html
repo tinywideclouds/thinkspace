@@ -1,0 +1,44 @@
+<ui-graph-canvas
+  class="w-full h-full block bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]"
+  (backgroundClicked)="backgroundClicked.emit()">
+
+  <ui-dag-edges [edges]="layout().edges"></ui-dag-edges>
+
+  <div class="absolute top-0 left-0 w-full h-full z-10 pointer-events-none">
+    @for (positioned of layout().nodes; track positioned.id) {
+      @let item = positioned.data;
+      <button
+        type="button"
+        title="Click to inspect record · Double-click to focus neighborhood"
+        class="pointer-events-auto absolute p-0 bg-transparent border-0 text-left cursor-pointer focus:outline-none"
+        [style.transform]="'translate(' + positioned.x + 'px, ' + positioned.y + 'px)'"
+        [uiGraphNode]="positioned"
+        (nodeSelect)="nodeSelected.emit($event.data)"
+        (nodeZoom)="onNodeZoom($event)">
+
+        <ui-graph-node-card
+          [title]="item.title"
+          [subtitle]="item.subtitle || item.key"
+          [kindLabel]="item.kind"
+          [shortId]="getShortId(item.key)"
+          [badge]="formatNodeBadge(item)"
+          [accent]="getAccent(item)"
+          [dashed]="!!item.isIndex"
+          [selected]="selectedKey() === item.key"
+          [width]="positioned.width"
+          [minHeight]="positioned.height">
+
+          @if (item.tags && item.tags.length > 0) {
+            <div class="flex flex-wrap gap-1 pt-1 border-t border-gray-100">
+              @for (tag of item.tags.slice(0, 3); track tag) {
+                <span class="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                  #{{ tag }}
+                </span>
+              }
+            </div>
+          }
+        </ui-graph-node-card>
+      </button>
+    }
+  </div>
+</ui-graph-canvas>

@@ -159,7 +159,7 @@ func newRealGitIntegrationHarness(t *testing.T, client llm.ModelClient) (
 ) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	workspaceRoot := t.TempDir()
+	workspaceRoot := shortTempDir(t)
 
 	opts := badger.DefaultOptions("").WithInMemory(true).WithLogger(nil)
 	graphDB, err := db.NewBadgerGraph(opts)
@@ -207,7 +207,13 @@ func TestIntegration_ChatEscalateScoutCompetitiveFanOutZeroTokenSynthesisAndReci
 
 	var managerPass int
 	client := &routedLLMClient{
-		handler: func(_ context.Context, spec thinkstate.ModelSpec, b cognition.ThinkBundle, reg *tools.Registry) (llm.StreamChunk, error) {
+		handler: func(_ context.Context, _ thinkstate.ModelSpec, b cognition.ThinkBundle, reg *tools.Registry) (llm.StreamChunk, error) {
+			if strings.Contains(b.Rules.Persona, "[FORMATTING]: You MUST reply with ONLY a JSON object") {
+				return llm.StreamChunk{
+					Text: `{"thought":"Compress","digests":[{"topic_name":"Counter","tags":["counter"],"summary":"Counter built."}]}`,
+				}, nil
+			}
+
 			cat := b.Trajectory.Catalyst.Content
 
 			// 1. Chat advisor escalates to Architect
@@ -278,7 +284,6 @@ func TestIntegration_ChatEscalateScoutCompetitiveFanOutZeroTokenSynthesisAndReci
 
 			// 5. Synthesis worker: zero-token adopt_files of agent-1!
 			if strings.Contains(cat, "Zero-Token File Adoption Rules") {
-				// Extract agent-1 candidate ID from ContextDigest
 				var cand1ID string
 				for _, mem := range b.Trajectory.LongTermMemory {
 					for line := range strings.SplitSeq(mem, "\n") {
@@ -317,7 +322,10 @@ func TestIntegration_ChatEscalateScoutCompetitiveFanOutZeroTokenSynthesisAndReci
 
 	reg, svcMgr, turnMgr, graphDB, _ := newRealGitIntegrationHarness(t, client)
 	spaceID := "golang-e2e"
-	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
+		s.ThinkState = "golang"
+		s.SetThinkStateSafeLocal("golang", false)
+	})
 
 	meta, err := svcMgr.CreateChat(ctx, spaceID, "Counter Feature")
 	if err != nil {
@@ -405,7 +413,7 @@ func TestIntegration_PolyglotMultiRepoGuidedEpicWaveReviewSteerAndSquashMerge(t 
 
 	// Seed two external origin Git repositories: `docs-portal` (concept) and `notes-archive` (concept)
 	seedOrigin := func(files map[string]string) string {
-		dir := t.TempDir()
+		dir := shortTempDir(t)
 		eng := gitwb.NewGoGitEngine(dir, true)
 		if err := eng.InitWorkbench(ctx, "main"); err != nil {
 			t.Fatalf("InitWorkbench(origin) failed: %v", err)
@@ -431,6 +439,12 @@ func TestIntegration_PolyglotMultiRepoGuidedEpicWaveReviewSteerAndSquashMerge(t 
 	waveReviewPass := 0
 	client := &routedLLMClient{
 		handler: func(_ context.Context, _ thinkstate.ModelSpec, b cognition.ThinkBundle, reg *tools.Registry) (llm.StreamChunk, error) {
+			if strings.Contains(b.Rules.Persona, "[FORMATTING]: You MUST reply with ONLY a JSON object") {
+				return llm.StreamChunk{
+					Text: `{"thought":"Compress","digests":[{"topic_name":"Sumerian Edition","tags":["sumerian"],"summary":"Completed cross-repo Sumerian corpus."}]}`,
+				}, nil
+			}
+
 			cat := b.Trajectory.Catalyst.Content
 
 			// 1. Planner compiles initial 2-repo DAG (and handles steered replan after Phase 1!)
@@ -530,26 +544,27 @@ func TestIntegration_PolyglotMultiRepoGuidedEpicWaveReviewSteerAndSquashMerge(t 
 	spaceID := "polyglot-corpus"
 	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "concept" })
 
-	if err := svcMgr.MountRepo(ctx, spaceID, workbench.RepoMount{
-		Name:          "docs-portal",
-		RepoURL:       portalOrigin,
-		DefaultBranch: "main",
-		ThinkState:    "concept",
-	}); err != nil {
-		t.Fatalf("MountRepo(docs-portal) failed: %v", err)
-	}
-	if err := svcMgr.MountRepo(ctx, spaceID, workbench.RepoMount{
-		Name:          "notes-archive",
-		RepoURL:       archiveOrigin,
-		DefaultBranch: "main",
-		ThinkState:    "concept",
-	}); err != nil {
-		t.Fatalf("MountRepo(notes-archive) failed: %v", err)
+	svc := svcMgr.GetService(spaceID)
+	wbRoot := svc.WorkbenchDirectory(spaceID)
+	for _, mount := range []workbench.RepoMount{
+		{Name: "docs-portal", RepoURL: portalOrigin, DefaultBranch: "main", ThinkState: "concept"},
+		{Name: "notes-archive", RepoURL: archiveOrigin, DefaultBranch: "main", ThinkState: "concept"},
+	} {
+		dest := filepath.Join(wbRoot, mount.Name)
+		if err := gitfs.CloneRepository(ctx, mount.RepoURL, mount.DefaultBranch, dest); err != nil {
+			t.Fatalf("CloneRepository(%s) failed: %v", mount.Name, err)
+		}
+		if err := svc.RegisterRepoMount(ctx, mount); err != nil {
+			t.Fatalf("RegisterRepoMount(%s) failed: %v", mount.Name, err)
+		}
 	}
 
 	meta, err := svcMgr.CreateChat(ctx, spaceID, "Guided Polyglot Epic")
 	if err != nil {
 		t.Fatalf("CreateChat failed: %v", err)
+	}
+	if sess, sessErr := turnMgr.GetSession(ctx, spaceID, meta.ID); sessErr == nil {
+		sess.SetDigestionRunner(func(fn func()) { fn() })
 	}
 
 	// Steer after Phase 1 to insert wp-glossary, then continue after Phase 2, then accept final squashed candidate!
@@ -569,8 +584,6 @@ func TestIntegration_PolyglotMultiRepoGuidedEpicWaveReviewSteerAndSquashMerge(t 
 		t.Errorf("expected 3 wave_reviewer adjudications across steered 3-phase Guided Epic, got %d", waveReviewPass)
 	}
 
-	svc := svcMgr.GetService(spaceID)
-	wbRoot := svc.WorkbenchDirectory(spaceID)
 	for _, expectedRel := range []string{
 		"notes-archive/docs/shuruppak.md",
 		"notes-archive/docs/glossary.md",
@@ -596,6 +609,12 @@ func TestIntegration_AdversarialChallengeLockedRepairAndDiamondAsideRehydrationP
 	workerCall := 0
 	client := &routedLLMClient{
 		handler: func(_ context.Context, _ thinkstate.ModelSpec, b cognition.ThinkBundle, reg *tools.Registry) (llm.StreamChunk, error) {
+			if strings.Contains(b.Rules.Persona, "[FORMATTING]: You MUST reply with ONLY a JSON object") {
+				return llm.StreamChunk{
+					Text: `{"thought":"Compress","digests":[{"topic_name":"SafeDiv","tags":["safemath"],"summary":"SafeDiv hardened."}]}`,
+				}, nil
+			}
+
 			cat := b.Trajectory.Catalyst.Content
 
 			// 1. Arbitrator adjudicates failing black-box test as `real_bug`
@@ -637,6 +656,11 @@ func TestIntegration_AdversarialChallengeLockedRepairAndDiamondAsideRehydrationP
 						t.Errorf("blindfold breach: Challenger saw implementation body of %s:\n%s", f.Path, f.Content)
 					}
 				}
+				for _, mem := range b.Trajectory.LongTermMemory {
+					if strings.Contains(mem, "a / b") {
+						t.Errorf("blindfold breach: Challenger LongTermMemory leaked implementation body:\n%s", mem)
+					}
+				}
 				return llm.StreamChunk{
 					Text: `{"thought":"Probe zero divisor boundary","patches":[{"file":"src/safemath/div_adversarial_test.go","action":"full_replace","code":"package safemath_test\n\nimport (\n\t\"testing\"\n\t\"example.com/mathlib/safemath\"\n)\n\nfunc TestSafeDiv_ZeroDivisor_Adversarial(t *testing.T) {\n\tif _, err := safemath.SafeDiv(10, 0); err == nil {\n\t\tt.Fatal(\"expected error on zero divisor\")\n\t}\n}\n"}]}`,
 				}, nil
@@ -667,7 +691,11 @@ func TestIntegration_AdversarialChallengeLockedRepairAndDiamondAsideRehydrationP
 
 	_, svcMgr, turnMgr, graphDB, workspaceRoot := newRealGitIntegrationHarness(t, client)
 	spaceID := "golang-challenge"
-	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
+		s.ThinkState = "golang"
+		// Explicitly opt into full local test & race execution (SafeLocal = false) so auto_before_review runs!
+		s.SetThinkStateSafeLocal("golang", false)
+	})
 	_ = svcMgr.UpdateSpaceSettings(spaceID, func(s *thinkspace.SpaceSettings) {
 		s.ChallengeTrigger = "auto_before_review"
 		s.ChallengeRetention = "ephemeral"
@@ -743,4 +771,14 @@ func TestIntegration_AdversarialChallengeLockedRepairAndDiamondAsideRehydrationP
 	if err != nil || len(snap.Timeline) != len(afterRehydrate) {
 		t.Fatalf("ReplayStateAsOf(0) length %d != Badger stitched timeline %d (err=%v)", len(snap.Timeline), len(afterRehydrate), err)
 	}
+}
+
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ts-it-*")
+	if err != nil {
+		t.Fatalf("os.MkdirTemp failed: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }

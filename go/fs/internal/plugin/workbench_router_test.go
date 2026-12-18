@@ -11,7 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-func TestWorkbenchRouter_TransitionsSeamlesslyFromLocalToContainerOnDemand(t *testing.T) {
+func TestWorkbenchRouter_TransitionsSeamlesslyFromLocalToContainerAndHydratesLocalFiles(t *testing.T) {
 	ctx := context.Background()
 	localDir := t.TempDir()
 	remoteClient, volumeRoot := setupBufconnWorkbench(t)
@@ -30,7 +30,7 @@ func TestWorkbenchRouter_TransitionsSeamlesslyFromLocalToContainerOnDemand(t *te
 		},
 	)
 
-	// Phase 1: Space starts in `intake` (runtime: local) -> SpaceID() is empty and writes hit local host disk
+	// Phase 1: Space starts in local / Safe Local mode -> SpaceID() is empty and writes hit local host disk
 	if got := router.SpaceID(); got != "" {
 		t.Fatalf("expected empty SpaceID in local mode, got %q", got)
 	}
@@ -40,12 +40,21 @@ func TestWorkbenchRouter_TransitionsSeamlesslyFromLocalToContainerOnDemand(t *te
 	if err := router.WriteFile(ctx, "notes.md", []byte("local intake note")); err != nil {
 		t.Fatalf("local WriteFile failed: %v", err)
 	}
+	if _, err := router.Snapshot(ctx, "main", "chore: seed local notes"); err != nil {
+		t.Fatalf("local Snapshot failed: %v", err)
+	}
 
-	// Phase 2: Chat transitions to `golang` (runtime: container) -> router switches to remote WorkbenchClient,
-	// auto-initializes remote branch on first write, and keeps local host dir untouched!
+	// Phase 2: Root promotes to Container mode -> router switches to remote WorkbenchClient,
+	// automatically hydrates notes.md from localDir into the fresh container volume, and routes
+	// subsequent writes exclusively to the container volume!
 	containerActive.Store(true)
 	if got := router.SpaceID(); got != "golang-space" {
 		t.Fatalf("expected SpaceID 'golang-space' in container mode, got %q", got)
+	}
+
+	hydratedNote, err := router.ReadFile(ctx, "notes.md")
+	if err != nil || string(hydratedNote) != "local intake note" {
+		t.Fatalf("expected local notes.md automatically hydrated into container volume on promotion, got %q (err=%v)", string(hydratedNote), err)
 	}
 
 	if err := router.WriteFile(ctx, "src/go.mod", []byte("module containerized\n\ngo 1.27\n")); err != nil {
@@ -60,7 +69,7 @@ func TestWorkbenchRouter_TransitionsSeamlesslyFromLocalToContainerOnDemand(t *te
 		t.Fatalf("expected remote go.mod content, got %q (err=%v)", string(data), err)
 	}
 
-	// Verify file materialized on the container volume, NOT in localDir
+	// Verify new container writes materialized on the container volume, NOT in localDir
 	if _, err := workbench.New(filepath.Join(volumeRoot, "golang-space")).ReadFile(ctx, "src/go.mod"); err != nil {
 		t.Errorf("expected src/go.mod inside container volume: %v", err)
 	}

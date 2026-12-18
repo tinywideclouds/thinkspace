@@ -24,8 +24,8 @@ type RemoteWorkbenchResolver func(ctx context.Context) (*WorkbenchClient, error)
 
 // WorkbenchRouter dynamically delegates WorkspaceFS, Versioner, Inspector, HeadInspector,
 // MultiHeadInspector, and RepoMounter calls to either a containerized *WorkbenchClient or
-// local host backends, enabling zero-Docker startup in `intake`/`concept` and seamless on-demand
-// container spin-up the moment a chat transitions into a `runtime: container` ThinkState.
+// local host backends, enabling zero-Docker startup in `intake`/`concept`/Safe Local mode
+// and zero-loss hydration into the container volume when promoted to `runtime: container`.
 type WorkbenchRouter struct {
 	localFS        workbench.WorkspaceFS
 	localVersioner workbench.Versioner
@@ -61,6 +61,55 @@ func (r *WorkbenchRouter) remote(ctx context.Context) (*WorkbenchClient, error) 
 	return r.resolveRemote(ctx)
 }
 
+func hasVisibleFiles(entries []workbench.TreeEntry) bool {
+	for _, entry := range entries {
+		if !entry.IsDir && !isIgnoredPluginSnapshotPath(entry.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *WorkbenchRouter) hydrateRemoteFromLocalIfEmpty(
+	ctx context.Context,
+	cli *WorkbenchClient,
+	branch string,
+) error {
+	if r.localFS == nil {
+		return nil
+	}
+	remoteEntries, err := cli.ListTree(ctx)
+	if err == nil && hasVisibleFiles(remoteEntries) {
+		return nil
+	}
+
+	localEntries, localErr := r.localFS.ListTree(ctx)
+	if localErr != nil || !hasVisibleFiles(localEntries) {
+		return nil
+	}
+
+	copied := 0
+	for _, entry := range localEntries {
+		if entry.IsDir || isIgnoredPluginSnapshotPath(entry.Path) {
+			continue
+		}
+		data, readErr := r.localFS.ReadFile(ctx, entry.Path)
+		if readErr != nil {
+			continue
+		}
+		if writeErr := cli.WriteFile(ctx, entry.Path, data); writeErr != nil {
+			return fmt.Errorf("hydrating local file %q into container workbench: %w", entry.Path, writeErr)
+		}
+		copied++
+	}
+	if copied > 0 {
+		if _, snapErr := cli.Snapshot(ctx, branch, "chore: sync local workbench to container"); snapErr != nil {
+			return fmt.Errorf("snapshotting hydrated container workbench: %w", snapErr)
+		}
+	}
+	return nil
+}
+
 func (r *WorkbenchRouter) ensureRemoteBranch(ctx context.Context, cli *WorkbenchClient, baseBranch string) error {
 	branch := baseBranch
 	if branch == "" {
@@ -74,6 +123,9 @@ func (r *WorkbenchRouter) ensureRemoteBranch(ctx context.Context, cli *Workbench
 	r.mu.Unlock()
 
 	if err := cli.InitWorkbench(ctx, branch); err != nil {
+		return err
+	}
+	if err := r.hydrateRemoteFromLocalIfEmpty(ctx, cli, branch); err != nil {
 		return err
 	}
 
@@ -111,6 +163,9 @@ func (r *WorkbenchRouter) ReadFile(ctx context.Context, path string) ([]byte, er
 		return nil, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, "main"); initErr != nil {
+			return nil, initErr
+		}
 		return cli.ReadFile(ctx, path)
 	}
 	if r.localFS == nil {
@@ -142,6 +197,9 @@ func (r *WorkbenchRouter) RemoveFile(ctx context.Context, path string) error {
 		return err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, "main"); initErr != nil {
+			return initErr
+		}
 		return cli.RemoveFile(ctx, path)
 	}
 	if r.localFS == nil {
@@ -173,6 +231,9 @@ func (r *WorkbenchRouter) ListTree(ctx context.Context) ([]workbench.TreeEntry, 
 		return nil, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, "main"); initErr != nil {
+			return nil, initErr
+		}
 		return cli.ListTree(ctx)
 	}
 	if r.localFS == nil {
@@ -319,6 +380,9 @@ func (r *WorkbenchRouter) Heads(ctx context.Context) (map[string]string, error) 
 		return nil, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, "main"); initErr != nil {
+			return nil, initErr
+		}
 		return cli.Heads(ctx)
 	}
 	if multi, ok := r.localVersioner.(workbench.MultiHeadInspector); ok {
@@ -340,6 +404,9 @@ func (r *WorkbenchRouter) Head(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, "main"); initErr != nil {
+			return "", initErr
+		}
 		return cli.Head(ctx)
 	}
 	if hi, ok := r.localVersioner.(workbench.HeadInspector); ok {
@@ -370,6 +437,9 @@ func (r *WorkbenchRouter) InspectWorkbench(ctx context.Context, baseBranch strin
 		return workbench.Status{}, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, baseBranch); initErr != nil {
+			return workbench.Status{}, initErr
+		}
 		return cli.InspectWorkbench(ctx, baseBranch)
 	}
 	if r.localInspector == nil {
@@ -384,6 +454,9 @@ func (r *WorkbenchRouter) ReadFileAtRef(ctx context.Context, baseBranch string, 
 		return nil, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, baseBranch); initErr != nil {
+			return nil, initErr
+		}
 		return cli.ReadFileAtRef(ctx, baseBranch, ref, path)
 	}
 	if r.localInspector == nil {
@@ -398,6 +471,9 @@ func (r *WorkbenchRouter) ListTreeAtRef(ctx context.Context, baseBranch string, 
 		return nil, err
 	}
 	if cli != nil {
+		if initErr := r.ensureRemoteBranch(ctx, cli, baseBranch); initErr != nil {
+			return nil, initErr
+		}
 		return cli.ListTreeAtRef(ctx, baseBranch, ref)
 	}
 	if r.localInspector == nil {

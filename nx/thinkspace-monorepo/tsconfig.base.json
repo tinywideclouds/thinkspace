@@ -90,7 +90,12 @@
       "@org/llm-plugin-domain-typescript": [
         "./libs/llm-plugin/domain/typescript/src/index.ts"
       ],
-      "@org/core-file-client": ["./libs/core/file-client/src/index.ts"]
+      "@org/core-file-client": ["./libs/core/file-client/src/index.ts"],
+      "@org/badger-state": ["./libs/badger/state/src/index.ts"],
+      "@org/badger-ui": ["./libs/badger/ui/src/index.ts"],
+      "@org/badger-feature-explorer": [
+        "./libs/badger/feature/explorer/src/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

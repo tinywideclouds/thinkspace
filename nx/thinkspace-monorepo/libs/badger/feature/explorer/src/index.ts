@@ -1,0 +1,1 @@
+export * from './lib/badger-explorer/badger-explorer.component';

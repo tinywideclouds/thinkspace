@@ -10,6 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { BadgerExplorerComponent } from '@org/badger-feature-explorer';
 import {
   CreateChatInput,
   Space,
@@ -98,6 +99,7 @@ function buildProposalMetadataMap(
   ],
   imports: [
     RouterOutlet,
+    BadgerExplorerComponent,
     ChatContainerComponent,
     WorkbenchViewerComponent,
     LeftDrawerComponent,
@@ -139,6 +141,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   public newSpaceThinkState = signal<string>('');
   public createSpaceError = signal<string | null>(null);
   public isSettingsOpen = signal<boolean>(false);
+  public isBadgerExplorerOpen = signal<boolean>(false);
   public spaceFilterQuery = signal<string>('');
 
   private lastWorkbenchOpenNonce = 0;
@@ -444,6 +447,14 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     });
   }
 
+  public toggleBadgerExplorer(): void {
+    this.isBadgerExplorerOpen.update((open) => !open);
+  }
+
+  public closeBadgerExplorer(): void {
+    this.isBadgerExplorerOpen.set(false);
+  }
+
   public openSettings(): void {
     const spaceId = this.workspace.activeSpaceId();
     if (spaceId) {
@@ -463,6 +474,12 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   }
 
   public onEscapeKey(event?: Event): void {
+    if (this.isBadgerExplorerOpen()) {
+      event?.preventDefault();
+      event?.stopPropagation();
+      this.closeBadgerExplorer();
+      return;
+    }
     if (this.isSpacePickerOpen()) {
       event?.preventDefault();
       event?.stopPropagation();

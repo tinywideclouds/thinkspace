@@ -108,17 +108,21 @@ func registerDevBuildSources(logger *slog.Logger, imgMgr *docker.ImageManager, g
 	}
 }
 
-func spaceIDFromWorkbenchPath(baseRoot string, workbenchDir string) string {
+func spaceAndRootFromWorkbenchPath(baseRoot string, workbenchDir string) (spaceID string, rootID string) {
 	rel, err := filepath.Rel(baseRoot, workbenchDir)
 	if err != nil {
-		return ""
+		return "", thinkspace.DefaultSourceRootID
 	}
 	slash := filepath.ToSlash(filepath.Clean(rel))
 	parts := strings.Split(slash, "/")
-	if len(parts) >= 1 && parts[0] != "" && parts[0] != "." && parts[0] != ".." {
-		return parts[0]
+	if len(parts) < 1 || parts[0] == "" || parts[0] == "." || parts[0] == ".." {
+		return "", thinkspace.DefaultSourceRootID
 	}
-	return ""
+	spaceID = parts[0]
+	if len(parts) >= 3 && parts[1] == thinkspace.WorkbenchLocation {
+		return spaceID, thinkspace.NormalizeSourceRootID(parts[2])
+	}
+	return spaceID, thinkspace.DefaultSourceRootID
 }
 
 func run(
@@ -145,13 +149,14 @@ func run(
 
 	var grpcPool *plugin.ConnectionPool
 	var containerMgr *docker.ContainerManager
+	var imgMgr *docker.ImageManager
 
 	if enablePlugins {
 		grpcPool = plugin.NewConnectionPool()
 		defer func() { _ = grpcPool.Close() }()
 
 		if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
-			imgMgr := docker.NewImageManager(dockerCli, nil)
+			imgMgr = docker.NewImageManager(dockerCli, nil)
 			if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
 				registerDevBuildSources(logger, imgMgr, goRoot)
 			}
@@ -169,20 +174,31 @@ func run(
 		}
 
 		registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
-			return plugin.NewThinkStateClientWithDialer(cfg, func(endpoint string) (grpc.ClientConnInterface, error) {
-				target := strings.TrimSpace(endpoint)
-				if target == "" {
-					if containerMgr == nil {
-						return nil, fmt.Errorf("thinkstate %q has no registered plugin endpoint", cfg.Name)
-					}
-					startedEndpoint, startErr := containerMgr.EnsurePlugin(ctx, cfg, thinkspace.PullAlways, sysEmitter)
+			var containerDialer plugin.ContainerDialer
+			if containerMgr != nil {
+				containerDialer = func(callCtx context.Context) (grpc.ClientConnInterface, error) {
+					startedEndpoint, startErr := containerMgr.EnsurePluginContainer(callCtx, cfg, thinkspace.PullAlways, sysEmitter)
 					if startErr != nil {
 						return nil, startErr
 					}
-					target = startedEndpoint
+					return grpcPool.Dial(startedEndpoint)
 				}
-				return grpcPool.Dial(target)
-			})
+			}
+
+			return plugin.NewThinkStateClientWithEndpoints(
+				cfg,
+				func(endpoint string) (grpc.ClientConnInterface, error) {
+					target := strings.TrimSpace(endpoint)
+					if target == "" {
+						if containerDialer != nil {
+							return containerDialer(ctx)
+						}
+						return nil, fmt.Errorf("thinkstate %q has no registered plugin endpoint", cfg.Name)
+					}
+					return grpcPool.Dial(target)
+				},
+				containerDialer,
+			)
 		})
 
 		controlSrv, ctrlErr := plugin.StartControlServer(
@@ -193,6 +209,16 @@ func run(
 		)
 		if ctrlErr != nil {
 			return fmt.Errorf("starting loopback plugin control server: %w", ctrlErr)
+		}
+		if imgMgr != nil {
+			controlSrv.SetContainerBuildRegistrar(func(imageRef string, contextDir string, dockerfile string) {
+				imgMgr.RegisterBuildSource(imageRef, docker.NewDirectoryBuildSource(contextDir, dockerfile))
+				logger.Info("🐳 Registered plugin-advertised container build source",
+					"image", imageRef,
+					"context_dir", contextDir,
+					"dockerfile", dockerfile,
+				)
+			})
 		}
 		defer func() {
 			ctrlShutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -294,7 +320,9 @@ func run(
 			return existing
 		}
 
-		spaceID := spaceIDFromWorkbenchPath(baseRoot, workbenchRoot)
+		spaceID, rootID := spaceAndRootFromWorkbenchPath(baseRoot, workbenchRoot)
+		containerSpaceID := plugin.ContainerWorkbenchSpaceID(spaceID, rootID)
+
 		localFS := workbench.New(workbenchRoot)
 		localVer := gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
 		localInsp := gitwb.NewGoGitInspector(workbenchRoot)
@@ -307,7 +335,7 @@ func run(
 			if effReg == nil {
 				effReg = registry
 			}
-			needsContainer, explicitEndpoint := plugin.ResolveSpaceContainerRequirement(callCtx, spaceID, effReg, serviceManager)
+			needsContainer, explicitEndpoint := plugin.ResolveRootContainerRequirement(callCtx, spaceID, rootID, effReg, serviceManager)
 			if !needsContainer {
 				return nil, nil
 			}
@@ -315,7 +343,7 @@ func run(
 			targetEndpoint := strings.TrimSpace(explicitEndpoint)
 			if targetEndpoint == "" {
 				if containerMgr == nil {
-					return nil, fmt.Errorf("space %q requires containerized workbench-server, but Docker is unavailable (switch space runtime to 'local' to run without Docker)", spaceID)
+					return nil, fmt.Errorf("space %q (root %q) requires containerized workbench-server, but Docker is unavailable (switch root runtime to 'local' to run without Docker)", spaceID, rootID)
 				}
 				policy := thinkspace.PullAlways
 				if settings, setErr := serviceManager.GetSpaceSettings(spaceID); setErr == nil {
@@ -332,7 +360,7 @@ func run(
 			if dialErr != nil {
 				return nil, dialErr
 			}
-			return plugin.NewWorkbenchClient(spaceID, cc), nil
+			return plugin.NewWorkbenchClient(containerSpaceID, cc), nil
 		})
 
 		routers[workbenchRoot] = router
@@ -444,6 +472,20 @@ func run(
 
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
 	workbenchAPI.RegisterHandlers(mux)
+
+	var containerProber api.ContainerReadinessProber
+	if enablePlugins && containerMgr != nil && grpcPool != nil {
+		containerProber = func(probeCtx context.Context, containerSpaceID, _ string, tsCfg thinkstate.Config) (string, error) {
+			spaceKey, _, _ := strings.Cut(containerSpaceID, "--")
+			policy := thinkspace.PullAlways
+			if settings, err := serviceManager.GetSpaceSettings(spaceKey); err == nil {
+				policy = settings.EffectiveImagePolicy()
+			}
+			return containerMgr.EnsureThinkStateReady(probeCtx, tsCfg, policy, sysEmitter)
+		}
+	}
+	scaffoldAPI := api.NewScaffoldAPI(registry, serviceManager, containerProber)
+	scaffoldAPI.RegisterHandlers(mux)
 
 	if fileIdx != nil {
 		mux.Handle("/api/fileindex/", http.StripPrefix("/api/fileindex", fileIdx.Handler()))

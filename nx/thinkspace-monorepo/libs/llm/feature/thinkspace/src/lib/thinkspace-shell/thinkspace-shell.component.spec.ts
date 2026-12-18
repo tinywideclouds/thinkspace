@@ -22,6 +22,20 @@ import { THINKSPACE_ROUTES } from '../thinkspace.routes';
 import { ThinkspaceShellComponent } from './thinkspace-shell.component';
 
 @Component({
+  selector: 'badger-explorer',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: '<div class="mock-badger-explorer"></div>',
+})
+class MockBadgerExplorerComponent {
+  preferredStore = input<string>('');
+  initialPrefix = input<string>('');
+  initialScopeFilter = input<string>('');
+  showCloseButton = input<boolean>(true);
+  closed = output<void>();
+}
+
+@Component({
   selector: 'feature-chat',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -166,6 +180,7 @@ describe('ThinkspaceShellComponent', () => {
 
   const shellOverrideImports = [
     RouterOutlet,
+    MockBadgerExplorerComponent,
     MockChatContainerComponent,
     MockWorkbenchViewerComponent,
     LeftDrawerComponent,
@@ -193,6 +208,29 @@ describe('ThinkspaceShellComponent', () => {
     fixture = TestBed.createComponent(ThinkspaceShellComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('toggles the BadgerDB Graph Explorer overlay from the header button, seeds initialScopeFilter with activeSpaceId, and closes on Escape', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    expect(fixture.debugElement.query(By.directive(MockBadgerExplorerComponent))).toBeNull();
+
+    const badgerBtn = host.querySelector(
+      'button[aria-label="Open Badger Explorer"]'
+    ) as HTMLButtonElement;
+    expect(badgerBtn).toBeTruthy();
+    badgerBtn.click();
+    fixture.detectChanges();
+
+    const explorerDebug = fixture.debugElement.query(By.directive(MockBadgerExplorerComponent));
+    expect(explorerDebug).toBeTruthy();
+    expect(
+      (explorerDebug.componentInstance as MockBadgerExplorerComponent).initialScopeFilter()
+    ).toBe('epic-nodes');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(component.isBadgerExplorerOpen()).toBe(false);
+    expect(fixture.debugElement.query(By.directive(MockBadgerExplorerComponent))).toBeNull();
   });
 
   it('renders slim header with clickable ThinkSpace name, opens modal Space overlay, and avoids double clearSession when connected with an active chat', async () => {

@@ -75,6 +75,9 @@ func isIgnoredPluginSnapshotPath(rawPath string) bool {
 
 type Dialer func(endpoint string) (grpc.ClientConnInterface, error)
 
+// ContainerDialer resolves and connects to the shared-volume containerized instance of a ThinkState plugin.
+type ContainerDialer func(ctx context.Context) (grpc.ClientConnInterface, error)
+
 type ConnectionPool struct {
 	mu    sync.Mutex
 	conns map[string]*grpc.ClientConn
@@ -152,12 +155,15 @@ func NewRegistryFactory(dialer Dialer) func(cfg thinkstate.Config) thinkstate.Th
 }
 
 type ThinkStateClient struct {
-	config thinkstate.Config
-	dialer Dialer
+	config          thinkstate.Config
+	dialer          Dialer
+	containerDialer ContainerDialer
 
-	mu     sync.Mutex
-	client pb.ThinkStatePluginServiceClient
-	caps   *facade.PluginCapabilities
+	mu              sync.Mutex
+	client          pb.ThinkStatePluginServiceClient
+	caps            *facade.PluginCapabilities
+	containerClient pb.ThinkStatePluginServiceClient
+	containerCaps   *facade.PluginCapabilities
 }
 
 func NewThinkStateClient(cfg thinkstate.Config, cc grpc.ClientConnInterface) *ThinkStateClient {
@@ -177,40 +183,125 @@ func NewThinkStateClientWithDialer(cfg thinkstate.Config, dialer Dialer) *ThinkS
 	}
 }
 
+// NewThinkStateClientWithEndpoints creates a dual-mode ThinkStateClient that uses localDialer
+// for stateless host operations (Safe Local mode) and containerDialer whenever the target
+// workspace/sandbox lives on a containerized shared volume (targetHasContainerVolume == true),
+// falling back cleanly if the primary endpoint is stateless.
+func NewThinkStateClientWithEndpoints(
+	cfg thinkstate.Config,
+	localDialer Dialer,
+	containerDialer ContainerDialer,
+) *ThinkStateClient {
+	return &ThinkStateClient{
+		config:          cfg,
+		dialer:          localDialer,
+		containerDialer: containerDialer,
+	}
+}
+
 func (c *ThinkStateClient) Config() thinkstate.Config {
 	return c.config
 }
 
-func (c *ThinkStateClient) rpcClient() (pb.ThinkStatePluginServiceClient, error) {
+func (c *ThinkStateClient) primaryRPCClient(ctx context.Context) (pb.ThinkStatePluginServiceClient, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.client != nil {
-		return c.client, nil
+		cli := c.client
+		c.mu.Unlock()
+		return cli, nil
 	}
-	if c.dialer == nil {
-		return nil, fmt.Errorf("thinkstate plugin %q has no gRPC client or dialer configured", c.config.Name)
+	dialer := c.dialer
+	contDialer := c.containerDialer
+	ep := strings.TrimSpace(c.config.Plugin.Endpoint)
+	c.mu.Unlock()
+
+	if dialer != nil && ep != "" {
+		cc, err := dialer(ep)
+		if err != nil {
+			return nil, err
+		}
+		cli := pb.NewThinkStatePluginServiceClient(cc)
+		c.mu.Lock()
+		if c.client == nil {
+			c.client = cli
+		}
+		res := c.client
+		c.mu.Unlock()
+		return res, nil
 	}
-	cc, err := c.dialer(c.config.Plugin.Endpoint)
+
+	if contDialer != nil {
+		return c.containerRPCClient(ctx)
+	}
+
+	if dialer != nil {
+		cc, err := dialer(ep)
+		if err != nil {
+			return nil, err
+		}
+		cli := pb.NewThinkStatePluginServiceClient(cc)
+		c.mu.Lock()
+		if c.client == nil {
+			c.client = cli
+		}
+		res := c.client
+		c.mu.Unlock()
+		return res, nil
+	}
+
+	return nil, fmt.Errorf("thinkstate plugin %q has no gRPC client or dialer configured", c.config.Name)
+}
+
+func (c *ThinkStateClient) containerRPCClient(ctx context.Context) (pb.ThinkStatePluginServiceClient, error) {
+	c.mu.Lock()
+	if c.containerClient != nil {
+		cli := c.containerClient
+		c.mu.Unlock()
+		return cli, nil
+	}
+	contDialer := c.containerDialer
+	c.mu.Unlock()
+
+	if contDialer == nil {
+		return c.primaryRPCClient(ctx)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cc, err := contDialer(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c.client = pb.NewThinkStatePluginServiceClient(cc)
-	return c.client, nil
+	cli := pb.NewThinkStatePluginServiceClient(cc)
+	c.mu.Lock()
+	if c.containerClient == nil {
+		c.containerClient = cli
+	}
+	res := c.containerClient
+	c.mu.Unlock()
+	return res, nil
 }
 
-func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapabilities, error) {
+func (c *ThinkStateClient) probeClientCapabilities(
+	ctx context.Context,
+	cli pb.ThinkStatePluginServiceClient,
+	isContainer bool,
+) (facade.PluginCapabilities, error) {
 	c.mu.Lock()
-	if c.caps != nil {
+	if isContainer && c.containerCaps != nil {
+		cached := *c.containerCaps
+		c.mu.Unlock()
+		return cached, nil
+	}
+	if !isContainer && c.caps != nil {
 		cached := *c.caps
 		c.mu.Unlock()
 		return cached, nil
 	}
 	c.mu.Unlock()
 
-	cli, err := c.rpcClient()
-	if err != nil {
-		return facade.PluginCapabilities{}, err
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	resp, err := cli.GetCapabilities(ctx, &pb.GetCapabilitiesRequest{
 		ThinkState: c.config.Name,
@@ -218,28 +309,77 @@ func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapab
 	})
 	if err != nil {
 		if status.Code(err) == codes.Unimplemented {
-			fallback := facade.PluginCapabilities{Name: c.config.Name}
-			return fallback, nil
+			return facade.PluginCapabilities{Name: c.config.Name}, nil
 		}
 		return facade.PluginCapabilities{}, unwrapRPCError(err)
 	}
 
 	mapped := facade.MapCapabilitiesFromProto(resp.GetCapabilities())
 	c.mu.Lock()
-	c.caps = &mapped
+	if isContainer {
+		c.containerCaps = &mapped
+	} else {
+		c.caps = &mapped
+	}
 	c.mu.Unlock()
 	return mapped, nil
 }
 
-func (c *ThinkStateClient) pluginSharesVolume(ctx context.Context) bool {
-	caps, err := c.Capabilities(ctx)
-	return err == nil && caps.SharedVolumeMounted
+// selectTargetClient chooses the right gRPC plugin endpoint for target:
+//   - If target lives on a local host filesystem (extractSpaceID == ""), uses primaryRPCClient
+//     (stateless host plugin when registered).
+//   - If target lives on a containerized shared volume (extractSpaceID != ""), checks if primaryRPCClient
+//     already mounts /workspace (SharedVolumeMounted == true); if not and containerDialer is available,
+//     spins up / connects to the containerized plugin instance!
+func (c *ThinkStateClient) selectTargetClient(
+	ctx context.Context,
+	target any,
+) (pb.ThinkStatePluginServiceClient, bool, error) {
+	spaceID, sandboxID := extractSandboxHandle(target)
+	if spaceID == "" {
+		spaceID = extractSpaceID(target)
+	}
+	isContainerTarget := spaceID != "" || sandboxID != ""
+
+	if isContainerTarget && c.containerDialer != nil {
+		if primaryCli, pErr := c.primaryRPCClient(ctx); pErr == nil && primaryCli != nil {
+			if pCaps, cErr := c.probeClientCapabilities(ctx, primaryCli, false); cErr == nil && pCaps.SharedVolumeMounted {
+				return primaryCli, true, nil
+			}
+		}
+		contCli, err := c.containerRPCClient(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		contCaps, capErr := c.probeClientCapabilities(ctx, contCli, true)
+		return contCli, capErr == nil && contCaps.SharedVolumeMounted, nil
+	}
+
+	cli, err := c.primaryRPCClient(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	caps, capErr := c.probeClientCapabilities(ctx, cli, false)
+	return cli, capErr == nil && caps.SharedVolumeMounted, nil
+}
+
+func (c *ThinkStateClient) Capabilities(ctx context.Context) (facade.PluginCapabilities, error) {
+	cli, err := c.primaryRPCClient(ctx)
+	if err != nil {
+		return facade.PluginCapabilities{}, err
+	}
+	return c.probeClientCapabilities(ctx, cli, false)
 }
 
 func (c *ThinkStateClient) defaultPatchFormat() string {
 	c.mu.Lock()
 	if c.caps != nil && strings.TrimSpace(c.caps.DefaultPatchFormat) != "" {
 		df := strings.TrimSpace(c.caps.DefaultPatchFormat)
+		c.mu.Unlock()
+		return df
+	}
+	if c.containerCaps != nil && strings.TrimSpace(c.containerCaps.DefaultPatchFormat) != "" {
+		df := strings.TrimSpace(c.containerCaps.DefaultPatchFormat)
 		c.mu.Unlock()
 		return df
 	}
@@ -320,12 +460,11 @@ func (c *ThinkStateClient) Initialize(ctx context.Context, workspace workbench.W
 		return fmt.Errorf("workspace filesystem is nil")
 	}
 
-	cli, err := c.rpcClient()
+	cli, sharesVol, err := c.selectTargetClient(ctx, workspace)
 	if err != nil {
 		return thinkstate.ScaffoldDirectories(ctx, workspace, c.config.ScaffoldDirectories)
 	}
 
-	sharesVol := c.pluginSharesVolume(ctx)
 	var spaceID string
 	var existingTree []*pb.TreeEntry
 	if sharesVol {
@@ -379,13 +518,13 @@ type remoteMapbook struct {
 }
 
 func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
-	cli, err := m.parent.rpcClient()
+	cli, sharesVol, err := m.parent.selectTargetClient(ctx, workspace)
 	if err != nil {
 		return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
 	}
 
 	var spaceID string
-	if m.parent.pluginSharesVolume(ctx) {
+	if sharesVol {
 		spaceID = extractSpaceID(workspace)
 	}
 	var pbTree []*pb.TreeEntry
@@ -422,13 +561,13 @@ func (c *ThinkStateClient) EnrichBundle(
 	if bundle == nil || workspace == nil {
 		return nil
 	}
-	cli, err := c.rpcClient()
+	cli, sharesVol, err := c.selectTargetClient(ctx, workspace)
 	if err != nil {
 		return nil
 	}
 
 	var spaceID string
-	if c.pluginSharesVolume(ctx) {
+	if sharesVol {
 		spaceID = extractSpaceID(workspace)
 	}
 	var pbTree []*pb.TreeEntry
@@ -489,7 +628,7 @@ func (c *ThinkStateClient) EnrichBundle(
 }
 
 func (c *ThinkStateClient) DecodeDocument(ctx context.Context, slashPath string, raw []byte) (string, bool, error) {
-	cli, err := c.rpcClient()
+	cli, err := c.primaryRPCClient(ctx)
 	if err != nil {
 		return "", false, nil
 	}
@@ -577,13 +716,13 @@ func extractReferencedPathsFromLLMOutput(llmOutput string) []string {
 }
 
 func (p *remotePatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
-	cli, err := p.parent.rpcClient()
+	cli, sharesVol, err := p.parent.selectTargetClient(ctx, fs)
 	if err != nil {
 		return generic.NewSearchReplacePatcher(p.instructions).Apply(ctx, fs, llmOutput)
 	}
 
 	var spaceID, sandboxID string
-	if p.parent.pluginSharesVolume(ctx) {
+	if sharesVol {
 		spaceID, sandboxID = extractSandboxHandle(fs)
 	}
 
@@ -679,10 +818,6 @@ func (v *remoteVerifier) fallbackVerifier() thinkstate.Verifier {
 }
 
 func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
-	if !v.parent.pluginSharesVolume(ctx) {
-		return v.fallbackVerifier().Verify(ctx, runner)
-	}
-
 	spaceID, sandboxID := extractSandboxHandle(runner)
 	if spaceID == "" {
 		spaceID = extractSpaceID(runner)
@@ -691,8 +826,8 @@ func (v *remoteVerifier) Verify(ctx context.Context, runner workbench.CommandRun
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
 
-	cli, err := v.parent.rpcClient()
-	if err != nil {
+	cli, sharesVol, err := v.parent.selectTargetClient(ctx, runner)
+	if err != nil || !sharesVol {
 		return v.fallbackVerifier().Verify(ctx, runner)
 	}
 
@@ -743,7 +878,7 @@ func cTimeoutSeconds(sec int) int {
 }
 
 func (c *ThinkStateClient) ProjectCandidate(ctx context.Context, candidate thinkstate.CandidateSnapshot) (string, error) {
-	cli, err := c.rpcClient()
+	cli, err := c.primaryRPCClient(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -786,7 +921,7 @@ func (c *ThinkStateClient) ExtractPublicSurface(
 	if reader == nil {
 		return "", fmt.Errorf("workbench reader is nil")
 	}
-	cli, err := c.rpcClient()
+	cli, _, err := c.selectTargetClient(ctx, reader)
 	if err != nil {
 		return "", err
 	}

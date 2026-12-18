@@ -1,0 +1,13 @@
+{
+  "name": "badger-feature-explorer",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/badger/feature/explorer/src",
+  "prefix": "badger",
+  "projectType": "library",
+  "tags": ["scope:badger", "type:feature"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}
