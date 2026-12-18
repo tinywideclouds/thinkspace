@@ -18,7 +18,7 @@
         "tsConfig": "apps/llm-plugins/typescript/tsconfig.app.json",
         "assets": [
           {
-            "glob": "*.yaml",
+            "glob": "*.{yaml,dockerfile}",
             "input": "apps/llm-plugins/typescript/src/assets",
             "output": "assets"
           }

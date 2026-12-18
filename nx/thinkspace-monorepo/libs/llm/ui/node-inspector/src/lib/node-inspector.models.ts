@@ -1,9 +1,15 @@
 import type { InputSignal, OutputEmitterRef } from '@angular/core';
 import { ChangeKind } from '@org/core-file-utils';
 import {
+  CollapsibleScopePanel,
+  InspectorNodePanel,
+} from '@org/core-ui-graph';
+import {
   CandidateResolutionStatus,
   CandidateVerificationStatus,
 } from '@org/llm-domain-chat';
+
+export type { CollapsibleScopePanel, InspectorNodePanel };
 
 export interface NodeInspectorFileRequest {
   path: string;
@@ -34,13 +40,6 @@ export interface GateCandidateSummary {
 }
 
 /**
- * Base Signal contract implemented by every `<kind>-node-panel` inside `panels/`.
- */
-export interface InspectorNodePanel<TItem> {
-  readonly item: InputSignal<TItem>;
-}
-
-/**
  * Extended contract for node panels that surface verification or patch failure diagnostics.
  */
 export interface DiagnosticNodePanel<TItem> extends InspectorNodePanel<TItem> {
@@ -52,14 +51,6 @@ export interface DiagnosticNodePanel<TItem> extends InspectorNodePanel<TItem> {
  */
 export interface FileInspectablePanel {
   readonly requestFileInspect: OutputEmitterRef<NodeInspectorFileRequest>;
-}
-
-/**
- * Contract for collapsible graph sidebar scope panels (Overview, Progress Monitor, Package).
- */
-export interface CollapsibleScopePanel {
-  readonly collapsed: InputSignal<boolean>;
-  readonly collapseToggled: OutputEmitterRef<void>;
 }
 
 export interface ParsedWorkerProposal {

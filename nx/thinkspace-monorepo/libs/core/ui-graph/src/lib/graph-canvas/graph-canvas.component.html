@@ -1,8 +1,11 @@
 <div
-  class="graph-viewport w-full h-full relative overflow-hidden bg-gray-50 cursor-grab active:cursor-grabbing"
+  tabindex="0"
+  class="graph-viewport w-full h-full relative overflow-hidden bg-gray-50 cursor-grab active:cursor-grabbing focus:outline-none"
   (wheel)="onWheel($event)"
   (pointerdown)="onPointerDown($event)"
   (mousedown)="onMouseDown($event)"
+  (click)="onViewportClick($event)"
+  (keydown)="onViewportKeydown($event)"
   (window:pointermove)="onPointerMove($event)"
   (window:mousemove)="onMouseMove($event)"
   (window:pointerup)="onPointerUp()"

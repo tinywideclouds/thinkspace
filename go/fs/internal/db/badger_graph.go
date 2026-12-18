@@ -31,7 +31,8 @@ type tombstonable interface {
 }
 
 type BadgerGraph struct {
-	db *badger.DB
+	db     *badger.DB
+	ownsDB bool
 }
 
 func NewBadgerGraph(opts badger.Options) (*BadgerGraph, error) {
@@ -39,11 +40,18 @@ func NewBadgerGraph(opts badger.Options) (*BadgerGraph, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open badger db: %w", err)
 	}
-	return &BadgerGraph{db: db}, nil
+	return &BadgerGraph{db: db, ownsDB: true}, nil
+}
+
+func NewBadgerGraphWithDB(rawDB *badger.DB) (*BadgerGraph, error) {
+	if rawDB == nil {
+		return nil, errors.New("badger.DB handle is nil")
+	}
+	return &BadgerGraph{db: rawDB, ownsDB: false}, nil
 }
 
 func (g *BadgerGraph) Close() error {
-	if g == nil || g.db == nil {
+	if g == nil || g.db == nil || !g.ownsDB {
 		return nil
 	}
 	return g.db.Close()

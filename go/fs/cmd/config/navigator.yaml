@@ -1,0 +1,80 @@
+version: 1
+store: "thinkgraph"
+delimiter: ":"
+namespaces:
+  - prefix: "node:event"
+    label: "Graph Events"
+    description: "Conversational prompts, model responses, tool calls, branch anchors/joins, and candidate resolutions."
+    segments: ["space", "chat", "id"]
+    value_encoding: "json"
+    subtitle_field: "content"
+    kind_field: "type"
+    tags_field: "tags"
+    accent: "indigo"
+    edges:
+      - name: "edges"
+        source_kind: "json_map"
+        json_field: "edges"
+        target_prefixes: ["node:event"]
+        scope_segments: 2
+
+  - prefix: "node:digest"
+    label: "Memory Digests"
+    description: "Distilled long-term memory chapters and sticky architectural invariants."
+    segments: ["space", "chat", "id"]
+    value_encoding: "json"
+    title_field: "title"
+    subtitle_field: "summary"
+    kind_field: "kind"
+    tags_field: "tags"
+    accent: "amber"
+    edges:
+      - name: "summarizes"
+        source_kind: "json_string_slice"
+        json_field: "summarized_events"
+        target_prefixes: ["node:event"]
+        scope_segments: 2
+        dashed: true
+
+  - prefix: "node:space_context"
+    label: "Space Contexts"
+    description: "Persistent space-scoped grounding rules and domain notes."
+    segments: ["space", "chat", "id"]
+    value_encoding: "json"
+    subtitle_field: "content"
+    tags_field: "tags"
+    accent: "emerald"
+
+  - prefix: "idx:timeline"
+    label: "Timeline Index"
+    description: "Key-only chronological secondary index per subgraph."
+    segments: ["space", "chat", "graph_type", "graph_uuid", "timestamp_ns", "event_id"]
+    is_index: true
+    accent: "cyan"
+    edges:
+      - name: "orders"
+        source_kind: "trailing_key_segment"
+        target_prefixes: ["node:event"]
+        scope_segments: 2
+        dashed: true
+
+  - prefix: "idx:lens"
+    label: "Tag Lens Index"
+    description: "Key-only inverted tag index pointing to events, digests, and space contexts."
+    segments: ["space", "chat", "tag", "target_id"]
+    is_index: true
+    accent: "violet"
+    edges:
+      - name: "indexes"
+        source_kind: "trailing_key_segment"
+        target_prefixes: ["node:event", "node:digest", "node:space_context"]
+        scope_segments: 2
+        dashed: true
+
+  - prefix: "meta:sync_state"
+    label: "Ledger Sync Manifests"
+    description: "Per-branch JSONL shard sync checkpoints."
+    segments: ["space", "chat", "branch"]
+    value_encoding: "json"
+    title_field: "active_shard"
+    accent: "slate"

@@ -5,6 +5,7 @@ import {
   computeNodeFocusZoomTransform,
   computePanToCenterRect,
   computeWheelZoomTransform,
+  findNeighborRects,
   findVerticalNeighborRects,
 } from './graph.math';
 import { buildConnectorPath } from './edge-routing';
@@ -49,7 +50,7 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
     expect(panned).toEqual({ x: 800 / 2 - 240, y: 600 / 2 - 258 });
   });
 
-  it('centers double-clicked target node while keeping bottom of node above and top of node below visible', () => {
+  it('centers double-clicked target node while keeping TB and LR neighbors visible', () => {
     const parentRect = { x: 100, y: 0, width: 280, height: 116 };
     const targetRect = { x: 100, y: 196, width: 280, height: 116 };
     const childRect = { x: 100, y: 392, width: 280, height: 116 };
@@ -84,6 +85,33 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
 
     const childTopScreenY = childRect.y * tf.zoom + tf.panY;
     expect(childTopScreenY).toBeLessThan(viewportH - 24);
+
+    // LR horizontal neighbor lookup
+    const leftRect = { x: 0, y: 80, width: 292, height: 148 };
+    const midRect = { x: 348, y: 80, width: 292, height: 148 };
+    const rightRect = { x: 696, y: 80, width: 292, height: 148 };
+    const lrNeighbors = findNeighborRects(
+      midRect,
+      [leftRect, midRect, rightRect],
+      'LR',
+    );
+    expect(lrNeighbors.prev).toEqual(leftRect);
+    expect(lrNeighbors.next).toEqual(rightRect);
+
+    const lrTf = computeNodeFocusZoomTransform({
+      target: midRect,
+      left: lrNeighbors.prev,
+      right: lrNeighbors.next,
+      viewportWidth: viewportW,
+      viewportHeight: viewportH,
+      neighborPeekPx: 40,
+      padding: 24,
+    });
+    const leftRightEdgeScreenX =
+      (leftRect.x + leftRect.width) * lrTf.zoom + lrTf.panX;
+    const rightLeftEdgeScreenX = rightRect.x * lrTf.zoom + lrTf.panX;
+    expect(leftRightEdgeScreenX).toBeGreaterThan(24);
+    expect(rightLeftEdgeScreenX).toBeLessThan(viewportW - 24);
   });
 
   it('routes LR and TB connector paths and lays out layered DAGs in both orientations', () => {
@@ -148,6 +176,8 @@ describe('graph math, edge routing, dag layout, and kahn waves', () => {
     expect(res.waves[1].nodes.map((n) => n.id)).toEqual(['n-2']);
     expect(res.waves[2].isExclusive).toBe(true);
     expect(res.waves[2].nodes.map((n) => n.id)).toEqual(['n-4']);
-    expect(res.resourceConflicts).toEqual([{ resource: 'res:a', nodeIds: ['n-1', 'n-2'] }]);
+    expect(res.resourceConflicts).toEqual([
+      { resource: 'res:a', nodeIds: ['n-1', 'n-2'] },
+    ]);
   });
 });

@@ -7,6 +7,10 @@ import {
   output,
 } from '@angular/core';
 import {
+  NodeInspectorShellComponent,
+  NodeTopologyCardComponent,
+} from '@org/core-ui-graph';
+import {
   CandidateProposalChatItem,
   CandidateResolutionChatItem,
   CandidateReviewRequest,
@@ -61,6 +65,8 @@ const HIDDEN_METADATA_KEYS = new Set<string>([
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    NodeInspectorShellComponent,
+    NodeTopologyCardComponent,
     ContextInspectorComponent,
     GateActionPanelComponent,
     PromptNodePanelComponent,

@@ -3,6 +3,7 @@ typescript:
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
+  safe_local: true
   name: "typescript"
   default_flow: "fanout"
   scaffold_directories:
@@ -10,7 +11,12 @@ typescript:
     - "docs"
 
   plugin:
+    image: "thinkspace/typescript-plugin:latest"
     challenge_file_suffix: ".adversarial.spec.ts"
+    memory_mb: 2048
+    cpus: 2.0
+    cache_mounts:
+      thinkspace-cache-npm: "/home/thinkspace/.npm"
 
   options:
     format_code: true

@@ -2,271 +2,201 @@
 @let planned = plannedStage();
 
 @if (selected || planned) {
-  <aside class="w-full h-full bg-white border-r border-gray-200 flex flex-col font-sans overflow-hidden">
+  <ui-node-inspector-shell
+    [title]="nodeTitle()"
+    [typeLabel]="nodeTypeLabel()"
+    [nodeId]="selected?.id ?? null"
+    [badgeVariant]="planned ? 'indigo' : 'blue'"
+    (closed)="inspectorClosed.emit()">
 
-    <!-- Header -->
-    <div class="px-4 py-3 border-b border-gray-200 bg-gray-50 flex justify-between items-start gap-2 shrink-0">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2 mb-1 flex-wrap">
-          <span
-            [class]="planned
-              ? 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200'
-              : 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-100 text-blue-800'">
-            {{ nodeTypeLabel() }}
-          </span>
-          @if (selected) {
-            <span class="text-[11px] font-mono text-gray-400 truncate" [title]="selected.id">
-              {{ selected.id.slice(0, 8) }}
-            </span>
-          }
-        </div>
-        <h2 class="text-sm font-bold text-gray-900 m-0 truncate" [title]="nodeTitle()">
-          {{ nodeTitle() }}
-        </h2>
-      </div>
+    @if (recipeId()) {
+      <button
+        inspectorHeaderActions
+        type="button"
+        (click)="toggleInlineContext()"
+        [class]="isContextAccordionOpen()
+          ? 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-600 text-white border-indigo-600'
+          : 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'"
+        title="Inspect assembled context recipe inline (Sent vs Now)">
+        🧠 {{ isContextAccordionOpen() ? 'Hide Context' : 'Context' }}
+      </button>
+    }
 
-      <div class="flex items-center gap-1.5 shrink-0">
-        @if (recipeId()) {
-          <button
-            type="button"
-            (click)="toggleInlineContext()"
-            [class]="isContextAccordionOpen()
-              ? 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-600 text-white border-indigo-600'
-              : 'px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer transition-colors bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'"
-            title="Inspect assembled context recipe inline (Sent vs Now)">
-            🧠 {{ isContextAccordionOpen() ? 'Hide Context' : 'Context' }}
-          </button>
-        }
+    <!-- Mode A: Virtual Pre-Materialized Planned Node Panel -->
+    @if (planned && stagePlanConfig(); as planCfg) {
+      <llm-planned-node-panel
+        [item]="planned"
+        [config]="planCfg"
+        [workerPreview]="workerPreview()"
+        [editable]="editableBlueprint()"
+        [supportsChallenge]="supportsChallenge()"
+        [baseRef]="baseRef()"
+        (configChange)="stagePlanConfigChange.emit($event)"
+        (requestFileInspect)="requestFileInspect.emit($event)">
+      </llm-planned-node-panel>
+    }
 
-        <button
-          type="button"
-          (click)="inspectorClosed.emit()"
-          aria-label="Close inspector"
-          class="text-gray-400 hover:text-gray-700 text-xl leading-none bg-transparent border-0 cursor-pointer px-1">
-          ×
-        </button>
-      </div>
-    </div>
-
-    <!-- Modular Inspector Body -->
-    <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4 bg-gray-50/50">
-
-      <!-- Mode A: Virtual Pre-Materialized Planned Node Panel -->
-      @if (planned && stagePlanConfig(); as planCfg) {
-        <llm-planned-node-panel
-          [item]="planned"
-          [config]="planCfg"
-          [workerPreview]="workerPreview()"
-          [editable]="editableBlueprint()"
-          [supportsChallenge]="supportsChallenge()"
-          [baseRef]="baseRef()"
-          (configChange)="stagePlanConfigChange.emit($event)"
-          (requestFileInspect)="requestFileInspect.emit($event)">
-        </llm-planned-node-panel>
+    <!-- Mode B: Materialized Graph Node -->
+    @if (selected) {
+      @if (isContextAccordionOpen() && recipeId()) {
+        <llm-context-inspector
+          [compact]="true"
+          [allowExpandOverlay]="true"
+          [showCloseButton]="false"
+          [inspection]="recipeInspection()"
+          [preferredMode]="contextAccordionMode()"
+          [isLoadingInspection]="isLoadingRecipe()"
+          [inspectionError]="recipeError()"
+          (modeChange)="onContextModeChange($event)"
+          (expandToOverlay)="onExpandRecipeOverlay($event)"
+          (closed)="isContextAccordionOpen.set(false)">
+        </llm-context-inspector>
       }
 
-      <!-- Mode B: Materialized Graph Node -->
-      @if (selected) {
-        @if (isContextAccordionOpen() && recipeId()) {
-          <llm-context-inspector
-            [compact]="true"
-            [allowExpandOverlay]="true"
-            [showCloseButton]="false"
-            [inspection]="recipeInspection()"
-            [preferredMode]="contextAccordionMode()"
-            [isLoadingInspection]="isLoadingRecipe()"
-            [inspectionError]="recipeError()"
-            (modeChange)="onContextModeChange($event)"
-            (expandToOverlay)="onExpandRecipeOverlay($event)"
-            (closed)="isContextAccordionOpen.set(false)">
-          </llm-context-inspector>
-        }
+      <!-- Live Interactive Gate Widget -->
+      <llm-gate-action-panel
+        [pendingStrategy]="pendingStrategy()"
+        [canChallenge]="pendingStrategyCanChallenge()"
+        [canMerge]="pendingStrategyCanMerge()"
+        [hasVerificationFailure]="hasVerificationFailureInContext()"
+        [pendingReview]="pendingReview()"
+        [pendingScaffold]="pendingScaffold()"
+        (strategySelected)="strategySelected.emit($event)"
+        (reviewDecided)="reviewDecided.emit($event)"
+        (scaffoldDecided)="scaffoldDecided.emit($event)"
+        (requestFileInspect)="requestFileInspect.emit($event)">
+      </llm-gate-action-panel>
 
-        <!-- Live Interactive Gate Widget -->
-        <llm-gate-action-panel
-          [pendingStrategy]="pendingStrategy()"
-          [canChallenge]="pendingStrategyCanChallenge()"
-          [canMerge]="pendingStrategyCanMerge()"
-          [hasVerificationFailure]="hasVerificationFailureInContext()"
-          [pendingReview]="pendingReview()"
-          [pendingScaffold]="pendingScaffold()"
-          (strategySelected)="strategySelected.emit($event)"
-          (reviewDecided)="reviewDecided.emit($event)"
-          (scaffoldDecided)="scaffoldDecided.emit($event)"
-          (requestFileInspect)="requestFileInspect.emit($event)">
-        </llm-gate-action-panel>
-
-        <!-- Durable Candidate Branches & Resolution Summary -->
-        @if (gateCandidateSummaries().length > 0) {
-          <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
-                Candidate Branches ({{ gateCandidateSummaries().length }})
-              </h3>
-            </div>
-
-            <div class="flex flex-col gap-2">
-              @for (cand of gateCandidateSummaries(); track cand.candidateId) {
-                <div class="p-2.5 rounded-md bg-gray-50 border border-gray-200 flex flex-col gap-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span>{{ cand.verificationStatus === 'verify_failed' || cand.passed === false ? '❌' : '✅' }}</span>
-                      <span class="font-mono font-bold text-gray-900 truncate" [title]="cand.targetRef">
-                        {{ cand.agentId || cand.candidateId }}
-                      </span>
-                    </div>
-                    <span
-                      [class]="'text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getGateResolutionBadgeClass(cand)">
-                      {{ formatGateResolutionLabel(cand) }}
-                    </span>
-                  </div>
-
-                  <div class="font-mono text-[11px] text-gray-600 break-all">
-                    {{ cand.targetRef }}
-                  </div>
-
-                  @if (cand.reason) {
-                    <div class="text-[11px] text-gray-700 bg-white px-2 py-1 rounded border border-gray-100 whitespace-pre-wrap">
-                      {{ cand.reason }}
-                    </div>
-                  }
-                </div>
-              }
-            </div>
-          </section>
-        }
-
-        <!-- Shared Clickable File List -->
-        @if (fileChanges().length > 0) {
-          <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm">
-            <div class="flex items-center justify-between gap-2 mb-2.5">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
-                Updated Files ({{ fileChanges().length }})
-              </h3>
-              @if (isLoadingFiles()) {
-                <span class="text-[10px] font-bold uppercase tracking-wider text-blue-600 animate-pulse">
-                  Syncing...
-                </span>
-              } @else {
-                <span class="text-[10px] text-gray-400 font-medium">
-                  Click file to inspect
-                </span>
-              }
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              @for (change of fileChanges(); track change.path + ($index)) {
-                @let isSelectedFile = activeFilePath() === change.path;
-                <button
-                  type="button"
-                  (click)="openFile(change)"
-                  [class]="(isSelectedFile
-                    ? 'bg-blue-50/80 border-blue-400 ring-1 ring-blue-300 shadow-xs'
-                    : 'bg-gray-50/70 border-gray-200 hover:bg-white hover:border-blue-300')
-                    + ' w-full text-left px-3 py-2 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-2 group'">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span
-                      [class]="'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getFileStatusBadgeClass(change.status)">
-                      {{ change.status }}
-                    </span>
-                    <span
-                      [class]="isSelectedFile
-                        ? 'font-mono text-xs font-semibold truncate text-blue-800'
-                        : 'font-mono text-xs font-semibold truncate text-gray-800 group-hover:text-blue-700'"
-                      [title]="change.path">
-                      {{ change.path }}
-                    </span>
-                  </div>
-
-                  <div class="flex items-center gap-1.5 text-[11px] font-mono shrink-0">
-                    <span class="text-emerald-700 font-semibold">+{{ change.additions }}</span>
-                    <span class="text-red-700 font-semibold">-{{ change.deletions }}</span>
-                  </div>
-                </button>
-              }
-            </div>
-          </section>
-        }
-
-        <!-- Specialized Node Type Panels -->
-        @switch (selected.type) {
-          @case ('prompt') {
-            <llm-prompt-node-panel [item]="asMessage(selected)"></llm-prompt-node-panel>
-          }
-          @case ('system') {
-            <llm-prompt-node-panel [item]="asMessage(selected)"></llm-prompt-node-panel>
-          }
-          @case ('model') {
-            <llm-model-node-panel
-              [item]="asMessage(selected)"
-              [failureTrace]="linkedFailureTrace()">
-            </llm-model-node-panel>
-          }
-          @case ('candidate_resolution') {
-            <llm-candidate-node-panel
-              [item]="asCandidateResolution(selected)"
-              [failureTrace]="linkedFailureTrace()">
-            </llm-candidate-node-panel>
-          }
-          @case ('flow_execution') {
-            <llm-flow-node-panel
-              [item]="asFlowExecution(selected)"
-              [selectedAgentId]="selectedAgentId()"
-              (agentSelected)="selectedAgentId.set($event)">
-            </llm-flow-node-panel>
-          }
-          @case ('candidate_proposal') {
-            <llm-proposal-node-panel [item]="asCandidateProposal(selected)"></llm-proposal-node-panel>
-          }
-        }
-
-        <!-- Shared Topology Footer (Tags, Metadata, Edges) -->
-        @if ((selected.tags && selected.tags.length > 0) || metadataEntries().length > 0 || edgeEntries().length > 0) {
-          <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-3">
+      <!-- Durable Candidate Branches & Resolution Summary -->
+      @if (gateCandidateSummaries().length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
-              Topology & Metadata
+              Candidate Branches ({{ gateCandidateSummaries().length }})
             </h3>
+          </div>
 
-            @if (selected.tags && selected.tags.length > 0) {
-              <div>
-                <div class="text-[11px] font-bold uppercase text-gray-500 mb-1">Tags</div>
-                <div class="flex flex-wrap gap-1">
-                  @for (tag of selected.tags; track tag) {
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200">
-                      #{{ tag }}
+          <div class="flex flex-col gap-2">
+            @for (cand of gateCandidateSummaries(); track cand.candidateId) {
+              <div class="p-2.5 rounded-md bg-gray-50 border border-gray-200 flex flex-col gap-1.5 text-xs">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span>{{ cand.verificationStatus === 'verify_failed' || cand.passed === false ? '❌' : '✅' }}</span>
+                    <span class="font-mono font-bold text-gray-900 truncate" [title]="cand.targetRef">
+                      {{ cand.agentId || cand.candidateId }}
                     </span>
-                  }
+                  </div>
+                  <span
+                    [class]="'text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getGateResolutionBadgeClass(cand)">
+                    {{ formatGateResolutionLabel(cand) }}
+                  </span>
                 </div>
-              </div>
-            }
 
-            @if (metadataEntries().length > 0) {
-              <div>
-                <div class="text-[11px] font-bold uppercase text-gray-500 mb-1">Metadata</div>
-                <div class="flex flex-col gap-1 font-mono text-[11px] text-gray-700">
-                  @for (entry of metadataEntries(); track entry.key) {
-                    <div class="flex items-center justify-between gap-2 bg-gray-50 px-2 py-1 rounded border border-gray-100">
-                      <span class="text-gray-500">{{ entry.key }}</span>
-                      <span class="font-semibold text-gray-800 truncate" [title]="entry.value">{{ entry.value }}</span>
-                    </div>
-                  }
+                <div class="font-mono text-[11px] text-gray-600 break-all">
+                  {{ cand.targetRef }}
                 </div>
-              </div>
-            }
 
-            @if (edgeEntries().length > 0) {
-              <div>
-                <div class="text-[11px] font-bold uppercase text-gray-500 mb-1">Edges</div>
-                <div class="flex flex-col gap-1 font-mono text-[11px] text-gray-600">
-                  @for (edge of edgeEntries(); track edge.key) {
-                    <div>{{ edge.key }} → {{ edge.shortTarget }}</div>
-                  }
-                </div>
+                @if (cand.reason) {
+                  <div class="text-[11px] text-gray-700 bg-white px-2 py-1 rounded border border-gray-100 whitespace-pre-wrap">
+                    {{ cand.reason }}
+                  </div>
+                }
               </div>
             }
-          </section>
+          </div>
+        </section>
+      }
+
+      <!-- Shared Clickable File List -->
+      @if (fileChanges().length > 0) {
+        <section class="bg-white border border-gray-200 rounded-lg p-3 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-600 m-0">
+              Updated Files ({{ fileChanges().length }})
+            </h3>
+            @if (isLoadingFiles()) {
+              <span class="text-[10px] font-bold uppercase tracking-wider text-blue-600 animate-pulse">
+                Syncing...
+              </span>
+            } @else {
+              <span class="text-[10px] text-gray-400 font-medium">
+                Click file to inspect
+              </span>
+            }
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            @for (change of fileChanges(); track change.path + ($index)) {
+              @let isSelectedFile = activeFilePath() === change.path;
+              <button
+                type="button"
+                (click)="openFile(change)"
+                [class]="(isSelectedFile
+                  ? 'bg-blue-50/80 border-blue-400 ring-1 ring-blue-300 shadow-xs'
+                  : 'bg-gray-50/70 border-gray-200 hover:bg-white hover:border-blue-300')
+                  + ' w-full text-left px-3 py-2 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-2 group'">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    [class]="'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ' + getFileStatusBadgeClass(change.status)">
+                    {{ change.status }}
+                  </span>
+                  <span
+                    [class]="isSelectedFile
+                      ? 'font-mono text-xs font-semibold truncate text-blue-800'
+                      : 'font-mono text-xs font-semibold truncate text-gray-800 group-hover:text-blue-700'"
+                    [title]="change.path">
+                    {{ change.path }}
+                  </span>
+                </div>
+
+                <div class="flex items-center gap-1.5 text-[11px] font-mono shrink-0">
+                  <span class="text-emerald-700 font-semibold">+{{ change.additions }}</span>
+                  <span class="text-red-700 font-semibold">-{{ change.deletions }}</span>
+                </div>
+              </button>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Specialized Node Type Panels -->
+      @switch (selected.type) {
+        @case ('prompt') {
+          <llm-prompt-node-panel [item]="asMessage(selected)"></llm-prompt-node-panel>
+        }
+        @case ('system') {
+          <llm-prompt-node-panel [item]="asMessage(selected)"></llm-prompt-node-panel>
+        }
+        @case ('model') {
+          <llm-model-node-panel
+            [item]="asMessage(selected)"
+            [failureTrace]="linkedFailureTrace()">
+          </llm-model-node-panel>
+        }
+        @case ('candidate_resolution') {
+          <llm-candidate-node-panel
+            [item]="asCandidateResolution(selected)"
+            [failureTrace]="linkedFailureTrace()">
+          </llm-candidate-node-panel>
+        }
+        @case ('flow_execution') {
+          <llm-flow-node-panel
+            [item]="asFlowExecution(selected)"
+            [selectedAgentId]="selectedAgentId()"
+            (agentSelected)="selectedAgentId.set($event)">
+          </llm-flow-node-panel>
+        }
+        @case ('candidate_proposal') {
+          <llm-proposal-node-panel [item]="asCandidateProposal(selected)"></llm-proposal-node-panel>
         }
       }
-    </div>
-  </aside>
+
+      <!-- Core Shared Topology Footer (Tags, Metadata, Edges) -->
+      <ui-node-topology-card
+        [tags]="selected.tags ?? []"
+        [metadata]="metadataEntries()"
+        [edges]="edgeEntries()">
+      </ui-node-topology-card>
+    }
+  </ui-node-inspector-shell>
 }

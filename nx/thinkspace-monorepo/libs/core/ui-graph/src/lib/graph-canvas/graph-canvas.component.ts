@@ -7,13 +7,14 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { EdgeOrientation } from '../math/edge-routing';
 import {
   RectBounds,
   computeFitBoundsTransform,
   computeNodeFocusZoomTransform,
   computePanToCenterRect,
   computeWheelZoomTransform,
-  findVerticalNeighborRects,
+  findNeighborRects,
 } from '../math/graph.math';
 
 @Component({
@@ -30,6 +31,7 @@ export class GraphCanvasComponent {
   private destroyRef = inject(DestroyRef);
 
   public userViewportMoved = output<void>();
+  public backgroundClicked = output<void>();
 
   public zoom = signal<number>(1);
   public panX = signal<number>(0);
@@ -40,11 +42,13 @@ export class GraphCanvasComponent {
   private activePointerId: number | null = null;
   private lastMouseX = 0;
   private lastMouseY = 0;
+  private clickStartPos: { x: number; y: number } | null = null;
   private animTimer: ReturnType<typeof setTimeout> | null = null;
 
   public readonly MIN_ZOOM = 0.1;
   public readonly MAX_ZOOM = 3.0;
   public readonly ZOOM_SENSITIVITY = 0.002;
+  public readonly CLICK_DRAG_THRESHOLD_PX = 5;
 
   public transformString = computed<string>(
     () => `translate(${this.panX()}px, ${this.panY()}px) scale(${this.zoom()})`,
@@ -121,18 +125,18 @@ export class GraphCanvasComponent {
   public onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
     this.activePointerId = event.pointerId;
+    this.clickStartPos = { x: event.clientX, y: event.clientY };
     this.beginDrag(event.clientX, event.clientY);
   }
 
   public onMouseDown(event: MouseEvent): void {
     if (event.button !== 0 || this.isDragging) return;
+    this.clickStartPos = { x: event.clientX, y: event.clientY };
     this.beginDrag(event.clientX, event.clientY);
   }
 
   private beginDrag(clientX: number, clientY: number): void {
     this.cancelAnimation();
-    this.userViewportMoved.emit();
-
     this.isDragging = true;
     this.lastMouseX = clientX;
     this.lastMouseY = clientY;
@@ -155,7 +159,11 @@ export class GraphCanvasComponent {
   private applyDragMove(clientX: number, clientY: number): void {
     const deltaX = clientX - this.lastMouseX;
     const deltaY = clientY - this.lastMouseY;
+    if (deltaX === 0 && deltaY === 0) {
+      return;
+    }
 
+    this.userViewportMoved.emit();
     this.panX.update((x) => x + deltaX);
     this.panY.update((y) => y + deltaY);
 
@@ -169,6 +177,37 @@ export class GraphCanvasComponent {
 
   public onMouseUp(): void {
     this.resetBodyCursor();
+  }
+
+  public onViewportClick(event: MouseEvent): void {
+    const start = this.clickStartPos;
+    this.clickStartPos = null;
+    if (start) {
+      const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (dist > this.CLICK_DRAG_THRESHOLD_PX) {
+        return;
+      }
+    }
+
+    const targetEl = event.target as HTMLElement | null;
+    if (
+      targetEl?.closest(
+        'button, [role="button"], a, input, select, textarea, [data-graph-interactive="true"], [data-epic-interactive="true"]',
+      )
+    ) {
+      return;
+    }
+    this.backgroundClicked.emit();
+  }
+
+  public onViewportKeydown(event: KeyboardEvent): void {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.backgroundClicked.emit();
+    }
   }
 
   public resetView(animate = false): void {
@@ -264,6 +303,7 @@ export class GraphCanvasComponent {
     viewportWidth: number,
     viewportHeight: number,
     options?: {
+      orientation?: EdgeOrientation;
       neighborPeekPx?: number;
       padding?: number;
       maxFocusZoom?: number;
@@ -276,11 +316,19 @@ export class GraphCanvasComponent {
       this.cancelAnimation();
     }
 
-    const { above, below } = findVerticalNeighborRects(target, allNodeRects);
-    const next = computeNodeFocusZoomTransform({
+    const orientation = options?.orientation ?? 'TB';
+    const { prev, next: nextNeighbor } = findNeighborRects(
       target,
-      above,
-      below,
+      allNodeRects,
+      orientation,
+    );
+
+    const nextTransform = computeNodeFocusZoomTransform({
+      target,
+      above: orientation === 'TB' ? prev : null,
+      below: orientation === 'TB' ? nextNeighbor : null,
+      left: orientation === 'LR' ? prev : null,
+      right: orientation === 'LR' ? nextNeighbor : null,
       viewportWidth,
       viewportHeight,
       neighborPeekPx: options?.neighborPeekPx ?? 38,
@@ -290,8 +338,8 @@ export class GraphCanvasComponent {
       maxFocusZoom: options?.maxFocusZoom ?? 1.65,
     });
 
-    this.zoom.set(next.zoom);
-    this.panX.set(next.panX);
-    this.panY.set(next.panY);
+    this.zoom.set(nextTransform.zoom);
+    this.panX.set(nextTransform.panX);
+    this.panY.set(nextTransform.panY);
   }
 }

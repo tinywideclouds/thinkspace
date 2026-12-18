@@ -19,6 +19,7 @@ import (
 	"github.com/joho/godotenv"
 	"google.golang.org/grpc"
 
+	"github.com/tinywideclouds.com/badgerview/pkg/badgerview"
 	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
@@ -229,6 +230,7 @@ func run(
 	baseRoot := filepath.Join(homeDirectory, "Documents", rootName)
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 	fileIndexDBPath := filepath.Join(baseRoot, ".fileindex")
+	navigatorYAMLPath := filepath.Join(baseRoot, "navigator.yaml")
 
 	if cleanDB {
 		logger.Info("🧹 Clean flag active: wiping BadgerDB graph and fileindex directories",
@@ -247,16 +249,30 @@ func run(
 		return fmt.Errorf("creating database directory: %w", err)
 	}
 
-	opts := badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING)
-	graphDB, err := db.NewBadgerGraph(opts)
+	rawGraphDB, err := badger.Open(badger.DefaultOptions(dbPath).WithLoggingLevel(badger.WARNING))
 	if err != nil {
-		return fmt.Errorf("initializing BadgerDB: %w", err)
+		return fmt.Errorf("opening graph BadgerDB: %w", err)
 	}
 	defer func() {
-		if closeErr := graphDB.Close(); closeErr != nil {
-			logger.Error("Failed to close BadgerDB", "error", closeErr)
+		if closeErr := rawGraphDB.Close(); closeErr != nil {
+			logger.Error("Failed to close graph BadgerDB", "error", closeErr)
 		}
 	}()
+
+	graphDB, err := db.NewBadgerGraphWithDB(rawGraphDB)
+	if err != nil {
+		return fmt.Errorf("initializing BadgerGraph: %w", err)
+	}
+
+	if navErr := cmdconfig.EnsureNavigatorYAML(navigatorYAMLPath); navErr != nil {
+		logger.Warn("Failed scaffolding default navigator.yaml; Badger explorer will use generic heuristics", "error", navErr)
+	}
+	badgerExplorer := badgerview.New(badgerview.DefaultConfig())
+	defer func() { _ = badgerExplorer.Close() }()
+	if mountErr := badgerExplorer.MountWithYAMLFile("thinkgraph", rawGraphDB, navigatorYAMLPath); mountErr != nil {
+		logger.Warn("Failed mounting navigator.yaml into Badger explorer; falling back to heuristic mount", "error", mountErr)
+		_ = badgerExplorer.Mount("thinkgraph", rawGraphDB)
+	}
 
 	const rootMode = true
 	baseEngineFactory := func(repoRoot string) workbench.Versioner {
@@ -432,6 +448,7 @@ func run(
 	if fileIdx != nil {
 		mux.Handle("/api/fileindex/", http.StripPrefix("/api/fileindex", fileIdx.Handler()))
 	}
+	mux.Handle("/api/badger/", http.StripPrefix("/api/badger", badgerExplorer.Handler()))
 
 	recipeAPI := api.NewRecipeAPI(logger, registry, serviceManager)
 	recipeAPI.RegisterHandlers(mux)

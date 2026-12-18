@@ -122,64 +122,102 @@ export function computePanToCenterRect(params: {
   };
 }
 
+function isSameRect(a: RectBounds, b: RectBounds): boolean {
+  return (
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  );
+}
+
 /**
- * Finds the closest node strictly above `target` (by bottom edge) and strictly below `target`
- * (by top edge), preferring vertically aligned neighbors when multiple nodes share a rank.
+ * Finds the closest node strictly before (`prev`: above in TB, left in LR) and strictly after
+ * (`next`: below in TB, right in LR) `target` along the primary flow axis.
+ */
+export function findNeighborRects(
+  target: RectBounds,
+  candidates: ReadonlyArray<RectBounds>,
+  orientation: 'TB' | 'LR' = 'TB',
+): { prev: RectBounds | null; next: RectBounds | null } {
+  const targetCenterX = target.x + target.width / 2;
+  const targetCenterY = target.y + target.height / 2;
+
+  let prev: RectBounds | null = null;
+  let bestPrevScore = Infinity;
+
+  let next: RectBounds | null = null;
+  let bestNextScore = Infinity;
+
+  for (const cand of candidates) {
+    if (isSameRect(cand, target)) {
+      continue;
+    }
+
+    if (orientation === 'LR') {
+      const candRight = cand.x + cand.width;
+      const candCenterY = cand.y + cand.height / 2;
+      const crossDist = Math.abs(candCenterY - targetCenterY);
+
+      if (candRight <= target.x + 1) {
+        const rankGap = target.x - candRight;
+        const score = rankGap * 1000 + crossDist * 0.1;
+        if (score < bestPrevScore) {
+          bestPrevScore = score;
+          prev = cand;
+        }
+      } else if (cand.x >= target.x + target.width - 1) {
+        const rankGap = cand.x - (target.x + target.width);
+        const score = rankGap * 1000 + crossDist * 0.1;
+        if (score < bestNextScore) {
+          bestNextScore = score;
+          next = cand;
+        }
+      }
+    } else {
+      const candBottom = cand.y + cand.height;
+      const candCenterX = cand.x + cand.width / 2;
+      const crossDist = Math.abs(candCenterX - targetCenterX);
+
+      if (candBottom <= target.y + 1) {
+        const rankGap = target.y - candBottom;
+        const score = rankGap * 1000 + crossDist * 0.1;
+        if (score < bestPrevScore) {
+          bestPrevScore = score;
+          prev = cand;
+        }
+      } else if (cand.y >= target.y + target.height - 1) {
+        const rankGap = cand.y - (target.y + target.height);
+        const score = rankGap * 1000 + crossDist * 0.1;
+        if (score < bestNextScore) {
+          bestNextScore = score;
+          next = cand;
+        }
+      }
+    }
+  }
+
+  return { prev, next };
+}
+
+/**
+ * Backwards-compatible vertical neighbor helper (`TB` orientation).
  */
 export function findVerticalNeighborRects(
   target: RectBounds,
   candidates: ReadonlyArray<RectBounds>,
 ): { above: RectBounds | null; below: RectBounds | null } {
-  const targetCenterX = target.x + target.width / 2;
-  let above: RectBounds | null = null;
-  let bestAboveScore = Infinity;
-
-  let below: RectBounds | null = null;
-  let bestBelowScore = Infinity;
-
-  for (const cand of candidates) {
-    if (
-      cand.x === target.x &&
-      cand.y === target.y &&
-      cand.width === target.width &&
-      cand.height === target.height
-    ) {
-      continue;
-    }
-
-    const candBottom = cand.y + cand.height;
-    const candCenterX = cand.x + cand.width / 2;
-    const horizontalDist = Math.abs(candCenterX - targetCenterX);
-
-    if (candBottom <= target.y + 1) {
-      const verticalGap = target.y - candBottom;
-      // Primary sort: closest vertical layer; tie-breaker: closest horizontal alignment
-      const score = verticalGap * 1000 + horizontalDist * 0.1;
-      if (score < bestAboveScore) {
-        bestAboveScore = score;
-        above = cand;
-      }
-    } else if (cand.y >= target.y + target.height - 1) {
-      const verticalGap = cand.y - (target.y + target.height);
-      const score = verticalGap * 1000 + horizontalDist * 0.1;
-      if (score < bestBelowScore) {
-        bestBelowScore = score;
-        below = cand;
-      }
-    }
-  }
-
-  return { above, below };
+  const { prev, next } = findNeighborRects(target, candidates, 'TB');
+  return { above: prev, below: next };
 }
 
 /**
  * Computes a zoom + pan transform that locks `target` dead-center in the viewport while
- * framing at least `neighborPeekPx` of the bottom of `above` (if any) and the top of `below` (if any).
+ * framing at least `neighborPeekPx` of the adjacent `above`/`below` (TB) or `left`/`right` (LR) neighbors.
  */
 export function computeNodeFocusZoomTransform(params: {
   target: RectBounds;
   above?: RectBounds | null;
   below?: RectBounds | null;
+  left?: RectBounds | null;
+  right?: RectBounds | null;
   viewportWidth: number;
   viewportHeight: number;
   neighborPeekPx?: number;
@@ -192,6 +230,8 @@ export function computeNodeFocusZoomTransform(params: {
     target,
     above = null,
     below = null,
+    left = null,
+    right = null,
     viewportWidth,
     viewportHeight,
     neighborPeekPx = 38,
@@ -204,15 +244,12 @@ export function computeNodeFocusZoomTransform(params: {
   const centerX = target.x + target.width / 2;
   const centerY = target.y + target.height / 2;
 
-  // Minimum vertical half-span around centerY so the target node itself has breathing room
   let halfSpanY = target.height / 2 + 44;
-
   if (above) {
     const aboveBottom = above.y + above.height;
     const desiredTopY = Math.max(above.y, aboveBottom - neighborPeekPx);
     halfSpanY = Math.max(halfSpanY, centerY - desiredTopY);
   }
-
   if (below) {
     const desiredBottomY = Math.min(
       below.y + below.height,
@@ -221,7 +258,19 @@ export function computeNodeFocusZoomTransform(params: {
     halfSpanY = Math.max(halfSpanY, desiredBottomY - centerY);
   }
 
-  const halfSpanX = target.width / 2 + 48;
+  let halfSpanX = target.width / 2 + 48;
+  if (left) {
+    const leftRight = left.x + left.width;
+    const desiredLeftX = Math.max(left.x, leftRight - neighborPeekPx);
+    halfSpanX = Math.max(halfSpanX, centerX - desiredLeftX);
+  }
+  if (right) {
+    const desiredRightX = Math.min(
+      right.x + right.width,
+      right.x + neighborPeekPx,
+    );
+    halfSpanX = Math.max(halfSpanX, desiredRightX - centerX);
+  }
 
   const availHalfH = Math.max(1, viewportHeight / 2 - padding);
   const availHalfW = Math.max(1, viewportWidth / 2 - padding);

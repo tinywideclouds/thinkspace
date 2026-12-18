@@ -16,7 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
-//go:embed skeleton.yaml
+//go:embed skeleton.yaml navigator.yaml
 var skeletonFS embed.FS
 
 // DevSkeleton defines the local developer environment seeding parameters.
@@ -35,6 +35,24 @@ func GetEmbeddedSkeleton() (DevSkeleton, error) {
 	}
 	err = yaml.Unmarshal(content, &skeleton)
 	return skeleton, err
+}
+
+// EnsureNavigatorYAML materializes the default static navigator.yaml at destPath if missing
+// so developers can customize Badger explorer display rules on disk without recompiling.
+func EnsureNavigatorYAML(destPath string) error {
+	if _, err := os.Stat(destPath); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	raw, err := skeletonFS.ReadFile("navigator.yaml")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(destPath, raw, 0o644)
 }
 
 // ApplyDevSkeleton provisions the physical directory structure, space-scoped Git configs,
