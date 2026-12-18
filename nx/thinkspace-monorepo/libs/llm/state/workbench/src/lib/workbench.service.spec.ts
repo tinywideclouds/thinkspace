@@ -3,6 +3,7 @@ import { signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import {
   CandidateDiffResult,
+  SourceRoot,
   WorkbenchFilePreview,
 } from '@org/llm-domain-workbench';
 import { WorkbenchApiService } from '@org/llm-data-access-workbench';
@@ -13,7 +14,11 @@ describe('WorkbenchService', () => {
   let service: WorkbenchService;
   let activeSpaceIdSig: WritableSignal<string | null>;
   let activeChatIdSig: WritableSignal<string | null>;
+  let activeChatSourceRootSig: WritableSignal<string>;
   let apiMock: {
+    getRoots: ReturnType<typeof vi.fn>;
+    createRoot: ReturnType<typeof vi.fn>;
+    updateRoot: ReturnType<typeof vi.fn>;
     getStatus: ReturnType<typeof vi.fn>;
     getTree: ReturnType<typeof vi.fn>;
     getFilePreview: ReturnType<typeof vi.fn>;
@@ -23,8 +28,25 @@ describe('WorkbenchService', () => {
   beforeEach(() => {
     activeSpaceIdSig = signal<string | null>('golang');
     activeChatIdSig = signal<string | null>('chat-1');
+    activeChatSourceRootSig = signal<string>('main');
 
     apiMock = {
+      getRoots: vi.fn().mockResolvedValue([
+        { id: 'main', name: 'Main', runtime: 'local', thinkStates: ['golang'] },
+        { id: 'ng-ui', name: 'Angular UI', runtime: 'container', thinkStates: ['typescript'] },
+      ] satisfies SourceRoot[]),
+      createRoot: vi.fn().mockImplementation(async (_spaceId, input) => ({
+        id: input.id,
+        name: input.name || input.id,
+        runtime: input.runtime,
+        thinkStates: input.thinkStates || [],
+      })),
+      updateRoot: vi.fn().mockImplementation(async (_spaceId, rootId, patch) => ({
+        id: rootId,
+        name: patch.name || rootId,
+        runtime: patch.runtime ?? 'local',
+        thinkStates: patch.thinkStates || [],
+      })),
       getStatus: vi.fn().mockResolvedValue({
         baseBranch: 'main',
         currentRef: 'candidate/cand-1',
@@ -43,10 +65,17 @@ describe('WorkbenchService', () => {
         },
       ]),
       getFilePreview: vi.fn().mockImplementation(
-        async (_spaceId: string, path: string, ref: string): Promise<WorkbenchFilePreview> => ({
+        async (
+          _spaceId: string,
+          path: string,
+          ref: string,
+          _baseBranch: string,
+          root?: string
+        ): Promise<WorkbenchFilePreview> => ({
+          sourceRoot: root || 'main',
           path,
           ref,
-          content: `package main // ${path}@${ref}\n`,
+          content: `package main // ${root || 'main'}:${path}@${ref}\n`,
           sizeBytes: 30,
           truncated: false,
           isBinary: false,
@@ -83,6 +112,7 @@ describe('WorkbenchService', () => {
           useValue: {
             activeSpaceId: activeSpaceIdSig,
             activeChatId: activeChatIdSig,
+            activeChatSourceRoot: activeChatSourceRootSig,
           },
         },
       ],
@@ -107,6 +137,45 @@ describe('WorkbenchService', () => {
     expect(service.previewCandidateId()).toBe('cand-1');
     expect(service.isPreviewing()).toBe(true);
     expect(service.effectiveRef()).toBe('cand-1');
+  });
+
+  it('manages multiple SourceRoots and isolates file preview caches across peer roots sharing the same relative path', async () => {
+    const roots = await service.fetchRoots();
+    expect(roots).toHaveLength(2);
+
+    const mainBody = await service.selectFile('src/index.ts', 'main', 'main');
+    expect(mainBody).toContain('main:src/index.ts@main');
+
+    service.setSourceRoot('ng-ui');
+    expect(service.activeSourceRoot()).toBe('ng-ui');
+    expect(service.selectedFilePath()).toBeNull();
+
+    const uiBody = await service.selectFile('src/index.ts', 'main', 'main');
+    expect(apiMock.getFilePreview).toHaveBeenLastCalledWith(
+      'golang',
+      'src/index.ts',
+      'main',
+      'main',
+      'ng-ui'
+    );
+    expect(uiBody).toContain('ng-ui:src/index.ts@main');
+
+    // Both roots retain distinct cached previews without collision!
+    expect(service.getCachedFilePreview('src/index.ts', 'main', 'main', 'main')?.content).toContain(
+      'main:src/index.ts@main'
+    );
+    expect(
+      service.getCachedFilePreview('src/index.ts', 'main', 'main', 'ng-ui')?.content
+    ).toContain('ng-ui:src/index.ts@main');
+
+    const added = await service.createRoot({
+      id: 'docs-root',
+      name: 'Docs Root',
+      runtime: 'local',
+      thinkStates: ['concept'],
+    });
+    expect(added.id).toBe('docs-root');
+    expect(service.roots().map((r) => r.id)).toEqual(['main', 'ng-ui', 'docs-root']);
   });
 
   it('fetches tree entries, selects files, caches file previews with in-flight deduplication, and captures load errors', async () => {
@@ -179,33 +248,32 @@ describe('WorkbenchService', () => {
       files: [],
     });
 
-    const [r1, r2] = await Promise.all([p1, p2]);
+    const [r1, r2] = await Promise.all([p1, r2Placeholder()]);
+    function r2Placeholder() {
+      return p2;
+    }
     expect(service.isCandidateDiffLoading('cand-42')).toBe(false);
     expect(r1).toEqual(r2);
     expect(r1[0].path).toBe('src/a.go');
 
-    // Populate second entry (cache has [cand-42, cand-43])
     await service.materializeCandidateDiff('cand-43');
     expect(service.getCachedCandidateDiff('cand-42')).not.toBeNull();
     expect(service.getCachedCandidateDiff('cand-43')).not.toBeNull();
 
-    // Touch cand-42 so it becomes most-recently-used ([cand-43, cand-42])
     await service.materializeCandidateDiff('cand-42');
     expect(apiMock.getCandidateDiff).toHaveBeenCalledTimes(2);
 
-    // Adding cand-44 must evict oldest LRU entry (cand-43) while keeping cand-42
     await service.materializeCandidateDiff('cand-44');
     expect(service.getCachedCandidateDiff('cand-43')).toBeNull();
     expect(service.getCachedCandidateDiff('cand-42')).not.toBeNull();
     expect(service.getCachedCandidateDiff('cand-44')).not.toBeNull();
 
-    // Advance past TTL: both remaining entries expire
     fakeNow = fakeNow.add({ milliseconds: 6_000 });
     expect(service.getCachedCandidateDiff('cand-42')).toBeNull();
     expect(service.getCachedCandidateDiff('cand-44')).toBeNull();
   });
 
-  it('automatically resets selected file, tree entries, and materialized caches when activeSpaceId or activeChatId changes', async () => {
+  it('automatically resets selected file, tree entries, activeSourceRoot, and materialized caches when activeSpaceId or activeChatId changes', async () => {
     await service.fetchTree('main', 'main');
     await service.selectFile('src/main.go', 'main', 'main');
     await service.materializeCandidateDiff('cand-1');
@@ -214,9 +282,11 @@ describe('WorkbenchService', () => {
     expect(service.selectedFilePath()).toBe('src/main.go');
     expect(service.materializedDiffs().size).toBe(1);
 
-    activeSpaceIdSig.set('python');
+    activeChatSourceRootSig.set('ng-ui');
+    activeChatIdSig.set('chat-2');
     TestBed.flushEffects();
 
+    expect(service.activeSourceRoot()).toBe('ng-ui');
     expect(service.entries()).toEqual([]);
     expect(service.selectedFilePath()).toBeNull();
     expect(service.fileContent()).toBe('');

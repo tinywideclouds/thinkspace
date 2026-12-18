@@ -257,6 +257,7 @@ export class ChatWsFacade {
         const runtime = mapRuntimeKindFromProto(val.runtime);
         const event: Extract<AppEvent, { type: 'request_scaffold' }> = {
           type: 'request_scaffold',
+          ...(val.sourceRoot ? { sourceRoot: val.sourceRoot } : {}),
           targetThinkState: val.targetThinkState,
           reasoning: val.reasoning,
           ...(runtime ? { runtime } : {}),

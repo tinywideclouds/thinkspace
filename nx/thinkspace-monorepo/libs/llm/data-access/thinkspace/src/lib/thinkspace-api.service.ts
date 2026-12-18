@@ -2,8 +2,11 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
+  AppConfig,
   ChatMeta,
   ContainerReadinessStatus,
+  CreateChatInput,
+  CreateSpaceInput,
   SaveThinkStateConfigRequest,
   SpaceInfo,
   SpaceSettings,
@@ -16,9 +19,20 @@ import { SpaceRestFacade } from '@org/llm-facade-thinkspace';
 export class ThinkspaceApiService {
   private httpClient = inject(HttpClient);
 
+  public async getAppConfig(): Promise<AppConfig> {
+    const raw = await firstValueFrom(this.httpClient.get<unknown>('/api/config'));
+    return SpaceRestFacade.parseAppConfig(raw);
+  }
+
   public async getSpaces(): Promise<SpaceInfo[]> {
     const raw = await firstValueFrom(this.httpClient.get<unknown>('/api/spaces'));
     return SpaceRestFacade.parseSpaces(raw);
+  }
+
+  public async createSpace(input: CreateSpaceInput): Promise<SpaceInfo> {
+    const body = SpaceRestFacade.buildCreateSpaceBody(input);
+    const raw = await firstValueFrom(this.httpClient.post<unknown>('/api/spaces', body));
+    return SpaceRestFacade.parseSpaceInfo(raw);
   }
 
   public async getChats(spaceId: string): Promise<ChatMeta[]> {
@@ -28,8 +42,11 @@ export class ThinkspaceApiService {
     return SpaceRestFacade.parseChatList(raw);
   }
 
-  public async createChat(spaceId: string, name: string): Promise<ChatMeta> {
-    const body = SpaceRestFacade.buildCreateChatBody(name);
+  public async createChat(
+    spaceId: string,
+    input: string | CreateChatInput
+  ): Promise<ChatMeta> {
+    const body = SpaceRestFacade.buildCreateChatBody(input);
     const raw = await firstValueFrom(
       this.httpClient.post<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/chats`, body)
     );
@@ -58,7 +75,7 @@ export class ThinkspaceApiService {
 
   public async getShortcuts(
     spaceId: string,
-    options?: { chatId?: string | null; thinkState?: string }
+    options?: { chatId?: string | null; thinkState?: string; sourceRoot?: string }
   ): Promise<SpaceShortcutsCatalog> {
     let params = new HttpParams();
     if (options?.chatId) {
@@ -66,6 +83,9 @@ export class ThinkspaceApiService {
     }
     if (options?.thinkState) {
       params = params.set('think_state', options.thinkState);
+    }
+    if (options?.sourceRoot) {
+      params = params.set('root', options.sourceRoot);
     }
 
     const raw = await firstValueFrom(
@@ -79,11 +99,17 @@ export class ThinkspaceApiService {
 
   public async getScaffoldPreview(
     spaceId: string,
-    thinkState: string
+    thinkState: string,
+    sourceRoot?: string
   ): Promise<ThinkStateScaffoldPreview> {
+    let params = new HttpParams();
+    if (sourceRoot?.trim()) {
+      params = params.set('root', sourceRoot.trim());
+    }
     const raw = await firstValueFrom(
       this.httpClient.get<unknown>(
-        `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(thinkState)}`
+        `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(thinkState)}`,
+        { params }
       )
     );
     return SpaceRestFacade.parseScaffoldPreview(raw);
@@ -94,10 +120,15 @@ export class ThinkspaceApiService {
     thinkState: string,
     req: SaveThinkStateConfigRequest
   ): Promise<ThinkStateScaffoldPreview> {
+    let params = new HttpParams();
+    if (req.sourceRoot?.trim()) {
+      params = params.set('root', req.sourceRoot.trim());
+    }
     const raw = await firstValueFrom(
       this.httpClient.put<unknown>(
         `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(thinkState)}`,
-        SpaceRestFacade.buildSaveThinkStateConfigBody(req)
+        SpaceRestFacade.buildSaveThinkStateConfigBody(req),
+        { params }
       )
     );
     return SpaceRestFacade.parseScaffoldPreview(raw);
@@ -105,14 +136,20 @@ export class ThinkspaceApiService {
 
   public async checkContainerReadiness(
     spaceId: string,
-    thinkState: string
+    thinkState: string,
+    sourceRoot?: string
   ): Promise<ContainerReadinessStatus> {
+    let params = new HttpParams();
+    if (sourceRoot?.trim()) {
+      params = params.set('root', sourceRoot.trim());
+    }
     const raw = await firstValueFrom(
       this.httpClient.post<unknown>(
         `/api/spaces/${encodeURIComponent(spaceId)}/scaffold/${encodeURIComponent(
           thinkState
         )}/readiness`,
-        {}
+        {},
+        { params }
       )
     );
     return SpaceRestFacade.parseContainerReadiness(raw);

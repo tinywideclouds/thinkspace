@@ -2,9 +2,11 @@ import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angu
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs/operators';
+import { DEFAULT_SOURCE_ROOT_ID, normalizeSourceRootId } from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import { ThinkspaceSurfaceMode } from '@org/llm-ui-thinkspace';
+import { WorkbenchSidebarTab } from '@org/llm-ui-workbench';
 
 @Injectable()
 export class ThinkspaceUrlCoordinator {
@@ -22,6 +24,8 @@ export class ThinkspaceUrlCoordinator {
   public activeSurface = signal<ThinkspaceSurfaceMode>('chat');
   public deepLinkedFilePath = signal<string | null>(null);
   public deepLinkedRef = signal<string | null>(null);
+  public deepLinkedSourceRoot = signal<string | null>(null);
+  public deepLinkedWorkbenchTab = signal<WorkbenchSidebarTab | null>(null);
 
   private initialNavigationSettled = signal<boolean>(false);
 
@@ -64,12 +68,12 @@ export class ThinkspaceUrlCoordinator {
     });
   }
 
-  private canNavigate(): boolean {
+  private canNavigate(router: Router | null): router is Router {
     return Boolean(
       this.isRouted &&
-        this.router &&
-        Array.isArray(this.router.config) &&
-        this.router.config.length > 0
+        router &&
+        Array.isArray(router.config) &&
+        router.config.length > 0
     );
   }
 
@@ -97,8 +101,19 @@ export class ThinkspaceUrlCoordinator {
     if (surface === 'workbench') {
       const urlFile = rootSnap.queryParamMap.get('file')?.trim() || null;
       const urlRef = rootSnap.queryParamMap.get('ref')?.trim() || null;
+      const urlRoot = rootSnap.queryParamMap.get('root')?.trim() || null;
+      const rawTab = rootSnap.queryParamMap.get('tab')?.trim() || null;
+      const urlTab: WorkbenchSidebarTab | null =
+        rawTab === 'files' ||
+        rawTab === 'history' ||
+        rawTab === 'open' ||
+        rawTab === 'organize'
+          ? rawTab
+          : null;
       this.deepLinkedFilePath.set(urlFile);
       this.deepLinkedRef.set(urlRef);
+      this.deepLinkedSourceRoot.set(urlRoot);
+      this.deepLinkedWorkbenchTab.set(urlTab);
     }
 
     console.info(
@@ -123,14 +138,15 @@ export class ThinkspaceUrlCoordinator {
     this.activeSurface.set(mode);
 
     const spaceId = this.workspace.activeSpaceId();
-    if (!spaceId || !this.canNavigate()) {
+    if (!spaceId || !this.canNavigate(this.router)) {
       return;
     }
 
     if (mode === 'workbench') {
       this.openFileInWorkbench(
         this.workbench.selectedFilePath?.() ?? this.deepLinkedFilePath(),
-        this.workbench.effectiveRef?.() ?? this.deepLinkedRef() ?? 'main'
+        this.workbench.effectiveRef?.() ?? this.deepLinkedRef() ?? 'main',
+        this.workbench.activeSourceRoot?.() ?? this.deepLinkedSourceRoot()
       );
     } else {
       this.navigateToChat(spaceId, this.workspace.activeChatId(), false);
@@ -140,11 +156,14 @@ export class ThinkspaceUrlCoordinator {
   public navigateToSpace(spaceId: string, chatId: string | null): void {
     this.deepLinkedFilePath.set(null);
     this.deepLinkedRef.set(null);
-    if (!this.canNavigate() || !spaceId) {
+    this.deepLinkedSourceRoot.set(null);
+    this.deepLinkedWorkbenchTab.set(null);
+    const router = this.router;
+    if (!this.canNavigate(router) || !spaceId) {
       return;
     }
     if (this.activeSurface() === 'workbench') {
-      void this.router!.navigate([spaceId, 'workbench'], {
+      void router.navigate([spaceId, 'workbench'], {
         queryParams: { chat: chatId || null },
       });
     } else {
@@ -157,21 +176,51 @@ export class ThinkspaceUrlCoordinator {
     chatId: string | null,
     replaceUrl = false
   ): void {
+    this.deepLinkedWorkbenchTab.set(null);
     this.activeSurface.set('chat');
-    if (!this.canNavigate() || !spaceId) {
+    const router = this.router;
+    if (!this.canNavigate(router) || !spaceId) {
       return;
     }
     const commands = chatId ? [spaceId, 'chat', chatId] : [spaceId, 'chat'];
-    void this.router!.navigate(commands, { replaceUrl });
+    void router.navigate(commands, { replaceUrl });
   }
 
-  public openFileInWorkbench(path: string | null, ref: string | null = null): void {
+  public openWorkbenchOrganizer(spaceId?: string): void {
+    const targetSpace = spaceId || this.workspace.activeSpaceId();
+    this.deepLinkedFilePath.set(null);
+    this.deepLinkedRef.set('main');
+    this.deepLinkedWorkbenchTab.set('organize');
+    this.activeSurface.set('workbench');
+
+    const router = this.router;
+    if (!this.canNavigate(router) || !targetSpace) {
+      return;
+    }
+
+    void router.navigate([targetSpace, 'workbench'], {
+      queryParams: {
+        chat: this.workspace.activeChatId() || null,
+        tab: 'organize',
+      },
+    });
+  }
+
+  public openFileInWorkbench(
+    path: string | null,
+    ref: string | null = null,
+    sourceRoot: string | null = null
+  ): void {
+    const normRoot = sourceRoot ? normalizeSourceRootId(sourceRoot) : null;
     this.deepLinkedRef.set(ref);
     this.deepLinkedFilePath.set(path);
+    this.deepLinkedSourceRoot.set(normRoot);
+    this.deepLinkedWorkbenchTab.set(null);
     this.activeSurface.set('workbench');
 
     const spaceId = this.workspace.activeSpaceId();
-    if (!this.canNavigate() || !spaceId) {
+    const router = this.router;
+    if (!this.canNavigate(router) || !spaceId) {
       return;
     }
 
@@ -182,10 +231,11 @@ export class ThinkspaceUrlCoordinator {
         ? 'open'
         : 'files';
 
-    void this.router!.navigate([spaceId, 'workbench'], {
+    void router.navigate([spaceId, 'workbench'], {
       queryParams: {
         chat: this.workspace.activeChatId() || null,
         tab,
+        ...(normRoot && normRoot !== DEFAULT_SOURCE_ROOT_ID ? { root: normRoot } : {}),
         ref: effectiveRef,
         file: path || null,
       },

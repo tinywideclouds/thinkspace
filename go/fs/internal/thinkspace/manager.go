@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +33,12 @@ type ArchiverFactory func(chatsRoot string) LedgerArchiver
 type ConfigScaffolder func(configsDir string)
 type ThinkStateConfigScaffolder func(configsDir string, thinkState string) (configPath string, createdOrUpgraded bool, err error)
 
+type spaceSharedEntry struct {
+	ready      chan struct{}
+	dispatcher *thinkgraph.Dispatcher
+	archiver   LedgerArchiver
+}
+
 type serviceEntry struct {
 	ready   chan struct{}
 	service *Service
@@ -49,6 +56,8 @@ type ServiceManager struct {
 	repoCloner                 workbench.RepoCloner
 	graphRepo                  thinkgraph.GraphRepository
 	virtualRegistry            *workbench.VirtualRegistry
+	indexObserver              IndexRootObserver
+	spaceShared                map[string]*spaceSharedEntry
 	services                   map[string]*serviceEntry
 	mu                         sync.RWMutex
 }
@@ -65,6 +74,7 @@ func NewServiceManager(
 		engineFactory:   factory,
 		graphRepo:       graphRepo,
 		virtualRegistry: workbench.NewVirtualRegistry(),
+		spaceShared:     make(map[string]*spaceSharedEntry),
 		services:        make(map[string]*serviceEntry),
 	}
 }
@@ -101,6 +111,66 @@ func (sm *ServiceManager) VirtualRegistry() *workbench.VirtualRegistry {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	return sm.virtualRegistry
+}
+
+func (sm *ServiceManager) SetIndexRootObserver(obs IndexRootObserver) {
+	if sm == nil {
+		return
+	}
+	sm.mu.Lock()
+	sm.indexObserver = obs
+	sm.mu.Unlock()
+}
+
+// SpaceWorkbenchDirectory returns <baseRoot>/<spaceID>/workbench.
+func (sm *ServiceManager) SpaceWorkbenchDirectory(spaceID string) string {
+	if sm == nil || strings.TrimSpace(spaceID) == "" {
+		return ""
+	}
+	return filepath.Join(sm.baseRoot, strings.TrimSpace(spaceID), WorkbenchLocation)
+}
+
+// NotifyWorkbenchCreated notifies the IndexRootObserver that spaceID's workbench exists or added a root.
+func (sm *ServiceManager) NotifyWorkbenchCreated(spaceID string) {
+	if sm == nil || validateID(spaceID) != nil {
+		return
+	}
+	sm.mu.RLock()
+	obs := sm.indexObserver
+	sm.mu.RUnlock()
+	if obs == nil {
+		return
+	}
+	wbDir := sm.SpaceWorkbenchDirectory(spaceID)
+	if err := os.MkdirAll(wbDir, 0o755); err == nil {
+		_ = obs.RegisterRoot(spaceID, os.DirFS(wbDir))
+	}
+}
+
+// NotifyWorkbenchCheck notifies the IndexRootObserver to check spaceID's workbench for changes.
+func (sm *ServiceManager) NotifyWorkbenchCheck(ctx context.Context, spaceID string) {
+	if sm == nil || validateID(spaceID) != nil {
+		return
+	}
+	sm.mu.RLock()
+	obs := sm.indexObserver
+	sm.mu.RUnlock()
+	if obs == nil {
+		return
+	}
+	if err := obs.CheckRoot(ctx, spaceID); err != nil {
+		sm.NotifyWorkbenchCreated(spaceID)
+	}
+}
+
+// SourceResolver returns a ContextSource resolver scoped to (spaceID, activeRootID).
+func (sm *ServiceManager) SourceResolver(spaceID string, activeRootID string) *SourceResolver {
+	return &SourceResolver{
+		manager:         sm,
+		spaceID:         strings.TrimSpace(spaceID),
+		activeRootID:    NormalizeSourceRootID(activeRootID),
+		virtualRegistry: sm.VirtualRegistry(),
+	}
 }
 
 func (sm *ServiceManager) SetInspectorFactory(factory InspectorFactory) {
@@ -149,6 +219,14 @@ func (sm *ServiceManager) SpaceConfigsDirectory(spaceID string) string {
 	return filepath.Join(sm.baseRoot, strings.TrimSpace(spaceID), "chats", ConfigsLocation)
 }
 
+// SourceRootDirectory returns the physical <baseRoot>/<spaceID>/workbench/<rootID> path.
+func (sm *ServiceManager) SourceRootDirectory(spaceID string, rootID string) string {
+	if sm == nil || strings.TrimSpace(spaceID) == "" {
+		return ""
+	}
+	return filepath.Join(sm.baseRoot, strings.TrimSpace(spaceID), WorkbenchLocation, NormalizeSourceRootID(rootID))
+}
+
 // EnsureThinkStateConfig lazily scaffolds <spaceID>/chats/configs/<thinkState>.yaml using the
 // configured ThinkStateConfigScaffolder, returning the exact file path on disk.
 func (sm *ServiceManager) EnsureThinkStateConfig(spaceID string, thinkState string) (string, bool, error) {
@@ -188,14 +266,18 @@ func validateChatID(id string) error {
 	return nil
 }
 
-func validateRepoMountName(name string) error {
-	if err := validateID(name); err != nil {
+func validateSourceRootID(id string) error {
+	if err := validateID(id); err != nil {
 		return err
 	}
-	if name == "chats" || strings.HasPrefix(name, ".") {
-		return fmt.Errorf("reserved repository mount name: %q", name)
+	if id == "chats" || strings.HasPrefix(id, ".") {
+		return fmt.Errorf("reserved source root identifier: %q", id)
 	}
 	return nil
+}
+
+func makeServiceCacheKey(spaceID, rootID string) string {
+	return spaceID + ":" + NormalizeSourceRootID(rootID)
 }
 
 // SlugifyChatID converts a human-readable chat name into a clean, filesystem- and Git-friendly
@@ -239,52 +321,49 @@ func (sm *ServiceManager) GraphRepository() thinkgraph.GraphRepository {
 }
 
 func (sm *ServiceManager) WorkbenchExplorer(spaceID string) *workbench.Explorer {
-	svc := sm.GetService(spaceID)
+	return sm.WorkbenchExplorerForRoot(spaceID, DefaultSourceRootID)
+}
+
+func (sm *ServiceManager) WorkbenchExplorerForRoot(spaceID string, rootID string) *workbench.Explorer {
+	svc := sm.GetServiceForRoot(spaceID, rootID)
 	if svc == nil {
 		return nil
 	}
 	return svc.Explorer(spaceID)
 }
 
-func (sm *ServiceManager) GetService(spaceID string) *Service {
-	if err := validateID(spaceID); err != nil {
-		if sm.logger != nil {
-			sm.logger.Error("invalid space ID requested", "space_id", spaceID, "error", err)
-		}
-		return nil
-	}
-
+func (sm *ServiceManager) getOrInitSpaceShared(spaceID string) *spaceSharedEntry {
 	sm.mu.RLock()
-	entry, exists := sm.services[spaceID]
+	shared, exists := sm.spaceShared[spaceID]
 	sm.mu.RUnlock()
 	if exists {
-		<-entry.ready
-		return entry.service
+		<-shared.ready
+		return shared
 	}
 
 	sm.mu.Lock()
-	if entry, exists = sm.services[spaceID]; exists {
+	if shared, exists = sm.spaceShared[spaceID]; exists {
 		sm.mu.Unlock()
-		<-entry.ready
-		return entry.service
+		<-shared.ready
+		return shared
 	}
-	inspectorFactory := sm.inspectorFactory
-	workspaceFSFactory := sm.workspaceFSFactory
 	archiverFactory := sm.archiverFactory
 	configScaffolder := sm.configScaffolder
 	tsConfigScaffolder := sm.thinkStateConfigScaffolder
-	virtualRegistry := sm.virtualRegistry
 	state, stateErr := sm.getSpaceStateLocked(spaceID)
-	entry = &serviceEntry{ready: make(chan struct{})}
-	sm.services[spaceID] = entry
+	shared = &spaceSharedEntry{ready: make(chan struct{})}
+	sm.spaceShared[spaceID] = shared
 	sm.mu.Unlock()
 
 	spaceRoot := filepath.Join(sm.baseRoot, spaceID)
-	workbenchDirectory := filepath.Join(spaceRoot, WorkbenchLocation)
 	chatsDirectory := filepath.Join(spaceRoot, "chats")
 	configsDirectory := filepath.Join(chatsDirectory, ConfigsLocation)
-	if err := os.MkdirAll(workbenchDirectory, 0755); err != nil && sm.logger != nil {
-		sm.logger.Error("failed to create workbench directory", "space_id", spaceID, "error", err)
+
+	// Alpha Migration: transparently move any flat <spaceID>/workbench/* single-root files into <spaceID>/workbench/main/.
+	if migrated, migErr := MigrateAlphaWorkbenchDir(spaceRoot, state); migErr != nil && sm.logger != nil {
+		sm.logger.Warn("alpha workbench directory migration warning", "space_id", spaceID, "error", migErr)
+	} else if migrated && sm.logger != nil {
+		sm.logger.Info("migrated legacy flat workbench into workbench/main", "space_id", spaceID)
 	}
 
 	if configScaffolder != nil {
@@ -294,41 +373,102 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		if state.ThinkState != "" {
 			_, _, _ = tsConfigScaffolder(configsDirectory, state.ThinkState)
 		}
-		for _, r := range state.Repos {
-			if r.ThinkState != "" {
-				_, _, _ = tsConfigScaffolder(configsDirectory, r.ThinkState)
+		for _, r := range state.Roots {
+			for _, ts := range r.ThinkStates {
+				if ts != "" {
+					_, _, _ = tsConfigScaffolder(configsDirectory, ts)
+				}
 			}
 		}
 	}
 
+	if archiverFactory != nil {
+		shared.archiver = archiverFactory(chatsDirectory)
+	}
+	if sm.graphRepo != nil {
+		graphStore := thinkgraph.NewGraphStore(sm.graphRepo, nil)
+		ledger := thinkgraph.NewFileLedger(1000, sm.baseRoot)
+		shared.dispatcher = thinkgraph.NewDispatcher(sm.logger, graphStore, ledger)
+	}
+
+	sm.NotifyWorkbenchCreated(spaceID)
+
+	close(shared.ready)
+	return shared
+}
+
+// GetService returns the workspace Service bound to the ThinkSpace's default "main" SourceRoot.
+func (sm *ServiceManager) GetService(spaceID string) *Service {
+	return sm.GetServiceForRoot(spaceID, DefaultSourceRootID)
+}
+
+// GetServiceForRoot returns the workspace Service bound to <spaceID>/workbench/<rootID>
+// (defaulting empty rootID to "main"), sharing the space's conversational Dispatcher and LedgerArchiver.
+func (sm *ServiceManager) GetServiceForRoot(spaceID string, rootID string) *Service {
+	if err := validateID(spaceID); err != nil {
+		if sm.logger != nil {
+			sm.logger.Error("invalid space ID requested", "space_id", spaceID, "error", err)
+		}
+		return nil
+	}
+	normRoot := NormalizeSourceRootID(rootID)
+	if err := validateSourceRootID(normRoot); err != nil {
+		if sm.logger != nil {
+			sm.logger.Error("invalid source root ID requested", "space_id", spaceID, "root_id", rootID, "error", err)
+		}
+		return nil
+	}
+
+	cacheKey := makeServiceCacheKey(spaceID, normRoot)
+
+	sm.mu.RLock()
+	entry, exists := sm.services[cacheKey]
+	sm.mu.RUnlock()
+	if exists {
+		<-entry.ready
+		return entry.service
+	}
+
+	// Ensure space-wide migration, config scaffolding, Dispatcher, and LedgerArchiver run once first.
+	shared := sm.getOrInitSpaceShared(spaceID)
+
+	sm.mu.Lock()
+	if entry, exists = sm.services[cacheKey]; exists {
+		sm.mu.Unlock()
+		<-entry.ready
+		return entry.service
+	}
+	inspectorFactory := sm.inspectorFactory
+	workspaceFSFactory := sm.workspaceFSFactory
+	configScaffolder := sm.configScaffolder
+	virtualRegistry := sm.virtualRegistry
+	state, stateErr := sm.getSpaceStateLocked(spaceID)
+	entry = &serviceEntry{ready: make(chan struct{})}
+	sm.services[cacheKey] = entry
+	sm.mu.Unlock()
+
+	rootDirectory := sm.SourceRootDirectory(spaceID, normRoot)
+	if err := os.MkdirAll(rootDirectory, 0755); err != nil && sm.logger != nil {
+		sm.logger.Error("failed to create source root directory", "space_id", spaceID, "root_id", normRoot, "error", err)
+	}
+
 	var engine workbench.Versioner
 	if sm.engineFactory != nil {
-		engine = sm.engineFactory(workbenchDirectory)
+		engine = sm.engineFactory(rootDirectory)
 	}
 
 	var inspector workbench.Inspector
 	if inspectorFactory != nil {
-		inspector = inspectorFactory(workbenchDirectory)
+		inspector = inspectorFactory(rootDirectory)
 	}
 
 	var wsFS workbench.WorkspaceFS
 	if workspaceFSFactory != nil {
-		wsFS = workspaceFSFactory(workbenchDirectory)
+		wsFS = workspaceFSFactory(rootDirectory)
 	}
 
-	var archiver LedgerArchiver
-	if archiverFactory != nil {
-		archiver = archiverFactory(chatsDirectory)
-	}
-
-	var dispatcher *thinkgraph.Dispatcher
-	if sm.graphRepo != nil {
-		graphStore := thinkgraph.NewGraphStore(sm.graphRepo, nil)
-		ledger := thinkgraph.NewFileLedger(1000, sm.baseRoot)
-		dispatcher = thinkgraph.NewDispatcher(sm.logger, graphStore, ledger)
-	}
-
-	svc := NewService(sm.logger, engine, sm.baseRoot, dispatcher)
+	svc := NewService(sm.logger, engine, sm.baseRoot, shared.dispatcher)
+	svc.SetSourceRoot(normRoot, rootDirectory)
 	if inspector != nil {
 		svc.SetWorkbenchInspector(inspector)
 	}
@@ -336,17 +476,16 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 		svc.SetWorkspaceFS(wsFS)
 	}
 	svc.SetVirtualRegistry(virtualRegistry)
-	svc.SetLedgerArchiver(archiver)
+	svc.SetLedgerArchiver(shared.archiver)
 	svc.SetConfigScaffolder(configScaffolder)
-	if stateErr == nil && state.DefaultBranch != "" {
-		svc.SetDefaultBranch(state.DefaultBranch)
-	}
+	svc.SetWorkbenchChangeHook(func(hookCtx context.Context) {
+		sm.NotifyWorkbenchCheck(hookCtx, spaceID)
+	})
 
-	if stateErr == nil && len(state.Repos) > 0 {
-		for _, repo := range state.Repos {
-			if mountErr := svc.RegisterRepoMount(context.Background(), repo); mountErr != nil && sm.logger != nil {
-				sm.logger.Error("failed registering configured repo mount on service init", "space_id", spaceID, "repo", repo.Name, "error", mountErr)
-			}
+	if stateErr == nil {
+		rootCfg := state.EffectiveRoot(normRoot)
+		if rootCfg.DefaultBranch != "" {
+			svc.SetDefaultBranch(rootCfg.DefaultBranch)
 		}
 	}
 
@@ -355,23 +494,17 @@ func (sm *ServiceManager) GetService(spaceID string) *Service {
 	return entry.service
 }
 
-// MountRepo clones (if needed) and mounts an external Git repository under <spaceID>/workbench/<mount.Name>/,
-// persists the mount in space.json, lazily scaffolds <mount.ThinkState>.yaml into chats/configs/,
-// and registers it with any active workspace Service.
-func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount workbench.RepoMount) error {
+// CreateOrCloneRoot creates or clones a SourceRoot under <spaceID>/workbench/<root.ID>/,
+// persists it in space.json, lazily scaffolds any declared ThinkState YAMLs into chats/configs/,
+// and initializes its active root Service.
+func (sm *ServiceManager) CreateOrCloneRoot(ctx context.Context, spaceID string, root SourceRoot) (SourceRoot, error) {
 	if err := validateID(spaceID); err != nil {
-		return err
+		return SourceRoot{}, err
 	}
-	mount.Name = strings.TrimSpace(mount.Name)
-	mount.RepoURL = strings.TrimSpace(mount.RepoURL)
-	mount.DefaultBranch = strings.TrimSpace(mount.DefaultBranch)
-	mount.ThinkState = strings.TrimSpace(mount.ThinkState)
 
-	if err := validateRepoMountName(mount.Name); err != nil {
-		return err
-	}
-	if mount.RepoURL == "" {
-		return fmt.Errorf("repo_url is required")
+	clean := root.Clone()
+	if err := validateSourceRootID(clean.ID); err != nil {
+		return SourceRoot{}, err
 	}
 
 	sm.mu.RLock()
@@ -379,73 +512,172 @@ func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount w
 	cloner := sm.repoCloner
 	sm.mu.RUnlock()
 	if err != nil {
-		return fmt.Errorf("reading space state: %w", err)
+		return SourceRoot{}, fmt.Errorf("reading space state: %w", err)
 	}
 
-	for _, existing := range state.Repos {
-		if existing.Name == mount.Name {
-			return fmt.Errorf("repository %q is already mounted in space %q", mount.Name, spaceID)
+	for _, existing := range state.Roots {
+		if existing.NormalizedID() == clean.ID && clean.ID != DefaultSourceRootID {
+			return SourceRoot{}, fmt.Errorf("source root %q already exists in space %q", clean.ID, spaceID)
+		}
+	}
+	if clean.ID == DefaultSourceRootID {
+		if existingMain, hasExplicitMain := state.Root(DefaultSourceRootID); hasExplicitMain && len(state.Roots) > 0 && existingMain.RepoURL != "" && clean.RepoURL != "" {
+			return SourceRoot{}, fmt.Errorf("source root %q is already configured with repository %q", clean.ID, existingMain.RepoURL)
 		}
 	}
 
-	workbenchDir := filepath.Join(sm.baseRoot, spaceID, WorkbenchLocation)
-	if err := os.MkdirAll(workbenchDir, 0755); err != nil {
-		return fmt.Errorf("creating workbench directory: %w", err)
+	spaceRoot := filepath.Join(sm.baseRoot, spaceID)
+	if _, migErr := MigrateAlphaWorkbenchDir(spaceRoot, state); migErr != nil && sm.logger != nil {
+		sm.logger.Warn("alpha workbench migration warning during CreateOrCloneRoot", "space_id", spaceID, "error", migErr)
 	}
 
-	destDir := filepath.Join(workbenchDir, mount.Name)
-	if _, statErr := os.Stat(filepath.Join(destDir, ".git")); errors.Is(statErr, os.ErrNotExist) {
-		if cloner == nil {
-			return fmt.Errorf("repository %q does not exist at %s and no repo cloner is configured", mount.Name, destDir)
+	destDir := sm.SourceRootDirectory(spaceID, clean.ID)
+	if clean.RepoURL != "" {
+		if _, statErr := os.Stat(filepath.Join(destDir, ".git")); errors.Is(statErr, os.ErrNotExist) {
+			if cloner == nil {
+				return SourceRoot{}, fmt.Errorf("source root %q does not exist at %s and no repo cloner is configured", clean.ID, destDir)
+			}
+			if err := os.MkdirAll(filepath.Dir(destDir), 0755); err != nil {
+				return SourceRoot{}, fmt.Errorf("creating workbench parent directory: %w", err)
+			}
+			if cloneErr := cloner(ctx, clean.RepoURL, clean.DefaultBranch, destDir); cloneErr != nil {
+				return SourceRoot{}, fmt.Errorf("cloning source root %q from %s: %w", clean.ID, clean.RepoURL, cloneErr)
+			}
 		}
-		if cloneErr := cloner(ctx, mount.RepoURL, mount.DefaultBranch, destDir); cloneErr != nil {
-			return fmt.Errorf("cloning repository %q from %s: %w", mount.Name, mount.RepoURL, cloneErr)
+	} else {
+		if err := os.MkdirAll(destDir, 0755); err != nil {
+			return SourceRoot{}, fmt.Errorf("creating source root directory %s: %w", destDir, err)
 		}
 	}
 
 	if err := sm.UpdateSpaceState(spaceID, func(s *SpaceState) {
-		for _, existing := range s.Repos {
-			if existing.Name == mount.Name {
-				return
-			}
+		// Ensure default "main" root is explicitly present before appending a secondary root.
+		if clean.ID != DefaultSourceRootID && len(s.Roots) == 0 {
+			s.UpsertRoot(s.synthesizedMainRoot())
 		}
-		s.Repos = append(s.Repos, mount)
-		if s.ThinkState == "" && mount.ThinkState != "" {
-			s.ThinkState = mount.ThinkState
+		s.UpsertRoot(clean)
+		if s.ThinkState == "" && len(clean.ThinkStates) > 0 {
+			s.ThinkState = clean.ThinkStates[0]
 		}
 	}); err != nil {
-		return fmt.Errorf("persisting repo mount in space.json: %w", err)
+		return SourceRoot{}, fmt.Errorf("persisting source root in space.json: %w", err)
 	}
 
-	if mount.ThinkState != "" {
-		_, _, _ = sm.EnsureThinkStateConfig(spaceID, mount.ThinkState)
+	for _, ts := range clean.ThinkStates {
+		_, _, _ = sm.EnsureThinkStateConfig(spaceID, ts)
+	}
+
+	if svc := sm.GetServiceForRoot(spaceID, clean.ID); svc != nil && clean.DefaultBranch != "" {
+		svc.SetDefaultBranch(clean.DefaultBranch)
+	}
+
+	sm.NotifyWorkbenchCreated(spaceID)
+	sm.NotifyWorkbenchCheck(ctx, spaceID)
+
+	return clean, nil
+}
+
+// UpdateRoot mutates an existing (or default "main") SourceRoot in space.json and syncs any active Service.
+func (sm *ServiceManager) UpdateRoot(spaceID string, rootID string, updateFn func(*SourceRoot)) (SourceRoot, error) {
+	if err := validateID(spaceID); err != nil {
+		return SourceRoot{}, err
+	}
+	normID := NormalizeSourceRootID(rootID)
+	if err := validateSourceRootID(normID); err != nil {
+		return SourceRoot{}, err
+	}
+
+	var updated SourceRoot
+	err := sm.UpdateSpaceState(spaceID, func(s *SpaceState) {
+		cur := s.EffectiveRoot(normID)
+		updateFn(&cur)
+		cur.ID = normID
+		updated = cur.Clone()
+		s.UpsertRoot(updated)
+		if s.ThinkState == "" && len(updated.ThinkStates) > 0 {
+			s.ThinkState = updated.ThinkStates[0]
+		}
+	})
+	if err != nil {
+		return SourceRoot{}, err
+	}
+
+	for _, ts := range updated.ThinkStates {
+		_, _, _ = sm.EnsureThinkStateConfig(spaceID, ts)
 	}
 
 	sm.mu.RLock()
-	entry, exists := sm.services[spaceID]
+	entry, exists := sm.services[makeServiceCacheKey(spaceID, normID)]
 	sm.mu.RUnlock()
 	if exists {
 		<-entry.ready
-		if entry.service != nil {
-			if regErr := entry.service.RegisterRepoMount(ctx, mount); regErr != nil {
-				return fmt.Errorf("registering repo mount on active service: %w", regErr)
-			}
+		if entry.service != nil && updated.DefaultBranch != "" {
+			entry.service.SetDefaultBranch(updated.DefaultBranch)
 		}
 	}
 
-	return nil
+	return updated, nil
 }
 
-// ListRepos returns the configured repository mounts for a ThinkSpace.
+// ListRoots returns all SourceRoots configured for spaceID (always including at least "main").
+func (sm *ServiceManager) ListRoots(spaceID string) ([]SourceRoot, error) {
+	state, err := sm.GetSpaceState(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	return state.EffectiveRoots(), nil
+}
+
+// Deprecated: MountRepo wraps CreateOrCloneRoot during the Phase 1 -> Phase 3 API transition.
+func (sm *ServiceManager) MountRepo(ctx context.Context, spaceID string, mount workbench.RepoMount) error {
+	name := strings.TrimSpace(mount.Name)
+	if err := validateSourceRootID(name); err != nil {
+		return err
+	}
+	repoURL := strings.TrimSpace(mount.RepoURL)
+	if repoURL == "" {
+		return fmt.Errorf("repo_url is required")
+	}
+	var states []string
+	if ts := strings.TrimSpace(mount.ThinkState); ts != "" {
+		states = []string{ts}
+	}
+	_, err := sm.CreateOrCloneRoot(ctx, spaceID, SourceRoot{
+		ID:            name,
+		Name:          name,
+		RepoURL:       repoURL,
+		DefaultBranch: strings.TrimSpace(mount.DefaultBranch),
+		ThinkStates:   states,
+	})
+	return err
+}
+
+// Deprecated: ListRepos maps non-default or cloned SourceRoots to RepoMount during the Phase 1 -> Phase 3 API transition.
 func (sm *ServiceManager) ListRepos(spaceID string) ([]workbench.RepoMount, error) {
 	state, err := sm.GetSpaceState(spaceID)
 	if err != nil {
 		return nil, err
 	}
-	if state.Repos == nil {
+	var out []workbench.RepoMount
+	for _, r := range state.Roots {
+		if r.ID == DefaultSourceRootID && r.RepoURL == "" {
+			continue
+		}
+		var ts string
+		if len(r.ThinkStates) > 0 {
+			ts = r.ThinkStates[0]
+		}
+		out = append(out, workbench.RepoMount{
+			Name:          r.ID,
+			RepoURL:       r.RepoURL,
+			DefaultBranch: r.DefaultBranch,
+			ThinkState:    ts,
+		})
+	}
+	if out == nil {
 		return []workbench.RepoMount{}, nil
 	}
-	return state.Repos, nil
+	return out, nil
 }
 
 func (sm *ServiceManager) ListSpaces(ctx context.Context) ([]string, error) {
@@ -479,7 +711,7 @@ func (sm *ServiceManager) getSpaceStateLocked(spaceID string) (SpaceState, error
 	if err := json.Unmarshal(data, &state); err != nil {
 		return state, fmt.Errorf("unmarshaling space state: %w", err)
 	}
-	state.Runtime = state.NormalizedRuntime()
+	MigrateAlphaSpaceState(&state)
 	return state, nil
 }
 
@@ -505,7 +737,7 @@ func (sm *ServiceManager) UpdateSpaceState(spaceID string, updateFn func(*SpaceS
 	}
 
 	updateFn(&state)
-	state.Runtime = state.NormalizedRuntime()
+	MigrateAlphaSpaceState(&state)
 
 	path := filepath.Join(sm.baseRoot, spaceID, "space.json")
 	data, err := json.MarshalIndent(state, "", "  ")
@@ -674,15 +906,35 @@ func (sm *ServiceManager) ListChats(ctx context.Context, spaceID string) ([]Chat
 	if err := validateID(spaceID); err != nil {
 		return nil, err
 	}
+	sm.NotifyWorkbenchCheck(ctx, spaceID)
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	return sm.listChatsLocked(ctx, spaceID)
 }
 
 func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, requestedName string) (ChatMeta, error) {
+	return sm.CreateChatWithOptions(ctx, spaceID, CreateChatOptions{
+		Name: requestedName,
+	})
+}
+
+func (sm *ServiceManager) CreateChatWithOptions(ctx context.Context, spaceID string, opts CreateChatOptions) (ChatMeta, error) {
 	if err := validateID(spaceID); err != nil {
 		return ChatMeta{}, err
 	}
+
+	var explicitRoot string
+	if strings.TrimSpace(opts.SourceRoot) != "" {
+		normRoot := NormalizeSourceRootID(opts.SourceRoot)
+		if err := validateSourceRootID(normRoot); err != nil {
+			return ChatMeta{}, err
+		}
+		if normRoot != DefaultSourceRootID {
+			explicitRoot = normRoot
+		}
+	}
+	initialThinkState := strings.TrimSpace(opts.ActiveThinkState)
+
 	sm.mu.Lock()
 	scaffolder := sm.configScaffolder
 	chats, err := sm.listChatsLocked(ctx, spaceID)
@@ -691,19 +943,16 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 		return ChatMeta{}, err
 	}
 
-	name := strings.TrimSpace(requestedName)
+	name := strings.TrimSpace(opts.Name)
 	if name == "" {
 		baseName := "New Conversation"
 		name = baseName
 		counter := 1
 
 		nameExists := func(n string) bool {
-			for _, chat := range chats {
-				if chat.Name == n {
-					return true
-				}
-			}
-			return false
+			return slices.ContainsFunc(chats, func(chat ChatMeta) bool {
+				return chat.Name == n
+			})
 		}
 
 		for nameExists(name) {
@@ -737,10 +986,12 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 	}
 
 	meta := ChatMeta{
-		ID:           id,
-		Name:         name,
-		CreatedAt:    time.Now().UTC(),
-		ActiveBranch: thinkgraph.MainSubGraphName,
+		ID:               id,
+		Name:             name,
+		CreatedAt:        time.Now().UTC(),
+		SourceRoot:       explicitRoot,
+		ActiveThinkState: initialThinkState,
+		ActiveBranch:     thinkgraph.MainSubGraphName,
 	}
 
 	metaPath := filepath.Join(chatsDir, id, "meta.json")
@@ -758,6 +1009,9 @@ func (sm *ServiceManager) CreateChat(ctx context.Context, spaceID string, reques
 
 	if scaffolder != nil {
 		scaffolder(filepath.Join(sm.baseRoot, spaceID, "chats", ConfigsLocation))
+	}
+	if initialThinkState != "" && initialThinkState != "intake" {
+		_, _, _ = sm.EnsureThinkStateConfig(spaceID, initialThinkState)
 	}
 
 	return meta, nil
@@ -807,6 +1061,11 @@ func (sm *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*
 	}
 
 	updateFn(&meta)
+	if normRoot := NormalizeSourceRootID(meta.SourceRoot); normRoot == DefaultSourceRootID {
+		meta.SourceRoot = ""
+	} else {
+		meta.SourceRoot = normRoot
+	}
 
 	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", chatID, "meta.json")
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")

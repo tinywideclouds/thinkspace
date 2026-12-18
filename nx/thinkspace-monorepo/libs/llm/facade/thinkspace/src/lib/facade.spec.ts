@@ -4,7 +4,15 @@ import { AvailableSpacesSchema } from '@org/llm-core-protos';
 import { SpaceRestFacade, mapAvailableSpaces } from './facade';
 
 describe('SpaceRestFacade', () => {
-  it('maps AvailableSpaces proto and REST JSON, ChatMetaList, SpaceShortcutsCatalog, and SpaceSettings enum round-trip', () => {
+  it('maps AppConfig, AvailableSpaces, CreateSpaceRequest, ChatMetaList, CreateChatRequest, SpaceShortcutsCatalog, and SpaceSettings enum round-trip', () => {
+    expect(
+      SpaceRestFacade.parseAppConfig({
+        supportedThinkStates: ['concept', 'golang', 'typescript'],
+      })
+    ).toEqual({
+      supportedThinkStates: ['concept', 'golang', 'typescript'],
+    });
+
     expect(
       mapAvailableSpaces(
         create(AvailableSpacesSchema, {
@@ -20,8 +28,61 @@ describe('SpaceRestFacade', () => {
       })
     ).toEqual([{ id: 'golang', name: 'Golang', isConfigured: true }]);
 
+    expect(
+      SpaceRestFacade.buildCreateSpaceBody({
+        name: '  Early Mediterranean  ',
+        thinkState: ' concept ',
+      })
+    ).toEqual({
+      name: 'Early Mediterranean',
+      thinkState: 'concept',
+    });
+
+    expect(
+      SpaceRestFacade.parseSpaceInfo({
+        id: 'early-mediterranean',
+        name: 'Early Mediterranean',
+        isConfigured: true,
+      })
+    ).toEqual({
+      id: 'early-mediterranean',
+      name: 'Early Mediterranean',
+      isConfigured: true,
+    });
+
     expect(SpaceRestFacade.buildCreateChatBody('  Hurrian Hymn  ')).toEqual({
       name: 'Hurrian Hymn',
+    });
+
+    expect(
+      SpaceRestFacade.buildCreateChatBody({
+        name: '  Angular UI  ',
+        sourceRoot: ' ng-ui ',
+        activeThinkState: ' typescript ',
+        focusPrompt: ' Place UI libs under libs/llm/ui ',
+      })
+    ).toEqual({
+      name: 'Angular UI',
+      sourceRoot: 'ng-ui',
+      activeThinkState: 'typescript',
+      focusPrompt: 'Place UI libs under libs/llm/ui',
+    });
+
+    const parsedChat = SpaceRestFacade.parseChatMeta({
+      id: 'angular-ui',
+      name: 'Angular UI',
+      createdAt: '2026-12-18T10:00:00Z',
+      sourceRoot: 'ng-ui',
+      activeThinkState: 'typescript',
+      activeBranch: 'main',
+    });
+    expect(parsedChat).toEqual({
+      id: 'angular-ui',
+      name: 'Angular UI',
+      createdAt: '2026-12-18T10:00:00Z',
+      sourceRoot: 'ng-ui',
+      activeThinkState: 'typescript',
+      activeBranch: 'main',
     });
 
     const body = SpaceRestFacade.buildSpaceSettingsBody({
@@ -43,6 +104,7 @@ describe('SpaceRestFacade', () => {
     expect(parsed.llmFallback?.policy).toBe('lease');
 
     const catalog = SpaceRestFacade.parseSpaceShortcuts({
+      sourceRoot: 'ng-ui',
       thinkState: 'golang',
       hasChatRole: true,
       supportsChallenge: true,
@@ -58,14 +120,16 @@ describe('SpaceRestFacade', () => {
         },
       ],
     });
+    expect(catalog.sourceRoot).toBe('ng-ui');
     expect(catalog.defaultChallengeTrigger).toBe('on_demand');
     expect(catalog.defaultChallengeRetention).toBe('keep_on_fix');
     expect(catalog.commands?.[0].kind).toBe('template');
   });
 
-  it('parses ThinkStateScaffoldPreview, builds SaveThinkStateConfigRequest body, and parses ContainerReadinessResponse', () => {
+  it('parses ThinkStateScaffoldPreview, builds SaveThinkStateConfigRequest body, and parses ContainerReadinessResponse with sourceRoot', () => {
     const preview = SpaceRestFacade.parseScaffoldPreview({
       spaceId: 'ts-space',
+      sourceRoot: 'ng-ui',
       thinkState: 'typescript',
       defaultRuntime: 'RUNTIME_KIND_CONTAINER',
       spaceRuntime: 'RUNTIME_KIND_LOCAL',
@@ -80,17 +144,20 @@ describe('SpaceRestFacade', () => {
       skippedInLocalSafeCommands: ['npx vitest run'],
       dockerAvailable: true,
     });
+    expect(preview.sourceRoot).toBe('ng-ui');
     expect(preview.defaultRuntime).toBe('container');
     expect(preview.spaceRuntime).toBe('local');
     expect(preview.localSafeMode).toBe(true);
     expect(preview.skippedInLocalSafeCommands).toEqual(['npx vitest run']);
 
     const saveBody = SpaceRestFacade.buildSaveThinkStateConfigBody({
+      sourceRoot: 'ng-ui',
       configYaml: 'typescript:\n  version: 2\n',
       selectedRuntime: 'local',
       localSafeMode: true,
     });
     expect(saveBody).toMatchObject({
+      sourceRoot: 'ng-ui',
       configYaml: 'typescript:\n  version: 2\n',
       selectedRuntime: 'RUNTIME_KIND_LOCAL',
       localSafeMode: true,
@@ -98,11 +165,13 @@ describe('SpaceRestFacade', () => {
 
     const readiness = SpaceRestFacade.parseContainerReadiness({
       spaceId: 'ts-space',
+      sourceRoot: 'ng-ui',
       thinkState: 'typescript',
       ready: true,
       endpoint: '127.0.0.1:50051',
       message: 'Workbench container is ready.',
     });
+    expect(readiness.sourceRoot).toBe('ng-ui');
     expect(readiness.ready).toBe(true);
     expect(readiness.endpoint).toBe('127.0.0.1:50051');
   });

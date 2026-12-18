@@ -235,8 +235,14 @@ func (r *Registry) ResolveForChat(workspaceRoot, spaceID, chatID string) (*Regis
 
 func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	out := cfg
+	if cfg.SafeLocal != nil {
+		v := *cfg.SafeLocal
+		out.SafeLocal = &v
+	}
+	out.ScaffoldDirectories = slices.Clone(cfg.ScaffoldDirectories)
 	out.Shortcuts = slices.Clone(cfg.Shortcuts)
 	out.Toolchain.MarkerFiles = slices.Clone(cfg.Toolchain.MarkerFiles)
+	out.Toolchain.PreVerify = slices.Clone(cfg.Toolchain.PreVerify)
 	out.Toolchain.Verify = slices.Clone(cfg.Toolchain.Verify)
 	out.Challenge.Verify = slices.Clone(cfg.Challenge.Verify)
 	if cfg.Roles.Worker.ModelPatchFormats != nil {

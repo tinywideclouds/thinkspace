@@ -59,15 +59,12 @@ func (api *RecipeAPI) resolveServiceAndChat(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Service manager is not initialized", http.StatusInternalServerError)
 		return nil, nil, false
 	}
-	svc := api.manager.GetService(spaceID)
-	if svc == nil {
-		http.Error(w, "Invalid space_id", http.StatusBadRequest)
-		return nil, nil, false
-	}
 
 	activeBranch := thinkgraph.MainSubGraphName
+	sourceRoot := thinkspace.DefaultSourceRootID
 	var activeGraphID thinkgraph.GraphID
 	if meta, err := api.manager.GetChatMeta(spaceID, chatID); err == nil {
+		sourceRoot = meta.EffectiveSourceRoot()
 		if meta.ActiveBranch != "" {
 			activeBranch = meta.ActiveBranch
 		}
@@ -76,6 +73,12 @@ func (api *RecipeAPI) resolveServiceAndChat(w http.ResponseWriter, r *http.Reque
 				activeGraphID = parsed
 			}
 		}
+	}
+
+	svc := api.manager.GetServiceForRoot(spaceID, sourceRoot)
+	if svc == nil {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return nil, nil, false
 	}
 
 	addr := &thinkgraph.ChatAddress{

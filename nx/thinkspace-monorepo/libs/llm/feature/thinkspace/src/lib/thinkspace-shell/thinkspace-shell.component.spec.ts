@@ -41,9 +41,12 @@ class MockChatContainerComponent {
 class MockWorkbenchViewerComponent {
   initialFilePath = input<string | null>(null);
   initialRef = input<string | null>(null);
+  initialSourceRoot = input<string | null>(null);
+  initialTab = input<string | null>(null);
   proposalMetadata = input<unknown>(null);
   reviewableCandidateIds = input<ReadonlyArray<string>>([]);
   reviewDecisionRequested = output<unknown>();
+  startChatRequested = output<unknown>();
   backToChatRequested = output<void>();
 }
 
@@ -62,6 +65,18 @@ describe('ThinkspaceShellComponent', () => {
       }
     }
   );
+  const createSpaceSpy = vi.fn().mockImplementation(async (input, options) => {
+    activeSpaceIdSig.set('early-med');
+    const initialChat = options?.createInitialChat
+      ? { id: 'chat-init', name: 'New Conversation', createdAt: '2026-12-18T10:00:00Z' }
+      : null;
+    activeChatIdSig.set(initialChat?.id ?? null);
+    return {
+      space: { id: 'early-med', name: input.name, isConfigured: true },
+      initialChat,
+    };
+  });
+  const createChatSpy = vi.fn().mockResolvedValue(null);
   const clearSessionSpy = vi.fn();
   const loadPreviousDigestsSpy = vi.fn().mockResolvedValue([]);
   const jumpToDigestSpy = vi.fn().mockResolvedValue(true);
@@ -71,6 +86,7 @@ describe('ThinkspaceShellComponent', () => {
     {
       provide: ThinkspaceStateService,
       useValue: {
+        supportedThinkStates: signal(['concept', 'golang', 'typescript']),
         spaces: signal([
           { id: 'epic-nodes', name: 'Bronze Age Archives', isConfigured: true },
           { id: 'golang', name: 'Go Backend', isConfigured: true },
@@ -81,10 +97,13 @@ describe('ThinkspaceShellComponent', () => {
           { id: 'chat-2', name: 'Enheduanna Hymns', createdAt: '2026-12-07T10:00:00Z' },
         ]),
         activeChatId: activeChatIdSig,
+        activeChatSourceRoot: signal('main'),
+        activeThinkState: signal('concept'),
         spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
         supportsChallenge: signal(false),
         loadChats: loadChatsSpy,
-        createChat: vi.fn().mockResolvedValue(undefined),
+        createSpace: createSpaceSpy,
+        createChat: createChatSpy,
         loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
         updateSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
         loadShortcuts: vi.fn().mockResolvedValue([]),
@@ -134,8 +153,13 @@ describe('ThinkspaceShellComponent', () => {
     {
       provide: WorkbenchService,
       useValue: {
+        roots: signal([
+          { id: 'main', name: 'Main', runtime: 'local', thinkStates: ['concept'] },
+        ]),
+        activeSourceRoot: signal('main'),
         effectiveRef: signal('main'),
         selectedFilePath: signal(null),
+        fetchRoots: vi.fn().mockResolvedValue([]),
       },
     },
   ];
@@ -204,6 +228,40 @@ describe('ThinkspaceShellComponent', () => {
     expect(clearSessionSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('supports + New ThinkSpace fast-path (Create & Start Chatting) and setup-path (Create & Organize Workbench)', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+
+    (host.querySelector('button[aria-label="Switch ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    (host.querySelector('button[aria-label="New ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const nameInput = host.querySelector(
+      'input[aria-label="New ThinkSpace name"]'
+    ) as HTMLInputElement;
+    nameInput.value = 'Early Mediterranean';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const organizeBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Create & Organize Workbench')
+    ) as HTMLButtonElement;
+    organizeBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createSpaceSpy).toHaveBeenCalledWith(
+      { name: 'Early Mediterranean' },
+      { createInitialChat: false }
+    );
+    expect(component.activeSurface()).toBe('workbench');
+    const wbDebug = fixture.debugElement.query(By.directive(MockWorkbenchViewerComponent));
+    expect((wbDebug.componentInstance as MockWorkbenchViewerComponent).initialTab()).toBe(
+      'organize'
+    );
+  });
+
   it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer, wires TOC actions to ChatSessionCoordinator, and deep-links Desk files into Workbench', () => {
     const host = fixture.nativeElement as HTMLElement;
 
@@ -214,8 +272,20 @@ describe('ThinkspaceShellComponent', () => {
     fixture.detectChanges();
 
     expect(component.activeDrawerPanel()).toBe('chats');
-    expect(fixture.debugElement.query(By.directive(ChatListPanelComponent))).toBeTruthy();
+    const chatListDebug = fixture.debugElement.query(By.directive(ChatListPanelComponent));
+    expect(chatListDebug).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(DigestTocDrawerComponent))).toBeNull();
+
+    (chatListDebug.componentInstance as ChatListPanelComponent).newConfiguredChatCreated.emit({
+      name: 'Ugarit Trade',
+      sourceRoot: 'ugarit',
+      activeThinkState: 'concept',
+    });
+    expect(createChatSpy).toHaveBeenCalledWith({
+      name: 'Ugarit Trade',
+      sourceRoot: 'ugarit',
+      activeThinkState: 'concept',
+    });
 
     component.onDrawerTabSelected('toc');
     fixture.detectChanges();
@@ -252,7 +322,7 @@ describe('ThinkspaceShellComponent', () => {
     );
   });
 
-  it('restores workbench surface, spaceId, chatId, and deep-linked file on cold URL reload', async () => {
+  it('restores workbench surface, spaceId, chatId, root, and deep-linked file on cold URL reload', async () => {
     TestBed.resetTestingModule();
     activeSpaceIdSig.set('golang');
     activeChatIdSig.set('chat-1');
@@ -271,7 +341,7 @@ describe('ThinkspaceShellComponent', () => {
     routedFixture.detectChanges();
 
     await router.navigateByUrl(
-      '/epic-nodes/workbench?chat=chat-2&file=docs/enheduanna/goddess-of-fearsome-power.md'
+      '/epic-nodes/workbench?chat=chat-2&root=ugarit&file=docs/enheduanna/goddess-of-fearsome-power.md'
     );
     routedFixture.detectChanges();
     await routedFixture.whenStable();
@@ -284,7 +354,9 @@ describe('ThinkspaceShellComponent', () => {
 
     const wbDebug = routedFixture.debugElement.query(By.directive(MockWorkbenchViewerComponent));
     expect(wbDebug).toBeTruthy();
-    expect((wbDebug.componentInstance as MockWorkbenchViewerComponent).initialFilePath()).toBe(
+    const wbInst = wbDebug.componentInstance as MockWorkbenchViewerComponent;
+    expect(wbInst.initialSourceRoot()).toBe('ugarit');
+    expect(wbInst.initialFilePath()).toBe(
       'docs/enheduanna/goddess-of-fearsome-power.md'
     );
   });

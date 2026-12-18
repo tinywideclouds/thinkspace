@@ -869,6 +869,7 @@ export interface InspectedFileChange extends FileChangeRecord {
 }
 
 export interface PendingScaffoldRequest {
+  sourceRoot?: string;
   targetThinkState: string;
   reasoning: string;
   runtime?: RuntimeKind;

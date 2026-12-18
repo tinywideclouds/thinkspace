@@ -34,7 +34,7 @@ describe('MockThinkspaceStateService & Mock DI Wiring', () => {
     expect(narrowed.map((c) => c.slash)).toEqual(['/d paginate']);
   });
 
-  it('validates all generated mock-graph.json schemas cleanly and binds all 4 mock services to their DI tokens', async () => {
+  it('validates all generated mock-graph.json schemas cleanly, binds all 4 mock services to their DI tokens, and supports multi-root space/chat creation', async () => {
     TestBed.configureTestingModule({
       providers: [
         CognitiveStore,
@@ -49,9 +49,30 @@ describe('MockThinkspaceStateService & Mock DI Wiring', () => {
     expect(transport).toBeInstanceOf(MockTransportService);
     expect(transport.validateMockGraph()).toBe(true);
 
-    expect(TestBed.inject(ThinkspaceStateService)).toBeInstanceOf(MockThinkspaceStateService);
-    expect(TestBed.inject(WorkbenchService)).toBeInstanceOf(MockWorkbenchService);
+    const mockSpaces = TestBed.inject(
+      ThinkspaceStateService
+    ) as unknown as MockThinkspaceStateService;
+    const mockWb = TestBed.inject(WorkbenchService) as unknown as MockWorkbenchService;
+    expect(mockSpaces).toBeInstanceOf(MockThinkspaceStateService);
+    expect(mockWb).toBeInstanceOf(MockWorkbenchService);
     expect(TestBed.inject(ChatApiService)).toBeInstanceOf(MockChatApiService);
+
+    // Multi-root parity in mock mode: switching to chat-2 automatically selects 'ng-ui' SourceRoot
+    expect(mockSpaces.activeChatSourceRoot()).toBe('main');
+    mockSpaces.activeChatId.set('chat-2');
+    TestBed.flushEffects();
+    expect(mockSpaces.activeChatSourceRoot()).toBe('ng-ui');
+    expect(mockWb.activeSourceRoot()).toBe('ng-ui');
+
+    const uiContent = await mockWb.selectFile('src/app.component.ts', 'main');
+    expect(uiContent).toContain('ThinkSpace Angular UI');
+
+    const createdSpace = await mockSpaces.createSpace(
+      { name: 'Mediterranean Trade', thinkState: 'concept' },
+      { createInitialChat: true }
+    );
+    expect(createdSpace?.space.id).toBe('mediterranean-trade');
+    expect(createdSpace?.initialChat?.activeThinkState).toBe('concept');
 
     const cognitive = TestBed.inject(CognitiveStore);
     const recipe = await cognitive.inspectContextRecipe('rec-worker-agent-1');

@@ -2,6 +2,10 @@ export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
 export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
 export type ScaffoldRuntimeKind = 'local' | 'container';
 
+export interface AppConfig {
+  supportedThinkStates: string[];
+}
+
 export interface SpaceInfo {
   id: string;
   name: string;
@@ -14,10 +18,26 @@ export interface Space {
   isConfigured: boolean;
 }
 
+export interface CreateSpaceInput {
+  id?: string;
+  name: string;
+  thinkState?: string;
+}
+
 export interface ChatMeta {
   id: string;
   name: string;
   createdAt: string;
+  sourceRoot?: string;
+  activeThinkState?: string;
+  activeBranch?: string;
+}
+
+export interface CreateChatInput {
+  name?: string;
+  sourceRoot?: string;
+  activeThinkState?: string;
+  focusPrompt?: string;
 }
 
 export interface ThinkStateShortcut {
@@ -48,6 +68,7 @@ export interface ComposerCommand {
 }
 
 export interface SpaceShortcutsCatalog {
+  sourceRoot?: string;
   thinkState: string;
   hasChatRole: boolean;
   supportsChallenge?: boolean;
@@ -104,6 +125,7 @@ export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
 
 export interface ThinkStateScaffoldPreview {
   spaceId: string;
+  sourceRoot?: string;
   thinkState: string;
   defaultRuntime?: ScaffoldRuntimeKind;
   spaceRuntime?: ScaffoldRuntimeKind;
@@ -121,6 +143,7 @@ export interface ThinkStateScaffoldPreview {
 }
 
 export interface SaveThinkStateConfigRequest {
+  sourceRoot?: string;
   configYaml?: string;
   selectedRuntime?: ScaffoldRuntimeKind;
   localSafeMode?: boolean;
@@ -128,6 +151,7 @@ export interface SaveThinkStateConfigRequest {
 
 export interface ContainerReadinessStatus {
   spaceId: string;
+  sourceRoot?: string;
   thinkState: string;
   ready: boolean;
   endpoint?: string;

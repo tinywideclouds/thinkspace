@@ -1,10 +1,12 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   ChallengeRetention,
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
   ContainerReadinessStatus,
+  CreateChatInput,
+  CreateSpaceInput,
   DEFAULT_SPACE_SETTINGS,
   SaveThinkStateConfigRequest,
   Space,
@@ -19,11 +21,25 @@ import { ThinkspaceApiService } from '@org/llm-data-access-thinkspace';
 export class ThinkspaceStateService {
   private api = inject(ThinkspaceApiService);
 
+  public supportedThinkStates = signal<string[]>([]);
   public spaces = signal<Space[]>([]);
   public activeSpaceId = signal<string | null>(null);
 
   public chats = signal<ChatMeta[]>([]);
   public activeChatId = signal<string | null>(null);
+
+  public activeChat = computed<ChatMeta | null>(() => {
+    const id = this.activeChatId();
+    if (!id) {
+      return null;
+    }
+    return this.chats().find((c) => c.id === id) ?? null;
+  });
+
+  public activeChatSourceRoot = computed<string>(() => {
+    const raw = (this.activeChat()?.sourceRoot || '').trim();
+    return raw || 'main';
+  });
 
   public spaceSettings = signal<SpaceSettings>(DEFAULT_SPACE_SETTINGS);
   public activeThinkState = signal<string>('intake');
@@ -45,7 +61,23 @@ export class ThinkspaceStateService {
   private prepareContainerNonce = 0;
 
   constructor() {
+    void this.loadAppConfig();
     void this.loadSpaces();
+  }
+
+  public async loadAppConfig(): Promise<string[]> {
+    if (typeof this.api.getAppConfig !== 'function') {
+      return this.supportedThinkStates();
+    }
+    try {
+      const cfg = await this.api.getAppConfig();
+      const states = cfg.supportedThinkStates || [];
+      this.supportedThinkStates.set(states);
+      return states;
+    } catch (error) {
+      console.error('Failed to load app config', error);
+      return this.supportedThinkStates();
+    }
   }
 
   public async loadSpaces(): Promise<void> {
@@ -65,6 +97,48 @@ export class ThinkspaceStateService {
       }
     } catch (error) {
       console.error('Failed to load spaces', error);
+    }
+  }
+
+  public async createSpace(
+    input: CreateSpaceInput,
+    options?: { createInitialChat?: boolean; initialChatName?: string }
+  ): Promise<{ space: Space; initialChat: ChatMeta | null } | null> {
+    try {
+      const info = await this.api.createSpace(input);
+      const createdSpace: Space = {
+        id: info.id,
+        name: info.name || info.id,
+        isConfigured: Boolean(info.isConfigured),
+      };
+
+      this.spaces.update((curr) => {
+        const exists = curr.some((s) => s.id === createdSpace.id);
+        return exists
+          ? curr.map((s) => (s.id === createdSpace.id ? createdSpace : s))
+          : [...curr, createdSpace];
+      });
+
+      this.loadChatsNonce++;
+      this.activeSpaceId.set(createdSpace.id);
+      this.chats.set([]);
+      this.activeChatId.set(null);
+      this.activeScaffoldPreview.set(null);
+      this.containerReadiness.set(null);
+      this.isPreparingContainer.set(false);
+
+      let initialChat: ChatMeta | null = null;
+      if (options?.createInitialChat) {
+        initialChat = await this.createChat({
+          name: options.initialChatName || '',
+          ...(input.thinkState ? { activeThinkState: input.thinkState } : {}),
+        });
+      }
+
+      return { space: createdSpace, initialChat };
+    } catch (error) {
+      console.error('Failed to create ThinkSpace', error);
+      throw error;
     }
   }
 
@@ -101,22 +175,24 @@ export class ThinkspaceStateService {
     }
   }
 
-  public async createChat(name: string): Promise<void> {
+  public async createChat(input: string | CreateChatInput): Promise<ChatMeta | null> {
     const spaceId = this.activeSpaceId();
     if (!spaceId) {
-      return;
+      return null;
     }
 
     try {
-      const created = await this.api.createChat(spaceId, name);
+      const created = await this.api.createChat(spaceId, input);
       if (this.activeSpaceId() !== spaceId) {
-        return;
+        return created;
       }
 
       this.chats.update((currentChats) => [created, ...currentChats]);
       this.activeChatId.set(created.id);
+      return created;
     } catch (error) {
       console.error('Failed to create chat', error);
+      return null;
     }
   }
 
@@ -159,6 +235,7 @@ export class ThinkspaceStateService {
     spaceId?: string;
     chatId?: string | null;
     thinkState?: string;
+    sourceRoot?: string;
   }): Promise<ThinkStateShortcut[]> {
     const targetSpace = options?.spaceId || this.activeSpaceId();
     if (!targetSpace) {
@@ -177,6 +254,7 @@ export class ThinkspaceStateService {
       const catalog = await this.api.getShortcuts(targetSpace, {
         chatId: targetChat,
         thinkState: options?.thinkState,
+        sourceRoot: options?.sourceRoot,
       });
       if (reqNonce !== this.loadShortcutsNonce || this.activeSpaceId() !== targetSpace) {
         return this.shortcuts();
@@ -211,7 +289,8 @@ export class ThinkspaceStateService {
 
   public async loadScaffoldPreview(
     thinkState?: string,
-    spaceId?: string
+    spaceId?: string,
+    sourceRoot?: string
   ): Promise<ThinkStateScaffoldPreview | null> {
     const targetSpace = spaceId || this.activeSpaceId();
     const targetState = (thinkState || this.activeThinkState() || '').trim();
@@ -219,9 +298,14 @@ export class ThinkspaceStateService {
       return null;
     }
 
+    const targetRoot = (sourceRoot || this.activeChatSourceRoot() || '').trim();
     const reqNonce = ++this.loadScaffoldNonce;
     try {
-      const preview = await this.api.getScaffoldPreview(targetSpace, targetState);
+      const preview = await this.api.getScaffoldPreview(
+        targetSpace,
+        targetState,
+        targetRoot || undefined
+      );
       if (reqNonce === this.loadScaffoldNonce && this.activeSpaceId() === targetSpace) {
         this.activeScaffoldPreview.set(preview);
       }
@@ -243,13 +327,19 @@ export class ThinkspaceStateService {
       return null;
     }
 
-    const updated = await this.api.saveScaffoldConfig(targetSpace, targetState, req);
+    const effectiveReq: SaveThinkStateConfigRequest = {
+      ...req,
+      sourceRoot: (req.sourceRoot || this.activeChatSourceRoot() || '').trim() || undefined,
+    };
+
+    const updated = await this.api.saveScaffoldConfig(targetSpace, targetState, effectiveReq);
     if (this.activeSpaceId() === targetSpace) {
       this.activeScaffoldPreview.set(updated);
       await this.loadShortcuts({
         spaceId: targetSpace,
         chatId: this.activeChatId(),
         thinkState: targetState,
+        sourceRoot: effectiveReq.sourceRoot,
       });
     }
     return updated;
@@ -257,7 +347,8 @@ export class ThinkspaceStateService {
 
   public async prepareContainerInBackground(
     thinkState: string,
-    spaceId?: string
+    spaceId?: string,
+    sourceRoot?: string
   ): Promise<ContainerReadinessStatus | null> {
     const targetSpace = spaceId || this.activeSpaceId();
     const targetState = thinkState.trim();
@@ -265,10 +356,15 @@ export class ThinkspaceStateService {
       return null;
     }
 
+    const targetRoot = (sourceRoot || this.activeChatSourceRoot() || '').trim();
     const reqNonce = ++this.prepareContainerNonce;
     this.isPreparingContainer.set(true);
     try {
-      const status = await this.api.checkContainerReadiness(targetSpace, targetState);
+      const status = await this.api.checkContainerReadiness(
+        targetSpace,
+        targetState,
+        targetRoot || undefined
+      );
       if (reqNonce === this.prepareContainerNonce && this.activeSpaceId() === targetSpace) {
         this.containerReadiness.set(status);
       }
@@ -276,6 +372,7 @@ export class ThinkspaceStateService {
     } catch (error) {
       const failedStatus: ContainerReadinessStatus = {
         spaceId: targetSpace,
+        ...(targetRoot ? { sourceRoot: targetRoot } : {}),
         thinkState: targetState,
         ready: false,
         message: error instanceof Error ? error.message : 'Container readiness check failed.',
@@ -293,11 +390,18 @@ export class ThinkspaceStateService {
 
   public async activatePreparedContainer(
     thinkState?: string,
-    spaceId?: string
+    spaceId?: string,
+    sourceRoot?: string
   ): Promise<ThinkStateScaffoldPreview | null> {
     const ready = this.containerReadiness();
     const targetSpace = spaceId || ready?.spaceId || this.activeSpaceId() || '';
     const targetState = (thinkState || ready?.thinkState || this.activeThinkState() || '').trim();
+    const targetRoot = (
+      sourceRoot ||
+      ready?.sourceRoot ||
+      this.activeChatSourceRoot() ||
+      ''
+    ).trim();
     if (!targetSpace || !targetState) {
       return null;
     }
@@ -305,6 +409,7 @@ export class ThinkspaceStateService {
     const updated = await this.saveScaffoldConfig(
       targetState,
       {
+        ...(targetRoot ? { sourceRoot: targetRoot } : {}),
         selectedRuntime: 'container',
         localSafeMode: false,
       },

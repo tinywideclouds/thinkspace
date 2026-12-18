@@ -6,6 +6,9 @@ export interface BangProviderSpec {
   aliases?: string[];
   label: string;
   badge: string;
+  itemNoun?: string;
+  notice?: string;
+  allowEmptyQuery?: boolean;
   description: string;
   placeholder: string;
 }
@@ -33,11 +36,27 @@ export interface BangFilterContext {
 
 export const DEFAULT_BANG_PROVIDERS: ReadonlyArray<BangProviderSpec> = [
   {
+    id: 'file',
+    bang: '!f',
+    aliases: ['!file', '!files'],
+    label: 'Workbench Files',
+    badge: '📄',
+    itemNoun: 'workbench files',
+    notice:
+      'Searches files inside this ThinkSpace workbench only — use other commands for external sources or files outside the workbench.',
+    allowEmptyQuery: true,
+    description:
+      'Fuzzy-search files in the active ThinkSpace workbench by title, filename, path, or tags.',
+    placeholder:
+      'Type a title, filename, or topic in this workbench (e.g. !f death of unama)...',
+  },
+  {
     id: 'wikipedia',
     bang: '!w',
     aliases: ['!wiki', '!wikipedia'],
     label: 'Wikipedia',
     badge: 'W',
+    itemNoun: 'articles',
     description: 'Search Wikipedia articles and attach URL context with inline citations.',
     placeholder: 'Type an article title (e.g. !w the epic of gilgamesh)...',
   },

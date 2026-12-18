@@ -218,6 +218,7 @@ func MarshalRequestScaffold(req tools.ScaffoldApprovalRequest) ([]byte, error) {
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_RequestScaffold{
 			RequestScaffold: &pb.RequestScaffold{
+				SourceRoot:                 req.SourceRoot,
 				TargetThinkState:           req.TargetThinkState,
 				Reasoning:                  req.Reasoning,
 				Runtime:                    mapRuntimeKindToProto(req.Runtime),

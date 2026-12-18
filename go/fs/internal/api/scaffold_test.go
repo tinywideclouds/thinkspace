@@ -32,6 +32,7 @@ typescript:
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
+  safe_local: true
   name: "typescript"
   system_prompt: "Default TypeScript template."
   toolchain:
@@ -56,7 +57,9 @@ typescript:
 		t.Fatalf("RegisterAdvertisedPluginYAML failed: %v", err)
 	}
 
-	scaffoldAPI := api.NewScaffoldAPI(reg, mgr, func(_ context.Context, _ string, _ string, _ thinkstate.Config) (string, error) {
+	var lastProbedContainerKey string
+	scaffoldAPI := api.NewScaffoldAPI(reg, mgr, func(_ context.Context, containerSpaceID string, _ string, _ thinkstate.Config) (string, error) {
+		lastProbedContainerKey = containerSpaceID
 		return "127.0.0.1:50051", nil
 	})
 	mux := http.NewServeMux()
@@ -77,16 +80,18 @@ typescript:
 	if err != nil {
 		t.Fatalf("UnmarshalRESTScaffoldPreview failed: %v", err)
 	}
-	if prev.ConfigExistsOnDisk || !prev.DockerAvailable || prev.DefaultRuntime != thinkstate.RuntimeContainer {
+	if prev.SourceRoot != "main" || prev.ConfigExistsOnDisk || !prev.DockerAvailable || prev.DefaultRuntime != thinkstate.RuntimeContainer || !prev.LocalSafeMode {
 		t.Fatalf("unexpected initial preview metadata: %+v", prev)
 	}
 	if len(prev.SkippedInLocalSafeCommands) != 1 || prev.SkippedInLocalSafeCommands[0] != "npx vitest run" {
 		t.Errorf("expected SkippedInLocalSafeCommands=['npx vitest run'], got %v", prev.SkippedInLocalSafeCommands)
 	}
 
+	// Save config scoped to a secondary root 'ng-ui' while leaving 'main' root untouched
 	safeTrue := true
 	editedYAML := strings.Replace(prev.DefaultConfigYAML, "Default TypeScript template.", "User edited TypeScript template.", 1)
 	putBody, _ := facade.MarshalRESTSaveThinkStateConfigRequest(facade.SaveThinkStateConfigInput{
+		SourceRoot:      "ng-ui",
 		ConfigYAML:      editedYAML,
 		SelectedRuntime: thinkstate.RuntimeLocal,
 		LocalSafeMode:   &safeTrue,
@@ -99,22 +104,31 @@ typescript:
 	}
 
 	savedPrev, err := facade.UnmarshalRESTScaffoldPreview(putRR.Body.Bytes())
-	if err != nil || !savedPrev.ConfigExistsOnDisk || savedPrev.SpaceRuntime != thinkstate.RuntimeLocal || !savedPrev.LocalSafeMode {
-		t.Fatalf("expected persisted local safe scaffold state, got %+v (err=%v)", savedPrev, err)
+	if err != nil || savedPrev.SourceRoot != "ng-ui" || !savedPrev.ConfigExistsOnDisk || savedPrev.SpaceRuntime != thinkstate.RuntimeLocal || !savedPrev.LocalSafeMode {
+		t.Fatalf("expected persisted local safe scaffold state on ng-ui, got %+v (err=%v)", savedPrev, err)
 	}
 	diskRaw, err := os.ReadFile(savedPrev.ConfigTargetPath)
 	if err != nil || !strings.Contains(string(diskRaw), "User edited TypeScript template.") {
 		t.Errorf("expected edited YAML written to %s, got %q (err=%v)", savedPrev.ConfigTargetPath, string(diskRaw), err)
 	}
 
-	readyReq := httptest.NewRequest(http.MethodPost, "/api/spaces/ts-space/scaffold/typescript/readiness", nil)
+	st, _ := mgr.GetSpaceState("ts-space")
+	if mainRoot, _ := st.Root("main"); mainRoot.Runtime != thinkstate.RuntimeUnspecified {
+		t.Errorf("expected saving runtime on 'ng-ui' not to clobber 'main' root runtime, got %+v", mainRoot)
+	}
+
+	// Container readiness probe on ?root=ng-ui uses composite container key 'ts-space--ng-ui'
+	readyReq := httptest.NewRequest(http.MethodPost, "/api/spaces/ts-space/scaffold/typescript/readiness?root=ng-ui", nil)
 	readyRR := httptest.NewRecorder()
 	mux.ServeHTTP(readyRR, readyReq)
 	if readyRR.Code != http.StatusOK {
 		t.Fatalf("POST readiness returned %d: %s", readyRR.Code, readyRR.Body.String())
 	}
 	readyResp, err := facade.UnmarshalRESTContainerReadiness(readyRR.Body.Bytes())
-	if err != nil || !readyResp.Ready || readyResp.Endpoint != "127.0.0.1:50051" {
+	if err != nil || !readyResp.Ready || readyResp.SourceRoot != "ng-ui" || readyResp.Endpoint != "127.0.0.1:50051" {
 		t.Errorf("unexpected container readiness response: %+v (err=%v)", readyResp, err)
+	}
+	if lastProbedContainerKey != "ts-space--ng-ui" {
+		t.Errorf("expected prober called with container key 'ts-space--ng-ui', got %q", lastProbedContainerKey)
 	}
 }

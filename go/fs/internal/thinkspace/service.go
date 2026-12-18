@@ -34,16 +34,19 @@ func normalizeBareCandidateID(raw string) string {
 }
 
 type Service struct {
-	logger           *slog.Logger
-	engine           workbench.Versioner
-	inspector        workbench.Inspector
-	workspaceFS      workbench.WorkspaceFS
-	virtualRegistry  *workbench.VirtualRegistry
-	archiver         LedgerArchiver
-	configScaffolder ConfigScaffolder
-	workspaceRoot    string
-	dispatcher       *thinkgraph.Dispatcher
-	defaultBranch    string
+	logger             *slog.Logger
+	engine             workbench.Versioner
+	inspector          workbench.Inspector
+	workspaceFS        workbench.WorkspaceFS
+	virtualRegistry    *workbench.VirtualRegistry
+	archiver           LedgerArchiver
+	configScaffolder   ConfigScaffolder
+	onWorkbenchChanged func(ctx context.Context)
+	workspaceRoot      string
+	sourceRootID       string
+	sourceRootDir      string
+	dispatcher         *thinkgraph.Dispatcher
+	defaultBranch      string
 }
 
 func NewService(
@@ -75,6 +78,21 @@ func NewService(
 // 1. Core Workspace Lifecycle & Configuration
 // ============================================================================
 
+func (s *Service) SetSourceRoot(rootID string, rootDir string) {
+	if s == nil {
+		return
+	}
+	s.sourceRootID = NormalizeSourceRootID(rootID)
+	s.sourceRootDir = strings.TrimSpace(rootDir)
+}
+
+func (s *Service) SourceRoot() string {
+	if s == nil {
+		return DefaultSourceRootID
+	}
+	return NormalizeSourceRootID(s.sourceRootID)
+}
+
 func (s *Service) SetWorkbenchInspector(inspector workbench.Inspector) {
 	if s != nil {
 		s.inspector = inspector
@@ -96,6 +114,12 @@ func (s *Service) SetLedgerArchiver(archiver LedgerArchiver) {
 func (s *Service) SetConfigScaffolder(scaffolder ConfigScaffolder) {
 	if s != nil {
 		s.configScaffolder = scaffolder
+	}
+}
+
+func (s *Service) SetWorkbenchChangeHook(fn func(ctx context.Context)) {
+	if s != nil {
+		s.onWorkbenchChanged = fn
 	}
 }
 
@@ -160,7 +184,10 @@ func (s *Service) InitializeChat(ctx context.Context, c *thinkgraph.ChatAddress)
 	ledgerPath := filepath.Join(chatDir, "ledger")
 
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "initializing chat", slog.String("id", c.ChatID))
+		s.logger.InfoContext(ctx, "initializing chat",
+			slog.String("id", c.ChatID),
+			slog.String("source_root", s.SourceRoot()),
+		)
 	}
 
 	if err := s.engine.InitWorkbench(ctx, s.DefaultBranch()); err != nil {
@@ -416,23 +443,30 @@ func (s *Service) SyncGraphContext(ctx context.Context, chat *thinkgraph.ChatAdd
 // 3. Workbench Coordinator Responsibilities (VCS, Sandboxes, Diffs & Readers)
 // ============================================================================
 
+// Deprecated: RegisterRepoMount is retained for legacy CompositeVersioner tests; peer SourceRoots use dedicated root Services.
 func (s *Service) RegisterRepoMount(ctx context.Context, mount workbench.RepoMount) error {
 	if s == nil || s.engine == nil {
 		return nil
 	}
 	mounter, ok := s.engine.(workbench.RepoMounter)
 	if !ok {
-		return fmt.Errorf("active workbench.Versioner does not support multi-repo mounting")
+		return nil
 	}
 	return mounter.MountRepo(ctx, mount)
 }
 
 func (s *Service) WorkbenchDirectory(projectID string) string {
+	if s != nil && s.sourceRootDir != "" {
+		return s.sourceRootDir
+	}
+	if s != nil && s.sourceRootID != "" && projectID != "" {
+		return filepath.Join(s.workspaceRoot, projectID, WorkbenchLocation, s.sourceRootID)
+	}
 	return filepath.Join(s.workspaceRoot, projectID, WorkbenchLocation)
 }
 
 func (s *Service) Workbench(projectID string) *workbench.Workbench {
-	if s == nil || projectID == "" {
+	if s == nil || (projectID == "" && s.sourceRootDir == "") {
 		return workbench.New("")
 	}
 	return workbench.New(s.WorkbenchDirectory(projectID))
@@ -472,19 +506,21 @@ func (s *Service) WorkbenchHeadsMap(ctx context.Context) map[string]string {
 			}
 			return nil
 		}
-		if len(heads) == 0 {
-			return nil
-		}
-		out := make(map[string]string, len(heads))
-		for name, sha := range heads {
-			if trimmed := strings.TrimSpace(sha); trimmed != "" {
-				out[name] = trimmed
+		if len(heads) > 0 {
+			out := make(map[string]string, len(heads))
+			for name, sha := range heads {
+				if trimmed := strings.TrimSpace(sha); trimmed != "" {
+					if name == WorkbenchLocation && s.sourceRootID != "" {
+						out[s.SourceRoot()] = trimmed
+					} else {
+						out[name] = trimmed
+					}
+				}
+			}
+			if len(out) > 0 {
+				return out
 			}
 		}
-		if len(out) == 0 {
-			return nil
-		}
-		return out
 	}
 	if inspector, ok := s.engine.(workbench.HeadInspector); ok {
 		sha, err := inspector.Head(ctx)
@@ -495,7 +531,11 @@ func (s *Service) WorkbenchHeadsMap(ctx context.Context) map[string]string {
 			return nil
 		}
 		if trimmed := strings.TrimSpace(sha); trimmed != "" {
-			return map[string]string{WorkbenchLocation: trimmed}
+			key := WorkbenchLocation
+			if s.sourceRootID != "" {
+				key = s.SourceRoot()
+			}
+			return map[string]string{key: trimmed}
 		}
 	}
 	return nil
@@ -507,8 +547,10 @@ func (s *Service) WorkbenchHead(ctx context.Context) string {
 		return ""
 	}
 	if len(heads) == 1 {
-		if sha, ok := heads[WorkbenchLocation]; ok {
-			return sha
+		for name, sha := range heads {
+			if name == WorkbenchLocation || name == DefaultSourceRootID {
+				return sha
+			}
 		}
 	}
 	names := make([]string, 0, len(heads))
@@ -607,6 +649,9 @@ func (s *Service) ResolveCandidateOutcomeOnBranch(
 		if err := s.engine.Accept(ctx, branch, trimmedID, reason); err != nil {
 			return fmt.Errorf("accepting candidate: %w", err)
 		}
+		if s.onWorkbenchChanged != nil {
+			s.onWorkbenchChanged(ctx)
+		}
 	} else {
 		if err := s.engine.Reject(ctx, branch, trimmedID, reason); err != nil {
 			return fmt.Errorf("rejecting candidate: %w", err)
@@ -659,6 +704,9 @@ func (s *Service) CheckpointOnBranch(ctx context.Context, c *thinkgraph.ChatAddr
 	sha, err := s.engine.Snapshot(ctx, branch, msg)
 	if err != nil {
 		return "", fmt.Errorf("snapshotting workbench checkpoint: %w", err)
+	}
+	if s.onWorkbenchChanged != nil {
+		s.onWorkbenchChanged(ctx)
 	}
 
 	return sha, nil

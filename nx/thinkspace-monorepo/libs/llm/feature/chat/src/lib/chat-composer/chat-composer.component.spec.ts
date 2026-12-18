@@ -3,6 +3,7 @@ import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { of, throwError } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { FileIndexClientService } from '@org/core-file-client';
 import { WikipediaClientService } from '@org/core-wiki-client';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
@@ -24,10 +25,12 @@ describe('ChatComposerComponent', () => {
   const retryTurnSpy = vi.fn();
   const pausePhaseGateSpy = vi.fn();
   const closeDrawerSpy = vi.fn();
+  const activeSpaceIdSig = signal<string | null>('epic-nodes');
   const isTurnRunningSig = signal<boolean>(false);
   const isDeepTurnEscalatedSig = signal<boolean>(false);
   const isAsideDrawerOpenSig = signal<boolean>(false);
   const unansweredTailSig = signal<string | null>(null);
+
   const searchTitlesSpy = vi.fn(() =>
     of([
       {
@@ -40,8 +43,23 @@ describe('ChatComposerComponent', () => {
     ])
   );
 
+  const searchFilesSpy = vi.fn(() =>
+    of([
+      {
+        id: 'epic-nodes:main/sumerian/ur-3/death-of-ur-nammu.md',
+        scope: 'epic-nodes',
+        path: 'main/sumerian/ur-3/death-of-ur-nammu.md',
+        uri: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+        title: 'The Death of Ur-Nammu',
+        description: 'main/sumerian/ur-3/death-of-ur-nammu.md — Royal elegy',
+        score: 3.1,
+      },
+    ])
+  );
+
   beforeEach(async () => {
     vi.clearAllMocks();
+    activeSpaceIdSig.set('epic-nodes');
     isTurnRunningSig.set(false);
     isDeepTurnEscalatedSig.set(false);
     isAsideDrawerOpenSig.set(false);
@@ -78,6 +96,7 @@ describe('ChatComposerComponent', () => {
         {
           provide: ThinkspaceStateService,
           useValue: {
+            activeSpaceId: activeSpaceIdSig,
             commands: signal([
               {
                 id: 'flow:guided_epic',
@@ -104,6 +123,12 @@ describe('ChatComposerComponent', () => {
             searchTitles: searchTitlesSpy,
           },
         },
+        {
+          provide: FileIndexClientService,
+          useValue: {
+            searchFiles: searchFilesSpy,
+          },
+        },
       ],
     }).compileComponents();
 
@@ -114,6 +139,50 @@ describe('ChatComposerComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('queries FileIndexClientService scoped to activeSpaceId on !f / !file input and forwards fs:// contextSources on submit', () => {
+    vi.useFakeTimers();
+
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+    const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    textarea.value = '!f the death of unama';
+    chatInput.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    vi.advanceTimersByTime(200);
+    fixture.detectChanges();
+
+    expect(searchFilesSpy).toHaveBeenCalledWith('the death of unama', {
+      scope: 'epic-nodes',
+      limit: 8,
+      allowEmptyQuery: true,
+    });
+    expect(component.bangSuggestions()).toHaveLength(1);
+    expect(component.bangSuggestions()[0].title).toBe('The Death of Ur-Nammu');
+
+    chatInput.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    textarea.value = 'Check the Susa recension details';
+    chatInput.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(submitPromptSpy).toHaveBeenCalledWith({
+      text: 'Check the Susa recension details',
+      roleOverride: undefined,
+      contextSources: [
+        {
+          kind: 'file',
+          title: 'The Death of Ur-Nammu',
+          url: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+          retrievalUrl: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+          description: 'main/sumerian/ur-3/death-of-ur-nammu.md — Royal elegy',
+        },
+      ],
+    });
   });
 
   it('queries WikipediaClientService on !w input, survives transient API errors without killing the stream, and forwards contextSources on submit', () => {

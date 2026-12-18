@@ -1,4 +1,5 @@
 import { InjectionToken, Signal } from '@angular/core';
+import { CreateChatInput } from '@org/llm-domain-thinkspace';
 import { WorkbenchProposalMetadata } from '@org/llm-ui-workbench';
 
 export interface WorkbenchReviewDecisionRequest {
@@ -14,8 +15,13 @@ export interface WorkbenchReviewDecisionRequest {
 export interface WorkbenchShellBridge {
   readonly proposalMetadata: Signal<ReadonlyMap<string, WorkbenchProposalMetadata>>;
   readonly reviewableCandidateIds: Signal<ReadonlyArray<string>>;
-  openFileInWorkbench(path: string, ref?: string | null): void;
+  openFileInWorkbench(
+    path: string,
+    ref?: string | null,
+    sourceRoot?: string | null
+  ): void;
   submitReviewDecision(req: WorkbenchReviewDecisionRequest): void;
+  startChatFromWorkbench?(input: CreateChatInput): void;
   returnToChat(): void;
 }
 

@@ -9,6 +9,9 @@ describe('BangCommandDrawerComponent', () => {
   let fixture: ComponentFixture<BangCommandDrawerComponent>;
   let componentRef: ComponentRef<BangCommandDrawerComponent>;
 
+  const fileProvider = DEFAULT_BANG_PROVIDERS.find((p) => p.id === 'file')!;
+  const wikiProvider = DEFAULT_BANG_PROVIDERS.find((p) => p.id === 'wikipedia')!;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [BangCommandDrawerComponent],
@@ -21,18 +24,33 @@ describe('BangCommandDrawerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders available bang providers at root and emits providerSelected on click', () => {
+  it('renders available bang providers (!f and !w) at root and emits providerSelected on click', () => {
     const providerSpy = vi.spyOn(component.providerSelected, 'emit');
     const host = fixture.nativeElement as HTMLElement;
 
+    expect(host.textContent).toContain('!f');
+    expect(host.textContent).toContain('Workbench Files');
     expect(host.textContent).toContain('!w');
     expect(host.textContent).toContain('Wikipedia');
 
-    const pill = host.querySelector('button[role="option"]') as HTMLButtonElement;
-    expect(pill).toBeTruthy();
-    pill.click();
+    const pills = Array.from(
+      host.querySelectorAll('button[role="option"]')
+    ) as HTMLButtonElement[];
+    expect(pills).toHaveLength(2);
+    pills[0].click();
 
-    expect(providerSpy).toHaveBeenCalledWith(DEFAULT_BANG_PROVIDERS[0]);
+    expect(providerSpy).toHaveBeenCalledWith(fileProvider);
+  });
+
+  it('displays the workbench-only scope notice when !f Workbench Files provider is active', () => {
+    componentRef.setInput('activeProvider', fileProvider);
+    componentRef.setInput('query', 'unama');
+    componentRef.setInput('suggestions', []);
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Searches files inside this ThinkSpace workbench only');
+    expect(text).toContain('No workbench files matching unama.');
   });
 
   it('renders loading, suggestion rows, back button, and dismiss button for an active provider', () => {
@@ -40,7 +58,7 @@ describe('BangCommandDrawerComponent', () => {
     const backSpy = vi.spyOn(component.backToProvidersRequested, 'emit');
     const dismissSpy = vi.spyOn(component.dismissed, 'emit');
 
-    componentRef.setInput('activeProvider', DEFAULT_BANG_PROVIDERS[0]);
+    componentRef.setInput('activeProvider', wikiProvider);
     componentRef.setInput('query', 'gilgamesh');
     componentRef.setInput('isLoading', true);
     fixture.detectChanges();

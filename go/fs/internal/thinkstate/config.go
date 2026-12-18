@@ -102,6 +102,7 @@ type Config struct {
 	Type                string           `yaml:"type"`
 	Driver              string           `yaml:"driver,omitempty"`
 	Runtime             Runtime          `yaml:"runtime,omitempty"`
+	SafeLocal           *bool            `yaml:"safe_local,omitempty"`
 	Name                string           `yaml:"name"`
 	DefaultFlow         string           `yaml:"default_flow,omitempty"`
 	SystemPrompt        string           `yaml:"system_prompt"`
@@ -114,6 +115,16 @@ type Config struct {
 	Plugin              PluginConfig     `yaml:"plugin,omitempty"`
 	Toolchain           ToolchainConfig  `yaml:"toolchain"`
 	Challenge           ChallengeConfig  `yaml:"challenge,omitempty"`
+}
+
+// DefaultSafeLocal returns the ThinkState YAML's initial Safe Local hint when running on the local host.
+// If `safe_local` is explicitly configured in YAML, that hint wins; otherwise it defaults to true
+// whenever the ThinkState declares one or more `unsafe_local: true` commands.
+func (c Config) DefaultSafeLocal() bool {
+	if c.SafeLocal != nil {
+		return *c.SafeLocal
+	}
+	return len(c.AllUnsafeLocalCommands()) > 0
 }
 
 // AllUnsafeLocalCommands returns the ordered, deduplicated list of commands across

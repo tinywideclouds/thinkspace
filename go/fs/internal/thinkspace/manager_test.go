@@ -4,16 +4,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
 type mockFactoryEngine struct {
 	repoRoot     string
 	mountedRepos []workbench.RepoMount
+	headSHA      string
 	headsByRepo  map[string]string
 }
 
@@ -31,6 +34,9 @@ func (m *mockFactoryEngine) Reject(context.Context, string, string, string) erro
 func (m *mockFactoryEngine) MountRepo(_ context.Context, mount workbench.RepoMount) error {
 	m.mountedRepos = append(m.mountedRepos, mount)
 	return nil
+}
+func (m *mockFactoryEngine) Head(context.Context) (string, error) {
+	return m.headSHA, nil
 }
 func (m *mockFactoryEngine) Heads(context.Context) (map[string]string, error) {
 	return m.headsByRepo, nil
@@ -51,8 +57,11 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 	if golangService == nil {
 		t.Fatal("expected a valid service for 'golang'")
 	}
+	if golangService.SourceRoot() != thinkspace.DefaultSourceRootID {
+		t.Errorf("expected default SourceRoot %q, got %q", thinkspace.DefaultSourceRootID, golangService.SourceRoot())
+	}
 
-	expectedRoot := filepath.Join(baseRoot, "golang", thinkspace.WorkbenchLocation)
+	expectedRoot := filepath.Join(baseRoot, "golang", thinkspace.WorkbenchLocation, thinkspace.DefaultSourceRootID)
 	if len(capturedRoots) != 1 || capturedRoots[0] != expectedRoot {
 		t.Errorf("factory did not receive correct repo root. Expected %s, got %v", expectedRoot, capturedRoots)
 	}
@@ -60,6 +69,11 @@ func TestServiceManager_LazyLoading(t *testing.T) {
 	cachedService := manager.GetService("golang")
 	if cachedService != golangService {
 		t.Error("manager did not return the cached service pointer")
+	}
+
+	explicitMainService := manager.GetServiceForRoot("golang", "main")
+	if explicitMainService != golangService {
+		t.Error("GetServiceForRoot('golang', 'main') did not return the same cached pointer as GetService('golang')")
 	}
 
 	pythonService := manager.GetService("python")
@@ -72,16 +86,25 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 	baseRoot := t.TempDir()
 	ctx := context.Background()
 
-	var createdEngine *mockFactoryEngine
+	enginesByDir := make(map[string]*mockFactoryEngine)
+	var mu sync.Mutex
 	factory := func(repoRoot string) workbench.Versioner {
-		createdEngine = &mockFactoryEngine{
-			repoRoot: repoRoot,
-			headsByRepo: map[string]string{
-				"go-server":    "1111111111111111111111111111111111111111",
-				"angular-view": "2222222222222222222222222222222222222222",
-			},
+		base := filepath.Base(repoRoot)
+		sha := "0000000000000000000000000000000000000000"
+		switch base {
+		case "go-server":
+			sha = "1111111111111111111111111111111111111111"
+		case "angular-view":
+			sha = "2222222222222222222222222222222222222222"
 		}
-		return createdEngine
+		eng := &mockFactoryEngine{
+			repoRoot: repoRoot,
+			headSHA:  sha,
+		}
+		mu.Lock()
+		enginesByDir[repoRoot] = eng
+		mu.Unlock()
+		return eng
 	}
 
 	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, factory, nil)
@@ -90,9 +113,9 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 	})
 
 	spaceID := "polyglot-space"
-	svc := manager.GetService(spaceID)
-	if svc == nil {
-		t.Fatal("expected valid service")
+	mainSvc := manager.GetService(spaceID)
+	if mainSvc == nil {
+		t.Fatal("expected valid default service")
 	}
 
 	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
@@ -106,7 +129,7 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 	if err := manager.MountRepo(ctx, spaceID, workbench.RepoMount{
 		Name:          "angular-view",
 		RepoURL:       "https://github.com/myorg/angular-view.git",
-		DefaultBranch: "main",
+		DefaultBranch: "develop",
 		ThinkState:    "angular",
 	}); err != nil {
 		t.Fatalf("MountRepo(angular-view) failed: %v", err)
@@ -131,18 +154,138 @@ func TestServiceManager_MountRepoAndMultiHeadTrailers(t *testing.T) {
 		t.Fatalf("expected 2 mounted repos, got %+v (err=%v)", repos, err)
 	}
 
+	roots, err := manager.ListRoots(spaceID)
+	if err != nil || len(roots) != 3 {
+		t.Fatalf("expected 3 SourceRoots [main, go-server, angular-view], got %+v (err=%v)", roots, err)
+	}
+
 	state, err := manager.GetSpaceState(spaceID)
 	if err != nil || state.ThinkState != "golang" {
 		t.Errorf("expected SpaceState.ThinkState to default to 'golang', got %+v (err=%v)", state, err)
 	}
 
-	if createdEngine == nil || len(createdEngine.mountedRepos) != 2 {
-		t.Fatalf("expected active engine to receive both MountRepo registrations, got %+v", createdEngine)
+	goSvc := manager.GetServiceForRoot(spaceID, "go-server")
+	ngSvc := manager.GetServiceForRoot(spaceID, "angular-view")
+	if goSvc == nil || ngSvc == nil || goSvc == mainSvc || goSvc == ngSvc {
+		t.Fatalf("expected distinct per-root Service instances for main, go-server, and angular-view")
+	}
+	if ngSvc.DefaultBranch() != "develop" {
+		t.Errorf("expected angular-view DefaultBranch 'develop', got %q", ngSvc.DefaultBranch())
+	}
+	if gotGoHead := goSvc.WorkbenchHead(ctx); gotGoHead != "go-server=1111111111111111111111111111111111111111" {
+		t.Errorf("unexpected go-server WorkbenchHead: %q", gotGoHead)
+	}
+	if gotNgHead := ngSvc.WorkbenchHead(ctx); gotNgHead != "angular-view=2222222222222222222222222222222222222222" {
+		t.Errorf("unexpected angular-view WorkbenchHead: %q", gotNgHead)
+	}
+}
+
+func TestServiceManager_MultiRootServicesAlphaMigrationAndChatOptions(t *testing.T) {
+	baseRoot := t.TempDir()
+	ctx := context.Background()
+	graphDB := newInMemoryBadger(t)
+
+	spaceID := "evolved-space"
+	legacyWB := filepath.Join(baseRoot, spaceID, "workbench")
+	if err := os.MkdirAll(filepath.Join(legacyWB, ".git"), 0755); err != nil {
+		t.Fatalf("MkdirAll(legacy .git) failed: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(legacyWB, "docs"), 0755); err != nil {
+		t.Fatalf("MkdirAll(legacy docs) failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyWB, "docs", "notes.md"), []byte("# Bronze Age\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(notes.md) failed: %v", err)
 	}
 
-	expectedHead := "angular-view=2222222222222222222222222222222222222222\ngo-server=1111111111111111111111111111111111111111"
-	if gotHead := svc.WorkbenchHead(ctx); gotHead != expectedHead {
-		t.Errorf("expected sorted multi-repo WorkbenchHead:\n%s\ngot:\n%s", expectedHead, gotHead)
+	var scaffoldedStates []string
+	manager := thinkspace.NewServiceManager(testLogger(), baseRoot, func(repoRoot string) workbench.Versioner {
+		return &mockFactoryEngine{repoRoot: repoRoot}
+	}, graphDB)
+	manager.SetThinkStateConfigScaffolder(func(_ string, ts string) (string, bool, error) {
+		scaffoldedStates = append(scaffoldedStates, ts)
+		return ts + ".yaml", true, nil
+	})
+
+	// 1. Opening default service automatically migrates legacy flat workbench/* into workbench/main/*
+	mainSvc := manager.GetService(spaceID)
+	if mainSvc == nil {
+		t.Fatal("expected valid main service")
+	}
+	migratedNotes := filepath.Join(baseRoot, spaceID, "workbench", "main", "docs", "notes.md")
+	if raw, err := os.ReadFile(migratedNotes); err != nil || string(raw) != "# Bronze Age\n" {
+		t.Fatalf("expected legacy flat workbench file migrated to %s, got %q (err=%v)", migratedNotes, string(raw), err)
+	}
+
+	// 2. Add a secondary containerized SourceRoot and verify shared Dispatcher across roots
+	createdRoot, err := manager.CreateOrCloneRoot(ctx, spaceID, thinkspace.SourceRoot{
+		ID:          "ng-ui",
+		Name:        "Angular Frontend",
+		Runtime:     thinkstate.RuntimeContainer,
+		ThinkStates: []string{"typescript"},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrCloneRoot(ng-ui) failed: %v", err)
+	}
+	if createdRoot.Runtime != thinkstate.RuntimeContainer || !slices.Contains(scaffoldedStates, "typescript") {
+		t.Errorf("unexpected createdRoot=%+v scaffolded=%v", createdRoot, scaffoldedStates)
+	}
+
+	uiSvc := manager.GetServiceForRoot(spaceID, "ng-ui")
+	if uiSvc == nil || uiSvc == mainSvc {
+		t.Fatalf("expected distinct Service for ng-ui root")
+	}
+	if uiSvc.Dispatcher() == nil || uiSvc.Dispatcher() != mainSvc.Dispatcher() {
+		t.Errorf("expected all root Services in the same ThinkSpace to share one Dispatcher")
+	}
+
+	// 3. UpdateRoot mutates root Runtime/ThinkStates and persists per-ThinkState SafeLocal policy in space.json
+	updatedMain, err := manager.UpdateRoot(spaceID, "main", func(r *thinkspace.SourceRoot) {
+		r.Runtime = thinkstate.RuntimeLocal
+		r.ThinkStates = []string{"golang", "typescript"}
+	})
+	if err != nil || len(updatedMain.ThinkStates) != 2 {
+		t.Fatalf("UpdateRoot(main) failed: %+v (err=%v)", updatedMain, err)
+	}
+	if err := manager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
+		s.SetThinkStateSafeLocal("typescript", true)
+		s.SetThinkStateSafeLocal("golang", false)
+	}); err != nil {
+		t.Fatalf("UpdateSpaceState(SetThinkStateSafeLocal) failed: %v", err)
+	}
+
+	st, err := manager.GetSpaceState(spaceID)
+	if err != nil {
+		t.Fatalf("GetSpaceState failed: %v", err)
+	}
+	tsCfg := thinkstate.Config{Name: "typescript", Runtime: thinkstate.RuntimeContainer}
+	goCfg := thinkstate.Config{Name: "golang", Runtime: thinkstate.RuntimeLocal}
+
+	// On 'main' (RuntimeLocal): typescript is SafeLocal=true, golang is SafeLocal=false!
+	if !st.IsEffectiveRootSafeLocal("main", "typescript", tsCfg) {
+		t.Errorf("expected typescript on local 'main' root to enforce SafeLocal=true")
+	}
+	if st.IsEffectiveRootSafeLocal("main", "golang", goCfg) {
+		t.Errorf("expected golang on local 'main' root to have SafeLocal=false")
+	}
+	// On 'ng-ui' (RuntimeContainer): container isolation overrides SafeLocal to false so full tests run!
+	if st.IsEffectiveRootSafeLocal("ng-ui", "typescript", tsCfg) {
+		t.Errorf("expected typescript on containerized 'ng-ui' root to report IsEffectiveRootSafeLocal=false")
+	}
+
+	// 4. CreateChatWithOptions binds chat to 'ng-ui' and 'angular' ThinkState
+	chatMeta, err := manager.CreateChatWithOptions(ctx, spaceID, thinkspace.CreateChatOptions{
+		Name:             "Angular Scaffold UI",
+		SourceRoot:       "ng-ui",
+		ActiveThinkState: "angular",
+	})
+	if err != nil {
+		t.Fatalf("CreateChatWithOptions failed: %v", err)
+	}
+	if chatMeta.SourceRoot != "ng-ui" || chatMeta.EffectiveSourceRoot() != "ng-ui" || chatMeta.ActiveThinkState != "angular" {
+		t.Errorf("unexpected ChatMeta from CreateChatWithOptions: %+v", chatMeta)
+	}
+	if !slices.Contains(scaffoldedStates, "angular") {
+		t.Errorf("expected CreateChatWithOptions to lazily scaffold initial ThinkState 'angular', got %v", scaffoldedStates)
 	}
 }
 
@@ -165,6 +308,9 @@ func TestServiceManager_ChatManagement(t *testing.T) {
 	}
 	if explicitMeta.ActiveBranch != "main" {
 		t.Errorf("Expected ActiveBranch 'main', got %s", explicitMeta.ActiveBranch)
+	}
+	if explicitMeta.EffectiveSourceRoot() != "main" {
+		t.Errorf("Expected EffectiveSourceRoot 'main', got %s", explicitMeta.EffectiveSourceRoot())
 	}
 
 	dupMeta1, err := manager.CreateChat(ctx, spaceID, "Architecture Discussion")

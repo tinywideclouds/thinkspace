@@ -1,4 +1,6 @@
 export * from './lib/desk/desk.component';
+export * from './lib/workbench-root-bar/workbench-root-bar.component';
+export * from './lib/workbench-organizer/workbench-organizer.component';
 export * from './lib/workbench-tree/workbench-tree.models';
 export * from './lib/workbench-tree/workbench-tree.component';
 export * from './lib/workbench-history/workbench-history.models';

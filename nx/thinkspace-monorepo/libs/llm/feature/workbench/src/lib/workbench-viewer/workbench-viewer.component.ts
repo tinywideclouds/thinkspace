@@ -12,8 +12,16 @@ import {
 import { ActivatedRoute, Router } from '@angular/router';
 import { ChangeBlock, FileChangeRecord } from '@org/core-file-utils';
 import {
+  CreateChatInput,
+  ThinkStateScaffoldPreview,
+} from '@org/llm-domain-thinkspace';
+import {
+  CreateSourceRootInput,
+  DEFAULT_SOURCE_ROOT_ID,
+  SourceRoot,
   WorkbenchStatus,
   normalizeCandidateId,
+  normalizeSourceRootId,
   resolveParentBaselineRef,
 } from '@org/llm-domain-workbench';
 import { WorkbenchService } from '@org/llm-state-workbench';
@@ -27,13 +35,19 @@ import {
   patchUiPreferences,
 } from '@org/core-ui';
 import {
+  OrganizerInspectThinkStateEvent,
+  OrganizerSaveThinkStateEvent,
+  OrganizerStartChatOnRootEvent,
+  OrganizerUpdateRootEvent,
   WorkbenchBatchFileSelection,
   WorkbenchHistoryComponent,
   WorkbenchHistoryEntry,
   WorkbenchOpenEntry,
   WorkbenchOpenFlowsComponent,
   WorkbenchOpenResolveEvent,
+  WorkbenchOrganizerComponent,
   WorkbenchProposalMetadata,
+  WorkbenchRootBarComponent,
   WorkbenchSidebarTab,
   WorkbenchTreeComponent,
   WorkbenchTreePinToggleEvent,
@@ -66,7 +80,7 @@ export interface WorkbenchTabView {
 export type PinnedWorkbenchTabView = WorkbenchTabView;
 
 function parseSidebarTab(raw: string | null): WorkbenchSidebarTab {
-  return raw === 'history' || raw === 'open' ? raw : 'files';
+  return raw === 'history' || raw === 'open' || raw === 'organize' ? raw : 'files';
 }
 
 function parseFullScreenParam(raw: string | null): '1' | null {
@@ -83,11 +97,18 @@ function extractFileName(path: string): string {
   return idx === -1 ? clean : clean.slice(idx + 1);
 }
 
+function makeSpaceRootPinBucketKey(spaceId: string, rootId: string): string {
+  const normRoot = normalizeSourceRootId(rootId);
+  return normRoot === DEFAULT_SOURCE_ROOT_ID ? spaceId : `${spaceId}::${normRoot}`;
+}
+
 @Component({
   selector: 'feature-workbench',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    WorkbenchRootBarComponent,
+    WorkbenchOrganizerComponent,
     WorkbenchTreeComponent,
     WorkbenchHistoryComponent,
     WorkbenchOpenFlowsComponent,
@@ -106,11 +127,14 @@ export class WorkbenchViewerComponent {
 
   public initialFilePath = input<string | null>(null);
   public initialRef = input<string | null>(null);
+  public initialSourceRoot = input<string | null>(null);
+  public initialTab = input<WorkbenchSidebarTab | null>(null);
   public proposalMetadata = input<ReadonlyMap<string, WorkbenchProposalMetadata> | null>(null);
   public reviewableCandidateIds = input<ReadonlyArray<string>>([]);
 
   public backToChatRequested = output<void>();
   public reviewDecisionRequested = output<WorkbenchReviewDecisionRequest>();
+  public startChatRequested = output<CreateChatInput>();
 
   public status = signal<WorkbenchStatus | null>(null);
   public includeRejectedHistory = signal<boolean>(false);
@@ -118,6 +142,8 @@ export class WorkbenchViewerComponent {
   public isLoadingTree = signal<boolean>(false);
   public treeError = signal<string | null>(null);
   public baselineContent = signal<string | null>(null);
+  public isOrganizerBusy = signal<boolean>(false);
+  public organizerError = signal<string | null>(null);
   private pinnedBySpace = signal<Record<string, PinnedWorkbenchFile[]>>(
     loadUiPreferences().workbench.pinnedFilesBySpace
   );
@@ -126,6 +152,17 @@ export class WorkbenchViewerComponent {
     defaultValue: 'files',
     parse: parseSidebarTab,
     replaceUrl: true,
+  });
+  private urlRoot = queryParamSignal<string | null>('root', {
+    defaultValue: null,
+    replaceUrl: true,
+    onExternalChange: (nextRoot) => {
+      const norm = normalizeSourceRootId(nextRoot);
+      if (norm !== this.activeSourceRoot()) {
+        this.workbench.setSourceRoot?.(norm);
+        void this.refreshWorkbench('main');
+      }
+    },
   });
   private urlRef = queryParamSignal<string | null>('ref', {
     defaultValue: null,
@@ -163,6 +200,29 @@ export class WorkbenchViewerComponent {
 
   public isFullScreen = computed<boolean>(() => this.urlFull() === '1');
 
+  public roots = computed<ReadonlyArray<SourceRoot>>(() => {
+    const list = this.workbench.roots?.();
+    return list && list.length > 0
+      ? list
+      : [{ id: DEFAULT_SOURCE_ROOT_ID, name: 'Main', thinkStates: [] }];
+  });
+
+  public activeSourceRoot = computed<string>(() =>
+    normalizeSourceRootId(this.workbench.activeSourceRoot?.() ?? DEFAULT_SOURCE_ROOT_ID)
+  );
+
+  public availableThinkStates = computed<ReadonlyArray<string>>(() => {
+    const supported = this.workspace.supportedThinkStates?.() ?? [];
+    if (supported.length > 0) {
+      return supported;
+    }
+    return ['concept', 'golang', 'typescript'];
+  });
+
+  public activeScaffoldPreview = computed<ThinkStateScaffoldPreview | null>(
+    () => this.workspace.activeScaffoldPreview?.() ?? null
+  );
+
   private lastLoadedCoordKey = '';
   private refreshNonce = 0;
   private openFileNonce = 0;
@@ -180,7 +240,8 @@ export class WorkbenchViewerComponent {
   public pinnedFilesForSpace = computed<PinnedWorkbenchFile[]>(() => {
     const spaceId = this.workspace.activeSpaceId();
     if (!spaceId) return [];
-    return this.pinnedBySpace()[spaceId] ?? [];
+    const bucketKey = makeSpaceRootPinBucketKey(spaceId, this.activeSourceRoot());
+    return this.pinnedBySpace()[bucketKey] ?? [];
   });
 
   public pinnedPathsForActiveRef = computed<ReadonlySet<string>>(() => {
@@ -223,10 +284,6 @@ export class WorkbenchViewerComponent {
     });
   });
 
-  /**
-   * All tabs rendered on the top strip: permanent pinned tabs first, followed by a single
-   * unpinned tab slot whenever the currently selected document is not pinned.
-   */
   public openTabs = computed<WorkbenchTabView[]>(() => {
     const pinned = this.pinnedTabs();
     const selected = this.workbench.selectedFilePath();
@@ -335,6 +392,18 @@ export class WorkbenchViewerComponent {
       this.lastLoadedCoordKey = coordKey;
       untracked(() => {
         this.pinnedBySpace.set(loadUiPreferences().workbench.pinnedFilesBySpace);
+
+        const desiredTab = this.initialTab();
+        if (desiredTab && !this.readQueryParam('tab')) {
+          this.activeTab.set(desiredTab, { syncUrl: false });
+        }
+
+        const requestedRoot = this.urlRoot() || this.initialSourceRoot();
+        if (requestedRoot) {
+          this.workbench.setSourceRoot?.(normalizeSourceRootId(requestedRoot));
+        }
+
+        void this.workbench.fetchRoots?.(spaceId);
         void this.refreshWorkbench(
           this.urlRef() || this.initialRef() || undefined,
           this.urlFile() || this.initialFilePath() || undefined
@@ -343,12 +412,30 @@ export class WorkbenchViewerComponent {
     });
 
     effect(() => {
+      const targetTab = this.initialTab();
+      if (!targetTab || !this.workspace.activeSpaceId()) return;
+      untracked(() => {
+        if (this.activeTab() !== targetTab) {
+          this.activeTab.set(targetTab, { replaceUrl: true });
+        }
+      });
+    });
+
+    effect(() => {
+      const targetRoot = this.initialSourceRoot();
       const targetFile = this.initialFilePath();
       const targetRef = this.initialRef();
-      if (!targetFile || !this.workspace.activeSpaceId()) return;
+      if (!this.workspace.activeSpaceId()) return;
+
       untracked(() => {
-        if (this.workbench.selectedFilePath() === targetFile) return;
-        void this.openFile(targetFile, targetRef || undefined, { syncUrl: false });
+        if (targetRoot && normalizeSourceRootId(targetRoot) !== this.activeSourceRoot()) {
+          this.workbench.setSourceRoot?.(normalizeSourceRootId(targetRoot));
+          void this.refreshWorkbench(targetRef || 'main', targetFile || undefined);
+          return;
+        }
+        if (targetFile && this.workbench.selectedFilePath() !== targetFile) {
+          void this.openFile(targetFile, targetRef || undefined, { syncUrl: false });
+        }
       });
     });
   }
@@ -364,6 +451,7 @@ export class WorkbenchViewerComponent {
   private commitWorkbenchUrl(
     params: {
       tab?: WorkbenchSidebarTab;
+      root?: string | null;
       ref?: string | null;
       file?: string | null;
       full?: '1' | null;
@@ -372,6 +460,13 @@ export class WorkbenchViewerComponent {
     replaceUrl: boolean
   ): void {
     const nextTab = params.tab ?? this.activeTab();
+    const curRoot = this.activeSourceRoot();
+    const nextRoot =
+      params.root !== undefined
+        ? params.root
+        : curRoot !== DEFAULT_SOURCE_ROOT_ID
+          ? curRoot
+          : null;
     const nextRef = params.ref !== undefined ? params.ref : this.activeRef();
     const nextFile =
       params.file !== undefined ? params.file : this.workbench.selectedFilePath();
@@ -379,6 +474,7 @@ export class WorkbenchViewerComponent {
     const nextMode = params.mode !== undefined ? params.mode : this.viewerMode();
 
     this.activeTab.set(nextTab, { syncUrl: false });
+    this.urlRoot.set(nextRoot, { syncUrl: false });
     this.urlRef.set(nextRef, { syncUrl: false });
     this.urlFile.set(nextFile, { syncUrl: false });
     this.urlFull.set(nextFull, { syncUrl: false });
@@ -387,6 +483,7 @@ export class WorkbenchViewerComponent {
     if (!canNavigateWithRouter(this.router)) return;
     if (
       (this.readQueryParam('tab') || null) === (nextTab || null) &&
+      (this.readQueryParam('root') || null) === (nextRoot || null) &&
       (this.readQueryParam('ref') || null) === (nextRef || null) &&
       (this.readQueryParam('file') || null) === (nextFile || null) &&
       (this.readQueryParam('full') || null) === (nextFull || null) &&
@@ -400,6 +497,9 @@ export class WorkbenchViewerComponent {
       ref: nextRef || null,
       file: nextFile || null,
     };
+    if (nextRoot || this.readQueryParam('root') !== null) {
+      queryParams['root'] = nextRoot;
+    }
     if (nextFull || this.readQueryParam('full') !== null) {
       queryParams['full'] = nextFull;
     }
@@ -415,28 +515,138 @@ export class WorkbenchViewerComponent {
     });
   }
 
+  public onSourceRootSelected(rootId: string): void {
+    const norm = normalizeSourceRootId(rootId);
+    if (norm === this.activeSourceRoot()) {
+      return;
+    }
+    this.workbench.setSourceRoot?.(norm);
+    this.expandedBatchRef.set(null);
+    this.commitWorkbenchUrl(
+      {
+        root: norm === DEFAULT_SOURCE_ROOT_ID ? null : norm,
+        ref: 'main',
+        file: null,
+      },
+      true
+    );
+    void this.refreshWorkbench('main');
+  }
+
+  public toggleOrganizeTab(): void {
+    const next: WorkbenchSidebarTab =
+      this.activeTab() === 'organize' ? 'files' : 'organize';
+    this.organizerError.set(null);
+    this.selectTab(next);
+  }
+
+  public onSidebarTreeFileSelected(path: string): void {
+    if (this.activeTab() === 'organize') {
+      this.activeTab.set('files', { syncUrl: false });
+    }
+    void this.openFile(path);
+  }
+
+  public async onCreateRootRequested(input: CreateSourceRootInput): Promise<void> {
+    if (!this.workbench.createRoot) return;
+    this.isOrganizerBusy.set(true);
+    this.organizerError.set(null);
+    try {
+      const created = await this.workbench.createRoot(input);
+      this.workbench.setSourceRoot?.(created.id);
+      await this.refreshWorkbench(created.defaultBranch || 'main');
+    } catch (err) {
+      this.organizerError.set(
+        err instanceof Error ? err.message : 'Failed to create source root.'
+      );
+    } finally {
+      this.isOrganizerBusy.set(false);
+    }
+  }
+
+  public async onUpdateRootRequested(ev: OrganizerUpdateRootEvent): Promise<void> {
+    if (!this.workbench.updateRoot) return;
+    this.isOrganizerBusy.set(true);
+    this.organizerError.set(null);
+    try {
+      await this.workbench.updateRoot(ev.rootId, ev.patch);
+    } catch (err) {
+      this.organizerError.set(
+        err instanceof Error ? err.message : 'Failed to update source root.'
+      );
+    } finally {
+      this.isOrganizerBusy.set(false);
+    }
+  }
+
+  public async onInspectThinkStateRequested(
+    ev: OrganizerInspectThinkStateEvent
+  ): Promise<void> {
+    this.organizerError.set(null);
+    await this.workspace.loadScaffoldPreview?.(
+      ev.thinkState,
+      this.workspace.activeSpaceId() || undefined,
+      ev.sourceRoot
+    );
+  }
+
+  public async onSaveThinkStateRequested(ev: OrganizerSaveThinkStateEvent): Promise<void> {
+    if (!this.workspace.saveScaffoldConfig) return;
+    this.isOrganizerBusy.set(true);
+    this.organizerError.set(null);
+    try {
+      await this.workspace.saveScaffoldConfig(ev.thinkState, ev.request);
+      await this.workbench.fetchRoots?.();
+    } catch (err) {
+      this.organizerError.set(
+        err instanceof Error ? err.message : 'Failed to save ThinkState configuration.'
+      );
+    } finally {
+      this.isOrganizerBusy.set(false);
+    }
+  }
+
+  public onBrowseRootFromOrganizer(rootId: string): void {
+    const norm = normalizeSourceRootId(rootId);
+    if (norm !== this.activeSourceRoot()) {
+      this.workbench.setSourceRoot?.(norm);
+      void this.refreshWorkbench('main');
+    }
+    this.selectTab('files');
+  }
+
+  public onStartChatOnRootRequested(ev: OrganizerStartChatOnRootEvent): void {
+    const req: CreateChatInput = {
+      sourceRoot: ev.sourceRoot,
+      ...(ev.thinkState ? { activeThinkState: ev.thinkState } : {}),
+    };
+    this.startChatRequested.emit(req);
+    this.shellBridge?.startChatFromWorkbench?.(req);
+  }
+
   private updateSpacePins(
     updater: (current: PinnedWorkbenchFile[]) => PinnedWorkbenchFile[]
   ): PinnedWorkbenchFile[] {
     const spaceId = this.workspace.activeSpaceId();
     if (!spaceId) return [];
+    const bucketKey = makeSpaceRootPinBucketKey(spaceId, this.activeSourceRoot());
 
     const saved = patchUiPreferences((cur) => {
-      const existing = cur.workbench.pinnedFilesBySpace[spaceId] ?? [];
+      const existing = cur.workbench.pinnedFilesBySpace[bucketKey] ?? [];
       return {
         ...cur,
         workbench: {
           ...cur.workbench,
           pinnedFilesBySpace: {
             ...cur.workbench.pinnedFilesBySpace,
-            [spaceId]: updater(existing),
+            [bucketKey]: updater(existing),
           },
         },
       };
     });
 
     this.pinnedBySpace.set(saved.workbench.pinnedFilesBySpace);
-    return saved.workbench.pinnedFilesBySpace[spaceId] ?? [];
+    return saved.workbench.pinnedFilesBySpace[bucketKey] ?? [];
   }
 
   public pinFile(path: string, explicitRef?: string): void {
@@ -492,8 +702,6 @@ export class WorkbenchViewerComponent {
       return;
     }
 
-    // Closing an unpinned transient tab activates the rightmost pinned tab if any exist,
-    // otherwise clears the viewer back to the empty desk.
     const pinned = this.pinnedFilesForSpace();
     if (pinned.length > 0) {
       const fallback = pinned[pinned.length - 1];
@@ -623,7 +831,7 @@ export class WorkbenchViewerComponent {
         overrideRef || firstPinned?.ref || this.workbench.effectiveRef();
       if (overrideRef || firstPinned?.ref) {
         this.workbench.setRef(targetRef);
-        const hasExplicitTab = Boolean(this.readQueryParam('tab'));
+        const hasExplicitTab = Boolean(this.readQueryParam('tab')) || this.activeTab() === 'organize';
         if (targetRef.startsWith('proposal-')) {
           if (!hasExplicitTab) this.activeTab.set('history', { syncUrl: false });
           this.expandedBatchRef.set(targetRef);
@@ -637,7 +845,7 @@ export class WorkbenchViewerComponent {
       if (reqNonce !== this.refreshNonce) return;
 
       console.info(
-        `[WorkbenchViewer] Loaded ${entries.length} tree entries for space=${spaceId} ref=${targetRef}`
+        `[WorkbenchViewer] Loaded ${entries.length} tree entries for space=${spaceId} root=${this.activeSourceRoot()} ref=${targetRef}`
       );
 
       if (targetRef.startsWith('candidate/') || targetRef.startsWith('proposal-')) {
@@ -645,6 +853,10 @@ export class WorkbenchViewerComponent {
           .materializeCandidateDiff(targetRef, this.workbench.baseRef())
           .catch(() => []);
         if (reqNonce !== this.refreshNonce) return;
+      }
+
+      if (this.activeTab() === 'organize' && !autoSelectPath) {
+        return;
       }
 
       const pathToOpen =

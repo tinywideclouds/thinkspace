@@ -27,7 +27,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// TurnOptions configures explicit turn-level role/flow overrides, shortcut context notes, and bang-attached web sources.
+// TurnOptions configures explicit turn-level role/flow overrides, shortcut context notes, and bang-attached context sources.
 type TurnOptions struct {
 	FlowOverride      string
 	RoleOverride      string
@@ -155,7 +155,8 @@ func NewChatSession(
 		}
 	}
 
-	workspaceService := workspaceManager.GetService(spaceID)
+	rootID := meta.EffectiveSourceRoot()
+	workspaceService := workspaceManager.GetServiceForRoot(spaceID, rootID)
 	broadcaster := topology.NewBroadcasterFromService(logger, workspaceService)
 	graphRepo := workspaceManager.GraphRepository()
 
@@ -231,14 +232,19 @@ func NewChatSession(
 		workspaceService.WorkspaceRoot(),
 		workspaceService.WorkspaceFS,
 	)
-	assembler.SetRepoMountsResolver(func(projectID string) []workbench.RepoMount {
-		repos, listErr := workspaceManager.ListRepos(projectID)
-		if listErr != nil && logger != nil && !errors.Is(listErr, os.ErrNotExist) {
-			logger.Warn("failed listing mounted repos for bundle assembly", "space_id", projectID, "error", listErr)
+	assembler.SetRootThinkStatesResolver(func(projectID string) []string {
+		st, stateErr := workspaceManager.GetSpaceState(projectID)
+		if stateErr != nil {
+			if logger != nil && !errors.Is(stateErr, os.ErrNotExist) {
+				logger.Warn("failed loading space state for bundle mapbook assembly", "space_id", projectID, "root_id", rootID, "error", stateErr)
+			}
+			return nil
 		}
-		return repos
+		return st.EffectiveRoot(rootID).ThinkStates
 	})
+	assembler.SetActiveSourceRoot(rootID)
 	assembler.SetVirtualRegistry(workspaceManager.VirtualRegistry())
+	assembler.SetSourceResolver(workspaceManager.SourceResolver(spaceID, rootID))
 	session.bundleAssembler = assembler
 
 	turnExecutor := turn.NewTurnExecutor(logger, modelClient, workspaceService)
@@ -271,6 +277,24 @@ func (s *ChatSession) SetDigestionRunner(launchFn func(func())) {
 	}
 }
 
+// SourceRoot returns the SourceRoot ID bound to this ChatSession (defaulting to "main").
+func (s *ChatSession) SourceRoot() string {
+	if s == nil {
+		return thinkspace.DefaultSourceRootID
+	}
+	s.mu.RLock()
+	rootID := s.Meta.EffectiveSourceRoot()
+	s.mu.RUnlock()
+	if rootID != "" {
+		return rootID
+	}
+	if s.workspaceService != nil {
+		return s.workspaceService.SourceRoot()
+	}
+	return thinkspace.DefaultSourceRootID
+}
+
+// Deprecated: RepoMounts is superseded by SourceRoots on SpaceState.
 func (s *ChatSession) RepoMounts() []workbench.RepoMount {
 	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
 		return nil
@@ -681,13 +705,14 @@ func (s *ChatSession) isSpaceSafeLocal(effectiveReg *config.Registry) bool {
 	if err != nil {
 		return false
 	}
-	var defaultRuntime thinkstate.Runtime
+	activeTS := s.ActiveThinkState()
+	var cfg thinkstate.Config
 	if effectiveReg != nil {
-		if cfg, ok := effectiveReg.GetConfig(s.ActiveThinkState()); ok {
-			defaultRuntime = cfg.EffectiveRuntime()
+		if c, ok := effectiveReg.GetConfig(activeTS); ok {
+			cfg = c
 		}
 	}
-	return st.IsEffectiveSafeLocal(defaultRuntime)
+	return st.IsEffectiveRootSafeLocal(s.SourceRoot(), activeTS, cfg)
 }
 
 func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (autoBeforeReview bool, retention string) {
@@ -760,7 +785,11 @@ func (s *ChatSession) RunBranchTurnWithOptions(
 		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
 	}
 
-	prep := prepareTurnPrompt(slashReg, promptText, opts)
+	var matcher ContextSourceMatcher
+	if s.workspaceManager != nil {
+		matcher = s.workspaceManager.SourceResolver(s.SpaceID, s.SourceRoot()).AcceptsContextSource
+	}
+	prep := prepareTurnPromptWithMatcher(slashReg, matcher, promptText, opts)
 
 	if err := s.workspaceService.AppendUserPromptWithMeta(ctx, address, prep.persistedPrompt, prep.promptMeta); err != nil {
 		if s.logger != nil {
@@ -1024,6 +1053,7 @@ func (s *ChatSession) flushMetaLocked() error {
 	if activeBranch == "" {
 		activeBranch = thinkgraph.MainSubGraphName
 	}
+	sourceRoot := s.Meta.SourceRoot
 	activeThinkState := s.Meta.ActiveThinkState
 	initializedThinkStates := s.Meta.InitializedThinkStates
 	digestionHorizon := s.Meta.DigestionHorizon
@@ -1034,6 +1064,9 @@ func (s *ChatSession) flushMetaLocked() error {
 	}
 
 	return s.workspaceManager.UpdateChatMeta(s.SpaceID, s.ChatID, func(m *thinkspace.ChatMeta) {
+		if sourceRoot != "" {
+			m.SourceRoot = sourceRoot
+		}
 		m.ActiveBranch = activeBranch
 		m.ActiveThinkState = activeThinkState
 		m.InitializedThinkStates = initializedThinkStates

@@ -93,6 +93,7 @@ func (t *ScaffoldThinkStateTool) Execute(ctx context.Context, executionContext E
 
 	spec := t.ProvisionSpec(request.TargetThinkState)
 	approvalReq := ScaffoldApprovalRequest{
+		SourceRoot:             spec.SourceRoot,
 		TargetThinkState:       request.TargetThinkState,
 		Reasoning:              strings.TrimSpace(request.Reasoning),
 		Runtime:                spec.Runtime,

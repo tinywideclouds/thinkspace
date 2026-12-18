@@ -9,29 +9,54 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 )
 
+// ContextSourceMatcher validates whether an attached ContextSource (built-in `fs://`,
+// registered virtual scheme `wiki://`, or `http(s)://` URL) is accepted.
+type ContextSourceMatcher func(kind string, rawURI string) (canonicalURI string, accepted bool)
+
 func isHTTPURL(raw string) bool {
 	return strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")
 }
 
+func defaultContextSourceMatcher(_ string, rawURI string) (string, bool) {
+	trimmed := strings.TrimSpace(rawURI)
+	if isHTTPURL(trimmed) {
+		return trimmed, true
+	}
+	return "", false
+}
+
 func sanitizeContextSources(raw []cognition.ContextSource) []cognition.ContextSource {
+	return sanitizeContextSourcesWithMatcher(raw, nil)
+}
+
+func sanitizeContextSourcesWithMatcher(
+	raw []cognition.ContextSource,
+	matcher ContextSourceMatcher,
+) []cognition.ContextSource {
 	if len(raw) == 0 {
 		return nil
 	}
+	if matcher == nil {
+		matcher = defaultContextSourceMatcher
+	}
+
 	seen := make(map[string]bool, len(raw))
 	var out []cognition.ContextSource
 	for _, src := range raw {
-		urlStr := strings.TrimSpace(src.URL)
-		if urlStr == "" || !isHTTPURL(urlStr) || seen[urlStr] {
+		kind := strings.ToLower(strings.TrimSpace(src.Kind))
+		urlStr, ok := matcher(kind, src.URL)
+		if !ok || urlStr == "" || seen[urlStr] {
 			continue
 		}
 		seen[urlStr] = true
-		kind := strings.ToLower(strings.TrimSpace(src.Kind))
 		if kind == "" {
 			kind = "web"
 		}
-		retrievalURL := strings.TrimSpace(src.RetrievalURL)
-		if !isHTTPURL(retrievalURL) {
-			retrievalURL = urlStr
+		retrievalURL := urlStr
+		if rawRet := strings.TrimSpace(src.RetrievalURL); rawRet != "" {
+			if matchedRet, retOK := matcher(kind, rawRet); retOK && matchedRet != "" {
+				retrievalURL = matchedRet
+			}
 		}
 		out = append(out, cognition.ContextSource{
 			Kind:         kind,
@@ -108,7 +133,16 @@ func prepareTurnPrompt(
 	promptText string,
 	opts TurnOptions,
 ) preparedTurnPrompt {
-	opts.ContextSources = sanitizeContextSources(opts.ContextSources)
+	return prepareTurnPromptWithMatcher(slashReg, nil, promptText, opts)
+}
+
+func prepareTurnPromptWithMatcher(
+	slashReg *flows.SlashRegistry,
+	matcher ContextSourceMatcher,
+	promptText string,
+	opts TurnOptions,
+) preparedTurnPrompt {
+	opts.ContextSources = sanitizeContextSourcesWithMatcher(opts.ContextSources, matcher)
 
 	cleanPrompt, effectiveOpts := applySlashCommandFromRegistry(slashReg, promptText, opts)
 	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)

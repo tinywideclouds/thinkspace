@@ -27,7 +27,7 @@ import {
 import { ChatRestFacade, ChatWsFacade } from './facade';
 
 describe('ChatWsFacade & ChatRestFacade', () => {
-  it('routes inbound WSEvent payloads (including digestsUpserted, requestScaffold, and requestFlowRecovery) and builds outbound WSEvent commands', () => {
+  it('routes inbound WSEvent payloads (including digestsUpserted, requestScaffold with sourceRoot, and requestFlowRecovery) and builds outbound WSEvent commands', () => {
     expect(ChatWsFacade.toDomain(create(WSEventSchema))).toBeNull();
 
     expect(
@@ -92,6 +92,7 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         payload: {
           case: 'requestScaffold',
           value: create(RequestScaffoldSchema, {
+            sourceRoot: 'ng-ui',
             targetThinkState: 'typescript',
             reasoning: 'Setup TypeScript AST & tests',
             runtime: ProtoRuntimeKind.CONTAINER,
@@ -107,6 +108,7 @@ describe('ChatWsFacade & ChatRestFacade', () => {
     );
     expect(mappedScaffold).toEqual({
       type: 'request_scaffold',
+      sourceRoot: 'ng-ui',
       targetThinkState: 'typescript',
       reasoning: 'Setup TypeScript AST & tests',
       runtime: 'container',

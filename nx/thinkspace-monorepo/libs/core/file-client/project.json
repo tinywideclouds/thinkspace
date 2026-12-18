@@ -1,0 +1,13 @@
+{
+  "name": "core-file-client",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/core/file-client/src",
+  "prefix": "lib",
+  "projectType": "library",
+  "tags": ["scope:core", "type:data-access"],
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

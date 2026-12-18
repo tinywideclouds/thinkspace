@@ -1,15 +1,21 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import {
   ChangeBlock,
   FileChangeRecord,
   createFileChangeRecord,
 } from '@org/core-file-utils';
 import {
+  CreateSourceRootInput,
+  DEFAULT_SOURCE_ROOT_ID,
+  SourceRoot,
+  UpdateSourceRootInput,
   WorkbenchEntry,
   WorkbenchFilePreview,
   WorkbenchStatus,
   normalizeCandidateId,
+  normalizeSourceRootId,
 } from '@org/llm-domain-workbench';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   CachedFilePreview,
   CandidateDiffCacheMap,
@@ -25,6 +31,92 @@ interface MockGraphWithFiles {
 }
 
 const mockGraphData = rawMockGraph as unknown as MockGraphWithFiles;
+
+const MOCK_MAIN_ENTRIES: WorkbenchEntry[] = [
+  { path: 'src', name: 'src', isDir: true, sourceRoot: 'main' },
+  {
+    path: 'src/main.go',
+    name: 'main.go',
+    isDir: false,
+    sizeBytes: 240,
+    ref: 'ref-123.go',
+    sourceRoot: 'main',
+  },
+  {
+    path: 'src/user.go',
+    name: 'user.go',
+    isDir: false,
+    sizeBytes: 310,
+    ref: 'ref-124.go',
+    sourceRoot: 'main',
+  },
+];
+
+const MOCK_NG_UI_ENTRIES: WorkbenchEntry[] = [
+  { path: 'src', name: 'src', isDir: true, sourceRoot: 'ng-ui' },
+  {
+    path: 'src/app.component.ts',
+    name: 'app.component.ts',
+    isDir: false,
+    sizeBytes: 218,
+    ref: 'main',
+    sourceRoot: 'ng-ui',
+  },
+  {
+    path: 'package.json',
+    name: 'package.json',
+    isDir: false,
+    sizeBytes: 145,
+    ref: 'main',
+    sourceRoot: 'ng-ui',
+  },
+];
+
+const MOCK_EXTRA_FILES: Record<string, string> = {
+  'ng-ui:src/app.component.ts':
+    "import { Component, signal } from '@angular/core';\n\n@Component({\n  selector: 'app-root',\n  standalone: true,\n  template: `<h1>{{ title() }}</h1>`,\n})\nexport class AppComponent {\n  readonly title = signal('ThinkSpace Angular UI');\n}\n",
+  'ng-ui:package.json':
+    '{\n  "name": "@mock/ng-ui",\n  "version": "1.0.0",\n  "private": true\n}\n',
+};
+
+function defaultRootsForSpace(spaceId: string | null): SourceRoot[] {
+  if (spaceId === 'project-beta') {
+    return [
+      {
+        id: 'main',
+        name: 'Main Docs',
+        runtime: 'local',
+        defaultBranch: 'main',
+        thinkStates: ['concept'],
+      },
+    ];
+  }
+  return [
+    {
+      id: 'main',
+      name: 'Go Backend (Main)',
+      runtime: 'local',
+      defaultBranch: 'main',
+      thinkStates: ['golang'],
+    },
+    {
+      id: 'ng-ui',
+      name: 'Angular Frontend',
+      runtime: 'container',
+      repoUrl: 'https://github.com/org/ng-ui.git',
+      defaultBranch: 'main',
+      thinkStates: ['typescript', 'angular'],
+    },
+  ];
+}
+
+function defaultEntriesForRoot(rootId: string): WorkbenchEntry[] {
+  const norm = normalizeSourceRootId(rootId);
+  if (norm === 'ng-ui') {
+    return MOCK_NG_UI_ENTRIES.map((e) => ({ ...e }));
+  }
+  return MOCK_MAIN_ENTRIES.map((e) => ({ ...e, sourceRoot: norm }));
+}
 
 function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boolean {
   return Temporal.Instant.compare(now, expiresAt) < 0;
@@ -101,8 +193,25 @@ function computeBlocksFromSnapshots(
 
 @Injectable({ providedIn: 'root' })
 export class MockWorkbenchService {
+  private readonly thinkspace = inject(ThinkspaceStateService, { optional: true });
+
   private diffTtlMs = DEFAULT_CANDIDATE_DIFF_TTL_MS;
   private maxCachedDiffs = MAX_CACHED_CANDIDATE_DIFFS;
+  private readonly rootsBySpace = new Map<string, SourceRoot[]>();
+
+  public roots = signal<SourceRoot[]>(defaultRootsForSpace('project-alpha'));
+  public activeSourceRoot = signal<string>(DEFAULT_SOURCE_ROOT_ID);
+
+  public activeRoot = computed<SourceRoot>(() => {
+    const activeId = normalizeSourceRootId(this.activeSourceRoot());
+    return (
+      this.roots().find((r) => normalizeSourceRootId(r.id) === activeId) ?? {
+        id: activeId,
+        name: activeId === DEFAULT_SOURCE_ROOT_ID ? 'Main' : activeId,
+        thinkStates: [],
+      }
+    );
+  });
 
   public activeBranch = signal<string>('main');
   public branches = signal<string[]>(['main', 'feature/auth']);
@@ -112,11 +221,7 @@ export class MockWorkbenchService {
   public previewCandidateId = signal<string | null>(null);
 
   public currentDirectory = signal<string>('');
-  public entries = signal<WorkbenchEntry[]>([
-    { path: 'src', name: 'src', isDir: true },
-    { path: 'src/main.go', name: 'main.go', isDir: false, sizeBytes: 240, ref: 'ref-123.go' },
-    { path: 'src/user.go', name: 'user.go', isDir: false, sizeBytes: 310, ref: 'ref-124.go' },
-  ]);
+  public entries = signal<WorkbenchEntry[]>(defaultEntriesForRoot(DEFAULT_SOURCE_ROOT_ID));
 
   public selectedFilePath = signal<string | null>(null);
   public fileContent = signal<string>('');
@@ -133,6 +238,48 @@ export class MockWorkbenchService {
   );
 
   public isPreviewing = computed<boolean>(() => this.previewCandidateId() !== null);
+
+  private lastSpaceId: string | null = null;
+  private lastChatId: string | null = null;
+
+  constructor() {
+    if (this.thinkspace) {
+      effect(() => {
+        const spaceId = this.thinkspace?.activeSpaceId() ?? null;
+        const chatId = this.thinkspace?.activeChatId() ?? null;
+        const chatRoot = normalizeSourceRootId(
+          this.thinkspace?.activeChatSourceRoot?.() ?? DEFAULT_SOURCE_ROOT_ID
+        );
+
+        untracked(() => {
+          const spaceChanged = spaceId !== this.lastSpaceId;
+          const chatChanged = chatId !== this.lastChatId;
+          this.lastSpaceId = spaceId;
+          this.lastChatId = chatId;
+
+          if (spaceChanged && spaceId) {
+            this.roots.set(this.ensureRootsForSpace(spaceId));
+            this.activeSourceRoot.set(chatRoot);
+            this.entries.set(defaultEntriesForRoot(chatRoot));
+            this.selectedFilePath.set(null);
+            this.fileContent.set('');
+            this.filePreview.set(null);
+          } else if (chatChanged) {
+            this.setSourceRoot(chatRoot);
+          }
+        });
+      });
+    }
+  }
+
+  private ensureRootsForSpace(spaceId: string): SourceRoot[] {
+    let existing = this.rootsBySpace.get(spaceId);
+    if (!existing) {
+      existing = defaultRootsForSpace(spaceId);
+      this.rootsBySpace.set(spaceId, existing);
+    }
+    return existing.map((r) => ({ ...r, thinkStates: [...r.thinkStates] }));
+  }
 
   public configureDiffCache(options: { ttlMs?: number; maxEntries?: number }): void {
     if (options.ttlMs !== undefined && options.ttlMs > 0) {
@@ -157,6 +304,19 @@ export class MockWorkbenchService {
     this.materializedDiffs.set(new Map());
     this.materializedFiles.set(new Map());
     this.loadingCandidateDiffs.set(new Set());
+  }
+
+  public setSourceRoot(rootId: string): void {
+    const nextRoot = normalizeSourceRootId(rootId);
+    if (this.activeSourceRoot() === nextRoot) {
+      return;
+    }
+    this.activeSourceRoot.set(nextRoot);
+    this.selectedFilePath.set(null);
+    this.fileContent.set('');
+    this.filePreview.set(null);
+    this.fileError.set(null);
+    this.entries.set(defaultEntriesForRoot(nextRoot));
   }
 
   public setBranch(branch: string): void {
@@ -185,33 +345,123 @@ export class MockWorkbenchService {
     this.entries.set(entries);
   }
 
+  private resolveTargetRoot(explicitRoot?: string): string {
+    return normalizeSourceRootId(explicitRoot ?? this.activeSourceRoot());
+  }
+
   private nextExpiry(fromInstant: Temporal.Instant = Temporal.Now.instant()): Temporal.Instant {
     return fromInstant.add({ milliseconds: this.diffTtlMs });
   }
 
-  private makeDiffCacheKey(candidateIdOrRef: string, baseBranch?: string): string {
+  private makeDiffCacheKey(
+    candidateIdOrRef: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): string {
+    const root = this.resolveTargetRoot(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const candId = normalizeCandidateId(candidateIdOrRef);
-    return `${branch}:${candId}`;
+    return `${root}:${branch}:${candId}`;
   }
 
-  private makeFileCacheKey(path: string, ref: string, baseBranch?: string): string {
+  private makeFileCacheKey(
+    path: string,
+    ref: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): string {
+    const root = this.resolveTargetRoot(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const normRef = normalizeCandidateId(ref) || ref.trim() || branch;
-    return `${branch}:${normRef}:${path}`;
+    return `${root}:${branch}:${normRef}:${path}`;
   }
 
-  public isCandidateDiffLoading(candidateIdOrRef: string, baseBranch?: string): boolean {
-    return this.loadingCandidateDiffs().has(this.makeDiffCacheKey(candidateIdOrRef, baseBranch));
+  public async fetchRoots(spaceId?: string): Promise<SourceRoot[]> {
+    const targetSpace = spaceId || this.thinkspace?.activeSpaceId() || 'project-alpha';
+    const loaded = this.ensureRootsForSpace(targetSpace);
+    this.roots.set(loaded);
+    return loaded;
+  }
+
+  public async createRoot(
+    input: CreateSourceRootInput,
+    spaceId?: string
+  ): Promise<SourceRoot> {
+    const targetSpace = spaceId || this.thinkspace?.activeSpaceId() || 'project-alpha';
+    const id = normalizeSourceRootId(input.id);
+    const created: SourceRoot = {
+      id,
+      name: (input.name || '').trim() || id,
+      ...(input.runtime ? { runtime: input.runtime } : {}),
+      ...(input.repoUrl?.trim() ? { repoUrl: input.repoUrl.trim() } : {}),
+      defaultBranch: (input.defaultBranch || '').trim() || 'main',
+      thinkStates: input.thinkStates ? [...input.thinkStates] : [],
+    };
+    const nextList = [
+      ...this.ensureRootsForSpace(targetSpace).filter((r) => r.id !== id),
+      created,
+    ];
+    this.rootsBySpace.set(targetSpace, nextList);
+    this.roots.set(nextList);
+    return created;
+  }
+
+  public async updateRoot(
+    rootId: string,
+    input: UpdateSourceRootInput,
+    spaceId?: string
+  ): Promise<SourceRoot> {
+    const targetSpace = spaceId || this.thinkspace?.activeSpaceId() || 'project-alpha';
+    const normId = normalizeSourceRootId(rootId);
+    const current = this.ensureRootsForSpace(targetSpace);
+    const existing = current.find((r) => r.id === normId) ?? {
+      id: normId,
+      name: normId,
+      thinkStates: [],
+    };
+
+    const nextStates = input.replaceThinkStates
+      ? [...(input.thinkStates ?? [])]
+      : Array.from(new Set([...existing.thinkStates, ...(input.thinkStates ?? [])]));
+
+    const updated: SourceRoot = {
+      ...existing,
+      ...(input.name !== undefined ? { name: input.name.trim() || normId } : {}),
+      ...(input.runtime ? { runtime: input.runtime } : {}),
+      ...(input.defaultBranch !== undefined
+        ? { defaultBranch: input.defaultBranch.trim() || 'main' }
+        : {}),
+      thinkStates: nextStates,
+    };
+
+    const nextList = current.some((r) => r.id === normId)
+      ? current.map((r) => (r.id === normId ? updated : r))
+      : [...current, updated];
+    this.rootsBySpace.set(targetSpace, nextList);
+    this.roots.set(nextList);
+    return updated;
+  }
+
+  public isCandidateDiffLoading(
+    candidateIdOrRef: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): boolean {
+    return this.loadingCandidateDiffs().has(
+      this.makeDiffCacheKey(candidateIdOrRef, baseBranch, sourceRoot)
+    );
   }
 
   public getCachedCandidateDiff(
     candidateIdOrRef: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): FileChangeRecord[] | null {
     const candId = normalizeCandidateId(candidateIdOrRef);
     if (!candId) return null;
-    const entry = this.materializedDiffs().get(this.makeDiffCacheKey(candId, baseBranch));
+    const entry = this.materializedDiffs().get(
+      this.makeDiffCacheKey(candId, baseBranch, sourceRoot)
+    );
     if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
@@ -221,9 +471,12 @@ export class MockWorkbenchService {
   public getCachedFilePreview(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): WorkbenchFilePreview | null {
-    const entry = this.materializedFiles().get(this.makeFileCacheKey(path, ref, baseBranch));
+    const entry = this.materializedFiles().get(
+      this.makeFileCacheKey(path, ref, baseBranch, sourceRoot)
+    );
     if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
     }
@@ -248,14 +501,16 @@ export class MockWorkbenchService {
 
   public async materializeCandidateDiff(
     candidateIdOrRef: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<FileChangeRecord[]> {
     const candId = normalizeCandidateId(candidateIdOrRef);
     if (!candId) return [];
 
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
-    const cacheKey = this.makeDiffCacheKey(candId, branch);
-    const cached = this.getCachedCandidateDiff(candId, branch);
+    const cacheKey = this.makeDiffCacheKey(candId, branch, targetRoot);
+    const cached = this.getCachedCandidateDiff(candId, branch, targetRoot);
     if (cached) {
       return cached;
     }
@@ -290,6 +545,7 @@ export class MockWorkbenchService {
         const next: CandidateDiffCacheMap = new Map(map);
         next.delete(cacheKey);
         next.set(cacheKey, {
+          sourceRoot: targetRoot,
           candidateId: candId,
           baseBranch: branch,
           files: records,
@@ -312,9 +568,14 @@ export class MockWorkbenchService {
     }
   }
 
-  public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {
+  public async fetchStatus(
+    baseBranch?: string,
+    sourceRoot?: string
+  ): Promise<WorkbenchStatus> {
     const branch = baseBranch ?? this.baseRef();
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
     return {
+      sourceRoot: targetRoot,
       baseBranch: branch,
       currentRef: this.effectiveRef(),
       isPreview: this.isPreviewing(),
@@ -324,18 +585,32 @@ export class MockWorkbenchService {
     };
   }
 
-  public async fetchTree(ref?: string, _baseBranch?: string): Promise<WorkbenchEntry[]> {
+  public async fetchTree(
+    ref?: string,
+    _baseBranch?: string,
+    sourceRoot?: string
+  ): Promise<WorkbenchEntry[]> {
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    if (sourceRoot !== undefined) {
+      this.setSourceRoot(targetRoot);
+    }
     if (ref) {
       this.selectedRef.set(ref);
     }
-    return this.entries();
+    const entries = defaultEntriesForRoot(targetRoot);
+    this.entries.set(entries);
+    return entries;
   }
 
   public async selectFile(
     path: string,
     ref?: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
+    if (sourceRoot !== undefined) {
+      this.setSourceRoot(sourceRoot);
+    }
     const targetRef = ref ?? this.effectiveRef();
     const normalizedBase = baseBranch?.trim() || null;
     this.selectedRef.set(targetRef);
@@ -345,7 +620,12 @@ export class MockWorkbenchService {
     this.isLoadingFile.set(true);
 
     try {
-      const preview = await this.inspectFile(path, targetRef, normalizedBase ?? undefined);
+      const preview = await this.inspectFile(
+        path,
+        targetRef,
+        normalizedBase ?? undefined,
+        sourceRoot
+      );
       if (this.selectedFilePath() === path) {
         this.filePreview.set(preview);
         this.fileContent.set(preview.content);
@@ -366,35 +646,49 @@ export class MockWorkbenchService {
   public async inspectCandidateFile(
     candidateId: string,
     path: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
+    if (sourceRoot !== undefined) {
+      this.setSourceRoot(sourceRoot);
+    }
     this.selectedRef.set(candidateId);
-    return this.selectFile(path, candidateId, baseBranch);
+    return this.selectFile(path, candidateId, baseBranch, sourceRoot);
   }
 
   public async inspectFile(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<WorkbenchFilePreview> {
-    const cacheKey = this.makeFileCacheKey(path, ref, baseBranch);
-    const cached = this.getCachedFilePreview(path, ref, baseBranch);
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    const cacheKey = this.makeFileCacheKey(path, ref, baseBranch, targetRoot);
+    const cached = this.getCachedFilePreview(path, ref, baseBranch, targetRoot);
     if (cached) {
       return cached;
     }
 
     await new Promise((resolve) => setTimeout(resolve, 80));
 
-    const files = mockGraphData.files ?? {};
+    const files: Record<string, string> = {
+      ...(mockGraphData.files ?? {}),
+      ...MOCK_EXTRA_FILES,
+    };
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const rawRefTrimmed = ref.trim();
     const isParentLookup = rawRefTrimmed.endsWith('~1') || rawRefTrimmed.endsWith('^1');
     const strippedRef = isParentLookup ? rawRefTrimmed.slice(0, -2) : rawRefTrimmed;
     const normRef = normalizeCandidateId(strippedRef) || strippedRef || branch;
 
+    const rootScopedContent = files[`${targetRoot}:${path}`];
     const content = isParentLookup
-      ? (files[`${branch}:${path}`] ?? files[`main:${path}`] ?? files[path])
-      : (files[ref] ??
+      ? (rootScopedContent ??
+        files[`${branch}:${path}`] ??
+        files[`main:${path}`] ??
+        files[path])
+      : (rootScopedContent ??
+        files[ref] ??
         files[`${normRef}:${path}`] ??
         files[`${branch}:${path}`] ??
         files[`main:${path}`] ??
@@ -403,21 +697,29 @@ export class MockWorkbenchService {
 
     if (content === undefined) {
       throw new Error(
-        `[Mock] File "${path}" at ref "${ref}" not found in mock-graph.json 'files' directory.`
+        `[Mock] File "${path}" at ref "${ref}" (root="${targetRoot}") not found in mock files.`
       );
     }
 
     const preview: WorkbenchFilePreview = {
+      sourceRoot: targetRoot,
       path,
       ref,
       content,
       sizeBytes: content.length,
       truncated: false,
       isBinary: false,
-      language: path.endsWith('.go') ? 'go' : path.endsWith('.ts') ? 'typescript' : 'text',
+      language: path.endsWith('.go')
+        ? 'go'
+        : path.endsWith('.ts')
+          ? 'typescript'
+          : path.endsWith('.json')
+            ? 'json'
+            : 'text',
     };
 
     const entry: CachedFilePreview = {
+      sourceRoot: targetRoot,
       preview,
       expiresAt: this.nextExpiry(),
     };
@@ -434,9 +736,10 @@ export class MockWorkbenchService {
   public async getFileContent(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
-    const preview = await this.inspectFile(path, ref, baseBranch);
+    const preview = await this.inspectFile(path, ref, baseBranch, sourceRoot);
     return preview.content;
   }
 }

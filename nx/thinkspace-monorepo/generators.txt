@@ -12,6 +12,8 @@ npx nx g @nx/angular:library --name=llm-ui-epic-graph --directory=libs/llm/ui/ep
 
 npx nx g @nx/angular:library --name=core-wiki-client --directory=libs/core/wiki-client
 
+npx nx g @nx/angular:library --name=core-file-client --directory=libs/core/file-client
+
 
 npx nx g @nx/angular:library --name=llm-ui-chat-input --directory=libs/llm/ui/chat-input
 

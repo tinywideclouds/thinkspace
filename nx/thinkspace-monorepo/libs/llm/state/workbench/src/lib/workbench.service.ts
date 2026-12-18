@@ -1,11 +1,16 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FileChangeRecord } from '@org/core-file-utils';
 import {
+  CreateSourceRootInput,
+  DEFAULT_SOURCE_ROOT_ID,
+  SourceRoot,
+  UpdateSourceRootInput,
   WorkbenchEntry,
   WorkbenchFilePreview,
   WorkbenchStatus,
   hydrateCandidateDiffRecords,
   normalizeCandidateId,
+  normalizeSourceRootId,
 } from '@org/llm-domain-workbench';
 import { WorkbenchApiService } from '@org/llm-data-access-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
@@ -14,6 +19,7 @@ export const DEFAULT_CANDIDATE_DIFF_TTL_MS = 10 * 60 * 1000;
 export const MAX_CACHED_CANDIDATE_DIFFS = 25;
 
 export interface CachedCandidateDiff {
+  sourceRoot: string;
   candidateId: string;
   baseBranch: string;
   files: FileChangeRecord[];
@@ -21,6 +27,7 @@ export interface CachedCandidateDiff {
 }
 
 export interface CachedFilePreview {
+  sourceRoot: string;
   preview: WorkbenchFilePreview;
   expiresAt: Temporal.Instant;
 }
@@ -28,6 +35,12 @@ export interface CachedFilePreview {
 export type CandidateDiffCacheMap = Map<string, CachedCandidateDiff>;
 export type FilePreviewCacheMap = Map<string, CachedFilePreview>;
 export type CandidateLoadingSet = Set<string>;
+
+const DEFAULT_MAIN_ROOT: SourceRoot = {
+  id: DEFAULT_SOURCE_ROOT_ID,
+  name: 'Main',
+  thinkStates: [],
+};
 
 function isBeforeExpiry(now: Temporal.Instant, expiresAt: Temporal.Instant): boolean {
   return Temporal.Instant.compare(now, expiresAt) < 0;
@@ -42,6 +55,21 @@ export class WorkbenchService {
   private maxCachedDiffs = MAX_CACHED_CANDIDATE_DIFFS;
   private inFlightDiffs = new Map<string, Promise<FileChangeRecord[]>>();
   private inFlightFiles = new Map<string, Promise<WorkbenchFilePreview>>();
+  private fetchRootsNonce = 0;
+
+  public roots = signal<SourceRoot[]>([DEFAULT_MAIN_ROOT]);
+  public activeSourceRoot = signal<string>(DEFAULT_SOURCE_ROOT_ID);
+
+  public activeRoot = computed<SourceRoot>(() => {
+    const activeId = normalizeSourceRootId(this.activeSourceRoot());
+    return (
+      this.roots().find((r) => normalizeSourceRootId(r.id) === activeId) ?? {
+        id: activeId,
+        name: activeId === DEFAULT_SOURCE_ROOT_ID ? 'Main' : activeId,
+        thinkStates: [],
+      }
+    );
+  });
 
   public activeBranch = signal<string>('main');
   public branches = signal<string[]>(['main']);
@@ -69,11 +97,38 @@ export class WorkbenchService {
 
   public isPreviewing = computed<boolean>(() => this.previewCandidateId() !== null);
 
+  private lastTrackedSpaceId: string | null = null;
+  private lastTrackedChatId: string | null = null;
+
   constructor() {
     effect(() => {
-      this.thinkspace.activeSpaceId();
-      this.thinkspace.activeChatId();
-      untracked(() => this.reset());
+      const spaceId = this.thinkspace.activeSpaceId();
+      const chatId = this.thinkspace.activeChatId();
+      const chatRoot = normalizeSourceRootId(
+        this.thinkspace.activeChatSourceRoot?.() ?? DEFAULT_SOURCE_ROOT_ID
+      );
+
+      untracked(() => {
+        const spaceChanged = spaceId !== this.lastTrackedSpaceId;
+        const chatChanged = chatId !== this.lastTrackedChatId;
+        this.lastTrackedSpaceId = spaceId;
+        this.lastTrackedChatId = chatId;
+
+        if (spaceChanged) {
+          this.roots.set([DEFAULT_MAIN_ROOT]);
+          this.activeSourceRoot.set(chatRoot);
+          this.reset();
+        } else if (chatChanged) {
+          this.activeSourceRoot.set(chatRoot);
+          this.reset();
+        } else if (
+          this.activeSourceRoot() !== chatRoot &&
+          !this.selectedFilePath() &&
+          this.entries().length === 0
+        ) {
+          this.activeSourceRoot.set(chatRoot);
+        }
+      });
     });
   }
 
@@ -87,6 +142,17 @@ export class WorkbenchService {
   }
 
   public reset(): void {
+    this.clearRootViewState();
+    this.inFlightDiffs.clear();
+    this.inFlightFiles.clear();
+    this.materializedDiffs.set(new Map());
+    this.materializedFiles.set(new Map());
+    this.loadingCandidateDiffs.set(new Set());
+  }
+
+  private clearRootViewState(): void {
+    this.activeBranch.set('main');
+    this.branches.set(['main']);
     this.baseRef.set('main');
     this.selectedRef.set('');
     this.selectedFileBaseRef.set(null);
@@ -97,11 +163,15 @@ export class WorkbenchService {
     this.fileContent.set('');
     this.filePreview.set(null);
     this.fileError.set(null);
-    this.inFlightDiffs.clear();
-    this.inFlightFiles.clear();
-    this.materializedDiffs.set(new Map());
-    this.materializedFiles.set(new Map());
-    this.loadingCandidateDiffs.set(new Set());
+  }
+
+  public setSourceRoot(rootId: string): void {
+    const nextRoot = normalizeSourceRootId(rootId);
+    if (this.activeSourceRoot() === nextRoot) {
+      return;
+    }
+    this.activeSourceRoot.set(nextRoot);
+    this.clearRootViewState();
   }
 
   public setBranch(branch: string): void {
@@ -130,34 +200,130 @@ export class WorkbenchService {
     this.entries.set(entries);
   }
 
+  private resolveTargetRoot(explicitRoot?: string): string {
+    return normalizeSourceRootId(explicitRoot ?? this.activeSourceRoot());
+  }
+
+  private apiRootArg(explicitRoot?: string): string | undefined {
+    const resolved = this.resolveTargetRoot(explicitRoot);
+    if (explicitRoot !== undefined) {
+      return resolved;
+    }
+    return resolved === DEFAULT_SOURCE_ROOT_ID ? undefined : resolved;
+  }
+
   private nextExpiry(fromInstant: Temporal.Instant = Temporal.Now.instant()): Temporal.Instant {
     return fromInstant.add({ milliseconds: this.diffTtlMs });
   }
 
-  private makeDiffCacheKey(candidateIdOrRef: string, baseBranch?: string): string {
+  private makeDiffCacheKey(
+    candidateIdOrRef: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): string {
+    const root = this.resolveTargetRoot(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const candId = normalizeCandidateId(candidateIdOrRef);
-    return `${branch}:${candId}`;
+    return `${root}:${branch}:${candId}`;
   }
 
-  private makeFileCacheKey(path: string, ref: string, baseBranch?: string): string {
+  private makeFileCacheKey(
+    path: string,
+    ref: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): string {
+    const root = this.resolveTargetRoot(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
     const normRef = normalizeCandidateId(ref) || ref.trim() || branch;
-    return `${branch}:${normRef}:${path}`;
+    return `${root}:${branch}:${normRef}:${path}`;
   }
 
-  public isCandidateDiffLoading(candidateIdOrRef: string, baseBranch?: string): boolean {
-    const key = this.makeDiffCacheKey(candidateIdOrRef, baseBranch);
+  public async fetchRoots(spaceId?: string): Promise<SourceRoot[]> {
+    const targetSpace = spaceId || this.thinkspace.activeSpaceId();
+    if (!targetSpace) {
+      return this.roots();
+    }
+    if (typeof this.api.getRoots !== 'function') {
+      return this.roots();
+    }
+
+    const reqNonce = ++this.fetchRootsNonce;
+    try {
+      const loaded = await this.api.getRoots(targetSpace);
+      const effective = loaded.length > 0 ? loaded : [DEFAULT_MAIN_ROOT];
+      if (reqNonce === this.fetchRootsNonce && this.thinkspace.activeSpaceId() === targetSpace) {
+        this.roots.set(effective);
+        const currentRoot = normalizeSourceRootId(this.activeSourceRoot());
+        if (!effective.some((r) => normalizeSourceRootId(r.id) === currentRoot)) {
+          this.activeSourceRoot.set(normalizeSourceRootId(effective[0].id));
+        }
+      }
+      return effective;
+    } catch (error) {
+      console.error(`[WorkbenchService] Failed loading roots for space ${targetSpace}`, error);
+      return this.roots();
+    }
+  }
+
+  public async createRoot(
+    input: CreateSourceRootInput,
+    spaceId?: string
+  ): Promise<SourceRoot> {
+    const targetSpace = spaceId || this.thinkspace.activeSpaceId();
+    if (!targetSpace) {
+      throw new Error('No active space selected.');
+    }
+    const created = await this.api.createRoot(targetSpace, input);
+    if (this.thinkspace.activeSpaceId() === targetSpace) {
+      this.roots.update((curr) => {
+        const exists = curr.some((r) => r.id === created.id);
+        return exists
+          ? curr.map((r) => (r.id === created.id ? created : r))
+          : [...curr, created];
+      });
+    }
+    return created;
+  }
+
+  public async updateRoot(
+    rootId: string,
+    input: UpdateSourceRootInput,
+    spaceId?: string
+  ): Promise<SourceRoot> {
+    const targetSpace = spaceId || this.thinkspace.activeSpaceId();
+    if (!targetSpace) {
+      throw new Error('No active space selected.');
+    }
+    const updated = await this.api.updateRoot(targetSpace, rootId, input);
+    if (this.thinkspace.activeSpaceId() === targetSpace) {
+      this.roots.update((curr) => {
+        const exists = curr.some((r) => r.id === updated.id);
+        return exists
+          ? curr.map((r) => (r.id === updated.id ? updated : r))
+          : [...curr, updated];
+      });
+    }
+    return updated;
+  }
+
+  public isCandidateDiffLoading(
+    candidateIdOrRef: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): boolean {
+    const key = this.makeDiffCacheKey(candidateIdOrRef, baseBranch, sourceRoot);
     return this.loadingCandidateDiffs().has(key);
   }
 
   public getCachedCandidateDiff(
     candidateIdOrRef: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): FileChangeRecord[] | null {
     const candId = normalizeCandidateId(candidateIdOrRef);
     if (!candId) return null;
-    const key = this.makeDiffCacheKey(candId, baseBranch);
+    const key = this.makeDiffCacheKey(candId, baseBranch, sourceRoot);
     const entry = this.materializedDiffs().get(key);
     if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
@@ -168,10 +334,11 @@ export class WorkbenchService {
   public getCachedFilePreview(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): WorkbenchFilePreview | null {
     if (!path || !ref) return null;
-    const key = this.makeFileCacheKey(path, ref, baseBranch);
+    const key = this.makeFileCacheKey(path, ref, baseBranch, sourceRoot);
     const entry = this.materializedFiles().get(key);
     if (!entry || !isBeforeExpiry(Temporal.Now.instant(), entry.expiresAt)) {
       return null;
@@ -211,7 +378,8 @@ export class WorkbenchService {
 
   public async materializeCandidateDiff(
     candidateIdOrRef: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<FileChangeRecord[]> {
     const spaceId = this.thinkspace.activeSpaceId();
     if (!spaceId) {
@@ -223,8 +391,10 @@ export class WorkbenchService {
       return [];
     }
 
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    const rootArg = this.apiRootArg(sourceRoot);
     const branch = (baseBranch || this.baseRef() || 'main').trim();
-    const cacheKey = this.makeDiffCacheKey(candId, branch);
+    const cacheKey = this.makeDiffCacheKey(candId, branch, targetRoot);
     const now = Temporal.Now.instant();
 
     this.evictExpiredDiffs(now);
@@ -256,13 +426,16 @@ export class WorkbenchService {
 
     const requestPromise = (async () => {
       try {
-        const diffResult = await this.api.getCandidateDiff(spaceId, candId, branch);
+        const diffResult = rootArg
+          ? await this.api.getCandidateDiff(spaceId, candId, branch, rootArg)
+          : await this.api.getCandidateDiff(spaceId, candId, branch);
         const parsedFiles = hydrateCandidateDiffRecords(diffResult);
 
         this.materializedDiffs.update((map) => {
           const next: CandidateDiffCacheMap = new Map(map);
           next.delete(cacheKey);
           next.set(cacheKey, {
+            sourceRoot: targetRoot,
             candidateId: candId,
             baseBranch: branch,
             files: parsedFiles,
@@ -291,28 +464,39 @@ export class WorkbenchService {
     return requestPromise;
   }
 
-  public async fetchStatus(baseBranch?: string): Promise<WorkbenchStatus> {
+  public async fetchStatus(baseBranch?: string, sourceRoot?: string): Promise<WorkbenchStatus> {
     const spaceId = this.thinkspace.activeSpaceId();
     if (!spaceId) {
       throw new Error('No active space selected.');
     }
 
     const branch = baseBranch ?? this.baseRef();
-    const status = await this.api.getStatus(spaceId, branch);
-    if (status.baseBranch) {
-      this.activeBranch.set(status.baseBranch);
-      this.baseRef.set(status.baseBranch);
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    const rootArg = this.apiRootArg(sourceRoot);
+    const status = rootArg
+      ? await this.api.getStatus(spaceId, branch, rootArg)
+      : await this.api.getStatus(spaceId, branch);
+
+    if (this.resolveTargetRoot() === targetRoot) {
+      if (status.baseBranch) {
+        this.activeBranch.set(status.baseBranch);
+        this.baseRef.set(status.baseBranch);
+      }
+      if (Array.isArray(status.branches) && status.branches.length > 0) {
+        this.branches.set(status.branches);
+      }
+      this.previewCandidateId.set(
+        status.isPreview && status.previewCandidateId ? status.previewCandidateId : null
+      );
     }
-    if (Array.isArray(status.branches) && status.branches.length > 0) {
-      this.branches.set(status.branches);
-    }
-    this.previewCandidateId.set(
-      status.isPreview && status.previewCandidateId ? status.previewCandidateId : null
-    );
     return status;
   }
 
-  public async fetchTree(ref?: string, baseBranch?: string): Promise<WorkbenchEntry[]> {
+  public async fetchTree(
+    ref?: string,
+    baseBranch?: string,
+    sourceRoot?: string
+  ): Promise<WorkbenchEntry[]> {
     const spaceId = this.thinkspace.activeSpaceId();
     if (!spaceId) {
       throw new Error('No active space selected.');
@@ -320,16 +504,28 @@ export class WorkbenchService {
 
     const targetRef = ref ?? this.effectiveRef();
     const branch = baseBranch ?? this.baseRef();
-    const entries = await this.api.getTree(spaceId, targetRef, branch);
-    this.entries.set(entries);
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    const rootArg = this.apiRootArg(sourceRoot);
+    const entries = rootArg
+      ? await this.api.getTree(spaceId, targetRef, branch, rootArg)
+      : await this.api.getTree(spaceId, targetRef, branch);
+
+    if (this.resolveTargetRoot() === targetRoot) {
+      this.entries.set(entries);
+    }
     return entries;
   }
 
   public async selectFile(
     path: string,
     ref?: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
+    if (sourceRoot !== undefined) {
+      this.setSourceRoot(sourceRoot);
+    }
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
     const targetRef = ref ?? this.effectiveRef();
     const normalizedBase = baseBranch?.trim() || null;
     this.selectedRef.set(targetRef);
@@ -339,19 +535,24 @@ export class WorkbenchService {
     this.isLoadingFile.set(true);
 
     try {
-      const preview = await this.inspectFile(path, targetRef, normalizedBase ?? undefined);
-      if (this.selectedFilePath() === path) {
+      const preview = await this.inspectFile(
+        path,
+        targetRef,
+        normalizedBase ?? undefined,
+        sourceRoot
+      );
+      if (this.selectedFilePath() === path && this.resolveTargetRoot() === targetRoot) {
         this.filePreview.set(preview);
         this.fileContent.set(preview.content);
       }
       return preview.content;
     } catch (error) {
-      if (this.selectedFilePath() === path) {
+      if (this.selectedFilePath() === path && this.resolveTargetRoot() === targetRoot) {
         this.fileError.set(`Failed to load ${path}`);
       }
       throw error;
     } finally {
-      if (this.selectedFilePath() === path) {
+      if (this.selectedFilePath() === path && this.resolveTargetRoot() === targetRoot) {
         this.isLoadingFile.set(false);
       }
     }
@@ -360,24 +561,31 @@ export class WorkbenchService {
   public async inspectCandidateFile(
     candidateId: string,
     path: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
+    if (sourceRoot !== undefined) {
+      this.setSourceRoot(sourceRoot);
+    }
     this.selectedRef.set(candidateId);
-    return this.selectFile(path, candidateId, baseBranch);
+    return this.selectFile(path, candidateId, baseBranch, sourceRoot);
   }
 
   public async inspectFile(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<WorkbenchFilePreview> {
     const spaceId = this.thinkspace.activeSpaceId();
     if (!spaceId) {
       throw new Error('No active space selected.');
     }
 
+    const targetRoot = this.resolveTargetRoot(sourceRoot);
+    const rootArg = this.apiRootArg(sourceRoot);
     const branch = (baseBranch ?? this.baseRef() ?? 'main').trim();
-    const cacheKey = this.makeFileCacheKey(path, ref, branch);
+    const cacheKey = this.makeFileCacheKey(path, ref, branch, targetRoot);
     const now = Temporal.Now.instant();
     this.evictExpiredDiffs(now);
 
@@ -399,12 +607,15 @@ export class WorkbenchService {
 
     const requestPromise = (async () => {
       try {
-        const preview = await this.api.getFilePreview(spaceId, path, ref, branch);
+        const preview = rootArg
+          ? await this.api.getFilePreview(spaceId, path, ref, branch, rootArg)
+          : await this.api.getFilePreview(spaceId, path, ref, branch);
         const maxFiles = this.maxCachedDiffs * 4;
         this.materializedFiles.update((map) => {
           const next: FilePreviewCacheMap = new Map(map);
           next.delete(cacheKey);
           next.set(cacheKey, {
+            sourceRoot: targetRoot,
             preview,
             expiresAt: this.nextExpiry(),
           });
@@ -418,7 +629,7 @@ export class WorkbenchService {
         return preview;
       } catch (error) {
         console.error(
-          `[WorkbenchService] Failed to load file preview for ${path} at ref ${ref}`,
+          `[WorkbenchService] Failed to load file preview for ${path} at ref ${ref} (root=${targetRoot})`,
           error
         );
         throw error;
@@ -434,9 +645,10 @@ export class WorkbenchService {
   public async getFileContent(
     path: string,
     ref: string,
-    baseBranch?: string
+    baseBranch?: string,
+    sourceRoot?: string
   ): Promise<string> {
-    const preview = await this.inspectFile(path, ref, baseBranch);
+    const preview = await this.inspectFile(path, ref, baseBranch, sourceRoot);
     return preview.content;
   }
 }

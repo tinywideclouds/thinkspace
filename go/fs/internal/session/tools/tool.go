@@ -43,6 +43,7 @@ func telemetryChannelForAddress(address *thinkgraph.ChatAddress) string {
 // ThinkStateProvisionSpec summarizes the infrastructure footprint of a ThinkState
 // so approval gates can warn users before scaffolding directories or starting containers.
 type ThinkStateProvisionSpec struct {
+	SourceRoot             string
 	Runtime                string
 	Image                  string
 	ScaffoldDirectories    []string
@@ -58,6 +59,7 @@ type ThinkStateProvisionSpec struct {
 // ScaffoldApprovalRequest carries the target ThinkState, rationale, and concrete side effects
 // for human-in-the-loop provisioning confirmation.
 type ScaffoldApprovalRequest struct {
+	SourceRoot             string
 	TargetThinkState       string
 	Reasoning              string
 	Runtime                string

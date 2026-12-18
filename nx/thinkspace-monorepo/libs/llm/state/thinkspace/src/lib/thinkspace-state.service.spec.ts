@@ -9,7 +9,9 @@ const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(reso
 describe('ThinkspaceStateService', () => {
   let service: ThinkspaceStateService;
   let apiMock: {
+    getAppConfig: ReturnType<typeof vi.fn>;
     getSpaces: ReturnType<typeof vi.fn>;
+    createSpace: ReturnType<typeof vi.fn>;
     getChats: ReturnType<typeof vi.fn>;
     createChat: ReturnType<typeof vi.fn>;
     getSpaceSettings: ReturnType<typeof vi.fn>;
@@ -22,18 +24,33 @@ describe('ThinkspaceStateService', () => {
 
   beforeEach(() => {
     apiMock = {
+      getAppConfig: vi.fn().mockResolvedValue({
+        supportedThinkStates: ['concept', 'golang', 'typescript'],
+      }),
       getSpaces: vi.fn().mockResolvedValue([
         { id: 'golang', name: 'Go Developer', isConfigured: true },
         { id: 'python', name: 'Python Developer', isConfigured: false },
       ]),
+      createSpace: vi.fn().mockImplementation(async (input) => ({
+        id: 'early-med',
+        name: input.name,
+        isConfigured: Boolean(input.thinkState),
+      })),
       getChats: vi.fn().mockResolvedValue([
-        { id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z' },
-        { id: 'chat-2', name: 'Second Chat', createdAt: '2026-09-08T00:00:00Z' },
+        { id: 'chat-1', name: 'Test Chat', createdAt: '2026-09-07T00:00:00Z', sourceRoot: 'main' },
+        { id: 'chat-2', name: 'Second Chat', createdAt: '2026-09-08T00:00:00Z', sourceRoot: 'ng-ui' },
       ]),
-      createChat: vi.fn(),
+      createChat: vi.fn().mockImplementation(async (_spaceId, input) => ({
+        id: 'new-chat-1',
+        name: typeof input === 'string' ? input || 'New Conversation' : input.name || 'New Conversation',
+        createdAt: '2026-12-18T10:00:00Z',
+        sourceRoot: typeof input === 'string' ? 'main' : input.sourceRoot || 'main',
+        activeThinkState: typeof input === 'string' ? undefined : input.activeThinkState,
+      })),
       getSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
       updateSpaceSettings: vi.fn().mockImplementation(async (_spaceId, settings) => settings),
       getShortcuts: vi.fn().mockResolvedValue({
+        sourceRoot: 'main',
         thinkState: 'golang',
         hasChatRole: true,
         supportsChallenge: true,
@@ -49,6 +66,7 @@ describe('ThinkspaceStateService', () => {
       }),
       getScaffoldPreview: vi.fn().mockResolvedValue({
         spaceId: 'golang',
+        sourceRoot: 'main',
         thinkState: 'typescript',
         defaultRuntime: 'container',
         localSafeMode: true,
@@ -64,6 +82,7 @@ describe('ThinkspaceStateService', () => {
       }),
       saveScaffoldConfig: vi.fn().mockImplementation(async (spaceId, thinkState, req) => ({
         spaceId,
+        sourceRoot: req.sourceRoot ?? 'main',
         thinkState,
         defaultRuntime: 'container',
         spaceRuntime: req.selectedRuntime ?? 'container',
@@ -80,6 +99,7 @@ describe('ThinkspaceStateService', () => {
       })),
       checkContainerReadiness: vi.fn().mockResolvedValue({
         spaceId: 'golang',
+        sourceRoot: 'ng-ui',
         thinkState: 'typescript',
         ready: true,
         endpoint: '127.0.0.1:50051',
@@ -97,15 +117,27 @@ describe('ThinkspaceStateService', () => {
     service = TestBed.inject(ThinkspaceStateService);
   });
 
-  it('loads spaces and automatically selects the first one on instantiation, while honoring explicit loadChats(spaceId, preferredChatId)', async () => {
+  it('loads appConfig + spaces on instantiation, computes activeChatSourceRoot, and supports createSpace + configured createChat', async () => {
     await flushAsync();
+    expect(service.supportedThinkStates()).toEqual(['concept', 'golang', 'typescript']);
     expect(service.spaces().length).toBe(2);
     expect(service.activeSpaceId()).toBe('golang');
     expect(service.activeChatId()).toBe('chat-1');
+    expect(service.activeChatSourceRoot()).toBe('main');
 
     await service.loadChats('python', 'chat-2');
     expect(service.activeSpaceId()).toBe('python');
     expect(service.activeChatId()).toBe('chat-2');
+    expect(service.activeChatSourceRoot()).toBe('ng-ui');
+
+    const created = await service.createSpace(
+      { name: 'Early Mediterranean', thinkState: 'concept' },
+      { createInitialChat: true }
+    );
+    expect(created?.space.id).toBe('early-med');
+    expect(created?.initialChat?.id).toBe('new-chat-1');
+    expect(service.activeSpaceId()).toBe('early-med');
+    expect(service.activeChatId()).toBe('new-chat-1');
   });
 
   it('ignores stale out-of-order loadChats responses when switching spaces rapidly', async () => {
@@ -135,7 +167,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.chats().map((c) => c.id)).toEqual(['fast-chat']);
   });
 
-  it('updates SpaceSettings, builds fallback slash commands, and prepares + activates a background container', async () => {
+  it('updates SpaceSettings, builds fallback slash commands, and prepares + activates a root-scoped background container', async () => {
     await flushAsync();
 
     await service.updateSpaceSettings({
@@ -154,13 +186,14 @@ describe('ThinkspaceStateService', () => {
       '/review-tests',
     ]);
 
-    const readiness = await service.prepareContainerInBackground('typescript');
+    const readiness = await service.prepareContainerInBackground('typescript', undefined, 'ng-ui');
     expect(readiness?.ready).toBe(true);
     expect(service.containerReadiness()?.endpoint).toBe('127.0.0.1:50051');
     expect(service.isPreparingContainer()).toBe(false);
 
     const switched = await service.activatePreparedContainer();
     expect(apiMock.saveScaffoldConfig).toHaveBeenCalledWith('golang', 'typescript', {
+      sourceRoot: 'ng-ui',
       selectedRuntime: 'container',
       localSafeMode: false,
     });

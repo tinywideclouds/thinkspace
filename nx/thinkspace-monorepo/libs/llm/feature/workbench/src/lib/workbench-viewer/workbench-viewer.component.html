@@ -3,6 +3,15 @@
     aria-label="Workbench Explorer"
     class="w-72 sm:w-80 h-full shrink-0 bg-white border-r border-gray-200 flex flex-col overflow-hidden">
 
+    <!-- Multi-Root Source Switcher & Organize Trigger -->
+    <llm-workbench-root-bar
+      [roots]="roots()"
+      [activeRootId]="activeSourceRoot()"
+      [isOrganizing]="activeTab() === 'organize'"
+      (rootSelected)="onSourceRootSelected($event)"
+      (organizeToggled)="toggleOrganizeTab()">
+    </llm-workbench-root-bar>
+
     <!-- 3-Tab Segmented Sidebar Selector: Files | History | Open [N] -->
     <div class="px-2.5 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-1.5 shrink-0">
       <div class="flex-1 flex items-center bg-gray-200/80 p-0.5 rounded-lg text-[11px]" role="tablist">
@@ -63,7 +72,7 @@
       </div>
     }
 
-    @if (activeTab() === 'files') {
+    @if (activeTab() === 'files' || activeTab() === 'organize') {
       <div class="flex-1 overflow-hidden">
         <llm-workbench-tree
           [entries]="workbench.entries()"
@@ -71,7 +80,7 @@
           [pinnedPaths]="pinnedPathsForActiveRef()"
           [changesByPath]="candidateChangesByPath()"
           [isLoading]="isLoadingTree()"
-          (fileSelected)="openFile($event)"
+          (fileSelected)="onSidebarTreeFileSelected($event)"
           (filePinToggled)="onTreeFilePinToggled($event)">
         </llm-workbench-tree>
       </div>
@@ -106,107 +115,126 @@
   </aside>
 
   <main class="flex-1 h-full min-w-0 p-3 flex flex-col overflow-hidden">
-    @let tabs = openTabs();
-    @let hasTabStrip = tabs.length > 0;
+    @if (activeTab() === 'organize') {
+      <llm-workbench-organizer
+        [spaceName]="workspace.activeSpaceId() || ''"
+        [roots]="roots()"
+        [activeRootId]="activeSourceRoot()"
+        [availableThinkStates]="availableThinkStates()"
+        [scaffoldPreview]="activeScaffoldPreview()"
+        [isBusy]="isOrganizerBusy()"
+        [errorMessage]="organizerError()"
+        (createRootRequested)="onCreateRootRequested($event)"
+        (updateRootRequested)="onUpdateRootRequested($event)"
+        (inspectThinkStateRequested)="onInspectThinkStateRequested($event)"
+        (saveThinkStateRequested)="onSaveThinkStateRequested($event)"
+        (browseRootFiles)="onBrowseRootFromOrganizer($event)"
+        (startChatOnRootRequested)="onStartChatOnRootRequested($event)"
+        (closed)="selectTab('files')">
+      </llm-workbench-organizer>
+    } @else {
+      @let tabs = openTabs();
+      @let hasTabStrip = tabs.length > 0;
 
-    <!-- Attached Workbench Tab Strip (Pinned Tabs + Active Unpinned Preview Tab) -->
-    @if (hasTabStrip) {
-      <div
-        role="tablist"
-        aria-label="Open workbench files"
-        class="flex items-end gap-1 overflow-x-auto shrink-0 relative z-10 -mb-px pr-2">
-        @for (tab of tabs; track tab.key) {
-          <div
-            [class]="(tab.isActive
-              ? 'bg-gray-900 text-white border-gray-800 border-b-gray-900'
-              : 'bg-gray-200/85 hover:bg-white text-gray-700 border-gray-300 border-b-gray-800')
-              + ' inline-flex items-center rounded-t-lg border text-xs transition-colors shrink-0 max-w-[260px]'">
+      <!-- Attached Workbench Tab Strip (Pinned Tabs + Active Unpinned Preview Tab) -->
+      @if (hasTabStrip) {
+        <div
+          role="tablist"
+          aria-label="Open workbench files"
+          class="flex items-end gap-1 overflow-x-auto shrink-0 relative z-10 -mb-px pr-2">
+          @for (tab of tabs; track tab.key) {
+            <div
+              [class]="(tab.isActive
+                ? 'bg-gray-900 text-white border-gray-800 border-b-gray-900'
+                : 'bg-gray-200/85 hover:bg-white text-gray-700 border-gray-300 border-b-gray-800')
+                + ' inline-flex items-center rounded-t-lg border text-xs transition-colors shrink-0 max-w-[260px]'">
 
-            @if (!tab.isPinned) {
+              @if (!tab.isPinned) {
+                <button
+                  type="button"
+                  [attr.aria-label]="'Pin ' + tab.path"
+                  title="Pin file to keep open"
+                  (click)="pinTab($event, tab)"
+                  class="w-5 h-5 ml-1.5 rounded flex items-center justify-center text-[11px] leading-none bg-gray-800/80 hover:bg-amber-500/25 border border-gray-700 hover:border-amber-400/60 text-amber-300 cursor-pointer transition-colors shrink-0">
+                  📌
+                </button>
+              }
+
               <button
                 type="button"
-                [attr.aria-label]="'Pin ' + tab.path"
-                title="Pin file to keep open"
-                (click)="pinTab($event, tab)"
-                class="w-5 h-5 ml-1.5 rounded flex items-center justify-center text-[11px] leading-none bg-gray-800/80 hover:bg-amber-500/25 border border-gray-700 hover:border-amber-400/60 text-amber-300 cursor-pointer transition-colors shrink-0">
-                📌
-              </button>
-            }
-
-            <button
-              type="button"
-              role="tab"
-              [attr.aria-selected]="tab.isActive"
-              [title]="tab.path + (tab.refBadge ? ' @ ' + tab.ref : '')"
-              (click)="activateTab(tab)"
-              [class]="(!tab.isPinned ? 'pl-1.5 ' : 'pl-2.5 ')
-                + 'pr-1.5 py-1.5 bg-transparent border-0 flex items-center gap-1.5 min-w-0 cursor-pointer text-inherit'">
-              <span
-                [class]="(!tab.isPinned ? 'italic text-gray-200 ' : '')
-                  + 'font-mono text-[11.5px] font-semibold truncate'">
-                {{ tab.fileName }}
-              </span>
-              @if (tab.refBadge) {
+                role="tab"
+                [attr.aria-selected]="tab.isActive"
+                [title]="tab.path + (tab.refBadge ? ' @ ' + tab.ref : '')"
+                (click)="activateTab(tab)"
+                [class]="(!tab.isPinned ? 'pl-1.5 ' : 'pl-2.5 ')
+                  + 'pr-1.5 py-1.5 bg-transparent border-0 flex items-center gap-1.5 min-w-0 cursor-pointer text-inherit'">
                 <span
-                  [class]="(tab.isActive
-                    ? 'bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
-                    : 'bg-indigo-50 text-indigo-700 border-indigo-200')
-                    + ' px-1.5 py-px rounded text-[9.5px] font-mono border shrink-0 max-w-[76px] truncate'">
-                  {{ tab.refBadge }}
+                  [class]="(!tab.isPinned ? 'italic text-gray-200 ' : '')
+                    + 'font-mono text-[11.5px] font-semibold truncate'">
+                  {{ tab.fileName }}
                 </span>
-              }
-            </button>
+                @if (tab.refBadge) {
+                  <span
+                    [class]="(tab.isActive
+                      ? 'bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
+                      : 'bg-indigo-50 text-indigo-700 border-indigo-200')
+                      + ' px-1.5 py-px rounded text-[9.5px] font-mono border shrink-0 max-w-[76px] truncate'">
+                    {{ tab.refBadge }}
+                  </span>
+                }
+              </button>
 
-            <button
-              type="button"
-              [attr.aria-label]="(tab.isPinned ? 'Unpin ' : 'Close ') + tab.path"
-              [title]="tab.isPinned ? 'Unpin and close tab' : 'Close file'"
-              (click)="closeTab($event, tab)"
-              [class]="(tab.isActive
-                ? 'text-gray-400 hover:text-white hover:bg-gray-800'
-                : 'text-gray-500 hover:text-gray-900 hover:bg-gray-300/70')
-                + ' w-5 h-5 mr-1 rounded flex items-center justify-center text-sm leading-none bg-transparent border-0 cursor-pointer transition-colors shrink-0'">
-              ×
-            </button>
-          </div>
-        }
-      </div>
-    }
+              <button
+                type="button"
+                [attr.aria-label]="(tab.isPinned ? 'Unpin ' : 'Close ') + tab.path"
+                [title]="tab.isPinned ? 'Unpin and close tab' : 'Close file'"
+                (click)="closeTab($event, tab)"
+                [class]="(tab.isActive
+                  ? 'text-gray-400 hover:text-white hover:bg-gray-800'
+                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-300/70')
+                  + ' w-5 h-5 mr-1 rounded flex items-center justify-center text-sm leading-none bg-transparent border-0 cursor-pointer transition-colors shrink-0'">
+                ×
+              </button>
+            </div>
+          }
+        </div>
+      }
 
-    @if (workbench.selectedFilePath(); as selectedPath) {
-      @let chg = selectedChangeRecord();
-      <ui-file-viewer
-        [class]="hasTabStrip
-          ? 'flex-1 min-h-0 [&_.file-viewer-dialog]:rounded-tl-none'
-          : 'flex-1 min-h-0'"
-        [path]="selectedPath"
-        [oldPath]="chg?.oldPath"
-        [status]="chg?.status || 'clean'"
-        [content]="workbench.fileContent()"
-        [baselineContent]="baselineContent()"
-        [refLabel]="activeRef()"
-        [language]="workbench.filePreview()?.language || ''"
-        [additions]="chg?.additions ?? 0"
-        [deletions]="chg?.deletions ?? 0"
-        [blocks]="selectedBlocks()"
-        [isLoading]="workbench.isLoadingFile()"
-        [error]="workbench.fileError()"
-        [fullScreen]="isFullScreen()"
-        [preferredMode]="viewerMode()"
-        [closable]="false"
-        (fullScreenChange)="onFullScreenChange($event)"
-        (viewModeChange)="onViewerModeChange($event)">
-      </ui-file-viewer>
-    } @else {
-      <div
-        [class]="(hasTabStrip ? 'rounded-tl-none ' : '')
-          + 'flex-1 rounded-xl border border-dashed border-gray-300 bg-white/70 flex flex-col items-center justify-center p-8 text-center gap-2'">
-        <span class="text-2xl">🗂️</span>
-        <strong class="text-sm font-bold text-gray-800">Workbench Reader</strong>
-        <p class="m-0 text-xs text-gray-500 max-w-md leading-relaxed">
-          Select any file from the tree on the left, click a file icon to pin it open, or browse Update History to inspect logical batches of changes.
-        </p>
-      </div>
+      @if (workbench.selectedFilePath(); as selectedPath) {
+        @let chg = selectedChangeRecord();
+        <ui-file-viewer
+          [class]="hasTabStrip
+            ? 'flex-1 min-h-0 [&_.file-viewer-dialog]:rounded-tl-none'
+            : 'flex-1 min-h-0'"
+          [path]="selectedPath"
+          [oldPath]="chg?.oldPath"
+          [status]="chg?.status || 'clean'"
+          [content]="workbench.fileContent()"
+          [baselineContent]="baselineContent()"
+          [refLabel]="activeRef()"
+          [language]="workbench.filePreview()?.language || ''"
+          [additions]="chg?.additions ?? 0"
+          [deletions]="chg?.deletions ?? 0"
+          [blocks]="selectedBlocks()"
+          [isLoading]="workbench.isLoadingFile()"
+          [error]="workbench.fileError()"
+          [fullScreen]="isFullScreen()"
+          [preferredMode]="viewerMode()"
+          [closable]="false"
+          (fullScreenChange)="onFullScreenChange($event)"
+          (viewModeChange)="onViewerModeChange($event)">
+        </ui-file-viewer>
+      } @else {
+        <div
+          [class]="(hasTabStrip ? 'rounded-tl-none ' : '')
+            + 'flex-1 rounded-xl border border-dashed border-gray-300 bg-white/70 flex flex-col items-center justify-center p-8 text-center gap-2'">
+          <span class="text-2xl">🗂️</span>
+          <strong class="text-sm font-bold text-gray-800">Workbench Reader</strong>
+          <p class="m-0 text-xs text-gray-500 max-w-md leading-relaxed">
+            Select any file from the tree on the left, click a file icon to pin it open, browse Update History, or click <strong>⚙️ Organize</strong> to manage Source Roots and ThinkStates.
+          </p>
+        </div>
+      }
     }
   </main>
 </div>

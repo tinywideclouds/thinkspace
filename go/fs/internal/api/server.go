@@ -365,16 +365,16 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 
 		isConfigured := false
+		displayName := id
 		state, stateErr := server.manager.GetSpaceState(id)
-		if stateErr == nil && state.ThinkState != "" {
-			if _, ok := server.registry.GetThinkState(state.ThinkState); ok {
-				isConfigured = true
-			}
+		if stateErr == nil {
+			displayName = state.DisplayName(id)
+			isConfigured = isSpaceConfiguredInRegistry(state, server.registry)
 		}
 
 		availableSpaces = append(availableSpaces, facade.SpaceState{
 			ID:           id,
-			Name:         id,
+			Name:         displayName,
 			IsConfigured: isConfigured,
 		})
 	}

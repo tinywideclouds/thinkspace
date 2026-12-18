@@ -185,6 +185,7 @@ typescript:
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
+  safe_local: true
   name: "typescript"
   system_prompt: "TypeScript rules."
   challenge:
@@ -229,22 +230,29 @@ typescript:
 	}
 
 	st, err := svcMgr.GetSpaceState(spaceID)
-	if err != nil || st.Runtime != thinkstate.RuntimeLocal || !st.SafeLocal {
-		t.Fatalf("expected SpaceState{Runtime: local, SafeLocal: true}, got %+v (err=%v)", st, err)
+	if err != nil {
+		t.Fatalf("GetSpaceState failed: %v", err)
+	}
+	mainRoot, ok := st.Root("main")
+	if !ok || mainRoot.Runtime != thinkstate.RuntimeLocal {
+		t.Fatalf("expected main root Runtime=local, got %+v (ok=%v)", mainRoot, ok)
+	}
+	tsSafe, persisted := st.ThinkStateSafeLocal("typescript", false)
+	if !persisted || !tsSafe {
+		t.Fatalf("expected ThinkStates['typescript'].SafeLocal=true persisted in space.json, got safe=%v persisted=%v", tsSafe, persisted)
 	}
 
 	// Challenge Peek: SafeLocal=true with unsafe_local challenge runner must report CanChallenge=false!
 	if chatSession.CanChallenge(address) {
-		t.Errorf("expected ChatSession.CanChallenge to return false when space is in Safe Local mode and vitest is unsafe_local")
+		t.Errorf("expected ChatSession.CanChallenge to return false when typescript is in Safe Local mode and vitest is unsafe_local")
 	}
 
-	// Switching space to RuntimeContainer re-enables CanChallenge immediately!
-	_ = svcMgr.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) {
-		s.Runtime = thinkstate.RuntimeContainer
-		s.SafeLocal = false
+	// Switching 'main' SourceRoot to RuntimeContainer re-enables CanChallenge immediately!
+	_, _ = svcMgr.UpdateRoot(spaceID, "main", func(r *thinkspace.SourceRoot) {
+		r.Runtime = thinkstate.RuntimeContainer
 	})
 	if !chatSession.CanChallenge(address) {
-		t.Errorf("expected ChatSession.CanChallenge to return true when space switches to container runtime")
+		t.Errorf("expected ChatSession.CanChallenge to return true when 'main' root switches to container runtime")
 	}
 }
 

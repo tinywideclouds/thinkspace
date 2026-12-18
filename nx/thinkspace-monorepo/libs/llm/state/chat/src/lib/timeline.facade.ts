@@ -54,6 +54,7 @@ export type TimelineRecipeInspectionMode = 'compare' | 'sent';
 export interface WorkbenchOpenRequest {
   path: string;
   ref?: string;
+  sourceRoot?: string;
   nonce: number;
 }
 
@@ -210,12 +211,20 @@ export class TimelineFacade {
     this.setFocusMode(!this.isFocusMode());
   }
 
-  public requestOpenInWorkbench(path: string, ref?: string): void {
+  public requestOpenInWorkbench(
+    path: string,
+    ref?: string,
+    sourceRoot?: string
+  ): void {
     if (!path) return;
+    const effectiveRoot =
+      (sourceRoot || this.thinkspaceState.activeChatSourceRoot?.() || '').trim() ||
+      undefined;
     this.workbenchOpenNonce++;
     this.workbenchOpenRequest.set({
       path,
       ref,
+      ...(effectiveRoot ? { sourceRoot: effectiveRoot } : {}),
       nonce: this.workbenchOpenNonce,
     });
   }

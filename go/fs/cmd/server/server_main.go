@@ -19,6 +19,7 @@ import (
 	"github.com/joho/godotenv"
 	"google.golang.org/grpc"
 
+	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
@@ -227,11 +228,18 @@ func run(
 
 	baseRoot := filepath.Join(homeDirectory, "Documents", rootName)
 	dbPath := filepath.Join(baseRoot, ".graphdb")
+	fileIndexDBPath := filepath.Join(baseRoot, ".fileindex")
 
 	if cleanDB {
-		logger.Info("🧹 Clean flag active: wiping BadgerDB graph index directory", "path", dbPath)
+		logger.Info("🧹 Clean flag active: wiping BadgerDB graph and fileindex directories",
+			"graph_path", dbPath,
+			"fileindex_path", fileIndexDBPath,
+		)
 		if err := os.RemoveAll(dbPath); err != nil {
 			logger.Warn("Failed removing existing database directory", "error", err)
+		}
+		if err := os.RemoveAll(fileIndexDBPath); err != nil {
+			logger.Warn("Failed removing existing fileindex directory", "error", err)
 		}
 	}
 
@@ -363,8 +371,31 @@ func run(
 		logger.Info("📚 Registered virtual workbench provider", "scheme", wikiSvc.Scheme(), "cache_dir", wikiCacheDir)
 	}
 
+	fileIdx, fileIdxErr := fileindex.New(fileindex.Config{
+		DBDir: fileIndexDBPath,
+	})
+	if fileIdxErr != nil {
+		logger.Warn("Failed initializing workbench fileindex; !f autocomplete will be unavailable", "error", fileIdxErr)
+	} else {
+		defer func() {
+			if closeErr := fileIdx.Close(); closeErr != nil {
+				logger.Warn("Failed closing workbench fileindex", "error", closeErr)
+			}
+		}()
+		serviceManager.SetIndexRootObserver(fileIdx)
+	}
+
 	if useSkeleton {
 		cmdconfig.ApplyDevSkeleton(logger, serviceManager)
+	}
+
+	if fileIdx != nil {
+		if spaces, listErr := serviceManager.ListSpaces(ctx); listErr == nil {
+			for _, sp := range spaces {
+				serviceManager.NotifyWorkbenchCreated(sp)
+			}
+			logger.Info("🗂️  Initialized workbench fileindex", "spaces", len(spaces), "db_dir", fileIndexDBPath)
+		}
 	}
 
 	var fanOutCfg flows.FanOutConfig
@@ -397,6 +428,10 @@ func run(
 
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
 	workbenchAPI.RegisterHandlers(mux)
+
+	if fileIdx != nil {
+		mux.Handle("/api/fileindex/", http.StripPrefix("/api/fileindex", fileIdx.Handler()))
+	}
 
 	recipeAPI := api.NewRecipeAPI(logger, registry, serviceManager)
 	recipeAPI.RegisterHandlers(mux)

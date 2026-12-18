@@ -9,7 +9,11 @@ import {
   UI_PREFERENCES_STORAGE_KEY,
   loadUiPreferences,
 } from '@org/core-ui';
-import { WorkbenchEntry, WorkbenchFilePreview } from '@org/llm-domain-workbench';
+import {
+  SourceRoot,
+  WorkbenchEntry,
+  WorkbenchFilePreview,
+} from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
@@ -31,6 +35,10 @@ describe('WorkbenchViewerComponent', () => {
     { path: 'src/server.go', name: 'server.go', isDir: false },
   ];
 
+  const rootsSig = signal<SourceRoot[]>([
+    { id: 'main', name: 'Main', runtime: 'local', thinkStates: ['golang'] },
+  ]);
+  const activeSourceRootSig = signal<string>('main');
   const entriesSig = signal<WorkbenchEntry[]>([]);
   const selectedPathSig = signal<string | null>(null);
   const fileContentSig = signal<string>('');
@@ -38,6 +46,8 @@ describe('WorkbenchViewerComponent', () => {
   const effectiveRefSig = signal<string>('main');
 
   const mockWorkbench = {
+    roots: rootsSig,
+    activeSourceRoot: activeSourceRootSig,
     activeBranch: signal('main'),
     branches: signal(['main']),
     baseRef: signal('main'),
@@ -49,6 +59,22 @@ describe('WorkbenchViewerComponent', () => {
     isLoadingFile: signal(false),
     fileError: signal<string | null>(null),
     materializedDiffs: signal(new Map()),
+    fetchRoots: vi.fn().mockImplementation(async () => rootsSig()),
+    createRoot: vi.fn().mockImplementation(async (input) => {
+      const created: SourceRoot = {
+        id: input.id,
+        name: input.name || input.id,
+        runtime: input.runtime || 'local',
+        thinkStates: input.thinkStates || [],
+      };
+      rootsSig.update((curr) => [...curr, created]);
+      return created;
+    }),
+    updateRoot: vi.fn(),
+    setSourceRoot: vi.fn((rootId: string) => {
+      activeSourceRootSig.set(rootId);
+      selectedPathSig.set(null);
+    }),
     setRef: vi.fn((ref: string) => effectiveRefSig.set(ref)),
     isCandidateDiffLoading: vi.fn(() => false),
     getCachedCandidateDiff: vi.fn(() => null),
@@ -85,6 +111,10 @@ describe('WorkbenchViewerComponent', () => {
 
   beforeEach(async () => {
     globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
+    rootsSig.set([
+      { id: 'main', name: 'Main', runtime: 'local', thinkStates: ['golang'] },
+    ]);
+    activeSourceRootSig.set('main');
     entriesSig.set([]);
     selectedPathSig.set(null);
     fileContentSig.set('');
@@ -101,6 +131,10 @@ describe('WorkbenchViewerComponent', () => {
           useValue: {
             activeSpaceId: signal('epic-nodes'),
             activeChatId: signal('chat-1'),
+            supportedThinkStates: signal(['concept', 'golang', 'typescript']),
+            activeScaffoldPreview: signal(null),
+            loadScaffoldPreview: vi.fn(),
+            saveScaffoldConfig: vi.fn(),
           },
         },
         { provide: WorkbenchService, useValue: mockWorkbench },
@@ -129,15 +163,15 @@ describe('WorkbenchViewerComponent', () => {
       host.querySelector('ui-file-viewer button[aria-label="Close file viewer"]')
     ).toBeNull();
 
-    // Unpinned active file occupies 1 transient tab with a [📌] button on its left
     expect(component.pinnedTabs()).toHaveLength(0);
     expect(component.openTabs()).toHaveLength(1);
     expect(component.openTabs()[0].isPinned).toBe(false);
     expect(
-      host.querySelector('[role="tablist"][aria-label="Open workbench files"] button[aria-label="Pin docs/hurrian-hymn-6.md"]')
+      host.querySelector(
+        '[role="tablist"][aria-label="Open workbench files"] button[aria-label="Pin docs/hurrian-hymn-6.md"]'
+      )
     ).toBeTruthy();
 
-    // Browsing another unpinned file replaces the single transient tab rather than accumulating tabs
     await component.openFile('src/server.go');
     fixture.detectChanges();
     expect(component.openTabs()).toHaveLength(1);
@@ -145,11 +179,39 @@ describe('WorkbenchViewerComponent', () => {
     expect(component.openTabs()[0].isPinned).toBe(false);
   });
 
+  it('toggles the Workbench Organizer canvas via the root bar Organize button and creates a new SourceRoot', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+    const orgBtn = host.querySelector(
+      'button[aria-label="Organize workbench roots and ThinkStates"]'
+    ) as HTMLButtonElement;
+    expect(orgBtn).toBeTruthy();
+    orgBtn.click();
+    fixture.detectChanges();
+
+    expect(component.activeTab()).toBe('organize');
+    expect(host.querySelector('llm-workbench-organizer')).toBeTruthy();
+
+    await component.onCreateRootRequested({
+      id: 'ng-ui',
+      name: 'Angular UI',
+      runtime: 'container',
+      thinkStates: ['typescript'],
+    });
+    fixture.detectChanges();
+
+    expect(mockWorkbench.createRoot).toHaveBeenCalledWith({
+      id: 'ng-ui',
+      name: 'Angular UI',
+      runtime: 'container',
+      thinkStates: ['typescript'],
+    });
+    expect(activeSourceRootSig()).toBe('ng-ui');
+  });
+
   it('pins from the tab left Pin button (hiding Pin once pinned), pins from the tree icon, and unpins/closes via tab [×]', async () => {
     const host = fixture.nativeElement as HTMLElement;
     const tabStripSelector = '[role="tablist"][aria-label="Open workbench files"]';
 
-    // 1. Click left [📌] button on the unpinned tab -> becomes pinned and hides its Pin button
     const tabPinBtn = host.querySelector(
       `${tabStripSelector} button[aria-label="Pin docs/hurrian-hymn-6.md"]`
     ) as HTMLButtonElement;
@@ -164,14 +226,12 @@ describe('WorkbenchViewerComponent', () => {
       host.querySelector(`${tabStripSelector} button[aria-label="Pin docs/hurrian-hymn-6.md"]`)
     ).toBeNull();
 
-    // 2. Browsing an unpinned file appends a transient tab alongside the pinned tab
     await component.openFile('docs/enheduanna/goddess-of-fearsome-power.md');
     fixture.detectChanges();
     expect(component.openTabs()).toHaveLength(2);
     expect(component.openTabs()[0].isPinned).toBe(true);
     expect(component.openTabs()[1].isPinned).toBe(false);
 
-    // Closing the unpinned transient tab returns focus to the pinned tab
     const closeTransientBtn = host.querySelector(
       `${tabStripSelector} button[aria-label="Close docs/enheduanna/goddess-of-fearsome-power.md"]`
     ) as HTMLButtonElement;
@@ -181,7 +241,6 @@ describe('WorkbenchViewerComponent', () => {
     expect(component.openTabs()).toHaveLength(1);
     expect(selectedPathSig()).toBe('docs/hurrian-hymn-6.md');
 
-    // 3. Clicking doc icon on src/server.go in sidebar tree both pins AND selects src/server.go
     const treePinServerBtn = host.querySelector(
       'llm-workbench-tree button[aria-label="Pin src/server.go"]'
     ) as HTMLButtonElement;
@@ -196,7 +255,6 @@ describe('WorkbenchViewerComponent', () => {
       { path: 'src/server.go', ref: 'main' },
     ]);
 
-    // 4. Unpinning active pinned tab via [×] switches focus back to remaining pinned tab
     const unpinServerTabBtn = host.querySelector(
       `${tabStripSelector} button[aria-label="Unpin src/server.go"]`
     ) as HTMLButtonElement;
@@ -232,6 +290,8 @@ describe('WorkbenchViewerComponent', () => {
           useValue: {
             activeSpaceId: signal('epic-nodes'),
             activeChatId: signal('chat-1'),
+            supportedThinkStates: signal(['concept', 'golang', 'typescript']),
+            activeScaffoldPreview: signal(null),
           },
         },
         { provide: WorkbenchService, useValue: mockWorkbench },

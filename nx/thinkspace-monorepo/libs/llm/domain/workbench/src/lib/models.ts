@@ -5,6 +5,41 @@ import {
   parseUnifiedDiffFiles,
 } from '@org/core-file-utils';
 
+export const DEFAULT_SOURCE_ROOT_ID = 'main';
+
+export function normalizeSourceRootId(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  return trimmed || DEFAULT_SOURCE_ROOT_ID;
+}
+
+export type WorkbenchRuntimeKind = 'local' | 'container';
+
+export interface SourceRoot {
+  id: string;
+  name: string;
+  runtime?: WorkbenchRuntimeKind;
+  repoUrl?: string;
+  defaultBranch?: string;
+  thinkStates: string[];
+}
+
+export interface CreateSourceRootInput {
+  id: string;
+  name?: string;
+  runtime?: WorkbenchRuntimeKind;
+  repoUrl?: string;
+  defaultBranch?: string;
+  thinkStates?: string[];
+}
+
+export interface UpdateSourceRootInput {
+  name?: string;
+  runtime?: WorkbenchRuntimeKind;
+  defaultBranch?: string;
+  thinkStates?: string[];
+  replaceThinkStates?: boolean;
+}
+
 export type FileChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 
 export type WorkbenchProposalStatus =
@@ -27,6 +62,7 @@ export interface WorkbenchEntry {
   isDir: boolean;
   sizeBytes?: number;
   ref?: string;
+  sourceRoot?: string;
 }
 
 export interface WorkbenchProposal {
@@ -37,6 +73,7 @@ export interface WorkbenchProposal {
 }
 
 export interface WorkbenchStatus {
+  sourceRoot?: string;
   baseBranch: string;
   currentRef: string;
   isPreview: boolean;
@@ -48,6 +85,7 @@ export interface WorkbenchStatus {
 }
 
 export interface WorkbenchFilePreview {
+  sourceRoot?: string;
   path: string;
   ref: string;
   content: string;
@@ -58,6 +96,7 @@ export interface WorkbenchFilePreview {
 }
 
 export interface CandidateDiffResult {
+  sourceRoot?: string;
   candidateId: string;
   baseBranch: string;
   diff: string;

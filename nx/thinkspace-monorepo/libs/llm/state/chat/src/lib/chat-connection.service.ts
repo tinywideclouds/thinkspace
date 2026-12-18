@@ -634,6 +634,7 @@ export class ChatConnectionService {
     const normalized = normalizeScaffoldDecision(input);
     const pendingReq = this.cognitive.pendingScaffold();
     const targetThinkState = pendingReq?.targetThinkState || '';
+    const targetSourceRoot = pendingReq?.sourceRoot?.trim() || undefined;
 
     this.flow.resetTurn();
     this.cognitive.pendingScaffold.set(null);
@@ -670,7 +671,15 @@ export class ChatConnectionService {
         'INFO',
         `Preparing containerized ${targetThinkState} workbench in the background...`
       );
-      void this.workspace.prepareContainerInBackground(targetThinkState);
+      if (targetSourceRoot) {
+        void this.workspace.prepareContainerInBackground(
+          targetThinkState,
+          undefined,
+          targetSourceRoot
+        );
+      } else {
+        void this.workspace.prepareContainerInBackground(targetThinkState);
+      }
     }
   }
 

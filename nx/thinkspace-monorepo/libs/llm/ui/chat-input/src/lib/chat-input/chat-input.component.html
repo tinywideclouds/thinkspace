@@ -22,7 +22,7 @@
       </div>
     }
 
-    <!-- Bang (!) External Context Source Autocomplete Drawer -->
+    <!-- Bang (!) Context Source Autocomplete Drawer -->
     @if (isBangActive()) {
       <llm-bang-command-drawer
         [activeProvider]="activeBangProvider()"
@@ -86,7 +86,7 @@
       </div>
     }
 
-    <!-- Staged External Context Chips (!w Wikipedia / Web URLs) -->
+    <!-- Staged Context Chips (!f Workbench Files / !w Wikipedia / Web URLs) -->
     @if (stagedSources().length > 0) {
       <div class="mb-2 flex items-center gap-1.5 flex-wrap" aria-label="Attached context sources">
         @for (src of stagedSources(); track src.url) {
@@ -95,7 +95,7 @@
             style="font-size: calc(0.7rem * var(--llm-font-scale, 1))"
             class="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200 font-semibold shadow-2xs max-w-full">
             <span class="px-1 rounded bg-white border border-sky-200 font-serif text-[10px] font-bold text-sky-800 shrink-0">
-              {{ src.kind === 'wikipedia' ? 'W' : '🌐' }}
+              {{ src.kind === 'wikipedia' ? 'W' : src.kind === 'file' ? '📄' : '🌐' }}
             </span>
             <span class="truncate max-w-[26ch]">{{ src.title || src.url }}</span>
             <button

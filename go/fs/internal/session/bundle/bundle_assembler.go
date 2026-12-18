@@ -27,7 +27,19 @@ const maxFallbackRecentDigests = 3
 
 type WorkspaceFSResolver func(projectID string) workbench.WorkspaceFS
 type RepoMountsResolver func(projectID string) []workbench.RepoMount
+type RootThinkStatesResolver func(projectID string) []string
 type HeadSHAResolver func(ctx context.Context, projectID string) string
+
+// ContextSourceResolver unpacks bang-attached ContextSources into standard WorkbenchItems
+// and separates any unclaimed external web URLs.
+type ContextSourceResolver interface {
+	ResolveSources(ctx context.Context, sources []cognition.ContextSource) (
+		items []cognition.WorkbenchItem,
+		remainingWebSources []cognition.ContextSource,
+		hasExternalAttribution bool,
+		err error,
+	)
+}
 
 func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, addr *thinkgraph.ChatAddress) *config.Registry {
 	if base == nil || svc == nil || addr == nil {
@@ -41,15 +53,18 @@ func ResolveEffectiveRegistry(base *config.Registry, svc *thinkspace.Service, ad
 }
 
 type BundleAssembler struct {
-	logger          *slog.Logger
-	graphRepo       thinkgraph.GraphRepository
-	projecter       *thinkgraph.ContextProjecter
-	registry        *config.Registry
-	workspaceRoot   string
-	fsResolver      WorkspaceFSResolver
-	reposResolver   RepoMountsResolver
-	headResolver    HeadSHAResolver
-	virtualRegistry *workbench.VirtualRegistry
+	logger             *slog.Logger
+	graphRepo          thinkgraph.GraphRepository
+	projecter          *thinkgraph.ContextProjecter
+	registry           *config.Registry
+	workspaceRoot      string
+	activeRootID       string
+	fsResolver         WorkspaceFSResolver
+	reposResolver      RepoMountsResolver
+	rootStatesResolver RootThinkStatesResolver
+	headResolver       HeadSHAResolver
+	virtualRegistry    *workbench.VirtualRegistry
+	sourceResolver     ContextSourceResolver
 
 	cacheMu      sync.RWMutex
 	mapbookCache map[string]map[string]string
@@ -82,14 +97,25 @@ func NewBundleAssemblerWithWorkspaceFS(
 		projecter:     projecter,
 		registry:      registry,
 		workspaceRoot: workspaceRoot,
+		activeRootID:  thinkspace.DefaultSourceRootID,
 		fsResolver:    fsResolver,
 		mapbookCache:  make(map[string]map[string]string),
 	}
 }
 
+// Deprecated: SetRepoMountsResolver is superseded by SetRootThinkStatesResolver for monorepo SourceRoots.
 func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
 	if a != nil {
 		a.reposResolver = resolver
+	}
+}
+
+// SetRootThinkStatesResolver configures the ThinkStates active on the session's bound SourceRoot
+// so monorepo roots (e.g. ["golang", "typescript"]) receive combined polyglot Mapbook layers
+// without leaking sibling SourceRoots into this chat's Mapbook.
+func (a *BundleAssembler) SetRootThinkStatesResolver(resolver RootThinkStatesResolver) {
+	if a != nil {
+		a.rootStatesResolver = resolver
 	}
 }
 
@@ -102,6 +128,18 @@ func (a *BundleAssembler) SetHeadResolver(resolver HeadSHAResolver) {
 func (a *BundleAssembler) SetVirtualRegistry(reg *workbench.VirtualRegistry) {
 	if a != nil {
 		a.virtualRegistry = reg
+	}
+}
+
+func (a *BundleAssembler) SetSourceResolver(resolver ContextSourceResolver) {
+	if a != nil {
+		a.sourceResolver = resolver
+	}
+}
+
+func (a *BundleAssembler) SetActiveSourceRoot(rootID string) {
+	if a != nil {
+		a.activeRootID = thinkspace.NormalizeSourceRootID(rootID)
 	}
 }
 
@@ -164,18 +202,34 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 	primary thinkstate.ThinkState,
 	reg *config.Registry,
 ) (map[string]string, error) {
-	var mounts []workbench.RepoMount
-	var mountKeyBuilder strings.Builder
-	if a != nil && a.reposResolver != nil {
-		mounts = a.reposResolver(projectID)
-		for _, m := range mounts {
-			fmt.Fprintf(&mountKeyBuilder, "|%s:%s", strings.TrimSpace(m.Name), strings.TrimSpace(m.ThinkState))
+	var rootStates []string
+	var mountSummary []string
+	var stateKeyBuilder strings.Builder
+
+	if a != nil && a.rootStatesResolver != nil {
+		for _, rawTS := range a.rootStatesResolver(projectID) {
+			trimmed := strings.TrimSpace(rawTS)
+			if trimmed != "" && trimmed != "intake" {
+				rootStates = append(rootStates, trimmed)
+				fmt.Fprintf(&stateKeyBuilder, "|%s", trimmed)
+			}
+		}
+	} else if a != nil && a.reposResolver != nil {
+		for _, m := range a.reposResolver(projectID) {
+			tsName := strings.TrimSpace(m.ThinkState)
+			if m.Name != "" && tsName != "" {
+				mountSummary = append(mountSummary, fmt.Sprintf("%s/ -> %s", m.Name, tsName))
+			}
+			if tsName != "" {
+				rootStates = append(rootStates, tsName)
+			}
+			fmt.Fprintf(&stateKeyBuilder, "|%s:%s", strings.TrimSpace(m.Name), tsName)
 		}
 	}
 
 	var cacheKey string
 	if headSHA := a.currentHeadKey(ctx, projectID, wsFS); headSHA != "" {
-		cacheKey = fmt.Sprintf("parent|%s|%s|%s%s", projectID, strings.TrimSpace(activeThinkState), headSHA, mountKeyBuilder.String())
+		cacheKey = fmt.Sprintf("parent|%s|%s|%s%s", projectID, strings.TrimSpace(activeThinkState), headSHA, stateKeyBuilder.String())
 		if cached, ok := a.lookupCachedMapbook(cacheKey); ok {
 			return cached, nil
 		}
@@ -192,24 +246,26 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 		}
 	}
 
-	if a == nil || len(mounts) == 0 || reg == nil {
+	if a == nil || len(rootStates) == 0 || reg == nil {
 		a.storeCachedMapbook(cacheKey, stringMaps)
 		return stringMaps, nil
 	}
 
+	activeTrimmed := strings.TrimSpace(activeThinkState)
 	seenStates := map[string]bool{
-		strings.TrimSpace(activeThinkState): true,
+		activeTrimmed: true,
 	}
-	var mountSummary []string
-	for _, m := range mounts {
-		tsName := strings.TrimSpace(m.ThinkState)
-		if m.Name != "" && tsName != "" {
-			mountSummary = append(mountSummary, fmt.Sprintf("%s/ -> %s", m.Name, tsName))
-		}
+	var polyglotDomains []string
+	if activeTrimmed != "" && activeTrimmed != "intake" {
+		polyglotDomains = append(polyglotDomains, activeTrimmed)
+	}
+
+	for _, tsName := range rootStates {
 		if tsName == "" || seenStates[tsName] {
 			continue
 		}
 		seenStates[tsName] = true
+		polyglotDomains = append(polyglotDomains, tsName)
 
 		siblingTS, ok := reg.GetThinkState(tsName)
 		if !ok || siblingTS == nil || siblingTS.Mapbook() == nil {
@@ -218,7 +274,7 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 		siblingLayers, err := siblingTS.Mapbook().GenerateLayers(ctx, wsFS)
 		if err != nil {
 			if a.logger != nil {
-				a.logger.WarnContext(ctx, "skipping sibling thinkstate mapbook in polyglot space", "think_state", tsName, "error", err)
+				a.logger.WarnContext(ctx, "skipping sibling thinkstate mapbook in polyglot root", "think_state", tsName, "error", err)
 			}
 			continue
 		}
@@ -239,6 +295,13 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 
 	if len(mountSummary) > 1 {
 		polyglotNote := fmt.Sprintf("Polyglot Domain Boundaries: [%s]. Never mix multiple ThinkStates inside a single WorkPackage or sub-agent task.", strings.Join(mountSummary, ", "))
+		if existing := strings.TrimSpace(stringMaps[string(thinkstate.LayerConceptual)]); existing != "" {
+			stringMaps[string(thinkstate.LayerConceptual)] = existing + "\n" + polyglotNote
+		} else {
+			stringMaps[string(thinkstate.LayerConceptual)] = polyglotNote
+		}
+	} else if len(polyglotDomains) > 1 {
+		polyglotNote := fmt.Sprintf("Polyglot Monorepo ThinkStates on this SourceRoot: [%s]. Never mix multiple ThinkStates inside a single WorkPackage or sub-agent task.", strings.Join(polyglotDomains, ", "))
 		if existing := strings.TrimSpace(stringMaps[string(thinkstate.LayerConceptual)]); existing != "" {
 			stringMaps[string(thinkstate.LayerConceptual)] = existing + "\n" + polyglotNote
 		} else {
@@ -325,7 +388,13 @@ func (a *BundleAssembler) partitionAndResolveContextSources(
 	ctx context.Context,
 	sources []cognition.ContextSource,
 ) (virtualItems []cognition.WorkbenchItem, remainingWebSources []cognition.ContextSource, hasVirtualAttribution bool, err error) {
-	if len(sources) == 0 || a == nil || a.virtualRegistry == nil {
+	if len(sources) == 0 || a == nil {
+		return nil, sources, false, nil
+	}
+	if a.sourceResolver != nil {
+		return a.sourceResolver.ResolveSources(ctx, sources)
+	}
+	if a.virtualRegistry == nil {
 		return nil, sources, false, nil
 	}
 
@@ -495,19 +564,19 @@ func (a *BundleAssembler) assembleInternal(
 		availableSummary = reg.AvailableThinkStatesSummary()
 	}
 
-	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState)
+	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID)
 
 	rawSources := extractContextSourcesFromNode(catalystNode)
-	virtualItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
+	resolvedItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
 	if srcErr != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving virtual context sources: %w", srcErr)
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving context sources: %w", srcErr)
 	}
 	if hasVirtualAttribution {
 		finalSystemPrompt += "\n[CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI."
 	}
 
-	workbenchItems := make([]cognition.WorkbenchItem, 0, len(virtualItems))
-	workbenchItems = append(workbenchItems, virtualItems...)
+	workbenchItems := make([]cognition.WorkbenchItem, 0, len(resolvedItems))
+	workbenchItems = append(workbenchItems, resolvedItems...)
 
 	outBundle := cognition.ThinkBundle{
 		Rules:          cognition.SystemRules{Persona: finalSystemPrompt},
@@ -812,7 +881,13 @@ func filterActiveContexts(allContexts []thinkgraph.SpaceContext, primaryTags, re
 	return active
 }
 
-func formatPersona(logger *slog.Logger, rawPrompt string, availableSummary string, activeThinkState string) string {
+func formatPersona(
+	logger *slog.Logger,
+	rawPrompt string,
+	availableSummary string,
+	activeThinkState string,
+	activeRootID ...string,
+) string {
 	tmpl, err := template.New("persona").Parse(rawPrompt)
 	if err != nil {
 		if logger != nil {
@@ -836,7 +911,13 @@ func formatPersona(logger *slog.Logger, rawPrompt string, availableSummary strin
 		}
 	}
 
+	rootName := thinkspace.DefaultSourceRootID
+	if len(activeRootID) > 0 && strings.TrimSpace(activeRootID[0]) != "" {
+		rootName = thinkspace.NormalizeSourceRootID(activeRootID[0])
+	}
+
 	rawPrompt += fmt.Sprintf("\n\n[GLOBAL SYSTEM RULE]: Active think state is '%s'. Route individual actions via `think_state` on `inspect_workspace` or `propose_change` (e.g., `think_state: \"concept\"` for Markdown docs). Invoke `scaffold_thinkstate` ONLY when the user explicitly asks to initialize a heavy software toolchain or runtime.", activeThinkState)
+	rawPrompt += fmt.Sprintf("\n[WORKBENCH ROOT]: Active workbench root is '%s'. All file paths in the Mapbook, attached workbench files, tool calls, and patches are standard relative filesystem paths within '%s/' (do not invent `http://localhost` or web-app URLs inside workspace files).", rootName, rootName)
 	rawPrompt += "\n[TAXONOMY RULE]: Use precise semantic tagging. Apply existing tags from the active context to maintain a cohesive knowledge graph over time."
 
 	return rawPrompt

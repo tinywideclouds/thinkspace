@@ -7,6 +7,7 @@ import {
   toJson,
 } from '@bufbuild/protobuf';
 import {
+  AppConfigSchema,
   AvailableSpaces,
   AvailableSpacesSchema,
   BundleSettingsSchema,
@@ -18,23 +19,28 @@ import {
   ComposerCommandKind as ProtoComposerCommandKind,
   ContainerReadinessResponseSchema,
   CreateChatRequestSchema,
+  CreateSpaceRequestSchema,
   ImagePolicy as ProtoImagePolicy,
   LlmFallbackPolicy as ProtoLlmFallbackPolicy,
   LLMFallbackSettingsSchema,
   ReviewPolicySettingsSchema,
   RuntimeKind as ProtoRuntimeKind,
   SaveThinkStateConfigRequestSchema,
+  SpaceInfoSchema,
   SpaceSettingsSchema,
   SpaceShortcutsCatalogSchema,
   ThinkStateScaffoldPreviewSchema,
 } from '@org/llm-core-protos';
 import {
+  AppConfig,
   ChallengeRetention,
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
   ComposerCommandKind,
   ContainerReadinessStatus,
+  CreateChatInput,
+  CreateSpaceInput,
   ImagePolicy,
   LLMFallbackConfig,
   LLMFallbackPolicy,
@@ -65,6 +71,9 @@ function mapProtoChatMeta(proto: ProtoChatMeta): ChatMeta {
     id: proto.id || '',
     name: proto.name || proto.id || '',
     createdAt: proto.createdAt || '',
+    ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
+    ...(proto.activeThinkState ? { activeThinkState: proto.activeThinkState } : {}),
+    ...(proto.activeBranch ? { activeBranch: proto.activeBranch } : {}),
   };
 }
 
@@ -243,6 +252,15 @@ export function mapAvailableSpaces(payload: AvailableSpaces): SpaceInfo[] {
 }
 
 export class SpaceRestFacade {
+  static parseAppConfig(raw: unknown): AppConfig {
+    const proto = decodeProto(AppConfigSchema, raw);
+    return {
+      supportedThinkStates: proto.supportedThinkStates
+        ? [...proto.supportedThinkStates]
+        : [],
+    };
+  }
+
   static parseSpaces(raw: unknown): SpaceInfo[] {
     const proto = decodeProto(AvailableSpacesSchema, raw);
     return (proto.spaces || []).map((s) => ({
@@ -250,6 +268,24 @@ export class SpaceRestFacade {
       name: s.name || s.id,
       isConfigured: Boolean(s.isConfigured),
     }));
+  }
+
+  static parseSpaceInfo(raw: unknown): SpaceInfo {
+    const proto = decodeProto(SpaceInfoSchema, raw);
+    return {
+      id: proto.id || '',
+      name: proto.name || proto.id || '',
+      isConfigured: Boolean(proto.isConfigured),
+    };
+  }
+
+  static buildCreateSpaceBody(input: CreateSpaceInput): JsonValue {
+    const msg = create(CreateSpaceRequestSchema, {
+      ...(input.id?.trim() ? { id: input.id.trim() } : {}),
+      name: (input.name || '').trim(),
+      ...(input.thinkState?.trim() ? { thinkState: input.thinkState.trim() } : {}),
+    });
+    return toJson(CreateSpaceRequestSchema, msg);
   }
 
   static parseChatList(raw: unknown): ChatMeta[] {
@@ -261,8 +297,19 @@ export class SpaceRestFacade {
     return mapProtoChatMeta(decodeProto(ChatMetaSchema, raw));
   }
 
-  static buildCreateChatBody(name: string): JsonValue {
-    const msg = create(CreateChatRequestSchema, { name: name.trim() });
+  static buildCreateChatBody(input: string | CreateChatInput): JsonValue {
+    if (typeof input === 'string') {
+      const msg = create(CreateChatRequestSchema, { name: input.trim() });
+      return toJson(CreateChatRequestSchema, msg);
+    }
+    const msg = create(CreateChatRequestSchema, {
+      name: (input.name || '').trim(),
+      ...(input.sourceRoot?.trim() ? { sourceRoot: input.sourceRoot.trim() } : {}),
+      ...(input.activeThinkState?.trim()
+        ? { activeThinkState: input.activeThinkState.trim() }
+        : {}),
+      ...(input.focusPrompt?.trim() ? { focusPrompt: input.focusPrompt.trim() } : {}),
+    });
     return toJson(CreateChatRequestSchema, msg);
   }
 
@@ -379,6 +426,7 @@ export class SpaceRestFacade {
     }));
 
     return {
+      ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
       thinkState: proto.thinkState || 'intake',
       hasChatRole: Boolean(proto.hasChatRole),
       supportsChallenge: Boolean(proto.supportsChallenge),
@@ -397,6 +445,7 @@ export class SpaceRestFacade {
     const spaceRuntime = mapScaffoldRuntimeFromProto(proto.spaceRuntime);
     return {
       spaceId: proto.spaceId || '',
+      ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
       thinkState: proto.thinkState || '',
       ...(defaultRuntime ? { defaultRuntime } : {}),
       ...(spaceRuntime ? { spaceRuntime } : {}),
@@ -420,6 +469,7 @@ export class SpaceRestFacade {
 
   static buildSaveThinkStateConfigBody(req: SaveThinkStateConfigRequest): JsonValue {
     const msg = create(SaveThinkStateConfigRequestSchema, {
+      ...(req.sourceRoot?.trim() ? { sourceRoot: req.sourceRoot.trim() } : {}),
       configYaml: req.configYaml ?? '',
       selectedRuntime: mapScaffoldRuntimeToProto(req.selectedRuntime),
       ...(req.localSafeMode !== undefined ? { localSafeMode: req.localSafeMode } : {}),
@@ -431,6 +481,7 @@ export class SpaceRestFacade {
     const proto = decodeProto(ContainerReadinessResponseSchema, raw);
     return {
       spaceId: proto.spaceId || '',
+      ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
       thinkState: proto.thinkState || '',
       ready: Boolean(proto.ready),
       ...(proto.endpoint ? { endpoint: proto.endpoint } : {}),

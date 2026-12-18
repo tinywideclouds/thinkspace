@@ -50,6 +50,10 @@ challenge:
 		t.Errorf("expected deduplicated unsafe_local commands [npm ci --ignore-scripts, npx vitest run], got %v", allUnsafe)
 	}
 
+	if !cfg.DefaultSafeLocal() {
+		t.Errorf("expected omitted safe_local YAML hint to default true when unsafe_local commands exist")
+	}
+
 	runnable, skipped := thinkstate.FilterVerifyCommands(cfg.Toolchain.Verify, true)
 	if !slices.Equal(runnable, []string{"npx tsc --noEmit --pretty false"}) ||
 		!slices.Equal(skipped, []string{"npx vitest run"}) {
@@ -69,5 +73,43 @@ challenge:
 	}
 	if thinkstate.IsSafeLocal(context.Background()) {
 		t.Errorf("expected IsSafeLocal(background) == false")
+	}
+}
+
+func TestConfig_SafeLocalExplicitYAMLHintOverridesHeuristic(t *testing.T) {
+	var explicitFalse thinkstate.Config
+	if err := yaml.Unmarshal([]byte(`
+name: golang
+safe_local: false
+toolchain:
+  verify:
+    - cmd: "go test ./..."
+      unsafe_local: true
+`), &explicitFalse); err != nil {
+		t.Fatalf("yaml.Unmarshal(explicitFalse) failed: %v", err)
+	}
+	if explicitFalse.DefaultSafeLocal() {
+		t.Errorf("expected explicit safe_local: false YAML hint to return false even with unsafe_local commands")
+	}
+
+	var explicitTrue thinkstate.Config
+	if err := yaml.Unmarshal([]byte(`
+name: python
+safe_local: true
+`), &explicitTrue); err != nil {
+		t.Fatalf("yaml.Unmarshal(explicitTrue) failed: %v", err)
+	}
+	if !explicitTrue.DefaultSafeLocal() {
+		t.Errorf("expected explicit safe_local: true YAML hint to return true")
+	}
+
+	var cleanConcept thinkstate.Config
+	if err := yaml.Unmarshal([]byte(`
+name: concept
+`), &cleanConcept); err != nil {
+		t.Fatalf("yaml.Unmarshal(cleanConcept) failed: %v", err)
+	}
+	if cleanConcept.DefaultSafeLocal() {
+		t.Errorf("expected ThinkState without unsafe_local commands or hint to default SafeLocal=false")
 	}
 }

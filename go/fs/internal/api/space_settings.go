@@ -11,7 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SpaceSettingsAPI serves space-level workflow settings and ThinkState-scoped shortcut/slash catalogs.
+// SpaceSettingsAPI serves space-level workflow settings and ThinkState/SourceRoot-scoped shortcut/slash catalogs.
 type SpaceSettingsAPI struct {
 	registry *config.Registry
 	manager  *thinkspace.ServiceManager
@@ -103,6 +103,15 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 		return
 	}
 
+	rawRoot := strings.TrimSpace(r.URL.Query().Get("root"))
+	if rawRoot == "" {
+		rawRoot = strings.TrimSpace(r.URL.Query().Get("source_root"))
+	}
+	if rawRoot != "" && (!isValidPathSegment(rawRoot) || rawRoot == "chats" || strings.HasPrefix(rawRoot, ".")) {
+		http.Error(w, "Invalid root", http.StatusBadRequest)
+		return
+	}
+
 	var spaceState thinkspace.SpaceState
 	if s.manager != nil {
 		if st, err := s.manager.GetSpaceState(spaceID); err == nil {
@@ -110,10 +119,29 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 		}
 	}
 
+	var chatMeta thinkspace.ChatMeta
+	hasChatMeta := false
+	if chatID != "" && s.manager != nil {
+		if meta, err := s.manager.GetChatMeta(spaceID, chatID); err == nil {
+			chatMeta = meta
+			hasChatMeta = true
+		}
+	}
+
+	targetRoot := thinkspace.DefaultSourceRootID
+	if rawRoot != "" {
+		targetRoot = thinkspace.NormalizeSourceRootID(rawRoot)
+	} else if hasChatMeta {
+		targetRoot = chatMeta.EffectiveSourceRoot()
+	}
+
 	targetThinkState := strings.TrimSpace(r.URL.Query().Get("think_state"))
-	if targetThinkState == "" && chatID != "" && s.manager != nil {
-		if meta, err := s.manager.GetChatMeta(spaceID, chatID); err == nil && meta.ActiveThinkState != "" {
-			targetThinkState = meta.ActiveThinkState
+	if targetThinkState == "" && hasChatMeta && chatMeta.ActiveThinkState != "" {
+		targetThinkState = chatMeta.ActiveThinkState
+	}
+	if targetThinkState == "" {
+		if rootCfg, ok := spaceState.Root(targetRoot); ok && len(rootCfg.ThinkStates) > 0 {
+			targetThinkState = rootCfg.ThinkStates[0]
 		}
 	}
 	if targetThinkState == "" && spaceState.ThinkState != "" {
@@ -144,6 +172,7 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 	}
 
 	catalog := facade.SpaceShortcutsCatalog{
+		SourceRoot: targetRoot,
 		ThinkState: targetThinkState,
 	}
 	if effectiveRegistry != nil {
@@ -155,7 +184,7 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 		}
 		if ts, ok := effectiveRegistry.GetThinkState(targetThinkState); ok && thinkstate.ResolveChallenger(ts) != nil {
 			tsCfg := ts.Config()
-			safeLocal := spaceState.IsEffectiveSafeLocal(tsCfg.EffectiveRuntime())
+			safeLocal := spaceState.IsEffectiveRootSafeLocal(targetRoot, targetThinkState, tsCfg)
 			if tsCfg.Challenge.CanRunInSafeLocal(safeLocal) {
 				catalog.SupportsChallenge = true
 			}

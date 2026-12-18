@@ -21,4 +21,5 @@ files:
   - libs/llm/core/transport/src/test-setup.ts
   - libs/llm/core/transport/src/lib/transport.service.spec.ts
   - libs/llm/core/transport/src/lib/transport.service.ts
+  - libs/llm/core/protos/src/thinkspace/api/v1/recipes.proto
 last_context: llm_core_20.md

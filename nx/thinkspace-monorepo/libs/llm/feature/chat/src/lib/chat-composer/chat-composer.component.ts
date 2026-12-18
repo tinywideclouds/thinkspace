@@ -6,16 +6,17 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { Subject, of } from 'rxjs';
+import { Observable, Subject, of, timer } from 'rxjs';
 import {
   catchError,
-  debounceTime,
+  debounce,
   distinctUntilChanged,
   finalize,
   map,
   switchMap,
 } from 'rxjs/operators';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FileIndexClientService, FileSuggestion } from '@org/core-file-client';
 import { WikipediaClientService, WikiSuggestion } from '@org/core-wiki-client';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
@@ -31,6 +32,14 @@ import {
   BangQueryEvent,
 } from '@org/llm-ui-chat-input';
 
+interface NormalizedBangLookup {
+  providerId: string;
+  query: string;
+  scope: string;
+}
+
+type BangSearchResolver = (lookup: NormalizedBangLookup) => Observable<BangAutocompleteItem[]>;
+
 function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocompleteItem {
   return {
     id: `wiki-${item.pageId}`,
@@ -40,6 +49,17 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
     retrievalUrl: item.url,
     ...(item.description ? { description: item.description } : {}),
     ...(item.thumbnailUrl ? { thumbnailUrl: item.thumbnailUrl } : {}),
+  };
+}
+
+function mapFileSuggestionToAutocompleteItem(item: FileSuggestion): BangAutocompleteItem {
+  return {
+    id: item.id,
+    kind: 'file',
+    title: item.title,
+    url: item.uri,
+    retrievalUrl: item.uri,
+    description: item.description || item.path,
   };
 }
 
@@ -72,6 +92,7 @@ function mapWikiSuggestionToAutocompleteItem(item: WikiSuggestion): BangAutocomp
 export class ChatComposerComponent {
   private destroyRef = inject(DestroyRef);
   private wikiClient = inject(WikipediaClientService, { optional: true });
+  private fileClient = inject(FileIndexClientService, { optional: true });
   private asideStore = inject(AsideStore, { optional: true });
 
   public connection = inject(ChatConnectionService);
@@ -82,6 +103,29 @@ export class ChatComposerComponent {
   public bangSuggestions = signal<BangAutocompleteItem[]>([]);
   public isBangLoading = signal<boolean>(false);
   private bangQuery$ = new Subject<BangQueryEvent | null>();
+
+  private readonly bangResolvers: Readonly<Record<string, BangSearchResolver>> = {
+    file: (lookup) => {
+      if (!this.fileClient || !lookup.scope) {
+        return of([]);
+      }
+      return this.fileClient
+        .searchFiles(lookup.query, {
+          scope: lookup.scope,
+          limit: 8,
+          allowEmptyQuery: true,
+        })
+        .pipe(map((items) => items.map(mapFileSuggestionToAutocompleteItem)));
+    },
+    wikipedia: (lookup) => {
+      if (!this.wikiClient || !lookup.query) {
+        return of([]);
+      }
+      return this.wikiClient
+        .searchTitles(lookup.query, { limit: 8 })
+        .pipe(map((items) => items.map(mapWikiSuggestionToAutocompleteItem)));
+    },
+  };
 
   public isAsideComposerActive = computed<boolean>(() => {
     if (this.cognitive.pendingPhaseGate() !== null) {
@@ -104,22 +148,39 @@ export class ChatComposerComponent {
   constructor() {
     this.bangQuery$
       .pipe(
-        map((ev) => {
-          if (!ev || ev.providerId !== 'wikipedia') {
-            return '';
+        map((ev): NormalizedBangLookup | null => {
+          if (!ev) {
+            return null;
           }
-          return ev.query.trim();
+          const providerId = ev.providerId.trim().toLowerCase();
+          if (!this.bangResolvers[providerId]) {
+            return null;
+          }
+          return {
+            providerId,
+            query: ev.query.trim(),
+            scope: (this.workspaceState.activeSpaceId?.() || '').trim(),
+          };
         }),
-        distinctUntilChanged(),
-        debounceTime(180),
-        switchMap((query) => {
-          if (!query || !this.wikiClient) {
+        distinctUntilChanged(
+          (a, b) =>
+            a?.providerId === b?.providerId &&
+            a?.query === b?.query &&
+            a?.scope === b?.scope
+        ),
+        debounce((lookup) => (lookup && lookup.query ? timer(180) : of(0))),
+        switchMap((lookup) => {
+          if (!lookup) {
+            this.isBangLoading.set(false);
+            return of<BangAutocompleteItem[]>([]);
+          }
+          const resolver = this.bangResolvers[lookup.providerId];
+          if (!resolver || (lookup.providerId === 'wikipedia' && !lookup.query)) {
             this.isBangLoading.set(false);
             return of<BangAutocompleteItem[]>([]);
           }
           this.isBangLoading.set(true);
-          return this.wikiClient.searchTitles(query, { limit: 8 }).pipe(
-            map((items) => items.map(mapWikiSuggestionToAutocompleteItem)),
+          return resolver(lookup).pipe(
             catchError(() => of<BangAutocompleteItem[]>([])),
             finalize(() => this.isBangLoading.set(false))
           );
@@ -132,7 +193,7 @@ export class ChatComposerComponent {
   }
 
   public onBangQueryChanged(event: BangQueryEvent | null): void {
-    if (!event || !event.query.trim()) {
+    if (!event) {
       this.bangSuggestions.set([]);
       this.isBangLoading.set(false);
     }

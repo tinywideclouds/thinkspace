@@ -1,18 +1,22 @@
 package api_test
 
 import (
+	"bytes"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -22,7 +26,7 @@ func setupWorkbenchAPI(t *testing.T) (*http.ServeMux, string) {
 	baseRoot := t.TempDir()
 	spaceID := "ws-space"
 
-	wbDir := filepath.Join(baseRoot, spaceID, thinkspace.WorkbenchLocation)
+	wbDir := filepath.Join(baseRoot, spaceID, thinkspace.WorkbenchLocation, thinkspace.DefaultSourceRootID)
 	if err := os.MkdirAll(filepath.Join(wbDir, "src"), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
@@ -96,7 +100,7 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(statusRR.Body.Bytes(), &status); err != nil {
 		t.Fatalf("strict protojson decode status failed: %v", err)
 	}
-	if !status.IsPreview || status.PreviewCandidateId != "cand-10" || status.CurrentRef != "candidate/cand-10" {
+	if status.SourceRoot != "main" || !status.IsPreview || status.PreviewCandidateId != "cand-10" || status.CurrentRef != "candidate/cand-10" {
 		t.Fatalf("unexpected status payload: %+v", &status)
 	}
 
@@ -112,7 +116,7 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(treeRR.Body.Bytes(), &tree); err != nil {
 		t.Fatalf("strict protojson decode tree failed: %v", err)
 	}
-	if tree.Ref != "candidate/cand-10" || len(tree.Entries) != 2 || tree.Entries[1].Path != "src/app.go" {
+	if tree.SourceRoot != "main" || tree.Ref != "candidate/cand-10" || len(tree.Entries) != 2 || tree.Entries[1].Path != "src/app.go" {
 		t.Fatalf("unexpected tree entries: %+v", &tree)
 	}
 
@@ -128,7 +132,7 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(fileRR.Body.Bytes(), &preview); err != nil {
 		t.Fatalf("strict protojson decode preview failed: %v", err)
 	}
-	if preview.Path != "src/app.go" || preview.Ref != "candidate/cand-10" || preview.Language != "go" || preview.Content != "package main\n// candidate 10\n" {
+	if preview.SourceRoot != "main" || preview.Path != "src/app.go" || preview.Ref != "candidate/cand-10" || preview.Language != "go" || preview.Content != "package main\n// candidate 10\n" {
 		t.Fatalf("unexpected file preview: %+v", &preview)
 	}
 
@@ -144,7 +148,7 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(diffRR.Body.Bytes(), &diffResp); err != nil {
 		t.Fatalf("strict protojson decode diff response failed: %v", err)
 	}
-	if diffResp.BaseBranch != "main" || !strings.Contains(diffResp.Diff, "+// candidate 10") {
+	if diffResp.SourceRoot != "main" || diffResp.BaseBranch != "main" || !strings.Contains(diffResp.Diff, "+// candidate 10") {
 		t.Fatalf("unexpected diff response: %+v", &diffResp)
 	}
 	if len(diffResp.Files) != 1 ||
@@ -181,5 +185,90 @@ func TestWorkbenchAPI_StatusTreeFileAndDiff(t *testing.T) {
 	mux.ServeHTTP(badSpaceRR, badSpaceReq)
 	if badSpaceRR.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid space_id, got %d", badSpaceRR.Code)
+	}
+}
+
+func TestWorkbenchAPI_MultiRootListCreateUpdateAndIsolatedTreeFileReads(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
+	baseRoot := t.TempDir()
+	spaceID := "polyglot-wb"
+
+	manager := thinkspace.NewServiceManager(logger, baseRoot, func(string) workbench.Versioner {
+		return &wbTestVersioner{}
+	}, nil)
+	wbAPI := api.NewWorkbenchAPI(manager)
+	mux := http.NewServeMux()
+	wbAPI.RegisterHandlers(mux)
+
+	// 1. Initial GET /roots returns synthesized ["main"]
+	getRoots1 := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/workbench/roots", nil)
+	rrRoots1 := httptest.NewRecorder()
+	mux.ServeHTTP(rrRoots1, getRoots1)
+	if rrRoots1.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for GET /roots, got %d", rrRoots1.Code)
+	}
+	roots1, err := facade.UnmarshalRESTSourceRootList(rrRoots1.Body.Bytes())
+	if err != nil || len(roots1) != 1 || roots1[0].ID != "main" {
+		t.Fatalf("expected default [main] root, got %+v (err=%v)", roots1, err)
+	}
+
+	// 2. POST /roots creates peer SourceRoot "ng-ui"
+	createRootBody, _ := facade.MarshalRESTSourceRoot(thinkspace.SourceRoot{
+		ID:          "ng-ui",
+		Name:        "Angular Frontend",
+		Runtime:     thinkstate.RuntimeContainer,
+		ThinkStates: []string{"typescript"},
+	})
+	postRootReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/workbench/roots", bytes.NewReader(createRootBody))
+	postRootRR := httptest.NewRecorder()
+	mux.ServeHTTP(postRootRR, postRootReq)
+	if postRootRR.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for POST /roots, got %d (%s)", postRootRR.Code, postRootRR.Body.String())
+	}
+
+	// 3. PATCH /roots/ng-ui switches Runtime to Local and adds "angular" ThinkState
+	patchBody, _ := facade.MarshalRESTUpdateSourceRootRequest(facade.UpdateSourceRootInput{
+		Runtime:     thinkstate.RuntimeLocal,
+		ThinkStates: []string{"angular"},
+	})
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/spaces/"+spaceID+"/workbench/roots/ng-ui", bytes.NewReader(patchBody))
+	patchRR := httptest.NewRecorder()
+	mux.ServeHTTP(patchRR, patchReq)
+	if patchRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for PATCH /roots/ng-ui, got %d (%s)", patchRR.Code, patchRR.Body.String())
+	}
+	patchedRoot, err := facade.UnmarshalRESTSourceRoot(patchRR.Body.Bytes())
+	if err != nil || patchedRoot.Runtime != thinkstate.RuntimeLocal || !slices.Equal(patchedRoot.ThinkStates, []string{"typescript", "angular"}) {
+		t.Fatalf("unexpected patched SourceRoot: %+v (err=%v)", patchedRoot, err)
+	}
+
+	// 4. Write distinct files to main and ng-ui on disk and verify ?root= isolates live tree & file previews
+	mainFile := filepath.Join(manager.SourceRootDirectory(spaceID, "main"), "src", "server.go")
+	uiFile := filepath.Join(manager.SourceRootDirectory(spaceID, "ng-ui"), "src", "app.ts")
+	_ = os.MkdirAll(filepath.Dir(mainFile), 0755)
+	_ = os.MkdirAll(filepath.Dir(uiFile), 0755)
+	_ = os.WriteFile(mainFile, []byte("package main\n"), 0644)
+	_ = os.WriteFile(uiFile, []byte("export class App {}\n"), 0644)
+
+	uiTreeReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/workbench/tree?root=ng-ui", nil)
+	uiTreeRR := httptest.NewRecorder()
+	mux.ServeHTTP(uiTreeRR, uiTreeReq)
+	var uiTree pb.WorkbenchTree
+	if err := strictProtoUnmarshaler.Unmarshal(uiTreeRR.Body.Bytes(), &uiTree); err != nil {
+		t.Fatalf("decode uiTree failed: %v", err)
+	}
+	if uiTree.SourceRoot != "ng-ui" || len(uiTree.Entries) != 2 || uiTree.Entries[1].Path != "src/app.ts" {
+		t.Fatalf("expected ng-ui live tree [src, src/app.ts], got %+v", &uiTree)
+	}
+
+	uiFileReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/workbench/file?root=ng-ui&path=src/app.ts", nil)
+	uiFileRR := httptest.NewRecorder()
+	mux.ServeHTTP(uiFileRR, uiFileReq)
+	var uiPreview pb.FilePreview
+	if err := strictProtoUnmarshaler.Unmarshal(uiFileRR.Body.Bytes(), &uiPreview); err != nil {
+		t.Fatalf("decode uiPreview failed: %v", err)
+	}
+	if uiPreview.SourceRoot != "ng-ui" || uiPreview.Content != "export class App {}\n" {
+		t.Errorf("unexpected ng-ui file preview: %+v", &uiPreview)
 	}
 }

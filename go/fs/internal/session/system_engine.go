@@ -103,6 +103,7 @@ func (e *SystemEngine) scaffoldOrWriteThinkStateYAML(
 
 func (e *SystemEngine) persistSpaceRuntimeChoice(
 	targetThinkState string,
+	targetCfg thinkstate.Config,
 	selectedRuntime thinkstate.Runtime,
 	localSafeMode bool,
 ) {
@@ -110,27 +111,54 @@ func (e *SystemEngine) persistSpaceRuntimeChoice(
 		return
 	}
 	normRuntime := thinkstate.NormalizeRuntime(selectedRuntime)
-	if normRuntime == thinkstate.RuntimeUnspecified && !localSafeMode {
+	rootID := e.session.SourceRoot()
+
+	if normRuntime != thinkstate.RuntimeUnspecified {
+		if _, err := e.session.workspaceManager.UpdateRoot(e.session.SpaceID, rootID, func(r *thinkspace.SourceRoot) {
+			r.Runtime = normRuntime
+		}); err != nil && e.logger != nil {
+			e.logger.Warn("failed persisting source root runtime on transition",
+				"space_id", e.session.SpaceID,
+				"root_id", rootID,
+				"runtime", normRuntime,
+				"error", err,
+			)
+		}
+	}
+
+	effectiveRuntime := normRuntime
+	if effectiveRuntime == thinkstate.RuntimeUnspecified {
+		if st, err := e.session.workspaceManager.GetSpaceState(e.session.SpaceID); err == nil {
+			effectiveRuntime = st.EffectiveRoot(rootID).EffectiveRuntime(targetCfg.EffectiveRuntime())
+		} else {
+			effectiveRuntime = targetCfg.EffectiveRuntime()
+		}
+	}
+
+	shouldPersistPolicy := normRuntime != thinkstate.RuntimeUnspecified || localSafeMode || targetCfg.DefaultSafeLocal()
+	if !shouldPersistPolicy {
 		return
 	}
+
+	desiredSafeLocal := localSafeMode
+	if effectiveRuntime == thinkstate.RuntimeContainer {
+		desiredSafeLocal = false
+	}
+
 	if err := e.session.workspaceManager.UpdateSpaceState(e.session.SpaceID, func(st *thinkspace.SpaceState) {
 		if strings.TrimSpace(st.ThinkState) == "" || st.ThinkState == "intake" {
 			st.ThinkState = targetThinkState
 		}
-		if normRuntime != thinkstate.RuntimeUnspecified {
-			st.Runtime = normRuntime
-		}
-		if normRuntime == thinkstate.RuntimeContainer {
-			st.SafeLocal = false
-		} else {
-			st.SafeLocal = localSafeMode
+		st.AddThinkStateToRoot(rootID, targetThinkState)
+		if effectiveRuntime == thinkstate.RuntimeLocal {
+			st.SetThinkStateSafeLocal(targetThinkState, desiredSafeLocal)
 		}
 	}); err != nil && e.logger != nil {
-		e.logger.Warn("failed persisting space runtime selection on transition",
+		e.logger.Warn("failed persisting ThinkState policy on transition",
 			"space_id", e.session.SpaceID,
+			"root_id", rootID,
 			"think_state", targetThinkState,
-			"runtime", normRuntime,
-			"safe_local", localSafeMode,
+			"safe_local", desiredSafeLocal,
 			"error", err,
 		)
 	}
@@ -159,10 +187,11 @@ func (e *SystemEngine) Execute(
 		}
 		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
 	}
+	targetCfg := targetSpace.Config()
 
-	// Persist runtime ("local" vs "container") and SafeLocal mode BEFORE Initialize so WorkbenchRouter
-	// routes Initialize to local disk (zero Docker) or containerized workbench-server immediately.
-	e.persistSpaceRuntimeChoice(targetThinkState, sig.SelectedRuntime, sig.LocalSafeMode)
+	// Persist SourceRoot runtime ("local" vs "container") and per-ThinkState SafeLocal mode
+	// BEFORE Initialize so WorkbenchRouter routes Initialize to local disk or containerized workbench.
+	e.persistSpaceRuntimeChoice(targetThinkState, targetCfg, sig.SelectedRuntime, sig.LocalSafeMode)
 
 	scaffoldRes, hasScaffoldedYAML, yamlErr := e.scaffoldOrWriteThinkStateYAML(targetThinkState, sig.CustomConfigYAML)
 	if yamlErr != nil {

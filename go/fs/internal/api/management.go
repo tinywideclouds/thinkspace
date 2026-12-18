@@ -44,6 +44,25 @@ func validateSpaceAndChatSegments(w http.ResponseWriter, r *http.Request) (space
 	return spaceID, chatID, true
 }
 
+func isSpaceConfiguredInRegistry(state thinkspace.SpaceState, reg *config.Registry) bool {
+	if reg == nil {
+		return false
+	}
+	if ts := strings.TrimSpace(state.ThinkState); ts != "" {
+		if _, ok := reg.GetThinkState(ts); ok {
+			return true
+		}
+	}
+	for _, root := range state.Roots {
+		for _, ts := range root.ThinkStates {
+			if _, ok := reg.GetThinkState(strings.TrimSpace(ts)); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (api *ManagementAPI) syncExistingChatLedger(r *http.Request, chat *thinkgraph.ChatAddress) {
 	if api == nil || api.manager == nil || chat == nil {
 		return
@@ -79,6 +98,7 @@ func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/config", api.handleGetConfig)
 	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
+	mux.HandleFunc("POST /api/spaces", api.handleCreateSpace)
 	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
 	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
 	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
@@ -132,20 +152,20 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 		}
 
 		isConfigured := false
+		displayName := id
 		state, stateErr := api.manager.GetSpaceState(id)
 		if stateErr != nil && !errors.Is(stateErr, os.ErrNotExist) {
 			slog.WarnContext(r.Context(), "failed reading space state", "space_id", id, "error", stateErr)
 		}
 
-		if stateErr == nil && state.ThinkState != "" {
-			if _, ok := api.registry.GetThinkState(state.ThinkState); ok {
-				isConfigured = true
-			}
+		if stateErr == nil {
+			displayName = state.DisplayName(id)
+			isConfigured = isSpaceConfiguredInRegistry(state, api.registry)
 		}
 
 		states = append(states, facade.SpaceState{
 			ID:           id,
-			Name:         id,
+			Name:         displayName,
 			IsConfigured: isConfigured,
 		})
 	}
@@ -156,6 +176,61 @@ func (api *ManagementAPI) handleGetSpaces(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeProtoJSON(w, http.StatusOK, responseBytes)
+}
+
+func (api *ManagementAPI) handleCreateSpace(w http.ResponseWriter, r *http.Request) {
+	if api == nil || api.manager == nil {
+		http.Error(w, "Service manager is not initialized", http.StatusInternalServerError)
+		return
+	}
+
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+	req, err := facade.UnmarshalRESTCreateSpaceRequest(body)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	if req.ThinkState != "" && api.registry != nil {
+		if _, ok := api.registry.GetConfig(req.ThinkState); !ok {
+			http.Error(w, "Unknown think_state", http.StatusBadRequest)
+			return
+		}
+	}
+
+	spaceID, displayName, err := api.manager.CreateSpace(r.Context(), thinkspace.CreateSpaceOptions{
+		ID:         req.ID,
+		Name:       req.Name,
+		ThinkState: req.ThinkState,
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	isConfigured := false
+	if state, stErr := api.manager.GetSpaceState(spaceID); stErr == nil {
+		isConfigured = isSpaceConfiguredInRegistry(state, api.registry)
+	}
+
+	data, err := facade.MarshalRESTSpaceInfo(facade.SpaceState{
+		ID:           spaceID,
+		Name:         displayName,
+		IsConfigured: isConfigured,
+	})
+	if err != nil {
+		http.Error(w, "Failed to encode created space", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusCreated, data)
 }
 
 func (api *ManagementAPI) handleListRepos(w http.ResponseWriter, r *http.Request) {
@@ -243,16 +318,43 @@ func (api *ManagementAPI) handleCreateChat(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
-	requestedName, err := facade.UnmarshalRESTCreateChatRequest(body)
+	chatOpts, err := facade.UnmarshalRESTCreateChatOptions(body)
 	if err != nil {
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return
 	}
 
-	meta, err := api.manager.CreateChat(r.Context(), spaceID, requestedName)
+	if chatOpts.ActiveThinkState != "" && api.registry != nil {
+		if _, ok := api.registry.GetConfig(chatOpts.ActiveThinkState); !ok {
+			http.Error(w, "Unknown active_think_state", http.StatusBadRequest)
+			return
+		}
+	}
+
+	meta, err := api.manager.CreateChatWithOptions(r.Context(), spaceID, chatOpts)
 	if err != nil {
+		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "reserved") {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	if chatOpts.FocusPrompt != "" {
+		if svc := api.manager.GetServiceForRoot(spaceID, meta.EffectiveSourceRoot()); svc != nil && svc.Dispatcher() != nil {
+			chatAddr := &thinkgraph.ChatAddress{ChatID: meta.ID, ProjectID: spaceID}
+			if ctxErr := svc.SaveSpaceContext(r.Context(), chatAddr, thinkgraph.SpaceContext{
+				ID:      uuid.NewV7(),
+				Content: chatOpts.FocusPrompt,
+			}); ctxErr != nil {
+				slog.WarnContext(r.Context(), "failed saving initial chat focus_prompt as SpaceContext",
+					"space_id", spaceID,
+					"chat_id", meta.ID,
+					"error", ctxErr,
+				)
+			}
+		}
 	}
 
 	data, err := facade.MarshalRESTChatMeta(meta)

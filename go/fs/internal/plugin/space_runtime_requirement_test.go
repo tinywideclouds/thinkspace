@@ -64,3 +64,68 @@ func TestResolveSpaceContainerRequirement_HonorsLocalOverrideAndContainerDefault
 		t.Fatalf("expected SpaceState.Runtime='container' to enable containerized workbench")
 	}
 }
+
+func TestResolveRootContainerRequirement_IsolatesLocalAndContainerPeerRoots(t *testing.T) {
+	ctx := context.Background()
+	baseRoot := t.TempDir()
+	sm := thinkspace.NewServiceManager(nil, baseRoot, func(string) workbench.Versioner { return nil }, nil)
+
+	lookup := mapConfigLookup{
+		"golang": {
+			Name:    "golang",
+			Runtime: thinkstate.RuntimeLocal,
+		},
+		"typescript": {
+			Name:    "typescript",
+			Driver:  "plugin",
+			Runtime: thinkstate.RuntimeContainer,
+			Plugin:  thinkstate.PluginConfig{WorkbenchEndpoint: "127.0.0.1:50055"},
+		},
+	}
+
+	const spaceID = "split-stack"
+	_, err := sm.UpdateRoot(spaceID, "main", func(r *thinkspace.SourceRoot) {
+		r.Runtime = thinkstate.RuntimeLocal
+		r.ThinkStates = []string{"golang"}
+	})
+	if err != nil {
+		t.Fatalf("UpdateRoot(main) failed: %v", err)
+	}
+
+	_, err = sm.CreateOrCloneRoot(ctx, spaceID, thinkspace.SourceRoot{
+		ID:          "ng-ui",
+		Name:        "Angular UI",
+		ThinkStates: []string{"typescript"},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrCloneRoot(ng-ui) failed: %v", err)
+	}
+
+	if got := plugin.ContainerWorkbenchSpaceID(spaceID, "main"); got != "split-stack" {
+		t.Errorf("expected main container space ID 'split-stack', got %q", got)
+	}
+	if got := plugin.ContainerWorkbenchSpaceID(spaceID, "ng-ui"); got != "split-stack--ng-ui" {
+		t.Errorf("expected secondary root container space ID 'split-stack--ng-ui', got %q", got)
+	}
+
+	// Main root stays local even though sibling 'ng-ui' uses containerized TypeScript!
+	mainNeedsDocker, _ := plugin.ResolveRootContainerRequirement(ctx, spaceID, "main", lookup, sm)
+	if mainNeedsDocker {
+		t.Errorf("expected 'main' root to remain local without requiring Docker")
+	}
+
+	// Sibling 'ng-ui' inherits container requirement from its bound 'typescript' ThinkState!
+	uiNeedsDocker, uiEp := plugin.ResolveRootContainerRequirement(ctx, spaceID, "ng-ui", lookup, sm)
+	if !uiNeedsDocker || uiEp != "127.0.0.1:50055" {
+		t.Errorf("expected 'ng-ui' root to require container at 127.0.0.1:50055, got needs=%v ep=%q", uiNeedsDocker, uiEp)
+	}
+
+	// Explicitly switching 'ng-ui' to Safe Local / Local disables container requirement on 'ng-ui'
+	_, _ = sm.UpdateRoot(spaceID, "ng-ui", func(r *thinkspace.SourceRoot) {
+		r.Runtime = thinkstate.RuntimeLocal
+	})
+	uiNeedsAfterLocal, _ := plugin.ResolveRootContainerRequirement(ctx, spaceID, "ng-ui", lookup, sm)
+	if uiNeedsAfterLocal {
+		t.Errorf("expected explicit RuntimeLocal on 'ng-ui' to disable container requirement")
+	}
+}

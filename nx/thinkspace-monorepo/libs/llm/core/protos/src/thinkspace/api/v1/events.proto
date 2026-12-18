@@ -202,12 +202,40 @@ message SpaceInfo {
   bool is_configured = 3;
 }
 
+message CreateSpaceRequest {
+  string id = 1;
+  string name = 2;
+  string think_state = 3;
+}
+
+message SourceRoot {
+  string id = 1;
+  string name = 2;
+  RuntimeKind runtime = 3;
+  string repo_url = 4;
+  string default_branch = 5;
+  repeated string think_states = 6;
+}
+
+message SourceRootList {
+  repeated SourceRoot roots = 1;
+}
+
+message UpdateSourceRootRequest {
+  optional string name = 1;
+  RuntimeKind runtime = 2;
+  optional string default_branch = 3;
+  repeated string think_states = 4;
+  bool replace_think_states = 5;
+}
+
 message ChatMeta {
   string id = 1;
   string name = 2;
   string created_at = 3;
   string active_think_state = 4;
   string active_branch = 5;
+  string source_root = 6;
 }
 
 message BranchFork {
@@ -224,6 +252,9 @@ message ChatMetaList {
 
 message CreateChatRequest {
   string name = 1;
+  string source_root = 2;
+  string active_think_state = 3;
+  string focus_prompt = 4;
 }
 
 message ReviewPolicySettings {
@@ -288,6 +319,7 @@ message SpaceShortcutsCatalog {
   ChallengeRetention default_challenge_retention = 5;
   repeated ThinkStateShortcut shortcuts = 6;
   repeated ComposerCommand commands = 7;
+  string source_root = 8;
 }
 
 // --- Full ThinkState Scaffolding & Container Readiness REST Payloads ---
@@ -307,12 +339,14 @@ message ThinkStateScaffoldPreview {
   repeated string local_safe_verify_commands = 13;
   repeated string skipped_in_local_safe_commands = 14;
   bool docker_available = 15;
+  string source_root = 16;
 }
 
 message SaveThinkStateConfigRequest {
   string config_yaml = 1;
   RuntimeKind selected_runtime = 2;
   optional bool local_safe_mode = 3;
+  string source_root = 4;
 }
 
 message ContainerReadinessResponse {
@@ -322,6 +356,7 @@ message ContainerReadinessResponse {
   string endpoint = 4;
   string image = 5;
   string message = 6;
+  string source_root = 7;
 }
 
 message ContextSource {
@@ -559,6 +594,7 @@ message WorkbenchStatus {
   repeated string active_candidates = 6;
   repeated ProposalRecord proposals = 7;
   map<string, string> heads = 8;
+  string source_root = 9;
 }
 
 message TreeEntry {
@@ -571,6 +607,7 @@ message TreeEntry {
 message WorkbenchTree {
   string ref = 1;
   repeated TreeEntry entries = 2;
+  string source_root = 3;
 }
 
 message FilePreview {
@@ -581,6 +618,7 @@ message FilePreview {
   bool truncated = 5;
   bool is_binary = 6;
   string language = 7;
+  string source_root = 8;
 }
 
 message CandidateDiffResponse {
@@ -588,6 +626,7 @@ message CandidateDiffResponse {
   string base_branch = 2;
   string diff = 3;
   repeated FileChangeSummary files = 4;
+  string source_root = 5;
 }
 
 // --- Outbound Data (Server -> Client) ---
@@ -671,6 +710,7 @@ message RequestScaffold {
   repeated string verify_commands = 10;
   repeated string skipped_in_local_safe_commands = 11;
   string default_config_yaml = 12;
+  string source_root = 13;
 }
 
 message RequestPhaseGate {

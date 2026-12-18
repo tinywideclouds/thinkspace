@@ -200,7 +200,7 @@ describe('ChatInputComponent', () => {
     expect(component.isSlashFiltering()).toBe(false);
   });
 
-  it('supports !w Wikipedia autocomplete, reactively syncs bangQueryChanged, stages multiple removable chips, and emits contextSources', () => {
+  it('supports !f / !file Workbench Files and !w Wikipedia autocomplete without prefix collision, stages chips, and emits contextSources', () => {
     const querySpy = vi.spyOn(component.bangQueryChanged, 'emit');
     const sendSpy = vi.spyOn(component.sendPrompt, 'emit');
     const host = fixture.nativeElement as HTMLElement;
@@ -212,19 +212,55 @@ describe('ChatInputComponent', () => {
 
     expect(component.isBangActive()).toBe(true);
     expect(component.activeBangProvider()).toBeNull();
+    expect(host.textContent).toContain('!f');
+    expect(host.textContent).toContain('Workbench Files');
     expect(host.textContent).toContain('!w');
     expect(host.textContent).toContain('Wikipedia');
 
+    // Tab selects the first provider (!f Workbench Files)
     component.onKeydown(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }), textarea);
     fixture.detectChanges();
 
-    expect(textarea.value).toBe('!w ');
-    expect(component.activeBangProvider()?.id).toBe('wikipedia');
+    expect(textarea.value).toBe('!f ');
+    expect(component.activeBangProvider()?.id).toBe('file');
+    expect(host.textContent).toContain('Searches files inside this ThinkSpace workbench only');
 
+    // Typing !file alias also resolves cleanly to 'file'
+    textarea.value = '!file death of unama';
+    component.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    expect(component.activeBangProvider()?.id).toBe('file');
+    expect(querySpy).toHaveBeenLastCalledWith({
+      providerId: 'file',
+      query: 'death of unama',
+    });
+
+    componentRef.setInput('bangSuggestions', [
+      {
+        id: 'epic-nodes:main/sumerian/ur-3/death-of-ur-nammu.md',
+        kind: 'file',
+        title: 'The Death of Ur-Nammu',
+        url: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+        description: 'main/sumerian/ur-3/death-of-ur-nammu.md — Royal elegy',
+      },
+    ]);
+    fixture.detectChanges();
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(textarea.value).toBe('');
+    expect(component.stagedSources()).toHaveLength(1);
+    expect(component.stagedSources()[0].kind).toBe('file');
+    expect(component.stagedSources()[0].url).toBe('fs://main/sumerian/ur-3/death-of-ur-nammu.md');
+
+    // Also attach a !w Wikipedia chip in the same turn
     textarea.value = '!w the epic of';
     component.onAdditionalInput(textarea);
     fixture.detectChanges();
 
+    expect(component.activeBangProvider()?.id).toBe('wikipedia');
     expect(querySpy).toHaveBeenLastCalledWith({
       providerId: 'wikipedia',
       query: 'the epic of',
@@ -238,61 +274,36 @@ describe('ChatInputComponent', () => {
         url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
         description: 'Epic poem from ancient Mesopotamia',
       },
-      {
-        id: 'wiki-202',
-        kind: 'wikipedia',
-        title: 'The Epic of Manas',
-        url: 'https://en.wikipedia.org/wiki/Epic_of_Manas',
-        description: 'Traditional epic poem',
-      },
     ]);
     fixture.detectChanges();
-
-    expect(host.textContent).toContain('Epic of Gilgamesh');
-    expect(host.textContent).toContain('Epic poem from ancient Mesopotamia');
 
     component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
     fixture.detectChanges();
 
-    expect(textarea.value).toBe('');
-    expect(querySpy).toHaveBeenLastCalledWith(null);
-    expect(component.stagedSources()).toHaveLength(1);
-    expect(component.stagedSources()[0].title).toBe('Epic of Gilgamesh');
-    expect(component.stagedSources()[0].retrievalUrl).toBe(
-      'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh'
-    );
-
-    component.selectBangSuggestion({
-      id: 'wiki-303',
-      kind: 'wikipedia',
-      title: 'Song of Kumarbi',
-      url: 'https://en.wikipedia.org/wiki/Song_of_Kumarbi',
-    });
-    fixture.detectChanges();
     expect(component.stagedSources()).toHaveLength(2);
 
-    const removeKumarbiBtn = host.querySelector(
-      'button[aria-label="Remove Song of Kumarbi"]'
+    const removeWikiBtn = host.querySelector(
+      'button[aria-label="Remove Epic of Gilgamesh"]'
     ) as HTMLButtonElement;
-    expect(removeKumarbiBtn).toBeTruthy();
-    removeKumarbiBtn.click();
+    expect(removeWikiBtn).toBeTruthy();
+    removeWikiBtn.click();
     fixture.detectChanges();
     expect(component.stagedSources()).toHaveLength(1);
 
-    textarea.value = 'Compare Enkidu and Humbaba';
+    textarea.value = 'Summarize the Netherworld gifts section';
     component.submitAndReset(textarea);
     fixture.detectChanges();
 
     expect(sendSpy).toHaveBeenCalledWith({
-      text: 'Compare Enkidu and Humbaba',
+      text: 'Summarize the Netherworld gifts section',
       roleOverride: undefined,
       contextSources: [
         {
-          kind: 'wikipedia',
-          title: 'Epic of Gilgamesh',
-          url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
-          retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
-          description: 'Epic poem from ancient Mesopotamia',
+          kind: 'file',
+          title: 'The Death of Ur-Nammu',
+          url: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+          retrievalUrl: 'fs://main/sumerian/ur-3/death-of-ur-nammu.md',
+          description: 'main/sumerian/ur-3/death-of-ur-nammu.md — Royal elegy',
         },
       ],
     });

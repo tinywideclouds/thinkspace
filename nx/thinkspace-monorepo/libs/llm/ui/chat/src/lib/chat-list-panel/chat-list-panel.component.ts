@@ -2,114 +2,54 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  computed,
   effect,
   input,
   output,
   signal,
   viewChild,
 } from '@angular/core';
-import { ChatMeta } from '@org/llm-domain-thinkspace';
+import { ChatMeta, CreateChatInput } from '@org/llm-domain-thinkspace';
+import { DEFAULT_SOURCE_ROOT_ID, SourceRoot } from '@org/llm-domain-workbench';
 
 @Component({
   selector: 'llm-chat-list-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './chat-list-panel.component.html',
   host: { class: 'flex flex-col h-full w-full overflow-hidden' },
-  template: `
-    <header class="px-3.5 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 shrink-0">
-      <strong
-        style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
-        class="font-bold uppercase tracking-wider text-gray-700 truncate">
-        Conversations
-      </strong>
-
-      <button
-        type="button"
-        (click)="startNewChat()"
-        aria-label="New conversation"
-        style="font-size: calc(0.66rem * var(--llm-font-scale, 1))"
-        class="px-2.5 py-1 rounded-md font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer transition-colors">
-        + New Chat
-      </button>
-    </header>
-
-    <div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
-      @if (isCreating()) {
-        <div class="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 flex flex-col gap-2">
-          <input
-            #newChatTitleInput
-            type="text"
-            aria-label="New chat title"
-            [value]="draftTitle()"
-            (input)="onDraftInput($event)"
-            (keydown.enter)="submitNewChat()"
-            (keydown.escape)="cancelNewChat()"
-            placeholder="Chat title (optional)..."
-            class="w-full px-2.5 py-1.5 text-xs bg-white border border-blue-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          <div class="flex items-center justify-end gap-1.5">
-            <button
-              type="button"
-              (click)="cancelNewChat()"
-              class="px-2 py-1 text-[11px] font-semibold text-gray-600 hover:text-gray-900 bg-white border border-gray-200 rounded cursor-pointer">
-              Cancel
-            </button>
-            <button
-              type="button"
-              (click)="submitNewChat()"
-              class="px-2.5 py-1 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer">
-              Create
-            </button>
-          </div>
-        </div>
-      }
-
-      @if (chats().length === 0) {
-        <div class="p-6 text-center text-xs text-gray-400 italic">
-          No conversations in this space yet. Click <strong>+ New Chat</strong> to start one.
-        </div>
-      } @else {
-        <div class="flex flex-col gap-1">
-          @for (chat of chats(); track chat.id) {
-            @let isCurrent = activeChatId() === chat.id;
-            <button
-              type="button"
-              (click)="chatSelected.emit(chat.id)"
-              [class]="isCurrent
-                ? 'w-full text-left px-3 py-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 bg-blue-50/90 border-blue-300 text-blue-950 font-bold shadow-2xs'
-                : 'w-full text-left px-3 py-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2 bg-white border-gray-200 hover:border-blue-200 hover:bg-gray-50 text-gray-800 font-medium'">
-              <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-                <span
-                  style="font-size: calc(0.76rem * var(--llm-font-scale, 1))"
-                  class="truncate">
-                  {{ chat.name || chat.id }}
-                </span>
-                @if (chat.createdAt) {
-                  <span class="text-[10px] font-mono text-gray-400 truncate">
-                    {{ chat.createdAt.slice(0, 10) }}
-                  </span>
-                }
-              </div>
-              @if (isCurrent) {
-                <span class="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
-              }
-            </button>
-          }
-        </div>
-      }
-    </div>
-  `,
 })
 export class ChatListPanelComponent {
   private newChatTitleInput = viewChild<ElementRef<HTMLInputElement>>('newChatTitleInput');
 
   public chats = input<ChatMeta[]>([]);
   public activeChatId = input<string | null>(null);
+  public roots = input<ReadonlyArray<SourceRoot>>([]);
+  public availableThinkStates = input<ReadonlyArray<string>>([]);
+  public defaultSourceRoot = input<string>(DEFAULT_SOURCE_ROOT_ID);
+  public defaultThinkState = input<string>('');
 
   public chatSelected = output<string>();
   public newChatCreated = output<string>();
+  public newConfiguredChatCreated = output<CreateChatInput>();
 
   public isCreating = signal<boolean>(false);
+  public showOptions = signal<boolean>(false);
   public draftTitle = signal<string>('');
+  public draftSourceRoot = signal<string>(DEFAULT_SOURCE_ROOT_ID);
+  public draftThinkState = signal<string>('');
+  public draftFocusPrompt = signal<string>('');
+
+  public effectiveRoots = computed<ReadonlyArray<SourceRoot>>(() => {
+    const list = this.roots();
+    return list.length > 0
+      ? list
+      : [{ id: DEFAULT_SOURCE_ROOT_ID, name: 'Main', thinkStates: [] }];
+  });
+
+  public selectableThinkStates = computed<string[]>(() =>
+    this.availableThinkStates().filter((ts) => Boolean(ts && ts !== 'intake'))
+  );
 
   constructor() {
     effect(() => {
@@ -120,24 +60,82 @@ export class ChatListPanelComponent {
     });
   }
 
-  public startNewChat(): void {
+  public startNewChat(withOptions = false): void {
     this.draftTitle.set('');
+    this.draftSourceRoot.set(this.defaultSourceRoot() || DEFAULT_SOURCE_ROOT_ID);
+    this.draftThinkState.set(
+      withOptions && this.defaultThinkState() && this.defaultThinkState() !== 'intake'
+        ? this.defaultThinkState()
+        : ''
+    );
+    this.draftFocusPrompt.set('');
+    this.showOptions.set(withOptions);
     this.isCreating.set(true);
+  }
+
+  public toggleOptionsExpanded(): void {
+    this.showOptions.update((v) => !v);
   }
 
   public cancelNewChat(): void {
     this.isCreating.set(false);
+    this.showOptions.set(false);
     this.draftTitle.set('');
+    this.draftFocusPrompt.set('');
   }
 
   public onDraftInput(event: Event): void {
     this.draftTitle.set((event.target as HTMLInputElement).value);
   }
 
+  public onDraftRootChange(event: Event): void {
+    const rootId = (event.target as HTMLSelectElement).value || DEFAULT_SOURCE_ROOT_ID;
+    this.draftSourceRoot.set(rootId);
+    const matchedRoot = this.effectiveRoots().find((r) => r.id === rootId);
+    if (matchedRoot && matchedRoot.thinkStates.length === 1 && !this.draftThinkState()) {
+      this.draftThinkState.set(matchedRoot.thinkStates[0]);
+    }
+  }
+
+  public onDraftThinkStateChange(event: Event): void {
+    this.draftThinkState.set((event.target as HTMLSelectElement).value);
+  }
+
+  public onDraftFocusInput(event: Event): void {
+    this.draftFocusPrompt.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  public onTitleEnter(event: Event): void {
+    event.preventDefault();
+    this.submitNewChat();
+  }
+
   public submitNewChat(): void {
-    const trimmed = this.draftTitle().trim();
+    const trimmedTitle = this.draftTitle().trim();
+    const chosenRoot = this.draftSourceRoot().trim();
+    const chosenState = this.draftThinkState().trim();
+    const focusPrompt = this.draftFocusPrompt().trim();
+    const hasCustomOptions =
+      this.showOptions() &&
+      ((chosenRoot !== '' && chosenRoot !== DEFAULT_SOURCE_ROOT_ID) ||
+        chosenState !== '' ||
+        focusPrompt !== '');
+
     this.isCreating.set(false);
+    this.showOptions.set(false);
     this.draftTitle.set('');
-    this.newChatCreated.emit(trimmed);
+    this.draftFocusPrompt.set('');
+
+    if (hasCustomOptions) {
+      this.newConfiguredChatCreated.emit({
+        name: trimmedTitle,
+        ...(chosenRoot ? { sourceRoot: chosenRoot } : {}),
+        ...(chosenState ? { activeThinkState: chosenState } : {}),
+        ...(focusPrompt ? { focusPrompt } : {}),
+      });
+      return;
+    }
+
+    this.newChatCreated.emit(trimmedTitle);
   }
 }

@@ -11,15 +11,16 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// ContainerReadinessProber provisions or checks readiness of a containerized workbench for spaceID/thinkState.
-type ContainerReadinessProber func(ctx context.Context, spaceID string, thinkState string, cfg thinkstate.Config) (endpoint string, err error)
+// ContainerReadinessProber provisions or checks readiness of a containerized workbench for containerSpaceID/thinkState.
+type ContainerReadinessProber func(ctx context.Context, containerSpaceID string, thinkState string, cfg thinkstate.Config) (endpoint string, err error)
 
-// ScaffoldAPI serves ThinkState YAML configuration previews, edits, runtime/safe-local selection,
-// and container readiness checks for the Full Scaffolding UI view.
+// ScaffoldAPI serves ThinkState YAML configuration previews, edits, per-root runtime selection,
+// per-ThinkState safe-local policy, and container readiness checks.
 type ScaffoldAPI struct {
 	registry        *config.Registry
 	manager         *thinkspace.ServiceManager
@@ -50,11 +51,34 @@ func (s *ScaffoldAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/spaces/{space_id}/scaffold/{think_state}/readiness", s.handleCheckReadiness)
 }
 
-func (s *ScaffoldAPI) buildPreview(spaceID string, thinkStateID string) (facade.ThinkStateScaffoldPreview, int, error) {
+func resolveScaffoldRootID(r *http.Request, explicitBodyRoot string, mgr *thinkspace.ServiceManager, spaceID string) (string, bool) {
+	candidate := strings.TrimSpace(explicitBodyRoot)
+	if candidate == "" {
+		candidate = strings.TrimSpace(r.URL.Query().Get("root"))
+	}
+	if candidate == "" {
+		candidate = strings.TrimSpace(r.URL.Query().Get("source_root"))
+	}
+	if candidate == "" && mgr != nil {
+		if chatID := strings.TrimSpace(r.URL.Query().Get("chat_id")); isValidPathSegment(chatID) {
+			if meta, err := mgr.GetChatMeta(spaceID, chatID); err == nil {
+				candidate = meta.EffectiveSourceRoot()
+			}
+		}
+	}
+	norm := thinkspace.NormalizeSourceRootID(candidate)
+	if !isValidPathSegment(norm) || norm == "chats" || strings.HasPrefix(norm, ".") {
+		return "", false
+	}
+	return norm, true
+}
+
+func (s *ScaffoldAPI) buildPreview(spaceID string, rootID string, thinkStateID string) (facade.ThinkStateScaffoldPreview, int, error) {
 	if s == nil || s.registry == nil || s.manager == nil {
 		return facade.ThinkStateScaffoldPreview{}, http.StatusInternalServerError, fmt.Errorf("registry or workspace manager unavailable")
 	}
 
+	normRoot := thinkspace.NormalizeSourceRootID(rootID)
 	baseCfg, exists := s.registry.GetConfig(thinkStateID)
 	if !exists {
 		return facade.ThinkStateScaffoldPreview{}, http.StatusNotFound, fmt.Errorf("unknown think_state %q", thinkStateID)
@@ -105,17 +129,20 @@ func (s *ScaffoldAPI) buildPreview(spaceID string, thinkStateID string) (facade.
 	skippedUnsafe := effectiveCfg.AllUnsafeLocalCommands()
 
 	defaultRuntime := baseCfg.EffectiveRuntime()
-	spaceRuntime := spaceState.NormalizedRuntime()
-	localSafeMode := spaceState.SafeLocal
-	if spaceRuntime == thinkstate.RuntimeUnspecified && !existsOnDisk && len(skippedUnsafe) > 0 {
-		localSafeMode = true
+	sourceRootCfg := spaceState.EffectiveRoot(normRoot)
+	rootRuntime := sourceRootCfg.NormalizedRuntime()
+
+	localSafeMode, _ := spaceState.ThinkStateSafeLocal(thinkStateID, effectiveCfg.DefaultSafeLocal())
+	if rootRuntime == thinkstate.RuntimeContainer {
+		localSafeMode = false
 	}
 
 	return facade.ThinkStateScaffoldPreview{
 		SpaceID:                    spaceID,
+		SourceRoot:                 normRoot,
 		ThinkState:                 thinkStateID,
 		DefaultRuntime:             defaultRuntime,
-		SpaceRuntime:               spaceRuntime,
+		SpaceRuntime:               rootRuntime,
 		LocalSafeMode:              localSafeMode,
 		Image:                      effectiveCfg.Plugin.Image,
 		ScaffoldDirectories:        slices.Clone(effectiveCfg.ScaffoldDirectories),
@@ -137,8 +164,13 @@ func (s *ScaffoldAPI) handleGetPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid space_id or think_state", http.StatusBadRequest)
 		return
 	}
+	rootID, ok := resolveScaffoldRootID(r, "", s.manager, spaceID)
+	if !ok {
+		http.Error(w, "Invalid root parameter", http.StatusBadRequest)
+		return
+	}
 
-	preview, status, err := s.buildPreview(spaceID, thinkStateID)
+	preview, status, err := s.buildPreview(spaceID, rootID, thinkStateID)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
@@ -179,6 +211,12 @@ func (s *ScaffoldAPI) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rootID, ok := resolveScaffoldRootID(r, req.SourceRoot, s.manager, spaceID)
+	if !ok {
+		http.Error(w, "Invalid source_root parameter", http.StatusBadRequest)
+		return
+	}
+
 	configsDir := filepath.Join(s.manager.WorkspaceRoot(), spaceID, "chats", thinkspace.ConfigsLocation)
 	if trimmedYAML := strings.TrimSpace(req.ConfigYAML); trimmedYAML != "" {
 		parsed, parseErr := config.ParseConfigBytes([]byte(trimmedYAML))
@@ -209,23 +247,29 @@ func (s *ScaffoldAPI) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.SelectedRuntime != thinkstate.RuntimeUnspecified || req.LocalSafeMode != nil {
-		if err := s.manager.UpdateSpaceState(spaceID, func(st *thinkspace.SpaceState) {
-			if req.SelectedRuntime != thinkstate.RuntimeUnspecified {
-				st.Runtime = req.SelectedRuntime
-			}
-			if req.SelectedRuntime == thinkstate.RuntimeContainer {
-				st.SafeLocal = false
-			} else if req.LocalSafeMode != nil {
-				st.SafeLocal = *req.LocalSafeMode
-			}
+	if req.SelectedRuntime != thinkstate.RuntimeUnspecified {
+		if _, err := s.manager.UpdateRoot(spaceID, rootID, func(cur *thinkspace.SourceRoot) {
+			cur.Runtime = req.SelectedRuntime
 		}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
 
-	preview, status, err := s.buildPreview(spaceID, thinkStateID)
+	if err := s.manager.UpdateSpaceState(spaceID, func(st *thinkspace.SpaceState) {
+		st.AddThinkStateToRoot(rootID, thinkStateID)
+		if strings.TrimSpace(st.ThinkState) == "" || st.ThinkState == "intake" {
+			st.ThinkState = thinkStateID
+		}
+		if req.LocalSafeMode != nil && req.SelectedRuntime != thinkstate.RuntimeContainer {
+			st.SetThinkStateSafeLocal(thinkStateID, *req.LocalSafeMode)
+		}
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	preview, status, err := s.buildPreview(spaceID, rootID, thinkStateID)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
@@ -249,6 +293,11 @@ func (s *ScaffoldAPI) handleCheckReadiness(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Server unavailable", http.StatusInternalServerError)
 		return
 	}
+	rootID, ok := resolveScaffoldRootID(r, "", s.manager, spaceID)
+	if !ok {
+		http.Error(w, "Invalid root parameter", http.StatusBadRequest)
+		return
+	}
 
 	effectiveReg := s.registry
 	if resolved, err := s.registry.ResolveForChat(s.manager.WorkspaceRoot(), spaceID, ""); err == nil && resolved != nil {
@@ -262,6 +311,7 @@ func (s *ScaffoldAPI) handleCheckReadiness(w http.ResponseWriter, r *http.Reques
 
 	status := facade.ContainerReadinessStatus{
 		SpaceID:    spaceID,
+		SourceRoot: rootID,
 		ThinkState: thinkStateID,
 		Image:      cfg.Plugin.Image,
 	}
@@ -270,7 +320,8 @@ func (s *ScaffoldAPI) handleCheckReadiness(w http.ResponseWriter, r *http.Reques
 		status.Ready = false
 		status.Message = "Container runtime is not enabled on this host (use local or safe local mode)."
 	} else {
-		ep, err := s.containerProber(r.Context(), spaceID, thinkStateID, cfg)
+		containerKey := plugin.ContainerWorkbenchSpaceID(spaceID, rootID)
+		ep, err := s.containerProber(r.Context(), containerKey, thinkStateID, cfg)
 		if err != nil {
 			status.Ready = false
 			status.Message = err.Error()

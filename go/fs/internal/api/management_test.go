@@ -143,8 +143,8 @@ func TestManagementAPI_SpaceSettingsAndShortcuts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode shortcuts failed: %v", err)
 	}
-	if shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
-		t.Errorf("expected golang shortcuts with HasChatRole=true, got %+v", shortcutsResp)
+	if shortcutsResp.SourceRoot != "main" || shortcutsResp.ThinkState != "golang" || !shortcutsResp.HasChatRole || len(shortcutsResp.Shortcuts) < 3 {
+		t.Errorf("expected golang shortcuts on main root with HasChatRole=true, got %+v", shortcutsResp)
 	}
 	foundEpicCmd := false
 	foundGuidedCmd := false
@@ -216,6 +216,82 @@ func TestManagementAPI_GetSpaces(t *testing.T) {
 	}
 }
 
+func TestManagementAPI_CreateSpaceAndConfiguredChatOptions(t *testing.T) {
+	mux, manager := setupManagementAPI(t)
+
+	// 1. POST /api/spaces creates slugified space directory + workbench/main + persisted display Name
+	createSpaceBody, _ := facade.MarshalRESTCreateSpaceRequest(facade.CreateSpaceInput{
+		Name:       "Early Mediterranean Societies",
+		ThinkState: "concept",
+	})
+	createSpaceReq := httptest.NewRequest(http.MethodPost, "/api/spaces", bytes.NewReader(createSpaceBody))
+	createSpaceRR := httptest.NewRecorder()
+	mux.ServeHTTP(createSpaceRR, createSpaceReq)
+	if createSpaceRR.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for POST /api/spaces, got %d (%s)", createSpaceRR.Code, createSpaceRR.Body.String())
+	}
+
+	createdSpace, err := facade.UnmarshalRESTSpaceInfo(createSpaceRR.Body.Bytes())
+	if err != nil {
+		t.Fatalf("UnmarshalRESTSpaceInfo failed: %v", err)
+	}
+	if createdSpace.ID != "early-mediterranean-societies" || createdSpace.Name != "Early Mediterranean Societies" || !createdSpace.IsConfigured {
+		t.Fatalf("unexpected created space info: %+v", createdSpace)
+	}
+	if _, err := os.Stat(manager.SourceRootDirectory(createdSpace.ID, "main")); err != nil {
+		t.Errorf("expected default workbench/main root materialized on CreateSpace: %v", err)
+	}
+
+	// Duplicate POST /api/spaces returns 409 Conflict
+	dupReq := httptest.NewRequest(http.MethodPost, "/api/spaces", bytes.NewReader(createSpaceBody))
+	dupRR := httptest.NewRecorder()
+	mux.ServeHTTP(dupRR, dupReq)
+	if dupRR.Code != http.StatusConflict {
+		t.Errorf("expected 409 Conflict on duplicate space creation, got %d", dupRR.Code)
+	}
+
+	// GET /api/spaces returns human-friendly display Name
+	listSpacesReq := httptest.NewRequest(http.MethodGet, "/api/spaces", nil)
+	listSpacesRR := httptest.NewRecorder()
+	mux.ServeHTTP(listSpacesRR, listSpacesReq)
+	listedSpaces, err := facade.UnmarshalRESTSpaces(listSpacesRR.Body.Bytes())
+	if err != nil || len(listedSpaces) != 1 || listedSpaces[0].Name != "Early Mediterranean Societies" {
+		t.Errorf("expected GET /api/spaces to surface persisted display Name, got %+v (err=%v)", listedSpaces, err)
+	}
+
+	// 2. POST /api/spaces/{space_id}/chats with SourceRoot, ActiveThinkState, and FocusPrompt
+	chatPayload := `{"name":"Ugarit Trade","sourceRoot":"ugarit-texts","activeThinkState":"concept","focusPrompt":"Focus on Late Bronze Age commercial letters in docs/ugarit/."}`
+	chatReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+createdSpace.ID+"/chats", bytes.NewBufferString(chatPayload))
+	chatRR := httptest.NewRecorder()
+	mux.ServeHTTP(chatRR, chatReq)
+	if chatRR.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for configured chat, got %d (%s)", chatRR.Code, chatRR.Body.String())
+	}
+
+	createdChat, err := facade.UnmarshalRESTChatMeta(chatRR.Body.Bytes())
+	if err != nil {
+		t.Fatalf("UnmarshalRESTChatMeta failed: %v", err)
+	}
+	if createdChat.SourceRoot != "ugarit-texts" || createdChat.ActiveThinkState != "concept" {
+		t.Errorf("expected SourceRoot='ugarit-texts' and ActiveThinkState='concept', got %+v", createdChat)
+	}
+
+	// FocusPrompt is persisted as an initial SpaceContext on the new chat
+	getCtxReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+createdSpace.ID+"/chats/"+createdChat.ID+"/contexts", nil)
+	getCtxRR := httptest.NewRecorder()
+	mux.ServeHTTP(getCtxRR, getCtxReq)
+	if getCtxRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for GET contexts, got %d", getCtxRR.Code)
+	}
+	var ctxList pb.SpaceContextList
+	if err := strictProtoUnmarshaler.Unmarshal(getCtxRR.Body.Bytes(), &ctxList); err != nil {
+		t.Fatalf("strict SpaceContextList decode failed: %v", err)
+	}
+	if len(ctxList.Contexts) != 1 || ctxList.Contexts[0].Content != "Focus on Late Bronze Age commercial letters in docs/ugarit/." {
+		t.Errorf("expected initial focusPrompt saved as SpaceContext, got %+v", ctxList.Contexts)
+	}
+}
+
 func TestManagementAPI_MountAndListRepos(t *testing.T) {
 	mux, _ := setupManagementAPI(t)
 	spaceID := "polyglot"
@@ -266,8 +342,8 @@ func TestManagementAPI_CreateAndListChats(t *testing.T) {
 	}
 
 	created, err := facade.UnmarshalRESTChatMeta(rr.Body.Bytes())
-	if err != nil || created.Name != "REST Chat" || created.CreatedAt.IsZero() {
-		t.Fatalf("expected valid protojson ChatMeta with non-zero createdAt, got %+v (err=%v)", created, err)
+	if err != nil || created.Name != "REST Chat" || created.CreatedAt.IsZero() || created.SourceRoot != "main" {
+		t.Fatalf("expected valid protojson ChatMeta with non-zero createdAt and default sourceRoot 'main', got %+v (err=%v)", created, err)
 	}
 
 	emptyReq := httptest.NewRequest(http.MethodPost, "/api/spaces/"+spaceID+"/chats", nil)

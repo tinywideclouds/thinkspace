@@ -1,12 +1,15 @@
 package facade
 
 import (
+	"strings"
+
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 type ThinkStateScaffoldPreview struct {
 	SpaceID                    string
+	SourceRoot                 string
 	ThinkState                 string
 	DefaultRuntime             thinkstate.Runtime
 	SpaceRuntime               thinkstate.Runtime
@@ -24,6 +27,7 @@ type ThinkStateScaffoldPreview struct {
 }
 
 type SaveThinkStateConfigInput struct {
+	SourceRoot      string
 	ConfigYAML      string
 	SelectedRuntime thinkstate.Runtime
 	LocalSafeMode   *bool
@@ -31,6 +35,7 @@ type SaveThinkStateConfigInput struct {
 
 type ContainerReadinessStatus struct {
 	SpaceID    string
+	SourceRoot string
 	ThinkState string
 	Ready      bool
 	Endpoint   string
@@ -41,6 +46,7 @@ type ContainerReadinessStatus struct {
 func MarshalRESTScaffoldPreview(p ThinkStateScaffoldPreview) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.ThinkStateScaffoldPreview{
 		SpaceId:                    p.SpaceID,
+		SourceRoot:                 p.SourceRoot,
 		ThinkState:                 p.ThinkState,
 		DefaultRuntime:             mapRuntimeKindToProto(string(p.DefaultRuntime)),
 		SpaceRuntime:               mapRuntimeKindToProto(string(p.SpaceRuntime)),
@@ -65,6 +71,7 @@ func UnmarshalRESTScaffoldPreview(data []byte) (ThinkStateScaffoldPreview, error
 	}
 	return ThinkStateScaffoldPreview{
 		SpaceID:                    msg.SpaceId,
+		SourceRoot:                 msg.SourceRoot,
 		ThinkState:                 msg.ThinkState,
 		DefaultRuntime:             mapRuntimeKindFromProto(msg.DefaultRuntime),
 		SpaceRuntime:               mapRuntimeKindFromProto(msg.SpaceRuntime),
@@ -84,6 +91,7 @@ func UnmarshalRESTScaffoldPreview(data []byte) (ThinkStateScaffoldPreview, error
 
 func MarshalRESTSaveThinkStateConfigRequest(in SaveThinkStateConfigInput) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.SaveThinkStateConfigRequest{
+		SourceRoot:      in.SourceRoot,
 		ConfigYaml:      in.ConfigYAML,
 		SelectedRuntime: mapRuntimeKindToProto(string(in.SelectedRuntime)),
 		LocalSafeMode:   in.LocalSafeMode,
@@ -96,6 +104,7 @@ func UnmarshalRESTSaveThinkStateConfigRequest(data []byte) (SaveThinkStateConfig
 		return SaveThinkStateConfigInput{}, err
 	}
 	return SaveThinkStateConfigInput{
+		SourceRoot:      strings.TrimSpace(msg.SourceRoot),
 		ConfigYAML:      msg.ConfigYaml,
 		SelectedRuntime: mapRuntimeKindFromProto(msg.SelectedRuntime),
 		LocalSafeMode:   msg.LocalSafeMode,
@@ -105,6 +114,7 @@ func UnmarshalRESTSaveThinkStateConfigRequest(data []byte) (SaveThinkStateConfig
 func MarshalRESTContainerReadiness(st ContainerReadinessStatus) ([]byte, error) {
 	return protoMarshaler.Marshal(&pb.ContainerReadinessResponse{
 		SpaceId:    st.SpaceID,
+		SourceRoot: st.SourceRoot,
 		ThinkState: st.ThinkState,
 		Ready:      st.Ready,
 		Endpoint:   st.Endpoint,
@@ -120,6 +130,7 @@ func UnmarshalRESTContainerReadiness(data []byte) (ContainerReadinessStatus, err
 	}
 	return ContainerReadinessStatus{
 		SpaceID:    msg.SpaceId,
+		SourceRoot: msg.SourceRoot,
 		ThinkState: msg.ThinkState,
 		Ready:      msg.Ready,
 		Endpoint:   msg.Endpoint,

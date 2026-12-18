@@ -16,7 +16,7 @@
         </span>
       } @else {
         <span class="text-[11px] font-bold uppercase tracking-wider text-sky-950">
-          🌐 Attach External Context (<code class="font-mono text-sky-800">!</code>)
+          📎 Attach Context Source (<code class="font-mono text-sky-800">!</code>)
         </span>
       }
     </div>
@@ -38,19 +38,29 @@
     </div>
   </div>
 
-  <div [id]="listboxId()" role="listbox" aria-label="External context suggestions" class="flex flex-col gap-1.5">
+  @if (activeProvider()?.notice; as noticeText) {
+    <div class="px-2.5 py-1 rounded bg-white/75 border border-sky-200/80 text-[11px] text-sky-900">
+      {{ noticeText }}
+    </div>
+  }
+
+  <div [id]="listboxId()" role="listbox" aria-label="Context suggestions" class="flex flex-col gap-1.5">
     @if (activeProvider(); as provider) {
-      @if (!trimmedQuery()) {
+      @if (!trimmedQuery() && suggestions().length === 0 && !isLoading()) {
         <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-sky-900/80">
           {{ provider.placeholder }}
         </div>
       } @else if (isLoading() && suggestions().length === 0) {
         <div class="px-2.5 py-2 rounded-md bg-white/85 border border-sky-200 text-xs font-mono text-sky-700 animate-pulse">
-          Searching {{ provider.label }} for "{{ trimmedQuery() }}"...
+          @if (trimmedQuery()) {
+            Searching {{ provider.label }} for "{{ trimmedQuery() }}"...
+          } @else {
+            Loading {{ provider.label }}...
+          }
         </div>
       } @else if (suggestions().length === 0) {
         <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-gray-500">
-          No {{ provider.label }} articles matching <code class="font-mono text-gray-700">{{ trimmedQuery() }}</code>.
+          No {{ provider.itemNoun || (provider.label + ' items') }} matching <code class="font-mono text-gray-700">{{ trimmedQuery() }}</code>.
         </div>
       } @else {
         <div class="flex flex-col gap-1 max-h-56 overflow-y-auto pr-0.5">

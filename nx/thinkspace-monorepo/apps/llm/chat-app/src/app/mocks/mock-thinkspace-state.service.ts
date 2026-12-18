@@ -1,12 +1,17 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
 import {
   ChallengeRetention,
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
+  ContainerReadinessStatus,
+  CreateChatInput,
+  CreateSpaceInput,
   DEFAULT_SPACE_SETTINGS,
+  SaveThinkStateConfigRequest,
   Space,
   SpaceSettings,
+  ThinkStateScaffoldPreview,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
 import rawMockGraph from './mock-graph.json';
@@ -132,6 +137,16 @@ function humanizeScenarioKey(key: string): string {
     .join(' ');
 }
 
+function slugifyMockId(raw: string, fallback: string): string {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || fallback;
+}
+
 function safeNowIso(): string {
   if (typeof Temporal !== 'undefined' && Temporal.Now?.instant) {
     return Temporal.Now.instant().toString();
@@ -198,27 +213,76 @@ function buildMockDebugCommand(): ComposerCommand {
 @Injectable({ providedIn: 'root' })
 export class MockThinkspaceStateService {
   private chatSeq = 2;
+  private spaceSeq = 2;
+
+  private readonly chatsBySpace = new Map<string, ChatMeta[]>([
+    [
+      'project-alpha',
+      [
+        {
+          id: 'chat-1',
+          name: 'Refactoring Timeline',
+          createdAt: safeNowIso(),
+          sourceRoot: 'main',
+          activeThinkState: 'golang',
+          activeBranch: 'main',
+        },
+        {
+          id: 'chat-2',
+          name: 'Frontend Signals UI',
+          createdAt: safeNowIso(),
+          sourceRoot: 'ng-ui',
+          activeThinkState: 'typescript',
+          activeBranch: 'main',
+        },
+      ],
+    ],
+    [
+      'project-beta',
+      [
+        {
+          id: 'beta-chat-1',
+          name: 'Architecture Notes',
+          createdAt: safeNowIso(),
+          sourceRoot: 'main',
+          activeThinkState: 'concept',
+          activeBranch: 'main',
+        },
+      ],
+    ],
+  ]);
+
+  public supportedThinkStates = signal<string[]>([
+    'concept',
+    'golang',
+    'typescript',
+    'angular',
+  ]);
 
   public activeSpaceId = signal<string | null>('project-alpha');
   public activeChatId = signal<string | null>('chat-1');
 
   public spaces = signal<Space[]>([
-    { id: 'project-alpha', name: 'Alpha Project (Go Mock)', isConfigured: true },
+    { id: 'project-alpha', name: 'Alpha Project (Polyglot Mock)', isConfigured: true },
     { id: 'project-beta', name: 'Beta Project (Concept Mock)', isConfigured: true },
   ]);
 
   public chats = signal<ChatMeta[]>([
-    {
-      id: 'chat-1',
-      name: 'Refactoring Timeline',
-      createdAt: safeNowIso(),
-    },
-    {
-      id: 'chat-2',
-      name: 'Database Migration',
-      createdAt: safeNowIso(),
-    },
+    ...(this.chatsBySpace.get('project-alpha') ?? []),
   ]);
+
+  public activeChat = computed<ChatMeta | null>(() => {
+    const id = this.activeChatId();
+    if (!id) {
+      return null;
+    }
+    return this.chats().find((c) => c.id === id) ?? null;
+  });
+
+  public activeChatSourceRoot = computed<string>(() => {
+    const raw = (this.activeChat()?.sourceRoot || '').trim();
+    return raw || 'main';
+  });
 
   public spaceSettings = signal<SpaceSettings>({ ...DEFAULT_SPACE_SETTINGS });
   public activeThinkState = signal<string>('golang');
@@ -229,12 +293,60 @@ export class MockThinkspaceStateService {
   public shortcuts = signal<ThinkStateShortcut[]>(MOCK_GOLANG_SHORTCUTS);
   public commands = signal<ComposerCommand[]>([]);
 
+  public activeScaffoldPreview = signal<ThinkStateScaffoldPreview | null>(null);
+  public containerReadiness = signal<ContainerReadinessStatus | null>(null);
+  public isPreparingContainer = signal<boolean>(false);
+
   constructor() {
     this.rebuildCommands();
   }
 
+  public async loadAppConfig(): Promise<string[]> {
+    return this.supportedThinkStates();
+  }
+
   public async loadSpaces(): Promise<void> {
     console.log('[MockThinkspaceStateService] Intercepted loadSpaces()');
+  }
+
+  public async createSpace(
+    input: CreateSpaceInput,
+    options?: { createInitialChat?: boolean; initialChatName?: string }
+  ): Promise<{ space: Space; initialChat: ChatMeta | null } | null> {
+    this.spaceSeq += 1;
+    const baseId = slugifyMockId(input.id || input.name, `mock-space-${this.spaceSeq}`);
+    const uniqueId = this.spaces().some((s) => s.id === baseId)
+      ? `${baseId}-${this.spaceSeq}`
+      : baseId;
+
+    const createdSpace: Space = {
+      id: uniqueId,
+      name: input.name.trim() || uniqueId,
+      isConfigured: Boolean(input.thinkState),
+    };
+
+    this.spaces.update((curr) => [...curr, createdSpace]);
+    this.chatsBySpace.set(uniqueId, []);
+    this.activeSpaceId.set(uniqueId);
+    this.chats.set([]);
+    this.activeChatId.set(null);
+    this.activeScaffoldPreview.set(null);
+    this.containerReadiness.set(null);
+    this.isPreparingContainer.set(false);
+
+    if (input.thinkState) {
+      this.applyThinkState(input.thinkState);
+    }
+
+    let initialChat: ChatMeta | null = null;
+    if (options?.createInitialChat) {
+      initialChat = await this.createChat({
+        name: options.initialChatName || 'New Conversation',
+        ...(input.thinkState ? { activeThinkState: input.thinkState } : {}),
+      });
+    }
+
+    return { space: createdSpace, initialChat };
   }
 
   public async loadChats(
@@ -242,25 +354,50 @@ export class MockThinkspaceStateService {
     preferredChatId?: string | null
   ): Promise<void> {
     this.activeSpaceId.set(spaceId);
-    if (preferredChatId && this.chats().some((c) => c.id === preferredChatId)) {
-      this.activeChatId.set(preferredChatId);
-    } else if (!this.activeChatId() && this.chats().length > 0) {
-      this.activeChatId.set(this.chats()[0].id);
-    }
-    const isConceptSpace = spaceId === 'project-beta';
-    this.applyThinkState(isConceptSpace ? 'concept' : 'golang');
+    const spaceChats = [...(this.chatsBySpace.get(spaceId) ?? [])];
+    this.chats.set(spaceChats);
+
+    const resolvedChatId =
+      preferredChatId && spaceChats.some((c) => c.id === preferredChatId)
+        ? preferredChatId
+        : spaceChats.length > 0
+          ? spaceChats[0].id
+          : null;
+    this.activeChatId.set(resolvedChatId);
+
+    const selectedChat = spaceChats.find((c) => c.id === resolvedChatId);
+    const fallbackState = spaceId === 'project-beta' ? 'concept' : 'golang';
+    this.applyThinkState(selectedChat?.activeThinkState || fallbackState);
     console.log(`[MockThinkspaceStateService] Intercepted loadChats(${spaceId})`);
   }
 
-  public async createChat(name: string): Promise<void> {
+  public async createChat(input: string | CreateChatInput): Promise<ChatMeta | null> {
+    const spaceId = this.activeSpaceId();
+    if (!spaceId) {
+      return null;
+    }
+
     this.chatSeq += 1;
+    const opts: CreateChatInput = typeof input === 'string' ? { name: input } : input;
+    const sourceRoot = (opts.sourceRoot || '').trim() || 'main';
+    const thinkState =
+      (opts.activeThinkState || '').trim() || this.activeThinkState() || 'golang';
+
     const newChat: ChatMeta = {
       id: `chat-${this.chatSeq}`,
-      name: name.trim() || 'New Mock Chat',
+      name: (opts.name || '').trim() || `New Conversation (${this.chatSeq})`,
       createdAt: safeNowIso(),
+      sourceRoot,
+      activeThinkState: thinkState,
+      activeBranch: 'main',
     };
-    this.chats.update((current) => [newChat, ...current]);
+
+    const updated = [newChat, ...(this.chatsBySpace.get(spaceId) ?? [])];
+    this.chatsBySpace.set(spaceId, updated);
+    this.chats.set(updated);
     this.activeChatId.set(newChat.id);
+    this.applyThinkState(thinkState);
+    return newChat;
   }
 
   public async loadSpaceSettings(_spaceId?: string): Promise<SpaceSettings> {
@@ -280,9 +417,17 @@ export class MockThinkspaceStateService {
     spaceId?: string;
     chatId?: string | null;
     thinkState?: string;
+    sourceRoot?: string;
   }): Promise<ThinkStateShortcut[]> {
     if (options?.thinkState) {
       this.applyThinkState(options.thinkState);
+    } else if (options?.chatId) {
+      const chat = this.chats().find((c) => c.id === options.chatId);
+      if (chat?.activeThinkState) {
+        this.applyThinkState(chat.activeThinkState);
+      } else {
+        this.rebuildCommands();
+      }
     } else if (options?.spaceId) {
       this.applyThinkState(options.spaceId === 'project-beta' ? 'concept' : 'golang');
     } else {
@@ -291,14 +436,143 @@ export class MockThinkspaceStateService {
     return this.shortcuts();
   }
 
+  public async loadScaffoldPreview(
+    thinkState?: string,
+    spaceId?: string,
+    sourceRoot?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const targetSpace = spaceId || this.activeSpaceId() || 'project-alpha';
+    const targetState = (thinkState || this.activeThinkState() || 'golang').trim();
+    const targetRoot = (sourceRoot || this.activeChatSourceRoot() || 'main').trim();
+    const isContainerState = targetState === 'typescript' || targetState === 'angular';
+
+    const defaultYaml = `${targetState}:\n  version: 2\n  type: "thinkstate"\n  runtime: "${
+      isContainerState ? 'container' : 'local'
+    }"\n  safe_local: ${isContainerState ? 'true' : 'false'}\n  name: "${targetState}"\n`;
+
+    const preview: ThinkStateScaffoldPreview = {
+      spaceId: targetSpace,
+      sourceRoot: targetRoot,
+      thinkState: targetState,
+      defaultRuntime: isContainerState ? 'container' : 'local',
+      spaceRuntime: isContainerState ? 'container' : 'local',
+      localSafeMode: isContainerState,
+      ...(isContainerState ? { image: `thinkspace/${targetState}-plugin:latest` } : {}),
+      scaffoldDirectories: isContainerState ? ['src', 'e2e'] : ['cmd', 'internal'],
+      configTargetPath: `/mock/${targetSpace}/chats/configs/${targetState}.yaml`,
+      configExistsOnDisk: true,
+      configYaml: defaultYaml,
+      defaultConfigYaml: defaultYaml,
+      verifyCommands: isContainerState
+        ? ['npx tsc --noEmit', 'npx vitest run']
+        : ['go build ./...', 'go test ./...'],
+      localSafeVerifyCommands: isContainerState
+        ? ['npx tsc --noEmit']
+        : ['go build ./...', 'go test ./...'],
+      skippedInLocalSafeCommands: isContainerState ? ['npx vitest run'] : [],
+      dockerAvailable: true,
+    };
+
+    this.activeScaffoldPreview.set(preview);
+    return preview;
+  }
+
+  public async saveScaffoldConfig(
+    thinkState: string,
+    req: SaveThinkStateConfigRequest,
+    spaceId?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const targetSpace = spaceId || this.activeSpaceId() || 'project-alpha';
+    const targetRoot = (req.sourceRoot || this.activeChatSourceRoot() || 'main').trim();
+    const base =
+      this.activeScaffoldPreview() ??
+      (await this.loadScaffoldPreview(thinkState, targetSpace, targetRoot));
+    if (!base) {
+      return null;
+    }
+
+    const updated: ThinkStateScaffoldPreview = {
+      ...base,
+      spaceId: targetSpace,
+      sourceRoot: targetRoot,
+      thinkState,
+      spaceRuntime: req.selectedRuntime ?? base.spaceRuntime ?? base.defaultRuntime,
+      localSafeMode:
+        req.selectedRuntime === 'container'
+          ? false
+          : req.localSafeMode ?? base.localSafeMode,
+      configExistsOnDisk: true,
+      configYaml: req.configYaml?.trim() ? req.configYaml : base.configYaml,
+    };
+    this.activeScaffoldPreview.set(updated);
+    return updated;
+  }
+
+  public async prepareContainerInBackground(
+    thinkState: string,
+    spaceId?: string,
+    sourceRoot?: string
+  ): Promise<ContainerReadinessStatus | null> {
+    const targetSpace = spaceId || this.activeSpaceId() || 'project-alpha';
+    const targetRoot = (sourceRoot || this.activeChatSourceRoot() || 'main').trim();
+    this.isPreparingContainer.set(true);
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const status: ContainerReadinessStatus = {
+      spaceId: targetSpace,
+      sourceRoot: targetRoot,
+      thinkState,
+      ready: true,
+      endpoint: '127.0.0.1:50051',
+      image: `thinkspace/${thinkState}-plugin:latest`,
+      message: 'Mock workbench container is ready.',
+    };
+    this.isPreparingContainer.set(false);
+    this.containerReadiness.set(status);
+    return status;
+  }
+
+  public async activatePreparedContainer(
+    thinkState?: string,
+    spaceId?: string,
+    sourceRoot?: string
+  ): Promise<ThinkStateScaffoldPreview | null> {
+    const ready = this.containerReadiness();
+    const targetSpace = spaceId || ready?.spaceId || this.activeSpaceId() || 'project-alpha';
+    const targetState =
+      thinkState || ready?.thinkState || this.activeThinkState() || 'typescript';
+    const targetRoot =
+      sourceRoot || ready?.sourceRoot || this.activeChatSourceRoot() || 'main';
+
+    const updated = await this.saveScaffoldConfig(
+      targetState,
+      {
+        sourceRoot: targetRoot,
+        selectedRuntime: 'container',
+        localSafeMode: false,
+      },
+      targetSpace
+    );
+    this.containerReadiness.set(null);
+    return updated;
+  }
+
+  public dismissContainerReadiness(): void {
+    this.containerReadiness.set(null);
+  }
+
   private applyThinkState(thinkState: string): void {
-    const isGolang = thinkState === 'golang';
+    const isCodeDomain =
+      thinkState === 'golang' ||
+      thinkState === 'typescript' ||
+      thinkState === 'angular';
     this.activeThinkState.set(thinkState);
     this.hasChatRole.set(thinkState !== 'intake');
-    this.supportsChallenge.set(isGolang);
-    this.defaultChallengeTrigger.set(isGolang ? 'on_demand' : '');
-    this.defaultChallengeRetention.set(isGolang ? 'keep_on_fix' : '');
-    this.shortcuts.set(isGolang ? MOCK_GOLANG_SHORTCUTS : MOCK_CONCEPT_SHORTCUTS);
+    this.supportsChallenge.set(isCodeDomain);
+    this.defaultChallengeTrigger.set(isCodeDomain ? 'on_demand' : '');
+    this.defaultChallengeRetention.set(isCodeDomain ? 'keep_on_fix' : '');
+    this.shortcuts.set(
+      thinkState === 'concept' ? MOCK_CONCEPT_SHORTCUTS : MOCK_GOLANG_SHORTCUTS
+    );
     this.rebuildCommands();
   }
 

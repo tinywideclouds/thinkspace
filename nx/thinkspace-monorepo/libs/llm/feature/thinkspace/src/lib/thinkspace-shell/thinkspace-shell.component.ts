@@ -10,9 +10,17 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { Space, SpaceSettings } from '@org/llm-domain-thinkspace';
+import {
+  CreateChatInput,
+  Space,
+  SpaceSettings,
+} from '@org/llm-domain-thinkspace';
 import { ChatItem } from '@org/llm-domain-chat';
-import { normalizeCandidateId } from '@org/llm-domain-workbench';
+import {
+  DEFAULT_SOURCE_ROOT_ID,
+  SourceRoot,
+  normalizeCandidateId,
+} from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import {
@@ -115,12 +123,21 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   private cognitive = inject(CognitiveStore, { optional: true });
 
   private spaceFilterInput = viewChild<ElementRef<HTMLInputElement>>('spaceFilterInput');
+  private newSpaceNameInput = viewChild<ElementRef<HTMLInputElement>>('newSpaceNameInput');
 
   public activeSurface = this.urlCoordinator.activeSurface;
   public deepLinkedFilePath = this.urlCoordinator.deepLinkedFilePath;
   public deepLinkedRef = this.urlCoordinator.deepLinkedRef;
+  public deepLinkedSourceRoot = this.urlCoordinator.deepLinkedSourceRoot;
+  public deepLinkedWorkbenchTab = this.urlCoordinator.deepLinkedWorkbenchTab;
+
   public activeDrawerPanel = signal<ChatLeftDrawerPanel>(null);
   public isSpacePickerOpen = signal<boolean>(false);
+  public isCreatingSpace = signal<boolean>(false);
+  public isSubmittingSpace = signal<boolean>(false);
+  public newSpaceName = signal<string>('');
+  public newSpaceThinkState = signal<string>('');
+  public createSpaceError = signal<string | null>(null);
   public isSettingsOpen = signal<boolean>(false);
   public spaceFilterQuery = signal<string>('');
 
@@ -149,6 +166,38 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     if (!id) return 'Conversations';
     return this.workspace.chats().find((c) => c.id === id)?.name || id;
   });
+
+  public availableRoots = computed<ReadonlyArray<SourceRoot>>(() => {
+    const roots = this.workbench.roots?.();
+    return roots && roots.length > 0
+      ? roots
+      : [{ id: DEFAULT_SOURCE_ROOT_ID, name: 'Main', thinkStates: [] }];
+  });
+
+  public activeWorkbenchRoot = computed<string>(
+    () => this.workbench.activeSourceRoot?.() || DEFAULT_SOURCE_ROOT_ID
+  );
+
+  public activeChatSourceRoot = computed<string>(
+    () => this.workspace.activeChatSourceRoot?.() || DEFAULT_SOURCE_ROOT_ID
+  );
+
+  public activeThinkState = computed<string>(
+    () => this.workspace.activeThinkState?.() || ''
+  );
+
+  public supportedThinkStates = computed<ReadonlyArray<string>>(() => {
+    const states = this.workspace.supportedThinkStates?.() ?? [];
+    return states.length > 0 ? states : ['concept', 'golang', 'typescript'];
+  });
+
+  public selectableThinkStates = computed<string[]>(() =>
+    this.supportedThinkStates().filter((ts) => Boolean(ts && ts !== 'intake'))
+  );
+
+  public canSubmitNewSpace = computed<boolean>(
+    () => Boolean(this.newSpaceName().trim()) && !this.isSubmittingSpace()
+  );
 
   public leftDrawerTabs = computed<LeftDrawerEdgeTab[]>(() => [
     {
@@ -190,9 +239,24 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     });
 
     effect(() => {
+      const spaceId = this.workspace.activeSpaceId();
+      if (!spaceId) return;
+      untracked(() => {
+        void this.workbench.fetchRoots?.(spaceId);
+      });
+    });
+
+    effect(() => {
       const inputEl = this.spaceFilterInput()?.nativeElement;
-      if (this.isSpacePickerOpen() && inputEl) {
+      if (this.isSpacePickerOpen() && !this.isCreatingSpace() && inputEl) {
         queueMicrotask(() => inputEl.focus());
+      }
+    });
+
+    effect(() => {
+      const nameEl = this.newSpaceNameInput()?.nativeElement;
+      if (this.isSpacePickerOpen() && this.isCreatingSpace() && nameEl) {
+        queueMicrotask(() => nameEl.focus());
       }
     });
 
@@ -200,14 +264,88 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
       const req = this.timeline.workbenchOpenRequest();
       if (!req || req.nonce === this.lastWorkbenchOpenNonce) return;
       this.lastWorkbenchOpenNonce = req.nonce;
-      untracked(() => this.openFileInWorkbench(req.path, req.ref ?? null));
+      untracked(() =>
+        this.openFileInWorkbench(req.path, req.ref ?? null, req.sourceRoot ?? null)
+      );
     });
   }
 
   public toggleSpacePicker(): void {
     const next = !this.isSpacePickerOpen();
     this.isSpacePickerOpen.set(next);
-    if (next) this.spaceFilterQuery.set('');
+    if (next) {
+      this.spaceFilterQuery.set('');
+      this.isCreatingSpace.set(false);
+      this.createSpaceError.set(null);
+    }
+  }
+
+  public closeSpacePicker(): void {
+    this.isSpacePickerOpen.set(false);
+    this.isCreatingSpace.set(false);
+    this.createSpaceError.set(null);
+  }
+
+  public startCreatingSpace(): void {
+    this.newSpaceName.set(this.spaceFilterQuery().trim());
+    this.newSpaceThinkState.set('');
+    this.createSpaceError.set(null);
+    this.isCreatingSpace.set(true);
+  }
+
+  public cancelCreatingSpace(): void {
+    this.isCreatingSpace.set(false);
+    this.createSpaceError.set(null);
+  }
+
+  public onNewSpaceNameInput(event: Event): void {
+    this.newSpaceName.set((event.target as HTMLInputElement).value);
+  }
+
+  public onNewSpaceThinkStateChange(event: Event): void {
+    this.newSpaceThinkState.set((event.target as HTMLSelectElement).value);
+  }
+
+  public async submitNewSpace(openOrganizer: boolean): Promise<void> {
+    const trimmedName = this.newSpaceName().trim();
+    if (!trimmedName || this.isSubmittingSpace() || !this.workspace.createSpace) {
+      return;
+    }
+
+    this.isSubmittingSpace.set(true);
+    this.createSpaceError.set(null);
+
+    try {
+      const thinkState = this.newSpaceThinkState().trim() || undefined;
+      const result = await this.workspace.createSpace(
+        { name: trimmedName, ...(thinkState ? { thinkState } : {}) },
+        { createInitialChat: !openOrganizer }
+      );
+      if (!result) {
+        this.createSpaceError.set('Failed to create ThinkSpace.');
+        return;
+      }
+
+      this.closeSpacePicker();
+      if (!result.initialChat || !this.connection.connected()) {
+        this.connection.clearSession();
+      }
+
+      if (openOrganizer) {
+        this.urlCoordinator.openWorkbenchOrganizer(result.space.id);
+      } else {
+        this.urlCoordinator.navigateToChat(
+          result.space.id,
+          result.initialChat?.id ?? null
+        );
+      }
+    } catch (err) {
+      this.createSpaceError.set(
+        err instanceof Error ? err.message : 'Failed to create ThinkSpace.'
+      );
+    } finally {
+      this.isSubmittingSpace.set(false);
+    }
   }
 
   public onSpaceFilterInput(event: Event): void {
@@ -215,7 +353,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   }
 
   public async selectSpace(spaceId: string): Promise<void> {
-    this.isSpacePickerOpen.set(false);
+    this.closeSpacePicker();
     if (!spaceId || spaceId === this.workspace.activeSpaceId()) return;
     await this.workspace.loadChats(spaceId);
     if (!this.workspace.activeChatId() || !this.connection.connected()) {
@@ -261,6 +399,24 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     if (spaceId) this.urlCoordinator.navigateToChat(spaceId, this.workspace.activeChatId());
   }
 
+  public async onNewConfiguredChatCreatedFromDrawer(
+    input: CreateChatInput
+  ): Promise<void> {
+    await this.workspace.createChat(input);
+    if (!this.connection.connected()) this.connection.clearSession();
+    const spaceId = this.workspace.activeSpaceId();
+    if (spaceId) this.urlCoordinator.navigateToChat(spaceId, this.workspace.activeChatId());
+  }
+
+  public async startChatFromWorkbench(input: CreateChatInput): Promise<void> {
+    await this.workspace.createChat(input);
+    if (!this.connection.connected()) this.connection.clearSession();
+    const spaceId = this.workspace.activeSpaceId();
+    if (spaceId) {
+      this.urlCoordinator.navigateToChat(spaceId, this.workspace.activeChatId());
+    }
+  }
+
   public onJumpToDigestFromDrawer(digestId: string): void {
     void this.coordinator.jumpToDigest(digestId);
   }
@@ -272,8 +428,12 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     });
   }
 
-  public openFileInWorkbench(path: string, ref: string | null = null): void {
-    this.urlCoordinator.openFileInWorkbench(path, ref);
+  public openFileInWorkbench(
+    path: string,
+    ref: string | null = null,
+    sourceRoot: string | null = null
+  ): void {
+    this.urlCoordinator.openFileInWorkbench(path, ref, sourceRoot);
   }
 
   public submitReviewDecision(req: WorkbenchReviewDecisionRequest): void {
@@ -306,7 +466,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     if (this.isSpacePickerOpen()) {
       event?.preventDefault();
       event?.stopPropagation();
-      this.isSpacePickerOpen.set(false);
+      this.closeSpacePicker();
     }
   }
 }

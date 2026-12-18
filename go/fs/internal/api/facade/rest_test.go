@@ -1,6 +1,7 @@
 package facade_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,55 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 		t.Errorf("unexpected AppConfig round-trip: %+v (err=%v)", cfgRound, err)
 	}
 
-	// 2. RepoMount & RepoMountList
+	// 2. SourceRoot, SourceRootList, UpdateSourceRootRequest, and legacy RepoMount
+	srcRoot := thinkspace.SourceRoot{
+		ID:            "ng-ui",
+		Name:          "Angular Frontend",
+		Runtime:       thinkstate.RuntimeContainer,
+		RepoURL:       "https://github.com/org/ng-ui.git",
+		DefaultBranch: "main",
+		ThinkStates:   []string{"typescript", "angular"},
+	}
+	rootBytes, err := facade.MarshalRESTSourceRoot(srcRoot)
+	if err != nil {
+		t.Fatalf("MarshalRESTSourceRoot failed: %v", err)
+	}
+	var pbRoot pb.SourceRoot
+	if err := strict.Unmarshal(rootBytes, &pbRoot); err != nil {
+		t.Fatalf("strict SourceRoot unmarshal failed: %v", err)
+	}
+	gotRoot, err := facade.UnmarshalRESTSourceRoot(rootBytes)
+	if err != nil ||
+		gotRoot.ID != "ng-ui" ||
+		gotRoot.Runtime != thinkstate.RuntimeContainer ||
+		!slices.Equal(gotRoot.ThinkStates, []string{"typescript", "angular"}) {
+		t.Errorf("unexpected SourceRoot round-trip: %+v (err=%v)", gotRoot, err)
+	}
+
+	rootListBytes, err := facade.MarshalRESTSourceRootList([]thinkspace.SourceRoot{{ID: "main"}, srcRoot})
+	if err != nil {
+		t.Fatalf("MarshalRESTSourceRootList failed: %v", err)
+	}
+	gotRoots, err := facade.UnmarshalRESTSourceRootList(rootListBytes)
+	if err != nil || len(gotRoots) != 2 || gotRoots[0].ID != "main" || gotRoots[1].ID != "ng-ui" {
+		t.Errorf("unexpected SourceRootList round-trip: %+v (err=%v)", gotRoots, err)
+	}
+
+	newName := "Updated UI Root"
+	updRootBytes, err := facade.MarshalRESTUpdateSourceRootRequest(facade.UpdateSourceRootInput{
+		Name:               &newName,
+		Runtime:            thinkstate.RuntimeLocal,
+		ThinkStates:        []string{"typescript"},
+		ReplaceThinkStates: true,
+	})
+	if err != nil {
+		t.Fatalf("MarshalRESTUpdateSourceRootRequest failed: %v", err)
+	}
+	gotUpdRoot, err := facade.UnmarshalRESTUpdateSourceRootRequest(updRootBytes)
+	if err != nil || gotUpdRoot.Name == nil || *gotUpdRoot.Name != newName || gotUpdRoot.Runtime != thinkstate.RuntimeLocal || !gotUpdRoot.ReplaceThinkStates {
+		t.Errorf("unexpected UpdateSourceRootRequest round-trip: %+v (err=%v)", gotUpdRoot, err)
+	}
+
 	mount := workbench.RepoMount{
 		Name:          "go-server",
 		RepoURL:       "https://github.com/org/go-server.git",
@@ -66,12 +115,13 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 		t.Errorf("unexpected RepoMountList round-trip: %+v (err=%v)", gotList, err)
 	}
 
-	// 3. ChatMeta, ChatMetaList & CreateChatRequest
+	// 3. ChatMeta, ChatMetaList & CreateChatRequest (with sourceRoot + activeThinkState + focusPrompt)
 	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	chatMeta := thinkspace.ChatMeta{
 		ID:               "shuruppak-edition",
 		Name:             "Instructions of Shuruppak",
 		CreatedAt:        now,
+		SourceRoot:       "ng-ui",
 		ActiveThinkState: "concept",
 		ActiveBranch:     "main",
 	}
@@ -79,11 +129,11 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalRESTChatMeta failed: %v", err)
 	}
-	if !strings.Contains(string(chatBytes), `"createdAt"`) {
-		t.Errorf("expected camelCase createdAt on wire, got: %s", string(chatBytes))
+	if !strings.Contains(string(chatBytes), `"createdAt"`) || !strings.Contains(string(chatBytes), `"sourceRoot"`) {
+		t.Errorf("expected camelCase createdAt & sourceRoot on wire, got: %s", string(chatBytes))
 	}
 	gotChat, err := facade.UnmarshalRESTChatMeta(chatBytes)
-	if err != nil || gotChat.ID != chatMeta.ID || !gotChat.CreatedAt.Equal(now) {
+	if err != nil || gotChat.ID != chatMeta.ID || gotChat.SourceRoot != "ng-ui" || !gotChat.CreatedAt.Equal(now) {
 		t.Errorf("unexpected ChatMeta round-trip: %+v (err=%v)", gotChat, err)
 	}
 
@@ -101,6 +151,10 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 	}
 	if reqName, err := facade.UnmarshalRESTCreateChatRequest([]byte(`{"name":"Hurrian Hymn"}`)); err != nil || reqName != "Hurrian Hymn" {
 		t.Errorf("unexpected CreateChatRequest decode: %q (err=%v)", reqName, err)
+	}
+	chatOpts, err := facade.UnmarshalRESTCreateChatOptions([]byte(`{"name":"Angular UI","sourceRoot":"ng-ui","activeThinkState":"typescript","focusPrompt":"Place components in libs/llm/ui"}`))
+	if err != nil || chatOpts.SourceRoot != "ng-ui" || chatOpts.ActiveThinkState != "typescript" || chatOpts.FocusPrompt != "Place components in libs/llm/ui" {
+		t.Errorf("unexpected CreateChatOptions decode: %+v (err=%v)", chatOpts, err)
 	}
 
 	// 4. SpaceSettings
@@ -131,6 +185,7 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 
 	// 5. SpaceShortcutsCatalog
 	catalog := facade.SpaceShortcutsCatalog{
+		SourceRoot:                "ng-ui",
 		ThinkState:                "golang",
 		HasChatRole:               true,
 		SupportsChallenge:         true,
@@ -162,6 +217,7 @@ func TestRESTCodecs_ConfigReposChatsSettingsAndShortcuts(t *testing.T) {
 	}
 	gotCat, err := facade.UnmarshalRESTSpaceShortcuts(catBytes)
 	if err != nil ||
+		gotCat.SourceRoot != "ng-ui" ||
 		gotCat.ThinkState != "golang" ||
 		!gotCat.SupportsChallenge ||
 		len(gotCat.Shortcuts) != 1 ||
@@ -243,8 +299,8 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("strict LensResult unmarshal failed: %+v (err=%v)", &pbLens, err)
 	}
 
-	// 2. Workbench Status, Tree, FilePreview & CandidateDiff
-	wbStatusBytes, err := facade.MarshalRESTWorkbenchStatus(workbench.Status{
+	// 2. Workbench Status, Tree, FilePreview & CandidateDiff (including explicit SourceRoot)
+	wbStatusBytes, err := facade.MarshalRESTWorkbenchStatusForRoot("ng-ui", workbench.Status{
 		BaseBranch:         "main",
 		CurrentRef:         "candidate/cand-1",
 		IsPreview:          true,
@@ -252,38 +308,40 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		Branches:           []string{"main"},
 		ActiveCandidates:   []string{"cand-1"},
 		Proposals:          []workbench.ProposalRecord{{CandidateID: "cand-0", Status: "accepted", CommitSHA: "abc", Message: "feat"}},
-		Heads:              map[string]string{"workbench": "abc123"},
+		Heads:              map[string]string{"ng-ui": "abc123"},
 	})
 	if err != nil {
-		t.Fatalf("MarshalRESTWorkbenchStatus failed: %v", err)
+		t.Fatalf("MarshalRESTWorkbenchStatusForRoot failed: %v", err)
 	}
 	var pbWBStatus pb.WorkbenchStatus
 	if err := strict.Unmarshal(wbStatusBytes, &pbWBStatus); err != nil ||
+		pbWBStatus.SourceRoot != "ng-ui" ||
 		!pbWBStatus.IsPreview ||
 		len(pbWBStatus.Proposals) != 1 ||
 		pbWBStatus.Proposals[0].Status != pb.ProposalStatus_PROPOSAL_STATUS_ACCEPTED {
 		t.Fatalf("strict WorkbenchStatus unmarshal failed: %+v (err=%v)", &pbWBStatus, err)
 	}
 
-	wbTreeBytes, err := facade.MarshalRESTWorkbenchTree("main", []workbench.TreeEntry{
+	wbTreeBytes, err := facade.MarshalRESTWorkbenchTreeForRoot("ng-ui", "main", []workbench.TreeEntry{
 		{Path: "sumerian/part-1.md", Name: "part-1.md", IsDir: false, SizeBytes: 4096},
 	})
 	if err != nil {
-		t.Fatalf("MarshalRESTWorkbenchTree failed: %v", err)
+		t.Fatalf("MarshalRESTWorkbenchTreeForRoot failed: %v", err)
 	}
 	var pbTree pb.WorkbenchTree
-	if err := strict.Unmarshal(wbTreeBytes, &pbTree); err != nil || len(pbTree.Entries) != 1 || pbTree.Entries[0].SizeBytes != 4096 {
+	if err := strict.Unmarshal(wbTreeBytes, &pbTree); err != nil || pbTree.SourceRoot != "ng-ui" || len(pbTree.Entries) != 1 || pbTree.Entries[0].SizeBytes != 4096 {
 		t.Fatalf("strict WorkbenchTree unmarshal failed: %+v (err=%v)", &pbTree, err)
 	}
 
-	diffBytes, err := facade.MarshalRESTCandidateDiff("cand-1", "main", "+line", []workbench.FileChangeRef{
+	diffBytes, err := facade.MarshalRESTCandidateDiffForRoot("ng-ui", "cand-1", "main", "+line", []workbench.FileChangeRef{
 		{Path: "sumerian/part-1.md", OldPath: "draft.md", Status: "renamed", Additions: 10, Deletions: 1},
 	})
 	if err != nil {
-		t.Fatalf("MarshalRESTCandidateDiff failed: %v", err)
+		t.Fatalf("MarshalRESTCandidateDiffForRoot failed: %v", err)
 	}
 	var pbDiff pb.CandidateDiffResponse
 	if err := strict.Unmarshal(diffBytes, &pbDiff); err != nil ||
+		pbDiff.SourceRoot != "ng-ui" ||
 		len(pbDiff.Files) != 1 ||
 		pbDiff.Files[0].OldPath != "draft.md" ||
 		pbDiff.Files[0].Status != pb.FileChangeStatus_FILE_CHANGE_STATUS_RENAMED {

@@ -89,7 +89,8 @@
       ],
       "@org/llm-plugin-domain-typescript": [
         "./libs/llm-plugin/domain/typescript/src/index.ts"
-      ]
+      ],
+      "@org/core-file-client": ["./libs/core/file-client/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

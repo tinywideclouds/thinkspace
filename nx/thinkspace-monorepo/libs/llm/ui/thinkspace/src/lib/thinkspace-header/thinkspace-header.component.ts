@@ -14,6 +14,7 @@ export class ThinkspaceHeaderComponent {
   public isSpacePickerOpen = input<boolean>(false);
   public activeSurface = input<ThinkspaceSurfaceMode>('chat');
   public activeChatLabel = input<string>('Conversations');
+  public workbenchSourceRoot = input<string>('main');
   public workbenchRef = input<string>('main');
   public tagFilterMode = input<'visual' | 'context'>('visual');
   public viewMode = input<'linear' | 'cognitive'>('linear');

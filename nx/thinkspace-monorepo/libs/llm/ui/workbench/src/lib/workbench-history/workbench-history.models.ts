@@ -1,4 +1,4 @@
-export type WorkbenchSidebarTab = 'files' | 'history' | 'open';
+export type WorkbenchSidebarTab = 'files' | 'history' | 'open' | 'organize';
 
 export type WorkbenchBatchStatus = 'accepted' | 'rejected' | 'in_flight' | 'archived';
 
