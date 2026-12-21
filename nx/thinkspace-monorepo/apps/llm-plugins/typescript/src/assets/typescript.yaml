@@ -1,9 +1,9 @@
 typescript:
-  version: 2
+  version: 3
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
-  safe_local: true
+  local_verify: "safe"
   name: "typescript"
   default_flow: "fanout"
   scaffold_directories:
@@ -36,8 +36,8 @@ typescript:
     timeout_seconds: 30
     verify:
       - cmd: "npx tsc --noEmit --pretty false"
+        safe_local: true
       - cmd: "npx vitest run"
-        unsafe_local: true
 
   shortcuts:
     - id: "review_codebase"
@@ -63,10 +63,26 @@ typescript:
     marker_files:
       - "nx.json"
       - "tsconfig.json"
+    requirements:
+      - id: "node"
+        name: "Node.js"
+        check_cmd: "node --version"
+        required_for: "safe"
+        install_hint: "Install Node.js 22+ from https://nodejs.org"
+      - id: "tsc"
+        name: "TypeScript Compiler"
+        check_cmd: "npx --no-install tsc --version"
+        required_for: "safe"
+        install_hint: "npm install -D typescript (in project) or npm install -g typescript"
+      - id: "vitest"
+        name: "Vitest"
+        check_cmd: "npx --no-install vitest --version"
+        required_for: "full"
+        install_hint: "npm install -D vitest"
     verify:
       - cmd: "npx tsc --noEmit --pretty false"
+        safe_local: true
       - cmd: "npx vitest run"
-        unsafe_local: true
 
   timeouts:
     turn_seconds: 900

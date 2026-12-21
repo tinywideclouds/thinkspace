@@ -1,0 +1,209 @@
+package generic
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
+
+// CIVerifier executes a YAML-defined list of VerifyCommands inside the candidate workspace.
+// Commands are filtered according to thinkstate.EffectiveVerifyLevel(ctx):
+//   - VerifyLevelNone: skips all commands immediately.
+//   - VerifyLevelSafe: runs only commands explicitly marked `safe_local: true`.
+//   - VerifyLevelFull: runs all configured commands.
+type CIVerifier struct {
+	toolchain thinkstate.ToolchainConfig
+	timeout   time.Duration
+}
+
+func NewCIVerifier(toolchain thinkstate.ToolchainConfig, timeout time.Duration) *CIVerifier {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return &CIVerifier{
+		toolchain: toolchain,
+		timeout:   timeout,
+	}
+}
+
+type subDirRunner struct {
+	scoped workbench.ScopedCommandRunner
+	relDir string
+}
+
+func (r *subDirRunner) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
+	return r.scoped.ExecuteCommandInDir(ctx, r.relDir, command, args...)
+}
+
+type scopedRunner struct {
+	label  string
+	runner workbench.CommandRunner
+}
+
+func (v *CIVerifier) resolveRunners(ctx context.Context, runner workbench.CommandRunner) ([]scopedRunner, error) {
+	if len(v.toolchain.MarkerFiles) > 0 {
+		var lister workbench.TreeLister
+		if tl, ok := runner.(workbench.TreeLister); ok {
+			lister = tl
+		} else if fw, ok := runner.(workbench.FileWorkspace); ok {
+			if rootDir := fw.ResolvePath("."); rootDir != "" {
+				lister = workbench.New(rootDir)
+			}
+		}
+
+		if lister != nil {
+			roots, err := thinkstate.DiscoverMarkerRoots(ctx, lister, v.toolchain.MarkerFiles...)
+			if err != nil {
+				return nil, fmt.Errorf("discovering marker roots (%v): %w", v.toolchain.MarkerFiles, err)
+			}
+			if len(roots) > 0 {
+				var scopedExec workbench.ScopedCommandRunner
+				if sr, ok := runner.(workbench.ScopedCommandRunner); ok {
+					scopedExec = sr
+				} else if fw, ok := runner.(workbench.FileWorkspace); ok {
+					if rootDir := fw.ResolvePath("."); rootDir != "" {
+						scopedExec = workbench.New(rootDir)
+					}
+				}
+
+				if scopedExec != nil {
+					runners := make([]scopedRunner, 0, len(roots))
+					for _, rel := range roots {
+						runners = append(runners, scopedRunner{
+							label:  rel,
+							runner: &subDirRunner{scoped: scopedExec, relDir: rel},
+						})
+					}
+					return runners, nil
+				}
+			}
+		}
+	}
+	return []scopedRunner{{runner: runner}}, nil
+}
+
+func (v *CIVerifier) Verify(ctx context.Context, runner workbench.CommandRunner) error {
+	if runner == nil {
+		return fmt.Errorf("command runner is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	level := thinkstate.EffectiveVerifyLevel(ctx)
+	if level == thinkstate.VerifyLevelNone {
+		return nil
+	}
+
+	runnablePre, _ := thinkstate.FilterVerifyCommands(v.toolchain.PreVerify, level)
+	runnableVer, _ := thinkstate.FilterVerifyCommands(v.toolchain.Verify, level)
+
+	if len(runnablePre) == 0 && len(runnableVer) == 0 {
+		return nil
+	}
+
+	verifyCtx, cancel := context.WithTimeout(ctx, v.timeout)
+	defer cancel()
+
+	targets, resolveErr := v.resolveRunners(verifyCtx, runner)
+	if resolveErr != nil {
+		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return resolveErr
+	}
+
+	var trace strings.Builder
+	hasError := false
+	var canceledErr error
+
+	runPhase := func(target scopedRunner, phaseName string, commands []string, strict bool) {
+		scopePrefix := ""
+		if target.label != "" && target.label != "." {
+			scopePrefix = fmt.Sprintf("(%s) ", target.label)
+		}
+
+		for _, cmdStr := range commands {
+			if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+				canceledErr = ctx.Err()
+				break
+			}
+			if verifyCtx.Err() != nil {
+				fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n", phaseName, scopePrefix, cmdStr)
+				if strict {
+					hasError = true
+				}
+				break
+			}
+
+			parts := thinkstate.SplitCommandFields(cmdStr)
+			if len(parts) == 0 {
+				continue
+			}
+
+			cmd := parts[0]
+			args := parts[1:]
+
+			output, err := target.runner.ExecuteCommand(verifyCtx, cmd, args...)
+			if err != nil {
+				if (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) || errors.Is(err, context.Canceled) {
+					if ctx != nil && ctx.Err() != nil {
+						canceledErr = ctx.Err()
+					} else {
+						canceledErr = err
+					}
+					break
+				}
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(verifyCtx.Err(), context.DeadlineExceeded) {
+					fmt.Fprintf(&trace, "[%s] %s%s: TIMEOUT\n%s\n\n", phaseName, scopePrefix, cmdStr, output)
+					if strict {
+						hasError = true
+					}
+					break
+				}
+
+				fmt.Fprintf(&trace, "[%s] %s%s: FAILED\n%s\n%v\n\n", phaseName, scopePrefix, cmdStr, output, err)
+
+				if strict {
+					hasError = true
+					break
+				}
+			} else if output != "" {
+				fmt.Fprintf(&trace, "[%s] %s%s: OK\n%s\n\n", phaseName, scopePrefix, cmdStr, output)
+			}
+		}
+	}
+
+	for _, target := range targets {
+		runPhase(target, "PRE-VERIFY", runnablePre, false)
+		if canceledErr != nil {
+			return canceledErr
+		}
+
+		if verifyCtx.Err() == nil {
+			runPhase(target, "VERIFY", runnableVer, true)
+			if canceledErr != nil {
+				return canceledErr
+			}
+		} else {
+			hasError = true
+		}
+		if hasError {
+			break
+		}
+	}
+
+	if canceledErr != nil {
+		return canceledErr
+	}
+	if hasError {
+		return fmt.Errorf("verification failed:\n%s", strings.TrimSpace(trace.String()))
+	}
+
+	return nil
+}

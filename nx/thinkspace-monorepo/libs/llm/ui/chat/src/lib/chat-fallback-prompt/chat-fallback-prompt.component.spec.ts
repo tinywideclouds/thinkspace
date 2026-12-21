@@ -22,7 +22,7 @@ describe('ChatFallbackPromptComponent', () => {
       chatId: 'chat-1',
       role: 'manager',
       primaryModel: 'gemini-4-carbon',
-      fallbackModel: 'gemini-4-hydrogen',
+      fallbackModel: 'gemini-4-helium',
       reason: 'http2: timeout awaiting response headers',
     });
     fixture.detectChanges();
@@ -32,7 +32,7 @@ describe('ChatFallbackPromptComponent', () => {
     const emitSpy = vi.spyOn(component.fallbackDecided, 'emit');
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('gemini-4-carbon');
-    expect(text).toContain('gemini-4-hydrogen');
+    expect(text).toContain('gemini-4-helium');
     expect(text).toContain('timeout awaiting response headers');
 
     component.selectedScope.set('next_hour');

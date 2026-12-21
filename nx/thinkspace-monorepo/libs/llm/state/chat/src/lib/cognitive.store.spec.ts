@@ -250,7 +250,7 @@ describe('CognitiveStore', () => {
       chatId: 'chat-1',
       role: 'manager',
       primaryModel: 'gemini-4-carbon',
-      fallbackModel: 'gemini-4-hydrogen',
+      fallbackModel: 'gemini-4-helium',
       reason: '503 overloaded',
     });
     store.activeTurnAutoChallenged.set(true);

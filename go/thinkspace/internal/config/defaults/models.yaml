@@ -1,0 +1,68 @@
+models:
+  version: 5
+  type: "core"
+  name: "Model Intentions"
+  intentions:
+    simple_chat:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-helium"
+        thinking: "low"
+
+    architect:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-helium"
+        thinking: "high"
+
+    code_planning:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-helium"
+        thinking: "high"
+
+    wave_review:
+      family: "gemini"
+      name: "gemini-4-carbon"
+      thinking: "high"
+      fallback:
+        family: "gemini"
+        name: "gemini-4-helium"
+        thinking: "high"
+
+    code_generation:
+      family: "gemini"
+      name: "gemini-4-helium"
+      thinking: "medium"
+      fallback:
+        family: "gemini"
+        name: "gemini-3.8-flash"
+        thinking: "medium"
+
+    adversarial_test:
+      family: "gemini"
+      name: "gemini-4-helium"
+      thinking: "high"
+
+    synthesis:
+      family: "gemini"
+      name: "gemini-4-helium"
+      thinking: "high"
+
+    memory_distillation:
+      family: "gemini"
+      name: "gemini-4-neon"
+      thinking: "low"
+      fallback:
+        family: "gemini"
+        name: "gemini-3.8-flash"
+        thinking: "low"

@@ -24,6 +24,7 @@ message PluginCapabilities {
   bool supports_challenge = 15;
   string default_config_yaml = 16;
   bool shared_volume_mounted = 17;
+  bool supports_check_requirements = 18;
 }
 
 message GetCapabilitiesRequest {
@@ -157,6 +158,33 @@ message VerifyResponse {
   string trace = 2;
 }
 
+message ToolchainRequirement {
+  string id = 1;
+  string name = 2;
+  string check_cmd = 3;
+  string required_for = 4;
+  string install_hint = 5;
+}
+
+message RequirementCheckResult {
+  string id = 1;
+  string name = 2;
+  bool satisfied = 3;
+  string detail = 4;
+  string install_hint = 5;
+}
+
+message CheckRequirementsRequest {
+  string space_id = 1;
+  string think_state = 2;
+  repeated ToolchainRequirement requirements = 3;
+  int32 timeout_seconds = 4;
+}
+
+message CheckRequirementsResponse {
+  repeated RequirementCheckResult results = 1;
+}
+
 service ThinkStatePluginService {
   rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
   rpc Initialize(InitializeRequest) returns (InitializeResponse);
@@ -167,4 +195,5 @@ service ThinkStatePluginService {
   rpc ProjectCandidate(ProjectCandidateRequest) returns (ProjectCandidateResponse);
   rpc ExtractPublicSurface(ExtractPublicSurfaceRequest) returns (ExtractPublicSurfaceResponse);
   rpc Verify(VerifyRequest) returns (VerifyResponse);
+  rpc CheckRequirements(CheckRequirementsRequest) returns (CheckRequirementsResponse);
 }

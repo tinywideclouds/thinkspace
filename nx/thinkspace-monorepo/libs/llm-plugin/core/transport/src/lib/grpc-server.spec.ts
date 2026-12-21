@@ -67,7 +67,7 @@ describe('llm-plugin-core-transport HTTP/2 gRPC wire server', () => {
         spaceId: '',
         sandboxId: '',
         thinkState: 'typescript',
-        workerModel: 'gemini-4-hydrogen',
+        workerModel: 'gemini-4-helium',
         patchFormat: 'ts_ast_json',
         llmOutput: '{"patches":[]}',
         baseFiles: [],

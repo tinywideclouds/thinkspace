@@ -1,0 +1,1102 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+
+	"uuid"
+
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
+	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
+)
+
+// TurnOptions configures explicit turn-level role/flow overrides, shortcut context notes, and bang-attached context sources.
+type TurnOptions struct {
+	FlowOverride      string
+	RoleOverride      string
+	AdditionalContext string
+	ContextSources    []cognition.ContextSource
+}
+
+// AsideRejoinResult summarizes the graph artifacts created when closing an Aside diamond.
+type AsideRejoinResult struct {
+	JoinNodeID   uuid.UUID
+	JoinedBranch string
+	ParentBranch string
+	ForkPoint    uuid.UUID
+	TipNodeID    uuid.UUID
+	Mode         thinkgraph.BranchJoinMode
+	Digests      []thinkgraph.DigestMeta
+}
+
+type primaryTurnActivityChecker interface {
+	IsTurnActive() bool
+}
+
+type asideGatekeeperWrapper struct {
+	delegate    gate.Gatekeeper
+	rawDelegate gate.Gatekeeper
+}
+
+func newAsideGatekeeper(wrapped, raw gate.Gatekeeper) gate.Gatekeeper {
+	return asideGatekeeperWrapper{
+		delegate:    wrapped,
+		rawDelegate: raw,
+	}
+}
+
+func (g asideGatekeeperWrapper) ConfirmTransition(string, string) bool { return false }
+
+func (g asideGatekeeperWrapper) ChooseNextStep() (flows.FlowStrategy, bool) {
+	return flows.StrategySkip, false
+}
+
+func (g asideGatekeeperWrapper) ReviewCandidateRoster(string, []gate.CandidateReviewOption) gate.CandidateReviewSelection {
+	return gate.CandidateReviewSelection{Accepted: false}
+}
+
+func (g asideGatekeeperWrapper) ReviewContext(tc gate.TurnContext) gate.ContextApprovalDecision {
+	if g.delegate == nil {
+		return gate.ContextApprovalDecision{Approved: true}
+	}
+	if checker, ok := g.rawDelegate.(primaryTurnActivityChecker); ok && checker.IsTurnActive() {
+		return gate.ContextApprovalDecision{Approved: true}
+	}
+	return g.delegate.ReviewContext(tc)
+}
+
+func (g asideGatekeeperWrapper) ResolveModelFallback(req gate.ModelFallbackRequest) gate.ModelFallbackDecision {
+	if checker, ok := g.rawDelegate.(primaryTurnActivityChecker); ok && checker.IsTurnActive() {
+		if strings.TrimSpace(req.FallbackModel) != "" {
+			return gate.ModelFallbackDecision{Action: gate.ModelFallbackUseFallback}
+		}
+		return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+	}
+	if fb, ok := g.delegate.(gate.ModelFallbackGatekeeper); ok {
+		return fb.ResolveModelFallback(req)
+	}
+	if fb, ok := g.rawDelegate.(gate.ModelFallbackGatekeeper); ok {
+		return fb.ResolveModelFallback(req)
+	}
+	return gate.ModelFallbackDecision{Action: gate.ModelFallbackCancel}
+}
+
+type ChatSession struct {
+	mu      sync.RWMutex
+	SpaceID string
+	ChatID  string
+	Meta    thinkspace.ChatMeta
+
+	logger             *slog.Logger
+	registry           *config.Registry
+	workspaceManager   *thinkspace.ServiceManager
+	workspaceService   *thinkspace.Service
+	bundleAssembler    *bundle.BundleAssembler
+	digestManager      *DigestManager
+	sessionDigestor    *SessionDigestor
+	subGraphs          *SubGraphResolver
+	turnFactory        *TurnRunnerFactory
+	systemEngine       *SystemEngine
+	orphanRecoverer    *OrphanRecoverer
+	auditor            *TurnAuditor
+	brancher           *SessionBrancher
+	broadcaster        *topology.Broadcaster
+	reviewPolicy       gate.ContextReviewPolicy
+	workerReviewPolicy gate.ContextReviewPolicy
+	containerInspector thinkspace.ContainerInspector
+}
+
+func NewChatSession(
+	ctx context.Context,
+	logger *slog.Logger,
+	registry *config.Registry,
+	workspaceManager *thinkspace.ServiceManager,
+	modelClient llm.ModelClient,
+	fanOutFlow flows.Flow,
+	digestManager *DigestManager,
+	spaceID string,
+	chatID string,
+) (*ChatSession, error) {
+	meta, err := workspaceManager.GetChatMeta(spaceID, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("loading chat meta: %w", err)
+	}
+
+	if meta.ActiveThinkState == "" {
+		spaceState, stateErr := workspaceManager.GetSpaceState(spaceID)
+		if stateErr != nil && !errors.Is(stateErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("loading space state: %w", stateErr)
+		}
+		if stateErr == nil && spaceState.ThinkState != "" {
+			meta.ActiveThinkState = spaceState.ThinkState
+		} else {
+			meta.ActiveThinkState = "intake"
+		}
+		if err := workspaceManager.UpdateChatMeta(spaceID, chatID, func(m *thinkspace.ChatMeta) {
+			m.ActiveThinkState = meta.ActiveThinkState
+		}); err != nil {
+			return nil, fmt.Errorf("persisting initial chat think state: %w", err)
+		}
+	}
+
+	rootID := meta.EffectiveSourceRoot()
+	workspaceService := workspaceManager.GetServiceForRoot(spaceID, rootID)
+	broadcaster := topology.NewBroadcasterFromService(logger, workspaceService)
+	graphRepo := workspaceManager.GraphRepository()
+
+	session := &ChatSession{
+		SpaceID:            spaceID,
+		ChatID:             chatID,
+		Meta:               meta,
+		logger:             logger,
+		registry:           registry,
+		workspaceManager:   workspaceManager,
+		workspaceService:   workspaceService,
+		digestManager:      digestManager,
+		broadcaster:        broadcaster,
+		orphanRecoverer:    NewOrphanRecoverer(logger, spaceID, chatID, workspaceService, broadcaster),
+		reviewPolicy:       gate.NewTokenThresholdPolicy(),
+		workerReviewPolicy: gate.NewTokenThresholdPolicy(),
+	}
+
+	resolver, err := NewSubGraphResolver(
+		logger,
+		spaceID,
+		chatID,
+		workspaceService.WorkspaceRoot(),
+		meta.BranchGraphIDs,
+		func(branch, graphID string) error {
+			session.mu.Lock()
+			defer session.mu.Unlock()
+			if session.Meta.BranchGraphIDs == nil {
+				session.Meta.BranchGraphIDs = make(map[string]string)
+			}
+			session.Meta.BranchGraphIDs[branch] = graphID
+			return session.flushMetaLocked()
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	session.subGraphs = resolver
+
+	session.auditor = NewTurnAuditor(
+		logger,
+		graphRepo,
+		broadcaster,
+		session.GetSystemAddress,
+		session.ActiveThinkState,
+	)
+	session.brancher = NewSessionBrancher(
+		logger,
+		spaceID,
+		chatID,
+		session,
+		registry,
+		workspaceService,
+		graphRepo,
+		digestManager,
+		resolver,
+		broadcaster,
+	)
+
+	address, err := resolver.ResolveBranch(meta.ActiveBranch)
+	if err != nil {
+		return nil, fmt.Errorf("resolving active chat address: %w", err)
+	}
+	if err := workspaceService.InitializeChat(ctx, address); err != nil {
+		return nil, fmt.Errorf("initializing chat boundaries: %w", err)
+	}
+
+	assembler := bundle.NewBundleAssemblerWithWorkspaceFS(
+		logger,
+		graphRepo,
+		thinkgraph.NewContextProjecter(),
+		registry,
+		workspaceService.WorkspaceRoot(),
+		workspaceService.WorkspaceFS,
+	)
+	assembler.SetRootThinkStatesResolver(func(projectID string) []string {
+		st, stateErr := workspaceManager.GetSpaceState(projectID)
+		if stateErr != nil {
+			if logger != nil && !errors.Is(stateErr, os.ErrNotExist) {
+				logger.Warn("failed loading space state for bundle mapbook assembly", "space_id", projectID, "root_id", rootID, "error", stateErr)
+			}
+			return nil
+		}
+		return st.EffectiveRoot(rootID).ThinkStates
+	})
+	assembler.SetActiveSourceRoot(rootID)
+	assembler.SetVirtualRegistry(workspaceManager.VirtualRegistry())
+	assembler.SetSourceResolver(workspaceManager.SourceResolver(spaceID, rootID))
+	session.bundleAssembler = assembler
+
+	turnExecutor := turn.NewTurnExecutor(logger, modelClient, workspaceService)
+	var sessionDigestor *SessionDigestor
+	if digestManager != nil {
+		sessionDigestor = digestManager.ForSession(session, registry, workspaceService)
+	}
+	session.sessionDigestor = sessionDigestor
+
+	session.turnFactory = NewTurnRunnerFactory(
+		logger,
+		session,
+		registry,
+		workspaceService,
+		assembler,
+		turnExecutor,
+		sessionDigestor,
+		sessionDigestor,
+		fanOutFlow,
+	)
+	session.systemEngine = NewSystemEngine(logger, session, registry, workspaceService)
+	session.orphanRecoverer.SetResumeExecutor(session.executeInterruptedFlowResume)
+
+	return session, nil
+}
+
+func (s *ChatSession) SetDigestionRunner(launchFn func(func())) {
+	if s != nil && s.sessionDigestor != nil {
+		s.sessionDigestor.SetRunner(launchFn)
+	}
+}
+
+func (s *ChatSession) SetContainerInspector(inspector thinkspace.ContainerInspector) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.containerInspector = inspector
+	s.mu.Unlock()
+}
+
+func (s *ChatSession) ContainerInspector() thinkspace.ContainerInspector {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.containerInspector
+}
+
+// SourceRoot returns the SourceRoot ID bound to this ChatSession (defaulting to "main").
+func (s *ChatSession) SourceRoot() string {
+	if s == nil {
+		return thinkspace.DefaultSourceRootID
+	}
+	s.mu.RLock()
+	rootID := s.Meta.EffectiveSourceRoot()
+	s.mu.RUnlock()
+	if rootID != "" {
+		return rootID
+	}
+	if s.workspaceService != nil {
+		return s.workspaceService.SourceRoot()
+	}
+	return thinkspace.DefaultSourceRootID
+}
+
+// Deprecated: RepoMounts is superseded by SourceRoots on SpaceState.
+func (s *ChatSession) RepoMounts() []workbench.RepoMount {
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		return nil
+	}
+	repos, err := s.workspaceManager.ListRepos(s.SpaceID)
+	if err != nil {
+		if s.logger != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger.Warn("failed listing repos on session", "space_id", s.SpaceID, "error", err)
+		}
+		return nil
+	}
+	return repos
+}
+
+func (s *ChatSession) ChallengeRetention() thinkstate.ChallengeRetention {
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		return ""
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger.Warn("failed loading space settings for ChallengeRetention", "space_id", s.SpaceID, "error", err)
+		}
+		return ""
+	}
+	return thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(settings.ChallengeRetention))
+}
+
+func (s *ChatSession) Mu() *sync.RWMutex {
+	return &s.mu
+}
+
+func (s *ChatSession) ActiveThinkState() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Meta.ActiveThinkState
+}
+
+func (s *ChatSession) DigestionHorizon() uuid.UUID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Meta.DigestionHorizon
+}
+
+func (s *ChatSession) EvaluationHorizon() uuid.UUID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Meta.EvaluationHorizon
+}
+
+func (s *ChatSession) SetEvaluationHorizon(ctx context.Context, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Meta.EvaluationHorizon = id
+	return s.flushMetaLocked()
+}
+
+func (s *ChatSession) SetDigestionHorizon(ctx context.Context, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Meta.DigestionHorizon = id
+	return s.flushMetaLocked()
+}
+
+func (s *ChatSession) ActiveBranch() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.Meta.ActiveBranch == "" {
+		return thinkgraph.MainSubGraphName
+	}
+	return s.Meta.ActiveBranch
+}
+
+func (s *ChatSession) SetActiveBranch(branch string) error {
+	target := strings.TrimSpace(branch)
+	if target == "" {
+		target = thinkgraph.MainSubGraphName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Meta.ActiveBranch = target
+	return s.flushMetaLocked()
+}
+
+func (s *ChatSession) ResolveBranchAddress(branch string) (*thinkgraph.ChatAddress, error) {
+	if s == nil || s.subGraphs == nil {
+		return nil, fmt.Errorf("subgraph resolver is nil")
+	}
+	return s.subGraphs.ResolveBranch(branch)
+}
+
+func (s *ChatSession) LookupBranchAddress(branch string) (*thinkgraph.ChatAddress, bool, error) {
+	if s == nil || s.subGraphs == nil {
+		return nil, false, fmt.Errorf("subgraph resolver is nil")
+	}
+	return s.subGraphs.LookupExistingBranch(branch)
+}
+
+func (s *ChatSession) AllowGuidedEpic() bool {
+	if s.workspaceManager == nil || s.SpaceID == "" {
+		return true
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("failed loading space settings for AllowGuidedEpic; defaulting true", "space_id", s.SpaceID, "error", err)
+		}
+		return true
+	}
+	return settings.AllowGuidedEpic
+}
+
+func (s *ChatSession) AllowAgenticEpic() bool {
+	if s.workspaceManager == nil || s.SpaceID == "" {
+		return false
+	}
+	settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("failed loading space settings for AllowAgenticEpic; defaulting false", "space_id", s.SpaceID, "error", err)
+		}
+		return false
+	}
+	return settings.AllowAgenticEpic
+}
+
+func (s *ChatSession) WrapPolicyGatekeeper(gatekeeper gate.Gatekeeper) gate.Gatekeeper {
+	if gatekeeper == nil {
+		return nil
+	}
+	if _, alreadyWrapped := gatekeeper.(*gate.PolicyGatekeeper); alreadyWrapped {
+		return gatekeeper
+	}
+	s.mu.RLock()
+	managerPolicy := s.reviewPolicy
+	workerPolicy := s.workerReviewPolicy
+	s.mu.RUnlock()
+	return gate.NewPolicyGatekeeper(s.logger, s.workspaceManager, s.workspaceService, managerPolicy, workerPolicy, gatekeeper)
+}
+
+func (s *ChatSession) SetReviewPolicy(policy gate.ContextReviewPolicy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if policy == nil {
+		policy = gate.NewTokenThresholdPolicy()
+	}
+	s.reviewPolicy = policy
+}
+
+func (s *ChatSession) SetWorkerReviewPolicy(policy gate.ContextReviewPolicy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if policy == nil {
+		policy = gate.NewTokenThresholdPolicy()
+	}
+	s.workerReviewPolicy = policy
+}
+
+func (s *ChatSession) WorkerReviewPolicy() gate.ContextReviewPolicy {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.workerReviewPolicy == nil {
+		return gate.NewTokenThresholdPolicy()
+	}
+	return s.workerReviewPolicy
+}
+
+func (s *ChatSession) EvictSubGraph(branch string) {
+	if s.subGraphs != nil {
+		s.subGraphs.Evict(branch)
+	}
+}
+
+func (s *ChatSession) GetActiveAddress() *thinkgraph.ChatAddress {
+	addr, err := s.subGraphs.ResolveBranch(s.ActiveBranch())
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Error("failed resolving active chat address", "chat_id", s.ChatID, "error", err)
+		}
+		return nil
+	}
+	return addr
+}
+
+func (s *ChatSession) GetSystemAddress() *thinkgraph.ChatAddress {
+	addr, err := s.subGraphs.SystemAddress()
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Error("failed resolving system chat address", "chat_id", s.ChatID, "error", err)
+		}
+		return nil
+	}
+	return addr
+}
+
+func (s *ChatSession) GetGraphData(ctx context.Context) (*thinkgraph.GraphData, error) {
+	return s.GetGraphDataForBranch(ctx, s.ActiveBranch())
+}
+
+func (s *ChatSession) GetGraphDataForBranch(ctx context.Context, branch string) (*thinkgraph.GraphData, error) {
+	address, err := s.subGraphs.ResolveBranch(branch)
+	if err != nil {
+		return nil, fmt.Errorf("resolving address for graph data (%s): %w", branch, err)
+	}
+
+	s.mu.RLock()
+	activeThinkState := s.Meta.ActiveThinkState
+	digestionHorizon := s.Meta.DigestionHorizon
+	s.mu.RUnlock()
+
+	thinkState, ok := s.registry.GetThinkState(activeThinkState)
+	if !ok && s.logger != nil {
+		s.logger.WarnContext(ctx, "failed resolving think state for graph data", "thinkState", activeThinkState)
+	}
+
+	_, graphData, err := s.bundleAssembler.Assemble(ctx, address, digestionHorizon, uuid.Nil(), activeThinkState, thinkState)
+	return graphData, err
+}
+
+func (s *ChatSession) FindOrphanedFlow(ctx context.Context, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
+	if s == nil || s.orphanRecoverer == nil {
+		return nil, false
+	}
+	return s.orphanRecoverer.Find(ctx, timeline)
+}
+
+func (s *ChatSession) RecoverOrphanedFlow(
+	ctx context.Context,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+) error {
+	return s.RecoverOrphanedFlowWithEmitter(ctx, orphan, sink, gatekeeper, nil)
+}
+
+func (s *ChatSession) RecoverOrphanedFlowWithEmitter(
+	ctx context.Context,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	if s == nil || s.orphanRecoverer == nil {
+		return nil
+	}
+	return s.orphanRecoverer.RecoverWithEmitter(ctx, s.GetActiveAddress(), orphan, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) executeInterruptedFlowResume(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	orphan *OrphanedFlow,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	effectiveReg := s.resolveEffectiveRegistry(address)
+	delegateFlow := s.turnFactory.ResolveDelegateFlowWithRegistry(effectiveReg)
+	if delegateFlow == nil {
+		return fmt.Errorf("no delegation flow available to resume interrupted flow %s", orphan.FlowID)
+	}
+
+	flowName := orphan.FlowID
+	if flowName == "" {
+		flowName = thinkgraph.FlowSubGraphName(orphan.FlowNodeID)
+	}
+	autoChallenge, challengeRetention := s.resolveChallengePolicy(address)
+	wrappedGK := s.WrapPolicyGatekeeper(gatekeeper)
+	runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, wrappedGK)
+
+	resumeFlow := &inPlaceFlowResume{
+		existingFlowID: orphan.FlowNodeID,
+		subFlow:        delegateFlow,
+		summary:        orphan.Summary,
+		initialState: flows.FlowState{
+			Prompt:                    orphan.CatalystPrompt,
+			ExecutionMode:             orphan.ExecutionMode,
+			InitialTasks:              orphan.PendingTasks,
+			SpawnAttempts:             1,
+			AutoRetryCount:            0,
+			MaxAutoRetries:            1,
+			AutoChallengeBeforeReview: autoChallenge,
+			ChallengeRetention:        challengeRetention,
+		},
+	}
+
+	turnID := orphan.ProposalNodeID
+	if turnID == uuid.Nil() {
+		turnID = orphan.CatalystID
+	}
+
+	runCtx := thinkstate.WithVerifyLevel(ctx, s.effectiveVerifyLevel(effectiveReg))
+	res, err := runner.Run(runCtx, resumeFlow, &flows.ExecutionContext{
+		ParentAddress: address,
+		TurnID:        turnID,
+		CatalystID:    orphan.CatalystID,
+		FlowContext: flows.FlowContext{
+			FlowID:      flowName,
+			SpaceID:     s.SpaceID,
+			FlowSummary: orphan.Summary,
+		},
+		Emitter:       emitter,
+		EmitLifecycle: false,
+	}, flows.FlowState{Prompt: orphan.CatalystPrompt})
+	if err != nil {
+		return err
+	}
+	if !res.State.Aborted {
+		s.triggerPostTurnDigestion(ctx, address, effectiveReg)
+	}
+	return nil
+}
+
+func (s *ChatSession) StartAsideBranch(
+	ctx context.Context,
+	explicitForkPoint uuid.UUID,
+	sink gate.EventSink,
+) (*thinkgraph.ChatAddress, uuid.UUID, error) {
+	if s == nil || s.brancher == nil {
+		return nil, uuid.Nil(), fmt.Errorf("chat session brancher is not initialized")
+	}
+	return s.brancher.StartAsideBranch(ctx, explicitForkPoint, sink)
+}
+
+func (s *ChatSession) ParkAsideBranch(
+	ctx context.Context,
+	asideBranch string,
+	sink gate.EventSink,
+) error {
+	if s == nil || s.brancher == nil {
+		return fmt.Errorf("chat session brancher is not initialized")
+	}
+	return s.brancher.ParkAsideBranch(ctx, asideBranch, sink)
+}
+
+func (s *ChatSession) RunAsideTurn(
+	ctx context.Context,
+	asideBranch string,
+	promptText string,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	trimmed := strings.TrimSpace(asideBranch)
+	if !thinkgraph.IsAsideSubGraph(trimmed) {
+		return fmt.Errorf("RunAsideTurn requires an aside-* branch name, got %q", asideBranch)
+	}
+	if s == nil || s.brancher == nil {
+		return fmt.Errorf("chat session brancher is not initialized")
+	}
+	if err := s.brancher.PrepareAsideTurn(ctx, trimmed, sink); err != nil {
+		return err
+	}
+	opts.FlowOverride = ""
+	return s.RunBranchTurnWithOptions(ctx, trimmed, promptText, opts, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) RejoinAsideBranch(
+	ctx context.Context,
+	asideBranch string,
+	mode thinkgraph.BranchJoinMode,
+	sink gate.EventSink,
+) (AsideRejoinResult, error) {
+	if s == nil || s.brancher == nil {
+		return AsideRejoinResult{}, fmt.Errorf("chat session brancher is not initialized")
+	}
+	return s.brancher.RejoinAsideBranch(ctx, asideBranch, mode, sink)
+}
+
+func (s *ChatSession) ForkMainTrack(
+	ctx context.Context,
+	targetEventID uuid.UUID,
+	sink gate.EventSink,
+) (string, *thinkgraph.ChatAddress, error) {
+	if s == nil || s.brancher == nil {
+		return "", nil, fmt.Errorf("chat session brancher is not initialized")
+	}
+	return s.brancher.ForkMainTrack(ctx, targetEventID, sink)
+}
+
+func (s *ChatSession) resolveEffectiveRegistry(address *thinkgraph.ChatAddress) *config.Registry {
+	if s.registry == nil {
+		return nil
+	}
+	if s.workspaceService != nil && address != nil {
+		if resolved, err := s.registry.ResolveForChat(s.workspaceService.WorkspaceRoot(), address.ProjectID, address.ChatID); err == nil && resolved != nil {
+			return resolved
+		}
+	}
+	return s.registry
+}
+
+func (s *ChatSession) activeThinkStateHasChatRole(address *thinkgraph.ChatAddress) bool {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false
+	}
+	cfg, ok := effective.GetConfig(s.ActiveThinkState())
+	return ok && cfg.HasChatRole()
+}
+
+func (s *ChatSession) effectiveVerifyLevel(effectiveReg *config.Registry) thinkstate.LocalVerifyLevel {
+	activeTS := s.ActiveThinkState()
+	var cfg thinkstate.Config
+	if effectiveReg != nil {
+		if c, ok := effectiveReg.GetConfig(activeTS); ok {
+			cfg = c
+		}
+	}
+	if s == nil || s.workspaceManager == nil || s.SpaceID == "" {
+		if cfg.HasToolchain() {
+			return cfg.EffectiveDefaultLocalVerify()
+		}
+		return thinkstate.VerifyLevelFull
+	}
+	st, err := s.workspaceManager.GetSpaceState(s.SpaceID)
+	if err != nil {
+		if cfg.HasToolchain() {
+			return cfg.EffectiveDefaultLocalVerify()
+		}
+		return thinkstate.VerifyLevelFull
+	}
+	return st.EffectiveRootVerifyLevel(s.SourceRoot(), activeTS, cfg)
+}
+
+func (s *ChatSession) resolveChallengePolicy(address *thinkgraph.ChatAddress) (autoBeforeReview bool, retention string) {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false, ""
+	}
+	ts, ok := effective.GetThinkState(s.ActiveThinkState())
+	if !ok || thinkstate.ResolveChallenger(ts) == nil {
+		return false, ""
+	}
+
+	tsCfg := ts.Config()
+	verifyLevel := s.effectiveVerifyLevel(effective)
+	if !tsCfg.Challenge.CanRunAtLevel(verifyLevel) {
+		return false, ""
+	}
+
+	chalCfg := tsCfg.Challenge
+	trigger := chalCfg.DefaultTrigger
+	if trigger == "" {
+		trigger = thinkstate.ChallengeTriggerOnDemand
+	}
+	ret := chalCfg.DefaultRetention
+	if ret == "" {
+		ret = thinkstate.ChallengeRetentionKeepOnFix
+	}
+
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID); err == nil {
+			if overrideTrig := thinkstate.NormalizeChallengeTrigger(thinkstate.ChallengeTrigger(settings.ChallengeTrigger)); overrideTrig != "" {
+				trigger = overrideTrig
+			}
+			if overrideRet := thinkstate.NormalizeChallengeRetention(thinkstate.ChallengeRetention(settings.ChallengeRetention)); overrideRet != "" {
+				ret = overrideRet
+			}
+		}
+	}
+
+	return trigger == thinkstate.ChallengeTriggerAutoBeforeReview, string(ret)
+}
+
+func (s *ChatSession) RunTurn(ctx context.Context, promptText string, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
+	return s.RunTurnWithOptions(ctx, promptText, TurnOptions{}, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) RunTurnWithOptions(ctx context.Context, promptText string, opts TurnOptions, sink gate.EventSink, gatekeeper gate.Gatekeeper, emitter telemetry.Emitter) error {
+	return s.RunBranchTurnWithOptions(ctx, s.ActiveBranch(), promptText, opts, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) RunBranchTurnWithOptions(
+	ctx context.Context,
+	branch string,
+	promptText string,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	address, err := s.subGraphs.ResolveBranch(branch)
+	if err != nil {
+		return fmt.Errorf("resolving branch %q address for turn: %w", branch, err)
+	}
+
+	s.auditor.ClearRecentFailedPrompts(ctx, address, sink)
+
+	initialReg := s.resolveEffectiveRegistry(address)
+	var slashReg *flows.SlashRegistry
+	if initialReg != nil && !thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
+	}
+
+	var matcher ContextSourceMatcher
+	if s.workspaceManager != nil {
+		matcher = s.workspaceManager.SourceResolver(s.SpaceID, s.SourceRoot()).AcceptsContextSource
+	}
+	prep := prepareTurnPromptWithMatcher(slashReg, matcher, promptText, opts)
+
+	if err := s.workspaceService.AppendUserPromptWithMeta(ctx, address, prep.persistedPrompt, prep.promptMeta); err != nil {
+		if s.logger != nil {
+			s.logger.ErrorContext(ctx, "failed appending user prompt to ledger", "chat_id", s.ChatID, "branch", address.SubGraph.Name, "error", err)
+		}
+		return fmt.Errorf("appending user prompt: %w", err)
+	}
+
+	traversalEngine := thinkgraph.NewTraversalEngine(s.workspaceManager.GraphRepository())
+	var catalystNode *thinkgraph.Node
+	err = traversalEngine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
+		if n.Type == thinkgraph.EventPrompt {
+			cp := n
+			catalystNode = &cp
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return fmt.Errorf("querying catalyst prompt from graph: %w", err)
+	}
+	if catalystNode == nil {
+		return fmt.Errorf("catalyst prompt not found on graph timeline after append")
+	}
+
+	if sink != nil {
+		sink.StreamGraphEvent(address, *catalystNode)
+	}
+	catalystID := catalystNode.ID
+
+	return s.executeTurnOnCatalyst(
+		ctx,
+		address,
+		catalystID,
+		prep.cleanPrompt,
+		prep.persistedPrompt,
+		prep.effectiveOpts,
+		sink,
+		gatekeeper,
+		emitter,
+	)
+}
+
+func (s *ChatSession) RetryTurn(
+	ctx context.Context,
+	catalystID uuid.UUID,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	return s.RetryTurnOnBranch(ctx, s.ActiveBranch(), catalystID, opts, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) RetryTurnOnBranch(
+	ctx context.Context,
+	branch string,
+	catalystID uuid.UUID,
+	opts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	address, err := s.subGraphs.ResolveBranch(branch)
+	if err != nil {
+		return fmt.Errorf("resolving branch %q address for retry: %w", branch, err)
+	}
+	if s.workspaceManager == nil || s.workspaceManager.GraphRepository() == nil {
+		return fmt.Errorf("graph repository unavailable for retry")
+	}
+
+	nodes, err := s.workspaceManager.GraphRepository().GetNodes(ctx, address, []string{catalystID.String()})
+	if err != nil {
+		return fmt.Errorf("loading target prompt %s for retry: %w", catalystID, err)
+	}
+	if len(nodes) == 0 {
+		return fmt.Errorf("target prompt %s not found on active graph", catalystID)
+	}
+	targetNode := nodes[0]
+	if targetNode.Type != thinkgraph.EventPrompt {
+		return fmt.Errorf("cannot retry non-prompt event %s (type=%s)", catalystID, targetNode.Type)
+	}
+
+	if targetNode.Metadata["delivery_status"] != "" || targetNode.Metadata["delivery_error"] != "" {
+		s.auditor.SetPromptDeliveryMetadata(ctx, address, catalystID, "", "", sink)
+	}
+
+	initialReg := s.resolveEffectiveRegistry(address)
+	var slashReg *flows.SlashRegistry
+	if initialReg != nil && !thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		slashReg = initialReg.SlashRegistryForThinkState(s.ActiveThinkState())
+	}
+
+	cleanPrompt, effectiveOpts := applySlashCommandFromRegistry(slashReg, targetNode.Content, opts)
+	cleanPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
+
+	return s.executeTurnOnCatalyst(ctx, address, catalystID, cleanPrompt, targetNode.Content, effectiveOpts, sink, gatekeeper, emitter)
+}
+
+func (s *ChatSession) triggerPostTurnDigestion(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	effectiveReg *config.Registry,
+) {
+	if s == nil || s.sessionDigestor == nil || address == nil || thinkgraph.IsAsideSubGraph(address.SubGraph.Name) {
+		return
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	var memCfg thinkstate.MemoryConfig
+	if effectiveReg != nil {
+		if ts, ok := effectiveReg.GetThinkState(s.ActiveThinkState()); ok && ts != nil {
+			memCfg = ts.Config().Memory
+		}
+	}
+	s.sessionDigestor.EvaluateAndTrigger(ctx, address, memCfg)
+}
+
+func (s *ChatSession) executeTurnOnCatalyst(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	catalystID uuid.UUID,
+	cleanPrompt string,
+	persistedPrompt string,
+	effectiveOpts TurnOptions,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) error {
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, sErr := s.workspaceManager.GetSpaceSettings(s.SpaceID); sErr == nil && settings.LLMFallback.Disabled {
+			ctx = turn.WithFallbackDisabled(ctx, true)
+		}
+	}
+
+	isAside := address != nil && thinkgraph.IsAsideSubGraph(address.SubGraph.Name)
+	wrappedGatekeeper := s.WrapPolicyGatekeeper(gatekeeper)
+	effectiveGatekeeper := wrappedGatekeeper
+	if isAside {
+		effectiveGatekeeper = newAsideGatekeeper(wrappedGatekeeper, gatekeeper)
+	}
+	turnID := uuid.NewV7()
+
+	const maxTransitions = 5
+	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
+		effectiveReg := s.resolveEffectiveRegistry(address)
+		hopCtx := thinkstate.WithVerifyLevel(ctx, s.effectiveVerifyLevel(effectiveReg))
+
+		var flowResolver flows.FlowResolver
+		if effectiveReg != nil && !isAside {
+			flowResolver = effectiveReg.ResolveFlow
+		}
+
+		hasChatRole := s.activeThinkStateHasChatRole(address)
+		autoChallenge, challengeRetention := false, ""
+		if !isAside {
+			autoChallenge, challengeRetention = s.resolveChallengePolicy(address)
+		}
+
+		var delegateFlow flows.Flow
+		if !isAside {
+			delegateFlow = s.turnFactory.ResolveDelegateFlowWithRegistry(effectiveReg)
+		}
+
+		convFlow := flows.NewConversationalFlow(
+			delegateFlow,
+			flowResolver,
+		).WithChatRole(hasChatRole)
+		runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
+		summary := cleanPrompt
+		if summary == "" {
+			summary = persistedPrompt
+		}
+		execCtx := &flows.ExecutionContext{
+			ParentAddress: address,
+			TurnID:        turnID,
+			CatalystID:    catalystID,
+			FlowContext: flows.FlowContext{
+				SpaceID:     s.SpaceID,
+				FlowSummary: summary,
+			},
+			Emitter:       emitter,
+			EmitLifecycle: false,
+		}
+
+		roleOverride := effectiveOpts.RoleOverride
+		flowOverride := effectiveOpts.FlowOverride
+		if isAside {
+			flowOverride = ""
+			if hasChatRole {
+				roleOverride = "chat"
+			} else {
+				roleOverride = "manager"
+			}
+		}
+
+		res, runErr := runner.Run(hopCtx, convFlow, execCtx, flows.FlowState{
+			Prompt:                    cleanPrompt,
+			RoleOverride:              roleOverride,
+			FlowOverride:              flowOverride,
+			AdditionalContext:         effectiveOpts.AdditionalContext,
+			AutoChallengeBeforeReview: autoChallenge,
+			ChallengeRetention:        challengeRetention,
+		})
+		if runErr != nil {
+			s.auditor.RecordTurnFailure(ctx, address, catalystID, runErr, sink)
+			return runErr
+		}
+
+		if !isAside && res.State.LastStep != nil && res.State.LastStep.YieldedKind == "transition" {
+			transSig, ok := res.State.LastStep.YieldedData.(*signals.SignalTransition)
+			if !ok {
+				return fmt.Errorf("unexpected transition payload type %T", res.State.LastStep.YieldedData)
+			}
+			if _, sysErr := s.systemEngine.Execute(ctx, address, turnID, catalystID, transSig, sink, effectiveGatekeeper, emitter); sysErr != nil {
+				return sysErr
+			}
+			continue
+		}
+
+		if !isAside && !res.State.Aborted {
+			s.triggerPostTurnDigestion(ctx, address, effectiveReg)
+		}
+
+		return nil
+	}
+
+	return fmt.Errorf("turn exceeded maximum thinkstate transitions (%d)", maxTransitions)
+}
+
+func (s *ChatSession) CanChallenge(address *thinkgraph.ChatAddress) bool {
+	effective := s.resolveEffectiveRegistry(address)
+	if effective == nil {
+		return false
+	}
+	ts, ok := effective.GetThinkState(s.ActiveThinkState())
+	if !ok || thinkstate.ResolveChallenger(ts) == nil {
+		return false
+	}
+	tsCfg := ts.Config()
+	if !tsCfg.Challenge.CanRunAtLevel(s.effectiveVerifyLevel(effective)) {
+		return false
+	}
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if settings, err := s.workspaceManager.GetSpaceSettings(s.SpaceID); err == nil {
+			if thinkstate.NormalizeChallengeTrigger(thinkstate.ChallengeTrigger(settings.ChallengeTrigger)) == thinkstate.ChallengeTriggerOff {
+				return false
+			}
+		}
+	}
+	return tsCfg.Challenge.DefaultTrigger != thinkstate.ChallengeTriggerOff
+}
+
+func (s *ChatSession) GetAuditor() *TurnAuditor {
+	return s.auditor
+}
+
+func (s *ChatSession) flushMetaLocked() error {
+	activeBranch := s.Meta.ActiveBranch
+	if activeBranch == "" {
+		activeBranch = thinkgraph.MainSubGraphName
+	}
+	sourceRoot := s.Meta.SourceRoot
+	activeThinkState := s.Meta.ActiveThinkState
+	initializedThinkStates := s.Meta.InitializedThinkStates
+	digestionHorizon := s.Meta.DigestionHorizon
+	evaluationHorizon := s.Meta.EvaluationHorizon
+	branchGraphIDs := make(map[string]string, len(s.Meta.BranchGraphIDs))
+	for k, v := range s.Meta.BranchGraphIDs {
+		branchGraphIDs[k] = v
+	}
+
+	return s.workspaceManager.UpdateChatMeta(s.SpaceID, s.ChatID, func(m *thinkspace.ChatMeta) {
+		if sourceRoot != "" {
+			m.SourceRoot = sourceRoot
+		}
+		m.ActiveBranch = activeBranch
+		m.ActiveThinkState = activeThinkState
+		m.InitializedThinkStates = initializedThinkStates
+		m.DigestionHorizon = digestionHorizon
+		m.EvaluationHorizon = evaluationHorizon
+		m.BranchGraphIDs = branchGraphIDs
+	})
+}

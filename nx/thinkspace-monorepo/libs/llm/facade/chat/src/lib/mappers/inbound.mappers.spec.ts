@@ -77,11 +77,11 @@ describe('inbound.mappers', () => {
         chatId: 'chat-1',
         role: 'manager',
         primaryModel: 'gemini-4-carbon',
-        fallbackModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-4-helium',
         reason: '503 overloaded',
       })
     );
-    expect(fallback.fallbackModel).toBe('gemini-4-hydrogen');
+    expect(fallback.fallbackModel).toBe('gemini-4-helium');
   });
 
   it('maps AsideStarted, AsideRejoined, DigestsUpserted, ChatRuntimeState, and TelemetryEvent payloads', () => {

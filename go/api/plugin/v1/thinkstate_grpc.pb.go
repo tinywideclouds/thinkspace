@@ -28,6 +28,7 @@ const (
 	ThinkStatePluginService_ProjectCandidate_FullMethodName     = "/thinkspace.plugin.v1.ThinkStatePluginService/ProjectCandidate"
 	ThinkStatePluginService_ExtractPublicSurface_FullMethodName = "/thinkspace.plugin.v1.ThinkStatePluginService/ExtractPublicSurface"
 	ThinkStatePluginService_Verify_FullMethodName               = "/thinkspace.plugin.v1.ThinkStatePluginService/Verify"
+	ThinkStatePluginService_CheckRequirements_FullMethodName    = "/thinkspace.plugin.v1.ThinkStatePluginService/CheckRequirements"
 )
 
 // ThinkStatePluginServiceClient is the client API for ThinkStatePluginService service.
@@ -43,6 +44,7 @@ type ThinkStatePluginServiceClient interface {
 	ProjectCandidate(ctx context.Context, in *ProjectCandidateRequest, opts ...grpc.CallOption) (*ProjectCandidateResponse, error)
 	ExtractPublicSurface(ctx context.Context, in *ExtractPublicSurfaceRequest, opts ...grpc.CallOption) (*ExtractPublicSurfaceResponse, error)
 	Verify(ctx context.Context, in *VerifyRequest, opts ...grpc.CallOption) (*VerifyResponse, error)
+	CheckRequirements(ctx context.Context, in *CheckRequirementsRequest, opts ...grpc.CallOption) (*CheckRequirementsResponse, error)
 }
 
 type thinkStatePluginServiceClient struct {
@@ -143,6 +145,16 @@ func (c *thinkStatePluginServiceClient) Verify(ctx context.Context, in *VerifyRe
 	return out, nil
 }
 
+func (c *thinkStatePluginServiceClient) CheckRequirements(ctx context.Context, in *CheckRequirementsRequest, opts ...grpc.CallOption) (*CheckRequirementsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckRequirementsResponse)
+	err := c.cc.Invoke(ctx, ThinkStatePluginService_CheckRequirements_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ThinkStatePluginServiceServer is the server API for ThinkStatePluginService service.
 // All implementations must embed UnimplementedThinkStatePluginServiceServer
 // for forward compatibility.
@@ -156,6 +168,7 @@ type ThinkStatePluginServiceServer interface {
 	ProjectCandidate(context.Context, *ProjectCandidateRequest) (*ProjectCandidateResponse, error)
 	ExtractPublicSurface(context.Context, *ExtractPublicSurfaceRequest) (*ExtractPublicSurfaceResponse, error)
 	Verify(context.Context, *VerifyRequest) (*VerifyResponse, error)
+	CheckRequirements(context.Context, *CheckRequirementsRequest) (*CheckRequirementsResponse, error)
 	mustEmbedUnimplementedThinkStatePluginServiceServer()
 }
 
@@ -192,6 +205,9 @@ func (UnimplementedThinkStatePluginServiceServer) ExtractPublicSurface(context.C
 }
 func (UnimplementedThinkStatePluginServiceServer) Verify(context.Context, *VerifyRequest) (*VerifyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Verify not implemented")
+}
+func (UnimplementedThinkStatePluginServiceServer) CheckRequirements(context.Context, *CheckRequirementsRequest) (*CheckRequirementsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckRequirements not implemented")
 }
 func (UnimplementedThinkStatePluginServiceServer) mustEmbedUnimplementedThinkStatePluginServiceServer() {
 }
@@ -377,6 +393,24 @@ func _ThinkStatePluginService_Verify_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ThinkStatePluginService_CheckRequirements_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckRequirementsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ThinkStatePluginServiceServer).CheckRequirements(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ThinkStatePluginService_CheckRequirements_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ThinkStatePluginServiceServer).CheckRequirements(ctx, req.(*CheckRequirementsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ThinkStatePluginService_ServiceDesc is the grpc.ServiceDesc for ThinkStatePluginService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -419,6 +453,10 @@ var ThinkStatePluginService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Verify",
 			Handler:    _ThinkStatePluginService_Verify_Handler,
+		},
+		{
+			MethodName: "CheckRequirements",
+			Handler:    _ThinkStatePluginService_CheckRequirements_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
