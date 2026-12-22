@@ -405,8 +405,10 @@ export class SharedVolumeResolver {
   }
 }
 
+const NPX_WRAPPER_FLAGS = new Set(['--no-install', '-y', '--yes', '-q', '--quiet']);
+
 /**
- * Resolves common JS CLI tools (`tsc`, `vitest`, `nx`) directly to their cross-platform
+ * Resolves common JS CLI tools (`tsc`, `vitest`, `nx`, `prettier`) directly to their cross-platform
  * Node JS entrypoints inside local `node_modules` when available, so execution invokes
  * `process.execPath` (`node`) directly without OS-specific `.cmd`/shell shims on Windows, macOS, or Linux.
  */
@@ -418,7 +420,29 @@ async function resolveCrossPlatformInvocation(
   const normalizedCmd = command.trim();
 
   if (normalizedCmd === 'npx' && args.length > 0) {
-    return resolveCrossPlatformInvocation(cwd, args[0], args.slice(1));
+    let idx = 0;
+    while (idx < args.length && NPX_WRAPPER_FLAGS.has(args[idx].trim())) {
+      idx++;
+    }
+    if (idx < args.length) {
+      const subCmd = args[idx].trim();
+      const subArgs = args.slice(idx + 1);
+      const unwrapped = await resolveCrossPlatformInvocation(cwd, subCmd, subArgs);
+      if (unwrapped.bin === process.execPath) {
+        return unwrapped;
+      }
+      if (idx === 0) {
+        return unwrapped;
+      }
+    }
+    return {
+      bin: process.platform === 'win32' ? 'npx.cmd' : 'npx',
+      argv: [...args],
+    };
+  }
+
+  if (normalizedCmd === 'node') {
+    return { bin: process.execPath, argv: [...args] };
   }
 
   const knownNodeEntrypoints: Record<string, string[]> = {

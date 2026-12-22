@@ -40,11 +40,48 @@
     "awaitAction": "scaffoldDecision",
     "payload": {
       "requestScaffold": {
-        "targetThinkState": "golang",
         "reasoning": "The user is requesting a Go HTTP server. I need to scaffold the golang engineering environment to execute this.",
-        "runtime": "RUNTIME_KIND_CONTAINER",
-        "image": "thinkspace/golang-plugin:latest",
-        "scaffoldDirectories": ["cmd", "internal"]
+        "spec": {
+          "spaceId": "project-alpha",
+          "sourceRoot": "main",
+          "thinkState": "golang",
+          "hasToolchain": true,
+          "recommendedRuntime": "RUNTIME_KIND_CONTAINER",
+          "recommendedLocalVerify": "LOCAL_VERIFY_LEVEL_SAFE",
+          "scaffoldDirectories": ["cmd", "internal"],
+          "configTargetPath": "/mock/project-alpha/chats/configs/golang.yaml",
+          "container": {
+            "supported": true,
+            "state": "CONTAINER_PROFILE_STATE_NEEDS_PROVISION",
+            "ready": true,
+            "image": "thinkspace/golang-plugin:latest",
+            "supportsChallenge": true,
+            "activeCommands": ["go build ./...", "go test ./..."]
+          },
+          "localProfiles": [
+            {
+              "level": "LOCAL_VERIFY_LEVEL_NONE",
+              "ready": true,
+              "supportsChallenge": false,
+              "activeCommands": [],
+              "skippedCommands": ["go build ./...", "go test ./..."]
+            },
+            {
+              "level": "LOCAL_VERIFY_LEVEL_SAFE",
+              "ready": true,
+              "supportsChallenge": false,
+              "activeCommands": ["go build ./..."],
+              "skippedCommands": ["go test ./..."]
+            },
+            {
+              "level": "LOCAL_VERIFY_LEVEL_FULL",
+              "ready": true,
+              "supportsChallenge": true,
+              "activeCommands": ["go build ./...", "go test ./..."],
+              "skippedCommands": []
+            }
+          ]
+        }
       }
     }
   },

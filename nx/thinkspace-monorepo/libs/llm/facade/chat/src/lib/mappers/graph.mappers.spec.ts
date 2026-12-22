@@ -23,7 +23,7 @@ import {
 } from './graph.mappers';
 
 describe('graph.mappers', () => {
-  it('maps message, candidateResolution, branchFork, branchJoin, and flowExecution events', () => {
+  it('maps message, candidateResolution (verified & verify_skipped), branchFork, branchJoin, and flowExecution events', () => {
     const promptEv = mapGraphEvent(
       create(GraphEventSchema, {
         id: 'ev-1',
@@ -59,6 +59,36 @@ describe('graph.mappers', () => {
     );
     expect(resolutionEv?.type).toBe('candidate_resolution');
     expect(resolutionEv?.content).toBe('Candidate verified (1 file changed)');
+
+    const skippedEv = mapGraphEvent(
+      create(GraphEventSchema, {
+        id: 'ev-2b',
+        timestamp: '2026-10-23T12:00:10Z',
+        payload: {
+          case: 'candidateResolution',
+          value: {
+            candidateId: 'cand-draft',
+            accepted: false,
+            passed: true,
+            verificationStatus: ProtoCandidateVerificationStatus.SKIPPED,
+            resolutionStatus: ProtoCandidateResolutionStatus.PENDING,
+            files: [
+              {
+                path: 'src/draft.ts',
+                status: ProtoFileChangeStatus.ADDED,
+                additions: 12,
+                deletions: 0,
+              },
+            ],
+          },
+        },
+      })
+    );
+    expect(skippedEv?.type).toBe('candidate_resolution');
+    if (skippedEv?.type === 'candidate_resolution') {
+      expect(skippedEv.verificationStatus).toBe('verify_skipped');
+      expect(skippedEv.content).toBe('Candidate draft (1 file changed · verification skipped)');
+    }
 
     const branchForkEv = mapGraphEvent(
       create(GraphEventSchema, {

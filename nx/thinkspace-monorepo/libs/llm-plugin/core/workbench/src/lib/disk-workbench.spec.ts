@@ -119,7 +119,7 @@ describe('disk-workbench', () => {
     );
   });
 
-  it('executes scoped commands cross-platform without a shell, sets NX_DAEMON=false, and resolves node_modules JS CLIs', async () => {
+  it('executes scoped commands cross-platform without a shell, sets NX_DAEMON=false, and unwraps npx flags (e.g. --no-install)', async () => {
     const dir = await makeTempDir();
     const okRes = await executeScopedCommand(dir, process.execPath, [
       '-e',
@@ -129,7 +129,7 @@ describe('disk-workbench', () => {
     expect(okRes.timedOut).toBe(false);
     expect(okRes.output).toBe('false');
 
-    // Also verify cross-platform `npx tsc` resolution via node_modules/typescript/bin/tsc
+    // Verify cross-platform `npx tsc` AND `npx --no-install tsc` resolution via node_modules/typescript/bin/tsc
     await fs.mkdir(path.join(dir, 'node_modules', 'typescript', 'bin'), { recursive: true });
     await fs.writeFile(
       path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc'),
@@ -138,6 +138,14 @@ describe('disk-workbench', () => {
     const tscRes = await executeScopedCommand(dir, 'npx', ['tsc', '--noEmit']);
     expect(tscRes.exitCode).toBe(0);
     expect(tscRes.output).toBe('tsc-ok:--noEmit');
+
+    const noInstallRes = await executeScopedCommand(dir, 'npx', [
+      '--no-install',
+      'tsc',
+      '--version',
+    ]);
+    expect(noInstallRes.exitCode).toBe(0);
+    expect(noInstallRes.output).toBe('tsc-ok:--version');
 
     const failRes = await executeScopedCommand(dir, process.execPath, [
       '-e',

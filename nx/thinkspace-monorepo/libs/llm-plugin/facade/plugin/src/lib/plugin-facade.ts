@@ -6,6 +6,9 @@ import {
   FileSnapshotSchema,
   PluginCapabilities,
   PluginCapabilitiesSchema,
+  RequirementCheckResult,
+  RequirementCheckResultSchema,
+  ToolchainRequirement,
   TreeEntry,
 } from '@org/llm-plugin-core-protos';
 import {
@@ -19,7 +22,9 @@ import {
 import {
   PluginCapabilitiesModel,
   PluginOptionsMap,
+  RequirementCheckResultModel,
   ThinkStatePluginDomain,
+  ToolchainRequirementModel,
   WorkbenchItemModel,
 } from '@org/llm-plugin-domain-contracts';
 
@@ -67,7 +72,34 @@ export function mapCapabilitiesToProto(model: PluginCapabilitiesModel): PluginCa
     supportsChallenge: model.supportsChallenge,
     defaultConfigYaml: model.defaultConfigYaml ?? '',
     sharedVolumeMounted: Boolean(model.sharedVolumeMounted),
+    supportsCheckRequirements: Boolean(model.supportsCheckRequirements),
   });
+}
+
+export function mapProtoRequirements(
+  reqs: readonly ToolchainRequirement[],
+): ToolchainRequirementModel[] {
+  return reqs.map((r) => ({
+    id: r.id,
+    name: r.name,
+    checkCmd: r.checkCmd,
+    requiredFor: r.requiredFor,
+    installHint: r.installHint,
+  }));
+}
+
+export function mapRequirementResultsToProto(
+  results: readonly RequirementCheckResultModel[],
+): RequirementCheckResult[] {
+  return results.map((r) =>
+    create(RequirementCheckResultSchema, {
+      id: r.id,
+      name: r.name,
+      satisfied: r.satisfied,
+      detail: r.detail,
+      installHint: r.installHint,
+    }),
+  );
 }
 
 export function mapProtoTreeEntries(entries: readonly TreeEntry[]): WorkbenchTreeEntry[] {
@@ -147,6 +179,8 @@ export class ThinkStateRpcDispatcher {
     return mapCapabilitiesToProto({
       ...model,
       sharedVolumeMounted: model.sharedVolumeMounted ?? Boolean(this.volumeResolver),
+      supportsCheckRequirements:
+        model.supportsCheckRequirements ?? Boolean(this.domain.checkRequirements),
     });
   }
 
@@ -381,5 +415,46 @@ export class ThinkStateRpcDispatcher {
       signal,
     });
     return { ...res, hasSharedVolume: true };
+  }
+
+  async checkRequirements(
+    req: {
+      spaceId: string;
+      thinkState: string;
+      requirements: readonly ToolchainRequirement[];
+      timeoutSeconds: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ results: RequirementCheckResult[]; supported: boolean }> {
+    if (!this.domain.checkRequirements) {
+      return { results: [], supported: false };
+    }
+    if (req.requirements.length === 0) {
+      return { results: [], supported: true };
+    }
+
+    let workDir = process.cwd();
+    if (req.spaceId?.trim() && this.volumeResolver) {
+      try {
+        workDir = this.volumeResolver.resolveSpaceDir(req.spaceId);
+      } catch {
+        workDir = this.volumeResolver.volumeRoot;
+      }
+    } else if (this.volumeResolver) {
+      workDir = this.volumeResolver.volumeRoot;
+    }
+
+    const domainResults = await this.domain.checkRequirements({
+      thinkState: req.thinkState,
+      workDir,
+      requirements: mapProtoRequirements(req.requirements),
+      timeoutSeconds: req.timeoutSeconds,
+      signal,
+    });
+
+    return {
+      results: mapRequirementResultsToProto(domainResults),
+      supported: true,
+    };
   }
 }

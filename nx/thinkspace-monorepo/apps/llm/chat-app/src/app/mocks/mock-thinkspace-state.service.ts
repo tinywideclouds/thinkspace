@@ -11,7 +11,7 @@ import {
   SaveThinkStateConfigRequest,
   Space,
   SpaceSettings,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
 import rawMockGraph from './mock-graph.json';
@@ -293,7 +293,7 @@ export class MockThinkspaceStateService {
   public shortcuts = signal<ThinkStateShortcut[]>(MOCK_GOLANG_SHORTCUTS);
   public commands = signal<ComposerCommand[]>([]);
 
-  public activeScaffoldPreview = signal<ThinkStateScaffoldPreview | null>(null);
+  public activeScaffoldSpec = signal<ThinkStateScaffoldSpec | null>(null);
   public containerReadiness = signal<ContainerReadinessStatus | null>(null);
   public isPreparingContainer = signal<boolean>(false);
 
@@ -330,7 +330,7 @@ export class MockThinkspaceStateService {
     this.activeSpaceId.set(uniqueId);
     this.chats.set([]);
     this.activeChatId.set(null);
-    this.activeScaffoldPreview.set(null);
+    this.activeScaffoldSpec.set(null);
     this.containerReadiness.set(null);
     this.isPreparingContainer.set(false);
 
@@ -436,75 +436,110 @@ export class MockThinkspaceStateService {
     return this.shortcuts();
   }
 
-  public async loadScaffoldPreview(
+  public async loadScaffoldSpec(
     thinkState?: string,
     spaceId?: string,
     sourceRoot?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const targetSpace = spaceId || this.activeSpaceId() || 'project-alpha';
     const targetState = (thinkState || this.activeThinkState() || 'golang').trim();
     const targetRoot = (sourceRoot || this.activeChatSourceRoot() || 'main').trim();
     const isContainerState = targetState === 'typescript' || targetState === 'angular';
 
-    const defaultYaml = `${targetState}:\n  version: 2\n  type: "thinkstate"\n  runtime: "${
+    const defaultYaml = `${targetState}:\n  version: 3\n  type: "thinkstate"\n  runtime: "${
       isContainerState ? 'container' : 'local'
-    }"\n  safe_local: ${isContainerState ? 'true' : 'false'}\n  name: "${targetState}"\n`;
+    }"\n  local_verify: "safe"\n  name: "${targetState}"\n`;
 
-    const preview: ThinkStateScaffoldPreview = {
+    const verifyCmds = isContainerState
+      ? ['npx tsc --noEmit', 'npx vitest run']
+      : ['go build ./...', 'go test ./...'];
+    const safeCmds = isContainerState ? ['npx tsc --noEmit'] : ['go build ./...'];
+    const skippedInSafe = isContainerState ? ['npx vitest run'] : ['go test ./...'];
+
+    const spec: ThinkStateScaffoldSpec = {
       spaceId: targetSpace,
       sourceRoot: targetRoot,
       thinkState: targetState,
-      defaultRuntime: isContainerState ? 'container' : 'local',
-      spaceRuntime: isContainerState ? 'container' : 'local',
-      localSafeMode: isContainerState,
-      ...(isContainerState ? { image: `thinkspace/${targetState}-plugin:latest` } : {}),
+      hasToolchain: targetState !== 'concept',
+      recommendedRuntime: isContainerState ? 'container' : 'local',
+      currentRootRuntime: isContainerState ? 'container' : 'local',
+      recommendedLocalVerify: 'safe',
+      currentLocalVerify: 'safe',
       scaffoldDirectories: isContainerState ? ['src', 'e2e'] : ['cmd', 'internal'],
       configTargetPath: `/mock/${targetSpace}/chats/configs/${targetState}.yaml`,
       configExistsOnDisk: true,
       configYaml: defaultYaml,
       defaultConfigYaml: defaultYaml,
-      verifyCommands: isContainerState
-        ? ['npx tsc --noEmit', 'npx vitest run']
-        : ['go build ./...', 'go test ./...'],
-      localSafeVerifyCommands: isContainerState
-        ? ['npx tsc --noEmit']
-        : ['go build ./...', 'go test ./...'],
-      skippedInLocalSafeCommands: isContainerState ? ['npx vitest run'] : [],
-      dockerAvailable: true,
+      container: {
+        supported: isContainerState || targetState === 'golang',
+        state: 'ready',
+        ready: true,
+        ...(isContainerState || targetState === 'golang'
+          ? { image: `thinkspace/${targetState}-plugin:latest` }
+          : {}),
+        supportsChallenge: true,
+        requirements: [
+          { id: 'docker', name: 'Docker Engine', satisfied: true, detail: 'Mock Docker 27.x' },
+        ],
+        activeCommands: verifyCmds,
+      },
+      localProfiles: [
+        {
+          level: 'none',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: [],
+          skippedCommands: verifyCmds,
+        },
+        {
+          level: 'safe',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: safeCmds,
+          skippedCommands: skippedInSafe,
+        },
+        {
+          level: 'full',
+          ready: true,
+          supportsChallenge: true,
+          requirements: [],
+          activeCommands: verifyCmds,
+          skippedCommands: [],
+        },
+      ],
     };
 
-    this.activeScaffoldPreview.set(preview);
-    return preview;
+    this.activeScaffoldSpec.set(spec);
+    return spec;
   }
 
   public async saveScaffoldConfig(
     thinkState: string,
     req: SaveThinkStateConfigRequest,
     spaceId?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const targetSpace = spaceId || this.activeSpaceId() || 'project-alpha';
     const targetRoot = (req.sourceRoot || this.activeChatSourceRoot() || 'main').trim();
     const base =
-      this.activeScaffoldPreview() ??
-      (await this.loadScaffoldPreview(thinkState, targetSpace, targetRoot));
+      this.activeScaffoldSpec() ??
+      (await this.loadScaffoldSpec(thinkState, targetSpace, targetRoot));
     if (!base) {
       return null;
     }
 
-    const updated: ThinkStateScaffoldPreview = {
+    const updated: ThinkStateScaffoldSpec = {
       ...base,
       spaceId: targetSpace,
       sourceRoot: targetRoot,
       thinkState,
-      spaceRuntime: req.selectedRuntime ?? base.spaceRuntime ?? base.defaultRuntime,
-      localSafeMode:
-        req.selectedRuntime === 'container'
-          ? false
-          : req.localSafeMode ?? base.localSafeMode,
+      currentRootRuntime: req.selectedRuntime ?? base.currentRootRuntime ?? base.recommendedRuntime,
+      currentLocalVerify: req.localVerify ?? base.currentLocalVerify ?? base.recommendedLocalVerify,
       configExistsOnDisk: true,
       configYaml: req.configYaml?.trim() ? req.configYaml : base.configYaml,
     };
-    this.activeScaffoldPreview.set(updated);
+    this.activeScaffoldSpec.set(updated);
     return updated;
   }
 
@@ -522,9 +557,11 @@ export class MockThinkspaceStateService {
       sourceRoot: targetRoot,
       thinkState,
       ready: true,
+      state: 'ready',
       endpoint: '127.0.0.1:50051',
       image: `thinkspace/${thinkState}-plugin:latest`,
       message: 'Mock workbench container is ready.',
+      requirements: [],
     };
     this.isPreparingContainer.set(false);
     this.containerReadiness.set(status);
@@ -535,7 +572,7 @@ export class MockThinkspaceStateService {
     thinkState?: string,
     spaceId?: string,
     sourceRoot?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const ready = this.containerReadiness();
     const targetSpace = spaceId || ready?.spaceId || this.activeSpaceId() || 'project-alpha';
     const targetState =
@@ -548,7 +585,6 @@ export class MockThinkspaceStateService {
       {
         sourceRoot: targetRoot,
         selectedRuntime: 'container',
-        localSafeMode: false,
       },
       targetSpace
     );

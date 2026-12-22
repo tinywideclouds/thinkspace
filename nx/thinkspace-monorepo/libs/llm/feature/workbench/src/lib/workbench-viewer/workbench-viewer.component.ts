@@ -13,7 +13,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { ChangeBlock, FileChangeRecord } from '@org/core-file-utils';
 import {
   CreateChatInput,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
 import {
   CreateSourceRootInput,
@@ -219,8 +219,8 @@ export class WorkbenchViewerComponent {
     return ['concept', 'golang', 'typescript'];
   });
 
-  public activeScaffoldPreview = computed<ThinkStateScaffoldPreview | null>(
-    () => this.workspace.activeScaffoldPreview?.() ?? null
+  public activeScaffoldSpec = computed<ThinkStateScaffoldSpec | null>(
+    () => this.workspace.activeScaffoldSpec?.() ?? null
   );
 
   private lastLoadedCoordKey = '';
@@ -583,7 +583,7 @@ export class WorkbenchViewerComponent {
     ev: OrganizerInspectThinkStateEvent
   ): Promise<void> {
     this.organizerError.set(null);
-    await this.workspace.loadScaffoldPreview?.(
+    await this.workspace.loadScaffoldSpec?.(
       ev.thinkState,
       this.workspace.activeSpaceId() || undefined,
       ev.sourceRoot

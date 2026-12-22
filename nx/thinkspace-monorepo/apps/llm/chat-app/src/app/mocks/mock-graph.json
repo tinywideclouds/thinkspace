@@ -1692,14 +1692,64 @@
         "awaitAction": "scaffoldDecision",
         "payload": {
           "requestScaffold": {
-            "targetThinkState": "golang",
             "reasoning": "The user is requesting a Go HTTP server. I need to scaffold the golang engineering environment to execute this.",
-            "runtime": "RUNTIME_KIND_CONTAINER",
-            "image": "thinkspace/golang-plugin:latest",
-            "scaffoldDirectories": [
-              "cmd",
-              "internal"
-            ]
+            "spec": {
+              "spaceId": "project-alpha",
+              "sourceRoot": "main",
+              "thinkState": "golang",
+              "hasToolchain": true,
+              "recommendedRuntime": "RUNTIME_KIND_CONTAINER",
+              "recommendedLocalVerify": "LOCAL_VERIFY_LEVEL_SAFE",
+              "scaffoldDirectories": [
+                "cmd",
+                "internal"
+              ],
+              "configTargetPath": "/mock/project-alpha/chats/configs/golang.yaml",
+              "container": {
+                "supported": true,
+                "state": "CONTAINER_PROFILE_STATE_NEEDS_PROVISION",
+                "ready": true,
+                "image": "thinkspace/golang-plugin:latest",
+                "supportsChallenge": true,
+                "activeCommands": [
+                  "go build ./...",
+                  "go test ./..."
+                ]
+              },
+              "localProfiles": [
+                {
+                  "level": "LOCAL_VERIFY_LEVEL_NONE",
+                  "ready": true,
+                  "supportsChallenge": false,
+                  "activeCommands": [],
+                  "skippedCommands": [
+                    "go build ./...",
+                    "go test ./..."
+                  ]
+                },
+                {
+                  "level": "LOCAL_VERIFY_LEVEL_SAFE",
+                  "ready": true,
+                  "supportsChallenge": false,
+                  "activeCommands": [
+                    "go build ./..."
+                  ],
+                  "skippedCommands": [
+                    "go test ./..."
+                  ]
+                },
+                {
+                  "level": "LOCAL_VERIFY_LEVEL_FULL",
+                  "ready": true,
+                  "supportsChallenge": true,
+                  "activeCommands": [
+                    "go build ./...",
+                    "go test ./..."
+                  ],
+                  "skippedCommands": []
+                }
+              ]
+            }
           }
         }
       },
@@ -1784,12 +1834,12 @@
     ]
   },
   "files": {
-    "cand-proj-1:src/main.go": "package main\r\n\r\nimport \"fmt\"\r\n\r\nfunc main() {\r\n\tfmt.Println(\"Initializing service...\")\r\n\teng := NewProjectionEngine()\r\n\tstartServerWithEngine(eng)\r\n}\r\n\r\nfunc startServerWithEngine(eng *ProjectionEngine) {\r\n\tfmt.Printf(\"Server started on :8080 (engine=%T)\\n\", eng)\r\n}\r\n",
-    "cand-proj-1:src/projection.go": "package main\r\n\r\ntype ProjectionEngine struct{}\r\n\r\nfunc NewProjectionEngine() *ProjectionEngine {\r\n\treturn &ProjectionEngine{}\r\n}\r\n\r\nfunc (p *ProjectionEngine) ProjectNodes(ids []string) int {\r\n\treturn len(ids)\r\n}\r\n",
-    "cand-proj-2:src/reflect_proj.go": "package main\r\n\r\n// Candidate failed verification: ProjectReflect is undefined\r\nfunc ProjectAny(input any) error {\r\n\treturn ProjectReflect(input)\r\n}\r\n",
-    "main:src/main.go": "package main\r\n\r\nimport \"fmt\"\r\n\r\nfunc main() {\r\n\tfmt.Println(\"Initializing service...\")\r\n\tstartServer()\r\n}\r\n\r\nfunc startServer() {\r\n\tfmt.Println(\"Server started on :8080\")\r\n}\r\n",
-    "ref-123.go": "///ref /src/cmd/main.go\r\npackage main\r\n\r\nimport \"fmt\"\r\n\r\nfunc main() {\r\n\t// Added retry block\r\n\tfmt.Println(\"Initializing service...\")\r\n\tstartServer()\r\n}\r\n\r\nfunc startServer() {\r\n\tfmt.Println(\"Server started on :8080\")\r\n}\r\n",
-    "ref-124.go": "///ref /src/cmd/main.go\r\npackage main\r\n\r\nimport \"fmt\"\r\n\r\n// Added retry block\r\nfunc main() {\r\n\t// Added retry block\r\n\tfmt.Println(\"Initializing service...\")\r\n\tstartServer()\r\n}\r\n\r\nfunc startServer() {\r\n\tfmt.Println(\"Server started on :8080\")\r\n}\r\n\r\nfunc retryStartServer(retries int) {\r\n\tfor i := 0; i < retries; i++ {\r\n\t\tfmt.Printf(\"Attempt %d to start server...\\n\", i+1)\r\n\t\tstartServer()\r\n\t\t// Simulate a condition to retry (for demonstration purposes)\r\n\t\tif i < retries-1 {\r\n\t\t\tfmt.Println(\"Server failed to start, retrying...\")\r\n\t\t}\r\n\t}\r\n}\r\n"
+    "cand-proj-1:src/main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Initializing service...\")\n\teng := NewProjectionEngine()\n\tstartServerWithEngine(eng)\n}\n\nfunc startServerWithEngine(eng *ProjectionEngine) {\n\tfmt.Printf(\"Server started on :8080 (engine=%T)\\n\", eng)\n}\n",
+    "cand-proj-1:src/projection.go": "package main\n\ntype ProjectionEngine struct{}\n\nfunc NewProjectionEngine() *ProjectionEngine {\n\treturn &ProjectionEngine{}\n}\n\nfunc (p *ProjectionEngine) ProjectNodes(ids []string) int {\n\treturn len(ids)\n}\n",
+    "cand-proj-2:src/reflect_proj.go": "package main\n\n// Candidate failed verification: ProjectReflect is undefined\nfunc ProjectAny(input any) error {\n\treturn ProjectReflect(input)\n}\n",
+    "main:src/main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Initializing service...\")\n\tstartServer()\n}\n\nfunc startServer() {\n\tfmt.Println(\"Server started on :8080\")\n}\n",
+    "ref-123.go": "///ref /src/cmd/main.go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\t// Added retry block\n\tfmt.Println(\"Initializing service...\")\n\tstartServer()\n}\n\nfunc startServer() {\n\tfmt.Println(\"Server started on :8080\")\n}\n",
+    "ref-124.go": "///ref /src/cmd/main.go\npackage main\n\nimport \"fmt\"\n\n// Added retry block\nfunc main() {\n\t// Added retry block\n\tfmt.Println(\"Initializing service...\")\n\tstartServer()\n}\n\nfunc startServer() {\n\tfmt.Println(\"Server started on :8080\")\n}\n\nfunc retryStartServer(retries int) {\n\tfor i := 0; i < retries; i++ {\n\t\tfmt.Printf(\"Attempt %d to start server...\\n\", i+1)\n\t\tstartServer()\n\t\t// Simulate a condition to retry (for demonstration purposes)\n\t\tif i < retries-1 {\n\t\t\tfmt.Println(\"Server failed to start, retrying...\")\n\t\t}\n\t}\n}\n"
   },
   "subgraphs": {
     "mock-subgraph-completed": [

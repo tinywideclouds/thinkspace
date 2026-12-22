@@ -5,7 +5,12 @@ import {
   executeScopedCommand,
   linkFrozenNodeModulesIntoSandbox,
 } from '@org/llm-plugin-core-workbench';
-import { VerifyDomainInput, VerifyDomainResult } from '@org/llm-plugin-domain-contracts';
+import {
+  CheckRequirementsDomainInput,
+  RequirementCheckResultModel,
+  VerifyDomainInput,
+  VerifyDomainResult,
+} from '@org/llm-plugin-domain-contracts';
 
 export function splitVerifyCommandTokens(cmdStr: string): string[] {
   const args: string[] = [];
@@ -55,6 +60,89 @@ export function splitVerifyCommandTokens(cmdStr: string): string[] {
     args.push(cur);
   }
   return args;
+}
+
+function summarizeProbeOutput(raw: string): string {
+  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed) {
+      return trimmed.length > 160 ? `${trimmed.slice(0, 160)}...` : trimmed;
+    }
+  }
+  return '';
+}
+
+export async function checkTypeScriptRequirements(
+  input: CheckRequirementsDomainInput,
+): Promise<RequirementCheckResultModel[]> {
+  if (input.requirements.length === 0) {
+    return [];
+  }
+
+  const perCheckTimeoutMs =
+    (input.timeoutSeconds > 0 ? input.timeoutSeconds : 4) * 1000;
+  let cwd = input.workDir?.trim() || process.cwd();
+  const cwdStat = await fs.stat(cwd).catch(() => null);
+  if (!cwdStat?.isDirectory()) {
+    cwd = process.cwd();
+  }
+
+  const results: RequirementCheckResultModel[] = [];
+
+  for (const req of input.requirements) {
+    const id = req.id.trim();
+    const name = req.name.trim() || id || req.checkCmd.trim();
+    const installHint = req.installHint?.trim() ?? '';
+    const tokens = splitVerifyCommandTokens(req.checkCmd);
+
+    if (tokens.length === 0) {
+      results.push({
+        id,
+        name,
+        satisfied: false,
+        detail: 'empty check_cmd',
+        installHint,
+      });
+      continue;
+    }
+
+    const execRes = await executeScopedCommand(cwd, tokens[0], tokens.slice(1), {
+      timeoutMs: perCheckTimeoutMs,
+      signal: input.signal,
+    });
+
+    if (execRes.timedOut) {
+      results.push({
+        id,
+        name,
+        satisfied: false,
+        detail: `check timed out after ${Math.round(perCheckTimeoutMs / 1000)}s`,
+        installHint,
+      });
+      continue;
+    }
+
+    if (execRes.exitCode !== 0) {
+      results.push({
+        id,
+        name,
+        satisfied: false,
+        detail: summarizeProbeOutput(execRes.output) || `exit code ${execRes.exitCode}`,
+        installHint,
+      });
+      continue;
+    }
+
+    results.push({
+      id,
+      name,
+      satisfied: true,
+      detail: summarizeProbeOutput(execRes.output) || 'available',
+      installHint,
+    });
+  }
+
+  return results;
 }
 
 async function discoverVerifyRoots(

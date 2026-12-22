@@ -23,7 +23,10 @@ import {
   resolveTargetFlowName,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
-import { mapChallengeRetentionToProto } from '@org/llm-facade-thinkspace';
+import {
+  mapChallengeRetentionToProto,
+  mapLocalVerifyLevelToProto,
+} from '@org/llm-facade-thinkspace';
 import { mapEpicPlanToProto } from './graph.mappers';
 import {
   mapBranchJoinModeToProto,
@@ -339,7 +342,7 @@ export function buildScaffoldDecisionEvent(decision: ScaffoldDecisionInput): WSE
       value: {
         approved: normalized.approved,
         selectedRuntime: mapRuntimeKindToProto(normalized.selectedRuntime),
-        localSafeMode: Boolean(normalized.localSafeMode),
+        localVerify: mapLocalVerifyLevelToProto(normalized.localVerify),
         customConfigYaml: normalized.customConfigYaml || '',
       },
     },

@@ -1,6 +1,7 @@
 import { estimateTextTokens } from '@org/llm-plugin-core-workbench';
 import {
   ApplyPatchDomainInput,
+  CheckRequirementsDomainInput,
   EnrichBundleDomainInput,
   EnrichBundleDomainResult,
   ExtractPublicSurfaceDomainInput,
@@ -9,6 +10,7 @@ import {
   PluginCapabilitiesModel,
   PluginOptionsMap,
   ProjectCandidateDomainInput,
+  RequirementCheckResultModel,
   ThinkStatePluginDomain,
   VerifyDomainInput,
   VerifyDomainResult,
@@ -22,7 +24,7 @@ import {
 import { generateTypeScriptMapbook } from './mapbook';
 import { projectTypeScriptCandidate } from './projection';
 import { extractTypeScriptPublicSurface } from './public-surface';
-import { verifyTypeScriptSandbox } from './verifier';
+import { checkTypeScriptRequirements, verifyTypeScriptSandbox } from './verifier';
 
 const DEPENDENCY_FOCUS_TAGS = new Set([
   'dependencies',
@@ -72,6 +74,7 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
       supportsVerify: true,
       supportsChallenge: true,
       defaultConfigYaml: this.defaultConfigYaml,
+      supportsCheckRequirements: true,
     };
   }
 
@@ -186,5 +189,11 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
 
   async verify(input: VerifyDomainInput): Promise<VerifyDomainResult> {
     return verifyTypeScriptSandbox(input);
+  }
+
+  async checkRequirements(
+    input: CheckRequirementsDomainInput,
+  ): Promise<RequirementCheckResultModel[]> {
+    return checkTypeScriptRequirements(input);
   }
 }

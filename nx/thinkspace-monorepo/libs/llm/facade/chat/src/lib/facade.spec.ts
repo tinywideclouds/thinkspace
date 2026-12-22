@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import {
+  ContainerProfileState as ProtoContainerProfileState,
   ContextStage as ProtoContextStage,
   DelegationStrategy as ProtoDelegationStrategy,
   DigestKind as ProtoDigestKind,
@@ -8,6 +9,7 @@ import {
   EscalationFlow as ProtoEscalationFlow,
   FlowStatus,
   GraphEventSchema,
+  LocalVerifyLevel as ProtoLocalVerifyLevel,
   MessageType,
   PhaseGateAction as ProtoPhaseGateAction,
   RecoveryAction as ProtoRecoveryAction,
@@ -27,7 +29,7 @@ import {
 import { ChatRestFacade, ChatWsFacade } from './facade';
 
 describe('ChatWsFacade & ChatRestFacade', () => {
-  it('routes inbound WSEvent payloads (including digestsUpserted, requestScaffold with sourceRoot, and requestFlowRecovery) and builds outbound WSEvent commands', () => {
+  it('routes inbound WSEvent payloads (including digestsUpserted, unified requestScaffold.spec, and requestFlowRecovery) and builds outbound WSEvent commands', () => {
     expect(ChatWsFacade.toDomain(create(WSEventSchema))).toBeNull();
 
     expect(
@@ -92,46 +94,61 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         payload: {
           case: 'requestScaffold',
           value: create(RequestScaffoldSchema, {
-            sourceRoot: 'ng-ui',
-            targetThinkState: 'typescript',
             reasoning: 'Setup TypeScript AST & tests',
-            runtime: ProtoRuntimeKind.CONTAINER,
-            scaffoldDirectories: ['src', 'docs'],
-            configTargetPath: '/space/chats/configs/typescript.yaml',
-            supportsLocalSafeMode: true,
-            defaultLocalSafeMode: true,
-            verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
-            skippedInLocalSafeCommands: ['npx vitest run'],
+            spec: {
+              spaceId: 'ts-space',
+              sourceRoot: 'ng-ui',
+              thinkState: 'typescript',
+              hasToolchain: true,
+              recommendedRuntime: ProtoRuntimeKind.CONTAINER,
+              recommendedLocalVerify: ProtoLocalVerifyLevel.SAFE,
+              scaffoldDirectories: ['src', 'docs'],
+              configTargetPath: '/space/chats/configs/typescript.yaml',
+              container: {
+                supported: true,
+                state: ProtoContainerProfileState.NEEDS_PROVISION,
+                ready: true,
+                image: 'thinkspace/typescript-plugin:latest',
+                supportsChallenge: true,
+                activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+              },
+              localProfiles: [
+                {
+                  level: ProtoLocalVerifyLevel.SAFE,
+                  ready: true,
+                  supportsChallenge: false,
+                  activeCommands: ['npx tsc --noEmit'],
+                  skippedCommands: ['npx vitest run'],
+                },
+              ],
+            },
           }),
         },
       })
     );
-    expect(mappedScaffold).toEqual({
-      type: 'request_scaffold',
-      sourceRoot: 'ng-ui',
-      targetThinkState: 'typescript',
-      reasoning: 'Setup TypeScript AST & tests',
-      runtime: 'container',
-      scaffoldDirectories: ['src', 'docs'],
-      configTargetPath: '/space/chats/configs/typescript.yaml',
-      supportsLocalSafeMode: true,
-      defaultLocalSafeMode: true,
-      verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
-      skippedInLocalSafeCommands: ['npx vitest run'],
-    });
+    expect(mappedScaffold?.type).toBe('request_scaffold');
+    if (mappedScaffold?.type === 'request_scaffold') {
+      expect(mappedScaffold.reasoning).toBe('Setup TypeScript AST & tests');
+      expect(mappedScaffold.spec.sourceRoot).toBe('ng-ui');
+      expect(mappedScaffold.spec.thinkState).toBe('typescript');
+      expect(mappedScaffold.spec.recommendedRuntime).toBe('container');
+      expect(mappedScaffold.spec.recommendedLocalVerify).toBe('safe');
+      expect(mappedScaffold.spec.container.state).toBe('needs_provision');
+      expect(mappedScaffold.spec.localProfiles[0].skippedCommands).toEqual(['npx vitest run']);
+    }
 
     const scaffoldOut = ChatWsFacade.createScaffoldDecision({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
-      customConfigYaml: 'typescript:\n  version: 2\n',
+      localVerify: 'none',
+      customConfigYaml: 'typescript:\n  version: 3\n',
     });
     expect(scaffoldOut.payload.case).toBe('scaffoldDecision');
     if (scaffoldOut.payload.case === 'scaffoldDecision') {
       expect(scaffoldOut.payload.value.approved).toBe(true);
       expect(scaffoldOut.payload.value.selectedRuntime).toBe(ProtoRuntimeKind.LOCAL);
-      expect(scaffoldOut.payload.value.localSafeMode).toBe(true);
-      expect(scaffoldOut.payload.value.customConfigYaml).toContain('version: 2');
+      expect(scaffoldOut.payload.value.localVerify).toBe(ProtoLocalVerifyLevel.NONE);
+      expect(scaffoldOut.payload.value.customConfigYaml).toContain('version: 3');
     }
 
     const mappedRecovery = ChatWsFacade.toDomain(

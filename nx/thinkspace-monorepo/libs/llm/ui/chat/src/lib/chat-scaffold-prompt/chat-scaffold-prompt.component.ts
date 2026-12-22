@@ -12,10 +12,15 @@ import {
   RuntimeKind,
   ScaffoldDecisionPayload,
 } from '@org/llm-domain-chat';
+import {
+  ContainerRuntimeProfile,
+  LocalVerifyLevel,
+  LocalVerifyProfile,
+  RequirementCheck,
+  ThinkStateScaffoldSpec,
+} from '@org/llm-domain-thinkspace';
 
-export type ScaffoldRequestView = Omit<PendingScaffoldRequest, 'runtime'> & {
-  runtime?: RuntimeKind | string;
-};
+export type ScaffoldRequestView = PendingScaffoldRequest;
 
 @Component({
   selector: 'llm-chat-scaffold-prompt',
@@ -30,70 +35,124 @@ export class ChatScaffoldPromptComponent {
   public scaffoldDecided = output<ScaffoldDecisionPayload>();
   public configureRequested = output<ScaffoldRequestView>();
 
-  public isContainerRecommended = computed<boolean>(
-    () => (this.request().runtime || '').toLowerCase() === 'container'
+  public spec = computed<ThinkStateScaffoldSpec>(() => this.request().spec);
+
+  public containerProfile = computed<ContainerRuntimeProfile>(() => this.spec().container);
+
+  public localProfiles = computed<LocalVerifyProfile[]>(
+    () => this.spec().localProfiles ?? []
   );
 
   public directories = computed<string[]>(
-    () => this.request().scaffoldDirectories ?? []
+    () => this.spec().scaffoldDirectories ?? []
   );
 
-  public skippedCommands = computed<string[]>(
-    () => this.request().skippedInLocalSafeCommands ?? []
+  public isContainerReady = computed<boolean>(
+    () => this.containerReady() || this.containerProfile().state === 'ready'
   );
 
-  public hasUnsafeLocalCommands = computed<boolean>(
+  public canSelectContainer = computed<boolean>(
     () =>
-      Boolean(this.request().supportsLocalSafeMode) ||
-      this.skippedCommands().length > 0
+      this.containerProfile().supported &&
+      this.containerProfile().state !== 'unavailable' &&
+      this.containerProfile().state !== 'unsupported'
   );
 
-  public showSafeLocalSwitch = computed<boolean>(
-    () => !this.containerReady() && this.hasUnsafeLocalCommands()
-  );
-
-  public safeLocalEnabled = linkedSignal<ScaffoldRequestView, boolean>({
+  public selectedRuntime = linkedSignal<ScaffoldRequestView, RuntimeKind>({
     source: this.request,
     computation: (req) => {
-      if (req.defaultLocalSafeMode !== undefined) {
-        return Boolean(req.defaultLocalSafeMode);
+      const s = req.spec;
+      if (s.currentRootRuntime) {
+        return s.currentRootRuntime;
       }
-      return (
-        Boolean(req.supportsLocalSafeMode) ||
-        (req.skippedInLocalSafeCommands?.length ?? 0) > 0
-      );
+      if (s.recommendedRuntime) {
+        return s.recommendedRuntime;
+      }
+      return s.container.supported && s.container.ready ? 'container' : 'local';
     },
   });
 
-  public showUnsafeWarningDialog = signal<boolean>(false);
+  public selectedLocalVerify = linkedSignal<ScaffoldRequestView, LocalVerifyLevel>({
+    source: this.request,
+    computation: (req) => {
+      const s = req.spec;
+      return s.currentLocalVerify ?? s.recommendedLocalVerify ?? 'safe';
+    },
+  });
+
+  public selectedLocalProfile = computed<LocalVerifyProfile | null>(() => {
+    const level = this.selectedLocalVerify();
+    return this.localProfiles().find((p) => p.level === level) ?? null;
+  });
+
+  public safeProfile = computed<LocalVerifyProfile | null>(
+    () => this.localProfiles().find((p) => p.level === 'safe') ?? null
+  );
+
+  public fullProfile = computed<LocalVerifyProfile | null>(
+    () => this.localProfiles().find((p) => p.level === 'full') ?? null
+  );
+
+  public activeRequirements = computed<RequirementCheck[]>(() => {
+    if (this.selectedRuntime() === 'container') {
+      return this.containerProfile().requirements ?? [];
+    }
+    return this.selectedLocalProfile()?.requirements ?? [];
+  });
+
+  public unlockedUnsafeCommands = computed<string[]>(() => {
+    const skippedInSafe = this.safeProfile()?.skippedCommands ?? [];
+    if (skippedInSafe.length > 0) {
+      return skippedInSafe;
+    }
+    return this.fullProfile()?.activeCommands ?? [];
+  });
 
   public hasInfrastructureDetails = computed<boolean>(
     () =>
-      Boolean(this.request().image) ||
+      Boolean(this.containerProfile().image) ||
       this.directories().length > 0 ||
-      Boolean(this.request().configTargetPath)
+      Boolean(this.spec().configTargetPath)
   );
 
-  public onSafeLocalCheckboxChange(event: Event): void {
-    const inputEl = event.target as HTMLInputElement;
-    if (inputEl.checked) {
-      this.safeLocalEnabled.set(true);
-      this.showUnsafeWarningDialog.set(false);
+  public canPrepareContainerInBackground = computed<boolean>(
+    () =>
+      this.selectedRuntime() === 'local' &&
+      this.containerProfile().supported &&
+      !this.isContainerReady() &&
+      this.containerProfile().state !== 'unavailable' &&
+      this.containerProfile().state !== 'unsupported'
+  );
+
+  public showUnsafeWarningDialog = signal<boolean>(false);
+
+  public selectRuntime(runtime: RuntimeKind): void {
+    if (runtime === 'container' && !this.canSelectContainer()) {
       return;
     }
+    this.selectedRuntime.set(runtime);
+  }
 
-    // Keep Safe Local checked until the user explicitly confirms the unsafe-host warning dialog.
-    inputEl.checked = true;
-    this.showUnsafeWarningDialog.set(true);
+  public selectLocalVerify(level: LocalVerifyLevel): void {
+    if (level === 'full' && this.selectedLocalVerify() !== 'full') {
+      const hasUntrusted =
+        (this.safeProfile()?.skippedCommands.length ?? 0) > 0 ||
+        (this.fullProfile()?.activeCommands.length ?? 0) > 0;
+      if (hasUntrusted) {
+        this.showUnsafeWarningDialog.set(true);
+        return;
+      }
+    }
+    this.selectedLocalVerify.set(level);
+    this.showUnsafeWarningDialog.set(false);
   }
 
   public confirmUnsafeLocalMode(): void {
-    this.safeLocalEnabled.set(false);
+    this.selectedLocalVerify.set('full');
     this.showUnsafeWarningDialog.set(false);
   }
 
   public cancelUnsafeLocalMode(): void {
-    this.safeLocalEnabled.set(true);
     this.showUnsafeWarningDialog.set(false);
   }
 
@@ -103,20 +162,10 @@ export class ChatScaffoldPromptComponent {
   }
 
   public approvePrimary(): void {
-    if (this.containerReady() && this.isContainerRecommended()) {
+    if (this.selectedRuntime() === 'container') {
       this.scaffoldDecided.emit({
         approved: true,
         selectedRuntime: 'container',
-        localSafeMode: false,
-      });
-      return;
-    }
-
-    if (!this.showSafeLocalSwitch() && this.isContainerRecommended()) {
-      this.scaffoldDecided.emit({
-        approved: true,
-        selectedRuntime: 'container',
-        localSafeMode: false,
       });
       return;
     }
@@ -124,20 +173,31 @@ export class ChatScaffoldPromptComponent {
     this.scaffoldDecided.emit({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: this.showSafeLocalSwitch() ? this.safeLocalEnabled() : false,
+      ...(this.spec().hasToolchain ? { localVerify: this.selectedLocalVerify() } : {}),
     });
   }
 
-  public approveSafeWhilePreparingContainer(): void {
+  public approveLocalWhilePreparingContainer(): void {
     this.scaffoldDecided.emit({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
+      ...(this.spec().hasToolchain ? { localVerify: this.selectedLocalVerify() } : {}),
       prepareContainerInBackground: true,
     });
   }
 
   public deny(): void {
     this.scaffoldDecided.emit({ approved: false });
+  }
+
+  public levelLabel(level: LocalVerifyLevel): string {
+    switch (level) {
+      case 'none':
+        return 'Draft (None)';
+      case 'safe':
+        return 'Safe Local';
+      case 'full':
+        return 'Full Local';
+    }
   }
 }

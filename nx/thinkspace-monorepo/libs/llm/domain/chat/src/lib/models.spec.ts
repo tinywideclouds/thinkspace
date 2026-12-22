@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   EscalationFlow,
   deriveDigestHeading,
+  normalizeScaffoldDecision,
   parseAsideStatusMetadata,
   parseCitationsMetadata,
   parseContextSourcesMetadata,
@@ -98,7 +99,7 @@ describe('llm-domain-chat models helpers', () => {
     expect(parseCitationsMetadata({})).toEqual([]);
   });
 
-  it('normalizes shortcut flow strings and targetFlow names', () => {
+  it('normalizes shortcut flow strings, targetFlow names, and scaffold decisions', () => {
     expect(parseShortcutEscalationFlow('auto')).toBe(EscalationFlow.AUTO);
     expect(parseShortcutEscalationFlow('fanout')).toBe(EscalationFlow.FANOUT);
     expect(parseShortcutEscalationFlow('guided')).toBe(EscalationFlow.GUIDED_EPIC);
@@ -109,5 +110,21 @@ describe('llm-domain-chat models helpers', () => {
     expect(resolveTargetFlowName('guided')).toBe('guided_epic');
     expect(resolveTargetFlowName('audit_race')).toBe('audit_race');
     expect(resolveTargetFlowName(undefined, EscalationFlow.EPIC)).toBe('epic');
+
+    expect(normalizeScaffoldDecision(true)).toEqual({ approved: true });
+    expect(
+      normalizeScaffoldDecision({
+        approved: true,
+        selectedRuntime: 'local',
+        localVerify: 'none',
+        customConfigYaml: '  ',
+        prepareContainerInBackground: true,
+      })
+    ).toEqual({
+      approved: true,
+      selectedRuntime: 'local',
+      localVerify: 'none',
+      prepareContainerInBackground: true,
+    });
   });
 });

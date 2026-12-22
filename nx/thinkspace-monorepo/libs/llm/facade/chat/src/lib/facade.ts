@@ -41,14 +41,16 @@ import {
   SubmitPromptOptions,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
-import { mapAvailableSpaces } from '@org/llm-facade-thinkspace';
+import {
+  mapAvailableSpaces,
+  mapScaffoldSpecFromProto,
+} from '@org/llm-facade-thinkspace';
 import {
   mapConfigScopeFromProto,
   mapDigestMetaFromProto,
   mapFileContextDeltaStatusFromProto,
   mapProjectionCoordinateFromProto,
   mapRecipeInspectionModeFromProto,
-  mapRuntimeKindFromProto,
 } from './mappers/shared.mappers';
 import {
   mapGraphEvent,
@@ -254,30 +256,11 @@ export class ChatWsFacade {
 
       case 'requestScaffold': {
         const val = protocolBufferEvent.payload.value;
-        const runtime = mapRuntimeKindFromProto(val.runtime);
-        const event: Extract<AppEvent, { type: 'request_scaffold' }> = {
+        return {
           type: 'request_scaffold',
-          ...(val.sourceRoot ? { sourceRoot: val.sourceRoot } : {}),
-          targetThinkState: val.targetThinkState,
-          reasoning: val.reasoning,
-          ...(runtime ? { runtime } : {}),
-          ...(val.image ? { image: val.image } : {}),
-          ...(val.scaffoldDirectories && val.scaffoldDirectories.length > 0
-            ? { scaffoldDirectories: [...val.scaffoldDirectories] }
-            : {}),
-          ...(val.configTargetPath ? { configTargetPath: val.configTargetPath } : {}),
-          ...(val.configExistsOnDisk ? { configExistsOnDisk: true } : {}),
-          ...(val.supportsLocalSafeMode ? { supportsLocalSafeMode: true } : {}),
-          ...(val.defaultLocalSafeMode ? { defaultLocalSafeMode: true } : {}),
-          ...(val.verifyCommands && val.verifyCommands.length > 0
-            ? { verifyCommands: [...val.verifyCommands] }
-            : {}),
-          ...(val.skippedInLocalSafeCommands && val.skippedInLocalSafeCommands.length > 0
-            ? { skippedInLocalSafeCommands: [...val.skippedInLocalSafeCommands] }
-            : {}),
-          ...(val.defaultConfigYaml ? { defaultConfigYaml: val.defaultConfigYaml } : {}),
+          reasoning: val.reasoning || '',
+          spec: mapScaffoldSpecFromProto(val.spec),
         };
-        return event;
       }
 
       case 'requestPhaseGate':

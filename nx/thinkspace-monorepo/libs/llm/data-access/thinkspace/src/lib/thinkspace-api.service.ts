@@ -11,7 +11,7 @@ import {
   SpaceInfo,
   SpaceSettings,
   SpaceShortcutsCatalog,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
 import { SpaceRestFacade } from '@org/llm-facade-thinkspace';
 
@@ -97,11 +97,11 @@ export class ThinkspaceApiService {
     return SpaceRestFacade.parseSpaceShortcuts(raw);
   }
 
-  public async getScaffoldPreview(
+  public async getScaffoldSpec(
     spaceId: string,
     thinkState: string,
     sourceRoot?: string
-  ): Promise<ThinkStateScaffoldPreview> {
+  ): Promise<ThinkStateScaffoldSpec> {
     let params = new HttpParams();
     if (sourceRoot?.trim()) {
       params = params.set('root', sourceRoot.trim());
@@ -112,14 +112,14 @@ export class ThinkspaceApiService {
         { params }
       )
     );
-    return SpaceRestFacade.parseScaffoldPreview(raw);
+    return SpaceRestFacade.parseScaffoldSpec(raw);
   }
 
   public async saveScaffoldConfig(
     spaceId: string,
     thinkState: string,
     req: SaveThinkStateConfigRequest
-  ): Promise<ThinkStateScaffoldPreview> {
+  ): Promise<ThinkStateScaffoldSpec> {
     let params = new HttpParams();
     if (req.sourceRoot?.trim()) {
       params = params.set('root', req.sourceRoot.trim());
@@ -131,7 +131,7 @@ export class ThinkspaceApiService {
         { params }
       )
     );
-    return SpaceRestFacade.parseScaffoldPreview(raw);
+    return SpaceRestFacade.parseScaffoldSpec(raw);
   }
 
   public async checkContainerReadiness(

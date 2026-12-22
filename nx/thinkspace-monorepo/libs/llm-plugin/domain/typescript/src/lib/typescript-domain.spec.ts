@@ -3,12 +3,30 @@ import { OverlayFileWorkspace } from '@org/llm-plugin-core-workbench';
 import { TypeScriptPluginDomain } from './typescript-domain';
 
 describe('TypeScriptPluginDomain', () => {
-  it('exposes capabilities, scaffolds empty workbenches without touching package.json, and enriches config files on #dependencies focus', async () => {
+  it('exposes capabilities (including supportsCheckRequirements), scaffolds empty workbenches without touching package.json, and enriches config files on #dependencies focus', async () => {
     const domain = new TypeScriptPluginDomain();
     const caps = domain.getCapabilities('typescript', {});
     expect(caps.defaultPatchFormat).toBe('ts_ast_json');
     expect(caps.challengeFileSuffix).toBe('.adversarial.spec.ts');
     expect(caps.supportsChallenge).toBe(true);
+    expect(caps.supportsCheckRequirements).toBe(true);
+
+    const reqResults = await domain.checkRequirements({
+      thinkState: 'typescript',
+      workDir: process.cwd(),
+      timeoutSeconds: 4,
+      requirements: [
+        {
+          id: 'node',
+          name: 'Node.js',
+          checkCmd: `${process.execPath} --version`,
+          requiredFor: 'safe',
+          installHint: 'Install Node.js',
+        },
+      ],
+    });
+    expect(reqResults).toHaveLength(1);
+    expect(reqResults[0].satisfied).toBe(true);
 
     const ws = new OverlayFileWorkspace(null, [
       {

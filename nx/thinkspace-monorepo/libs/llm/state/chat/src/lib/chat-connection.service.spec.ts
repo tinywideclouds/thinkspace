@@ -789,33 +789,54 @@ describe('ChatConnectionService', () => {
     service.connect('ws://localhost:8080/ws');
     TestBed.flushEffects();
 
-    wsSubject.next({
-      type: 'request_scaffold',
-      targetThinkState: 'typescript',
-      reasoning: 'TypeScript AST & test setup',
-      runtime: 'container',
+    const spec = {
+      spaceId: 'space-1',
+      sourceRoot: 'main',
+      thinkState: 'typescript',
+      hasToolchain: true,
+      recommendedRuntime: 'container' as const,
+      recommendedLocalVerify: 'safe' as const,
       scaffoldDirectories: ['src', 'docs'],
       configTargetPath: '/space/chats/configs/typescript.yaml',
-      supportsLocalSafeMode: true,
-      defaultLocalSafeMode: true,
-      skippedInLocalSafeCommands: ['npx vitest run'],
+      configExistsOnDisk: false,
+      configYaml: '',
+      defaultConfigYaml: '',
+      container: {
+        supported: true,
+        state: 'needs_provision' as const,
+        ready: true,
+        image: 'thinkspace/typescript-plugin:latest',
+        supportsChallenge: true,
+        requirements: [],
+        activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+      },
+      localProfiles: [
+        {
+          level: 'safe' as const,
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: ['npx tsc --noEmit'],
+          skippedCommands: ['npx vitest run'],
+        },
+      ],
+    };
+
+    wsSubject.next({
+      type: 'request_scaffold',
+      reasoning: 'TypeScript AST & test setup',
+      spec,
     } satisfies AppEvent);
 
     expect(cognitiveMock.pendingScaffold()).toEqual({
-      targetThinkState: 'typescript',
       reasoning: 'TypeScript AST & test setup',
-      runtime: 'container',
-      scaffoldDirectories: ['src', 'docs'],
-      configTargetPath: '/space/chats/configs/typescript.yaml',
-      supportsLocalSafeMode: true,
-      defaultLocalSafeMode: true,
-      skippedInLocalSafeCommands: ['npx vitest run'],
+      spec,
     });
 
     service.submitScaffoldDecision({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
+      localVerify: 'safe',
       prepareContainerInBackground: true,
     });
 
@@ -824,10 +845,14 @@ describe('ChatConnectionService', () => {
     expect(socketMock.submitScaffoldDecision).toHaveBeenCalledWith({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
+      localVerify: 'safe',
       prepareContainerInBackground: true,
     });
-    expect(workspaceMock.prepareContainerInBackground).toHaveBeenCalledWith('typescript');
+    expect(workspaceMock.prepareContainerInBackground).toHaveBeenCalledWith(
+      'typescript',
+      undefined,
+      'main'
+    );
   });
 
   it('pauses at request_flow_recovery gate and resumes or cancels via submitFlowRecoveryDecision', () => {

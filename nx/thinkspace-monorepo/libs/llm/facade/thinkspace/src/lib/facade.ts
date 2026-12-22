@@ -17,19 +17,25 @@ import {
   ChatMetaListSchema,
   ChatMetaSchema,
   ComposerCommandKind as ProtoComposerCommandKind,
+  ContainerProfileState as ProtoContainerProfileState,
   ContainerReadinessResponseSchema,
+  ContainerRuntimeProfile as ProtoContainerRuntimeProfile,
   CreateChatRequestSchema,
   CreateSpaceRequestSchema,
   ImagePolicy as ProtoImagePolicy,
   LlmFallbackPolicy as ProtoLlmFallbackPolicy,
   LLMFallbackSettingsSchema,
+  LocalVerifyLevel as ProtoLocalVerifyLevel,
+  LocalVerifyProfile as ProtoLocalVerifyProfile,
+  RequirementCheck as ProtoRequirementCheck,
   ReviewPolicySettingsSchema,
   RuntimeKind as ProtoRuntimeKind,
   SaveThinkStateConfigRequestSchema,
   SpaceInfoSchema,
   SpaceSettingsSchema,
   SpaceShortcutsCatalogSchema,
-  ThinkStateScaffoldPreviewSchema,
+  ThinkStateScaffoldSpec as ProtoThinkStateScaffoldSpec,
+  ThinkStateScaffoldSpecSchema,
 } from '@org/llm-core-protos';
 import {
   AppConfig,
@@ -38,18 +44,23 @@ import {
   ChatMeta,
   ComposerCommand,
   ComposerCommandKind,
+  ContainerProfileState,
   ContainerReadinessStatus,
+  ContainerRuntimeProfile,
   CreateChatInput,
   CreateSpaceInput,
   ImagePolicy,
   LLMFallbackConfig,
   LLMFallbackPolicy,
+  LocalVerifyLevel,
+  LocalVerifyProfile,
+  RequirementCheck,
   SaveThinkStateConfigRequest,
   ScaffoldRuntimeKind,
   SpaceInfo,
   SpaceSettings,
   SpaceShortcutsCatalog,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
 
@@ -102,6 +113,142 @@ export function mapScaffoldRuntimeToProto(
     default:
       return ProtoRuntimeKind.UNSPECIFIED;
   }
+}
+
+export function mapLocalVerifyLevelFromProto(
+  level: ProtoLocalVerifyLevel | undefined
+): LocalVerifyLevel | undefined {
+  switch (level) {
+    case ProtoLocalVerifyLevel.NONE:
+      return 'none';
+    case ProtoLocalVerifyLevel.SAFE:
+      return 'safe';
+    case ProtoLocalVerifyLevel.FULL:
+      return 'full';
+    case ProtoLocalVerifyLevel.UNSPECIFIED:
+    case undefined:
+    default:
+      return undefined;
+  }
+}
+
+export function mapLocalVerifyLevelToProto(
+  level: LocalVerifyLevel | undefined
+): ProtoLocalVerifyLevel {
+  switch (level) {
+    case 'none':
+      return ProtoLocalVerifyLevel.NONE;
+    case 'safe':
+      return ProtoLocalVerifyLevel.SAFE;
+    case 'full':
+      return ProtoLocalVerifyLevel.FULL;
+    default:
+      return ProtoLocalVerifyLevel.UNSPECIFIED;
+  }
+}
+
+export function mapContainerProfileStateFromProto(
+  state: ProtoContainerProfileState | undefined
+): ContainerProfileState {
+  switch (state) {
+    case ProtoContainerProfileState.UNAVAILABLE:
+      return 'unavailable';
+    case ProtoContainerProfileState.NEEDS_PROVISION:
+      return 'needs_provision';
+    case ProtoContainerProfileState.READY:
+      return 'ready';
+    case ProtoContainerProfileState.MISALIGNED:
+      return 'misaligned';
+    case ProtoContainerProfileState.UNSUPPORTED:
+    case ProtoContainerProfileState.UNSPECIFIED:
+    case undefined:
+    default:
+      return 'unsupported';
+  }
+}
+
+export function mapRequirementCheckFromProto(
+  proto: ProtoRequirementCheck
+): RequirementCheck {
+  return {
+    id: proto.id || '',
+    name: proto.name || proto.id || '',
+    satisfied: Boolean(proto.satisfied),
+    detail: proto.detail || '',
+    ...(proto.installHint ? { installHint: proto.installHint } : {}),
+  };
+}
+
+function mapLocalVerifyProfileFromProto(
+  proto: ProtoLocalVerifyProfile
+): LocalVerifyProfile {
+  return {
+    level: mapLocalVerifyLevelFromProto(proto.level) ?? 'safe',
+    ready: Boolean(proto.ready),
+    supportsChallenge: Boolean(proto.supportsChallenge),
+    requirements: (proto.requirements || []).map(mapRequirementCheckFromProto),
+    activeCommands: proto.activeCommands ? [...proto.activeCommands] : [],
+    skippedCommands: proto.skippedCommands ? [...proto.skippedCommands] : [],
+  };
+}
+
+function mapContainerRuntimeProfileFromProto(
+  proto: ProtoContainerRuntimeProfile | undefined
+): ContainerRuntimeProfile {
+  if (!proto) {
+    return {
+      supported: false,
+      state: 'unsupported',
+      ready: false,
+      supportsChallenge: false,
+      requirements: [],
+      activeCommands: [],
+    };
+  }
+  return {
+    supported: Boolean(proto.supported),
+    state: mapContainerProfileStateFromProto(proto.state),
+    ready: Boolean(proto.ready),
+    ...(proto.image ? { image: proto.image } : {}),
+    supportsChallenge: Boolean(proto.supportsChallenge),
+    requirements: (proto.requirements || []).map(mapRequirementCheckFromProto),
+    activeCommands: proto.activeCommands ? [...proto.activeCommands] : [],
+  };
+}
+
+export function mapScaffoldSpecFromProto(
+  proto: ProtoThinkStateScaffoldSpec | undefined
+): ThinkStateScaffoldSpec {
+  const recommendedRuntime = proto
+    ? mapScaffoldRuntimeFromProto(proto.recommendedRuntime)
+    : undefined;
+  const currentRootRuntime = proto
+    ? mapScaffoldRuntimeFromProto(proto.currentRootRuntime)
+    : undefined;
+  const recommendedLocalVerify = proto
+    ? mapLocalVerifyLevelFromProto(proto.recommendedLocalVerify)
+    : undefined;
+  const currentLocalVerify = proto
+    ? mapLocalVerifyLevelFromProto(proto.currentLocalVerify)
+    : undefined;
+
+  return {
+    spaceId: proto?.spaceId || '',
+    sourceRoot: proto?.sourceRoot || 'main',
+    thinkState: proto?.thinkState || '',
+    hasToolchain: Boolean(proto?.hasToolchain),
+    ...(recommendedRuntime ? { recommendedRuntime } : {}),
+    ...(currentRootRuntime ? { currentRootRuntime } : {}),
+    ...(recommendedLocalVerify ? { recommendedLocalVerify } : {}),
+    ...(currentLocalVerify ? { currentLocalVerify } : {}),
+    scaffoldDirectories: proto?.scaffoldDirectories ? [...proto.scaffoldDirectories] : [],
+    configTargetPath: proto?.configTargetPath || '',
+    configExistsOnDisk: Boolean(proto?.configExistsOnDisk),
+    configYaml: proto?.configYaml || '',
+    defaultConfigYaml: proto?.defaultConfigYaml || '',
+    container: mapContainerRuntimeProfileFromProto(proto?.container),
+    localProfiles: (proto?.localProfiles || []).map(mapLocalVerifyProfileFromProto),
+  };
 }
 
 export function mapChallengeTriggerFromProto(
@@ -439,54 +586,36 @@ export class SpaceRestFacade {
     };
   }
 
-  static parseScaffoldPreview(raw: unknown): ThinkStateScaffoldPreview {
-    const proto = decodeProto(ThinkStateScaffoldPreviewSchema, raw);
-    const defaultRuntime = mapScaffoldRuntimeFromProto(proto.defaultRuntime);
-    const spaceRuntime = mapScaffoldRuntimeFromProto(proto.spaceRuntime);
-    return {
-      spaceId: proto.spaceId || '',
-      ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
-      thinkState: proto.thinkState || '',
-      ...(defaultRuntime ? { defaultRuntime } : {}),
-      ...(spaceRuntime ? { spaceRuntime } : {}),
-      localSafeMode: Boolean(proto.localSafeMode),
-      ...(proto.image ? { image: proto.image } : {}),
-      scaffoldDirectories: proto.scaffoldDirectories ? [...proto.scaffoldDirectories] : [],
-      configTargetPath: proto.configTargetPath || '',
-      configExistsOnDisk: Boolean(proto.configExistsOnDisk),
-      configYaml: proto.configYaml || '',
-      defaultConfigYaml: proto.defaultConfigYaml || '',
-      verifyCommands: proto.verifyCommands ? [...proto.verifyCommands] : [],
-      localSafeVerifyCommands: proto.localSafeVerifyCommands
-        ? [...proto.localSafeVerifyCommands]
-        : [],
-      skippedInLocalSafeCommands: proto.skippedInLocalSafeCommands
-        ? [...proto.skippedInLocalSafeCommands]
-        : [],
-      dockerAvailable: Boolean(proto.dockerAvailable),
-    };
+  static parseScaffoldSpec(raw: unknown): ThinkStateScaffoldSpec {
+    return mapScaffoldSpecFromProto(decodeProto(ThinkStateScaffoldSpecSchema, raw));
   }
 
   static buildSaveThinkStateConfigBody(req: SaveThinkStateConfigRequest): JsonValue {
     const msg = create(SaveThinkStateConfigRequestSchema, {
       ...(req.sourceRoot?.trim() ? { sourceRoot: req.sourceRoot.trim() } : {}),
-      configYaml: req.configYaml ?? '',
       selectedRuntime: mapScaffoldRuntimeToProto(req.selectedRuntime),
-      ...(req.localSafeMode !== undefined ? { localSafeMode: req.localSafeMode } : {}),
+      localVerify: mapLocalVerifyLevelToProto(req.localVerify),
+      configYaml: req.configYaml ?? '',
     });
     return toJson(SaveThinkStateConfigRequestSchema, msg);
   }
 
   static parseContainerReadiness(raw: unknown): ContainerReadinessStatus {
     const proto = decodeProto(ContainerReadinessResponseSchema, raw);
+    const state =
+      proto.state !== ProtoContainerProfileState.UNSPECIFIED
+        ? mapContainerProfileStateFromProto(proto.state)
+        : undefined;
     return {
       spaceId: proto.spaceId || '',
       ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
       thinkState: proto.thinkState || '',
       ready: Boolean(proto.ready),
+      ...(state ? { state } : {}),
       ...(proto.endpoint ? { endpoint: proto.endpoint } : {}),
       ...(proto.image ? { image: proto.image } : {}),
       message: proto.message || '',
+      requirements: (proto.requirements || []).map(mapRequirementCheckFromProto),
     };
   }
 }

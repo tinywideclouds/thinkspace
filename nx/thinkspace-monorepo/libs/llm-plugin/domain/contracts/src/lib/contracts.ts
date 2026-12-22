@@ -24,6 +24,31 @@ export interface PluginCapabilitiesModel {
   supportsChallenge: boolean;
   defaultConfigYaml?: string;
   sharedVolumeMounted?: boolean;
+  supportsCheckRequirements?: boolean;
+}
+
+export interface ToolchainRequirementModel {
+  id: string;
+  name: string;
+  checkCmd: string;
+  requiredFor: string;
+  installHint: string;
+}
+
+export interface RequirementCheckResultModel {
+  id: string;
+  name: string;
+  satisfied: boolean;
+  detail: string;
+  installHint: string;
+}
+
+export interface CheckRequirementsDomainInput {
+  thinkState: string;
+  workDir: string;
+  requirements: ToolchainRequirementModel[];
+  timeoutSeconds: number;
+  signal?: AbortSignal;
 }
 
 export interface WorkbenchItemModel {
@@ -126,6 +151,9 @@ export interface ThinkStatePluginDomain {
   projectCandidate(input: ProjectCandidateDomainInput): Promise<string>;
   extractPublicSurface(input: ExtractPublicSurfaceDomainInput): Promise<string>;
   verify(input: VerifyDomainInput): Promise<VerifyDomainResult>;
+  checkRequirements?(
+    input: CheckRequirementsDomainInput,
+  ): Promise<RequirementCheckResultModel[]>;
 }
 
 export interface StatelessPatchOutcome {

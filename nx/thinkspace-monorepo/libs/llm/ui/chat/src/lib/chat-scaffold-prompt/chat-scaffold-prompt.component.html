@@ -5,36 +5,51 @@
         🏗️ Environment Scaffolding Requested
       </strong>
       <code class="px-2 py-0.5 text-xs font-mono font-bold rounded bg-white text-amber-900 border border-amber-300">
-        {{ request().targetThinkState }}
+        {{ spec().thinkState }}
       </code>
+      @if (spec().sourceRoot && spec().sourceRoot !== 'main') {
+        <code class="px-1.5 py-0.5 text-[11px] font-mono rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+          📦 {{ spec().sourceRoot }}
+        </code>
+      }
     </div>
 
-    @if (containerReady() && isContainerRecommended()) {
-      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
-        🐳 Container Ready
+    @if (selectedRuntime() === 'container') {
+      @if (isContainerReady()) {
+        <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+          🐳 Container Ready
+        </span>
+      } @else if (containerProfile().state === 'misaligned') {
+        <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-red-100 text-red-900 border border-red-300">
+          ⚠️ Container Misaligned
+        </span>
+      } @else {
+        <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-indigo-100 text-indigo-900 border border-indigo-300">
+          🐳 Container Runtime
+        </span>
+      }
+    } @else if (spec().hasToolchain && selectedLocalVerify() === 'full') {
+      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-red-100 text-red-900 border border-red-300">
+        ⚠️ Full Host Execution
       </span>
-    } @else if (showSafeLocalSwitch() && safeLocalEnabled()) {
+    } @else if (spec().hasToolchain && selectedLocalVerify() === 'safe') {
       <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
         🛡️ Safe Local Mode
       </span>
-    } @else if (showSafeLocalSwitch() && !safeLocalEnabled()) {
-      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-red-100 text-red-900 border border-red-300">
-        ⚠️ Unsafe Host Execution
+    } @else if (spec().hasToolchain && selectedLocalVerify() === 'none') {
+      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-slate-100 text-slate-800 border border-slate-300">
+        📝 Draft Mode (No Verify)
       </span>
-    } @else if (isContainerRecommended()) {
-      <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-indigo-100 text-indigo-900 border border-indigo-300">
-        🐳 Container Runtime
-      </span>
-    } @else if (request().runtime) {
+    } @else {
       <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-full bg-white text-gray-700 border border-gray-300">
-        💻 {{ request().runtime }} Runtime
+        💻 Local Runtime
       </span>
     }
   </div>
 
   <p class="m-0 text-xs text-amber-950 leading-relaxed">
     The Workspace Manager wants to initialize the
-    <strong class="font-semibold">{{ request().targetThinkState }}</strong>
+    <strong class="font-semibold">{{ spec().thinkState }}</strong>
     environment in this space.
   </p>
 
@@ -50,11 +65,11 @@
         Provisioning Side Effects
       </span>
 
-      @if (request().image) {
+      @if (containerProfile().image) {
         <div class="flex items-center gap-2 flex-wrap">
           <span class="font-semibold text-gray-700">Docker Image:</span>
           <code class="px-1.5 py-0.5 text-[11px] font-mono rounded bg-slate-100 text-slate-800 border border-slate-200">
-            {{ request().image }}
+            {{ containerProfile().image }}
           </code>
         </div>
       }
@@ -70,55 +85,125 @@
         </div>
       }
 
-      @if (request().configTargetPath) {
+      @if (spec().configTargetPath) {
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="font-semibold text-gray-700">Config YAML:</span>
           <code class="px-1.5 py-0.5 text-[11px] font-mono rounded bg-gray-100 text-gray-800 border border-gray-200 break-all">
-            {{ request().configTargetPath }}
+            {{ spec().configTargetPath }}
           </code>
           <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-            {{ request().configExistsOnDisk ? 'existing space config' : 'new template' }}
+            {{ spec().configExistsOnDisk ? 'existing space config' : 'new template' }}
           </span>
         </div>
       }
     </div>
   }
 
-  @if (showSafeLocalSwitch()) {
-    <div
-      [class]="safeLocalEnabled()
-        ? 'p-3 rounded-lg bg-white border border-emerald-300 flex flex-col gap-1.5'
-        : 'p-3 rounded-lg bg-red-50/90 border border-red-300 flex flex-col gap-1.5'">
-      <label class="flex items-start gap-2.5 cursor-pointer select-none">
-        <input
-          type="checkbox"
-          aria-label="Run in Safe Local Mode"
-          class="mt-0.5 accent-emerald-700 cursor-pointer"
-          [checked]="safeLocalEnabled()"
-          (change)="onSafeLocalCheckboxChange($event)" />
-        <div class="flex flex-col gap-0.5 min-w-0">
-          <span class="text-xs font-bold text-gray-900">
-            Run in Safe Local Mode (No Container Required)
+  <!-- Runtime & Verification Policy Selector -->
+  @if (spec().hasToolchain) {
+    <div class="p-3 rounded-lg bg-white border border-amber-200 flex flex-col gap-2.5 text-xs">
+      @if (containerProfile().supported) {
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+            Execution Runtime
           </span>
-          @if (safeLocalEnabled()) {
-            <span class="text-[11px] text-gray-600 leading-snug">
-              Static typechecks and AST patching run locally while skipping untrusted host execution
-              @if (skippedCommands().length > 0) {
-                (skips
-                @for (cmd of skippedCommands(); track cmd; let last = $last) {
-                  <code class="font-mono text-[10.5px] px-1 py-0.2 rounded bg-gray-100 text-gray-800">{{ cmd }}</code>@if (!last) {<span>, </span>}
-                }).
+          <div class="inline-flex rounded-md border border-gray-200 bg-gray-100 p-0.5 gap-0.5">
+            <button
+              type="button"
+              (click)="selectRuntime('container')"
+              [disabled]="!canSelectContainer()"
+              [class]="(selectedRuntime() === 'container'
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-gray-700 hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed')
+                + ' px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer transition-colors'">
+              🐳 Container
+            </button>
+            <button
+              type="button"
+              (click)="selectRuntime('local')"
+              [class]="(selectedRuntime() === 'local'
+                ? 'bg-emerald-700 text-white shadow-2xs'
+                : 'text-gray-700 hover:bg-white')
+                + ' px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer transition-colors'">
+              💻 Local Host
+            </button>
+          </div>
+        </div>
+      }
+
+      @if (selectedRuntime() === 'local' && localProfiles().length > 0) {
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+            Local Verification Tier
+          </span>
+          <div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Local Verification Tier">
+            @for (profile of localProfiles(); track profile.level) {
+              <button
+                type="button"
+                role="radio"
+                [attr.aria-checked]="selectedLocalVerify() === profile.level"
+                (click)="selectLocalVerify(profile.level)"
+                [class]="(selectedLocalVerify() === profile.level
+                  ? profile.level === 'full'
+                    ? 'border-red-400 bg-red-50 text-red-950'
+                    : 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                  : 'border-gray-200 bg-gray-50/70 text-gray-700 hover:bg-gray-100')
+                  + ' px-2.5 py-1.5 rounded-md border text-left flex flex-col gap-0.5 cursor-pointer transition-colors'">
+                <span class="text-[11px] font-bold leading-tight">
+                  {{ levelLabel(profile.level) }}
+                </span>
+                <span class="text-[10px] opacity-75">
+                  {{ profile.ready ? 'Ready' : 'Missing tools' }}
+                </span>
+              </button>
+            }
+          </div>
+
+          @if (selectedLocalProfile(); as prof) {
+            <div class="text-[11px] text-gray-600 leading-snug pt-0.5">
+              @if (prof.level === 'none') {
+                Draft mode: skips all local verification commands and marks candidates as <code class="font-mono text-[10.5px]">verify_skipped</code>.
+              } @else if (prof.level === 'safe') {
+                Runs static checks locally while skipping untrusted host execution
+                @if (prof.skippedCommands.length > 0) {
+                  (skips
+                  @for (cmd of prof.skippedCommands; track cmd; let last = $last) {
+                    <code class="font-mono text-[10.5px] px-1 rounded bg-gray-100 text-gray-800">{{ cmd }}</code>@if (!last) {<span>, </span>}
+                  }).
+                } @else {
+                  .
+                }
               } @else {
-                .
+                <span class="text-red-800 font-medium">
+                  Full host execution enabled: all build and test commands run directly on your machine without container isolation.
+                </span>
               }
-            </span>
-          } @else {
-            <span class="text-[11px] text-red-800 font-medium leading-snug">
-              Unsafe host execution enabled: all build and test commands will run directly on your machine without container isolation.
-            </span>
+            </div>
           }
         </div>
-      </label>
+      }
+
+      @if (activeRequirements().length > 0) {
+        <div class="flex flex-col gap-1 pt-1 border-t border-gray-100">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+            Toolchain Checks
+          </span>
+          @for (req of activeRequirements(); track req.id || req.name) {
+            <div class="flex items-start gap-1.5 text-[11px]">
+              <span class="shrink-0">{{ req.satisfied ? '✅' : '⚠️' }}</span>
+              <div class="min-w-0">
+                <span class="font-semibold text-gray-800">{{ req.name }}</span>
+                @if (req.detail) {
+                  <span class="text-gray-500"> — {{ req.detail }}</span>
+                }
+                @if (!req.satisfied && req.installHint) {
+                  <div class="text-[10.5px] text-amber-800 font-mono">{{ req.installHint }}</div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
     </div>
   }
 
@@ -126,25 +211,25 @@
     <button
       type="button"
       (click)="approvePrimary()"
-      [class]="showSafeLocalSwitch() && !safeLocalEnabled()
+      [class]="selectedRuntime() === 'local' && spec().hasToolchain && selectedLocalVerify() === 'full'
         ? 'px-3.5 py-1.5 rounded-md text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white cursor-pointer transition-colors shadow-2xs'
         : 'px-3.5 py-1.5 rounded-md text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer transition-colors shadow-2xs'">
-      @if (showSafeLocalSwitch() && safeLocalEnabled()) {
-        Approve (Safe Local)
-      } @else if (showSafeLocalSwitch() && !safeLocalEnabled()) {
-        Approve (Unsafe Local)
+      @if (selectedRuntime() === 'container') {
+        Approve &amp; Scaffold (Container)
+      } @else if (spec().hasToolchain) {
+        Approve ({{ levelLabel(selectedLocalVerify()) }})
       } @else {
         Approve &amp; Scaffold
       }
     </button>
 
-    @if (!containerReady() && isContainerRecommended() && showSafeLocalSwitch() && safeLocalEnabled()) {
+    @if (canPrepareContainerInBackground()) {
       <button
         type="button"
-        (click)="approveSafeWhilePreparingContainer()"
+        (click)="approveLocalWhilePreparingContainer()"
         class="px-3 py-1.5 rounded-md text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer transition-colors shadow-2xs"
-        title="Continue chatting immediately in Safe Local mode while warming up the containerized workbench in the background">
-        🐳 Run Safe &amp; Prepare Container
+        title="Continue chatting immediately in Local mode while warming up the containerized workbench in the background">
+        🐳 Run Local &amp; Prepare Container
       </button>
     }
 
@@ -176,15 +261,15 @@
         </div>
 
         <p class="m-0 text-xs text-gray-700 leading-relaxed">
-          Turning off <strong>Safe Local Mode</strong> allows sub-agent verification and adversarial test commands to execute arbitrary code directly on your local machine without container isolation.
+          Selecting <strong>Full Local</strong> allows sub-agent verification and adversarial test commands to execute arbitrary code directly on your local machine without container isolation.
         </p>
 
-        @if (skippedCommands().length > 0) {
+        @if (unlockedUnsafeCommands().length > 0) {
           <div class="p-2.5 rounded-md bg-red-50 border border-red-200 flex flex-col gap-1">
             <span class="text-[10px] font-bold uppercase tracking-wider text-red-900">
               Commands Unlocked on Host
             </span>
-            @for (cmd of skippedCommands(); track cmd) {
+            @for (cmd of unlockedUnsafeCommands(); track cmd) {
               <code class="text-[11px] font-mono text-red-950">{{ cmd }}</code>
             }
           </div>
@@ -207,7 +292,7 @@
             type="button"
             (click)="confirmUnsafeLocalMode()"
             class="px-3 py-1.5 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-700 border border-red-300 cursor-pointer transition-colors">
-            Allow Unsafe Host Execution
+            Allow Full Host Execution
           </button>
         </div>
       </div>

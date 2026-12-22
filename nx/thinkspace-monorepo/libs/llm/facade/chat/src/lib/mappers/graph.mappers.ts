@@ -160,6 +160,11 @@ function formatCandidateResolutionContent(params: {
     if (params.verificationStatus === 'no_changes') {
       return 'Candidate completed (no file changes)';
     }
+    if (params.verificationStatus === 'verify_skipped') {
+      return params.filesCount > 0
+        ? `Candidate draft (${fileLabel} changed · verification skipped)`
+        : 'Candidate draft (verification skipped)';
+    }
     const isVerified = params.verificationStatus === 'verified' || params.passed;
     if (isVerified) {
       return params.filesCount > 0

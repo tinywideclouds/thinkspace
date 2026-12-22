@@ -232,7 +232,7 @@
                     <button
                       type="button"
                       (click)="requestInspectThinkState(root.id, ts)"
-                      [title]="'Configure ' + ts + ' YAML and Safe Local mode'"
+                      [title]="'Configure ' + ts + ' YAML and verification policy'"
                       class="px-2 py-0.5 font-mono font-semibold text-indigo-900 hover:bg-indigo-100 cursor-pointer transition-colors">
                       ⚙️ {{ ts }}
                     </button>
@@ -284,46 +284,51 @@
       </div>
     </section>
 
-    <!-- ThinkState YAML & Safe Local Inspector -->
-    @if (scaffoldPreview(); as preview) {
+    <!-- ThinkState YAML & Local Verification Policy Inspector -->
+    @if (scaffoldSpec(); as spec) {
       <section
         aria-label="ThinkState YAML Configuration"
         class="p-4 rounded-xl border border-amber-300 bg-amber-50/50 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2 flex-wrap">
             <strong class="text-xs font-bold uppercase tracking-wider text-amber-950">
-              ⚙️ ThinkState Toolchain: {{ preview.thinkState }}
+              ⚙️ ThinkState Toolchain: {{ spec.thinkState }}
             </strong>
-            @if (preview.sourceRoot) {
+            @if (spec.sourceRoot) {
               <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-white border border-amber-200 text-amber-900">
-                root: {{ preview.sourceRoot }}
+                root: {{ spec.sourceRoot }}
               </span>
             }
             <code class="text-[11px] font-mono text-gray-600 break-all">
-              {{ preview.configTargetPath }}
+              {{ spec.configTargetPath }}
             </code>
           </div>
 
-          @if (preview.spaceRuntime !== 'container') {
-            <label class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-white border border-emerald-300 text-xs font-bold text-emerald-900 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                aria-label="ThinkState Safe Local Mode"
-                class="accent-emerald-700 cursor-pointer"
-                [checked]="draftSafeLocal()"
-                (change)="onDraftSafeLocalChange($event)" />
-              <span>🛡️ Safe Local Mode</span>
+          @if (spec.hasToolchain && spec.currentRootRuntime !== 'container') {
+            <label class="inline-flex items-center gap-2 text-xs font-bold text-gray-800">
+              <span>Host Verify:</span>
+              <select
+                aria-label="ThinkState Local Verification Level"
+                [value]="draftLocalVerify()"
+                (change)="onDraftLocalVerifyChange($event)"
+                class="px-2.5 py-1 rounded-md bg-white border border-emerald-300 text-xs font-semibold text-gray-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="none">📝 Draft (None)</option>
+                <option value="safe">🛡️ Safe Local</option>
+                <option value="full">⚠️ Full Local</option>
+              </select>
             </label>
           }
         </div>
 
-        @if (preview.skippedInLocalSafeCommands.length > 0 && preview.spaceRuntime !== 'container') {
-          <div class="text-xs text-gray-700 bg-white/80 px-3 py-2 rounded-md border border-amber-200">
-            Commands skipped when <strong>Safe Local Mode</strong> is active on a local root:
-            <code class="font-mono text-[11px] ml-1 text-amber-900">
-              {{ preview.skippedInLocalSafeCommands.join(', ') }}
-            </code>
-          </div>
+        @if (selectedLocalProfile(); as prof) {
+          @if (spec.currentRootRuntime !== 'container' && prof.skippedCommands.length > 0) {
+            <div class="text-xs text-gray-700 bg-white/80 px-3 py-2 rounded-md border border-amber-200">
+              Commands skipped in <strong>{{ draftLocalVerify() }}</strong> mode on a local root:
+              <code class="font-mono text-[11px] ml-1 text-amber-900">
+                {{ prof.skippedCommands.join(', ') }}
+              </code>
+            </div>
+          }
         }
 
         <textarea

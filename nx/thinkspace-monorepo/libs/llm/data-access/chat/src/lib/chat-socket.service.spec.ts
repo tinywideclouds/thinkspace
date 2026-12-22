@@ -4,7 +4,12 @@ import { Subject, firstValueFrom } from 'rxjs';
 import { take } from 'rxjs/operators';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
-import { RuntimeKind as ProtoRuntimeKind, WSEvent, WSEventSchema } from '@org/llm-core-protos';
+import {
+  LocalVerifyLevel as ProtoLocalVerifyLevel,
+  RuntimeKind as ProtoRuntimeKind,
+  WSEvent,
+  WSEventSchema,
+} from '@org/llm-core-protos';
 import { TransportService } from '@org/llm-core-transport';
 import { DelegationStrategy } from '@org/llm-domain-chat';
 import { ChatSocketService } from './chat-socket.service';
@@ -71,14 +76,14 @@ describe('ChatSocketService', () => {
     service.submitScaffoldDecision({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
+      localVerify: 'safe',
     });
     const scaffoldProto = sendSpy.mock.calls[3][0] as WSEvent;
     expect(scaffoldProto.payload.case).toBe('scaffoldDecision');
     if (scaffoldProto.payload.case === 'scaffoldDecision') {
       expect(scaffoldProto.payload.value.approved).toBe(true);
       expect(scaffoldProto.payload.value.selectedRuntime).toBe(ProtoRuntimeKind.LOCAL);
-      expect(scaffoldProto.payload.value.localSafeMode).toBe(true);
+      expect(scaffoldProto.payload.value.localVerify).toBe(ProtoLocalVerifyLevel.SAFE);
     }
   });
 });

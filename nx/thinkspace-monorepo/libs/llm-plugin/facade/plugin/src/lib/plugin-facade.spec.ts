@@ -3,7 +3,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { create } from '@bufbuild/protobuf';
 import { describe, it, expect, afterEach } from 'vitest';
-import { FileSnapshotSchema, TreeEntrySchema } from '@org/llm-plugin-core-protos';
+import {
+  FileSnapshotSchema,
+  ToolchainRequirementSchema,
+  TreeEntrySchema,
+} from '@org/llm-plugin-core-protos';
 import { SharedVolumeResolver } from '@org/llm-plugin-core-workbench';
 import {
   PluginCapabilitiesModel,
@@ -49,6 +53,7 @@ function createStubDomain(): ThinkStatePluginDomain {
     supportsPublicSurface: true,
     supportsVerify: true,
     supportsChallenge: true,
+    supportsCheckRequirements: true,
   };
 
   return {
@@ -92,6 +97,14 @@ function createStubDomain(): ThinkStatePluginDomain {
       passed: true,
       trace: `verified:${path.basename(sandboxDir)}`,
     }),
+    checkRequirements: async ({ workDir, requirements }) =>
+      requirements.map((r) => ({
+        id: r.id,
+        name: r.name,
+        satisfied: r.id !== 'missing',
+        detail: `checked:${path.basename(workDir)}`,
+        installHint: r.installHint,
+      })),
   };
 }
 
@@ -118,16 +131,46 @@ describe('plugin-facade', () => {
     });
   });
 
-  it('maps PluginCapabilitiesModel to protobuf schema', () => {
+  it('maps PluginCapabilitiesModel to protobuf schema including supportsCheckRequirements', () => {
     const domain = createStubDomain();
     const proto = mapCapabilitiesToProto(domain.getCapabilities('typescript', {}));
     expect(proto.name).toBe('typescript');
     expect(proto.extensions).toEqual(['.ts', '.mts']);
     expect(proto.challengeFileSuffix).toBe('.adversarial.spec.ts');
+    expect(proto.supportsCheckRequirements).toBe(true);
   });
 
-  it('dispatches stateless RPCs returning mutations in-memory when no shared volume is attached', async () => {
+  it('dispatches stateless RPCs and checkRequirements when no shared volume is attached', async () => {
     const dispatcher = new ThinkStateRpcDispatcher(createStubDomain(), null);
+
+    const caps = dispatcher.getCapabilities('typescript', {});
+    expect(caps.supportsCheckRequirements).toBe(true);
+
+    const reqCheck = await dispatcher.checkRequirements({
+      spaceId: '',
+      thinkState: 'typescript',
+      timeoutSeconds: 3,
+      requirements: [
+        create(ToolchainRequirementSchema, {
+          id: 'tsc',
+          name: 'TypeScript',
+          checkCmd: 'npx tsc --version',
+          requiredFor: 'safe',
+        }),
+        create(ToolchainRequirementSchema, {
+          id: 'missing',
+          name: 'Vitest',
+          checkCmd: 'npx vitest --version',
+          requiredFor: 'full',
+          installHint: 'npm i -D vitest',
+        }),
+      ],
+    });
+    expect(reqCheck.supported).toBe(true);
+    expect(reqCheck.results).toHaveLength(2);
+    expect(reqCheck.results[0].satisfied).toBe(true);
+    expect(reqCheck.results[1].satisfied).toBe(false);
+    expect(reqCheck.results[1].installHint).toBe('npm i -D vitest');
 
     const initRes = await dispatcher.initialize({
       spaceId: '',
@@ -204,7 +247,7 @@ describe('plugin-facade', () => {
     expect(verifyStateless.hasSharedVolume).toBe(false);
   });
 
-  it('writes directly to shared /workspace volume and returns zero echoed mutations for initialize and applyPatch', async () => {
+  it('writes directly to shared /workspace volume and scopes checkRequirements to spaceId', async () => {
     const volumeRoot = await makeTempDir();
     const sandboxDir = path.join(volumeRoot, '.sandboxes', 'ts-space', 'cand-42');
     await fs.mkdir(sandboxDir, { recursive: true });
@@ -226,6 +269,21 @@ describe('plugin-facade', () => {
     expect(
       await fs.readFile(path.join(volumeRoot, 'ts-space', 'src', 'index.ts'), 'utf8'),
     ).toBe('export {};\n');
+
+    const reqCheck = await dispatcher.checkRequirements({
+      spaceId: 'ts-space',
+      thinkState: 'typescript',
+      timeoutSeconds: 3,
+      requirements: [
+        create(ToolchainRequirementSchema, {
+          id: 'tsc',
+          name: 'TypeScript',
+          checkCmd: 'npx tsc --version',
+          requiredFor: 'safe',
+        }),
+      ],
+    });
+    expect(reqCheck.results[0].detail).toBe('checked:ts-space');
 
     const patchRes = await dispatcher.applyPatch({
       spaceId: 'ts-space',

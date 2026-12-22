@@ -1,5 +1,9 @@
 import { FileChangeRecord } from '@org/core-file-utils';
-import { ChallengeRetention } from '@org/llm-domain-thinkspace';
+import {
+  ChallengeRetention,
+  LocalVerifyLevel,
+  ThinkStateScaffoldSpec,
+} from '@org/llm-domain-thinkspace';
 import { FileChangeSummary } from '@org/llm-domain-workbench';
 
 export type GraphEventType =
@@ -49,7 +53,8 @@ export type CandidateVerificationStatus =
   | ''
   | 'verified'
   | 'verify_failed'
-  | 'no_changes';
+  | 'no_changes'
+  | 'verify_skipped';
 
 export type CandidateResolutionStatus =
   | ''
@@ -675,7 +680,7 @@ export interface TransitionTelemetryPayload {
   targetThinkState: string;
   configPath?: string;
   runtime?: RuntimeKind;
-  localSafeMode?: boolean;
+  localVerify?: LocalVerifyLevel;
 }
 
 export interface EscalationTelemetryPayload {
@@ -869,25 +874,14 @@ export interface InspectedFileChange extends FileChangeRecord {
 }
 
 export interface PendingScaffoldRequest {
-  sourceRoot?: string;
-  targetThinkState: string;
   reasoning: string;
-  runtime?: RuntimeKind;
-  image?: string;
-  scaffoldDirectories?: string[];
-  configTargetPath?: string;
-  configExistsOnDisk?: boolean;
-  supportsLocalSafeMode?: boolean;
-  defaultLocalSafeMode?: boolean;
-  verifyCommands?: string[];
-  skippedInLocalSafeCommands?: string[];
-  defaultConfigYaml?: string;
+  spec: ThinkStateScaffoldSpec;
 }
 
 export interface ScaffoldDecisionPayload {
   approved: boolean;
   selectedRuntime?: RuntimeKind;
-  localSafeMode?: boolean;
+  localVerify?: LocalVerifyLevel;
   customConfigYaml?: string;
   prepareContainerInBackground?: boolean;
 }
@@ -903,7 +897,7 @@ export function normalizeScaffoldDecision(
   return {
     approved: Boolean(input.approved),
     ...(input.selectedRuntime ? { selectedRuntime: input.selectedRuntime } : {}),
-    ...(input.localSafeMode !== undefined ? { localSafeMode: Boolean(input.localSafeMode) } : {}),
+    ...(input.localVerify ? { localVerify: input.localVerify } : {}),
     ...(input.customConfigYaml?.trim()
       ? { customConfigYaml: input.customConfigYaml }
       : {}),

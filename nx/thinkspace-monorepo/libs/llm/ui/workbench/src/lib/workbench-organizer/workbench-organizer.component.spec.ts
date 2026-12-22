@@ -25,7 +25,7 @@ describe('WorkbenchOrganizerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('creates a slugified SourceRoot, updates root runtime/ThinkStates, and saves ThinkState YAML + SafeLocal policy', () => {
+  it('creates a slugified SourceRoot, updates root runtime/ThinkStates, and saves ThinkState YAML + LocalVerify policy', () => {
     const createSpy = vi.spyOn(component.createRootRequested, 'emit');
     const updateSpy = vi.spyOn(component.updateRootRequested, 'emit');
     const saveTsSpy = vi.spyOn(component.saveThinkStateRequested, 'emit');
@@ -70,30 +70,62 @@ describe('WorkbenchOrganizerComponent', () => {
       patch: { runtime: 'container' },
     });
 
-    // 3. Edit and save ThinkState YAML + SafeLocal
-    componentRef.setInput('scaffoldPreview', {
+    // 3. Edit and save ThinkState YAML + LocalVerify
+    componentRef.setInput('scaffoldSpec', {
       spaceId: 'polyglot',
       sourceRoot: 'angular-frontend',
       thinkState: 'typescript',
-      defaultRuntime: 'container',
-      spaceRuntime: 'local',
-      localSafeMode: true,
+      hasToolchain: true,
+      recommendedRuntime: 'container',
+      currentRootRuntime: 'local',
+      recommendedLocalVerify: 'safe',
+      currentLocalVerify: 'safe',
       scaffoldDirectories: ['src'],
       configTargetPath: '/polyglot/chats/configs/typescript.yaml',
       configExistsOnDisk: true,
-      configYaml: 'typescript:\n  version: 2\n',
-      defaultConfigYaml: 'typescript:\n  version: 2\n',
-      verifyCommands: ['npx tsc --noEmit'],
-      localSafeVerifyCommands: ['npx tsc --noEmit'],
-      skippedInLocalSafeCommands: ['npx vitest run'],
-      dockerAvailable: true,
+      configYaml: 'typescript:\n  version: 3\n',
+      defaultConfigYaml: 'typescript:\n  version: 3\n',
+      container: {
+        supported: true,
+        state: 'needs_provision',
+        ready: true,
+        image: 'thinkspace/typescript-plugin:latest',
+        supportsChallenge: true,
+        requirements: [],
+        activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+      },
+      localProfiles: [
+        {
+          level: 'none',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: [],
+          skippedCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        },
+        {
+          level: 'safe',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: ['npx tsc --noEmit'],
+          skippedCommands: ['npx vitest run'],
+        },
+      ],
     });
     fixture.detectChanges();
+
+    const verifySelect = host.querySelector(
+      'select[aria-label="ThinkState Local Verification Level"]'
+    ) as HTMLSelectElement;
+    expect(verifySelect.value).toBe('safe');
+    verifySelect.value = 'none';
+    verifySelect.dispatchEvent(new Event('change'));
 
     const yamlArea = host.querySelector(
       'textarea[aria-label="ThinkState YAML editor"]'
     ) as HTMLTextAreaElement;
-    yamlArea.value = 'typescript:\n  version: 2\n  system_prompt: "Custom"\n';
+    yamlArea.value = 'typescript:\n  version: 3\n  system_prompt: "Custom"\n';
     yamlArea.dispatchEvent(new Event('input'));
 
     const saveBtn = Array.from(host.querySelectorAll('button')).find((b) =>
@@ -105,8 +137,8 @@ describe('WorkbenchOrganizerComponent', () => {
       thinkState: 'typescript',
       request: {
         sourceRoot: 'angular-frontend',
-        configYaml: 'typescript:\n  version: 2\n  system_prompt: "Custom"\n',
-        localSafeMode: true,
+        configYaml: 'typescript:\n  version: 3\n  system_prompt: "Custom"\n',
+        localVerify: 'none',
       },
     });
   });

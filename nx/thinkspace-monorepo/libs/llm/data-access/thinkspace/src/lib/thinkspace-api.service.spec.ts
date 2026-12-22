@@ -21,7 +21,7 @@ describe('ThinkspaceApiService', () => {
     httpMock.verify();
   });
 
-  it('decodes app config, spaces, createSpace, chats (simple and configured), settings, shortcuts, and root-scoped scaffold preview/readiness', async () => {
+  it('decodes app config, spaces, createSpace, chats (simple and configured), settings, shortcuts, and root-scoped scaffold spec/readiness', async () => {
     const cfgPromise = service.getAppConfig();
     httpMock.expectOne('/api/config').flush({
       supportedThinkStates: ['concept', 'golang', 'typescript'],
@@ -96,7 +96,7 @@ describe('ThinkspaceApiService', () => {
     putReq.flush(putReq.request.body);
     expect((await updatePromise).guidedAutoContinueSeconds).toBe(180);
 
-    const previewPromise = service.getScaffoldPreview('ts-space', 'typescript', 'ng-ui');
+    const specPromise = service.getScaffoldSpec('ts-space', 'typescript', 'ng-ui');
     httpMock
       .expectOne(
         (r) =>
@@ -107,14 +107,23 @@ describe('ThinkspaceApiService', () => {
         spaceId: 'ts-space',
         sourceRoot: 'ng-ui',
         thinkState: 'typescript',
-        defaultRuntime: 'RUNTIME_KIND_CONTAINER',
-        localSafeMode: true,
-        skippedInLocalSafeCommands: ['npx vitest run'],
+        hasToolchain: true,
+        recommendedRuntime: 'RUNTIME_KIND_CONTAINER',
+        recommendedLocalVerify: 'LOCAL_VERIFY_LEVEL_SAFE',
+        localProfiles: [
+          {
+            level: 'LOCAL_VERIFY_LEVEL_SAFE',
+            ready: true,
+            activeCommands: ['npx tsc --noEmit'],
+            skippedCommands: ['npx vitest run'],
+          },
+        ],
       });
-    const preview = await previewPromise;
-    expect(preview.sourceRoot).toBe('ng-ui');
-    expect(preview.defaultRuntime).toBe('container');
-    expect(preview.skippedInLocalSafeCommands).toEqual(['npx vitest run']);
+    const spec = await specPromise;
+    expect(spec.sourceRoot).toBe('ng-ui');
+    expect(spec.recommendedRuntime).toBe('container');
+    expect(spec.recommendedLocalVerify).toBe('safe');
+    expect(spec.localProfiles[0].skippedCommands).toEqual(['npx vitest run']);
 
     const readinessPromise = service.checkContainerReadiness(
       'ts-space',
@@ -132,9 +141,12 @@ describe('ThinkspaceApiService', () => {
         sourceRoot: 'ng-ui',
         thinkState: 'typescript',
         ready: true,
+        state: 'CONTAINER_PROFILE_STATE_READY',
         endpoint: '127.0.0.1:50051',
         message: 'Workbench container is ready.',
       });
-    expect((await readinessPromise).ready).toBe(true);
+    const readiness = await readinessPromise;
+    expect(readiness.ready).toBe(true);
+    expect(readiness.state).toBe('ready');
   });
 });

@@ -17,7 +17,7 @@ describe('ThinkspaceStateService', () => {
     getSpaceSettings: ReturnType<typeof vi.fn>;
     updateSpaceSettings: ReturnType<typeof vi.fn>;
     getShortcuts: ReturnType<typeof vi.fn>;
-    getScaffoldPreview: ReturnType<typeof vi.fn>;
+    getScaffoldSpec: ReturnType<typeof vi.fn>;
     saveScaffoldConfig: ReturnType<typeof vi.fn>;
     checkContainerReadiness: ReturnType<typeof vi.fn>;
   };
@@ -64,46 +64,72 @@ describe('ThinkspaceStateService', () => {
           },
         ],
       }),
-      getScaffoldPreview: vi.fn().mockResolvedValue({
+      getScaffoldSpec: vi.fn().mockResolvedValue({
         spaceId: 'golang',
         sourceRoot: 'main',
         thinkState: 'typescript',
-        defaultRuntime: 'container',
-        localSafeMode: true,
+        hasToolchain: true,
+        recommendedRuntime: 'container',
+        recommendedLocalVerify: 'safe',
         scaffoldDirectories: ['src', 'docs'],
         configTargetPath: '/root/golang/chats/configs/typescript.yaml',
         configExistsOnDisk: false,
-        configYaml: 'typescript:\n  version: 2\n',
-        defaultConfigYaml: 'typescript:\n  version: 2\n',
-        verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
-        localSafeVerifyCommands: ['npx tsc --noEmit'],
-        skippedInLocalSafeCommands: ['npx vitest run'],
-        dockerAvailable: true,
+        configYaml: 'typescript:\n  version: 3\n',
+        defaultConfigYaml: 'typescript:\n  version: 3\n',
+        container: {
+          supported: true,
+          state: 'needs_provision',
+          ready: true,
+          image: 'thinkspace/typescript-plugin:latest',
+          supportsChallenge: true,
+          requirements: [],
+          activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        },
+        localProfiles: [
+          {
+            level: 'safe',
+            ready: true,
+            supportsChallenge: false,
+            requirements: [],
+            activeCommands: ['npx tsc --noEmit'],
+            skippedCommands: ['npx vitest run'],
+          },
+        ],
       }),
       saveScaffoldConfig: vi.fn().mockImplementation(async (spaceId, thinkState, req) => ({
         spaceId,
         sourceRoot: req.sourceRoot ?? 'main',
         thinkState,
-        defaultRuntime: 'container',
-        spaceRuntime: req.selectedRuntime ?? 'container',
-        localSafeMode: Boolean(req.localSafeMode),
+        hasToolchain: true,
+        recommendedRuntime: 'container',
+        currentRootRuntime: req.selectedRuntime ?? 'container',
+        recommendedLocalVerify: 'safe',
+        currentLocalVerify: req.localVerify,
         scaffoldDirectories: ['src', 'docs'],
         configTargetPath: `/root/${spaceId}/chats/configs/${thinkState}.yaml`,
         configExistsOnDisk: true,
-        configYaml: req.configYaml || 'typescript:\n  version: 2\n',
-        defaultConfigYaml: 'typescript:\n  version: 2\n',
-        verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
-        localSafeVerifyCommands: ['npx tsc --noEmit'],
-        skippedInLocalSafeCommands: ['npx vitest run'],
-        dockerAvailable: true,
+        configYaml: req.configYaml || 'typescript:\n  version: 3\n',
+        defaultConfigYaml: 'typescript:\n  version: 3\n',
+        container: {
+          supported: true,
+          state: 'ready',
+          ready: true,
+          image: 'thinkspace/typescript-plugin:latest',
+          supportsChallenge: true,
+          requirements: [],
+          activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        },
+        localProfiles: [],
       })),
       checkContainerReadiness: vi.fn().mockResolvedValue({
         spaceId: 'golang',
         sourceRoot: 'ng-ui',
         thinkState: 'typescript',
         ready: true,
+        state: 'ready',
         endpoint: '127.0.0.1:50051',
         message: 'Workbench container is ready.',
+        requirements: [],
       }),
     };
 
@@ -195,9 +221,8 @@ describe('ThinkspaceStateService', () => {
     expect(apiMock.saveScaffoldConfig).toHaveBeenCalledWith('golang', 'typescript', {
       sourceRoot: 'ng-ui',
       selectedRuntime: 'container',
-      localSafeMode: false,
     });
-    expect(switched?.spaceRuntime).toBe('container');
+    expect(switched?.currentRootRuntime).toBe('container');
     expect(service.containerReadiness()).toBeNull();
   });
 });

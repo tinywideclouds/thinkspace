@@ -28,6 +28,7 @@ import {
   safeParseInstant,
   safeParseOptionalInstant,
 } from '@org/llm-domain-chat';
+import { mapLocalVerifyLevelFromProto } from '@org/llm-facade-thinkspace';
 import { mapFileChangeSummaries } from '@org/llm-facade-workbench';
 import { mapEpicPlanFromProto } from './graph.mappers';
 import {
@@ -36,6 +37,7 @@ import {
   mapDigestMetaFromProto,
   mapEscalationFlowFromProto,
   mapFileContextLevelFromProto,
+  mapRuntimeKindFromProto,
 } from './shared.mappers';
 
 export function mapPreviewContext(val: ProtoPreviewContext): PreviewContext {
@@ -171,12 +173,19 @@ export function mapTelemetryEvent(telemetry: ProtoTelemetryEvent): TelemetryEven
           passed: telemetry.event.payload.value.passed,
         };
         break;
-      case 'transitionPayload':
+      case 'transitionPayload': {
+        const tp = telemetry.event.payload.value;
+        const runtime = mapRuntimeKindFromProto(tp.runtime);
+        const localVerify = mapLocalVerifyLevelFromProto(tp.localVerify);
         domainPayload = {
           type: 'transition',
-          targetThinkState: telemetry.event.payload.value.targetThinkState,
+          targetThinkState: tp.targetThinkState,
+          ...(tp.configPath ? { configPath: tp.configPath } : {}),
+          ...(runtime ? { runtime } : {}),
+          ...(localVerify ? { localVerify } : {}),
         };
         break;
+      }
       case 'escalationPayload':
         domainPayload = {
           type: 'escalation',

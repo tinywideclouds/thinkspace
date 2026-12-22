@@ -157,7 +157,9 @@ interface MockSessionCoordinator {
 interface MockThinkspaceState {
   isPreparingContainer: WritableSignal<boolean>;
   containerReadiness: WritableSignal<ContainerReadinessStatus | null>;
-  loadScaffoldPreview: Mock<(thinkState?: string) => Promise<unknown>>;
+  loadScaffoldSpec: Mock<
+    (thinkState?: string, spaceId?: string, sourceRoot?: string) => Promise<unknown>
+  >;
   activatePreparedContainer: Mock<() => Promise<unknown>>;
   dismissContainerReadiness: Mock<() => void>;
 }
@@ -306,7 +308,7 @@ describe('LinearFeedComponent', () => {
     mockWorkspaceState = {
       isPreparingContainer: signal(false),
       containerReadiness: signal<ContainerReadinessStatus | null>(null),
-      loadScaffoldPreview: vi.fn().mockResolvedValue(null),
+      loadScaffoldSpec: vi.fn().mockResolvedValue(null),
       activatePreparedContainer: vi.fn().mockResolvedValue(null),
       dismissContainerReadiness: vi.fn(() => mockWorkspaceState.containerReadiness.set(null)),
     };
@@ -482,11 +484,30 @@ describe('LinearFeedComponent', () => {
 
   it('renders ChatScaffoldPromptComponent when pendingScaffold is active, forwards rich ScaffoldDecisionPayload, and renders background container readiness switchover banner', async () => {
     mockFacade.pendingScaffold.set({
-      targetThinkState: 'golang',
       reasoning: 'Initialize Go module',
-      runtime: 'container',
-      image: 'thinkspace/golang-plugin:latest',
-      scaffoldDirectories: ['src'],
+      spec: {
+        spaceId: 'golang',
+        sourceRoot: 'main',
+        thinkState: 'golang',
+        hasToolchain: true,
+        recommendedRuntime: 'container',
+        recommendedLocalVerify: 'safe',
+        scaffoldDirectories: ['src'],
+        configTargetPath: '/space/chats/configs/golang.yaml',
+        configExistsOnDisk: false,
+        configYaml: '',
+        defaultConfigYaml: '',
+        container: {
+          supported: true,
+          state: 'needs_provision',
+          ready: true,
+          image: 'thinkspace/golang-plugin:latest',
+          supportsChallenge: true,
+          requirements: [],
+          activeCommands: ['go build ./...', 'go test ./...'],
+        },
+        localProfiles: [],
+      },
     });
 
     fixture.detectChanges();
@@ -501,11 +522,10 @@ describe('LinearFeedComponent', () => {
     expect(mockConnection.submitScaffoldDecision).toHaveBeenCalledWith({
       approved: true,
       selectedRuntime: 'container',
-      localSafeMode: false,
     });
 
     buttons.find((b) => b.textContent?.includes('Configure'))?.click();
-    expect(mockWorkspaceState.loadScaffoldPreview).toHaveBeenCalledWith('golang');
+    expect(mockWorkspaceState.loadScaffoldSpec).toHaveBeenCalledWith('golang', undefined, 'main');
 
     mockFacade.pendingScaffold.set(null);
     mockWorkspaceState.isPreparingContainer.set(true);
@@ -519,8 +539,10 @@ describe('LinearFeedComponent', () => {
       spaceId: 'golang',
       thinkState: 'typescript',
       ready: true,
+      state: 'ready',
       endpoint: '127.0.0.1:50051',
       message: 'Workbench container is ready.',
+      requirements: [],
     });
     fixture.detectChanges();
 

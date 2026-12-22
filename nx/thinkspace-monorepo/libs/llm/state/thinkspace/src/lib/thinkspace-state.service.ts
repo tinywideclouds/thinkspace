@@ -11,7 +11,7 @@ import {
   SaveThinkStateConfigRequest,
   Space,
   SpaceSettings,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
   ThinkStateShortcut,
   buildFallbackCommandsFromShortcuts,
 } from '@org/llm-domain-thinkspace';
@@ -50,7 +50,7 @@ export class ThinkspaceStateService {
   public shortcuts = signal<ThinkStateShortcut[]>([]);
   public commands = signal<ComposerCommand[]>([]);
 
-  public activeScaffoldPreview = signal<ThinkStateScaffoldPreview | null>(null);
+  public activeScaffoldSpec = signal<ThinkStateScaffoldSpec | null>(null);
   public containerReadiness = signal<ContainerReadinessStatus | null>(null);
   public isPreparingContainer = signal<boolean>(false);
 
@@ -123,7 +123,7 @@ export class ThinkspaceStateService {
       this.activeSpaceId.set(createdSpace.id);
       this.chats.set([]);
       this.activeChatId.set(null);
-      this.activeScaffoldPreview.set(null);
+      this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
 
@@ -150,7 +150,7 @@ export class ThinkspaceStateService {
     const spaceChanged = this.activeSpaceId() !== spaceId;
     this.activeSpaceId.set(spaceId);
     if (spaceChanged) {
-      this.activeScaffoldPreview.set(null);
+      this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
     }
@@ -287,11 +287,11 @@ export class ThinkspaceStateService {
     }
   }
 
-  public async loadScaffoldPreview(
+  public async loadScaffoldSpec(
     thinkState?: string,
     spaceId?: string,
     sourceRoot?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const targetSpace = spaceId || this.activeSpaceId();
     const targetState = (thinkState || this.activeThinkState() || '').trim();
     if (!targetSpace || !targetState) {
@@ -301,17 +301,17 @@ export class ThinkspaceStateService {
     const targetRoot = (sourceRoot || this.activeChatSourceRoot() || '').trim();
     const reqNonce = ++this.loadScaffoldNonce;
     try {
-      const preview = await this.api.getScaffoldPreview(
+      const spec = await this.api.getScaffoldSpec(
         targetSpace,
         targetState,
         targetRoot || undefined
       );
       if (reqNonce === this.loadScaffoldNonce && this.activeSpaceId() === targetSpace) {
-        this.activeScaffoldPreview.set(preview);
+        this.activeScaffoldSpec.set(spec);
       }
-      return preview;
+      return spec;
     } catch (error) {
-      console.error(`Failed to load scaffold preview for ${targetSpace}/${targetState}`, error);
+      console.error(`Failed to load scaffold spec for ${targetSpace}/${targetState}`, error);
       return null;
     }
   }
@@ -320,7 +320,7 @@ export class ThinkspaceStateService {
     thinkState: string,
     req: SaveThinkStateConfigRequest,
     spaceId?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const targetSpace = spaceId || this.activeSpaceId();
     const targetState = thinkState.trim();
     if (!targetSpace || !targetState) {
@@ -334,7 +334,7 @@ export class ThinkspaceStateService {
 
     const updated = await this.api.saveScaffoldConfig(targetSpace, targetState, effectiveReq);
     if (this.activeSpaceId() === targetSpace) {
-      this.activeScaffoldPreview.set(updated);
+      this.activeScaffoldSpec.set(updated);
       await this.loadShortcuts({
         spaceId: targetSpace,
         chatId: this.activeChatId(),
@@ -375,7 +375,9 @@ export class ThinkspaceStateService {
         ...(targetRoot ? { sourceRoot: targetRoot } : {}),
         thinkState: targetState,
         ready: false,
+        state: 'unavailable',
         message: error instanceof Error ? error.message : 'Container readiness check failed.',
+        requirements: [],
       };
       if (reqNonce === this.prepareContainerNonce && this.activeSpaceId() === targetSpace) {
         this.containerReadiness.set(failedStatus);
@@ -392,7 +394,7 @@ export class ThinkspaceStateService {
     thinkState?: string,
     spaceId?: string,
     sourceRoot?: string
-  ): Promise<ThinkStateScaffoldPreview | null> {
+  ): Promise<ThinkStateScaffoldSpec | null> {
     const ready = this.containerReadiness();
     const targetSpace = spaceId || ready?.spaceId || this.activeSpaceId() || '';
     const targetState = (thinkState || ready?.thinkState || this.activeThinkState() || '').trim();
@@ -411,7 +413,6 @@ export class ThinkspaceStateService {
       {
         ...(targetRoot ? { sourceRoot: targetRoot } : {}),
         selectedRuntime: 'container',
-        localSafeMode: false,
       },
       targetSpace
     );

@@ -215,11 +215,30 @@ describe('CognitiveStore', () => {
       candidates: [],
     });
     store.pendingScaffold.set({
-      targetThinkState: 'golang',
       reasoning: 'Initialize Go module',
-      runtime: 'container',
-      image: 'thinkspace/golang-plugin:latest',
-      scaffoldDirectories: ['src'],
+      spec: {
+        spaceId: 'golang',
+        sourceRoot: 'main',
+        thinkState: 'golang',
+        hasToolchain: true,
+        recommendedRuntime: 'container',
+        recommendedLocalVerify: 'safe',
+        scaffoldDirectories: ['src'],
+        configTargetPath: '/space/chats/configs/golang.yaml',
+        configExistsOnDisk: false,
+        configYaml: '',
+        defaultConfigYaml: '',
+        container: {
+          supported: true,
+          state: 'needs_provision',
+          ready: true,
+          image: 'thinkspace/golang-plugin:latest',
+          supportsChallenge: true,
+          requirements: [],
+          activeCommands: ['go build ./...', 'go test ./...'],
+        },
+        localProfiles: [],
+      },
     });
     store.pendingPhaseGate.set({
       phaseIndex: 1,

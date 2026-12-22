@@ -1,7 +1,65 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ComponentRef } from '@angular/core';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { PendingScaffoldRequest } from '@org/llm-domain-chat';
 import { ChatScaffoldPromptComponent } from './chat-scaffold-prompt.component';
+
+function makeRequest(overrides?: Partial<PendingScaffoldRequest['spec']>): PendingScaffoldRequest {
+  return {
+    reasoning: 'Initialize Go module and test runner',
+    spec: {
+      spaceId: 'golang-space',
+      sourceRoot: 'main',
+      thinkState: 'golang',
+      hasToolchain: true,
+      recommendedRuntime: 'container',
+      recommendedLocalVerify: 'safe',
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/space/chats/configs/golang.yaml',
+      configExistsOnDisk: false,
+      configYaml: '',
+      defaultConfigYaml: '',
+      container: {
+        supported: true,
+        state: 'needs_provision',
+        ready: true,
+        image: 'thinkspace/golang-plugin:latest',
+        supportsChallenge: true,
+        requirements: [
+          { id: 'docker', name: 'Docker Engine', satisfied: true, detail: 'Docker 27.4.0' },
+        ],
+        activeCommands: ['go build ./...', 'go test ./...'],
+      },
+      localProfiles: [
+        {
+          level: 'none',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [],
+          activeCommands: [],
+          skippedCommands: ['go build ./...', 'go test ./...'],
+        },
+        {
+          level: 'safe',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [{ id: 'go', name: 'Go Toolchain', satisfied: true, detail: 'go1.24' }],
+          activeCommands: ['go build ./...'],
+          skippedCommands: ['go test ./...'],
+        },
+        {
+          level: 'full',
+          ready: true,
+          supportsChallenge: true,
+          requirements: [{ id: 'go', name: 'Go Toolchain', satisfied: true, detail: 'go1.24' }],
+          activeCommands: ['go build ./...', 'go test ./...'],
+          skippedCommands: [],
+        },
+      ],
+      ...overrides,
+    },
+  };
+}
 
 describe('ChatScaffoldPromptComponent', () => {
   let component: ChatScaffoldPromptComponent;
@@ -17,17 +75,11 @@ describe('ChatScaffoldPromptComponent', () => {
     component = fixture.componentInstance;
     componentRef = fixture.componentRef;
 
-    componentRef.setInput('request', {
-      targetThinkState: 'golang',
-      reasoning: 'Initialize Go module and test runner',
-      runtime: 'container',
-      image: 'thinkspace/golang-plugin:latest',
-      scaffoldDirectories: ['src', 'docs'],
-    });
+    componentRef.setInput('request', makeRequest());
     fixture.detectChanges();
   });
 
-  it('renders container runtime, Docker image, and scaffold directories when no safe-local overrides apply', () => {
+  it('renders container runtime, Docker image, and scaffold directories and emits container approval or denial', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('golang');
     expect(text).toContain('Container Runtime');
@@ -44,29 +96,55 @@ describe('ChatScaffoldPromptComponent', () => {
     expect(emitSpy).toHaveBeenCalledWith({
       approved: true,
       selectedRuntime: 'container',
-      localSafeMode: false,
     });
 
     buttons.find((b) => b.textContent?.includes('Deny'))?.click();
     expect(emitSpy).toHaveBeenCalledWith({ approved: false });
   });
 
-  it('defaults Safe Local Mode ON when uncontainerized, warns in a dialog before disabling Safe Local, and supports Run Safe & Prepare Container', () => {
-    componentRef.setInput('request', {
-      targetThinkState: 'typescript',
-      reasoning: 'Typecheck and edit TS AST',
-      runtime: 'container',
-      scaffoldDirectories: ['src'],
-      configTargetPath: '/space/chats/configs/typescript.yaml',
-      supportsLocalSafeMode: true,
-      defaultLocalSafeMode: true,
-      skippedInLocalSafeCommands: ['npx vitest run'],
-    });
+  it('supports switching to Local Host with 3-tier verification, warns before selecting Full Local, and supports background container prep', () => {
+    componentRef.setInput(
+      'request',
+      makeRequest({
+        thinkState: 'typescript',
+        recommendedRuntime: 'local',
+        recommendedLocalVerify: 'safe',
+        localProfiles: [
+          {
+            level: 'none',
+            ready: true,
+            supportsChallenge: false,
+            requirements: [],
+            activeCommands: [],
+            skippedCommands: ['npx tsc --noEmit', 'npx vitest run'],
+          },
+          {
+            level: 'safe',
+            ready: true,
+            supportsChallenge: false,
+            requirements: [
+              { id: 'tsc', name: 'TypeScript', satisfied: true, detail: 'v5.8.2' },
+            ],
+            activeCommands: ['npx tsc --noEmit'],
+            skippedCommands: ['npx vitest run'],
+          },
+          {
+            level: 'full',
+            ready: true,
+            supportsChallenge: true,
+            requirements: [],
+            activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+            skippedCommands: [],
+          },
+        ],
+      })
+    );
     fixture.detectChanges();
 
-    expect(component.safeLocalEnabled()).toBe(true);
+    expect(component.selectedRuntime()).toBe('local');
+    expect(component.selectedLocalVerify()).toBe('safe');
+
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.textContent).toContain('Run in Safe Local Mode');
     expect(host.textContent).toContain('npx vitest run');
 
     const emitSpy = vi.spyOn(component.scaffoldDecided, 'emit');
@@ -74,26 +152,25 @@ describe('ChatScaffoldPromptComponent', () => {
 
     // 1. Background container handoff button emits prepareContainerInBackground
     const prepBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Run Safe & Prepare Container')
+      b.textContent?.includes('Run Local & Prepare Container')
     ) as HTMLButtonElement;
     expect(prepBtn).toBeTruthy();
     prepBtn.click();
     expect(emitSpy).toHaveBeenCalledWith({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: true,
+      localVerify: 'safe',
       prepareContainerInBackground: true,
     });
 
-    // 2. Unchecking Safe Local pops warning dialog without flipping safeLocalEnabled until confirmed
-    const checkbox = host.querySelector(
-      'input[aria-label="Run in Safe Local Mode"]'
-    ) as HTMLInputElement;
-    checkbox.checked = false;
-    checkbox.dispatchEvent(new Event('change'));
+    // 2. Selecting Full Local pops warning dialog before mutating selectedLocalVerify
+    const fullRadio = Array.from(host.querySelectorAll('[role="radio"]')).find((b) =>
+      b.textContent?.includes('Full Local')
+    ) as HTMLButtonElement;
+    fullRadio.click();
     fixture.detectChanges();
 
-    expect(component.safeLocalEnabled()).toBe(true);
+    expect(component.selectedLocalVerify()).toBe('safe');
     const dialog = host.querySelector('[role="dialog"][aria-label="Unsafe Local Execution Warning"]');
     expect(dialog).toBeTruthy();
 
@@ -106,26 +183,25 @@ describe('ChatScaffoldPromptComponent', () => {
     expect(configSpy).toHaveBeenCalledTimes(1);
     expect(component.showUnsafeWarningDialog()).toBe(false);
 
-    // Re-trigger warning and explicitly confirm unsafe host execution
-    checkbox.checked = false;
-    checkbox.dispatchEvent(new Event('change'));
+    // Re-trigger warning and explicitly confirm full host execution
+    fullRadio.click();
     fixture.detectChanges();
 
     const confirmUnsafeBtn = Array.from(
       host.querySelectorAll('[role="dialog"] button')
-    ).find((b) => b.textContent?.includes('Allow Unsafe Host Execution')) as HTMLButtonElement;
+    ).find((b) => b.textContent?.includes('Allow Full Host Execution')) as HTMLButtonElement;
     confirmUnsafeBtn.click();
     fixture.detectChanges();
 
-    expect(component.safeLocalEnabled()).toBe(false);
-    const approveUnsafeBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Approve (Unsafe Local)')
+    expect(component.selectedLocalVerify()).toBe('full');
+    const approveFullBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Approve (Full Local)')
     ) as HTMLButtonElement;
-    approveUnsafeBtn.click();
+    approveFullBtn.click();
     expect(emitSpy).toHaveBeenLastCalledWith({
       approved: true,
       selectedRuntime: 'local',
-      localSafeMode: false,
+      localVerify: 'full',
     });
   });
 });

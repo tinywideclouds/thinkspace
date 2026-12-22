@@ -4,6 +4,7 @@ import { Code, ConnectError, ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import {
   ApplyPatchRequest,
+  CheckRequirementsRequest,
   DecodeDocumentRequest,
   EnrichBundleRequest,
   ExtractPublicSurfaceRequest,
@@ -14,6 +15,7 @@ import {
   InitializeRequest,
   PluginCapabilities,
   ProjectCandidateRequest,
+  RequirementCheckResult,
   ThinkStatePluginService,
   VerifyRequest,
 } from '@org/llm-plugin-core-protos';
@@ -42,6 +44,10 @@ export interface ThinkStateServiceHandler {
     req: VerifyRequest,
     signal?: AbortSignal,
   ): Promise<{ passed: boolean; trace: string; hasSharedVolume: boolean }>;
+  checkRequirements?(
+    req: CheckRequirementsRequest,
+    signal?: AbortSignal,
+  ): Promise<{ results: RequirementCheckResult[]; supported: boolean }>;
 }
 
 function toConnectError(err: unknown, fallbackCode = Code.Internal): ConnectError {
@@ -140,6 +146,28 @@ export function registerThinkStateRoutes(
       }
       return { passed: res.passed, trace: res.trace };
     },
+
+    async checkRequirements(req: CheckRequirementsRequest, ctx) {
+      if (!handler.checkRequirements) {
+        throw new ConnectError(
+          'ThinkState plugin does not implement CheckRequirements',
+          Code.Unimplemented,
+        );
+      }
+      let res: { results: RequirementCheckResult[]; supported: boolean };
+      try {
+        res = await handler.checkRequirements(req, ctx.signal);
+      } catch (err) {
+        throw toConnectError(err, Code.Internal);
+      }
+      if (!res.supported) {
+        throw new ConnectError(
+          'ThinkState plugin does not implement CheckRequirements',
+          Code.Unimplemented,
+        );
+      }
+      return { results: res.results };
+    },
   });
 }
 
@@ -162,6 +190,14 @@ export async function startPluginGrpcServer(opts: {
   });
 
   const server = http2.createServer(requestHandler);
+  const sessions = new Set<http2.ServerHttp2Session>();
+
+  server.on('session', (session) => {
+    sessions.add(session);
+    session.once('close', () => {
+      sessions.delete(session);
+    });
+  });
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -177,6 +213,15 @@ export async function startPluginGrpcServer(opts: {
     host,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        for (const session of sessions) {
+          if (!session.closed && !session.destroyed) {
+            session.close(() => {
+              if (!session.destroyed) {
+                session.destroy();
+              }
+            });
+          }
+        }
         server.close((err) => (err ? reject(err) : resolve()));
       }),
   };

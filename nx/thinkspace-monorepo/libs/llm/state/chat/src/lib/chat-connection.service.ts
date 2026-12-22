@@ -633,18 +633,29 @@ export class ChatConnectionService {
   public submitScaffoldDecision(input: ScaffoldDecisionInput): void {
     const normalized = normalizeScaffoldDecision(input);
     const pendingReq = this.cognitive.pendingScaffold();
-    const targetThinkState = pendingReq?.targetThinkState || '';
-    const targetSourceRoot = pendingReq?.sourceRoot?.trim() || undefined;
+    const targetThinkState = pendingReq?.spec.thinkState || '';
+    const targetSourceRoot = pendingReq?.spec.sourceRoot?.trim() || undefined;
 
     this.flow.resetTurn();
     this.cognitive.pendingScaffold.set(null);
+
+    const modeLabel =
+      normalized.selectedRuntime === 'local'
+        ? normalized.localVerify === 'none'
+          ? 'Draft Local'
+          : normalized.localVerify === 'safe'
+            ? 'Safe Local'
+            : 'Full Local'
+        : normalized.selectedRuntime === 'container'
+          ? 'Container'
+          : '';
 
     if (!normalized.approved) {
       this.markTurnIdle();
     } else {
       this.markMainExecuting(
-        normalized.localSafeMode
-          ? 'Provisioning environment (Safe Local)...'
+        modeLabel
+          ? `Provisioning environment (${modeLabel})...`
           : 'Provisioning environment...'
       );
       this.isDeepTurnEscalated.set(true);
@@ -653,8 +664,8 @@ export class ChatConnectionService {
     this.flow.appendSystemLog(
       'INFO',
       normalized.approved
-        ? normalized.localSafeMode
-          ? 'Environment scaffolding approved in Safe Local mode.'
+        ? modeLabel
+          ? `Environment scaffolding approved in ${modeLabel} mode.`
           : 'Environment scaffolding approved.'
         : 'Environment scaffolding denied.'
     );

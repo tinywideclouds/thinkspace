@@ -124,6 +124,8 @@ export function mapCandidateVerificationStatusFromProto(
       return 'verify_failed';
     case ProtoCandidateVerificationStatus.NO_CHANGES:
       return 'no_changes';
+    case ProtoCandidateVerificationStatus.SKIPPED:
+      return 'verify_skipped';
     case ProtoCandidateVerificationStatus.UNSPECIFIED:
     default:
       return '';

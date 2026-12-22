@@ -1,6 +1,13 @@
 export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
 export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
 export type ScaffoldRuntimeKind = 'local' | 'container';
+export type LocalVerifyLevel = 'none' | 'safe' | 'full';
+export type ContainerProfileState =
+  | 'unsupported'
+  | 'unavailable'
+  | 'needs_provision'
+  | 'ready'
+  | 'misaligned';
 
 export interface AppConfig {
   supportedThinkStates: string[];
@@ -123,30 +130,56 @@ export const DEFAULT_SPACE_SETTINGS: SpaceSettings = {
   challengeRetention: '',
 };
 
-export interface ThinkStateScaffoldPreview {
-  spaceId: string;
-  sourceRoot?: string;
-  thinkState: string;
-  defaultRuntime?: ScaffoldRuntimeKind;
-  spaceRuntime?: ScaffoldRuntimeKind;
-  localSafeMode: boolean;
+export interface RequirementCheck {
+  id: string;
+  name: string;
+  satisfied: boolean;
+  detail: string;
+  installHint?: string;
+}
+
+export interface LocalVerifyProfile {
+  level: LocalVerifyLevel;
+  ready: boolean;
+  supportsChallenge: boolean;
+  requirements: RequirementCheck[];
+  activeCommands: string[];
+  skippedCommands: string[];
+}
+
+export interface ContainerRuntimeProfile {
+  supported: boolean;
+  state: ContainerProfileState;
+  ready: boolean;
   image?: string;
+  supportsChallenge: boolean;
+  requirements: RequirementCheck[];
+  activeCommands: string[];
+}
+
+export interface ThinkStateScaffoldSpec {
+  spaceId: string;
+  sourceRoot: string;
+  thinkState: string;
+  hasToolchain: boolean;
+  recommendedRuntime?: ScaffoldRuntimeKind;
+  currentRootRuntime?: ScaffoldRuntimeKind;
+  recommendedLocalVerify?: LocalVerifyLevel;
+  currentLocalVerify?: LocalVerifyLevel;
   scaffoldDirectories: string[];
   configTargetPath: string;
   configExistsOnDisk: boolean;
   configYaml: string;
   defaultConfigYaml: string;
-  verifyCommands: string[];
-  localSafeVerifyCommands: string[];
-  skippedInLocalSafeCommands: string[];
-  dockerAvailable: boolean;
+  container: ContainerRuntimeProfile;
+  localProfiles: LocalVerifyProfile[];
 }
 
 export interface SaveThinkStateConfigRequest {
   sourceRoot?: string;
-  configYaml?: string;
   selectedRuntime?: ScaffoldRuntimeKind;
-  localSafeMode?: boolean;
+  localVerify?: LocalVerifyLevel;
+  configYaml?: string;
 }
 
 export interface ContainerReadinessStatus {
@@ -154,7 +187,9 @@ export interface ContainerReadinessStatus {
   sourceRoot?: string;
   thinkState: string;
   ready: boolean;
+  state?: ContainerProfileState;
   endpoint?: string;
   image?: string;
   message: string;
+  requirements: RequirementCheck[];
 }

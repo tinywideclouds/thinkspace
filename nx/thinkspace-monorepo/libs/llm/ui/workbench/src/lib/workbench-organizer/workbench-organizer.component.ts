@@ -8,8 +8,10 @@ import {
   signal,
 } from '@angular/core';
 import {
+  LocalVerifyLevel,
+  LocalVerifyProfile,
   SaveThinkStateConfigRequest,
-  ThinkStateScaffoldPreview,
+  ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
 import {
   CreateSourceRootInput,
@@ -60,7 +62,7 @@ export class WorkbenchOrganizerComponent {
   public roots = input<ReadonlyArray<SourceRoot>>([]);
   public activeRootId = input<string>(DEFAULT_SOURCE_ROOT_ID);
   public availableThinkStates = input<ReadonlyArray<string>>([]);
-  public scaffoldPreview = input<ThinkStateScaffoldPreview | null>(null);
+  public scaffoldSpec = input<ThinkStateScaffoldSpec | null>(null);
   public isBusy = input<boolean>(false);
   public errorMessage = input<string | null>(null);
 
@@ -80,14 +82,22 @@ export class WorkbenchOrganizerComponent {
   public newRootRuntime = signal<WorkbenchRuntimeKind>('local');
   public selectedNewThinkStates = signal<Set<string>>(new Set());
 
-  public draftYaml = linkedSignal<ThinkStateScaffoldPreview | null, string>({
-    source: this.scaffoldPreview,
-    computation: (prev) => prev?.configYaml ?? '',
+  public draftYaml = linkedSignal<ThinkStateScaffoldSpec | null, string>({
+    source: this.scaffoldSpec,
+    computation: (spec) => spec?.configYaml ?? '',
   });
 
-  public draftSafeLocal = linkedSignal<ThinkStateScaffoldPreview | null, boolean>({
-    source: this.scaffoldPreview,
-    computation: (prev) => Boolean(prev?.localSafeMode),
+  public draftLocalVerify = linkedSignal<ThinkStateScaffoldSpec | null, LocalVerifyLevel>({
+    source: this.scaffoldSpec,
+    computation: (spec) =>
+      spec?.currentLocalVerify ?? spec?.recommendedLocalVerify ?? 'safe',
+  });
+
+  public selectedLocalProfile = computed<LocalVerifyProfile | null>(() => {
+    const spec = this.scaffoldSpec();
+    if (!spec) return null;
+    const level = this.draftLocalVerify();
+    return spec.localProfiles.find((p) => p.level === level) ?? null;
   });
 
   public effectiveRoots = computed<ReadonlyArray<SourceRoot>>(() => {
@@ -235,28 +245,31 @@ export class WorkbenchOrganizerComponent {
     this.draftYaml.set((event.target as HTMLTextAreaElement).value);
   }
 
-  public onDraftSafeLocalChange(event: Event): void {
-    this.draftSafeLocal.set((event.target as HTMLInputElement).checked);
+  public onDraftLocalVerifyChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value;
+    if (val === 'none' || val === 'safe' || val === 'full') {
+      this.draftLocalVerify.set(val);
+    }
   }
 
   public resetYamlToDefault(): void {
-    const prev = this.scaffoldPreview();
-    if (prev?.defaultConfigYaml) {
-      this.draftYaml.set(prev.defaultConfigYaml);
+    const spec = this.scaffoldSpec();
+    if (spec?.defaultConfigYaml) {
+      this.draftYaml.set(spec.defaultConfigYaml);
     }
   }
 
   public saveThinkStateConfig(): void {
-    const prev = this.scaffoldPreview();
-    if (!prev) {
+    const spec = this.scaffoldSpec();
+    if (!spec) {
       return;
     }
     this.saveThinkStateRequested.emit({
-      thinkState: prev.thinkState,
+      thinkState: spec.thinkState,
       request: {
-        ...(prev.sourceRoot ? { sourceRoot: prev.sourceRoot } : {}),
+        ...(spec.sourceRoot ? { sourceRoot: spec.sourceRoot } : {}),
         configYaml: this.draftYaml(),
-        localSafeMode: this.draftSafeLocal(),
+        ...(spec.hasToolchain ? { localVerify: this.draftLocalVerify() } : {}),
       },
     });
   }

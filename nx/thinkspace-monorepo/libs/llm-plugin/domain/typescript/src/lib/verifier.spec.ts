@@ -2,7 +2,11 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
-import { splitVerifyCommandTokens, verifyTypeScriptSandbox } from './verifier';
+import {
+  checkTypeScriptRequirements,
+  splitVerifyCommandTokens,
+  verifyTypeScriptSandbox,
+} from './verifier';
 
 const tempDirs: string[] = [];
 
@@ -26,6 +30,52 @@ describe('verifier', () => {
     expect(
       splitVerifyCommandTokens('npx vitest run --testNamePattern "handles zero | negative"'),
     ).toEqual(['npx', 'vitest', 'run', '--testNamePattern', 'handles zero | negative']);
+  });
+
+  it('probes toolchain requirements across node, node_modules CLIs, and missing binaries', async () => {
+    const dir = await makeTempDir();
+    await fs.mkdir(path.join(dir, 'node_modules', 'typescript', 'bin'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc'),
+      'console.log("Version 5.8.2");',
+    );
+
+    const results = await checkTypeScriptRequirements({
+      thinkState: 'typescript',
+      workDir: dir,
+      timeoutSeconds: 4,
+      requirements: [
+        {
+          id: 'node',
+          name: 'Node.js',
+          checkCmd: `${process.execPath} --version`,
+          requiredFor: 'safe',
+          installHint: 'Install Node.js',
+        },
+        {
+          id: 'tsc',
+          name: 'TypeScript Compiler',
+          checkCmd: 'npx tsc --version',
+          requiredFor: 'safe',
+          installHint: 'npm install -D typescript',
+        },
+        {
+          id: 'missing',
+          name: 'Missing Runner',
+          checkCmd: 'nonexistent-ts-binary-xyz --version',
+          requiredFor: 'full',
+          installHint: 'npm install -D xyz',
+        },
+      ],
+    });
+
+    expect(results).toHaveLength(3);
+    expect(results[0].satisfied).toBe(true);
+    expect(results[0].detail).toMatch(/^v\d+\./);
+    expect(results[1].satisfied).toBe(true);
+    expect(results[1].detail).toBe('Version 5.8.2');
+    expect(results[2].satisfied).toBe(false);
+    expect(results[2].installHint).toBe('npm install -D xyz');
   });
 
   it('zero-copy links frozen node_modules from spaceRootDir into sandboxDir and runs cross-platform verification', async () => {

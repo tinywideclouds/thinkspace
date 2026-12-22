@@ -131,7 +131,7 @@ export class LinearFeedComponent {
     if (!req || !ready?.ready) {
       return false;
     }
-    return ready.thinkState === req.targetThinkState;
+    return ready.thinkState === req.spec.thinkState;
   });
 
   private readonly fileLoaderFn: TimelineFileContentLoader = (path, ref) =>
@@ -314,8 +314,12 @@ export class LinearFeedComponent {
   }
 
   public onScaffoldConfigureRequested(req: ScaffoldRequestView): void {
-    if (req.targetThinkState) {
-      void this.workspaceState?.loadScaffoldPreview?.(req.targetThinkState);
+    if (req.spec.thinkState) {
+      void this.workspaceState?.loadScaffoldSpec?.(
+        req.spec.thinkState,
+        undefined,
+        req.spec.sourceRoot
+      );
     }
   }
 

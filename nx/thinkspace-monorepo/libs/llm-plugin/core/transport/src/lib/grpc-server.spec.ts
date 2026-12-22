@@ -5,12 +5,14 @@ import { describe, it, expect } from 'vitest';
 import {
   FileMutationSchema,
   PluginCapabilitiesSchema,
+  RequirementCheckResultSchema,
   ThinkStatePluginService,
+  ToolchainRequirementSchema,
 } from '@org/llm-plugin-core-protos';
 import { startPluginGrpcServer, ThinkStateServiceHandler } from './grpc-server';
 
 describe('llm-plugin-core-transport HTTP/2 gRPC wire server', () => {
-  it('serves ThinkStatePluginService over HTTP/2 gRPC (application/grpc+proto) and maps FailedPrecondition on stateless Verify', async () => {
+  it('serves ThinkStatePluginService (including CheckRequirements) over HTTP/2 gRPC and maps FailedPrecondition on stateless Verify', async () => {
     const stubHandler: ThinkStateServiceHandler = {
       getCapabilities: (thinkState) =>
         create(PluginCapabilitiesSchema, {
@@ -19,6 +21,7 @@ describe('llm-plugin-core-transport HTTP/2 gRPC wire server', () => {
           challengeFileSuffix: '.adversarial.spec.ts',
           supportsApplyPatch: true,
           supportsMapbook: true,
+          supportsCheckRequirements: true,
         }),
       initialize: async () => ({ directoriesToCreate: ['src'], filesToWrite: [] }),
       generateMapbook: async () => ({ Structural: 'Directory Tree:\n- src/index.ts' }),
@@ -36,6 +39,18 @@ describe('llm-plugin-core-transport HTTP/2 gRPC wire server', () => {
       projectCandidate: async () => 'export const ready: boolean;',
       extractPublicSurface: async () => 'export declare const ready: boolean;',
       verify: async () => ({ passed: false, trace: '', hasSharedVolume: false }),
+      checkRequirements: async (req) => ({
+        supported: true,
+        results: req.requirements.map((r) =>
+          create(RequirementCheckResultSchema, {
+            id: r.id,
+            name: r.name,
+            satisfied: true,
+            detail: 'v5.8.2',
+            installHint: r.installHint,
+          }),
+        ),
+      }),
     };
 
     const srv = await startPluginGrpcServer({
@@ -45,14 +60,32 @@ describe('llm-plugin-core-transport HTTP/2 gRPC wire server', () => {
     });
 
     try {
-      const scheme = 'http';
-      const baseUrl = `${scheme}://${srv.host}:${srv.port}`;
+      const baseUrl = `http://${srv.host}:${srv.port}`;
       const transport = createGrpcTransport({ baseUrl });
       const client = createClient(ThinkStatePluginService, transport);
 
       const capsResp = await client.getCapabilities({ thinkState: 'typescript', options: {} });
       expect(capsResp.capabilities?.defaultPatchFormat).toBe('ts_ast_json');
       expect(capsResp.capabilities?.challengeFileSuffix).toBe('.adversarial.spec.ts');
+      expect(capsResp.capabilities?.supportsCheckRequirements).toBe(true);
+
+      const reqResp = await client.checkRequirements({
+        spaceId: '',
+        thinkState: 'typescript',
+        timeoutSeconds: 4,
+        requirements: [
+          create(ToolchainRequirementSchema, {
+            id: 'tsc',
+            name: 'TypeScript',
+            checkCmd: 'npx tsc --version',
+            requiredFor: 'safe',
+            installHint: 'npm i -D typescript',
+          }),
+        ],
+      });
+      expect(reqResp.results).toHaveLength(1);
+      expect(reqResp.results[0].satisfied).toBe(true);
+      expect(reqResp.results[0].detail).toBe('v5.8.2');
 
       const mbResp = await client.generateMapbook({
         spaceId: '',

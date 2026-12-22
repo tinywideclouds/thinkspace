@@ -126,53 +126,109 @@ describe('SpaceRestFacade', () => {
     expect(catalog.commands?.[0].kind).toBe('template');
   });
 
-  it('parses ThinkStateScaffoldPreview, builds SaveThinkStateConfigRequest body, and parses ContainerReadinessResponse with sourceRoot', () => {
-    const preview = SpaceRestFacade.parseScaffoldPreview({
+  it('parses ThinkStateScaffoldSpec, builds SaveThinkStateConfigRequest body, and parses ContainerReadinessResponse with alignment state & requirements', () => {
+    const spec = SpaceRestFacade.parseScaffoldSpec({
       spaceId: 'ts-space',
       sourceRoot: 'ng-ui',
       thinkState: 'typescript',
-      defaultRuntime: 'RUNTIME_KIND_CONTAINER',
-      spaceRuntime: 'RUNTIME_KIND_LOCAL',
-      localSafeMode: true,
+      hasToolchain: true,
+      recommendedRuntime: 'RUNTIME_KIND_CONTAINER',
+      currentRootRuntime: 'RUNTIME_KIND_LOCAL',
+      recommendedLocalVerify: 'LOCAL_VERIFY_LEVEL_SAFE',
+      currentLocalVerify: 'LOCAL_VERIFY_LEVEL_NONE',
       scaffoldDirectories: ['src', 'docs'],
       configTargetPath: '/root/ts-space/chats/configs/typescript.yaml',
       configExistsOnDisk: true,
-      configYaml: 'typescript:\n  version: 2\n',
-      defaultConfigYaml: 'typescript:\n  version: 2\n',
-      verifyCommands: ['npx tsc --noEmit', 'npx vitest run'],
-      localSafeVerifyCommands: ['npx tsc --noEmit'],
-      skippedInLocalSafeCommands: ['npx vitest run'],
-      dockerAvailable: true,
+      configYaml: 'typescript:\n  version: 3\n',
+      defaultConfigYaml: 'typescript:\n  version: 3\n',
+      container: {
+        supported: true,
+        state: 'CONTAINER_PROFILE_STATE_NEEDS_PROVISION',
+        ready: true,
+        image: 'thinkspace/typescript-plugin:latest',
+        supportsChallenge: true,
+        requirements: [
+          {
+            id: 'docker',
+            name: 'Docker Engine',
+            satisfied: true,
+            detail: 'Docker 27.4.0',
+          },
+        ],
+        activeCommands: ['npx tsc --noEmit', 'npx vitest run'],
+      },
+      localProfiles: [
+        {
+          level: 'LOCAL_VERIFY_LEVEL_NONE',
+          ready: true,
+          supportsChallenge: false,
+          activeCommands: [],
+          skippedCommands: ['npx tsc --noEmit', 'npx vitest run'],
+        },
+        {
+          level: 'LOCAL_VERIFY_LEVEL_SAFE',
+          ready: true,
+          supportsChallenge: false,
+          requirements: [
+            {
+              id: 'tsc',
+              name: 'TypeScript Compiler',
+              satisfied: true,
+              detail: 'Version 5.8.2',
+            },
+          ],
+          activeCommands: ['npx tsc --noEmit'],
+          skippedCommands: ['npx vitest run'],
+        },
+      ],
     });
-    expect(preview.sourceRoot).toBe('ng-ui');
-    expect(preview.defaultRuntime).toBe('container');
-    expect(preview.spaceRuntime).toBe('local');
-    expect(preview.localSafeMode).toBe(true);
-    expect(preview.skippedInLocalSafeCommands).toEqual(['npx vitest run']);
+
+    expect(spec.sourceRoot).toBe('ng-ui');
+    expect(spec.hasToolchain).toBe(true);
+    expect(spec.recommendedRuntime).toBe('container');
+    expect(spec.currentRootRuntime).toBe('local');
+    expect(spec.recommendedLocalVerify).toBe('safe');
+    expect(spec.currentLocalVerify).toBe('none');
+    expect(spec.container.state).toBe('needs_provision');
+    expect(spec.localProfiles).toHaveLength(2);
+    expect(spec.localProfiles[1].level).toBe('safe');
+    expect(spec.localProfiles[1].skippedCommands).toEqual(['npx vitest run']);
 
     const saveBody = SpaceRestFacade.buildSaveThinkStateConfigBody({
       sourceRoot: 'ng-ui',
-      configYaml: 'typescript:\n  version: 2\n',
       selectedRuntime: 'local',
-      localSafeMode: true,
+      localVerify: 'none',
+      configYaml: 'typescript:\n  version: 3\n',
     });
     expect(saveBody).toMatchObject({
       sourceRoot: 'ng-ui',
-      configYaml: 'typescript:\n  version: 2\n',
       selectedRuntime: 'RUNTIME_KIND_LOCAL',
-      localSafeMode: true,
+      localVerify: 'LOCAL_VERIFY_LEVEL_NONE',
+      configYaml: 'typescript:\n  version: 3\n',
     });
 
     const readiness = SpaceRestFacade.parseContainerReadiness({
       spaceId: 'ts-space',
       sourceRoot: 'ng-ui',
       thinkState: 'typescript',
-      ready: true,
+      ready: false,
+      state: 'CONTAINER_PROFILE_STATE_MISALIGNED',
       endpoint: '127.0.0.1:50051',
-      message: 'Workbench container is ready.',
+      message: 'Container image is missing vitest.',
+      requirements: [
+        {
+          id: 'vitest',
+          name: 'Vitest',
+          satisfied: false,
+          detail: 'not found',
+          installHint: 'rebuild plugin image',
+        },
+      ],
     });
     expect(readiness.sourceRoot).toBe('ng-ui');
-    expect(readiness.ready).toBe(true);
-    expect(readiness.endpoint).toBe('127.0.0.1:50051');
+    expect(readiness.ready).toBe(false);
+    expect(readiness.state).toBe('misaligned');
+    expect(readiness.requirements).toHaveLength(1);
+    expect(readiness.requirements[0].installHint).toBe('rebuild plugin image');
   });
 });
