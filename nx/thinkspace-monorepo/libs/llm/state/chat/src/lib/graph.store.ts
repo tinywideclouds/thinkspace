@@ -261,6 +261,61 @@ export class GraphStore {
     this.commitProjectionState(key, { segments, hasTrailingGap: false });
   }
 
+  /**
+   * Replaces a projection's base history window with `snapshotNodeIds` while preserving any
+   * live-streamed nodes already present on `coordinate` that are causally newer than the
+   * snapshot's tail UUIDv7 (preventing late `sync_history` frames from erasing in-flight turns).
+   */
+  public hydrateProjection(
+    coordinate: ProjectionCoordinate,
+    snapshotNodeIds: string[],
+    hasEarlierGap = false
+  ): void {
+    const key = GraphStore.makeKey(coordinate);
+    const cleanSnapshot = dedupeOrdered(snapshotNodeIds);
+    const existingIds = this.projections().get(key) || [];
+
+    if (existingIds.length === 0) {
+      this.resetProjection(coordinate, cleanSnapshot, hasEarlierGap);
+      return;
+    }
+
+    if (cleanSnapshot.length === 0) {
+      this.resetProjection(coordinate, existingIds, false);
+      return;
+    }
+
+    const snapshotSet = new Set(cleanSnapshot);
+    let maxSnapshotUuidV7 = '';
+    const uuidV7Pattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    for (const id of cleanSnapshot) {
+      if (uuidV7Pattern.test(id) && id.toLowerCase() > maxSnapshotUuidV7) {
+        maxSnapshotUuidV7 = id.toLowerCase();
+      }
+    }
+
+    const newerTailIds = existingIds.filter((existingId) => {
+      if (!existingId || snapshotSet.has(existingId)) {
+        return false;
+      }
+      if (!maxSnapshotUuidV7) {
+        return true;
+      }
+      if (uuidV7Pattern.test(existingId)) {
+        return existingId.toLowerCase() > maxSnapshotUuidV7;
+      }
+      return false;
+    });
+
+    this.resetProjection(
+      coordinate,
+      newerTailIds.length > 0 ? [...cleanSnapshot, ...newerTailIds] : cleanSnapshot,
+      hasEarlierGap
+    );
+  }
+
   public prependToProjection(
     coordinate: ProjectionCoordinate,
     olderNodeIds: string[],

@@ -103,6 +103,259 @@ func NewBundleAssemblerWithWorkspaceFS(
 	}
 }
 
+// ProjectGraphData computes volatile post-horizon Timeline nodes, active Digests, and AttentionFocus
+// purely from GraphRepository without generating a ThinkBundle, reading WorkspaceFS, or walking Mapbooks.
+// Note: unlike Assemble (which pops the tail/catalyst node into Trajectory.Catalyst), ProjectGraphData
+// retains the full volatile post-horizon Timeline while computing identical Focus and active Digests.
+func (a *BundleAssembler) ProjectGraphData(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	focusDepth int,
+) (*thinkgraph.GraphData, error) {
+	if a == nil || a.graphRepo == nil {
+		if a != nil && a.logger != nil {
+			a.logger.ErrorContext(ctx, "cannot project graph data: graph repository is nil")
+		}
+		return nil, fmt.Errorf("graph repository is nil")
+	}
+
+	effectiveDepth := focusDepth
+	if effectiveDepth <= 0 {
+		effectiveDepth = 3
+	}
+
+	strategySpec := thinkstate.DefaultBundleStrategySpec(thinkstate.BundleStrategyLong)
+	volatileEvents, activeDigests, _, focus, err := a.projectGraphDataInternal(
+		ctx,
+		chat,
+		digestionHorizon,
+		"",
+		effectiveDepth,
+		strategySpec,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &thinkgraph.GraphData{
+		Timeline: volatileEvents,
+		Digests:  activeDigests,
+		Focus:    focus,
+	}, nil
+}
+
+func (a *BundleAssembler) projectGraphDataInternal(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	startCursor string,
+	focusDepth int,
+	strategySpec thinkstate.BundleStrategySpec,
+) ([]thinkgraph.Node, []thinkgraph.DigestMeta, []thinkgraph.SpaceContext, thinkgraph.AttentionFocus, error) {
+	maxVolatileCap := strategySpec.MaxVolatileEvents
+	if maxVolatileCap <= 0 {
+		maxVolatileCap = 50
+	}
+
+	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(
+		ctx,
+		chat,
+		digestionHorizon,
+		focusDepth,
+		maxVolatileCap,
+		startCursor,
+	)
+	if err != nil {
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("gathering timeline: %w", err)
+	}
+
+	allDigests, err := a.graphRepo.GetDigests(ctx, chat)
+	if err != nil {
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("fetching digests: %w", err)
+	}
+
+	allSpaceContexts, err := a.graphRepo.GetSpaceContexts(ctx, chat)
+	if err != nil {
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("fetching space contexts: %w", err)
+	}
+
+	if strategySpec.LensStability != thinkstate.LensStabilityStrictTurn {
+		seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
+	}
+
+	activeDigests, dormantLenses := selectActiveDigestsForStrategy(
+		allDigests,
+		primaryTags,
+		relatedTags,
+		strategySpec,
+	)
+	activeContexts := filterActiveContexts(allSpaceContexts, primaryTags, relatedTags)
+
+	focus := thinkgraph.AttentionFocus{
+		PrimaryFocus:   mapKeys(primaryTags),
+		RelatedContext: mapKeys(relatedTags),
+		DormantLenses:  dormantLenses,
+	}
+
+	return volatileEvents, activeDigests, activeContexts, focus, nil
+}
+
+func (a *BundleAssembler) assembleInternal(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	startCursor string,
+	role string,
+	strategyOverride thinkstate.BundleStrategy,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	if a.graphRepo == nil {
+		if a.logger != nil {
+			a.logger.ErrorContext(ctx, "cannot assemble bundle: graph repository is nil")
+		}
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("graph repository is nil")
+	}
+
+	strategySpec := a.resolveStrategySpec(chat, role, strategyOverride, thinkState)
+
+	focusDepth := 3
+	if thinkState != nil && thinkState.Config().Memory.FocusDepth > 0 {
+		focusDepth = thinkState.Config().Memory.FocusDepth
+	}
+	if strategySpec.LensStability == thinkstate.LensStabilityStrictTurn {
+		focusDepth = 1
+	}
+
+	volatileEvents, activeDigests, activeContexts, focus, err := a.projectGraphDataInternal(
+		ctx,
+		chat,
+		digestionHorizon,
+		startCursor,
+		focusDepth,
+		strategySpec,
+	)
+	if err != nil {
+		return cognition.ThinkBundle{}, nil, err
+	}
+
+	manifest := thinkgraph.NewChatManifest()
+	for _, d := range activeDigests {
+		manifest.Digests[d.ID] = d
+	}
+	for _, sc := range activeContexts {
+		manifest.SpaceContexts[sc.ID] = sc
+	}
+
+	var catalystNode *thinkgraph.Node
+	if catalystID != uuid.Nil() {
+		nodes, getErr := a.graphRepo.GetNodes(ctx, chat, []string{catalystID.String()})
+		if getErr != nil {
+			return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching catalyst node %s: %w", catalystID, getErr)
+		}
+		if len(nodes) > 0 {
+			catalystNode = &nodes[0]
+		}
+	} else if len(volatileEvents) > 0 {
+		last := volatileEvents[len(volatileEvents)-1]
+		catalystNode = &last
+	}
+
+	var filteredTimeline []thinkgraph.Node
+	for _, ev := range volatileEvents {
+		if catalystNode == nil || ev.ID != catalystNode.ID {
+			filteredTimeline = append(filteredTimeline, ev)
+		}
+	}
+	volatileEvents = filteredTimeline
+
+	graphData := &thinkgraph.GraphData{
+		Timeline: volatileEvents,
+		Digests:  activeDigests,
+		Focus:    focus,
+	}
+
+	if thinkState == nil {
+		return cognition.ThinkBundle{}, graphData, nil
+	}
+
+	reg := effectiveRegistry
+	if reg == nil {
+		reg = a.registry
+	}
+
+	wsFS := a.resolveWorkspaceFS(chat.ProjectID)
+	stringMaps, mbErr := a.generatePolyglotParentMapbook(
+		ctx,
+		chat.ProjectID,
+		wsFS,
+		activeThinkState,
+		thinkState,
+		strategySpec.Mapbook,
+		reg,
+	)
+	if mbErr != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
+	}
+
+	trajectoryRequest := thinkgraph.ContextRequest{
+		Manifest:        manifest,
+		RecentEvents:    volatileEvents,
+		Catalyst:        catalystNode,
+		Focus:           focus,
+		MaxWorkingTurns: strategySpec.MaxWorkingTurns,
+	}
+
+	trajectory, err := a.projecter.Build(ctx, trajectoryRequest)
+	if err != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("assembling trajectory: %w", err)
+	}
+
+	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
+	var availableSummary string
+	if reg != nil {
+		availableSummary = reg.AvailableThinkStatesSummary()
+	}
+
+	finalSystemPrompt := applyStrategyPreamble(
+		strategySpec.Preamble,
+		formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID),
+	)
+
+	rawSources := extractContextSourcesFromNode(catalystNode)
+	resolvedItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
+	if srcErr != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving context sources: %w", srcErr)
+	}
+	if hasVirtualAttribution {
+		finalSystemPrompt += "\n[CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI."
+	}
+
+	workbenchItems := make([]cognition.WorkbenchItem, 0, len(resolvedItems))
+	workbenchItems = append(workbenchItems, resolvedItems...)
+
+	outBundle := cognition.ThinkBundle{
+		Rules:           cognition.SystemRules{Persona: finalSystemPrompt},
+		Mapbook:         cognition.Mapbook{Maps: stringMaps},
+		Trajectory:      trajectory,
+		Workbench:       workbenchItems,
+		ContextSources:  remainingSources,
+		ActiveTags:      focus.PrimaryFocus,
+		ContextStrategy: string(strategySpec.Strategy),
+	}
+
+	if strategySpec.EnrichWorkbench {
+		if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
+			return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
+		}
+	}
+
+	return outBundle, graphData, nil
+}
+
 func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
 	if a != nil {
 		a.reposResolver = resolver
@@ -525,194 +778,6 @@ func applyStrategyPreamble(preamble string, persona string) string {
 		return trimmedPreamble
 	}
 	return trimmedPreamble + "\n\n" + persona
-}
-
-func (a *BundleAssembler) assembleInternal(
-	ctx context.Context,
-	chat *thinkgraph.ChatAddress,
-	digestionHorizon uuid.UUID,
-	catalystID uuid.UUID,
-	startCursor string,
-	role string,
-	strategyOverride thinkstate.BundleStrategy,
-	activeThinkState string,
-	thinkState thinkstate.ThinkState,
-	effectiveRegistry *config.Registry,
-) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	if a.graphRepo == nil {
-		if a.logger != nil {
-			a.logger.ErrorContext(ctx, "cannot assemble bundle: graph repository is nil")
-		}
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("graph repository is nil")
-	}
-
-	strategySpec := a.resolveStrategySpec(chat, role, strategyOverride, thinkState)
-
-	focusDepth := 3
-	if thinkState != nil && thinkState.Config().Memory.FocusDepth > 0 {
-		focusDepth = thinkState.Config().Memory.FocusDepth
-	}
-	if strategySpec.LensStability == thinkstate.LensStabilityStrictTurn {
-		focusDepth = 1
-	}
-
-	maxVolatileCap := strategySpec.MaxVolatileEvents
-	if maxVolatileCap <= 0 {
-		maxVolatileCap = 50
-	}
-
-	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(
-		ctx,
-		chat,
-		digestionHorizon,
-		focusDepth,
-		maxVolatileCap,
-		startCursor,
-	)
-	if err != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("gathering timeline: %w", err)
-	}
-
-	allDigests, err := a.graphRepo.GetDigests(ctx, chat)
-	if err != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching digests: %w", err)
-	}
-
-	allSpaceContexts, err := a.graphRepo.GetSpaceContexts(ctx, chat)
-	if err != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching space contexts: %w", err)
-	}
-
-	if strategySpec.LensStability != thinkstate.LensStabilityStrictTurn {
-		seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
-	}
-
-	activeDigests, dormantLenses := selectActiveDigestsForStrategy(
-		allDigests,
-		primaryTags,
-		relatedTags,
-		strategySpec,
-	)
-	activeContexts := filterActiveContexts(allSpaceContexts, primaryTags, relatedTags)
-
-	manifest := thinkgraph.NewChatManifest()
-	for _, d := range activeDigests {
-		manifest.Digests[d.ID] = d
-	}
-	for _, sc := range activeContexts {
-		manifest.SpaceContexts[sc.ID] = sc
-	}
-
-	focus := thinkgraph.AttentionFocus{
-		PrimaryFocus:   mapKeys(primaryTags),
-		RelatedContext: mapKeys(relatedTags),
-		DormantLenses:  dormantLenses,
-	}
-
-	var catalystNode *thinkgraph.Node
-	if catalystID != uuid.Nil() {
-		nodes, getErr := a.graphRepo.GetNodes(ctx, chat, []string{catalystID.String()})
-		if getErr != nil {
-			return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching catalyst node %s: %w", catalystID, getErr)
-		}
-		if len(nodes) > 0 {
-			catalystNode = &nodes[0]
-		}
-	} else if len(volatileEvents) > 0 {
-		last := volatileEvents[len(volatileEvents)-1]
-		catalystNode = &last
-	}
-
-	var filteredTimeline []thinkgraph.Node
-	for _, ev := range volatileEvents {
-		if catalystNode == nil || ev.ID != catalystNode.ID {
-			filteredTimeline = append(filteredTimeline, ev)
-		}
-	}
-	volatileEvents = filteredTimeline
-
-	graphData := &thinkgraph.GraphData{
-		Timeline: volatileEvents,
-		Digests:  activeDigests,
-		Focus:    focus,
-	}
-
-	if thinkState == nil {
-		return cognition.ThinkBundle{}, graphData, nil
-	}
-
-	reg := effectiveRegistry
-	if reg == nil {
-		reg = a.registry
-	}
-
-	wsFS := a.resolveWorkspaceFS(chat.ProjectID)
-	stringMaps, mbErr := a.generatePolyglotParentMapbook(
-		ctx,
-		chat.ProjectID,
-		wsFS,
-		activeThinkState,
-		thinkState,
-		strategySpec.Mapbook,
-		reg,
-	)
-	if mbErr != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
-	}
-
-	trajectoryRequest := thinkgraph.ContextRequest{
-		Manifest:        manifest,
-		RecentEvents:    volatileEvents,
-		Catalyst:        catalystNode,
-		Focus:           focus,
-		MaxWorkingTurns: strategySpec.MaxWorkingTurns,
-	}
-
-	trajectory, err := a.projecter.Build(ctx, trajectoryRequest)
-	if err != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("assembling trajectory: %w", err)
-	}
-
-	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
-	var availableSummary string
-	if reg != nil {
-		availableSummary = reg.AvailableThinkStatesSummary()
-	}
-
-	finalSystemPrompt := applyStrategyPreamble(
-		strategySpec.Preamble,
-		formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID),
-	)
-
-	rawSources := extractContextSourcesFromNode(catalystNode)
-	resolvedItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
-	if srcErr != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving context sources: %w", srcErr)
-	}
-	if hasVirtualAttribution {
-		finalSystemPrompt += "\n[CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI."
-	}
-
-	workbenchItems := make([]cognition.WorkbenchItem, 0, len(resolvedItems))
-	workbenchItems = append(workbenchItems, resolvedItems...)
-
-	outBundle := cognition.ThinkBundle{
-		Rules:           cognition.SystemRules{Persona: finalSystemPrompt},
-		Mapbook:         cognition.Mapbook{Maps: stringMaps},
-		Trajectory:      trajectory,
-		Workbench:       workbenchItems,
-		ContextSources:  remainingSources,
-		ActiveTags:      focus.PrimaryFocus,
-		ContextStrategy: string(strategySpec.Strategy),
-	}
-
-	if strategySpec.EnrichWorkbench {
-		if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
-			return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
-		}
-	}
-
-	return outBundle, graphData, nil
 }
 
 func (a *BundleAssembler) AssembleWorkerBundle(

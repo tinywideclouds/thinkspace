@@ -59,43 +59,17 @@ func NewServer(
 	return srv
 }
 
-func selectDigestsForHistorySync(all []thinkgraph.DigestMeta, digestLimit int) []thinkgraph.DigestMeta {
-	if len(all) == 0 {
+func sortedDigestsFromMap(digestsMap map[string]thinkgraph.DigestMeta) []thinkgraph.DigestMeta {
+	if len(digestsMap) == 0 {
 		return nil
 	}
-	mainOnly := make([]thinkgraph.DigestMeta, 0, len(all))
-	for _, d := range all {
-		if !d.IsAside() {
-			mainOnly = append(mainOnly, d)
-		}
+	out := make([]thinkgraph.DigestMeta, 0, len(digestsMap))
+	for _, d := range digestsMap {
+		out = append(out, d)
 	}
-	if len(mainOnly) == 0 {
-		return nil
-	}
-	sorted := mainOnly
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].ID.String() < sorted[j].ID.String()
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID.String() < out[j].ID.String()
 	})
-	if digestLimit <= 0 || len(sorted) <= digestLimit {
-		return sorted
-	}
-
-	selectedIDs := make(map[uuid.UUID]bool, len(sorted))
-	for _, d := range sorted {
-		if d.IsSticky {
-			selectedIDs[d.ID] = true
-		}
-	}
-	for i := len(sorted) - 1; i >= 0 && len(selectedIDs) < digestLimit; i-- {
-		selectedIDs[sorted[i].ID] = true
-	}
-
-	out := make([]thinkgraph.DigestMeta, 0, len(selectedIDs))
-	for _, d := range sorted {
-		if selectedIDs[d.ID] {
-			out = append(out, d)
-		}
-	}
 	return out
 }
 
@@ -225,28 +199,8 @@ func (server *Server) launchAsideTurn(
 	}(asideCtx, broker)
 }
 
-func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *ChatBroker) {
-	if server == nil || broker == nil || server.turnManager == nil || server.manager == nil {
-		return
-	}
-	graphRepo := server.manager.GraphRepository()
-	if graphRepo == nil {
-		return
-	}
-	chatSession, err := server.turnManager.GetSession(server.ctx, spaceID, chatID)
-	if err != nil {
-		return
-	}
-	activeAddr := chatSession.GetActiveAddress()
-	if activeAddr == nil {
-		return
-	}
-	fullTimeline, err := thinkgraph.NewTraversalEngine(graphRepo).GetFullTimeline(server.ctx, activeAddr)
-	if err != nil || len(fullTimeline) == 0 {
-		return
-	}
-	orphan, ok := server.turnManager.FindOrphanedFlow(server.ctx, spaceID, chatID, fullTimeline)
-	if !ok {
+func (server *Server) launchOrphanRecovery(spaceID, chatID string, orphan *session.OrphanedFlow, broker *ChatBroker) {
+	if server == nil || broker == nil || orphan == nil || server.turnManager == nil {
 		return
 	}
 	turnCtx, started := broker.TryStartTurnContext()
@@ -279,6 +233,65 @@ func (server *Server) tryRecoverOrphanedFlow(spaceID, chatID string, broker *Cha
 			Timestamp: time.Now(),
 		})
 	}(spaceID, chatID, orphan, turnCtx, broker)
+}
+
+func (server *Server) activateAndSendSyncHistory(
+	ctx context.Context,
+	cm *ConnectionManager,
+	broker *ChatBroker,
+	spaceID string,
+	chatID string,
+	opts session.ActivationOptions,
+) {
+	if server == nil || server.turnManager == nil || cm == nil {
+		return
+	}
+	connEmitter := NewConnectionEmitter(cm)
+	_, snap, err := server.turnManager.ActivateChat(ctx, spaceID, chatID, opts, connEmitter)
+	if err != nil {
+		server.logger.Error("Failed activating chat session",
+			"space_id", spaceID,
+			"chat_id", chatID,
+			"branch", opts.Branch,
+			"cursor", opts.Cursor,
+			"error", err,
+		)
+		return
+	}
+
+	projectionID := thinkgraph.MainSubGraphName
+	if snap.Address != nil && snap.Address.SubGraph.Name != "" {
+		projectionID = snap.Address.SubGraph.Name
+	} else if strings.TrimSpace(opts.Branch) != "" {
+		projectionID = strings.TrimSpace(opts.Branch)
+	}
+
+	coordinate := facade.ProjectionCoordinate{
+		SpaceID:      spaceID,
+		ChatID:       chatID,
+		ProjectionID: projectionID,
+	}
+	syncData, err := facade.MarshalSyncHistory(
+		snap.RecentEvents,
+		sortedDigestsFromMap(snap.Digests),
+		snap.Focus,
+		snap.NextCursor,
+		snap.HasMore,
+		coordinate,
+	)
+	if err != nil {
+		server.logger.Error("Failed marshaling sync_history payload",
+			"space_id", spaceID,
+			"chat_id", chatID,
+			"error", err,
+		)
+		return
+	}
+	cm.SendBytes(syncData)
+
+	if opts.Cursor == "" && snap.OrphanedFlow != nil && broker != nil {
+		server.launchOrphanRecovery(spaceID, chatID, snap.OrphanedFlow, broker)
+	}
 }
 
 func (server *Server) RegisterHandlers(mux *http.ServeMux) {
@@ -743,77 +756,34 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			service := server.manager.GetService(payload.SpaceID)
-			if service == nil {
+			if server.manager.GetService(payload.SpaceID) == nil {
 				server.logger.Warn("Invalid space_id for load_history", "space_id", payload.SpaceID)
 				continue
-			}
-
-			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
-			if err != nil {
-				server.logger.Error("Failed retrieving session for history", "error", err)
-				continue
-			}
-
-			chatAddress := chatSession.GetActiveAddress()
-			if chatAddress == nil {
-				continue
-			}
-
-			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
-				server.logger.Error("Failed JIT sync during load_history", "error", err)
 			}
 
 			limit := payload.Limit
 			if limit <= 0 {
 				limit = 20
 			}
+			cursor := strings.TrimSpace(payload.Cursor)
 
-			digestLimit := payload.DigestLimit
-			if digestLimit <= 0 {
-				digestLimit = 10
-			}
-
-			graphRepo := server.manager.GraphRepository()
-			engine := thinkgraph.NewTraversalEngine(graphRepo)
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, payload.Cursor, limit)
-			if err != nil {
-				server.logger.Error("Failed to fetch timeline page", "error", err)
-				continue
-			}
-
-			var digests []thinkgraph.DigestMeta
-			var focus thinkgraph.AttentionFocus
-
-			if payload.Cursor == "" {
-				if graphData, gErr := chatSession.GetGraphData(connCtx); gErr == nil {
-					focus = graphData.Focus
-					digests = graphData.Digests
-				} else {
-					server.logger.Warn("Failed getting graph data for initial history load", "error", gErr)
-				}
-
-				if graphRepo != nil {
-					if allDigests, dErr := graphRepo.GetDigests(connCtx, chatAddress); dErr == nil {
-						digests = selectDigestsForHistorySync(allDigests, digestLimit)
-					} else {
-						server.logger.Warn("Failed loading digests for TOC sync", "error", dErr)
-					}
+			var broker *ChatBroker
+			digestLimit := 0
+			if cursor == "" {
+				// Bind broker upfront on initial chat activation so ChatRuntimeState and any
+				// parked gate prompt stream to the client immediately.
+				broker = bindBroker(payload.SpaceID, payload.ChatID)
+				digestLimit = payload.DigestLimit
+				if digestLimit <= 0 {
+					digestLimit = 10
 				}
 			}
 
-			coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: chatAddress.Name}
-			syncData, err := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
-			if err != nil {
-				server.logger.Error("Failed to marshal history sync payload", "error", err)
-				continue
-			}
-			connectionManager.SendBytes(syncData)
-
-			broker := bindBroker(payload.SpaceID, payload.ChatID)
-			if payload.Cursor == "" {
-				server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
-			}
+			server.activateAndSendSyncHistory(connCtx, connectionManager, broker, payload.SpaceID, payload.ChatID, session.ActivationOptions{
+				Cursor:      cursor,
+				PageLimit:   limit,
+				DigestLimit: digestLimit,
+			})
 
 		case "load_sub_graph":
 			payload := inbound.LoadSubGraph
@@ -827,7 +797,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			broker := bindBroker(payload.SpaceID, payload.ChatID)
+			bindBroker(payload.SpaceID, payload.ChatID)
 
 			var chatAddress *thinkgraph.ChatAddress
 			if thinkgraph.IsAsideSubGraph(payload.GraphID) {
@@ -891,18 +861,13 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			connectionManager.SendBytes(syncData)
 
-			if !thinkgraph.IsAsideSubGraph(payload.GraphID) {
-				server.tryRecoverOrphanedFlow(payload.SpaceID, payload.ChatID, broker)
-			}
-
 		case "fork_chat":
 			payload := inbound.ForkChat
 			if payload == nil || !isValidWSChatCoordinate(payload.SpaceID, payload.ChatID) {
 				continue
 			}
 
-			service := server.manager.GetService(payload.SpaceID)
-			if service == nil {
+			if server.manager.GetService(payload.SpaceID) == nil {
 				server.logger.Warn("Invalid space_id for fork_chat", "space_id", payload.SpaceID)
 				continue
 			}
@@ -920,33 +885,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
-				server.logger.Error("Failed JIT sync during fork_chat", "error", err)
-			}
-
-			chatSession, sessErr := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
-			var digests []thinkgraph.DigestMeta
-			var focus thinkgraph.AttentionFocus
-			if sessErr == nil {
-				if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
-					focus = gd.Focus
-					digests = selectDigestsForHistorySync(gd.Digests, 0)
-				}
-			}
-
-			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 20)
-			if err != nil {
-				server.logger.Error("Failed to get timeline after fork", "error", err)
-			} else {
-				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: newTrackID}
-				syncData, marshalErr := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
-				if marshalErr != nil {
-					server.logger.Error("Failed to marshal fork sync history", "error", marshalErr)
-				} else {
-					connectionManager.SendBytes(syncData)
-				}
-			}
+			server.activateAndSendSyncHistory(connCtx, connectionManager, broker, payload.SpaceID, payload.ChatID, session.ActivationOptions{
+				Branch:      newTrackID,
+				PageLimit:   20,
+				DigestLimit: -1,
+			})
 
 		case "inline_edit":
 			payload := inbound.InlineEdit
@@ -1006,13 +949,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			service := server.manager.GetService(payload.SpaceID)
-			if service == nil {
+			if server.manager.GetService(payload.SpaceID) == nil {
 				server.logger.Warn("Invalid space_id for switch_branch", "space_id", payload.SpaceID)
 				continue
 			}
 
-			bindBroker(payload.SpaceID, payload.ChatID)
+			broker := bindBroker(payload.SpaceID, payload.ChatID)
 
 			chatSession, err := server.turnManager.GetSession(connCtx, payload.SpaceID, payload.ChatID)
 			if err != nil {
@@ -1025,35 +967,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			chatAddress := chatSession.GetActiveAddress()
-			if chatAddress == nil {
-				continue
-			}
-
-			if err := service.SyncGraphContext(connCtx, chatAddress); err != nil {
-				server.logger.Error("Failed JIT sync during switch_branch", "error", err)
-			}
-
-			var digests []thinkgraph.DigestMeta
-			var focus thinkgraph.AttentionFocus
-			if gd, gErr := chatSession.GetGraphData(connCtx); gErr == nil && gd != nil {
-				focus = gd.Focus
-				digests = selectDigestsForHistorySync(gd.Digests, 0)
-			}
-
-			engine := thinkgraph.NewTraversalEngine(server.manager.GraphRepository())
-			events, nextCursor, hasMore, err := engine.GetTimelinePage(connCtx, chatAddress, "", 20)
-			if err != nil {
-				server.logger.Error("Failed getting timeline on switch branch", "error", err)
-			} else {
-				coordinate := facade.ProjectionCoordinate{SpaceID: payload.SpaceID, ChatID: payload.ChatID, ProjectionID: payload.TargetBranch}
-				syncData, marshalErr := facade.MarshalSyncHistory(events, digests, focus, nextCursor, hasMore, coordinate)
-				if marshalErr != nil {
-					server.logger.Error("Failed to marshal switch branch sync history", "error", marshalErr)
-				} else {
-					connectionManager.SendBytes(syncData)
-				}
-			}
+			server.activateAndSendSyncHistory(connCtx, connectionManager, broker, payload.SpaceID, payload.ChatID, session.ActivationOptions{
+				Branch:      payload.TargetBranch,
+				PageLimit:   20,
+				DigestLimit: -1,
+			})
 
 		case "select_strategy":
 			if inbound.SelectStrategy != nil {

@@ -80,6 +80,8 @@ function mapFileSuggestionToAutocompleteItem(item: FileSuggestion): BangAutocomp
       [activeContextStrategy]="workspaceState.selectedContextStrategy()"
       [hasChatRole]="workspaceState.hasChatRole()"
       [enableAsideCommand]="true"
+      [canSubmit]="canSubmitPrompt()"
+      [submitBlockedLabel]="submitBlockedLabel()"
       [asideModeActive]="isAsideComposerActive()"
       [asideHintActive]="isEscalatedAsideHintActive()"
       [phaseGateActive]="cognitive.pendingPhaseGate() !== null"
@@ -133,6 +135,26 @@ export class ChatComposerComponent {
         .pipe(map((items) => items.map(mapWikiSuggestionToAutocompleteItem)));
     },
   };
+
+  public canSubmitPrompt = computed<boolean>(
+    () => this.connection.isSessionReady?.() ?? true
+  );
+
+  public submitBlockedLabel = computed<string>(() => {
+    const phase = this.connection.sessionPhase?.() ?? 'ready';
+    switch (phase) {
+      case 'connecting':
+        return 'Connecting…';
+      case 'resolving_chat':
+        return 'Loading…';
+      case 'hydrating':
+        return 'Syncing…';
+      case 'no_chat':
+        return 'No chat';
+      default:
+        return 'Syncing…';
+    }
+  });
 
   public isAsideComposerActive = computed<boolean>(() => {
     if (this.cognitive.pendingPhaseGate() !== null) {

@@ -181,3 +181,20 @@ func (m *Manager) RecoverOrphanedFlowWithEmitter(
 	}
 	return s.RecoverOrphanedFlowWithEmitter(ctx, orphan, sink, gatekeeper, emitter)
 }
+
+func (m *Manager) ActivateChat(
+	ctx context.Context,
+	spaceID, chatID string,
+	opts ActivationOptions,
+	emitter telemetry.Emitter,
+) (*ChatSession, ActivationSnapshot, error) {
+	s, err := m.GetSession(ctx, spaceID, chatID)
+	if err != nil {
+		return nil, ActivationSnapshot{}, err
+	}
+	snap, err := s.Activate(ctx, opts, emitter)
+	if err != nil {
+		return nil, ActivationSnapshot{}, err
+	}
+	return s, snap, nil
+}

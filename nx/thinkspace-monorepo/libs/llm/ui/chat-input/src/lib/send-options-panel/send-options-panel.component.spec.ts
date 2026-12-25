@@ -39,11 +39,11 @@ describe('SendOptionsPanelComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders Space availableModels engine tier cards (or derives fallback cards from modePresets) and emits preset, strategy, model, pin, and reset events', () => {
+  it('renders Space availableModels engine tier cards (or derives fallback cards from modePresets) and emits model, memory, role, pin, and reset events across tabs', () => {
     const presetSpy = vi.spyOn(component.modePresetSelected, 'emit');
     const stratSpy = vi.spyOn(component.contextStrategyChanged, 'emit');
     const modelSpy = vi.spyOn(component.modelOverrideChanged, 'emit');
-    const pinSpy = vi.spyOn(component.pinToggled, 'emit');
+    const pinSpy = vi.spyOn(component.modelPinToggled, 'emit');
     const resetSpy = vi.spyOn(component.resetRequested, 'emit');
 
     const host = fixture.nativeElement as HTMLElement;
@@ -62,13 +62,7 @@ describe('SendOptionsPanelComponent', () => {
     ]);
     fixture.detectChanges();
 
-    const buttons = Array.from(host.querySelectorAll('button')) as HTMLButtonElement[];
-    buttons.find((b) => b.textContent?.trim() === 'Architect')?.click();
-    expect(presetSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'architect' }));
-
-    buttons.find((b) => b.textContent?.trim() === 'Short')?.click();
-    expect(stratSpy).toHaveBeenCalledWith('short');
-
+    // Tab 1 (default): Model selection + Pin model
     const fastBtn = host.querySelector(
       'button[aria-label="Select model fast"]'
     ) as HTMLButtonElement;
@@ -79,11 +73,29 @@ describe('SendOptionsPanelComponent', () => {
     expect(modelSpy).toHaveBeenCalledWith('fast');
 
     const pinBtn = host.querySelector(
-      'button[aria-label="Pin send options across turns"]'
+      'button[aria-label="Pin model choice across turns"]'
     ) as HTMLButtonElement;
     pinBtn.click();
     expect(pinSpy).toHaveBeenCalledTimes(1);
 
+    // Tab 2: Memory strategy selection
+    const tabs = Array.from(host.querySelectorAll('button[role="tab"]')) as HTMLButtonElement[];
+    tabs[1].click();
+    fixture.detectChanges();
+    Array.from(host.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Short'))
+      ?.click();
+    expect(stratSpy).toHaveBeenCalledWith('short');
+
+    // Tab 3: Role preset selection
+    tabs[2].click();
+    fixture.detectChanges();
+    Array.from(host.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Architect'))
+      ?.click();
+    expect(presetSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'architect' }));
+
+    // Reset all button appears when any non-default option is active
     componentRef.setInput('selectedContextStrategy', 'short');
     fixture.detectChanges();
     const resetBtn = host.querySelector(

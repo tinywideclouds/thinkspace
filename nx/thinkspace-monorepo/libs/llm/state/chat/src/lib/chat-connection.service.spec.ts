@@ -945,4 +945,72 @@ describe('ChatConnectionService', () => {
       [0, 2]
     );
   });
+
+  it('tracks sessionPhase lifecycle (connecting -> hydrating -> ready), surfaces cold hydration telemetry, and preserves newer UUIDv7 live nodes across late sync_history', () => {
+    expect(service.sessionPhase()).toBe('connecting');
+    expect(service.isSessionReady()).toBe(false);
+
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    expect(service.sessionPhase()).toBe('hydrating');
+    expect(service.isSessionReady()).toBe(false);
+
+    wsSubject.next({
+      type: 'telemetry_event',
+      channel: 'system',
+      id: 'tel-hyd-1',
+      eventType: 'session_hydrating',
+      timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+      message: 'Hydrating chat history from ledger...',
+      summary: '',
+    } satisfies AppEvent);
+    expect(service.hydrationStatusMessage()).toBe('Hydrating chat history from ledger...');
+
+    const olderId = '01950000-0000-7000-8000-000000000010';
+    const livePromptId = '01950000-0000-7000-8000-000000000099';
+    wsSubject.next({
+      type: 'streamed_graph_event',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      event: {
+        id: livePromptId,
+        type: 'prompt',
+        timestamp: Temporal.Instant.from('2026-10-23T12:00:02Z'),
+        tags: [],
+        tombstoned: false,
+        metadata: {},
+        edges: {},
+        content: 'In-flight prompt',
+      },
+    } satisfies AppEvent);
+
+    wsSubject.next({
+      type: 'sync_history',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      nextCursor: '',
+      hasMore: false,
+      digests: {},
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+      recentEvents: [
+        {
+          id: olderId,
+          type: 'prompt',
+          timestamp: Temporal.Instant.from('2026-10-23T12:00:00Z'),
+          tags: [],
+          tombstoned: false,
+          metadata: {},
+          edges: {},
+          content: 'Older disk prompt',
+        },
+      ],
+    } satisfies AppEvent);
+
+    expect(service.sessionPhase()).toBe('ready');
+    expect(service.isSessionReady()).toBe(true);
+    expect(service.hydrationStatusMessage()).toBe('');
+    expect(graphStore.projections().get('space-1:chat-1:main')).toEqual([
+      olderId,
+      livePromptId,
+    ]);
+  });
 });

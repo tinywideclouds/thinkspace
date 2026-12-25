@@ -469,8 +469,32 @@ func findInterruptedPreCandidateFlow(timeline []thinkgraph.Node) (*OrphanedFlow,
 	return nil, false
 }
 
+func hasRecoverableFlowCandidate(timeline []thinkgraph.Node) bool {
+	for i := len(timeline) - 1; i >= 0; i-- {
+		n := timeline[i]
+		if n.IsHidden() || n.Type != flows.EventFlowLifecycle {
+			continue
+		}
+		var st flows.FlowExecutionState
+		if len(n.MaterializedState) > 0 {
+			_ = json.Unmarshal(n.MaterializedState, &st)
+		}
+		if st.Status == flows.FlowStatusFailed {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func (r *OrphanRecoverer) Find(ctx context.Context, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {
 	if r == nil || r.workspaceService == nil || len(timeline) == 0 {
+		return nil, false
+	}
+
+	// Fast-path: pure conversational chats (and chats whose only flows already ended in FAILED)
+	// cannot have recoverable orphaned flow state, so skip Git Explorer.Status completely.
+	if !hasRecoverableFlowCandidate(timeline) {
 		return nil, false
 	}
 

@@ -845,3 +845,82 @@ func TestServer_WebSocketSubmitPromptThreadsContextStrategyModelOverrideAndDiges
 		t.Errorf("expected index-0 sticky digest pruned via RetainedDigestIndices, got %v", client.capturedBundles[0].Trajectory.StableMemory)
 	}
 }
+
+func TestServer_LoadHistoryBindsBrokerUpfrontAndStreamsColdHydrationTelemetry(t *testing.T) {
+	env := newWSTestEnv(t, wsTestOptions{
+		chatTitle: "Cold Startup Telemetry Chat",
+	})
+
+	// Seed an event directly onto disk FileLedger and wipe BadgerDB to simulate a cold server boot.
+	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	if err := env.svcMgr.UpdateChatMeta(env.spaceID, env.chatID, func(m *thinkspace.ChatMeta) {
+		m.BranchGraphIDs = map[string]string{thinkgraph.MainSubGraphName: mainGID.String()}
+	}); err != nil {
+		t.Fatalf("UpdateChatMeta failed: %v", err)
+	}
+	addr := &thinkgraph.ChatAddress{
+		ProjectID: env.spaceID,
+		ChatID:    env.chatID,
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainGID},
+	}
+	diskLedger := thinkgraph.NewFileLedger(100, env.svcMgr.WorkspaceRoot())
+	seedEv := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Cold disk prompt")
+	seedEv.GraphID = mainGID
+	if err := diskLedger.AppendEvent(env.ctx, addr, seedEv); err != nil {
+		t.Fatalf("diskLedger.AppendEvent failed: %v", err)
+	}
+	if err := env.svcMgr.GraphRepository().ClearChatGraph(env.ctx, addr); err != nil {
+		t.Fatalf("ClearChatGraph failed: %v", err)
+	}
+
+	ws := env.DialWS()
+	ws.Send(&pb.WSEvent{
+		Payload: &pb.WSEvent_LoadHistory{
+			LoadHistory: &pb.LoadHistory{
+				SpaceId:     env.spaceID,
+				ChatId:      env.chatID,
+				Limit:       20,
+				DigestLimit: 10,
+			},
+		},
+	})
+
+	var frameOrder []string
+	var synced *pb.SyncHistory
+	for i := 0; i < 6 && synced == nil; i++ {
+		ev := ws.ReadNext()
+		switch {
+		case ev.GetChatRuntimeState() != nil:
+			frameOrder = append(frameOrder, "runtime_state")
+		case ev.GetTelemetryEvent() != nil:
+			frameOrder = append(frameOrder, "telemetry:"+ev.GetTelemetryEvent().GetEvent().GetType())
+		case ev.GetSyncHistory() != nil:
+			frameOrder = append(frameOrder, "sync_history")
+			synced = ev.GetSyncHistory()
+		}
+	}
+
+	if synced == nil || len(synced.RecentEvents) != 1 || synced.RecentEvents[0].Id != seedEv.ID.String() {
+		t.Fatalf("expected cold-hydrated SyncHistory with seeded event, got %+v", synced)
+	}
+	wantOrder := []string{"runtime_state", "telemetry:session_hydrating", "sync_history"}
+	if strings.Join(frameOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Errorf("expected cold activation frame order %v, got %v", wantOrder, frameOrder)
+	}
+
+	// Second load_history on warm BadgerDB emits zero session_hydrating telemetry.
+	ws.Send(&pb.WSEvent{
+		Payload: &pb.WSEvent_LoadHistory{
+			LoadHistory: &pb.LoadHistory{
+				SpaceId:     env.spaceID,
+				ChatId:      env.chatID,
+				Limit:       20,
+				DigestLimit: 10,
+			},
+		},
+	})
+	warmEv := ws.ReadNext()
+	if warmEv.GetSyncHistory() == nil {
+		t.Errorf("expected immediate SyncHistory without hydration telemetry on warm repeat, got %+v", warmEv)
+	}
+}

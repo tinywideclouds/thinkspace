@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +121,7 @@ type ChatSession struct {
 	turnFactory        *TurnRunnerFactory
 	systemEngine       *SystemEngine
 	orphanRecoverer    *OrphanRecoverer
+	activator          *SessionActivator
 	auditor            *TurnAuditor
 	brancher           *SessionBrancher
 	broadcaster        *topology.Broadcaster
@@ -128,6 +130,15 @@ type ChatSession struct {
 	containerInspector thinkspace.ContainerInspector
 	turnRouterOverride router.TurnRouter
 	warmPrefixes       map[string]router.WarmPrefixHint
+}
+
+func chatLedgerDirectoriesExist(workspaceRoot, spaceID, chatID string) bool {
+	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(spaceID) == "" || strings.TrimSpace(chatID) == "" {
+		return false
+	}
+	logsDir := filepath.Join(workspaceRoot, spaceID, "chats", chatID, "ledger", "logs")
+	info, err := os.Stat(logsDir)
+	return err == nil && info.IsDir()
 }
 
 func NewChatSession(
@@ -228,8 +239,10 @@ func NewChatSession(
 	if err != nil {
 		return nil, fmt.Errorf("resolving active chat address: %w", err)
 	}
-	if err := workspaceService.InitializeChat(ctx, address); err != nil {
-		return nil, fmt.Errorf("initializing chat boundaries: %w", err)
+	if !chatLedgerDirectoriesExist(workspaceService.WorkspaceRoot(), spaceID, chatID) {
+		if err := workspaceService.InitializeChat(ctx, address); err != nil {
+			return nil, fmt.Errorf("initializing chat boundaries: %w", err)
+		}
 	}
 
 	assembler := bundle.NewBundleAssemblerWithWorkspaceFS(
@@ -255,6 +268,18 @@ func NewChatSession(
 	assembler.SetSourceResolver(workspaceManager.SourceResolver(spaceID, rootID))
 	session.bundleAssembler = assembler
 
+	session.activator = NewSessionActivator(
+		logger,
+		spaceID,
+		chatID,
+		session,
+		registry,
+		workspaceService,
+		graphRepo,
+		assembler,
+		session.orphanRecoverer,
+	)
+
 	turnExecutor := turn.NewTurnExecutor(logger, modelClient, workspaceService)
 	var sessionDigestor *SessionDigestor
 	if digestManager != nil {
@@ -277,6 +302,17 @@ func NewChatSession(
 	session.orphanRecoverer.SetResumeExecutor(session.executeInterruptedFlowResume)
 
 	return session, nil
+}
+
+func (s *ChatSession) Activate(
+	ctx context.Context,
+	opts ActivationOptions,
+	emitter telemetry.Emitter,
+) (ActivationSnapshot, error) {
+	if s == nil || s.activator == nil {
+		return ActivationSnapshot{}, fmt.Errorf("chat session activator is not initialized")
+	}
+	return s.activator.Activate(ctx, opts, emitter)
 }
 
 func (s *ChatSession) SetDigestionRunner(launchFn func(func())) {
@@ -531,13 +567,14 @@ func (s *ChatSession) GetGraphDataForBranch(ctx context.Context, branch string) 
 	digestionHorizon := s.Meta.DigestionHorizon
 	s.mu.RUnlock()
 
-	thinkState, ok := s.registry.GetThinkState(activeThinkState)
-	if !ok && s.logger != nil {
-		s.logger.WarnContext(ctx, "failed resolving think state for graph data", "thinkState", activeThinkState)
+	focusDepth := 3
+	if effectiveReg := s.resolveEffectiveRegistry(address); effectiveReg != nil {
+		if cfg, ok := effectiveReg.GetConfig(activeThinkState); ok && cfg.Memory.FocusDepth > 0 {
+			focusDepth = cfg.Memory.FocusDepth
+		}
 	}
 
-	_, graphData, err := s.bundleAssembler.Assemble(ctx, address, digestionHorizon, uuid.Nil(), activeThinkState, thinkState)
-	return graphData, err
+	return s.bundleAssembler.ProjectGraphData(ctx, address, digestionHorizon, focusDepth)
 }
 
 func (s *ChatSession) FindOrphanedFlow(ctx context.Context, timeline []thinkgraph.Node) (*OrphanedFlow, bool) {

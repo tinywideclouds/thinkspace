@@ -178,6 +178,34 @@ export class LinearFeedComponent {
     return this.facade.visibleFeed().map((turn) => ({ kind: 'turn' as const, turn }));
   });
 
+  public isInitialBooting = computed<boolean>(() => {
+    const phase = this.connection.sessionPhase?.() ?? 'ready';
+    return (
+      phase === 'connecting' ||
+      phase === 'resolving_chat' ||
+      phase === 'hydrating'
+    );
+  });
+
+  public showFeedSkeleton = computed<boolean>(
+    () => this.facade.isLoadingHistory() || this.isInitialBooting()
+  );
+
+  public hydrationStatusBanner = computed<string | null>(() => {
+    const liveMsg = (this.connection.hydrationStatusMessage?.() || '').trim();
+    if (liveMsg) {
+      return liveMsg;
+    }
+    const phase = this.connection.sessionPhase?.() ?? 'ready';
+    if (phase === 'connecting') {
+      return 'Connecting to ThinkSpace...';
+    }
+    if (phase === 'resolving_chat') {
+      return 'Loading workspace chats...';
+    }
+    return null;
+  });
+
   public prefetchAnchorElement = computed(() => {
     const blocks = this.messageBlocks();
     const index = this.facade.paginationSettings().prefetchIndex;

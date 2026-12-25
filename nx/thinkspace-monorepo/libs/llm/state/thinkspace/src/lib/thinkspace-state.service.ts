@@ -30,9 +30,15 @@ export class ThinkspaceStateService {
   public supportedThinkStates = signal<string[]>([]);
   public spaces = signal<Space[]>([]);
   public activeSpaceId = signal<string | null>(null);
+  public isLoadingSpaces = signal<boolean>(true);
 
   public chats = signal<ChatMeta[]>([]);
   public activeChatId = signal<string | null>(null);
+  public isLoadingChats = signal<boolean>(false);
+
+  public isResolvingCatalog = computed<boolean>(
+    () => this.isLoadingSpaces() || this.isLoadingChats()
+  );
 
   public activeChat = computed<ChatMeta | null>(() => {
     const id = this.activeChatId();
@@ -90,6 +96,7 @@ export class ThinkspaceStateService {
   public containerReadiness = signal<ContainerReadinessStatus | null>(null);
   public isPreparingContainer = signal<boolean>(false);
 
+  private loadSpacesNonce = 0;
   private loadChatsNonce = 0;
   private loadSettingsNonce = 0;
   private loadModelsNonce = 0;
@@ -134,12 +141,17 @@ export class ThinkspaceStateService {
   }
 
   public async loadSpaces(): Promise<void> {
+    const reqNonce = ++this.loadSpacesNonce;
+    this.isLoadingSpaces.set(true);
     try {
       const parsed = (await this.api.getSpaces()).map((s) => ({
         id: s.id,
         name: s.name,
         isConfigured: Boolean(s.isConfigured),
       }));
+      if (reqNonce !== this.loadSpacesNonce) {
+        return;
+      }
       this.spaces.set(parsed);
 
       const currentActive = this.activeSpaceId();
@@ -150,6 +162,10 @@ export class ThinkspaceStateService {
       }
     } catch (error) {
       console.error('Failed to load spaces', error);
+    } finally {
+      if (reqNonce === this.loadSpacesNonce) {
+        this.isLoadingSpaces.set(false);
+      }
     }
   }
 
@@ -173,6 +189,7 @@ export class ThinkspaceStateService {
       });
 
       this.loadChatsNonce++;
+      this.isLoadingChats.set(false);
       this.activeSpaceId.set(createdSpace.id);
       this.chats.set([]);
       this.activeChatId.set(null);
@@ -206,8 +223,11 @@ export class ThinkspaceStateService {
   ): Promise<void> {
     const reqNonce = ++this.loadChatsNonce;
     const spaceChanged = this.activeSpaceId() !== spaceId;
+    this.isLoadingChats.set(true);
     this.activeSpaceId.set(spaceId);
     if (spaceChanged) {
+      this.chats.set([]);
+      this.activeChatId.set(preferredChatId ?? null);
       this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
@@ -215,12 +235,11 @@ export class ThinkspaceStateService {
       this.availableModels.set([]);
       this.defaultRouter.set('off');
       this.resetComposerSelections();
+    } else if (preferredChatId) {
+      this.activeChatId.set(preferredChatId);
     }
     if (spaceChanged || this.loadedModelsSpaceId !== spaceId) {
       void this.loadSpaceModels(spaceId);
-    }
-    if (preferredChatId) {
-      this.activeChatId.set(preferredChatId);
     }
 
     try {
@@ -237,6 +256,10 @@ export class ThinkspaceStateService {
       this.activeChatId.set(keepPreferred ?? (chats.length > 0 ? chats[0].id : null));
     } catch (error) {
       console.error(`Failed to load chats for space ${spaceId}`, error);
+    } finally {
+      if (reqNonce === this.loadChatsNonce) {
+        this.isLoadingChats.set(false);
+      }
     }
   }
 

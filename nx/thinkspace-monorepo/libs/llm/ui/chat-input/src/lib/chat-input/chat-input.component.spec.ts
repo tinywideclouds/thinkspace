@@ -524,4 +524,45 @@ describe('ChatInputComponent', () => {
     expect(component.modelOverride()).toBe('fast');
     expect(component.sendOptionsSummaryLabel()).toBe('fast');
   });
+
+  it('keeps textarea editable while canSubmit is false, blocks Enter/Send without clearing draft, and submits once ready', () => {
+    const sendSpy = vi.spyOn(component.sendPrompt, 'emit');
+    const host = fixture.nativeElement as HTMLElement;
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+
+    componentRef.setInput('canSubmit', false);
+    componentRef.setInput('submitBlockedLabel', 'Syncing…');
+    fixture.detectChanges();
+
+    expect(textarea.disabled).toBe(false);
+    textarea.value = 'Draft typed during cold hydration';
+    component.onAdditionalInput(textarea);
+
+    const sendBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Syncing…')
+    ) as HTMLButtonElement;
+    expect(sendBtn).toBeTruthy();
+    expect(sendBtn.disabled).toBe(true);
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('Draft typed during cold hydration');
+
+    componentRef.setInput('canSubmit', true);
+    fixture.detectChanges();
+
+    expect(sendBtn.disabled).toBe(false);
+    expect(sendBtn.textContent?.trim()).toBe('Send');
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(sendSpy).toHaveBeenCalledWith({
+      text: 'Draft typed during cold hydration',
+      roleOverride: undefined,
+    });
+    expect(textarea.value).toBe('');
+  });
 });

@@ -1113,3 +1113,72 @@ func TestChatSession_DeterministicTurnRouterWarmCacheHysteresisAndModelAliasOver
 		t.Errorf("expected Turn 4 manual override to stamp RouterMode='manual', got %q", rec4.RouterMode)
 	}
 }
+
+func TestChatSession_ActivateRehydratesColdDiskLedgerAndGetGraphDataSkipsMapbook(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "golang"
+	chatID := "chat-session-activate"
+
+	// 1. Write 1 turn to disk ledger via a first session
+	db1 := newInMemoryBadger(t)
+	mgr1 := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, db1)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	_ = mgr1.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+	client := &streamClient{responses: []llm.StreamChunk{{Text: "Persisted reply"}}}
+	sess1, err := session.NewChatSession(ctx, logger, reg, mgr1, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession(1) failed: %v", err)
+	}
+	ui := &testUI{reviewApproved: true}
+	if err := sess1.RunTurn(ctx, "Persisted question", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	// 2. Cold boot a second ChatSession on a brand-new empty BadgerDB:
+	// NewChatSession must NOT silently swallow cold hydration before Activate runs!
+	db2 := newInMemoryBadger(t)
+	mgr2 := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, db2)
+	sess2, err := session.NewChatSession(ctx, logger, reg, mgr2, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession(2) failed: %v", err)
+	}
+
+	coldEmitter := &seMockEmitter{}
+	snap, err := sess2.Activate(ctx, session.ActivationOptions{PageLimit: 20, DigestLimit: 10}, coldEmitter)
+	if err != nil {
+		t.Fatalf("sess2.Activate(cold) failed: %v", err)
+	}
+	if !snap.HydratedFromDisk || len(snap.RecentEvents) != 2 {
+		t.Fatalf("expected HydratedFromDisk=true with 2 events, got hydrated=%v events=%d", snap.HydratedFromDisk, len(snap.RecentEvents))
+	}
+	if len(coldEmitter.events) != 1 || coldEmitter.events[0].Type != "session_hydrating" {
+		t.Errorf("expected 'session_hydrating' telemetry on cold ChatSession.Activate, got %+v", coldEmitter.events)
+	}
+
+	// 3. Subsequent Activate + GetGraphData on warm BadgerDB emit 0 telemetry and return hydrated nodes
+	warmEmitter := &seMockEmitter{}
+	warmSnap, err := sess2.Activate(ctx, session.ActivationOptions{PageLimit: 20, DigestLimit: 10}, warmEmitter)
+	if err != nil {
+		t.Fatalf("sess2.Activate(warm) failed: %v", err)
+	}
+	if warmSnap.HydratedFromDisk || len(warmEmitter.events) != 0 {
+		t.Errorf("expected warm Activate to skip disk hydration and telemetry, got hydrated=%v events=%+v",
+			warmSnap.HydratedFromDisk, warmEmitter.events)
+	}
+
+	gd, err := sess2.GetGraphData(ctx)
+	if err != nil || len(gd.Timeline) != 2 {
+		t.Errorf("expected GetGraphData to return 2 post-horizon nodes via ProjectGraphData, got %+v (err=%v)", gd, err)
+	}
+}

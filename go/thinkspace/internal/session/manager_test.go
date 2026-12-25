@@ -70,3 +70,76 @@ func TestManager_SessionCachingAndAsideDelegation(t *testing.T) {
 		t.Fatalf("Manager.RejoinAsideBranch failed: res=%+v err=%v", res, err)
 	}
 }
+
+func TestManager_ActivateChat_CachesSessionRehydratesColdAndPaginates(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "golang"
+	chatID := "chat-mgr-activate"
+
+	// 1. Seed 2 turns onto disk via a warm manager
+	db1 := newInMemoryBadger(t)
+	svcMgr1 := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, db1)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	_ = svcMgr1.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+	client := &streamClient{
+		responses: []llm.StreamChunk{
+			{Text: "First reply"},
+			{Text: "Second reply"},
+		},
+	}
+	mgr1 := session.NewManager(logger, reg, svcMgr1, client, nil, nil)
+	ui := &testUI{reviewApproved: true}
+	if err := mgr1.RunTurn(ctx, spaceID, chatID, "First prompt", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("RunTurn(1) failed: %v", err)
+	}
+	if err := mgr1.RunTurn(ctx, spaceID, chatID, "Second prompt", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("RunTurn(2) failed: %v", err)
+	}
+
+	// 2. Cold boot a new Manager over a fresh BadgerDB and activate via Manager.ActivateChat
+	db2 := newInMemoryBadger(t)
+	svcMgr2 := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, db2)
+	mgr2 := session.NewManager(logger, reg, svcMgr2, client, nil, nil)
+
+	coldEmitter := &seMockEmitter{}
+	sessA, snap1, err := mgr2.ActivateChat(ctx, spaceID, chatID, session.ActivationOptions{
+		PageLimit:   2,
+		DigestLimit: 10,
+	}, coldEmitter)
+	if err != nil {
+		t.Fatalf("ActivateChat(cold) failed: %v", err)
+	}
+	if !snap1.HydratedFromDisk || len(snap1.RecentEvents) != 2 || !snap1.HasMore || snap1.NextCursor == "" {
+		t.Fatalf("unexpected cold ActivationSnapshot: %+v", snap1)
+	}
+	if len(coldEmitter.events) != 1 || coldEmitter.events[0].Type != "session_hydrating" {
+		t.Errorf("expected 'session_hydrating' telemetry on cold ActivateChat, got %+v", coldEmitter.events)
+	}
+
+	// 3. Paginated ActivateChat reuses the cached *ChatSession and skips hydration
+	pageEmitter := &seMockEmitter{}
+	sessB, snap2, err := mgr2.ActivateChat(ctx, spaceID, chatID, session.ActivationOptions{
+		Cursor:    snap1.NextCursor,
+		PageLimit: 2,
+	}, pageEmitter)
+	if err != nil {
+		t.Fatalf("ActivateChat(page 2) failed: %v", err)
+	}
+	if sessA != sessB {
+		t.Errorf("expected Manager.ActivateChat to reuse cached *ChatSession pointer")
+	}
+	if snap2.HydratedFromDisk || len(snap2.RecentEvents) != 2 || snap2.HasMore || len(pageEmitter.events) != 0 {
+		t.Errorf("unexpected paginated ActivationSnapshot: %+v (telemetry=%+v)", snap2, pageEmitter.events)
+	}
+}

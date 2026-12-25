@@ -816,3 +816,103 @@ func TestBundleAssembler_ShortMediumLongStrategiesControlMapbookWorkingTurnsAndR
 		t.Errorf("expected medium strategy Persona NOT to carry short preamble")
 	}
 }
+
+func TestBundleAssembler_ProjectGraphData_MatchesAssembleFocusWithoutTouchingWorkspaceOrGitHead(t *testing.T) {
+	ctx := context.Background()
+
+	p1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Explore storage architecture")
+	p1.Tags = []string{"storage", "badger"}
+	p1.Timestamp = time.Now().Add(-3 * time.Minute)
+
+	m1 := thinkgraph.NewEvent(thinkgraph.EventModel, "Badger stores the read projection.")
+	m1.Tags = []string{"cqrs"}
+	m1.Timestamp = time.Now().Add(-2 * time.Minute)
+
+	p2 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Now add cursor pagination")
+	p2.Tags = []string{"pagination"}
+	p2.Timestamp = time.Now().Add(-1 * time.Minute)
+
+	sticky := thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Sticky CQRS invariant",
+		Tags:     []string{"invariant"},
+		IsSticky: true,
+	}
+	time.Sleep(2 * time.Millisecond)
+	dormantAuth := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Summary: "Auth token notes",
+		Tags:    []string{"auth"},
+	}
+	time.Sleep(2 * time.Millisecond)
+	storageDigest := thinkgraph.DigestMeta{
+		ID:      uuid.NewV7(),
+		Summary: "Storage shard rollover",
+		Tags:    []string{"storage"},
+	}
+
+	repo := &baMockGraphRepo{
+		nodes: []thinkgraph.Node{
+			{Event: p1},
+			{Event: m1},
+			{Event: p2},
+		},
+		digests: []thinkgraph.DigestMeta{sticky, dormantAuth, storageDigest},
+	}
+
+	var headCalls atomic.Int32
+	var fsCalls atomic.Int32
+	assembler := bundle.NewBundleAssemblerWithWorkspaceFS(
+		nil,
+		repo,
+		thinkgraph.NewContextProjecter(),
+		config.NewRegistry(),
+		"/nonexistent-root",
+		func(string) workbench.WorkspaceFS {
+			fsCalls.Add(1)
+			return workbench.New("/nonexistent-root")
+		},
+	)
+	assembler.SetHeadResolver(func(context.Context, string) string {
+		headCalls.Add(1)
+		return "sha-should-not-be-queried"
+	})
+
+	addr := &thinkgraph.ChatAddress{ChatID: "chat-proj", ProjectID: "golang"}
+
+	projected, err := assembler.ProjectGraphData(ctx, addr, uuid.Nil(), 2)
+	if err != nil {
+		t.Fatalf("ProjectGraphData failed: %v", err)
+	}
+	if headCalls.Load() != 0 || fsCalls.Load() != 0 {
+		t.Fatalf("expected 0 HeadResolver and 0 WorkspaceFS calls during ProjectGraphData, got head=%d fs=%d", headCalls.Load(), fsCalls.Load())
+	}
+	if len(projected.Timeline) != 3 {
+		t.Errorf("expected all 3 post-horizon events retained in projected.Timeline, got %d", len(projected.Timeline))
+	}
+
+	// Verify exact Focus & Digests parity against full Assemble with FocusDepth=2
+	cfg := thinkstate.Config{
+		Name:   "golang",
+		Memory: thinkstate.MemoryConfig{FocusDepth: 2},
+	}
+	cfg.ApplyDefaults()
+	space := &countingMapbookSpace{cfg: cfg}
+
+	_, assembledGraphData, err := assembler.Assemble(ctx, addr, uuid.Nil(), uuid.Nil(), "golang", space)
+	if err != nil {
+		t.Fatalf("Assemble failed: %v", err)
+	}
+	if space.calls.Load() != 1 {
+		t.Fatalf("expected full Assemble to invoke Mapbook once, got %d", space.calls.Load())
+	}
+
+	if !slices.Equal(projected.Focus.PrimaryFocus, assembledGraphData.Focus.PrimaryFocus) ||
+		!slices.Equal(projected.Focus.RelatedContext, assembledGraphData.Focus.RelatedContext) ||
+		!slices.Equal(projected.Focus.DormantLenses, assembledGraphData.Focus.DormantLenses) {
+		t.Errorf("Focus mismatch:\nProjectGraphData=%+v\nAssemble=%+v", projected.Focus, assembledGraphData.Focus)
+	}
+	if len(projected.Digests) != len(assembledGraphData.Digests) {
+		t.Errorf("Digests count mismatch: ProjectGraphData=%d Assemble=%d", len(projected.Digests), len(assembledGraphData.Digests))
+	}
+}

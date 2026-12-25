@@ -118,6 +118,10 @@ interface MockTimelineFacade {
 }
 
 interface MockConnectionService {
+  sessionPhase: WritableSignal<
+    'connecting' | 'resolving_chat' | 'hydrating' | 'no_chat' | 'ready'
+  >;
+  hydrationStatusMessage: WritableSignal<string>;
   submitPrompt: Mock<(text: string) => void>;
   retryTurn: Mock<(targetEventId: string) => void>;
   inlineEdit: Mock<(targetEventId: string, newText: string) => void>;
@@ -276,6 +280,8 @@ describe('LinearFeedComponent', () => {
     };
 
     mockConnection = {
+      sessionPhase: signal('ready'),
+      hydrationStatusMessage: signal(''),
       submitPrompt: vi.fn(),
       retryTurn: vi.fn(),
       inlineEdit: vi.fn(),
@@ -818,5 +824,28 @@ describe('LinearFeedComponent', () => {
       .find((b) => b.textContent?.includes('Adversarial Audit'))
       ?.click();
     expect(mockConnection.submitEpicFinalResolution).toHaveBeenCalledWith('adversarial_audit');
+  });
+
+  it('renders skeleton and live hydration status banner during connecting/hydrating phases and clears once ready', () => {
+    mockConnection.sessionPhase.set('connecting');
+    mockConnection.hydrationStatusMessage.set('');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Connecting to ThinkSpace...');
+
+    mockConnection.sessionPhase.set('hydrating');
+    mockConnection.hydrationStatusMessage.set('Hydrating chat history from ledger...');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Hydrating chat history from ledger...');
+
+    mockConnection.sessionPhase.set('ready');
+    mockConnection.hydrationStatusMessage.set('');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Hydrating chat history from ledger...');
   });
 });

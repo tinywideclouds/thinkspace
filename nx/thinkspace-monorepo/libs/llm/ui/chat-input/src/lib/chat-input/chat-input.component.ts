@@ -83,6 +83,8 @@ export class ChatInputComponent {
   public asideModeActive = input<boolean>(false);
   public asideHintActive = input<boolean>(false);
   public enableAsideCommand = input<boolean>(false);
+  public canSubmit = input<boolean>(true);
+  public submitBlockedLabel = input<string>('Syncing…');
 
   public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);
   public bangSuggestions = input<BangAutocompleteItem[]>([]);
@@ -868,6 +870,10 @@ export class ChatInputComponent {
     submitted: boolean;
     keepAsideStaged: boolean;
   } {
+    if (!this.canSubmit()) {
+      return { submitted: false, keepAsideStaged: false };
+    }
+
     const { submission, matchedInlineTemplatePrompt } = buildChatInputSubmission({
       rawText,
       activeCommand: this.activeCommand(),

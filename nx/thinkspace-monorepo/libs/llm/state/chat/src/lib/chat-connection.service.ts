@@ -1,4 +1,12 @@
-import { DestroyRef, Injectable, signal, inject, effect, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { Subscription } from 'rxjs';
 import {
   AppEvent,
@@ -17,11 +25,11 @@ import {
   PhaseGateAction,
   PreviewContext,
   ProjectionCoordinate,
+  RetryTurnOptions,
   ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
-  RetryTurnOptions,
   normalizeScaffoldDecision,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
@@ -33,6 +41,13 @@ import { FlowStore } from './flow.store';
 import { CognitiveStore, createDefaultFlowStagePlanConfig } from './cognitive.store';
 import { GraphStore } from './graph.store';
 import { UiSettingsService } from './ui-settings.service';
+
+export type SessionReadinessPhase =
+  | 'connecting'
+  | 'resolving_chat'
+  | 'hydrating'
+  | 'no_chat'
+  | 'ready';
 
 export interface SubmitPromptInput extends SubmitPromptOptions {
   text: string;
@@ -130,11 +145,34 @@ export class ChatConnectionService {
   private uiSettings = inject(UiSettingsService);
 
   public connected = signal<boolean>(false);
+  public hydratedChatKey = signal<string>('');
+  public hydrationStatusMessage = signal<string>('');
   public isMainTurnActive = signal<boolean>(false);
   public isMainAwaitingGate = signal<boolean>(false);
   public isTurnRunning = signal<boolean>(false);
   public isDeepTurnEscalated = signal<boolean>(false);
   public turnActivityMessage = signal<string>('');
+
+  public sessionPhase = computed<SessionReadinessPhase>(() => {
+    if (!this.connected()) {
+      return 'connecting';
+    }
+    if (this.workspace.isResolvingCatalog?.()) {
+      return 'resolving_chat';
+    }
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId) {
+      return 'no_chat';
+    }
+    const expectedKey = `${spaceId}:${chatId}`;
+    if (this.hydratedChatKey() !== expectedKey) {
+      return 'hydrating';
+    }
+    return 'ready';
+  });
+
+  public isSessionReady = computed<boolean>(() => this.sessionPhase() === 'ready');
 
   private wsSub: Subscription | null = null;
   private lastHydratedCoordinate = '';
@@ -162,6 +200,10 @@ export class ChatConnectionService {
 
       if (!isConnected || !spaceId || !chatId) {
         this.lastHydratedCoordinate = '';
+        untracked(() => {
+          this.hydratedChatKey.set('');
+          this.hydrationStatusMessage.set('');
+        });
         return;
       }
 
@@ -219,12 +261,16 @@ export class ChatConnectionService {
       },
       error: (err) => {
         this.flow.appendSystemLog('ERROR', `Connection error: ${err}`);
+        this.hydratedChatKey.set('');
+        this.hydrationStatusMessage.set('');
         this.markTurnIdle();
         this.aside.markAsideIdle();
         this.connected.set(false);
       },
       complete: () => {
         this.flow.appendSystemLog('INFO', 'Connection closed.');
+        this.hydratedChatKey.set('');
+        this.hydrationStatusMessage.set('');
         this.markTurnIdle();
         this.aside.markAsideIdle();
         this.connected.set(false);
@@ -238,6 +284,8 @@ export class ChatConnectionService {
     this.wsSub?.unsubscribe();
     this.wsSub = null;
     this.socket.disconnect();
+    this.hydratedChatKey.set('');
+    this.hydrationStatusMessage.set('');
     this.markTurnIdle();
     this.aside.markAsideIdle();
     this.connected.set(false);
@@ -247,6 +295,8 @@ export class ChatConnectionService {
     this.pendingPaginationChatKey = null;
     this.baselineWorkerInstructions = {};
     this.queuedAsidePrompts = [];
+    this.hydratedChatKey.set('');
+    this.hydrationStatusMessage.set('');
     this.markTurnIdle();
     this.aside.clearSession();
     this.graphStore.clear();
@@ -283,7 +333,7 @@ export class ChatConnectionService {
   public submitPrompt(input: string | SubmitPromptInput): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
-    if (!spaceId || !chatId) return;
+    if (!spaceId || !chatId || !this.connected()) return;
 
     const req: SubmitPromptInput = typeof input === 'string' ? { text: input } : input;
     const composerDefaults = this.resolveComposerDefaults(req);
@@ -317,8 +367,6 @@ export class ChatConnectionService {
 
     this.socket.submitPrompt(req.text, spaceId, chatId, submitOptions);
   }
-
-  
 
   public startAside(options?: StartAsideOptions): void {
     const spaceId = this.workspace.activeSpaceId();
@@ -491,6 +539,7 @@ export class ChatConnectionService {
 
     const digestLimit = this.uiSettings.digestLimit();
     this.pendingPaginationChatKey = null;
+    this.hydrationStatusMessage.set('');
     this.timeline.isLoadingHistory.set(true);
     this.socket.loadHistory(
       spaceId,
@@ -860,6 +909,8 @@ export class ChatConnectionService {
     if (!spaceId || !chatId) return;
 
     this.pendingPaginationChatKey = null;
+    this.hydratedChatKey.set('');
+    this.hydrationStatusMessage.set('');
     this.markTurnIdle();
     this.aside.clearSession();
     this.timeline.isLoadingHistory.set(true);
@@ -881,6 +932,8 @@ export class ChatConnectionService {
     if (!spaceId || !chatId || !trimmed) return;
 
     this.pendingPaginationChatKey = null;
+    this.hydratedChatKey.set('');
+    this.hydrationStatusMessage.set('');
     this.markTurnIdle();
     this.aside.clearSession();
     this.graphStore.clear();
@@ -1132,7 +1185,7 @@ export class ChatConnectionService {
               );
             }
           } else {
-            this.graphStore.resetProjection(
+            this.graphStore.hydrateProjection(
               event.coordinate,
               historyIds,
               event.hasMore
@@ -1148,6 +1201,8 @@ export class ChatConnectionService {
               matchesChat &&
               (isPrimaryTrack || this.timeline.isActiveView(event.coordinate))
             ) {
+              this.hydratedChatKey.set(chatKey);
+              this.hydrationStatusMessage.set('');
               this.timeline.setHistoryMetadata(
                 event.nextCursor,
                 event.hasMore,
@@ -1447,6 +1502,16 @@ export class ChatConnectionService {
           } else if (this.aside.isAsideTurnRunning() && event.message) {
             this.aside.asideActivityMessage.set(event.message);
           }
+          break;
+        }
+
+        if (
+          event.channel === 'system' &&
+          (event.eventType === 'session_hydrating' ||
+            event.eventType === 'session_recovering_flow')
+        ) {
+          this.hydrationStatusMessage.set(event.message || 'Hydrating chat history...');
+          this.flow.processTelemetry(event);
           break;
         }
 

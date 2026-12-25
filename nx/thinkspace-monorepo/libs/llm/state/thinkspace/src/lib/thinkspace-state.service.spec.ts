@@ -298,4 +298,37 @@ describe('ThinkspaceStateService', () => {
     expect(service.selectedContextStrategy()).toBe('short');
     expect(service.effectiveContextStrategy()).toBe('short');
   });
+
+  it('tracks isLoadingSpaces / isLoadingChats / isResolvingCatalog and clears stale activeChatId immediately when switching spaces', async () => {
+    await flushAsync();
+    expect(service.isLoadingSpaces()).toBe(false);
+    expect(service.isLoadingChats()).toBe(false);
+    expect(service.isResolvingCatalog()).toBe(false);
+    expect(service.activeSpaceId()).toBe('golang');
+    expect(service.activeChatId()).toBe('chat-1');
+
+    let resolveNextChats!: (chats: ChatMeta[]) => void;
+    apiMock.getChats.mockImplementationOnce(
+      () =>
+        new Promise<ChatMeta[]>((res) => {
+          resolveNextChats = res;
+        })
+    );
+
+    const switchPromise = service.loadChats('python');
+    expect(service.activeSpaceId()).toBe('python');
+    expect(service.activeChatId()).toBeNull();
+    expect(service.chats()).toEqual([]);
+    expect(service.isLoadingChats()).toBe(true);
+    expect(service.isResolvingCatalog()).toBe(true);
+
+    resolveNextChats([
+      { id: 'py-chat-1', name: 'Python Chat', createdAt: '2026-12-18T10:00:00Z' },
+    ]);
+    await switchPromise;
+
+    expect(service.isLoadingChats()).toBe(false);
+    expect(service.isResolvingCatalog()).toBe(false);
+    expect(service.activeChatId()).toBe('py-chat-1');
+  });
 });

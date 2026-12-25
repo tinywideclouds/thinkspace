@@ -186,11 +186,15 @@
     <div class="col-start-3 self-end justify-self-start flex items-center gap-1.5">
       <button
         type="button"
+        [disabled]="!canSubmit()"
+        [attr.title]="!canSubmit() ? submitBlockedLabel() : null"
         (click)="submitAndReset(promptInput)"
         style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.8125rem * var(--llm-font-scale, 1))"
-        class="px-4 py-1.5 shrink-0 font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 cursor-pointer transition-colors"
+        [class]="!canSubmit()
+          ? 'px-4 py-1.5 shrink-0 font-medium text-white bg-blue-400/80 rounded-md cursor-not-allowed transition-colors whitespace-nowrap'
+          : 'px-4 py-1.5 shrink-0 font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 cursor-pointer transition-colors whitespace-nowrap'"
       >
-        {{ phaseGateActive() ? 'Steer' : 'Send' }}
+        {{ !canSubmit() ? submitBlockedLabel() : (phaseGateActive() ? 'Steer' : 'Send') }}
       </button>
 
       @if (!phaseGateActive()) {

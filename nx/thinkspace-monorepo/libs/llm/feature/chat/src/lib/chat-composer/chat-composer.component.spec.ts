@@ -32,6 +32,10 @@ describe('ChatComposerComponent', () => {
     { id: 'deep', family: 'gemini', name: 'gemini-4-carbon', description: 'Deep architect' },
     { id: 'fast', family: 'gemini', name: 'gemini-4-helium', description: 'Fast worker' },
   ]);
+  const sessionPhaseSig = signal<
+    'connecting' | 'resolving_chat' | 'hydrating' | 'no_chat' | 'ready'
+  >('ready');
+  const isSessionReadySig = signal<boolean>(true);
   const isTurnRunningSig = signal<boolean>(false);
   const isDeepTurnEscalatedSig = signal<boolean>(false);
   const isAsideDrawerOpenSig = signal<boolean>(false);
@@ -66,6 +70,8 @@ describe('ChatComposerComponent', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     activeSpaceIdSig.set('epic-nodes');
+    sessionPhaseSig.set('ready');
+    isSessionReadySig.set(true);
     isTurnRunningSig.set(false);
     isDeepTurnEscalatedSig.set(false);
     isAsideDrawerOpenSig.set(false);
@@ -77,6 +83,8 @@ describe('ChatComposerComponent', () => {
         {
           provide: ChatConnectionService,
           useValue: {
+            sessionPhase: sessionPhaseSig,
+            isSessionReady: isSessionReadySig,
             isTurnRunning: isTurnRunningSig,
             isDeepTurnEscalated: isDeepTurnEscalatedSig,
             submitPrompt: submitPromptSpy,
@@ -341,5 +349,26 @@ describe('ChatComposerComponent', () => {
 
     chatInput.retryLastPrompt.emit();
     expect(retryTurnSpy).toHaveBeenCalledWith('prompt-tail-99');
+  });
+
+  it('gates ChatInputComponent submission with truthful phase labels until sessionPhase reaches ready', () => {
+    sessionPhaseSig.set('hydrating');
+    isSessionReadySig.set(false);
+    fixture.detectChanges();
+
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+
+    expect(chatInput.canSubmit()).toBe(false);
+    expect(chatInput.submitBlockedLabel()).toBe('Syncing…');
+
+    sessionPhaseSig.set('connecting');
+    fixture.detectChanges();
+    expect(chatInput.submitBlockedLabel()).toBe('Connecting…');
+
+    sessionPhaseSig.set('ready');
+    isSessionReadySig.set(true);
+    fixture.detectChanges();
+    expect(chatInput.canSubmit()).toBe(true);
   });
 });

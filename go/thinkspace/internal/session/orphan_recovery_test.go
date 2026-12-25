@@ -452,3 +452,71 @@ func TestOrphanRecoverer_AutoResumesInterruptedZeroCandidateFlowInPlaceOnSameFlo
 		t.Errorf("expected honest interruption EventSystem node inside %s subgraph, got %+v", existingFlowName, flowSubNodes)
 	}
 }
+type countingInspector struct {
+	workbench.Inspector
+	inspectCalls int
+}
+
+func (c *countingInspector) InspectWorkbench(ctx context.Context, baseBranch string) (workbench.Status, error) {
+	c.inspectCalls++
+	if c.Inspector != nil {
+		return c.Inspector.InspectWorkbench(ctx, baseBranch)
+	}
+	return workbench.Status{BaseBranch: baseBranch}, nil
+}
+
+func TestOrphanRecoverer_Find_SkipsGitInspectorOnPureConversationalOrFailedFlowTimelines(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "golang"
+	chatID := "chat-no-git-scan"
+	graphDB := newInMemoryBadger(t)
+
+	var inspector *countingInspector
+	svcMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(repoRoot string) workbench.Versioner {
+		return gitwb.NewGoGitEngine(repoRoot, true)
+	}, graphDB)
+	svcMgr.SetInspectorFactory(func(repoRoot string) workbench.Inspector {
+		inspector = &countingInspector{Inspector: gitwb.NewGoGitInspector(repoRoot)}
+		return inspector
+	})
+
+	svc := svcMgr.GetService(spaceID)
+	mainAddr := &thinkgraph.ChatAddress{
+		ProjectID: spaceID,
+		ChatID:    chatID,
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, mainAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	broadcaster := topology.NewBroadcasterFromService(logger, svc)
+	recoverer := session.NewOrphanRecoverer(logger, spaceID, chatID, svc, broadcaster)
+
+	failedStateBytes, _ := json.Marshal(flows.FlowExecutionState{
+		Status:  flows.FlowStatusFailed,
+		Summary: "All candidates rejected",
+	})
+	failedFlowEv := thinkgraph.NewEvent(flows.EventFlowLifecycle, "Flow failed")
+	failedFlowEv.Data = []byte(`{"flow_id":"flow-failed-1"}`)
+
+	conversationalTimeline := []thinkgraph.Node{
+		{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Hello")},
+		{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Hi there")},
+		{Event: failedFlowEv, MaterializedState: failedStateBytes},
+		{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Another plain chat turn")},
+		{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Plain answer")},
+	}
+
+	if orphan, ok := recoverer.Find(ctx, conversationalTimeline); ok || orphan != nil {
+		t.Fatalf("expected no orphan on conversational/failed-flow timeline, got %+v", orphan)
+	}
+	if inspector == nil || inspector.inspectCalls != 0 {
+		t.Errorf("expected 0 Git InspectWorkbench calls when timeline has no recoverable flows, got %v", inspector)
+	}
+}

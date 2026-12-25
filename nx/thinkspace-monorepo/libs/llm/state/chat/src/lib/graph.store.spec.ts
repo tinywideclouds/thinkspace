@@ -119,4 +119,33 @@ describe('GraphStore', () => {
     expect(remainingIds).not.toContain('n-06');
     expect(store.nodes().has('n-06')).toBe(false);
   });
+
+  it('hydrates projection snapshots while preserving causally newer UUIDv7 live-streamed tail nodes and dropping stale pre-snapshot nodes', () => {
+    const coord: ProjectionCoordinate = { spaceId: 's1', chatId: 'c1', projectionId: 'main' };
+    const staleOldId = '01950000-0000-7000-8000-000000000001';
+    const snapId1 = '01950000-0000-7000-8000-000000000010';
+    const snapId2 = '01950000-0000-7000-8000-000000000020';
+    const inFlightPromptId = '01950000-0000-7000-8000-000000000030';
+    const inFlightStreamId = '01950000-0000-7000-8000-000000000031';
+
+    store.upsert(
+      [staleOldId, snapId1, snapId2, inFlightPromptId, inFlightStreamId].map((id) =>
+        makePrompt(id)
+      )
+    );
+
+    // Simulate an older cached node plus two newly streamed in-flight turn nodes before sync_history lands
+    store.resetProjection(coord, [staleOldId, inFlightPromptId, inFlightStreamId], false);
+
+    // Late sync_history arrives containing [snapId1, snapId2] with hasMore=true
+    store.hydrateProjection(coord, [snapId1, snapId2], true);
+
+    expect(store.projections().get('s1:c1:main')).toEqual([
+      snapId1,
+      snapId2,
+      inFlightPromptId,
+      inFlightStreamId,
+    ]);
+    expect(store.projectionViews().get('s1:c1:main')?.segments[0]?.hasEarlierGap).toBe(true);
+  });
 });
