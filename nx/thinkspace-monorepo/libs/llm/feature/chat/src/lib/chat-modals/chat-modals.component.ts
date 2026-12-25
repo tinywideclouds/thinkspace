@@ -6,7 +6,10 @@ import {
   FlowStore,
   TimelineFacade,
 } from '@org/llm-state-chat';
-import { ContextInspectorComponent } from '@org/llm-ui-core';
+import {
+  ContextApprovalEvent,
+  ContextInspectorComponent,
+} from '@org/llm-ui-core';
 import { FlowInspectorComponent } from '@org/llm-ui-flow';
 
 @Component({
@@ -30,7 +33,7 @@ import { FlowInspectorComponent } from '@org/llm-ui-flow';
           <div class="w-full max-w-4xl shadow-2xl">
             <llm-context-inspector
               [context]="contextReview"
-              (approve)="connection.submitContextApproval(true, $event.retainedFilePaths, $event.retainedHistoryIndices, $event.branchInstructions)"
+              (approve)="onManagerContextApproved($event)"
               (reviewCancelled)="connection.submitContextApproval(false)"
               (copyFull)="cognitive.copyFullContextPreview($event)">
             </llm-context-inspector>
@@ -75,6 +78,26 @@ export class ChatModalsComponent {
   public cognitive = inject(CognitiveStore);
   public flow = inject(FlowStore);
   public timelineFacade = inject(TimelineFacade);
+
+  public onManagerContextApproved(ev: ContextApprovalEvent): void {
+    if (ev.retainedDigestIndices !== undefined) {
+      this.connection.submitContextApproval(
+        true,
+        ev.retainedFilePaths,
+        ev.retainedHistoryIndices,
+        ev.branchInstructions,
+        undefined,
+        ev.retainedDigestIndices
+      );
+      return;
+    }
+    this.connection.submitContextApproval(
+      true,
+      ev.retainedFilePaths,
+      ev.retainedHistoryIndices,
+      ev.branchInstructions
+    );
+  }
 
   public onEscapeKey(event?: Event): void {
     if (this.timelineFacade.modalRecipeInspection() !== null) {

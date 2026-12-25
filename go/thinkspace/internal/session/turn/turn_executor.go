@@ -347,6 +347,7 @@ func (e *TurnExecutor) recordIterationRecipe(
 	iteration int,
 	thinkState thinkstate.ThinkState,
 	bundle cognition.ThinkBundle,
+	usage *llm.UsageMetadata,
 ) string {
 	if e.workspaceService == nil || address == nil {
 		return ""
@@ -359,9 +360,21 @@ func (e *TurnExecutor) recordIterationRecipe(
 	meta, _ := recipeMetaFromContext(ctx)
 	meta.TargetNodeID = targetNodeID
 	meta.Iteration = iteration
+	if strings.TrimSpace(meta.Intention) == "" && strings.TrimSpace(modelSpec.Intention) != "" {
+		meta.Intention = strings.TrimSpace(modelSpec.Intention)
+	}
 	meta.ModelFamily = modelSpec.Family
 	meta.Model = modelSpec.Name
 	meta.Thinking = modelSpec.Thinking
+	if meta.ContextStrategy == "" && bundle.ContextStrategy != "" {
+		meta.ContextStrategy = bundle.ContextStrategy
+	}
+	if usage != nil {
+		meta.PromptTokens = usage.PromptTokens
+		meta.CachedTokens = usage.CachedTokens
+		meta.ThoughtsTokens = usage.ThoughtsTokens
+		meta.OutputTokens = usage.CandidateTokens
+	}
 	if meta.SubGraphName == "" {
 		meta.SubGraphName = address.SubGraph.Name
 		if meta.SubGraphName == "" {
@@ -863,8 +876,7 @@ func (e *TurnExecutor) Execute(
 			break
 		}
 
-		recipeID := e.recordIterationRecipe(ctx, address, iterResponseID, currentParentID, effectiveSpec, iteration, thinkState, bundle)
-
+		recipeID := e.recordIterationRecipe(ctx, address, iterResponseID, currentParentID, effectiveSpec, iteration, thinkState, bundle, attemptRes.usage)
 		if streamErr != nil {
 			if anticipateResponse && len(strings.TrimSpace(attemptRes.text)) > 0 {
 				reason := formatStreamInterruptionReason(ctx, streamErr)

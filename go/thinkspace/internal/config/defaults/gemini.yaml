@@ -1,5 +1,5 @@
 gemini:
-  version: 4
+  version: 5
   type: "provider"
   driver: "gemini"
   name: "Google Gemini Provider"
@@ -13,10 +13,18 @@ gemini:
     medium: "MEDIUM"
     high: "HIGH"
     max: "XHIGH"
-  model_overrides:
-    gemini-3.8-flash:
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
+      description: "Fast general-purpose generation, synthesis & verification"
       thinking_levels:
         low: "LOW"
         medium: "MEDIUM"
         high: "HIGH"
         max: "HIGH"
+    neon:
+      wire_name: "gemini-4-neon"
+      description: "Balanced conversational reasoning, ideation & distillation"
+    carbon:
+      wire_name: "gemini-4-carbon"
+      description: "Deep architectural synthesis, planning & wave review"

@@ -170,6 +170,125 @@ func TestGoASTPatcher_ReplaceFunction_UpdatesImportsAndDisambiguatesMethodReceiv
 	}
 }
 
+func TestGoASTPatcher_ReplaceSymbolDeleteSymbolAndDeleteFile(t *testing.T) {
+	ctx := context.Background()
+	ws := newMockPatcherWorkspace(t.TempDir())
+	if err := ws.WriteFile(ctx, "src/go.mod", []byte("module testapp\n\ngo 1.27\n")); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if err := ws.WriteFile(ctx, "src/obsolete.go", []byte("package main\n")); err != nil {
+		t.Fatalf("WriteFile(obsolete.go) failed: %v", err)
+	}
+	initialService := `package main
+
+import "strings"
+
+const DefaultLimit = 10
+
+const (
+	GroupedA = 1
+	GroupedB = 2
+)
+
+// Store abstracts persistence.
+type Store interface {
+	Get(key string) string
+}
+
+type Config struct {
+	Host string
+}
+
+// LegacyTrim should be removed along with its unused strings import.
+func LegacyTrim(s string) string {
+	return strings.TrimSpace(s)
+}
+`
+	if err := ws.WriteFile(ctx, "src/service.go", []byte(initialService)); err != nil {
+		t.Fatalf("WriteFile(service.go) failed: %v", err)
+	}
+
+	patcher := golang.NewGoASTPatcher("mock instructions", true)
+	payloadBytes, err := json.Marshal(map[string]any{
+		"thought": "Update Store, Config, and DefaultLimit via replace_symbol, delete LegacyTrim, and delete obsolete.go",
+		"patches": []map[string]string{
+			{
+				"file":   "src/service.go",
+				"action": "replace_symbol",
+				"name":   "DefaultLimit",
+				"code":   "const DefaultLimit = 50",
+			},
+			{
+				"file":   "src/service.go",
+				"action": "replace_symbol",
+				"name":   "Store",
+				"code":   "// Store abstracts key-value persistence.\ntype Store interface {\n\tGet(ctx context.Context, key string) (string, error)\n}",
+			},
+			{
+				"file":   "src/service.go",
+				"action": "replace_type",
+				"name":   "Config",
+				"code":   "type Config struct {\n\tHost    string\n\tTimeout time.Duration\n}",
+			},
+			{
+				"file":   "src/service.go",
+				"action": "delete_symbol",
+				"name":   "LegacyTrim",
+			},
+			{
+				"file":   "src/obsolete.go",
+				"action": "delete_file",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+
+	if err := patcher.Apply(ctx, ws, string(payloadBytes)); err != nil {
+		t.Fatalf("Apply(replace_symbol/delete_symbol/delete_file) failed: %v", err)
+	}
+
+	if _, exists := ws.files["src/obsolete.go"]; exists {
+		t.Errorf("expected delete_file to remove src/obsolete.go")
+	}
+
+	got := string(ws.files["src/service.go"])
+	for _, want := range []string{
+		`"context"`,
+		`"time"`,
+		"const DefaultLimit = 50",
+		"Get(ctx context.Context, key string) (string, error)",
+		"Timeout time.Duration",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected patched src/service.go to contain %q, got:\n%s", want, got)
+		}
+	}
+	for _, forbidden := range []string{
+		`"strings"`,
+		"LegacyTrim",
+		"Store abstracts persistence.",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("expected %q to be removed or replaced cleanly, got:\n%s", forbidden, got)
+		}
+	}
+
+	// Attempting to replace a single constant inside a multi-spec `const (...)` group fails fast safely.
+	groupedAttempt, _ := json.Marshal(map[string]any{
+		"patches": []map[string]string{{
+			"file":   "src/service.go",
+			"action": "replace_symbol",
+			"name":   "GroupedA",
+			"code":   "const GroupedA = 99",
+		}},
+	})
+	if err := patcher.Apply(ctx, ws, string(groupedAttempt)); err == nil || !strings.Contains(err.Error(), "multi-declaration group") {
+		t.Errorf("expected multi-declaration group safeguard error, got: %v", err)
+	}
+}
+
 func TestGoASTPatcher_AddCodeAndValidationErrors(t *testing.T) {
 	ctx := context.Background()
 	ws := newMockPatcherWorkspace(t.TempDir())

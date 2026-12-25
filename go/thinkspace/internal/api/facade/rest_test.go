@@ -396,3 +396,137 @@ func TestRESTCodecs_GraphDigestsLensesWorkbenchAndRecipes(t *testing.T) {
 		t.Fatalf("strict ContextRecipeList unmarshal failed: %+v (err=%v)", &pbRecList, err)
 	}
 }
+
+func TestRESTCodecs_ModePresetsAndCachedRecipeMetrics(t *testing.T) {
+	strict := protojson.UnmarshalOptions{DiscardUnknown: false}
+
+	cat := facade.SpaceShortcutsCatalog{
+		SourceRoot:  "main",
+		ThinkState:  "golang",
+		HasChatRole: true,
+		ModePresets: []facade.ComposerModePreset{
+			{ID: "auto", Label: "Auto", DefaultStrategy: "auto"},
+			{ID: "chat", Label: "Chat", Role: "chat", Model: "gemini-4-neon", Thinking: "low", DefaultStrategy: "medium"},
+			{ID: "architect", Label: "Architect", Role: "manager", Model: "gemini-4-carbon", Thinking: "high", DefaultStrategy: "long"},
+		},
+	}
+	catBytes, err := facade.MarshalRESTSpaceShortcuts(cat)
+	if err != nil {
+		t.Fatalf("MarshalRESTSpaceShortcuts failed: %v", err)
+	}
+	var pbCat pb.SpaceShortcutsCatalog
+	if err := strict.Unmarshal(catBytes, &pbCat); err != nil {
+		t.Fatalf("strict SpaceShortcutsCatalog decode failed: %v", err)
+	}
+	gotCat, err := facade.UnmarshalRESTSpaceShortcuts(catBytes)
+	if err != nil || len(gotCat.ModePresets) != 3 || gotCat.ModePresets[2].Model != "gemini-4-carbon" || gotCat.ModePresets[2].DefaultStrategy != "long" {
+		t.Errorf("unexpected ModePresets round-trip: %+v (err=%v)", gotCat.ModePresets, err)
+	}
+
+	rec := cognition.ContextRecipe{
+		ID:               uuid.NewV7(),
+		TargetNodeID:     uuid.NewV7(),
+		SubGraphName:     "main",
+		Role:             "manager",
+		Model:            "gemini-4-carbon",
+		Thinking:         "high",
+		ContextStrategy:  "long",
+		ThinkState:       "golang",
+		DroppedDigestIDs: []uuid.UUID{uuid.NewV7()},
+		CreatedAt:        time.Now().UTC(),
+		TokenSummary: cognition.RecipeTokenSummary{
+			StableMemoryTokens: 120,
+			RecalledTokens:     240,
+			LongTermTokens:     360,
+			PromptTokens:       6100,
+			CachedTokens:       4900,
+			ThoughtsTokens:     180,
+			OutputTokens:       90,
+			TotalTokens:        950,
+		},
+	}
+	bundle := cognition.ThinkBundle{
+		ContextStrategy: "long",
+		Trajectory: cognition.Trajectory{
+			StableMemory:   []string{"Sticky rule"},
+			RecalledMemory: []string{"Tail recall"},
+			Catalyst:       cognition.TrajectoryEvent{Role: "user", Content: "Build"},
+		},
+	}
+	sentBytes, err := facade.MarshalRESTRecipeSent(rec, bundle)
+	if err != nil {
+		t.Fatalf("MarshalRESTRecipeSent failed: %v", err)
+	}
+	var pbSent pb.RecipeInspectionResponse
+	if err := strict.Unmarshal(sentBytes, &pbSent); err != nil {
+		t.Fatalf("strict RecipeInspectionResponse decode failed: %v", err)
+	}
+	if pbSent.GetRecipe().GetContextStrategy() != "long" ||
+		pbSent.GetRecipe().GetThinking() != "high" ||
+		pbSent.GetRecipe().GetTokenSummary().GetCachedTokens() != 4900 ||
+		len(pbSent.GetRecipe().GetDroppedDigestIds()) != 1 ||
+		len(pbSent.GetAsSent().GetStableMemory()) != 1 ||
+		len(pbSent.GetAsSent().GetRecalledMemory()) != 1 {
+		t.Errorf("unexpected serialized recipe/bundle fields: %+v", &pbSent)
+	}
+}
+
+func TestRESTCodecs_SpaceModelsCatalogAndRecipeRoutingProvenance(t *testing.T) {
+	strict := protojson.UnmarshalOptions{DiscardUnknown: false}
+
+	modelsCat := facade.SpaceModelsCatalog{
+		DefaultRouter: "deterministic",
+		AvailableModels: []thinkstate.AvailableModel{
+			{ID: "chat", Family: "gemini", Name: "gemini-4-neon", Description: "Balanced chat"},
+			{ID: "deep", Family: "gemini", Name: "gemini-4-carbon", Description: "Deep architect"},
+			{ID: "fast", Family: "gemini", Name: "gemini-4-helium", Description: "Fast worker"},
+		},
+	}
+	catBytes, err := facade.MarshalRESTSpaceModels(modelsCat)
+	if err != nil {
+		t.Fatalf("MarshalRESTSpaceModels failed: %v", err)
+	}
+	var pbCat pb.SpaceModelsCatalog
+	if err := strict.Unmarshal(catBytes, &pbCat); err != nil {
+		t.Fatalf("strict SpaceModelsCatalog decode failed: %v", err)
+	}
+	gotCat, err := facade.UnmarshalRESTSpaceModels(catBytes)
+	if err != nil ||
+		gotCat.DefaultRouter != "deterministic" ||
+		len(gotCat.AvailableModels) != 3 ||
+		gotCat.AvailableModels[0].ID != "chat" ||
+		gotCat.AvailableModels[0].Name != "gemini-4-neon" {
+		t.Errorf("unexpected SpaceModelsCatalog round-trip: %+v (err=%v)", gotCat, err)
+	}
+
+	rec := cognition.ContextRecipe{
+		ID:               uuid.NewV7(),
+		TargetNodeID:     uuid.NewV7(),
+		SubGraphName:     "main",
+		Role:             "chat",
+		Intention:        "simple_chat",
+		Model:            "gemini-4-neon",
+		Thinking:         "low",
+		ContextStrategy:  "medium",
+		RouterMode:       "deterministic",
+		RoutingReason:    "warm workspace prefix active",
+		CacheAffinityHit: true,
+		ThinkState:       "golang",
+		CreatedAt:        time.Now().UTC(),
+	}
+	sentBytes, err := facade.MarshalRESTRecipeSent(rec, cognition.ThinkBundle{})
+	if err != nil {
+		t.Fatalf("MarshalRESTRecipeSent failed: %v", err)
+	}
+	var pbSent pb.RecipeInspectionResponse
+	if err := strict.Unmarshal(sentBytes, &pbSent); err != nil {
+		t.Fatalf("strict RecipeInspectionResponse decode failed: %v", err)
+	}
+	gotRec := pbSent.GetRecipe()
+	if gotRec.GetIntention() != "simple_chat" ||
+		gotRec.GetRouterMode() != "deterministic" ||
+		gotRec.GetRoutingReason() != "warm workspace prefix active" ||
+		!gotRec.GetCacheAffinityHit() {
+		t.Errorf("unexpected serialized routing provenance on ContextRecipe: %+v", gotRec)
+	}
+}

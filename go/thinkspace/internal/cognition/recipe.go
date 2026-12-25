@@ -1,16 +1,11 @@
 package cognition
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -32,9 +27,14 @@ type RecipeTurnMeta struct {
 	CatalystNodeID   uuid.UUID
 	SubGraphName     string
 	Role             string
+	Intention        string
 	ModelFamily      string
 	Model            string
 	Thinking         string
+	ContextStrategy  string
+	RouterMode       string
+	RoutingReason    string
+	CacheAffinityHit bool
 	ThinkState       string
 	ConfigScope      string
 	ConfigRawYAML    string
@@ -48,8 +48,13 @@ type RecipeTurnMeta struct {
 	DigestIDs        []uuid.UUID
 	SpaceContextIDs  []uuid.UUID
 	WorkingNodeIDs   []uuid.UUID
+	DroppedDigestIDs []uuid.UUID
 	DroppedNodeIDs   []uuid.UUID
 	DroppedFilePaths []string
+	PromptTokens     int
+	CachedTokens     int
+	ThoughtsTokens   int
+	OutputTokens     int
 }
 
 // RecipeTrajectoryItem records a single working-memory beat, catalyst, or in-turn tool exchange in a ContextRecipe.
@@ -76,16 +81,23 @@ type RecipeLayerItem struct {
 	TokenCount int    `json:"token_count"`
 }
 
-// RecipeTokenSummary breaks down estimated token consumption across bundle sections.
+// RecipeTokenSummary breaks down estimated token consumption across bundle sections
+// alongside optional provider-reported prompt, cached-prefix, reasoning, and output counts.
 type RecipeTokenSummary struct {
-	RulesTokens      int `json:"rules_tokens"`
-	MapbookTokens    int `json:"mapbook_tokens"`
-	LongTermTokens   int `json:"long_term_tokens"`
-	WorkingMemTokens int `json:"working_mem_tokens"`
-	CatalystTokens   int `json:"catalyst_tokens"`
-	InTurnTokens     int `json:"in_turn_tokens,omitempty"`
-	WorkbenchTokens  int `json:"workbench_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	RulesTokens        int `json:"rules_tokens"`
+	MapbookTokens      int `json:"mapbook_tokens"`
+	StableMemoryTokens int `json:"stable_memory_tokens,omitempty"`
+	RecalledTokens     int `json:"recalled_tokens,omitempty"`
+	LongTermTokens     int `json:"long_term_tokens"`
+	WorkingMemTokens   int `json:"working_mem_tokens"`
+	CatalystTokens     int `json:"catalyst_tokens"`
+	InTurnTokens       int `json:"in_turn_tokens,omitempty"`
+	WorkbenchTokens    int `json:"workbench_tokens"`
+	TotalTokens        int `json:"total_tokens"`
+	PromptTokens       int `json:"prompt_tokens,omitempty"`
+	CachedTokens       int `json:"cached_tokens,omitempty"`
+	ThoughtsTokens     int `json:"thoughts_tokens,omitempty"`
+	OutputTokens       int `json:"output_tokens,omitempty"`
 }
 
 // ContextRecipe is a compact, deterministic manifest describing the exact inputs
@@ -96,9 +108,14 @@ type ContextRecipe struct {
 	CatalystNodeID   uuid.UUID `json:"catalyst_node_id,omitempty"`
 	SubGraphName     string    `json:"subgraph_name"`
 	Role             string    `json:"role"`
+	Intention        string    `json:"intention,omitempty"`
 	ModelFamily      string    `json:"model_family,omitempty"`
 	Model            string    `json:"model"`
 	Thinking         string    `json:"thinking,omitempty"`
+	ContextStrategy  string    `json:"context_strategy,omitempty"`
+	RouterMode       string    `json:"router_mode,omitempty"`
+	RoutingReason    string    `json:"routing_reason,omitempty"`
+	CacheAffinityHit bool      `json:"cache_affinity_hit,omitempty"`
 	ThinkState       string    `json:"think_state"`
 	ConfigScope      string    `json:"config_scope,omitempty"`
 	ConfigBlobSHA    string    `json:"config_blob_sha,omitempty"`
@@ -118,9 +135,12 @@ type ContextRecipe struct {
 	FormatBlobSHA  string            `json:"format_blob_sha,omitempty"`
 	MapbookLayers  []RecipeLayerItem `json:"mapbook_layers,omitempty"`
 
-	DigestIDs       []uuid.UUID `json:"digest_ids,omitempty"`
-	SpaceContextIDs []uuid.UUID `json:"space_context_ids,omitempty"`
-	LongTermSHAs    []string    `json:"long_term_shas,omitempty"`
+	DigestIDs          []uuid.UUID `json:"digest_ids,omitempty"`
+	SpaceContextIDs    []uuid.UUID `json:"space_context_ids,omitempty"`
+	HasMemoryPartition bool        `json:"has_memory_partition,omitempty"`
+	StableMemorySHAs   []string    `json:"stable_memory_shas,omitempty"`
+	RecalledMemorySHAs []string    `json:"recalled_memory_shas,omitempty"`
+	LongTermSHAs       []string    `json:"long_term_shas,omitempty"`
 
 	WorkingNodeIDs []uuid.UUID            `json:"working_node_ids,omitempty"`
 	WorkingMemory  []RecipeTrajectoryItem `json:"working_memory,omitempty"`
@@ -129,40 +149,11 @@ type ContextRecipe struct {
 
 	WorkbenchFiles   []RecipeFileItem `json:"workbench_files,omitempty"`
 	ContextSources   []ContextSource  `json:"context_sources,omitempty"`
+	DroppedDigestIDs []uuid.UUID      `json:"dropped_digest_ids,omitempty"`
 	DroppedNodeIDs   []uuid.UUID      `json:"dropped_node_ids,omitempty"`
 	DroppedFilePaths []string         `json:"dropped_file_paths,omitempty"`
 
 	TokenSummary RecipeTokenSummary `json:"token_summary"`
-}
-
-// FileContextDelta describes how a single workbench file changed between T_sent and T_now.
-type FileContextDelta struct {
-	Path      string `json:"path"`
-	Status    string `json:"status"` // "added", "removed", "modified"
-	OldTokens int    `json:"old_tokens"`
-	NewTokens int    `json:"new_tokens"`
-}
-
-// ContextDelta summarizes exact structural differences between a historical ThinkBundle (T_sent)
-// and a newly simulated ThinkBundle (T_now).
-type ContextDelta struct {
-	Identical             bool               `json:"identical"`
-	ConfigChanged         bool               `json:"config_changed"`
-	OldConfigScope        string             `json:"old_config_scope,omitempty"`
-	NewConfigScope        string             `json:"new_config_scope,omitempty"`
-	PersonaChanged        bool               `json:"persona_changed"`
-	FormattingChanged     bool               `json:"formatting_changed"`
-	ChangedMapbookLayers  []string           `json:"changed_mapbook_layers,omitempty"`
-	AddedLongTermCount    int                `json:"added_long_term_count"`
-	RemovedLongTermCount  int                `json:"removed_long_term_count"`
-	WorkingMemoryOldCount int                `json:"working_memory_old_count"`
-	WorkingMemoryNewCount int                `json:"working_memory_new_count"`
-	WorkingMemoryChanged  bool               `json:"working_memory_changed"`
-	CatalystChanged       bool               `json:"catalyst_changed"`
-	InTurnChanged         bool               `json:"in_turn_changed,omitempty"`
-	ContextSourcesChanged bool               `json:"context_sources_changed,omitempty"`
-	FileDeltas            []FileContextDelta `json:"file_deltas,omitempty"`
-	TokenDelta            int                `json:"token_delta"`
 }
 
 // EstimateTextTokens returns the standard 4-chars-per-token estimate with a minimum of 1 for non-empty strings.
@@ -226,187 +217,36 @@ func HashTextSHA256(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileRecipeStore persists ContextRecipes under <ledgerDir>/recipes/ and deduplicated
-// content blobs under <ledgerDir>/blobs/.
-type FileRecipeStore struct {
-	ledgerDir string
-}
-
-func NewFileRecipeStore(ledgerDir string) *FileRecipeStore {
-	return &FileRecipeStore{ledgerDir: ledgerDir}
-}
-
-func isValidHexSHA256(sha string) bool {
-	if len(sha) != 64 {
-		return false
+func putStringSliceBlobs(blobs BlobStore, items []string) ([]string, int, error) {
+	if len(items) == 0 {
+		return nil, 0, nil
 	}
-	for i := 0; i < len(sha); i++ {
-		c := sha[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
+	shas := make([]string, 0, len(items))
+	tokens := 0
+	for _, item := range items {
+		sha, err := blobs.PutBlob(item)
+		if err != nil {
+			return nil, 0, err
 		}
+		shas = append(shas, sha)
+		tokens += EstimateTextTokens(item)
 	}
-	return true
+	return shas, tokens, nil
 }
 
-func (s *FileRecipeStore) PutBlob(content string) (string, error) {
-	if content == "" {
-		return "", nil
-	}
-	if s.ledgerDir == "" {
-		return "", fmt.Errorf("ledger directory is empty")
-	}
-
-	sha := HashTextSHA256(content)
-	blobsDir := filepath.Join(s.ledgerDir, "blobs")
-	destPath := filepath.Join(blobsDir, sha)
-
-	if _, err := os.Stat(destPath); err == nil {
-		return sha, nil
-	}
-
-	if err := os.MkdirAll(blobsDir, 0755); err != nil {
-		return "", fmt.Errorf("creating blobs directory: %w", err)
-	}
-
-	tmpFile, err := os.CreateTemp(blobsDir, ".blob-*")
-	if err != nil {
-		return "", fmt.Errorf("creating temp blob: %w", err)
-	}
-	tmpName := tmpFile.Name()
-
-	if _, writeErr := tmpFile.WriteString(content); writeErr != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpName)
-		return "", fmt.Errorf("writing temp blob: %w", writeErr)
-	}
-	if closeErr := tmpFile.Close(); closeErr != nil {
-		_ = os.Remove(tmpName)
-		return "", fmt.Errorf("closing temp blob: %w", closeErr)
-	}
-	if renameErr := os.Rename(tmpName, destPath); renameErr != nil {
-		_ = os.Remove(tmpName)
-		if _, statErr := os.Stat(destPath); statErr == nil {
-			return sha, nil
-		}
-		return "", fmt.Errorf("renaming temp blob: %w", renameErr)
-	}
-	return sha, nil
-}
-
-func (s *FileRecipeStore) GetBlob(sha string) (string, error) {
-	if sha == "" {
-		return "", nil
-	}
-	if !isValidHexSHA256(sha) {
-		return "", fmt.Errorf("invalid sha256 blob key: %q", sha)
-	}
-	path := filepath.Join(s.ledgerDir, "blobs", sha)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("reading blob %s: %w", sha, err)
-	}
-	return string(data), nil
-}
-
-func (s *FileRecipeStore) SaveRecipe(recipe ContextRecipe) error {
-	if s.ledgerDir == "" {
-		return fmt.Errorf("ledger directory is empty")
-	}
-	if recipe.ID == uuid.Nil() {
-		return fmt.Errorf("recipe ID cannot be nil")
-	}
-
-	recipesDir := filepath.Join(s.ledgerDir, "recipes")
-	if err := os.MkdirAll(recipesDir, 0755); err != nil {
-		return fmt.Errorf("creating recipes directory: %w", err)
-	}
-
-	data, err := json.MarshalIndent(recipe, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling context recipe: %w", err)
-	}
-
-	destPath := filepath.Join(recipesDir, recipe.ID.String()+".json")
-	tmpFile, err := os.CreateTemp(recipesDir, ".recipe-*")
-	if err != nil {
-		return fmt.Errorf("creating temp recipe file: %w", err)
-	}
-	tmpName := tmpFile.Name()
-
-	if _, writeErr := tmpFile.Write(data); writeErr != nil {
-		closeErr := tmpFile.Close()
-		_ = os.Remove(tmpName)
-		return errors.Join(fmt.Errorf("writing temp recipe: %w", writeErr), closeErr)
-	}
-	if closeErr := tmpFile.Close(); closeErr != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("closing temp recipe: %w", closeErr)
-	}
-	if renameErr := os.Rename(tmpName, destPath); renameErr != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("renaming temp recipe: %w", renameErr)
-	}
-	return nil
-}
-
-func (s *FileRecipeStore) LoadRecipe(recipeID string) (ContextRecipe, error) {
-	trimmed := strings.TrimSpace(recipeID)
-	if trimmed == "" || filepath.Base(trimmed) != trimmed || strings.Contains(trimmed, "..") {
-		return ContextRecipe{}, fmt.Errorf("invalid recipe ID: %q", recipeID)
-	}
-	if _, err := uuid.Parse(trimmed); err != nil {
-		return ContextRecipe{}, fmt.Errorf("invalid recipe UUID %q: %w", recipeID, err)
-	}
-
-	path := filepath.Join(s.ledgerDir, "recipes", trimmed+".json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ContextRecipe{}, fmt.Errorf("reading context recipe %s: %w", trimmed, err)
-	}
-
-	var recipe ContextRecipe
-	if err := json.Unmarshal(data, &recipe); err != nil {
-		return ContextRecipe{}, fmt.Errorf("unmarshaling context recipe %s: %w", trimmed, err)
-	}
-	return recipe, nil
-}
-
-func (s *FileRecipeStore) ListRecipesForNode(targetNodeID uuid.UUID) ([]ContextRecipe, error) {
-	if targetNodeID == uuid.Nil() {
+func getStringSliceBlobs(blobs BlobStore, shas []string) ([]string, error) {
+	if len(shas) == 0 {
 		return nil, nil
 	}
-	recipesDir := filepath.Join(s.ledgerDir, "recipes")
-	entries, err := os.ReadDir(recipesDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+	items := make([]string, 0, len(shas))
+	for _, sha := range shas {
+		val, err := blobs.GetBlob(sha)
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("reading recipes directory: %w", err)
+		items = append(items, val)
 	}
-
-	var matched []ContextRecipe
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(entry.Name(), ".json")
-		rec, loadErr := s.LoadRecipe(id)
-		if loadErr != nil {
-			continue
-		}
-		if rec.TargetNodeID == targetNodeID {
-			matched = append(matched, rec)
-		}
-	}
-
-	sort.Slice(matched, func(i, j int) bool {
-		if matched[i].Iteration != matched[j].Iteration {
-			return matched[i].Iteration < matched[j].Iteration
-		}
-		return matched[i].ID.String() < matched[j].ID.String()
-	})
-	return matched, nil
+	return items, nil
 }
 
 // BuildRecipeFromBundle stores all text components of bundle (plus optional raw config YAML)
@@ -459,15 +299,35 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		})
 	}
 
-	var ltmSHAs []string
-	ltmTokens := 0
-	for _, item := range bundle.Trajectory.LongTermMemory {
-		sha, putErr := blobs.PutBlob(item)
-		if putErr != nil {
-			return ContextRecipe{}, putErr
+	hasPartition := bundle.Trajectory.HasPartitionedMemory()
+	var stableSHAs, recalledSHAs, ltmSHAs []string
+	stableTokens, recalledTokens, ltmTokens := 0, 0, 0
+
+	if hasPartition {
+		stableSHAs, stableTokens, err = putStringSliceBlobs(blobs, bundle.Trajectory.StableMemory)
+		if err != nil {
+			return ContextRecipe{}, err
 		}
-		ltmSHAs = append(ltmSHAs, sha)
-		ltmTokens += EstimateTextTokens(item)
+		recalledSHAs, recalledTokens, err = putStringSliceBlobs(blobs, bundle.Trajectory.RecalledMemory)
+		if err != nil {
+			return ContextRecipe{}, err
+		}
+		if len(bundle.Trajectory.LongTermMemory) > 0 {
+			ltmSHAs, ltmTokens, err = putStringSliceBlobs(blobs, bundle.Trajectory.LongTermMemory)
+			if err != nil {
+				return ContextRecipe{}, err
+			}
+		} else {
+			ltmSHAs = make([]string, 0, len(stableSHAs)+len(recalledSHAs))
+			ltmSHAs = append(ltmSHAs, stableSHAs...)
+			ltmSHAs = append(ltmSHAs, recalledSHAs...)
+			ltmTokens = stableTokens + recalledTokens
+		}
+	} else {
+		ltmSHAs, ltmTokens, err = putStringSliceBlobs(blobs, bundle.Trajectory.LongTermMemory)
+		if err != nil {
+			return ContextRecipe{}, err
+		}
 	}
 
 	var workingMem []RecipeTrajectoryItem
@@ -513,7 +373,6 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		var trCopy *ToolResponseRecord
 		if ev.ToolResponse != nil {
 			cp := *ev.ToolResponse
-			// Deduplicate large ToolResponse outputs into BlobStore when Output == Content
 			if cp.Output != "" && cp.Output == ev.Content {
 				cp.Output = ""
 			}
@@ -555,52 +414,72 @@ func BuildRecipeFromBundle(blobs BlobStore, meta RecipeTurnMeta, bundle ThinkBun
 		headsCopy = maps.Clone(meta.WorkbenchHeads)
 	}
 
+	strategy := strings.TrimSpace(meta.ContextStrategy)
+	if strategy == "" {
+		strategy = strings.TrimSpace(bundle.ContextStrategy)
+	}
+
 	totalTokens := rulesTokens + mapbookTokens + ltmTokens + workingTokens + catTokens + inTurnTokens + wbTokens
 
 	return ContextRecipe{
-		ID:               uuid.NewV7(),
-		TargetNodeID:     meta.TargetNodeID,
-		CatalystNodeID:   meta.CatalystNodeID,
-		SubGraphName:     meta.SubGraphName,
-		Role:             meta.Role,
-		ModelFamily:      meta.ModelFamily,
-		Model:            meta.Model,
-		Thinking:         meta.Thinking,
-		ThinkState:       meta.ThinkState,
-		ConfigScope:      meta.ConfigScope,
-		ConfigBlobSHA:    configSHA,
-		Iteration:        meta.Iteration,
-		CreatedAt:        now,
-		AsOfUnixNano:     asOf,
-		DigestionHorizon: meta.DigestionHorizon,
-		WorkbenchHeads:   headsCopy,
-		PrimaryFocus:     slices.Clone(meta.PrimaryFocus),
-		RelatedContext:   slices.Clone(meta.RelatedContext),
-		DormantLenses:    slices.Clone(meta.DormantLenses),
-		ActiveTags:       slices.Clone(bundle.ActiveTags),
-		PersonaBlobSHA:   personaSHA,
-		FormatBlobSHA:    formatSHA,
-		MapbookLayers:    mapbookLayers,
-		DigestIDs:        slices.Clone(meta.DigestIDs),
-		SpaceContextIDs:  slices.Clone(meta.SpaceContextIDs),
-		LongTermSHAs:     ltmSHAs,
-		WorkingNodeIDs:   slices.Clone(meta.WorkingNodeIDs),
-		WorkingMemory:    workingMem,
-		Catalyst:         catalystRef,
-		InTurnEvents:     inTurnItems,
-		WorkbenchFiles:   wbFiles,
-		ContextSources:   slices.Clone(bundle.ContextSources),
-		DroppedNodeIDs:   slices.Clone(meta.DroppedNodeIDs),
-		DroppedFilePaths: slices.Clone(meta.DroppedFilePaths),
+		ID:                 uuid.NewV7(),
+		TargetNodeID:       meta.TargetNodeID,
+		CatalystNodeID:     meta.CatalystNodeID,
+		SubGraphName:       meta.SubGraphName,
+		Role:               meta.Role,
+		Intention:          strings.TrimSpace(meta.Intention),
+		ModelFamily:        meta.ModelFamily,
+		Model:              meta.Model,
+		Thinking:           meta.Thinking,
+		ContextStrategy:    strategy,
+		RouterMode:         strings.TrimSpace(meta.RouterMode),
+		RoutingReason:      strings.TrimSpace(meta.RoutingReason),
+		CacheAffinityHit:   meta.CacheAffinityHit,
+		ThinkState:         meta.ThinkState,
+		ConfigScope:        meta.ConfigScope,
+		ConfigBlobSHA:      configSHA,
+		Iteration:          meta.Iteration,
+		CreatedAt:          now,
+		AsOfUnixNano:       asOf,
+		DigestionHorizon:   meta.DigestionHorizon,
+		WorkbenchHeads:     headsCopy,
+		PrimaryFocus:       slices.Clone(meta.PrimaryFocus),
+		RelatedContext:     slices.Clone(meta.RelatedContext),
+		DormantLenses:      slices.Clone(meta.DormantLenses),
+		ActiveTags:         slices.Clone(bundle.ActiveTags),
+		PersonaBlobSHA:     personaSHA,
+		FormatBlobSHA:      formatSHA,
+		MapbookLayers:      mapbookLayers,
+		DigestIDs:          slices.Clone(meta.DigestIDs),
+		SpaceContextIDs:    slices.Clone(meta.SpaceContextIDs),
+		HasMemoryPartition: hasPartition,
+		StableMemorySHAs:   stableSHAs,
+		RecalledMemorySHAs: recalledSHAs,
+		LongTermSHAs:       ltmSHAs,
+		WorkingNodeIDs:     slices.Clone(meta.WorkingNodeIDs),
+		WorkingMemory:      workingMem,
+		Catalyst:           catalystRef,
+		InTurnEvents:       inTurnItems,
+		WorkbenchFiles:     wbFiles,
+		ContextSources:     slices.Clone(bundle.ContextSources),
+		DroppedDigestIDs:   slices.Clone(meta.DroppedDigestIDs),
+		DroppedNodeIDs:     slices.Clone(meta.DroppedNodeIDs),
+		DroppedFilePaths:   slices.Clone(meta.DroppedFilePaths),
 		TokenSummary: RecipeTokenSummary{
-			RulesTokens:      rulesTokens,
-			MapbookTokens:    mapbookTokens,
-			LongTermTokens:   ltmTokens,
-			WorkingMemTokens: workingTokens,
-			CatalystTokens:   catTokens,
-			InTurnTokens:     inTurnTokens,
-			WorkbenchTokens:  wbTokens,
-			TotalTokens:      totalTokens,
+			RulesTokens:        rulesTokens,
+			MapbookTokens:      mapbookTokens,
+			StableMemoryTokens: stableTokens,
+			RecalledTokens:     recalledTokens,
+			LongTermTokens:     ltmTokens,
+			WorkingMemTokens:   workingTokens,
+			CatalystTokens:     catTokens,
+			InTurnTokens:       inTurnTokens,
+			WorkbenchTokens:    wbTokens,
+			TotalTokens:        totalTokens,
+			PromptTokens:       meta.PromptTokens,
+			CachedTokens:       meta.CachedTokens,
+			ThoughtsTokens:     meta.ThoughtsTokens,
+			OutputTokens:       meta.OutputTokens,
 		},
 	}, nil
 }
@@ -620,35 +499,55 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 		return ThinkBundle{}, err
 	}
 
-	layerMaps := make(map[string]string, len(recipe.MapbookLayers))
-	for _, layer := range recipe.MapbookLayers {
-		val, getErr := blobs.GetBlob(layer.BlobSHA)
-		if getErr != nil {
-			return ThinkBundle{}, getErr
+	var layerMaps map[string]string
+	if len(recipe.MapbookLayers) > 0 {
+		layerMaps = make(map[string]string, len(recipe.MapbookLayers))
+		for _, layer := range recipe.MapbookLayers {
+			val, getErr := blobs.GetBlob(layer.BlobSHA)
+			if getErr != nil {
+				return ThinkBundle{}, getErr
+			}
+			layerMaps[layer.Layer] = val
 		}
-		layerMaps[layer.Layer] = val
 	}
 
-	ltm := make([]string, 0, len(recipe.LongTermSHAs))
-	for _, sha := range recipe.LongTermSHAs {
-		val, getErr := blobs.GetBlob(sha)
-		if getErr != nil {
-			return ThinkBundle{}, getErr
+	var stableMem, recalledMem []string
+	hasPartition := recipe.HasMemoryPartition || len(recipe.StableMemorySHAs) > 0 || len(recipe.RecalledMemorySHAs) > 0
+	if hasPartition {
+		stableMem, err = getStringSliceBlobs(blobs, recipe.StableMemorySHAs)
+		if err != nil {
+			return ThinkBundle{}, err
 		}
-		ltm = append(ltm, val)
+		recalledMem, err = getStringSliceBlobs(blobs, recipe.RecalledMemorySHAs)
+		if err != nil {
+			return ThinkBundle{}, err
+		}
 	}
 
-	working := make([]TrajectoryEvent, 0, len(recipe.WorkingMemory))
-	for _, item := range recipe.WorkingMemory {
-		val, getErr := blobs.GetBlob(item.BlobSHA)
-		if getErr != nil {
-			return ThinkBundle{}, getErr
+	ltm, err := getStringSliceBlobs(blobs, recipe.LongTermSHAs)
+	if err != nil {
+		return ThinkBundle{}, err
+	}
+	if len(ltm) == 0 && hasPartition && (len(stableMem) > 0 || len(recalledMem) > 0) {
+		ltm = make([]string, 0, len(stableMem)+len(recalledMem))
+		ltm = append(ltm, stableMem...)
+		ltm = append(ltm, recalledMem...)
+	}
+
+	var working []TrajectoryEvent
+	if len(recipe.WorkingMemory) > 0 {
+		working = make([]TrajectoryEvent, 0, len(recipe.WorkingMemory))
+		for _, item := range recipe.WorkingMemory {
+			val, getErr := blobs.GetBlob(item.BlobSHA)
+			if getErr != nil {
+				return ThinkBundle{}, getErr
+			}
+			working = append(working, TrajectoryEvent{
+				ID:      item.EventID,
+				Role:    item.Role,
+				Content: val,
+			})
 		}
-		working = append(working, TrajectoryEvent{
-			ID:      item.EventID,
-			Role:    item.Role,
-			Content: val,
-		})
 	}
 
 	catText, err := blobs.GetBlob(recipe.Catalyst.BlobSHA)
@@ -678,17 +577,20 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 		}
 	}
 
-	wb := make([]WorkbenchItem, 0, len(recipe.WorkbenchFiles))
-	for _, item := range recipe.WorkbenchFiles {
-		val, getErr := blobs.GetBlob(item.BlobSHA)
-		if getErr != nil {
-			return ThinkBundle{}, getErr
+	var wb []WorkbenchItem
+	if len(recipe.WorkbenchFiles) > 0 {
+		wb = make([]WorkbenchItem, 0, len(recipe.WorkbenchFiles))
+		for _, item := range recipe.WorkbenchFiles {
+			val, getErr := blobs.GetBlob(item.BlobSHA)
+			if getErr != nil {
+				return ThinkBundle{}, getErr
+			}
+			wb = append(wb, WorkbenchItem{
+				Path:       item.Path,
+				Content:    val,
+				TokenCount: item.TokenCount,
+			})
 		}
-		wb = append(wb, WorkbenchItem{
-			Path:       item.Path,
-			Content:    val,
-			TokenCount: item.TokenCount,
-		})
 	}
 
 	return ThinkBundle{
@@ -698,6 +600,8 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 		},
 		Mapbook: Mapbook{Maps: layerMaps},
 		Trajectory: Trajectory{
+			StableMemory:   stableMem,
+			RecalledMemory: recalledMem,
 			LongTermMemory: ltm,
 			WorkingMemory:  working,
 			Catalyst: TrajectoryEvent{
@@ -707,198 +611,9 @@ func ReconstructBundleFromRecipe(blobs BlobStore, recipe ContextRecipe) (ThinkBu
 			},
 			InTurnEvents: inTurn,
 		},
-		Workbench:      wb,
-		ContextSources: slices.Clone(recipe.ContextSources),
-		ActiveTags:     slices.Clone(recipe.ActiveTags),
+		Workbench:       wb,
+		ContextSources:  slices.Clone(recipe.ContextSources),
+		ActiveTags:      slices.Clone(recipe.ActiveTags),
+		ContextStrategy: recipe.ContextStrategy,
 	}, nil
-}
-
-func totalBundleTokens(b ThinkBundle) int {
-	total := EstimateTextTokens(b.Rules.Persona) + EstimateTextTokens(b.Rules.FormattingConstraints)
-	for _, v := range b.Mapbook.Maps {
-		total += EstimateTextTokens(v)
-	}
-	for _, v := range b.Trajectory.LongTermMemory {
-		total += EstimateTextTokens(v)
-	}
-	for _, v := range b.Trajectory.WorkingMemory {
-		total += EstimateTextTokens(v.Content)
-	}
-	total += EstimateTextTokens(b.Trajectory.Catalyst.Content)
-	for _, ev := range b.Trajectory.InTurnEvents {
-		total += estimateTrajectoryEventTokens(ev)
-	}
-	for _, item := range b.Workbench {
-		if item.TokenCount > 0 {
-			total += item.TokenCount
-		} else {
-			total += EstimateTextTokens(item.Content)
-		}
-	}
-	return total
-}
-
-func inTurnEventsEqual(a, b []TrajectoryEvent) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Role != b[i].Role || a[i].Content != b[i].Content {
-			return false
-		}
-		if (a[i].ToolCall == nil) != (b[i].ToolCall == nil) {
-			return false
-		}
-		if a[i].ToolCall != nil {
-			if a[i].ToolCall.ID != b[i].ToolCall.ID ||
-				a[i].ToolCall.Name != b[i].ToolCall.Name ||
-				!bytes.Equal(a[i].ToolCall.ThoughtSignature, b[i].ToolCall.ThoughtSignature) ||
-				!reflect.DeepEqual(a[i].ToolCall.Args, b[i].ToolCall.Args) {
-				return false
-			}
-		}
-		if (a[i].ToolResponse == nil) != (b[i].ToolResponse == nil) {
-			return false
-		}
-		if a[i].ToolResponse != nil && *a[i].ToolResponse != *b[i].ToolResponse {
-			return false
-		}
-	}
-	return true
-}
-
-// ComputeContextDelta compares an As-Sent ThinkBundle against a newly simulated As-Now ThinkBundle.
-func ComputeContextDelta(asSent, asNow ThinkBundle) ContextDelta {
-	delta := ContextDelta{
-		PersonaChanged:        asSent.Rules.Persona != asNow.Rules.Persona,
-		FormattingChanged:     asSent.Rules.FormattingConstraints != asNow.Rules.FormattingConstraints,
-		WorkingMemoryOldCount: len(asSent.Trajectory.WorkingMemory),
-		WorkingMemoryNewCount: len(asNow.Trajectory.WorkingMemory),
-		CatalystChanged:       asSent.Trajectory.Catalyst.Content != asNow.Trajectory.Catalyst.Content || asSent.Trajectory.Catalyst.Role != asNow.Trajectory.Catalyst.Role,
-		InTurnChanged:         !inTurnEventsEqual(asSent.Trajectory.InTurnEvents, asNow.Trajectory.InTurnEvents),
-		ContextSourcesChanged: !slices.Equal(asSent.ContextSources, asNow.ContextSources),
-		TokenDelta:            totalBundleTokens(asNow) - totalBundleTokens(asSent),
-	}
-
-	allLayers := make(map[string]bool)
-	for k := range asSent.Mapbook.Maps {
-		allLayers[k] = true
-	}
-	for k := range asNow.Mapbook.Maps {
-		allLayers[k] = true
-	}
-	for layer := range allLayers {
-		if asSent.Mapbook.Maps[layer] != asNow.Mapbook.Maps[layer] {
-			delta.ChangedMapbookLayers = append(delta.ChangedMapbookLayers, layer)
-		}
-	}
-	sort.Strings(delta.ChangedMapbookLayers)
-
-	sentLTM := make(map[string]int, len(asSent.Trajectory.LongTermMemory))
-	for _, item := range asSent.Trajectory.LongTermMemory {
-		sentLTM[item]++
-	}
-	nowLTM := make(map[string]int, len(asNow.Trajectory.LongTermMemory))
-	for _, item := range asNow.Trajectory.LongTermMemory {
-		nowLTM[item]++
-	}
-	for item, count := range nowLTM {
-		if diff := count - sentLTM[item]; diff > 0 {
-			delta.AddedLongTermCount += diff
-		}
-	}
-	for item, count := range sentLTM {
-		if diff := count - nowLTM[item]; diff > 0 {
-			delta.RemovedLongTermCount += diff
-		}
-	}
-
-	if len(asSent.Trajectory.WorkingMemory) != len(asNow.Trajectory.WorkingMemory) {
-		delta.WorkingMemoryChanged = true
-	} else {
-		for i := range asSent.Trajectory.WorkingMemory {
-			if asSent.Trajectory.WorkingMemory[i].Role != asNow.Trajectory.WorkingMemory[i].Role ||
-				asSent.Trajectory.WorkingMemory[i].Content != asNow.Trajectory.WorkingMemory[i].Content {
-				delta.WorkingMemoryChanged = true
-				break
-			}
-		}
-	}
-
-	sentFiles := make(map[string]WorkbenchItem, len(asSent.Workbench))
-	for _, f := range asSent.Workbench {
-		sentFiles[f.Path] = f
-	}
-	nowFiles := make(map[string]WorkbenchItem, len(asNow.Workbench))
-	for _, f := range asNow.Workbench {
-		nowFiles[f.Path] = f
-	}
-
-	allPaths := make(map[string]bool)
-	for p := range sentFiles {
-		allPaths[p] = true
-	}
-	for p := range nowFiles {
-		allPaths[p] = true
-	}
-
-	sortedPaths := make([]string, 0, len(allPaths))
-	for p := range allPaths {
-		sortedPaths = append(sortedPaths, p)
-	}
-	sort.Strings(sortedPaths)
-
-	for _, p := range sortedPaths {
-		oldF, hadOld := sentFiles[p]
-		newF, hasNew := nowFiles[p]
-		oldTok := oldF.TokenCount
-		if oldTok == 0 && oldF.Content != "" {
-			oldTok = EstimateTextTokens(oldF.Content)
-		}
-		newTok := newF.TokenCount
-		if newTok == 0 && newF.Content != "" {
-			newTok = EstimateTextTokens(newF.Content)
-		}
-
-		switch {
-		case !hadOld && hasNew:
-			delta.FileDeltas = append(delta.FileDeltas, FileContextDelta{
-				Path: p, Status: "added", OldTokens: 0, NewTokens: newTok,
-			})
-		case hadOld && !hasNew:
-			delta.FileDeltas = append(delta.FileDeltas, FileContextDelta{
-				Path: p, Status: "removed", OldTokens: oldTok, NewTokens: 0,
-			})
-		case oldF.Content != newF.Content:
-			delta.FileDeltas = append(delta.FileDeltas, FileContextDelta{
-				Path: p, Status: "modified", OldTokens: oldTok, NewTokens: newTok,
-			})
-		}
-	}
-
-	delta.Identical = !delta.PersonaChanged &&
-		!delta.FormattingChanged &&
-		len(delta.ChangedMapbookLayers) == 0 &&
-		delta.AddedLongTermCount == 0 &&
-		delta.RemovedLongTermCount == 0 &&
-		!delta.WorkingMemoryChanged &&
-		!delta.CatalystChanged &&
-		!delta.InTurnChanged &&
-		!delta.ContextSourcesChanged &&
-		len(delta.FileDeltas) == 0
-
-	return delta
-}
-
-// ApplyConfigProvenanceDelta enriches delta with ThinkState YAML tier/hash drift.
-func ApplyConfigProvenanceDelta(delta *ContextDelta, oldScope, oldSHA, newScope, newSHA string) {
-	if delta == nil {
-		return
-	}
-	delta.OldConfigScope = oldScope
-	delta.NewConfigScope = newScope
-	if (oldSHA != "" && newSHA != "" && oldSHA != newSHA) || (oldScope != "" && newScope != "" && oldScope != newScope) {
-		delta.ConfigChanged = true
-		delta.Identical = false
-	}
 }

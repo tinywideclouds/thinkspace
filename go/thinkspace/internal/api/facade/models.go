@@ -38,6 +38,17 @@ type SpaceState struct {
 	IsConfigured bool
 }
 
+// ComposerModePreset describes a selectable role/model tier exposed to the composer UI beside [Send].
+type ComposerModePreset struct {
+	ID              string
+	Label           string
+	Description     string
+	Role            string
+	Model           string
+	Thinking        string
+	DefaultStrategy string
+}
+
 type CandidateReviewOption struct {
 	CandidateID       string                    `json:"candidateId"`
 	BranchRef         string                    `json:"branchRef"`
@@ -90,6 +101,9 @@ type SubmitPrompt struct {
 	FlowOverride      flows.EscalationFlow
 	TargetFlow        string
 	RoleOverride      string
+	ContextStrategy   string
+	ModelOverride     string
+	ThinkingOverride  string
 	AdditionalContext string
 	ContextSources    []cognition.ContextSource
 }
@@ -102,11 +116,14 @@ func (s SubmitPrompt) EffectiveTargetFlow() string {
 }
 
 type RetryTurn struct {
-	SpaceID       string
-	ChatID        string
-	TargetEventID string
-	RoleOverride  string
-	TargetFlow    string
+	SpaceID          string
+	ChatID           string
+	TargetEventID    string
+	RoleOverride     string
+	TargetFlow       string
+	ContextStrategy  string
+	ModelOverride    string
+	ThinkingOverride string
 }
 
 type CancelTurn struct {
@@ -115,11 +132,12 @@ type CancelTurn struct {
 }
 
 type StartAside struct {
-	SpaceID        string
-	ChatID         string
-	ForkPoint      string
-	InitialPrompt  string
-	ContextSources []cognition.ContextSource
+	SpaceID         string
+	ChatID          string
+	ForkPoint       string
+	InitialPrompt   string
+	ContextSources  []cognition.ContextSource
+	ContextStrategy string
 }
 
 type SubmitAsidePrompt struct {
@@ -129,6 +147,9 @@ type SubmitAsidePrompt struct {
 	Text              string
 	AdditionalContext string
 	ContextSources    []cognition.ContextSource
+	ContextStrategy   string
+	ModelOverride     string
+	ThinkingOverride  string
 }
 
 type RejoinAside struct {
@@ -167,6 +188,7 @@ type ApproveContext struct {
 	Approved               bool
 	RetainedFilePaths      []string
 	RetainedHistoryIndices []int
+	RetainedDigestIndices  []int
 	BranchInstructions     map[string]string
 }
 

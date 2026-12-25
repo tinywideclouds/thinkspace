@@ -33,6 +33,7 @@ export type ContextInspectionMode = 'sent' | 'now' | 'compare';
 export interface ContextApprovalEvent {
   retainedFilePaths: string[];
   retainedHistoryIndices: number[];
+  retainedDigestIndices?: number[];
   branchInstructions?: Record<string, string>;
 }
 
@@ -149,6 +150,18 @@ export class ContextInspectorComponent {
       return recipeInspection.asNow;
     }
     return recipeInspection.asSent;
+  });
+
+  public cacheHitPercent = computed<number | null>(() => {
+    const summary = this.inspection()?.recipe.tokenSummary;
+    if (!summary?.cachedTokens || summary.cachedTokens <= 0) {
+      return null;
+    }
+    const denom = summary.promptTokens && summary.promptTokens > 0 ? summary.promptTokens : 0;
+    if (denom <= 0) {
+      return null;
+    }
+    return Math.min(100, Math.round((summary.cachedTokens / denom) * 100));
   });
 
   public activeFocusView = computed<AttentionFocus>(() => {
@@ -288,6 +301,18 @@ export class ContextInspectorComponent {
     return this.context()?.managerSystemPrompt || '';
   });
 
+  public stableMemoryItems = computed<string[]>(() => {
+    return this.activeBundle()?.stableMemory || [];
+  });
+
+  public recalledMemoryItems = computed<string[]>(() => {
+    return this.activeBundle()?.recalledMemory || [];
+  });
+
+  public hasPartitionedMemory = computed<boolean>(
+    () => this.stableMemoryItems().length > 0 || this.recalledMemoryItems().length > 0
+  );
+
   public longTermMemoryItems = computed<string[]>(() => {
     const bundle = this.activeBundle();
     if (bundle) {
@@ -330,6 +355,10 @@ export class ContextInspectorComponent {
 
   public retainedHistory = linkedSignal<Set<number>>(() => {
     return new Set(this.historyEntries().map((entry) => entry.index));
+  });
+
+  public retainedDigests = linkedSignal<Set<number>>(() => {
+    return new Set(this.longTermMemoryItems().map((_, index) => index));
   });
 
   public totalFileTokens = computed<number>(() => {
@@ -385,8 +414,21 @@ export class ContextInspectorComponent {
     this.retainedHistory.set(current);
   }
 
+  public toggleDigest(index: number): void {
+    const current = new Set(this.retainedDigests());
+    if (current.has(index)) {
+      current.delete(index);
+    } else {
+      current.add(index);
+    }
+    this.retainedDigests.set(current);
+  }
+
   public onApprove(): void {
     const allHistory = this.context()?.recentHistory || [];
+    const totalDigests = this.longTermMemoryItems().length;
+    const retainedDigests = this.retainedDigests();
+    const digestsPruned = totalDigests > 0 && retainedDigests.size < totalDigests;
 
     if (this.isWorkerStage()) {
       const edits = this.editedTaskInstructions();
@@ -404,6 +446,9 @@ export class ContextInspectorComponent {
         retainedFilePaths: Array.from(this.retainedFiles()),
         retainedHistoryIndices: allHistory.map((_, index) => index),
       };
+      if (digestsPruned) {
+        payload.retainedDigestIndices = Array.from(retainedDigests).sort((a, b) => a - b);
+      }
       if (Object.keys(modifiedInstructions).length > 0) {
         payload.branchInstructions = modifiedInstructions;
       }
@@ -418,10 +463,14 @@ export class ContextInspectorComponent {
       }
     });
 
-    this.approve.emit({
+    const payload: ContextApprovalEvent = {
       retainedFilePaths: Array.from(this.retainedFiles()),
       retainedHistoryIndices: Array.from(retained).sort((a, b) => a - b),
-    });
+    };
+    if (digestsPruned) {
+      payload.retainedDigestIndices = Array.from(retainedDigests).sort((a, b) => a - b);
+    }
+    this.approve.emit(payload);
   }
 
   public async onCopyAction(): Promise<void> {
@@ -431,13 +480,24 @@ export class ContextInspectorComponent {
       return;
     }
 
+    const rec = recipeInspection.recipe;
     const targetBundle =
       this.activeMode() === 'now' && recipeInspection.asNow
         ? recipeInspection.asNow
         : recipeInspection.asSent;
+    const metaParts = [
+      `Role: ${rec.role}`,
+      ...(rec.intention ? [`Intention: ${rec.intention}`] : []),
+      `ThinkState: ${rec.thinkState}`,
+      `Model: ${rec.model}`,
+      ...(rec.thinking ? [`Thinking: ${rec.thinking}`] : []),
+      ...(rec.contextStrategy ? [`Strategy: ${rec.contextStrategy}`] : []),
+      ...(rec.routerMode ? [`Router: ${rec.routerMode}`] : []),
+    ];
     const formatted = [
       `# Context Bundle (${this.activeMode().toUpperCase()})`,
-      `Role: ${recipeInspection.recipe.role} | ThinkState: ${recipeInspection.recipe.thinkState} | Model: ${recipeInspection.recipe.model}`,
+      metaParts.join(' | '),
+      ...(rec.routingReason ? [`Routing Reason: ${rec.routingReason}`] : []),
       '',
       '## System Rules',
       targetBundle.persona,

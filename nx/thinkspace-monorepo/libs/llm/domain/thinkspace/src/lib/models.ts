@@ -2,6 +2,32 @@ export type ChallengeTrigger = 'off' | 'on_demand' | 'auto_before_review';
 export type ChallengeRetention = 'ephemeral' | 'keep_on_fix' | 'keep_always';
 export type ScaffoldRuntimeKind = 'local' | 'container';
 export type LocalVerifyLevel = 'none' | 'safe' | 'full';
+export type ContextStrategy = 'auto' | 'short' | 'medium' | 'long';
+
+export function normalizeContextStrategy(
+  raw?: string | null
+): ContextStrategy | undefined {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'auto':
+    case 'default':
+      return 'auto';
+    case 'short':
+    case 'lean':
+    case 'minimal':
+      return 'short';
+    case 'medium':
+    case 'med':
+    case 'balanced':
+      return 'medium';
+    case 'long':
+    case 'deep':
+    case 'full':
+      return 'long';
+    default:
+      return undefined;
+  }
+}
+
 export type ContainerProfileState =
   | 'unsupported'
   | 'unavailable'
@@ -11,6 +37,18 @@ export type ContainerProfileState =
 
 export interface AppConfig {
   supportedThinkStates: string[];
+}
+
+export interface AvailableModel {
+  id: string;
+  family: string;
+  name: string;
+  description?: string;
+}
+
+export interface SpaceModelsCatalog {
+  availableModels: AvailableModel[];
+  defaultRouter: string;
 }
 
 export interface SpaceInfo {
@@ -74,6 +112,46 @@ export interface ComposerCommand {
   subcommands?: ComposerCommand[];
 }
 
+export interface ComposerModePreset {
+  id: string;
+  label: string;
+  description?: string;
+  role?: string;
+  model?: string;
+  thinking?: string;
+  defaultStrategy?: ContextStrategy;
+}
+
+export function buildFallbackModePresets(hasChatRole: boolean): ComposerModePreset[] {
+  const presets: ComposerModePreset[] = [
+    {
+      id: 'auto',
+      label: 'Auto',
+      description: hasChatRole
+        ? 'Fast Chat advisor with automatic escalation to Lead Architect'
+        : 'Route directly to Lead Architect',
+      defaultStrategy: hasChatRole ? 'medium' : 'long',
+    },
+  ];
+  if (hasChatRole) {
+    presets.push({
+      id: 'chat',
+      label: 'Chat',
+      description: 'Keep turn in fast conversational ideation mode',
+      role: 'chat',
+      defaultStrategy: 'medium',
+    });
+  }
+  presets.push({
+    id: 'architect',
+    label: 'Architect',
+    description: 'Deep architectural reasoning, planning, and workspace delegation',
+    role: 'manager',
+    defaultStrategy: 'long',
+  });
+  return presets;
+}
+
 export interface SpaceShortcutsCatalog {
   sourceRoot?: string;
   thinkState: string;
@@ -83,6 +161,7 @@ export interface SpaceShortcutsCatalog {
   defaultChallengeRetention?: ChallengeRetention | '';
   shortcuts: ThinkStateShortcut[];
   commands?: ComposerCommand[];
+  modePresets?: ComposerModePreset[];
 }
 
 export interface ReviewPolicyConfig {

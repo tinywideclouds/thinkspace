@@ -5,6 +5,7 @@ import { of, throwError } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { FileIndexClientService } from '@org/core-file-client';
 import { WikipediaClientService } from '@org/core-wiki-client';
+import { AvailableModel } from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   AsideStore,
@@ -26,6 +27,11 @@ describe('ChatComposerComponent', () => {
   const pausePhaseGateSpy = vi.fn();
   const closeDrawerSpy = vi.fn();
   const activeSpaceIdSig = signal<string | null>('epic-nodes');
+  const availableModelsSig = signal<AvailableModel[]>([
+    { id: 'chat', family: 'gemini', name: 'gemini-4-neon', description: 'Balanced chat' },
+    { id: 'deep', family: 'gemini', name: 'gemini-4-carbon', description: 'Deep architect' },
+    { id: 'fast', family: 'gemini', name: 'gemini-4-helium', description: 'Fast worker' },
+  ]);
   const isTurnRunningSig = signal<boolean>(false);
   const isDeepTurnEscalatedSig = signal<boolean>(false);
   const isAsideDrawerOpenSig = signal<boolean>(false);
@@ -97,6 +103,7 @@ describe('ChatComposerComponent', () => {
           provide: ThinkspaceStateService,
           useValue: {
             activeSpaceId: activeSpaceIdSig,
+            availableModels: availableModelsSig,
             commands: signal([
               {
                 id: 'flow:guided_epic',
@@ -108,6 +115,11 @@ describe('ChatComposerComponent', () => {
               },
             ]),
             shortcuts: signal([]),
+            modePresets: signal([]),
+            selectedModePresetId: signal('auto'),
+            selectedContextStrategy: signal('auto'),
+            setModePreset: vi.fn(),
+            setContextStrategy: vi.fn(),
             hasChatRole: signal(true),
           },
         },
@@ -139,6 +151,38 @@ describe('ChatComposerComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('binds workspaceState.availableModels into ChatInputComponent and forwards selected engine tier override on submit', () => {
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+    const host = inputDebug.nativeElement as HTMLElement;
+
+    expect(chatInput.availableModels().map((m) => m.id)).toEqual(['chat', 'deep', 'fast']);
+
+    const optionsToggle = host.querySelector(
+      'button[aria-label="Toggle send and context options"]'
+    ) as HTMLButtonElement;
+    optionsToggle.click();
+    fixture.detectChanges();
+
+    const fastBtn = host.querySelector(
+      'button[aria-label="Select model fast"]'
+    ) as HTMLButtonElement;
+    expect(fastBtn).toBeTruthy();
+    fastBtn.click();
+    fixture.detectChanges();
+
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = 'Quick syntax check';
+    chatInput.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(submitPromptSpy).toHaveBeenCalledWith({
+      text: 'Quick syntax check',
+      roleOverride: undefined,
+      modelOverride: 'fast',
+    });
   });
 
   it('queries FileIndexClientService scoped to activeSpaceId on !f / !file input and forwards fs:// contextSources on submit', () => {

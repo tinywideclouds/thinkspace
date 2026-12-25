@@ -100,7 +100,7 @@ intake:
           topic_name_description: "A brief, human-readable title for the chapter."
           tags_description: "An array of semantic tags that index this digest chapter."
           instruction_description: "Key facts, decisions, or details that must be preserved."
-          is_sticky_description: "Set to true ONLY for permanent workspace-wide rules; leave false for normal tag-indexed chapters."
+          is_sticky_description: "Set to true ONLY for permanent workspace-wide ideas; leave false for normal tag-indexed chapters."
 
     worker:
       intention: "simple_chat"

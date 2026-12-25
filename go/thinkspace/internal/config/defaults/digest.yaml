@@ -1,3 +1,6 @@
+# description: tool definition for creation of digests. Digests are a level 2 'memory' of a group of turns to enable 
+# longer term memory retention of concepts without crowding context - they can also be used in the UI as chat 'chapters'
+# and enabling *fast* navigation to previous parts of a chat.
 digest:
   version: 2
   type: "core"

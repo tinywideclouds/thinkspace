@@ -16,6 +16,7 @@ describe('ThinkspaceStateService', () => {
     createChat: ReturnType<typeof vi.fn>;
     getSpaceSettings: ReturnType<typeof vi.fn>;
     updateSpaceSettings: ReturnType<typeof vi.fn>;
+    getSpaceModels: ReturnType<typeof vi.fn>;
     getShortcuts: ReturnType<typeof vi.fn>;
     getScaffoldSpec: ReturnType<typeof vi.fn>;
     saveScaffoldConfig: ReturnType<typeof vi.fn>;
@@ -49,6 +50,29 @@ describe('ThinkspaceStateService', () => {
       })),
       getSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
       updateSpaceSettings: vi.fn().mockImplementation(async (_spaceId, settings) => settings),
+      getSpaceModels: vi.fn().mockImplementation(async (spaceId: string) => ({
+        defaultRouter: spaceId === 'python' ? 'deterministic' : 'off',
+        availableModels: [
+          {
+            id: 'chat',
+            family: 'gemini',
+            name: 'gemini-4-neon',
+            description: 'Balanced conversational reasoning',
+          },
+          {
+            id: 'deep',
+            family: 'gemini',
+            name: 'gemini-4-carbon',
+            description: 'Deep architectural synthesis',
+          },
+          {
+            id: 'fast',
+            family: 'gemini',
+            name: 'gemini-4-helium',
+            description: 'Fast generation',
+          },
+        ],
+      })),
       getShortcuts: vi.fn().mockResolvedValue({
         sourceRoot: 'main',
         thinkState: 'golang',
@@ -143,27 +167,33 @@ describe('ThinkspaceStateService', () => {
     service = TestBed.inject(ThinkspaceStateService);
   });
 
-  it('loads appConfig + spaces on instantiation, computes activeChatSourceRoot, and supports createSpace + configured createChat', async () => {
+  it('loads appConfig + spaces + space models on instantiation, updates models when switching spaces, and supports createSpace + configured createChat', async () => {
     await flushAsync();
     expect(service.supportedThinkStates()).toEqual(['concept', 'golang', 'typescript']);
     expect(service.spaces().length).toBe(2);
     expect(service.activeSpaceId()).toBe('golang');
     expect(service.activeChatId()).toBe('chat-1');
     expect(service.activeChatSourceRoot()).toBe('main');
+    expect(service.availableModels().map((m) => m.id)).toEqual(['chat', 'deep', 'fast']);
+    expect(service.defaultRouter()).toBe('off');
 
     await service.loadChats('python', 'chat-2');
+    await flushAsync();
     expect(service.activeSpaceId()).toBe('python');
     expect(service.activeChatId()).toBe('chat-2');
     expect(service.activeChatSourceRoot()).toBe('ng-ui');
+    expect(service.defaultRouter()).toBe('deterministic');
 
     const created = await service.createSpace(
       { name: 'Early Mediterranean', thinkState: 'concept' },
       { createInitialChat: true }
     );
+    await flushAsync();
     expect(created?.space.id).toBe('early-med');
     expect(created?.initialChat?.id).toBe('new-chat-1');
     expect(service.activeSpaceId()).toBe('early-med');
     expect(service.activeChatId()).toBe('new-chat-1');
+    expect(apiMock.getSpaceModels).toHaveBeenCalledWith('early-med');
   });
 
   it('ignores stale out-of-order loadChats responses when switching spaces rapidly', async () => {
@@ -224,5 +254,48 @@ describe('ThinkspaceStateService', () => {
     });
     expect(switched?.currentRootRuntime).toBe('container');
     expect(service.containerReadiness()).toBeNull();
+  });
+
+  it('populates modePresets from shortcuts catalog and tracks sticky composer mode & context strategy', async () => {
+    await flushAsync();
+
+    apiMock.getShortcuts.mockResolvedValueOnce({
+      sourceRoot: 'main',
+      thinkState: 'golang',
+      hasChatRole: true,
+      shortcuts: [],
+      modePresets: [
+        { id: 'auto', label: 'Auto', defaultStrategy: 'medium' },
+        {
+          id: 'chat',
+          label: 'Chat',
+          role: 'chat',
+          model: 'gemini-4-neon',
+          thinking: 'low',
+          defaultStrategy: 'medium',
+        },
+        {
+          id: 'architect',
+          label: 'Architect',
+          role: 'manager',
+          model: 'gemini-4-carbon',
+          thinking: 'high',
+          defaultStrategy: 'long',
+        },
+      ],
+    });
+
+    await service.loadShortcuts({ thinkState: 'golang' });
+    expect(service.modePresets()).toHaveLength(3);
+    expect(service.selectedModePresetId()).toBe('auto');
+    expect(service.effectiveContextStrategy()).toBe('medium');
+
+    service.setModePreset('architect');
+    expect(service.activeModePreset().role).toBe('manager');
+    expect(service.effectiveContextStrategy()).toBe('long');
+
+    service.setContextStrategy('short');
+    expect(service.selectedContextStrategy()).toBe('short');
+    expect(service.effectiveContextStrategy()).toBe('short');
   });
 });

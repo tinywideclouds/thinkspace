@@ -71,6 +71,8 @@ func BuildCandidateReviewOptions(candidates []flows.Candidate, records []flows.A
 }
 
 // ProjectTurnContext projects a ThinkBundle and attention focus into a TurnContext.
+// LongTermMemory uses Trajectory.CombinedLongTermMemory() (StableMemory followed by RecalledMemory)
+// so RetainedDigestIndices maps deterministically back onto both partitions.
 func ProjectTurnContext(spaceID, chatID string, responseID uuid.UUID, stage ContextStage, bundle *cognition.ThinkBundle, focus thinkgraph.AttentionFocus) TurnContext {
 	var recentHistory []string
 	if bundle != nil {
@@ -113,7 +115,7 @@ func ProjectTurnContext(spaceID, chatID string, responseID uuid.UUID, stage Cont
 
 	if bundle != nil {
 		turnContext.ManagerSystemPrompt = bundle.Rules.Persona
-		turnContext.LongTermMemory = bundle.Trajectory.LongTermMemory
+		turnContext.LongTermMemory = bundle.Trajectory.CombinedLongTermMemory()
 	}
 
 	return turnContext
@@ -186,6 +188,10 @@ func FormatBundlePreviewMarkdown(title string, bundle *cognition.ThinkBundle) st
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", title)
 
+	if bundle.ContextStrategy != "" {
+		fmt.Fprintf(&b, "- **Context Strategy:** `%s`\n\n", bundle.ContextStrategy)
+	}
+
 	b.WriteString("## System Persona\n\n```text\n")
 	b.WriteString(bundle.Rules.Persona)
 	b.WriteString("\n```\n\n")
@@ -196,9 +202,10 @@ func FormatBundlePreviewMarkdown(title string, bundle *cognition.ThinkBundle) st
 		b.WriteString("\n```\n\n")
 	}
 
-	if len(bundle.Trajectory.LongTermMemory) > 0 {
+	combinedLTM := bundle.Trajectory.CombinedLongTermMemory()
+	if len(combinedLTM) > 0 {
 		b.WriteString("## Long-Term Memory / Context Digest\n\n")
-		for i, item := range bundle.Trajectory.LongTermMemory {
+		for i, item := range combinedLTM {
 			fmt.Fprintf(&b, "### Item %d\n\n%s\n\n", i+1, item)
 		}
 	}

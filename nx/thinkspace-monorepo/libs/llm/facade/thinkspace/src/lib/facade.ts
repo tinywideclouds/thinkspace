@@ -20,6 +20,7 @@ import {
   ContainerProfileState as ProtoContainerProfileState,
   ContainerReadinessResponseSchema,
   ContainerRuntimeProfile as ProtoContainerRuntimeProfile,
+  ContextStrategy as ProtoContextStrategy,
   CreateChatRequestSchema,
   CreateSpaceRequestSchema,
   ImagePolicy as ProtoImagePolicy,
@@ -32,6 +33,7 @@ import {
   RuntimeKind as ProtoRuntimeKind,
   SaveThinkStateConfigRequestSchema,
   SpaceInfoSchema,
+  SpaceModelsCatalogSchema,
   SpaceSettingsSchema,
   SpaceShortcutsCatalogSchema,
   ThinkStateScaffoldSpec as ProtoThinkStateScaffoldSpec,
@@ -39,14 +41,17 @@ import {
 } from '@org/llm-core-protos';
 import {
   AppConfig,
+  AvailableModel,
   ChallengeRetention,
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
   ComposerCommandKind,
+  ComposerModePreset,
   ContainerProfileState,
   ContainerReadinessStatus,
   ContainerRuntimeProfile,
+  ContextStrategy,
   CreateChatInput,
   CreateSpaceInput,
   ImagePolicy,
@@ -58,6 +63,7 @@ import {
   SaveThinkStateConfigRequest,
   ScaffoldRuntimeKind,
   SpaceInfo,
+  SpaceModelsCatalog,
   SpaceSettings,
   SpaceShortcutsCatalog,
   ThinkStateScaffoldSpec,
@@ -144,6 +150,42 @@ export function mapLocalVerifyLevelToProto(
       return ProtoLocalVerifyLevel.FULL;
     default:
       return ProtoLocalVerifyLevel.UNSPECIFIED;
+  }
+}
+
+export function mapContextStrategyFromProto(
+  strategy: ProtoContextStrategy | undefined
+): ContextStrategy | undefined {
+  switch (strategy) {
+    case ProtoContextStrategy.AUTO:
+      return 'auto';
+    case ProtoContextStrategy.SHORT:
+      return 'short';
+    case ProtoContextStrategy.MEDIUM:
+      return 'medium';
+    case ProtoContextStrategy.LONG:
+      return 'long';
+    case ProtoContextStrategy.UNSPECIFIED:
+    case undefined:
+    default:
+      return undefined;
+  }
+}
+
+export function mapContextStrategyToProto(
+  strategy: ContextStrategy | '' | undefined
+): ProtoContextStrategy {
+  switch (strategy) {
+    case 'auto':
+      return ProtoContextStrategy.AUTO;
+    case 'short':
+      return ProtoContextStrategy.SHORT;
+    case 'medium':
+      return ProtoContextStrategy.MEDIUM;
+    case 'long':
+      return ProtoContextStrategy.LONG;
+    default:
+      return ProtoContextStrategy.UNSPECIFIED;
   }
 }
 
@@ -546,6 +588,23 @@ export class SpaceRestFacade {
     return toJson(SpaceSettingsSchema, msg);
   }
 
+  static parseSpaceModels(raw: unknown): SpaceModelsCatalog {
+    const proto = decodeProto(SpaceModelsCatalogSchema, raw);
+    const availableModels: AvailableModel[] = (proto.availableModels || [])
+      .filter((m) => Boolean(m && (m.id || m.name)))
+      .map((m) => ({
+        id: (m.id || m.name || '').trim(),
+        family: (m.family || 'gemini').trim(),
+        name: (m.name || m.id || '').trim(),
+        ...(m.description?.trim() ? { description: m.description.trim() } : {}),
+      }));
+
+    return {
+      availableModels,
+      defaultRouter: (proto.defaultRouter || '').trim() || 'off',
+    };
+  }
+
   static parseSpaceShortcuts(raw: unknown): SpaceShortcutsCatalog {
     const proto = decodeProto(SpaceShortcutsCatalogSchema, raw);
     const shortcuts: ThinkStateShortcut[] = (proto.shortcuts || []).map((sc) => ({
@@ -572,6 +631,19 @@ export class SpaceRestFacade {
       ...(cmd.requireArg ? { requireArg: true } : {}),
     }));
 
+    const modePresets: ComposerModePreset[] = (proto.modePresets || []).map((p) => {
+      const defaultStrategy = mapContextStrategyFromProto(p.defaultStrategy);
+      return {
+        id: p.id,
+        label: p.label || p.id,
+        ...(p.description ? { description: p.description } : {}),
+        ...(p.role ? { role: p.role } : {}),
+        ...(p.model ? { model: p.model } : {}),
+        ...(p.thinking ? { thinking: p.thinking } : {}),
+        ...(defaultStrategy ? { defaultStrategy } : {}),
+      };
+    });
+
     return {
       ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
       thinkState: proto.thinkState || 'intake',
@@ -583,6 +655,7 @@ export class SpaceRestFacade {
       ),
       shortcuts,
       commands,
+      ...(modePresets.length > 0 ? { modePresets } : {}),
     };
   }
 

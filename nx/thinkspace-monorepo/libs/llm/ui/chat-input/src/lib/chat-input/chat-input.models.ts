@@ -5,7 +5,10 @@ import {
   parseShortcutEscalationFlow,
   resolveTargetFlowName,
 } from '@org/llm-domain-chat';
-import { ComposerCommand } from '@org/llm-domain-thinkspace';
+import {
+  ComposerCommand,
+  ContextStrategy,
+} from '@org/llm-domain-thinkspace';
 import { matchSubmittedSlashCommand } from '../slash-command-drawer/slash-command-drawer.models';
 
 export const ASIDE_COMMAND_ID = 'mode:aside';
@@ -46,7 +49,10 @@ export interface BuildChatInputSubmissionParams {
   effectiveCommands: ComposerCommand[];
   phaseGateActive: boolean;
   hasChatRole: boolean;
-  selectedRole: 'chat' | 'manager';
+  selectedRole: 'auto' | 'chat' | 'manager';
+  contextStrategy?: ContextStrategy;
+  modelOverride?: string;
+  thinkingOverride?: string;
   stagedSources: ReadonlyArray<ContextSource>;
 }
 
@@ -65,6 +71,19 @@ export function buildChatInputSubmission(
   const sources = params.stagedSources;
   const contextSourcesOpt =
     sources.length > 0 ? { contextSources: [...sources] } : {};
+
+  const cleanStrategy =
+    params.contextStrategy && params.contextStrategy !== 'auto'
+      ? params.contextStrategy
+      : undefined;
+  const cleanModel = (params.modelOverride || '').trim() || undefined;
+  const cleanThinking = (params.thinkingOverride || '').trim() || undefined;
+
+  const dispatchOverridesOpt = {
+    ...(cleanStrategy ? { contextStrategy: cleanStrategy } : {}),
+    ...(cleanModel ? { modelOverride: cleanModel } : {}),
+    ...(cleanThinking ? { thinkingOverride: cleanThinking } : {}),
+  };
 
   if (!staged && !params.phaseGateActive && extra.startsWith('/')) {
     const matched = matchSubmittedSlashCommand(params.effectiveCommands, extra);
@@ -86,6 +105,7 @@ export function buildChatInputSubmission(
         submission: {
           text: extra,
           isAside: true,
+          ...dispatchOverridesOpt,
           ...contextSourcesOpt,
         },
       };
@@ -113,6 +133,7 @@ export function buildChatInputSubmission(
           roleOverride: staged.role || undefined,
           flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
           ...(targetFlow ? { targetFlow } : {}),
+          ...dispatchOverridesOpt,
           ...contextSourcesOpt,
         },
       };
@@ -128,6 +149,7 @@ export function buildChatInputSubmission(
         roleOverride: staged.role || undefined,
         flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
         ...(targetFlow ? { targetFlow } : {}),
+        ...dispatchOverridesOpt,
         ...contextSourcesOpt,
       },
     };
@@ -137,13 +159,18 @@ export function buildChatInputSubmission(
     return { submission: null };
   }
 
-  const roleOverride =
-    params.hasChatRole && params.selectedRole === 'manager' ? 'manager' : undefined;
+  let roleOverride: string | undefined;
+  if (params.selectedRole === 'manager') {
+    roleOverride = 'manager';
+  } else if (params.hasChatRole && params.selectedRole === 'chat') {
+    roleOverride = 'chat';
+  }
 
   return {
     submission: {
       text: extra,
       roleOverride,
+      ...dispatchOverridesOpt,
       ...contextSourcesOpt,
     },
   };

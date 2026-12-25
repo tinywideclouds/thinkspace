@@ -61,7 +61,7 @@ concept:
   name: "concept"
   roles:
     manager:
-      model: "gemini-custom-explicit"
+      model: "fast"
 fanout:
   type: "flow"
   name: "Parallel FanOut"
@@ -90,7 +90,7 @@ digest:
   type: "core"
   name: "Digest Manager"
 gemini:
-  version: 1
+  version: 5
   type: "provider"
   driver: "gemini"
   name: "Google Gemini Provider"
@@ -99,38 +99,47 @@ gemini:
     medium: "MEDIUM"
     high: "HIGH"
     max: "XHIGH"
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
+      description: "Fast generation"
+    neon:
+      wire_name: "gemini-4-neon"
+      description: "Conversational reasoning"
+    carbon:
+      wire_name: "gemini-4-carbon"
+      description: "Architectural planning"
 `),
 		},
 		"models.yaml": &fstest.MapFile{
 			Data: []byte(`
 models:
-  version: 3
+  version: 9
   type: "core"
-  name: "Model Intentions"
+  name: "Models & Cognitive Intentions"
+  default_router: "off"
+  model_tiers:
+    fast: "gemini/helium"
+    chat: "gemini/neon"
+    deep: "gemini/carbon"
   intentions:
     simple_chat:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
     architect:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
     wave_review:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
     code_generation:
-      family: "gemini"
-      name: "gemini-4-helium"
+      model: "fast"
       thinking: "medium"
     synthesis:
-      family: "gemini"
-      name: "gemini-4-helium"
+      model: "fast"
       thinking: "high"
     memory_distillation:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
 `),
 		},
@@ -139,6 +148,23 @@ models:
 	registry := config.NewRegistry()
 	if err := registry.LoadFS(mockFS, "."); err != nil {
 		t.Fatalf("LoadFS failed: %v", err)
+	}
+
+	availModels := registry.AvailableModels()
+	if len(availModels) != 3 || availModels[0].ID != "chat" || availModels[1].ID != "deep" || availModels[2].ID != "fast" {
+		t.Fatalf("expected 3 sorted available_models [chat, deep, fast], got %+v", availModels)
+	}
+	if fastModel, ok := registry.LookupModel("fast"); !ok || fastModel.Name != "gemini-4-helium" {
+		t.Errorf("expected LookupModel('fast') -> gemini-4-helium, got %+v (ok=%v)", fastModel, ok)
+	}
+	if byRef, ok := registry.LookupModel("gemini/neon"); !ok || byRef.ID != "chat" || byRef.Name != "gemini-4-neon" {
+		t.Errorf("expected LookupModel('gemini/neon') -> tier 'chat' (gemini-4-neon), got %+v (ok=%v)", byRef, ok)
+	}
+	if byWireName, ok := registry.LookupModel("gemini-4-carbon"); !ok || byWireName.ID != "deep" {
+		t.Errorf("expected LookupModel('gemini-4-carbon') -> ID 'deep', got %+v (ok=%v)", byWireName, ok)
+	}
+	if registry.DefaultRouterMode() != "off" {
+		t.Errorf("expected DefaultRouterMode 'off', got %q", registry.DefaultRouterMode())
 	}
 
 	spaceCfg, ok := registry.GetConfig("golang")
@@ -183,8 +209,8 @@ models:
 	}
 
 	conceptCfg, ok := registry.GetConfig("concept")
-	if !ok || conceptCfg.Roles.Manager.Model != "gemini-custom-explicit" {
-		t.Errorf("expected unmapped explicit model ID to pass through unchanged, got %q", conceptCfg.Roles.Manager.Model)
+	if !ok || conceptCfg.Roles.Manager.Model != "gemini-4-helium" {
+		t.Errorf("expected role model alias 'fast' to resolve to 'gemini-4-helium', got %q", conceptCfg.Roles.Manager.Model)
 	}
 
 	flowCfg, err := registry.GetFanOutConfig()
@@ -234,6 +260,38 @@ models:
 	}
 	if provCfg.Name != "Google Gemini Provider" || provCfg.ThinkingLevels["max"] != "XHIGH" {
 		t.Errorf("unexpected decoded provider config: %+v", provCfg)
+	}
+
+	// Cross-file sync check: separate models.yaml referencing a missing model in gemini.yaml must return an error!
+	outOfSyncReg := config.NewRegistry()
+	syncErr := outOfSyncReg.LoadFS(fstest.MapFS{
+		"gemini.yaml": &fstest.MapFile{
+			Data: []byte(`
+gemini:
+  version: 5
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
+`),
+		},
+		"models.yaml": &fstest.MapFile{
+			Data: []byte(`
+models:
+  version: 9
+  type: "core"
+  name: "Models"
+  model_tiers:
+    chat: "gemini/drifted_neon"
+`),
+		},
+	}, ".")
+	if syncErr == nil || !strings.Contains(syncErr.Error(), "drifted_neon") {
+		t.Errorf("expected cross-file provider sync error for 'drifted_neon', got: %v", syncErr)
 	}
 }
 

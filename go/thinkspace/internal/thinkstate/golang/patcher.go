@@ -1,6 +1,7 @@
 package golang
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -63,7 +64,7 @@ type PatchRequest struct {
 	File   string `json:"file"`
 	Action string `json:"action"`
 	Name   string `json:"name,omitempty"`
-	Code   string `json:"code"`
+	Code   string `json:"code,omitempty"`
 }
 
 func (p *GoASTPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, llmOutput string) error {
@@ -117,17 +118,35 @@ func (p *GoASTPatcher) Apply(ctx context.Context, fs workbench.FileWorkspace, ll
 				return err
 			}
 
-		case "replace_function":
+		case "replace_symbol", "replace_function", "replace_type":
 			src, err := fs.ReadFile(ctx, cleanPath)
 			if err != nil {
 				return fmt.Errorf("cannot patch missing file %s (use full_replace to create new files): %w", cleanPath, err)
 			}
-			newSrc, err := p.replaceFunctionAST(src, patch.Name, patch.Code)
+			newSrc, err := p.replaceSymbolAST(src, patch.Name, patch.Code)
 			if err != nil {
 				return fmt.Errorf("failed to apply AST patch to %s: %w", cleanPath, err)
 			}
 			if err := p.writeFile(ctx, fs, cleanPath, newSrc); err != nil {
 				return err
+			}
+
+		case "delete_symbol":
+			src, err := fs.ReadFile(ctx, cleanPath)
+			if err != nil {
+				return fmt.Errorf("cannot patch missing file %s: %w", cleanPath, err)
+			}
+			newSrc, err := p.deleteSymbolAST(src, patch.Name)
+			if err != nil {
+				return fmt.Errorf("failed to delete symbol in %s: %w", cleanPath, err)
+			}
+			if err := p.writeFile(ctx, fs, cleanPath, newSrc); err != nil {
+				return err
+			}
+
+		case "delete_file":
+			if err := fs.RemoveFile(ctx, cleanPath); err != nil {
+				return fmt.Errorf("failed to delete file %s: %w", cleanPath, err)
 			}
 
 		default:
@@ -168,10 +187,10 @@ func funcDeclReceiverType(decl *ast.FuncDecl) string {
 	return receiverBaseTypeName(decl.Recv.List[0].Type)
 }
 
-// parseTargetFuncSelector extracts an optional receiver type and bare function name from
-// either `patch.Name` (e.g. "Close", "Client.Close", "(*Client).Close") and/or `newCode`
-// (`func (c *Client) Close() error { ... }`).
-func parseTargetFuncSelector(rawName string, newCode string) (wantRecv string, hasExplicitRecv bool, wantFunc string) {
+// parseTargetSymbolSelector extracts an optional receiver type and bare symbol name from
+// either `patch.Name` (e.g. "Close", "Client.Close", "(*Client).Close", "Config") and/or
+// `newCode` (`func (c *Client) Close() error { ... }`, `type Config struct { ... }`).
+func parseTargetSymbolSelector(rawName string, newCode string) (wantRecv string, hasExplicitRecv bool, wantName string) {
 	trimmed := strings.TrimSpace(rawName)
 	if dotIdx := strings.LastIndex(trimmed, "."); dotIdx != -1 {
 		recvPart := strings.TrimSpace(trimmed[:dotIdx])
@@ -179,91 +198,222 @@ func parseTargetFuncSelector(rawName string, newCode string) (wantRecv string, h
 		if brackIdx := strings.IndexByte(recvPart, '['); brackIdx != -1 {
 			recvPart = recvPart[:brackIdx]
 		}
-		wantFunc = strings.TrimSpace(trimmed[dotIdx+1:])
+		wantName = strings.TrimSpace(trimmed[dotIdx+1:])
 		if recvPart != "" {
 			wantRecv = recvPart
 			hasExplicitRecv = true
 		}
 	} else {
-		wantFunc = trimmed
+		wantName = trimmed
 	}
 
-	// Also inspect the replacement snippet's AST signature to disambiguate receiver types
-	// when the caller only passed `name: "Close"` for `func (c *Client) Close()`.
+	if strings.TrimSpace(newCode) == "" {
+		return wantRecv, hasExplicitRecv, wantName
+	}
+
 	fset := token.NewFileSet()
 	if snippetFile, err := parser.ParseFile(fset, "", "package p\n"+newCode, 0); err == nil {
 		for _, d := range snippetFile.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Name != nil {
-				if wantFunc == "" {
-					wantFunc = fn.Name.Name
+			switch decl := d.(type) {
+			case *ast.FuncDecl:
+				if decl.Name == nil {
+					continue
 				}
-				if !hasExplicitRecv && fn.Name.Name == wantFunc {
-					wantRecv = funcDeclReceiverType(fn)
+				if wantName == "" {
+					wantName = decl.Name.Name
+				}
+				if !hasExplicitRecv && decl.Name.Name == wantName {
+					wantRecv = funcDeclReceiverType(decl)
 					hasExplicitRecv = true
 				}
-				break
+				return wantRecv, hasExplicitRecv, wantName
+
+			case *ast.GenDecl:
+				if wantName != "" || len(decl.Specs) != 1 {
+					continue
+				}
+				switch sp := decl.Specs[0].(type) {
+				case *ast.TypeSpec:
+					if sp.Name != nil {
+						wantName = sp.Name.Name
+						return wantRecv, hasExplicitRecv, wantName
+					}
+				case *ast.ValueSpec:
+					if len(sp.Names) == 1 && sp.Names[0] != nil {
+						wantName = sp.Names[0].Name
+						return wantRecv, hasExplicitRecv, wantName
+					}
+				}
 			}
 		}
 	}
 
-	return wantRecv, hasExplicitRecv, wantFunc
+	return wantRecv, hasExplicitRecv, wantName
 }
 
-func (p *GoASTPatcher) replaceFunctionAST(src []byte, funcName string, newCode string) ([]byte, error) {
-	wantRecv, hasExplicitRecv, targetName := parseTargetFuncSelector(funcName, newCode)
+type symbolSpan struct {
+	start   int
+	docPos  int
+	end     int
+	recv    string
+	isGroup bool
+}
+
+func snippetStartsWithComment(code string) bool {
+	trimmed := strings.TrimLeft(code, " \t\r\n")
+	return strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*")
+}
+
+func locateTopLevelSymbolSpan(
+	src []byte,
+	wantRecv string,
+	hasExplicitRecv bool,
+	targetName string,
+) (symbolSpan, error) {
 	if targetName == "" {
-		return nil, fmt.Errorf("replace_function requires a non-empty function name")
+		return symbolSpan{}, fmt.Errorf("symbol patch requires a non-empty symbol name")
 	}
 
 	fset := token.NewFileSet()
 	node, err := parser.ParseFile(fset, "", src, parser.ParseComments)
 	if err != nil {
-		return nil, fmt.Errorf("existing code has invalid syntax: %w", err)
+		return symbolSpan{}, fmt.Errorf("existing code has invalid syntax: %w", err)
 	}
 
-	type span struct {
-		start int
-		end   int
-		recv  string
-	}
-	var exactMatches []span
-	var nameOnlyMatches []span
+	var exactMatches []symbolSpan
+	var nameOnlyMatches []symbolSpan
 
 	for _, d := range node.Decls {
-		decl, ok := d.(*ast.FuncDecl)
-		if !ok || decl.Name == nil || decl.Name.Name != targetName {
-			continue
-		}
-		sp := span{
-			start: fset.Position(decl.Pos()).Offset,
-			end:   fset.Position(decl.End()).Offset,
-			recv:  funcDeclReceiverType(decl),
-		}
-		nameOnlyMatches = append(nameOnlyMatches, sp)
-		if hasExplicitRecv && sp.recv == wantRecv {
-			exactMatches = append(exactMatches, sp)
+		switch decl := d.(type) {
+		case *ast.FuncDecl:
+			if decl.Name == nil || decl.Name.Name != targetName {
+				continue
+			}
+			docStart := fset.Position(decl.Pos()).Offset
+			if decl.Doc != nil && fset.Position(decl.Doc.Pos()).Offset < docStart {
+				docStart = fset.Position(decl.Doc.Pos()).Offset
+			}
+			sp := symbolSpan{
+				start:  fset.Position(decl.Pos()).Offset,
+				docPos: docStart,
+				end:    fset.Position(decl.End()).Offset,
+				recv:   funcDeclReceiverType(decl),
+			}
+			nameOnlyMatches = append(nameOnlyMatches, sp)
+			if hasExplicitRecv && sp.recv == wantRecv {
+				exactMatches = append(exactMatches, sp)
+			}
+
+		case *ast.GenDecl:
+			if hasExplicitRecv && wantRecv != "" {
+				continue
+			}
+			if decl.Tok != token.TYPE && decl.Tok != token.CONST && decl.Tok != token.VAR {
+				continue
+			}
+			matchedInDecl := false
+			multiNameSpec := false
+			for _, rawSpec := range decl.Specs {
+				switch sp := rawSpec.(type) {
+				case *ast.TypeSpec:
+					if sp.Name != nil && sp.Name.Name == targetName {
+						matchedInDecl = true
+					}
+				case *ast.ValueSpec:
+					for _, ident := range sp.Names {
+						if ident != nil && ident.Name == targetName {
+							matchedInDecl = true
+							if len(sp.Names) > 1 {
+								multiNameSpec = true
+							}
+						}
+					}
+				}
+			}
+			if !matchedInDecl {
+				continue
+			}
+			docStart := fset.Position(decl.Pos()).Offset
+			if decl.Doc != nil && fset.Position(decl.Doc.Pos()).Offset < docStart {
+				docStart = fset.Position(decl.Doc.Pos()).Offset
+			}
+			sp := symbolSpan{
+				start:   fset.Position(decl.Pos()).Offset,
+				docPos:  docStart,
+				end:     fset.Position(decl.End()).Offset,
+				isGroup: len(decl.Specs) > 1 || multiNameSpec,
+			}
+			nameOnlyMatches = append(nameOnlyMatches, sp)
+			if hasExplicitRecv && wantRecv == "" {
+				exactMatches = append(exactMatches, sp)
+			}
 		}
 	}
 
-	var chosen span
+	var chosen symbolSpan
 	switch {
 	case len(exactMatches) == 1:
 		chosen = exactMatches[0]
 	case !hasExplicitRecv && len(nameOnlyMatches) == 1:
 		chosen = nameOnlyMatches[0]
 	case !hasExplicitRecv && len(nameOnlyMatches) > 1:
-		return nil, fmt.Errorf("ambiguous replace_function target %q matches %d declarations; qualify receiver type (e.g. 'Type.%s')", targetName, len(nameOnlyMatches), targetName)
+		return symbolSpan{}, fmt.Errorf("ambiguous symbol target %q matches %d declarations; qualify receiver type (e.g. 'Type.%s')", targetName, len(nameOnlyMatches), targetName)
+	case len(exactMatches) > 1:
+		return symbolSpan{}, fmt.Errorf("ambiguous symbol target %q matches %d declarations", targetName, len(exactMatches))
 	default:
 		if hasExplicitRecv && wantRecv != "" {
-			return nil, fmt.Errorf("method '(%s).%s' not found in file", wantRecv, targetName)
+			return symbolSpan{}, fmt.Errorf("method '(%s).%s' not found in file", wantRecv, targetName)
 		}
-		return nil, fmt.Errorf("function '%s' not found in file", targetName)
+		return symbolSpan{}, fmt.Errorf("symbol '%s' not found in file", targetName)
+	}
+
+	if chosen.isGroup {
+		return symbolSpan{}, fmt.Errorf("symbol %q belongs to a multi-declaration group (...); use full_replace or split standalone declarations before patching", targetName)
+	}
+
+	return chosen, nil
+}
+
+func (p *GoASTPatcher) replaceSymbolAST(src []byte, rawName string, newCode string) ([]byte, error) {
+	if strings.TrimSpace(newCode) == "" {
+		return nil, fmt.Errorf("replace_symbol requires non-empty replacement code (use delete_symbol to remove a declaration)")
+	}
+	wantRecv, hasExplicitRecv, targetName := parseTargetSymbolSelector(rawName, newCode)
+	chosen, err := locateTopLevelSymbolSpan(src, wantRecv, hasExplicitRecv, targetName)
+	if err != nil {
+		return nil, err
+	}
+
+	replaceStart := chosen.start
+	if snippetStartsWithComment(newCode) && chosen.docPos < replaceStart {
+		replaceStart = chosen.docPos
 	}
 
 	var newSrc []byte
-	newSrc = append(newSrc, src[:chosen.start]...)
+	newSrc = append(newSrc, src[:replaceStart]...)
 	newSrc = append(newSrc, []byte(newCode)...)
 	newSrc = append(newSrc, src[chosen.end:]...)
-
 	return newSrc, nil
+}
+
+func (p *GoASTPatcher) deleteSymbolAST(src []byte, rawName string) ([]byte, error) {
+	wantRecv, hasExplicitRecv, targetName := parseTargetSymbolSelector(rawName, "")
+	chosen, err := locateTopLevelSymbolSpan(src, wantRecv, hasExplicitRecv, targetName)
+	if err != nil {
+		return nil, err
+	}
+
+	delStart := chosen.docPos
+	delEnd := chosen.end
+	for delEnd < len(src) && (src[delEnd] == '\r' || src[delEnd] == '\n') {
+		delEnd++
+	}
+
+	var newSrc bytes.Buffer
+	newSrc.Write(src[:delStart])
+	if delStart > 0 && delEnd < len(src) && src[delStart-1] != '\n' {
+		newSrc.WriteByte('\n')
+	}
+	newSrc.Write(src[delEnd:])
+	return newSrc.Bytes(), nil
 }

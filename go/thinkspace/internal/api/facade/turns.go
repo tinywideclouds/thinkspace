@@ -189,7 +189,10 @@ func unmarshalSubmitPrompt(p *pb.SubmitPrompt) *InboundEvent {
 			ChatID:            p.ChatId,
 			FlowOverride:      MapEscalationFlowFromProto(p.FlowOverride),
 			TargetFlow:        strings.TrimSpace(p.TargetFlow),
-			RoleOverride:      p.RoleOverride,
+			RoleOverride:      strings.TrimSpace(p.RoleOverride),
+			ContextStrategy:   mapContextStrategyFromProto(p.ContextStrategy),
+			ModelOverride:     strings.TrimSpace(p.ModelOverride),
+			ThinkingOverride:  strings.TrimSpace(p.ThinkingOverride),
 			AdditionalContext: p.AdditionalContext,
 			ContextSources:    mapInboundContextSources(p.ContextSources),
 		},
@@ -200,11 +203,14 @@ func unmarshalRetryTurn(p *pb.RetryTurn) *InboundEvent {
 	return &InboundEvent{
 		Type: "retry_turn",
 		RetryTurn: &RetryTurn{
-			SpaceID:       strings.TrimSpace(p.SpaceId),
-			ChatID:        strings.TrimSpace(p.ChatId),
-			TargetEventID: strings.TrimSpace(p.TargetEventId),
-			RoleOverride:  strings.TrimSpace(p.RoleOverride),
-			TargetFlow:    strings.TrimSpace(p.TargetFlow),
+			SpaceID:          strings.TrimSpace(p.SpaceId),
+			ChatID:           strings.TrimSpace(p.ChatId),
+			TargetEventID:    strings.TrimSpace(p.TargetEventId),
+			RoleOverride:     strings.TrimSpace(p.RoleOverride),
+			TargetFlow:       strings.TrimSpace(p.TargetFlow),
+			ContextStrategy:  mapContextStrategyFromProto(p.ContextStrategy),
+			ModelOverride:    strings.TrimSpace(p.ModelOverride),
+			ThinkingOverride: strings.TrimSpace(p.ThinkingOverride),
 		},
 	}
 }
@@ -223,11 +229,12 @@ func unmarshalStartAside(p *pb.StartAside) *InboundEvent {
 	return &InboundEvent{
 		Type: "start_aside",
 		StartAside: &StartAside{
-			SpaceID:        strings.TrimSpace(p.SpaceId),
-			ChatID:         strings.TrimSpace(p.ChatId),
-			ForkPoint:      strings.TrimSpace(p.ForkPoint),
-			InitialPrompt:  p.InitialPrompt,
-			ContextSources: mapInboundContextSources(p.ContextSources),
+			SpaceID:         strings.TrimSpace(p.SpaceId),
+			ChatID:          strings.TrimSpace(p.ChatId),
+			ForkPoint:       strings.TrimSpace(p.ForkPoint),
+			InitialPrompt:   p.InitialPrompt,
+			ContextSources:  mapInboundContextSources(p.ContextSources),
+			ContextStrategy: mapContextStrategyFromProto(p.ContextStrategy),
 		},
 	}
 }
@@ -242,6 +249,9 @@ func unmarshalSubmitAsidePrompt(p *pb.SubmitAsidePrompt) *InboundEvent {
 			Text:              p.Text,
 			AdditionalContext: p.AdditionalContext,
 			ContextSources:    mapInboundContextSources(p.ContextSources),
+			ContextStrategy:   mapContextStrategyFromProto(p.ContextStrategy),
+			ModelOverride:     strings.TrimSpace(p.ModelOverride),
+			ThinkingOverride:  strings.TrimSpace(p.ThinkingOverride),
 		},
 	}
 }

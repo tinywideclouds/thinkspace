@@ -186,3 +186,27 @@ func TestTurns_AsideInboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected AsideRejoined proto: %+v", gotRej)
 	}
 }
+
+func TestTurns_ContextStrategyAndModelThinkingOverrides(t *testing.T) {
+	raw := `{"submitPrompt":{"text":"Check cache","spaceId":"s1","chatId":"c1","contextStrategy":"CONTEXT_STRATEGY_SHORT","modelOverride":"gemini-4-carbon","thinkingOverride":"max"}}`
+	inb, err := facade.UnmarshalInbound([]byte(raw))
+	if err != nil || inb.SubmitPrompt == nil {
+		t.Fatalf("UnmarshalInbound failed: %v", err)
+	}
+	if inb.SubmitPrompt.ContextStrategy != "short" ||
+		inb.SubmitPrompt.ModelOverride != "gemini-4-carbon" ||
+		inb.SubmitPrompt.ThinkingOverride != "max" {
+		t.Errorf("unexpected SubmitPrompt overrides: %+v", inb.SubmitPrompt)
+	}
+
+	retryRaw := `{"retryTurn":{"spaceId":"s1","chatId":"c1","targetEventId":"ev-1","contextStrategy":"CONTEXT_STRATEGY_LONG","modelOverride":"gemini-4-neon","thinkingOverride":"low"}}`
+	retryInb, err := facade.UnmarshalInbound([]byte(retryRaw))
+	if err != nil || retryInb.RetryTurn == nil {
+		t.Fatalf("UnmarshalInbound(retryTurn) failed: %v", err)
+	}
+	if retryInb.RetryTurn.ContextStrategy != "long" ||
+		retryInb.RetryTurn.ModelOverride != "gemini-4-neon" ||
+		retryInb.RetryTurn.ThinkingOverride != "low" {
+		t.Errorf("unexpected RetryTurn overrides: %+v", retryInb.RetryTurn)
+	}
+}

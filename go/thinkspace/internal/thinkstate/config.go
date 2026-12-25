@@ -94,15 +94,16 @@ func (c Config) CommandsForLevel(level LocalVerifyLevel) (active []string, skipp
 }
 
 // ModelSpec describes the resolved model family, concrete model identifier, semantic intention,
-// reasoning effort level, and optional pre-chunk fallback model for a cognitive role invocation.
+// reasoning effort level, default bundle strategy, and optional pre-chunk fallback model for a cognitive role invocation.
 type ModelSpec struct {
-	Intention        string `yaml:"intention,omitempty" json:"intention,omitempty"`
-	Family           string `yaml:"family" json:"family"`
-	Name             string `yaml:"name" json:"name"`
-	Thinking         string `yaml:"thinking,omitempty" json:"thinking,omitempty"`
-	FallbackFamily   string `yaml:"fallback_family,omitempty" json:"fallback_family,omitempty"`
-	FallbackName     string `yaml:"fallback_name,omitempty" json:"fallback_name,omitempty"`
-	FallbackThinking string `yaml:"fallback_thinking,omitempty" json:"fallback_thinking,omitempty"`
+	Intention        string         `yaml:"intention,omitempty" json:"intention,omitempty"`
+	Family           string         `yaml:"family" json:"family"`
+	Name             string         `yaml:"name" json:"name"`
+	Thinking         string         `yaml:"thinking,omitempty" json:"thinking,omitempty"`
+	BundleStrategy   BundleStrategy `yaml:"bundle_strategy,omitempty" json:"bundle_strategy,omitempty"`
+	FallbackFamily   string         `yaml:"fallback_family,omitempty" json:"fallback_family,omitempty"`
+	FallbackName     string         `yaml:"fallback_name,omitempty" json:"fallback_name,omitempty"`
+	FallbackThinking string         `yaml:"fallback_thinking,omitempty" json:"fallback_thinking,omitempty"`
 }
 
 // FallbackSpec returns the secondary ModelSpec to try when the primary model fails before streaming any chunks.
@@ -123,10 +124,11 @@ func (m ModelSpec) FallbackSpec() (ModelSpec, bool) {
 		fbThinking = strings.TrimSpace(m.Thinking)
 	}
 	return ModelSpec{
-		Intention: m.Intention,
-		Family:    fbFamily,
-		Name:      fbName,
-		Thinking:  fbThinking,
+		Intention:      m.Intention,
+		Family:         fbFamily,
+		Name:           fbName,
+		Thinking:       fbThinking,
+		BundleStrategy: m.BundleStrategy,
 	}, true
 }
 
@@ -156,22 +158,23 @@ type PluginConfig struct {
 
 // Config represents the root YAML configuration for a ThinkState.
 type Config struct {
-	Type                string           `yaml:"type"`
-	Driver              string           `yaml:"driver,omitempty"`
-	Runtime             Runtime          `yaml:"runtime,omitempty"`
-	LocalVerify         LocalVerifyLevel `yaml:"local_verify,omitempty"`
-	Name                string           `yaml:"name"`
-	DefaultFlow         string           `yaml:"default_flow,omitempty"`
-	SystemPrompt        string           `yaml:"system_prompt"`
-	ScaffoldDirectories []string         `yaml:"scaffold_directories,omitempty"`
-	Shortcuts           []ShortcutConfig `yaml:"shortcuts,omitempty"`
-	Timeouts            TimeoutsConfig   `yaml:"timeouts"`
-	Roles               RolesConfig      `yaml:"roles"`
-	Memory              MemoryConfig     `yaml:"memory"`
-	Options             map[string]any   `yaml:"options,omitempty"`
-	Plugin              PluginConfig     `yaml:"plugin,omitempty"`
-	Toolchain           ToolchainConfig  `yaml:"toolchain"`
-	Challenge           ChallengeConfig  `yaml:"challenge,omitempty"`
+	Type                string                                `yaml:"type"`
+	Driver              string                                `yaml:"driver,omitempty"`
+	Runtime             Runtime                               `yaml:"runtime,omitempty"`
+	LocalVerify         LocalVerifyLevel                      `yaml:"local_verify,omitempty"`
+	Name                string                                `yaml:"name"`
+	DefaultFlow         string                                `yaml:"default_flow,omitempty"`
+	SystemPrompt        string                                `yaml:"system_prompt"`
+	ScaffoldDirectories []string                              `yaml:"scaffold_directories,omitempty"`
+	Shortcuts           []ShortcutConfig                      `yaml:"shortcuts,omitempty"`
+	Timeouts            TimeoutsConfig                        `yaml:"timeouts"`
+	Roles               RolesConfig                           `yaml:"roles"`
+	Memory              MemoryConfig                          `yaml:"memory"`
+	BundleStrategies    map[BundleStrategy]BundleStrategySpec `yaml:"bundle_strategies,omitempty"`
+	Options             map[string]any                        `yaml:"options,omitempty"`
+	Plugin              PluginConfig                          `yaml:"plugin,omitempty"`
+	Toolchain           ToolchainConfig                       `yaml:"toolchain"`
+	Challenge           ChallengeConfig                       `yaml:"challenge,omitempty"`
 }
 
 type ToolchainConfig struct {
@@ -198,15 +201,16 @@ type TimeoutsConfig struct {
 }
 
 type RoleConfig struct {
-	Intention        string `yaml:"intention,omitempty"`
-	Family           string `yaml:"family,omitempty"`
-	Model            string `yaml:"model,omitempty"`
-	Thinking         string `yaml:"thinking,omitempty"`
-	FallbackFamily   string `yaml:"fallback_family,omitempty"`
-	FallbackModel    string `yaml:"fallback_model,omitempty"`
-	FallbackThinking string `yaml:"fallback_thinking,omitempty"`
-	MaxTokens        int    `yaml:"max_tokens,omitempty"`
-	SystemPrompt     string `yaml:"system_prompt,omitempty"`
+	Intention        string         `yaml:"intention,omitempty"`
+	Family           string         `yaml:"family,omitempty"`
+	Model            string         `yaml:"model,omitempty"`
+	Thinking         string         `yaml:"thinking,omitempty"`
+	BundleStrategy   BundleStrategy `yaml:"bundle_strategy,omitempty"`
+	FallbackFamily   string         `yaml:"fallback_family,omitempty"`
+	FallbackModel    string         `yaml:"fallback_model,omitempty"`
+	FallbackThinking string         `yaml:"fallback_thinking,omitempty"`
+	MaxTokens        int            `yaml:"max_tokens,omitempty"`
+	SystemPrompt     string         `yaml:"system_prompt,omitempty"`
 }
 
 func (r RoleConfig) isConfigured() bool {
@@ -221,6 +225,7 @@ func (r RoleConfig) spec() ModelSpec {
 		Family:           strings.TrimSpace(r.Family),
 		Name:             strings.TrimSpace(r.Model),
 		Thinking:         strings.TrimSpace(r.Thinking),
+		BundleStrategy:   NormalizeBundleStrategy(r.BundleStrategy),
 		FallbackFamily:   strings.TrimSpace(r.FallbackFamily),
 		FallbackName:     strings.TrimSpace(r.FallbackModel),
 		FallbackThinking: strings.TrimSpace(r.FallbackThinking),
@@ -228,28 +233,30 @@ func (r RoleConfig) spec() ModelSpec {
 }
 
 type ChatConfig struct {
-	Intention        string      `yaml:"intention,omitempty"`
-	Family           string      `yaml:"family,omitempty"`
-	Model            string      `yaml:"model,omitempty"`
-	Thinking         string      `yaml:"thinking,omitempty"`
-	FallbackFamily   string      `yaml:"fallback_family,omitempty"`
-	FallbackModel    string      `yaml:"fallback_model,omitempty"`
-	FallbackThinking string      `yaml:"fallback_thinking,omitempty"`
-	MaxTokens        int         `yaml:"max_tokens,omitempty"`
-	SystemPrompt     string      `yaml:"system_prompt,omitempty"`
-	Tools            ToolsConfig `yaml:"tools"`
+	Intention        string         `yaml:"intention,omitempty"`
+	Family           string         `yaml:"family,omitempty"`
+	Model            string         `yaml:"model,omitempty"`
+	Thinking         string         `yaml:"thinking,omitempty"`
+	BundleStrategy   BundleStrategy `yaml:"bundle_strategy,omitempty"`
+	FallbackFamily   string         `yaml:"fallback_family,omitempty"`
+	FallbackModel    string         `yaml:"fallback_model,omitempty"`
+	FallbackThinking string         `yaml:"fallback_thinking,omitempty"`
+	MaxTokens        int            `yaml:"max_tokens,omitempty"`
+	SystemPrompt     string         `yaml:"system_prompt,omitempty"`
+	Tools            ToolsConfig    `yaml:"tools"`
 }
 
 type ManagerConfig struct {
-	Intention        string      `yaml:"intention,omitempty"`
-	Family           string      `yaml:"family,omitempty"`
-	Model            string      `yaml:"model,omitempty"`
-	Thinking         string      `yaml:"thinking,omitempty"`
-	FallbackFamily   string      `yaml:"fallback_family,omitempty"`
-	FallbackModel    string      `yaml:"fallback_model,omitempty"`
-	FallbackThinking string      `yaml:"fallback_thinking,omitempty"`
-	SystemPrompt     string      `yaml:"system_prompt,omitempty"`
-	Tools            ToolsConfig `yaml:"tools"`
+	Intention        string         `yaml:"intention,omitempty"`
+	Family           string         `yaml:"family,omitempty"`
+	Model            string         `yaml:"model,omitempty"`
+	Thinking         string         `yaml:"thinking,omitempty"`
+	BundleStrategy   BundleStrategy `yaml:"bundle_strategy,omitempty"`
+	FallbackFamily   string         `yaml:"fallback_family,omitempty"`
+	FallbackModel    string         `yaml:"fallback_model,omitempty"`
+	FallbackThinking string         `yaml:"fallback_thinking,omitempty"`
+	SystemPrompt     string         `yaml:"system_prompt,omitempty"`
+	Tools            ToolsConfig    `yaml:"tools"`
 }
 
 type WorkerConfig struct {
@@ -257,6 +264,7 @@ type WorkerConfig struct {
 	Family                   string            `yaml:"family,omitempty"`
 	Model                    string            `yaml:"model,omitempty"`
 	Thinking                 string            `yaml:"thinking,omitempty"`
+	BundleStrategy           BundleStrategy    `yaml:"bundle_strategy,omitempty"`
 	FallbackFamily           string            `yaml:"fallback_family,omitempty"`
 	FallbackModel            string            `yaml:"fallback_model,omitempty"`
 	FallbackThinking         string            `yaml:"fallback_thinking,omitempty"`
@@ -444,6 +452,20 @@ func (c *Config) ApplyDefaults() {
 	if len(c.Plugin.Env) > 0 {
 		c.Plugin.Env = maps.Clone(c.Plugin.Env)
 	}
+	if len(c.BundleStrategies) > 0 {
+		cleanedStrategies := make(map[BundleStrategy]BundleStrategySpec, len(c.BundleStrategies))
+		for rawKey, spec := range c.BundleStrategies {
+			normKey := NormalizeBundleStrategy(rawKey)
+			if normKey == BundleStrategyUnspecified || normKey == BundleStrategyAuto {
+				continue
+			}
+			spec.Strategy = normKey
+			spec.Mapbook = NormalizeMapbookTier(spec.Mapbook)
+			spec.LensStability = NormalizeLensStability(spec.LensStability)
+			cleanedStrategies[normKey] = spec
+		}
+		c.BundleStrategies = cleanedStrategies
+	}
 
 	for i := range c.Toolchain.Requirements {
 		req := &c.Toolchain.Requirements[i]
@@ -456,6 +478,16 @@ func (c *Config) ApplyDefaults() {
 		req.RequiredFor = req.EffectiveRequiredFor()
 		req.InstallHint = strings.TrimSpace(req.InstallHint)
 	}
+
+	c.Roles.Chat.BundleStrategy = NormalizeBundleStrategy(c.Roles.Chat.BundleStrategy)
+	c.Roles.Manager.BundleStrategy = NormalizeBundleStrategy(c.Roles.Manager.BundleStrategy)
+	c.Roles.Worker.BundleStrategy = NormalizeBundleStrategy(c.Roles.Worker.BundleStrategy)
+	c.Roles.Planner.BundleStrategy = NormalizeBundleStrategy(c.Roles.Planner.BundleStrategy)
+	c.Roles.WaveReviewer.BundleStrategy = NormalizeBundleStrategy(c.Roles.WaveReviewer.BundleStrategy)
+	c.Roles.Challenger.BundleStrategy = NormalizeBundleStrategy(c.Roles.Challenger.BundleStrategy)
+	c.Roles.Synthesis.BundleStrategy = NormalizeBundleStrategy(c.Roles.Synthesis.BundleStrategy)
+	c.Roles.Scout.BundleStrategy = NormalizeBundleStrategy(c.Roles.Scout.BundleStrategy)
+	c.Roles.MemoryDistiller.BundleStrategy = NormalizeBundleStrategy(c.Roles.MemoryDistiller.BundleStrategy)
 
 	if strings.TrimSpace(c.Roles.Manager.Model) == "" && strings.TrimSpace(c.Roles.Manager.Intention) == "" {
 		c.Roles.Manager.Model = "default-manager-model"
@@ -481,6 +513,7 @@ func (c *Config) ApplyDefaults() {
 		}
 	}
 	for name, roleCfg := range c.Roles.Extra {
+		roleCfg.BundleStrategy = NormalizeBundleStrategy(roleCfg.BundleStrategy)
 		if strings.TrimSpace(roleCfg.Model) == "" && strings.TrimSpace(roleCfg.Intention) == "" {
 			roleCfg.Intention = c.Roles.Manager.Intention
 			roleCfg.Family = c.Roles.Manager.Family
@@ -491,8 +524,8 @@ func (c *Config) ApplyDefaults() {
 			if strings.TrimSpace(roleCfg.Thinking) == "" {
 				roleCfg.Thinking = c.Roles.Manager.Thinking
 			}
-			c.Roles.Extra[name] = roleCfg
 		}
+		c.Roles.Extra[name] = roleCfg
 	}
 	c.Challenge.ApplyDefaults()
 }
@@ -588,6 +621,9 @@ func inheritSpec(candidate ModelSpec, fallback ModelSpec) ModelSpec {
 	if out.Thinking == "" && out.Intention == "" && out.Name == fallback.Name {
 		out.Thinking = fallback.Thinking
 	}
+	if NormalizeBundleStrategy(out.BundleStrategy) == BundleStrategyUnspecified && out.Name == fallback.Name {
+		out.BundleStrategy = NormalizeBundleStrategy(fallback.BundleStrategy)
+	}
 	if out.FallbackName == "" && out.Name == fallback.Name {
 		out.FallbackFamily = fallback.FallbackFamily
 		out.FallbackName = fallback.FallbackName
@@ -602,6 +638,7 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 		Family:           strings.TrimSpace(c.Roles.Manager.Family),
 		Name:             strings.TrimSpace(c.Roles.Manager.Model),
 		Thinking:         strings.TrimSpace(c.Roles.Manager.Thinking),
+		BundleStrategy:   NormalizeBundleStrategy(c.Roles.Manager.BundleStrategy),
 		FallbackFamily:   strings.TrimSpace(c.Roles.Manager.FallbackFamily),
 		FallbackName:     strings.TrimSpace(c.Roles.Manager.FallbackModel),
 		FallbackThinking: strings.TrimSpace(c.Roles.Manager.FallbackThinking),
@@ -615,6 +652,7 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 		Family:           strings.TrimSpace(c.Roles.Worker.Family),
 		Name:             strings.TrimSpace(c.Roles.Worker.Model),
 		Thinking:         strings.TrimSpace(c.Roles.Worker.Thinking),
+		BundleStrategy:   NormalizeBundleStrategy(c.Roles.Worker.BundleStrategy),
 		FallbackFamily:   strings.TrimSpace(c.Roles.Worker.FallbackFamily),
 		FallbackName:     strings.TrimSpace(c.Roles.Worker.FallbackModel),
 		FallbackThinking: strings.TrimSpace(c.Roles.Worker.FallbackThinking),
@@ -628,6 +666,7 @@ func (c Config) RoleModelSpec(role string) ModelSpec {
 		Family:           strings.TrimSpace(c.Roles.Chat.Family),
 		Name:             strings.TrimSpace(c.Roles.Chat.Model),
 		Thinking:         strings.TrimSpace(c.Roles.Chat.Thinking),
+		BundleStrategy:   NormalizeBundleStrategy(c.Roles.Chat.BundleStrategy),
 		FallbackFamily:   strings.TrimSpace(c.Roles.Chat.FallbackFamily),
 		FallbackName:     strings.TrimSpace(c.Roles.Chat.FallbackModel),
 		FallbackThinking: strings.TrimSpace(c.Roles.Chat.FallbackThinking),
@@ -673,6 +712,34 @@ func (c Config) RoleModel(role string) string {
 	return spec.Intention
 }
 
+// RoleBundleStrategy returns the effective BundleStrategy for role (accounting for aside lanes
+// and optional per-turn overrides). Aside lanes always default to "short" unless turnOverride
+// explicitly chooses a concrete strategy ("short", "medium", or "long").
+func (c Config) RoleBundleStrategy(role string, isAside bool, turnOverride BundleStrategy) BundleStrategy {
+	if isAside {
+		return ResolveEffectiveStrategy("aside", true, BundleStrategyShort, turnOverride)
+	}
+	configured := c.RoleModelSpec(role).BundleStrategy
+	return ResolveEffectiveStrategy(role, false, configured, turnOverride)
+}
+
+// ResolveBundleStrategySpec resolves the concrete BundleStrategySpec for role and turnOverride,
+// applying any ThinkState-scoped `bundle_strategies` overrides on Config.
+func (c Config) ResolveBundleStrategySpec(
+	role string,
+	isAside bool,
+	turnOverride BundleStrategy,
+) BundleStrategySpec {
+	effective := c.RoleBundleStrategy(role, isAside, turnOverride)
+	spec := DefaultBundleStrategySpec(effective)
+	if len(c.BundleStrategies) > 0 {
+		if custom, ok := c.BundleStrategies[effective]; ok {
+			spec = spec.WithOverrides(custom, nil)
+		}
+	}
+	return spec
+}
+
 func (c Config) TurnTimeout() time.Duration {
 	if c.Timeouts.TurnSeconds <= 0 {
 		return 900 * time.Second
@@ -703,5 +770,12 @@ func (c Config) VerifyTimeout() time.Duration {
 	if c.Timeouts.VerifySeconds <= 0 {
 		return 15 * time.Second
 	}
-	return time.Duration(c.Timeouts.VerifySeconds) * time.Second
+	return time.Duration(c.VerifySecondsOrDefault()) * time.Second
+}
+
+func (c Config) VerifySecondsOrDefault() int {
+	if c.Timeouts.VerifySeconds <= 0 {
+		return 15
+	}
+	return c.Timeouts.VerifySeconds
 }

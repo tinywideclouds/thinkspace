@@ -86,4 +86,26 @@ describe('ChatSocketService', () => {
       expect(scaffoldProto.payload.value.localVerify).toBe(ProtoLocalVerifyLevel.SAFE);
     }
   });
+
+  it('forwards contextStrategy, model/thinking overrides, and retainedDigestIndices through ChatSocketService', () => {
+    service.submitPrompt('Test strategy', 'golang', 'chat-1', {
+      roleOverride: 'chat',
+      contextStrategy: 'short',
+      modelOverride: 'gemini-4-carbon',
+      thinkingOverride: 'max',
+    });
+    const submitProto = sendSpy.mock.calls[0][0] as WSEvent;
+    expect(submitProto.payload.case).toBe('submitPrompt');
+    if (submitProto.payload.case === 'submitPrompt') {
+      expect(submitProto.payload.value.modelOverride).toBe('gemini-4-carbon');
+      expect(submitProto.payload.value.thinkingOverride).toBe('max');
+    }
+
+    service.approveContext(true, ['src/a.go'], [0, 1], {}, [0, 2]);
+    const approveProto = sendSpy.mock.calls[1][0] as WSEvent;
+    expect(approveProto.payload.case).toBe('approveContext');
+    if (approveProto.payload.case === 'approveContext') {
+      expect(approveProto.payload.value.retainedDigestIndices).toEqual([0, 2]);
+    }
+  });
 });

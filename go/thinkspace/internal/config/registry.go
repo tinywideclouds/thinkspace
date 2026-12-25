@@ -62,6 +62,7 @@ type Registry struct {
 	flows                       map[string]yaml.Node
 	core                        map[string]yaml.Node
 	providers                   map[string]yaml.Node
+	providerCatalogs            map[string]ProviderCatalog
 	provenance                  map[string]ConfigProvenance
 	defaultTemplates            map[string]string
 	models                      ModelsConfig
@@ -79,6 +80,7 @@ func NewRegistry() *Registry {
 		flows:            make(map[string]yaml.Node),
 		core:             make(map[string]yaml.Node),
 		providers:        make(map[string]yaml.Node),
+		providerCatalogs: make(map[string]ProviderCatalog),
 		provenance:       make(map[string]ConfigProvenance),
 		defaultTemplates: make(map[string]string),
 	}
@@ -150,15 +152,35 @@ func NewDefaultRegistry() (*Registry, error) {
 	return r, nil
 }
 
+func cloneModelsConfig(src ModelsConfig) ModelsConfig {
+	out := src
+	if src.ModelTiers != nil {
+		out.ModelTiers = maps.Clone(src.ModelTiers)
+	}
+	if src.Intentions != nil {
+		out.Intentions = maps.Clone(src.Intentions)
+	}
+	if src.BundleStrategies != nil {
+		out.BundleStrategies = maps.Clone(src.BundleStrategies)
+	}
+	return out
+}
+
+func cloneProviderCatalogs(src map[string]ProviderCatalog) map[string]ProviderCatalog {
+	if len(src) == 0 {
+		return make(map[string]ProviderCatalog)
+	}
+	out := make(map[string]ProviderCatalog, len(src))
+	for k, v := range src {
+		out[k] = v.Clone()
+	}
+	return out
+}
+
 // Clone returns an isolated copy of the Registry suitable for overlaying space or chat configs.
 func (r *Registry) Clone() *Registry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	clonedModels := r.models
-	if r.models.Intentions != nil {
-		clonedModels.Intentions = maps.Clone(r.models.Intentions)
-	}
 
 	rawConfigsCopy := make(map[string]thinkstate.Config, len(r.rawConfigs))
 	for k, v := range r.rawConfigs {
@@ -179,9 +201,10 @@ func (r *Registry) Clone() *Registry {
 		flows:                       maps.Clone(r.flows),
 		core:                        maps.Clone(r.core),
 		providers:                   maps.Clone(r.providers),
+		providerCatalogs:            cloneProviderCatalogs(r.providerCatalogs),
 		provenance:                  maps.Clone(r.provenance),
 		defaultTemplates:            maps.Clone(r.defaultTemplates),
-		models:                      clonedModels,
+		models:                      cloneModelsConfig(r.models),
 		availableThinkStatesSummary: r.availableThinkStatesSummary,
 	}
 }
@@ -239,6 +262,9 @@ func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	out.Shortcuts = slices.Clone(cfg.Shortcuts)
 	out.Toolchain = cfg.Toolchain.Clone()
 	out.Challenge = cfg.Challenge.Clone()
+	if cfg.BundleStrategies != nil {
+		out.BundleStrategies = maps.Clone(cfg.BundleStrategies)
+	}
 	if cfg.Plugin.CacheMounts != nil {
 		out.Plugin.CacheMounts = maps.Clone(cfg.Plugin.CacheMounts)
 	}
@@ -260,67 +286,110 @@ func cloneThinkStateConfig(cfg thinkstate.Config) thinkstate.Config {
 	return out
 }
 
-func applyResolvedRoleConfig(rc *thinkstate.RoleConfig, models ModelsConfig) {
-	if strings.TrimSpace(rc.Intention) == "" && strings.TrimSpace(rc.Model) == "" {
+func applyResolvedRoleFields(
+	models ModelsConfig,
+	providers map[string]ProviderCatalog,
+	intention *string,
+	family *string,
+	model *string,
+	thinking *string,
+	strategy *thinkstate.BundleStrategy,
+	fbFamily *string,
+	fbModel *string,
+	fbThinking *string,
+) {
+	if strings.TrimSpace(*intention) == "" && strings.TrimSpace(*model) == "" {
 		return
 	}
-	spec := models.ResolveSpec(rc.Intention, rc.Model, rc.Family, rc.Thinking)
-	rc.Intention = spec.Intention
-	rc.Family = spec.Family
-	rc.Model = spec.Name
-	rc.Thinking = spec.Thinking
-	if strings.TrimSpace(rc.FallbackModel) == "" {
-		rc.FallbackFamily = spec.FallbackFamily
-		rc.FallbackModel = spec.FallbackName
-		rc.FallbackThinking = spec.FallbackThinking
+	spec := models.ResolveSpec(providers, *intention, *model, *family, *thinking, *strategy)
+	*intention = spec.Intention
+	*family = spec.Family
+	*model = spec.Name
+	*thinking = spec.Thinking
+	*strategy = spec.BundleStrategy
+	if strings.TrimSpace(*fbModel) == "" {
+		*fbFamily = spec.FallbackFamily
+		*fbModel = spec.FallbackName
+		*fbThinking = spec.FallbackThinking
 	}
 }
 
+func applyResolvedRoleConfig(rc *thinkstate.RoleConfig, models ModelsConfig, providers map[string]ProviderCatalog) {
+	applyResolvedRoleFields(
+		models,
+		providers,
+		&rc.Intention,
+		&rc.Family,
+		&rc.Model,
+		&rc.Thinking,
+		&rc.BundleStrategy,
+		&rc.FallbackFamily,
+		&rc.FallbackModel,
+		&rc.FallbackThinking,
+	)
+}
+
 func (r *Registry) resolveConfigModels(cfg *thinkstate.Config) {
-	if strings.TrimSpace(cfg.Roles.Chat.Intention) != "" || strings.TrimSpace(cfg.Roles.Chat.Model) != "" {
-		spec := r.models.ResolveSpec(cfg.Roles.Chat.Intention, cfg.Roles.Chat.Model, cfg.Roles.Chat.Family, cfg.Roles.Chat.Thinking)
-		cfg.Roles.Chat.Intention = spec.Intention
-		cfg.Roles.Chat.Family = spec.Family
-		cfg.Roles.Chat.Model = spec.Name
-		cfg.Roles.Chat.Thinking = spec.Thinking
-		if strings.TrimSpace(cfg.Roles.Chat.FallbackModel) == "" {
-			cfg.Roles.Chat.FallbackFamily = spec.FallbackFamily
-			cfg.Roles.Chat.FallbackModel = spec.FallbackName
-			cfg.Roles.Chat.FallbackThinking = spec.FallbackThinking
+	if globalStrategies := r.models.NormalizedBundleStrategies(); len(globalStrategies) > 0 {
+		merged := maps.Clone(globalStrategies)
+		for key, tsOverride := range cfg.BundleStrategies {
+			if base, exists := merged[key]; exists {
+				merged[key] = base.WithOverrides(tsOverride, nil)
+			} else {
+				merged[key] = tsOverride
+			}
 		}
+		cfg.BundleStrategies = merged
 	}
 
-	mgrSpec := r.models.ResolveSpec(cfg.Roles.Manager.Intention, cfg.Roles.Manager.Model, cfg.Roles.Manager.Family, cfg.Roles.Manager.Thinking)
-	cfg.Roles.Manager.Intention = mgrSpec.Intention
-	cfg.Roles.Manager.Family = mgrSpec.Family
-	cfg.Roles.Manager.Model = mgrSpec.Name
-	cfg.Roles.Manager.Thinking = mgrSpec.Thinking
-	if strings.TrimSpace(cfg.Roles.Manager.FallbackModel) == "" {
-		cfg.Roles.Manager.FallbackFamily = mgrSpec.FallbackFamily
-		cfg.Roles.Manager.FallbackModel = mgrSpec.FallbackName
-		cfg.Roles.Manager.FallbackThinking = mgrSpec.FallbackThinking
-	}
+	applyResolvedRoleFields(
+		r.models,
+		r.providerCatalogs,
+		&cfg.Roles.Chat.Intention,
+		&cfg.Roles.Chat.Family,
+		&cfg.Roles.Chat.Model,
+		&cfg.Roles.Chat.Thinking,
+		&cfg.Roles.Chat.BundleStrategy,
+		&cfg.Roles.Chat.FallbackFamily,
+		&cfg.Roles.Chat.FallbackModel,
+		&cfg.Roles.Chat.FallbackThinking,
+	)
 
-	wrkSpec := r.models.ResolveSpec(cfg.Roles.Worker.Intention, cfg.Roles.Worker.Model, cfg.Roles.Worker.Family, cfg.Roles.Worker.Thinking)
-	cfg.Roles.Worker.Intention = wrkSpec.Intention
-	cfg.Roles.Worker.Family = wrkSpec.Family
-	cfg.Roles.Worker.Model = wrkSpec.Name
-	cfg.Roles.Worker.Thinking = wrkSpec.Thinking
-	if strings.TrimSpace(cfg.Roles.Worker.FallbackModel) == "" {
-		cfg.Roles.Worker.FallbackFamily = wrkSpec.FallbackFamily
-		cfg.Roles.Worker.FallbackModel = wrkSpec.FallbackName
-		cfg.Roles.Worker.FallbackThinking = wrkSpec.FallbackThinking
-	}
+	applyResolvedRoleFields(
+		r.models,
+		r.providerCatalogs,
+		&cfg.Roles.Manager.Intention,
+		&cfg.Roles.Manager.Family,
+		&cfg.Roles.Manager.Model,
+		&cfg.Roles.Manager.Thinking,
+		&cfg.Roles.Manager.BundleStrategy,
+		&cfg.Roles.Manager.FallbackFamily,
+		&cfg.Roles.Manager.FallbackModel,
+		&cfg.Roles.Manager.FallbackThinking,
+	)
 
-	applyResolvedRoleConfig(&cfg.Roles.Planner, r.models)
-	applyResolvedRoleConfig(&cfg.Roles.WaveReviewer, r.models)
-	applyResolvedRoleConfig(&cfg.Roles.Challenger, r.models)
-	applyResolvedRoleConfig(&cfg.Roles.Synthesis, r.models)
-	applyResolvedRoleConfig(&cfg.Roles.Scout, r.models)
-	applyResolvedRoleConfig(&cfg.Roles.MemoryDistiller, r.models)
+	applyResolvedRoleFields(
+		r.models,
+		r.providerCatalogs,
+		&cfg.Roles.Worker.Intention,
+		&cfg.Roles.Worker.Family,
+		&cfg.Roles.Worker.Model,
+		&cfg.Roles.Worker.Thinking,
+		&cfg.Roles.Worker.BundleStrategy,
+		&cfg.Roles.Worker.FallbackFamily,
+		&cfg.Roles.Worker.FallbackModel,
+		&cfg.Roles.Worker.FallbackThinking,
+	)
+
+	applyResolvedRoleConfig(&cfg.Roles.Planner, r.models, r.providerCatalogs)
+	applyResolvedRoleConfig(&cfg.Roles.WaveReviewer, r.models, r.providerCatalogs)
+	applyResolvedRoleConfig(&cfg.Roles.Challenger, r.models, r.providerCatalogs)
+	applyResolvedRoleConfig(&cfg.Roles.Synthesis, r.models, r.providerCatalogs)
+	applyResolvedRoleConfig(&cfg.Roles.Scout, r.models, r.providerCatalogs)
+	applyResolvedRoleConfig(&cfg.Roles.MemoryDistiller, r.models, r.providerCatalogs)
 
 	for roleName, roleCfg := range cfg.Roles.Extra {
-		applyResolvedRoleConfig(&roleCfg, r.models)
+		applyResolvedRoleConfig(&roleCfg, r.models, r.providerCatalogs)
 		cfg.Roles.Extra[roleName] = roleCfg
 	}
 }
@@ -422,7 +491,8 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 
 	var loadErrs []error
 	pendingThinkStates := make(map[string]thinkstate.Config)
-	modelsUpdated := false
+	modelsOrProvidersUpdated := false
+	var candidateModels *ModelsConfig
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
@@ -443,19 +513,32 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 		}
 
 		for k, v := range parsed.Core {
+			// models.yaml is Space-scoped truth (never shadowed by per-chat overrides).
+			if k == "models" && scope == ConfigScopeChat {
+				continue
+			}
+			if k == "models" {
+				var nextModels ModelsConfig
+				if decodeErr := v.Decode(&nextModels); decodeErr != nil {
+					loadErrs = append(loadErrs, fmt.Errorf("decoding models config: %w", decodeErr))
+					continue
+				}
+				candidateModels = &nextModels
+			}
 			r.core[k] = v
 			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
-			if k == "models" {
-				if decodeErr := v.Decode(&r.models); decodeErr != nil {
-					loadErrs = append(loadErrs, fmt.Errorf("decoding models config: %w", decodeErr))
-				} else {
-					modelsUpdated = true
-				}
-			}
 		}
 		for k, v := range parsed.Providers {
+			// Provider catalogs (e.g. gemini.yaml) are Space-scoped truth alongside models.yaml.
+			if scope == ConfigScopeChat {
+				continue
+			}
 			r.providers[k] = v
+			if cat, ok := parsed.ProviderCatalogs[k]; ok {
+				r.providerCatalogs[k] = cat.Clone()
+			}
 			r.provenance[k] = ConfigProvenance{Scope: scope, RawYAML: parsed.RawBlocks[k]}
+			modelsOrProvidersUpdated = true
 		}
 		for k, v := range parsed.Flows {
 			r.flows[k] = v
@@ -465,7 +548,6 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 			if scope == ConfigScopeEmbedded || scope == ConfigScopePlugin {
 				r.defaultTemplates[k] = parsed.RawBlocks[k]
 			}
-			// Preserve live registered plugin endpoint & challenge suffix when a user's space/chat YAML edits prompts without hardcoding ephemeral ports!
 			if existingRaw, hasExisting := r.rawConfigs[k]; hasExisting {
 				if strings.TrimSpace(v.Plugin.Endpoint) == "" && strings.TrimSpace(existingRaw.Plugin.Endpoint) != "" {
 					v.Plugin.Endpoint = existingRaw.Plugin.Endpoint
@@ -480,7 +562,20 @@ func (r *Registry) loadFSWithScope(fsys fs.FS, dir string, scope ConfigScope) er
 		}
 	}
 
-	if modelsUpdated {
+	if candidateModels != nil {
+		if valErr := candidateModels.ValidateAgainstProviders(r.providerCatalogs); valErr != nil {
+			loadErrs = append(loadErrs, valErr)
+		} else {
+			r.models = *candidateModels
+			modelsOrProvidersUpdated = true
+		}
+	} else if modelsOrProvidersUpdated && len(r.models.ModelTiers) > 0 {
+		if valErr := r.models.ValidateAgainstProviders(r.providerCatalogs); valErr != nil {
+			loadErrs = append(loadErrs, valErr)
+		}
+	}
+
+	if modelsOrProvidersUpdated {
 		for k, rawCfg := range r.rawConfigs {
 			if _, inPending := pendingThinkStates[k]; !inPending {
 				pendingThinkStates[k] = cloneThinkStateConfig(rawCfg)
@@ -532,6 +627,72 @@ func (r *Registry) AvailableThinkStatesSummary() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.availableThinkStatesSummary
+}
+
+// AvailableModels returns the Space's configured `model_tiers` resolved against loaded providers in deterministic tier-ID order.
+func (r *Registry) AvailableModels() []thinkstate.AvailableModel {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.models.SortedAvailableModels(r.providerCatalogs)
+}
+
+// LookupModel resolves a `model_tiers` key (e.g. "fast"), a `<provider>/<model_key>` ref, or a configured wire model name.
+func (r *Registry) LookupModel(idOrName string) (thinkstate.AvailableModel, bool) {
+	if r == nil {
+		return thinkstate.AvailableModel{}, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.models.LookupModel(idOrName, r.providerCatalogs)
+}
+
+// ResolveModelSpec resolves an intention or explicit model tier/ref/wire_name against the Registry's ModelsConfig and ProviderCatalogs.
+func (r *Registry) ResolveModelSpec(
+	intention string,
+	explicitModel string,
+	explicitFamily string,
+	explicitThinking string,
+	explicitStrategy ...thinkstate.BundleStrategy,
+) thinkstate.ModelSpec {
+	if r == nil {
+		return thinkstate.ModelSpec{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.models.ResolveSpec(r.providerCatalogs, intention, explicitModel, explicitFamily, explicitThinking, explicitStrategy...)
+}
+
+// DefaultRouterMode returns the normalized default router mode from models.yaml ("off" when unset).
+func (r *Registry) DefaultRouterMode() string {
+	if r == nil {
+		return "off"
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.models.EffectiveDefaultRouter()
+}
+
+// ModelsConfig returns an isolated copy of the active ModelsConfig.
+func (r *Registry) ModelsConfig() ModelsConfig {
+	if r == nil {
+		return ModelsConfig{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return cloneModelsConfig(r.models)
+}
+
+// ProviderCatalogs returns an isolated copy of the loaded ProviderCatalogs.
+func (r *Registry) ProviderCatalogs() map[string]ProviderCatalog {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return cloneProviderCatalogs(r.providerCatalogs)
 }
 
 func (r *Registry) GetProvenance(id string) (ConfigProvenance, bool) {

@@ -12,28 +12,47 @@ const (
 	DefaultInitialBackoff        = 800 * time.Millisecond
 )
 
-// ModelOverride allows per-model overrides inside gemini.yaml (e.g., capping thinking levels
-// or overriding temperature on a specific Gemini model variant).
-type ModelOverride struct {
+// ModelDefinition declares a concrete Gemini model inside gemini.yaml alongside optional
+// per-model overrides (such as capping thinking levels or overriding temperature).
+type ModelDefinition struct {
+	WireName           string            `yaml:"wire_name"`
+	Description        string            `yaml:"description,omitempty"`
 	DefaultTemperature *float32          `yaml:"default_temperature,omitempty"`
 	IncludeThoughts    *bool             `yaml:"include_thoughts,omitempty"`
 	ThinkingLevels     map[string]string `yaml:"thinking_levels,omitempty"`
 }
 
 // Config holds the YAML-loaded provider settings from gemini.yaml, keeping SDK-specific
-// ThinkingLevel wire strings, retry policy, and transport defaults decoupled from Go domain code.
+// wire model names, ThinkingLevel wire strings, retry policy, and transport defaults
+// decoupled from Go domain code and models.yaml.
 type Config struct {
-	Version                      int                      `yaml:"version"`
-	Type                         string                   `yaml:"type"`
-	Driver                       string                   `yaml:"driver"`
-	Name                         string                   `yaml:"name"`
-	DefaultTemperature           *float32                 `yaml:"default_temperature,omitempty"`
-	IncludeThoughts              bool                     `yaml:"include_thoughts,omitempty"`
-	ResponseHeaderTimeoutSeconds int                      `yaml:"response_header_timeout_seconds,omitempty"`
-	MaxRetries                   *int                     `yaml:"max_retries,omitempty"`
-	InitialBackoffMs             int                      `yaml:"initial_backoff_ms,omitempty"`
-	ThinkingLevels               map[string]string        `yaml:"thinking_levels"`
-	ModelOverrides               map[string]ModelOverride `yaml:"model_overrides,omitempty"`
+	Version                      int                        `yaml:"version"`
+	Type                         string                     `yaml:"type"`
+	Driver                       string                     `yaml:"driver"`
+	Name                         string                     `yaml:"name"`
+	DefaultTemperature           *float32                   `yaml:"default_temperature,omitempty"`
+	IncludeThoughts              bool                       `yaml:"include_thoughts,omitempty"`
+	ResponseHeaderTimeoutSeconds int                        `yaml:"response_header_timeout_seconds,omitempty"`
+	MaxRetries                   *int                       `yaml:"max_retries,omitempty"`
+	InitialBackoffMs             int                        `yaml:"initial_backoff_ms,omitempty"`
+	ThinkingLevels               map[string]string          `yaml:"thinking_levels"`
+	Models                       map[string]ModelDefinition `yaml:"models"`
+}
+
+func (c Config) lookupModelDefinition(modelName string) (ModelDefinition, bool) {
+	trimmed := strings.TrimSpace(modelName)
+	if trimmed == "" || len(c.Models) == 0 {
+		return ModelDefinition{}, false
+	}
+	if direct, ok := c.Models[trimmed]; ok {
+		return direct, true
+	}
+	for _, def := range c.Models {
+		if strings.EqualFold(strings.TrimSpace(def.WireName), trimmed) {
+			return def, true
+		}
+	}
+	return ModelDefinition{}, false
 }
 
 // EffectiveResponseHeaderTimeout returns the configured header timeout, defaulting to 45s.
@@ -70,12 +89,9 @@ func (c Config) ResolveThinkingLevel(modelName string, semanticThinking string) 
 	if key == "" {
 		return ""
 	}
-	trimmedModel := strings.TrimSpace(modelName)
-	if trimmedModel != "" && c.ModelOverrides != nil {
-		if ov, ok := c.ModelOverrides[trimmedModel]; ok && ov.ThinkingLevels != nil {
-			if wire, hasWire := ov.ThinkingLevels[key]; hasWire {
-				return strings.TrimSpace(wire)
-			}
+	if def, ok := c.lookupModelDefinition(modelName); ok && def.ThinkingLevels != nil {
+		if wire, hasWire := def.ThinkingLevels[key]; hasWire {
+			return strings.TrimSpace(wire)
 		}
 	}
 	if c.ThinkingLevels != nil {
@@ -88,11 +104,8 @@ func (c Config) ResolveThinkingLevel(modelName string, semanticThinking string) 
 
 // EffectiveTemperature resolves the temperature for modelName, falling back to 0.2 when unset.
 func (c Config) EffectiveTemperature(modelName string) float32 {
-	trimmedModel := strings.TrimSpace(modelName)
-	if trimmedModel != "" && c.ModelOverrides != nil {
-		if ov, ok := c.ModelOverrides[trimmedModel]; ok && ov.DefaultTemperature != nil {
-			return *ov.DefaultTemperature
-		}
+	if def, ok := c.lookupModelDefinition(modelName); ok && def.DefaultTemperature != nil {
+		return *def.DefaultTemperature
 	}
 	if c.DefaultTemperature != nil {
 		return *c.DefaultTemperature
@@ -102,11 +115,8 @@ func (c Config) EffectiveTemperature(modelName string) float32 {
 
 // EffectiveIncludeThoughts resolves whether thought parts should be requested for modelName.
 func (c Config) EffectiveIncludeThoughts(modelName string) bool {
-	trimmedModel := strings.TrimSpace(modelName)
-	if trimmedModel != "" && c.ModelOverrides != nil {
-		if ov, ok := c.ModelOverrides[trimmedModel]; ok && ov.IncludeThoughts != nil {
-			return *ov.IncludeThoughts
-		}
+	if def, ok := c.lookupModelDefinition(modelName); ok && def.IncludeThoughts != nil {
+		return *def.IncludeThoughts
 	}
 	return c.IncludeThoughts
 }

@@ -70,26 +70,44 @@ digest:
 			name: "Core Models And Provider Configs",
 			yaml: `
 models:
-  version: 3
+  version: 9
   type: "core"
-  name: "Model Intentions"
+  name: "Models & Cognitive Intentions"
+  default_router: "deterministic"
+  model_tiers:
+    fast: "gemini/helium"
+    chat: "gemini/neon"
+    deep: "gemini/carbon"
   intentions:
     simple_chat:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
+      bundle_strategy: "medium"
+      fallback: "fast"
     architect:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
+      bundle_strategy: "long"
+      fallback: "chat"
+      fallback_thinking: "high"
 gemini:
-  version: 1
+  version: 5
   type: "provider"
   driver: "gemini"
   name: "Google Gemini Provider"
   thinking_levels:
     low: "LOW"
     high: "HIGH"
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
+      description: "Fast engine"
+    neon:
+      wire_name: "gemini-4-neon"
+      description: "Balanced chat engine"
+    carbon:
+      wire_name: "gemini-4-carbon"
+      description: "Deep architect engine"
 `,
 			validate: func(t *testing.T, parsed *config.ParsedConfig) {
 				modelsNode, ok := parsed.Core["models"]
@@ -101,10 +119,19 @@ gemini:
 				if err := modelsNode.Decode(&mCfg); err != nil {
 					t.Fatalf("failed to decode models node: %v", err)
 				}
-				if mCfg.Intentions["simple_chat"].Family != "gemini" ||
-					mCfg.Intentions["simple_chat"].Name != "gemini-4-neon" ||
-					mCfg.Intentions["simple_chat"].Thinking != "low" {
-					t.Errorf("unexpected simple_chat intention: %+v", mCfg.Intentions["simple_chat"])
+				if mCfg.EffectiveDefaultRouter() != "deterministic" {
+					t.Errorf("expected EffectiveDefaultRouter 'deterministic', got %q", mCfg.EffectiveDefaultRouter())
+				}
+				avail := mCfg.SortedAvailableModels(parsed.ProviderCatalogs)
+				if len(avail) != 3 || avail[0].ID != "chat" || avail[1].ID != "deep" || avail[2].ID != "fast" {
+					t.Errorf("unexpected SortedAvailableModels: %+v", avail)
+				}
+				resolved := mCfg.ResolveSpec(parsed.ProviderCatalogs, "simple_chat", "", "", "")
+				if resolved.Family != "gemini" ||
+					resolved.Name != "gemini-4-neon" ||
+					resolved.Thinking != "low" ||
+					resolved.FallbackName != "gemini-4-helium" {
+					t.Errorf("unexpected resolved simple_chat ModelSpec: %+v", resolved)
 				}
 
 				provNode, ok := parsed.Providers["gemini"]
@@ -115,7 +142,9 @@ gemini:
 				if err := provNode.Decode(&provHdr); err != nil {
 					t.Fatalf("failed to decode gemini provider header: %v", err)
 				}
-				if provHdr.Name != "Google Gemini Provider" || provHdr.ThinkingLevels["high"] != "HIGH" {
+				if provHdr.Name != "Google Gemini Provider" ||
+					provHdr.ThinkingLevels["high"] != "HIGH" ||
+					provHdr.Models["neon"].WireName != "gemini-4-neon" {
 					t.Errorf("unexpected gemini provider header: %+v", provHdr)
 				}
 			},
@@ -278,28 +307,73 @@ guided_epic:
 			expectedErr: "milestone_prompt",
 		},
 		{
-			name: "Models intention missing family",
+			name: "Models missing model_tiers",
 			yaml: `
 models:
   type: "core"
-  name: "Model Intentions"
+  name: "Models"
   intentions:
     architect:
-      name: "gemini-4-carbon"
+      model: "deep"
 `,
-			expectedErr: "family",
+			expectedErr: "model_tiers",
 		},
 		{
-			name: "Models intention missing name",
+			name: "Models model_tier invalid provider/model format",
 			yaml: `
 models:
   type: "core"
-  name: "Model Intentions"
+  name: "Models"
+  model_tiers:
+    deep: "gemini-4-carbon"
+`,
+			expectedErr: "<provider>/<model_key>",
+		},
+		{
+			name: "Models intention references unknown model tier",
+			yaml: `
+models:
+  type: "core"
+  name: "Models"
+  model_tiers:
+    fast: "gemini/helium"
   intentions:
     architect:
-      family: "gemini"
+      model: "nonexistent"
 `,
-			expectedErr: "name",
+			expectedErr: "unknown model tier",
+		},
+		{
+			name: "Models tier references model missing from provider catalog",
+			yaml: `
+models:
+  type: "core"
+  name: "Models"
+  model_tiers:
+    fast: "gemini/missing_model"
+gemini:
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
+`,
+			expectedErr: "unknown model \"missing_model\" in provider \"gemini\"",
+		},
+		{
+			name: "Models invalid default_router",
+			yaml: `
+models:
+  type: "core"
+  name: "Models"
+  default_router: "magic_8_ball"
+  model_tiers:
+    fast: "gemini/helium"
+`,
+			expectedErr: "default_router",
 		},
 		{
 			name: "Provider missing thinking_levels",
@@ -308,8 +382,38 @@ gemini:
   type: "provider"
   driver: "gemini"
   name: "Gemini"
+  models:
+    helium:
+      wire_name: "gemini-4-helium"
 `,
 			expectedErr: "thinking_levels",
+		},
+		{
+			name: "Provider missing models catalog",
+			yaml: `
+gemini:
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+`,
+			expectedErr: "models",
+		},
+		{
+			name: "Provider model missing wire_name",
+			yaml: `
+gemini:
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+  models:
+    helium:
+      description: "Missing wire_name"
+`,
+			expectedErr: "wire_name",
 		},
 	}
 

@@ -699,3 +699,120 @@ func TestResolveEffectiveRegistry_OverlaysChatConfig(t *testing.T) {
 		t.Errorf("expected chat-scoped override prompt, got %+v", cfg)
 	}
 }
+
+func TestBundleAssembler_ShortMediumLongStrategiesControlMapbookWorkingTurnsAndRecalls(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	wbDir := filepath.Join(root, "golang", thinkspace.WorkbenchLocation, thinkspace.DefaultSourceRootID)
+	if err := os.MkdirAll(filepath.Join(wbDir, "src", "auth"), 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module demo\n\ngo 1.27\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(go.mod) failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wbDir, "src", "auth", "token.go"), []byte("package auth\n\ntype Verifier interface { Verify(tok string) bool }\n"), 0644); err != nil {
+		t.Fatalf("WriteFile(token.go) failed: %v", err)
+	}
+
+	var nodes []thinkgraph.Node
+	for turnIdx := 1; turnIdx <= 5; turnIdx++ {
+		p := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Prompt "+string(rune('0'+turnIdx)))
+		p.Tags = []string{"dependencies"}
+		p.Timestamp = time.Now().Add(time.Duration(turnIdx*2-10) * time.Minute)
+		m := thinkgraph.NewEvent(thinkgraph.EventModel, "Reply "+string(rune('0'+turnIdx)))
+		m.Timestamp = time.Now().Add(time.Duration(turnIdx*2-9) * time.Minute)
+		nodes = append(nodes, thinkgraph.Node{Event: p}, thinkgraph.Node{Event: m})
+	}
+	catalyst := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Current question")
+	catalyst.Tags = []string{"dependencies"}
+	catalyst.Timestamp = time.Now()
+	nodes = append(nodes, thinkgraph.Node{Event: catalyst})
+
+	sticky := thinkgraph.DigestMeta{ID: uuid.NewV7(), Summary: "Sticky invariant", IsSticky: true}
+	time.Sleep(2 * time.Millisecond)
+	d1 := thinkgraph.DigestMeta{ID: uuid.NewV7(), Summary: "Dep digest 1", Tags: []string{"dependencies"}}
+	time.Sleep(2 * time.Millisecond)
+	d2 := thinkgraph.DigestMeta{ID: uuid.NewV7(), Summary: "Dep digest 2", Tags: []string{"dependencies"}}
+
+	repo := &baMockGraphRepo{
+		nodes:   nodes,
+		digests: []thinkgraph.DigestMeta{sticky, d1, d2},
+	}
+
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+	goTS, _ := reg.GetThinkState("golang")
+	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), reg, root)
+	assembler.SetHeadResolver(func(context.Context, string) string { return "sha-fixed" })
+	chatAddr := &thinkgraph.ChatAddress{ChatID: "chat-strat", ProjectID: "golang"}
+
+	// 1. SHORT: omits Mapbook, caps WorkingMemory to 2 turn pairs (4 events), caps recalled digests to 1, skips EnrichBundle (no go.mod auto-load)
+	shortBundle, _, err := assembler.AssembleForRoleAndStrategyWithRegistry(
+		ctx, chatAddr, uuid.Nil(), catalyst.ID, "chat", thinkstate.BundleStrategyShort, "golang", goTS, reg,
+	)
+	if err != nil {
+		t.Fatalf("Assemble(short) failed: %v", err)
+	}
+	if shortBundle.ContextStrategy != "short" || len(shortBundle.Mapbook.Maps) != 0 {
+		t.Errorf("expected short strategy to omit Mapbook, got strategy=%q maps=%+v", shortBundle.ContextStrategy, shortBundle.Mapbook.Maps)
+	}
+	if len(shortBundle.Trajectory.WorkingMemory) != 4 {
+		t.Errorf("expected short strategy to retain 4 working memory events (2 turns), got %d", len(shortBundle.Trajectory.WorkingMemory))
+	}
+	if len(shortBundle.Workbench) != 0 {
+		t.Errorf("expected short strategy to skip go.mod EnrichBundle, got %+v", shortBundle.Workbench)
+	}
+	// StableMemory has Sticky; RecalledMemory has HorizonMetadata + newest 1 digest (d2)
+	if len(shortBundle.Trajectory.StableMemory) != 1 || len(shortBundle.Trajectory.RecalledMemory) != 2 || !strings.Contains(shortBundle.Trajectory.RecalledMemory[1], "Dep digest 2") {
+		t.Errorf("expected short strategy to cap non-sticky recalls at newest 1, got stable=%v recalled=%v",
+			shortBundle.Trajectory.StableMemory, shortBundle.Trajectory.RecalledMemory)
+	}
+
+	// 2. MEDIUM (default for chat): compact Mapbook (package name only, no interface methods), 4 turns (8 events)
+	medBundle, _, err := assembler.AssembleForRoleAndStrategyWithRegistry(
+		ctx, chatAddr, uuid.Nil(), catalyst.ID, "chat", thinkstate.BundleStrategyAuto, "golang", goTS, reg,
+	)
+	if err != nil {
+		t.Fatalf("Assemble(medium/auto chat) failed: %v", err)
+	}
+	if medBundle.ContextStrategy != "medium" {
+		t.Errorf("expected auto chat role to resolve 'medium', got %q", medBundle.ContextStrategy)
+	}
+	medStruct := medBundle.Mapbook.Maps["Structural"]
+	if !strings.Contains(medStruct, "src/auth/token.go [package auth]") || strings.Contains(medStruct, "interface Verifier") {
+		t.Errorf("expected compact Mapbook on medium strategy without interface methods, got:\n%s", medStruct)
+	}
+	if len(medBundle.Trajectory.WorkingMemory) != 8 {
+		t.Errorf("expected medium strategy to retain 8 working memory events (4 turns), got %d", len(medBundle.Trajectory.WorkingMemory))
+	}
+
+	// 3. LONG (default for manager): full contract Mapbook (includes interface Verifier methods), full post-horizon events (10), and EnrichBundle loads src/go.mod
+	longBundle, _, err := assembler.AssembleForRoleAndStrategyWithRegistry(
+		ctx, chatAddr, uuid.Nil(), catalyst.ID, "manager", thinkstate.BundleStrategyAuto, "golang", goTS, reg,
+	)
+	if err != nil {
+		t.Fatalf("Assemble(long/auto manager) failed: %v", err)
+	}
+	if longBundle.ContextStrategy != "long" {
+		t.Errorf("expected auto manager role to resolve 'long', got %q", longBundle.ContextStrategy)
+	}
+	longStruct := longBundle.Mapbook.Maps["Structural"]
+	if !strings.Contains(longStruct, "interface Verifier { Verify(tok string) bool }") {
+		t.Errorf("expected full Mapbook with interface methods on long strategy, got:\n%s", longStruct)
+	}
+	if len(longBundle.Trajectory.WorkingMemory) != 10 {
+		t.Errorf("expected long strategy to retain all 10 post-horizon events, got %d", len(longBundle.Trajectory.WorkingMemory))
+	}
+	if len(longBundle.Workbench) != 1 || longBundle.Workbench[0].Path != "src/go.mod" {
+		t.Errorf("expected long strategy to run EnrichBundle and attach src/go.mod, got %+v", longBundle.Workbench)
+	}
+
+	if !strings.HasPrefix(shortBundle.Rules.Persona, thinkstate.DefaultShortStrategyPreamble) {
+		t.Errorf("expected short strategy Persona to start with prefix-safe preamble at token 0, got:\n%s", shortBundle.Rules.Persona)
+	}
+	if strings.HasPrefix(medBundle.Rules.Persona, thinkstate.DefaultShortStrategyPreamble) {
+		t.Errorf("expected medium strategy Persona NOT to carry short preamble")
+	}
+}

@@ -1,6 +1,7 @@
 import { FileChangeRecord } from '@org/core-file-utils';
 import {
   ChallengeRetention,
+  ContextStrategy,
   LocalVerifyLevel,
   ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
@@ -495,19 +496,36 @@ export interface SubmitPromptOptions {
   flowOverride?: EscalationFlow;
   targetFlow?: string;
   roleOverride?: string;
+  contextStrategy?: ContextStrategy;
+  modelOverride?: string;
+  thinkingOverride?: string;
   additionalContext?: string;
   contextSources?: ContextSource[];
 }
+
+export type RetryTurnOptions = Pick<
+  SubmitPromptOptions,
+  | 'roleOverride'
+  | 'targetFlow'
+  | 'flowOverride'
+  | 'contextStrategy'
+  | 'modelOverride'
+  | 'thinkingOverride'
+>;
 
 export interface StartAsideOptions {
   forkPoint?: string;
   initialPrompt?: string;
   contextSources?: ContextSource[];
+  contextStrategy?: ContextStrategy;
 }
 
 export interface SubmitAsidePromptOptions {
   additionalContext?: string;
   contextSources?: ContextSource[];
+  contextStrategy?: ContextStrategy;
+  modelOverride?: string;
+  thinkingOverride?: string;
 }
 
 export type AsideRejoinMode = BranchJoinMode;
@@ -729,20 +747,30 @@ export interface CompiledThinkBundle {
   formattingConstraints: string;
   mapbookLayers: RecipeMapbookLayer[];
   longTermMemory: string[];
+  stableMemory?: string[];
+  recalledMemory?: string[];
   workingMemory: RecipeTrajectoryEvent[];
   catalyst: RecipeTrajectoryEvent;
   workbench: RecipeWorkbenchItem[];
   activeTags: string[];
+  contextStrategy?: ContextStrategy | string;
 }
 
 export interface RecipeTokenSummary {
   rulesTokens: number;
   mapbookTokens: number;
+  stableMemoryTokens?: number;
+  recalledTokens?: number;
   longTermTokens: number;
   workingMemTokens: number;
   catalystTokens: number;
+  inTurnTokens?: number;
   workbenchTokens: number;
   totalTokens: number;
+  promptTokens?: number;
+  cachedTokens?: number;
+  thoughtsTokens?: number;
+  outputTokens?: number;
 }
 
 export type ConfigScope = 'default' | 'space' | 'chat';
@@ -756,7 +784,13 @@ export interface ContextRecipeMeta {
   catalystNodeId?: string;
   subGraphName: string;
   role: string;
+  intention?: string;
   model: string;
+  thinking?: string;
+  contextStrategy?: ContextStrategy | string;
+  routerMode?: string;
+  routingReason?: string;
+  cacheAffinityHit?: boolean;
   thinkState: string;
   configScope?: ConfigScope;
   configBlobSha?: string;
@@ -766,6 +800,7 @@ export interface ContextRecipeMeta {
   primaryFocus: string[];
   relatedContext: string[];
   dormantLenses: string[];
+  droppedDigestIds?: string[];
   droppedNodeIds: string[];
   droppedFilePaths: string[];
   tokenSummary: RecipeTokenSummary;

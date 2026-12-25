@@ -331,3 +331,55 @@ func TestApplyContextGateTracked_PrunesFilesHistoryAndFailsClosedIfCatalystDropp
 		t.Errorf("expected ApplyContextGateTracked to return approved=false when catalyst index is dropped")
 	}
 }
+
+func TestApplyContextGateWithDigests_PrunesPartitionedDigestsAndTracksDroppedDigestIDs(t *testing.T) {
+	stickyID := uuid.NewV7()
+	d1ID := uuid.NewV7()
+	d2ID := uuid.NewV7()
+
+	b := &cognition.ThinkBundle{
+		ContextStrategy: "medium",
+		Trajectory: cognition.Trajectory{
+			StableMemory:   []string{"Sticky rule"},
+			RecalledMemory: []string{"[CONTEXT HORIZON METADATA]\n", "Digest 1 summary", "Digest 2 summary"},
+			Catalyst:       cognition.TrajectoryEvent{ID: uuid.NewV7(), Role: "user", Content: "Question"},
+		},
+	}
+
+	activeDigests := []thinkgraph.DigestMeta{
+		{ID: stickyID, Summary: "Sticky rule", IsSticky: true},
+		{ID: d1ID, Summary: "Digest 1 summary"},
+		{ID: d2ID, Summary: "Digest 2 summary"},
+	}
+
+	// CombinedLongTermMemory indices: 0="Sticky rule", 1="[CONTEXT HORIZON METADATA]\n", 2="Digest 1 summary", 3="Digest 2 summary"
+	// Retain index 0 (Sticky) and index 3 (Digest 2), dropping index 1 and index 2 (Digest 1).
+	spy := &spyGatekeeper{
+		reviewDecision: gate.ContextApprovalDecision{
+			Approved:              true,
+			RetainedDigestIndices: []int{0, 3},
+		},
+	}
+
+	tc := gate.ProjectTurnContext("sp", "ch", uuid.NewV7(), gate.ContextStageManager, b, thinkgraph.AttentionFocus{})
+	if len(tc.LongTermMemory) != 4 {
+		t.Fatalf("expected 4 projected LongTermMemory items, got %d", len(tc.LongTermMemory))
+	}
+
+	approved, droppedDigests, _, _ := gate.ApplyContextGateWithDigests(spy, tc, b, activeDigests)
+	if !approved {
+		t.Fatalf("expected approval")
+	}
+	if len(droppedDigests) != 1 || droppedDigests[0] != d1ID {
+		t.Errorf("expected droppedDigestIDs [%s], got %v", d1ID, droppedDigests)
+	}
+	if len(b.Trajectory.StableMemory) != 1 || b.Trajectory.StableMemory[0] != "Sticky rule" {
+		t.Errorf("expected StableMemory ['Sticky rule'] preserved, got %v", b.Trajectory.StableMemory)
+	}
+	if len(b.Trajectory.RecalledMemory) != 1 || b.Trajectory.RecalledMemory[0] != "Digest 2 summary" {
+		t.Errorf("expected RecalledMemory ['Digest 2 summary'] preserved, got %v", b.Trajectory.RecalledMemory)
+	}
+	if len(b.Trajectory.LongTermMemory) != 2 {
+		t.Errorf("expected synchronized LongTermMemory len 2, got %v", b.Trajectory.LongTermMemory)
+	}
+}

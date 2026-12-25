@@ -20,7 +20,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-func TestAdapter_CompileGenerateContentConfig_FromGeminiYAMLAndOverrides(t *testing.T) {
+func TestAdapter_CompileGenerateContentConfig_FromGeminiYAMLAndModelsCatalog(t *testing.T) {
 	registry, err := config.NewDefaultRegistry()
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry failed: %v", err)
@@ -33,7 +33,12 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAMLAndOverrides(t *test
 
 	customTemp := float32(0.75)
 	falseVal := false
-	provCfg.ModelOverrides["gemini-custom-creative"] = gemini.ModelOverride{
+	if provCfg.Models == nil {
+		provCfg.Models = make(map[string]gemini.ModelDefinition)
+	}
+	provCfg.Models["creative"] = gemini.ModelDefinition{
+		WireName:           "gemini-custom-creative",
+		Description:        "Custom creative test model",
 		DefaultTemperature: &customTemp,
 		IncludeThoughts:    &falseVal,
 		ThinkingLevels:     map[string]string{"high": "MEDIUM"},
@@ -77,14 +82,14 @@ func TestAdapter_CompileGenerateContentConfig_FromGeminiYAMLAndOverrides(t *test
 		t.Fatalf("expected ThinkingLevel 'XHIGH' for gemini-4-carbon (max), got %+v", carbonMax.ThinkingConfig)
 	}
 
-	flashMax := adapter.CompileGenerateContentConfig(
-		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-3.8-flash", Thinking: "max"},
+	heliumMax := adapter.CompileGenerateContentConfig(
+		thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-helium", Thinking: "max"},
 		bundle,
 		tools.NewRegistry(),
 		thinkstate.Config{},
 	)
-	if flashMax.ThinkingConfig == nil || flashMax.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("HIGH") {
-		t.Fatalf("expected model_overrides to cap gemini-3.8-flash (max) to 'HIGH', got %+v", flashMax.ThinkingConfig)
+	if heliumMax.ThinkingConfig == nil || heliumMax.ThinkingConfig.ThinkingLevel != genai.ThinkingLevel("HIGH") {
+		t.Fatalf("expected gemini.yaml models.helium to cap gemini-4-helium (max) to 'HIGH', got %+v", heliumMax.ThinkingConfig)
 	}
 
 	creativeCfg := adapter.CompileGenerateContentConfig(
@@ -571,5 +576,105 @@ func TestAdapter_PreChunk503RetriesAndNeverRetriesAfterFirstChunk(t *testing.T) 
 	}
 	if gotMidErr == nil || midStreamCalls != 1 {
 		t.Fatalf("expected mid-stream error not to retry (calls=1), got calls=%d err=%v", midStreamCalls, gotMidErr)
+	}
+}
+
+func TestAdapter_PrefixStabilityAcrossRecalledDigestShiftsAndCachedTokensCapture(t *testing.T) {
+	ctx := context.Background()
+
+	var histories [][]*genai.Content
+	adapter := gemini.NewAdapterWithStreamFunc(
+		gemini.Config{},
+		func(_ context.Context, _ string, history []*genai.Content, _ *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
+			histories = append(histories, history)
+			return func(yield func(*genai.GenerateContentResponse, error) bool) {
+				yield(&genai.GenerateContentResponse{
+					Candidates: []*genai.Candidate{{
+						Content: &genai.Content{Parts: []*genai.Part{{Text: "ok"}}},
+					}},
+					UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+						PromptTokenCount:        5400,
+						CachedContentTokenCount: 4608,
+						ThoughtsTokenCount:      190,
+						CandidatesTokenCount:    82,
+						TotalTokenCount:         5672,
+					},
+				}, nil)
+			}
+		},
+		nil,
+	)
+
+	turn1Bundle := cognition.ThinkBundle{
+		ContextStrategy: "long",
+		Trajectory: cognition.Trajectory{
+			StableMemory:   []string{"Sticky architecture rule: standard net/http"},
+			RecalledMemory: []string{"[CONTEXT HORIZON METADATA]\nActive Topic Focus: auth\n", "Auth digest v1"},
+			WorkingMemory: []cognition.TrajectoryEvent{
+				{Role: "user", Content: "Turn 1 user"},
+				{Role: "model", Content: "Turn 1 model"},
+			},
+			Catalyst: cognition.TrajectoryEvent{Role: "user", Content: "Turn 2 question about auth"},
+		},
+	}
+
+	// Turn 2 shifts RecalledMemory completely (#database instead of #auth) and appends to WorkingMemory.
+	// The prefix messages [0..3] (StableMemory + prior WorkingMemory) MUST remain byte-identical!
+	turn2Bundle := cognition.ThinkBundle{
+		ContextStrategy: "long",
+		Trajectory: cognition.Trajectory{
+			StableMemory:   []string{"Sticky architecture rule: standard net/http"},
+			RecalledMemory: []string{"[CONTEXT HORIZON METADATA]\nActive Topic Focus: database\n", "Database pool digest", "Migration digest"},
+			WorkingMemory: []cognition.TrajectoryEvent{
+				{Role: "user", Content: "Turn 1 user"},
+				{Role: "model", Content: "Turn 1 model"},
+				{Role: "user", Content: "Turn 2 question about auth"},
+				{Role: "model", Content: "Turn 2 answer"},
+			},
+			Catalyst: cognition.TrajectoryEvent{Role: "user", Content: "Turn 3 question about database"},
+		},
+	}
+
+	var gotUsage *llm.UsageMetadata
+	for chunk, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon"}, turn1Bundle, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("Turn 1 stream error: %v", err)
+		}
+		if chunk.Usage != nil {
+			gotUsage = chunk.Usage
+		}
+	}
+	for _, err := range adapter.GenerateContentStream(ctx, thinkstate.ModelSpec{Name: "gemini-4-carbon"}, turn2Bundle, tools.NewRegistry(), thinkstate.Config{}) {
+		if err != nil {
+			t.Fatalf("Turn 2 stream error: %v", err)
+		}
+	}
+
+	if gotUsage == nil || gotUsage.CachedTokens != 4608 || gotUsage.ThoughtsTokens != 190 {
+		t.Fatalf("expected CachedTokens=4608 and ThoughtsTokens=190, got %+v", gotUsage)
+	}
+
+	if len(histories) != 2 {
+		t.Fatalf("expected 2 captured histories, got %d", len(histories))
+	}
+	h1, h2 := histories[0], histories[1]
+	if len(h1) < 5 || len(h2) < 7 {
+		t.Fatalf("unexpected compiled history lengths: len(h1)=%d len(h2)=%d", len(h1), len(h2))
+	}
+
+	// Messages 0..3 (StableMemory pair + Turn 1 user/model pair) must be byte-for-byte identical across turns!
+	for idx := 0; idx < 4; idx++ {
+		if h1[idx].Role != h2[idx].Role || h1[idx].Parts[0].Text != h2[idx].Parts[0].Text {
+			t.Errorf("prefix message [%d] mutated when RecalledMemory changed!\nh1: %q\nh2: %q",
+				idx, h1[idx].Parts[0].Text, h2[idx].Parts[0].Text)
+		}
+	}
+
+	// Verify RecalledMemory was placed in the tail Catalyst message, not ahead of WorkingMemory.
+	tailText := h2[len(h2)-1].Parts[0].Text
+	if !strings.Contains(tailText, "### Recalled Context & Active Lenses") ||
+		!strings.Contains(tailText, "Database pool digest") ||
+		!strings.Contains(tailText, "Turn 3 question about database") {
+		t.Errorf("expected RecalledMemory in tail catalyst message, got:\n%s", tailText)
 	}
 }

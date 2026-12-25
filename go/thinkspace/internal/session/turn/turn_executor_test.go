@@ -770,3 +770,51 @@ func TestTurnExecutor_InteractiveModelFallbackGate_RetryPrimaryThenSwitchToFallb
 		t.Errorf("expected error when user cancels at model fallback prompt")
 	}
 }
+
+func TestTurnExecutor_RecordsUsageCachedTokensAndContextStrategyInSavedRecipe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	executor, wsService, client := setupExecutorTest(t, "golang", "test-cached-recipe")
+	address := &thinkgraph.ChatAddress{
+		ChatID:    "test-cached-recipe",
+		ProjectID: "golang",
+		SubGraph:  thinkgraph.SubGraph{Name: "main", GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat)},
+	}
+	if err := wsService.InitializeChat(ctx, address); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	client.responses = []llm.StreamChunk{{
+		Text: "Cached response",
+		Usage: &llm.UsageMetadata{
+			PromptTokens:    6400,
+			CachedTokens:    5120,
+			ThoughtsTokens:  220,
+			CandidateTokens: 95,
+			TotalTokens:     6715,
+		},
+	}}
+
+	bundle := cognition.ThinkBundle{ContextStrategy: "long"}
+	respID := uuid.NewV7()
+	ui := &teTestUI{}
+	if _, err := executor.Execute(ctx, address, respID, uuid.Nil(), thinkstate.ModelSpec{Family: "gemini", Name: "gemini-4-carbon", Thinking: "high"}, true, &teTestThinkSpace{}, bundle, tools.NewRegistry(), ui, ui, nil); err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+
+	nodes, err := wsService.Graph().GetNodes(ctx, address, []string{respID.String()})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("GetNodes failed: %v", err)
+	}
+	rec, err := wsService.RecipeStore(address).LoadRecipe(nodes[0].Metadata["context_recipe_id"])
+	if err != nil {
+		t.Fatalf("LoadRecipe failed: %v", err)
+	}
+	if rec.ContextStrategy != "long" {
+		t.Errorf("expected ContextStrategy 'long', got %q", rec.ContextStrategy)
+	}
+	if rec.TokenSummary.CachedTokens != 5120 || rec.TokenSummary.PromptTokens != 6400 || rec.TokenSummary.ThoughtsTokens != 220 || rec.TokenSummary.OutputTokens != 95 {
+		t.Errorf("unexpected persisted TokenSummary metrics: %+v", rec.TokenSummary)
+	}
+}

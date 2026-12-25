@@ -5,6 +5,7 @@ import {
   computed,
   effect,
   input,
+  linkedSignal,
   output,
   signal,
   untracked,
@@ -13,6 +14,8 @@ import {
 import { ContextSource } from '@org/llm-domain-chat';
 import {
   ComposerCommand,
+  ComposerModePreset,
+  ContextStrategy,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
 import { SlashCommandDrawerComponent } from '../slash-command-drawer/slash-command-drawer.component';
@@ -36,6 +39,10 @@ import {
   resolveBangContext,
   toContextSource,
 } from '../bang-command-drawer/bang-command-drawer.models';
+import {
+  SelectableModelOption,
+  SendOptionsPanelComponent,
+} from '../send-options-panel/send-options-panel.component';
 import { StagedCommandCardComponent } from '../staged-command-card/staged-command-card.component';
 import {
   ASIDE_COMPOSER_COMMAND,
@@ -44,12 +51,15 @@ import {
   isAsideComposerCommand,
 } from './chat-input.models';
 
+export type ComposerDrawerKind = 'none' | 'commands' | 'options';
+
 @Component({
   selector: 'llm-chat-input',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     SlashCommandDrawerComponent,
+    SendOptionsPanelComponent,
     BangCommandDrawerComponent,
     StagedCommandCardComponent,
   ],
@@ -62,6 +72,11 @@ export class ChatInputComponent {
 
   public commands = input<ComposerCommand[]>([]);
   public shortcuts = input<ThinkStateShortcut[]>([]);
+  public modePresets = input<ReadonlyArray<ComposerModePreset>>([]);
+  public availableModels = input<ReadonlyArray<SelectableModelOption>>([]);
+  public activeModePresetId = input<string>('auto');
+  public activeContextStrategy = input<ContextStrategy>('auto');
+
   public hasChatRole = input<boolean>(false);
   public phaseGateActive = input<boolean>(false);
   public unansweredPromptActive = input<boolean>(false);
@@ -76,13 +91,22 @@ export class ChatInputComponent {
   public retryLastPrompt = output<void>();
   public bangQueryChanged = output<BangQueryEvent | null>();
   public asideModeExited = output<void>();
+  public modePresetChanged = output<string>();
+  public contextStrategyChanged = output<ContextStrategy>();
 
   public promptInput = viewChild<ElementRef<HTMLTextAreaElement>>('promptInput');
   public sendPrompt = output<ChatInputSubmission>();
   public userActivity = output<void>();
 
-  public isToolbarOpen = signal<boolean>(false);
-  public selectedRole = signal<'chat' | 'manager'>('chat');
+  public openDrawer = signal<ComposerDrawerKind>('none');
+  public isModelPinned = signal<boolean>(false);
+  public selectedModePresetId = linkedSignal<string>(() => this.activeModePresetId() || 'auto');
+  public selectedContextStrategy = linkedSignal<ContextStrategy>(
+    () => this.activeContextStrategy() || 'auto'
+  );
+  public selectedRole = signal<'auto' | 'chat' | 'manager'>('auto');
+  public modelOverride = signal<string>('');
+
   public activeCommand = signal<ComposerCommand | null>(null);
   public stagedSources = signal<ContextSource[]>([]);
   public shortcutPromptText = signal<string>('');
@@ -261,11 +285,22 @@ export class ChatInputComponent {
     return Math.max(0, Math.min(this.highlightedIndex(), list.length - 1));
   });
 
-  public isDrawerVisible = computed<boolean>(() => {
+  public isCommandsDrawerOpen = computed<boolean>(() => {
     if (this.phaseGateActive() || this.isBangActive()) {
       return false;
     }
-    return this.isToolbarOpen() || this.isSlashFiltering();
+    return this.isSlashFiltering() || this.openDrawer() === 'commands';
+  });
+
+  public isOptionsDrawerOpen = computed<boolean>(() => {
+    if (this.phaseGateActive() || this.isBangActive() || this.isSlashFiltering()) {
+      return false;
+    }
+    return this.openDrawer() === 'options';
+  });
+
+  public isDrawerVisible = computed<boolean>(() => {
+    return this.isCommandsDrawerOpen() || this.isOptionsDrawerOpen();
   });
 
   public activeDescendantId = computed<string | null>(() => {
@@ -291,16 +326,64 @@ export class ChatInputComponent {
     return `${this.listboxId}-opt-${safeId}`;
   });
 
-  public hasToolbarOptions = computed<boolean>(() => {
-    return this.effectiveCommands().length > 0 || this.hasChatRole();
+  public hasCommandsButton = computed<boolean>(() => {
+    return this.effectiveCommands().length > 0;
   });
 
-  public hasNonDefaultMode = computed<boolean>(() => {
+  public hasNonDefaultDispatchOptions = computed<boolean>(() => {
     return (
-      this.activeCommand() !== null ||
-      this.stagedSources().length > 0 ||
-      (this.hasChatRole() && this.selectedRole() === 'manager')
+      this.selectedModePresetId() !== 'auto' ||
+      this.selectedRole() !== 'auto' ||
+      this.selectedContextStrategy() !== 'auto' ||
+      Boolean(this.modelOverride().trim())
     );
+  });
+
+  public hasStagedCommandOrSource = computed<boolean>(() => {
+    return this.activeCommand() !== null || this.stagedSources().length > 0;
+  });
+
+  public sendOptionsSummaryLabel = computed<string>(() => {
+    const parts: string[] = [];
+    const presetId = this.selectedModePresetId();
+    if (presetId && presetId !== 'auto') {
+      const preset = this.modePresets().find((p) => p.id === presetId);
+      parts.push(preset?.label || presetId);
+    }
+
+    const strat = this.selectedContextStrategy();
+    if (strat && strat !== 'auto') {
+      parts.push(strat === 'medium' ? 'Med' : strat.charAt(0).toUpperCase() + strat.slice(1));
+    }
+
+    const modelOv = this.modelOverride().trim();
+    if (modelOv) {
+      const matched = this.availableModels().find(
+        (m) => m.id === modelOv || m.name === modelOv
+      );
+      const shortLabel = matched
+        ? matched.id
+        : modelOv.replace(/^gemini-\d+(?:\.\d+)?-/i, '');
+      parts.push(shortLabel);
+    }
+
+    return parts.length > 0 ? parts.join(' · ') : 'Auto';
+  });
+
+  public effectiveRoleForSubmission = computed<'auto' | 'chat' | 'manager'>(() => {
+    const manualRole = this.selectedRole();
+    if (manualRole !== 'auto') {
+      return manualRole;
+    }
+    const presetId = this.selectedModePresetId();
+    const preset = this.modePresets().find((p) => p.id === presetId);
+    if (preset?.role === 'manager' || presetId === 'architect') {
+      return 'manager';
+    }
+    if (preset?.role === 'chat' || presetId === 'chat') {
+      return 'chat';
+    }
+    return 'auto';
   });
 
   public isShortcutModified = computed<boolean>(() => {
@@ -327,7 +410,7 @@ export class ChatInputComponent {
       return `Type instructions for ${cmd.label}... (Shift+Enter for new line)`;
     }
     if (this.stagedSources().length > 0) {
-      return 'Ask about your attached context, or type !w for another source...';
+      return 'Ask about your attached context, or type ! for another source...';
     }
     if (this.unansweredPromptActive()) {
       return 'Append follow-up text to your unanswered prompt, or click Retry...';
@@ -336,15 +419,54 @@ export class ChatInputComponent {
       return 'Type /aside for an off-record side question while deep thinking runs...';
     }
     if (this.effectiveCommands().length > 0) {
-      return 'Type your message, / for commands, or !w for Wikipedia... (Shift+Enter for new line)';
+      return 'Type your message, / for commands, or ! for files & Wikipedia... (Shift+Enter for new line)';
     }
-    return 'Type your message or !w for Wikipedia... (Shift+Enter for new line)';
+    return 'Type your message or ! for files & Wikipedia... (Shift+Enter for new line)';
   });
+
+  public onModePresetSelected(preset: ComposerModePreset): void {
+    this.selectedModePresetId.set(preset.id);
+    if (preset.role === 'manager') {
+      this.selectedRole.set('manager');
+    } else if (preset.role === 'chat') {
+      this.selectedRole.set('chat');
+    } else {
+      this.selectedRole.set('auto');
+    }
+    this.modePresetChanged.emit(preset.id);
+    this.userActivity.emit();
+  }
+
+  public onContextStrategyChanged(strategy: ContextStrategy): void {
+    this.selectedContextStrategy.set(strategy);
+    this.contextStrategyChanged.emit(strategy);
+    this.userActivity.emit();
+  }
+
+  public toggleModelPinned(): void {
+    this.isModelPinned.update((pinned) => !pinned);
+    this.userActivity.emit();
+  }
+
+  public resetNonModelDispatchOptions(): void {
+    this.selectedModePresetId.set('auto');
+    this.selectedRole.set('auto');
+    this.selectedContextStrategy.set('auto');
+    this.modePresetChanged.emit('auto');
+    this.contextStrategyChanged.emit('auto');
+  }
+
+  public resetDispatchOptions(): void {
+    this.resetNonModelDispatchOptions();
+    this.modelOverride.set('');
+    this.isModelPinned.set(false);
+    this.userActivity.emit();
+  }
 
   public selectBangProvider(provider: BangProviderSpec): void {
     const inputEl = this.promptInput()?.nativeElement;
     const prefix = `${provider.bang} `;
-    this.isToolbarOpen.set(false);
+    this.openDrawer.set('none');
     this.bangDismissedText.set(null);
     this.additionalText.set(prefix);
     this.bangHighlightedIndex.set(0);
@@ -400,22 +522,45 @@ export class ChatInputComponent {
     }
   }
 
-  public toggleToolbar(): void {
+  public toggleCommandsDrawer(): void {
     if (this.isBangActive()) {
       this.dismissBangFilter();
     }
-    if (this.isSlashFiltering() && !this.isToolbarOpen()) {
+    if (this.isSlashFiltering()) {
       this.dismissSlashFilter();
+      this.userActivity.emit();
       return;
     }
-    this.isToolbarOpen.update((open) => !open);
+    this.openDrawer.update((cur) => (cur === 'commands' ? 'none' : 'commands'));
     this.userActivity.emit();
+  }
+
+  public toggleOptionsDrawer(): void {
+    if (this.isBangActive()) {
+      this.dismissBangFilter();
+    }
+    if (this.isSlashFiltering()) {
+      this.dismissSlashFilter();
+      this.openDrawer.set('options');
+      this.userActivity.emit();
+      return;
+    }
+    this.openDrawer.update((cur) => (cur === 'options' ? 'none' : 'options'));
+    this.userActivity.emit();
+  }
+
+  public toggleToolbar(section: 'commands' | 'options' = 'commands'): void {
+    if (section === 'options') {
+      this.toggleOptionsDrawer();
+      return;
+    }
+    this.toggleCommandsDrawer();
   }
 
   public returnToRootCommands(): void {
     const inputEl = this.promptInput()?.nativeElement;
     this.slashDismissedText.set(null);
-    this.isToolbarOpen.set(false);
+    this.openDrawer.set('none');
     this.additionalText.set('/');
     this.highlightedIndex.set(0);
     if (inputEl) {
@@ -430,7 +575,7 @@ export class ChatInputComponent {
 
     if (cmd.subcommands && cmd.subcommands.length > 0) {
       const drillPrefix = `${cmd.slash} `;
-      this.isToolbarOpen.set(false);
+      this.openDrawer.set('none');
       this.slashDismissedText.set(null);
       this.additionalText.set(drillPrefix);
       this.highlightedIndex.set(0);
@@ -446,7 +591,7 @@ export class ChatInputComponent {
     this.shortcutPromptText.set(cmd.kind === 'template' ? cmd.prompt || '' : '');
     this.isEditingShortcutPrompt.set(false);
 
-    this.isToolbarOpen.set(false);
+    this.openDrawer.set('none');
     this.slashDismissedText.set(null);
     this.highlightedIndex.set(0);
     this.userActivity.emit();
@@ -510,7 +655,7 @@ export class ChatInputComponent {
     if (current) {
       this.slashDismissedText.set(current);
     }
-    this.isToolbarOpen.set(false);
+    this.openDrawer.set('none');
   }
 
   public toggleEditShortcutPrompt(): void {
@@ -660,9 +805,9 @@ export class ChatInputComponent {
       if (this.handleSlashKeydown(event)) {
         return;
       }
-    } else if (event.key === 'Escape' && this.isToolbarOpen()) {
+    } else if (event.key === 'Escape' && this.openDrawer() !== 'none') {
       event.preventDefault();
-      this.isToolbarOpen.set(false);
+      this.openDrawer.set('none');
       return;
     }
 
@@ -697,6 +842,20 @@ export class ChatInputComponent {
       } else {
         this.clearCommand();
       }
+
+      if (
+        this.selectedModePresetId() !== 'auto' ||
+        this.selectedRole() !== 'auto' ||
+        this.selectedContextStrategy() !== 'auto'
+      ) {
+        this.resetNonModelDispatchOptions();
+      }
+      if (!this.isModelPinned() && this.modelOverride().trim()) {
+        this.modelOverride.set('');
+      }
+      if (!this.isModelPinned() && this.openDrawer() === 'options') {
+        this.openDrawer.set('none');
+      }
       this.resetHeight(textarea);
     }
   }
@@ -716,7 +875,9 @@ export class ChatInputComponent {
       effectiveCommands: this.effectiveCommands(),
       phaseGateActive: this.phaseGateActive(),
       hasChatRole: this.hasChatRole(),
-      selectedRole: this.selectedRole(),
+      selectedRole: this.effectiveRoleForSubmission(),
+      contextStrategy: this.selectedContextStrategy(),
+      modelOverride: this.modelOverride(),
       stagedSources: this.stagedSources(),
     });
 

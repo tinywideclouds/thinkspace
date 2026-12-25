@@ -326,6 +326,8 @@ func parseResponseChunk(ctx context.Context, modelName string, chunk *genai.Gene
 	if chunk.UsageMetadata != nil {
 		parsed.Usage = &llm.UsageMetadata{
 			PromptTokens:    int(chunk.UsageMetadata.PromptTokenCount),
+			CachedTokens:    int(chunk.UsageMetadata.CachedContentTokenCount),
+			ThoughtsTokens:  int(chunk.UsageMetadata.ThoughtsTokenCount),
 			CandidateTokens: int(chunk.UsageMetadata.CandidatesTokenCount),
 			TotalTokens:     int(chunk.UsageMetadata.TotalTokenCount),
 		}

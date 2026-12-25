@@ -1,168 +1,222 @@
-<div
-  class="grid w-full gap-x-2"
-  style="font-size: calc(0.875rem * var(--llm-font-scale, 1)); grid-template-columns: minmax(auto, 1fr) minmax(0, min(88ch, 80rem)) minmax(auto, 1fr);">
+<div class="w-full flex justify-center">
+  <div
+    class="grid max-w-full gap-x-2"
+    style="font-size: calc(0.875rem * var(--llm-font-scale, 1)); width: fit-content; grid-template-columns: auto minmax(0, min(88ch, 80rem)) auto;">
 
-  <!-- Center Column: Retry Banner, Drawers, Staged Command Card, Escalation Aside Hint, & Staged Context Chips -->
-  <div class="col-start-2 min-w-0 flex flex-col">
-    <!-- Unanswered / Failed Tail Prompt Hint Banner -->
-    @if (unansweredPromptActive() && !phaseGateActive()) {
-      <div
-        style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
-        class="mb-2 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 text-amber-900 flex items-center justify-between gap-2 flex-wrap">
-        <span>
-          <strong>!</strong> Last message has no response — click <strong>Retry</strong>, or send a message below to append to it.
-        </span>
-        <button
-          type="button"
-          (click)="retryLastPrompt.emit()"
-          style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
-          class="px-2.5 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 font-bold uppercase tracking-wider text-amber-900 cursor-pointer transition-colors shrink-0">
-          ↻ Retry
-        </button>
-      </div>
-    }
-
-    <!-- Bang (!) Context Source Autocomplete Drawer -->
-    @if (isBangActive()) {
-      <llm-bang-command-drawer
-        [activeProvider]="activeBangProvider()"
-        [providers]="filteredBangProviders()"
-        [suggestions]="bangSuggestions()"
-        [query]="bangQuery()"
-        [isLoading]="isBangLoading()"
-        [highlightedIndex]="clampedBangIndex()"
-        [listboxId]="bangListboxId"
-        (providerSelected)="selectBangProvider($event)"
-        (suggestionSelected)="selectBangSuggestion($event)"
-        (highlightedIndexChange)="bangHighlightedIndex.set($event)"
-        (backToProvidersRequested)="returnToBangProviders()"
-        (dismissed)="dismissBangFilter()">
-      </llm-bang-command-drawer>
-    }
-
-    <!-- Collapsible Slash Command & Shortcut Drawer -->
-    @if (hasToolbarOptions()) {
-      <llm-slash-command-drawer
-        [commands]="effectiveCommands()"
-        [parentCommand]="activeSlashParent()"
-        [isOpen]="isDrawerVisible()"
-        [slashActive]="isSlashFiltering()"
-        [filterQuery]="slashFilterQuery()"
-        [highlightedIndex]="clampedHighlightedIndex()"
-        [activeCommandId]="activeCommand()?.id ?? null"
-        [hasChatRole]="hasChatRole()"
-        [selectedRole]="selectedRole()"
-        [showRoleToggle]="activeCommand() === null"
-        [listboxId]="listboxId"
-        (commandSelected)="selectCommand($event)"
-        (roleChanged)="selectedRole.set($event)"
-        (backToRootRequested)="returnToRootCommands()"
-        (dismissed)="dismissSlashFilter()">
-      </llm-slash-command-drawer>
-    }
-
-    <!-- Unified Staged Command Slot Above Textarea -->
-    @if (activeCommand(); as cmd) {
-      <llm-staged-command-card
-        [command]="cmd"
-        [promptText]="shortcutPromptText()"
-        [isEditingPrompt]="isEditingShortcutPrompt()"
-        (promptTextChange)="onShortcutPromptChange($event)"
-        (editToggled)="toggleEditShortcutPrompt()"
-        (resetRequested)="resetShortcutPrompt()"
-        (cleared)="clearCommand()">
-      </llm-staged-command-card>
-    } @else if (showAsideHint()) {
-      <div class="mb-1.5 flex items-center justify-end">
-        <button
-          type="button"
-          (click)="activateAsideFromHint()"
-          title="Open an off-record aside question while the escalated turn runs"
-          style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
-          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-slate-500 hover:text-teal-800 bg-transparent hover:bg-teal-50/70 border border-transparent hover:border-teal-200 font-mono transition-colors cursor-pointer">
-          <span>⑂ Deep turn running ·</span>
-          <span class="font-semibold underline decoration-dotted underline-offset-2">Ask /aside</span>
-        </button>
-      </div>
-    }
-
-    <!-- Staged Context Chips (!f Workbench Files / !w Wikipedia / Web URLs) -->
-    @if (stagedSources().length > 0) {
-      <div class="mb-2 flex items-center gap-1.5 flex-wrap" aria-label="Attached context sources">
-        @for (src of stagedSources(); track src.url) {
-          <span
-            [title]="src.description || src.url"
-            style="font-size: calc(0.7rem * var(--llm-font-scale, 1))"
-            class="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200 font-semibold shadow-2xs max-w-full">
-            <span class="px-1 rounded bg-white border border-sky-200 font-serif text-[10px] font-bold text-sky-800 shrink-0">
-              {{ src.kind === 'wikipedia' ? 'W' : src.kind === 'file' ? '📄' : '🌐' }}
+    <!-- 1. Timeline-Adjacent Alerts & Escalation Hint (col-start-2: matches chat width, sits above drawers) -->
+    @if ((unansweredPromptActive() && !phaseGateActive()) || (activeCommand() === null && showAsideHint())) {
+      <div class="col-start-2 min-w-0 flex flex-col">
+        @if (unansweredPromptActive() && !phaseGateActive()) {
+          <div
+            style="font-size: calc(0.72rem * var(--llm-font-scale, 1))"
+            class="mb-2 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+            <span>
+              <strong>!</strong> Last message has no response — click <strong>Retry</strong>, or send a message below to append to it.
             </span>
-            <span class="truncate max-w-[26ch]">{{ src.title || src.url }}</span>
             <button
               type="button"
-              (click)="removeStagedSource(src.url)"
-              [attr.aria-label]="'Remove ' + (src.title || src.url)"
-              class="w-4 h-4 rounded-full flex items-center justify-center text-sky-600 hover:text-sky-950 hover:bg-sky-200/70 cursor-pointer leading-none shrink-0">
-              ×
+              (click)="retryLastPrompt.emit()"
+              style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+              class="px-2.5 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 font-bold uppercase tracking-wider text-amber-900 cursor-pointer transition-colors shrink-0">
+              ↻ Retry
             </button>
-          </span>
+          </div>
+        }
+
+        @if (activeCommand() === null && showAsideHint()) {
+          <div class="mb-1.5 flex items-center justify-end">
+            <button
+              type="button"
+              (click)="activateAsideFromHint()"
+              title="Open an off-record aside question while the escalated turn runs"
+              style="font-size: calc(0.68rem * var(--llm-font-scale, 1))"
+              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-slate-500 hover:text-teal-800 bg-transparent hover:bg-teal-50/70 border border-transparent hover:border-teal-200 font-mono transition-colors cursor-pointer">
+              <span>⑂ Deep turn running ·</span>
+              <span class="font-semibold underline decoration-dotted underline-offset-2">Ask /aside</span>
+            </button>
+          </div>
         }
       </div>
     }
-  </div>
 
-  <!-- Primary Chat Input Row: Left Button (Outer Left Margin), Textarea (Center Reading Measure), Right Button (Outer Right Margin) -->
-  @if (hasToolbarOptions()) {
-    <div class="col-start-1 self-end justify-self-end">
+    <!-- 2. Command-Zone Over-Drawers (col-span-3 with w-0 min-w-full: spans button-to-button directly above the composer) -->
+    <div class="col-span-3 w-0 min-w-full flex flex-col">
+      @if (isBangActive()) {
+        <llm-bang-command-drawer
+          [activeProvider]="activeBangProvider()"
+          [providers]="filteredBangProviders()"
+          [suggestions]="bangSuggestions()"
+          [query]="bangQuery()"
+          [isLoading]="isBangLoading()"
+          [highlightedIndex]="clampedBangIndex()"
+          [listboxId]="bangListboxId"
+          (providerSelected)="selectBangProvider($event)"
+          (suggestionSelected)="selectBangSuggestion($event)"
+          (highlightedIndexChange)="bangHighlightedIndex.set($event)"
+          (backToProvidersRequested)="returnToBangProviders()"
+          (dismissed)="dismissBangFilter()">
+        </llm-bang-command-drawer>
+      }
+
+      @if (!phaseGateActive()) {
+        <!-- Dedicated Slash Commands & Task Shortcuts Drawer (Left Button OR Typing `/`) -->
+        <llm-slash-command-drawer
+          [commands]="effectiveCommands()"
+          [parentCommand]="activeSlashParent()"
+          [isOpen]="isCommandsDrawerOpen()"
+          [embedded]="false"
+          [slashActive]="isSlashFiltering()"
+          [filterQuery]="slashFilterQuery()"
+          [highlightedIndex]="clampedHighlightedIndex()"
+          [activeCommandId]="activeCommand()?.id ?? null"
+          [listboxId]="listboxId"
+          (commandSelected)="selectCommand($event)"
+          (backToRootRequested)="returnToRootCommands()"
+          (dismissed)="dismissSlashFilter()">
+        </llm-slash-command-drawer>
+
+        <!-- Dedicated Tabbed Model / Memory / Role Drawer (Right Status Pill Button ONLY) -->
+        <div
+          [class]="isOptionsDrawerOpen()
+            ? 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[1fr] opacity-100'
+            : 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[0fr] opacity-0 pointer-events-none'">
+          <div class="overflow-hidden">
+            <div class="mb-2.5 rounded-lg border border-blue-200/90 bg-slate-50/95 p-3 shadow-2xs">
+              <llm-send-options-panel
+                [modePresets]="modePresets()"
+                [availableModels]="availableModels()"
+                [hasChatRole]="hasChatRole()"
+                [showRoleToggle]="activeCommand() === null"
+                [selectedModePresetId]="selectedModePresetId()"
+                [selectedContextStrategy]="selectedContextStrategy()"
+                [modelOverride]="modelOverride()"
+                [isModelPinned]="isModelPinned()"
+                (modePresetSelected)="onModePresetSelected($event)"
+                (contextStrategyChanged)="onContextStrategyChanged($event)"
+                (modelOverrideChanged)="modelOverride.set($event)"
+                (modelPinToggled)="toggleModelPinned()"
+                (resetRequested)="resetDispatchOptions()">
+              </llm-send-options-panel>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+
+    <!-- 3. Staged Turn Attachments (col-start-2: attached directly above the textarea they modify) -->
+    @if (activeCommand() !== null || stagedSources().length > 0) {
+      <div class="col-start-2 min-w-0 flex flex-col">
+        @if (activeCommand(); as cmd) {
+          <llm-staged-command-card
+            [command]="cmd"
+            [promptText]="shortcutPromptText()"
+            [isEditingPrompt]="isEditingShortcutPrompt()"
+            (promptTextChange)="onShortcutPromptChange($event)"
+            (editToggled)="toggleEditShortcutPrompt()"
+            (resetRequested)="resetShortcutPrompt()"
+            (cleared)="clearCommand()">
+          </llm-staged-command-card>
+        }
+
+        @if (stagedSources().length > 0) {
+          <div class="mb-2 flex items-center gap-1.5 flex-wrap" aria-label="Attached context sources">
+            @for (src of stagedSources(); track src.url) {
+              <span
+                [title]="src.description || src.url"
+                style="font-size: calc(0.7rem * var(--llm-font-scale, 1))"
+                class="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200 font-semibold shadow-2xs max-w-full">
+                <span class="px-1 rounded bg-white border border-sky-200 font-serif text-[10px] font-bold text-sky-800 shrink-0">
+                  {{ src.kind === 'wikipedia' ? 'W' : src.kind === 'file' ? '📄' : '🌐' }}
+                </span>
+                <span class="truncate max-w-[26ch]">{{ src.title || src.url }}</span>
+                <button
+                  type="button"
+                  (click)="removeStagedSource(src.url)"
+                  [attr.aria-label]="'Remove ' + (src.title || src.url)"
+                  class="w-4 h-4 rounded-full flex items-center justify-center text-sky-600 hover:text-sky-950 hover:bg-sky-200/70 cursor-pointer leading-none shrink-0">
+                  ×
+                </button>
+              </span>
+            }
+          </div>
+        }
+      </div>
+    }
+
+    <!-- 4. Primary Chat Input Row: Left Commands Trigger, Center Textarea, Right [Send] + Live Options Pill -->
+    @if (hasCommandsButton() && !phaseGateActive()) {
+      <div class="col-start-1 self-end justify-self-end">
+        <button
+          type="button"
+          (click)="toggleCommandsDrawer()"
+          [attr.aria-expanded]="isCommandsDrawerOpen()"
+          aria-label="Toggle role and task shortcuts"
+          title="Browse slash commands &amp; task templates (/)"
+          style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.75rem * var(--llm-font-scale, 1))"
+          [class]="isCommandsDrawerOpen()
+            ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+            : hasStagedCommandOrSource()
+              ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+              : 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900'">
+          <span class="font-mono text-[11px] opacity-85">/</span>
+          <span>⚡</span>
+          @if (!isCommandsDrawerOpen() && hasStagedCommandOrSource()) {
+            <span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-white"></span>
+          }
+        </button>
+      </div>
+    }
+
+    <textarea
+      #promptInput
+      rows="1"
+      style="font-size: calc(0.8125rem * var(--llm-font-scale, 1)); min-height: calc(2.35rem * var(--llm-font-scale, 1)); max-height: calc(13rem * var(--llm-font-scale, 1))"
+      [attr.role]="(hasCommandsButton() || isBangActive()) && !phaseGateActive() ? 'combobox' : null"
+      [attr.aria-autocomplete]="(hasCommandsButton() || isBangActive()) && !phaseGateActive() ? 'list' : null"
+      [attr.aria-expanded]="!phaseGateActive() ? (isBangActive() || isCommandsDrawerOpen()) : null"
+      [attr.aria-controls]="isBangActive() ? bangListboxId : (!phaseGateActive() ? listboxId : null)"
+      [attr.aria-activedescendant]="activeDescendantId()"
+      (focus)="onFocus()"
+      (input)="onAdditionalInput(promptInput)"
+      (keydown)="onKeydown($event, promptInput)"
+      [placeholder]="placeholderText()"
+      class="col-start-2 w-[88ch] max-w-full min-w-0 px-3 py-2 leading-relaxed border border-gray-300 rounded-md resize-none overflow-y-hidden focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+    ></textarea>
+
+    <div class="col-start-3 self-end justify-self-start flex items-center gap-1.5">
       <button
         type="button"
-        (click)="toggleToolbar()"
-        [attr.aria-expanded]="isDrawerVisible()"
-        aria-label="Toggle role and task shortcuts"
-        title="Show or hide slash commands, roles & task shortcuts"
-        style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.75rem * var(--llm-font-scale, 1))"
-        [class]="isDrawerVisible()
-          ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-50 text-indigo-700 border-indigo-300 shadow-2xs'
-          : hasNonDefaultMode()
-            ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-indigo-50/60 text-indigo-700 border-indigo-200 hover:bg-indigo-50'
-            : 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1 cursor-pointer transition-all bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900'">
-        <span
-          class="inline-block leading-none transition-transform duration-200"
-          [class.rotate-90]="isDrawerVisible()">
-          ▸
-        </span>
-        <span>⚡</span>
-        @if (!isDrawerVisible() && hasNonDefaultMode()) {
-          <span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-white"></span>
-        }
+        (click)="submitAndReset(promptInput)"
+        style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.8125rem * var(--llm-font-scale, 1))"
+        class="px-4 py-1.5 shrink-0 font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 cursor-pointer transition-colors"
+      >
+        {{ phaseGateActive() ? 'Steer' : 'Send' }}
       </button>
+
+      @if (!phaseGateActive()) {
+        <button
+          type="button"
+          (click)="toggleOptionsDrawer()"
+          [attr.aria-expanded]="isOptionsDrawerOpen()"
+          aria-label="Toggle send and context options"
+          title="Configure model, memory window &amp; turn role"
+          style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.72rem * var(--llm-font-scale, 1))"
+          [class]="isOptionsDrawerOpen()
+            ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all bg-blue-600 text-white border-blue-600 shadow-2xs whitespace-nowrap'
+            : hasNonDefaultDispatchOptions()
+              ? 'relative px-2.5 shrink-0 rounded-md border font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100 whitespace-nowrap'
+              : 'relative px-2.5 shrink-0 rounded-md border font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all bg-gray-50 text-gray-600 border-gray-300 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap'">
+          @if (isModelPinned() && modelOverride().trim()) {
+            <span class="text-[10px] leading-none">📌</span>
+          }
+          <span class="font-mono tracking-tight max-w-[18ch] truncate">{{ sendOptionsSummaryLabel() }}</span>
+          <span
+            class="inline-block text-[10px] leading-none transition-transform duration-200 opacity-75"
+            [class.rotate-180]="isOptionsDrawerOpen()">
+            ▾
+          </span>
+        </button>
+      }
     </div>
-  }
-
-  <textarea
-    #promptInput
-    rows="1"
-    style="font-size: calc(0.8125rem * var(--llm-font-scale, 1)); min-height: calc(2.35rem * var(--llm-font-scale, 1)); max-height: calc(13rem * var(--llm-font-scale, 1))"
-    [attr.role]="(hasToolbarOptions() || isBangActive()) && !phaseGateActive() ? 'combobox' : null"
-    [attr.aria-autocomplete]="(hasToolbarOptions() || isBangActive()) && !phaseGateActive() ? 'list' : null"
-    [attr.aria-expanded]="!phaseGateActive() ? (isBangActive() || isDrawerVisible()) : null"
-    [attr.aria-controls]="isBangActive() ? bangListboxId : (hasToolbarOptions() && !phaseGateActive() ? listboxId : null)"
-    [attr.aria-activedescendant]="activeDescendantId()"
-    (focus)="onFocus()"
-    (input)="onAdditionalInput(promptInput)"
-    (keydown)="onKeydown($event, promptInput)"
-    [placeholder]="placeholderText()"
-    class="col-start-2 w-full min-w-0 px-3 py-2 leading-relaxed border border-gray-300 rounded-md resize-none overflow-y-hidden focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-  ></textarea>
-
-  <div class="col-start-3 self-end justify-self-start">
-    <button
-      type="button"
-      (click)="submitAndReset(promptInput)"
-      style="min-height: calc(2.35rem * var(--llm-font-scale, 1)); font-size: calc(0.8125rem * var(--llm-font-scale, 1))"
-      class="px-4 py-1.5 shrink-0 font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 cursor-pointer transition-colors"
-    >
-      {{ phaseGateActive() ? 'Steer' : 'Send' }}
-    </button>
   </div>
 </div>

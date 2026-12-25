@@ -40,11 +40,55 @@ type TrajectoryEvent struct {
 
 // Trajectory represents the temporal working memory, its immediate catalyst,
 // and any in-turn tool call/response exchanges executed after the catalyst.
+//
+// Memory is partitioned by mutation frequency for prefix-cache stability:
+//   - StableMemory holds sticky workspace invariants and global untagged SpaceContexts
+//     that stay anchored ahead of WorkingMemory.
+//   - RecalledMemory holds turn-dynamic tag-matched digests and horizon metadata
+//     that adapters place at the volatile tail alongside Workbench and Catalyst.
+//   - LongTermMemory remains the combined view (StableMemory + RecalledMemory, or
+//     legacy flat items when StableMemory/RecalledMemory are both unset).
 type Trajectory struct {
-	LongTermMemory []string          // Background context routed in by the Mapbook
+	StableMemory   []string          // Prefix-stable sticky digests & global untagged SpaceContexts
+	RecalledMemory []string          // Turn-dynamic horizon metadata & tag-recalled digests
+	LongTermMemory []string          // Combined view (or legacy unpartitioned items)
 	WorkingMemory  []TrajectoryEvent // Historical turns prior to Catalyst
 	Catalyst       TrajectoryEvent   // The triggering user prompt/instruction
 	InTurnEvents   []TrajectoryEvent // Chronological tool calls & tool responses after Catalyst
+}
+
+// HasPartitionedMemory reports whether StableMemory or RecalledMemory was explicitly populated.
+func (t Trajectory) HasPartitionedMemory() bool {
+	return len(t.StableMemory) > 0 || len(t.RecalledMemory) > 0
+}
+
+// EffectiveStableMemory returns StableMemory when partitioned memory is populated,
+// falling back to LongTermMemory for legacy callers that only set LongTermMemory.
+func (t Trajectory) EffectiveStableMemory() []string {
+	if t.HasPartitionedMemory() {
+		return t.StableMemory
+	}
+	return t.LongTermMemory
+}
+
+// EffectiveRecalledMemory returns RecalledMemory when partitioned memory is populated.
+func (t Trajectory) EffectiveRecalledMemory() []string {
+	if t.HasPartitionedMemory() {
+		return t.RecalledMemory
+	}
+	return nil
+}
+
+// CombinedLongTermMemory returns all long-term memory entries in deterministic order
+// (StableMemory followed by RecalledMemory when partitioned, or LongTermMemory otherwise).
+func (t Trajectory) CombinedLongTermMemory() []string {
+	if !t.HasPartitionedMemory() {
+		return t.LongTermMemory
+	}
+	out := make([]string, 0, len(t.StableMemory)+len(t.RecalledMemory))
+	out = append(out, t.StableMemory...)
+	out = append(out, t.RecalledMemory...)
+	return out
 }
 
 // WorkbenchItem represents a materialized focus element placed on the desk.
@@ -67,10 +111,11 @@ type ContextSource struct {
 
 // ThinkBundle is the finalized, structured state ready for LLM compilation or UI inspection.
 type ThinkBundle struct {
-	Rules          SystemRules
-	Mapbook        Mapbook
-	Trajectory     Trajectory
-	Workbench      []WorkbenchItem
-	ContextSources []ContextSource
-	ActiveTags     []string
+	Rules           SystemRules
+	Mapbook         Mapbook
+	Trajectory      Trajectory
+	Workbench       []WorkbenchItem
+	ContextSources  []ContextSource
+	ActiveTags      []string
+	ContextStrategy string
 }

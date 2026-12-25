@@ -13,6 +13,7 @@ import {
   SpaceSettings,
   ThinkStateScaffoldSpec,
   ThinkStateShortcut,
+  ComposerModePreset, ContextStrategy, buildFallbackModePresets, normalizeContextStrategy,
 } from '@org/llm-domain-thinkspace';
 import rawMockGraph from './mock-graph.json';
 
@@ -292,6 +293,64 @@ export class MockThinkspaceStateService {
   public defaultChallengeRetention = signal<ChallengeRetention | ''>('keep_on_fix');
   public shortcuts = signal<ThinkStateShortcut[]>(MOCK_GOLANG_SHORTCUTS);
   public commands = signal<ComposerCommand[]>([]);
+
+  public modePresets = signal<ComposerModePreset[]>([
+    {
+      id: 'auto',
+      label: 'Auto',
+      description: 'Fast Chat (gemini-4-neon) with automatic escalation to Architect (gemini-4-carbon)',
+      defaultStrategy: 'medium',
+    },
+    {
+      id: 'chat',
+      label: 'Chat',
+      description: 'Fast conversational advisor without automatic Architect escalation',
+      role: 'chat',
+      model: 'gemini-4-neon',
+      thinking: 'low',
+      defaultStrategy: 'medium',
+    },
+    {
+      id: 'architect',
+      label: 'Architect',
+      description: 'Deep architectural reasoning, planning, and workspace delegation',
+      role: 'manager',
+      model: 'gemini-4-carbon',
+      thinking: 'high',
+      defaultStrategy: 'long',
+    },
+  ]);
+  public selectedModePresetId = signal<string>('auto');
+  public selectedContextStrategy = signal<ContextStrategy>('auto');
+
+  public activeModePreset = computed<ComposerModePreset>(() => {
+    const presets = this.modePresets();
+    const selectedId = this.selectedModePresetId();
+    return presets.find((p) => p.id === selectedId) ?? presets[0] ?? buildFallbackModePresets(true)[0];
+  });
+
+  public effectiveContextStrategy = computed<ContextStrategy>(() => {
+    const explicit = this.selectedContextStrategy();
+    if (explicit !== 'auto') {
+      return explicit;
+    }
+    return this.activeModePreset().defaultStrategy ?? (this.hasChatRole() ? 'medium' : 'long');
+  });
+
+  public setModePreset(presetId: string): void {
+    const trimmed = (presetId || '').trim() || 'auto';
+    const exists = this.modePresets().some((p) => p.id === trimmed);
+    this.selectedModePresetId.set(exists ? trimmed : 'auto');
+  }
+
+  public setContextStrategy(strategy: ContextStrategy | string): void {
+    this.selectedContextStrategy.set(normalizeContextStrategy(strategy) ?? 'auto');
+  }
+
+  public resetComposerSelections(): void {
+    this.selectedModePresetId.set('auto');
+    this.selectedContextStrategy.set('auto');
+  }
 
   public activeScaffoldSpec = signal<ThinkStateScaffoldSpec | null>(null);
   public containerReadiness = signal<ContainerReadinessStatus | null>(null);

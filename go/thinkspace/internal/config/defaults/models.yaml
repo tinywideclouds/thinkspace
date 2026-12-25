@@ -1,68 +1,103 @@
 models:
-  version: 5
+  version: 9
   type: "core"
-  name: "Model Intentions"
+  name: "Models & Cognitive Intentions"
+  default_router: "off"
+
+  model_tiers:
+    fast: "gemini/helium"
+    chat: "gemini/neon"
+    deep: "gemini/carbon"
+
+  bundle_strategies:
+    short:
+      preamble: "[FAST LOW-CONTEXT EXCHANGE]: Workspace Mapbook and extended history are intentionally omitted for this turn. Answer concisely from immediate context without guessing unseen file paths or contents."
+      mapbook: "none"
+      max_working_turns: 2
+      max_volatile_events: 6
+      max_recalled_digests: 1
+      lens_stability: "strict_turn"
+      enrich_workbench: false
+
+    medium:
+      mapbook: "compact"
+      max_working_turns: 4
+      max_volatile_events: 10
+      max_recalled_digests: 3
+      lens_stability: "tail_recalled"
+      enrich_workbench: false
+
+    long:
+      mapbook: "full"
+      max_working_turns: 0
+      max_volatile_events: 50
+      max_recalled_digests: 0
+      lens_stability: "epoch_latched"
+      enrich_workbench: true
+
   intentions:
-    simple_chat:
-      family: "gemini"
-      name: "gemini-4-neon"
+    quick_exchange:
+      model: "chat"
       thinking: "low"
-      fallback:
-        family: "gemini"
-        name: "gemini-4-helium"
-        thinking: "low"
+      bundle_strategy: "short"
+      description: "Fast low-context question, syntax check, or clarification without Mapbook overhead"
+      fallback: "fast"
+      fallback_thinking: "low"
+
+    simple_chat:
+      model: "chat"
+      thinking: "low"
+      bundle_strategy: "medium"
+      description: "Conversational ideation grounded in compact workspace layout and recent digests"
+      fallback: "fast"
+      fallback_thinking: "low"
 
     architect:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
-      fallback:
-        family: "gemini"
-        name: "gemini-4-helium"
-        thinking: "high"
+      bundle_strategy: "long"
+      description: "Deep architectural analysis, codebase auditing, and workspace delegation"
+      fallback: "chat"
+      fallback_thinking: "high"
 
     code_planning:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
-      fallback:
-        family: "gemini"
-        name: "gemini-4-helium"
-        thinking: "high"
+      bundle_strategy: "long"
+      description: "Dependency-ordered multi-wave DAG compilation"
+      fallback: "chat"
+      fallback_thinking: "high"
 
     wave_review:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
-      fallback:
-        family: "gemini"
-        name: "gemini-4-helium"
-        thinking: "high"
+      bundle_strategy: "long"
+      description: "End-of-wave cross-package verification and rework adjudication"
+      fallback: "chat"
+      fallback_thinking: "high"
 
     code_generation:
-      family: "gemini"
-      name: "gemini-4-helium"
+      model: "fast"
       thinking: "medium"
-      fallback:
-        family: "gemini"
-        name: "gemini-3.8-flash"
-        thinking: "medium"
+      bundle_strategy: "short"
+      description: "Isolated sub-agent file implementation and surgical patching"
 
     adversarial_test:
-      family: "gemini"
-      name: "gemini-4-helium"
+      model: "fast"
       thinking: "high"
+      bundle_strategy: "short"
+      description: "Blindfolded black-box adversarial boundary and concurrency testing"
 
     synthesis:
-      family: "gemini"
-      name: "gemini-4-helium"
+      model: "fast"
       thinking: "high"
+      bundle_strategy: "medium"
+      description: "Candidate branch adoption and surgical conflict synthesis"
 
     memory_distillation:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
-      fallback:
-        family: "gemini"
-        name: "gemini-3.8-flash"
-        thinking: "low"
+      bundle_strategy: "short"
+      description: "Compressing historical turns into durable tag-indexed digests"
+      fallback: "fast"
+      fallback_thinking: "low"

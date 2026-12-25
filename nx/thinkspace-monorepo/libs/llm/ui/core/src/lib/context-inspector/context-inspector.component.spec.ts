@@ -287,4 +287,117 @@ describe('ContextInspectorComponent', () => {
     closeBtn.click();
     expect(closeSpy).toHaveBeenCalled();
   });
+
+  it('allows unchecking long-term digests in preview mode and emits retainedDigestIndices on approve', () => {
+    const emitSpy = vi.spyOn(component.approve, 'emit');
+
+    componentRef.setInput('context', {
+      spaceId: 'golang',
+      chatId: 'chat-1',
+      previewId: 'prev-digests',
+      stage: ContextStage.MANAGER,
+      managerSystemPrompt: 'Rules',
+      longTermMemory: ['Sticky invariant', 'Recalled digest A', 'Recalled digest B'],
+      recentHistory: ['[catalyst] Check cache'],
+      fileContexts: [],
+      focus: { primaryFocus: [], relatedContext: [], dormantLenses: [] },
+    });
+    fixture.detectChanges();
+
+    const digest2Checkbox = fixture.nativeElement.querySelector(
+      'input[aria-label="Retain digest 2"]'
+    ) as HTMLInputElement;
+    expect(digest2Checkbox).toBeTruthy();
+    digest2Checkbox.click();
+    fixture.detectChanges();
+
+    const approveBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('button')
+    ).find((b) => (b as HTMLButtonElement).textContent?.includes('Approve & Send')) as HTMLButtonElement;
+    approveBtn.click();
+
+    expect(emitSpy).toHaveBeenCalledWith({
+      retainedFilePaths: [],
+      retainedHistoryIndices: [0],
+      retainedDigestIndices: [0, 2],
+    });
+  });
+
+  it('displays intention, routerMode, cacheAffinityHit, routingReason, contextStrategy, cachedTokens hit %, thoughtsTokens, and partitioned Stable/Recalled memory in recipe mode', async () => {
+    const clipboardSpy = vi.spyOn(navigator.clipboard, 'writeText');
+
+    componentRef.setInput('context', null);
+    componentRef.setInput('preferredMode', 'sent');
+    componentRef.setInput('inspection', {
+      mode: 'sent',
+      recipe: {
+        id: 'rec-cache-ui',
+        targetNodeId: 'node-1',
+        subGraphName: 'main',
+        role: 'chat',
+        intention: 'simple_chat',
+        model: 'gemini-4-neon',
+        thinking: 'low',
+        contextStrategy: 'medium',
+        routerMode: 'deterministic',
+        routingReason: 'warm workspace prefix active',
+        cacheAffinityHit: true,
+        thinkState: 'golang',
+        iteration: 0,
+        createdAt: '2026-10-23T12:00:00Z',
+        workbenchHeads: {},
+        primaryFocus: [],
+        relatedContext: [],
+        dormantLenses: [],
+        droppedNodeIds: [],
+        droppedFilePaths: [],
+        tokenSummary: {
+          rulesTokens: 100,
+          mapbookTokens: 50,
+          longTermTokens: 80,
+          workingMemTokens: 40,
+          catalystTokens: 20,
+          workbenchTokens: 0,
+          totalTokens: 290,
+          promptTokens: 5000,
+          cachedTokens: 4100,
+          thoughtsTokens: 210,
+        },
+      },
+      asSent: {
+        persona: 'Architect',
+        formattingConstraints: '',
+        mapbookLayers: [],
+        longTermMemory: ['Sticky rule', 'Recalled auth digest'],
+        stableMemory: ['Sticky rule'],
+        recalledMemory: ['Recalled auth digest'],
+        workingMemory: [],
+        catalyst: { role: 'user', content: 'Review' },
+        workbench: [],
+        activeTags: [],
+      },
+    });
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('intent:simple_chat');
+    expect(text).toContain('strat:medium');
+    expect(text).toContain('router:deterministic');
+    expect(text).toContain('cache-affinity');
+    expect(text).toContain('warm workspace prefix active');
+    expect(text).toContain('gemini-4-neon');
+    expect(text).toContain('thinking:low');
+    expect(text).toContain('4100 cached (82%)');
+    expect(text).toContain('210t');
+    expect(text).toContain('Stable Prefix Memory (1)');
+    expect(text).toContain('Tail Recalled Memory (1)');
+
+    await component.onCopyAction();
+    expect(clipboardSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Intention: simple_chat')
+    );
+    expect(clipboardSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Routing Reason: warm workspace prefix active')
+    );
+  });
 });

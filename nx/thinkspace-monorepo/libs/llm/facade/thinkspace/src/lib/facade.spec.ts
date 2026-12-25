@@ -4,7 +4,7 @@ import { AvailableSpacesSchema } from '@org/llm-core-protos';
 import { SpaceRestFacade, mapAvailableSpaces } from './facade';
 
 describe('SpaceRestFacade', () => {
-  it('maps AppConfig, AvailableSpaces, CreateSpaceRequest, ChatMetaList, CreateChatRequest, SpaceShortcutsCatalog, and SpaceSettings enum round-trip', () => {
+  it('maps AppConfig, AvailableSpaces, CreateSpaceRequest, ChatMetaList, CreateChatRequest, SpaceModelsCatalog, SpaceShortcutsCatalog, and SpaceSettings enum round-trip', () => {
     expect(
       SpaceRestFacade.parseAppConfig({
         supportedThinkStates: ['concept', 'golang', 'typescript'],
@@ -83,6 +83,45 @@ describe('SpaceRestFacade', () => {
       sourceRoot: 'ng-ui',
       activeThinkState: 'typescript',
       activeBranch: 'main',
+    });
+
+    const modelsCatalog = SpaceRestFacade.parseSpaceModels({
+      defaultRouter: 'deterministic',
+      availableModels: [
+        {
+          id: 'chat',
+          family: 'gemini',
+          name: 'gemini-4-neon',
+          description: 'Balanced conversational reasoning',
+        },
+        {
+          id: 'deep',
+          family: 'gemini',
+          name: 'gemini-4-carbon',
+          description: 'Deep architectural synthesis',
+        },
+      ],
+    });
+    expect(modelsCatalog).toEqual({
+      defaultRouter: 'deterministic',
+      availableModels: [
+        {
+          id: 'chat',
+          family: 'gemini',
+          name: 'gemini-4-neon',
+          description: 'Balanced conversational reasoning',
+        },
+        {
+          id: 'deep',
+          family: 'gemini',
+          name: 'gemini-4-carbon',
+          description: 'Deep architectural synthesis',
+        },
+      ],
+    });
+    expect(SpaceRestFacade.parseSpaceModels({})).toEqual({
+      defaultRouter: 'off',
+      availableModels: [],
     });
 
     const body = SpaceRestFacade.buildSpaceSettingsBody({

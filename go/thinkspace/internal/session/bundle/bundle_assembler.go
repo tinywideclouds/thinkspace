@@ -200,8 +200,17 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 	wsFS workbench.WorkspaceFS,
 	activeThinkState string,
 	primary thinkstate.ThinkState,
+	tier thinkstate.MapbookTier,
 	reg *config.Registry,
 ) (map[string]string, error) {
+	normTier := thinkstate.NormalizeMapbookTier(tier)
+	if normTier == thinkstate.MapbookTierNone {
+		return map[string]string{}, nil
+	}
+	if normTier == thinkstate.MapbookTierUnspecified {
+		normTier = thinkstate.MapbookTierFull
+	}
+
 	var rootStates []string
 	var mountSummary []string
 	var stateKeyBuilder strings.Builder
@@ -229,7 +238,7 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 
 	var cacheKey string
 	if headSHA := a.currentHeadKey(ctx, projectID, wsFS); headSHA != "" {
-		cacheKey = fmt.Sprintf("parent|%s|%s|%s%s", projectID, strings.TrimSpace(activeThinkState), headSHA, stateKeyBuilder.String())
+		cacheKey = fmt.Sprintf("parent|%s|%s|%s|%s%s", projectID, strings.TrimSpace(activeThinkState), normTier, headSHA, stateKeyBuilder.String())
 		if cached, ok := a.lookupCachedMapbook(cacheKey); ok {
 			return cached, nil
 		}
@@ -237,7 +246,7 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 
 	stringMaps := make(map[string]string)
 	if primary != nil && primary.Mapbook() != nil {
-		rawMapbook, mbErr := primary.Mapbook().GenerateLayers(ctx, wsFS)
+		rawMapbook, mbErr := thinkstate.GenerateMapbookLayers(ctx, primary.Mapbook(), wsFS, normTier)
 		if mbErr != nil {
 			return nil, mbErr
 		}
@@ -271,7 +280,7 @@ func (a *BundleAssembler) generatePolyglotParentMapbook(
 		if !ok || siblingTS == nil || siblingTS.Mapbook() == nil {
 			continue
 		}
-		siblingLayers, err := siblingTS.Mapbook().GenerateLayers(ctx, wsFS)
+		siblingLayers, err := thinkstate.GenerateMapbookLayers(ctx, siblingTS.Mapbook(), wsFS, normTier)
 		if err != nil {
 			if a.logger != nil {
 				a.logger.WarnContext(ctx, "skipping sibling thinkstate mapbook in polyglot root", "think_state", tsName, "error", err)
@@ -333,7 +342,7 @@ func (a *BundleAssembler) AssembleWithRegistry(
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", "manager", activeThinkState, thinkState, effectiveRegistry)
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", "manager", thinkstate.BundleStrategyAuto, activeThinkState, thinkState, effectiveRegistry)
 }
 
 func (a *BundleAssembler) AssembleForRoleWithRegistry(
@@ -346,7 +355,23 @@ func (a *BundleAssembler) AssembleForRoleWithRegistry(
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", role, activeThinkState, thinkState, effectiveRegistry)
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", role, thinkstate.BundleStrategyAuto, activeThinkState, thinkState, effectiveRegistry)
+}
+
+// AssembleForRoleAndStrategyWithRegistry assembles a ThinkBundle for role while honoring an optional
+// per-turn BundleStrategy override ("auto", "short", "medium", or "long").
+func (a *BundleAssembler) AssembleForRoleAndStrategyWithRegistry(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	role string,
+	strategyOverride thinkstate.BundleStrategy,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, "", role, strategyOverride, activeThinkState, thinkState, effectiveRegistry)
 }
 
 func (a *BundleAssembler) AssembleAsNowAtCatalyst(
@@ -359,7 +384,35 @@ func (a *BundleAssembler) AssembleAsNowAtCatalyst(
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
 ) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
-	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, "manager", activeThinkState, thinkState, effectiveRegistry)
+	return a.AssembleAsNowAtCatalystWithStrategy(
+		ctx,
+		chat,
+		digestionHorizon,
+		catalystID,
+		startCursor,
+		"manager",
+		thinkstate.BundleStrategyAuto,
+		activeThinkState,
+		thinkState,
+		effectiveRegistry,
+	)
+}
+
+// AssembleAsNowAtCatalystWithStrategy simulates the live ThinkBundle at catalystID using the
+// historical recipe's role and ContextStrategy so counterfactual deltas compare matching tiers.
+func (a *BundleAssembler) AssembleAsNowAtCatalystWithStrategy(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	catalystID uuid.UUID,
+	startCursor string,
+	role string,
+	strategyOverride thinkstate.BundleStrategy,
+	activeThinkState string,
+	thinkState thinkstate.ThinkState,
+	effectiveRegistry *config.Registry,
+) (cognition.ThinkBundle, *thinkgraph.GraphData, error) {
+	return a.assembleInternal(ctx, chat, digestionHorizon, catalystID, startCursor, role, strategyOverride, activeThinkState, thinkState, effectiveRegistry)
 }
 
 func extractContextSourcesFromNode(node *thinkgraph.Node) []cognition.ContextSource {
@@ -446,6 +499,34 @@ func (a *BundleAssembler) partitionAndResolveContextSources(
 	return virtualItems, remainingWebSources, hasVirtualAttribution, nil
 }
 
+func (a *BundleAssembler) resolveStrategySpec(
+	chat *thinkgraph.ChatAddress,
+	role string,
+	strategyOverride thinkstate.BundleStrategy,
+	thinkState thinkstate.ThinkState,
+) thinkstate.BundleStrategySpec {
+	isAside := chat != nil && thinkgraph.IsAsideSubGraph(chat.SubGraph.Name)
+	if thinkState != nil {
+		return thinkState.Config().ResolveBundleStrategySpec(role, isAside, strategyOverride)
+	}
+	effective := thinkstate.ResolveEffectiveStrategy(role, isAside, thinkstate.BundleStrategyUnspecified, strategyOverride)
+	return thinkstate.DefaultBundleStrategySpec(effective)
+}
+
+func applyStrategyPreamble(preamble string, persona string) string {
+	trimmedPreamble := strings.TrimSpace(preamble)
+	if trimmedPreamble == "" {
+		return persona
+	}
+	if strings.HasPrefix(persona, trimmedPreamble) {
+		return persona
+	}
+	if persona == "" {
+		return trimmedPreamble
+	}
+	return trimmedPreamble + "\n\n" + persona
+}
+
 func (a *BundleAssembler) assembleInternal(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
@@ -453,6 +534,7 @@ func (a *BundleAssembler) assembleInternal(
 	catalystID uuid.UUID,
 	startCursor string,
 	role string,
+	strategyOverride thinkstate.BundleStrategy,
 	activeThinkState string,
 	thinkState thinkstate.ThinkState,
 	effectiveRegistry *config.Registry,
@@ -464,12 +546,29 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("graph repository is nil")
 	}
 
+	strategySpec := a.resolveStrategySpec(chat, role, strategyOverride, thinkState)
+
 	focusDepth := 3
 	if thinkState != nil && thinkState.Config().Memory.FocusDepth > 0 {
 		focusDepth = thinkState.Config().Memory.FocusDepth
 	}
+	if strategySpec.LensStability == thinkstate.LensStabilityStrictTurn {
+		focusDepth = 1
+	}
 
-	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(ctx, chat, digestionHorizon, focusDepth, startCursor)
+	maxVolatileCap := strategySpec.MaxVolatileEvents
+	if maxVolatileCap <= 0 {
+		maxVolatileCap = 50
+	}
+
+	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(
+		ctx,
+		chat,
+		digestionHorizon,
+		focusDepth,
+		maxVolatileCap,
+		startCursor,
+	)
 	if err != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("gathering timeline: %w", err)
 	}
@@ -484,9 +583,16 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("fetching space contexts: %w", err)
 	}
 
-	seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
+	if strategySpec.LensStability != thinkstate.LensStabilityStrictTurn {
+		seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
+	}
 
-	activeDigests, dormantLenses := selectActiveDigests(allDigests, primaryTags, relatedTags)
+	activeDigests, dormantLenses := selectActiveDigestsForStrategy(
+		allDigests,
+		primaryTags,
+		relatedTags,
+		strategySpec,
+	)
 	activeContexts := filterActiveContexts(allSpaceContexts, primaryTags, relatedTags)
 
 	manifest := thinkgraph.NewChatManifest()
@@ -541,16 +647,25 @@ func (a *BundleAssembler) assembleInternal(
 	}
 
 	wsFS := a.resolveWorkspaceFS(chat.ProjectID)
-	stringMaps, mbErr := a.generatePolyglotParentMapbook(ctx, chat.ProjectID, wsFS, activeThinkState, thinkState, reg)
+	stringMaps, mbErr := a.generatePolyglotParentMapbook(
+		ctx,
+		chat.ProjectID,
+		wsFS,
+		activeThinkState,
+		thinkState,
+		strategySpec.Mapbook,
+		reg,
+	)
 	if mbErr != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("generating mapbook layers: %w", mbErr)
 	}
 
 	trajectoryRequest := thinkgraph.ContextRequest{
-		Manifest:     manifest,
-		RecentEvents: volatileEvents,
-		Catalyst:     catalystNode,
-		Focus:        focus,
+		Manifest:        manifest,
+		RecentEvents:    volatileEvents,
+		Catalyst:        catalystNode,
+		Focus:           focus,
+		MaxWorkingTurns: strategySpec.MaxWorkingTurns,
 	}
 
 	trajectory, err := a.projecter.Build(ctx, trajectoryRequest)
@@ -564,7 +679,10 @@ func (a *BundleAssembler) assembleInternal(
 		availableSummary = reg.AvailableThinkStatesSummary()
 	}
 
-	finalSystemPrompt := formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID)
+	finalSystemPrompt := applyStrategyPreamble(
+		strategySpec.Preamble,
+		formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID),
+	)
 
 	rawSources := extractContextSourcesFromNode(catalystNode)
 	resolvedItems, remainingSources, hasVirtualAttribution, srcErr := a.partitionAndResolveContextSources(ctx, rawSources)
@@ -579,16 +697,19 @@ func (a *BundleAssembler) assembleInternal(
 	workbenchItems = append(workbenchItems, resolvedItems...)
 
 	outBundle := cognition.ThinkBundle{
-		Rules:          cognition.SystemRules{Persona: finalSystemPrompt},
-		Mapbook:        cognition.Mapbook{Maps: stringMaps},
-		Trajectory:     trajectory,
-		Workbench:      workbenchItems,
-		ContextSources: remainingSources,
-		ActiveTags:     focus.PrimaryFocus,
+		Rules:           cognition.SystemRules{Persona: finalSystemPrompt},
+		Mapbook:         cognition.Mapbook{Maps: stringMaps},
+		Trajectory:      trajectory,
+		Workbench:       workbenchItems,
+		ContextSources:  remainingSources,
+		ActiveTags:      focus.PrimaryFocus,
+		ContextStrategy: string(strategySpec.Strategy),
 	}
 
-	if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
-		return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
+	if strategySpec.EnrichWorkbench {
+		if err := thinkState.EnrichBundle(ctx, &outBundle, focus, wsFS); err != nil {
+			return cognition.ThinkBundle{}, nil, fmt.Errorf("enriching bundle: %w", err)
+		}
 	}
 
 	return outBundle, graphData, nil
@@ -606,16 +727,25 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	wsFS := a.resolveWorkspaceFS(projectID)
 	stringMaps := make(map[string]string)
 
+	workerTier := thinkstate.MapbookTierCompact
+	if space != nil {
+		tsCfg := space.Config()
+		workerStrategy := tsCfg.ResolveBundleStrategySpec("worker", false, thinkstate.BundleStrategyAuto)
+		if workerStrategy.Mapbook == thinkstate.MapbookTierFull {
+			workerTier = thinkstate.MapbookTierFull
+		}
+	}
+
 	if space != nil && space.Mapbook() != nil {
 		tsName := strings.TrimSpace(space.Config().Name)
 		var workerCacheKey string
 		if headSHA := a.currentHeadKey(ctx, projectID, wsFS); headSHA != "" && tsName != "" {
-			workerCacheKey = fmt.Sprintf("worker|%s|%s|%s", projectID, tsName, headSHA)
+			workerCacheKey = fmt.Sprintf("worker|%s|%s|%s|%s", projectID, tsName, workerTier, headSHA)
 		}
 		if cached, ok := a.lookupCachedMapbook(workerCacheKey); ok {
 			stringMaps = cached
 		} else {
-			rawMapbook, err := space.Mapbook().GenerateLayers(ctx, wsFS)
+			rawMapbook, err := thinkstate.GenerateMapbookLayers(ctx, space.Mapbook(), wsFS, workerTier)
 			if err != nil {
 				if a.logger != nil {
 					a.logger.WarnContext(ctx, "failed to generate mapbook layers", "error", err)
@@ -637,8 +767,12 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 		}
 	}
 
+	// Place per-task contextDigest into RecalledMemory (tail envelope) rather than StableMemory
+	// so parallel wave workers and retry attempts share an identical SystemInstruction prefix.
+	var recalledMemory []string
 	var longTermMemory []string
 	if contextDigest != "" {
+		recalledMemory = []string{contextDigest}
 		longTermMemory = []string{contextDigest}
 	}
 
@@ -649,6 +783,7 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 		},
 		Mapbook: cognition.Mapbook{Maps: stringMaps},
 		Trajectory: cognition.Trajectory{
+			RecalledMemory: recalledMemory,
 			LongTermMemory: longTermMemory,
 			Catalyst: cognition.TrajectoryEvent{
 				Role:    "user",
@@ -664,8 +799,12 @@ func (a *BundleAssembler) gatherTimelineFrom(
 	chatObj *thinkgraph.ChatAddress,
 	digestionHorizon uuid.UUID,
 	focusDepth int,
+	maxVolatileEvents int,
 	startCursor string,
 ) ([]thinkgraph.Node, map[string]bool, map[string]bool, error) {
+	if maxVolatileEvents <= 0 {
+		maxVolatileEvents = 50
+	}
 	traversalEngine := thinkgraph.NewTraversalEngine(a.graphRepo)
 	var volatileEvents []thinkgraph.Node
 	primaryTags := make(map[string]bool)
@@ -689,7 +828,7 @@ func (a *BundleAssembler) gatherTimelineFrom(
 		if pastHorizon && !isPinnedContext {
 			return true
 		}
-		if !pastHorizon && volatileCount >= 50 && !isPinnedContext {
+		if !pastHorizon && volatileCount >= maxVolatileEvents && !isPinnedContext {
 			if digestionHorizon == uuid.Nil() {
 				pastHorizon = true
 				return true
@@ -780,7 +919,12 @@ func seedFocusFromRecentDigests(
 	}
 }
 
-func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relatedTags map[string]bool) ([]thinkgraph.DigestMeta, []string) {
+func selectActiveDigestsForStrategy(
+	allDigests []thinkgraph.DigestMeta,
+	primaryTags map[string]bool,
+	relatedTags map[string]bool,
+	strategySpec thinkstate.BundleStrategySpec,
+) ([]thinkgraph.DigestMeta, []string) {
 	if len(allDigests) == 0 {
 		return nil, nil
 	}
@@ -790,36 +934,37 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 		return sorted[i].ID.String() < sorted[j].ID.String()
 	})
 
-	hasFocus := len(primaryTags) > 0 || len(relatedTags) > 0
+	strictTurn := strategySpec.LensStability == thinkstate.LensStabilityStrictTurn
+	hasFocus := len(primaryTags) > 0 || (!strictTurn && len(relatedTags) > 0)
 
-	recentBufferIDs := make(map[uuid.UUID]bool, maxFallbackRecentDigests)
+	recentBufferCap := maxFallbackRecentDigests
+	if strictTurn {
+		if hasFocus {
+			recentBufferCap = 0
+		} else {
+			recentBufferCap = 1
+		}
+	}
+	if strategySpec.MaxRecalledDigests > 0 && recentBufferCap > strategySpec.MaxRecalledDigests {
+		recentBufferCap = strategySpec.MaxRecalledDigests
+	}
+
+	recentBufferIDs := make(map[uuid.UUID]bool, recentBufferCap)
 	nonStickyCount := 0
-	for i := len(sorted) - 1; i >= 0 && nonStickyCount < maxFallbackRecentDigests; i-- {
+	for i := len(sorted) - 1; i >= 0 && nonStickyCount < recentBufferCap; i-- {
 		if !sorted[i].IsSticky && len(sorted[i].Tags) > 0 {
 			recentBufferIDs[sorted[i].ID] = true
 			nonStickyCount++
 		}
 	}
 
-	var active []thinkgraph.DigestMeta
-	activeTagSet := make(map[string]bool)
-	for t := range primaryTags {
-		activeTagSet[t] = true
-	}
-	for t := range relatedTags {
-		activeTagSet[t] = true
-	}
-
+	var stickyOrGlobal []thinkgraph.DigestMeta
+	var matchedNonSticky []thinkgraph.DigestMeta
 	var dormantCandidates []thinkgraph.DigestMeta
 
 	for _, d := range sorted {
-		if d.IsSticky || len(d.Tags) == 0 {
-			active = append(active, d)
-			for _, tag := range d.Tags {
-				if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
-					activeTagSet[norm] = true
-				}
-			}
+		if d.IsSticky || (!strictTurn && len(d.Tags) == 0) {
+			stickyOrGlobal = append(stickyOrGlobal, d)
 			continue
 		}
 
@@ -827,7 +972,7 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 		if !isActive && hasFocus {
 			for _, tag := range d.Tags {
 				norm := strings.ToLower(strings.TrimSpace(tag))
-				if primaryTags[norm] || relatedTags[norm] {
+				if primaryTags[norm] || (!strictTurn && relatedTags[norm]) {
 					isActive = true
 					break
 				}
@@ -835,14 +980,41 @@ func selectActiveDigests(allDigests []thinkgraph.DigestMeta, primaryTags, relate
 		}
 
 		if isActive {
-			active = append(active, d)
-			for _, tag := range d.Tags {
-				if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
-					activeTagSet[norm] = true
-				}
-			}
+			matchedNonSticky = append(matchedNonSticky, d)
 		} else {
 			dormantCandidates = append(dormantCandidates, d)
+		}
+	}
+
+	// Enforce MaxRecalledDigests by retaining the most recent matched non-sticky digests
+	// and demoting excess older recalls into dormantCandidates (available via query_lens).
+	if strategySpec.MaxRecalledDigests > 0 && len(matchedNonSticky) > strategySpec.MaxRecalledDigests {
+		cutoff := len(matchedNonSticky) - strategySpec.MaxRecalledDigests
+		dormantCandidates = append(dormantCandidates, matchedNonSticky[:cutoff]...)
+		matchedNonSticky = matchedNonSticky[cutoff:]
+	}
+
+	active := make([]thinkgraph.DigestMeta, 0, len(stickyOrGlobal)+len(matchedNonSticky))
+	active = append(active, stickyOrGlobal...)
+	active = append(active, matchedNonSticky...)
+	sort.Slice(active, func(i, j int) bool {
+		return active[i].ID.String() < active[j].ID.String()
+	})
+
+	activeTagSet := make(map[string]bool)
+	for t := range primaryTags {
+		activeTagSet[t] = true
+	}
+	if !strictTurn {
+		for t := range relatedTags {
+			activeTagSet[t] = true
+		}
+	}
+	for _, d := range active {
+		for _, tag := range d.Tags {
+			if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
+				activeTagSet[norm] = true
+			}
 		}
 	}
 

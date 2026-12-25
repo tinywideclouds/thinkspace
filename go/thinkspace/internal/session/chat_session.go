@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"uuid"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/bundle"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/router"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
@@ -27,10 +29,13 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// TurnOptions configures explicit turn-level role/flow overrides, shortcut context notes, and bang-attached context sources.
+// TurnOptions configures explicit turn-level role/flow/strategy/model overrides, shortcut context notes, and bang-attached context sources.
 type TurnOptions struct {
 	FlowOverride      string
 	RoleOverride      string
+	ContextStrategy   string
+	ModelOverride     string
+	ThinkingOverride  string
 	AdditionalContext string
 	ContextSources    []cognition.ContextSource
 }
@@ -121,6 +126,8 @@ type ChatSession struct {
 	reviewPolicy       gate.ContextReviewPolicy
 	workerReviewPolicy gate.ContextReviewPolicy
 	containerInspector thinkspace.ContainerInspector
+	turnRouterOverride router.TurnRouter
+	warmPrefixes       map[string]router.WarmPrefixHint
 }
 
 func NewChatSession(
@@ -934,6 +941,114 @@ func (s *ChatSession) triggerPostTurnDigestion(
 	s.sessionDigestor.EvaluateAndTrigger(ctx, address, memCfg)
 }
 
+// SetTurnRouter installs an explicit TurnRouter on this session (overriding models.yaml default_router).
+func (s *ChatSession) SetTurnRouter(tr router.TurnRouter) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.turnRouterOverride = tr
+	s.mu.Unlock()
+}
+
+func (s *ChatSession) resolveTurnRouter(effectiveReg *config.Registry) router.TurnRouter {
+	if s != nil {
+		s.mu.RLock()
+		ov := s.turnRouterOverride
+		s.mu.RUnlock()
+		if ov != nil {
+			return ov
+		}
+	}
+	if effectiveReg != nil {
+		return router.Resolve(effectiveReg.DefaultRouterMode())
+	}
+	return router.NewNoopRouter()
+}
+
+func (s *ChatSession) warmPrefixForBranch(branch string) *router.WarmPrefixHint {
+	if s == nil {
+		return nil
+	}
+	key := strings.TrimSpace(branch)
+	if key == "" {
+		key = thinkgraph.MainSubGraphName
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.warmPrefixes) == 0 {
+		return nil
+	}
+	hint, ok := s.warmPrefixes[key]
+	if !ok {
+		return nil
+	}
+	cp := hint
+	return &cp
+}
+
+func (s *ChatSession) recordCompletedTurnWarmPrefix(address *thinkgraph.ChatAddress, res flows.FlowRunResult) {
+	if s == nil || s.workspaceService == nil || address == nil || res.State.Aborted {
+		return
+	}
+	store := s.workspaceService.RecipeStore(address)
+	if store == nil {
+		return
+	}
+
+	var targetNodeID uuid.UUID
+	for i := len(res.State.StepHistory) - 1; i >= 0; i-- {
+		step := res.State.StepHistory[i]
+		if (step.StepID == "manager" || step.StepID == "chat") && step.NodeID != uuid.Nil() {
+			targetNodeID = step.NodeID
+			break
+		}
+	}
+	if targetNodeID == uuid.Nil() {
+		return
+	}
+
+	recipes, err := store.ListRecipesForNode(targetNodeID)
+	if err != nil || len(recipes) == 0 {
+		return
+	}
+	latest := recipes[len(recipes)-1]
+	branchKey := strings.TrimSpace(address.SubGraph.Name)
+	if branchKey == "" {
+		branchKey = thinkgraph.MainSubGraphName
+	}
+
+	completedAt := latest.CreatedAt
+	if completedAt.IsZero() {
+		completedAt = time.Now().UTC()
+	}
+
+	s.mu.Lock()
+	if s.warmPrefixes == nil {
+		s.warmPrefixes = make(map[string]router.WarmPrefixHint)
+	}
+	s.warmPrefixes[branchKey] = router.WarmPrefixHint{
+		Intention:       latest.Intention,
+		Role:            latest.Role,
+		Model:           latest.Model,
+		ContextStrategy: latest.ContextStrategy,
+		CompletedAt:     completedAt,
+		CachedTokens:    latest.TokenSummary.CachedTokens,
+	}
+	s.mu.Unlock()
+}
+
+func hasExplicitManualTurnOverrides(opts TurnOptions) bool {
+	if strings.TrimSpace(opts.RoleOverride) != "" ||
+		strings.TrimSpace(opts.FlowOverride) != "" ||
+		strings.TrimSpace(opts.ModelOverride) != "" ||
+		strings.TrimSpace(opts.ThinkingOverride) != "" {
+		return true
+	}
+	strat := thinkstate.NormalizeBundleStrategy(thinkstate.BundleStrategy(opts.ContextStrategy))
+	return strat != thinkstate.BundleStrategyUnspecified && strat != thinkstate.BundleStrategyAuto
+}
+
 func (s *ChatSession) executeTurnOnCatalyst(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -1003,6 +1118,9 @@ func (s *ChatSession) executeTurnOnCatalyst(
 
 		roleOverride := effectiveOpts.RoleOverride
 		flowOverride := effectiveOpts.FlowOverride
+		var routedIntention, routerMode, routingReason string
+		var cacheAffinityHit bool
+
 		if isAside {
 			flowOverride = ""
 			if hasChatRole {
@@ -1010,12 +1128,48 @@ func (s *ChatSession) executeTurnOnCatalyst(
 			} else {
 				roleOverride = "manager"
 			}
+		} else if hasExplicitManualTurnOverrides(effectiveOpts) {
+			routerMode = router.ModeManual
+		} else {
+			activeRouter := s.resolveTurnRouter(effectiveReg)
+			if activeRouter != nil && activeRouter.Mode() != router.ModeOff {
+				var modelsCfg config.ModelsConfig
+				if effectiveReg != nil {
+					modelsCfg = effectiveReg.ModelsConfig()
+				}
+				var branchName string
+				if address != nil {
+					branchName = address.SubGraph.Name
+				}
+				dec := activeRouter.Route(hopCtx, router.RouteRequest{
+					Prompt:         cleanPrompt,
+					ThinkState:     s.ActiveThinkState(),
+					HasChatRole:    hasChatRole,
+					ContextSources: effectiveOpts.ContextSources,
+					Models:         modelsCfg,
+					LastTurn:       s.warmPrefixForBranch(branchName),
+				})
+				routedIntention = dec.Intention
+				routerMode = dec.RouterMode
+				routingReason = dec.Reason
+				cacheAffinityHit = dec.CacheAffinityHit
+				if roleOverride == "" && dec.Role != "" {
+					roleOverride = dec.Role
+				}
+			}
 		}
 
 		res, runErr := runner.Run(hopCtx, convFlow, execCtx, flows.FlowState{
 			Prompt:                    cleanPrompt,
 			RoleOverride:              roleOverride,
 			FlowOverride:              flowOverride,
+			ContextStrategy:           effectiveOpts.ContextStrategy,
+			ModelOverride:             effectiveOpts.ModelOverride,
+			ThinkingOverride:          effectiveOpts.ThinkingOverride,
+			RoutedIntention:           routedIntention,
+			RouterMode:                routerMode,
+			RoutingReason:             routingReason,
+			CacheAffinityHit:          cacheAffinityHit,
 			AdditionalContext:         effectiveOpts.AdditionalContext,
 			AutoChallengeBeforeReview: autoChallenge,
 			ChallengeRetention:        challengeRetention,
@@ -1037,6 +1191,7 @@ func (s *ChatSession) executeTurnOnCatalyst(
 		}
 
 		if !isAside && !res.State.Aborted {
+			s.recordCompletedTurnWarmPrefix(address, res)
 			s.triggerPostTurnDigestion(ctx, address, effectiveReg)
 		}
 

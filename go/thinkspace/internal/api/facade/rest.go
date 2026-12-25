@@ -25,6 +25,7 @@ type SpaceShortcutsCatalog struct {
 	DefaultChallengeRetention string
 	Shortcuts                 []thinkstate.ShortcutConfig
 	Commands                  []flows.SlashCommand
+	ModePresets               []ComposerModePreset
 }
 
 type UpdateSourceRootInput struct {
@@ -392,6 +393,19 @@ func MarshalRESTSpaceShortcuts(cat SpaceShortcutsCatalog) ([]byte, error) {
 		})
 	}
 
+	pbPresets := make([]*pb.ComposerModePreset, 0, len(cat.ModePresets))
+	for _, preset := range cat.ModePresets {
+		pbPresets = append(pbPresets, &pb.ComposerModePreset{
+			Id:              preset.ID,
+			Label:           preset.Label,
+			Description:     preset.Description,
+			Role:            preset.Role,
+			Model:           preset.Model,
+			Thinking:        preset.Thinking,
+			DefaultStrategy: mapContextStrategyToProto(preset.DefaultStrategy),
+		})
+	}
+
 	return protoMarshaler.Marshal(&pb.SpaceShortcutsCatalog{
 		SourceRoot:                cat.SourceRoot,
 		ThinkState:                cat.ThinkState,
@@ -401,6 +415,7 @@ func MarshalRESTSpaceShortcuts(cat SpaceShortcutsCatalog) ([]byte, error) {
 		DefaultChallengeRetention: mapChallengeRetentionToProto(cat.DefaultChallengeRetention),
 		Shortcuts:                 pbShortcuts,
 		Commands:                  pbCommands,
+		ModePresets:               pbPresets,
 	})
 }
 
@@ -443,6 +458,21 @@ func UnmarshalRESTSpaceShortcuts(data []byte) (SpaceShortcutsCatalog, error) {
 			RequireArg:   cmd.RequireArg,
 		})
 	}
+	presets := make([]ComposerModePreset, 0, len(msg.ModePresets))
+	for _, p := range msg.ModePresets {
+		if p == nil {
+			continue
+		}
+		presets = append(presets, ComposerModePreset{
+			ID:              p.Id,
+			Label:           p.Label,
+			Description:     p.Description,
+			Role:            p.Role,
+			Model:           p.Model,
+			Thinking:        p.Thinking,
+			DefaultStrategy: mapContextStrategyFromProto(p.DefaultStrategy),
+		})
+	}
 	return SpaceShortcutsCatalog{
 		SourceRoot:                msg.SourceRoot,
 		ThinkState:                msg.ThinkState,
@@ -452,6 +482,51 @@ func UnmarshalRESTSpaceShortcuts(data []byte) (SpaceShortcutsCatalog, error) {
 		DefaultChallengeRetention: mapChallengeRetentionFromProto(msg.DefaultChallengeRetention),
 		Shortcuts:                 shortcuts,
 		Commands:                  commands,
+		ModePresets:               presets,
+	}, nil
+}
+
+type SpaceModelsCatalog struct {
+	AvailableModels []thinkstate.AvailableModel
+	DefaultRouter   string
+}
+
+func MarshalRESTSpaceModels(cat SpaceModelsCatalog) ([]byte, error) {
+	pbModels := make([]*pb.AvailableModel, 0, len(cat.AvailableModels))
+	for _, m := range cat.AvailableModels {
+		pbModels = append(pbModels, &pb.AvailableModel{
+			Id:          m.ID,
+			Family:      m.Family,
+			Name:        m.Name,
+			Description: m.Description,
+		})
+	}
+	return protoMarshaler.Marshal(&pb.SpaceModelsCatalog{
+		AvailableModels: pbModels,
+		DefaultRouter:   strings.TrimSpace(cat.DefaultRouter),
+	})
+}
+
+func UnmarshalRESTSpaceModels(data []byte) (SpaceModelsCatalog, error) {
+	var msg pb.SpaceModelsCatalog
+	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
+		return SpaceModelsCatalog{}, err
+	}
+	models := make([]thinkstate.AvailableModel, 0, len(msg.AvailableModels))
+	for _, m := range msg.AvailableModels {
+		if m == nil {
+			continue
+		}
+		models = append(models, thinkstate.AvailableModel{
+			ID:          m.Id,
+			Family:      m.Family,
+			Name:        m.Name,
+			Description: m.Description,
+		})
+	}
+	return SpaceModelsCatalog{
+		AvailableModels: models,
+		DefaultRouter:   strings.TrimSpace(msg.DefaultRouter),
 	}, nil
 }
 
@@ -700,7 +775,13 @@ func mapContextRecipeToProto(r cognition.ContextRecipe) *pb.ContextRecipe {
 		CatalystNodeId:   catID,
 		SubGraphName:     r.SubGraphName,
 		Role:             r.Role,
+		Intention:        r.Intention,
 		Model:            r.Model,
+		Thinking:         r.Thinking,
+		ContextStrategy:  r.ContextStrategy,
+		RouterMode:       r.RouterMode,
+		RoutingReason:    r.RoutingReason,
+		CacheAffinityHit: r.CacheAffinityHit,
 		ThinkState:       r.ThinkState,
 		ConfigScope:      mapConfigScopeToProto(r.ConfigScope),
 		ConfigBlobSha:    r.ConfigBlobSHA,
@@ -710,16 +791,24 @@ func mapContextRecipeToProto(r cognition.ContextRecipe) *pb.ContextRecipe {
 		PrimaryFocus:     append([]string(nil), r.PrimaryFocus...),
 		RelatedContext:   append([]string(nil), r.RelatedContext...),
 		DormantLenses:    append([]string(nil), r.DormantLenses...),
+		DroppedDigestIds: uuidsToStrings(r.DroppedDigestIDs),
 		DroppedNodeIds:   uuidsToStrings(r.DroppedNodeIDs),
 		DroppedFilePaths: append([]string(nil), r.DroppedFilePaths...),
 		TokenSummary: &pb.RecipeTokenSummary{
-			RulesTokens:      int32(r.TokenSummary.RulesTokens),
-			MapbookTokens:    int32(r.TokenSummary.MapbookTokens),
-			LongTermTokens:   int32(r.TokenSummary.LongTermTokens),
-			WorkingMemTokens: int32(r.TokenSummary.WorkingMemTokens),
-			CatalystTokens:   int32(r.TokenSummary.CatalystTokens),
-			WorkbenchTokens:  int32(r.TokenSummary.WorkbenchTokens),
-			TotalTokens:      int32(r.TokenSummary.TotalTokens),
+			RulesTokens:        int32(r.TokenSummary.RulesTokens),
+			MapbookTokens:      int32(r.TokenSummary.MapbookTokens),
+			StableMemoryTokens: int32(r.TokenSummary.StableMemoryTokens),
+			RecalledTokens:     int32(r.TokenSummary.RecalledTokens),
+			LongTermTokens:     int32(r.TokenSummary.LongTermTokens),
+			WorkingMemTokens:   int32(r.TokenSummary.WorkingMemTokens),
+			CatalystTokens:     int32(r.TokenSummary.CatalystTokens),
+			InTurnTokens:       int32(r.TokenSummary.InTurnTokens),
+			WorkbenchTokens:    int32(r.TokenSummary.WorkbenchTokens),
+			TotalTokens:        int32(r.TokenSummary.TotalTokens),
+			PromptTokens:       int32(r.TokenSummary.PromptTokens),
+			CachedTokens:       int32(r.TokenSummary.CachedTokens),
+			ThoughtsTokens:     int32(r.TokenSummary.ThoughtsTokens),
+			OutputTokens:       int32(r.TokenSummary.OutputTokens),
 		},
 	}
 }
@@ -774,15 +863,18 @@ func mapCompiledBundleToProto(b cognition.ThinkBundle) *pb.CompiledBundle {
 		Persona:               b.Rules.Persona,
 		FormattingConstraints: b.Rules.FormattingConstraints,
 		MapbookLayers:         layers,
-		LongTermMemory:        append([]string(nil), b.Trajectory.LongTermMemory...),
+		LongTermMemory:        append([]string(nil), b.Trajectory.CombinedLongTermMemory()...),
+		StableMemory:          append([]string(nil), b.Trajectory.StableMemory...),
+		RecalledMemory:        append([]string(nil), b.Trajectory.RecalledMemory...),
 		WorkingMemory:         working,
 		Catalyst: &pb.RecipeTrajectoryEvent{
 			Id:      catID,
 			Role:    b.Trajectory.Catalyst.Role,
 			Content: b.Trajectory.Catalyst.Content,
 		},
-		Workbench:  wb,
-		ActiveTags: append([]string(nil), b.ActiveTags...),
+		Workbench:       wb,
+		ActiveTags:      append([]string(nil), b.ActiveTags...),
+		ContextStrategy: b.ContextStrategy,
 	}
 }
 

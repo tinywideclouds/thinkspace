@@ -155,7 +155,10 @@ func appendCoalescedContent(history []*genai.Content, role string, part *genai.P
 
 func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content {
 	var history []*genai.Content
-	for _, memory := range bundle.Trajectory.LongTermMemory {
+
+	// 1. Prefix-stable invariants (sticky digests & global untagged SpaceContexts) stay anchored
+	// ahead of WorkingMemory so they never shift token offsets mid-conversation.
+	for _, memory := range bundle.Trajectory.EffectiveStableMemory() {
 		if strings.TrimSpace(memory) == "" {
 			continue
 		}
@@ -168,6 +171,8 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 			Parts: []*genai.Part{{Text: "Understood. I will keep this in mind."}},
 		})
 	}
+
+	// 2. Append-only post-horizon WorkingMemory turns.
 	for _, event := range bundle.Trajectory.WorkingMemory {
 		role := event.Role
 		if role != "model" {
@@ -176,7 +181,30 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 		history = appendCoalescedContent(history, role, &genai.Part{Text: event.Content})
 	}
 
+	// 3. Turn-volatile tail envelope: dynamic tag-recalled digests, materialized workbench files,
+	// external context URLs, and the triggering Catalyst prompt.
 	var catalyst strings.Builder
+	recalled := bundle.Trajectory.EffectiveRecalledMemory()
+	if len(recalled) > 0 {
+		hasNonEmptyRecall := false
+		for _, item := range recalled {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if !hasNonEmptyRecall {
+				catalyst.WriteString("### Recalled Context & Active Lenses\n")
+				hasNonEmptyRecall = true
+			}
+			catalyst.WriteString("\n")
+			catalyst.WriteString(trimmed)
+			catalyst.WriteString("\n")
+		}
+		if hasNonEmptyRecall {
+			catalyst.WriteString("\n")
+		}
+	}
+
 	if len(bundle.Workbench) > 0 {
 		catalyst.WriteString("### Materialized Workbench\n")
 		for _, item := range bundle.Workbench {
@@ -210,8 +238,7 @@ func (a *Adapter) compileHistory(bundle cognition.ThinkBundle) []*genai.Content 
 	}
 	history = appendCoalescedContent(history, catalystRole, &genai.Part{Text: catalyst.String()})
 
-	// Compile post-catalyst tool calls and tool responses using native FunctionCall / FunctionResponse
-	// wire parts (including ThoughtSignature and ID) with strict role alternation.
+	// 4. Post-catalyst tool calls and tool responses using native FunctionCall / FunctionResponse parts.
 	for _, ev := range bundle.Trajectory.InTurnEvents {
 		role, part := compileInTurnPart(ev)
 		history = appendCoalescedContent(history, role, part)

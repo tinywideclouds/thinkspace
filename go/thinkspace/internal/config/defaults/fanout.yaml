@@ -1,3 +1,6 @@
+# description: flow definition for single stage, multi aent generation of content -> fanout can be started and joined back by a choice
+# of strategies to complete a diamond graph topology e.g a competitive fork/join with a single branch chosen as the 'winner', a
+# collaborative strategy where the fan-out rejoins using a combination of its branches for final output.
 fanout:
   version: 4
   type: "flow"

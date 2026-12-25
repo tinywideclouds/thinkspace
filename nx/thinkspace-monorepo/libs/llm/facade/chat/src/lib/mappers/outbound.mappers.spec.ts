@@ -118,4 +118,30 @@ describe('outbound.mappers', () => {
       expect(fallback.payload.value.scope).toBe(ProtoModelFallbackScope.NEXT_HOUR);
     }
   });
+
+  it('encodes contextStrategy, modelOverride, thinkingOverride, and optional retainedDigestIndices', () => {
+    const submit = buildSubmitPromptEvent('Quick check', 'golang', 'chat-1', {
+      roleOverride: 'chat',
+      contextStrategy: 'short',
+      modelOverride: 'gemini-4-carbon',
+      thinkingOverride: 'max',
+    });
+    expect(submit.payload.case).toBe('submitPrompt');
+    if (submit.payload.case === 'submitPrompt') {
+      expect(submit.payload.value.modelOverride).toBe('gemini-4-carbon');
+      expect(submit.payload.value.thinkingOverride).toBe('max');
+    }
+
+    const approveWithDigests = buildApproveContextEvent(
+      true,
+      ['src/a.go'],
+      [0, 1],
+      {},
+      [0, 2]
+    );
+    expect(approveWithDigests.payload.case).toBe('approveContext');
+    if (approveWithDigests.payload.case === 'approveContext') {
+      expect(approveWithDigests.payload.value.retainedDigestIndices).toEqual([0, 2]);
+    }
+  });
 });

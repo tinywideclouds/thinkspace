@@ -20,7 +20,7 @@ import (
 
 // LoggingModelClient is a transport-level ModelClient decorator that records the full
 // compiled ThinkBundle to a temp Markdown file on every generation request and logs
-// only a concise file pointer via slog.
+// only a concise file pointer and token/cache telemetry via slog.
 type LoggingModelClient struct {
 	logger   *slog.Logger
 	debugDir string
@@ -95,6 +95,9 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 	if spec.Thinking != "" {
 		fmt.Fprintf(&b, "- **Thinking:** `%s`\n", spec.Thinking)
 	}
+	if bundle.ContextStrategy != "" {
+		fmt.Fprintf(&b, "- **Context Strategy:** `%s`\n", bundle.ContextStrategy)
+	}
 	if len(bundle.ActiveTags) > 0 {
 		fmt.Fprintf(&b, "- **Active Tags:** `%s`\n", strings.Join(bundle.ActiveTags, ", "))
 	}
@@ -126,14 +129,29 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 		}
 	}
 
-	fmt.Fprintf(&b, "## 4. Long-Term Memory (%d items)\n\n", len(bundle.Trajectory.LongTermMemory))
-	if len(bundle.Trajectory.LongTermMemory) == 0 {
-		b.WriteString("_None_\n\n")
+	stableMem := bundle.Trajectory.EffectiveStableMemory()
+	recalledMem := bundle.Trajectory.EffectiveRecalledMemory()
+	if bundle.Trajectory.HasPartitionedMemory() {
+		fmt.Fprintf(&b, "## 4a. Stable Prefix Memory (%d items)\n\n", len(stableMem))
+		if len(stableMem) == 0 {
+			b.WriteString("_None_\n\n")
+		} else {
+			for i, mem := range stableMem {
+				fmt.Fprintf(&b, "### Stable %d\n\n", i+1)
+				writeFencedSection(&b, "text", mem)
+				b.WriteString("\n\n")
+			}
+		}
 	} else {
-		for i, mem := range bundle.Trajectory.LongTermMemory {
-			fmt.Fprintf(&b, "### Item %d\n\n", i+1)
-			writeFencedSection(&b, "text", mem)
-			b.WriteString("\n\n")
+		fmt.Fprintf(&b, "## 4. Long-Term Memory (%d items)\n\n", len(stableMem))
+		if len(stableMem) == 0 {
+			b.WriteString("_None_\n\n")
+		} else {
+			for i, mem := range stableMem {
+				fmt.Fprintf(&b, "### Item %d\n\n", i+1)
+				writeFencedSection(&b, "text", mem)
+				b.WriteString("\n\n")
+			}
 		}
 	}
 
@@ -145,6 +163,19 @@ func formatThinkBundleMarkdown(spec thinkstate.ModelSpec, bundle cognition.Think
 			fmt.Fprintf(&b, "### Event %d (`%s`)\n\n", i+1, ev.Role)
 			writeFencedSection(&b, "text", ev.Content)
 			b.WriteString("\n\n")
+		}
+	}
+
+	if bundle.Trajectory.HasPartitionedMemory() {
+		fmt.Fprintf(&b, "## 5b. Tail Recalled Memory (%d items)\n\n", len(recalledMem))
+		if len(recalledMem) == 0 {
+			b.WriteString("_None_\n\n")
+		} else {
+			for i, mem := range recalledMem {
+				fmt.Fprintf(&b, "### Recalled %d\n\n", i+1)
+				writeFencedSection(&b, "text", mem)
+				b.WriteString("\n\n")
+			}
 		}
 	}
 
@@ -227,8 +258,6 @@ func (c *LoggingModelClient) writeContextTempFile(ctx context.Context, spec thin
 		return "", fmt.Errorf("creating llm debug temp directory %s: %w", c.debugDir, err)
 	}
 
-	// Prefix with zero-padded UnixNano so lexicographical sorting in pruneOldMarkdownFiles
-	// always deletes the oldest dumps chronologically regardless of model name.
 	pattern := fmt.Sprintf("llm-%019d-%s-*.md", time.Now().UTC().UnixNano(), sanitizeModelPrefix(spec.Name))
 	tmpFile, err := os.CreateTemp(c.debugDir, pattern)
 	if err != nil {
@@ -284,8 +313,11 @@ func (c *LoggingModelClient) GenerateContentStream(
 			"family", model.Family,
 			"model", model.Name,
 			"thinking", model.Thinking,
+			"context_strategy", bundle.ContextStrategy,
 			"file", filePath,
 			"active_tags", bundle.ActiveTags,
+			"stable_memory_items", len(bundle.Trajectory.EffectiveStableMemory()),
+			"recalled_memory_items", len(bundle.Trajectory.EffectiveRecalledMemory()),
 			"workbench_files", len(bundle.Workbench),
 			"context_sources", len(bundle.ContextSources),
 			"working_memory_events", len(bundle.Trajectory.WorkingMemory),
@@ -293,5 +325,27 @@ func (c *LoggingModelClient) GenerateContentStream(
 		)
 	}
 
-	return c.inner.GenerateContentStream(ctx, model, bundle, registry, config)
+	innerStream := c.inner.GenerateContentStream(ctx, model, bundle, registry, config)
+	return func(yield func(StreamChunk, error) bool) {
+		var lastUsage *UsageMetadata
+		for chunk, streamErr := range innerStream {
+			if chunk.Usage != nil {
+				lastUsage = chunk.Usage
+			}
+			if !yield(chunk, streamErr) {
+				break
+			}
+		}
+		if lastUsage != nil {
+			logger.InfoContext(ctx, "LLM stream token usage",
+				"model", model.Name,
+				"context_strategy", bundle.ContextStrategy,
+				"prompt_tokens", lastUsage.PromptTokens,
+				"cached_tokens", lastUsage.CachedTokens,
+				"thoughts_tokens", lastUsage.ThoughtsTokens,
+				"candidate_tokens", lastUsage.CandidateTokens,
+				"total_tokens", lastUsage.TotalTokens,
+			)
+		}
+	}
 }

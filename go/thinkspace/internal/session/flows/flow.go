@@ -255,6 +255,13 @@ type CognitionSpec struct {
 	Role                 string
 	Prompt               string
 	ContextDigest        string
+	ContextStrategy      string
+	ModelOverride        string
+	ThinkingOverride     string
+	RoutedIntention      string
+	RouterMode           string
+	RoutingReason        string
+	CacheAffinityHit     bool
 	TargetFiles          []string
 	TargetSubGraph       string
 	ParentNodeID         uuid.UUID
@@ -346,6 +353,13 @@ type FlowState struct {
 	Prompt                    string
 	RoleOverride              string
 	FlowOverride              string
+	ContextStrategy           string
+	ModelOverride             string
+	ThinkingOverride          string
+	RoutedIntention           string
+	RouterMode                string
+	RoutingReason             string
+	CacheAffinityHit          bool
 	AdditionalContext         string
 	ExecutionMode             ExecutionMode
 	InitialTasks              []SubAgentTask

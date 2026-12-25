@@ -1,10 +1,15 @@
 <div
-  [class]="isOpen()
-    ? 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[1fr] opacity-100'
-    : 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[0fr] opacity-0 pointer-events-none'">
-  <div class="overflow-hidden">
-    <div class="mb-2.5 rounded-lg border border-gray-200 bg-gray-50/95 p-2.5 shadow-2xs flex flex-col gap-2">
-      <!-- Top Header: Status / Subcommand Breadcrumb + Slash Rollover Explainer + Role Toggle -->
+  [class]="embedded()
+    ? 'flex flex-col gap-2 min-w-0'
+    : isOpen()
+      ? 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[1fr] opacity-100'
+      : 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[0fr] opacity-0 pointer-events-none'">
+  <div [class]="embedded() ? 'flex flex-col gap-2 min-w-0' : 'overflow-hidden'">
+    <div
+      [class]="embedded()
+        ? 'flex flex-col gap-2 min-w-0'
+        : 'mb-2.5 rounded-lg border border-gray-200 bg-gray-50/95 p-2.5 shadow-2xs flex flex-col gap-2'">
+      <!-- Top Header: Status / Subcommand Breadcrumb + Slash Rollover Explainer -->
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
           @if (parentCommand(); as parent) {
@@ -34,7 +39,6 @@
             </span>
           }
 
-          <!-- Rollover & Clickable Explanation Trigger -->
           <button
             type="button"
             (mousedown)="$event.preventDefault()"
@@ -53,41 +57,15 @@
           </button>
         </div>
 
-        <div class="flex items-center gap-2">
-          @if (slashActive()) {
-            <span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-gray-400">
-              <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">↑↓</kbd>
-              <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">Tab</kbd>
-              <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">Esc</kbd>
-            </span>
-          }
-
-          @if (hasChatRole() && showRoleToggle()) {
-            <div class="flex items-center bg-gray-200/70 p-0.5 rounded-md border border-gray-200">
-              <button
-                type="button"
-                (mousedown)="$event.preventDefault()"
-                (click)="roleChanged.emit('chat')"
-                [class]="selectedRole() === 'chat'
-                  ? 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer bg-white text-blue-700 shadow-2xs'
-                  : 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer text-gray-500 hover:text-gray-700'">
-                Chat
-              </button>
-              <button
-                type="button"
-                (mousedown)="$event.preventDefault()"
-                (click)="roleChanged.emit('manager')"
-                [class]="selectedRole() === 'manager'
-                  ? 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer bg-white text-indigo-700 shadow-2xs'
-                  : 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded transition-all cursor-pointer text-gray-500 hover:text-gray-700'">
-                Architect
-              </button>
-            </div>
-          }
-        </div>
+        @if (slashActive()) {
+          <span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-gray-400">
+            <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">↑↓</kbd>
+            <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">Tab</kbd>
+            <kbd class="px-1 py-0.5 bg-white border border-gray-200 rounded">Esc</kbd>
+          </span>
+        }
       </div>
 
-      <!-- Unclipped Rollover Explanation Card -->
       @if (isHelpVisible()) {
         <div
           role="note"
@@ -104,9 +82,13 @@
         </div>
       }
 
-      <!-- Command Listbox (Grouped Example Pills / Narrowed Results) -->
+      <!-- Command Listbox -->
       <div [id]="listboxId()" role="listbox" aria-label="Available slash commands" class="flex flex-col gap-2">
-        @if (filteredCommands().length === 0) {
+        @if (commands().length === 0) {
+          <div class="px-2.5 py-2 rounded-md bg-white/80 border border-dashed border-gray-200 text-xs text-gray-500">
+            No slash commands registered for this ThinkState.
+          </div>
+        } @else if (filteredCommands().length === 0) {
           <div class="px-2.5 py-2 rounded-md bg-white border border-dashed border-gray-200 text-xs text-gray-500 flex items-center justify-between gap-2">
             <span>
               No slash command matching

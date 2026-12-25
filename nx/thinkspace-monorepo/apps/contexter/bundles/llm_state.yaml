@@ -48,4 +48,4 @@ files:
   - libs/llm/state/chat/src/lib/chat-session-coordinator.ts
   - libs/llm/state/chat/src/lib/timeline.facade.spec.ts
   - libs/llm/state/chat/src/lib/timeline.facade.ts
-last_context: llm_state_20.md
+last_context: llm-state.md

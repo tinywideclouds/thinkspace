@@ -98,6 +98,82 @@ func isParentConversationalRole(role string) bool {
 	return role == "manager" || role == "chat"
 }
 
+func appendContextDigestToTail(traj *cognition.Trajectory, digest string) {
+	trimmed := strings.TrimSpace(digest)
+	if traj == nil || trimmed == "" {
+		return
+	}
+	if traj.HasPartitionedMemory() {
+		traj.RecalledMemory = append(traj.RecalledMemory, trimmed)
+		traj.LongTermMemory = append(traj.LongTermMemory, trimmed)
+		return
+	}
+	traj.LongTermMemory = append([]string{trimmed}, traj.LongTermMemory...)
+}
+
+func resolveRoutedAndOverriddenSpec(
+	base thinkstate.ModelSpec,
+	effectiveReg *config.Registry,
+	routedIntention string,
+	modelOverride string,
+	thinkingOverride string,
+) thinkstate.ModelSpec {
+	out := base
+	var modelsCfg config.ModelsConfig
+	if effectiveReg != nil {
+		modelsCfg = effectiveReg.ModelsConfig()
+	}
+
+	if trimmedRouted := strings.TrimSpace(routedIntention); trimmedRouted != "" && effectiveReg != nil {
+		if _, exists := modelsCfg.Intentions[trimmedRouted]; exists {
+			routedSpec := effectiveReg.ResolveModelSpec(trimmedRouted, "", "", "")
+			if routedSpec.Name != "" {
+				out = routedSpec
+			}
+		}
+	}
+
+	rawModel := strings.TrimSpace(modelOverride)
+	rawThinking := strings.TrimSpace(thinkingOverride)
+
+	if rawModel != "" {
+		if effectiveReg != nil {
+			if avail, ok := effectiveReg.LookupModel(rawModel); ok {
+				out.Family = avail.Family
+				out.Name = avail.Name
+			} else if len(modelsCfg.Intentions) > 0 {
+				resolved := effectiveReg.ResolveModelSpec(rawModel, rawModel, "", rawThinking)
+				if resolved.Name != "" {
+					out.Family = resolved.Family
+					out.Name = resolved.Name
+					if resolved.Intention != "" {
+						out.Intention = resolved.Intention
+					}
+					if resolved.Thinking != "" {
+						out.Thinking = resolved.Thinking
+					}
+					if resolved.FallbackName != "" {
+						out.FallbackFamily = resolved.FallbackFamily
+						out.FallbackName = resolved.FallbackName
+						out.FallbackThinking = resolved.FallbackThinking
+					}
+				}
+			} else {
+				out.Name = rawModel
+			}
+		} else {
+			out.Name = rawModel
+		}
+		if out.FallbackName == out.Name {
+			out.FallbackName = ""
+		}
+	}
+	if rawThinking != "" {
+		out.Thinking = strings.ToLower(rawThinking)
+	}
+	return out
+}
+
 func (s *CognitionStep) buildScaffoldSpec(
 	ctx context.Context,
 	effectiveReg *config.Registry,
@@ -177,18 +253,29 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	spec := flows.CognitionSpec{
 		Role:               "manager",
 		Prompt:             execCtx.State.Prompt,
+		ContextStrategy:    execCtx.State.ContextStrategy,
+		ModelOverride:      execCtx.State.ModelOverride,
+		ThinkingOverride:   execCtx.State.ThinkingOverride,
+		RoutedIntention:    execCtx.State.RoutedIntention,
+		RouterMode:         execCtx.State.RouterMode,
+		RoutingReason:      execCtx.State.RoutingReason,
+		CacheAffinityHit:   execCtx.State.CacheAffinityHit,
 		TargetSubGraph:     "parent",
 		AnticipateResponse: true,
 		AllowTools:         true,
 	}
 	if directive.Cognition != nil {
 		spec = *directive.Cognition
+		if spec.ContextStrategy == "" {
+			spec.ContextStrategy = execCtx.State.ContextStrategy
+		}
 	}
 
 	role := strings.ToLower(strings.TrimSpace(spec.Role))
 	if role == "" {
 		role = "manager"
 	}
+	strategyOverride := thinkstate.NormalizeBundleStrategy(thinkstate.BundleStrategy(spec.ContextStrategy))
 
 	if role == "milestone_receipt" && spec.TargetSubGraph != "flow" {
 		if execCtx.ParentAddress == nil {
@@ -290,6 +377,8 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
+	tsCfg := thinkState.Config()
+
 	if spec.TargetSubGraph == "flow" || !isParentConversationalRole(role) {
 		targetAddr := execCtx.ParentAddress
 		if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
@@ -315,23 +404,41 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			}
 		}
 
-		tsCfg := thinkState.Config()
 		persona := tsCfg.RoleSystemPrompt(role)
-		modelSpec := tsCfg.RoleModelSpec(role)
+		modelSpec := resolveRoutedAndOverriddenSpec(
+			tsCfg.RoleModelSpec(role),
+			effectiveRegistry,
+			spec.RoutedIntention,
+			spec.ModelOverride,
+			spec.ThinkingOverride,
+		)
+		if (strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
+			modelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
+			modelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
+			strategyOverride = modelSpec.BundleStrategy
+		}
 
 		var thinkBundle cognition.ThinkBundle
 		var graphData *thinkgraph.GraphData
 		if spec.IncludeParentContext && execCtx.ParentAddress != nil {
-			assembled, gd, err := s.bundleAssembler.AssembleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, activeThinkState, thinkState, effectiveRegistry)
+			assembled, gd, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
+				ctx,
+				execCtx.ParentAddress,
+				digestionHorizon,
+				execCtx.CatalystID,
+				role,
+				strategyOverride,
+				activeThinkState,
+				thinkState,
+				effectiveRegistry,
+			)
 			if err != nil {
 				return flows.StepOutcome{}, fmt.Errorf("assembling parent context for role %q: %w", role, err)
 			}
 			thinkBundle = assembled
 			graphData = gd
 			thinkBundle.Rules.Persona = persona
-			if spec.ContextDigest != "" {
-				thinkBundle.Trajectory.LongTermMemory = append([]string{spec.ContextDigest}, thinkBundle.Trajectory.LongTermMemory...)
-			}
+			appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
 			if spec.Prompt != "" {
 				thinkBundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
 					Role:    "user",
@@ -374,9 +481,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			CatalystNodeID:   execCtx.CatalystID,
 			SubGraphName:     targetAddr.SubGraph.Name,
 			Role:             role,
+			Intention:        modelSpec.Intention,
 			ModelFamily:      modelSpec.Family,
 			Model:            modelSpec.Name,
 			Thinking:         modelSpec.Thinking,
+			ContextStrategy:  thinkBundle.ContextStrategy,
+			RouterMode:       spec.RouterMode,
+			RoutingReason:    spec.RoutingReason,
+			CacheAffinityHit: spec.CacheAffinityHit,
 			ThinkState:       activeThinkState,
 			ConfigScope:      string(prov.Scope),
 			ConfigRawYAML:    prov.RawYAML,
@@ -399,6 +511,24 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}, nil
 	}
 
+	targetModelSpec := tsCfg.RoleModelSpec(role)
+	if isAsideLane && role != "chat" && strings.TrimSpace(spec.ThinkingOverride) == "" && (targetModelSpec.Thinking == "high" || targetModelSpec.Thinking == "max") {
+		targetModelSpec.Thinking = "low"
+	}
+	targetModelSpec = resolveRoutedAndOverriddenSpec(
+		targetModelSpec,
+		effectiveRegistry,
+		spec.RoutedIntention,
+		spec.ModelOverride,
+		spec.ThinkingOverride,
+	)
+	if !isAsideLane &&
+		(strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
+		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
+		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
+		strategyOverride = targetModelSpec.BundleStrategy
+	}
+
 	if execCtx.Emitter != nil {
 		channel := "manager"
 		if isAsideLane {
@@ -413,9 +543,27 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "assembling context bundle", "role", role, "think_state", activeThinkState, "branch", activeBranch, "aside", isAsideLane)
+		s.logger.InfoContext(ctx, "assembling context bundle",
+			"role", role,
+			"intention", targetModelSpec.Intention,
+			"strategy_override", strategyOverride,
+			"router_mode", spec.RouterMode,
+			"think_state", activeThinkState,
+			"branch", activeBranch,
+			"aside", isAsideLane,
+		)
 	}
-	thinkBundle, graphData, err := s.bundleAssembler.AssembleForRoleWithRegistry(ctx, execCtx.ParentAddress, digestionHorizon, execCtx.CatalystID, role, activeThinkState, thinkState, effectiveRegistry)
+	thinkBundle, graphData, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
+		ctx,
+		execCtx.ParentAddress,
+		digestionHorizon,
+		execCtx.CatalystID,
+		role,
+		strategyOverride,
+		activeThinkState,
+		thinkState,
+		effectiveRegistry,
+	)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.ErrorContext(ctx, "failed assembling bundle", "error", err)
@@ -429,15 +577,14 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 			Content: spec.Prompt,
 		}
 	}
-	if spec.ContextDigest != "" {
-		thinkBundle.Trajectory.LongTermMemory = append([]string{spec.ContextDigest}, thinkBundle.Trajectory.LongTermMemory...)
-	}
+	appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
 
 	turnID := execCtx.TurnID
 	if turnID == uuid.Nil() || len(execCtx.State.StepHistory) > 0 {
 		turnID = uuid.NewV7()
 	}
 
+	var droppedDigests []uuid.UUID
 	var droppedNodes []uuid.UUID
 	var droppedFiles []string
 	if effectiveGatekeeper != nil {
@@ -453,7 +600,12 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &thinkBundle)
 
 		var approved bool
-		approved, droppedNodes, droppedFiles = gate.ApplyContextGateTracked(effectiveGatekeeper, turnContext, &thinkBundle)
+		approved, droppedDigests, droppedNodes, droppedFiles = gate.ApplyContextGateWithDigests(
+			effectiveGatekeeper,
+			turnContext,
+			&thinkBundle,
+			graphData.Digests,
+		)
 		if !approved {
 			return flows.StepOutcome{
 				StepID:  directive.StepID,
@@ -462,7 +614,6 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		}
 	}
 
-	tsCfg := thinkState.Config()
 	toolRegistry := tools.NewRegistry()
 
 	if spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
@@ -534,19 +685,20 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 	}
 
 	digestIDs, workingIDs := extractGraphDataPointers(graphData)
-	targetModelSpec := tsCfg.RoleModelSpec(role)
-	if isAsideLane && role != "chat" && (targetModelSpec.Thinking == "high" || targetModelSpec.Thinking == "max") {
-		targetModelSpec.Thinking = "low"
-	}
 
 	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
 		TargetNodeID:     turnID,
 		CatalystNodeID:   thinkBundle.Trajectory.Catalyst.ID,
 		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
 		Role:             role,
+		Intention:        targetModelSpec.Intention,
 		ModelFamily:      targetModelSpec.Family,
 		Model:            targetModelSpec.Name,
 		Thinking:         targetModelSpec.Thinking,
+		ContextStrategy:  thinkBundle.ContextStrategy,
+		RouterMode:       spec.RouterMode,
+		RoutingReason:    spec.RoutingReason,
+		CacheAffinityHit: spec.CacheAffinityHit,
 		ThinkState:       activeThinkState,
 		ConfigScope:      string(prov.Scope),
 		ConfigRawYAML:    prov.RawYAML,
@@ -556,6 +708,7 @@ func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionCon
 		DormantLenses:    graphData.Focus.DormantLenses,
 		DigestIDs:        digestIDs,
 		WorkingNodeIDs:   workingIDs,
+		DroppedDigestIDs: droppedDigests,
 		DroppedNodeIDs:   droppedNodes,
 		DroppedFilePaths: droppedFiles,
 	})

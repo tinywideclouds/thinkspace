@@ -11,6 +11,8 @@ import (
 
 type UsageMetadata struct {
 	PromptTokens    int
+	CachedTokens    int
+	ThoughtsTokens  int
 	CandidateTokens int
 	TotalTokens     int
 }

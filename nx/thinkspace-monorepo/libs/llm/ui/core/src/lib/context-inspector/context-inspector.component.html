@@ -23,6 +23,40 @@
         ~{{ totalFileTokens() }} tokens
       </span>
 
+      @if (recipeInspection?.recipe; as rec) {
+        @if (rec.intention) {
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 shrink-0">
+            intent:{{ rec.intention }}
+          </span>
+        }
+        @if (rec.contextStrategy) {
+          <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0">
+            strat:{{ rec.contextStrategy }}
+          </span>
+        }
+        @if (rec.routerMode && rec.routerMode !== 'off') {
+          <span
+            [title]="rec.routingReason || ('Turn router: ' + rec.routerMode)"
+            class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 shrink-0">
+            🧭 router:{{ rec.routerMode }}@if (rec.cacheAffinityHit) { · cache-affinity }
+          </span>
+        }
+        @if (rec.tokenSummary.cachedTokens) {
+          <span
+            title="Provider-reported implicit prefix cache hit"
+            class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+            ⚡ {{ rec.tokenSummary.cachedTokens }} cached@if (cacheHitPercent() !== null) { ({{ cacheHitPercent() }}%) }
+          </span>
+        }
+        @if (rec.tokenSummary.thoughtsTokens) {
+          <span
+            title="Provider-reported reasoning tokens"
+            class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 shrink-0">
+            💭 {{ rec.tokenSummary.thoughtsTokens }}t
+          </span>
+        }
+      }
+
       @if (recipeInspection?.delta; as headerDelta) {
         @if (!headerDelta.identical) {
           <span
@@ -132,6 +166,27 @@
 
   <!-- Body -->
   <div class="p-4 flex flex-col gap-4 overflow-y-auto flex-1">
+    @if (!isLoadingInspection() && recipeInspection?.recipe; as rec) {
+      @if (rec.model || rec.routingReason) {
+        <div class="px-3 py-2 rounded-md bg-white border border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5 flex-wrap font-mono text-[11px] text-gray-700">
+            <span class="font-sans font-bold text-gray-500 uppercase text-[10px]">Engine:</span>
+            <code class="font-bold text-gray-900">{{ rec.model }}</code>
+            @if (rec.thinking) {
+              <span class="text-gray-400">·</span>
+              <span>thinking:{{ rec.thinking }}</span>
+            }
+          </div>
+          @if (rec.routingReason) {
+            <div class="text-[11px] text-teal-900 font-mono flex items-center gap-1.5">
+              <span class="font-sans font-bold uppercase text-[10px] text-teal-700">Routing:</span>
+              <span>{{ rec.routingReason }}</span>
+            </div>
+          }
+        </div>
+      }
+    }
+
     @if (isLoadingInspection()) {
       <div class="py-8 text-center text-xs font-mono text-blue-600 animate-pulse">
         Reconstructing context recipe & simulating current state...
@@ -305,13 +360,59 @@
           {{ isWorkerStage() ? 'Context Digest & Memory' : 'Temporal Memory' }}
         </div>
 
-        @if (longTermMemoryItems().length > 0) {
-          <div class="text-xs font-bold text-orange-700">Long-Term Memory:</div>
-          <ul class="m-0 pl-5 text-xs text-gray-700 flex flex-col gap-1">
-            @for (digest of longTermMemoryItems(); track $index) {
-              <li class="whitespace-pre-wrap">{{ digest }}</li>
+        @if (recipeInspection && hasPartitionedMemory()) {
+          @if (stableMemoryItems().length > 0) {
+            <div class="text-xs font-bold text-emerald-800">
+              📌 Stable Prefix Memory ({{ stableMemoryItems().length }}):
+            </div>
+            <ul class="m-0 pl-5 text-xs text-gray-700 flex flex-col gap-1">
+              @for (item of stableMemoryItems(); track $index) {
+                <li class="whitespace-pre-wrap">{{ item }}</li>
+              }
+            </ul>
+          }
+          @if (recalledMemoryItems().length > 0) {
+            <div class="text-xs font-bold text-orange-700 mt-1">
+              🔍 Tail Recalled Memory ({{ recalledMemoryItems().length }}):
+            </div>
+            <ul class="m-0 pl-5 text-xs text-gray-700 flex flex-col gap-1">
+              @for (item of recalledMemoryItems(); track $index) {
+                <li class="whitespace-pre-wrap">{{ item }}</li>
+              }
+            </ul>
+          }
+        } @else if (longTermMemoryItems().length > 0) {
+          <div class="text-xs font-bold text-orange-700 flex items-center justify-between gap-2">
+            <span>Long-Term Memory:</span>
+            @if (!recipeInspection) {
+              <span class="font-normal text-[11px] text-gray-500">
+                ({{ retainedDigests().size }}/{{ longTermMemoryItems().length }} retained — uncheck to omit)
+              </span>
             }
-          </ul>
+          </div>
+          @if (recipeInspection) {
+            <ul class="m-0 pl-5 text-xs text-gray-700 flex flex-col gap-1">
+              @for (digest of longTermMemoryItems(); track $index) {
+                <li class="whitespace-pre-wrap">{{ digest }}</li>
+              }
+            </ul>
+          } @else {
+            <div class="bg-orange-50/50 border border-orange-200/70 rounded-md p-2 flex flex-col gap-1.5">
+              @for (digest of longTermMemoryItems(); track $index) {
+                <label
+                  class="flex gap-2 items-start cursor-pointer transition-opacity"
+                  [style.opacity]="retainedDigests().has($index) ? '1' : '0.4'">
+                  <input
+                    type="checkbox"
+                    [attr.aria-label]="'Retain digest ' + ($index + 1)"
+                    [checked]="retainedDigests().has($index)"
+                    (change)="toggleDigest($index)"
+                    class="mt-1 accent-orange-600" />
+                  <div class="text-xs text-gray-800 whitespace-pre-wrap">{{ digest }}</div>
+                </label>
+              }
+            </div>
+          }
         }
 
         @if (!isWorkerStage()) {

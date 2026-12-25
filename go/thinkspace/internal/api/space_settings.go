@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -11,7 +12,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
-// SpaceSettingsAPI serves space-level workflow settings and ThinkState/SourceRoot-scoped shortcut/slash catalogs.
+// SpaceSettingsAPI serves space-level workflow settings, space-scoped model catalogs,
+// and ThinkState/SourceRoot-scoped shortcut/slash catalogs.
 type SpaceSettingsAPI struct {
 	registry *config.Registry
 	manager  *thinkspace.ServiceManager
@@ -27,7 +29,58 @@ func NewSpaceSettingsAPI(registry *config.Registry, manager *thinkspace.ServiceM
 func (s *SpaceSettingsAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space_id}/settings", s.handleGetSpaceSettings)
 	mux.HandleFunc("PUT /api/spaces/{space_id}/settings", s.handleUpdateSpaceSettings)
+	mux.HandleFunc("GET /api/spaces/{space_id}/models", s.handleGetSpaceModels)
 	mux.HandleFunc("GET /api/spaces/{space_id}/shortcuts", s.handleGetSpaceShortcuts)
+}
+
+func buildComposerModePresets(cfg thinkstate.Config) []facade.ComposerModePreset {
+	hasChat := cfg.HasChatRole()
+	mgrSpec := cfg.RoleModelSpec("manager")
+	mgrStrategy := string(cfg.RoleBundleStrategy("manager", false, ""))
+
+	autoDesc := fmt.Sprintf("Route directly to Lead Architect (%s)", mgrSpec.Name)
+	autoDefaultStrategy := mgrStrategy
+	if hasChat {
+		chatSpec := cfg.RoleModelSpec("chat")
+		autoDefaultStrategy = string(cfg.RoleBundleStrategy("chat", false, ""))
+		autoDesc = fmt.Sprintf("Fast Chat (%s) with automatic escalation to Architect (%s)", chatSpec.Name, mgrSpec.Name)
+	}
+
+	presets := []facade.ComposerModePreset{
+		{
+			ID:              "auto",
+			Label:           "Auto",
+			Description:     autoDesc,
+			Role:            "",
+			DefaultStrategy: autoDefaultStrategy,
+		},
+	}
+
+	if hasChat {
+		chatSpec := cfg.RoleModelSpec("chat")
+		chatStrategy := string(cfg.RoleBundleStrategy("chat", false, ""))
+		presets = append(presets, facade.ComposerModePreset{
+			ID:              "chat",
+			Label:           "Chat",
+			Description:     "Fast conversational advisor without automatic Architect escalation",
+			Role:            "chat",
+			Model:           chatSpec.Name,
+			Thinking:        chatSpec.Thinking,
+			DefaultStrategy: chatStrategy,
+		})
+	}
+
+	presets = append(presets, facade.ComposerModePreset{
+		ID:              "architect",
+		Label:           "Architect",
+		Description:     "Deep architectural reasoning, planning, and workspace delegation",
+		Role:            "manager",
+		Model:           mgrSpec.Name,
+		Thinking:        mgrSpec.Thinking,
+		DefaultStrategy: mgrStrategy,
+	})
+
+	return presets
 }
 
 func (s *SpaceSettingsAPI) handleGetSpaceSettings(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +138,36 @@ func (s *SpaceSettingsAPI) handleUpdateSpaceSettings(w http.ResponseWriter, r *h
 	data, err := facade.MarshalRESTSpaceSettings(updated)
 	if err != nil {
 		http.Error(w, "Failed to encode updated space settings", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
+}
+
+func (s *SpaceSettingsAPI) handleGetSpaceModels(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+
+	effectiveRegistry := s.registry
+	if effectiveRegistry != nil && s.manager != nil {
+		if resolved, err := effectiveRegistry.ResolveForChat(s.manager.WorkspaceRoot(), spaceID, ""); err == nil && resolved != nil {
+			effectiveRegistry = resolved
+		}
+	}
+
+	catalog := facade.SpaceModelsCatalog{
+		DefaultRouter: "off",
+	}
+	if effectiveRegistry != nil {
+		catalog.AvailableModels = effectiveRegistry.AvailableModels()
+		catalog.DefaultRouter = effectiveRegistry.DefaultRouterMode()
+	}
+
+	data, err := facade.MarshalRESTSpaceModels(catalog)
+	if err != nil {
+		http.Error(w, "Failed to encode space models catalog", http.StatusInternalServerError)
 		return
 	}
 	writeProtoJSON(w, http.StatusOK, data)
@@ -181,6 +264,7 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 			if len(cfg.Shortcuts) > 0 {
 				catalog.Shortcuts = append([]thinkstate.ShortcutConfig(nil), cfg.Shortcuts...)
 			}
+			catalog.ModePresets = buildComposerModePresets(cfg)
 		}
 		if ts, ok := effectiveRegistry.GetThinkState(targetThinkState); ok && thinkstate.ResolveChallenger(ts) != nil {
 			tsCfg := ts.Config()

@@ -353,9 +353,19 @@ func unmarshalReviewDecision(p *pb.ReviewDecision) *InboundEvent {
 }
 
 func unmarshalApproveContext(p *pb.ApproveContext) *InboundEvent {
-	indices := make([]int, 0, len(p.RetainedHistoryIndices))
-	for _, idx := range p.RetainedHistoryIndices {
-		indices = append(indices, int(idx))
+	var historyIndices []int
+	if p.RetainedHistoryIndices != nil {
+		historyIndices = make([]int, 0, len(p.RetainedHistoryIndices))
+		for _, idx := range p.RetainedHistoryIndices {
+			historyIndices = append(historyIndices, int(idx))
+		}
+	}
+	var digestIndices []int
+	if p.RetainedDigestIndices != nil {
+		digestIndices = make([]int, 0, len(p.RetainedDigestIndices))
+		for _, idx := range p.RetainedDigestIndices {
+			digestIndices = append(digestIndices, int(idx))
+		}
 	}
 	var branchInstructions map[string]string
 	if len(p.BranchInstructions) > 0 {
@@ -369,7 +379,8 @@ func unmarshalApproveContext(p *pb.ApproveContext) *InboundEvent {
 		ApproveContext: &ApproveContext{
 			Approved:               p.Approved,
 			RetainedFilePaths:      p.RetainedFilePaths,
-			RetainedHistoryIndices: indices,
+			RetainedHistoryIndices: historyIndices,
+			RetainedDigestIndices:  digestIndices,
 			BranchInstructions:     branchInstructions,
 		},
 	}

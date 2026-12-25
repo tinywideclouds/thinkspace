@@ -1,19 +1,25 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import {
+  AvailableModel,
   ChallengeRetention,
   ChallengeTrigger,
   ChatMeta,
   ComposerCommand,
+  ComposerModePreset,
   ContainerReadinessStatus,
+  ContextStrategy,
   CreateChatInput,
   CreateSpaceInput,
   DEFAULT_SPACE_SETTINGS,
   SaveThinkStateConfigRequest,
   Space,
+  SpaceModelsCatalog,
   SpaceSettings,
   ThinkStateScaffoldSpec,
   ThinkStateShortcut,
   buildFallbackCommandsFromShortcuts,
+  buildFallbackModePresets,
+  normalizeContextStrategy,
 } from '@org/llm-domain-thinkspace';
 import { ThinkspaceApiService } from '@org/llm-data-access-thinkspace';
 
@@ -42,6 +48,8 @@ export class ThinkspaceStateService {
   });
 
   public spaceSettings = signal<SpaceSettings>(DEFAULT_SPACE_SETTINGS);
+  public availableModels = signal<AvailableModel[]>([]);
+  public defaultRouter = signal<string>('off');
   public activeThinkState = signal<string>('intake');
   public hasChatRole = signal<boolean>(false);
   public supportsChallenge = signal<boolean>(false);
@@ -49,6 +57,34 @@ export class ThinkspaceStateService {
   public defaultChallengeRetention = signal<ChallengeRetention | ''>('');
   public shortcuts = signal<ThinkStateShortcut[]>([]);
   public commands = signal<ComposerCommand[]>([]);
+  public modePresets = signal<ComposerModePreset[]>(buildFallbackModePresets(false));
+
+  public selectedModePresetId = signal<string>('auto');
+  public selectedContextStrategy = signal<ContextStrategy>('auto');
+
+  public activeModePreset = computed<ComposerModePreset>(() => {
+    const presets = this.modePresets();
+    const selectedId = this.selectedModePresetId();
+    return (
+      presets.find((p) => p.id === selectedId) ??
+      presets[0] ?? {
+        id: 'auto',
+        label: 'Auto',
+        defaultStrategy: this.hasChatRole() ? 'medium' : 'long',
+      }
+    );
+  });
+
+  public effectiveContextStrategy = computed<ContextStrategy>(() => {
+    const explicit = this.selectedContextStrategy();
+    if (explicit !== 'auto') {
+      return explicit;
+    }
+    return (
+      this.activeModePreset().defaultStrategy ??
+      (this.hasChatRole() ? 'medium' : 'long')
+    );
+  });
 
   public activeScaffoldSpec = signal<ThinkStateScaffoldSpec | null>(null);
   public containerReadiness = signal<ContainerReadinessStatus | null>(null);
@@ -56,13 +92,30 @@ export class ThinkspaceStateService {
 
   private loadChatsNonce = 0;
   private loadSettingsNonce = 0;
+  private loadModelsNonce = 0;
   private loadShortcutsNonce = 0;
   private loadScaffoldNonce = 0;
   private prepareContainerNonce = 0;
+  private loadedModelsSpaceId: string | null = null;
 
   constructor() {
     void this.loadAppConfig();
     void this.loadSpaces();
+  }
+
+  public setModePreset(presetId: string): void {
+    const trimmed = (presetId || '').trim() || 'auto';
+    const exists = this.modePresets().some((p) => p.id === trimmed);
+    this.selectedModePresetId.set(exists ? trimmed : 'auto');
+  }
+
+  public setContextStrategy(strategy: ContextStrategy | string): void {
+    this.selectedContextStrategy.set(normalizeContextStrategy(strategy) ?? 'auto');
+  }
+
+  public resetComposerSelections(): void {
+    this.selectedModePresetId.set('auto');
+    this.selectedContextStrategy.set('auto');
   }
 
   public async loadAppConfig(): Promise<string[]> {
@@ -126,6 +179,11 @@ export class ThinkspaceStateService {
       this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
+      this.loadedModelsSpaceId = null;
+      this.availableModels.set([]);
+      this.defaultRouter.set('off');
+      this.resetComposerSelections();
+      void this.loadSpaceModels(createdSpace.id);
 
       let initialChat: ChatMeta | null = null;
       if (options?.createInitialChat) {
@@ -153,6 +211,13 @@ export class ThinkspaceStateService {
       this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
+      this.loadedModelsSpaceId = null;
+      this.availableModels.set([]);
+      this.defaultRouter.set('off');
+      this.resetComposerSelections();
+    }
+    if (spaceChanged || this.loadedModelsSpaceId !== spaceId) {
+      void this.loadSpaceModels(spaceId);
     }
     if (preferredChatId) {
       this.activeChatId.set(preferredChatId);
@@ -231,6 +296,33 @@ export class ThinkspaceStateService {
     return mapped;
   }
 
+  public async loadSpaceModels(spaceId?: string): Promise<SpaceModelsCatalog> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    if (!targetSpace || typeof this.api.getSpaceModels !== 'function') {
+      return {
+        availableModels: this.availableModels(),
+        defaultRouter: this.defaultRouter(),
+      };
+    }
+
+    const reqNonce = ++this.loadModelsNonce;
+    try {
+      const catalog = await this.api.getSpaceModels(targetSpace);
+      if (reqNonce === this.loadModelsNonce && this.activeSpaceId() === targetSpace) {
+        this.availableModels.set(catalog.availableModels || []);
+        this.defaultRouter.set(catalog.defaultRouter || 'off');
+        this.loadedModelsSpaceId = targetSpace;
+      }
+      return catalog;
+    } catch (error) {
+      console.error(`Failed to load space models catalog for ${targetSpace}`, error);
+      return {
+        availableModels: this.availableModels(),
+        defaultRouter: this.defaultRouter(),
+      };
+    }
+  }
+
   public async loadShortcuts(options?: {
     spaceId?: string;
     chatId?: string | null;
@@ -241,10 +333,15 @@ export class ThinkspaceStateService {
     if (!targetSpace) {
       this.shortcuts.set([]);
       this.commands.set([]);
+      this.modePresets.set(buildFallbackModePresets(false));
       this.supportsChallenge.set(false);
       this.defaultChallengeTrigger.set('');
       this.defaultChallengeRetention.set('');
       return [];
+    }
+
+    if (this.loadedModelsSpaceId !== targetSpace) {
+      void this.loadSpaceModels(targetSpace);
     }
 
     const reqNonce = ++this.loadShortcutsNonce;
@@ -263,6 +360,10 @@ export class ThinkspaceStateService {
       const hasChatRole = Boolean(catalog.hasChatRole);
       const shortcuts = catalog.shortcuts || [];
       const currentSettings = this.spaceSettings();
+      const presets =
+        catalog.modePresets && catalog.modePresets.length > 0
+          ? catalog.modePresets
+          : buildFallbackModePresets(hasChatRole);
 
       this.activeThinkState.set(catalog.thinkState || 'intake');
       this.hasChatRole.set(hasChatRole);
@@ -270,6 +371,12 @@ export class ThinkspaceStateService {
       this.defaultChallengeTrigger.set(catalog.defaultChallengeTrigger || '');
       this.defaultChallengeRetention.set(catalog.defaultChallengeRetention || '');
       this.shortcuts.set(shortcuts);
+      this.modePresets.set(presets);
+
+      if (!presets.some((p) => p.id === this.selectedModePresetId())) {
+        this.selectedModePresetId.set('auto');
+      }
+
       this.commands.set(
         catalog.commands && catalog.commands.length > 0
           ? catalog.commands

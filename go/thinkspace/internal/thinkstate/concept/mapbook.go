@@ -15,6 +15,8 @@ import (
 
 type ConceptMapbook struct{}
 
+var _ thinkstate.TieredMapbook = (*ConceptMapbook)(nil)
+
 func NewConceptMapbook() *ConceptMapbook {
 	return &ConceptMapbook{}
 }
@@ -38,6 +40,20 @@ func isIgnoredConceptPath(slashPath string) bool {
 }
 
 func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+	return m.GenerateLayersForTier(ctx, workspace, thinkstate.MapbookTierFull)
+}
+
+func (m *ConceptMapbook) GenerateLayersForTier(
+	ctx context.Context,
+	workspace workbench.WorkspaceFS,
+	tier thinkstate.MapbookTier,
+) (map[thinkstate.MapbookLayer]string, error) {
+	normTier := thinkstate.NormalizeMapbookTier(tier)
+	if normTier == thinkstate.MapbookTierNone {
+		return nil, nil
+	}
+	isCompact := normTier == thinkstate.MapbookTierCompact
+
 	layers := make(map[thinkstate.MapbookLayer]string)
 
 	var tocBuilder strings.Builder
@@ -86,14 +102,16 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 			}
 
 			fmt.Fprintf(&tocBuilder, "- %s (%s)\n", slashPath, title)
-			if overview := strings.TrimSpace(fm.Overview); overview != "" {
-				fmt.Fprintf(&tocBuilder, "  Overview: %s\n", overview)
-			}
+			if !isCompact {
+				if overview := strings.TrimSpace(fm.Overview); overview != "" {
+					fmt.Fprintf(&tocBuilder, "  Overview: %s\n", overview)
+				}
 
-			for _, tag := range fm.Tags {
-				trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tag), "#"))
-				if trimmed != "" && !slices.Contains(conceptIndex[trimmed], slashPath) {
-					conceptIndex[trimmed] = append(conceptIndex[trimmed], slashPath)
+				for _, tag := range fm.Tags {
+					trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tag), "#"))
+					if trimmed != "" && !slices.Contains(conceptIndex[trimmed], slashPath) {
+						conceptIndex[trimmed] = append(conceptIndex[trimmed], slashPath)
+					}
 				}
 			}
 		}
@@ -101,21 +119,23 @@ func (m *ConceptMapbook) GenerateLayers(ctx context.Context, workspace workbench
 
 	layers[thinkstate.LayerStructural] = tocBuilder.String()
 
-	var indexBuilder strings.Builder
-	indexBuilder.WriteString("Conceptual Index (Tags to Files):\n")
-	if len(conceptIndex) == 0 {
-		indexBuilder.WriteString("No tagged files found yet.\n")
-	} else {
-		tags := make([]string, 0, len(conceptIndex))
-		for tag := range conceptIndex {
-			tags = append(tags, tag)
+	if !isCompact {
+		var indexBuilder strings.Builder
+		indexBuilder.WriteString("Conceptual Index (Tags to Files):\n")
+		if len(conceptIndex) == 0 {
+			indexBuilder.WriteString("No tagged files found yet.\n")
+		} else {
+			tags := make([]string, 0, len(conceptIndex))
+			for tag := range conceptIndex {
+				tags = append(tags, tag)
+			}
+			sort.Strings(tags)
+			for _, tag := range tags {
+				fmt.Fprintf(&indexBuilder, "#%s -> %s\n", tag, strings.Join(conceptIndex[tag], ", "))
+			}
 		}
-		sort.Strings(tags)
-		for _, tag := range tags {
-			fmt.Fprintf(&indexBuilder, "#%s -> %s\n", tag, strings.Join(conceptIndex[tag], ", "))
-		}
+		layers[thinkstate.LayerConceptual] = indexBuilder.String()
 	}
-	layers[thinkstate.LayerConceptual] = indexBuilder.String()
 
 	return layers, nil
 }
@@ -140,7 +160,6 @@ func (m *ConceptMapbook) extractFrontmatter(content string) string {
 			}
 			return candidate
 		}
-		// A Markdown heading `# ...` before any closing `---` means the opening `---` was a horizontal rule, not YAML frontmatter.
 		if strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "## ") {
 			return ""
 		}

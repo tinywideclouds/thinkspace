@@ -446,6 +446,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					"space_id", req.SpaceID,
 					"chat_id", req.ChatID,
 					"role_override", req.RoleOverride,
+					"context_strategy", req.ContextStrategy,
+					"model_override", req.ModelOverride,
+					"thinking_override", req.ThinkingOverride,
 					"target_flow", targetFlow,
 					"context_sources", len(req.ContextSources),
 				)
@@ -453,6 +456,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				turnOpts := session.TurnOptions{
 					FlowOverride:      targetFlow,
 					RoleOverride:      req.RoleOverride,
+					ContextStrategy:   req.ContextStrategy,
+					ModelOverride:     req.ModelOverride,
+					ThinkingOverride:  req.ThinkingOverride,
 					AdditionalContext: req.AdditionalContext,
 					ContextSources:    req.ContextSources,
 				}
@@ -517,12 +523,18 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					"chat_id", req.ChatID,
 					"target_event_id", evID,
 					"role_override", req.RoleOverride,
+					"context_strategy", req.ContextStrategy,
+					"model_override", req.ModelOverride,
+					"thinking_override", req.ThinkingOverride,
 					"target_flow", req.TargetFlow,
 				)
 
 				turnOpts := session.TurnOptions{
-					FlowOverride: req.TargetFlow,
-					RoleOverride: req.RoleOverride,
+					FlowOverride:     req.TargetFlow,
+					RoleOverride:     req.RoleOverride,
+					ContextStrategy:  req.ContextStrategy,
+					ModelOverride:    req.ModelOverride,
+					ThinkingOverride: req.ThinkingOverride,
 				}
 				runErr := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, evID, turnOpts, b, b, emitter)
 				b.FinishTurn()
@@ -608,7 +620,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			if strings.TrimSpace(payload.InitialPrompt) != "" || len(payload.ContextSources) > 0 {
 				server.launchAsideTurn(broker, payload.SpaceID, payload.ChatID, asideAddr.SubGraph.Name, payload.InitialPrompt, session.TurnOptions{
-					ContextSources: payload.ContextSources,
+					ContextStrategy: payload.ContextStrategy,
+					ContextSources:  payload.ContextSources,
 				})
 			}
 
@@ -623,6 +636,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			broker := bindBroker(payload.SpaceID, payload.ChatID)
 			server.launchAsideTurn(broker, payload.SpaceID, payload.ChatID, payload.AsideBranch, payload.Text, session.TurnOptions{
+				ContextStrategy:   payload.ContextStrategy,
+				ModelOverride:     payload.ModelOverride,
+				ThinkingOverride:  payload.ThinkingOverride,
 				AdditionalContext: payload.AdditionalContext,
 				ContextSources:    payload.ContextSources,
 			})
@@ -1073,6 +1089,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					Approved:               inbound.ApproveContext.Approved,
 					RetainedFilePaths:      inbound.ApproveContext.RetainedFilePaths,
 					RetainedHistoryIndices: inbound.ApproveContext.RetainedHistoryIndices,
+					RetainedDigestIndices:  inbound.ApproveContext.RetainedDigestIndices,
 					BranchInstructions:     inbound.ApproveContext.BranchInstructions,
 				}
 				if activeBroker != nil {

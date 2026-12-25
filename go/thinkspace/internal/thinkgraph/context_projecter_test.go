@@ -11,7 +11,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 )
 
-func TestContextProjecter_Build(t *testing.T) {
+func TestContextProjecter_BuildAndPrefixPartitioning(t *testing.T) {
 	manifest := thinkgraph.NewChatManifest()
 
 	stickyID := uuid.NewV7()
@@ -33,6 +33,13 @@ func TestContextProjecter_Build(t *testing.T) {
 	manifest.SpaceContexts[ruleID] = thinkgraph.SpaceContext{
 		ID:      ruleID,
 		Content: "Use PostgreSQL exclusively.",
+	}
+
+	taggedCtxID := uuid.NewV7()
+	manifest.SpaceContexts[taggedCtxID] = thinkgraph.SpaceContext{
+		ID:      taggedCtxID,
+		Content: "DB pool max connections = 32.",
+		Tags:    []string{"database"},
 	}
 
 	mistakeEvent := thinkgraph.NewEvent(thinkgraph.EventPrompt, "I want to use MySQL")
@@ -71,21 +78,26 @@ func TestContextProjecter_Build(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if len(trajectory.LongTermMemory) != 4 {
-		t.Fatalf("Expected 4 long-term memory items (1 metadata + 1 rule + 1 sticky + 1 focus digest), got %d", len(trajectory.LongTermMemory))
+	// StableMemory must contain ONLY untagged global SpaceContexts + sticky digests.
+	if len(trajectory.StableMemory) != 2 ||
+		trajectory.StableMemory[0] != "Use PostgreSQL exclusively." ||
+		trajectory.StableMemory[1] != "Always remember the user prefers idiomatic Go." {
+		t.Fatalf("unexpected StableMemory partition: %+v", trajectory.StableMemory)
 	}
 
+	// RecalledMemory must contain [CONTEXT HORIZON METADATA], tagged SpaceContexts, and non-sticky digests.
+	if len(trajectory.RecalledMemory) != 3 ||
+		!strings.Contains(trajectory.RecalledMemory[0], "Dormant Memories Available via query_lens: auth, middleware") ||
+		trajectory.RecalledMemory[1] != "DB pool max connections = 32." ||
+		trajectory.RecalledMemory[2] != "PostgreSQL connection pool configured in internal/db." {
+		t.Fatalf("unexpected RecalledMemory partition: %+v", trajectory.RecalledMemory)
+	}
+
+	if len(trajectory.LongTermMemory) != 5 {
+		t.Fatalf("Expected 5 combined long-term memory items, got %d", len(trajectory.LongTermMemory))
+	}
 	if !strings.Contains(trajectory.LongTermMemory[0], "[CONTEXT HORIZON METADATA]") {
 		t.Errorf("Missing context horizon metadata in first slot")
-	}
-	if !strings.Contains(trajectory.LongTermMemory[0], "Dormant Memories Available via query_lens: auth, middleware") {
-		t.Errorf("Missing dormant lenses metadata in first slot, got: %s", trajectory.LongTermMemory[0])
-	}
-	if trajectory.LongTermMemory[2] != "Always remember the user prefers idiomatic Go." {
-		t.Errorf("Expected sticky digest in slot 2, got %q", trajectory.LongTermMemory[2])
-	}
-	if trajectory.LongTermMemory[3] != "PostgreSQL connection pool configured in internal/db." {
-		t.Errorf("Expected non-sticky focus digest in slot 3, got %q", trajectory.LongTermMemory[3])
 	}
 
 	if len(trajectory.WorkingMemory) != 2 {
@@ -104,6 +116,37 @@ func TestContextProjecter_Build(t *testing.T) {
 
 	if trajectory.Catalyst.Content != "Recent question" || trajectory.Catalyst.ID != catalystID {
 		t.Errorf("Missing recent catalyst context or ID: %+v", trajectory.Catalyst)
+	}
+}
+
+func TestContextProjecter_MaxWorkingTurnsSlicesCleanTurnPairs(t *testing.T) {
+	projecter := thinkgraph.NewContextProjecter()
+	traj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
+		Manifest: thinkgraph.NewChatManifest(),
+		RecentEvents: []thinkgraph.Node{
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 1 prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Turn 1 answer")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 2 prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Turn 2 answer")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 3 prompt")},
+			{Event: thinkgraph.NewEvent(thinkgraph.EventModel, "Turn 3 answer")},
+		},
+		Catalyst: &thinkgraph.Node{
+			Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Turn 4 catalyst"),
+		},
+		MaxWorkingTurns: 2,
+	})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if len(traj.WorkingMemory) != 4 {
+		t.Fatalf("expected 4 events (last 2 prompt+reply pairs), got %d: %+v", len(traj.WorkingMemory), traj.WorkingMemory)
+	}
+	if traj.WorkingMemory[0].Role != "user" || traj.WorkingMemory[0].Content != "Turn 2 prompt" {
+		t.Errorf("expected sliced WorkingMemory to begin cleanly at Turn 2 user prompt, got %+v", traj.WorkingMemory[0])
+	}
+	if traj.WorkingMemory[3].Role != "model" || traj.WorkingMemory[3].Content != "Turn 3 answer" {
+		t.Errorf("expected sliced WorkingMemory to end at Turn 3 model answer, got %+v", traj.WorkingMemory[3])
 	}
 }
 
@@ -151,7 +194,6 @@ func TestContextProjecter_RoleCollapsingAndFiltering(t *testing.T) {
 func TestContextProjecter_ExcludesBranchTopologyNodesAndIsolatesAsideCatalyst(t *testing.T) {
 	projecter := thinkgraph.NewContextProjecter()
 
-	// 1. Topology markers (BranchAnchor, BranchFork, BranchJoin) are excluded from WorkingMemory
 	catalyst := thinkgraph.Node{Event: thinkgraph.NewEvent(thinkgraph.EventPrompt, "Final question")}
 	traj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
 		Manifest: thinkgraph.NewChatManifest(),
@@ -178,7 +220,6 @@ func TestContextProjecter_ExcludesBranchTopologyNodesAndIsolatesAsideCatalyst(t 
 		}
 	}
 
-	// 2. Never merges a dangling parent unanswered prompt across a BranchAnchor into an Aside catalyst
 	asideTraj, err := projecter.Build(context.Background(), thinkgraph.ContextRequest{
 		Manifest: thinkgraph.NewChatManifest(),
 		RecentEvents: []thinkgraph.Node{

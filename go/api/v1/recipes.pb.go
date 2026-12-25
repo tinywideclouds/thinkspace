@@ -329,6 +329,8 @@ type Trajectory struct {
 	LongTermMemory []string               `protobuf:"bytes,1,rep,name=long_term_memory,json=longTermMemory,proto3" json:"long_term_memory,omitempty"`
 	WorkingMemory  []*TrajectoryEvent     `protobuf:"bytes,2,rep,name=working_memory,json=workingMemory,proto3" json:"working_memory,omitempty"`
 	Catalyst       *TrajectoryEvent       `protobuf:"bytes,3,opt,name=catalyst,proto3" json:"catalyst,omitempty"`
+	StableMemory   []string               `protobuf:"bytes,4,rep,name=stable_memory,json=stableMemory,proto3" json:"stable_memory,omitempty"`
+	RecalledMemory []string               `protobuf:"bytes,5,rep,name=recalled_memory,json=recalledMemory,proto3" json:"recalled_memory,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -380,6 +382,20 @@ func (x *Trajectory) GetWorkingMemory() []*TrajectoryEvent {
 func (x *Trajectory) GetCatalyst() *TrajectoryEvent {
 	if x != nil {
 		return x.Catalyst
+	}
+	return nil
+}
+
+func (x *Trajectory) GetStableMemory() []string {
+	if x != nil {
+		return x.StableMemory
+	}
+	return nil
+}
+
+func (x *Trajectory) GetRecalledMemory() []string {
+	if x != nil {
+		return x.RecalledMemory
 	}
 	return nil
 }
@@ -445,16 +461,17 @@ func (x *WorkbenchItem) GetTokenCount() int32 {
 }
 
 type ThinkBundle struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SpaceId       string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
-	ChatId        string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
-	PreviewId     string                 `protobuf:"bytes,3,opt,name=preview_id,json=previewId,proto3" json:"preview_id,omitempty"`
-	Rules         *SystemRules           `protobuf:"bytes,4,opt,name=rules,proto3" json:"rules,omitempty"`
-	Mapbook       *Mapbook               `protobuf:"bytes,5,opt,name=mapbook,proto3" json:"mapbook,omitempty"`
-	Trajectory    *Trajectory            `protobuf:"bytes,6,opt,name=trajectory,proto3" json:"trajectory,omitempty"`
-	Workbench     []*WorkbenchItem       `protobuf:"bytes,7,rep,name=workbench,proto3" json:"workbench,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SpaceId         string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
+	ChatId          string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	PreviewId       string                 `protobuf:"bytes,3,opt,name=preview_id,json=previewId,proto3" json:"preview_id,omitempty"`
+	Rules           *SystemRules           `protobuf:"bytes,4,opt,name=rules,proto3" json:"rules,omitempty"`
+	Mapbook         *Mapbook               `protobuf:"bytes,5,opt,name=mapbook,proto3" json:"mapbook,omitempty"`
+	Trajectory      *Trajectory            `protobuf:"bytes,6,opt,name=trajectory,proto3" json:"trajectory,omitempty"`
+	Workbench       []*WorkbenchItem       `protobuf:"bytes,7,rep,name=workbench,proto3" json:"workbench,omitempty"`
+	ContextStrategy string                 `protobuf:"bytes,8,opt,name=context_strategy,json=contextStrategy,proto3" json:"context_strategy,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ThinkBundle) Reset() {
@@ -534,6 +551,13 @@ func (x *ThinkBundle) GetWorkbench() []*WorkbenchItem {
 		return x.Workbench
 	}
 	return nil
+}
+
+func (x *ThinkBundle) GetContextStrategy() string {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ""
 }
 
 // --- Glass-Box Context Recipe Inspection Types ---
@@ -659,6 +683,9 @@ type CompiledBundle struct {
 	Catalyst              *RecipeTrajectoryEvent   `protobuf:"bytes,6,opt,name=catalyst,proto3" json:"catalyst,omitempty"`
 	Workbench             []*WorkbenchItem         `protobuf:"bytes,7,rep,name=workbench,proto3" json:"workbench,omitempty"`
 	ActiveTags            []string                 `protobuf:"bytes,8,rep,name=active_tags,json=activeTags,proto3" json:"active_tags,omitempty"`
+	StableMemory          []string                 `protobuf:"bytes,9,rep,name=stable_memory,json=stableMemory,proto3" json:"stable_memory,omitempty"`
+	RecalledMemory        []string                 `protobuf:"bytes,10,rep,name=recalled_memory,json=recalledMemory,proto3" json:"recalled_memory,omitempty"`
+	ContextStrategy       string                   `protobuf:"bytes,11,opt,name=context_strategy,json=contextStrategy,proto3" json:"context_strategy,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -749,17 +776,45 @@ func (x *CompiledBundle) GetActiveTags() []string {
 	return nil
 }
 
+func (x *CompiledBundle) GetStableMemory() []string {
+	if x != nil {
+		return x.StableMemory
+	}
+	return nil
+}
+
+func (x *CompiledBundle) GetRecalledMemory() []string {
+	if x != nil {
+		return x.RecalledMemory
+	}
+	return nil
+}
+
+func (x *CompiledBundle) GetContextStrategy() string {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ""
+}
+
 type RecipeTokenSummary struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	RulesTokens      int32                  `protobuf:"varint,1,opt,name=rules_tokens,json=rulesTokens,proto3" json:"rules_tokens,omitempty"`
-	MapbookTokens    int32                  `protobuf:"varint,2,opt,name=mapbook_tokens,json=mapbookTokens,proto3" json:"mapbook_tokens,omitempty"`
-	LongTermTokens   int32                  `protobuf:"varint,3,opt,name=long_term_tokens,json=longTermTokens,proto3" json:"long_term_tokens,omitempty"`
-	WorkingMemTokens int32                  `protobuf:"varint,4,opt,name=working_mem_tokens,json=workingMemTokens,proto3" json:"working_mem_tokens,omitempty"`
-	CatalystTokens   int32                  `protobuf:"varint,5,opt,name=catalyst_tokens,json=catalystTokens,proto3" json:"catalyst_tokens,omitempty"`
-	WorkbenchTokens  int32                  `protobuf:"varint,6,opt,name=workbench_tokens,json=workbenchTokens,proto3" json:"workbench_tokens,omitempty"`
-	TotalTokens      int32                  `protobuf:"varint,7,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	RulesTokens        int32                  `protobuf:"varint,1,opt,name=rules_tokens,json=rulesTokens,proto3" json:"rules_tokens,omitempty"`
+	MapbookTokens      int32                  `protobuf:"varint,2,opt,name=mapbook_tokens,json=mapbookTokens,proto3" json:"mapbook_tokens,omitempty"`
+	LongTermTokens     int32                  `protobuf:"varint,3,opt,name=long_term_tokens,json=longTermTokens,proto3" json:"long_term_tokens,omitempty"`
+	WorkingMemTokens   int32                  `protobuf:"varint,4,opt,name=working_mem_tokens,json=workingMemTokens,proto3" json:"working_mem_tokens,omitempty"`
+	CatalystTokens     int32                  `protobuf:"varint,5,opt,name=catalyst_tokens,json=catalystTokens,proto3" json:"catalyst_tokens,omitempty"`
+	WorkbenchTokens    int32                  `protobuf:"varint,6,opt,name=workbench_tokens,json=workbenchTokens,proto3" json:"workbench_tokens,omitempty"`
+	TotalTokens        int32                  `protobuf:"varint,7,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
+	StableMemoryTokens int32                  `protobuf:"varint,8,opt,name=stable_memory_tokens,json=stableMemoryTokens,proto3" json:"stable_memory_tokens,omitempty"`
+	RecalledTokens     int32                  `protobuf:"varint,9,opt,name=recalled_tokens,json=recalledTokens,proto3" json:"recalled_tokens,omitempty"`
+	InTurnTokens       int32                  `protobuf:"varint,10,opt,name=in_turn_tokens,json=inTurnTokens,proto3" json:"in_turn_tokens,omitempty"`
+	PromptTokens       int32                  `protobuf:"varint,11,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	CachedTokens       int32                  `protobuf:"varint,12,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	ThoughtsTokens     int32                  `protobuf:"varint,13,opt,name=thoughts_tokens,json=thoughtsTokens,proto3" json:"thoughts_tokens,omitempty"`
+	OutputTokens       int32                  `protobuf:"varint,14,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RecipeTokenSummary) Reset() {
@@ -841,6 +896,55 @@ func (x *RecipeTokenSummary) GetTotalTokens() int32 {
 	return 0
 }
 
+func (x *RecipeTokenSummary) GetStableMemoryTokens() int32 {
+	if x != nil {
+		return x.StableMemoryTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetRecalledTokens() int32 {
+	if x != nil {
+		return x.RecalledTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetInTurnTokens() int32 {
+	if x != nil {
+		return x.InTurnTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetPromptTokens() int32 {
+	if x != nil {
+		return x.PromptTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetCachedTokens() int32 {
+	if x != nil {
+		return x.CachedTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetThoughtsTokens() int32 {
+	if x != nil {
+		return x.ThoughtsTokens
+	}
+	return 0
+}
+
+func (x *RecipeTokenSummary) GetOutputTokens() int32 {
+	if x != nil {
+		return x.OutputTokens
+	}
+	return 0
+}
+
 type ContextRecipe struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -861,6 +965,13 @@ type ContextRecipe struct {
 	DroppedNodeIds   []string               `protobuf:"bytes,16,rep,name=dropped_node_ids,json=droppedNodeIds,proto3" json:"dropped_node_ids,omitempty"`
 	DroppedFilePaths []string               `protobuf:"bytes,17,rep,name=dropped_file_paths,json=droppedFilePaths,proto3" json:"dropped_file_paths,omitempty"`
 	TokenSummary     *RecipeTokenSummary    `protobuf:"bytes,18,opt,name=token_summary,json=tokenSummary,proto3" json:"token_summary,omitempty"`
+	Thinking         string                 `protobuf:"bytes,19,opt,name=thinking,proto3" json:"thinking,omitempty"`
+	ContextStrategy  string                 `protobuf:"bytes,20,opt,name=context_strategy,json=contextStrategy,proto3" json:"context_strategy,omitempty"`
+	DroppedDigestIds []string               `protobuf:"bytes,21,rep,name=dropped_digest_ids,json=droppedDigestIds,proto3" json:"dropped_digest_ids,omitempty"`
+	Intention        string                 `protobuf:"bytes,22,opt,name=intention,proto3" json:"intention,omitempty"`
+	RouterMode       string                 `protobuf:"bytes,23,opt,name=router_mode,json=routerMode,proto3" json:"router_mode,omitempty"`
+	RoutingReason    string                 `protobuf:"bytes,24,opt,name=routing_reason,json=routingReason,proto3" json:"routing_reason,omitempty"`
+	CacheAffinityHit bool                   `protobuf:"varint,25,opt,name=cache_affinity_hit,json=cacheAffinityHit,proto3" json:"cache_affinity_hit,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1019,6 +1130,55 @@ func (x *ContextRecipe) GetTokenSummary() *RecipeTokenSummary {
 		return x.TokenSummary
 	}
 	return nil
+}
+
+func (x *ContextRecipe) GetThinking() string {
+	if x != nil {
+		return x.Thinking
+	}
+	return ""
+}
+
+func (x *ContextRecipe) GetContextStrategy() string {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ""
+}
+
+func (x *ContextRecipe) GetDroppedDigestIds() []string {
+	if x != nil {
+		return x.DroppedDigestIds
+	}
+	return nil
+}
+
+func (x *ContextRecipe) GetIntention() string {
+	if x != nil {
+		return x.Intention
+	}
+	return ""
+}
+
+func (x *ContextRecipe) GetRouterMode() string {
+	if x != nil {
+		return x.RouterMode
+	}
+	return ""
+}
+
+func (x *ContextRecipe) GetRoutingReason() string {
+	if x != nil {
+		return x.RoutingReason
+	}
+	return ""
+}
+
+func (x *ContextRecipe) GetCacheAffinityHit() bool {
+	if x != nil {
+		return x.CacheAffinityHit
+	}
+	return false
 }
 
 type ContextRecipeList struct {
@@ -1396,17 +1556,19 @@ const file_src_thinkspace_api_v1_recipes_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"?\n" +
 	"\x0fTrajectoryEvent\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\tR\acontent\"\xc1\x01\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\"\x8f\x02\n" +
 	"\n" +
 	"Trajectory\x12(\n" +
 	"\x10long_term_memory\x18\x01 \x03(\tR\x0elongTermMemory\x12I\n" +
 	"\x0eworking_memory\x18\x02 \x03(\v2\".thinkspace.api.v1.TrajectoryEventR\rworkingMemory\x12>\n" +
-	"\bcatalyst\x18\x03 \x01(\v2\".thinkspace.api.v1.TrajectoryEventR\bcatalyst\"^\n" +
+	"\bcatalyst\x18\x03 \x01(\v2\".thinkspace.api.v1.TrajectoryEventR\bcatalyst\x12#\n" +
+	"\rstable_memory\x18\x04 \x03(\tR\fstableMemory\x12'\n" +
+	"\x0frecalled_memory\x18\x05 \x03(\tR\x0erecalledMemory\"^\n" +
 	"\rWorkbenchItem\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x1f\n" +
 	"\vtoken_count\x18\x03 \x01(\x05R\n" +
-	"tokenCount\"\xcb\x02\n" +
+	"tokenCount\"\xf6\x02\n" +
 	"\vThinkBundle\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12\x1d\n" +
@@ -1417,14 +1579,15 @@ const file_src_thinkspace_api_v1_recipes_proto_rawDesc = "" +
 	"\n" +
 	"trajectory\x18\x06 \x01(\v2\x1d.thinkspace.api.v1.TrajectoryR\n" +
 	"trajectory\x12>\n" +
-	"\tworkbench\x18\a \x03(\v2 .thinkspace.api.v1.WorkbenchItemR\tworkbench\"U\n" +
+	"\tworkbench\x18\a \x03(\v2 .thinkspace.api.v1.WorkbenchItemR\tworkbench\x12)\n" +
+	"\x10context_strategy\x18\b \x01(\tR\x0fcontextStrategy\"U\n" +
 	"\x15RecipeTrajectoryEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\tR\acontent\"C\n" +
 	"\x11MapbookLayerEntry\x12\x14\n" +
 	"\x05layer\x18\x01 \x01(\tR\x05layer\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\tR\acontent\"\xd0\x03\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\"\xc9\x04\n" +
 	"\x0eCompiledBundle\x12\x18\n" +
 	"\apersona\x18\x01 \x01(\tR\apersona\x125\n" +
 	"\x16formatting_constraints\x18\x02 \x01(\tR\x15formattingConstraints\x12K\n" +
@@ -1434,7 +1597,11 @@ const file_src_thinkspace_api_v1_recipes_proto_rawDesc = "" +
 	"\bcatalyst\x18\x06 \x01(\v2(.thinkspace.api.v1.RecipeTrajectoryEventR\bcatalyst\x12>\n" +
 	"\tworkbench\x18\a \x03(\v2 .thinkspace.api.v1.WorkbenchItemR\tworkbench\x12\x1f\n" +
 	"\vactive_tags\x18\b \x03(\tR\n" +
-	"activeTags\"\xad\x02\n" +
+	"activeTags\x12#\n" +
+	"\rstable_memory\x18\t \x03(\tR\fstableMemory\x12'\n" +
+	"\x0frecalled_memory\x18\n" +
+	" \x03(\tR\x0erecalledMemory\x12)\n" +
+	"\x10context_strategy\x18\v \x01(\tR\x0fcontextStrategy\"\xc6\x04\n" +
 	"\x12RecipeTokenSummary\x12!\n" +
 	"\frules_tokens\x18\x01 \x01(\x05R\vrulesTokens\x12%\n" +
 	"\x0emapbook_tokens\x18\x02 \x01(\x05R\rmapbookTokens\x12(\n" +
@@ -1442,7 +1609,15 @@ const file_src_thinkspace_api_v1_recipes_proto_rawDesc = "" +
 	"\x12working_mem_tokens\x18\x04 \x01(\x05R\x10workingMemTokens\x12'\n" +
 	"\x0fcatalyst_tokens\x18\x05 \x01(\x05R\x0ecatalystTokens\x12)\n" +
 	"\x10workbench_tokens\x18\x06 \x01(\x05R\x0fworkbenchTokens\x12!\n" +
-	"\ftotal_tokens\x18\a \x01(\x05R\vtotalTokens\"\xc3\x06\n" +
+	"\ftotal_tokens\x18\a \x01(\x05R\vtotalTokens\x120\n" +
+	"\x14stable_memory_tokens\x18\b \x01(\x05R\x12stableMemoryTokens\x12'\n" +
+	"\x0frecalled_tokens\x18\t \x01(\x05R\x0erecalledTokens\x12$\n" +
+	"\x0ein_turn_tokens\x18\n" +
+	" \x01(\x05R\finTurnTokens\x12#\n" +
+	"\rprompt_tokens\x18\v \x01(\x05R\fpromptTokens\x12#\n" +
+	"\rcached_tokens\x18\f \x01(\x05R\fcachedTokens\x12'\n" +
+	"\x0fthoughts_tokens\x18\r \x01(\x05R\x0ethoughtsTokens\x12#\n" +
+	"\routput_tokens\x18\x0e \x01(\x05R\foutputTokens\"\xcc\b\n" +
 	"\rContextRecipe\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12$\n" +
 	"\x0etarget_node_id\x18\x02 \x01(\tR\ftargetNodeId\x12(\n" +
@@ -1464,7 +1639,15 @@ const file_src_thinkspace_api_v1_recipes_proto_rawDesc = "" +
 	"\x0edormant_lenses\x18\x0f \x03(\tR\rdormantLenses\x12(\n" +
 	"\x10dropped_node_ids\x18\x10 \x03(\tR\x0edroppedNodeIds\x12,\n" +
 	"\x12dropped_file_paths\x18\x11 \x03(\tR\x10droppedFilePaths\x12J\n" +
-	"\rtoken_summary\x18\x12 \x01(\v2%.thinkspace.api.v1.RecipeTokenSummaryR\ftokenSummary\x1aA\n" +
+	"\rtoken_summary\x18\x12 \x01(\v2%.thinkspace.api.v1.RecipeTokenSummaryR\ftokenSummary\x12\x1a\n" +
+	"\bthinking\x18\x13 \x01(\tR\bthinking\x12)\n" +
+	"\x10context_strategy\x18\x14 \x01(\tR\x0fcontextStrategy\x12,\n" +
+	"\x12dropped_digest_ids\x18\x15 \x03(\tR\x10droppedDigestIds\x12\x1c\n" +
+	"\tintention\x18\x16 \x01(\tR\tintention\x12\x1f\n" +
+	"\vrouter_mode\x18\x17 \x01(\tR\n" +
+	"routerMode\x12%\n" +
+	"\x0erouting_reason\x18\x18 \x01(\tR\rroutingReason\x12,\n" +
+	"\x12cache_affinity_hit\x18\x19 \x01(\bR\x10cacheAffinityHit\x1aA\n" +
 	"\x13WorkbenchHeadsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"O\n" +

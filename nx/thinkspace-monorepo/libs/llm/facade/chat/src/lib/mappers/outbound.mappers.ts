@@ -14,6 +14,7 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  RetryTurnOptions,
   ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
@@ -25,6 +26,7 @@ import {
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
 import {
   mapChallengeRetentionToProto,
+  mapContextStrategyToProto,
   mapLocalVerifyLevelToProto,
 } from '@org/llm-facade-thinkspace';
 import { mapEpicPlanToProto } from './graph.mappers';
@@ -76,10 +78,13 @@ export function buildSubmitPromptEvent(
         spaceId,
         chatId,
         flowOverride: mapEscalationFlowToProto(resolvedEnum),
-        roleOverride: options?.roleOverride || '',
+        roleOverride: (options?.roleOverride || '').trim(),
         additionalContext: options?.additionalContext || '',
         targetFlow: resolvedTargetFlow,
         contextSources: mapContextSourcesToProto(options?.contextSources),
+        contextStrategy: mapContextStrategyToProto(options?.contextStrategy),
+        modelOverride: (options?.modelOverride || '').trim(),
+        thinkingOverride: (options?.thinkingOverride || '').trim(),
       },
     },
   });
@@ -89,7 +94,7 @@ export function buildRetryTurnEvent(
   spaceId: string,
   chatId: string,
   targetEventId: string,
-  options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+  options?: RetryTurnOptions
 ): WSEvent {
   const resolvedTargetFlow = resolveTargetFlowName(
     options?.targetFlow,
@@ -103,8 +108,11 @@ export function buildRetryTurnEvent(
         spaceId,
         chatId,
         targetEventId,
-        roleOverride: options?.roleOverride || '',
+        roleOverride: (options?.roleOverride || '').trim(),
         targetFlow: resolvedTargetFlow,
+        contextStrategy: mapContextStrategyToProto(options?.contextStrategy),
+        modelOverride: (options?.modelOverride || '').trim(),
+        thinkingOverride: (options?.thinkingOverride || '').trim(),
       },
     },
   });
@@ -136,6 +144,7 @@ export function buildStartAsideEvent(
         forkPoint: (options?.forkPoint || '').trim(),
         initialPrompt: options?.initialPrompt || '',
         contextSources: mapContextSourcesToProto(options?.contextSources),
+        contextStrategy: mapContextStrategyToProto(options?.contextStrategy),
       },
     },
   });
@@ -158,6 +167,9 @@ export function buildSubmitAsidePromptEvent(
         text,
         additionalContext: options?.additionalContext || '',
         contextSources: mapContextSourcesToProto(options?.contextSources),
+        contextStrategy: mapContextStrategyToProto(options?.contextStrategy),
+        modelOverride: (options?.modelOverride || '').trim(),
+        thinkingOverride: (options?.thinkingOverride || '').trim(),
       },
     },
   });
@@ -276,7 +288,8 @@ export function buildApproveContextEvent(
   approved: boolean,
   retainedFilePaths: string[] = [],
   retainedHistoryIndices: number[] = [],
-  branchInstructions: Record<string, string> = {}
+  branchInstructions: Record<string, string> = {},
+  retainedDigestIndices?: number[]
 ): WSEvent {
   return create(WSEventSchema, {
     payload: {
@@ -286,6 +299,9 @@ export function buildApproveContextEvent(
         retainedFilePaths,
         retainedHistoryIndices,
         branchInstructions,
+        ...(retainedDigestIndices !== undefined
+          ? { retainedDigestIndices: [...retainedDigestIndices] }
+          : {}),
       },
     },
   });

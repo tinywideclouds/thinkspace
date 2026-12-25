@@ -21,7 +21,7 @@ describe('ThinkspaceApiService', () => {
     httpMock.verify();
   });
 
-  it('decodes app config, spaces, createSpace, chats (simple and configured), settings, shortcuts, and root-scoped scaffold spec/readiness', async () => {
+  it('decodes app config, spaces, createSpace, chats (simple and configured), settings, space models, shortcuts, and root-scoped scaffold spec/readiness', async () => {
     const cfgPromise = service.getAppConfig();
     httpMock.expectOne('/api/config').flush({
       supportedThinkStates: ['concept', 'golang', 'typescript'],
@@ -95,6 +95,29 @@ describe('ThinkspaceApiService', () => {
     const putReq = httpMock.expectOne('/api/spaces/golang/settings');
     putReq.flush(putReq.request.body);
     expect((await updatePromise).guidedAutoContinueSeconds).toBe(180);
+
+    const modelsPromise = service.getSpaceModels('golang');
+    httpMock.expectOne('/api/spaces/golang/models').flush({
+      defaultRouter: 'deterministic',
+      availableModels: [
+        {
+          id: 'chat',
+          family: 'gemini',
+          name: 'gemini-4-neon',
+          description: 'Balanced conversational reasoning',
+        },
+        {
+          id: 'deep',
+          family: 'gemini',
+          name: 'gemini-4-carbon',
+          description: 'Deep architectural synthesis',
+        },
+      ],
+    });
+    const modelsCat = await modelsPromise;
+    expect(modelsCat.defaultRouter).toBe('deterministic');
+    expect(modelsCat.availableModels).toHaveLength(2);
+    expect(modelsCat.availableModels[0].id).toBe('chat');
 
     const specPromise = service.getScaffoldSpec('ts-space', 'typescript', 'ng-ui');
     httpMock

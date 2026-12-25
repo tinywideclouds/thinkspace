@@ -9,6 +9,7 @@ import {
   CreateSpaceInput,
   SaveThinkStateConfigRequest,
   SpaceInfo,
+  SpaceModelsCatalog,
   SpaceSettings,
   SpaceShortcutsCatalog,
   ThinkStateScaffoldSpec,
@@ -71,6 +72,13 @@ export class ThinkspaceApiService {
       )
     );
     return SpaceRestFacade.parseSpaceSettings(raw);
+  }
+
+  public async getSpaceModels(spaceId: string): Promise<SpaceModelsCatalog> {
+    const raw = await firstValueFrom(
+      this.httpClient.get<unknown>(`/api/spaces/${encodeURIComponent(spaceId)}/models`)
+    );
+    return SpaceRestFacade.parseSpaceModels(raw);
   }
 
   public async getShortcuts(

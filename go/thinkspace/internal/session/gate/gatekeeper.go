@@ -290,17 +290,30 @@ func ApplyContextGateTracked(
 	turnContext TurnContext,
 	bundle *cognition.ThinkBundle,
 ) (approved bool, droppedNodeIDs []uuid.UUID, droppedFilePaths []string) {
+	ok, _, droppedNodes, droppedFiles := ApplyContextGateWithDigests(gatekeeper, turnContext, bundle, nil)
+	return ok, droppedNodes, droppedFiles
+}
+
+// ApplyContextGateWithDigests evaluates gatekeeper.ReviewContext and prunes bundle's Workbench,
+// WorkingMemory, and LongTermMemory (preserving StableMemory vs RecalledMemory partitioning)
+// according to the user's retained selections.
+func ApplyContextGateWithDigests(
+	gatekeeper Gatekeeper,
+	turnContext TurnContext,
+	bundle *cognition.ThinkBundle,
+	activeDigests []thinkgraph.DigestMeta,
+) (approved bool, droppedDigestIDs []uuid.UUID, droppedNodeIDs []uuid.UUID, droppedFilePaths []string) {
 	if gatekeeper == nil {
-		return true, nil, nil
+		return true, nil, nil, nil
 	}
 
 	decision := gatekeeper.ReviewContext(turnContext)
 	if !decision.Approved {
-		return false, nil, nil
+		return false, nil, nil, nil
 	}
 
 	if bundle == nil {
-		return true, nil, nil
+		return true, nil, nil, nil
 	}
 
 	if decision.RetainedFilePaths != nil {
@@ -319,6 +332,62 @@ func ApplyContextGateTracked(
 		bundle.Workbench = prunedWorkbench
 	}
 
+	if decision.RetainedDigestIndices != nil {
+		retainedDigestIdx := make(map[int]bool, len(decision.RetainedDigestIndices))
+		for _, idx := range decision.RetainedDigestIndices {
+			retainedDigestIdx[idx] = true
+		}
+
+		digestIDBySummary := make(map[string][]uuid.UUID, len(activeDigests))
+		for _, d := range activeDigests {
+			if d.Summary != "" && d.ID != uuid.Nil() {
+				digestIDBySummary[d.Summary] = append(digestIDBySummary[d.Summary], d.ID)
+			}
+		}
+		recordDroppedSummary := func(summary string) {
+			if ids := digestIDBySummary[summary]; len(ids) > 0 {
+				droppedDigestIDs = append(droppedDigestIDs, ids[0])
+				digestIDBySummary[summary] = ids[1:]
+			}
+		}
+
+		if bundle.Trajectory.HasPartitionedMemory() {
+			stableLen := len(bundle.Trajectory.StableMemory)
+			var nextStable []string
+			for i, item := range bundle.Trajectory.StableMemory {
+				if retainedDigestIdx[i] {
+					nextStable = append(nextStable, item)
+				} else {
+					recordDroppedSummary(item)
+				}
+			}
+			var nextRecalled []string
+			for j, item := range bundle.Trajectory.RecalledMemory {
+				if retainedDigestIdx[stableLen+j] {
+					nextRecalled = append(nextRecalled, item)
+				} else {
+					recordDroppedSummary(item)
+				}
+			}
+			bundle.Trajectory.StableMemory = nextStable
+			bundle.Trajectory.RecalledMemory = nextRecalled
+			combined := make([]string, 0, len(nextStable)+len(nextRecalled))
+			combined = append(combined, nextStable...)
+			combined = append(combined, nextRecalled...)
+			bundle.Trajectory.LongTermMemory = combined
+		} else {
+			var nextLTM []string
+			for i, item := range bundle.Trajectory.LongTermMemory {
+				if retainedDigestIdx[i] {
+					nextLTM = append(nextLTM, item)
+				} else {
+					recordDroppedSummary(item)
+				}
+			}
+			bundle.Trajectory.LongTermMemory = nextLTM
+		}
+	}
+
 	if decision.RetainedHistoryIndices != nil {
 		retainedIndices := make(map[int]bool, len(decision.RetainedHistoryIndices))
 		retainedCatalyst := false
@@ -332,7 +401,7 @@ func ApplyContextGateTracked(
 		}
 
 		if bundle.Trajectory.Catalyst.Content != "" && !retainedCatalyst {
-			return false, nil, nil
+			return false, nil, nil, nil
 		}
 
 		var prunedMemory []cognition.TrajectoryEvent
@@ -346,5 +415,5 @@ func ApplyContextGateTracked(
 		bundle.Trajectory.WorkingMemory = prunedMemory
 	}
 
-	return true, droppedNodeIDs, droppedFilePaths
+	return true, droppedDigestIDs, droppedNodeIDs, droppedFilePaths
 }

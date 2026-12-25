@@ -18,6 +18,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FileIndexClientService, FileSuggestion } from '@org/core-file-client';
 import { WikipediaClientService, WikiSuggestion } from '@org/core-wiki-client';
+import { ContextStrategy } from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   AsideStore,
@@ -26,10 +27,10 @@ import {
   TimelineFacade,
 } from '@org/llm-state-chat';
 import {
-  ChatInputComponent,
-  ChatInputSubmission,
   BangAutocompleteItem,
   BangQueryEvent,
+  ChatInputComponent,
+  ChatInputSubmission,
 } from '@org/llm-ui-chat-input';
 
 interface NormalizedBangLookup {
@@ -73,6 +74,10 @@ function mapFileSuggestionToAutocompleteItem(item: FileSuggestion): BangAutocomp
     <llm-chat-input
       [commands]="workspaceState.commands()"
       [shortcuts]="workspaceState.shortcuts()"
+      [modePresets]="workspaceState.modePresets()"
+      [availableModels]="workspaceState.availableModels()"
+      [activeModePresetId]="workspaceState.selectedModePresetId()"
+      [activeContextStrategy]="workspaceState.selectedContextStrategy()"
       [hasChatRole]="workspaceState.hasChatRole()"
       [enableAsideCommand]="true"
       [asideModeActive]="isAsideComposerActive()"
@@ -81,6 +86,8 @@ function mapFileSuggestionToAutocompleteItem(item: FileSuggestion): BangAutocomp
       [unansweredPromptActive]="hasUnansweredTailPrompt()"
       [bangSuggestions]="bangSuggestions()"
       [isBangLoading]="isBangLoading()"
+      (modePresetChanged)="onModePresetChanged($event)"
+      (contextStrategyChanged)="onContextStrategyChanged($event)"
       (bangQueryChanged)="onBangQueryChanged($event)"
       (asideModeExited)="onAsideModeExited()"
       (retryLastPrompt)="onRetryUnansweredTail()"
@@ -192,6 +199,14 @@ export class ChatComposerComponent {
       });
   }
 
+  public onModePresetChanged(presetId: string): void {
+    this.workspaceState.setModePreset?.(presetId);
+  }
+
+  public onContextStrategyChanged(strategy: ContextStrategy): void {
+    this.workspaceState.setContextStrategy?.(strategy);
+  }
+
   public onBangQueryChanged(event: BangQueryEvent | null): void {
     if (!event) {
       this.bangSuggestions.set([]);
@@ -221,6 +236,9 @@ export class ChatComposerComponent {
         text: payload.text,
         additionalContext: payload.additionalContext,
         contextSources: payload.contextSources,
+        ...(payload.contextStrategy ? { contextStrategy: payload.contextStrategy } : {}),
+        ...(payload.modelOverride ? { modelOverride: payload.modelOverride } : {}),
+        ...(payload.thinkingOverride ? { thinkingOverride: payload.thinkingOverride } : {}),
       });
       return;
     }

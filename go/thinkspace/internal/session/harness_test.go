@@ -304,24 +304,41 @@ func setupAsideSessionTest(t *testing.T, chatID string) (*session.ChatSession, *
 
 	reg := config.NewRegistry()
 	err := reg.LoadFS(fstest.MapFS{
+		"gemini.yaml": &fstest.MapFile{
+			Data: []byte(`
+gemini:
+  version: 5
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+    high: "HIGH"
+  models:
+    neon:
+      wire_name: "gemini-4-neon"
+    carbon:
+      wire_name: "gemini-4-carbon"
+`),
+		},
 		"models.yaml": &fstest.MapFile{
 			Data: []byte(`
 models:
-  version: 3
+  version: 9
   type: "core"
-  name: "Model Intentions"
+  name: "Models & Cognitive Intentions"
+  model_tiers:
+    chat: "gemini/neon"
+    deep: "gemini/carbon"
   intentions:
     simple_chat:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
     architect:
-      family: "gemini"
-      name: "gemini-4-carbon"
+      model: "deep"
       thinking: "high"
     memory_distillation:
-      family: "gemini"
-      name: "gemini-4-neon"
+      model: "chat"
       thinking: "low"
 `),
 		},

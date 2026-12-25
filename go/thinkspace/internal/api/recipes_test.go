@@ -79,16 +79,24 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 	spaceProv, _ := registry.GetProvenance("golang")
 
 	recipe, err := cognition.BuildRecipeFromBundle(store, cognition.RecipeTurnMeta{
-		TargetNodeID:   targetNodeID,
-		CatalystNodeID: promptEv.ID,
-		SubGraphName:   "main",
-		Role:           "manager",
-		Model:          "gemini-3.8-flash",
-		ThinkState:     "golang",
-		ConfigScope:    "space",
-		ConfigRawYAML:  spaceProv.RawYAML,
+		TargetNodeID:     targetNodeID,
+		CatalystNodeID:   promptEv.ID,
+		SubGraphName:     "main",
+		Role:             "manager",
+		Intention:        "architect",
+		ModelFamily:      "gemini",
+		Model:            "gemini-4-carbon",
+		Thinking:         "high",
+		ContextStrategy:  "long",
+		RouterMode:       "deterministic",
+		RoutingReason:    "warm workspace prefix active",
+		CacheAffinityHit: true,
+		ThinkState:       "golang",
+		ConfigScope:      "space",
+		ConfigRawYAML:    spaceProv.RawYAML,
 	}, cognition.ThinkBundle{
-		Rules: cognition.SystemRules{Persona: "Original persona"},
+		Rules:           cognition.SystemRules{Persona: "Original persona"},
+		ContextStrategy: "long",
 		Trajectory: cognition.Trajectory{
 			Catalyst: cognition.TrajectoryEvent{
 				ID:      promptEv.ID,
@@ -127,14 +135,14 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
   system_prompt: "Chat override Go rules."
   roles:
     manager:
-      model: "simple_chat"
+      intention: "simple_chat"
     worker:
-      model: "code_generation"
+      intention: "code_generation"
 `), 0644); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
-	// 1. Test mode=sent
+	// 1. Test mode=sent (including intention and turn-router provenance fields)
 	sentReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/recipes/"+recipe.ID.String()+"?mode=sent", nil)
 	sentRR := httptest.NewRecorder()
 	mux.ServeHTTP(sentRR, sentReq)
@@ -150,6 +158,12 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 		sentResp.AsNow != nil ||
 		sentResp.AsSent.GetCatalyst().GetContent() != "Original API design prompt" {
 		t.Errorf("unexpected sent response: %+v", &sentResp)
+	}
+	if sentResp.GetRecipe().GetIntention() != "architect" ||
+		sentResp.GetRecipe().GetRouterMode() != "deterministic" ||
+		sentResp.GetRecipe().GetRoutingReason() != "warm workspace prefix active" ||
+		!sentResp.GetRecipe().GetCacheAffinityHit() {
+		t.Errorf("expected routing provenance on GET recipe response, got %+v", sentResp.GetRecipe())
 	}
 
 	// 2. Test default mode=compare
@@ -187,7 +201,7 @@ func TestRecipeAPI_CompareSentModeAndListByNode(t *testing.T) {
 	if err := strictProtoUnmarshaler.Unmarshal(listRR.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("strict protojson decode listResp failed: %v", err)
 	}
-	if len(listResp.Recipes) != 1 || listResp.Recipes[0].Id != recipe.ID.String() {
+	if len(listResp.Recipes) != 1 || listResp.Recipes[0].Id != recipe.ID.String() || listResp.Recipes[0].Intention != "architect" {
 		t.Errorf("unexpected node recipes list: %+v", &listResp)
 	}
 

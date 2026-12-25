@@ -744,3 +744,104 @@ func TestServer_RecoversOrphanedRunningFlowOnLoadHistoryAndResolvesOverWS(t *tes
 		t.Errorf("expected 0 active candidate branches after recovery merge, got %+v (err=%v)", st.ActiveCandidates, err)
 	}
 }
+
+type wsOverrideCapturingClient struct {
+	capturedSpecs   []thinkstate.ModelSpec
+	capturedBundles []cognition.ThinkBundle
+}
+
+func (c *wsOverrideCapturingClient) GenerateContentStream(
+	_ context.Context,
+	model thinkstate.ModelSpec,
+	b cognition.ThinkBundle,
+	_ *tools.Registry,
+	_ thinkstate.Config,
+) iter.Seq2[llm.StreamChunk, error] {
+	c.capturedSpecs = append(c.capturedSpecs, model)
+	c.capturedBundles = append(c.capturedBundles, b)
+	return func(yield func(llm.StreamChunk, error) bool) {
+		yield(llm.StreamChunk{Text: "Override reply"}, nil)
+	}
+}
+
+func TestServer_WebSocketSubmitPromptThreadsContextStrategyModelOverrideAndDigestApproval(t *testing.T) {
+	client := &wsOverrideCapturingClient{}
+	env := newWSTestEnv(t, wsTestOptions{
+		chatTitle: "WS Strategy Override Chat",
+		client:    client,
+	})
+
+	// Enable pre-flight context review gate + seed a sticky digest so RetainedDigestIndices can prune it
+	if err := env.svcMgr.UpdateSpaceSettings(env.spaceID, func(s *thinkspace.SpaceSettings) {
+		s.ReviewPolicy.Active = true
+		s.ReviewPolicy.MinTokens = 1
+		s.ReviewPolicy.IncludePersona = true
+	}); err != nil {
+		t.Fatalf("UpdateSpaceSettings failed: %v", err)
+	}
+	svc := env.svcMgr.GetService(env.spaceID)
+	chatAddr := &thinkgraph.ChatAddress{ProjectID: env.spaceID, ChatID: env.chatID}
+	if err := svc.Dispatcher().SaveDigest(env.ctx, chatAddr, thinkgraph.DigestMeta{
+		ID:       uuid.NewV7(),
+		Summary:  "Prunable sticky digest",
+		IsSticky: true,
+	}); err != nil {
+		t.Fatalf("SaveDigest failed: %v", err)
+	}
+
+	ws := env.DialWS()
+	ws.Send(&pb.WSEvent{
+		Payload: &pb.WSEvent_SubmitPrompt{
+			SubmitPrompt: &pb.SubmitPrompt{
+				SpaceId:          env.spaceID,
+				ChatId:           env.chatID,
+				RoleOverride:     "chat",
+				ContextStrategy:  pb.ContextStrategy_CONTEXT_STRATEGY_SHORT,
+				ModelOverride:    "gemini-4-carbon",
+				ThinkingOverride: "max",
+				Text:             "Verify strategy + digest gate over WS",
+			},
+		},
+	})
+
+	var gotPreview *pb.PreviewContext
+	for i := 0; i < 15 && gotPreview == nil; i++ {
+		if pc := ws.ReadNext().GetPreviewContext(); pc != nil {
+			gotPreview = pc
+		}
+	}
+	if gotPreview == nil || len(gotPreview.LongTermMemory) < 2 {
+		t.Fatalf("expected PreviewContext with >=2 LongTermMemory entries, got %+v", gotPreview)
+	}
+
+	// Retain ONLY index 1 (horizon metadata), dropping index 0 ("Prunable sticky digest")
+	ws.Send(&pb.WSEvent{
+		Payload: &pb.WSEvent_ApproveContext{
+			ApproveContext: &pb.ApproveContext{
+				Approved:              true,
+				RetainedDigestIndices: []int32{1},
+			},
+		},
+	})
+
+	turnComplete := false
+	for i := 0; i < 20 && !turnComplete; i++ {
+		ev := ws.ReadNext()
+		if te := ev.GetTelemetryEvent(); te != nil && te.Channel == "manager" && te.GetEvent().GetType() == "turn_complete" {
+			turnComplete = true
+		}
+	}
+	if !turnComplete {
+		t.Fatalf("timed out waiting for turn_complete")
+	}
+
+	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "gemini-4-carbon" || client.capturedSpecs[0].Thinking != "max" {
+		t.Fatalf("expected ModelOverride gemini-4-carbon (max), got %+v", client.capturedSpecs)
+	}
+	if client.capturedBundles[0].ContextStrategy != "short" {
+		t.Errorf("expected ContextStrategy 'short', got %q", client.capturedBundles[0].ContextStrategy)
+	}
+	if len(client.capturedBundles[0].Trajectory.StableMemory) != 0 {
+		t.Errorf("expected index-0 sticky digest pruned via RetainedDigestIndices, got %v", client.capturedBundles[0].Trajectory.StableMemory)
+	}
+}

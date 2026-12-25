@@ -122,25 +122,44 @@ describe('ChatInputComponent', () => {
     expect(emitSpy).not.toHaveBeenCalled();
   });
 
-  it('starts with the drawer collapsed and toggles open via the left button', () => {
+  it('starts with drawers collapsed and toggles commands and options drawers mutually exclusively', () => {
     componentRef.setInput('shortcuts', sampleShortcuts);
     componentRef.setInput('hasChatRole', true);
     fixture.detectChanges();
 
     expect(component.isDrawerVisible()).toBe(false);
+    expect(component.isCommandsDrawerOpen()).toBe(false);
+    expect(component.isOptionsDrawerOpen()).toBe(false);
 
-    const toggleBtn = fixture.nativeElement.querySelector(
+    const commandsBtn = fixture.nativeElement.querySelector(
       'button[aria-label="Toggle role and task shortcuts"]'
     ) as HTMLButtonElement;
-    expect(toggleBtn).toBeTruthy();
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    const optionsBtn = fixture.nativeElement.querySelector(
+      'button[aria-label="Toggle send and context options"]'
+    ) as HTMLButtonElement;
+    expect(commandsBtn).toBeTruthy();
+    expect(optionsBtn).toBeTruthy();
+    expect(commandsBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(optionsBtn.getAttribute('aria-expanded')).toBe('false');
 
-    toggleBtn.click();
+    // Open commands drawer via left button
+    commandsBtn.click();
     fixture.detectChanges();
-    expect(component.isDrawerVisible()).toBe(true);
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(component.isCommandsDrawerOpen()).toBe(true);
+    expect(component.isOptionsDrawerOpen()).toBe(false);
+    expect(commandsBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(optionsBtn.getAttribute('aria-expanded')).toBe('false');
 
-    toggleBtn.click();
+    // Clicking right options button switches cleanly to options and closes commands
+    optionsBtn.click();
+    fixture.detectChanges();
+    expect(component.isCommandsDrawerOpen()).toBe(false);
+    expect(component.isOptionsDrawerOpen()).toBe(true);
+    expect(commandsBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(optionsBtn.getAttribute('aria-expanded')).toBe('true');
+
+    // Clicking right options button again collapses options
+    optionsBtn.click();
     fixture.detectChanges();
     expect(component.isDrawerVisible()).toBe(false);
   });
@@ -157,7 +176,7 @@ describe('ChatInputComponent', () => {
     fixture.detectChanges();
 
     expect(component.isSlashFiltering()).toBe(true);
-    expect(component.isDrawerVisible()).toBe(true);
+    expect(component.isCommandsDrawerOpen()).toBe(true);
     expect(component.filteredCommands()).toHaveLength(5);
 
     textarea.value = '/race';
@@ -357,7 +376,7 @@ describe('ChatInputComponent', () => {
     const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
     const activitySpy = vi.spyOn(component.userActivity, 'emit');
 
-    component.toggleToolbar();
+    component.toggleCommandsDrawer();
     fixture.detectChanges();
 
     const options = Array.from(
@@ -409,5 +428,100 @@ describe('ChatInputComponent', () => {
       text: 'Draft a refactor plan',
       roleOverride: 'manager',
     });
+  });
+
+  it('opens the full-width tabbed options drawer via the right status pill, updates live summary text, and pins model choice across turns', () => {
+    const sendSpy = vi.spyOn(component.sendPrompt, 'emit');
+
+    componentRef.setInput('hasChatRole', true);
+    componentRef.setInput('modePresets', [
+      { id: 'auto', label: 'Auto', defaultStrategy: 'medium' },
+      { id: 'chat', label: 'Chat', role: 'chat', model: 'gemini-4-neon', defaultStrategy: 'medium' },
+      { id: 'architect', label: 'Architect', role: 'manager', model: 'gemini-4-carbon', defaultStrategy: 'long' },
+    ]);
+    componentRef.setInput('availableModels', [
+      { id: 'chat', family: 'gemini', name: 'gemini-4-neon', description: 'Balanced chat' },
+      { id: 'deep', family: 'gemini', name: 'gemini-4-carbon', description: 'Deep architect' },
+      { id: 'fast', family: 'gemini', name: 'gemini-4-helium', description: 'Fast worker' },
+    ]);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const rightToggleBtn = host.querySelector(
+      'button[aria-label="Toggle send and context options"]'
+    ) as HTMLButtonElement;
+    expect(rightToggleBtn.textContent).toContain('Auto');
+
+    rightToggleBtn.click();
+    fixture.detectChanges();
+
+    expect(component.isOptionsDrawerOpen()).toBe(true);
+    expect(component.isCommandsDrawerOpen()).toBe(false);
+
+    const panel = host.querySelector('[aria-label="Send and context options"]') as HTMLElement;
+
+    // Default tab is Model -> pick 'fast'
+    const fastModelBtn = panel.querySelector(
+      'button[aria-label="Select model fast"]'
+    ) as HTMLButtonElement;
+    fastModelBtn.click();
+    fixture.detectChanges();
+
+    // Switch to Memory tab -> pick 'Short'
+    const tabs = Array.from(panel.querySelectorAll('button[role="tab"]')) as HTMLButtonElement[];
+    tabs[1].click();
+    fixture.detectChanges();
+    Array.from(panel.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Short'))
+      ?.click();
+    fixture.detectChanges();
+
+    // Switch to Role tab -> pick 'Architect'
+    tabs[2].click();
+    fixture.detectChanges();
+    Array.from(panel.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Architect'))
+      ?.click();
+    fixture.detectChanges();
+
+    expect(component.sendOptionsSummaryLabel()).toBe('Architect · Short · fast');
+    expect(rightToggleBtn.textContent).toContain('Architect · Short · fast');
+
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = 'One-shot turn';
+    component.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(sendSpy).toHaveBeenLastCalledWith({
+      text: 'One-shot turn',
+      roleOverride: 'manager',
+      contextStrategy: 'short',
+      modelOverride: 'fast',
+    });
+
+    // Unpinned: model, memory, and role all reset to auto / default after submitAndReset
+    expect(component.selectedModePresetId()).toBe('auto');
+    expect(component.selectedContextStrategy()).toBe('auto');
+    expect(component.modelOverride()).toBe('');
+    expect(component.isOptionsDrawerOpen()).toBe(false);
+    expect(component.sendOptionsSummaryLabel()).toBe('Auto');
+
+    // Reopen on Model tab, select 'fast' + click 'Pin model', and verify model stays pinned across submitAndReset
+    rightToggleBtn.click();
+    fixture.detectChanges();
+    tabs[0].click();
+    fixture.detectChanges();
+
+    (panel.querySelector('button[aria-label="Select model fast"]') as HTMLButtonElement).click();
+    (panel.querySelector('button[aria-label="Pin model choice across turns"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    textarea.value = 'Pinned model turn';
+    component.submitAndReset(textarea);
+    fixture.detectChanges();
+
+    expect(component.isModelPinned()).toBe(true);
+    expect(component.modelOverride()).toBe('fast');
+    expect(component.sendOptionsSummaryLabel()).toBe('fast');
   });
 });

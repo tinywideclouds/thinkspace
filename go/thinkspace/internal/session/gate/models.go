@@ -43,6 +43,7 @@ type ContextApprovalDecision struct {
 	Approved               bool
 	RetainedFilePaths      []string
 	RetainedHistoryIndices []int
+	RetainedDigestIndices  []int
 	BranchInstructions     map[string]string
 }
 

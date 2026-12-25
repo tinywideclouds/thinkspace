@@ -11,6 +11,7 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  RetryTurnOptions,
   ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
@@ -82,7 +83,7 @@ export class ChatSocketService {
     spaceId: string,
     chatId: string,
     targetEventId: string,
-    options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+    options?: RetryTurnOptions
   ): void {
     this.transport.send(ChatWsFacade.createRetryTurn(spaceId, chatId, targetEventId, options));
   }
@@ -111,14 +112,16 @@ export class ChatSocketService {
     approved: boolean,
     retainedFilePaths: string[] = [],
     retainedHistoryIndices: number[] = [],
-    branchInstructions: Record<string, string> = {}
+    branchInstructions: Record<string, string> = {},
+    retainedDigestIndices?: number[]
   ): void {
     this.transport.send(
       ChatWsFacade.createApproveContext(
         approved,
         retainedFilePaths,
         retainedHistoryIndices,
-        branchInstructions
+        branchInstructions,
+        retainedDigestIndices
       )
     );
   }

@@ -118,7 +118,9 @@ export class MockChatApiService {
             : recipeId.includes('synthesis')
               ? 'synthesis'
               : 'manager',
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-carbon',
+        thinking: 'high',
+        contextStrategy: 'long',
         thinkState: 'golang',
         configScope: 'space',
         iteration: 0,
@@ -132,11 +134,17 @@ export class MockChatApiService {
         tokenSummary: {
           rulesTokens: 180,
           mapbookTokens: 45,
+          stableMemoryTokens: 25,
+          recalledTokens: 35,
           longTermTokens: 60,
           workingMemTokens: 90,
           catalystTokens: 25,
           workbenchTokens: 110,
           totalTokens: 510,
+          promptTokens: 5200,
+          cachedTokens: 4320,
+          thoughtsTokens: 195,
+          outputTokens: 110,
         },
       },
       asSent: {
@@ -146,12 +154,15 @@ export class MockChatApiService {
           { layer: 'Structural', content: 'Directory Tree:\n- src/\n  - src/main.go' },
         ],
         longTermMemory: ['Pinned architecture invariant: standard net/http'],
+        stableMemory: ['Pinned architecture invariant: standard net/http'],
+        recalledMemory: ['[CONTEXT HORIZON METADATA]\nActive Topic Focus: backend, golang'],
         workingMemory: [{ role: 'user', content: 'Scaffold initial HTTP server' }],
         catalyst: { role: 'user', content: 'Extract pure projection layer' },
         workbench: [
           { path: 'src/main.go', content: 'package main\nfunc main() {}\n', tokenCount: 8 },
         ],
         activeTags: ['backend'],
+        contextStrategy: 'long',
       },
       asNow: {
         persona: 'You are operating within an automated Go ThinkSpace.',
@@ -166,6 +177,10 @@ export class MockChatApiService {
           'Pinned architecture invariant: standard net/http',
           'Recent digest: Projection layer extracted into src/projection.go',
         ],
+        stableMemory: ['Pinned architecture invariant: standard net/http'],
+        recalledMemory: [
+          'Recent digest: Projection layer extracted into src/projection.go',
+        ],
         workingMemory: [{ role: 'user', content: 'Scaffold initial HTTP server' }],
         catalyst: { role: 'user', content: 'Extract pure projection layer' },
         workbench: [
@@ -177,6 +192,7 @@ export class MockChatApiService {
           },
         ],
         activeTags: ['backend'],
+        contextStrategy: 'long',
       },
       currentConfigScope: 'space',
       delta: {

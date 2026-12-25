@@ -35,6 +35,7 @@ import {
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
+  RetryTurnOptions,
   ScaffoldDecisionInput,
   StartAsideOptions,
   SubmitAsidePromptOptions,
@@ -117,7 +118,13 @@ function mapProtoContextRecipe(proto: ProtoContextRecipe | undefined): ContextRe
     ...(proto?.catalystNodeId ? { catalystNodeId: proto.catalystNodeId } : {}),
     subGraphName: proto?.subGraphName || '',
     role: proto?.role || '',
+    ...(proto?.intention ? { intention: proto.intention } : {}),
     model: proto?.model || '',
+    ...(proto?.thinking ? { thinking: proto.thinking } : {}),
+    ...(proto?.contextStrategy ? { contextStrategy: proto.contextStrategy } : {}),
+    ...(proto?.routerMode ? { routerMode: proto.routerMode } : {}),
+    ...(proto?.routingReason ? { routingReason: proto.routingReason } : {}),
+    ...(proto?.cacheAffinityHit ? { cacheAffinityHit: true } : {}),
     thinkState: proto?.thinkState || '',
     ...(configScope ? { configScope } : {}),
     ...(proto?.configBlobSha ? { configBlobSha: proto.configBlobSha } : {}),
@@ -127,16 +134,26 @@ function mapProtoContextRecipe(proto: ProtoContextRecipe | undefined): ContextRe
     primaryFocus: proto?.primaryFocus ? [...proto.primaryFocus] : [],
     relatedContext: proto?.relatedContext ? [...proto.relatedContext] : [],
     dormantLenses: proto?.dormantLenses ? [...proto.dormantLenses] : [],
+    ...(proto?.droppedDigestIds && proto.droppedDigestIds.length > 0
+      ? { droppedDigestIds: [...proto.droppedDigestIds] }
+      : {}),
     droppedNodeIds: proto?.droppedNodeIds ? [...proto.droppedNodeIds] : [],
     droppedFilePaths: proto?.droppedFilePaths ? [...proto.droppedFilePaths] : [],
     tokenSummary: {
       rulesTokens: summary?.rulesTokens ?? 0,
       mapbookTokens: summary?.mapbookTokens ?? 0,
+      ...(summary?.stableMemoryTokens ? { stableMemoryTokens: summary.stableMemoryTokens } : {}),
+      ...(summary?.recalledTokens ? { recalledTokens: summary.recalledTokens } : {}),
       longTermTokens: summary?.longTermTokens ?? 0,
       workingMemTokens: summary?.workingMemTokens ?? 0,
       catalystTokens: summary?.catalystTokens ?? 0,
+      ...(summary?.inTurnTokens ? { inTurnTokens: summary.inTurnTokens } : {}),
       workbenchTokens: summary?.workbenchTokens ?? 0,
       totalTokens: summary?.totalTokens ?? 0,
+      ...(summary?.promptTokens ? { promptTokens: summary.promptTokens } : {}),
+      ...(summary?.cachedTokens ? { cachedTokens: summary.cachedTokens } : {}),
+      ...(summary?.thoughtsTokens ? { thoughtsTokens: summary.thoughtsTokens } : {}),
+      ...(summary?.outputTokens ? { outputTokens: summary.outputTokens } : {}),
     },
   };
 }
@@ -150,6 +167,12 @@ function mapProtoCompiledBundle(proto: ProtoCompiledBundle | undefined): Compile
       content: l.content,
     })),
     longTermMemory: proto?.longTermMemory ? [...proto.longTermMemory] : [],
+    ...(proto?.stableMemory && proto.stableMemory.length > 0
+      ? { stableMemory: [...proto.stableMemory] }
+      : {}),
+    ...(proto?.recalledMemory && proto.recalledMemory.length > 0
+      ? { recalledMemory: [...proto.recalledMemory] }
+      : {}),
     workingMemory: (proto?.workingMemory || []).map((ev) => ({
       ...(ev.id ? { id: ev.id } : {}),
       role: ev.role,
@@ -166,6 +189,7 @@ function mapProtoCompiledBundle(proto: ProtoCompiledBundle | undefined): Compile
       tokenCount: item.tokenCount ?? 0,
     })),
     activeTags: proto?.activeTags ? [...proto.activeTags] : [],
+    ...(proto?.contextStrategy ? { contextStrategy: proto.contextStrategy } : {}),
   };
 }
 
@@ -406,13 +430,15 @@ export class ChatWsFacade {
     approved: boolean,
     retainedFilePaths: string[] = [],
     retainedHistoryIndices: number[] = [],
-    branchInstructions: Record<string, string> = {}
+    branchInstructions: Record<string, string> = {},
+    retainedDigestIndices?: number[]
   ): WSEvent {
     return buildApproveContextEvent(
       approved,
       retainedFilePaths,
       retainedHistoryIndices,
-      branchInstructions
+      branchInstructions,
+      retainedDigestIndices
     );
   }
 
@@ -489,7 +515,7 @@ export class ChatWsFacade {
     spaceId: string,
     chatId: string,
     targetEventId: string,
-    options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
+    options?: RetryTurnOptions
   ): WSEvent {
     return buildRetryTurnEvent(spaceId, chatId, targetEventId, options);
   }

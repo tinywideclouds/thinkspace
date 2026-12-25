@@ -912,4 +912,37 @@ describe('ChatConnectionService', () => {
     expect(service.isMainTurnActive()).toBe(false);
     expect(service.isTurnRunning()).toBe(false);
   });
+
+  it('merges workspace composer preset role & contextStrategy into submitPrompt and forwards retainedDigestIndices on submitContextApproval', () => {
+    const activePresetSig = signal({ id: 'architect', label: 'Architect', role: 'manager' });
+    const selectedStratSig = signal<'auto' | 'short' | 'medium' | 'long'>('short');
+    Object.assign(workspaceMock, {
+      activeModePreset: activePresetSig,
+      selectedContextStrategy: selectedStratSig,
+    });
+
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    service.submitPrompt('Check interfaces');
+    expect(service.isDeepTurnEscalated()).toBe(true);
+    expect(socketMock.submitPrompt).toHaveBeenCalledWith(
+      'Check interfaces',
+      'space-1',
+      'chat-1',
+      expect.objectContaining({
+        roleOverride: 'manager',
+        contextStrategy: 'short',
+      })
+    );
+
+    service.submitContextApproval(true, ['src/a.go'], [0, 1], undefined, undefined, [0, 2]);
+    expect(socketMock.approveContext).toHaveBeenCalledWith(
+      true,
+      ['src/a.go'],
+      [0, 1],
+      {},
+      [0, 2]
+    );
+  });
 });

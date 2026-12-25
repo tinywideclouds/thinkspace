@@ -1,3 +1,4 @@
+# description: flow definition for multi stage, multi aent generation of content
 epic:
   version: 3
   type: "flow"

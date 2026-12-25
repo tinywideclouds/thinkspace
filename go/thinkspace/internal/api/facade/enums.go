@@ -467,3 +467,33 @@ func mapRecoveryActionFromProto(action pb.RecoveryAction) flows.RecoveryAction {
 		return flows.RecoverySkip
 	}
 }
+
+func mapContextStrategyToProto(raw string) pb.ContextStrategy {
+	switch thinkstate.NormalizeBundleStrategy(thinkstate.BundleStrategy(raw)) {
+	case thinkstate.BundleStrategyAuto:
+		return pb.ContextStrategy_CONTEXT_STRATEGY_AUTO
+	case thinkstate.BundleStrategyShort:
+		return pb.ContextStrategy_CONTEXT_STRATEGY_SHORT
+	case thinkstate.BundleStrategyMedium:
+		return pb.ContextStrategy_CONTEXT_STRATEGY_MEDIUM
+	case thinkstate.BundleStrategyLong:
+		return pb.ContextStrategy_CONTEXT_STRATEGY_LONG
+	default:
+		return pb.ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+	}
+}
+
+func mapContextStrategyFromProto(strategy pb.ContextStrategy) string {
+	switch strategy {
+	case pb.ContextStrategy_CONTEXT_STRATEGY_AUTO:
+		return string(thinkstate.BundleStrategyAuto)
+	case pb.ContextStrategy_CONTEXT_STRATEGY_SHORT:
+		return string(thinkstate.BundleStrategyShort)
+	case pb.ContextStrategy_CONTEXT_STRATEGY_MEDIUM:
+		return string(thinkstate.BundleStrategyMedium)
+	case pb.ContextStrategy_CONTEXT_STRATEGY_LONG:
+		return string(thinkstate.BundleStrategyLong)
+	default:
+		return ""
+	}
+}

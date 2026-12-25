@@ -198,6 +198,7 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 				SubGraphPrefix: subGraphPrefixForFlow(override, targetFlow),
 				SubFlowState: &FlowState{
 					Prompt:                    state.Prompt,
+					ContextStrategy:           state.ContextStrategy,
 					ExecutionMode:             state.ExecutionMode,
 					InitialTasks:              append([]SubAgentTask(nil), state.InitialTasks...),
 					AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,
@@ -214,7 +215,8 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 	// 2. Fast conversational "chat" advisor stage (when ThinkState configures roles.chat and not overridden)
 	var managerDigest string
 	var managerParentNodeID = state.StepOutputs["chat"].NodeID
-	if f.shouldStartWithChat(state) {
+	startedWithChat := f.shouldStartWithChat(state)
+	if startedWithChat {
 		if !state.CompletedSteps["chat"] {
 			return FlowDirective{
 				StepID: "chat",
@@ -222,6 +224,13 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 				Cognition: &CognitionSpec{
 					Role:               "chat",
 					Prompt:             state.Prompt,
+					ContextStrategy:    state.ContextStrategy,
+					ModelOverride:      state.ModelOverride,
+					ThinkingOverride:   state.ThinkingOverride,
+					RoutedIntention:    state.RoutedIntention,
+					RouterMode:         state.RouterMode,
+					RoutingReason:      state.RoutingReason,
+					CacheAffinityHit:   state.CacheAffinityHit,
 					TargetSubGraph:     "parent",
 					AnticipateResponse: true,
 					AllowTools:         true,
@@ -252,7 +261,25 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 		managerParentNodeID = chatStep.NodeID
 	}
 
-	// 3. Lead Architect ("manager") stage
+	// 3. Lead Architect ("manager") stage.
+	// When escalated from "chat", let the Architect keep its own default model/thinking/long strategy
+	// unless the user explicitly specified a ContextStrategy override; when entry started directly on
+	// "manager", apply ModelOverride / ThinkingOverride / RoutedIntention directly to "manager".
+	mgrModelOverride := state.ModelOverride
+	mgrThinkingOverride := state.ThinkingOverride
+	mgrRoutedIntention := state.RoutedIntention
+	mgrRouterMode := state.RouterMode
+	mgrRoutingReason := state.RoutingReason
+	mgrCacheAffinityHit := state.CacheAffinityHit
+	if startedWithChat {
+		mgrModelOverride = ""
+		mgrThinkingOverride = ""
+		mgrRoutedIntention = ""
+		mgrRouterMode = ""
+		mgrRoutingReason = ""
+		mgrCacheAffinityHit = false
+	}
+
 	if !state.CompletedSteps["manager"] {
 		return FlowDirective{
 			StepID: "manager",
@@ -261,6 +288,13 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 				Role:               "manager",
 				Prompt:             state.Prompt,
 				ContextDigest:      managerDigest,
+				ContextStrategy:    state.ContextStrategy,
+				ModelOverride:      mgrModelOverride,
+				ThinkingOverride:   mgrThinkingOverride,
+				RoutedIntention:    mgrRoutedIntention,
+				RouterMode:         mgrRouterMode,
+				RoutingReason:      mgrRoutingReason,
+				CacheAffinityHit:   mgrCacheAffinityHit,
 				ParentNodeID:       managerParentNodeID,
 				TargetSubGraph:     "parent",
 				AnticipateResponse: true,
@@ -297,6 +331,7 @@ func (f *ConversationalFlow) Next(state FlowState) FlowDirective {
 		if !state.CompletedSteps["delegate"] {
 			subState := FlowState{
 				Prompt:                    state.Prompt,
+				ContextStrategy:           state.ContextStrategy,
 				ExecutionMode:             mgrStep.YieldedExecutionMode(),
 				InitialTasks:              mgrStep.YieldedTasks(),
 				AutoChallengeBeforeReview: state.AutoChallengeBeforeReview,

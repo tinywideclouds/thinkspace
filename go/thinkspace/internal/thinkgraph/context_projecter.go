@@ -11,11 +11,12 @@ import (
 )
 
 type ContextRequest struct {
-	Manifest     *ChatManifest
-	RecentEvents []Node
-	Catalyst     *Node
-	Focus        AttentionFocus
-	Amendments   map[string]Node
+	Manifest        *ChatManifest
+	RecentEvents    []Node
+	Catalyst        *Node
+	Focus           AttentionFocus
+	Amendments      map[string]Node
+	MaxWorkingTurns int
 }
 
 type ContextProjecter struct{}
@@ -57,6 +58,33 @@ func (a *ContextProjecter) extractContent(node Node) string {
 	return node.Content
 }
 
+// TrimWorkingMemoryToTurnPairs keeps at most maxTurns most-recent user-initiated turn pairs
+// from working, ensuring the sliced result starts on a "user" beat whenever possible so
+// trimming never leaves a leading orphaned "model" response.
+func TrimWorkingMemoryToTurnPairs(working []cognition.TrajectoryEvent, maxTurns int) []cognition.TrajectoryEvent {
+	if maxTurns <= 0 || len(working) == 0 {
+		return working
+	}
+
+	userCount := 0
+	cutIdx := 0
+	foundBoundary := false
+	for i := len(working) - 1; i >= 0; i-- {
+		if working[i].Role == "user" {
+			userCount++
+			if userCount == maxTurns {
+				cutIdx = i
+				foundBoundary = true
+				break
+			}
+		}
+	}
+	if !foundBoundary {
+		return working
+	}
+	return append([]cognition.TrajectoryEvent(nil), working[cutIdx:]...)
+}
+
 func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cognition.Trajectory, error) {
 	var trajectory cognition.Trajectory
 
@@ -72,8 +100,12 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 	if len(req.Focus.DormantLenses) > 0 {
 		metadata.WriteString(fmt.Sprintf("Dormant Memories Available via query_lens: %s\n", strings.Join(req.Focus.DormantLenses, ", ")))
 	}
+	horizonMeta := metadata.String()
 
-	trajectory.LongTermMemory = append(trajectory.LongTermMemory, metadata.String())
+	var stableContexts []string
+	var taggedContexts []string
+	var stickyDigests []string
+	var recalledDigests []string
 
 	if req.Manifest != nil {
 		contexts := make([]SpaceContext, 0, len(req.Manifest.SpaceContexts))
@@ -84,7 +116,11 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 			return contexts[i].ID.String() < contexts[j].ID.String()
 		})
 		for _, sc := range contexts {
-			trajectory.LongTermMemory = append(trajectory.LongTermMemory, sc.Content)
+			if len(sc.Tags) == 0 {
+				stableContexts = append(stableContexts, sc.Content)
+			} else {
+				taggedContexts = append(taggedContexts, sc.Content)
+			}
 		}
 
 		digests := make([]DigestMeta, 0, len(req.Manifest.Digests))
@@ -95,9 +131,32 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 			return digests[i].ID.String() < digests[j].ID.String()
 		})
 		for _, d := range digests {
-			trajectory.LongTermMemory = append(trajectory.LongTermMemory, d.Summary)
+			if d.IsSticky {
+				stickyDigests = append(stickyDigests, d.Summary)
+			} else {
+				recalledDigests = append(recalledDigests, d.Summary)
+			}
 		}
 	}
+
+	// StableMemory holds prefix-invariant items (untagged global SpaceContexts + sticky digests).
+	trajectory.StableMemory = make([]string, 0, len(stableContexts)+len(stickyDigests))
+	trajectory.StableMemory = append(trajectory.StableMemory, stableContexts...)
+	trajectory.StableMemory = append(trajectory.StableMemory, stickyDigests...)
+
+	// RecalledMemory holds turn-dynamic items (horizon metadata + tag-matched SpaceContexts + non-sticky digests).
+	trajectory.RecalledMemory = make([]string, 0, 1+len(taggedContexts)+len(recalledDigests))
+	trajectory.RecalledMemory = append(trajectory.RecalledMemory, horizonMeta)
+	trajectory.RecalledMemory = append(trajectory.RecalledMemory, taggedContexts...)
+	trajectory.RecalledMemory = append(trajectory.RecalledMemory, recalledDigests...)
+
+	// LongTermMemory preserves the combined historical view (horizon metadata, SpaceContexts, sticky, recalled).
+	trajectory.LongTermMemory = make([]string, 0, len(trajectory.StableMemory)+len(trajectory.RecalledMemory))
+	trajectory.LongTermMemory = append(trajectory.LongTermMemory, horizonMeta)
+	trajectory.LongTermMemory = append(trajectory.LongTermMemory, stableContexts...)
+	trajectory.LongTermMemory = append(trajectory.LongTermMemory, taggedContexts...)
+	trajectory.LongTermMemory = append(trajectory.LongTermMemory, stickyDigests...)
+	trajectory.LongTermMemory = append(trajectory.LongTermMemory, recalledDigests...)
 
 	// Track whether an EventBranchAnchor separates the last WorkingMemory item from subsequent turns.
 	// An Aside branch must NEVER merge its user prompt into a trailing unanswered parent-branch prompt.
@@ -132,9 +191,6 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 		if !crossedBranchAnchor && len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == role {
 			trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Content += "\n\n" + content
 		} else {
-			// If an unanswered parent user prompt somehow survived right before a BranchAnchor
-			// and the post-anchor event is also a user prompt, drop the dangling parent prompt
-			// rather than emitting two consecutive user turns or concatenating across branches.
 			if crossedBranchAnchor && role == "user" && len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == "user" {
 				trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
 			}
@@ -170,13 +226,16 @@ func (a *ContextProjecter) Build(ctx context.Context, req ContextRequest) (cogni
 
 	if len(trajectory.WorkingMemory) > 0 && trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1].Role == role {
 		if crossedBranchAnchor && role == "user" {
-			// Never mix a dangling parent-branch user prompt into an Aside catalyst across a BranchAnchor.
 			trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
 		} else {
 			trailing := trajectory.WorkingMemory[len(trajectory.WorkingMemory)-1]
 			trajectory.WorkingMemory = trajectory.WorkingMemory[:len(trajectory.WorkingMemory)-1]
 			content = trailing.Content + "\n\n" + content
 		}
+	}
+
+	if req.MaxWorkingTurns > 0 {
+		trajectory.WorkingMemory = TrimWorkingMemoryToTurnPairs(trajectory.WorkingMemory, req.MaxWorkingTurns)
 	}
 
 	trajectory.Catalyst = cognition.TrajectoryEvent{

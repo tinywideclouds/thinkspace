@@ -248,3 +248,46 @@ roles:
 		t.Errorf("unexpected options: %+v", cfg.Options)
 	}
 }
+
+func TestThinkSpaceConfig_RoleBundleStrategyAndCustomSpecOverrides(t *testing.T) {
+	rawYAML := `
+name: golang
+bundle_strategies:
+  medium:
+    mapbook: "compact"
+    max_working_turns: 5
+    max_recalled_digests: 2
+roles:
+  chat:
+    model: "gemini-4-neon"
+    thinking: "low"
+    bundle_strategy: "medium"
+  manager:
+    model: "gemini-4-carbon"
+    thinking: "high"
+    bundle_strategy: "long"
+  worker:
+    model: "gemini-4-helium"
+`
+	var cfg thinkstate.Config
+	if err := yaml.Unmarshal([]byte(rawYAML), &cfg); err != nil {
+		t.Fatalf("yaml.Unmarshal failed: %v", err)
+	}
+	cfg.ApplyDefaults()
+
+	chatSpec := cfg.ResolveBundleStrategySpec("chat", false, "")
+	if chatSpec.Strategy != thinkstate.BundleStrategyMedium ||
+		chatSpec.MaxWorkingTurns != 5 ||
+		chatSpec.MaxRecalledDigests != 2 ||
+		chatSpec.Mapbook != thinkstate.MapbookTierCompact {
+		t.Errorf("unexpected resolved chat BundleStrategySpec: %+v", chatSpec)
+	}
+
+	asideSpec := cfg.ResolveBundleStrategySpec("chat", true, "")
+	// Explicit role bundle_strategy ("medium") can still be overridden per-turn or forced to "short" when unconfigured;
+	// verify explicit turn override "short" wins cleanly:
+	shortOverride := cfg.ResolveBundleStrategySpec("manager", false, thinkstate.BundleStrategyShort)
+	if shortOverride.Strategy != thinkstate.BundleStrategyShort || shortOverride.Mapbook != thinkstate.MapbookTierNone {
+		t.Errorf("expected turn override 'short' to produce short spec, got %+v (aside=%+v)", shortOverride, asideSpec)
+	}
+}

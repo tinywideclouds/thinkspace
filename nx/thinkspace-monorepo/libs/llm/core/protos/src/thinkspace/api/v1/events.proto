@@ -24,6 +24,14 @@ enum EscalationFlow {
   ESCALATION_FLOW_EPIC = 4;
 }
 
+enum ContextStrategy {
+  CONTEXT_STRATEGY_UNSPECIFIED = 0;
+  CONTEXT_STRATEGY_AUTO = 1;
+  CONTEXT_STRATEGY_SHORT = 2;
+  CONTEXT_STRATEGY_MEDIUM = 3;
+  CONTEXT_STRATEGY_LONG = 4;
+}
+
 enum PhaseGateAction {
   PHASE_GATE_ACTION_UNSPECIFIED = 0;
   PHASE_GATE_ACTION_CONTINUE = 1;
@@ -328,6 +336,16 @@ message ComposerCommand {
   bool require_arg = 11;
 }
 
+message ComposerModePreset {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+  string role = 4;
+  string model = 5;
+  string thinking = 6;
+  ContextStrategy default_strategy = 7;
+}
+
 message SpaceShortcutsCatalog {
   string think_state = 1;
   bool has_chat_role = 2;
@@ -337,6 +355,19 @@ message SpaceShortcutsCatalog {
   repeated ThinkStateShortcut shortcuts = 6;
   repeated ComposerCommand commands = 7;
   string source_root = 8;
+  repeated ComposerModePreset mode_presets = 9;
+}
+
+message AvailableModel {
+  string id = 1;
+  string family = 2;
+  string name = 3;
+  string description = 4;
+}
+
+message SpaceModelsCatalog {
+  repeated AvailableModel available_models = 1;
+  string default_router = 2;
 }
 
 // --- Unified ThinkState Scaffolding, Requirements & Container Readiness ---
@@ -904,6 +935,9 @@ message SubmitPrompt {
   string additional_context = 6;
   string target_flow = 7;
   repeated ContextSource context_sources = 8;
+  ContextStrategy context_strategy = 9;
+  string model_override = 10;
+  string thinking_override = 11;
 }
 
 message SelectStrategy {
@@ -924,6 +958,7 @@ message ApproveContext {
   repeated string retained_file_paths = 2;
   repeated int32 retained_history_indices = 3;
   map<string, string> branch_instructions = 4;
+  repeated int32 retained_digest_indices = 5;
 }
 
 message ScaffoldDecision {
@@ -985,6 +1020,9 @@ message RetryTurn {
   string target_event_id = 3;
   string role_override = 4;
   string target_flow = 5;
+  ContextStrategy context_strategy = 6;
+  string model_override = 7;
+  string thinking_override = 8;
 }
 
 message CancelTurn {
@@ -998,6 +1036,7 @@ message StartAside {
   string fork_point = 3;
   string initial_prompt = 4;
   repeated ContextSource context_sources = 5;
+  ContextStrategy context_strategy = 6;
 }
 
 message SubmitAsidePrompt {
@@ -1007,6 +1046,9 @@ message SubmitAsidePrompt {
   string text = 4;
   string additional_context = 5;
   repeated ContextSource context_sources = 6;
+  ContextStrategy context_strategy = 7;
+  string model_override = 8;
+  string thinking_override = 9;
 }
 
 message RejoinAside {

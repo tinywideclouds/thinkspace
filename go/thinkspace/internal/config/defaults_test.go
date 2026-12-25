@@ -177,3 +177,58 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		t.Errorf("expected default digest core config to decode cleanly: %v", err)
 	}
 }
+
+func TestDefaultYAMLs_BundleStrategiesAndAvailableModelsPropagate(t *testing.T) {
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	avail := registry.AvailableModels()
+	if len(avail) != 3 || avail[0].ID != "chat" || avail[1].ID != "deep" || avail[2].ID != "fast" {
+		t.Fatalf("expected 3 sorted default available_models [chat, deep, fast], got %+v", avail)
+	}
+	if avail[0].Name != "gemini-4-neon" || avail[1].Name != "gemini-4-carbon" || avail[2].Name != "gemini-4-helium" {
+		t.Errorf("expected model_tiers to resolve wire_names from gemini.yaml, got %+v", avail)
+	}
+	if registry.DefaultRouterMode() != "off" {
+		t.Errorf("expected default models.yaml default_router == 'off', got %q", registry.DefaultRouterMode())
+	}
+
+	quickSpec := registry.ResolveModelSpec("quick_exchange", "", "", "")
+	if quickSpec.Name != "gemini-4-neon" ||
+		quickSpec.Thinking != "low" ||
+		quickSpec.BundleStrategy != thinkstate.BundleStrategyShort ||
+		quickSpec.FallbackName != "gemini-4-helium" {
+		t.Errorf("expected quick_exchange intention to resolve to gemini-4-neon (low, short, fallback helium), got %+v", quickSpec)
+	}
+
+	for _, stateName := range []string{"intake", "golang", "concept"} {
+		cfg, ok := registry.GetConfig(stateName)
+		if !ok {
+			t.Fatalf("missing config for %q", stateName)
+		}
+
+		chatBundle := cfg.ResolveBundleStrategySpec("chat", false, "")
+		if chatBundle.Strategy != thinkstate.BundleStrategyMedium ||
+			chatBundle.Mapbook != thinkstate.MapbookTierCompact ||
+			chatBundle.MaxWorkingTurns != 4 {
+			t.Errorf("%s chat role expected 'medium' strategy (compact mapbook, 4 turns), got %+v", stateName, chatBundle)
+		}
+
+		asideBundle := cfg.ResolveBundleStrategySpec("chat", true, "")
+		if asideBundle.Strategy != thinkstate.BundleStrategyShort ||
+			asideBundle.Mapbook != thinkstate.MapbookTierNone ||
+			asideBundle.MaxWorkingTurns != 2 ||
+			asideBundle.Preamble == "" {
+			t.Errorf("%s aside lane expected 'short' strategy (none mapbook, 2 turns, non-empty preamble), got %+v", stateName, asideBundle)
+		}
+
+		mgrBundle := cfg.ResolveBundleStrategySpec("manager", false, "")
+		if mgrBundle.Strategy != thinkstate.BundleStrategyLong ||
+			mgrBundle.Mapbook != thinkstate.MapbookTierFull ||
+			mgrBundle.LensStability != thinkstate.LensStabilityEpochLatched {
+			t.Errorf("%s manager role expected 'long' strategy (full mapbook, epoch_latched), got %+v", stateName, mgrBundle)
+		}
+	}
+}

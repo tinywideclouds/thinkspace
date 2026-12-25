@@ -19,17 +19,14 @@ export class SlashCommandDrawerComponent {
   public commands = input<ComposerCommand[]>([]);
   public parentCommand = input<ComposerCommand | null>(null);
   public isOpen = input<boolean>(false);
+  public embedded = input<boolean>(false);
   public slashActive = input<boolean>(false);
   public filterQuery = input<string>('');
   public highlightedIndex = input<number>(0);
   public activeCommandId = input<string | null>(null);
-  public hasChatRole = input<boolean>(false);
-  public selectedRole = input<'chat' | 'manager'>('chat');
-  public showRoleToggle = input<boolean>(true);
   public listboxId = input<string>('llm-slash-command-listbox');
 
   public commandSelected = output<ComposerCommand>();
-  public roleChanged = output<'chat' | 'manager'>();
   public backToRootRequested = output<void>();
   public dismissed = output<void>();
 

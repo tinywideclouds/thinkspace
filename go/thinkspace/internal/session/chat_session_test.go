@@ -18,6 +18,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/router"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
@@ -476,24 +477,45 @@ func TestChatSession_ChatToArchitectEscalationAndShortcutTurnOptions(t *testing.
 
 	registry := config.NewRegistry()
 	err := registry.LoadFS(fstest.MapFS{
+		"gemini.yaml": &fstest.MapFile{
+			Data: []byte(`
+gemini:
+  version: 5
+  type: "provider"
+  driver: "gemini"
+  name: "Gemini"
+  thinking_levels:
+    low: "LOW"
+    medium: "MEDIUM"
+    high: "HIGH"
+  models:
+    helium:
+      wire_name: "helium-worker-model"
+    neon:
+      wire_name: "neon-chat-model"
+    carbon:
+      wire_name: "carbon-architect-model"
+`),
+		},
 		"models.yaml": &fstest.MapFile{
 			Data: []byte(`
 models:
-  version: 3
+  version: 9
   type: "core"
-  name: "Model Intentions"
+  name: "Models & Cognitive Intentions"
+  model_tiers:
+    fast: "gemini/helium"
+    chat: "gemini/neon"
+    deep: "gemini/carbon"
   intentions:
     simple_chat:
-      family: "gemini"
-      name: "neon-chat-model"
+      model: "chat"
       thinking: "low"
     architect:
-      family: "gemini"
-      name: "carbon-architect-model"
+      model: "deep"
       thinking: "high"
     code_generation:
-      family: "gemini"
-      name: "helium-worker-model"
+      model: "fast"
       thinking: "medium"
 `),
 		},
@@ -908,5 +930,186 @@ concept:
 	}
 	if sess.DigestionHorizon() == uuid.Nil() {
 		t.Errorf("expected ChatSession.DigestionHorizon() to advance after delegated flow turns")
+	}
+}
+
+func TestChatSession_TurnOptionsContextStrategyAndModelThinkingOverrides(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "space-overrides"
+	chatID := "chat-overrides-1"
+	graphDB := newInMemoryBadger(t)
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+
+	wbDir := svcManager.GetService(spaceID).WorkbenchDirectory(spaceID)
+	_ = os.MkdirAll(filepath.Join(wbDir, "src"), 0755)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module demo\n\ngo 1.27\n"), 0644)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "main.go"), []byte("package main\n\nfunc Exported() {}\n"), 0644)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	client := &streamClient{
+		responses: []llm.StreamChunk{
+			{Text: "Lean answer"},
+			{Text: "Deep override answer"},
+		},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+	ui := &testUI{reviewApproved: true}
+
+	// 1. Short strategy override on Manager omits Mapbook entirely
+	err = chatSession.RunTurnWithOptions(ctx, "Quick check", session.TurnOptions{
+		RoleOverride:    "manager",
+		ContextStrategy: "short",
+	}, ui, ui, testEmitter{})
+	if err != nil {
+		t.Fatalf("Turn 1 (short manager) failed: %v", err)
+	}
+	if len(client.capturedBundles) != 1 || client.capturedBundles[0].ContextStrategy != "short" || len(client.capturedBundles[0].Mapbook.Maps) != 0 {
+		t.Fatalf("expected short strategy with omitted Mapbook on Turn 1, got %+v", client.capturedBundles[0])
+	}
+	if client.capturedSpecs[0].Name != "gemini-4-carbon" {
+		t.Errorf("expected manager model gemini-4-carbon on Turn 1, got %+v", client.capturedSpecs[0])
+	}
+
+	// 2. Chat role with ModelOverride="gemini-4-carbon", ThinkingOverride="max", ContextStrategy="long"
+	err = chatSession.RunTurnWithOptions(ctx, "Deep chat question", session.TurnOptions{
+		RoleOverride:     "chat",
+		ContextStrategy:  "long",
+		ModelOverride:    "gemini-4-carbon",
+		ThinkingOverride: "max",
+	}, ui, ui, testEmitter{})
+	if err != nil {
+		t.Fatalf("Turn 2 (overridden chat) failed: %v", err)
+	}
+	if len(client.capturedSpecs) != 2 || client.capturedSpecs[1].Name != "gemini-4-carbon" || client.capturedSpecs[1].Thinking != "max" {
+		t.Errorf("expected ModelOverride gemini-4-carbon (max) on Turn 2, got %+v", client.capturedSpecs)
+	}
+	if client.capturedBundles[1].ContextStrategy != "long" || !strings.Contains(client.capturedBundles[1].Mapbook.Maps["Structural"], "func Exported()") {
+		t.Errorf("expected long strategy with full AST Mapbook on Turn 2, got strategy=%q mapbook=%+v",
+			client.capturedBundles[1].ContextStrategy, client.capturedBundles[1].Mapbook.Maps)
+	}
+}
+
+func TestChatSession_DeterministicTurnRouterWarmCacheHysteresisAndModelAliasOverride(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "space-router"
+	chatID := "chat-router-1"
+	graphDB := newInMemoryBadger(t)
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	_ = svcManager.UpdateSpaceState(spaceID, func(s *thinkspace.SpaceState) { s.ThinkState = "golang" })
+
+	wbDir := svcManager.GetService(spaceID).WorkbenchDirectory(spaceID)
+	_ = os.MkdirAll(filepath.Join(wbDir, "src"), 0755)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "go.mod"), []byte("module demo\n\ngo 1.27\n"), 0644)
+	_ = os.WriteFile(filepath.Join(wbDir, "src", "server.go"), []byte("package main\n\nfunc Serve() {}\n"), 0644)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	client := &streamClient{
+		responses: []llm.StreamChunk{
+			{Text: "sync.Once runs an initialization function at most once."},
+			{Text: "src/server.go defines Serve()."},
+			{Text: "Nil slices have len 0 and cap 0."},
+			{Text: "Answered via 'fast' available_models alias override."},
+		},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+	chatSession.SetTurnRouter(router.NewDeterministicRouter())
+	ui := &testUI{reviewApproved: true}
+
+	// Turn 1 (Cold cache + standalone concise question) -> quick_exchange ("short", omitted Mapbook, prefix-safe preamble)
+	if err := chatSession.RunTurn(ctx, "What does sync.Once guarantee?", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 1 failed: %v", err)
+	}
+	if client.capturedBundles[0].ContextStrategy != "short" || len(client.capturedBundles[0].Mapbook.Maps) != 0 {
+		t.Fatalf("expected Turn 1 routed to quick_exchange ('short' without Mapbook), got %+v", client.capturedBundles[0])
+	}
+	if !strings.HasPrefix(client.capturedBundles[0].Rules.Persona, thinkstate.DefaultShortStrategyPreamble) {
+		t.Errorf("expected Turn 1 Persona to start with prefix-safe short preamble")
+	}
+
+	// Turn 2 (References workspace path src/server.go) -> simple_chat ("medium", compact Mapbook)
+	if err := chatSession.RunTurn(ctx, "What is inside src/server.go?", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 2 failed: %v", err)
+	}
+	if client.capturedBundles[1].ContextStrategy != "medium" || len(client.capturedBundles[1].Mapbook.Maps) == 0 {
+		t.Fatalf("expected Turn 2 routed to simple_chat ('medium' with compact Mapbook), got %+v", client.capturedBundles[1])
+	}
+
+	// Turn 3 (Brief follow-up while Turn 2's 'medium' prefix is warm) -> stays on simple_chat with CacheAffinityHit=true
+	if err := chatSession.RunTurn(ctx, "What about nil slices there?", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 3 failed: %v", err)
+	}
+	if client.capturedBundles[2].ContextStrategy != "medium" {
+		t.Fatalf("expected Turn 3 warm-cache hysteresis to hold 'medium' strategy, got %q", client.capturedBundles[2].ContextStrategy)
+	}
+
+	// Turn 4 (Manual Send Options ModelOverride using available_models alias "fast") -> resolves to gemini-4-helium & router_mode="manual"
+	if err := chatSession.RunTurnWithOptions(ctx, "Quick check with fast alias", session.TurnOptions{
+		ModelOverride: "fast",
+	}, ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("Turn 4 failed: %v", err)
+	}
+	if client.capturedSpecs[3].Name != "gemini-4-helium" {
+		t.Errorf("expected ModelOverride 'fast' alias to resolve to gemini-4-helium, got %+v", client.capturedSpecs[3])
+	}
+
+	// Verify persisted ContextRecipes carry intention, router_mode, routing_reason, and cache_affinity_hit
+	mainAddr := chatSession.GetActiveAddress()
+	timeline, err := graphDB.GetSubGraphTimeline(ctx, mainAddr, mainAddr.GraphID)
+	if err != nil || len(timeline) != 8 {
+		t.Fatalf("expected 8 nodes across 4 turns, got %d (err=%v)", len(timeline), err)
+	}
+	store := svcManager.GetService(spaceID).RecipeStore(mainAddr)
+
+	rec1, err := store.LoadRecipe(timeline[1].Metadata["context_recipe_id"])
+	if err != nil {
+		t.Fatalf("LoadRecipe(turn 1) failed: %v", err)
+	}
+	if rec1.Intention != router.IntentionQuickExchange || rec1.RouterMode != router.ModeDeterministic || rec1.RoutingReason == "" {
+		t.Errorf("unexpected Turn 1 recipe routing provenance: %+v", rec1)
+	}
+
+	rec3, err := store.LoadRecipe(timeline[5].Metadata["context_recipe_id"])
+	if err != nil {
+		t.Fatalf("LoadRecipe(turn 3) failed: %v", err)
+	}
+	if rec3.Intention != router.IntentionSimpleChat || !rec3.CacheAffinityHit {
+		t.Errorf("expected Turn 3 recipe to record simple_chat + CacheAffinityHit=true, got %+v", rec3)
+	}
+
+	rec4, err := store.LoadRecipe(timeline[7].Metadata["context_recipe_id"])
+	if err != nil {
+		t.Fatalf("LoadRecipe(turn 4) failed: %v", err)
+	}
+	if rec4.RouterMode != router.ModeManual {
+		t.Errorf("expected Turn 4 manual override to stamp RouterMode='manual', got %q", rec4.RouterMode)
 	}
 }

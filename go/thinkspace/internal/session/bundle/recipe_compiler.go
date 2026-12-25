@@ -224,8 +224,8 @@ func (c *RecipeCompiler) SimulateAsNow(
 		}
 
 		var digest string
-		if len(asSent.Trajectory.LongTermMemory) > 0 {
-			digest = asSent.Trajectory.LongTermMemory[0]
+		if combined := asSent.Trajectory.CombinedLongTermMemory(); len(combined) > 0 {
+			digest = combined[0]
 		}
 
 		nowBundle := c.assembler.AssembleWorkerBundle(
@@ -285,12 +285,19 @@ func (c *RecipeCompiler) SimulateAsNow(
 		}
 	}
 
-	nowBundle, _, err := c.assembler.AssembleAsNowAtCatalyst(
+	evalRole := recipe.Role
+	if evalRole == "" {
+		evalRole = "manager"
+	}
+
+	nowBundle, _, err := c.assembler.AssembleAsNowAtCatalystWithStrategy(
 		ctx,
 		&evalAddr,
 		horizon,
 		catalystID,
 		startCursor,
+		evalRole,
+		thinkstate.BundleStrategy(recipe.ContextStrategy),
 		thinkStateName,
 		space,
 		effectiveReg,
@@ -310,17 +317,7 @@ func (c *RecipeCompiler) SimulateAsNow(
 		}
 	}
 
-	if recipe.Role == "chat" {
-		nowBundle.Rules.Persona = formatPersona(
-			c.logger,
-			space.Config().RoleSystemPrompt("chat"),
-			effectiveReg.AvailableThinkStatesSummary(),
-			thinkStateName,
-			c.service.SourceRoot(),
-		)
-		nowBundle.Rules.FormattingConstraints = ""
-	} else if recipe.Role != "" && recipe.Role != "manager" {
-		nowBundle.Rules.Persona = space.Config().RoleSystemPrompt(recipe.Role)
+	if evalRole != "manager" {
 		nowBundle.Rules.FormattingConstraints = ""
 	}
 

@@ -239,7 +239,7 @@ describe('ChatWsFacade & ChatRestFacade', () => {
     }
   });
 
-  it('maps GraphEvents, SyncHistory, SyncSubGraph, Digests, and Recipe inspections', () => {
+  it('maps GraphEvents, SyncHistory, SyncSubGraph, Digests, and Recipe inspections (including routing provenance)', () => {
     const flowProto = create(GraphEventSchema, {
       id: 'ev-4',
       timestamp: '2026-10-23T12:00:00Z',
@@ -305,11 +305,17 @@ describe('ChatWsFacade & ChatRestFacade', () => {
         id: 'rec-1',
         targetNodeId: 'node-1',
         subGraphName: 'main',
-        role: 'manager',
-        model: 'gemini-4-carbon',
+        role: 'chat',
+        intention: 'simple_chat',
+        model: 'gemini-4-neon',
+        thinking: 'low',
+        contextStrategy: 'medium',
+        routerMode: 'deterministic',
+        routingReason: 'warm workspace prefix active',
+        cacheAffinityHit: true,
         thinkState: 'concept',
         configScope: 'CONFIG_SCOPE_SPACE',
-        tokenSummary: { totalTokens: 512 },
+        tokenSummary: { totalTokens: 512, cachedTokens: 420 },
       },
       asSent: {
         persona: 'Sumerian scholar',
@@ -319,7 +325,12 @@ describe('ChatWsFacade & ChatRestFacade', () => {
     });
     expect(recipeCmp.mode).toBe('compare');
     expect(recipeCmp.recipe.configScope).toBe('space');
+    expect(recipeCmp.recipe.intention).toBe('simple_chat');
+    expect(recipeCmp.recipe.routerMode).toBe('deterministic');
+    expect(recipeCmp.recipe.routingReason).toBe('warm workspace prefix active');
+    expect(recipeCmp.recipe.cacheAffinityHit).toBe(true);
     expect(recipeCmp.recipe.tokenSummary.totalTokens).toBe(512);
+    expect(recipeCmp.recipe.tokenSummary.cachedTokens).toBe(420);
     expect(recipeCmp.delta?.identical).toBe(true);
   });
 });

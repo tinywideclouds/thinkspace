@@ -43,6 +43,8 @@ message Trajectory {
   repeated string long_term_memory = 1;
   repeated TrajectoryEvent working_memory = 2;
   TrajectoryEvent catalyst = 3;
+  repeated string stable_memory = 4;
+  repeated string recalled_memory = 5;
 }
 
 message WorkbenchItem {
@@ -59,6 +61,7 @@ message ThinkBundle {
   Mapbook mapbook = 5;
   Trajectory trajectory = 6;
   repeated WorkbenchItem workbench = 7;
+  string context_strategy = 8;
 }
 
 // --- Glass-Box Context Recipe Inspection Types ---
@@ -82,6 +85,9 @@ message CompiledBundle {
   RecipeTrajectoryEvent catalyst = 6;
   repeated WorkbenchItem workbench = 7;
   repeated string active_tags = 8;
+  repeated string stable_memory = 9;
+  repeated string recalled_memory = 10;
+  string context_strategy = 11;
 }
 
 message RecipeTokenSummary {
@@ -92,6 +98,13 @@ message RecipeTokenSummary {
   int32 catalyst_tokens = 5;
   int32 workbench_tokens = 6;
   int32 total_tokens = 7;
+  int32 stable_memory_tokens = 8;
+  int32 recalled_tokens = 9;
+  int32 in_turn_tokens = 10;
+  int32 prompt_tokens = 11;
+  int32 cached_tokens = 12;
+  int32 thoughts_tokens = 13;
+  int32 output_tokens = 14;
 }
 
 message ContextRecipe {
@@ -113,6 +126,13 @@ message ContextRecipe {
   repeated string dropped_node_ids = 16;
   repeated string dropped_file_paths = 17;
   RecipeTokenSummary token_summary = 18;
+  string thinking = 19;
+  string context_strategy = 20;
+  repeated string dropped_digest_ids = 21;
+  string intention = 22;
+  string router_mode = 23;
+  string routing_reason = 24;
+  bool cache_affinity_hit = 25;
 }
 
 message ContextRecipeList {

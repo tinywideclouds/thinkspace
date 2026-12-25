@@ -138,6 +138,61 @@ func (EscalationFlow) EnumDescriptor() ([]byte, []int) {
 	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{1}
 }
 
+type ContextStrategy int32
+
+const (
+	ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED ContextStrategy = 0
+	ContextStrategy_CONTEXT_STRATEGY_AUTO        ContextStrategy = 1
+	ContextStrategy_CONTEXT_STRATEGY_SHORT       ContextStrategy = 2
+	ContextStrategy_CONTEXT_STRATEGY_MEDIUM      ContextStrategy = 3
+	ContextStrategy_CONTEXT_STRATEGY_LONG        ContextStrategy = 4
+)
+
+// Enum value maps for ContextStrategy.
+var (
+	ContextStrategy_name = map[int32]string{
+		0: "CONTEXT_STRATEGY_UNSPECIFIED",
+		1: "CONTEXT_STRATEGY_AUTO",
+		2: "CONTEXT_STRATEGY_SHORT",
+		3: "CONTEXT_STRATEGY_MEDIUM",
+		4: "CONTEXT_STRATEGY_LONG",
+	}
+	ContextStrategy_value = map[string]int32{
+		"CONTEXT_STRATEGY_UNSPECIFIED": 0,
+		"CONTEXT_STRATEGY_AUTO":        1,
+		"CONTEXT_STRATEGY_SHORT":       2,
+		"CONTEXT_STRATEGY_MEDIUM":      3,
+		"CONTEXT_STRATEGY_LONG":        4,
+	}
+)
+
+func (x ContextStrategy) Enum() *ContextStrategy {
+	p := new(ContextStrategy)
+	*p = x
+	return p
+}
+
+func (x ContextStrategy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ContextStrategy) Descriptor() protoreflect.EnumDescriptor {
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[2].Descriptor()
+}
+
+func (ContextStrategy) Type() protoreflect.EnumType {
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[2]
+}
+
+func (x ContextStrategy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ContextStrategy.Descriptor instead.
+func (ContextStrategy) EnumDescriptor() ([]byte, []int) {
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{2}
+}
+
 type PhaseGateAction int32
 
 const (
@@ -174,11 +229,11 @@ func (x PhaseGateAction) String() string {
 }
 
 func (PhaseGateAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[2].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[3].Descriptor()
 }
 
 func (PhaseGateAction) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[2]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[3]
 }
 
 func (x PhaseGateAction) Number() protoreflect.EnumNumber {
@@ -187,7 +242,7 @@ func (x PhaseGateAction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PhaseGateAction.Descriptor instead.
 func (PhaseGateAction) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{2}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{3}
 }
 
 type RecoveryAction int32
@@ -229,11 +284,11 @@ func (x RecoveryAction) String() string {
 }
 
 func (RecoveryAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[3].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[4].Descriptor()
 }
 
 func (RecoveryAction) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[3]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[4]
 }
 
 func (x RecoveryAction) Number() protoreflect.EnumNumber {
@@ -242,7 +297,7 @@ func (x RecoveryAction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RecoveryAction.Descriptor instead.
 func (RecoveryAction) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{3}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{4}
 }
 
 type MessageType int32
@@ -281,11 +336,11 @@ func (x MessageType) String() string {
 }
 
 func (MessageType) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[4].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[5].Descriptor()
 }
 
 func (MessageType) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[4]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[5]
 }
 
 func (x MessageType) Number() protoreflect.EnumNumber {
@@ -294,7 +349,7 @@ func (x MessageType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MessageType.Descriptor instead.
 func (MessageType) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{4}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{5}
 }
 
 type FlowStatus int32
@@ -333,11 +388,11 @@ func (x FlowStatus) String() string {
 }
 
 func (FlowStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[5].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[6].Descriptor()
 }
 
 func (FlowStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[5]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[6]
 }
 
 func (x FlowStatus) Number() protoreflect.EnumNumber {
@@ -346,7 +401,7 @@ func (x FlowStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FlowStatus.Descriptor instead.
 func (FlowStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{5}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{6}
 }
 
 type ContextStage int32
@@ -382,11 +437,11 @@ func (x ContextStage) String() string {
 }
 
 func (ContextStage) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[6].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[7].Descriptor()
 }
 
 func (ContextStage) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[6]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[7]
 }
 
 func (x ContextStage) Number() protoreflect.EnumNumber {
@@ -395,7 +450,7 @@ func (x ContextStage) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContextStage.Descriptor instead.
 func (ContextStage) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{6}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{7}
 }
 
 type DigestKind int32
@@ -431,11 +486,11 @@ func (x DigestKind) String() string {
 }
 
 func (DigestKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[7].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[8].Descriptor()
 }
 
 func (DigestKind) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[7]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[8]
 }
 
 func (x DigestKind) Number() protoreflect.EnumNumber {
@@ -444,7 +499,7 @@ func (x DigestKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DigestKind.Descriptor instead.
 func (DigestKind) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{7}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{8}
 }
 
 type BranchForkKind int32
@@ -483,11 +538,11 @@ func (x BranchForkKind) String() string {
 }
 
 func (BranchForkKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[8].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[9].Descriptor()
 }
 
 func (BranchForkKind) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[8]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[9]
 }
 
 func (x BranchForkKind) Number() protoreflect.EnumNumber {
@@ -496,7 +551,7 @@ func (x BranchForkKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BranchForkKind.Descriptor instead.
 func (BranchForkKind) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{8}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{9}
 }
 
 type BranchJoinMode int32
@@ -535,11 +590,11 @@ func (x BranchJoinMode) String() string {
 }
 
 func (BranchJoinMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[9].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[10].Descriptor()
 }
 
 func (BranchJoinMode) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[9]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[10]
 }
 
 func (x BranchJoinMode) Number() protoreflect.EnumNumber {
@@ -548,7 +603,7 @@ func (x BranchJoinMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BranchJoinMode.Descriptor instead.
 func (BranchJoinMode) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{9}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{10}
 }
 
 type FileChangeStatus int32
@@ -590,11 +645,11 @@ func (x FileChangeStatus) String() string {
 }
 
 func (FileChangeStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[10].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[11].Descriptor()
 }
 
 func (FileChangeStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[10]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[11]
 }
 
 func (x FileChangeStatus) Number() protoreflect.EnumNumber {
@@ -603,7 +658,7 @@ func (x FileChangeStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileChangeStatus.Descriptor instead.
 func (FileChangeStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{10}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{11}
 }
 
 type FileContextLevel int32
@@ -645,11 +700,11 @@ func (x FileContextLevel) String() string {
 }
 
 func (FileContextLevel) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[11].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[12].Descriptor()
 }
 
 func (FileContextLevel) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[11]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[12]
 }
 
 func (x FileContextLevel) Number() protoreflect.EnumNumber {
@@ -658,7 +713,7 @@ func (x FileContextLevel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileContextLevel.Descriptor instead.
 func (FileContextLevel) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{11}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{12}
 }
 
 type CandidateVerificationStatus int32
@@ -700,11 +755,11 @@ func (x CandidateVerificationStatus) String() string {
 }
 
 func (CandidateVerificationStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[12].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[13].Descriptor()
 }
 
 func (CandidateVerificationStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[12]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[13]
 }
 
 func (x CandidateVerificationStatus) Number() protoreflect.EnumNumber {
@@ -713,7 +768,7 @@ func (x CandidateVerificationStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CandidateVerificationStatus.Descriptor instead.
 func (CandidateVerificationStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{12}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{13}
 }
 
 type CandidateResolutionStatus int32
@@ -755,11 +810,11 @@ func (x CandidateResolutionStatus) String() string {
 }
 
 func (CandidateResolutionStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[13].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[14].Descriptor()
 }
 
 func (CandidateResolutionStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[13]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[14]
 }
 
 func (x CandidateResolutionStatus) Number() protoreflect.EnumNumber {
@@ -768,7 +823,7 @@ func (x CandidateResolutionStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CandidateResolutionStatus.Descriptor instead.
 func (CandidateResolutionStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{13}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{14}
 }
 
 type ProposalStatus int32
@@ -810,11 +865,11 @@ func (x ProposalStatus) String() string {
 }
 
 func (ProposalStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[14].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[15].Descriptor()
 }
 
 func (ProposalStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[14]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[15]
 }
 
 func (x ProposalStatus) Number() protoreflect.EnumNumber {
@@ -823,7 +878,7 @@ func (x ProposalStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProposalStatus.Descriptor instead.
 func (ProposalStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{14}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{15}
 }
 
 type WorkPackageStatus int32
@@ -871,11 +926,11 @@ func (x WorkPackageStatus) String() string {
 }
 
 func (WorkPackageStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[15].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[16].Descriptor()
 }
 
 func (WorkPackageStatus) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[15]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[16]
 }
 
 func (x WorkPackageStatus) Number() protoreflect.EnumNumber {
@@ -884,7 +939,7 @@ func (x WorkPackageStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WorkPackageStatus.Descriptor instead.
 func (WorkPackageStatus) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{15}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{16}
 }
 
 type FanInMode int32
@@ -923,11 +978,11 @@ func (x FanInMode) String() string {
 }
 
 func (FanInMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[16].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[17].Descriptor()
 }
 
 func (FanInMode) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[16]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[17]
 }
 
 func (x FanInMode) Number() protoreflect.EnumNumber {
@@ -936,7 +991,7 @@ func (x FanInMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FanInMode.Descriptor instead.
 func (FanInMode) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{16}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{17}
 }
 
 type ChallengeTrigger int32
@@ -975,11 +1030,11 @@ func (x ChallengeTrigger) String() string {
 }
 
 func (ChallengeTrigger) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[17].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[18].Descriptor()
 }
 
 func (ChallengeTrigger) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[17]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[18]
 }
 
 func (x ChallengeTrigger) Number() protoreflect.EnumNumber {
@@ -988,7 +1043,7 @@ func (x ChallengeTrigger) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChallengeTrigger.Descriptor instead.
 func (ChallengeTrigger) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{17}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{18}
 }
 
 type ChallengeRetention int32
@@ -1027,11 +1082,11 @@ func (x ChallengeRetention) String() string {
 }
 
 func (ChallengeRetention) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[18].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[19].Descriptor()
 }
 
 func (ChallengeRetention) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[18]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[19]
 }
 
 func (x ChallengeRetention) Number() protoreflect.EnumNumber {
@@ -1040,7 +1095,7 @@ func (x ChallengeRetention) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChallengeRetention.Descriptor instead.
 func (ChallengeRetention) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{18}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{19}
 }
 
 type ImagePolicy int32
@@ -1079,11 +1134,11 @@ func (x ImagePolicy) String() string {
 }
 
 func (ImagePolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[19].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[20].Descriptor()
 }
 
 func (ImagePolicy) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[19]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[20]
 }
 
 func (x ImagePolicy) Number() protoreflect.EnumNumber {
@@ -1092,7 +1147,7 @@ func (x ImagePolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ImagePolicy.Descriptor instead.
 func (ImagePolicy) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{19}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{20}
 }
 
 type LlmFallbackPolicy int32
@@ -1134,11 +1189,11 @@ func (x LlmFallbackPolicy) String() string {
 }
 
 func (LlmFallbackPolicy) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[20].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[21].Descriptor()
 }
 
 func (LlmFallbackPolicy) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[20]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[21]
 }
 
 func (x LlmFallbackPolicy) Number() protoreflect.EnumNumber {
@@ -1147,7 +1202,7 @@ func (x LlmFallbackPolicy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LlmFallbackPolicy.Descriptor instead.
 func (LlmFallbackPolicy) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{20}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{21}
 }
 
 type ModelFallbackAction int32
@@ -1186,11 +1241,11 @@ func (x ModelFallbackAction) String() string {
 }
 
 func (ModelFallbackAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[21].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[22].Descriptor()
 }
 
 func (ModelFallbackAction) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[21]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[22]
 }
 
 func (x ModelFallbackAction) Number() protoreflect.EnumNumber {
@@ -1199,7 +1254,7 @@ func (x ModelFallbackAction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModelFallbackAction.Descriptor instead.
 func (ModelFallbackAction) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{21}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{22}
 }
 
 type ModelFallbackScope int32
@@ -1241,11 +1296,11 @@ func (x ModelFallbackScope) String() string {
 }
 
 func (ModelFallbackScope) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[22].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[23].Descriptor()
 }
 
 func (ModelFallbackScope) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[22]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[23]
 }
 
 func (x ModelFallbackScope) Number() protoreflect.EnumNumber {
@@ -1254,7 +1309,7 @@ func (x ModelFallbackScope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModelFallbackScope.Descriptor instead.
 func (ModelFallbackScope) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{22}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{23}
 }
 
 type ComposerCommandKind int32
@@ -1290,11 +1345,11 @@ func (x ComposerCommandKind) String() string {
 }
 
 func (ComposerCommandKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[23].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[24].Descriptor()
 }
 
 func (ComposerCommandKind) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[23]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[24]
 }
 
 func (x ComposerCommandKind) Number() protoreflect.EnumNumber {
@@ -1303,7 +1358,7 @@ func (x ComposerCommandKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ComposerCommandKind.Descriptor instead.
 func (ComposerCommandKind) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{23}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{24}
 }
 
 type RuntimeKind int32
@@ -1339,11 +1394,11 @@ func (x RuntimeKind) String() string {
 }
 
 func (RuntimeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[24].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[25].Descriptor()
 }
 
 func (RuntimeKind) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[24]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[25]
 }
 
 func (x RuntimeKind) Number() protoreflect.EnumNumber {
@@ -1352,7 +1407,7 @@ func (x RuntimeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeKind.Descriptor instead.
 func (RuntimeKind) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{24}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{25}
 }
 
 type LocalVerifyLevel int32
@@ -1391,11 +1446,11 @@ func (x LocalVerifyLevel) String() string {
 }
 
 func (LocalVerifyLevel) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[25].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[26].Descriptor()
 }
 
 func (LocalVerifyLevel) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[25]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[26]
 }
 
 func (x LocalVerifyLevel) Number() protoreflect.EnumNumber {
@@ -1404,7 +1459,7 @@ func (x LocalVerifyLevel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LocalVerifyLevel.Descriptor instead.
 func (LocalVerifyLevel) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{25}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{26}
 }
 
 type ContainerProfileState int32
@@ -1449,11 +1504,11 @@ func (x ContainerProfileState) String() string {
 }
 
 func (ContainerProfileState) Descriptor() protoreflect.EnumDescriptor {
-	return file_src_thinkspace_api_v1_events_proto_enumTypes[26].Descriptor()
+	return file_src_thinkspace_api_v1_events_proto_enumTypes[27].Descriptor()
 }
 
 func (ContainerProfileState) Type() protoreflect.EnumType {
-	return &file_src_thinkspace_api_v1_events_proto_enumTypes[26]
+	return &file_src_thinkspace_api_v1_events_proto_enumTypes[27]
 }
 
 func (x ContainerProfileState) Number() protoreflect.EnumNumber {
@@ -1462,7 +1517,7 @@ func (x ContainerProfileState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerProfileState.Descriptor instead.
 func (ContainerProfileState) EnumDescriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{26}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{27}
 }
 
 // --- Shared Domain & Wire Types ---
@@ -2610,6 +2665,98 @@ func (x *ComposerCommand) GetRequireArg() bool {
 	return false
 }
 
+type ComposerModePreset struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label           string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Description     string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Role            string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	Model           string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	Thinking        string                 `protobuf:"bytes,6,opt,name=thinking,proto3" json:"thinking,omitempty"`
+	DefaultStrategy ContextStrategy        `protobuf:"varint,7,opt,name=default_strategy,json=defaultStrategy,proto3,enum=thinkspace.api.v1.ContextStrategy" json:"default_strategy,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ComposerModePreset) Reset() {
+	*x = ComposerModePreset{}
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ComposerModePreset) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ComposerModePreset) ProtoMessage() {}
+
+func (x *ComposerModePreset) ProtoReflect() protoreflect.Message {
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ComposerModePreset.ProtoReflect.Descriptor instead.
+func (*ComposerModePreset) Descriptor() ([]byte, []int) {
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ComposerModePreset) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetThinking() string {
+	if x != nil {
+		return x.Thinking
+	}
+	return ""
+}
+
+func (x *ComposerModePreset) GetDefaultStrategy() ContextStrategy {
+	if x != nil {
+		return x.DefaultStrategy
+	}
+	return ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+}
+
 type SpaceShortcutsCatalog struct {
 	state                     protoimpl.MessageState `protogen:"open.v1"`
 	ThinkState                string                 `protobuf:"bytes,1,opt,name=think_state,json=thinkState,proto3" json:"think_state,omitempty"`
@@ -2620,13 +2767,14 @@ type SpaceShortcutsCatalog struct {
 	Shortcuts                 []*ThinkStateShortcut  `protobuf:"bytes,6,rep,name=shortcuts,proto3" json:"shortcuts,omitempty"`
 	Commands                  []*ComposerCommand     `protobuf:"bytes,7,rep,name=commands,proto3" json:"commands,omitempty"`
 	SourceRoot                string                 `protobuf:"bytes,8,opt,name=source_root,json=sourceRoot,proto3" json:"source_root,omitempty"`
+	ModePresets               []*ComposerModePreset  `protobuf:"bytes,9,rep,name=mode_presets,json=modePresets,proto3" json:"mode_presets,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *SpaceShortcutsCatalog) Reset() {
 	*x = SpaceShortcutsCatalog{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[16]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2638,7 +2786,7 @@ func (x *SpaceShortcutsCatalog) String() string {
 func (*SpaceShortcutsCatalog) ProtoMessage() {}
 
 func (x *SpaceShortcutsCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[16]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2651,7 +2799,7 @@ func (x *SpaceShortcutsCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpaceShortcutsCatalog.ProtoReflect.Descriptor instead.
 func (*SpaceShortcutsCatalog) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{16}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SpaceShortcutsCatalog) GetThinkState() string {
@@ -2710,6 +2858,133 @@ func (x *SpaceShortcutsCatalog) GetSourceRoot() string {
 	return ""
 }
 
+func (x *SpaceShortcutsCatalog) GetModePresets() []*ComposerModePreset {
+	if x != nil {
+		return x.ModePresets
+	}
+	return nil
+}
+
+type AvailableModel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Family        string                 `protobuf:"bytes,2,opt,name=family,proto3" json:"family,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AvailableModel) Reset() {
+	*x = AvailableModel{}
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AvailableModel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AvailableModel) ProtoMessage() {}
+
+func (x *AvailableModel) ProtoReflect() protoreflect.Message {
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AvailableModel.ProtoReflect.Descriptor instead.
+func (*AvailableModel) Descriptor() ([]byte, []int) {
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *AvailableModel) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AvailableModel) GetFamily() string {
+	if x != nil {
+		return x.Family
+	}
+	return ""
+}
+
+func (x *AvailableModel) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AvailableModel) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+type SpaceModelsCatalog struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	AvailableModels []*AvailableModel      `protobuf:"bytes,1,rep,name=available_models,json=availableModels,proto3" json:"available_models,omitempty"`
+	DefaultRouter   string                 `protobuf:"bytes,2,opt,name=default_router,json=defaultRouter,proto3" json:"default_router,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SpaceModelsCatalog) Reset() {
+	*x = SpaceModelsCatalog{}
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpaceModelsCatalog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpaceModelsCatalog) ProtoMessage() {}
+
+func (x *SpaceModelsCatalog) ProtoReflect() protoreflect.Message {
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpaceModelsCatalog.ProtoReflect.Descriptor instead.
+func (*SpaceModelsCatalog) Descriptor() ([]byte, []int) {
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SpaceModelsCatalog) GetAvailableModels() []*AvailableModel {
+	if x != nil {
+		return x.AvailableModels
+	}
+	return nil
+}
+
+func (x *SpaceModelsCatalog) GetDefaultRouter() string {
+	if x != nil {
+		return x.DefaultRouter
+	}
+	return ""
+}
+
 // --- Unified ThinkState Scaffolding, Requirements & Container Readiness ---
 type RequirementCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2724,7 +2999,7 @@ type RequirementCheck struct {
 
 func (x *RequirementCheck) Reset() {
 	*x = RequirementCheck{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[17]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2736,7 +3011,7 @@ func (x *RequirementCheck) String() string {
 func (*RequirementCheck) ProtoMessage() {}
 
 func (x *RequirementCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[17]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2749,7 +3024,7 @@ func (x *RequirementCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequirementCheck.ProtoReflect.Descriptor instead.
 func (*RequirementCheck) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{17}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RequirementCheck) GetId() string {
@@ -2801,7 +3076,7 @@ type LocalVerifyProfile struct {
 
 func (x *LocalVerifyProfile) Reset() {
 	*x = LocalVerifyProfile{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[18]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2813,7 +3088,7 @@ func (x *LocalVerifyProfile) String() string {
 func (*LocalVerifyProfile) ProtoMessage() {}
 
 func (x *LocalVerifyProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[18]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2826,7 +3101,7 @@ func (x *LocalVerifyProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalVerifyProfile.ProtoReflect.Descriptor instead.
 func (*LocalVerifyProfile) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{18}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LocalVerifyProfile) GetLevel() LocalVerifyLevel {
@@ -2886,7 +3161,7 @@ type ContainerRuntimeProfile struct {
 
 func (x *ContainerRuntimeProfile) Reset() {
 	*x = ContainerRuntimeProfile{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[19]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2898,7 +3173,7 @@ func (x *ContainerRuntimeProfile) String() string {
 func (*ContainerRuntimeProfile) ProtoMessage() {}
 
 func (x *ContainerRuntimeProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[19]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2911,7 +3186,7 @@ func (x *ContainerRuntimeProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRuntimeProfile.ProtoReflect.Descriptor instead.
 func (*ContainerRuntimeProfile) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{19}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ContainerRuntimeProfile) GetSupported() bool {
@@ -2986,7 +3261,7 @@ type ThinkStateScaffoldSpec struct {
 
 func (x *ThinkStateScaffoldSpec) Reset() {
 	*x = ThinkStateScaffoldSpec{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[20]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2998,7 +3273,7 @@ func (x *ThinkStateScaffoldSpec) String() string {
 func (*ThinkStateScaffoldSpec) ProtoMessage() {}
 
 func (x *ThinkStateScaffoldSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[20]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3011,7 +3286,7 @@ func (x *ThinkStateScaffoldSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThinkStateScaffoldSpec.ProtoReflect.Descriptor instead.
 func (*ThinkStateScaffoldSpec) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{20}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ThinkStateScaffoldSpec) GetSpaceId() string {
@@ -3131,7 +3406,7 @@ type SaveThinkStateConfigRequest struct {
 
 func (x *SaveThinkStateConfigRequest) Reset() {
 	*x = SaveThinkStateConfigRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[21]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3143,7 +3418,7 @@ func (x *SaveThinkStateConfigRequest) String() string {
 func (*SaveThinkStateConfigRequest) ProtoMessage() {}
 
 func (x *SaveThinkStateConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[21]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3156,7 +3431,7 @@ func (x *SaveThinkStateConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveThinkStateConfigRequest.ProtoReflect.Descriptor instead.
 func (*SaveThinkStateConfigRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{21}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SaveThinkStateConfigRequest) GetSourceRoot() string {
@@ -3204,7 +3479,7 @@ type ContainerReadinessResponse struct {
 
 func (x *ContainerReadinessResponse) Reset() {
 	*x = ContainerReadinessResponse{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[22]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3216,7 +3491,7 @@ func (x *ContainerReadinessResponse) String() string {
 func (*ContainerReadinessResponse) ProtoMessage() {}
 
 func (x *ContainerReadinessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[22]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3229,7 +3504,7 @@ func (x *ContainerReadinessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerReadinessResponse.ProtoReflect.Descriptor instead.
 func (*ContainerReadinessResponse) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{22}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ContainerReadinessResponse) GetSpaceId() string {
@@ -3308,7 +3583,7 @@ type ContextSource struct {
 
 func (x *ContextSource) Reset() {
 	*x = ContextSource{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[23]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3320,7 +3595,7 @@ func (x *ContextSource) String() string {
 func (*ContextSource) ProtoMessage() {}
 
 func (x *ContextSource) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[23]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3333,7 +3608,7 @@ func (x *ContextSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextSource.ProtoReflect.Descriptor instead.
 func (*ContextSource) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{23}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ContextSource) GetKind() string {
@@ -3381,7 +3656,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[24]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3393,7 +3668,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[24]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3406,7 +3681,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{24}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Message) GetType() MessageType {
@@ -3435,7 +3710,7 @@ type CandidateProposal struct {
 
 func (x *CandidateProposal) Reset() {
 	*x = CandidateProposal{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[25]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3447,7 +3722,7 @@ func (x *CandidateProposal) String() string {
 func (*CandidateProposal) ProtoMessage() {}
 
 func (x *CandidateProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[25]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3460,7 +3735,7 @@ func (x *CandidateProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateProposal.ProtoReflect.Descriptor instead.
 func (*CandidateProposal) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{25}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CandidateProposal) GetCandidateId() string {
@@ -3504,7 +3779,7 @@ type FileChangeSummary struct {
 
 func (x *FileChangeSummary) Reset() {
 	*x = FileChangeSummary{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[26]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3516,7 +3791,7 @@ func (x *FileChangeSummary) String() string {
 func (*FileChangeSummary) ProtoMessage() {}
 
 func (x *FileChangeSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[26]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3529,7 +3804,7 @@ func (x *FileChangeSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileChangeSummary.ProtoReflect.Descriptor instead.
 func (*FileChangeSummary) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{26}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FileChangeSummary) GetPath() string {
@@ -3582,7 +3857,7 @@ type CandidateReviewOption struct {
 
 func (x *CandidateReviewOption) Reset() {
 	*x = CandidateReviewOption{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[27]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3594,7 +3869,7 @@ func (x *CandidateReviewOption) String() string {
 func (*CandidateReviewOption) ProtoMessage() {}
 
 func (x *CandidateReviewOption) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[27]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3607,7 +3882,7 @@ func (x *CandidateReviewOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateReviewOption.ProtoReflect.Descriptor instead.
 func (*CandidateReviewOption) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{27}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CandidateReviewOption) GetCandidateId() string {
@@ -3676,7 +3951,7 @@ type CandidateResolution struct {
 
 func (x *CandidateResolution) Reset() {
 	*x = CandidateResolution{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[28]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3688,7 +3963,7 @@ func (x *CandidateResolution) String() string {
 func (*CandidateResolution) ProtoMessage() {}
 
 func (x *CandidateResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[28]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3701,7 +3976,7 @@ func (x *CandidateResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateResolution.ProtoReflect.Descriptor instead.
 func (*CandidateResolution) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{28}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CandidateResolution) GetCandidateId() string {
@@ -3791,7 +4066,7 @@ type WorkPackage struct {
 
 func (x *WorkPackage) Reset() {
 	*x = WorkPackage{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3803,7 +4078,7 @@ func (x *WorkPackage) String() string {
 func (*WorkPackage) ProtoMessage() {}
 
 func (x *WorkPackage) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[29]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3816,7 +4091,7 @@ func (x *WorkPackage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkPackage.ProtoReflect.Descriptor instead.
 func (*WorkPackage) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{29}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *WorkPackage) GetId() string {
@@ -3944,7 +4219,7 @@ type EpicGraphPlan struct {
 
 func (x *EpicGraphPlan) Reset() {
 	*x = EpicGraphPlan{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[30]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3956,7 +4231,7 @@ func (x *EpicGraphPlan) String() string {
 func (*EpicGraphPlan) ProtoMessage() {}
 
 func (x *EpicGraphPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[30]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3969,7 +4244,7 @@ func (x *EpicGraphPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpicGraphPlan.ProtoReflect.Descriptor instead.
 func (*EpicGraphPlan) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{30}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *EpicGraphPlan) GetGoal() string {
@@ -4023,7 +4298,7 @@ type FlowExecution struct {
 
 func (x *FlowExecution) Reset() {
 	*x = FlowExecution{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[31]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4035,7 +4310,7 @@ func (x *FlowExecution) String() string {
 func (*FlowExecution) ProtoMessage() {}
 
 func (x *FlowExecution) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[31]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4048,7 +4323,7 @@ func (x *FlowExecution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowExecution.ProtoReflect.Descriptor instead.
 func (*FlowExecution) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{31}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *FlowExecution) GetFlowId() string {
@@ -4125,7 +4400,7 @@ type AgentRecord struct {
 
 func (x *AgentRecord) Reset() {
 	*x = AgentRecord{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[32]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4137,7 +4412,7 @@ func (x *AgentRecord) String() string {
 func (*AgentRecord) ProtoMessage() {}
 
 func (x *AgentRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[32]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4150,7 +4425,7 @@ func (x *AgentRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRecord.ProtoReflect.Descriptor instead.
 func (*AgentRecord) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{32}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AgentRecord) GetAgentId() string {
@@ -4236,7 +4511,7 @@ type FileDelta struct {
 
 func (x *FileDelta) Reset() {
 	*x = FileDelta{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[33]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4248,7 +4523,7 @@ func (x *FileDelta) String() string {
 func (*FileDelta) ProtoMessage() {}
 
 func (x *FileDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[33]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4261,7 +4536,7 @@ func (x *FileDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDelta.ProtoReflect.Descriptor instead.
 func (*FileDelta) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{33}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *FileDelta) GetSummary() string {
@@ -4314,7 +4589,7 @@ type BranchJoin struct {
 
 func (x *BranchJoin) Reset() {
 	*x = BranchJoin{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[34]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4326,7 +4601,7 @@ func (x *BranchJoin) String() string {
 func (*BranchJoin) ProtoMessage() {}
 
 func (x *BranchJoin) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[34]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4339,7 +4614,7 @@ func (x *BranchJoin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BranchJoin.ProtoReflect.Descriptor instead.
 func (*BranchJoin) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{34}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *BranchJoin) GetJoinedBranch() string {
@@ -4415,7 +4690,7 @@ type GraphEvent struct {
 
 func (x *GraphEvent) Reset() {
 	*x = GraphEvent{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[35]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4427,7 +4702,7 @@ func (x *GraphEvent) String() string {
 func (*GraphEvent) ProtoMessage() {}
 
 func (x *GraphEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[35]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4440,7 +4715,7 @@ func (x *GraphEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphEvent.ProtoReflect.Descriptor instead.
 func (*GraphEvent) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{35}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GraphEvent) GetId() string {
@@ -4610,7 +4885,7 @@ type GraphEventList struct {
 
 func (x *GraphEventList) Reset() {
 	*x = GraphEventList{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[36]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4622,7 +4897,7 @@ func (x *GraphEventList) String() string {
 func (*GraphEventList) ProtoMessage() {}
 
 func (x *GraphEventList) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[36]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4635,7 +4910,7 @@ func (x *GraphEventList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphEventList.ProtoReflect.Descriptor instead.
 func (*GraphEventList) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{36}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *GraphEventList) GetEvents() []*GraphEvent {
@@ -4660,7 +4935,7 @@ type DigestMeta struct {
 
 func (x *DigestMeta) Reset() {
 	*x = DigestMeta{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[37]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4672,7 +4947,7 @@ func (x *DigestMeta) String() string {
 func (*DigestMeta) ProtoMessage() {}
 
 func (x *DigestMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[37]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4685,7 +4960,7 @@ func (x *DigestMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DigestMeta.ProtoReflect.Descriptor instead.
 func (*DigestMeta) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{37}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DigestMeta) GetId() string {
@@ -4746,7 +5021,7 @@ type DigestList struct {
 
 func (x *DigestList) Reset() {
 	*x = DigestList{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[38]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4758,7 +5033,7 @@ func (x *DigestList) String() string {
 func (*DigestList) ProtoMessage() {}
 
 func (x *DigestList) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[38]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4771,7 +5046,7 @@ func (x *DigestList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DigestList.ProtoReflect.Descriptor instead.
 func (*DigestList) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{38}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DigestList) GetDigests() []*DigestMeta {
@@ -4791,7 +5066,7 @@ type PatchDigestRequest struct {
 
 func (x *PatchDigestRequest) Reset() {
 	*x = PatchDigestRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[39]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4803,7 +5078,7 @@ func (x *PatchDigestRequest) String() string {
 func (*PatchDigestRequest) ProtoMessage() {}
 
 func (x *PatchDigestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[39]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4816,7 +5091,7 @@ func (x *PatchDigestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchDigestRequest.ProtoReflect.Descriptor instead.
 func (*PatchDigestRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{39}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PatchDigestRequest) GetIsSticky() bool {
@@ -4844,7 +5119,7 @@ type DigestsUpserted struct {
 
 func (x *DigestsUpserted) Reset() {
 	*x = DigestsUpserted{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[40]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4856,7 +5131,7 @@ func (x *DigestsUpserted) String() string {
 func (*DigestsUpserted) ProtoMessage() {}
 
 func (x *DigestsUpserted) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[40]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4869,7 +5144,7 @@ func (x *DigestsUpserted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DigestsUpserted.ProtoReflect.Descriptor instead.
 func (*DigestsUpserted) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{40}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *DigestsUpserted) GetSpaceId() string {
@@ -4903,7 +5178,7 @@ type PinEventRequest struct {
 
 func (x *PinEventRequest) Reset() {
 	*x = PinEventRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[41]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4915,7 +5190,7 @@ func (x *PinEventRequest) String() string {
 func (*PinEventRequest) ProtoMessage() {}
 
 func (x *PinEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[41]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4928,7 +5203,7 @@ func (x *PinEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinEventRequest.ProtoReflect.Descriptor instead.
 func (*PinEventRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{41}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PinEventRequest) GetPinUi() bool {
@@ -4954,7 +5229,7 @@ type UpdateEventRequest struct {
 
 func (x *UpdateEventRequest) Reset() {
 	*x = UpdateEventRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[42]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4966,7 +5241,7 @@ func (x *UpdateEventRequest) String() string {
 func (*UpdateEventRequest) ProtoMessage() {}
 
 func (x *UpdateEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[42]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4979,7 +5254,7 @@ func (x *UpdateEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateEventRequest.ProtoReflect.Descriptor instead.
 func (*UpdateEventRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{42}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *UpdateEventRequest) GetContent() string {
@@ -4998,7 +5273,7 @@ type DetachEventRequest struct {
 
 func (x *DetachEventRequest) Reset() {
 	*x = DetachEventRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[43]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5010,7 +5285,7 @@ func (x *DetachEventRequest) String() string {
 func (*DetachEventRequest) ProtoMessage() {}
 
 func (x *DetachEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[43]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5023,7 +5298,7 @@ func (x *DetachEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachEventRequest.ProtoReflect.Descriptor instead.
 func (*DetachEventRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{43}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DetachEventRequest) GetReason() string {
@@ -5044,7 +5319,7 @@ type SpaceContext struct {
 
 func (x *SpaceContext) Reset() {
 	*x = SpaceContext{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[44]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5056,7 +5331,7 @@ func (x *SpaceContext) String() string {
 func (*SpaceContext) ProtoMessage() {}
 
 func (x *SpaceContext) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[44]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5069,7 +5344,7 @@ func (x *SpaceContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpaceContext.ProtoReflect.Descriptor instead.
 func (*SpaceContext) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{44}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SpaceContext) GetId() string {
@@ -5102,7 +5377,7 @@ type SpaceContextList struct {
 
 func (x *SpaceContextList) Reset() {
 	*x = SpaceContextList{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[45]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5114,7 +5389,7 @@ func (x *SpaceContextList) String() string {
 func (*SpaceContextList) ProtoMessage() {}
 
 func (x *SpaceContextList) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[45]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5127,7 +5402,7 @@ func (x *SpaceContextList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpaceContextList.ProtoReflect.Descriptor instead.
 func (*SpaceContextList) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{45}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SpaceContextList) GetContexts() []*SpaceContext {
@@ -5147,7 +5422,7 @@ type CreateSpaceContextRequest struct {
 
 func (x *CreateSpaceContextRequest) Reset() {
 	*x = CreateSpaceContextRequest{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[46]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5159,7 +5434,7 @@ func (x *CreateSpaceContextRequest) String() string {
 func (*CreateSpaceContextRequest) ProtoMessage() {}
 
 func (x *CreateSpaceContextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[46]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5172,7 +5447,7 @@ func (x *CreateSpaceContextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSpaceContextRequest.ProtoReflect.Descriptor instead.
 func (*CreateSpaceContextRequest) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{46}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CreateSpaceContextRequest) GetContent() string {
@@ -5201,7 +5476,7 @@ type LensResult struct {
 
 func (x *LensResult) Reset() {
 	*x = LensResult{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5213,7 +5488,7 @@ func (x *LensResult) String() string {
 func (*LensResult) ProtoMessage() {}
 
 func (x *LensResult) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[47]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5226,7 +5501,7 @@ func (x *LensResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LensResult.ProtoReflect.Descriptor instead.
 func (*LensResult) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{47}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *LensResult) GetTag() string {
@@ -5268,7 +5543,7 @@ type AttentionFocus struct {
 
 func (x *AttentionFocus) Reset() {
 	*x = AttentionFocus{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[48]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5280,7 +5555,7 @@ func (x *AttentionFocus) String() string {
 func (*AttentionFocus) ProtoMessage() {}
 
 func (x *AttentionFocus) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[48]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5293,7 +5568,7 @@ func (x *AttentionFocus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttentionFocus.ProtoReflect.Descriptor instead.
 func (*AttentionFocus) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{48}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *AttentionFocus) GetPrimaryFocus() []string {
@@ -5329,7 +5604,7 @@ type RepoMount struct {
 
 func (x *RepoMount) Reset() {
 	*x = RepoMount{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[49]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5341,7 +5616,7 @@ func (x *RepoMount) String() string {
 func (*RepoMount) ProtoMessage() {}
 
 func (x *RepoMount) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[49]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5354,7 +5629,7 @@ func (x *RepoMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepoMount.ProtoReflect.Descriptor instead.
 func (*RepoMount) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{49}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RepoMount) GetName() string {
@@ -5394,7 +5669,7 @@ type RepoMountList struct {
 
 func (x *RepoMountList) Reset() {
 	*x = RepoMountList{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[50]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5406,7 +5681,7 @@ func (x *RepoMountList) String() string {
 func (*RepoMountList) ProtoMessage() {}
 
 func (x *RepoMountList) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[50]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5419,7 +5694,7 @@ func (x *RepoMountList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepoMountList.ProtoReflect.Descriptor instead.
 func (*RepoMountList) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{50}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RepoMountList) GetRepos() []*RepoMount {
@@ -5441,7 +5716,7 @@ type ProposalRecord struct {
 
 func (x *ProposalRecord) Reset() {
 	*x = ProposalRecord{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[51]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5453,7 +5728,7 @@ func (x *ProposalRecord) String() string {
 func (*ProposalRecord) ProtoMessage() {}
 
 func (x *ProposalRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[51]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5466,7 +5741,7 @@ func (x *ProposalRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposalRecord.ProtoReflect.Descriptor instead.
 func (*ProposalRecord) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{51}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ProposalRecord) GetCandidateId() string {
@@ -5514,7 +5789,7 @@ type WorkbenchStatus struct {
 
 func (x *WorkbenchStatus) Reset() {
 	*x = WorkbenchStatus{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[52]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5526,7 +5801,7 @@ func (x *WorkbenchStatus) String() string {
 func (*WorkbenchStatus) ProtoMessage() {}
 
 func (x *WorkbenchStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[52]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5539,7 +5814,7 @@ func (x *WorkbenchStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkbenchStatus.ProtoReflect.Descriptor instead.
 func (*WorkbenchStatus) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{52}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *WorkbenchStatus) GetBaseBranch() string {
@@ -5617,7 +5892,7 @@ type TreeEntry struct {
 
 func (x *TreeEntry) Reset() {
 	*x = TreeEntry{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[53]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5629,7 +5904,7 @@ func (x *TreeEntry) String() string {
 func (*TreeEntry) ProtoMessage() {}
 
 func (x *TreeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[53]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5642,7 +5917,7 @@ func (x *TreeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeEntry.ProtoReflect.Descriptor instead.
 func (*TreeEntry) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{53}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *TreeEntry) GetPath() string {
@@ -5684,7 +5959,7 @@ type WorkbenchTree struct {
 
 func (x *WorkbenchTree) Reset() {
 	*x = WorkbenchTree{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[54]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5696,7 +5971,7 @@ func (x *WorkbenchTree) String() string {
 func (*WorkbenchTree) ProtoMessage() {}
 
 func (x *WorkbenchTree) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[54]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5709,7 +5984,7 @@ func (x *WorkbenchTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkbenchTree.ProtoReflect.Descriptor instead.
 func (*WorkbenchTree) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{54}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *WorkbenchTree) GetRef() string {
@@ -5749,7 +6024,7 @@ type FilePreview struct {
 
 func (x *FilePreview) Reset() {
 	*x = FilePreview{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[55]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5761,7 +6036,7 @@ func (x *FilePreview) String() string {
 func (*FilePreview) ProtoMessage() {}
 
 func (x *FilePreview) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[55]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5774,7 +6049,7 @@ func (x *FilePreview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilePreview.ProtoReflect.Descriptor instead.
 func (*FilePreview) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{55}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *FilePreview) GetPath() string {
@@ -5846,7 +6121,7 @@ type CandidateDiffResponse struct {
 
 func (x *CandidateDiffResponse) Reset() {
 	*x = CandidateDiffResponse{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[56]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5858,7 +6133,7 @@ func (x *CandidateDiffResponse) String() string {
 func (*CandidateDiffResponse) ProtoMessage() {}
 
 func (x *CandidateDiffResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[56]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5871,7 +6146,7 @@ func (x *CandidateDiffResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateDiffResponse.ProtoReflect.Descriptor instead.
 func (*CandidateDiffResponse) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{56}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CandidateDiffResponse) GetCandidateId() string {
@@ -5920,7 +6195,7 @@ type ProjectionCoordinate struct {
 
 func (x *ProjectionCoordinate) Reset() {
 	*x = ProjectionCoordinate{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[57]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5932,7 +6207,7 @@ func (x *ProjectionCoordinate) String() string {
 func (*ProjectionCoordinate) ProtoMessage() {}
 
 func (x *ProjectionCoordinate) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[57]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5945,7 +6220,7 @@ func (x *ProjectionCoordinate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectionCoordinate.ProtoReflect.Descriptor instead.
 func (*ProjectionCoordinate) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{57}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ProjectionCoordinate) GetSpaceId() string {
@@ -5980,7 +6255,7 @@ type ChatStream struct {
 
 func (x *ChatStream) Reset() {
 	*x = ChatStream{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[58]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5992,7 +6267,7 @@ func (x *ChatStream) String() string {
 func (*ChatStream) ProtoMessage() {}
 
 func (x *ChatStream) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[58]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6005,7 +6280,7 @@ func (x *ChatStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatStream.ProtoReflect.Descriptor instead.
 func (*ChatStream) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{58}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ChatStream) GetNodeId() string {
@@ -6041,7 +6316,7 @@ type StreamedGraphEvent struct {
 
 func (x *StreamedGraphEvent) Reset() {
 	*x = StreamedGraphEvent{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[59]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6053,7 +6328,7 @@ func (x *StreamedGraphEvent) String() string {
 func (*StreamedGraphEvent) ProtoMessage() {}
 
 func (x *StreamedGraphEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[59]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6066,7 +6341,7 @@ func (x *StreamedGraphEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamedGraphEvent.ProtoReflect.Descriptor instead.
 func (*StreamedGraphEvent) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{59}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *StreamedGraphEvent) GetEvent() *GraphEvent {
@@ -6113,7 +6388,7 @@ type SyncHistory struct {
 
 func (x *SyncHistory) Reset() {
 	*x = SyncHistory{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[60]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6125,7 +6400,7 @@ func (x *SyncHistory) String() string {
 func (*SyncHistory) ProtoMessage() {}
 
 func (x *SyncHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[60]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6138,7 +6413,7 @@ func (x *SyncHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncHistory.ProtoReflect.Descriptor instead.
 func (*SyncHistory) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{60}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SyncHistory) GetRecentEvents() []*GraphEvent {
@@ -6209,7 +6484,7 @@ type SyncSubGraph struct {
 
 func (x *SyncSubGraph) Reset() {
 	*x = SyncSubGraph{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[61]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6221,7 +6496,7 @@ func (x *SyncSubGraph) String() string {
 func (*SyncSubGraph) ProtoMessage() {}
 
 func (x *SyncSubGraph) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[61]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6234,7 +6509,7 @@ func (x *SyncSubGraph) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncSubGraph.ProtoReflect.Descriptor instead.
 func (*SyncSubGraph) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{61}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *SyncSubGraph) GetEvents() []*GraphEvent {
@@ -6278,7 +6553,7 @@ type LoadHistory struct {
 
 func (x *LoadHistory) Reset() {
 	*x = LoadHistory{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[62]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6290,7 +6565,7 @@ func (x *LoadHistory) String() string {
 func (*LoadHistory) ProtoMessage() {}
 
 func (x *LoadHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[62]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6303,7 +6578,7 @@ func (x *LoadHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadHistory.ProtoReflect.Descriptor instead.
 func (*LoadHistory) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{62}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *LoadHistory) GetSpaceId() string {
@@ -6352,7 +6627,7 @@ type LoadSubGraph struct {
 
 func (x *LoadSubGraph) Reset() {
 	*x = LoadSubGraph{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[63]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6364,7 +6639,7 @@ func (x *LoadSubGraph) String() string {
 func (*LoadSubGraph) ProtoMessage() {}
 
 func (x *LoadSubGraph) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[63]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6377,7 +6652,7 @@ func (x *LoadSubGraph) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadSubGraph.ProtoReflect.Descriptor instead.
 func (*LoadSubGraph) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{63}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *LoadSubGraph) GetSpaceId() string {
@@ -6412,7 +6687,7 @@ type RequestStrategy struct {
 
 func (x *RequestStrategy) Reset() {
 	*x = RequestStrategy{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[64]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6424,7 +6699,7 @@ func (x *RequestStrategy) String() string {
 func (*RequestStrategy) ProtoMessage() {}
 
 func (x *RequestStrategy) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[64]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6437,7 +6712,7 @@ func (x *RequestStrategy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestStrategy.ProtoReflect.Descriptor instead.
 func (*RequestStrategy) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{64}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RequestStrategy) GetActive() bool {
@@ -6472,7 +6747,7 @@ type RequestReview struct {
 
 func (x *RequestReview) Reset() {
 	*x = RequestReview{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[65]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6484,7 +6759,7 @@ func (x *RequestReview) String() string {
 func (*RequestReview) ProtoMessage() {}
 
 func (x *RequestReview) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[65]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6497,7 +6772,7 @@ func (x *RequestReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestReview.ProtoReflect.Descriptor instead.
 func (*RequestReview) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{65}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *RequestReview) GetBranch() string {
@@ -6531,7 +6806,7 @@ type RequestScaffold struct {
 
 func (x *RequestScaffold) Reset() {
 	*x = RequestScaffold{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[66]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6543,7 +6818,7 @@ func (x *RequestScaffold) String() string {
 func (*RequestScaffold) ProtoMessage() {}
 
 func (x *RequestScaffold) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[66]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6556,7 +6831,7 @@ func (x *RequestScaffold) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestScaffold.ProtoReflect.Descriptor instead.
 func (*RequestScaffold) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{66}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *RequestScaffold) GetReasoning() string {
@@ -6591,7 +6866,7 @@ type RequestPhaseGate struct {
 
 func (x *RequestPhaseGate) Reset() {
 	*x = RequestPhaseGate{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[67]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6603,7 +6878,7 @@ func (x *RequestPhaseGate) String() string {
 func (*RequestPhaseGate) ProtoMessage() {}
 
 func (x *RequestPhaseGate) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[67]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6616,7 +6891,7 @@ func (x *RequestPhaseGate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestPhaseGate.ProtoReflect.Descriptor instead.
 func (*RequestPhaseGate) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{67}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *RequestPhaseGate) GetPhaseIndex() int32 {
@@ -6699,7 +6974,7 @@ type RequestPlanReview struct {
 
 func (x *RequestPlanReview) Reset() {
 	*x = RequestPlanReview{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[68]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6711,7 +6986,7 @@ func (x *RequestPlanReview) String() string {
 func (*RequestPlanReview) ProtoMessage() {}
 
 func (x *RequestPlanReview) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[68]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6724,7 +6999,7 @@ func (x *RequestPlanReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestPlanReview.ProtoReflect.Descriptor instead.
 func (*RequestPlanReview) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{68}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *RequestPlanReview) GetPlan() *EpicGraphPlan {
@@ -6755,7 +7030,7 @@ type RequestModelFallback struct {
 
 func (x *RequestModelFallback) Reset() {
 	*x = RequestModelFallback{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[69]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6767,7 +7042,7 @@ func (x *RequestModelFallback) String() string {
 func (*RequestModelFallback) ProtoMessage() {}
 
 func (x *RequestModelFallback) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[69]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6780,7 +7055,7 @@ func (x *RequestModelFallback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestModelFallback.ProtoReflect.Descriptor instead.
 func (*RequestModelFallback) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{69}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RequestModelFallback) GetSpaceId() string {
@@ -6835,7 +7110,7 @@ type RequestFlowRecovery struct {
 
 func (x *RequestFlowRecovery) Reset() {
 	*x = RequestFlowRecovery{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[70]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6847,7 +7122,7 @@ func (x *RequestFlowRecovery) String() string {
 func (*RequestFlowRecovery) ProtoMessage() {}
 
 func (x *RequestFlowRecovery) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[70]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6860,7 +7135,7 @@ func (x *RequestFlowRecovery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestFlowRecovery.ProtoReflect.Descriptor instead.
 func (*RequestFlowRecovery) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{70}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RequestFlowRecovery) GetPrompt() string {
@@ -6886,7 +7161,7 @@ type AvailableSpaces struct {
 
 func (x *AvailableSpaces) Reset() {
 	*x = AvailableSpaces{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[71]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6898,7 +7173,7 @@ func (x *AvailableSpaces) String() string {
 func (*AvailableSpaces) ProtoMessage() {}
 
 func (x *AvailableSpaces) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[71]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6911,7 +7186,7 @@ func (x *AvailableSpaces) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AvailableSpaces.ProtoReflect.Descriptor instead.
 func (*AvailableSpaces) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{71}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *AvailableSpaces) GetSpaces() []*SpaceInfo {
@@ -6933,7 +7208,7 @@ type AsideStarted struct {
 
 func (x *AsideStarted) Reset() {
 	*x = AsideStarted{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[72]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6945,7 +7220,7 @@ func (x *AsideStarted) String() string {
 func (*AsideStarted) ProtoMessage() {}
 
 func (x *AsideStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[72]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6958,7 +7233,7 @@ func (x *AsideStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AsideStarted.ProtoReflect.Descriptor instead.
 func (*AsideStarted) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{72}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *AsideStarted) GetSpaceId() string {
@@ -7004,7 +7279,7 @@ type AsideRejoined struct {
 
 func (x *AsideRejoined) Reset() {
 	*x = AsideRejoined{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[73]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7016,7 +7291,7 @@ func (x *AsideRejoined) String() string {
 func (*AsideRejoined) ProtoMessage() {}
 
 func (x *AsideRejoined) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[73]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7029,7 +7304,7 @@ func (x *AsideRejoined) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AsideRejoined.ProtoReflect.Descriptor instead.
 func (*AsideRejoined) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{73}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *AsideRejoined) GetSpaceId() string {
@@ -7094,7 +7369,7 @@ type ChatRuntimeState struct {
 
 func (x *ChatRuntimeState) Reset() {
 	*x = ChatRuntimeState{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[74]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7106,7 +7381,7 @@ func (x *ChatRuntimeState) String() string {
 func (*ChatRuntimeState) ProtoMessage() {}
 
 func (x *ChatRuntimeState) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[74]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7119,7 +7394,7 @@ func (x *ChatRuntimeState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatRuntimeState.ProtoReflect.Descriptor instead.
 func (*ChatRuntimeState) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{74}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ChatRuntimeState) GetSpaceId() string {
@@ -7174,7 +7449,7 @@ type PreviewContext struct {
 
 func (x *PreviewContext) Reset() {
 	*x = PreviewContext{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[75]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7186,7 +7461,7 @@ func (x *PreviewContext) String() string {
 func (*PreviewContext) ProtoMessage() {}
 
 func (x *PreviewContext) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[75]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7199,7 +7474,7 @@ func (x *PreviewContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewContext.ProtoReflect.Descriptor instead.
 func (*PreviewContext) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{75}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *PreviewContext) GetSpaceId() string {
@@ -7276,7 +7551,7 @@ type FileContextMetaData struct {
 
 func (x *FileContextMetaData) Reset() {
 	*x = FileContextMetaData{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[76]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7288,7 +7563,7 @@ func (x *FileContextMetaData) String() string {
 func (*FileContextMetaData) ProtoMessage() {}
 
 func (x *FileContextMetaData) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[76]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7301,7 +7576,7 @@ func (x *FileContextMetaData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileContextMetaData.ProtoReflect.Descriptor instead.
 func (*FileContextMetaData) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{76}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *FileContextMetaData) GetPath() string {
@@ -7336,7 +7611,7 @@ type FlowTelemetryPayload struct {
 
 func (x *FlowTelemetryPayload) Reset() {
 	*x = FlowTelemetryPayload{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[77]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7348,7 +7623,7 @@ func (x *FlowTelemetryPayload) String() string {
 func (*FlowTelemetryPayload) ProtoMessage() {}
 
 func (x *FlowTelemetryPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[77]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7361,7 +7636,7 @@ func (x *FlowTelemetryPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowTelemetryPayload.ProtoReflect.Descriptor instead.
 func (*FlowTelemetryPayload) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{77}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *FlowTelemetryPayload) GetFlowId() string {
@@ -7401,7 +7676,7 @@ type AgentTelemetryPayload struct {
 
 func (x *AgentTelemetryPayload) Reset() {
 	*x = AgentTelemetryPayload{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[78]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7413,7 +7688,7 @@ func (x *AgentTelemetryPayload) String() string {
 func (*AgentTelemetryPayload) ProtoMessage() {}
 
 func (x *AgentTelemetryPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[78]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7426,7 +7701,7 @@ func (x *AgentTelemetryPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTelemetryPayload.ProtoReflect.Descriptor instead.
 func (*AgentTelemetryPayload) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{78}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *AgentTelemetryPayload) GetFlowId() string {
@@ -7497,7 +7772,7 @@ type TransitionTelemetryPayload struct {
 
 func (x *TransitionTelemetryPayload) Reset() {
 	*x = TransitionTelemetryPayload{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[79]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7509,7 +7784,7 @@ func (x *TransitionTelemetryPayload) String() string {
 func (*TransitionTelemetryPayload) ProtoMessage() {}
 
 func (x *TransitionTelemetryPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[79]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7522,7 +7797,7 @@ func (x *TransitionTelemetryPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionTelemetryPayload.ProtoReflect.Descriptor instead.
 func (*TransitionTelemetryPayload) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{79}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *TransitionTelemetryPayload) GetTargetThinkState() string {
@@ -7564,7 +7839,7 @@ type EscalationTelemetryPayload struct {
 
 func (x *EscalationTelemetryPayload) Reset() {
 	*x = EscalationTelemetryPayload{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[80]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7576,7 +7851,7 @@ func (x *EscalationTelemetryPayload) String() string {
 func (*EscalationTelemetryPayload) ProtoMessage() {}
 
 func (x *EscalationTelemetryPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[80]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7589,7 +7864,7 @@ func (x *EscalationTelemetryPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EscalationTelemetryPayload.ProtoReflect.Descriptor instead.
 func (*EscalationTelemetryPayload) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{80}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *EscalationTelemetryPayload) GetObjective() string {
@@ -7633,7 +7908,7 @@ type TelemetryData struct {
 
 func (x *TelemetryData) Reset() {
 	*x = TelemetryData{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[81]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7645,7 +7920,7 @@ func (x *TelemetryData) String() string {
 func (*TelemetryData) ProtoMessage() {}
 
 func (x *TelemetryData) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[81]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7658,7 +7933,7 @@ func (x *TelemetryData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelemetryData.ProtoReflect.Descriptor instead.
 func (*TelemetryData) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{81}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *TelemetryData) GetId() string {
@@ -7777,7 +8052,7 @@ type TelemetryEvent struct {
 
 func (x *TelemetryEvent) Reset() {
 	*x = TelemetryEvent{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[82]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7789,7 +8064,7 @@ func (x *TelemetryEvent) String() string {
 func (*TelemetryEvent) ProtoMessage() {}
 
 func (x *TelemetryEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[82]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7802,7 +8077,7 @@ func (x *TelemetryEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelemetryEvent.ProtoReflect.Descriptor instead.
 func (*TelemetryEvent) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{82}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *TelemetryEvent) GetChannel() string {
@@ -7837,7 +8112,7 @@ type FanOut struct {
 
 func (x *FanOut) Reset() {
 	*x = FanOut{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[83]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7849,7 +8124,7 @@ func (x *FanOut) String() string {
 func (*FanOut) ProtoMessage() {}
 
 func (x *FanOut) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[83]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7862,7 +8137,7 @@ func (x *FanOut) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FanOut.ProtoReflect.Descriptor instead.
 func (*FanOut) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{83}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *FanOut) GetFlowId() string {
@@ -7938,7 +8213,7 @@ type Manager struct {
 
 func (x *Manager) Reset() {
 	*x = Manager{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[84]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7950,7 +8225,7 @@ func (x *Manager) String() string {
 func (*Manager) ProtoMessage() {}
 
 func (x *Manager) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[84]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7963,7 +8238,7 @@ func (x *Manager) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Manager.ProtoReflect.Descriptor instead.
 func (*Manager) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{84}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *Manager) GetBranch() string {
@@ -7991,13 +8266,16 @@ type SubmitPrompt struct {
 	AdditionalContext string                 `protobuf:"bytes,6,opt,name=additional_context,json=additionalContext,proto3" json:"additional_context,omitempty"`
 	TargetFlow        string                 `protobuf:"bytes,7,opt,name=target_flow,json=targetFlow,proto3" json:"target_flow,omitempty"`
 	ContextSources    []*ContextSource       `protobuf:"bytes,8,rep,name=context_sources,json=contextSources,proto3" json:"context_sources,omitempty"`
+	ContextStrategy   ContextStrategy        `protobuf:"varint,9,opt,name=context_strategy,json=contextStrategy,proto3,enum=thinkspace.api.v1.ContextStrategy" json:"context_strategy,omitempty"`
+	ModelOverride     string                 `protobuf:"bytes,10,opt,name=model_override,json=modelOverride,proto3" json:"model_override,omitempty"`
+	ThinkingOverride  string                 `protobuf:"bytes,11,opt,name=thinking_override,json=thinkingOverride,proto3" json:"thinking_override,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SubmitPrompt) Reset() {
 	*x = SubmitPrompt{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[85]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8009,7 +8287,7 @@ func (x *SubmitPrompt) String() string {
 func (*SubmitPrompt) ProtoMessage() {}
 
 func (x *SubmitPrompt) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[85]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8022,7 +8300,7 @@ func (x *SubmitPrompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitPrompt.ProtoReflect.Descriptor instead.
 func (*SubmitPrompt) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{85}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *SubmitPrompt) GetText() string {
@@ -8081,6 +8359,27 @@ func (x *SubmitPrompt) GetContextSources() []*ContextSource {
 	return nil
 }
 
+func (x *SubmitPrompt) GetContextStrategy() ContextStrategy {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+}
+
+func (x *SubmitPrompt) GetModelOverride() string {
+	if x != nil {
+		return x.ModelOverride
+	}
+	return ""
+}
+
+func (x *SubmitPrompt) GetThinkingOverride() string {
+	if x != nil {
+		return x.ThinkingOverride
+	}
+	return ""
+}
+
 type SelectStrategy struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	StrategyId         DelegationStrategy     `protobuf:"varint,1,opt,name=strategy_id,json=strategyId,proto3,enum=thinkspace.api.v1.DelegationStrategy" json:"strategy_id,omitempty"`
@@ -8092,7 +8391,7 @@ type SelectStrategy struct {
 
 func (x *SelectStrategy) Reset() {
 	*x = SelectStrategy{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[86]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8104,7 +8403,7 @@ func (x *SelectStrategy) String() string {
 func (*SelectStrategy) ProtoMessage() {}
 
 func (x *SelectStrategy) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[86]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8117,7 +8416,7 @@ func (x *SelectStrategy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SelectStrategy.ProtoReflect.Descriptor instead.
 func (*SelectStrategy) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{86}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *SelectStrategy) GetStrategyId() DelegationStrategy {
@@ -8153,7 +8452,7 @@ type ReviewDecision struct {
 
 func (x *ReviewDecision) Reset() {
 	*x = ReviewDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[87]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8165,7 +8464,7 @@ func (x *ReviewDecision) String() string {
 func (*ReviewDecision) ProtoMessage() {}
 
 func (x *ReviewDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[87]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8178,7 +8477,7 @@ func (x *ReviewDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewDecision.ProtoReflect.Descriptor instead.
 func (*ReviewDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{87}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *ReviewDecision) GetBranch() string {
@@ -8215,13 +8514,14 @@ type ApproveContext struct {
 	RetainedFilePaths      []string               `protobuf:"bytes,2,rep,name=retained_file_paths,json=retainedFilePaths,proto3" json:"retained_file_paths,omitempty"`
 	RetainedHistoryIndices []int32                `protobuf:"varint,3,rep,packed,name=retained_history_indices,json=retainedHistoryIndices,proto3" json:"retained_history_indices,omitempty"`
 	BranchInstructions     map[string]string      `protobuf:"bytes,4,rep,name=branch_instructions,json=branchInstructions,proto3" json:"branch_instructions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	RetainedDigestIndices  []int32                `protobuf:"varint,5,rep,packed,name=retained_digest_indices,json=retainedDigestIndices,proto3" json:"retained_digest_indices,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ApproveContext) Reset() {
 	*x = ApproveContext{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[88]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8233,7 +8533,7 @@ func (x *ApproveContext) String() string {
 func (*ApproveContext) ProtoMessage() {}
 
 func (x *ApproveContext) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[88]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8246,7 +8546,7 @@ func (x *ApproveContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveContext.ProtoReflect.Descriptor instead.
 func (*ApproveContext) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{88}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ApproveContext) GetApproved() bool {
@@ -8277,6 +8577,13 @@ func (x *ApproveContext) GetBranchInstructions() map[string]string {
 	return nil
 }
 
+func (x *ApproveContext) GetRetainedDigestIndices() []int32 {
+	if x != nil {
+		return x.RetainedDigestIndices
+	}
+	return nil
+}
+
 type ScaffoldDecision struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Approved         bool                   `protobuf:"varint,1,opt,name=approved,proto3" json:"approved,omitempty"`
@@ -8289,7 +8596,7 @@ type ScaffoldDecision struct {
 
 func (x *ScaffoldDecision) Reset() {
 	*x = ScaffoldDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[89]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8301,7 +8608,7 @@ func (x *ScaffoldDecision) String() string {
 func (*ScaffoldDecision) ProtoMessage() {}
 
 func (x *ScaffoldDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[89]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8314,7 +8621,7 @@ func (x *ScaffoldDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScaffoldDecision.ProtoReflect.Descriptor instead.
 func (*ScaffoldDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{89}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ScaffoldDecision) GetApproved() bool {
@@ -8355,7 +8662,7 @@ type PhaseGateDecision struct {
 
 func (x *PhaseGateDecision) Reset() {
 	*x = PhaseGateDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[90]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8367,7 +8674,7 @@ func (x *PhaseGateDecision) String() string {
 func (*PhaseGateDecision) ProtoMessage() {}
 
 func (x *PhaseGateDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[90]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8380,7 +8687,7 @@ func (x *PhaseGateDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhaseGateDecision.ProtoReflect.Descriptor instead.
 func (*PhaseGateDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{90}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *PhaseGateDecision) GetAction() PhaseGateAction {
@@ -8406,7 +8713,7 @@ type PausePhaseGate struct {
 
 func (x *PausePhaseGate) Reset() {
 	*x = PausePhaseGate{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[91]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8418,7 +8725,7 @@ func (x *PausePhaseGate) String() string {
 func (*PausePhaseGate) ProtoMessage() {}
 
 func (x *PausePhaseGate) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[91]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8431,7 +8738,7 @@ func (x *PausePhaseGate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PausePhaseGate.ProtoReflect.Descriptor instead.
 func (*PausePhaseGate) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{91}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *PausePhaseGate) GetPaused() bool {
@@ -8452,7 +8759,7 @@ type PlanReviewDecision struct {
 
 func (x *PlanReviewDecision) Reset() {
 	*x = PlanReviewDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[92]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8464,7 +8771,7 @@ func (x *PlanReviewDecision) String() string {
 func (*PlanReviewDecision) ProtoMessage() {}
 
 func (x *PlanReviewDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[92]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8477,7 +8784,7 @@ func (x *PlanReviewDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanReviewDecision.ProtoReflect.Descriptor instead.
 func (*PlanReviewDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{92}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *PlanReviewDecision) GetApproved() bool {
@@ -8511,7 +8818,7 @@ type ModelFallbackDecision struct {
 
 func (x *ModelFallbackDecision) Reset() {
 	*x = ModelFallbackDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[93]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8523,7 +8830,7 @@ func (x *ModelFallbackDecision) String() string {
 func (*ModelFallbackDecision) ProtoMessage() {}
 
 func (x *ModelFallbackDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[93]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8536,7 +8843,7 @@ func (x *ModelFallbackDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelFallbackDecision.ProtoReflect.Descriptor instead.
 func (*ModelFallbackDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{93}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ModelFallbackDecision) GetAction() ModelFallbackAction {
@@ -8565,7 +8872,7 @@ type FlowRecoveryDecision struct {
 
 func (x *FlowRecoveryDecision) Reset() {
 	*x = FlowRecoveryDecision{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[94]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8577,7 +8884,7 @@ func (x *FlowRecoveryDecision) String() string {
 func (*FlowRecoveryDecision) ProtoMessage() {}
 
 func (x *FlowRecoveryDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[94]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8590,7 +8897,7 @@ func (x *FlowRecoveryDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowRecoveryDecision.ProtoReflect.Descriptor instead.
 func (*FlowRecoveryDecision) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{94}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *FlowRecoveryDecision) GetAction() RecoveryAction {
@@ -8632,7 +8939,7 @@ type ForkChat struct {
 
 func (x *ForkChat) Reset() {
 	*x = ForkChat{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[95]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8644,7 +8951,7 @@ func (x *ForkChat) String() string {
 func (*ForkChat) ProtoMessage() {}
 
 func (x *ForkChat) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[95]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8657,7 +8964,7 @@ func (x *ForkChat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForkChat.ProtoReflect.Descriptor instead.
 func (*ForkChat) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{95}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ForkChat) GetSpaceId() string {
@@ -8693,7 +9000,7 @@ type InlineEdit struct {
 
 func (x *InlineEdit) Reset() {
 	*x = InlineEdit{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[96]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8705,7 +9012,7 @@ func (x *InlineEdit) String() string {
 func (*InlineEdit) ProtoMessage() {}
 
 func (x *InlineEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[96]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8718,7 +9025,7 @@ func (x *InlineEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InlineEdit.ProtoReflect.Descriptor instead.
 func (*InlineEdit) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{96}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *InlineEdit) GetSpaceId() string {
@@ -8760,7 +9067,7 @@ type SwitchBranch struct {
 
 func (x *SwitchBranch) Reset() {
 	*x = SwitchBranch{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[97]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8772,7 +9079,7 @@ func (x *SwitchBranch) String() string {
 func (*SwitchBranch) ProtoMessage() {}
 
 func (x *SwitchBranch) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[97]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8785,7 +9092,7 @@ func (x *SwitchBranch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchBranch.ProtoReflect.Descriptor instead.
 func (*SwitchBranch) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{97}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *SwitchBranch) GetSpaceId() string {
@@ -8810,19 +9117,22 @@ func (x *SwitchBranch) GetTargetBranch() string {
 }
 
 type RetryTurn struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SpaceId       string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
-	ChatId        string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
-	TargetEventId string                 `protobuf:"bytes,3,opt,name=target_event_id,json=targetEventId,proto3" json:"target_event_id,omitempty"`
-	RoleOverride  string                 `protobuf:"bytes,4,opt,name=role_override,json=roleOverride,proto3" json:"role_override,omitempty"`
-	TargetFlow    string                 `protobuf:"bytes,5,opt,name=target_flow,json=targetFlow,proto3" json:"target_flow,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	SpaceId          string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
+	ChatId           string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	TargetEventId    string                 `protobuf:"bytes,3,opt,name=target_event_id,json=targetEventId,proto3" json:"target_event_id,omitempty"`
+	RoleOverride     string                 `protobuf:"bytes,4,opt,name=role_override,json=roleOverride,proto3" json:"role_override,omitempty"`
+	TargetFlow       string                 `protobuf:"bytes,5,opt,name=target_flow,json=targetFlow,proto3" json:"target_flow,omitempty"`
+	ContextStrategy  ContextStrategy        `protobuf:"varint,6,opt,name=context_strategy,json=contextStrategy,proto3,enum=thinkspace.api.v1.ContextStrategy" json:"context_strategy,omitempty"`
+	ModelOverride    string                 `protobuf:"bytes,7,opt,name=model_override,json=modelOverride,proto3" json:"model_override,omitempty"`
+	ThinkingOverride string                 `protobuf:"bytes,8,opt,name=thinking_override,json=thinkingOverride,proto3" json:"thinking_override,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RetryTurn) Reset() {
 	*x = RetryTurn{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[98]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8834,7 +9144,7 @@ func (x *RetryTurn) String() string {
 func (*RetryTurn) ProtoMessage() {}
 
 func (x *RetryTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[98]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8847,7 +9157,7 @@ func (x *RetryTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryTurn.ProtoReflect.Descriptor instead.
 func (*RetryTurn) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{98}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *RetryTurn) GetSpaceId() string {
@@ -8885,6 +9195,27 @@ func (x *RetryTurn) GetTargetFlow() string {
 	return ""
 }
 
+func (x *RetryTurn) GetContextStrategy() ContextStrategy {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+}
+
+func (x *RetryTurn) GetModelOverride() string {
+	if x != nil {
+		return x.ModelOverride
+	}
+	return ""
+}
+
+func (x *RetryTurn) GetThinkingOverride() string {
+	if x != nil {
+		return x.ThinkingOverride
+	}
+	return ""
+}
+
 type CancelTurn struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SpaceId       string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
@@ -8895,7 +9226,7 @@ type CancelTurn struct {
 
 func (x *CancelTurn) Reset() {
 	*x = CancelTurn{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[99]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8907,7 +9238,7 @@ func (x *CancelTurn) String() string {
 func (*CancelTurn) ProtoMessage() {}
 
 func (x *CancelTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[99]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8920,7 +9251,7 @@ func (x *CancelTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurn.ProtoReflect.Descriptor instead.
 func (*CancelTurn) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{99}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *CancelTurn) GetSpaceId() string {
@@ -8938,19 +9269,20 @@ func (x *CancelTurn) GetChatId() string {
 }
 
 type StartAside struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	SpaceId        string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
-	ChatId         string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
-	ForkPoint      string                 `protobuf:"bytes,3,opt,name=fork_point,json=forkPoint,proto3" json:"fork_point,omitempty"`
-	InitialPrompt  string                 `protobuf:"bytes,4,opt,name=initial_prompt,json=initialPrompt,proto3" json:"initial_prompt,omitempty"`
-	ContextSources []*ContextSource       `protobuf:"bytes,5,rep,name=context_sources,json=contextSources,proto3" json:"context_sources,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SpaceId         string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
+	ChatId          string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	ForkPoint       string                 `protobuf:"bytes,3,opt,name=fork_point,json=forkPoint,proto3" json:"fork_point,omitempty"`
+	InitialPrompt   string                 `protobuf:"bytes,4,opt,name=initial_prompt,json=initialPrompt,proto3" json:"initial_prompt,omitempty"`
+	ContextSources  []*ContextSource       `protobuf:"bytes,5,rep,name=context_sources,json=contextSources,proto3" json:"context_sources,omitempty"`
+	ContextStrategy ContextStrategy        `protobuf:"varint,6,opt,name=context_strategy,json=contextStrategy,proto3,enum=thinkspace.api.v1.ContextStrategy" json:"context_strategy,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *StartAside) Reset() {
 	*x = StartAside{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[100]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8962,7 +9294,7 @@ func (x *StartAside) String() string {
 func (*StartAside) ProtoMessage() {}
 
 func (x *StartAside) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[100]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8975,7 +9307,7 @@ func (x *StartAside) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartAside.ProtoReflect.Descriptor instead.
 func (*StartAside) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{100}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *StartAside) GetSpaceId() string {
@@ -9013,6 +9345,13 @@ func (x *StartAside) GetContextSources() []*ContextSource {
 	return nil
 }
 
+func (x *StartAside) GetContextStrategy() ContextStrategy {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+}
+
 type SubmitAsidePrompt struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	SpaceId           string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
@@ -9021,13 +9360,16 @@ type SubmitAsidePrompt struct {
 	Text              string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
 	AdditionalContext string                 `protobuf:"bytes,5,opt,name=additional_context,json=additionalContext,proto3" json:"additional_context,omitempty"`
 	ContextSources    []*ContextSource       `protobuf:"bytes,6,rep,name=context_sources,json=contextSources,proto3" json:"context_sources,omitempty"`
+	ContextStrategy   ContextStrategy        `protobuf:"varint,7,opt,name=context_strategy,json=contextStrategy,proto3,enum=thinkspace.api.v1.ContextStrategy" json:"context_strategy,omitempty"`
+	ModelOverride     string                 `protobuf:"bytes,8,opt,name=model_override,json=modelOverride,proto3" json:"model_override,omitempty"`
+	ThinkingOverride  string                 `protobuf:"bytes,9,opt,name=thinking_override,json=thinkingOverride,proto3" json:"thinking_override,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SubmitAsidePrompt) Reset() {
 	*x = SubmitAsidePrompt{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[101]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9039,7 +9381,7 @@ func (x *SubmitAsidePrompt) String() string {
 func (*SubmitAsidePrompt) ProtoMessage() {}
 
 func (x *SubmitAsidePrompt) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[101]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9052,7 +9394,7 @@ func (x *SubmitAsidePrompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitAsidePrompt.ProtoReflect.Descriptor instead.
 func (*SubmitAsidePrompt) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{101}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *SubmitAsidePrompt) GetSpaceId() string {
@@ -9097,6 +9439,27 @@ func (x *SubmitAsidePrompt) GetContextSources() []*ContextSource {
 	return nil
 }
 
+func (x *SubmitAsidePrompt) GetContextStrategy() ContextStrategy {
+	if x != nil {
+		return x.ContextStrategy
+	}
+	return ContextStrategy_CONTEXT_STRATEGY_UNSPECIFIED
+}
+
+func (x *SubmitAsidePrompt) GetModelOverride() string {
+	if x != nil {
+		return x.ModelOverride
+	}
+	return ""
+}
+
+func (x *SubmitAsidePrompt) GetThinkingOverride() string {
+	if x != nil {
+		return x.ThinkingOverride
+	}
+	return ""
+}
+
 type RejoinAside struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SpaceId       string                 `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
@@ -9109,7 +9472,7 @@ type RejoinAside struct {
 
 func (x *RejoinAside) Reset() {
 	*x = RejoinAside{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[102]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9121,7 +9484,7 @@ func (x *RejoinAside) String() string {
 func (*RejoinAside) ProtoMessage() {}
 
 func (x *RejoinAside) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[102]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9134,7 +9497,7 @@ func (x *RejoinAside) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejoinAside.ProtoReflect.Descriptor instead.
 func (*RejoinAside) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{102}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *RejoinAside) GetSpaceId() string {
@@ -9176,7 +9539,7 @@ type CancelAsideTurn struct {
 
 func (x *CancelAsideTurn) Reset() {
 	*x = CancelAsideTurn{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[103]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9188,7 +9551,7 @@ func (x *CancelAsideTurn) String() string {
 func (*CancelAsideTurn) ProtoMessage() {}
 
 func (x *CancelAsideTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[103]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9201,7 +9564,7 @@ func (x *CancelAsideTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelAsideTurn.ProtoReflect.Descriptor instead.
 func (*CancelAsideTurn) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{103}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *CancelAsideTurn) GetSpaceId() string {
@@ -9236,7 +9599,7 @@ type ParkAside struct {
 
 func (x *ParkAside) Reset() {
 	*x = ParkAside{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[104]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9248,7 +9611,7 @@ func (x *ParkAside) String() string {
 func (*ParkAside) ProtoMessage() {}
 
 func (x *ParkAside) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[104]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9261,7 +9624,7 @@ func (x *ParkAside) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParkAside.ProtoReflect.Descriptor instead.
 func (*ParkAside) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{104}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ParkAside) GetSpaceId() string {
@@ -9338,7 +9701,7 @@ type WSEvent struct {
 
 func (x *WSEvent) Reset() {
 	*x = WSEvent{}
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[105]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9350,7 +9713,7 @@ func (x *WSEvent) String() string {
 func (*WSEvent) ProtoMessage() {}
 
 func (x *WSEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[105]
+	mi := &file_src_thinkspace_api_v1_events_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9363,7 +9726,7 @@ func (x *WSEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WSEvent.ProtoReflect.Descriptor instead.
 func (*WSEvent) Descriptor() ([]byte, []int) {
-	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{105}
+	return file_src_thinkspace_api_v1_events_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *WSEvent) GetPayload() isWSEvent_Payload {
@@ -10096,7 +10459,15 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06prompt\x18\n" +
 	" \x01(\tR\x06prompt\x12\x1f\n" +
 	"\vrequire_arg\x18\v \x01(\bR\n" +
-	"requireArg\"\xf9\x03\n" +
+	"requireArg\"\xf1\x01\n" +
+	"\x12ComposerModePreset\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x12\x14\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\x12\x1a\n" +
+	"\bthinking\x18\x06 \x01(\tR\bthinking\x12M\n" +
+	"\x10default_strategy\x18\a \x01(\x0e2\".thinkspace.api.v1.ContextStrategyR\x0fdefaultStrategy\"\xc3\x04\n" +
 	"\x15SpaceShortcutsCatalog\x12\x1f\n" +
 	"\vthink_state\x18\x01 \x01(\tR\n" +
 	"thinkState\x12\"\n" +
@@ -10107,7 +10478,16 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\tshortcuts\x18\x06 \x03(\v2%.thinkspace.api.v1.ThinkStateShortcutR\tshortcuts\x12>\n" +
 	"\bcommands\x18\a \x03(\v2\".thinkspace.api.v1.ComposerCommandR\bcommands\x12\x1f\n" +
 	"\vsource_root\x18\b \x01(\tR\n" +
-	"sourceRoot\"\x8f\x01\n" +
+	"sourceRoot\x12H\n" +
+	"\fmode_presets\x18\t \x03(\v2%.thinkspace.api.v1.ComposerModePresetR\vmodePresets\"n\n" +
+	"\x0eAvailableModel\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06family\x18\x02 \x01(\tR\x06family\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\"\x89\x01\n" +
+	"\x12SpaceModelsCatalog\x12L\n" +
+	"\x10available_models\x18\x01 \x03(\v2!.thinkspace.api.v1.AvailableModelR\x0favailableModels\x12%\n" +
+	"\x0edefault_router\x18\x02 \x01(\tR\rdefaultRouter\"\x8f\x01\n" +
 	"\x10RequirementCheck\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
@@ -10600,7 +10980,7 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06passed\x18\t \x01(\bR\x06passed\"=\n" +
 	"\aManager\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x1a\n" +
-	"\bstrategy\x18\x02 \x01(\tR\bstrategy\"\xde\x02\n" +
+	"\bstrategy\x18\x02 \x01(\tR\bstrategy\"\x81\x04\n" +
 	"\fSubmitPrompt\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x17\n" +
@@ -10610,7 +10990,11 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\x12\x1f\n" +
 	"\vtarget_flow\x18\a \x01(\tR\n" +
 	"targetFlow\x12I\n" +
-	"\x0fcontext_sources\x18\b \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\"\xd1\x01\n" +
+	"\x0fcontext_sources\x18\b \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\x12M\n" +
+	"\x10context_strategy\x18\t \x01(\x0e2\".thinkspace.api.v1.ContextStrategyR\x0fcontextStrategy\x12%\n" +
+	"\x0emodel_override\x18\n" +
+	" \x01(\tR\rmodelOverride\x12+\n" +
+	"\x11thinking_override\x18\v \x01(\tR\x10thinkingOverride\"\xd1\x01\n" +
 	"\x0eSelectStrategy\x12F\n" +
 	"\vstrategy_id\x18\x01 \x01(\x0e2%.thinkspace.api.v1.DelegationStrategyR\n" +
 	"strategyId\x12\x1f\n" +
@@ -10621,12 +11005,13 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12+\n" +
-	"\x11selected_branches\x18\x04 \x03(\tR\x10selectedBranches\"\xc9\x02\n" +
+	"\x11selected_branches\x18\x04 \x03(\tR\x10selectedBranches\"\x81\x03\n" +
 	"\x0eApproveContext\x12\x1a\n" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\x12.\n" +
 	"\x13retained_file_paths\x18\x02 \x03(\tR\x11retainedFilePaths\x128\n" +
 	"\x18retained_history_indices\x18\x03 \x03(\x05R\x16retainedHistoryIndices\x12j\n" +
-	"\x13branch_instructions\x18\x04 \x03(\v29.thinkspace.api.v1.ApproveContext.BranchInstructionsEntryR\x12branchInstructions\x1aE\n" +
+	"\x13branch_instructions\x18\x04 \x03(\v29.thinkspace.api.v1.ApproveContext.BranchInstructionsEntryR\x12branchInstructions\x126\n" +
+	"\x17retained_digest_indices\x18\x05 \x03(\x05R\x15retainedDigestIndices\x1aE\n" +
 	"\x17BranchInstructionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xef\x01\n" +
@@ -10667,18 +11052,21 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\fSwitchBranch\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12#\n" +
-	"\rtarget_branch\x18\x03 \x01(\tR\ftargetBranch\"\xad\x01\n" +
+	"\rtarget_branch\x18\x03 \x01(\tR\ftargetBranch\"\xd0\x02\n" +
 	"\tRetryTurn\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12&\n" +
 	"\x0ftarget_event_id\x18\x03 \x01(\tR\rtargetEventId\x12#\n" +
 	"\rrole_override\x18\x04 \x01(\tR\froleOverride\x12\x1f\n" +
 	"\vtarget_flow\x18\x05 \x01(\tR\n" +
-	"targetFlow\"@\n" +
+	"targetFlow\x12M\n" +
+	"\x10context_strategy\x18\x06 \x01(\x0e2\".thinkspace.api.v1.ContextStrategyR\x0fcontextStrategy\x12%\n" +
+	"\x0emodel_override\x18\a \x01(\tR\rmodelOverride\x12+\n" +
+	"\x11thinking_override\x18\b \x01(\tR\x10thinkingOverride\"@\n" +
 	"\n" +
 	"CancelTurn\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
-	"\achat_id\x18\x02 \x01(\tR\x06chatId\"\xd1\x01\n" +
+	"\achat_id\x18\x02 \x01(\tR\x06chatId\"\xa0\x02\n" +
 	"\n" +
 	"StartAside\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
@@ -10686,14 +11074,18 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"fork_point\x18\x03 \x01(\tR\tforkPoint\x12%\n" +
 	"\x0einitial_prompt\x18\x04 \x01(\tR\rinitialPrompt\x12I\n" +
-	"\x0fcontext_sources\x18\x05 \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\"\xf8\x01\n" +
+	"\x0fcontext_sources\x18\x05 \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\x12M\n" +
+	"\x10context_strategy\x18\x06 \x01(\x0e2\".thinkspace.api.v1.ContextStrategyR\x0fcontextStrategy\"\x9b\x03\n" +
 	"\x11SubmitAsidePrompt\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12!\n" +
 	"\faside_branch\x18\x03 \x01(\tR\vasideBranch\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12-\n" +
 	"\x12additional_context\x18\x05 \x01(\tR\x11additionalContext\x12I\n" +
-	"\x0fcontext_sources\x18\x06 \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\"\x9b\x01\n" +
+	"\x0fcontext_sources\x18\x06 \x03(\v2 .thinkspace.api.v1.ContextSourceR\x0econtextSources\x12M\n" +
+	"\x10context_strategy\x18\a \x01(\x0e2\".thinkspace.api.v1.ContextStrategyR\x0fcontextStrategy\x12%\n" +
+	"\x0emodel_override\x18\b \x01(\tR\rmodelOverride\x12+\n" +
+	"\x11thinking_override\x18\t \x01(\tR\x10thinkingOverride\"\x9b\x01\n" +
 	"\vRejoinAside\x12\x19\n" +
 	"\bspace_id\x18\x01 \x01(\tR\aspaceId\x12\x17\n" +
 	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12!\n" +
@@ -10770,7 +11162,13 @@ const file_src_thinkspace_api_v1_events_proto_rawDesc = "" +
 	"\x14ESCALATION_FLOW_AUTO\x10\x01\x12\x1a\n" +
 	"\x16ESCALATION_FLOW_FANOUT\x10\x02\x12\x1f\n" +
 	"\x1bESCALATION_FLOW_GUIDED_EPIC\x10\x03\x12\x18\n" +
-	"\x14ESCALATION_FLOW_EPIC\x10\x04*\x8d\x01\n" +
+	"\x14ESCALATION_FLOW_EPIC\x10\x04*\xa2\x01\n" +
+	"\x0fContextStrategy\x12 \n" +
+	"\x1cCONTEXT_STRATEGY_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15CONTEXT_STRATEGY_AUTO\x10\x01\x12\x1a\n" +
+	"\x16CONTEXT_STRATEGY_SHORT\x10\x02\x12\x1b\n" +
+	"\x17CONTEXT_STRATEGY_MEDIUM\x10\x03\x12\x19\n" +
+	"\x15CONTEXT_STRATEGY_LONG\x10\x04*\x8d\x01\n" +
 	"\x0fPhaseGateAction\x12!\n" +
 	"\x1dPHASE_GATE_ACTION_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aPHASE_GATE_ACTION_CONTINUE\x10\x01\x12\x1b\n" +
@@ -10922,310 +11320,321 @@ func file_src_thinkspace_api_v1_events_proto_rawDescGZIP() []byte {
 	return file_src_thinkspace_api_v1_events_proto_rawDescData
 }
 
-var file_src_thinkspace_api_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 27)
-var file_src_thinkspace_api_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
+var file_src_thinkspace_api_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 28)
+var file_src_thinkspace_api_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 115)
 var file_src_thinkspace_api_v1_events_proto_goTypes = []any{
 	(DelegationStrategy)(0),             // 0: thinkspace.api.v1.DelegationStrategy
 	(EscalationFlow)(0),                 // 1: thinkspace.api.v1.EscalationFlow
-	(PhaseGateAction)(0),                // 2: thinkspace.api.v1.PhaseGateAction
-	(RecoveryAction)(0),                 // 3: thinkspace.api.v1.RecoveryAction
-	(MessageType)(0),                    // 4: thinkspace.api.v1.MessageType
-	(FlowStatus)(0),                     // 5: thinkspace.api.v1.FlowStatus
-	(ContextStage)(0),                   // 6: thinkspace.api.v1.ContextStage
-	(DigestKind)(0),                     // 7: thinkspace.api.v1.DigestKind
-	(BranchForkKind)(0),                 // 8: thinkspace.api.v1.BranchForkKind
-	(BranchJoinMode)(0),                 // 9: thinkspace.api.v1.BranchJoinMode
-	(FileChangeStatus)(0),               // 10: thinkspace.api.v1.FileChangeStatus
-	(FileContextLevel)(0),               // 11: thinkspace.api.v1.FileContextLevel
-	(CandidateVerificationStatus)(0),    // 12: thinkspace.api.v1.CandidateVerificationStatus
-	(CandidateResolutionStatus)(0),      // 13: thinkspace.api.v1.CandidateResolutionStatus
-	(ProposalStatus)(0),                 // 14: thinkspace.api.v1.ProposalStatus
-	(WorkPackageStatus)(0),              // 15: thinkspace.api.v1.WorkPackageStatus
-	(FanInMode)(0),                      // 16: thinkspace.api.v1.FanInMode
-	(ChallengeTrigger)(0),               // 17: thinkspace.api.v1.ChallengeTrigger
-	(ChallengeRetention)(0),             // 18: thinkspace.api.v1.ChallengeRetention
-	(ImagePolicy)(0),                    // 19: thinkspace.api.v1.ImagePolicy
-	(LlmFallbackPolicy)(0),              // 20: thinkspace.api.v1.LlmFallbackPolicy
-	(ModelFallbackAction)(0),            // 21: thinkspace.api.v1.ModelFallbackAction
-	(ModelFallbackScope)(0),             // 22: thinkspace.api.v1.ModelFallbackScope
-	(ComposerCommandKind)(0),            // 23: thinkspace.api.v1.ComposerCommandKind
-	(RuntimeKind)(0),                    // 24: thinkspace.api.v1.RuntimeKind
-	(LocalVerifyLevel)(0),               // 25: thinkspace.api.v1.LocalVerifyLevel
-	(ContainerProfileState)(0),          // 26: thinkspace.api.v1.ContainerProfileState
-	(*AppConfig)(nil),                   // 27: thinkspace.api.v1.AppConfig
-	(*SpaceInfo)(nil),                   // 28: thinkspace.api.v1.SpaceInfo
-	(*CreateSpaceRequest)(nil),          // 29: thinkspace.api.v1.CreateSpaceRequest
-	(*SourceRoot)(nil),                  // 30: thinkspace.api.v1.SourceRoot
-	(*SourceRootList)(nil),              // 31: thinkspace.api.v1.SourceRootList
-	(*UpdateSourceRootRequest)(nil),     // 32: thinkspace.api.v1.UpdateSourceRootRequest
-	(*ChatMeta)(nil),                    // 33: thinkspace.api.v1.ChatMeta
-	(*BranchFork)(nil),                  // 34: thinkspace.api.v1.BranchFork
-	(*ChatMetaList)(nil),                // 35: thinkspace.api.v1.ChatMetaList
-	(*CreateChatRequest)(nil),           // 36: thinkspace.api.v1.CreateChatRequest
-	(*ReviewPolicySettings)(nil),        // 37: thinkspace.api.v1.ReviewPolicySettings
-	(*BundleSettings)(nil),              // 38: thinkspace.api.v1.BundleSettings
-	(*LLMFallbackSettings)(nil),         // 39: thinkspace.api.v1.LLMFallbackSettings
-	(*SpaceSettings)(nil),               // 40: thinkspace.api.v1.SpaceSettings
-	(*ThinkStateShortcut)(nil),          // 41: thinkspace.api.v1.ThinkStateShortcut
-	(*ComposerCommand)(nil),             // 42: thinkspace.api.v1.ComposerCommand
-	(*SpaceShortcutsCatalog)(nil),       // 43: thinkspace.api.v1.SpaceShortcutsCatalog
-	(*RequirementCheck)(nil),            // 44: thinkspace.api.v1.RequirementCheck
-	(*LocalVerifyProfile)(nil),          // 45: thinkspace.api.v1.LocalVerifyProfile
-	(*ContainerRuntimeProfile)(nil),     // 46: thinkspace.api.v1.ContainerRuntimeProfile
-	(*ThinkStateScaffoldSpec)(nil),      // 47: thinkspace.api.v1.ThinkStateScaffoldSpec
-	(*SaveThinkStateConfigRequest)(nil), // 48: thinkspace.api.v1.SaveThinkStateConfigRequest
-	(*ContainerReadinessResponse)(nil),  // 49: thinkspace.api.v1.ContainerReadinessResponse
-	(*ContextSource)(nil),               // 50: thinkspace.api.v1.ContextSource
-	(*Message)(nil),                     // 51: thinkspace.api.v1.Message
-	(*CandidateProposal)(nil),           // 52: thinkspace.api.v1.CandidateProposal
-	(*FileChangeSummary)(nil),           // 53: thinkspace.api.v1.FileChangeSummary
-	(*CandidateReviewOption)(nil),       // 54: thinkspace.api.v1.CandidateReviewOption
-	(*CandidateResolution)(nil),         // 55: thinkspace.api.v1.CandidateResolution
-	(*WorkPackage)(nil),                 // 56: thinkspace.api.v1.WorkPackage
-	(*EpicGraphPlan)(nil),               // 57: thinkspace.api.v1.EpicGraphPlan
-	(*FlowExecution)(nil),               // 58: thinkspace.api.v1.FlowExecution
-	(*AgentRecord)(nil),                 // 59: thinkspace.api.v1.AgentRecord
-	(*FileDelta)(nil),                   // 60: thinkspace.api.v1.FileDelta
-	(*BranchJoin)(nil),                  // 61: thinkspace.api.v1.BranchJoin
-	(*GraphEvent)(nil),                  // 62: thinkspace.api.v1.GraphEvent
-	(*GraphEventList)(nil),              // 63: thinkspace.api.v1.GraphEventList
-	(*DigestMeta)(nil),                  // 64: thinkspace.api.v1.DigestMeta
-	(*DigestList)(nil),                  // 65: thinkspace.api.v1.DigestList
-	(*PatchDigestRequest)(nil),          // 66: thinkspace.api.v1.PatchDigestRequest
-	(*DigestsUpserted)(nil),             // 67: thinkspace.api.v1.DigestsUpserted
-	(*PinEventRequest)(nil),             // 68: thinkspace.api.v1.PinEventRequest
-	(*UpdateEventRequest)(nil),          // 69: thinkspace.api.v1.UpdateEventRequest
-	(*DetachEventRequest)(nil),          // 70: thinkspace.api.v1.DetachEventRequest
-	(*SpaceContext)(nil),                // 71: thinkspace.api.v1.SpaceContext
-	(*SpaceContextList)(nil),            // 72: thinkspace.api.v1.SpaceContextList
-	(*CreateSpaceContextRequest)(nil),   // 73: thinkspace.api.v1.CreateSpaceContextRequest
-	(*LensResult)(nil),                  // 74: thinkspace.api.v1.LensResult
-	(*AttentionFocus)(nil),              // 75: thinkspace.api.v1.AttentionFocus
-	(*RepoMount)(nil),                   // 76: thinkspace.api.v1.RepoMount
-	(*RepoMountList)(nil),               // 77: thinkspace.api.v1.RepoMountList
-	(*ProposalRecord)(nil),              // 78: thinkspace.api.v1.ProposalRecord
-	(*WorkbenchStatus)(nil),             // 79: thinkspace.api.v1.WorkbenchStatus
-	(*TreeEntry)(nil),                   // 80: thinkspace.api.v1.TreeEntry
-	(*WorkbenchTree)(nil),               // 81: thinkspace.api.v1.WorkbenchTree
-	(*FilePreview)(nil),                 // 82: thinkspace.api.v1.FilePreview
-	(*CandidateDiffResponse)(nil),       // 83: thinkspace.api.v1.CandidateDiffResponse
-	(*ProjectionCoordinate)(nil),        // 84: thinkspace.api.v1.ProjectionCoordinate
-	(*ChatStream)(nil),                  // 85: thinkspace.api.v1.ChatStream
-	(*StreamedGraphEvent)(nil),          // 86: thinkspace.api.v1.StreamedGraphEvent
-	(*SyncHistory)(nil),                 // 87: thinkspace.api.v1.SyncHistory
-	(*SyncSubGraph)(nil),                // 88: thinkspace.api.v1.SyncSubGraph
-	(*LoadHistory)(nil),                 // 89: thinkspace.api.v1.LoadHistory
-	(*LoadSubGraph)(nil),                // 90: thinkspace.api.v1.LoadSubGraph
-	(*RequestStrategy)(nil),             // 91: thinkspace.api.v1.RequestStrategy
-	(*RequestReview)(nil),               // 92: thinkspace.api.v1.RequestReview
-	(*RequestScaffold)(nil),             // 93: thinkspace.api.v1.RequestScaffold
-	(*RequestPhaseGate)(nil),            // 94: thinkspace.api.v1.RequestPhaseGate
-	(*RequestPlanReview)(nil),           // 95: thinkspace.api.v1.RequestPlanReview
-	(*RequestModelFallback)(nil),        // 96: thinkspace.api.v1.RequestModelFallback
-	(*RequestFlowRecovery)(nil),         // 97: thinkspace.api.v1.RequestFlowRecovery
-	(*AvailableSpaces)(nil),             // 98: thinkspace.api.v1.AvailableSpaces
-	(*AsideStarted)(nil),                // 99: thinkspace.api.v1.AsideStarted
-	(*AsideRejoined)(nil),               // 100: thinkspace.api.v1.AsideRejoined
-	(*ChatRuntimeState)(nil),            // 101: thinkspace.api.v1.ChatRuntimeState
-	(*PreviewContext)(nil),              // 102: thinkspace.api.v1.PreviewContext
-	(*FileContextMetaData)(nil),         // 103: thinkspace.api.v1.FileContextMetaData
-	(*FlowTelemetryPayload)(nil),        // 104: thinkspace.api.v1.FlowTelemetryPayload
-	(*AgentTelemetryPayload)(nil),       // 105: thinkspace.api.v1.AgentTelemetryPayload
-	(*TransitionTelemetryPayload)(nil),  // 106: thinkspace.api.v1.TransitionTelemetryPayload
-	(*EscalationTelemetryPayload)(nil),  // 107: thinkspace.api.v1.EscalationTelemetryPayload
-	(*TelemetryData)(nil),               // 108: thinkspace.api.v1.TelemetryData
-	(*TelemetryEvent)(nil),              // 109: thinkspace.api.v1.TelemetryEvent
-	(*FanOut)(nil),                      // 110: thinkspace.api.v1.FanOut
-	(*Manager)(nil),                     // 111: thinkspace.api.v1.Manager
-	(*SubmitPrompt)(nil),                // 112: thinkspace.api.v1.SubmitPrompt
-	(*SelectStrategy)(nil),              // 113: thinkspace.api.v1.SelectStrategy
-	(*ReviewDecision)(nil),              // 114: thinkspace.api.v1.ReviewDecision
-	(*ApproveContext)(nil),              // 115: thinkspace.api.v1.ApproveContext
-	(*ScaffoldDecision)(nil),            // 116: thinkspace.api.v1.ScaffoldDecision
-	(*PhaseGateDecision)(nil),           // 117: thinkspace.api.v1.PhaseGateDecision
-	(*PausePhaseGate)(nil),              // 118: thinkspace.api.v1.PausePhaseGate
-	(*PlanReviewDecision)(nil),          // 119: thinkspace.api.v1.PlanReviewDecision
-	(*ModelFallbackDecision)(nil),       // 120: thinkspace.api.v1.ModelFallbackDecision
-	(*FlowRecoveryDecision)(nil),        // 121: thinkspace.api.v1.FlowRecoveryDecision
-	(*ForkChat)(nil),                    // 122: thinkspace.api.v1.ForkChat
-	(*InlineEdit)(nil),                  // 123: thinkspace.api.v1.InlineEdit
-	(*SwitchBranch)(nil),                // 124: thinkspace.api.v1.SwitchBranch
-	(*RetryTurn)(nil),                   // 125: thinkspace.api.v1.RetryTurn
-	(*CancelTurn)(nil),                  // 126: thinkspace.api.v1.CancelTurn
-	(*StartAside)(nil),                  // 127: thinkspace.api.v1.StartAside
-	(*SubmitAsidePrompt)(nil),           // 128: thinkspace.api.v1.SubmitAsidePrompt
-	(*RejoinAside)(nil),                 // 129: thinkspace.api.v1.RejoinAside
-	(*CancelAsideTurn)(nil),             // 130: thinkspace.api.v1.CancelAsideTurn
-	(*ParkAside)(nil),                   // 131: thinkspace.api.v1.ParkAside
-	(*WSEvent)(nil),                     // 132: thinkspace.api.v1.WSEvent
-	nil,                                 // 133: thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry
-	nil,                                 // 134: thinkspace.api.v1.GraphEvent.EdgesEntry
-	nil,                                 // 135: thinkspace.api.v1.GraphEvent.MetadataEntry
-	nil,                                 // 136: thinkspace.api.v1.WorkbenchStatus.HeadsEntry
-	nil,                                 // 137: thinkspace.api.v1.SyncHistory.DigestsEntry
-	nil,                                 // 138: thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
-	(*ThinkBundle)(nil),                 // 139: thinkspace.api.v1.ThinkBundle
+	(ContextStrategy)(0),                // 2: thinkspace.api.v1.ContextStrategy
+	(PhaseGateAction)(0),                // 3: thinkspace.api.v1.PhaseGateAction
+	(RecoveryAction)(0),                 // 4: thinkspace.api.v1.RecoveryAction
+	(MessageType)(0),                    // 5: thinkspace.api.v1.MessageType
+	(FlowStatus)(0),                     // 6: thinkspace.api.v1.FlowStatus
+	(ContextStage)(0),                   // 7: thinkspace.api.v1.ContextStage
+	(DigestKind)(0),                     // 8: thinkspace.api.v1.DigestKind
+	(BranchForkKind)(0),                 // 9: thinkspace.api.v1.BranchForkKind
+	(BranchJoinMode)(0),                 // 10: thinkspace.api.v1.BranchJoinMode
+	(FileChangeStatus)(0),               // 11: thinkspace.api.v1.FileChangeStatus
+	(FileContextLevel)(0),               // 12: thinkspace.api.v1.FileContextLevel
+	(CandidateVerificationStatus)(0),    // 13: thinkspace.api.v1.CandidateVerificationStatus
+	(CandidateResolutionStatus)(0),      // 14: thinkspace.api.v1.CandidateResolutionStatus
+	(ProposalStatus)(0),                 // 15: thinkspace.api.v1.ProposalStatus
+	(WorkPackageStatus)(0),              // 16: thinkspace.api.v1.WorkPackageStatus
+	(FanInMode)(0),                      // 17: thinkspace.api.v1.FanInMode
+	(ChallengeTrigger)(0),               // 18: thinkspace.api.v1.ChallengeTrigger
+	(ChallengeRetention)(0),             // 19: thinkspace.api.v1.ChallengeRetention
+	(ImagePolicy)(0),                    // 20: thinkspace.api.v1.ImagePolicy
+	(LlmFallbackPolicy)(0),              // 21: thinkspace.api.v1.LlmFallbackPolicy
+	(ModelFallbackAction)(0),            // 22: thinkspace.api.v1.ModelFallbackAction
+	(ModelFallbackScope)(0),             // 23: thinkspace.api.v1.ModelFallbackScope
+	(ComposerCommandKind)(0),            // 24: thinkspace.api.v1.ComposerCommandKind
+	(RuntimeKind)(0),                    // 25: thinkspace.api.v1.RuntimeKind
+	(LocalVerifyLevel)(0),               // 26: thinkspace.api.v1.LocalVerifyLevel
+	(ContainerProfileState)(0),          // 27: thinkspace.api.v1.ContainerProfileState
+	(*AppConfig)(nil),                   // 28: thinkspace.api.v1.AppConfig
+	(*SpaceInfo)(nil),                   // 29: thinkspace.api.v1.SpaceInfo
+	(*CreateSpaceRequest)(nil),          // 30: thinkspace.api.v1.CreateSpaceRequest
+	(*SourceRoot)(nil),                  // 31: thinkspace.api.v1.SourceRoot
+	(*SourceRootList)(nil),              // 32: thinkspace.api.v1.SourceRootList
+	(*UpdateSourceRootRequest)(nil),     // 33: thinkspace.api.v1.UpdateSourceRootRequest
+	(*ChatMeta)(nil),                    // 34: thinkspace.api.v1.ChatMeta
+	(*BranchFork)(nil),                  // 35: thinkspace.api.v1.BranchFork
+	(*ChatMetaList)(nil),                // 36: thinkspace.api.v1.ChatMetaList
+	(*CreateChatRequest)(nil),           // 37: thinkspace.api.v1.CreateChatRequest
+	(*ReviewPolicySettings)(nil),        // 38: thinkspace.api.v1.ReviewPolicySettings
+	(*BundleSettings)(nil),              // 39: thinkspace.api.v1.BundleSettings
+	(*LLMFallbackSettings)(nil),         // 40: thinkspace.api.v1.LLMFallbackSettings
+	(*SpaceSettings)(nil),               // 41: thinkspace.api.v1.SpaceSettings
+	(*ThinkStateShortcut)(nil),          // 42: thinkspace.api.v1.ThinkStateShortcut
+	(*ComposerCommand)(nil),             // 43: thinkspace.api.v1.ComposerCommand
+	(*ComposerModePreset)(nil),          // 44: thinkspace.api.v1.ComposerModePreset
+	(*SpaceShortcutsCatalog)(nil),       // 45: thinkspace.api.v1.SpaceShortcutsCatalog
+	(*AvailableModel)(nil),              // 46: thinkspace.api.v1.AvailableModel
+	(*SpaceModelsCatalog)(nil),          // 47: thinkspace.api.v1.SpaceModelsCatalog
+	(*RequirementCheck)(nil),            // 48: thinkspace.api.v1.RequirementCheck
+	(*LocalVerifyProfile)(nil),          // 49: thinkspace.api.v1.LocalVerifyProfile
+	(*ContainerRuntimeProfile)(nil),     // 50: thinkspace.api.v1.ContainerRuntimeProfile
+	(*ThinkStateScaffoldSpec)(nil),      // 51: thinkspace.api.v1.ThinkStateScaffoldSpec
+	(*SaveThinkStateConfigRequest)(nil), // 52: thinkspace.api.v1.SaveThinkStateConfigRequest
+	(*ContainerReadinessResponse)(nil),  // 53: thinkspace.api.v1.ContainerReadinessResponse
+	(*ContextSource)(nil),               // 54: thinkspace.api.v1.ContextSource
+	(*Message)(nil),                     // 55: thinkspace.api.v1.Message
+	(*CandidateProposal)(nil),           // 56: thinkspace.api.v1.CandidateProposal
+	(*FileChangeSummary)(nil),           // 57: thinkspace.api.v1.FileChangeSummary
+	(*CandidateReviewOption)(nil),       // 58: thinkspace.api.v1.CandidateReviewOption
+	(*CandidateResolution)(nil),         // 59: thinkspace.api.v1.CandidateResolution
+	(*WorkPackage)(nil),                 // 60: thinkspace.api.v1.WorkPackage
+	(*EpicGraphPlan)(nil),               // 61: thinkspace.api.v1.EpicGraphPlan
+	(*FlowExecution)(nil),               // 62: thinkspace.api.v1.FlowExecution
+	(*AgentRecord)(nil),                 // 63: thinkspace.api.v1.AgentRecord
+	(*FileDelta)(nil),                   // 64: thinkspace.api.v1.FileDelta
+	(*BranchJoin)(nil),                  // 65: thinkspace.api.v1.BranchJoin
+	(*GraphEvent)(nil),                  // 66: thinkspace.api.v1.GraphEvent
+	(*GraphEventList)(nil),              // 67: thinkspace.api.v1.GraphEventList
+	(*DigestMeta)(nil),                  // 68: thinkspace.api.v1.DigestMeta
+	(*DigestList)(nil),                  // 69: thinkspace.api.v1.DigestList
+	(*PatchDigestRequest)(nil),          // 70: thinkspace.api.v1.PatchDigestRequest
+	(*DigestsUpserted)(nil),             // 71: thinkspace.api.v1.DigestsUpserted
+	(*PinEventRequest)(nil),             // 72: thinkspace.api.v1.PinEventRequest
+	(*UpdateEventRequest)(nil),          // 73: thinkspace.api.v1.UpdateEventRequest
+	(*DetachEventRequest)(nil),          // 74: thinkspace.api.v1.DetachEventRequest
+	(*SpaceContext)(nil),                // 75: thinkspace.api.v1.SpaceContext
+	(*SpaceContextList)(nil),            // 76: thinkspace.api.v1.SpaceContextList
+	(*CreateSpaceContextRequest)(nil),   // 77: thinkspace.api.v1.CreateSpaceContextRequest
+	(*LensResult)(nil),                  // 78: thinkspace.api.v1.LensResult
+	(*AttentionFocus)(nil),              // 79: thinkspace.api.v1.AttentionFocus
+	(*RepoMount)(nil),                   // 80: thinkspace.api.v1.RepoMount
+	(*RepoMountList)(nil),               // 81: thinkspace.api.v1.RepoMountList
+	(*ProposalRecord)(nil),              // 82: thinkspace.api.v1.ProposalRecord
+	(*WorkbenchStatus)(nil),             // 83: thinkspace.api.v1.WorkbenchStatus
+	(*TreeEntry)(nil),                   // 84: thinkspace.api.v1.TreeEntry
+	(*WorkbenchTree)(nil),               // 85: thinkspace.api.v1.WorkbenchTree
+	(*FilePreview)(nil),                 // 86: thinkspace.api.v1.FilePreview
+	(*CandidateDiffResponse)(nil),       // 87: thinkspace.api.v1.CandidateDiffResponse
+	(*ProjectionCoordinate)(nil),        // 88: thinkspace.api.v1.ProjectionCoordinate
+	(*ChatStream)(nil),                  // 89: thinkspace.api.v1.ChatStream
+	(*StreamedGraphEvent)(nil),          // 90: thinkspace.api.v1.StreamedGraphEvent
+	(*SyncHistory)(nil),                 // 91: thinkspace.api.v1.SyncHistory
+	(*SyncSubGraph)(nil),                // 92: thinkspace.api.v1.SyncSubGraph
+	(*LoadHistory)(nil),                 // 93: thinkspace.api.v1.LoadHistory
+	(*LoadSubGraph)(nil),                // 94: thinkspace.api.v1.LoadSubGraph
+	(*RequestStrategy)(nil),             // 95: thinkspace.api.v1.RequestStrategy
+	(*RequestReview)(nil),               // 96: thinkspace.api.v1.RequestReview
+	(*RequestScaffold)(nil),             // 97: thinkspace.api.v1.RequestScaffold
+	(*RequestPhaseGate)(nil),            // 98: thinkspace.api.v1.RequestPhaseGate
+	(*RequestPlanReview)(nil),           // 99: thinkspace.api.v1.RequestPlanReview
+	(*RequestModelFallback)(nil),        // 100: thinkspace.api.v1.RequestModelFallback
+	(*RequestFlowRecovery)(nil),         // 101: thinkspace.api.v1.RequestFlowRecovery
+	(*AvailableSpaces)(nil),             // 102: thinkspace.api.v1.AvailableSpaces
+	(*AsideStarted)(nil),                // 103: thinkspace.api.v1.AsideStarted
+	(*AsideRejoined)(nil),               // 104: thinkspace.api.v1.AsideRejoined
+	(*ChatRuntimeState)(nil),            // 105: thinkspace.api.v1.ChatRuntimeState
+	(*PreviewContext)(nil),              // 106: thinkspace.api.v1.PreviewContext
+	(*FileContextMetaData)(nil),         // 107: thinkspace.api.v1.FileContextMetaData
+	(*FlowTelemetryPayload)(nil),        // 108: thinkspace.api.v1.FlowTelemetryPayload
+	(*AgentTelemetryPayload)(nil),       // 109: thinkspace.api.v1.AgentTelemetryPayload
+	(*TransitionTelemetryPayload)(nil),  // 110: thinkspace.api.v1.TransitionTelemetryPayload
+	(*EscalationTelemetryPayload)(nil),  // 111: thinkspace.api.v1.EscalationTelemetryPayload
+	(*TelemetryData)(nil),               // 112: thinkspace.api.v1.TelemetryData
+	(*TelemetryEvent)(nil),              // 113: thinkspace.api.v1.TelemetryEvent
+	(*FanOut)(nil),                      // 114: thinkspace.api.v1.FanOut
+	(*Manager)(nil),                     // 115: thinkspace.api.v1.Manager
+	(*SubmitPrompt)(nil),                // 116: thinkspace.api.v1.SubmitPrompt
+	(*SelectStrategy)(nil),              // 117: thinkspace.api.v1.SelectStrategy
+	(*ReviewDecision)(nil),              // 118: thinkspace.api.v1.ReviewDecision
+	(*ApproveContext)(nil),              // 119: thinkspace.api.v1.ApproveContext
+	(*ScaffoldDecision)(nil),            // 120: thinkspace.api.v1.ScaffoldDecision
+	(*PhaseGateDecision)(nil),           // 121: thinkspace.api.v1.PhaseGateDecision
+	(*PausePhaseGate)(nil),              // 122: thinkspace.api.v1.PausePhaseGate
+	(*PlanReviewDecision)(nil),          // 123: thinkspace.api.v1.PlanReviewDecision
+	(*ModelFallbackDecision)(nil),       // 124: thinkspace.api.v1.ModelFallbackDecision
+	(*FlowRecoveryDecision)(nil),        // 125: thinkspace.api.v1.FlowRecoveryDecision
+	(*ForkChat)(nil),                    // 126: thinkspace.api.v1.ForkChat
+	(*InlineEdit)(nil),                  // 127: thinkspace.api.v1.InlineEdit
+	(*SwitchBranch)(nil),                // 128: thinkspace.api.v1.SwitchBranch
+	(*RetryTurn)(nil),                   // 129: thinkspace.api.v1.RetryTurn
+	(*CancelTurn)(nil),                  // 130: thinkspace.api.v1.CancelTurn
+	(*StartAside)(nil),                  // 131: thinkspace.api.v1.StartAside
+	(*SubmitAsidePrompt)(nil),           // 132: thinkspace.api.v1.SubmitAsidePrompt
+	(*RejoinAside)(nil),                 // 133: thinkspace.api.v1.RejoinAside
+	(*CancelAsideTurn)(nil),             // 134: thinkspace.api.v1.CancelAsideTurn
+	(*ParkAside)(nil),                   // 135: thinkspace.api.v1.ParkAside
+	(*WSEvent)(nil),                     // 136: thinkspace.api.v1.WSEvent
+	nil,                                 // 137: thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry
+	nil,                                 // 138: thinkspace.api.v1.GraphEvent.EdgesEntry
+	nil,                                 // 139: thinkspace.api.v1.GraphEvent.MetadataEntry
+	nil,                                 // 140: thinkspace.api.v1.WorkbenchStatus.HeadsEntry
+	nil,                                 // 141: thinkspace.api.v1.SyncHistory.DigestsEntry
+	nil,                                 // 142: thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
+	(*ThinkBundle)(nil),                 // 143: thinkspace.api.v1.ThinkBundle
 }
 var file_src_thinkspace_api_v1_events_proto_depIdxs = []int32{
-	24,  // 0: thinkspace.api.v1.SourceRoot.runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	30,  // 1: thinkspace.api.v1.SourceRootList.roots:type_name -> thinkspace.api.v1.SourceRoot
-	24,  // 2: thinkspace.api.v1.UpdateSourceRootRequest.runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	8,   // 3: thinkspace.api.v1.BranchFork.kind:type_name -> thinkspace.api.v1.BranchForkKind
-	33,  // 4: thinkspace.api.v1.ChatMetaList.chats:type_name -> thinkspace.api.v1.ChatMeta
-	20,  // 5: thinkspace.api.v1.LLMFallbackSettings.policy:type_name -> thinkspace.api.v1.LlmFallbackPolicy
-	37,  // 6: thinkspace.api.v1.SpaceSettings.review_policy:type_name -> thinkspace.api.v1.ReviewPolicySettings
-	37,  // 7: thinkspace.api.v1.SpaceSettings.worker_review_policy:type_name -> thinkspace.api.v1.ReviewPolicySettings
-	38,  // 8: thinkspace.api.v1.SpaceSettings.bundle:type_name -> thinkspace.api.v1.BundleSettings
-	39,  // 9: thinkspace.api.v1.SpaceSettings.llm_fallback:type_name -> thinkspace.api.v1.LLMFallbackSettings
-	17,  // 10: thinkspace.api.v1.SpaceSettings.challenge_trigger:type_name -> thinkspace.api.v1.ChallengeTrigger
-	18,  // 11: thinkspace.api.v1.SpaceSettings.challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
-	19,  // 12: thinkspace.api.v1.SpaceSettings.image_policy:type_name -> thinkspace.api.v1.ImagePolicy
-	23,  // 13: thinkspace.api.v1.ComposerCommand.kind:type_name -> thinkspace.api.v1.ComposerCommandKind
-	17,  // 14: thinkspace.api.v1.SpaceShortcutsCatalog.default_challenge_trigger:type_name -> thinkspace.api.v1.ChallengeTrigger
-	18,  // 15: thinkspace.api.v1.SpaceShortcutsCatalog.default_challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
-	41,  // 16: thinkspace.api.v1.SpaceShortcutsCatalog.shortcuts:type_name -> thinkspace.api.v1.ThinkStateShortcut
-	42,  // 17: thinkspace.api.v1.SpaceShortcutsCatalog.commands:type_name -> thinkspace.api.v1.ComposerCommand
-	25,  // 18: thinkspace.api.v1.LocalVerifyProfile.level:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	44,  // 19: thinkspace.api.v1.LocalVerifyProfile.requirements:type_name -> thinkspace.api.v1.RequirementCheck
-	26,  // 20: thinkspace.api.v1.ContainerRuntimeProfile.state:type_name -> thinkspace.api.v1.ContainerProfileState
-	44,  // 21: thinkspace.api.v1.ContainerRuntimeProfile.requirements:type_name -> thinkspace.api.v1.RequirementCheck
-	24,  // 22: thinkspace.api.v1.ThinkStateScaffoldSpec.recommended_runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	24,  // 23: thinkspace.api.v1.ThinkStateScaffoldSpec.current_root_runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	25,  // 24: thinkspace.api.v1.ThinkStateScaffoldSpec.recommended_local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	25,  // 25: thinkspace.api.v1.ThinkStateScaffoldSpec.current_local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	46,  // 26: thinkspace.api.v1.ThinkStateScaffoldSpec.container:type_name -> thinkspace.api.v1.ContainerRuntimeProfile
-	45,  // 27: thinkspace.api.v1.ThinkStateScaffoldSpec.local_profiles:type_name -> thinkspace.api.v1.LocalVerifyProfile
-	24,  // 28: thinkspace.api.v1.SaveThinkStateConfigRequest.selected_runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	25,  // 29: thinkspace.api.v1.SaveThinkStateConfigRequest.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	26,  // 30: thinkspace.api.v1.ContainerReadinessResponse.state:type_name -> thinkspace.api.v1.ContainerProfileState
-	44,  // 31: thinkspace.api.v1.ContainerReadinessResponse.requirements:type_name -> thinkspace.api.v1.RequirementCheck
-	4,   // 32: thinkspace.api.v1.Message.type:type_name -> thinkspace.api.v1.MessageType
-	10,  // 33: thinkspace.api.v1.FileChangeSummary.status:type_name -> thinkspace.api.v1.FileChangeStatus
-	53,  // 34: thinkspace.api.v1.CandidateReviewOption.files:type_name -> thinkspace.api.v1.FileChangeSummary
-	12,  // 35: thinkspace.api.v1.CandidateResolution.verification_status:type_name -> thinkspace.api.v1.CandidateVerificationStatus
-	13,  // 36: thinkspace.api.v1.CandidateResolution.resolution_status:type_name -> thinkspace.api.v1.CandidateResolutionStatus
-	53,  // 37: thinkspace.api.v1.CandidateResolution.files:type_name -> thinkspace.api.v1.FileChangeSummary
-	15,  // 38: thinkspace.api.v1.WorkPackage.status:type_name -> thinkspace.api.v1.WorkPackageStatus
-	16,  // 39: thinkspace.api.v1.WorkPackage.fan_in_mode:type_name -> thinkspace.api.v1.FanInMode
-	56,  // 40: thinkspace.api.v1.EpicGraphPlan.packages:type_name -> thinkspace.api.v1.WorkPackage
-	16,  // 41: thinkspace.api.v1.EpicGraphPlan.default_fan_in_mode:type_name -> thinkspace.api.v1.FanInMode
-	133, // 42: thinkspace.api.v1.EpicGraphPlan.phase_fan_in_modes:type_name -> thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry
-	5,   // 43: thinkspace.api.v1.FlowExecution.status:type_name -> thinkspace.api.v1.FlowStatus
-	59,  // 44: thinkspace.api.v1.FlowExecution.agents:type_name -> thinkspace.api.v1.AgentRecord
-	57,  // 45: thinkspace.api.v1.FlowExecution.epic_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
-	53,  // 46: thinkspace.api.v1.AgentRecord.files:type_name -> thinkspace.api.v1.FileChangeSummary
-	9,   // 47: thinkspace.api.v1.BranchJoin.mode:type_name -> thinkspace.api.v1.BranchJoinMode
-	134, // 48: thinkspace.api.v1.GraphEvent.edges:type_name -> thinkspace.api.v1.GraphEvent.EdgesEntry
-	135, // 49: thinkspace.api.v1.GraphEvent.metadata:type_name -> thinkspace.api.v1.GraphEvent.MetadataEntry
-	51,  // 50: thinkspace.api.v1.GraphEvent.message:type_name -> thinkspace.api.v1.Message
-	52,  // 51: thinkspace.api.v1.GraphEvent.candidate_proposal:type_name -> thinkspace.api.v1.CandidateProposal
-	55,  // 52: thinkspace.api.v1.GraphEvent.candidate_resolution:type_name -> thinkspace.api.v1.CandidateResolution
-	58,  // 53: thinkspace.api.v1.GraphEvent.flow_execution:type_name -> thinkspace.api.v1.FlowExecution
-	60,  // 54: thinkspace.api.v1.GraphEvent.file_delta:type_name -> thinkspace.api.v1.FileDelta
-	61,  // 55: thinkspace.api.v1.GraphEvent.branch_join:type_name -> thinkspace.api.v1.BranchJoin
-	34,  // 56: thinkspace.api.v1.GraphEvent.branch_fork:type_name -> thinkspace.api.v1.BranchFork
-	62,  // 57: thinkspace.api.v1.GraphEventList.events:type_name -> thinkspace.api.v1.GraphEvent
-	7,   // 58: thinkspace.api.v1.DigestMeta.kind:type_name -> thinkspace.api.v1.DigestKind
-	64,  // 59: thinkspace.api.v1.DigestList.digests:type_name -> thinkspace.api.v1.DigestMeta
-	64,  // 60: thinkspace.api.v1.DigestsUpserted.digests:type_name -> thinkspace.api.v1.DigestMeta
-	71,  // 61: thinkspace.api.v1.SpaceContextList.contexts:type_name -> thinkspace.api.v1.SpaceContext
-	71,  // 62: thinkspace.api.v1.LensResult.space_contexts:type_name -> thinkspace.api.v1.SpaceContext
-	64,  // 63: thinkspace.api.v1.LensResult.digests:type_name -> thinkspace.api.v1.DigestMeta
-	62,  // 64: thinkspace.api.v1.LensResult.events:type_name -> thinkspace.api.v1.GraphEvent
-	76,  // 65: thinkspace.api.v1.RepoMountList.repos:type_name -> thinkspace.api.v1.RepoMount
-	14,  // 66: thinkspace.api.v1.ProposalRecord.status:type_name -> thinkspace.api.v1.ProposalStatus
-	78,  // 67: thinkspace.api.v1.WorkbenchStatus.proposals:type_name -> thinkspace.api.v1.ProposalRecord
-	136, // 68: thinkspace.api.v1.WorkbenchStatus.heads:type_name -> thinkspace.api.v1.WorkbenchStatus.HeadsEntry
-	80,  // 69: thinkspace.api.v1.WorkbenchTree.entries:type_name -> thinkspace.api.v1.TreeEntry
-	53,  // 70: thinkspace.api.v1.CandidateDiffResponse.files:type_name -> thinkspace.api.v1.FileChangeSummary
-	84,  // 71: thinkspace.api.v1.ChatStream.coordinate:type_name -> thinkspace.api.v1.ProjectionCoordinate
-	62,  // 72: thinkspace.api.v1.StreamedGraphEvent.event:type_name -> thinkspace.api.v1.GraphEvent
-	62,  // 73: thinkspace.api.v1.SyncHistory.recent_events:type_name -> thinkspace.api.v1.GraphEvent
-	137, // 74: thinkspace.api.v1.SyncHistory.digests:type_name -> thinkspace.api.v1.SyncHistory.DigestsEntry
-	75,  // 75: thinkspace.api.v1.SyncHistory.focus:type_name -> thinkspace.api.v1.AttentionFocus
-	62,  // 76: thinkspace.api.v1.SyncSubGraph.events:type_name -> thinkspace.api.v1.GraphEvent
-	54,  // 77: thinkspace.api.v1.RequestReview.candidates:type_name -> thinkspace.api.v1.CandidateReviewOption
-	47,  // 78: thinkspace.api.v1.RequestScaffold.spec:type_name -> thinkspace.api.v1.ThinkStateScaffoldSpec
-	57,  // 79: thinkspace.api.v1.RequestPlanReview.plan:type_name -> thinkspace.api.v1.EpicGraphPlan
-	56,  // 80: thinkspace.api.v1.RequestFlowRecovery.failed_packages:type_name -> thinkspace.api.v1.WorkPackage
-	28,  // 81: thinkspace.api.v1.AvailableSpaces.spaces:type_name -> thinkspace.api.v1.SpaceInfo
-	9,   // 82: thinkspace.api.v1.AsideRejoined.mode:type_name -> thinkspace.api.v1.BranchJoinMode
-	64,  // 83: thinkspace.api.v1.AsideRejoined.digests:type_name -> thinkspace.api.v1.DigestMeta
-	103, // 84: thinkspace.api.v1.PreviewContext.file_contexts:type_name -> thinkspace.api.v1.FileContextMetaData
-	75,  // 85: thinkspace.api.v1.PreviewContext.focus:type_name -> thinkspace.api.v1.AttentionFocus
-	6,   // 86: thinkspace.api.v1.PreviewContext.stage:type_name -> thinkspace.api.v1.ContextStage
-	11,  // 87: thinkspace.api.v1.FileContextMetaData.level:type_name -> thinkspace.api.v1.FileContextLevel
-	24,  // 88: thinkspace.api.v1.TransitionTelemetryPayload.runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	25,  // 89: thinkspace.api.v1.TransitionTelemetryPayload.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	1,   // 90: thinkspace.api.v1.EscalationTelemetryPayload.recommended_flow:type_name -> thinkspace.api.v1.EscalationFlow
-	104, // 91: thinkspace.api.v1.TelemetryData.flow_payload:type_name -> thinkspace.api.v1.FlowTelemetryPayload
-	105, // 92: thinkspace.api.v1.TelemetryData.agent_payload:type_name -> thinkspace.api.v1.AgentTelemetryPayload
-	106, // 93: thinkspace.api.v1.TelemetryData.transition_payload:type_name -> thinkspace.api.v1.TransitionTelemetryPayload
-	107, // 94: thinkspace.api.v1.TelemetryData.escalation_payload:type_name -> thinkspace.api.v1.EscalationTelemetryPayload
-	108, // 95: thinkspace.api.v1.TelemetryEvent.event:type_name -> thinkspace.api.v1.TelemetryData
-	1,   // 96: thinkspace.api.v1.SubmitPrompt.flow_override:type_name -> thinkspace.api.v1.EscalationFlow
-	50,  // 97: thinkspace.api.v1.SubmitPrompt.context_sources:type_name -> thinkspace.api.v1.ContextSource
-	0,   // 98: thinkspace.api.v1.SelectStrategy.strategy_id:type_name -> thinkspace.api.v1.DelegationStrategy
-	18,  // 99: thinkspace.api.v1.SelectStrategy.challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
-	138, // 100: thinkspace.api.v1.ApproveContext.branch_instructions:type_name -> thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
-	24,  // 101: thinkspace.api.v1.ScaffoldDecision.selected_runtime:type_name -> thinkspace.api.v1.RuntimeKind
-	25,  // 102: thinkspace.api.v1.ScaffoldDecision.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
-	2,   // 103: thinkspace.api.v1.PhaseGateDecision.action:type_name -> thinkspace.api.v1.PhaseGateAction
-	57,  // 104: thinkspace.api.v1.PlanReviewDecision.tuned_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
-	21,  // 105: thinkspace.api.v1.ModelFallbackDecision.action:type_name -> thinkspace.api.v1.ModelFallbackAction
-	22,  // 106: thinkspace.api.v1.ModelFallbackDecision.scope:type_name -> thinkspace.api.v1.ModelFallbackScope
-	3,   // 107: thinkspace.api.v1.FlowRecoveryDecision.action:type_name -> thinkspace.api.v1.RecoveryAction
-	50,  // 108: thinkspace.api.v1.StartAside.context_sources:type_name -> thinkspace.api.v1.ContextSource
-	50,  // 109: thinkspace.api.v1.SubmitAsidePrompt.context_sources:type_name -> thinkspace.api.v1.ContextSource
-	9,   // 110: thinkspace.api.v1.RejoinAside.mode:type_name -> thinkspace.api.v1.BranchJoinMode
-	85,  // 111: thinkspace.api.v1.WSEvent.chat_stream:type_name -> thinkspace.api.v1.ChatStream
-	109, // 112: thinkspace.api.v1.WSEvent.telemetry_event:type_name -> thinkspace.api.v1.TelemetryEvent
-	86,  // 113: thinkspace.api.v1.WSEvent.streamed_graph_event:type_name -> thinkspace.api.v1.StreamedGraphEvent
-	91,  // 114: thinkspace.api.v1.WSEvent.request_strategy:type_name -> thinkspace.api.v1.RequestStrategy
-	92,  // 115: thinkspace.api.v1.WSEvent.request_review:type_name -> thinkspace.api.v1.RequestReview
-	93,  // 116: thinkspace.api.v1.WSEvent.request_scaffold:type_name -> thinkspace.api.v1.RequestScaffold
-	94,  // 117: thinkspace.api.v1.WSEvent.request_phase_gate:type_name -> thinkspace.api.v1.RequestPhaseGate
-	95,  // 118: thinkspace.api.v1.WSEvent.request_plan_review:type_name -> thinkspace.api.v1.RequestPlanReview
-	96,  // 119: thinkspace.api.v1.WSEvent.request_model_fallback:type_name -> thinkspace.api.v1.RequestModelFallback
-	97,  // 120: thinkspace.api.v1.WSEvent.request_flow_recovery:type_name -> thinkspace.api.v1.RequestFlowRecovery
-	98,  // 121: thinkspace.api.v1.WSEvent.available_spaces:type_name -> thinkspace.api.v1.AvailableSpaces
-	87,  // 122: thinkspace.api.v1.WSEvent.sync_history:type_name -> thinkspace.api.v1.SyncHistory
-	88,  // 123: thinkspace.api.v1.WSEvent.sync_sub_graph:type_name -> thinkspace.api.v1.SyncSubGraph
-	102, // 124: thinkspace.api.v1.WSEvent.preview_context:type_name -> thinkspace.api.v1.PreviewContext
-	99,  // 125: thinkspace.api.v1.WSEvent.aside_started:type_name -> thinkspace.api.v1.AsideStarted
-	100, // 126: thinkspace.api.v1.WSEvent.aside_rejoined:type_name -> thinkspace.api.v1.AsideRejoined
-	101, // 127: thinkspace.api.v1.WSEvent.chat_runtime_state:type_name -> thinkspace.api.v1.ChatRuntimeState
-	67,  // 128: thinkspace.api.v1.WSEvent.digests_upserted:type_name -> thinkspace.api.v1.DigestsUpserted
-	139, // 129: thinkspace.api.v1.WSEvent.think_bundle:type_name -> thinkspace.api.v1.ThinkBundle
-	112, // 130: thinkspace.api.v1.WSEvent.submit_prompt:type_name -> thinkspace.api.v1.SubmitPrompt
-	113, // 131: thinkspace.api.v1.WSEvent.select_strategy:type_name -> thinkspace.api.v1.SelectStrategy
-	114, // 132: thinkspace.api.v1.WSEvent.review_decision:type_name -> thinkspace.api.v1.ReviewDecision
-	115, // 133: thinkspace.api.v1.WSEvent.approve_context:type_name -> thinkspace.api.v1.ApproveContext
-	116, // 134: thinkspace.api.v1.WSEvent.scaffold_decision:type_name -> thinkspace.api.v1.ScaffoldDecision
-	117, // 135: thinkspace.api.v1.WSEvent.phase_gate_decision:type_name -> thinkspace.api.v1.PhaseGateDecision
-	118, // 136: thinkspace.api.v1.WSEvent.pause_phase_gate:type_name -> thinkspace.api.v1.PausePhaseGate
-	119, // 137: thinkspace.api.v1.WSEvent.plan_review_decision:type_name -> thinkspace.api.v1.PlanReviewDecision
-	120, // 138: thinkspace.api.v1.WSEvent.model_fallback_decision:type_name -> thinkspace.api.v1.ModelFallbackDecision
-	121, // 139: thinkspace.api.v1.WSEvent.flow_recovery_decision:type_name -> thinkspace.api.v1.FlowRecoveryDecision
-	89,  // 140: thinkspace.api.v1.WSEvent.load_history:type_name -> thinkspace.api.v1.LoadHistory
-	90,  // 141: thinkspace.api.v1.WSEvent.load_sub_graph:type_name -> thinkspace.api.v1.LoadSubGraph
-	122, // 142: thinkspace.api.v1.WSEvent.fork_chat:type_name -> thinkspace.api.v1.ForkChat
-	123, // 143: thinkspace.api.v1.WSEvent.inline_edit:type_name -> thinkspace.api.v1.InlineEdit
-	124, // 144: thinkspace.api.v1.WSEvent.switch_branch:type_name -> thinkspace.api.v1.SwitchBranch
-	125, // 145: thinkspace.api.v1.WSEvent.retry_turn:type_name -> thinkspace.api.v1.RetryTurn
-	126, // 146: thinkspace.api.v1.WSEvent.cancel_turn:type_name -> thinkspace.api.v1.CancelTurn
-	127, // 147: thinkspace.api.v1.WSEvent.start_aside:type_name -> thinkspace.api.v1.StartAside
-	128, // 148: thinkspace.api.v1.WSEvent.submit_aside_prompt:type_name -> thinkspace.api.v1.SubmitAsidePrompt
-	129, // 149: thinkspace.api.v1.WSEvent.rejoin_aside:type_name -> thinkspace.api.v1.RejoinAside
-	130, // 150: thinkspace.api.v1.WSEvent.cancel_aside_turn:type_name -> thinkspace.api.v1.CancelAsideTurn
-	131, // 151: thinkspace.api.v1.WSEvent.park_aside:type_name -> thinkspace.api.v1.ParkAside
-	16,  // 152: thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry.value:type_name -> thinkspace.api.v1.FanInMode
-	64,  // 153: thinkspace.api.v1.SyncHistory.DigestsEntry.value:type_name -> thinkspace.api.v1.DigestMeta
-	154, // [154:154] is the sub-list for method output_type
-	154, // [154:154] is the sub-list for method input_type
-	154, // [154:154] is the sub-list for extension type_name
-	154, // [154:154] is the sub-list for extension extendee
-	0,   // [0:154] is the sub-list for field type_name
+	25,  // 0: thinkspace.api.v1.SourceRoot.runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	31,  // 1: thinkspace.api.v1.SourceRootList.roots:type_name -> thinkspace.api.v1.SourceRoot
+	25,  // 2: thinkspace.api.v1.UpdateSourceRootRequest.runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	9,   // 3: thinkspace.api.v1.BranchFork.kind:type_name -> thinkspace.api.v1.BranchForkKind
+	34,  // 4: thinkspace.api.v1.ChatMetaList.chats:type_name -> thinkspace.api.v1.ChatMeta
+	21,  // 5: thinkspace.api.v1.LLMFallbackSettings.policy:type_name -> thinkspace.api.v1.LlmFallbackPolicy
+	38,  // 6: thinkspace.api.v1.SpaceSettings.review_policy:type_name -> thinkspace.api.v1.ReviewPolicySettings
+	38,  // 7: thinkspace.api.v1.SpaceSettings.worker_review_policy:type_name -> thinkspace.api.v1.ReviewPolicySettings
+	39,  // 8: thinkspace.api.v1.SpaceSettings.bundle:type_name -> thinkspace.api.v1.BundleSettings
+	40,  // 9: thinkspace.api.v1.SpaceSettings.llm_fallback:type_name -> thinkspace.api.v1.LLMFallbackSettings
+	18,  // 10: thinkspace.api.v1.SpaceSettings.challenge_trigger:type_name -> thinkspace.api.v1.ChallengeTrigger
+	19,  // 11: thinkspace.api.v1.SpaceSettings.challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
+	20,  // 12: thinkspace.api.v1.SpaceSettings.image_policy:type_name -> thinkspace.api.v1.ImagePolicy
+	24,  // 13: thinkspace.api.v1.ComposerCommand.kind:type_name -> thinkspace.api.v1.ComposerCommandKind
+	2,   // 14: thinkspace.api.v1.ComposerModePreset.default_strategy:type_name -> thinkspace.api.v1.ContextStrategy
+	18,  // 15: thinkspace.api.v1.SpaceShortcutsCatalog.default_challenge_trigger:type_name -> thinkspace.api.v1.ChallengeTrigger
+	19,  // 16: thinkspace.api.v1.SpaceShortcutsCatalog.default_challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
+	42,  // 17: thinkspace.api.v1.SpaceShortcutsCatalog.shortcuts:type_name -> thinkspace.api.v1.ThinkStateShortcut
+	43,  // 18: thinkspace.api.v1.SpaceShortcutsCatalog.commands:type_name -> thinkspace.api.v1.ComposerCommand
+	44,  // 19: thinkspace.api.v1.SpaceShortcutsCatalog.mode_presets:type_name -> thinkspace.api.v1.ComposerModePreset
+	46,  // 20: thinkspace.api.v1.SpaceModelsCatalog.available_models:type_name -> thinkspace.api.v1.AvailableModel
+	26,  // 21: thinkspace.api.v1.LocalVerifyProfile.level:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	48,  // 22: thinkspace.api.v1.LocalVerifyProfile.requirements:type_name -> thinkspace.api.v1.RequirementCheck
+	27,  // 23: thinkspace.api.v1.ContainerRuntimeProfile.state:type_name -> thinkspace.api.v1.ContainerProfileState
+	48,  // 24: thinkspace.api.v1.ContainerRuntimeProfile.requirements:type_name -> thinkspace.api.v1.RequirementCheck
+	25,  // 25: thinkspace.api.v1.ThinkStateScaffoldSpec.recommended_runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	25,  // 26: thinkspace.api.v1.ThinkStateScaffoldSpec.current_root_runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	26,  // 27: thinkspace.api.v1.ThinkStateScaffoldSpec.recommended_local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	26,  // 28: thinkspace.api.v1.ThinkStateScaffoldSpec.current_local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	50,  // 29: thinkspace.api.v1.ThinkStateScaffoldSpec.container:type_name -> thinkspace.api.v1.ContainerRuntimeProfile
+	49,  // 30: thinkspace.api.v1.ThinkStateScaffoldSpec.local_profiles:type_name -> thinkspace.api.v1.LocalVerifyProfile
+	25,  // 31: thinkspace.api.v1.SaveThinkStateConfigRequest.selected_runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	26,  // 32: thinkspace.api.v1.SaveThinkStateConfigRequest.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	27,  // 33: thinkspace.api.v1.ContainerReadinessResponse.state:type_name -> thinkspace.api.v1.ContainerProfileState
+	48,  // 34: thinkspace.api.v1.ContainerReadinessResponse.requirements:type_name -> thinkspace.api.v1.RequirementCheck
+	5,   // 35: thinkspace.api.v1.Message.type:type_name -> thinkspace.api.v1.MessageType
+	11,  // 36: thinkspace.api.v1.FileChangeSummary.status:type_name -> thinkspace.api.v1.FileChangeStatus
+	57,  // 37: thinkspace.api.v1.CandidateReviewOption.files:type_name -> thinkspace.api.v1.FileChangeSummary
+	13,  // 38: thinkspace.api.v1.CandidateResolution.verification_status:type_name -> thinkspace.api.v1.CandidateVerificationStatus
+	14,  // 39: thinkspace.api.v1.CandidateResolution.resolution_status:type_name -> thinkspace.api.v1.CandidateResolutionStatus
+	57,  // 40: thinkspace.api.v1.CandidateResolution.files:type_name -> thinkspace.api.v1.FileChangeSummary
+	16,  // 41: thinkspace.api.v1.WorkPackage.status:type_name -> thinkspace.api.v1.WorkPackageStatus
+	17,  // 42: thinkspace.api.v1.WorkPackage.fan_in_mode:type_name -> thinkspace.api.v1.FanInMode
+	60,  // 43: thinkspace.api.v1.EpicGraphPlan.packages:type_name -> thinkspace.api.v1.WorkPackage
+	17,  // 44: thinkspace.api.v1.EpicGraphPlan.default_fan_in_mode:type_name -> thinkspace.api.v1.FanInMode
+	137, // 45: thinkspace.api.v1.EpicGraphPlan.phase_fan_in_modes:type_name -> thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry
+	6,   // 46: thinkspace.api.v1.FlowExecution.status:type_name -> thinkspace.api.v1.FlowStatus
+	63,  // 47: thinkspace.api.v1.FlowExecution.agents:type_name -> thinkspace.api.v1.AgentRecord
+	61,  // 48: thinkspace.api.v1.FlowExecution.epic_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
+	57,  // 49: thinkspace.api.v1.AgentRecord.files:type_name -> thinkspace.api.v1.FileChangeSummary
+	10,  // 50: thinkspace.api.v1.BranchJoin.mode:type_name -> thinkspace.api.v1.BranchJoinMode
+	138, // 51: thinkspace.api.v1.GraphEvent.edges:type_name -> thinkspace.api.v1.GraphEvent.EdgesEntry
+	139, // 52: thinkspace.api.v1.GraphEvent.metadata:type_name -> thinkspace.api.v1.GraphEvent.MetadataEntry
+	55,  // 53: thinkspace.api.v1.GraphEvent.message:type_name -> thinkspace.api.v1.Message
+	56,  // 54: thinkspace.api.v1.GraphEvent.candidate_proposal:type_name -> thinkspace.api.v1.CandidateProposal
+	59,  // 55: thinkspace.api.v1.GraphEvent.candidate_resolution:type_name -> thinkspace.api.v1.CandidateResolution
+	62,  // 56: thinkspace.api.v1.GraphEvent.flow_execution:type_name -> thinkspace.api.v1.FlowExecution
+	64,  // 57: thinkspace.api.v1.GraphEvent.file_delta:type_name -> thinkspace.api.v1.FileDelta
+	65,  // 58: thinkspace.api.v1.GraphEvent.branch_join:type_name -> thinkspace.api.v1.BranchJoin
+	35,  // 59: thinkspace.api.v1.GraphEvent.branch_fork:type_name -> thinkspace.api.v1.BranchFork
+	66,  // 60: thinkspace.api.v1.GraphEventList.events:type_name -> thinkspace.api.v1.GraphEvent
+	8,   // 61: thinkspace.api.v1.DigestMeta.kind:type_name -> thinkspace.api.v1.DigestKind
+	68,  // 62: thinkspace.api.v1.DigestList.digests:type_name -> thinkspace.api.v1.DigestMeta
+	68,  // 63: thinkspace.api.v1.DigestsUpserted.digests:type_name -> thinkspace.api.v1.DigestMeta
+	75,  // 64: thinkspace.api.v1.SpaceContextList.contexts:type_name -> thinkspace.api.v1.SpaceContext
+	75,  // 65: thinkspace.api.v1.LensResult.space_contexts:type_name -> thinkspace.api.v1.SpaceContext
+	68,  // 66: thinkspace.api.v1.LensResult.digests:type_name -> thinkspace.api.v1.DigestMeta
+	66,  // 67: thinkspace.api.v1.LensResult.events:type_name -> thinkspace.api.v1.GraphEvent
+	80,  // 68: thinkspace.api.v1.RepoMountList.repos:type_name -> thinkspace.api.v1.RepoMount
+	15,  // 69: thinkspace.api.v1.ProposalRecord.status:type_name -> thinkspace.api.v1.ProposalStatus
+	82,  // 70: thinkspace.api.v1.WorkbenchStatus.proposals:type_name -> thinkspace.api.v1.ProposalRecord
+	140, // 71: thinkspace.api.v1.WorkbenchStatus.heads:type_name -> thinkspace.api.v1.WorkbenchStatus.HeadsEntry
+	84,  // 72: thinkspace.api.v1.WorkbenchTree.entries:type_name -> thinkspace.api.v1.TreeEntry
+	57,  // 73: thinkspace.api.v1.CandidateDiffResponse.files:type_name -> thinkspace.api.v1.FileChangeSummary
+	88,  // 74: thinkspace.api.v1.ChatStream.coordinate:type_name -> thinkspace.api.v1.ProjectionCoordinate
+	66,  // 75: thinkspace.api.v1.StreamedGraphEvent.event:type_name -> thinkspace.api.v1.GraphEvent
+	66,  // 76: thinkspace.api.v1.SyncHistory.recent_events:type_name -> thinkspace.api.v1.GraphEvent
+	141, // 77: thinkspace.api.v1.SyncHistory.digests:type_name -> thinkspace.api.v1.SyncHistory.DigestsEntry
+	79,  // 78: thinkspace.api.v1.SyncHistory.focus:type_name -> thinkspace.api.v1.AttentionFocus
+	66,  // 79: thinkspace.api.v1.SyncSubGraph.events:type_name -> thinkspace.api.v1.GraphEvent
+	58,  // 80: thinkspace.api.v1.RequestReview.candidates:type_name -> thinkspace.api.v1.CandidateReviewOption
+	51,  // 81: thinkspace.api.v1.RequestScaffold.spec:type_name -> thinkspace.api.v1.ThinkStateScaffoldSpec
+	61,  // 82: thinkspace.api.v1.RequestPlanReview.plan:type_name -> thinkspace.api.v1.EpicGraphPlan
+	60,  // 83: thinkspace.api.v1.RequestFlowRecovery.failed_packages:type_name -> thinkspace.api.v1.WorkPackage
+	29,  // 84: thinkspace.api.v1.AvailableSpaces.spaces:type_name -> thinkspace.api.v1.SpaceInfo
+	10,  // 85: thinkspace.api.v1.AsideRejoined.mode:type_name -> thinkspace.api.v1.BranchJoinMode
+	68,  // 86: thinkspace.api.v1.AsideRejoined.digests:type_name -> thinkspace.api.v1.DigestMeta
+	107, // 87: thinkspace.api.v1.PreviewContext.file_contexts:type_name -> thinkspace.api.v1.FileContextMetaData
+	79,  // 88: thinkspace.api.v1.PreviewContext.focus:type_name -> thinkspace.api.v1.AttentionFocus
+	7,   // 89: thinkspace.api.v1.PreviewContext.stage:type_name -> thinkspace.api.v1.ContextStage
+	12,  // 90: thinkspace.api.v1.FileContextMetaData.level:type_name -> thinkspace.api.v1.FileContextLevel
+	25,  // 91: thinkspace.api.v1.TransitionTelemetryPayload.runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	26,  // 92: thinkspace.api.v1.TransitionTelemetryPayload.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	1,   // 93: thinkspace.api.v1.EscalationTelemetryPayload.recommended_flow:type_name -> thinkspace.api.v1.EscalationFlow
+	108, // 94: thinkspace.api.v1.TelemetryData.flow_payload:type_name -> thinkspace.api.v1.FlowTelemetryPayload
+	109, // 95: thinkspace.api.v1.TelemetryData.agent_payload:type_name -> thinkspace.api.v1.AgentTelemetryPayload
+	110, // 96: thinkspace.api.v1.TelemetryData.transition_payload:type_name -> thinkspace.api.v1.TransitionTelemetryPayload
+	111, // 97: thinkspace.api.v1.TelemetryData.escalation_payload:type_name -> thinkspace.api.v1.EscalationTelemetryPayload
+	112, // 98: thinkspace.api.v1.TelemetryEvent.event:type_name -> thinkspace.api.v1.TelemetryData
+	1,   // 99: thinkspace.api.v1.SubmitPrompt.flow_override:type_name -> thinkspace.api.v1.EscalationFlow
+	54,  // 100: thinkspace.api.v1.SubmitPrompt.context_sources:type_name -> thinkspace.api.v1.ContextSource
+	2,   // 101: thinkspace.api.v1.SubmitPrompt.context_strategy:type_name -> thinkspace.api.v1.ContextStrategy
+	0,   // 102: thinkspace.api.v1.SelectStrategy.strategy_id:type_name -> thinkspace.api.v1.DelegationStrategy
+	19,  // 103: thinkspace.api.v1.SelectStrategy.challenge_retention:type_name -> thinkspace.api.v1.ChallengeRetention
+	142, // 104: thinkspace.api.v1.ApproveContext.branch_instructions:type_name -> thinkspace.api.v1.ApproveContext.BranchInstructionsEntry
+	25,  // 105: thinkspace.api.v1.ScaffoldDecision.selected_runtime:type_name -> thinkspace.api.v1.RuntimeKind
+	26,  // 106: thinkspace.api.v1.ScaffoldDecision.local_verify:type_name -> thinkspace.api.v1.LocalVerifyLevel
+	3,   // 107: thinkspace.api.v1.PhaseGateDecision.action:type_name -> thinkspace.api.v1.PhaseGateAction
+	61,  // 108: thinkspace.api.v1.PlanReviewDecision.tuned_plan:type_name -> thinkspace.api.v1.EpicGraphPlan
+	22,  // 109: thinkspace.api.v1.ModelFallbackDecision.action:type_name -> thinkspace.api.v1.ModelFallbackAction
+	23,  // 110: thinkspace.api.v1.ModelFallbackDecision.scope:type_name -> thinkspace.api.v1.ModelFallbackScope
+	4,   // 111: thinkspace.api.v1.FlowRecoveryDecision.action:type_name -> thinkspace.api.v1.RecoveryAction
+	2,   // 112: thinkspace.api.v1.RetryTurn.context_strategy:type_name -> thinkspace.api.v1.ContextStrategy
+	54,  // 113: thinkspace.api.v1.StartAside.context_sources:type_name -> thinkspace.api.v1.ContextSource
+	2,   // 114: thinkspace.api.v1.StartAside.context_strategy:type_name -> thinkspace.api.v1.ContextStrategy
+	54,  // 115: thinkspace.api.v1.SubmitAsidePrompt.context_sources:type_name -> thinkspace.api.v1.ContextSource
+	2,   // 116: thinkspace.api.v1.SubmitAsidePrompt.context_strategy:type_name -> thinkspace.api.v1.ContextStrategy
+	10,  // 117: thinkspace.api.v1.RejoinAside.mode:type_name -> thinkspace.api.v1.BranchJoinMode
+	89,  // 118: thinkspace.api.v1.WSEvent.chat_stream:type_name -> thinkspace.api.v1.ChatStream
+	113, // 119: thinkspace.api.v1.WSEvent.telemetry_event:type_name -> thinkspace.api.v1.TelemetryEvent
+	90,  // 120: thinkspace.api.v1.WSEvent.streamed_graph_event:type_name -> thinkspace.api.v1.StreamedGraphEvent
+	95,  // 121: thinkspace.api.v1.WSEvent.request_strategy:type_name -> thinkspace.api.v1.RequestStrategy
+	96,  // 122: thinkspace.api.v1.WSEvent.request_review:type_name -> thinkspace.api.v1.RequestReview
+	97,  // 123: thinkspace.api.v1.WSEvent.request_scaffold:type_name -> thinkspace.api.v1.RequestScaffold
+	98,  // 124: thinkspace.api.v1.WSEvent.request_phase_gate:type_name -> thinkspace.api.v1.RequestPhaseGate
+	99,  // 125: thinkspace.api.v1.WSEvent.request_plan_review:type_name -> thinkspace.api.v1.RequestPlanReview
+	100, // 126: thinkspace.api.v1.WSEvent.request_model_fallback:type_name -> thinkspace.api.v1.RequestModelFallback
+	101, // 127: thinkspace.api.v1.WSEvent.request_flow_recovery:type_name -> thinkspace.api.v1.RequestFlowRecovery
+	102, // 128: thinkspace.api.v1.WSEvent.available_spaces:type_name -> thinkspace.api.v1.AvailableSpaces
+	91,  // 129: thinkspace.api.v1.WSEvent.sync_history:type_name -> thinkspace.api.v1.SyncHistory
+	92,  // 130: thinkspace.api.v1.WSEvent.sync_sub_graph:type_name -> thinkspace.api.v1.SyncSubGraph
+	106, // 131: thinkspace.api.v1.WSEvent.preview_context:type_name -> thinkspace.api.v1.PreviewContext
+	103, // 132: thinkspace.api.v1.WSEvent.aside_started:type_name -> thinkspace.api.v1.AsideStarted
+	104, // 133: thinkspace.api.v1.WSEvent.aside_rejoined:type_name -> thinkspace.api.v1.AsideRejoined
+	105, // 134: thinkspace.api.v1.WSEvent.chat_runtime_state:type_name -> thinkspace.api.v1.ChatRuntimeState
+	71,  // 135: thinkspace.api.v1.WSEvent.digests_upserted:type_name -> thinkspace.api.v1.DigestsUpserted
+	143, // 136: thinkspace.api.v1.WSEvent.think_bundle:type_name -> thinkspace.api.v1.ThinkBundle
+	116, // 137: thinkspace.api.v1.WSEvent.submit_prompt:type_name -> thinkspace.api.v1.SubmitPrompt
+	117, // 138: thinkspace.api.v1.WSEvent.select_strategy:type_name -> thinkspace.api.v1.SelectStrategy
+	118, // 139: thinkspace.api.v1.WSEvent.review_decision:type_name -> thinkspace.api.v1.ReviewDecision
+	119, // 140: thinkspace.api.v1.WSEvent.approve_context:type_name -> thinkspace.api.v1.ApproveContext
+	120, // 141: thinkspace.api.v1.WSEvent.scaffold_decision:type_name -> thinkspace.api.v1.ScaffoldDecision
+	121, // 142: thinkspace.api.v1.WSEvent.phase_gate_decision:type_name -> thinkspace.api.v1.PhaseGateDecision
+	122, // 143: thinkspace.api.v1.WSEvent.pause_phase_gate:type_name -> thinkspace.api.v1.PausePhaseGate
+	123, // 144: thinkspace.api.v1.WSEvent.plan_review_decision:type_name -> thinkspace.api.v1.PlanReviewDecision
+	124, // 145: thinkspace.api.v1.WSEvent.model_fallback_decision:type_name -> thinkspace.api.v1.ModelFallbackDecision
+	125, // 146: thinkspace.api.v1.WSEvent.flow_recovery_decision:type_name -> thinkspace.api.v1.FlowRecoveryDecision
+	93,  // 147: thinkspace.api.v1.WSEvent.load_history:type_name -> thinkspace.api.v1.LoadHistory
+	94,  // 148: thinkspace.api.v1.WSEvent.load_sub_graph:type_name -> thinkspace.api.v1.LoadSubGraph
+	126, // 149: thinkspace.api.v1.WSEvent.fork_chat:type_name -> thinkspace.api.v1.ForkChat
+	127, // 150: thinkspace.api.v1.WSEvent.inline_edit:type_name -> thinkspace.api.v1.InlineEdit
+	128, // 151: thinkspace.api.v1.WSEvent.switch_branch:type_name -> thinkspace.api.v1.SwitchBranch
+	129, // 152: thinkspace.api.v1.WSEvent.retry_turn:type_name -> thinkspace.api.v1.RetryTurn
+	130, // 153: thinkspace.api.v1.WSEvent.cancel_turn:type_name -> thinkspace.api.v1.CancelTurn
+	131, // 154: thinkspace.api.v1.WSEvent.start_aside:type_name -> thinkspace.api.v1.StartAside
+	132, // 155: thinkspace.api.v1.WSEvent.submit_aside_prompt:type_name -> thinkspace.api.v1.SubmitAsidePrompt
+	133, // 156: thinkspace.api.v1.WSEvent.rejoin_aside:type_name -> thinkspace.api.v1.RejoinAside
+	134, // 157: thinkspace.api.v1.WSEvent.cancel_aside_turn:type_name -> thinkspace.api.v1.CancelAsideTurn
+	135, // 158: thinkspace.api.v1.WSEvent.park_aside:type_name -> thinkspace.api.v1.ParkAside
+	17,  // 159: thinkspace.api.v1.EpicGraphPlan.PhaseFanInModesEntry.value:type_name -> thinkspace.api.v1.FanInMode
+	68,  // 160: thinkspace.api.v1.SyncHistory.DigestsEntry.value:type_name -> thinkspace.api.v1.DigestMeta
+	161, // [161:161] is the sub-list for method output_type
+	161, // [161:161] is the sub-list for method input_type
+	161, // [161:161] is the sub-list for extension type_name
+	161, // [161:161] is the sub-list for extension extendee
+	0,   // [0:161] is the sub-list for field type_name
 }
 
 func init() { file_src_thinkspace_api_v1_events_proto_init() }
@@ -11235,7 +11644,7 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 	}
 	file_src_thinkspace_api_v1_recipes_proto_init()
 	file_src_thinkspace_api_v1_events_proto_msgTypes[5].OneofWrappers = []any{}
-	file_src_thinkspace_api_v1_events_proto_msgTypes[35].OneofWrappers = []any{
+	file_src_thinkspace_api_v1_events_proto_msgTypes[38].OneofWrappers = []any{
 		(*GraphEvent_Message)(nil),
 		(*GraphEvent_CandidateProposal)(nil),
 		(*GraphEvent_CandidateResolution)(nil),
@@ -11244,15 +11653,15 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 		(*GraphEvent_BranchJoin)(nil),
 		(*GraphEvent_BranchFork)(nil),
 	}
-	file_src_thinkspace_api_v1_events_proto_msgTypes[39].OneofWrappers = []any{}
-	file_src_thinkspace_api_v1_events_proto_msgTypes[41].OneofWrappers = []any{}
-	file_src_thinkspace_api_v1_events_proto_msgTypes[81].OneofWrappers = []any{
+	file_src_thinkspace_api_v1_events_proto_msgTypes[42].OneofWrappers = []any{}
+	file_src_thinkspace_api_v1_events_proto_msgTypes[44].OneofWrappers = []any{}
+	file_src_thinkspace_api_v1_events_proto_msgTypes[84].OneofWrappers = []any{
 		(*TelemetryData_FlowPayload)(nil),
 		(*TelemetryData_AgentPayload)(nil),
 		(*TelemetryData_TransitionPayload)(nil),
 		(*TelemetryData_EscalationPayload)(nil),
 	}
-	file_src_thinkspace_api_v1_events_proto_msgTypes[105].OneofWrappers = []any{
+	file_src_thinkspace_api_v1_events_proto_msgTypes[108].OneofWrappers = []any{
 		(*WSEvent_ChatStream)(nil),
 		(*WSEvent_TelemetryEvent)(nil),
 		(*WSEvent_StreamedGraphEvent)(nil),
@@ -11300,8 +11709,8 @@ func file_src_thinkspace_api_v1_events_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_src_thinkspace_api_v1_events_proto_rawDesc), len(file_src_thinkspace_api_v1_events_proto_rawDesc)),
-			NumEnums:      27,
-			NumMessages:   112,
+			NumEnums:      28,
+			NumMessages:   115,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

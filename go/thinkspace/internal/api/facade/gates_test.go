@@ -333,3 +333,21 @@ func TestGates_InboundAndOutboundCodecs(t *testing.T) {
 		t.Errorf("unexpected decoded TunedPlan: %+v", tuned)
 	}
 }
+
+func TestApproveContext_RetainedDigestIndicesPreservesNilVsSelected(t *testing.T) {
+	untouched, err := facade.UnmarshalInbound([]byte(`{"approveContext":{"approved":true}}`))
+	if err != nil || untouched.ApproveContext == nil {
+		t.Fatalf("UnmarshalInbound failed: %v", err)
+	}
+	if untouched.ApproveContext.RetainedDigestIndices != nil {
+		t.Errorf("expected nil RetainedDigestIndices when omitted, got %v", untouched.ApproveContext.RetainedDigestIndices)
+	}
+
+	pruned, err := facade.UnmarshalInbound([]byte(`{"approveContext":{"approved":true,"retainedDigestIndices":[0,2]}}`))
+	if err != nil || pruned.ApproveContext == nil {
+		t.Fatalf("UnmarshalInbound failed: %v", err)
+	}
+	if len(pruned.ApproveContext.RetainedDigestIndices) != 2 || pruned.ApproveContext.RetainedDigestIndices[1] != 2 {
+		t.Errorf("expected RetainedDigestIndices [0, 2], got %v", pruned.ApproveContext.RetainedDigestIndices)
+	}
+}

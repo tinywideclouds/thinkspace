@@ -21,6 +21,7 @@ import {
   StartAsideOptions,
   SubmitAsidePromptOptions,
   SubmitPromptOptions,
+  RetryTurnOptions,
   normalizeScaffoldDecision,
 } from '@org/llm-domain-chat';
 import { ChallengeRetention } from '@org/llm-domain-thinkspace';
@@ -254,24 +255,51 @@ export class ChatConnectionService {
     this.timeline.setHistoryMetadata('', false, 'main');
   }
 
+  private resolveComposerDefaults(
+    explicit?: Pick<
+      SubmitPromptOptions,
+      'roleOverride' | 'contextStrategy' | 'modelOverride' | 'thinkingOverride'
+    >
+  ): Pick<
+    SubmitPromptOptions,
+    'roleOverride' | 'contextStrategy' | 'modelOverride' | 'thinkingOverride'
+  > {
+    const presetRole = this.workspace.activeModePreset?.()?.role || '';
+    const selectedStrategy = this.workspace.selectedContextStrategy?.() || 'auto';
+
+    const roleOverride = explicit?.roleOverride ?? (presetRole || undefined);
+    const contextStrategy =
+      explicit?.contextStrategy ??
+      (selectedStrategy !== 'auto' ? selectedStrategy : undefined);
+
+    return {
+      ...(roleOverride ? { roleOverride } : {}),
+      ...(contextStrategy ? { contextStrategy } : {}),
+      ...(explicit?.modelOverride ? { modelOverride: explicit.modelOverride } : {}),
+      ...(explicit?.thinkingOverride ? { thinkingOverride: explicit.thinkingOverride } : {}),
+    };
+  }
+
   public submitPrompt(input: string | SubmitPromptInput): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId) return;
 
     const req: SubmitPromptInput = typeof input === 'string' ? { text: input } : input;
-
-    this.baselineWorkerInstructions = {};
-    this.markMainExecuting('Thinking...');
-    this.isDeepTurnEscalated.set(
-      isExplicitDeepSubmission(req) || !this.workspace.hasChatRole()
-    );
-    this.flow.resetTurn();
-    this.cognitive.resetTurn();
+    const composerDefaults = this.resolveComposerDefaults(req);
 
     const submitOptions: SubmitPromptOptions = {
       flowOverride: req.flowOverride,
-      roleOverride: req.roleOverride,
+      roleOverride: composerDefaults.roleOverride,
+      ...(composerDefaults.contextStrategy
+        ? { contextStrategy: composerDefaults.contextStrategy }
+        : {}),
+      ...(composerDefaults.modelOverride
+        ? { modelOverride: composerDefaults.modelOverride }
+        : {}),
+      ...(composerDefaults.thinkingOverride
+        ? { thinkingOverride: composerDefaults.thinkingOverride }
+        : {}),
       additionalContext: req.additionalContext,
       ...(req.targetFlow !== undefined ? { targetFlow: req.targetFlow } : {}),
       ...(req.contextSources && req.contextSources.length > 0
@@ -279,8 +307,18 @@ export class ChatConnectionService {
         : {}),
     };
 
+    this.baselineWorkerInstructions = {};
+    this.markMainExecuting('Thinking...');
+    this.isDeepTurnEscalated.set(
+      isExplicitDeepSubmission(submitOptions) || !this.workspace.hasChatRole()
+    );
+    this.flow.resetTurn();
+    this.cognitive.resetTurn();
+
     this.socket.submitPrompt(req.text, spaceId, chatId, submitOptions);
   }
+
+  
 
   public startAside(options?: StartAsideOptions): void {
     const spaceId = this.workspace.activeSpaceId();
@@ -332,6 +370,7 @@ export class ChatConnectionService {
         forkPoint: !isSealed ? this.aside.forkPointId() || undefined : undefined,
         initialPrompt: req.text,
         contextSources: req.contextSources,
+        ...(req.contextStrategy ? { contextStrategy: req.contextStrategy } : {}),
       });
       return;
     }
@@ -347,6 +386,9 @@ export class ChatConnectionService {
     this.socket.submitAsidePrompt(spaceId, chatId, candidateBranch, req.text, {
       additionalContext: req.additionalContext,
       contextSources: req.contextSources,
+      ...(req.contextStrategy ? { contextStrategy: req.contextStrategy } : {}),
+      ...(req.modelOverride ? { modelOverride: req.modelOverride } : {}),
+      ...(req.thinkingOverride ? { thinkingOverride: req.thinkingOverride } : {}),
     });
   }
 
@@ -395,18 +437,28 @@ export class ChatConnectionService {
     }
   }
 
-  public retryTurn(
-    targetEventId: string,
-    options?: Pick<SubmitPromptOptions, 'roleOverride' | 'targetFlow' | 'flowOverride'>
-  ): void {
+  public retryTurn(targetEventId: string, options?: RetryTurnOptions): void {
     const spaceId = this.workspace.activeSpaceId();
     const chatId = this.workspace.activeChatId();
     if (!spaceId || !chatId || !targetEventId) return;
 
+    const composerDefaults = this.resolveComposerDefaults(options);
+    const effectiveOptions: RetryTurnOptions | undefined =
+      options ||
+      composerDefaults.roleOverride ||
+      composerDefaults.contextStrategy ||
+      composerDefaults.modelOverride ||
+      composerDefaults.thinkingOverride
+        ? {
+            ...options,
+            ...composerDefaults,
+          }
+        : undefined;
+
     this.baselineWorkerInstructions = {};
     this.markMainExecuting('Thinking...');
     this.isDeepTurnEscalated.set(
-      isExplicitDeepSubmission(options) || !this.workspace.hasChatRole()
+      isExplicitDeepSubmission(effectiveOptions) || !this.workspace.hasChatRole()
     );
     this.flow.resetTurn();
     this.cognitive.resetTurn();
@@ -416,7 +468,7 @@ export class ChatConnectionService {
       delivery_error: '',
     });
 
-    this.socket.retryTurn(spaceId, chatId, targetEventId, options);
+    this.socket.retryTurn(spaceId, chatId, targetEventId, effectiveOptions);
   }
 
   public cancelTurn(): void {
@@ -484,7 +536,8 @@ export class ChatConnectionService {
     paths: string[] = [],
     indices: number[] = [],
     branchInstructions?: Record<string, string>,
-    stagePlan?: FlowStagePlanConfig | null
+    stagePlan?: FlowStagePlanConfig | null,
+    retainedDigestIndices?: number[]
   ): void {
     const pendingPreview = this.cognitive.pendingContextReview();
     const isWorkerStage = pendingPreview?.stage === ContextStage.WORKER;
@@ -523,7 +576,17 @@ export class ChatConnectionService {
       }
     }
 
-    this.socket.approveContext(approved, paths, indices, effectiveBranchInstructions);
+    if (retainedDigestIndices !== undefined) {
+      this.socket.approveContext(
+        approved,
+        paths,
+        indices,
+        effectiveBranchInstructions,
+        retainedDigestIndices
+      );
+    } else {
+      this.socket.approveContext(approved, paths, indices, effectiveBranchInstructions);
+    }
   }
 
   public selectStrategy(decision: {
