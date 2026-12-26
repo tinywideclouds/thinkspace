@@ -77,3 +77,6 @@ nx g @nx/angular:application --directory=apps/llm-plugins/typescript
 npx nx g @nx/angular:library --name=badger-state --directory=libs/badger/state
 
 npx nx g @nx/angular:library --name=badger-ui --directory=libs/badger/ui
+
+
+npx nx g @nx/angular:library --name=llm-ui-guides --directory=libs/llm/ui/guides

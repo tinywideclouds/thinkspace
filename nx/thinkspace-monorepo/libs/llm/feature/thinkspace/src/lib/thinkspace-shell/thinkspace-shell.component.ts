@@ -138,6 +138,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   public isCreatingSpace = signal<boolean>(false);
   public isSubmittingSpace = signal<boolean>(false);
   public newSpaceName = signal<string>('');
+  public newSpaceInitialChatName = signal<string>('');
   public newSpaceThinkState = signal<string>('');
   public createSpaceError = signal<string | null>(null);
   public isSettingsOpen = signal<boolean>(false);
@@ -291,6 +292,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
 
   public startCreatingSpace(): void {
     this.newSpaceName.set(this.spaceFilterQuery().trim());
+    this.newSpaceInitialChatName.set('');
     this.newSpaceThinkState.set('');
     this.createSpaceError.set(null);
     this.isCreatingSpace.set(true);
@@ -303,6 +305,10 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
 
   public onNewSpaceNameInput(event: Event): void {
     this.newSpaceName.set((event.target as HTMLInputElement).value);
+  }
+
+  public onNewSpaceInitialChatNameInput(event: Event): void {
+    this.newSpaceInitialChatName.set((event.target as HTMLInputElement).value);
   }
 
   public onNewSpaceThinkStateChange(event: Event): void {
@@ -320,9 +326,12 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
 
     try {
       const thinkState = this.newSpaceThinkState().trim() || undefined;
+      const initialChatName = this.newSpaceInitialChatName().trim() || 'thoughts';
       const result = await this.workspace.createSpace(
         { name: trimmedName, ...(thinkState ? { thinkState } : {}) },
-        { createInitialChat: !openOrganizer }
+        openOrganizer
+          ? { createInitialChat: false }
+          : { createInitialChat: true, initialChatName }
       );
       if (!result) {
         this.createSpaceError.set('Failed to create ThinkSpace.');

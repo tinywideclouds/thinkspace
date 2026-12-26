@@ -101,6 +101,25 @@
       </div>
     }
 
+    @if (isNoChatSelected() && !showFeedSkeleton()) {
+      <div class="flex flex-col items-center justify-center h-48 text-gray-400 text-xs gap-1.5">
+        <span class="text-xl">💬</span>
+        <span class="font-semibold text-gray-600">No conversation selected</span>
+        <span>Open the Chats drawer on the left to start or select a conversation.</span>
+      </div>
+    } @else if (showEmptyChatGuide()) {
+      <llm-chat-welcome-guide
+        [mode]="chatGuideMode()"
+        [spaceName]="activeSpaceName()"
+        [chatName]="activeChatName()"
+        [thinkState]="activeThinkState()"
+        [sourceRoot]="activeSourceRoot()"
+        (dismissed)="onGuideDismissed()"
+        (dontShowAgain)="onGuideDontShowAgain()"
+        (showGuideRequested)="onShowGuideRequested()">
+      </llm-chat-welcome-guide>
+    }
+
     @let blockCtx = blockRenderContext();
 
     @for (entry of renderBlocks(); track entry.kind === 'gap' ? entry.gap.id : entry.kind === 'aside_track' ? entry.track.id : entry.kind === 'track_fork' ? entry.fork.id : entry.turn.id) {

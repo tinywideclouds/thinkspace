@@ -43,6 +43,10 @@ import {
   ScaffoldRequestView,
 } from '@org/llm-ui-chat';
 import {
+  ChatGuideMode,
+  ChatWelcomeGuideComponent,
+} from '@org/llm-ui-guides';
+import {
   ActionBarComponent,
   AsideTrackBlockComponent,
   BlockRouterComponent,
@@ -95,6 +99,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
     ChatScaffoldPromptComponent,
     ChatPhaseGatePromptComponent,
     TimelineSettingsMenuComponent,
+    ChatWelcomeGuideComponent,
   ],
   host: { class: 'block h-full w-full' },
   templateUrl: './linear-feed.component.html',
@@ -206,6 +211,54 @@ export class LinearFeedComponent {
     return null;
   });
 
+  public guideOverrideMode = signal<ChatGuideMode | null>(null);
+
+  public isNoChatSelected = computed<boolean>(
+    () => (this.connection.sessionPhase?.() ?? 'ready') === 'no_chat'
+  );
+
+  public showEmptyChatGuide = computed<boolean>(() => {
+    if (this.showFeedSkeleton() || this.isNoChatSelected()) {
+      return false;
+    }
+    if (this.renderBlocks().length > 0) {
+      return false;
+    }
+    const isVisualFilterEmpty =
+      this.facade.uiSettings.tagFilterMode() === 'visual' &&
+      this.facade.activeTagFilters().size > 0;
+    return !isVisualFilterEmpty;
+  });
+
+  public chatGuideMode = computed<ChatGuideMode>(() => {
+    const override = this.guideOverrideMode();
+    if (override !== null) {
+      return override;
+    }
+    const showOnNewSpace = this.facade.uiSettings.showNewSpaceGuide?.() ?? true;
+    const chatCount = this.workspaceState?.chats?.()?.length ?? 0;
+    return showOnNewSpace && chatCount <= 1 ? 'full' : 'minimal';
+  });
+
+  public activeSpaceName = computed<string>(() => {
+    const spaceId = this.workspaceState?.activeSpaceId?.() ?? '';
+    if (!spaceId) return '';
+    const match = this.workspaceState?.spaces?.()?.find((s) => s.id === spaceId);
+    return match?.name || spaceId;
+  });
+
+  public activeChatName = computed<string>(
+    () => this.workspaceState?.activeChat?.()?.name || ''
+  );
+
+  public activeThinkState = computed<string>(
+    () => this.workspaceState?.activeThinkState?.() || ''
+  );
+
+  public activeSourceRoot = computed<string>(
+    () => this.workspaceState?.activeChatSourceRoot?.() || 'main'
+  );
+
   public prefetchAnchorElement = computed(() => {
     const blocks = this.messageBlocks();
     const index = this.facade.paginationSettings().prefetchIndex;
@@ -236,6 +289,11 @@ export class LinearFeedComponent {
       if (this.layoutResizeObserver) {
         this.layoutResizeObserver.disconnect();
       }
+    });
+
+    effect(() => {
+      this.workspaceState?.activeChatId?.();
+      this.guideOverrideMode.set(null);
     });
 
     effect(() => {
@@ -327,6 +385,19 @@ export class LinearFeedComponent {
       const targetEl = groups[turnIdx].nativeElement as HTMLElement;
       requestAnimationFrame(() => vp.scrollElementToTop(targetEl, 'smooth'));
     });
+  }
+
+  public onGuideDismissed(): void {
+    this.guideOverrideMode.set('minimal');
+  }
+
+  public onGuideDontShowAgain(): void {
+    this.facade.uiSettings.setShowNewSpaceGuide?.(false);
+    this.guideOverrideMode.set('minimal');
+  }
+
+  public onShowGuideRequested(): void {
+    this.guideOverrideMode.set('full');
   }
 
   public activeTurnStatus(): string | null {

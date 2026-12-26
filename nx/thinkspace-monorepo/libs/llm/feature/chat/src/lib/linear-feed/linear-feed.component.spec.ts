@@ -1,7 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal, Signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
-import { ContainerReadinessStatus } from '@org/llm-domain-thinkspace';
+import {
+  ChatMeta,
+  ContainerReadinessStatus,
+  Space,
+} from '@org/llm-domain-thinkspace';
 import {
   CandidateReviewRequest,
   ChatItem,
@@ -63,6 +67,8 @@ interface MockTimelineFacade {
     tagFilterMode: WritableSignal<'visual' | 'context'>;
     bulkActionBarPosition: WritableSignal<'top' | 'bottom'>;
     tocFollowHud: WritableSignal<boolean>;
+    showNewSpaceGuide: WritableSignal<boolean>;
+    setShowNewSpaceGuide: Mock<(show: boolean) => void>;
   };
 
   fontScale: WritableSignal<number>;
@@ -159,6 +165,13 @@ interface MockSessionCoordinator {
 }
 
 interface MockThinkspaceState {
+  activeSpaceId: WritableSignal<string | null>;
+  spaces: WritableSignal<Space[]>;
+  chats: WritableSignal<ChatMeta[]>;
+  activeChatId: WritableSignal<string | null>;
+  activeChat: Signal<ChatMeta | null>;
+  activeThinkState: WritableSignal<string>;
+  activeChatSourceRoot: WritableSignal<string>;
   isPreparingContainer: WritableSignal<boolean>;
   containerReadiness: WritableSignal<ContainerReadinessStatus | null>;
   loadScaffoldSpec: Mock<
@@ -193,6 +206,7 @@ describe('LinearFeedComponent', () => {
       },
     ]);
     customVisibleEntries = signal<VisibleTimelineBlock[] | null>(null);
+    const showNewSpaceGuideSig = signal<boolean>(true);
 
     mockFacade = {
       viewMode: signal('linear'),
@@ -225,6 +239,8 @@ describe('LinearFeedComponent', () => {
         tagFilterMode: signal('visual'),
         bulkActionBarPosition: signal('top'),
         tocFollowHud: signal(true),
+        showNewSpaceGuide: showNewSpaceGuideSig,
+        setShowNewSpaceGuide: vi.fn((val: boolean) => showNewSpaceGuideSig.set(val)),
       },
 
       fontScale: signal(100),
@@ -311,7 +327,21 @@ describe('LinearFeedComponent', () => {
       setDigestPin: vi.fn().mockResolvedValue(undefined),
     };
 
+    const wsChatsSig = signal<ChatMeta[]>([
+      { id: 'chat-1', name: 'thoughts', createdAt: '2026-12-26T10:00:00Z' },
+    ]);
+    const wsActiveChatIdSig = signal<string | null>('chat-1');
+
     mockWorkspaceState = {
+      activeSpaceId: signal('golang'),
+      spaces: signal([{ id: 'golang', name: 'Go Backend', isConfigured: true }]),
+      chats: wsChatsSig,
+      activeChatId: wsActiveChatIdSig,
+      activeChat: computed(
+        () => wsChatsSig().find((c) => c.id === wsActiveChatIdSig()) ?? null
+      ),
+      activeThinkState: signal('golang'),
+      activeChatSourceRoot: signal('main'),
       isPreparingContainer: signal(false),
       containerReadiness: signal<ContainerReadinessStatus | null>(null),
       loadScaffoldSpec: vi.fn().mockResolvedValue(null),
@@ -847,5 +877,46 @@ describe('LinearFeedComponent', () => {
 
     expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('Hydrating chat history from ledger...');
+  });
+
+  it('renders ChatWelcomeGuideComponent in full mode on an empty first chat, collapses on close, and persists dontShowAgain', () => {
+    mockWorkspaceState.activeSpaceId.set('early-med');
+    mockWorkspaceState.spaces.set([
+      { id: 'early-med', name: 'Early Mediterranean', isConfigured: true },
+    ]);
+    mockWorkspaceState.chats.set([
+      { id: 'c-1', name: 'thoughts', createdAt: '2026-12-26T10:00:00Z' },
+    ]);
+    mockWorkspaceState.activeChatId.set('c-1');
+    mockWorkspaceState.activeThinkState.set('concept');
+    mockWorkspaceState.activeChatSourceRoot.set('main');
+    mockFacade.visibleFeed.set([]);
+    fixture.detectChanges();
+
+    const guideEl = fixture.nativeElement.querySelector('llm-chat-welcome-guide') as HTMLElement;
+    expect(guideEl).toBeTruthy();
+    expect(guideEl.textContent).toContain('Welcome to Early Mediterranean');
+    expect(guideEl.textContent).toContain('Flows, Graphs & Decision Points');
+
+    const closeBtn = guideEl.querySelector('button[aria-label="Close guide"]') as HTMLButtonElement;
+    closeBtn.click();
+    fixture.detectChanges();
+
+    expect(guideEl.querySelector('button[aria-label="Close guide"]')).toBeNull();
+    expect(guideEl.textContent).toContain('How Chat & Flows work');
+
+    const reopenBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('How Chat & Flows work')
+    ) as HTMLButtonElement;
+    reopenBtn.click();
+    fixture.detectChanges();
+
+    const hideBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes("Don't show automatically on new ThinkSpaces")
+    ) as HTMLButtonElement;
+    hideBtn.click();
+    fixture.detectChanges();
+
+    expect(mockFacade.uiSettings.setShowNewSpaceGuide).toHaveBeenCalledWith(false);
   });
 });

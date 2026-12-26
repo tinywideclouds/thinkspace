@@ -398,4 +398,63 @@ describe('ThinkspaceShellComponent', () => {
       'docs/enheduanna/goddess-of-fearsome-power.md'
     );
   });
+
+  it('defaults initialChatName to "thoughts" and forwards custom initial chat names on Create & Start Chatting', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+
+    (host.querySelector('button[aria-label="Switch ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (host.querySelector('button[aria-label="New ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const nameInput = host.querySelector(
+      'input[aria-label="New ThinkSpace name"]'
+    ) as HTMLInputElement;
+    nameInput.value = 'Bronze Age Notes';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const startChatBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Create & Start Chatting')
+    ) as HTMLButtonElement;
+    startChatBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createSpaceSpy).toHaveBeenLastCalledWith(
+      { name: 'Bronze Age Notes' },
+      { createInitialChat: true, initialChatName: 'thoughts' }
+    );
+
+    // Now test with an explicit custom initial chat name
+    (host.querySelector('button[aria-label="Switch ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (host.querySelector('button[aria-label="New ThinkSpace"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const nameInput2 = host.querySelector(
+      'input[aria-label="New ThinkSpace name"]'
+    ) as HTMLInputElement;
+    nameInput2.value = 'Sumerian Grammar';
+    nameInput2.dispatchEvent(new Event('input'));
+
+    const chatNameInput = host.querySelector(
+      'input[aria-label="Initial chat name"]'
+    ) as HTMLInputElement;
+    chatNameInput.value = 'Ergative Verbs';
+    chatNameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const startChatBtn2 = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Create & Start Chatting')
+    ) as HTMLButtonElement;
+    startChatBtn2.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createSpaceSpy).toHaveBeenLastCalledWith(
+      { name: 'Sumerian Grammar' },
+      { createInitialChat: true, initialChatName: 'Ergative Verbs' }
+    );
+  });
 });

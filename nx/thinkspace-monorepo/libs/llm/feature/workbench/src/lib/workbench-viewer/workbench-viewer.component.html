@@ -224,6 +224,25 @@
           (fullScreenChange)="onFullScreenChange($event)"
           (viewModeChange)="onViewerModeChange($event)">
         </ui-file-viewer>
+      } @else if (isLoadingTree()) {
+        <div
+          [class]="(hasTabStrip ? 'rounded-tl-none ' : '')
+            + 'flex-1 rounded-xl border border-dashed border-gray-300 bg-white/70 flex flex-col items-center justify-center p-8 text-center gap-2'">
+          <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 animate-pulse"></span>
+          <span class="text-xs font-mono text-gray-500">Loading workbench files…</span>
+        </div>
+      } @else if (isWorkbenchEmpty()) {
+        <llm-workbench-empty-guide
+          [mode]="workbenchGuideMode()"
+          [spaceName]="activeSpaceLabel()"
+          [sourceRoot]="activeSourceRoot()"
+          [activeRef]="activeRef()"
+          (dismissed)="onWorkbenchGuideDismissed()"
+          (dontShowAgain)="onWorkbenchGuideDontShowAgain()"
+          (showGuideRequested)="onShowWorkbenchGuideRequested()"
+          (goToChatRequested)="onReturnToChatFromGuide()"
+          (organizeRequested)="selectTab('organize')">
+        </llm-workbench-empty-guide>
       } @else {
         <div
           [class]="(hasTabStrip ? 'rounded-tl-none ' : '')

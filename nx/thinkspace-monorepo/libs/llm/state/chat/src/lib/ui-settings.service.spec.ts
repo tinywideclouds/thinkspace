@@ -8,6 +8,7 @@ describe('UiSettingsService', () => {
   beforeEach(() => {
     try {
       localStorage.removeItem('thinkspace.asideHintDismissed');
+      localStorage.removeItem('thinkspace.showNewSpaceGuide');
     } catch {
       // Ignore when localStorage is unavailable.
     }
@@ -17,7 +18,7 @@ describe('UiSettingsService', () => {
     service = TestBed.inject(UiSettingsService);
   });
 
-  it('initializes with 20 chat blocks, 10 digests, 2-layer DOM eviction settings, TOC Follow HUD, Aside defaults, and isFocusMode false', () => {
+  it('initializes with 20 chat blocks, 10 digests, 2-layer DOM eviction settings, TOC Follow HUD, Aside defaults, chat guide toggle, and isFocusMode false', () => {
     expect(service).toBeTruthy();
     expect(service.pagination().size).toBe(20);
     expect(service.pagination().prefetchIndex).toBe(4);
@@ -32,15 +33,17 @@ describe('UiSettingsService', () => {
     expect(service.isFocusMode()).toBe(false);
     expect(service.defaultAsideRejoinMode()).toBe('splice');
     expect(service.asideHintDismissed()).toBe(false);
+    expect(service.showNewSpaceGuide()).toBe(true);
   });
 
-  it('allows updating pagination, digest, TOC, focus mode, and aside hint dismissal settings', () => {
+  it('allows updating pagination, digest, TOC, focus mode, aside hint dismissal, and persisted chat guide preference', () => {
     service.pagination.set({ size: 30, prefetchIndex: 6 });
     service.digestLimit.set(15);
     service.tocFollowHud.set(false);
     service.isFocusMode.set(true);
     service.defaultAsideRejoinMode.set('aside_digest');
     service.dismissAsideHint();
+    service.setShowNewSpaceGuide(false);
 
     expect(service.pagination().size).toBe(30);
     expect(service.digestLimit()).toBe(15);
@@ -48,6 +51,8 @@ describe('UiSettingsService', () => {
     expect(service.isFocusMode()).toBe(true);
     expect(service.defaultAsideRejoinMode()).toBe('aside_digest');
     expect(service.asideHintDismissed()).toBe(true);
+    expect(service.showNewSpaceGuide()).toBe(false);
+    expect(localStorage.getItem('thinkspace.showNewSpaceGuide')).toBe('false');
   });
 
   it('initializes with default tag filter and bulk action bar settings', () => {

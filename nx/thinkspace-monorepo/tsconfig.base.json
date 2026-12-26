@@ -95,7 +95,8 @@
       "@org/badger-ui": ["./libs/badger/ui/src/index.ts"],
       "@org/badger-feature-explorer": [
         "./libs/badger/feature/explorer/src/index.ts"
-      ]
+      ],
+      "@org/llm-ui-guides": ["./libs/llm/ui/guides/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

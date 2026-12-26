@@ -15,7 +15,11 @@ import {
   WorkbenchFilePreview,
 } from '@org/llm-domain-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
-import { WorkbenchService } from '@org/llm-state-workbench';
+import {
+  SHOW_WORKBENCH_EMPTY_GUIDE_STORAGE_KEY,
+  WorkbenchService,
+  WorkbenchUiSettingsService,
+} from '@org/llm-state-workbench';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
 
 const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -111,6 +115,7 @@ describe('WorkbenchViewerComponent', () => {
 
   beforeEach(async () => {
     globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(SHOW_WORKBENCH_EMPTY_GUIDE_STORAGE_KEY);
     rootsSig.set([
       { id: 'main', name: 'Main', runtime: 'local', thinkStates: ['golang'] },
     ]);
@@ -126,10 +131,14 @@ describe('WorkbenchViewerComponent', () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchViewerComponent],
       providers: [
+        WorkbenchUiSettingsService,
         {
           provide: ThinkspaceStateService,
           useValue: {
             activeSpaceId: signal('epic-nodes'),
+            spaces: signal([
+              { id: 'epic-nodes', name: 'Bronze Age Archives', isConfigured: true },
+            ]),
             activeChatId: signal('chat-1'),
             supportedThinkStates: signal(['concept', 'golang', 'typescript']),
             activeScaffoldPreview: signal(null),
@@ -285,6 +294,7 @@ describe('WorkbenchViewerComponent', () => {
     await TestBed.configureTestingModule({
       imports: [WorkbenchViewerComponent],
       providers: [
+        WorkbenchUiSettingsService,
         {
           provide: ThinkspaceStateService,
           useValue: {
@@ -445,5 +455,62 @@ describe('WorkbenchViewerComponent', () => {
     await slowOpen;
 
     expect(component.baselineContent()).toBe('package baseline_fast');
+  });
+
+  it('renders WorkbenchEmptyGuideComponent when the active root has no files, routes Go to Chat & Organize actions, and persists dontShowAgain via WorkbenchUiSettingsService', async () => {
+    const backSpy = vi.spyOn(component.backToChatRequested, 'emit');
+    mockWorkbench.fetchTree.mockImplementationOnce(async () => {
+      entriesSig.set([]);
+      return [];
+    });
+    selectedPathSig.set(null);
+
+    await component.refreshWorkbench();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const guideEl = host.querySelector('llm-workbench-empty-guide') as HTMLElement;
+    expect(guideEl).toBeTruthy();
+    expect(guideEl.textContent).toContain('No files in Bronze Age Archives yet');
+    expect(guideEl.textContent).toContain('Safe Candidate Branches & Diffs');
+
+    const chatBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ask Chat to Create Files')
+    ) as HTMLButtonElement;
+    chatBtn.click();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    const closeBtn = guideEl.querySelector(
+      'button[aria-label="Close workbench guide"]'
+    ) as HTMLButtonElement;
+    closeBtn.click();
+    fixture.detectChanges();
+
+    expect(guideEl.querySelector('button[aria-label="Close workbench guide"]')).toBeNull();
+    expect(guideEl.textContent).toContain('How Workbench works');
+
+    const reopenBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('How Workbench works')
+    ) as HTMLButtonElement;
+    reopenBtn.click();
+    fixture.detectChanges();
+
+    const hideBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes("Don't show automatically")
+    ) as HTMLButtonElement;
+    hideBtn.click();
+    fixture.detectChanges();
+
+    expect(component.workbenchUiSettings.showEmptyGuide()).toBe(false);
+    expect(
+      globalThis.localStorage?.getItem(SHOW_WORKBENCH_EMPTY_GUIDE_STORAGE_KEY)
+    ).toBe('false');
+
+    const orgBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Organize')
+    ) as HTMLButtonElement;
+    orgBtn.click();
+    fixture.detectChanges();
+    expect(component.activeTab()).toBe('organize');
   });
 });

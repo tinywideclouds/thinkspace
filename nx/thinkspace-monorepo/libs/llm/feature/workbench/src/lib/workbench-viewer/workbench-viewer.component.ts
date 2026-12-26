@@ -24,7 +24,10 @@ import {
   normalizeSourceRootId,
   resolveParentBaselineRef,
 } from '@org/llm-domain-workbench';
-import { WorkbenchService } from '@org/llm-state-workbench';
+import {
+  WorkbenchService,
+  WorkbenchUiSettingsService,
+} from '@org/llm-state-workbench';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   FileViewerComponent,
@@ -34,6 +37,10 @@ import {
   makePinnedFileKey,
   patchUiPreferences,
 } from '@org/core-ui';
+import {
+  WorkbenchEmptyGuideComponent,
+  WorkbenchGuideMode,
+} from '@org/llm-ui-guides';
 import {
   OrganizerInspectThinkStateEvent,
   OrganizerSaveThinkStateEvent,
@@ -112,6 +119,7 @@ function makeSpaceRootPinBucketKey(spaceId: string, rootId: string): string {
     WorkbenchTreeComponent,
     WorkbenchHistoryComponent,
     WorkbenchOpenFlowsComponent,
+    WorkbenchEmptyGuideComponent,
     FileViewerComponent,
   ],
   templateUrl: './workbench-viewer.component.html',
@@ -124,6 +132,7 @@ export class WorkbenchViewerComponent {
 
   public workspace = inject(ThinkspaceStateService);
   public workbench = inject(WorkbenchService);
+  public workbenchUiSettings = inject(WorkbenchUiSettingsService);
 
   public initialFilePath = input<string | null>(null);
   public initialRef = input<string | null>(null);
@@ -144,6 +153,7 @@ export class WorkbenchViewerComponent {
   public baselineContent = signal<string | null>(null);
   public isOrganizerBusy = signal<boolean>(false);
   public organizerError = signal<string | null>(null);
+  public guideOverrideMode = signal<WorkbenchGuideMode | null>(null);
   private pinnedBySpace = signal<Record<string, PinnedWorkbenchFile[]>>(
     loadUiPreferences().workbench.pinnedFilesBySpace
   );
@@ -210,6 +220,28 @@ export class WorkbenchViewerComponent {
   public activeSourceRoot = computed<string>(() =>
     normalizeSourceRootId(this.workbench.activeSourceRoot?.() ?? DEFAULT_SOURCE_ROOT_ID)
   );
+
+  public activeSpaceLabel = computed<string>(() => {
+    const spaceId = this.workspace.activeSpaceId() || '';
+    if (!spaceId) return '';
+    const matched = this.workspace.spaces?.()?.find((s) => s.id === spaceId);
+    return matched?.name || spaceId;
+  });
+
+  public isWorkbenchEmpty = computed<boolean>(
+    () =>
+      !this.isLoadingTree() &&
+      !this.treeError() &&
+      this.workbench.entries().length === 0
+  );
+
+  public workbenchGuideMode = computed<WorkbenchGuideMode>(() => {
+    const override = this.guideOverrideMode();
+    if (override !== null) {
+      return override;
+    }
+    return this.workbenchUiSettings.showEmptyGuide() ? 'full' : 'minimal';
+  });
 
   public availableThinkStates = computed<ReadonlyArray<string>>(() => {
     const supported = this.workspace.supportedThinkStates?.() ?? [];
@@ -391,6 +423,7 @@ export class WorkbenchViewerComponent {
       if (this.lastLoadedCoordKey === coordKey) return;
       this.lastLoadedCoordKey = coordKey;
       untracked(() => {
+        this.guideOverrideMode.set(null);
         this.pinnedBySpace.set(loadUiPreferences().workbench.pinnedFilesBySpace);
 
         const desiredTab = this.initialTab();
@@ -438,6 +471,24 @@ export class WorkbenchViewerComponent {
         }
       });
     });
+  }
+
+  public onWorkbenchGuideDismissed(): void {
+    this.guideOverrideMode.set('minimal');
+  }
+
+  public onWorkbenchGuideDontShowAgain(): void {
+    this.workbenchUiSettings.setShowEmptyGuide(false);
+    this.guideOverrideMode.set('minimal');
+  }
+
+  public onShowWorkbenchGuideRequested(): void {
+    this.guideOverrideMode.set('full');
+  }
+
+  public onReturnToChatFromGuide(): void {
+    this.backToChatRequested.emit();
+    this.shellBridge?.returnToChat();
   }
 
   private readQueryParam(key: string): string | null {
@@ -520,6 +571,7 @@ export class WorkbenchViewerComponent {
     if (norm === this.activeSourceRoot()) {
       return;
     }
+    this.guideOverrideMode.set(null);
     this.workbench.setSourceRoot?.(norm);
     this.expandedBatchRef.set(null);
     this.commitWorkbenchUrl(
