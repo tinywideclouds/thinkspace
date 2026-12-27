@@ -23,7 +23,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const MaxPluginGRPCMessageBytes = 64 * 1024 * 1024
+const (
+	MaxPluginGRPCMessageBytes = 64 * 1024 * 1024
+	OptionKeyMapbookTier      = "mapbook_tier"
+)
 
 func DefaultServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
@@ -44,6 +47,7 @@ var (
 	_ thinkstate.ModelPatcherProvider = (*ThinkStateClient)(nil)
 	_ thinkstate.CandidateProjector   = (*ThinkStateClient)(nil)
 	_ thinkstate.Challenger           = (*ThinkStateClient)(nil)
+	_ thinkstate.TieredMapbook        = (*remoteMapbook)(nil)
 )
 
 var commonProjectMarkers = []string{
@@ -540,6 +544,43 @@ func snapshotSmallWorkspaceFiles(ctx context.Context, ws workbench.WorkspaceFS) 
 	return snaps
 }
 
+func snapshotMarkerFilesFromTree(
+	ctx context.Context,
+	ws workbench.WorkspaceFS,
+	entries []workbench.TreeEntry,
+) []*pb.FileSnapshot {
+	if ws == nil || len(entries) == 0 {
+		return nil
+	}
+	markerSet := make(map[string]bool, len(commonProjectMarkers)+1)
+	for _, m := range commonProjectMarkers {
+		markerSet[m] = true
+	}
+	markerSet["project.json"] = true
+
+	const maxMarkerBytes = 256 * 1024
+	var snaps []*pb.FileSnapshot
+	for _, entry := range entries {
+		if entry.IsDir || entry.SizeBytes > maxMarkerBytes || isIgnoredPluginSnapshotPath(entry.Path) {
+			continue
+		}
+		base := entry.Name
+		if base == "" {
+			base = filepath.Base(entry.Path)
+		}
+		if !markerSet[base] {
+			continue
+		}
+		if raw, err := ws.ReadFile(ctx, entry.Path); err == nil && !workbench.IsBinaryPayload(raw) {
+			snaps = append(snaps, &pb.FileSnapshot{
+				Path:    entry.Path,
+				Content: raw,
+			})
+		}
+	}
+	return snaps
+}
+
 func (c *ThinkStateClient) Initialize(ctx context.Context, workspace workbench.WorkspaceFS) error {
 	if workspace == nil {
 		return fmt.Errorf("workspace filesystem is nil")
@@ -602,10 +643,29 @@ type remoteMapbook struct {
 	parent *ThinkStateClient
 }
 
-func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+func (m *remoteMapbook) GenerateLayers(
+	ctx context.Context,
+	workspace workbench.WorkspaceFS,
+) (map[thinkstate.MapbookLayer]string, error) {
+	return m.GenerateLayersForTier(ctx, workspace, thinkstate.MapbookTierFull)
+}
+
+func (m *remoteMapbook) GenerateLayersForTier(
+	ctx context.Context,
+	workspace workbench.WorkspaceFS,
+	tier thinkstate.MapbookTier,
+) (map[thinkstate.MapbookLayer]string, error) {
+	normTier := thinkstate.NormalizeMapbookTier(tier)
+	if normTier == thinkstate.MapbookTierNone {
+		return nil, nil
+	}
+	if normTier == thinkstate.MapbookTierUnspecified {
+		normTier = thinkstate.MapbookTierFull
+	}
+
 	cli, sharesVol, err := m.parent.selectTargetClient(ctx, workspace)
 	if err != nil {
-		return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
+		return thinkstate.GenerateMapbookLayers(ctx, &generic.Mapbook{}, workspace, normTier)
 	}
 
 	var spaceID string
@@ -615,22 +675,34 @@ func (m *remoteMapbook) GenerateLayers(ctx context.Context, workspace workbench.
 	var pbTree []*pb.TreeEntry
 	var pbFiles []*pb.FileSnapshot
 	if spaceID == "" && workspace != nil {
+		var visibleEntries []workbench.TreeEntry
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
-			pbTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
+			visibleEntries = filterVisibleTreeEntries(entries)
+			pbTree = facade.MapTreeEntriesToProto(visibleEntries)
 		}
-		pbFiles = snapshotSmallWorkspaceFiles(ctx, workspace)
+		if normTier == thinkstate.MapbookTierCompact {
+			pbFiles = snapshotMarkerFilesFromTree(ctx, workspace, visibleEntries)
+		} else {
+			pbFiles = snapshotSmallWorkspaceFiles(ctx, workspace)
+		}
 	}
+
+	optsMap := facade.OptionsToStringMap(m.parent.config.Options)
+	if optsMap == nil {
+		optsMap = make(map[string]string, 1)
+	}
+	optsMap[OptionKeyMapbookTier] = string(normTier)
 
 	resp, rpcErr := cli.GenerateMapbook(ctx, &pb.GenerateMapbookRequest{
 		SpaceId:    spaceID,
 		ThinkState: m.parent.config.Name,
 		Tree:       pbTree,
 		Files:      pbFiles,
-		Options:    facade.OptionsToStringMap(m.parent.config.Options),
+		Options:    optsMap,
 	})
 	if rpcErr != nil {
 		if status.Code(rpcErr) == codes.Unimplemented {
-			return (&generic.Mapbook{}).GenerateLayers(ctx, workspace)
+			return thinkstate.GenerateMapbookLayers(ctx, &generic.Mapbook{}, workspace, normTier)
 		}
 		return nil, unwrapRPCError(rpcErr)
 	}
@@ -661,7 +733,6 @@ func (c *ThinkStateClient) EnrichBundle(
 		if entries, listErr := workspace.ListTree(ctx); listErr == nil {
 			pbTree = facade.MapTreeEntriesToProto(filterVisibleTreeEntries(entries))
 		}
-		existingSnaps = append(existingSnaps, snapshotSmallWorkspaceFiles(ctx, workspace)...)
 	}
 
 	resp, rpcErr := cli.EnrichBundle(ctx, &pb.EnrichBundleRequest{
@@ -691,7 +762,7 @@ func (c *ThinkStateClient) EnrichBundle(
 		if sanErr != nil || loaded[clean] {
 			continue
 		}
-		if raw, readErr := workspace.ReadFile(ctx, clean); readErr == nil {
+		if raw, readErr := workspace.ReadFile(ctx, clean); readErr == nil && !workbench.IsBinaryPayload(raw) {
 			text := string(raw)
 			bundle.Workbench = append(bundle.Workbench, cognition.WorkbenchItem{
 				Path:       clean,

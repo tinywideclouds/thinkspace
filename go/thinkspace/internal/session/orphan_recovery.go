@@ -400,7 +400,10 @@ func findInterruptedPreCandidateFlow(timeline []thinkgraph.Node) (*OrphanedFlow,
 	// (never resurrect older flows if the user has already moved on with newer prompts or resolutions).
 	for i := len(timeline) - 1; i >= 0; i-- {
 		n := timeline[i]
-		if n.IsHidden() || n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+		if n.IsHidden() ||
+			n.Type == thinkgraph.EventBranchFork ||
+			n.Type == thinkgraph.EventBranchAnchor ||
+			n.Type == thinkgraph.EventThinkStateTransition {
 			continue
 		}
 		if n.Type == thinkgraph.EventPrompt || n.Type == thinkspace.EventCandidateResolution {

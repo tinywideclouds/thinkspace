@@ -415,6 +415,29 @@ gemini:
 `,
 			expectedErr: "wire_name",
 		},
+		{
+			name: "ThinkStates rules malformed template",
+			yaml: `
+thinkstates:
+  type: "core"
+  name: "ThinkStates Rules"
+  global_system_rule: "Broken {{ .ActiveThinkState "
+  workbench_root_rule: "Root {{ .SourceRoot }}"
+  taxonomy_rule: "Tag cleanly"
+`,
+			expectedErr: "global_system_rule",
+		},
+		{
+			name: "ThinkStates rules missing required taxonomy_rule",
+			yaml: `
+thinkstates:
+  type: "core"
+  name: "ThinkStates Rules"
+  global_system_rule: "Active {{ .ActiveThinkState }}"
+  workbench_root_rule: "Root {{ .SourceRoot }}"
+`,
+			expectedErr: "taxonomy_rule",
+		},
 	}
 
 	for _, tt := range tests {

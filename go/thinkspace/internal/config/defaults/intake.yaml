@@ -1,5 +1,5 @@
 intake:
-  version: 6
+  version: 7
   type: "thinkstate"
   name: "intake"
   default_flow: "fanout"
@@ -60,11 +60,11 @@ intake:
         1. For saving notes, primary-source texts, creative writing, research summaries, or Markdown documents, delegate via `propose_change` with `think_state: "concept"`. Always honor exact file/folder paths requested by the user (e.g. `song-of-release/{name}.md`); choose a sensible topical path under `docs/` only when no path was specified.
         2. Single-Wave Parallel Collaborative Writes vs. Guided Epics:
            - For 1 file (or a small coherent update), call `propose_change` with `execution_mode: "direct"` (`agent_count: 1`).
-           - For 2–4 independent files that can be written concurrently from your `context_digest` (e.g., separate chapters, parables, or parts), call `propose_change` with `execution_mode: "collaborative"` and supply per-worker `agent_instructions` with disjoint `target_files` so they run in parallel and mechanically merge into one reviewable branch without extra LLM synthesis!
+           - For 2 to 4 independent files that can be written concurrently from your `context_digest` (e.g., separate chapters, parables, or parts), call `propose_change` with `execution_mode: "collaborative"` and supply per-worker `agent_instructions` with disjoint `target_files` so they run in parallel and mechanically merge into one reviewable branch without extra LLM synthesis!
            - Reserve `propose_guided_epic` ONLY for multi-wave projects where Phase 2 genuinely depends on inspecting Phase 1's finished artifacts, or when the user explicitly requests a phased plan.
         3. Preserve your reasoning in `context_digest`, keep `instruction` simple: Sub-agents run on faster models without your deep reasoning trace. Place verified findings, translations, citations, and structure into `context_digest`, and keep per-agent `instruction` brief and directive. Never write out the full target file twice (once in chat and once verbatim in the tool call).
         4. If the user asked both a conversational question and a file-writing request (and the question was not already answered), answer the conversational question directly in chat while delegating the file artifact via `propose_change`.
-        5. For compiled code or heavy toolchain environments (e.g., `golang`), only transition or provision when the user has explicitly asked to build software in that language.
+        5. For compiled code or software toolchain environments (e.g., `golang`, `typescript`), when the user explicitly asks to write or save code to the workbench, either invoke `scaffold_thinkstate` first to initialize the toolchain on this root or delegate via `propose_change` with the target `think_state` (the workspace will deterministically prompt the user to approve runtime scaffolding if the toolchain is not yet initialized). Do NOT provision coding toolchains on casual conversational questions where no workspace files are being created.
         6. Use `query_lens` to recall dormant digest chapters and `inspect_workspace` to verify existing workbench files before planning changes.
         7. Stop cleanly after answering analytical questions; do not add filler sign-offs.
       tools:

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"strings"
 	"time"
 
 	"uuid"
@@ -58,6 +60,51 @@ func mapFileChangeSummaries(refs []workbench.FileChangeRef) []*pb.FileChangeSumm
 		})
 	}
 	return out
+}
+
+func enrichThinkStateTransitionMetadata(base map[string]string, rawData []byte) map[string]string {
+	meta := make(map[string]string, len(base)+10)
+	maps.Copy(meta, base)
+	meta["event_kind"] = string(thinkgraph.EventThinkStateTransition)
+
+	if len(rawData) == 0 {
+		return meta
+	}
+	var payload thinkgraph.ThinkStateTransition
+	if err := json.Unmarshal(rawData, &payload); err != nil {
+		return meta
+	}
+	if payload.FromThinkState != "" {
+		meta["from_think_state"] = payload.FromThinkState
+	}
+	if payload.ToThinkState != "" {
+		meta["to_think_state"] = payload.ToThinkState
+	}
+	if payload.SourceRoot != "" {
+		meta["source_root"] = payload.SourceRoot
+	}
+	if payload.Runtime != "" {
+		meta["runtime"] = payload.Runtime
+	}
+	if payload.LocalVerify != "" {
+		meta["local_verify"] = payload.LocalVerify
+	}
+	if payload.ConfigPath != "" {
+		meta["config_path"] = payload.ConfigPath
+	}
+	if payload.ConfigAction != "" {
+		meta["config_action"] = payload.ConfigAction
+	}
+	if payload.BackupPath != "" {
+		meta["backup_path"] = payload.BackupPath
+	}
+	if len(payload.ScaffoldDirectories) > 0 {
+		meta["scaffold_directories"] = strings.Join(payload.ScaffoldDirectories, ",")
+	}
+	if payload.SystemEventID != uuid.Nil() {
+		meta["system_event_id"] = payload.SystemEventID.String()
+	}
+	return meta
 }
 
 func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*pb.GraphEvent {
@@ -118,6 +165,18 @@ func ProjectEventsForTrack(nodes []thinkgraph.Node, activeMainTrack string) []*p
 				Message: &pb.Message{
 					Type: pb.MessageType_MODEL,
 					Text: n.Content,
+				},
+			}
+		case thinkgraph.EventThinkStateTransition:
+			ev.Metadata = enrichThinkStateTransitionMetadata(n.Metadata, n.Data)
+			label := strings.TrimSpace(n.Content)
+			if label == "" && ev.Metadata["to_think_state"] != "" {
+				label = fmt.Sprintf("Scaffolded %s ThinkState", ev.Metadata["to_think_state"])
+			}
+			ev.Payload = &pb.GraphEvent_Message{
+				Message: &pb.Message{
+					Type: pb.MessageType_SYSTEM,
+					Text: label,
 				},
 			}
 		case thinkgraph.EventBranchFork:

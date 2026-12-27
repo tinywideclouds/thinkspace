@@ -55,9 +55,17 @@
         [class.h-2]="isCollapsed()"
         class="transition-all duration-300 overflow-hidden">
         @if (!isCollapsed()) {
-          <llm-system-whisper-block
-            [content]="item.content">
-          </llm-system-whisper-block>
+          @if (isThinkStateTransition(item)) {
+            <llm-thinkstate-transition-block
+              [content]="item.content"
+              [metadata]="item.metadata || {}"
+              (inspectRequested)="transitionInspectRequested.emit($event)">
+            </llm-thinkstate-transition-block>
+          } @else {
+            <llm-system-whisper-block
+              [content]="item.content">
+            </llm-system-whisper-block>
+          }
         }
       </div>
     }
@@ -96,6 +104,7 @@
             [metadata]="item.metadata || {}"
             [isEditMode]="isEditMode()"
             [isUnanswered]="isPromptUnanswered(item.id)"
+            [suppressTransitionBadge]="hasTransitionPillForPrompt(item.id)"
             (retryRequested)="retryRequested.emit($event)"
             (inlineEditSaved)="inlineEditSaved.emit($event)"
             (forkRequested)="forkRequested.emit($event)">

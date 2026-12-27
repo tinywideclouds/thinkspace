@@ -7,7 +7,7 @@ function snap(path: string, text: string) {
 }
 
 describe('mapbook', () => {
-  it('generates Nx-aware Structural and Conceptual layers with project tags, path aliases, and exported TS symbols', async () => {
+  it('generates Nx-aware Structural and Conceptual layers with interface members, internal import DAG edges, and tiered compact/none modes', async () => {
     const ws = new OverlayFileWorkspace(null, [
       snap('nx.json', '{"analytics":false}'),
       snap(
@@ -16,6 +16,7 @@ describe('mapbook', () => {
           compilerOptions: {
             paths: {
               '@org/auth': ['./libs/auth/src/index.ts'],
+              '@org/crypto/*': ['./libs/crypto/src/*'],
             },
           },
         }),
@@ -31,9 +32,12 @@ describe('mapbook', () => {
       snap(
         'libs/auth/src/lib/token.ts',
         [
+          "import { createHmac } from 'node:crypto';",
+          "import { hashKey } from '@org/crypto/hash';",
+          "import { ClaimsValidator } from './validator';",
           'const secretSalt = "DO_NOT_LEAK";',
-          'export interface TokenClaims { sub: string; }',
-          'export function verifyToken(raw: string): TokenClaims { return { sub: raw + secretSalt }; }',
+          'export interface TokenClaims { sub: string; exp?: number }',
+          'export function verifyToken(raw: string): TokenClaims { void createHmac; void hashKey; void ClaimsValidator; return { sub: raw + secretSalt }; }',
         ].join('\n'),
       ),
       snap(
@@ -42,20 +46,36 @@ describe('mapbook', () => {
       ),
     ]);
 
-    const layers = await generateTypeScriptMapbook(ws);
+    // 1. Full tier includes interface members + internal @org/* and ./ imports while excluding node:crypto and private symbols
+    const fullLayers = await generateTypeScriptMapbook(ws, { tier: 'full' });
 
-    expect(layers['Structural']).toContain(
-      'libs/auth/src/lib/token.ts [exports: `interface TokenClaims`, `export function verifyToken(raw: string): TokenClaims`]',
+    expect(fullLayers['Structural']).toContain(
+      'libs/auth/src/lib/token.ts [exports: `interface TokenClaims { sub: string; exp?: number }`, `export function verifyToken(raw: string): TokenClaims` | imports: ./validator, @org/crypto/hash]',
     );
-    expect(layers['Structural']).toContain('  - libs/auth/src/lib/token.spec.ts\n');
-    expect(layers['Structural']).not.toContain('secretSalt');
-    expect(layers['Structural']).not.toContain('DO_NOT_LEAK');
+    expect(fullLayers['Structural']).toContain('  - libs/auth/src/lib/token.spec.ts\n');
+    expect(fullLayers['Structural']).not.toContain('node:crypto');
+    expect(fullLayers['Structural']).not.toContain('secretSalt');
+    expect(fullLayers['Structural']).not.toContain('DO_NOT_LEAK');
 
-    expect(layers['Conceptual']).toContain('Nx TypeScript monorepo workbench');
-    expect(layers['Conceptual']).toContain(
+    expect(fullLayers['Conceptual']).toContain('Nx TypeScript monorepo workbench');
+    expect(fullLayers['Conceptual']).toContain(
       '- auth [library] -> libs/auth (tags: scope:auth, type:domain)',
     );
-    expect(layers['Conceptual']).toContain('- @org/auth -> ./libs/auth/src/index.ts');
+    expect(fullLayers['Conceptual']).toContain('- @org/auth -> ./libs/auth/src/index.ts');
+
+    // 2. Compact tier keeps directory tree + Nx projects + path aliases while omitting per-file AST signatures
+    const compactLayers = await generateTypeScriptMapbook(ws, { tier: 'compact' });
+    expect(compactLayers['Structural']).toContain('  - libs/auth/src/lib/token.ts\n');
+    expect(compactLayers['Structural']).not.toContain('verifyToken');
+    expect(compactLayers['Structural']).not.toContain('TokenClaims');
+    expect(compactLayers['Conceptual']).toContain(
+      '- auth [library] -> libs/auth (tags: scope:auth, type:domain)',
+    );
+    expect(compactLayers['Conceptual']).toContain('- @org/auth -> ./libs/auth/src/index.ts');
+
+    // 3. None tier returns empty record immediately
+    const noneLayers = await generateTypeScriptMapbook(ws, { tier: 'none' });
+    expect(noneLayers).toEqual({});
   });
 
   it('handles standalone non-Nx TypeScript workbenches cleanly', async () => {

@@ -4,11 +4,12 @@ import {
   PATCH_FORMAT_SEARCH_REPLACE,
   PATCH_FORMAT_TS_AST_JSON,
   applyTypeScriptPatch,
+  deleteTypeScriptSymbolAst,
   replaceTypeScriptSymbolAst,
 } from './ast-patcher';
 
 describe('ast-patcher', () => {
-  it('replaces top-level functions, interfaces, consts, and ClassName.methodName via TS AST spans', () => {
+  it('replaces and deletes top-level functions, interfaces, consts, and ClassName.methodName via TS AST spans', () => {
     const initial = [
       'export interface Config {',
       '  retries: number;',
@@ -19,6 +20,9 @@ describe('ast-patcher', () => {
       '  return x;',
       '}',
       '',
+      '/** Deprecated helper */',
+      'export function legacyHelper(): void {}',
+      '',
       'export class Calculator {',
       '  private factor = 2;',
       '',
@@ -26,6 +30,9 @@ describe('ast-patcher', () => {
       '  multiply(x: number): number {',
       '    return x * this.factor;',
       '  }',
+      '',
+      '  /** Obsolete method */',
+      '  deprecatedOp(): void {}',
       '',
       '  reset(): void {}',
       '}',
@@ -48,15 +55,25 @@ describe('ast-patcher', () => {
       'multiply(x: number): number {\n    return x * this.factor * 10;\n  }',
     );
     expect(step2).toContain('return x * this.factor * 10;');
-    expect(step2).toContain('reset(): void {}');
+
+    const step3 = deleteTypeScriptSymbolAst('src/calc.ts', step2, 'legacyHelper');
+    expect(step3).not.toContain('legacyHelper');
+    expect(step3).not.toContain('Deprecated helper');
+
+    const step4 = deleteTypeScriptSymbolAst('src/calc.ts', step3, 'Calculator.deprecatedOp');
+    expect(step4).not.toContain('deprecatedOp');
+    expect(step4).not.toContain('Obsolete method');
+    expect(step4).toContain('reset(): void {}');
   });
 
-  it('applies ts_ast_json patches (full_replace, replace_symbol, add_code, delete_file) and formats with Prettier', async () => {
+  it('applies ts_ast_json patches (full_replace, replace_symbol, add_code, delete_symbol, delete_file) and formats with Prettier', async () => {
     const ws = new OverlayFileWorkspace(null, [
       {
         path: 'src/math.ts',
         content: new Uint8Array(
-          Buffer.from('export function sum(a: number, b: number): number { return 0; }\n'),
+          Buffer.from(
+            'export function sum(a: number, b: number): number { return 0; }\nexport function unusedOld(): void {}\n',
+          ),
         ),
       },
       {
@@ -66,13 +83,18 @@ describe('ast-patcher', () => {
     ]);
 
     const payload = JSON.stringify({
-      thought: 'Implement sum, add clamp, create barrel, delete obsolete',
+      thought: 'Implement sum, delete unusedOld, add VERSION, create barrel, delete obsolete',
       patches: [
         {
           file: 'src/math.ts',
           action: 'replace_symbol',
           name: 'sum',
           code: 'export function sum(a: number, b: number): number { return a + b; }',
+        },
+        {
+          file: 'src/math.ts',
+          action: 'delete_symbol',
+          name: 'unusedOld',
         },
         {
           file: 'src/math.ts',
@@ -95,6 +117,7 @@ describe('ast-patcher', () => {
 
     const mathText = await ws.readTextFile('src/math.ts');
     expect(mathText).toContain('return a + b;');
+    expect(mathText).not.toContain('unusedOld');
     expect(mathText).toContain("export const VERSION = '1.0.0';");
     expect(await ws.readTextFile('src/index.ts')).toBe("export * from './math';\n");
     expect(await ws.exists('src/obsolete.ts')).toBe(false);

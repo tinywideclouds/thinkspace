@@ -176,6 +176,21 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 	if err := registry.DecodeCoreConfig("digest", &digestCfg); err != nil {
 		t.Errorf("expected default digest core config to decode cleanly: %v", err)
 	}
+
+	tsRules, hasTSRules, tsRulesErr := registry.ThinkStatesRules()
+	if tsRulesErr != nil || !hasTSRules {
+		t.Fatalf("expected default thinkstates.yaml core config to load cleanly: has=%v err=%v", hasTSRules, tsRulesErr)
+	}
+	footer, renderErr := tsRules.RenderFooter(config.ThinkStatesPersonaData{
+		ActiveThinkState: "intake",
+		SourceRoot:       "main",
+	})
+	if renderErr != nil ||
+		!strings.Contains(footer, "[GLOBAL SYSTEM RULE]: Active think state is 'intake'") ||
+		!strings.Contains(footer, "[WORKBENCH ROOT]: Active workbench root is 'main'") ||
+		!strings.Contains(footer, "[TAXONOMY RULE]:") {
+		t.Errorf("unexpected rendered thinkstates.yaml footer:\n%s (err=%v)", footer, renderErr)
+	}
 }
 
 func TestDefaultYAMLs_BundleStrategiesAndAvailableModelsPropagate(t *testing.T) {

@@ -354,3 +354,127 @@ func TestSessionActivator_DetectsInterruptedOrphanedFlowOnActivation(t *testing.
 		t.Errorf("expected 'session_recovering_flow' telemetry when orphan detected, got %+v", emitter.events)
 	}
 }
+
+func TestSessionActivator_ColdReloadPreservesTransitionPillReplaysOutOfBandMutationsAndMarksUnansweredPromptInterrupted(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "coding"
+	chatID := "ts-reload-test"
+
+	warmDB := newInMemoryBadger(t)
+	warmMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{}
+	}, warmDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+	warmSvc := warmMgr.GetService(spaceID)
+
+	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
+	mainAddr := &thinkgraph.ChatAddress{
+		ProjectID: spaceID,
+		ChatID:    chatID,
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName, GraphID: mainGID},
+	}
+	if err := warmSvc.InitializeChat(ctx, mainAddr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	// Seed 1 unanswered prompt + 1 durable EventThinkStateTransition pill (simulating quota abort right after scaffolding)
+	promptEv := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Create a ring buffer in TypeScript")
+	promptEv.Timestamp = time.Now().UTC().Add(-2 * time.Minute)
+	if err := warmSvc.Dispatcher().AppendEvent(ctx, mainAddr, promptEv); err != nil {
+		t.Fatalf("AppendEvent(prompt) failed: %v", err)
+	}
+
+	pillData, _ := json.Marshal(thinkgraph.ThinkStateTransition{
+		FromThinkState: "intake",
+		ToThinkState:   "typescript",
+		SourceRoot:     "main",
+		Runtime:        "local",
+		LocalVerify:    "none",
+	})
+	pillEv := thinkgraph.NewEvent(thinkgraph.EventThinkStateTransition, "Scaffolded typescript ThinkState (local · verify: none)")
+	pillEv.Timestamp = time.Now().UTC().Add(-time.Minute)
+	pillEv.Data = pillData
+	pillEv.Edges = map[string]string{"parent_id": promptEv.ID.String()}
+	if err := warmSvc.Dispatcher().AppendEvent(ctx, mainAddr, pillEv); err != nil {
+		t.Fatalf("AppendEvent(pill) failed: %v", err)
+	}
+
+	// Cold reload on a fresh BadgerDB: must preserve the pill AND mark the unanswered prompt "interrupted"
+	coldDB := newInMemoryBadger(t)
+	coldMgr := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{}
+	}, coldDB)
+	coldSvc := coldMgr.GetService(spaceID)
+	reg, _ := config.NewDefaultRegistry()
+
+	resolver, err := session.NewSubGraphResolver(
+		logger,
+		spaceID,
+		chatID,
+		workspaceRoot,
+		map[string]string{thinkgraph.MainSubGraphName: mainGID.String()},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("NewSubGraphResolver failed: %v", err)
+	}
+	assembler := bundle.NewBundleAssembler(logger, coldDB, thinkgraph.NewContextProjecter(), reg, workspaceRoot)
+	broadcaster := topology.NewBroadcasterFromService(logger, coldSvc)
+	recoverer := session.NewOrphanRecoverer(logger, spaceID, chatID, coldSvc, broadcaster)
+
+	activator := session.NewSessionActivator(
+		logger,
+		spaceID,
+		chatID,
+		&stubActivationHost{
+			branch:     thinkgraph.MainSubGraphName,
+			thinkState: "typescript",
+			resolver:   resolver,
+		},
+		reg,
+		coldSvc,
+		coldDB,
+		assembler,
+		recoverer,
+	)
+
+	snap, err := activator.Activate(ctx, session.ActivationOptions{PageLimit: 20}, nil)
+	if err != nil {
+		t.Fatalf("Activate(cold) failed: %v", err)
+	}
+	if !snap.HydratedFromDisk || len(snap.RecentEvents) != 2 {
+		t.Fatalf("expected 2 hydrated events [prompt, transition_pill], got hydrated=%v events=%+v",
+			snap.HydratedFromDisk, snap.RecentEvents)
+	}
+	if snap.RecentEvents[0].ID != promptEv.ID || snap.RecentEvents[0].Metadata["delivery_status"] != "interrupted" {
+		t.Errorf("expected unanswered tail prompt marked delivery_status='interrupted' on cold reload, got %+v",
+			snap.RecentEvents[0].Metadata)
+	}
+	if snap.RecentEvents[1].Type != thinkgraph.EventThinkStateTransition {
+		t.Errorf("expected durable EventThinkStateTransition pill on reload, got %+v", snap.RecentEvents[1])
+	}
+
+	// Write an out-of-band disk mutation directly via FileLedger; warm Badger must detect artifact count drift and sync!
+	diskOnlyLedger := thinkgraph.NewFileLedger(100, workspaceRoot)
+	if err := diskOnlyLedger.SaveMutation(ctx, mainAddr, thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  promptEv.ID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: map[string]string{"transitioned_to": "typescript"},
+	}); err != nil {
+		t.Fatalf("diskOnlyLedger.SaveMutation failed: %v", err)
+	}
+
+	snapAfterDrift, err := activator.Activate(ctx, session.ActivationOptions{PageLimit: 20}, nil)
+	if err != nil {
+		t.Fatalf("Activate(after out-of-band mutation) failed: %v", err)
+	}
+	if !snapAfterDrift.HydratedFromDisk || snapAfterDrift.RecentEvents[0].Metadata["transitioned_to"] != "typescript" {
+		t.Errorf("expected out-of-band disk mutation detected and rehydrated, got hydrated=%v meta=%+v",
+			snapAfterDrift.HydratedFromDisk, snapAfterDrift.RecentEvents[0].Metadata)
+	}
+}

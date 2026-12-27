@@ -11,16 +11,17 @@ import (
 type EventType string
 
 const (
-	EventPrompt              EventType = "prompt"
-	EventModel               EventType = "model"
-	EventDigest              EventType = "digest"
-	EventBranchAnchor        EventType = "branch_anchor"
-	EventBranchFork          EventType = "branch_fork"
-	EventBranchJoin          EventType = "branch_join"
-	EventSystem              EventType = "system"
-	EventFlowLifecycle       EventType = "flow_lifecycle"
-	EventCandidateResolution EventType = "candidate_resolution"
-	EventFileUpdate          EventType = "file_update"
+	EventPrompt               EventType = "prompt"
+	EventModel                EventType = "model"
+	EventDigest               EventType = "digest"
+	EventBranchAnchor         EventType = "branch_anchor"
+	EventBranchFork           EventType = "branch_fork"
+	EventBranchJoin           EventType = "branch_join"
+	EventThinkStateTransition EventType = "thinkstate_transition"
+	EventSystem               EventType = "system"
+	EventFlowLifecycle        EventType = "flow_lifecycle"
+	EventCandidateResolution  EventType = "candidate_resolution"
+	EventFileUpdate           EventType = "file_update"
 )
 
 // Event is the storage envelope for the append-only ledger.

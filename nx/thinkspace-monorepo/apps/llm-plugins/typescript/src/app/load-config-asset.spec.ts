@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { loadTypeScriptConfigAsset } from './load-config-asset';
 
 describe('loadTypeScriptConfigAsset', () => {
-  it('loads src/assets/typescript.yaml v3 from disk and validates ThinkState schema', async () => {
+  it('loads src/assets/typescript.yaml v4 from disk and validates ThinkState schema', async () => {
     const rawYaml = await loadTypeScriptConfigAsset();
     expect(rawYaml).toContain('Frozen Dependencies Policy');
 
@@ -19,11 +19,11 @@ describe('loadTypeScriptConfigAsset', () => {
           verify: Array<{ cmd: string; safe_local?: boolean }>;
         };
         shortcuts: Array<{ id: string }>;
-        roles: Record<string, { intention: string }>;
+        roles: Record<string, { intention: string; patcher_instructions?: string }>;
       };
     };
 
-    expect(parsed.typescript.version).toBeGreaterThanOrEqual(3);
+    expect(parsed.typescript.version).toBeGreaterThanOrEqual(4);
     expect(parsed.typescript.type).toBe('thinkstate');
     expect(parsed.typescript.driver).toBe('plugin');
     expect(parsed.typescript.runtime).toBe('container');
@@ -39,5 +39,6 @@ describe('loadTypeScriptConfigAsset', () => {
     expect(parsed.typescript.roles['chat'].intention).toBe('simple_chat');
     expect(parsed.typescript.roles['manager'].intention).toBe('architect');
     expect(parsed.typescript.roles['worker'].intention).toBe('code_generation');
+    expect(parsed.typescript.roles['worker'].patcher_instructions).toContain('delete_symbol');
   });
 });

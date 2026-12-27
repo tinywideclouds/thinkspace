@@ -18,6 +18,7 @@ func TestBadgerAndThinkGraph_AuditRegressions(t *testing.T) {
 	store := thinkgraph.NewGraphStore(graph, nil)
 	ledger := thinkgraph.NewFileLedger(100, workspaceRoot)
 	dispatcher := thinkgraph.NewDispatcher(nil, store, ledger)
+	rehydrator := thinkgraph.NewRehydrator(store, workspaceRoot)
 
 	mainGID := thinkgraph.NewGraphID(thinkgraph.PrefixChat)
 	mainAddr := &thinkgraph.ChatAddress{
@@ -47,7 +48,7 @@ func TestBadgerAndThinkGraph_AuditRegressions(t *testing.T) {
 		t.Fatalf("expected GetLenses('role') NOT to prefix-bleed into 'role:architect', got %+v", bleedHits)
 	}
 
-	// 2. Two mutations targeting the SAME node at the EXACT SAME nanosecond timestamp must both survive on disk!
+	// 2. Two mutations targeting the SAME node at the EXACT SAME nanosecond timestamp must both survive on disk
 	fixedTS := time.Now().UTC()
 	if err := dispatcher.SaveMutation(ctx, mainAddr, thinkgraph.ContentMutation{
 		BaseMutation: thinkgraph.BaseMutation{TargetID: evTagged.ID, Type: thinkgraph.MutationContent, Timestamp: fixedTS},
@@ -62,7 +63,8 @@ func TestBadgerAndThinkGraph_AuditRegressions(t *testing.T) {
 		t.Fatalf("SaveMutation(Metadata) failed: %v", err)
 	}
 
-	// 3. Digest with TagsMutation + empty summary digest round-trip
+	// 3. Digest with TagsMutation + SpaceContext + sibling system branch watermark inheritance:
+	// Live dual-writes through Dispatcher must keep BadgerDB's artifact watermarks in SyncStatusOK!
 	d1 := thinkgraph.DigestMeta{ID: uuid.NewV7(), Title: "Title Only", Summary: "", Tags: []string{"old-tag"}}
 	if err := dispatcher.SaveDigest(ctx, mainAddr, d1); err != nil {
 		t.Fatalf("SaveDigest failed: %v", err)
@@ -73,18 +75,57 @@ func TestBadgerAndThinkGraph_AuditRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveMutation(Digest TagsMutation) failed: %v", err)
 	}
+	sc1 := thinkgraph.SpaceContext{ID: uuid.NewV7(), Content: "Rule 1", Tags: []string{"rules"}}
+	if err := dispatcher.SaveSpaceContext(ctx, mainAddr, sc1); err != nil {
+		t.Fatalf("SaveSpaceContext failed: %v", err)
+	}
 
-	rehydrator := thinkgraph.NewRehydrator(store, workspaceRoot)
+	sysGID := thinkgraph.NewGraphID(thinkgraph.PrefixSystem)
+	sysAddr := &thinkgraph.ChatAddress{
+		ProjectID: "golang",
+		ChatID:    "chat-audit",
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.SystemSubGraphName, GraphID: sysGID},
+	}
+	sysEv := thinkgraph.NewEvent(thinkgraph.EventSystem, "Workspace transitioned to typescript")
+	sysEv.GraphID = sysGID
+	if err := dispatcher.AppendEvent(ctx, sysAddr, sysEv); err != nil {
+		t.Fatalf("AppendEvent(system) failed: %v", err)
+	}
+
+	// Both mainAddr and newly created sysAddr must report SyncStatusOK after live dual-writes
+	if mainSync, err := rehydrator.CheckSync(ctx, mainAddr); err != nil || mainSync.Status != thinkgraph.SyncStatusOK {
+		t.Fatalf("expected SyncStatusOK on mainAddr after live mutations/digests, got %+v (err=%v)", mainSync, err)
+	}
+	if sysSync, err := rehydrator.CheckSync(ctx, sysAddr); err != nil || sysSync.Status != thinkgraph.SyncStatusOK {
+		t.Fatalf("expected SyncStatusOK on newly created sysAddr inheriting chat artifact counts, got %+v (err=%v)", sysSync, err)
+	}
+
+	// Writing an out-of-band mutation directly to FileLedger (bypassing Badger) must be caught as SyncStatusMismatch!
+	if err := ledger.SaveMutation(ctx, mainAddr, thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{TargetID: evTagged.ID, Type: thinkgraph.MutationMetadata, Timestamp: time.Now().UTC()},
+		Metadata:     map[string]string{"transitioned_to": "typescript"},
+	}); err != nil {
+		t.Fatalf("ledger.SaveMutation failed: %v", err)
+	}
+	if driftSync, err := rehydrator.CheckSync(ctx, mainAddr); err != nil || driftSync.Status != thinkgraph.SyncStatusMismatch {
+		t.Fatalf("expected CheckSync to detect out-of-band disk mutation as SyncStatusMismatch, got %+v (err=%v)", driftSync, err)
+	}
+
 	if err := rehydrator.Rebuild(ctx, mainAddr); err != nil {
 		t.Fatalf("Rehydrator.Rebuild failed: %v", err)
+	}
+	if postRebuildSync, err := rehydrator.CheckSync(ctx, mainAddr); err != nil || postRebuildSync.Status != thinkgraph.SyncStatusOK {
+		t.Fatalf("expected SyncStatusOK after Rebuild, got %+v (err=%v)", postRebuildSync, err)
 	}
 
 	rebuiltNodes, err := graph.GetNodes(ctx, mainAddr, []string{evTagged.ID.String()})
 	if err != nil || len(rebuiltNodes) != 1 {
 		t.Fatalf("GetNodes after rebuild failed: %v", err)
 	}
-	if rebuiltNodes[0].Content != "Edited at fixedTS" || rebuiltNodes[0].Metadata["pinned_context"] != "true" {
-		t.Errorf("same-timestamp mutations collided on disk during Rebuild: content=%q meta=%v",
+	if rebuiltNodes[0].Content != "Edited at fixedTS" ||
+		rebuiltNodes[0].Metadata["pinned_context"] != "true" ||
+		rebuiltNodes[0].Metadata["transitioned_to"] != "typescript" {
+		t.Errorf("mutations lost or collided during Rebuild: content=%q meta=%v",
 			rebuiltNodes[0].Content, rebuiltNodes[0].Metadata)
 	}
 
@@ -103,7 +144,6 @@ func TestBadgerAndThinkGraph_AuditRegressions(t *testing.T) {
 		SubGraph:  thinkgraph.SubGraph{Name: asideName, GraphID: asideGID},
 	}
 
-	// Append nodes using legacy zero-GraphID main address + explicit asideGID aside address
 	zeroMainAddr := &thinkgraph.ChatAddress{
 		ProjectID: "golang",
 		ChatID:    "chat-audit-zero",

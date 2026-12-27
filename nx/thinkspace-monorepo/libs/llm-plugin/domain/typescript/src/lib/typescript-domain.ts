@@ -21,7 +21,10 @@ import {
   PATCH_FORMAT_TS_AST_JSON,
   applyTypeScriptPatch,
 } from './ast-patcher';
-import { generateTypeScriptMapbook } from './mapbook';
+import {
+  OPTION_KEY_MAPBOOK_TIER,
+  generateTypeScriptMapbook,
+} from './mapbook';
 import { projectTypeScriptCandidate } from './projection';
 import { extractTypeScriptPublicSurface } from './public-surface';
 import { checkTypeScriptRequirements, verifyTypeScriptSandbox } from './verifier';
@@ -35,8 +38,26 @@ const DEPENDENCY_FOCUS_TAGS = new Set([
   'build',
 ]);
 
+const ENRICHABLE_CONFIG_FILENAMES = new Set([
+  'nx.json',
+  'tsconfig.base.json',
+  'tsconfig.json',
+  'package.json',
+]);
+
+const MAX_ENRICHED_CONFIG_FILES = 12;
+
 function normalizeFocusTag(raw: string): string {
   return raw.trim().replace(/^#+/, '').toLowerCase();
+}
+
+function configPathPriority(relPath: string): number {
+  const depth = relPath.split('/').length - 1;
+  if (relPath === 'nx.json') return 0;
+  if (relPath === 'tsconfig.base.json') return 1;
+  if (relPath === 'tsconfig.json') return 2;
+  if (relPath === 'package.json') return 3;
+  return 10 + depth;
 }
 
 export interface TypeScriptPluginDomainOptions {
@@ -126,7 +147,10 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
   }
 
   async generateMapbook(input: GenerateMapbookDomainInput): Promise<Record<string, string>> {
-    return generateTypeScriptMapbook(input.workspace);
+    const rawTier = input.options[OPTION_KEY_MAPBOOK_TIER];
+    return generateTypeScriptMapbook(input.workspace, {
+      tier: typeof rawTier === 'string' ? rawTier : undefined,
+    });
   }
 
   async enrichBundle(input: EnrichBundleDomainInput): Promise<EnrichBundleDomainResult> {
@@ -137,12 +161,37 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
     }
 
     const alreadyLoaded = new Set(input.existingWorkbench.map((i) => i.path));
-    const candidates = ['nx.json', 'tsconfig.base.json', 'tsconfig.json', 'package.json'];
+    const treeEntries = await input.workspace.listTree();
+
+    const candidateSet = new Set<string>();
+    for (const entry of treeEntries) {
+      if (entry.isDir) continue;
+      const baseName = entry.name || entry.path.slice(entry.path.lastIndexOf('/') + 1);
+      if (ENRICHABLE_CONFIG_FILENAMES.has(baseName)) {
+        candidateSet.add(entry.path);
+      }
+    }
+
+    // Fallback for overlay workspaces seeded with files but without an explicit preset tree
+    if (candidateSet.size === 0) {
+      for (const fallback of ['nx.json', 'tsconfig.base.json', 'tsconfig.json', 'package.json']) {
+        if (await input.workspace.exists(fallback)) {
+          candidateSet.add(fallback);
+        }
+      }
+    }
+
+    const orderedCandidates = [...candidateSet]
+      .sort((a, b) => {
+        const prioDiff = configPathPriority(a) - configPathPriority(b);
+        return prioDiff !== 0 ? prioDiff : a.localeCompare(b);
+      })
+      .slice(0, MAX_ENRICHED_CONFIG_FILES);
 
     const addedWorkbench: WorkbenchItemModel[] = [];
     const requestedPaths: string[] = [];
 
-    for (const rel of candidates) {
+    for (const rel of orderedCandidates) {
       if (alreadyLoaded.has(rel)) continue;
       if (await input.workspace.exists(rel)) {
         const content = await input.workspace.readTextFile(rel);
@@ -151,8 +200,11 @@ export class TypeScriptPluginDomain implements ThinkStatePluginDomain {
           content,
           tokenCount: estimateTextTokens(content),
         });
-        alreadyLoaded.add(rel);
+      } else {
+        // Tree-first stateless mode: file exists in TreeEntry list; ask Go host to load it on demand.
+        requestedPaths.push(rel);
       }
+      alreadyLoaded.add(rel);
     }
 
     return { requestedPaths, addedWorkbench };

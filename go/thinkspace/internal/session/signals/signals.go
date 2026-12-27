@@ -55,13 +55,15 @@ func (s *SignalDispatchFlow) SubAgentTasks() []flows.SubAgentTask      { return 
 func (s *SignalDispatchFlow) TargetFlowName() string                   { return s.FlowName }
 func (s *SignalDispatchFlow) TargetExecutionMode() flows.ExecutionMode { return s.ExecutionMode }
 
-// SignalTransition indicates the LLM wants to reboot the workspace into a new ThinkState,
-// carrying the user's selected SourceRoot runtime, per-ThinkState LocalVerifyLevel, and optional custom YAML edits.
+// SignalTransition indicates the workspace must initialize/transition into TargetThinkState,
+// carrying the user's selected SourceRoot runtime, per-ThinkState LocalVerifyLevel, optional
+// custom YAML edits, and an optional PendingDispatch flow to run immediately after provisioning.
 type SignalTransition struct {
 	TargetThinkState string
 	SelectedRuntime  thinkstate.Runtime
 	LocalVerify      thinkstate.LocalVerifyLevel
 	CustomConfigYAML string
+	PendingDispatch  *SignalDispatchFlow
 }
 
 func (s *SignalTransition) IsTerminal() bool { return false }

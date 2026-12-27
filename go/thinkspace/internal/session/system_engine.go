@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,12 +108,12 @@ func (e *SystemEngine) persistSpaceRuntimeChoice(
 	targetCfg thinkstate.Config,
 	selectedRuntime thinkstate.Runtime,
 	localVerify thinkstate.LocalVerifyLevel,
-) {
-	if e == nil || e.session == nil || e.session.workspaceManager == nil || e.session.SpaceID == "" {
-		return
-	}
+) (thinkstate.Runtime, thinkstate.LocalVerifyLevel) {
 	normRuntime := thinkstate.NormalizeRuntime(selectedRuntime)
 	normVerify := thinkstate.NormalizeVerifyLevel(localVerify)
+	if e == nil || e.session == nil || e.session.workspaceManager == nil || e.session.SpaceID == "" {
+		return normRuntime, normVerify
+	}
 	rootID := e.session.SourceRoot()
 
 	if normRuntime != thinkstate.RuntimeUnspecified {
@@ -145,7 +147,7 @@ func (e *SystemEngine) persistSpaceRuntimeChoice(
 		desiredLocalVerify != thinkstate.VerifyLevelUnspecified ||
 		targetThinkState != "intake"
 	if !shouldPersist {
-		return
+		return effectiveRuntime, desiredLocalVerify
 	}
 
 	if err := e.session.workspaceManager.UpdateSpaceState(e.session.SpaceID, func(st *thinkspace.SpaceState) {
@@ -165,6 +167,26 @@ func (e *SystemEngine) persistSpaceRuntimeChoice(
 			"error", err,
 		)
 	}
+
+	return effectiveRuntime, desiredLocalVerify
+}
+
+func formatTransitionPillLabel(
+	targetThinkState string,
+	effectiveRuntime thinkstate.Runtime,
+	effectiveVerify thinkstate.LocalVerifyLevel,
+) string {
+	var parts []string
+	if normRT := thinkstate.NormalizeRuntime(effectiveRuntime); normRT != thinkstate.RuntimeUnspecified {
+		parts = append(parts, string(normRT))
+	}
+	if normVerify := thinkstate.NormalizeVerifyLevel(effectiveVerify); normVerify != thinkstate.VerifyLevelUnspecified {
+		parts = append(parts, "verify: "+string(normVerify))
+	}
+	if len(parts) > 0 {
+		return fmt.Sprintf("Scaffolded %s ThinkState (%s)", targetThinkState, strings.Join(parts, " · "))
+	}
+	return fmt.Sprintf("Transitioned workspace to %s ThinkState", targetThinkState)
 }
 
 func (e *SystemEngine) Execute(
@@ -185,22 +207,21 @@ func (e *SystemEngine) Execute(
 	targetThinkState := sig.TargetThinkState
 	targetSpace, exists := e.registry.GetThinkState(targetThinkState)
 	if !exists {
-		if sink != nil {
-			sink.StreamTextChunk(address, turnID, fmt.Sprintf("\n\n⚠️ **System Error:** Think state '%s' does not exist in registry. Transition aborted.\n", targetThinkState))
-		}
-		return nil, fmt.Errorf("invalid transition target: %s", targetThinkState)
+		return nil, fmt.Errorf("think state %q does not exist in registry", targetThinkState)
 	}
 	targetCfg := targetSpace.Config()
 
 	// Persist SourceRoot runtime ("local" vs "container") and per-ThinkState LocalVerifyLevel
 	// BEFORE Initialize so WorkbenchRouter routes Initialize to local disk or containerized workbench.
-	e.persistSpaceRuntimeChoice(targetThinkState, targetCfg, sig.SelectedRuntime, sig.LocalVerify)
+	effectiveRuntime, effectiveVerify := e.persistSpaceRuntimeChoice(
+		targetThinkState,
+		targetCfg,
+		sig.SelectedRuntime,
+		sig.LocalVerify,
+	)
 
 	scaffoldRes, hasScaffoldedYAML, yamlErr := e.scaffoldOrWriteThinkStateYAML(targetThinkState, sig.CustomConfigYAML)
 	if yamlErr != nil {
-		if sink != nil {
-			sink.StreamTextChunk(address, turnID, fmt.Sprintf("\n\n⚠️ **Configuration Error:** %v\n", yamlErr))
-		}
 		return nil, yamlErr
 	}
 
@@ -208,18 +229,13 @@ func (e *SystemEngine) Execute(
 	if effectiveReg != nil {
 		if resolvedTarget, rOk := effectiveReg.GetThinkState(targetThinkState); rOk && resolvedTarget != nil {
 			targetSpace = resolvedTarget
+			targetCfg = targetSpace.Config()
 		}
 	}
 
 	e.session.mu.Lock()
 	previousThinkState := e.session.Meta.ActiveThinkState
-	hasInitialized := false
-	for _, d := range e.session.Meta.InitializedThinkStates {
-		if d == targetThinkState {
-			hasInitialized = true
-			break
-		}
-	}
+	hasInitialized := slices.Contains(e.session.Meta.InitializedThinkStates, targetThinkState)
 	e.session.Meta.ActiveThinkState = targetThinkState
 	if err := e.session.flushMetaLocked(); err != nil {
 		e.session.Meta.ActiveThinkState = previousThinkState
@@ -248,18 +264,23 @@ func (e *SystemEngine) Execute(
 		e.session.mu.Unlock()
 	}
 
-	transitionMsg := fmt.Sprintf("Workspace transitioned to %s thinkstate.", targetThinkState)
+	var displayPath, backupDisplayPath, configAction string
 	if hasScaffoldedYAML && scaffoldRes.Path != "" {
-		displayPath := filepath.ToSlash(scaffoldRes.Path)
+		displayPath = filepath.ToSlash(scaffoldRes.Path)
+		configAction = string(scaffoldRes.Action)
+		if scaffoldRes.BackupPath != "" {
+			backupDisplayPath = filepath.ToSlash(scaffoldRes.BackupPath)
+		}
+	}
+
+	transitionMsg := fmt.Sprintf("Workspace transitioned to %s thinkstate.", targetThinkState)
+	if displayPath != "" {
 		switch scaffoldRes.Action {
 		case config.ScaffoldActionCreated:
 			transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Scaffolded %s.yaml — edit anytime at: %s", targetThinkState, targetThinkState, displayPath)
-			if sink != nil {
-				sink.StreamTextChunk(address, turnID, fmt.Sprintf("\n\n> **ThinkState `%s` configured:** Default configuration written to `%s` (edit anytime to customize prompts, roles, or verification commands).\n\n", targetThinkState, displayPath))
-			}
 		case config.ScaffoldActionUpgraded:
-			if scaffoldRes.BackupPath != "" {
-				transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Upgraded %s.yaml (previous version backed up to %s).", targetThinkState, targetThinkState, filepath.ToSlash(scaffoldRes.BackupPath))
+			if backupDisplayPath != "" {
+				transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Upgraded %s.yaml (previous version backed up to %s).", targetThinkState, targetThinkState, backupDisplayPath)
 			} else {
 				transitionMsg = fmt.Sprintf("Workspace transitioned to %s. Updated %s.yaml at %s.", targetThinkState, targetThinkState, displayPath)
 			}
@@ -280,30 +301,87 @@ func (e *SystemEngine) Execute(
 		})
 	}
 
+	// 1. Append full audit record onto the isolated "system" subgraph.
 	sysAddress := e.session.GetSystemAddress()
 	sysContent := fmt.Sprintf("Workspace transitioned to %s", targetThinkState)
-	if hasScaffoldedYAML && scaffoldRes.Path != "" {
-		sysContent = fmt.Sprintf("Workspace transitioned to %s (config: %s)", targetThinkState, filepath.ToSlash(scaffoldRes.Path))
+	if displayPath != "" {
+		sysContent = fmt.Sprintf("Workspace transitioned to %s (config: %s)", targetThinkState, displayPath)
 	}
 	sysEv := thinkgraph.NewEvent(thinkgraph.EventSystem, sysContent)
-	if hasScaffoldedYAML && scaffoldRes.Path != "" {
-		sysEv.Metadata["config_path"] = filepath.ToSlash(scaffoldRes.Path)
-		sysEv.Metadata["config_action"] = string(scaffoldRes.Action)
+	if catalystID != uuid.Nil() {
+		sysEv.Edges = map[string]string{"parent_id": catalystID.String()}
 	}
-	if normRuntime := thinkstate.NormalizeRuntime(sig.SelectedRuntime); normRuntime != thinkstate.RuntimeUnspecified {
+	if displayPath != "" {
+		sysEv.Metadata["config_path"] = displayPath
+		sysEv.Metadata["config_action"] = configAction
+	}
+	if normRuntime := thinkstate.NormalizeRuntime(effectiveRuntime); normRuntime != thinkstate.RuntimeUnspecified {
 		sysEv.Metadata["runtime"] = string(normRuntime)
 	}
-	if normLvl := thinkstate.NormalizeVerifyLevel(sig.LocalVerify); normLvl != thinkstate.VerifyLevelUnspecified {
+	if normLvl := thinkstate.NormalizeVerifyLevel(effectiveVerify); normLvl != thinkstate.VerifyLevelUnspecified {
 		sysEv.Metadata["local_verify"] = string(normLvl)
 	}
 	if err := e.broadcaster.AppendAndStream(ctx, sysAddress, sysEv, nil); err != nil {
 		return nil, fmt.Errorf("appending transition system event: %w", err)
 	}
 
+	// 2. Append durable, inspectable EventThinkStateTransition pill onto the active conversation track
+	// (instead of an ephemeral StreamTextChunk that disappears on reload and leaves an orphan node ID).
+	if address != nil {
+		pillPayload := thinkgraph.ThinkStateTransition{
+			FromThinkState:      previousThinkState,
+			ToThinkState:        targetThinkState,
+			SourceRoot:          e.session.SourceRoot(),
+			Runtime:             string(thinkstate.NormalizeRuntime(effectiveRuntime)),
+			LocalVerify:         string(thinkstate.NormalizeVerifyLevel(effectiveVerify)),
+			ConfigPath:          displayPath,
+			ConfigAction:        configAction,
+			BackupPath:          backupDisplayPath,
+			ScaffoldDirectories: slices.Clone(targetCfg.ScaffoldDirectories),
+			SystemEventID:       sysEv.ID,
+		}
+		pillBytes, marshalErr := json.Marshal(pillPayload)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("marshaling thinkstate transition pill: %w", marshalErr)
+		}
+
+		pillEv := thinkgraph.NewEvent(
+			thinkgraph.EventThinkStateTransition,
+			formatTransitionPillLabel(targetThinkState, effectiveRuntime, effectiveVerify),
+		)
+		pillEv.Data = pillBytes
+		if catalystID != uuid.Nil() {
+			pillEv.Edges = map[string]string{"parent_id": catalystID.String()}
+		}
+		pillEv.Metadata["event_kind"] = string(thinkgraph.EventThinkStateTransition)
+		pillEv.Metadata["from_think_state"] = previousThinkState
+		pillEv.Metadata["to_think_state"] = targetThinkState
+		pillEv.Metadata["source_root"] = e.session.SourceRoot()
+		pillEv.Metadata["system_event_id"] = sysEv.ID.String()
+		if pillPayload.Runtime != "" {
+			pillEv.Metadata["runtime"] = pillPayload.Runtime
+		}
+		if pillPayload.LocalVerify != "" {
+			pillEv.Metadata["local_verify"] = pillPayload.LocalVerify
+		}
+		if displayPath != "" {
+			pillEv.Metadata["config_path"] = displayPath
+			pillEv.Metadata["config_action"] = configAction
+		}
+		if backupDisplayPath != "" {
+			pillEv.Metadata["backup_path"] = backupDisplayPath
+		}
+
+		if err := e.broadcaster.AppendAndStream(ctx, address, pillEv, sink); err != nil {
+			return nil, fmt.Errorf("appending transition pill event: %w", err)
+		}
+	}
+
+	// 3. Preserve catalyst prompt transition metadata for backwards-compatible prompt badges.
 	if catalystID != uuid.Nil() {
 		metaMap := map[string]string{"transitioned_to": targetThinkState}
-		if hasScaffoldedYAML && scaffoldRes.Path != "" {
-			metaMap["config_path"] = filepath.ToSlash(scaffoldRes.Path)
+		if displayPath != "" {
+			metaMap["config_path"] = displayPath
 		}
 		mut := thinkgraph.MetadataMutation{
 			Metadata: metaMap,

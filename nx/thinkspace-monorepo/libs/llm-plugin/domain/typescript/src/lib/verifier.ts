@@ -185,9 +185,9 @@ async function resolveDefaultCommandsForDir(cwd: string): Promise<string[]> {
     .then((s) => s.isFile())
     .catch(() => false);
   if (hasNx) {
-    return ['npx nx affected -t typecheck,test'];
+    return ['npx --no-install nx affected -t typecheck,test'];
   }
-  return ['npx tsc --noEmit --pretty false', 'npx vitest run'];
+  return ['npx --no-install tsc --noEmit --pretty false', 'npx --no-install vitest run'];
 }
 
 export async function verifyTypeScriptSandbox(

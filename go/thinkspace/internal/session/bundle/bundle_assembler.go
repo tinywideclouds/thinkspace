@@ -316,13 +316,32 @@ func (a *BundleAssembler) assembleInternal(
 
 	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
 	var availableSummary string
+	var tsRules config.ThinkStatesRulesConfig
+	var hasTSRules bool
 	if reg != nil {
 		availableSummary = reg.AvailableThinkStatesSummary()
+		var rulesErr error
+		tsRules, hasTSRules, rulesErr = reg.ThinkStatesRules()
+		if rulesErr != nil {
+			return cognition.ThinkBundle{}, nil, fmt.Errorf("loading thinkstates rules: %w", rulesErr)
+		}
+	}
+
+	formattedPersona, fmtErr := formatPersona(
+		rawSystemPrompt,
+		availableSummary,
+		activeThinkState,
+		a.activeRootID,
+		tsRules,
+		hasTSRules,
+	)
+	if fmtErr != nil {
+		return cognition.ThinkBundle{}, nil, fmt.Errorf("formatting persona prompt: %w", fmtErr)
 	}
 
 	finalSystemPrompt := applyStrategyPreamble(
 		strategySpec.Preamble,
-		formatPersona(a.logger, rawSystemPrompt, availableSummary, activeThinkState, a.activeRootID),
+		formattedPersona,
 	)
 
 	rawSources := extractContextSourcesFromNode(catalystNode)
@@ -330,8 +349,19 @@ func (a *BundleAssembler) assembleInternal(
 	if srcErr != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("resolving context sources: %w", srcErr)
 	}
-	if hasVirtualAttribution {
-		finalSystemPrompt += "\n[CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI."
+	if hasVirtualAttribution && hasTSRules {
+		citRule, citErr := tsRules.RenderCitationRule(buildPersonaTemplateData(
+			availableSummary,
+			activeThinkState,
+			a.activeRootID,
+			tsRules.NoThinkStatesFallback,
+		))
+		if citErr != nil {
+			return cognition.ThinkBundle{}, nil, fmt.Errorf("rendering citation rule: %w", citErr)
+		}
+		if citRule != "" {
+			finalSystemPrompt += "\n" + citRule
+		}
 	}
 
 	workbenchItems := make([]cognition.WorkbenchItem, 0, len(resolvedItems))
@@ -1118,46 +1148,70 @@ func filterActiveContexts(allContexts []thinkgraph.SpaceContext, primaryTags, re
 	return active
 }
 
+func buildPersonaTemplateData(
+	availableSummary string,
+	activeThinkState string,
+	activeRootID string,
+	emptyFallback string,
+) config.ThinkStatesPersonaData {
+	rootName := thinkspace.DefaultSourceRootID
+	if strings.TrimSpace(activeRootID) != "" {
+		rootName = thinkspace.NormalizeSourceRootID(activeRootID)
+	}
+	avail := strings.TrimSpace(availableSummary)
+	if avail == "" {
+		avail = strings.TrimSpace(emptyFallback)
+	}
+	return config.ThinkStatesPersonaData{
+		ActiveThinkState:     strings.TrimSpace(activeThinkState),
+		SourceRoot:           rootName,
+		AvailableThinkStates: avail,
+	}
+}
+
 func formatPersona(
-	logger *slog.Logger,
 	rawPrompt string,
 	availableSummary string,
 	activeThinkState string,
-	activeRootID ...string,
-) string {
-	tmpl, err := template.New("persona").Parse(rawPrompt)
-	if err != nil {
-		if logger != nil {
-			logger.Warn("failed to parse persona as template; falling back to raw string", "error", err)
-		}
-	} else {
-		if availableSummary == "" {
-			availableSummary = "No specialized think states configured."
-		}
+	activeRootID string,
+	rules config.ThinkStatesRulesConfig,
+	hasRules bool,
+) (string, error) {
+	data := buildPersonaTemplateData(
+		availableSummary,
+		activeThinkState,
+		activeRootID,
+		rules.NoThinkStatesFallback,
+	)
 
-		var buf bytes.Buffer
-		err = tmpl.Execute(&buf, map[string]any{
-			"AvailableThinkStates": availableSummary,
-		})
+	renderedPrompt := rawPrompt
+	if strings.Contains(rawPrompt, "{{") {
+		tmpl, err := template.New("persona").Option("missingkey=error").Parse(rawPrompt)
 		if err != nil {
-			if logger != nil {
-				logger.Warn("failed to execute persona template; falling back to raw string", "error", err)
-			}
-		} else {
-			rawPrompt = buf.String()
+			return "", fmt.Errorf("parsing persona template: %w", err)
 		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			return "", fmt.Errorf("executing persona template: %w", err)
+		}
+		renderedPrompt = buf.String()
 	}
 
-	rootName := thinkspace.DefaultSourceRootID
-	if len(activeRootID) > 0 && strings.TrimSpace(activeRootID[0]) != "" {
-		rootName = thinkspace.NormalizeSourceRootID(activeRootID[0])
+	if !hasRules {
+		return renderedPrompt, nil
 	}
 
-	rawPrompt += fmt.Sprintf("\n\n[GLOBAL SYSTEM RULE]: Active think state is '%s'. Route individual actions via `think_state` on `inspect_workspace` or `propose_change` (e.g., `think_state: \"concept\"` for Markdown docs). Invoke `scaffold_thinkstate` ONLY when the user explicitly asks to initialize a heavy software toolchain or runtime.", activeThinkState)
-	rawPrompt += fmt.Sprintf("\n[WORKBENCH ROOT]: Active workbench root is '%s'. All file paths in the Mapbook, attached workbench files, tool calls, and patches are standard relative filesystem paths within '%s/' (do not invent `http://localhost` or web-app URLs inside workspace files).", rootName, rootName)
-	rawPrompt += "\n[TAXONOMY RULE]: Use precise semantic tagging. Apply existing tags from the active context to maintain a cohesive knowledge graph over time."
-
-	return rawPrompt
+	footer, err := rules.RenderFooter(data)
+	if err != nil {
+		return "", err
+	}
+	if footer == "" {
+		return renderedPrompt, nil
+	}
+	if strings.TrimSpace(renderedPrompt) == "" {
+		return footer, nil
+	}
+	return renderedPrompt + "\n\n" + footer, nil
 }
 
 func mapKeys(m map[string]bool) []string {

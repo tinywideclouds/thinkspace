@@ -31,6 +31,10 @@ import {
 } from '../model-message-block/model-message-block.component';
 import { SystemWhisperBlockComponent } from '../system-whisper-block.component';
 import {
+  ThinkStateTransitionBlockComponent,
+  ThinkStateTransitionInspectEvent,
+} from '../thinkstate-transition-block.component';
+import {
   PromptInlineEditEvent,
   UserMessageBlockComponent,
 } from '../user-message-block.component';
@@ -66,6 +70,7 @@ const EMPTY_RENDER_CONTEXT: TimelineBlockRenderContext = {};
     UserMessageBlockComponent,
     ModelMessageBlockComponent,
     SystemWhisperBlockComponent,
+    ThinkStateTransitionBlockComponent,
     FileDeltaBlockComponent,
     ChatFlowCardComponent,
   ],
@@ -88,6 +93,7 @@ export class BlockRouterComponent {
   public approvePlanRequested = output<void>();
   public approveWorkerReviewRequested = output<void>();
   public cancelFlowRequested = output<FlowExecutionItemView>();
+  public transitionInspectRequested = output<ThinkStateTransitionInspectEvent>();
 
   public ctx = computed<TimelineBlockRenderContext>(
     () => this.renderContext() ?? EMPTY_RENDER_CONTEXT
@@ -108,6 +114,23 @@ export class BlockRouterComponent {
   public isEditMode = computed<boolean>(() => Boolean(this.ctx().isEditMode));
   public isFocusMode = computed<boolean>(() => Boolean(this.ctx().isFocusMode));
   public isDebugMode = computed<boolean>(() => Boolean(this.ctx().isDebugMode));
+
+  public isThinkStateTransition(item: ChatItem): boolean {
+    return item.metadata?.['event_kind'] === 'thinkstate_transition';
+  }
+
+  public hasTransitionPillForPrompt(promptId: string): boolean {
+    const feed = this.ctx().rawFeed ?? [];
+    if (feed.length === 0 || !promptId) {
+      return false;
+    }
+    return feed.some(
+      (n) =>
+        n.type === 'system' &&
+        n.metadata?.['event_kind'] === 'thinkstate_transition' &&
+        n.edges?.['parent_id'] === promptId
+    );
+  }
 
   public isPromptUnanswered(promptId: string): boolean {
     const unansweredId = this.ctx().unansweredTailPromptId ?? null;

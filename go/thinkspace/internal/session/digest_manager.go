@@ -165,7 +165,8 @@ func (d *SessionDigestor) CommitDigest(
 func isTopologyOnlyEvent(evType thinkgraph.EventType) bool {
 	return evType == thinkgraph.EventBranchAnchor ||
 		evType == thinkgraph.EventBranchFork ||
-		evType == thinkgraph.EventBranchJoin
+		evType == thinkgraph.EventBranchJoin ||
+		evType == thinkgraph.EventThinkStateTransition
 }
 
 // EvaluateAndTrigger implements turn.DigestionTrigger.

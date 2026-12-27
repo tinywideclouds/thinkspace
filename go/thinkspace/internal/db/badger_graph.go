@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -20,34 +22,72 @@ const (
 	nsDigest       = "node:digest"
 	nsSpaceContext = "node:space_context"
 	nsSyncState    = "meta:sync_state"
+	nsArtifactSync = "meta:artifact_sync"
+
+	maxConflictRetries = 32
 )
 
 var chatCollections = []string{
-	nsEvent, nsTimeline, nsLens, nsDigest, nsSpaceContext, nsSyncState,
+	nsEvent, nsTimeline, nsLens, nsDigest, nsSpaceContext, nsSyncState, nsArtifactSync,
 }
 
 type tombstonable interface {
 	IsTombstoned() bool
 }
 
+type artifactWatermarks struct {
+	MutationsCount int `json:"mutations_count"`
+	DigestsCount   int `json:"digests_count"`
+	ContextsCount  int `json:"contexts_count"`
+}
+
 type BadgerGraph struct {
 	db     *badger.DB
 	ownsDB bool
+	logger *slog.Logger
 }
 
 func NewBadgerGraph(opts badger.Options) (*BadgerGraph, error) {
-	db, err := badger.Open(opts)
+	rawDB, err := badger.Open(opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open badger db: %w", err)
 	}
-	return &BadgerGraph{db: db, ownsDB: true}, nil
+	return &BadgerGraph{
+		db:     rawDB,
+		ownsDB: true,
+		logger: slog.Default(),
+	}, nil
 }
 
 func NewBadgerGraphWithDB(rawDB *badger.DB) (*BadgerGraph, error) {
 	if rawDB == nil {
 		return nil, errors.New("badger.DB handle is nil")
 	}
-	return &BadgerGraph{db: rawDB, ownsDB: false}, nil
+	return &BadgerGraph{
+		db:     rawDB,
+		ownsDB: false,
+		logger: slog.Default(),
+	}, nil
+}
+
+// WithLogger attaches a structured logger to BadgerGraph (falling back to slog.Default() when nil).
+func (g *BadgerGraph) WithLogger(logger *slog.Logger) *BadgerGraph {
+	if g == nil {
+		return nil
+	}
+	if logger == nil {
+		g.logger = slog.Default()
+	} else {
+		g.logger = logger
+	}
+	return g
+}
+
+func (g *BadgerGraph) log() *slog.Logger {
+	if g != nil && g.logger != nil {
+		return g.logger
+	}
+	return slog.Default()
 }
 
 func (g *BadgerGraph) Close() error {
@@ -57,6 +97,38 @@ func (g *BadgerGraph) Close() error {
 	return g.db.Close()
 }
 
+// updateWithRetry executes fn inside a Badger read-write transaction and transparently retries
+// optimistic MVCC conflicts (badger.ErrConflict) when concurrent sub-agents update shared sync keys.
+func (g *BadgerGraph) updateWithRetry(ctx context.Context, fn func(txn *badger.Txn) error) error {
+	var err error
+	for attempt := 0; attempt < maxConflictRetries; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err = g.db.Update(fn)
+		if !errors.Is(err, badger.ErrConflict) {
+			return err
+		}
+		if attempt < 4 {
+			runtime.Gosched()
+			continue
+		}
+		backoff := time.Duration(attempt-3) * 250 * time.Microsecond
+		if ctx != nil {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		} else {
+			time.Sleep(backoff)
+		}
+	}
+	return err
+}
+
 func normalizeLensTag(raw string) string {
 	norm := strings.ToLower(strings.TrimSpace(raw))
 	norm = strings.TrimPrefix(norm, "#")
@@ -64,7 +136,7 @@ func normalizeLensTag(raw string) string {
 }
 
 func encodeLensTagSegment(raw string) string {
-	// Escape '%' and ':' so tags containing colons (e.g. "role:architect") never collide with prefix delimiters!
+	// Escape '%' and ':' so tags containing colons (e.g. "role:architect") do not collide with prefix delimiters.
 	norm := normalizeLensTag(raw)
 	if norm == "" {
 		return ""
@@ -100,7 +172,7 @@ func deleteLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags 
 				return fmt.Errorf("deleting lens index %s: %w", string(lKey), err)
 			}
 		}
-		// Also clean up any legacy unencoded tag key written prior to colon-escaping.
+		// Clean up any legacy unencoded tag key written prior to colon-escaping.
 		legacyKey := fmt.Appendf(nil, "%s:%s:%s:%s:%s", nsLens, c.ProjectID, c.ChatID, rawTag, id)
 		if err := txn.Delete(legacyKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
 			return fmt.Errorf("deleting legacy lens index %s: %w", string(legacyKey), err)
@@ -112,6 +184,55 @@ func deleteLensKeys(txn *badger.Txn, c *thinkgraph.ChatAddress, id string, tags 
 func syncStateKey(c *thinkgraph.ChatAddress) []byte {
 	dirName := thinkgraph.ResolveLogDirName(c.Name)
 	return fmt.Appendf(nil, "%s:%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID, dirName)
+}
+
+func artifactSyncKey(c *thinkgraph.ChatAddress) []byte {
+	return fmt.Appendf(nil, "%s:%s:%s", nsArtifactSync, c.ProjectID, c.ChatID)
+}
+
+func readArtifactWatermarks(txn *badger.Txn, c *thinkgraph.ChatAddress) (artifactWatermarks, bool, error) {
+	item, err := txn.Get(artifactSyncKey(c))
+	if errors.Is(err, badger.ErrKeyNotFound) {
+		return artifactWatermarks{}, false, nil
+	}
+	if err != nil {
+		return artifactWatermarks{}, false, err
+	}
+	var wm artifactWatermarks
+	if valErr := item.Value(func(val []byte) error {
+		return json.Unmarshal(val, &wm)
+	}); valErr != nil {
+		return artifactWatermarks{}, false, valErr
+	}
+	return wm, true, nil
+}
+
+func writeArtifactWatermarks(txn *badger.Txn, c *thinkgraph.ChatAddress, wm artifactWatermarks) error {
+	encoded, err := json.Marshal(wm)
+	if err != nil {
+		return fmt.Errorf("marshaling artifact watermarks: %w", err)
+	}
+	return txn.Set(artifactSyncKey(c), encoded)
+}
+
+func bumpArtifactWatermarks(
+	txn *badger.Txn,
+	c *thinkgraph.ChatAddress,
+	deltaMutations int,
+	deltaDigests int,
+	deltaContexts int,
+) error {
+	if deltaMutations == 0 && deltaDigests == 0 && deltaContexts == 0 {
+		return nil
+	}
+	wm, _, err := readArtifactWatermarks(txn, c)
+	if err != nil {
+		return fmt.Errorf("reading artifact watermarks: %w", err)
+	}
+	wm.MutationsCount += deltaMutations
+	wm.DigestsCount += deltaDigests
+	wm.ContextsCount += deltaContexts
+	return writeArtifactWatermarks(txn, c, wm)
 }
 
 func timelineIndexKey(c *thinkgraph.ChatAddress, node thinkgraph.Node) []byte {
@@ -172,11 +293,11 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 		return fmt.Errorf("failed to marshal node: %w", err)
 	}
 
-	slog.DebugContext(ctx, "BadgerDB appending node", "key", string(nodeKey))
+	g.log().DebugContext(ctx, "BadgerDB appending node", "key", string(nodeKey))
 
 	sKey := syncStateKey(c)
 
-	return g.db.Update(func(txn *badger.Txn) error {
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
 		existingItem, getErr := txn.Get(nodeKey)
 		if getErr != nil && !errors.Is(getErr, badger.ErrKeyNotFound) {
 			return fmt.Errorf("checking existing node %s: %w", node.ID, getErr)
@@ -213,8 +334,8 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 			}
 		}
 
-		// Keep branch sync state aligned with the physical ledger inside the same transaction
-		// so live appends do not trigger redundant FastForward re-reads on SyncGraphContext.
+		// Keep branch event counts aligned with the physical ledger inside the same transaction
+		// while leaving chat-wide artifact counts isolated on nsArtifactSync.
 		if isNewNode {
 			manifest := thinkgraph.LedgerManifest{ActiveShard: "00000.jsonl"}
 			syncItem, syncErr := txn.Get(sKey)
@@ -230,6 +351,10 @@ func (g *BadgerGraph) AppendNode(ctx context.Context, c *thinkgraph.ChatAddress,
 
 			manifest.EventCount++
 			manifest.TotalEvents++
+			manifest.MutationsCount = 0
+			manifest.DigestsCount = 0
+			manifest.ContextsCount = 0
+
 			syncData, marshalErr := json.Marshal(manifest)
 			if marshalErr != nil {
 				return fmt.Errorf("marshaling sync state: %w", marshalErr)
@@ -254,10 +379,16 @@ func (g *BadgerGraph) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress,
 		return fmt.Errorf("failed to marshal digest: %w", err)
 	}
 
-	slog.InfoContext(ctx, "BadgerDB saving digest", "key", string(nodeKey), "is_sticky", digest.IsSticky)
+	g.log().DebugContext(ctx, "BadgerDB saving digest", "key", string(nodeKey), "is_sticky", digest.IsSticky)
 
-	return g.db.Update(func(txn *badger.Txn) error {
-		if existing, getErr := txn.Get(nodeKey); getErr == nil {
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
+		existing, getErr := txn.Get(nodeKey)
+		if getErr != nil && !errors.Is(getErr, badger.ErrKeyNotFound) {
+			return fmt.Errorf("checking existing digest %s: %w", digest.ID, getErr)
+		}
+		isNewDigest := errors.Is(getErr, badger.ErrKeyNotFound)
+
+		if !isNewDigest {
 			var prev thinkgraph.DigestMeta
 			if existing.Value(func(val []byte) error { return json.Unmarshal(val, &prev) }) == nil {
 				if delErr := deleteLensKeys(txn, c, prev.ID.String(), prev.Tags); delErr != nil {
@@ -270,6 +401,11 @@ func (g *BadgerGraph) SaveDigest(ctx context.Context, c *thinkgraph.ChatAddress,
 		}
 		if !digest.Detached {
 			if err := setLensKeys(txn, c, digest.ID.String(), digest.Tags); err != nil {
+				return err
+			}
+		}
+		if isNewDigest {
+			if err := bumpArtifactWatermarks(txn, c, 0, 1, 0); err != nil {
 				return err
 			}
 		}
@@ -288,10 +424,16 @@ func (g *BadgerGraph) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAd
 		return fmt.Errorf("failed to marshal space context: %w", err)
 	}
 
-	slog.InfoContext(ctx, "BadgerDB saving space context", "key", string(nodeKey))
+	g.log().DebugContext(ctx, "BadgerDB saving space context", "key", string(nodeKey))
 
-	return g.db.Update(func(txn *badger.Txn) error {
-		if existing, getErr := txn.Get(nodeKey); getErr == nil {
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
+		existing, getErr := txn.Get(nodeKey)
+		if getErr != nil && !errors.Is(getErr, badger.ErrKeyNotFound) {
+			return fmt.Errorf("checking existing space context %s: %w", spaceCtx.ID, getErr)
+		}
+		isNewContext := errors.Is(getErr, badger.ErrKeyNotFound)
+
+		if !isNewContext {
 			var prev thinkgraph.SpaceContext
 			if existing.Value(func(val []byte) error { return json.Unmarshal(val, &prev) }) == nil {
 				if delErr := deleteLensKeys(txn, c, prev.ID.String(), prev.Tags); delErr != nil {
@@ -307,6 +449,11 @@ func (g *BadgerGraph) SaveSpaceContext(ctx context.Context, c *thinkgraph.ChatAd
 				return err
 			}
 		}
+		if isNewContext {
+			if err := bumpArtifactWatermarks(txn, c, 0, 0, 1); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -319,13 +466,13 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 		return fmt.Errorf("mutation is nil")
 	}
 
-	slog.InfoContext(ctx, "BadgerDB applying mutation", "type", mutation.EventType(), "target_id", mutation.Target().String())
+	g.log().DebugContext(ctx, "BadgerDB applying mutation", "type", mutation.EventType(), "target_id", mutation.Target().String())
 
-	return g.db.Update(func(txn *badger.Txn) error {
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
 		evKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsEvent, c.ProjectID, c.ChatID, mutation.Target().String())
 		item, err := txn.Get(evKey)
 		if err == nil {
-			return item.Value(func(val []byte) error {
+			if applyErr := item.Value(func(val []byte) error {
 				var node thinkgraph.Node
 				if unmarshalErr := json.Unmarshal(val, &node); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling target node %s: %w", mutation.Target(), unmarshalErr)
@@ -384,7 +531,10 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					return fmt.Errorf("marshaling mutated node %s: %w", mutation.Target(), marshalErr)
 				}
 				return txn.Set(evKey, data)
-			})
+			}); applyErr != nil {
+				return applyErr
+			}
+			return bumpArtifactWatermarks(txn, c, 1, 0, 0)
 		}
 		if !errors.Is(err, badger.ErrKeyNotFound) {
 			return fmt.Errorf("reading event node %s: %w", mutation.Target(), err)
@@ -393,7 +543,7 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 		dKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsDigest, c.ProjectID, c.ChatID, mutation.Target().String())
 		item, err = txn.Get(dKey)
 		if err == nil {
-			return item.Value(func(val []byte) error {
+			if applyErr := item.Value(func(val []byte) error {
 				var d thinkgraph.DigestMeta
 				if unmarshalErr := json.Unmarshal(val, &d); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling target digest %s: %w", mutation.Target(), unmarshalErr)
@@ -430,7 +580,10 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					return fmt.Errorf("marshaling mutated digest %s: %w", mutation.Target(), marshalErr)
 				}
 				return txn.Set(dKey, data)
-			})
+			}); applyErr != nil {
+				return applyErr
+			}
+			return bumpArtifactWatermarks(txn, c, 1, 0, 0)
 		}
 		if !errors.Is(err, badger.ErrKeyNotFound) {
 			return fmt.Errorf("reading digest %s: %w", mutation.Target(), err)
@@ -439,7 +592,7 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 		scKey := fmt.Appendf(nil, "%s:%s:%s:%s", nsSpaceContext, c.ProjectID, c.ChatID, mutation.Target().String())
 		item, err = txn.Get(scKey)
 		if err == nil {
-			return item.Value(func(val []byte) error {
+			if applyErr := item.Value(func(val []byte) error {
 				var sc thinkgraph.SpaceContext
 				if unmarshalErr := json.Unmarshal(val, &sc); unmarshalErr != nil {
 					return fmt.Errorf("unmarshaling target space context %s: %w", mutation.Target(), unmarshalErr)
@@ -476,7 +629,10 @@ func (g *BadgerGraph) SaveMutation(ctx context.Context, c *thinkgraph.ChatAddres
 					return fmt.Errorf("marshaling mutated space context %s: %w", mutation.Target(), marshalErr)
 				}
 				return txn.Set(scKey, data)
-			})
+			}); applyErr != nil {
+				return applyErr
+			}
+			return bumpArtifactWatermarks(txn, c, 1, 0, 0)
 		}
 		if !errors.Is(err, badger.ErrKeyNotFound) {
 			return fmt.Errorf("reading space context %s: %w", mutation.Target(), err)
@@ -491,7 +647,7 @@ func (g *BadgerGraph) ClearChatGraph(ctx context.Context, c *thinkgraph.ChatAddr
 		return fmt.Errorf("chat address is nil")
 	}
 
-	slog.WarnContext(ctx, "BadgerDB wiping chat graph", "chat_id", c.ChatID, "space_id", c.ProjectID)
+	g.log().DebugContext(ctx, "BadgerDB wiping chat graph", "chat_id", c.ChatID, "space_id", c.ProjectID)
 	for _, ns := range chatCollections {
 		prefix := fmt.Appendf(nil, "%s:%s:%s:", ns, c.ProjectID, c.ChatID)
 		if err := g.db.DropPrefix(prefix); err != nil {
@@ -499,11 +655,15 @@ func (g *BadgerGraph) ClearChatGraph(ctx context.Context, c *thinkgraph.ChatAddr
 		}
 	}
 
-	// Clean up any legacy chat-wide sync state key if present.
-	return g.db.Update(func(txn *badger.Txn) error {
-		legacyKey := fmt.Appendf(nil, "%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID)
-		if err := txn.Delete(legacyKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
-			return fmt.Errorf("failed to delete legacy singleton %s: %w", string(legacyKey), err)
+	// Clean up chat-wide singleton keys (nsArtifactSync and any legacy chat-wide nsSyncState key).
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
+		for _, singletonKey := range [][]byte{
+			artifactSyncKey(c),
+			fmt.Appendf(nil, "%s:%s:%s", nsSyncState, c.ProjectID, c.ChatID),
+		} {
+			if err := txn.Delete(singletonKey); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+				return fmt.Errorf("failed to delete singleton %s: %w", string(singletonKey), err)
+			}
 		}
 		return nil
 	})
@@ -822,7 +982,7 @@ func (g *BadgerGraph) GetStickyDigests(ctx context.Context, c *thinkgraph.ChatAd
 		return nil, fmt.Errorf("chat address is nil")
 	}
 
-	slog.DebugContext(ctx, "BadgerDB querying sticky digests")
+	g.log().DebugContext(ctx, "BadgerDB querying sticky digests")
 	var digests []thinkgraph.DigestMeta
 	err := g.db.View(func(txn *badger.Txn) error {
 		var err error
@@ -840,7 +1000,7 @@ func (g *BadgerGraph) GetDigests(ctx context.Context, c *thinkgraph.ChatAddress)
 	}
 
 	prefix := fmt.Appendf(nil, "%s:%s:%s:", nsDigest, c.ProjectID, c.ChatID)
-	slog.InfoContext(ctx, "BadgerDB querying digests", "prefix", string(prefix))
+	g.log().DebugContext(ctx, "BadgerDB querying digests", "prefix", string(prefix))
 
 	var digests []thinkgraph.DigestMeta
 	err := g.db.View(func(txn *badger.Txn) error {
@@ -856,7 +1016,7 @@ func (g *BadgerGraph) GetSpaceContexts(ctx context.Context, c *thinkgraph.ChatAd
 		return nil, fmt.Errorf("chat address is nil")
 	}
 
-	slog.DebugContext(ctx, "BadgerDB querying space contexts")
+	g.log().DebugContext(ctx, "BadgerDB querying space contexts")
 	var contexts []thinkgraph.SpaceContext
 	err := g.db.View(func(txn *badger.Txn) error {
 		var err error
@@ -914,12 +1074,25 @@ func (g *BadgerGraph) GetSyncState(ctx context.Context, c *thinkgraph.ChatAddres
 		if err != nil {
 			return err
 		}
-		return item.Value(func(val []byte) error {
+		if valErr := item.Value(func(val []byte) error {
 			if err := json.Unmarshal(val, &manifest); err != nil {
 				return fmt.Errorf("failed to unmarshal sync state: %w", err)
 			}
 			return nil
-		})
+		}); valErr != nil {
+			return valErr
+		}
+
+		wm, hasWM, wmErr := readArtifactWatermarks(txn, c)
+		if wmErr != nil {
+			return fmt.Errorf("reading artifact watermarks: %w", wmErr)
+		}
+		if hasWM {
+			manifest.MutationsCount = wm.MutationsCount
+			manifest.DigestsCount = wm.DigestsCount
+			manifest.ContextsCount = wm.ContextsCount
+		}
+		return nil
 	})
 
 	if errors.Is(err, badger.ErrKeyNotFound) {
@@ -937,11 +1110,27 @@ func (g *BadgerGraph) SetSyncState(ctx context.Context, c *thinkgraph.ChatAddres
 	}
 
 	key := syncStateKey(c)
-	data, err := json.Marshal(manifest)
+	branchView := thinkgraph.LedgerManifest{
+		ActiveShard: manifest.ActiveShard,
+		EventCount:  manifest.EventCount,
+		TotalEvents: manifest.TotalEvents,
+	}
+	data, err := json.Marshal(branchView)
 	if err != nil {
 		return fmt.Errorf("failed to marshal sync state: %w", err)
 	}
-	return g.db.Update(func(txn *badger.Txn) error {
-		return txn.Set(key, data)
+
+	return g.updateWithRetry(ctx, func(txn *badger.Txn) error {
+		if err := txn.Set(key, data); err != nil {
+			return err
+		}
+		if manifest.MutationsCount > 0 || manifest.DigestsCount > 0 || manifest.ContextsCount > 0 {
+			return writeArtifactWatermarks(txn, c, artifactWatermarks{
+				MutationsCount: manifest.MutationsCount,
+				DigestsCount:   manifest.DigestsCount,
+				ContextsCount:  manifest.ContextsCount,
+			})
+		}
+		return nil
 	})
 }

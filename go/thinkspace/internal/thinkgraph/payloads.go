@@ -22,6 +22,21 @@ type Digest struct {
 	SummarizedEvents []uuid.UUID `json:"summarized_events,omitempty"`
 }
 
+// ThinkStateTransition records a durable, inspectable ThinkState scaffold/transition pill
+// on a conversation track while linking to its corresponding audit event in the "system" subgraph.
+type ThinkStateTransition struct {
+	FromThinkState      string    `json:"from_think_state,omitempty"`
+	ToThinkState        string    `json:"to_think_state"`
+	SourceRoot          string    `json:"source_root,omitempty"`
+	Runtime             string    `json:"runtime,omitempty"`
+	LocalVerify         string    `json:"local_verify,omitempty"`
+	ConfigPath          string    `json:"config_path,omitempty"`
+	ConfigAction        string    `json:"config_action,omitempty"`
+	BackupPath          string    `json:"backup_path,omitempty"`
+	ScaffoldDirectories []string  `json:"scaffold_directories,omitempty"`
+	SystemEventID       uuid.UUID `json:"system_event_id,omitempty"`
+}
+
 type BranchAnchor struct {
 	ParentBranch string    `json:"parent_branch"`
 	ForkPoint    uuid.UUID `json:"fork_point"`

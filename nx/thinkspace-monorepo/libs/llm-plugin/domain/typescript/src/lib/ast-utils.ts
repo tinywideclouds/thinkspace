@@ -1,5 +1,7 @@
 import * as ts from 'typescript';
 
+export const MAX_CONTRACT_MEMBERS_SHOWN = 8;
+
 export interface TsSymbolSummary {
   kind: 'interface' | 'type' | 'enum' | 'class' | 'function' | 'const' | 'var';
   name: string;
@@ -27,12 +29,19 @@ export function parseTsSourceFile(filePath: string, content: string): ts.SourceF
   );
 }
 
+const TS_SOURCE_RE = /\.(ts|tsx|mts|cts)$/i;
+const TS_DTS_RE = /\.d\.(ts|mts|cts)$/i;
+const TS_TEST_RE = /\.(spec|test)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+
 export function isTypeScriptSourcePath(relPath: string): boolean {
-  return /\.(ts|tsx|mts|cts)$/i.test(relPath) && !/\.d\.(ts|mts|cts)$/i.test(relPath);
+  if (TS_DTS_RE.test(relPath)) {
+    return false;
+  }
+  return TS_SOURCE_RE.test(relPath);
 }
 
 export function isTestFilePath(relPath: string): boolean {
-  return /\.(spec|test)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(relPath);
+  return TS_TEST_RE.test(relPath);
 }
 
 export function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
@@ -60,6 +69,44 @@ function sliceHeaderBeforeBrace(sf: ts.SourceFile, start: number, bodyStart?: nu
       ? sf.text.slice(start, bodyStart)
       : sf.text.slice(start);
   return collapseWhitespace(raw).replace(/\{$/, '').trim();
+}
+
+function formatBoundedMemberBlock(prefix: string, members: readonly string[]): string {
+  if (members.length === 0) {
+    return prefix;
+  }
+  const visible = members.slice(0, MAX_CONTRACT_MEMBERS_SHOWN);
+  if (members.length > MAX_CONTRACT_MEMBERS_SHOWN) {
+    visible.push('...');
+  }
+  return `${prefix} { ${visible.join('; ')} }`;
+}
+
+function summarizeInterfaceMembers(sf: ts.SourceFile, iface: ts.InterfaceDeclaration): string[] {
+  const summaries: string[] = [];
+
+  for (const member of iface.members) {
+    if (ts.isPropertySignature(member) && member.name) {
+      const name = member.name.getText(sf);
+      const q = member.questionToken ? '?' : '';
+      const typePart = member.type ? `: ${collapseWhitespace(member.type.getText(sf))}` : '';
+      summaries.push(`${name}${q}${typePart}`);
+      continue;
+    }
+
+    if (ts.isMethodSignature(member) && member.name) {
+      const raw = collapseWhitespace(member.getText(sf)).replace(/;$/, '').trim();
+      summaries.push(raw);
+      continue;
+    }
+
+    if (ts.isCallSignatureDeclaration(member) || ts.isIndexSignatureDeclaration(member)) {
+      const raw = collapseWhitespace(member.getText(sf)).replace(/;$/, '').trim();
+      summaries.push(raw);
+    }
+  }
+
+  return summaries;
 }
 
 export function inspectTypeScriptSymbols(filePath: string, content: string): TsSymbolSummary[] {
@@ -94,7 +141,8 @@ export function inspectTypeScriptSymbols(filePath: string, content: string): TsS
     if (ts.isClassDeclaration(stmt) && stmt.name) {
       const name = stmt.name.text;
       const exported = isNodeExported(stmt) || exportedLocalNames.has(name);
-      const publicMethods: string[] = [];
+      const publicMembers: string[] = [];
+
       for (const member of stmt.members) {
         if (
           hasModifier(member, ts.SyntaxKind.PrivateKeyword) ||
@@ -105,17 +153,23 @@ export function inspectTypeScriptSymbols(filePath: string, content: string): TsS
         if (member.name && ts.isPrivateIdentifier(member.name)) {
           continue;
         }
+
+        if (ts.isPropertyDeclaration(member) && member.name && member.type) {
+          const propName = member.name.getText(sf);
+          const q = member.questionToken ? '?' : '';
+          const typePart = collapseWhitespace(member.type.getText(sf));
+          publicMembers.push(`${propName}${q}: ${typePart}`);
+          continue;
+        }
+
         if (ts.isMethodDeclaration(member) && member.name) {
-          const mName = member.name.getText(sf);
           const mStart = member.name.getStart(sf);
           const mEnd = member.body ? member.body.getStart(sf) : member.getEnd();
-          publicMethods.push(sliceHeaderBeforeBrace(sf, mStart, mEnd));
+          publicMembers.push(sliceHeaderBeforeBrace(sf, mStart, mEnd));
         }
       }
-      const sig =
-        publicMethods.length > 0
-          ? `class ${name} { ${publicMethods.join('; ')} }`
-          : `class ${name}`;
+
+      const sig = formatBoundedMemberBlock(`class ${name}`, publicMembers);
       symbols.push({ kind: 'class', name, exported, signature: sig });
       continue;
     }
@@ -123,7 +177,9 @@ export function inspectTypeScriptSymbols(filePath: string, content: string): TsS
     if (ts.isInterfaceDeclaration(stmt)) {
       const name = stmt.name.text;
       const exported = isNodeExported(stmt) || exportedLocalNames.has(name);
-      symbols.push({ kind: 'interface', name, exported, signature: `interface ${name}` });
+      const members = summarizeInterfaceMembers(sf, stmt);
+      const sig = formatBoundedMemberBlock(`interface ${name}`, members);
+      symbols.push({ kind: 'interface', name, exported, signature: sig });
       continue;
     }
 
@@ -161,4 +217,62 @@ export function inspectTypeScriptSymbols(filePath: string, content: string): TsS
   }
 
   return symbols;
+}
+
+function normalizeAliasPrefix(aliasPattern: string): string {
+  const trimmed = aliasPattern.trim();
+  const starIdx = trimmed.indexOf('*');
+  return starIdx === -1 ? trimmed : trimmed.slice(0, starIdx);
+}
+
+/**
+ * Extracts internal workspace dependency edges (relative `./` or `../` imports/re-exports
+ * plus configured tsconfig path aliases such as `@org/*`) while omitting Node built-ins
+ * and third-party npm packages so the Architect sees a clean internal module DAG.
+ */
+export function extractInternalModuleImports(
+  filePath: string,
+  content: string,
+  aliasPatterns: readonly string[] = [],
+): string[] {
+  const sf = parseTsSourceFile(filePath, content);
+  const exactAliases = new Set<string>();
+  const prefixAliases: string[] = [];
+
+  for (const raw of aliasPatterns) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.includes('*')) {
+      const prefix = normalizeAliasPrefix(trimmed);
+      if (prefix) prefixAliases.push(prefix);
+    } else {
+      exactAliases.add(trimmed);
+    }
+  }
+
+  const matchesInternal = (specifier: string): boolean => {
+    if (specifier.startsWith('./') || specifier.startsWith('../')) {
+      return true;
+    }
+    if (exactAliases.has(specifier)) {
+      return true;
+    }
+    return prefixAliases.some((prefix) => specifier.startsWith(prefix));
+  };
+
+  const seen = new Set<string>();
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      const spec = stmt.moduleSpecifier.text.trim();
+      if (spec && matchesInternal(spec)) {
+        seen.add(spec);
+      }
+    }
+  }
+
+  return [...seen].sort((a, b) => a.localeCompare(b));
 }

@@ -88,6 +88,14 @@
         <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse shrink-0"></span>
         <span class="truncate">{{ bootStatus }}</span>
       </div>
+    } @else if (showHistoryPaginationPill()) {
+      <div
+        role="status"
+        aria-live="polite"
+        class="mb-1 py-1 px-3 mx-auto rounded-full bg-white/90 border border-slate-200 shadow-2xs inline-flex items-center gap-2 text-[11px] font-mono text-slate-500">
+        <span class="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse shrink-0"></span>
+        <span>Loading earlier turns…</span>
+      </div>
     }
 
     @if (showFeedSkeleton()) {
@@ -184,7 +192,8 @@
             (flowFileClicked)="onFlowFileClicked($event)"
             (approvePlanRequested)="onQuickApprovePlan()"
             (approveWorkerReviewRequested)="onQuickApproveWorkerReview()"
-            (cancelFlowRequested)="onCancelFlow($event)">
+            (cancelFlowRequested)="onCancelFlow($event)"
+            (transitionInspectRequested)="onTransitionInspectRequested($event)">
           </llm-block-router>
 
           @for (block of turn.blocks; track block.id) {
@@ -202,7 +211,8 @@
               (flowFileClicked)="onFlowFileClicked($event)"
               (approvePlanRequested)="onQuickApprovePlan()"
               (approveWorkerReviewRequested)="onQuickApproveWorkerReview()"
-              (cancelFlowRequested)="onCancelFlow($event)">
+              (cancelFlowRequested)="onCancelFlow($event)"
+              (transitionInspectRequested)="onTransitionInspectRequested($event)">
             </llm-block-router>
           }
         </llm-turn-group>

@@ -20,10 +20,12 @@ import (
 	"github.com/docker/go-connections/nat"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	pb "github.com/tinywideclouds.com/thinkspace/api/plugin/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/docker"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/plugin/facade"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -93,8 +95,32 @@ func (m *angularContainerMock) ContainerList(context.Context, container.ListOpti
 
 type recordingMapbookPluginServer struct {
 	pb.UnimplementedThinkStatePluginServiceServer
-	receivedFiles []*pb.FileSnapshot
-	receivedFmt   string
+	receivedFiles       []*pb.FileSnapshot
+	receivedOpts        map[string]string
+	receivedEnrichFiles []*pb.FileSnapshot
+	receivedEnrichTree  []*pb.TreeEntry
+	receivedFmt         string
+}
+
+func (s *recordingMapbookPluginServer) GenerateMapbook(_ context.Context, req *pb.GenerateMapbookRequest) (*pb.GenerateMapbookResponse, error) {
+	s.receivedFiles = req.GetFiles()
+	s.receivedOpts = req.GetOptions()
+	return &pb.GenerateMapbookResponse{
+		Layers: map[string]string{"Structural": "Angular workspace (" + req.GetOptions()[plugin.OptionKeyMapbookTier] + ")"},
+	}, nil
+}
+
+func (s *recordingMapbookPluginServer) EnrichBundle(_ context.Context, req *pb.EnrichBundleRequest) (*pb.EnrichBundleResponse, error) {
+	s.receivedEnrichFiles = req.GetExistingWorkbench()
+	s.receivedEnrichTree = req.GetTree()
+	for _, tag := range req.GetPrimaryFocus() {
+		if strings.EqualFold(strings.TrimPrefix(tag, "#"), "dependencies") {
+			return &pb.EnrichBundleResponse{
+				RequestedPaths: []string{"angular.json"},
+			}, nil
+		}
+	}
+	return &pb.EnrichBundleResponse{}, nil
 }
 
 func (s *recordingMapbookPluginServer) GetCapabilities(context.Context, *pb.GetCapabilitiesRequest) (*pb.GetCapabilitiesResponse, error) {
@@ -108,13 +134,6 @@ func (s *recordingMapbookPluginServer) GetCapabilities(context.Context, *pb.GetC
 			SupportsMapbook:     true,
 			SupportsApplyPatch:  true,
 		}),
-	}, nil
-}
-
-func (s *recordingMapbookPluginServer) GenerateMapbook(_ context.Context, req *pb.GenerateMapbookRequest) (*pb.GenerateMapbookResponse, error) {
-	s.receivedFiles = req.GetFiles()
-	return &pb.GenerateMapbookResponse{
-		Layers: map[string]string{"Structural": "Angular workspace"},
 	}, nil
 }
 
@@ -263,5 +282,93 @@ func TestAngularPluginReadiness_LargePayloadsNodeModulesExclusionCapabilitiesAnd
 	}
 	if len(mockDocker.lastEnv) != 1 || mockDocker.lastEnv[0] != "NG_CLI_ANALYTICS=false" {
 		t.Errorf("expected NG_CLI_ANALYTICS=false env var on container, got %v", mockDocker.lastEnv)
+	}
+}
+
+func TestThinkStateClient_TieredMapbookAndLazyTreeFirstEnrichBundle(t *testing.T) {
+	ctx := context.Background()
+	lis := bufconn.Listen(1 << 20)
+	grpcServer := grpc.NewServer(plugin.DefaultServerOptions()...)
+	recSrv := &recordingMapbookPluginServer{}
+	pb.RegisterThinkStatePluginServiceServer(grpcServer, recSrv)
+	go func() { _ = grpcServer.Serve(lis) }()
+	t.Cleanup(grpcServer.Stop)
+
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		plugin.DefaultDialCallOptions(),
+	)
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	localDir := t.TempDir()
+	for rel, content := range map[string]string{
+		"angular.json":             `{"version":1}`,
+		"tsconfig.json":            `{"compilerOptions":{"strict":true}}`,
+		"src/app/heavy.service.ts": `export class HeavyService { run(): number { return 42; } }`,
+	} {
+		full := filepath.Join(localDir, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(full), 0755)
+		_ = os.WriteFile(full, []byte(content), 0644)
+	}
+	ws := workbench.New(localDir)
+
+	cfg := thinkstate.Config{Name: "typescript", Driver: "plugin"}
+	cfg.ApplyDefaults()
+	tsClient := plugin.NewThinkStateClient(cfg, conn)
+
+	// 1. Compact Mapbook forwards mapbook_tier="compact" and skips snapshotting heavy.service.ts!
+	compactLayers, err := thinkstate.GenerateMapbookLayers(ctx, tsClient.Mapbook(), ws, thinkstate.MapbookTierCompact)
+	if err != nil {
+		t.Fatalf("GenerateMapbookLayers(compact) failed: %v", err)
+	}
+	if recSrv.receivedOpts[plugin.OptionKeyMapbookTier] != "compact" ||
+		!strings.Contains(compactLayers[thinkstate.LayerStructural], "(compact)") {
+		t.Errorf("expected mapbook_tier='compact', got opts=%+v layers=%+v", recSrv.receivedOpts, compactLayers)
+	}
+	for _, snap := range recSrv.receivedFiles {
+		if strings.HasSuffix(snap.GetPath(), ".ts") {
+			t.Errorf("expected compact stateless Mapbook not to snapshot .ts source files, got %q", snap.GetPath())
+		}
+	}
+
+	// 2. Full Mapbook forwards mapbook_tier="full" and includes .ts source snapshots for AST contract extraction.
+	fullLayers, err := thinkstate.GenerateMapbookLayers(ctx, tsClient.Mapbook(), ws, thinkstate.MapbookTierFull)
+	if err != nil {
+		t.Fatalf("GenerateMapbookLayers(full) failed: %v", err)
+	}
+	if recSrv.receivedOpts[plugin.OptionKeyMapbookTier] != "full" ||
+		!strings.Contains(fullLayers[thinkstate.LayerStructural], "(full)") {
+		t.Errorf("expected mapbook_tier='full', got opts=%+v layers=%+v", recSrv.receivedOpts, fullLayers)
+	}
+	sawTS := false
+	for _, snap := range recSrv.receivedFiles {
+		if snap.GetPath() == "src/app/heavy.service.ts" {
+			sawTS = true
+		}
+	}
+	if !sawTS {
+		t.Errorf("expected full stateless Mapbook to include src/app/heavy.service.ts snapshot")
+	}
+
+	// 3. EnrichBundle sends Tree with 0 unsolicited source file snapshots and pulls RequestedPaths on demand!
+	bundle := &cognition.ThinkBundle{}
+	if err := tsClient.EnrichBundle(ctx, bundle, thinkgraph.AttentionFocus{PrimaryFocus: []string{"#dependencies"}}, ws); err != nil {
+		t.Fatalf("EnrichBundle failed: %v", err)
+	}
+	if len(recSrv.receivedEnrichFiles) != 0 {
+		t.Errorf("expected 0 eager file snapshots sent into EnrichBundle, got %d", len(recSrv.receivedEnrichFiles))
+	}
+	if len(recSrv.receivedEnrichTree) == 0 {
+		t.Errorf("expected workspace Tree entries forwarded to EnrichBundle")
+	}
+	if len(bundle.Workbench) != 1 || bundle.Workbench[0].Path != "angular.json" {
+		t.Errorf("expected RequestedPaths ['angular.json'] materialized into bundle.Workbench, got %+v", bundle.Workbench)
 	}
 }

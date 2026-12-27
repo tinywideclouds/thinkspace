@@ -23,7 +23,9 @@ describe('BlockRouterComponent', () => {
     componentRef = fixture.componentRef;
   });
 
-  it('routes prompt, model, system, and file_delta items to their respective presentational blocks', async () => {
+  it('routes prompt, model, system whisper, thinkstate_transition pill, and file_delta items to their respective blocks', async () => {
+    const inspectTransitionSpy = vi.spyOn(component.transitionInspectRequested, 'emit');
+
     componentRef.setInput('chatItem', {
       id: '1',
       type: 'prompt',
@@ -48,12 +50,37 @@ describe('BlockRouterComponent', () => {
     componentRef.setInput('chatItem', {
       id: '3',
       type: 'system',
-      content: 'Workspace transitioned to golang',
+      content: 'Phase 1 receipt',
       timestamp: Temporal.Now.instant(),
       tombstoned: false,
     } as ChatItem);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('llm-system-whisper-block')).toBeTruthy();
+
+    componentRef.setInput('chatItem', {
+      id: '3-pill',
+      type: 'system',
+      content: 'Scaffolded typescript ThinkState (local · verify: none)',
+      metadata: {
+        event_kind: 'thinkstate_transition',
+        to_think_state: 'typescript',
+        source_root: 'main',
+        runtime: 'local',
+        local_verify: 'none',
+      },
+      timestamp: Temporal.Now.instant(),
+      tombstoned: false,
+    } as ChatItem);
+    fixture.detectChanges();
+    const pillEl = fixture.nativeElement.querySelector(
+      'llm-thinkstate-transition-block'
+    ) as HTMLElement;
+    expect(pillEl).toBeTruthy();
+    (pillEl.querySelector('button') as HTMLButtonElement).click();
+    expect(inspectTransitionSpy).toHaveBeenCalledWith({
+      thinkState: 'typescript',
+      sourceRoot: 'main',
+    });
 
     componentRef.setInput('chatItem', {
       id: '4',

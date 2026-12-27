@@ -1296,6 +1296,11 @@ export class ChatConnectionService {
             Boolean(mergedEvent.metadata?.['context_recipe_id']) ||
             mergedEvent.metadata?.['stream_interrupted'] === 'true');
 
+        const isFailedOrInterruptedPrompt =
+          mergedEvent.type === 'prompt' &&
+          (mergedEvent.metadata?.['delivery_status'] === 'failed' ||
+            mergedEvent.metadata?.['delivery_status'] === 'interrupted');
+
         if (this.cognitive.pendingPhaseGate() && projId === activeProj) {
           this.cognitive.pendingPhaseGate.set(null);
         }
@@ -1332,17 +1337,12 @@ export class ChatConnectionService {
             this.aside.expandedAsideBranch() === projId ||
             this.aside.threads().has(projId);
 
-          if (matchesActiveOrTrackedAside) {
-            if (hasCompletedModelContent) {
-              this.aside.isAsideTurnRunning.set(false);
-              this.aside.asideActivityMessage.set('');
-            } else if (
-              mergedEvent.type === 'prompt' &&
-              mergedEvent.metadata?.['delivery_status'] === 'failed'
-            ) {
-              this.aside.isAsideTurnRunning.set(false);
-              this.aside.asideActivityMessage.set('');
-            }
+          if (
+            matchesActiveOrTrackedAside &&
+            (hasCompletedModelContent || isFailedOrInterruptedPrompt)
+          ) {
+            this.aside.isAsideTurnRunning.set(false);
+            this.aside.asideActivityMessage.set('');
           }
         }
 
@@ -1357,10 +1357,7 @@ export class ChatConnectionService {
               this.isTurnRunning.set(true);
             }
             this.isDeepTurnEscalated.set(true);
-          } else if (
-            mergedEvent.type === 'prompt' &&
-            mergedEvent.metadata?.['delivery_status'] === 'failed'
-          ) {
+          } else if (isFailedOrInterruptedPrompt) {
             this.markTurnIdle();
           } else if (
             mergedEvent.type === 'flow_execution' &&

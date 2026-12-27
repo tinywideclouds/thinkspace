@@ -14,6 +14,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -31,6 +32,10 @@ const (
 	TargetFiles       = "target_files"
 	ActionThinkState  = "think_state"
 )
+
+// ToolchainScaffoldChecker reports whether targetThinkState declares a software toolchain
+// that is not yet initialized on the active SourceRoot (requiring user scaffold confirmation).
+type ToolchainScaffoldChecker func(targetThinkState string) bool
 
 type AgentInstruction struct {
 	Approach    string   `json:"approach"`
@@ -112,8 +117,11 @@ func tasksHaveDisjointTargetFiles(tasks []flows.SubAgentTask) bool {
 }
 
 type ProposeChangeTool struct {
-	validStates []string
-	maxAgents   int
+	validStates       []string
+	activeThinkState  string
+	maxAgents         int
+	needsScaffold     ToolchainScaffoldChecker
+	scaffoldSpecs     ScaffoldSpecProvider
 }
 
 func NewProposeChangeTool() *ProposeChangeTool {
@@ -124,10 +132,26 @@ func NewProposeChangeToolWithStates(validStates []string) *ProposeChangeTool {
 	return &ProposeChangeTool{validStates: validStates}
 }
 
-// WithMaxAgents caps how many sub-agents propose_change may spawn (e.g. 1 in intake).
+// WithMaxAgents caps how many sub-agents propose_change may spawn.
 func (t *ProposeChangeTool) WithMaxAgents(maxAgents int) *ProposeChangeTool {
 	if t != nil && maxAgents > 0 {
 		t.maxAgents = maxAgents
+	}
+	return t
+}
+
+// WithToolchainGate installs a deterministic pre-flight check so any propose_change targeting
+// an uninitialized toolchain ThinkState (such as typescript or golang) triggers the human
+// scaffold approval gate first and resumes the prepared dispatch seamlessly once approved.
+func (t *ProposeChangeTool) WithToolchainGate(
+	activeThinkState string,
+	needsScaffold ToolchainScaffoldChecker,
+	specProvider ScaffoldSpecProvider,
+) *ProposeChangeTool {
+	if t != nil {
+		t.activeThinkState = strings.TrimSpace(activeThinkState)
+		t.needsScaffold = needsScaffold
+		t.scaffoldSpecs = specProvider
 	}
 	return t
 }
@@ -149,6 +173,17 @@ func (t *ProposeChangeTool) DefaultDescription() string {
 
 func (t *ProposeChangeTool) ValidStates() []string {
 	return t.validStates
+}
+
+func (t *ProposeChangeTool) resolveScaffoldSpec(ctx context.Context, targetState string) thinkspace.ScaffoldSpec {
+	if t != nil && t.scaffoldSpecs != nil {
+		spec := t.scaffoldSpecs(ctx, targetState)
+		if spec.ThinkState == "" {
+			spec.ThinkState = targetState
+		}
+		return spec
+	}
+	return thinkspace.ScaffoldSpec{ThinkState: targetState}
 }
 
 func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (ToolResponse, error) {
@@ -317,6 +352,64 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 	}
 	content = truncateSummaryRunes(content, 160)
 
+	dispatchSig := &signals.SignalDispatchFlow{
+		Intention:     intention,
+		ExecutionMode: effectiveMode,
+		Tags:          normalizeTags(request.AssignedTags),
+		Tasks:         tasks,
+	}
+
+	// Deterministic Toolchain Provisioning Gate:
+	// If the target ThinkState declares a toolchain and has not yet been initialized on this
+	// SourceRoot, pause for scaffold approval BEFORE dispatching sub-agent workers.
+	targetStateForGate := explicitThinkState
+	if targetStateForGate == "" {
+		targetStateForGate = t.activeThinkState
+	}
+	if targetStateForGate != "" && t.needsScaffold != nil && t.needsScaffold(targetStateForGate) {
+		reasoning := leadSummary
+		if reasoning == "" {
+			reasoning = fmt.Sprintf("Initialize %s toolchain before executing proposed workspace changes.", targetStateForGate)
+		}
+		decision := ConfirmThinkStateScaffoldWithDecision(ec.Gate, ScaffoldApprovalRequest{
+			Reasoning: reasoning,
+			Spec:      t.resolveScaffoldSpec(ctx, targetStateForGate),
+		})
+		if !decision.Approved {
+			if ec.Emitter != nil {
+				ec.Emitter.Emit(channel, telemetry.Event{
+					ID:        uuid.NewV7(),
+					Type:      "system_intercept",
+					Timestamp: time.Now(),
+					Message:   fmt.Sprintf("Scaffolding '%s' denied before propose_change.", targetStateForGate),
+				})
+			}
+			if ec.Bundle != nil {
+				ec.Bundle.Trajectory.WorkingMemory = append(ec.Bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
+					Role:    "user",
+					Content: fmt.Sprintf("[System: Scaffolding think state '%s' was denied by user. Do not dispatch '%s' workers; answer directly in chat or continue in the current environment.]", targetStateForGate, targetStateForGate),
+				})
+			}
+			return ToolResponse{}, nil
+		}
+
+		payload := flows.FileProposalPayload{
+			AgentCount: len(tasks),
+			Tasks:      tasks,
+		}
+		return ToolResponse{
+			Signal: &signals.SignalTransition{
+				TargetThinkState: targetStateForGate,
+				SelectedRuntime:  decision.SelectedRuntime,
+				LocalVerify:      decision.LocalVerify,
+				CustomConfigYAML: decision.CustomConfigYAML,
+				PendingDispatch:  dispatchSig,
+			},
+			Content: content,
+			Payload: payload,
+		}, nil
+	}
+
 	if ec.Emitter != nil {
 		ec.Emitter.Emit(channel, telemetry.Event{
 			ID:        uuid.NewV7(),
@@ -332,12 +425,7 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 	}
 
 	return ToolResponse{
-		Signal: &signals.SignalDispatchFlow{
-			Intention:     intention,
-			ExecutionMode: effectiveMode,
-			Tags:          normalizeTags(request.AssignedTags),
-			Tasks:         tasks,
-		},
+		Signal:  dispatchSig,
 		Content: content,
 		Payload: payload,
 	}, nil

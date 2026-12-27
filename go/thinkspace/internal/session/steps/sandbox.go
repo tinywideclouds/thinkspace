@@ -110,6 +110,64 @@ func (s *SandboxStep) Execute(ctx context.Context, execCtx *flows.ExecutionConte
 	domains := make([]resolvedWorkerDomain, len(directive.Tasks))
 	tasksWithDomain := make([]flows.SubAgentTask, len(directive.Tasks))
 
+	// Deterministic safety net for direct /guided, /epic, or polyglot wave work packages:
+	// Ensure any uninitialized toolchain ThinkState targeted by a worker is provisioned before spawning sandboxes.
+	if provisioner, hasProv := s.session.(ToolchainProvisioner); hasProv {
+		checkedDomains := make(map[string]bool)
+		reloadedRegistry := false
+		for _, task := range directive.Tasks {
+			tsName, _, _, domErr := ResolveTaskDomain(effectiveRegistry, activeThinkState, mounts, task)
+			if domErr != nil {
+				return flows.StepOutcome{}, domErr
+			}
+			if checkedDomains[tsName] || !provisioner.NeedsToolchainScaffold(execCtx.ParentAddress, tsName) {
+				checkedDomains[tsName] = true
+				continue
+			}
+			checkedDomains[tsName] = true
+
+			reasoning := strings.TrimSpace(baseFlowContext.FlowSummary)
+			if reasoning == "" {
+				reasoning = strings.TrimSpace(task.Instruction)
+			}
+			approved, newVerifyLevel, provErr := provisioner.EnsureToolchainProvisioned(
+				ctx,
+				execCtx.ParentAddress,
+				execCtx.TurnID,
+				execCtx.CatalystID,
+				tsName,
+				reasoning,
+				s.sink,
+				effectiveGatekeeper,
+				execCtx.Emitter,
+			)
+			if provErr != nil {
+				return flows.StepOutcome{}, provErr
+			}
+			if !approved {
+				return flows.StepOutcome{
+					StepID:  directive.StepID,
+					Aborted: true,
+				}, nil
+			}
+			if newVerifyLevel != thinkstate.VerifyLevelUnspecified {
+				ctx = thinkstate.WithVerifyLevel(ctx, newVerifyLevel)
+			}
+			reloadedRegistry = true
+		}
+		if reloadedRegistry {
+			if s.session != nil {
+				activeThinkState = s.session.ActiveThinkState()
+			}
+			if refreshed := bundle.ResolveEffectiveRegistry(s.registry, s.service, execCtx.ParentAddress); refreshed != nil {
+				effectiveRegistry = refreshed
+			}
+			if sp, ok := effectiveRegistry.GetThinkState(activeThinkState); ok && sp != nil {
+				defaultSpace = sp
+			}
+		}
+	}
+
 	for i, task := range directive.Tasks {
 		tsName, taskSpace, taskProv, domErr := ResolveTaskDomain(effectiveRegistry, activeThinkState, mounts, task)
 		if domErr != nil {

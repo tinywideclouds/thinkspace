@@ -7,12 +7,15 @@ import {
   FlowExecutionChatItem,
   PreviewContext,
 } from '@org/llm-domain-chat';
+import { ThinkStateScaffoldSpec } from '@org/llm-domain-thinkspace';
+import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
   ChatConnectionService,
   CognitiveStore,
   FlowStore,
   TimelineFacade,
 } from '@org/llm-state-chat';
+import { ChatScaffoldPromptComponent } from '@org/llm-ui-chat';
 import { ContextInspectorComponent } from '@org/llm-ui-core';
 import { FlowInspectorComponent } from '@org/llm-ui-flow';
 import { ChatModalsComponent } from './chat-modals.component';
@@ -21,10 +24,12 @@ describe('ChatModalsComponent', () => {
   let fixture: ComponentFixture<ChatModalsComponent>;
 
   const pendingContextReviewSig = signal<PreviewContext | null>(null);
+  const activeScaffoldSpecSig = signal<ThinkStateScaffoldSpec | null>(null);
   const inspectedFlowSig = signal<FlowExecutionChatItem | null>(null);
   const inspectedGraphIdSig = signal<string | null>(null);
   const modalRecipeInspectionSig = signal<unknown>(null);
   const submitContextApprovalSpy = vi.fn();
+  const saveScaffoldConfigSpy = vi.fn().mockResolvedValue(null);
   const closeRecipeModalSpy = vi.fn();
   const closeInspectionSpy = vi.fn(() => {
     inspectedFlowSig.set(null);
@@ -34,6 +39,7 @@ describe('ChatModalsComponent', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     pendingContextReviewSig.set(null);
+    activeScaffoldSpecSig.set(null);
     inspectedFlowSig.set(null);
     inspectedGraphIdSig.set(null);
     modalRecipeInspectionSig.set(null);
@@ -44,6 +50,13 @@ describe('ChatModalsComponent', () => {
         {
           provide: ChatConnectionService,
           useValue: { submitContextApproval: submitContextApprovalSpy },
+        },
+        {
+          provide: ThinkspaceStateService,
+          useValue: {
+            activeScaffoldSpec: activeScaffoldSpecSig,
+            saveScaffoldConfig: saveScaffoldConfigSpy,
+          },
         },
         {
           provide: CognitiveStore,
@@ -116,6 +129,54 @@ describe('ChatModalsComponent', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(submitContextApprovalSpy).toHaveBeenCalledWith(false);
+  });
+
+  it('mounts reusable ChatScaffoldPromptComponent in mode="configure" when activeScaffoldSpec is loaded and saves or closes cleanly', async () => {
+    activeScaffoldSpecSig.set({
+      spaceId: 'coding',
+      sourceRoot: 'main',
+      thinkState: 'typescript',
+      hasToolchain: true,
+      recommendedRuntime: 'local',
+      currentRootRuntime: 'local',
+      recommendedLocalVerify: 'safe',
+      currentLocalVerify: 'none',
+      scaffoldDirectories: ['src', 'docs'],
+      configTargetPath: '/space/chats/configs/typescript.yaml',
+      configExistsOnDisk: true,
+      configYaml: 'typescript:\n  version: 5\n',
+      defaultConfigYaml: 'typescript:\n  version: 5\n',
+      container: {
+        supported: true,
+        state: 'unavailable',
+        ready: false,
+        image: 'thinkspace/typescript-plugin:latest',
+        supportsChallenge: true,
+        requirements: [],
+        activeCommands: [],
+      },
+      localProfiles: [],
+    });
+    fixture.detectChanges();
+
+    const promptDebug = fixture.debugElement.query(
+      By.directive(ChatScaffoldPromptComponent)
+    );
+    expect(promptDebug).toBeTruthy();
+    const promptComp = promptDebug.componentInstance as ChatScaffoldPromptComponent;
+    expect(promptComp.mode()).toBe('configure');
+
+    promptComp.saveConfiguration();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(saveScaffoldConfigSpy).toHaveBeenCalledWith('typescript', {
+      sourceRoot: 'main',
+      selectedRuntime: 'local',
+      localVerify: 'none',
+      configYaml: 'typescript:\n  version: 5\n',
+    });
+    expect(activeScaffoldSpecSig()).toBeNull();
   });
 
   it('mounts FlowInspector only when inspectedGraphId is null', () => {

@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"uuid"
@@ -21,6 +23,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/router"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/turn"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
@@ -130,6 +133,7 @@ type ChatSession struct {
 	containerInspector thinkspace.ContainerInspector
 	turnRouterOverride router.TurnRouter
 	warmPrefixes       map[string]router.WarmPrefixHint
+	inFlightTurns      atomic.Int32
 }
 
 func chatLedgerDirectoriesExist(workspaceRoot, spaceID, chatID string) bool {
@@ -1086,6 +1090,289 @@ func hasExplicitManualTurnOverrides(opts TurnOptions) bool {
 	return strat != thinkstate.BundleStrategyUnspecified && strat != thinkstate.BundleStrategyAuto
 }
 
+func (s *ChatSession) isThinkStateInitializedOnRoot(targetThinkState string) bool {
+	if s == nil || targetThinkState == "" || targetThinkState == "intake" {
+		return true
+	}
+
+	s.mu.RLock()
+	inChatMeta := slices.Contains(s.Meta.InitializedThinkStates, targetThinkState)
+	s.mu.RUnlock()
+	if inChatMeta {
+		return true
+	}
+
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if st, err := s.workspaceManager.GetSpaceState(s.SpaceID); err == nil {
+			root := st.EffectiveRoot(s.SourceRoot())
+			if slices.Contains(root.ThinkStates, targetThinkState) {
+				return true
+			}
+			if s.SourceRoot() == thinkspace.DefaultSourceRootID && strings.TrimSpace(st.ThinkState) == targetThinkState {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// NeedsToolchainScaffold reports true when targetThinkState declares a software toolchain
+// (HasToolchain() == true) and has not yet been initialized on this session's SourceRoot.
+func (s *ChatSession) NeedsToolchainScaffold(address *thinkgraph.ChatAddress, targetThinkState string) bool {
+	target := strings.TrimSpace(targetThinkState)
+	if s == nil || target == "" || target == "intake" {
+		return false
+	}
+	effectiveReg := s.resolveEffectiveRegistry(address)
+	if effectiveReg == nil {
+		return false
+	}
+	cfg, ok := effectiveReg.GetConfig(target)
+	if !ok || !cfg.HasToolchain() {
+		return false
+	}
+	return !s.isThinkStateInitializedOnRoot(target)
+}
+
+func (s *ChatSession) buildSessionScaffoldSpec(
+	ctx context.Context,
+	effectiveReg *config.Registry,
+	stateName string,
+) thinkspace.ScaffoldSpec {
+	var wsRoot string
+	sourceRoot := s.SourceRoot()
+	if s.workspaceService != nil {
+		wsRoot = s.workspaceService.WorkspaceRoot()
+	}
+
+	var baseCfg, effCfg thinkstate.Config
+	if s.registry != nil {
+		baseCfg, _ = s.registry.GetConfig(stateName)
+	}
+	if effectiveReg != nil {
+		if c, ok := effectiveReg.GetConfig(stateName); ok {
+			effCfg = c
+		}
+	}
+	if baseCfg.Name == "" {
+		baseCfg = effCfg
+	}
+
+	var defaultYAML string
+	if effectiveReg != nil {
+		defaultYAML, _ = effectiveReg.DefaultThinkStateYAML(stateName)
+		if strings.TrimSpace(defaultYAML) == "" {
+			if prov, ok := effectiveReg.GetProvenance(stateName); ok {
+				defaultYAML = prov.RawYAML
+			}
+		}
+	}
+
+	var spaceState thinkspace.SpaceState
+	if s.workspaceManager != nil && s.SpaceID != "" {
+		if loaded, err := s.workspaceManager.GetSpaceState(s.SpaceID); err == nil {
+			spaceState = loaded
+		}
+	}
+
+	supportsChallenger := false
+	if effectiveReg != nil {
+		if ts, ok := effectiveReg.GetThinkState(stateName); ok && thinkstate.ResolveChallenger(ts) != nil {
+			supportsChallenger = true
+		}
+	}
+
+	return thinkspace.EvaluateScaffoldSpec(ctx, thinkspace.EvaluateScaffoldInput{
+		WorkspaceRoot:      wsRoot,
+		SpaceID:            s.SpaceID,
+		SourceRoot:         sourceRoot,
+		ThinkState:         stateName,
+		BaseConfig:         baseCfg,
+		EffectiveConfig:    effCfg,
+		DefaultConfigYAML:  defaultYAML,
+		SpaceState:         spaceState,
+		SupportsChallenger: supportsChallenger,
+		InspectContainer:   s.ContainerInspector(),
+	})
+}
+
+// EnsureToolchainProvisioned prompts the user via the scaffold gate when targetThinkState is an
+// uninitialized toolchain ThinkState, runs SystemEngine.Execute on approval, and returns the newly
+// effective LocalVerifyLevel for downstream sandbox execution.
+func (s *ChatSession) EnsureToolchainProvisioned(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	turnID uuid.UUID,
+	catalystID uuid.UUID,
+	targetThinkState string,
+	reasoning string,
+	sink gate.EventSink,
+	gatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) (bool, thinkstate.LocalVerifyLevel, error) {
+	target := strings.TrimSpace(targetThinkState)
+	effectiveReg := s.resolveEffectiveRegistry(address)
+	if !s.NeedsToolchainScaffold(address, target) {
+		return true, s.effectiveVerifyLevel(effectiveReg), nil
+	}
+
+	promptReason := strings.TrimSpace(reasoning)
+	if promptReason == "" {
+		promptReason = fmt.Sprintf("Initialize %s toolchain before running workspace tasks.", target)
+	}
+	decision := tools.ConfirmThinkStateScaffoldWithDecision(gatekeeper, tools.ScaffoldApprovalRequest{
+		Reasoning: promptReason,
+		Spec:      s.buildSessionScaffoldSpec(ctx, effectiveReg, target),
+	})
+	if !decision.Approved {
+		return false, thinkstate.VerifyLevelUnspecified, nil
+	}
+
+	transSig := &signals.SignalTransition{
+		TargetThinkState: target,
+		SelectedRuntime:  decision.SelectedRuntime,
+		LocalVerify:      decision.LocalVerify,
+		CustomConfigYAML: decision.CustomConfigYAML,
+	}
+	if _, err := s.systemEngine.Execute(ctx, address, turnID, catalystID, transSig, sink, gatekeeper, emitter); err != nil {
+		return false, thinkstate.VerifyLevelUnspecified, err
+	}
+
+	refreshedReg := s.resolveEffectiveRegistry(address)
+	return true, s.effectiveVerifyLevel(refreshedReg), nil
+}
+
+type postTransitionDispatchFlow struct {
+	subFlow      flows.Flow
+	summary      string
+	initialState flows.FlowState
+}
+
+func (f *postTransitionDispatchFlow) Name() string {
+	if f.subFlow != nil {
+		return f.subFlow.Name()
+	}
+	return "PostTransitionDispatch"
+}
+
+func (f *postTransitionDispatchFlow) MaxSteps() int {
+	return 2
+}
+
+func (f *postTransitionDispatchFlow) Next(state flows.FlowState) flows.FlowDirective {
+	if state.CompletedSteps["post_transition_dispatch"] {
+		return flows.FlowDirective{
+			Action:  flows.ActionFinish,
+			Summary: f.summary,
+		}
+	}
+	return flows.FlowDirective{
+		StepID:       "post_transition_dispatch",
+		Action:       flows.ActionSubFlow,
+		SubFlow:      f.subFlow,
+		SubFlowState: &f.initialState,
+		Summary:      f.summary,
+	}
+}
+
+func (s *ChatSession) executePendingDispatchAfterTransition(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	proposalTurnID uuid.UUID,
+	catalystID uuid.UUID,
+	cleanPrompt string,
+	persistedPrompt string,
+	pending *signals.SignalDispatchFlow,
+	sink gate.EventSink,
+	effectiveGatekeeper gate.Gatekeeper,
+	emitter telemetry.Emitter,
+) (flows.FlowRunResult, *config.Registry, error) {
+	effectiveReg := s.resolveEffectiveRegistry(address)
+	hopCtx := thinkstate.WithVerifyLevel(ctx, s.effectiveVerifyLevel(effectiveReg))
+
+	targetFlow := s.turnFactory.ResolveDelegateFlowWithRegistry(effectiveReg)
+	if flowName := strings.TrimSpace(pending.FlowName); flowName != "" && effectiveReg != nil {
+		if resolved, err := effectiveReg.ResolveFlow(flowName); err == nil && resolved != nil {
+			targetFlow = resolved
+		}
+	}
+	if targetFlow == nil {
+		return flows.FlowRunResult{}, effectiveReg, fmt.Errorf("no delegation flow available for post-scaffold dispatch")
+	}
+
+	autoChallenge, challengeRetention := s.resolveChallengePolicy(address)
+	summary := strings.TrimSpace(pending.Intention)
+	if summary == "" {
+		summary = strings.TrimSpace(cleanPrompt)
+	}
+	if summary == "" {
+		summary = strings.TrimSpace(persistedPrompt)
+	}
+
+	if proposalTurnID == uuid.Nil() {
+		proposalTurnID = uuid.NewV7()
+	}
+
+	dispatchFlow := &postTransitionDispatchFlow{
+		subFlow: targetFlow,
+		summary: summary,
+		initialState: flows.FlowState{
+			Prompt:                    summary,
+			ExecutionMode:             pending.ExecutionMode,
+			InitialTasks:              pending.Tasks,
+			AutoRetryCount:            0,
+			MaxAutoRetries:            1,
+			AutoChallengeBeforeReview: autoChallenge,
+			ChallengeRetention:        challengeRetention,
+		},
+	}
+
+	runner := s.turnFactory.NewRunner(address, nil, nil, nil, sink, effectiveGatekeeper)
+	res, err := runner.Run(hopCtx, dispatchFlow, &flows.ExecutionContext{
+		ParentAddress: address,
+		TurnID:        proposalTurnID,
+		CatalystID:    catalystID,
+		FlowContext: flows.FlowContext{
+			SpaceID:     s.SpaceID,
+			FlowSummary: summary,
+		},
+		Emitter:       emitter,
+		EmitLifecycle: false,
+	}, flows.FlowState{Prompt: summary})
+	return res, effectiveReg, err
+}
+
+// IsTurnInFlight reports whether any primary or aside turn is currently executing on this ChatSession.
+func (s *ChatSession) IsTurnInFlight() bool {
+	if s == nil {
+		return false
+	}
+	return s.inFlightTurns.Load() > 0
+}
+
+func extractEscalationContextNote(state flows.FlowState) string {
+	chatStep, ok := state.StepOutputs["chat"]
+	if !ok || !chatStep.ToolYielded || chatStep.YieldedKind != "escalate" {
+		return ""
+	}
+	esc, ok := chatStep.YieldedData.(*signals.SignalEscalate)
+	if !ok || esc == nil {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("[Escalated from Conversational Advisor to Lead Architect]\n")
+	if strings.TrimSpace(esc.Objective) != "" {
+		fmt.Fprintf(&sb, "Objective: %s\n", strings.TrimSpace(esc.Objective))
+	}
+	if strings.TrimSpace(esc.ContextBrief) != "" {
+		fmt.Fprintf(&sb, "Context Brief: %s\n", strings.TrimSpace(esc.ContextBrief))
+	}
+	if esc.RecommendedFlow != flows.EscalationFlowUnspecified && esc.RecommendedFlow != flows.EscalationFlowAuto {
+		fmt.Fprintf(&sb, "Recommended Workflow: %s\n", esc.RecommendedFlow)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
 func (s *ChatSession) executeTurnOnCatalyst(
 	ctx context.Context,
 	address *thinkgraph.ChatAddress,
@@ -1097,6 +1384,9 @@ func (s *ChatSession) executeTurnOnCatalyst(
 	gatekeeper gate.Gatekeeper,
 	emitter telemetry.Emitter,
 ) error {
+	s.inFlightTurns.Add(1)
+	defer s.inFlightTurns.Add(-1)
+
 	if s.workspaceManager != nil && s.SpaceID != "" {
 		if settings, sErr := s.workspaceManager.GetSpaceSettings(s.SpaceID); sErr == nil && settings.LLMFallback.Disabled {
 			ctx = turn.WithFallbackDisabled(ctx, true)
@@ -1109,10 +1399,12 @@ func (s *ChatSession) executeTurnOnCatalyst(
 	if isAside {
 		effectiveGatekeeper = newAsideGatekeeper(wrappedGatekeeper, gatekeeper)
 	}
-	turnID := uuid.NewV7()
+
+	currentPrompt := cleanPrompt
 
 	const maxTransitions = 5
 	for transitionHop := 0; transitionHop < maxTransitions; transitionHop++ {
+		turnID := uuid.NewV7()
 		effectiveReg := s.resolveEffectiveRegistry(address)
 		hopCtx := thinkstate.WithVerifyLevel(ctx, s.effectiveVerifyLevel(effectiveReg))
 
@@ -1179,7 +1471,7 @@ func (s *ChatSession) executeTurnOnCatalyst(
 					branchName = address.SubGraph.Name
 				}
 				dec := activeRouter.Route(hopCtx, router.RouteRequest{
-					Prompt:         cleanPrompt,
+					Prompt:         currentPrompt,
 					ThinkState:     s.ActiveThinkState(),
 					HasChatRole:    hasChatRole,
 					ContextSources: effectiveOpts.ContextSources,
@@ -1197,7 +1489,7 @@ func (s *ChatSession) executeTurnOnCatalyst(
 		}
 
 		res, runErr := runner.Run(hopCtx, convFlow, execCtx, flows.FlowState{
-			Prompt:                    cleanPrompt,
+			Prompt:                    currentPrompt,
 			RoleOverride:              roleOverride,
 			FlowOverride:              flowOverride,
 			ContextStrategy:           effectiveOpts.ContextStrategy,
@@ -1221,8 +1513,42 @@ func (s *ChatSession) executeTurnOnCatalyst(
 			if !ok {
 				return fmt.Errorf("unexpected transition payload type %T", res.State.LastStep.YieldedData)
 			}
-			if _, sysErr := s.systemEngine.Execute(ctx, address, turnID, catalystID, transSig, sink, effectiveGatekeeper, emitter); sysErr != nil {
+			proposalNodeID := res.State.LastStep.NodeID
+			if proposalNodeID == uuid.Nil() {
+				proposalNodeID = turnID
+			}
+			if _, sysErr := s.systemEngine.Execute(ctx, address, proposalNodeID, catalystID, transSig, sink, effectiveGatekeeper, emitter); sysErr != nil {
 				return sysErr
+			}
+			if transSig.PendingDispatch != nil {
+				dispRes, postReg, dispErr := s.executePendingDispatchAfterTransition(
+					ctx,
+					address,
+					proposalNodeID,
+					catalystID,
+					cleanPrompt,
+					persistedPrompt,
+					transSig.PendingDispatch,
+					sink,
+					effectiveGatekeeper,
+					emitter,
+				)
+				if dispErr != nil {
+					s.auditor.RecordTurnFailure(ctx, address, catalystID, dispErr, sink)
+					return dispErr
+				}
+				if !dispRes.State.Aborted {
+					s.triggerPostTurnDigestion(ctx, address, postReg)
+				}
+				return nil
+			}
+
+			// Explicit scaffold_thinkstate was invoked by the Architect: hand straight to the target
+			// ThinkState's Architect ("manager") on the next hop without demoting back to "chat".
+			effectiveOpts.RoleOverride = "manager"
+			if escNote := extractEscalationContextNote(res.State); escNote != "" && !strings.Contains(currentPrompt, escNote) {
+				effectiveOpts.AdditionalContext = composePromptWithAdditionalContext(effectiveOpts.AdditionalContext, escNote)
+				currentPrompt = composePromptWithAdditionalContext(cleanPrompt, effectiveOpts.AdditionalContext)
 			}
 			continue
 		}

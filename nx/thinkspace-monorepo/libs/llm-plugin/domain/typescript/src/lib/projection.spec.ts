@@ -18,7 +18,7 @@ describe('projection', () => {
     expect(docIdx).toBeGreaterThanOrEqual(0);
     expect(tsIdx).toBeGreaterThan(docIdx);
     expect(out).toContain(
-      'Declared symbols: `interface Item`, `class Store { get(id: string): Item | null }`',
+      'Declared symbols: `interface Item { id: string }`, `class Store { get(id: string): Item | null }`',
     );
   });
 

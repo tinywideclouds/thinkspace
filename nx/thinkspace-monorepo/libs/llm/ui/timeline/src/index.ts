@@ -7,6 +7,7 @@ export * from './lib/timeline-settings-menu.component';
 export * from './lib/digest-toc-drawer/digest-toc-drawer.component';
 export * from './lib/blocks/skeleton-block.component';
 export * from './lib/blocks/system-whisper-block.component';
+export * from './lib/blocks/thinkstate-transition-block.component';
 export * from './lib/blocks/timeline-gap-block.component';
 export * from './lib/blocks/user-message-block.component';
 export * from './lib/blocks/file-delta-block/file-delta-block.component';

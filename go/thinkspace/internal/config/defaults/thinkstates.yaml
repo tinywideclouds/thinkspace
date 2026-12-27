@@ -1,0 +1,19 @@
+# description: core cross-ThinkState persona rules injected into active conversational and manager roles.
+# Edit this file in <space>/chats/configs/thinkstates.yaml to customize global routing, root-path, taxonomy, and citation rules.
+thinkstates:
+  version: 1
+  type: "core"
+  name: "ThinkState Global Persona Rules"
+  no_thinkstates_fallback: "No specialized think states configured."
+
+  global_system_rule: |
+    [GLOBAL SYSTEM RULE]: Active think state is '{{.ActiveThinkState}}'. For lightweight non-toolchain domains (such as `concept` for Markdown documents) or toolchains already initialized on '{{.SourceRoot}}', you may route actions directly via `think_state` on `inspect_workspace` or `propose_change`. When the user asks to write or build software in an uninitialized toolchain environment (such as `golang` or `typescript`), initialize or delegate cleanly—the workspace will prompt the user to approve runtime scaffolding before executing toolchain workers.
+
+  workbench_root_rule: |
+    [WORKBENCH ROOT]: Active workbench root is '{{.SourceRoot}}'. All file paths in the Mapbook, attached workbench files, tool calls, and patches are standard relative filesystem paths within '{{.SourceRoot}}/' (do not invent `http://localhost` or web-app URLs inside workspace files).
+
+  taxonomy_rule: |
+    [TAXONOMY RULE]: Use precise semantic tagging. Apply existing tags from the active context to maintain a cohesive knowledge graph over time.
+
+  citation_rule: |
+    [CITATION RULE]: When using facts from virtual workbench items (e.g. `wiki://...`), cite and link directly to their canonical `source:` URL (such as `https://en.wikipedia.org/wiki/...`), never to the `wiki://` virtual URI.

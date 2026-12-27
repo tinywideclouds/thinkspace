@@ -1,10 +1,15 @@
 import * as ts from 'typescript';
 import { PluginFileWorkspace } from '@org/llm-plugin-core-workbench';
 import {
+  extractInternalModuleImports,
   inspectTypeScriptSymbols,
   isTestFilePath,
   isTypeScriptSourcePath,
 } from './ast-utils';
+
+export type TypeScriptMapbookTier = 'none' | 'compact' | 'full';
+
+export const OPTION_KEY_MAPBOOK_TIER = 'mapbook_tier';
 
 const MAX_MAPBOOK_FILE_BYTES = 256 * 1024;
 
@@ -13,6 +18,27 @@ interface NxProjectDescriptor {
   root: string;
   projectType: string;
   tags: string[];
+}
+
+export function normalizeTypeScriptMapbookTier(raw: unknown): TypeScriptMapbookTier {
+  if (typeof raw !== 'string') {
+    return 'full';
+  }
+  switch (raw.trim().toLowerCase()) {
+    case 'none':
+    case 'off':
+    case 'omit':
+      return 'none';
+    case 'compact':
+    case 'tree':
+    case 'summary':
+      return 'compact';
+    case 'full':
+    case 'contracts':
+    case 'detailed':
+    default:
+      return 'full';
+  }
 }
 
 function parseJsonConfigSafe(raw: string): Record<string, unknown> | null {
@@ -75,10 +101,11 @@ async function discoverNxProjects(
   return projects.sort((a, b) => a.root.localeCompare(b.root));
 }
 
-async function annotateTsEntry(
+async function annotateTsEntryFull(
   ws: PluginFileWorkspace,
   entryPath: string,
   sizeBytes: number,
+  aliasPatterns: readonly string[],
 ): Promise<string> {
   if (!isTypeScriptSourcePath(entryPath) || isTestFilePath(entryPath)) {
     return '';
@@ -90,17 +117,32 @@ async function annotateTsEntry(
   if (!src) {
     return '';
   }
+
   const exported = inspectTypeScriptSymbols(entryPath, src).filter((s) => s.exported);
-  if (exported.length === 0) {
-    return '';
+  const internalImports = extractInternalModuleImports(entryPath, src, aliasPatterns);
+
+  const parts: string[] = [];
+  if (exported.length > 0) {
+    const rendered = exported.map((s) => `\`${s.signature}\``).join(', ');
+    parts.push(`exports: ${rendered}`);
   }
-  const rendered = exported.map((s) => `\`${s.signature}\``).join(', ');
-  return ` [exports: ${rendered}]`;
+  if (internalImports.length > 0) {
+    parts.push(`imports: ${internalImports.join(', ')}`);
+  }
+
+  return parts.length > 0 ? ` [${parts.join(' | ')}]` : '';
 }
 
 export async function generateTypeScriptMapbook(
   ws: PluginFileWorkspace,
+  opts: { tier?: TypeScriptMapbookTier | string } = {},
 ): Promise<Record<string, string>> {
+  const tier = normalizeTypeScriptMapbookTier(opts.tier);
+  if (tier === 'none') {
+    return {};
+  }
+  const isCompact = tier === 'compact';
+
   const entries = await ws.listTree();
   const filePaths = entries.filter((e) => !e.isDir).map((e) => e.path);
 
@@ -122,13 +164,21 @@ export async function generateTypeScriptMapbook(
     ws,
     tsConfigPaths.length > 0 ? tsConfigPaths : ['tsconfig.base.json', 'tsconfig.json'],
   );
+  const aliasPatterns = aliases.map((a) => a.alias);
 
   const treeLines: string[] = ['Directory Tree:'];
   for (const entry of entries) {
     if (entry.isDir) {
       treeLines.push(`- ${entry.path}/`);
+    } else if (isCompact) {
+      treeLines.push(`  - ${entry.path}`);
     } else {
-      const annotation = await annotateTsEntry(ws, entry.path, entry.sizeBytes);
+      const annotation = await annotateTsEntryFull(
+        ws,
+        entry.path,
+        entry.sizeBytes,
+        aliasPatterns,
+      );
       treeLines.push(`  - ${entry.path}${annotation}`);
     }
   }

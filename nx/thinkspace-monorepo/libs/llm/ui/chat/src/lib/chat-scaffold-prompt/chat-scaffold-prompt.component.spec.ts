@@ -17,8 +17,8 @@ function makeRequest(overrides?: Partial<PendingScaffoldRequest['spec']>): Pendi
       scaffoldDirectories: ['src', 'docs'],
       configTargetPath: '/space/chats/configs/golang.yaml',
       configExistsOnDisk: false,
-      configYaml: '',
-      defaultConfigYaml: '',
+      configYaml: 'golang:\n  version: 7\n',
+      defaultConfigYaml: 'golang:\n  version: 7\n',
       container: {
         supported: true,
         state: 'needs_provision',
@@ -150,7 +150,6 @@ describe('ChatScaffoldPromptComponent', () => {
     const emitSpy = vi.spyOn(component.scaffoldDecided, 'emit');
     const configSpy = vi.spyOn(component.configureRequested, 'emit');
 
-    // 1. Background container handoff button emits prepareContainerInBackground
     const prepBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Run Local & Prepare Container')
     ) as HTMLButtonElement;
@@ -163,7 +162,6 @@ describe('ChatScaffoldPromptComponent', () => {
       prepareContainerInBackground: true,
     });
 
-    // 2. Selecting Full Local pops warning dialog before mutating selectedLocalVerify
     const fullRadio = Array.from(host.querySelectorAll('[role="radio"]')).find((b) =>
       b.textContent?.includes('Full Local')
     ) as HTMLButtonElement;
@@ -174,7 +172,6 @@ describe('ChatScaffoldPromptComponent', () => {
     const dialog = host.querySelector('[role="dialog"][aria-label="Unsafe Local Execution Warning"]');
     expect(dialog).toBeTruthy();
 
-    // Clicking "Configure Container / YAML…" closes warning and emits configureRequested
     const dialogConfigBtn = Array.from(dialog!.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Configure Container / YAML')
     ) as HTMLButtonElement;
@@ -183,7 +180,6 @@ describe('ChatScaffoldPromptComponent', () => {
     expect(configSpy).toHaveBeenCalledTimes(1);
     expect(component.showUnsafeWarningDialog()).toBe(false);
 
-    // Re-trigger warning and explicitly confirm full host execution
     fullRadio.click();
     fixture.detectChanges();
 
@@ -203,5 +199,67 @@ describe('ChatScaffoldPromptComponent', () => {
       selectedRuntime: 'local',
       localVerify: 'full',
     });
+  });
+
+  it('operates as a reusable configuration inspector in mode="configure" with YAML editing and emits configSaved / closed', () => {
+    componentRef.setInput('mode', 'configure');
+    componentRef.setInput(
+      'request',
+      makeRequest({
+        thinkState: 'typescript',
+        sourceRoot: 'main',
+        currentRootRuntime: 'local',
+        currentLocalVerify: 'none',
+        configExistsOnDisk: true,
+        configYaml: 'typescript:\n  version: 5\n',
+        defaultConfigYaml: 'typescript:\n  version: 5\n',
+      })
+    );
+    fixture.detectChanges();
+
+    const saveSpy = vi.spyOn(component.configSaved, 'emit');
+    const closeSpy = vi.spyOn(component.closed, 'emit');
+    const host = fixture.nativeElement as HTMLElement;
+
+    expect(host.textContent).toContain('ThinkState Environment Configuration');
+    expect(component.selectedRuntime()).toBe('local');
+    expect(component.selectedLocalVerify()).toBe('none');
+
+    // Upgrade from Draft (none) -> Safe Local and edit YAML
+    const safeRadio = Array.from(host.querySelectorAll('[role="radio"]')).find((b) =>
+      b.textContent?.includes('Safe Local')
+    ) as HTMLButtonElement;
+    safeRadio.click();
+    component.toggleYamlEditor();
+    fixture.detectChanges();
+
+    const yamlArea = host.querySelector(
+      'textarea[aria-label="ThinkState configuration YAML"]'
+    ) as HTMLTextAreaElement;
+    expect(yamlArea).toBeTruthy();
+    yamlArea.value = 'typescript:\n  version: 5\n  # customized\n';
+    yamlArea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const saveBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Save Configuration')
+    ) as HTMLButtonElement;
+    saveBtn.click();
+
+    expect(saveSpy).toHaveBeenCalledWith({
+      thinkState: 'typescript',
+      request: {
+        sourceRoot: 'main',
+        selectedRuntime: 'local',
+        localVerify: 'safe',
+        configYaml: 'typescript:\n  version: 5\n  # customized\n',
+      },
+    });
+
+    const closeBtn = host.querySelector(
+      'button[aria-label="Close ThinkState configuration"]'
+    ) as HTMLButtonElement;
+    closeBtn.click();
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 });

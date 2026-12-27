@@ -16,9 +16,47 @@ import (
 const maxLedgerLineBytes = 10 * 1024 * 1024
 
 type LedgerManifest struct {
-	ActiveShard string `json:"active_shard"`
-	EventCount  int    `json:"event_count"`
-	TotalEvents int    `json:"total_events"`
+	ActiveShard    string `json:"active_shard"`
+	EventCount     int    `json:"event_count"`
+	TotalEvents    int    `json:"total_events"`
+	MutationsCount int    `json:"mutations_count,omitempty"`
+	DigestsCount   int    `json:"digests_count,omitempty"`
+	ContextsCount  int    `json:"contexts_count,omitempty"`
+}
+
+func countDirectoryFilesWithSuffix(dirPath string, suffix string) (int, error) {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("reading directory %s: %w", dirPath, err)
+	}
+	count := 0
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// CountDiskArtifacts counts the non-event ledger files (`mutations/*.json`, `digests/*.md`, `contexts/*.md`)
+// in O(1) directory scans so Rehydrator.CheckSync and SessionActivator detect out-of-band mutations or digests.
+func CountDiskArtifacts(ledgerDirectory string) (mutations int, digests int, contexts int, err error) {
+	mutations, err = countDirectoryFilesWithSuffix(filepath.Join(ledgerDirectory, "mutations"), ".json")
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	digests, err = countDirectoryFilesWithSuffix(filepath.Join(ledgerDirectory, "digests"), ".md")
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	contexts, err = countDirectoryFilesWithSuffix(filepath.Join(ledgerDirectory, "contexts"), ".md")
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return mutations, digests, contexts, nil
 }
 
 func LoadOrRebuildManifest(ledgerDirectory string, subGraphName string) (*LedgerManifest, error) {
@@ -49,7 +87,6 @@ func countShardEvents(shardPath string) (int, error) {
 	}
 
 	scanner := bufio.NewScanner(file)
-	// Reduced GC pressure via larger initial buffer for multi-megabyte payloads
 	scanner.Buffer(make([]byte, 1024*1024), maxLedgerLineBytes)
 	shardCount := 0
 	for scanner.Scan() {
@@ -124,7 +161,14 @@ func (m *LedgerManifest) Save(ledgerDirectory string, subGraphName string) error
 		return fmt.Errorf("creating branch log directory %s: %w", branchDir, err)
 	}
 
-	data, err := json.MarshalIndent(m, "", "  ")
+	// Only persist per-branch shard fields in logs/<branch>/manifest.json; chat-wide artifact counts
+	// are computed dynamically on disk and stored in BadgerDB's sync watermark.
+	diskView := LedgerManifest{
+		ActiveShard: m.ActiveShard,
+		EventCount:  m.EventCount,
+		TotalEvents: m.TotalEvents,
+	}
+	data, err := json.MarshalIndent(&diskView, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
 	}

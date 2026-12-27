@@ -47,7 +47,7 @@ export interface PromptInlineEditEvent {
                   [title]="deliveryError() || 'This prompt has no model response yet.'"
                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                   <span>!</span>
-                  <span>{{ isExplicitFailure() ? 'Not delivered' : 'No response' }}</span>
+                  <span>{{ failureBadgeLabel() }}</span>
                 </span>
               }
             </div>
@@ -137,6 +137,7 @@ export class UserMessageBlockComponent {
   public metadata = input<Record<string, string>>({});
   public isEditMode = input<boolean>(false);
   public isUnanswered = input<boolean>(false);
+  public suppressTransitionBadge = input<boolean>(false);
 
   public retryRequested = output<string>();
   public inlineEditSaved = output<PromptInlineEditEvent>();
@@ -148,13 +149,32 @@ export class UserMessageBlockComponent {
     parseContextSourcesMetadata(this.metadata())
   );
 
-  public transitionedTo = computed<string | null>(
-    () => this.metadata()?.['transitioned_to']?.trim() || null
+  public transitionedTo = computed<string | null>(() => {
+    if (this.suppressTransitionBadge()) {
+      return null;
+    }
+    return this.metadata()?.['transitioned_to']?.trim() || null;
+  });
+
+  public deliveryStatus = computed<string>(() =>
+    (this.metadata()?.['delivery_status'] || '').trim().toLowerCase()
   );
 
-  public isExplicitFailure = computed<boolean>(
-    () => this.metadata()?.['delivery_status'] === 'failed'
-  );
+  public isExplicitFailure = computed<boolean>(() => {
+    const st = this.deliveryStatus();
+    return st === 'failed' || st === 'interrupted';
+  });
+
+  public failureBadgeLabel = computed<string>(() => {
+    const st = this.deliveryStatus();
+    if (st === 'interrupted') {
+      return 'Interrupted';
+    }
+    if (st === 'failed') {
+      return 'Not delivered';
+    }
+    return 'No response';
+  });
 
   public deliveryError = computed<string>(
     () => (this.metadata()?.['delivery_error'] || '').trim()

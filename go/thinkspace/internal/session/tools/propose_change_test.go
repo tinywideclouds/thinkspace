@@ -10,6 +10,8 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/signals"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
 func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(t *testing.T) {
@@ -84,6 +86,117 @@ func TestProposeChangeTool_Execute_DistinctAgentInstructionsAndActionThinkState(
 	})
 	if err != nil || resBad.Signal != nil || len(badBundle.Trajectory.WorkingMemory) != 1 {
 		t.Errorf("expected self-correction message on unknown think_state, res=%+v err=%v mem=%+v", resBad, err, badBundle.Trajectory.WorkingMemory)
+	}
+}
+
+func TestProposeChangeTool_DeterministicToolchainGateInterceptsUninitializedAndSkipsConcept(t *testing.T) {
+	ctx := context.Background()
+	tool := tools.NewProposeChangeToolWithStates([]string{"concept", "typescript"}).
+		WithToolchainGate(
+			"intake",
+			func(target string) bool { return target == "typescript" },
+			func(_ context.Context, target string) thinkspace.ScaffoldSpec {
+				return thinkspace.ScaffoldSpec{
+					ThinkState:             target,
+					HasToolchain:           true,
+					RecommendedRuntime:     thinkstate.RuntimeContainer,
+					RecommendedLocalVerify: thinkstate.VerifyLevelSafe,
+				}
+			},
+		)
+
+	// 1. Non-toolchain "concept" bypasses scaffold gate completely -> direct SignalDispatchFlow
+	conceptGate := &spyDetailedProvisioningGate{
+		decision: tools.ScaffoldApprovalDecision{Approved: false},
+	}
+	conceptRes, err := tool.Execute(ctx, tools.ExecutionContext{
+		Gate: conceptGate,
+		RawArguments: map[string]any{
+			tools.Intention:        "Save notes",
+			tools.AssignedTags:     []any{"notes"},
+			tools.ActionThinkState: "concept",
+			tools.ContextDigest:    "Notes",
+			tools.Instruction:      "Write docs/notes.md",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute(concept) failed: %v", err)
+	}
+	if _, ok := conceptRes.Signal.(*signals.SignalDispatchFlow); !ok {
+		t.Fatalf("expected direct SignalDispatchFlow for non-toolchain concept state, got %T", conceptRes.Signal)
+	}
+	if conceptGate.capturedReq.Spec.ThinkState != "" {
+		t.Errorf("expected concept not to invoke scaffold gate, got %+v", conceptGate.capturedReq)
+	}
+
+	// 2. Uninitialized "typescript" triggers scaffold gate; on approval, returns SignalTransition carrying PendingDispatch!
+	approveGate := &spyDetailedProvisioningGate{
+		decision: tools.ScaffoldApprovalDecision{
+			Approved:        true,
+			SelectedRuntime: thinkstate.RuntimeContainer,
+		},
+	}
+	tsRes, err := tool.Execute(ctx, tools.ExecutionContext{
+		Gate: approveGate,
+		RawArguments: map[string]any{
+			tools.Intention:        "Create RingBuffer and spec",
+			tools.AssignedTags:     []any{"typescript", "ring-buffer"},
+			tools.ActionThinkState: "typescript",
+			tools.ContextDigest:    "RingBuffer contract",
+			tools.AgentInstructions: []any{
+				map[string]any{
+					tools.Approach:    "impl",
+					tools.Instruction: "Write src/ring-buffer.ts",
+					tools.TargetFiles: []any{"src/ring-buffer.ts"},
+				},
+				map[string]any{
+					tools.Approach:    "spec",
+					tools.Instruction: "Write src/ring-buffer.spec.ts",
+					tools.TargetFiles: []any{"src/ring-buffer.spec.ts"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute(typescript approved) failed: %v", err)
+	}
+	transSig, ok := tsRes.Signal.(*signals.SignalTransition)
+	if !ok {
+		t.Fatalf("expected *signals.SignalTransition with PendingDispatch, got %T", tsRes.Signal)
+	}
+	if transSig.TargetThinkState != "typescript" || transSig.SelectedRuntime != thinkstate.RuntimeContainer {
+		t.Errorf("unexpected SignalTransition fields: %+v", transSig)
+	}
+	if transSig.PendingDispatch == nil ||
+		len(transSig.PendingDispatch.Tasks) != 2 ||
+		transSig.PendingDispatch.ExecutionMode != flows.ExecutionModeCollaborative {
+		t.Fatalf("expected PendingDispatch with 2 collaborative tasks preserved, got %+v", transSig.PendingDispatch)
+	}
+
+	// 3. Denied scaffold gate returns nil Signal and injects denial guidance into WorkingMemory
+	denyBundle := &cognition.ThinkBundle{}
+	denyGate := &spyDetailedProvisioningGate{
+		decision: tools.ScaffoldApprovalDecision{Approved: false},
+	}
+	denyRes, err := tool.Execute(ctx, tools.ExecutionContext{
+		Gate:   denyGate,
+		Bundle: denyBundle,
+		RawArguments: map[string]any{
+			tools.Intention:        "Create RingBuffer",
+			tools.AssignedTags:     []any{"typescript"},
+			tools.ActionThinkState: "typescript",
+			tools.ContextDigest:    "Contract",
+			tools.Instruction:      "Write src/ring-buffer.ts",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute(typescript denied) failed: %v", err)
+	}
+	if denyRes.Signal != nil || denyRes.Payload != nil {
+		t.Errorf("expected nil Signal and nil Payload when scaffold is denied, got %+v", denyRes)
+	}
+	if len(denyBundle.Trajectory.WorkingMemory) != 1 || !strings.Contains(denyBundle.Trajectory.WorkingMemory[0].Content, "denied by user") {
+		t.Errorf("expected denial guidance injected into WorkingMemory, got %+v", denyBundle.Trajectory.WorkingMemory)
 	}
 }
 

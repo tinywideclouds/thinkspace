@@ -764,17 +764,66 @@ describe('LinearFeedComponent', () => {
     expect(button.textContent?.trim()).toContain('New Messages');
   });
 
-  it('displays the loading skeleton and visual filter empty state appropriately', () => {
-    mockFacade.isLoadingHistory.set(true);
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
-
-    mockFacade.isLoadingHistory.set(false);
-    mockFacade.activeTagFilters.set(new Set(['nonexistent']));
+  it('renders skeleton on empty feed and live hydration status banner during connecting/hydrating phases, and routes thinkstate_transition pill clicks to loadScaffoldSpec', () => {
     mockFacade.visibleFeed.set([]);
+    mockConnection.sessionPhase.set('connecting');
+    mockConnection.hydrationStatusMessage.set('');
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain(
-      'No context matches the active visual filters'
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Connecting to ThinkSpace...');
+
+    mockConnection.sessionPhase.set('hydrating');
+    mockConnection.hydrationStatusMessage.set('Hydrating chat history from ledger...');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain('Hydrating chat history from ledger...');
+
+    mockConnection.sessionPhase.set('ready');
+    mockConnection.hydrationStatusMessage.set('');
+    mockFacade.visibleFeed.set([
+      {
+        id: 'turn-ts',
+        leader: {
+          id: 'p-1',
+          type: 'prompt',
+          content: 'Create a ring buffer in TypeScript',
+          timestamp: Temporal.Now.instant(),
+          tombstoned: false,
+        } as ChatItem,
+        blocks: [
+          {
+            id: 'pill-1',
+            type: 'system',
+            content: 'Scaffolded typescript ThinkState (local · verify: none)',
+            metadata: {
+              event_kind: 'thinkstate_transition',
+              to_think_state: 'typescript',
+              source_root: 'main',
+              runtime: 'local',
+              local_verify: 'none',
+            },
+            timestamp: Temporal.Now.instant(),
+            tombstoned: false,
+          } as ChatItem,
+        ],
+        tags: [],
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeNull();
+    const pillEl = fixture.nativeElement.querySelector(
+      'llm-thinkstate-transition-block button'
+    ) as HTMLButtonElement;
+    expect(pillEl).toBeTruthy();
+    pillEl.click();
+
+    expect(mockWorkspaceState.loadScaffoldSpec).toHaveBeenCalledWith(
+      'typescript',
+      undefined,
+      'main'
     );
   });
 
@@ -856,27 +905,24 @@ describe('LinearFeedComponent', () => {
     expect(mockConnection.submitEpicFinalResolution).toHaveBeenCalledWith('adversarial_audit');
   });
 
-  it('renders skeleton and live hydration status banner during connecting/hydrating phases and clears once ready', () => {
-    mockConnection.sessionPhase.set('connecting');
-    mockConnection.hydrationStatusMessage.set('');
+  it('shows full-turn skeletons only when the feed is empty, uses a compact pagination pill when turns already exist, and renders visual filter empty state', () => {
+    // When turns are ALREADY on screen, pagination must NOT inject giant phantom skeleton cards!
+    mockFacade.isLoadingHistory.set(true);
     fixture.detectChanges();
-
-    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
-    expect(fixture.nativeElement.textContent).toContain('Connecting to ThinkSpace...');
-
-    mockConnection.sessionPhase.set('hydrating');
-    mockConnection.hydrationStatusMessage.set('Hydrating chat history from ledger...');
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
-    expect(fixture.nativeElement.textContent).toContain('Hydrating chat history from ledger...');
-
-    mockConnection.sessionPhase.set('ready');
-    mockConnection.hydrationStatusMessage.set('');
-    fixture.detectChanges();
-
     expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeNull();
-    expect(fixture.nativeElement.textContent).not.toContain('Hydrating chat history from ledger...');
+    expect(fixture.nativeElement.textContent).toContain('Loading earlier turns');
+
+    // When the feed is empty, initial history load renders the full skeleton block
+    mockFacade.visibleFeed.set([]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();
+
+    mockFacade.isLoadingHistory.set(false);
+    mockFacade.activeTagFilters.set(new Set(['nonexistent']));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(
+      'No context matches the active visual filters'
+    );
   });
 
   it('renders ChatWelcomeGuideComponent in full mode on an empty first chat, collapses on close, and persists dontShowAgain', () => {
@@ -896,19 +942,17 @@ describe('LinearFeedComponent', () => {
     const guideEl = fixture.nativeElement.querySelector('llm-chat-welcome-guide') as HTMLElement;
     expect(guideEl).toBeTruthy();
     expect(guideEl.textContent).toContain('Welcome to Early Mediterranean');
-    expect(guideEl.textContent).toContain('Flows, Graphs & Decision Points');
+    expect(guideEl.textContent).toContain('Flows, Operation Graphs & Decision Gates');
 
     const closeBtn = guideEl.querySelector('button[aria-label="Close guide"]') as HTMLButtonElement;
     closeBtn.click();
     fixture.detectChanges();
 
     expect(guideEl.querySelector('button[aria-label="Close guide"]')).toBeNull();
-    expect(guideEl.textContent).toContain('How Chat & Flows work');
 
-    const reopenBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('How Chat & Flows work')
-    ) as HTMLButtonElement;
-    reopenBtn.click();
+    const collapsedToggleBtn = guideEl.querySelector('button') as HTMLButtonElement;
+    expect(collapsedToggleBtn).toBeTruthy();
+    collapsedToggleBtn.click();
     fixture.detectChanges();
 
     const hideBtn = Array.from(guideEl.querySelectorAll('button')).find((b) =>

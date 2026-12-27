@@ -24,7 +24,7 @@ describe('UserMessageBlockComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders content and optional transitioned_to metadata badge', () => {
+  it('renders content, optional transitioned_to metadata badge, and suppresses badge when a dedicated transition pill is rendered', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Hello World');
     expect(compiled.textContent).not.toContain('Transitioned to:');
@@ -32,6 +32,10 @@ describe('UserMessageBlockComponent', () => {
     componentRef.setInput('metadata', { transitioned_to: 'golang' });
     fixture.detectChanges();
     expect(compiled.textContent).toContain('⚡ Transitioned to: golang');
+
+    componentRef.setInput('suppressTransitionBadge', true);
+    fixture.detectChanges();
+    expect(compiled.textContent).not.toContain('⚡ Transitioned to: golang');
   });
 
   it('renders attached Wikipedia context chips directly under the user bubble', () => {
@@ -56,7 +60,7 @@ describe('UserMessageBlockComponent', () => {
     expect(link.textContent).toContain('Epic of Gilgamesh');
   });
 
-  it('renders (!) Retry action on failed metadata or isUnanswered input and emits retryRequested', () => {
+  it('renders (!) Retry action on failed/interrupted metadata or isUnanswered input and emits retryRequested', () => {
     const retrySpy = vi.spyOn(component.retryRequested, 'emit');
 
     componentRef.setInput('metadata', {
@@ -74,6 +78,13 @@ describe('UserMessageBlockComponent', () => {
     ) as HTMLButtonElement;
     retryBtn.click();
     expect(retrySpy).toHaveBeenCalledWith('msg-123');
+
+    componentRef.setInput('metadata', {
+      delivery_status: 'interrupted',
+      delivery_error: 'Turn interrupted before completion. Retry to continue.',
+    });
+    fixture.detectChanges();
+    expect(compiled.textContent).toContain('Interrupted');
 
     componentRef.setInput('metadata', {});
     componentRef.setInput('isUnanswered', true);

@@ -1182,3 +1182,167 @@ func TestChatSession_ActivateRehydratesColdDiskLedgerAndGetGraphDataSkipsMapbook
 		t.Errorf("expected GetGraphData to return 2 post-horizon nodes via ProjectGraphData, got %+v (err=%v)", gd, err)
 	}
 }
+type scaffoldTrackingPluginSpace struct {
+	cfg    thinkstate.Config
+	onInit func()
+}
+
+func (s *scaffoldTrackingPluginSpace) Config() thinkstate.Config     { return s.cfg }
+func (s *scaffoldTrackingPluginSpace) Verifier() thinkstate.Verifier { return s }
+func (s *scaffoldTrackingPluginSpace) Verify(context.Context, workbench.CommandRunner) error {
+	return nil
+}
+func (s *scaffoldTrackingPluginSpace) Mapbook() thinkstate.Mapbook { return s }
+func (s *scaffoldTrackingPluginSpace) GenerateLayers(context.Context, workbench.WorkspaceFS) (map[thinkstate.MapbookLayer]string, error) {
+	return map[thinkstate.MapbookLayer]string{}, nil
+}
+func (s *scaffoldTrackingPluginSpace) Patcher() workbench.Patcher { return &noopPatcher{} }
+func (s *scaffoldTrackingPluginSpace) Initialize(_ context.Context, ws workbench.WorkspaceFS) error {
+	if s.onInit != nil {
+		s.onInit()
+	}
+	return ws.WriteFile(context.Background(), "tsconfig.json", []byte("{}\n"))
+}
+func (s *scaffoldTrackingPluginSpace) EnrichBundle(context.Context, *cognition.ThinkBundle, thinkgraph.AttentionFocus, workbench.WorkspaceFS) error {
+	return nil
+}
+
+type noopPatcher struct{}
+
+func (*noopPatcher) SystemInstructions() string { return "json patches" }
+func (*noopPatcher) Apply(_ context.Context, fs workbench.FileWorkspace, _ string) error {
+	return fs.WriteFile(context.Background(), "src/ring-buffer.ts", []byte("export class RingBuffer {}\n"))
+}
+
+type scaffoldSpyUI struct {
+	testUI
+	scaffoldCalls int
+	lastTarget    string
+}
+
+func (ui *scaffoldSpyUI) ConfirmScaffoldWithDecision(req tools.ScaffoldApprovalRequest) tools.ScaffoldApprovalDecision {
+	ui.scaffoldCalls++
+	ui.lastTarget = req.Spec.ThinkState
+	return tools.ScaffoldApprovalDecision{
+		Approved:        true,
+		SelectedRuntime: thinkstate.RuntimeLocal,
+		LocalVerify:     thinkstate.VerifyLevelNone,
+	}
+}
+
+func TestChatSession_IntakeProposeChangeToUninitializedTypeScriptTriggersDeterministicScaffoldAndResumesWithoutSecondArchitectCall(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	spaceID := "coding"
+	chatID := "ts-ring-buffer"
+	graphDB := newInMemoryBadger(t)
+
+	svcManager := thinkspace.NewServiceManager(logger, workspaceRoot, func(string) workbench.Versioner {
+		return &mockVersioner{spawnSandbox: true}
+	}, graphDB)
+	scaffoldChatMeta(t, workspaceRoot, spaceID, chatID)
+
+	registry, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	initCalls := 0
+	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
+		return &scaffoldTrackingPluginSpace{
+			cfg:    cfg,
+			onInit: func() { initCalls++ },
+		}
+	})
+
+	_, err = registry.RegisterAdvertisedPluginYAML([]byte(`
+typescript:
+  version: 4
+  type: "thinkstate"
+  driver: "plugin"
+  runtime: "container"
+  local_verify: "safe"
+  name: "typescript"
+  system_prompt: "TypeScript environment."
+  toolchain:
+    marker_files:
+      - "tsconfig.json"
+    verify:
+      - cmd: "npx --no-install tsc --noEmit --pretty false"
+        safe_local: true
+  roles:
+    chat:
+      intention: "simple_chat"
+    manager:
+      intention: "architect"
+    worker:
+      intention: "code_generation"
+`), "127.0.0.1:50099", ".adversarial.spec.ts")
+	if err != nil {
+		t.Fatalf("RegisterAdvertisedPluginYAML failed: %v", err)
+	}
+
+	// Script 3 total LLM calls:
+	// 1. intake chat -> escalate_to_architect
+	// 2. intake manager -> propose_change(think_state: "typescript") directly WITHOUT calling scaffold_thinkstate
+	// 3. typescript worker -> writes src/ring-buffer.ts
+	client := &streamClient{
+		responses: []llm.StreamChunk{
+			{
+				ToolCalls: []llm.ToolCall{{
+					Name: "escalate_to_architect",
+					Args: map[string]any{
+						"objective":     "Create TypeScript RingBuffer in workbench",
+						"assigned_tags": []any{"typescript", "ring-buffer"},
+						"context_brief": "Create src/ring-buffer.ts",
+					},
+				}},
+			},
+			{
+				ToolCalls: []llm.ToolCall{{
+					Name: "propose_change",
+					Args: map[string]any{
+						"intention":      "Create RingBuffer in TypeScript",
+						"assigned_tags":  []any{"typescript", "ring-buffer"},
+						"think_state":    "typescript",
+						"context_digest": "RingBuffer contract",
+						"instruction":    "Write src/ring-buffer.ts",
+					},
+				}},
+			},
+			{
+				Text: `{"thought":"Implement RingBuffer","patches":[{"file":"src/ring-buffer.ts","action":"full_replace","code":"export class RingBuffer {}\n"}]}`,
+			},
+		},
+	}
+
+	chatSession, err := session.NewChatSession(ctx, logger, registry, svcManager, client, nil, nil, spaceID, chatID)
+	if err != nil {
+		t.Fatalf("NewChatSession failed: %v", err)
+	}
+
+	ui := &scaffoldSpyUI{testUI: testUI{reviewApproved: true}}
+	if err := chatSession.RunTurn(ctx, "Create a ring buffer in TypeScript and save it to our workbench", ui, ui, testEmitter{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	if ui.scaffoldCalls != 1 || ui.lastTarget != "typescript" {
+		t.Fatalf("expected deterministic scaffold gate to prompt once for 'typescript', got calls=%d target=%q", ui.scaffoldCalls, ui.lastTarget)
+	}
+	if initCalls != 1 {
+		t.Errorf("expected typescript ThinkState Initialize() to execute once before spawning workers, got %d", initCalls)
+	}
+	if chatSession.ActiveThinkState() != "typescript" {
+		t.Errorf("expected session ActiveThinkState transitioned to 'typescript', got %q", chatSession.ActiveThinkState())
+	}
+
+	yamlPath := filepath.Join(workspaceRoot, spaceID, "chats", "configs", "typescript.yaml")
+	if _, statErr := os.Stat(yamlPath); statErr != nil {
+		t.Errorf("expected typescript.yaml lazily scaffolded at %s: %v", yamlPath, statErr)
+	}
+
+	if len(client.capturedSpecs) != 3 {
+		t.Errorf("expected 3 LLM calls (chat + architect + worker) with zero redundant architect calls, got %d", len(client.capturedSpecs))
+	}
+}

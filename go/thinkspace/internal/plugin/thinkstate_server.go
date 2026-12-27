@@ -129,7 +129,16 @@ func (s *ThinkStateServer) Initialize(ctx context.Context, req *pb.InitializeReq
 }
 
 func (s *ThinkStateServer) GenerateMapbook(ctx context.Context, req *pb.GenerateMapbookRequest) (*pb.GenerateMapbookResponse, error) {
-	ts, err := s.buildSpace(req.GetThinkState(), req.GetOptions())
+	rawOpts := req.GetOptions()
+	requestedTier := thinkstate.NormalizeMapbookTier(thinkstate.MapbookTier(rawOpts[OptionKeyMapbookTier]))
+	if requestedTier == thinkstate.MapbookTierNone {
+		return &pb.GenerateMapbookResponse{}, nil
+	}
+	if requestedTier == thinkstate.MapbookTierUnspecified {
+		requestedTier = thinkstate.MapbookTierFull
+	}
+
+	ts, err := s.buildSpace(req.GetThinkState(), rawOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +159,7 @@ func (s *ThinkStateServer) GenerateMapbook(ctx context.Context, req *pb.Generate
 		)
 	}
 
-	layers, mbErr := ts.Mapbook().GenerateLayers(ctx, wsFS)
+	layers, mbErr := thinkstate.GenerateMapbookLayers(ctx, ts.Mapbook(), wsFS, requestedTier)
 	if mbErr != nil {
 		return nil, status.Error(codes.Internal, mbErr.Error())
 	}
@@ -176,6 +185,7 @@ func (s *ThinkStateServer) EnrichBundle(ctx context.Context, req *pb.EnrichBundl
 	}
 
 	var wsFS workbench.WorkspaceFS
+	var memWS *memoryWorkspaceFS
 	if spaceID := strings.TrimSpace(req.GetSpaceId()); spaceID != "" && s.targets.ResolveFS != nil {
 		if resolved, resErr := s.targets.ResolveFS(spaceID); resErr == nil && resolved != nil {
 			wsFS = resolved
@@ -186,7 +196,8 @@ func (s *ThinkStateServer) EnrichBundle(ctx context.Context, req *pb.EnrichBundl
 		for _, item := range existingItems {
 			seedFiles[item.Path] = []byte(item.Content)
 		}
-		wsFS = newMemoryWorkspaceFS(facade.MapTreeEntriesFromProto(req.GetTree()), seedFiles)
+		memWS = newMemoryWorkspaceFS(facade.MapTreeEntriesFromProto(req.GetTree()), seedFiles)
+		wsFS = memWS
 	}
 
 	prevCount := len(bundle.Workbench)
@@ -198,7 +209,12 @@ func (s *ThinkStateServer) EnrichBundle(ctx context.Context, req *pb.EnrichBundl
 	if len(bundle.Workbench) > prevCount {
 		added = bundle.Workbench[prevCount:]
 	}
+	var requestedPaths []string
+	if memWS != nil {
+		requestedPaths = memWS.MissingReadPathsInTree()
+	}
 	return &pb.EnrichBundleResponse{
+		RequestedPaths: requestedPaths,
 		AddedWorkbench: facade.MapWorkbenchItemsToProto(added),
 	}, nil
 }
@@ -452,10 +468,11 @@ func (s *ThinkStateServer) CheckRequirements(
 }
 
 type memoryWorkspaceFS struct {
-	tree        []workbench.TreeEntry
-	files       map[string][]byte
-	mutations   map[string]facade.FileMutation
-	createdDirs []string
+	tree         []workbench.TreeEntry
+	files        map[string][]byte
+	mutations    map[string]facade.FileMutation
+	createdDirs  []string
+	missingReads map[string]bool
 }
 
 func newMemoryWorkspaceFS(tree []workbench.TreeEntry, seedFiles map[string][]byte) *memoryWorkspaceFS {
@@ -467,9 +484,10 @@ func newMemoryWorkspaceFS(tree []workbench.TreeEntry, seedFiles map[string][]byt
 		}
 	}
 	return &memoryWorkspaceFS{
-		tree:      tree,
-		files:     files,
-		mutations: make(map[string]facade.FileMutation),
+		tree:         tree,
+		files:        files,
+		mutations:    make(map[string]facade.FileMutation),
+		missingReads: make(map[string]bool),
 	}
 }
 
@@ -485,9 +503,34 @@ func (m *memoryWorkspaceFS) ReadFile(ctx context.Context, p string) ([]byte, err
 	}
 	data, exists := m.files[clean]
 	if !exists {
+		if m.missingReads != nil {
+			m.missingReads[clean] = true
+		}
 		return nil, os.ErrNotExist
 	}
 	return bytes.Clone(data), nil
+}
+
+func (m *memoryWorkspaceFS) MissingReadPathsInTree() []string {
+	if len(m.missingReads) == 0 || len(m.tree) == 0 {
+		return nil
+	}
+	inTree := make(map[string]bool, len(m.tree))
+	for _, entry := range m.tree {
+		if !entry.IsDir {
+			if clean, err := workbench.SanitizeRelativePath(entry.Path); err == nil {
+				inTree[clean] = true
+			}
+		}
+	}
+	var out []string
+	for p := range m.missingReads {
+		if inTree[p] {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (m *memoryWorkspaceFS) WriteFile(ctx context.Context, p string, data []byte) error {

@@ -211,6 +211,7 @@ func ScaffoldCoreDefaults(logger *slog.Logger, configurationsDirectory string) {
 		"epic.yaml",
 		"digest.yaml",
 		"models.yaml",
+		"thinkstates.yaml",
 		"gemini.yaml",
 	})
 }
@@ -227,6 +228,7 @@ func ScaffoldDefaults(logger *slog.Logger, configurationsDirectory string) {
 		"epic.yaml",
 		"digest.yaml",
 		"models.yaml",
+		"thinkstates.yaml",
 		"gemini.yaml",
 	})
 }

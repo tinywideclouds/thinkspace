@@ -20,10 +20,17 @@ func SummarizeDeliveryError(err error) string {
 		return ""
 	}
 	msg := strings.TrimSpace(err.Error())
-	if len(msg) > 280 {
-		return msg[:280] + "…"
+	runes := []rune(msg)
+	if len(runes) > 280 {
+		return string(runes[:280]) + "…"
 	}
 	return msg
+}
+
+func isNonReplyStructuralTimelineNode(evType thinkgraph.EventType) bool {
+	return evType == thinkgraph.EventBranchFork ||
+		evType == thinkgraph.EventBranchAnchor ||
+		evType == thinkgraph.EventThinkStateTransition
 }
 
 // TurnAuditor records failed or interrupted turn audit entries onto the isolated "system"
@@ -90,14 +97,14 @@ func (a *TurnAuditor) ClearRecentFailedPrompts(
 	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
 	checked := 0
 	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
-		if n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+		if isNonReplyStructuralTimelineNode(n.Type) {
 			return true
 		}
 		checked++
 		if checked > 6 {
 			return false
 		}
-		if n.Type == thinkgraph.EventPrompt && n.Metadata["delivery_status"] == "failed" {
+		if n.Type == thinkgraph.EventPrompt && n.Metadata["delivery_status"] != "" {
 			a.SetPromptDeliveryMetadata(ctx, address, n.ID, "", "", sink)
 		}
 		return true
@@ -113,15 +120,15 @@ func (a *TurnAuditor) IsPromptStillTail(
 		return false
 	}
 	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
-	var latestNonTopologyID uuid.UUID
+	var latestConversationalID uuid.UUID
 	_ = engine.WalkTimelineReverse(ctx, address, func(n thinkgraph.Node) bool {
-		if n.IsHidden() || n.Type == thinkgraph.EventBranchFork || n.Type == thinkgraph.EventBranchAnchor {
+		if n.IsHidden() || isNonReplyStructuralTimelineNode(n.Type) {
 			return true
 		}
-		latestNonTopologyID = n.ID
+		latestConversationalID = n.ID
 		return false
 	})
-	return latestNonTopologyID == catalystID
+	return latestConversationalID == catalystID
 }
 
 func (a *TurnAuditor) RecordTurnFailure(

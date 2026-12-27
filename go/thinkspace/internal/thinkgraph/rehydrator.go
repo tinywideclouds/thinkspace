@@ -57,6 +57,13 @@ func (r *Rehydrator) CheckSync(ctx context.Context, c *ChatAddress) (SyncResult,
 	if err != nil {
 		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("failed to load disk manifest: %w", err)
 	}
+	mutCount, digCount, ctxCount, artErr := CountDiskArtifacts(ledgerDir)
+	if artErr != nil {
+		return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("failed counting ledger artifacts: %w", artErr)
+	}
+	diskManifest.MutationsCount = mutCount
+	diskManifest.DigestsCount = digCount
+	diskManifest.ContextsCount = ctxCount
 
 	graphManifest, err := r.store.Repository().GetSyncState(ctx, c)
 	if err != nil {
@@ -64,14 +71,38 @@ func (r *Rehydrator) CheckSync(ctx context.Context, c *ChatAddress) (SyncResult,
 	}
 
 	if graphManifest == nil {
-		if diskManifest.TotalEvents == 0 {
+		if diskManifest.TotalEvents == 0 &&
+			diskManifest.MutationsCount == 0 &&
+			diskManifest.DigestsCount == 0 &&
+			diskManifest.ContextsCount == 0 {
 			if setErr := r.store.Repository().SetSyncState(ctx, c, *diskManifest); setErr != nil {
 				return SyncResult{Status: SyncStatusMismatch}, fmt.Errorf("initializing graph sync state: %w", setErr)
 			}
 			return SyncResult{Status: SyncStatusOK, DiskManifest: diskManifest, GraphManifest: diskManifest}, nil
 		}
-		slog.InfoContext(ctx, "CheckSync: graph state empty but disk has events", "disk_events", diskManifest.TotalEvents)
+		slog.DebugContext(ctx, "CheckSync: graph state empty while disk has ledger artifacts",
+			"disk_events", diskManifest.TotalEvents,
+			"disk_mutations", diskManifest.MutationsCount,
+			"disk_digests", diskManifest.DigestsCount,
+			"disk_contexts", diskManifest.ContextsCount,
+		)
 		return SyncResult{Status: SyncStatusMismatch, DiskManifest: diskManifest}, nil
+	}
+
+	artifactsMatch := graphManifest.MutationsCount == diskManifest.MutationsCount &&
+		graphManifest.DigestsCount == diskManifest.DigestsCount &&
+		graphManifest.ContextsCount == diskManifest.ContextsCount
+
+	if !artifactsMatch {
+		slog.DebugContext(ctx, "CheckSync: non-event ledger artifacts diverged from graph watermark; scheduling rebuild",
+			"disk_mutations", diskManifest.MutationsCount,
+			"graph_mutations", graphManifest.MutationsCount,
+			"disk_digests", diskManifest.DigestsCount,
+			"graph_digests", graphManifest.DigestsCount,
+			"disk_contexts", diskManifest.ContextsCount,
+			"graph_contexts", graphManifest.ContextsCount,
+		)
+		return SyncResult{Status: SyncStatusMismatch, DiskManifest: diskManifest, GraphManifest: graphManifest}, nil
 	}
 
 	if graphManifest.TotalEvents == diskManifest.TotalEvents {
@@ -163,7 +194,8 @@ func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManif
 	}
 
 	dirName := ResolveLogDirName(c.Name)
-	logsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "logs", dirName)
+	ledgerDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
+	logsDir := filepath.Join(ledgerDir, "logs", dirName)
 	entries, err := os.ReadDir(logsDir)
 	if err != nil {
 		return fmt.Errorf("reading logs directory %s: %w", logsDir, err)
@@ -186,7 +218,14 @@ func (r *Rehydrator) FastForward(ctx context.Context, c *ChatAddress, graphManif
 		}
 	}
 
-	if err := r.store.Repository().SetSyncState(ctx, c, *diskManifest); err != nil {
+	updatedSync := *diskManifest
+	if mutCount, digCount, ctxCount, artErr := CountDiskArtifacts(ledgerDir); artErr == nil {
+		updatedSync.MutationsCount = mutCount
+		updatedSync.DigestsCount = digCount
+		updatedSync.ContextsCount = ctxCount
+	}
+
+	if err := r.store.Repository().SetSyncState(ctx, c, updatedSync); err != nil {
 		return fmt.Errorf("updating graph sync state: %w", err)
 	}
 	return nil
@@ -243,12 +282,15 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 		return fmt.Errorf("failed to clear graph: %w", err)
 	}
 
-	contextsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "contexts")
+	ledgerDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
+
+	contextsDir := filepath.Join(ledgerDir, "contexts")
 	entries, err := os.ReadDir(contextsDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading contexts directory %s: %w", contextsDir, err)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	replayedContexts := 0
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
 			filePath := filepath.Join(contextsDir, e.Name())
@@ -263,13 +305,14 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 			if saveErr := r.store.SaveSpaceContext(ctx, c, spaceCtx); saveErr != nil {
 				return fmt.Errorf("saving space context %s: %w", spaceCtx.ID, saveErr)
 			}
+			replayedContexts++
 		}
 	}
 
 	var parsedDigests []DigestMeta
 	digestsWithoutExplicitKind := make(map[uuid.UUID]bool)
 
-	digestsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "digests")
+	digestsDir := filepath.Join(ledgerDir, "digests")
 	entries, err = os.ReadDir(digestsDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading digests directory %s: %w", digestsDir, err)
@@ -293,13 +336,14 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 		}
 	}
 
-	ledgerDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger")
 	logsBaseDir := filepath.Join(ledgerDir, "logs")
 	subGraphs, err := os.ReadDir(logsBaseDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading logs base directory %s: %w", logsBaseDir, err)
 	}
 	sort.Slice(subGraphs, func(i, j int) bool { return subGraphs[i].Name() < subGraphs[j].Name() })
+
+	rebuiltManifests := make(map[string]LedgerManifest, len(subGraphs))
 	for _, branchDir := range subGraphs {
 		if branchDir.IsDir() {
 			subGraphName := branchDir.Name()
@@ -312,6 +356,7 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 			if ffErr := r.FastForward(ctx, subGraphChat, emptyGraphManifest, diskManifest); ffErr != nil {
 				return fmt.Errorf("fast-forwarding subgraph %s: %w", subGraphName, ffErr)
 			}
+			rebuiltManifests[subGraphName] = *diskManifest
 		}
 	}
 
@@ -353,7 +398,7 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 		}
 	}
 
-	mutationsDir := filepath.Join(r.workspaceRoot, c.ProjectID, "chats", c.ChatID, "ledger", "mutations")
+	mutationsDir := filepath.Join(ledgerDir, "mutations")
 	entries, err = os.ReadDir(mutationsDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("reading mutations directory %s: %w", mutationsDir, err)
@@ -378,6 +423,25 @@ func (r *Rehydrator) Rebuild(ctx context.Context, c *ChatAddress) error {
 		}
 		if saveErr := r.store.SaveMutation(ctx, c, mut); saveErr != nil {
 			return fmt.Errorf("saving mutation %s: %w", filePath, saveErr)
+		}
+	}
+
+	// Ensure the requested branch (plus every rebuilt branch) records exact post-rebuild artifact counts.
+	targetBranchDir := ResolveLogDirName(c.Name)
+	if _, exists := rebuiltManifests[targetBranchDir]; !exists {
+		if dm, dmErr := LoadOrRebuildManifest(ledgerDir, targetBranchDir); dmErr == nil && dm != nil {
+			rebuiltManifests[targetBranchDir] = *dm
+		} else {
+			rebuiltManifests[targetBranchDir] = LedgerManifest{ActiveShard: "00000.jsonl"}
+		}
+	}
+	for subName, man := range rebuiltManifests {
+		man.MutationsCount = len(mutFiles)
+		man.DigestsCount = len(parsedDigests)
+		man.ContextsCount = replayedContexts
+		subAddr := &ChatAddress{ChatID: c.ChatID, ProjectID: c.ProjectID, SubGraph: SubGraph{Name: subName}}
+		if setErr := r.store.Repository().SetSyncState(ctx, subAddr, man); setErr != nil {
+			return fmt.Errorf("recording sync state for %s after rebuild: %w", subName, setErr)
 		}
 	}
 

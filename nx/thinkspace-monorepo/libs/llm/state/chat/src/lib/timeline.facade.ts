@@ -735,7 +735,8 @@ export class TimelineFacade {
       return null;
     }
 
-    if (tailTurn.leader.metadata?.['delivery_status'] === 'failed') {
+    const deliveryStatus = tailTurn.leader.metadata?.['delivery_status'];
+    if (deliveryStatus === 'failed' || deliveryStatus === 'interrupted') {
       return tailTurn.leader.id;
     }
 

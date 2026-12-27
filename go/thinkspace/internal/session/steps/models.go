@@ -10,6 +10,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
+	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
@@ -42,6 +43,23 @@ type SessionState interface {
 	AllowAgenticEpic() bool
 	WrapPolicyGatekeeper(gatekeeper gate.Gatekeeper) gate.Gatekeeper
 	EvictSubGraph(branch string)
+}
+
+// ToolchainProvisioner is optionally implemented by SessionState (such as ChatSession)
+// to deterministically gate and provision uninitialized toolchain ThinkStates before running workers.
+type ToolchainProvisioner interface {
+	NeedsToolchainScaffold(address *thinkgraph.ChatAddress, targetThinkState string) bool
+	EnsureToolchainProvisioned(
+		ctx context.Context,
+		address *thinkgraph.ChatAddress,
+		turnID uuid.UUID,
+		catalystID uuid.UUID,
+		targetThinkState string,
+		reasoning string,
+		sink gate.EventSink,
+		gatekeeper gate.Gatekeeper,
+		emitter telemetry.Emitter,
+	) (approved bool, verifyLevel thinkstate.LocalVerifyLevel, err error)
 }
 
 // ChallengeRetentionProvider is optionally implemented by SessionState (such as ChatSession)

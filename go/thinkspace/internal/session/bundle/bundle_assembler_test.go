@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"uuid"
@@ -113,19 +112,9 @@ func TestBundleAssembler_ResolvesWorkbenchLocationAndFormatsPersonaTemplate(t *t
 		},
 	}
 
-	reg := config.NewRegistry()
-	if err := reg.LoadFS(fstest.MapFS{
-		"states.yaml": &fstest.MapFile{
-			Data: []byte(`
-golang:
-  type: "thinkstate"
-  driver: "golang"
-  name: "golang"
-  description: "Go development"
-`),
-		},
-	}, "."); err != nil {
-		t.Fatalf("LoadFS failed: %v", err)
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
 	}
 
 	assembler := bundle.NewBundleAssembler(nil, repo, thinkgraph.NewContextProjecter(), reg, baseRoot)
@@ -147,8 +136,9 @@ golang:
 		t.Errorf("expected structural Mapbook layer to be populated, got %+v", assembled.Mapbook.Maps)
 	}
 	if !strings.Contains(assembled.Rules.Persona, "golang") ||
-		!strings.Contains(assembled.Rules.Persona, "Active think state is 'intake'") ||
-		!strings.Contains(assembled.Rules.Persona, "scaffold_thinkstate") {
+		!strings.Contains(assembled.Rules.Persona, "[GLOBAL SYSTEM RULE]: Active think state is 'intake'") ||
+		!strings.Contains(assembled.Rules.Persona, "[WORKBENCH ROOT]: Active workbench root is 'main'") ||
+		!strings.Contains(assembled.Rules.Persona, "[TAXONOMY RULE]:") {
 		t.Errorf("unexpected formatted persona:\n%s", assembled.Rules.Persona)
 	}
 

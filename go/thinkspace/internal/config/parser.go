@@ -597,7 +597,8 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)
 
 		case "core":
-			if id == "models" {
+			switch id {
+			case "models":
 				var modelsCfg ModelsConfig
 				if err := node.Decode(&modelsCfg); err != nil {
 					return nil, fmt.Errorf("failed to parse core config '%s': %w", id, err)
@@ -606,6 +607,14 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 					return nil, err
 				}
 				parsedModels = &modelsCfg
+			case "thinkstates":
+				var tsRulesCfg ThinkStatesRulesConfig
+				if err := node.Decode(&tsRulesCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse core config '%s': %w", id, err)
+				}
+				if err := tsRulesCfg.Validate(); err != nil {
+					return nil, err
+				}
 			}
 			result.Core[id] = node
 			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)

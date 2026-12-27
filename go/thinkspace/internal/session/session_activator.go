@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,6 +26,10 @@ type activationSessionHost interface {
 	ActiveThinkState() string
 	DigestionHorizon() uuid.UUID
 	ResolveBranchAddress(branch string) (*thinkgraph.ChatAddress, error)
+}
+
+type turnActivityHost interface {
+	IsTurnInFlight() bool
 }
 
 // ActivationOptions configures either an initial chat/branch activation preflight
@@ -50,9 +55,9 @@ type ActivationSnapshot struct {
 }
 
 // SessionActivator owns preflight readiness when opening or switching to a chat session:
-// verifying BadgerDB sync state against the physical ledger, rehydrating cold/stale shards with
-// progress telemetry, projecting HUD focus and TOC digests without touching WorkspaceFS/Mapbooks,
-// and checking for interrupted flows.
+// verifying BadgerDB sync state (including mutations/digests watermarks) against the physical ledger,
+// rehydrating cold/stale shards with progress telemetry, reconciling interrupted unanswered tail prompts,
+// projecting HUD focus and TOC digests without touching WorkspaceFS/Mapbooks, and checking for orphaned flows.
 type SessionActivator struct {
 	logger           *slog.Logger
 	spaceID          string
@@ -117,8 +122,8 @@ func (a *SessionActivator) resolveFocusDepth(address *thinkgraph.ChatAddress) in
 }
 
 // needsLedgerSync performs an O(1) preflight check comparing the active branch's manifest.json
-// against BadgerDB's recorded sync state and Dispatcher dirty flags. When Badger is already
-// caught up, callers can skip Service.SyncGraphContext (and its full JSONL branch-link scan).
+// and chat-wide non-event ledger artifact counts (`mutations/`, `digests/`, `contexts/`) against
+// BadgerDB's recorded sync state and Dispatcher dirty flags.
 func (a *SessionActivator) needsLedgerSync(ctx context.Context, addr *thinkgraph.ChatAddress) (needsSync bool, hasDiskEvents bool, err error) {
 	if a.workspaceService == nil {
 		return false, false, nil
@@ -142,23 +147,104 @@ func (a *SessionActivator) needsLedgerSync(ctx context.Context, addr *thinkgraph
 		return true, false, fmt.Errorf("checking ledger manifest: %w", err)
 	}
 
+	mutCount, digCount, ctxCount, artErr := thinkgraph.CountDiskArtifacts(ledgerDir)
+	if artErr != nil {
+		return true, diskManifest.TotalEvents > 0, fmt.Errorf("counting ledger artifacts: %w", artErr)
+	}
+	diskManifest.MutationsCount = mutCount
+	diskManifest.DigestsCount = digCount
+	diskManifest.ContextsCount = ctxCount
+
+	hasAnyArtifacts := diskManifest.TotalEvents > 0 || mutCount > 0 || digCount > 0 || ctxCount > 0
+
 	graphManifest, err := a.graphRepo.GetSyncState(ctx, addr)
 	if err != nil {
-		return true, diskManifest.TotalEvents > 0, fmt.Errorf("checking graph sync state: %w", err)
+		return true, hasAnyArtifacts, fmt.Errorf("checking graph sync state: %w", err)
 	}
 
 	if graphManifest == nil {
-		if diskManifest.TotalEvents == 0 {
+		if !hasAnyArtifacts {
 			_ = a.graphRepo.SetSyncState(ctx, addr, *diskManifest)
 			return false, false, nil
 		}
 		return true, true, nil
 	}
 
-	if graphManifest.TotalEvents != diskManifest.TotalEvents {
-		return true, diskManifest.TotalEvents > 0, nil
+	if graphManifest.TotalEvents != diskManifest.TotalEvents ||
+		graphManifest.MutationsCount != diskManifest.MutationsCount ||
+		graphManifest.DigestsCount != diskManifest.DigestsCount ||
+		graphManifest.ContextsCount != diskManifest.ContextsCount {
+		return true, hasAnyArtifacts, nil
 	}
 	return false, false, nil
+}
+
+// reconcileInterruptedTailPrompt inspects the tail of a newly cold-hydrated primary track when
+// no turn is currently in flight and stamps `delivery_status: "interrupted"` onto any orphaned
+// unanswered prompt so a reloaded UI offers Retry instead of displaying a phantom loading skeleton.
+func (a *SessionActivator) reconcileInterruptedTailPrompt(
+	ctx context.Context,
+	address *thinkgraph.ChatAddress,
+	events []thinkgraph.Node,
+	orphanedFlow *OrphanedFlow,
+) {
+	if a == nil || a.workspaceService == nil || address == nil || len(events) == 0 || orphanedFlow != nil {
+		return
+	}
+	if !thinkgraph.IsMainTrack(address.SubGraph.Name) {
+		return
+	}
+	if activity, ok := a.host.(turnActivityHost); ok && activity.IsTurnInFlight() {
+		return
+	}
+
+	targetIdx := -1
+	for i := len(events) - 1; i >= 0; i-- {
+		n := events[i]
+		if n.IsHidden() || isNonReplyStructuralTimelineNode(n.Type) {
+			continue
+		}
+		if n.Type == thinkgraph.EventPrompt && strings.TrimSpace(n.Metadata["delivery_status"]) == "" {
+			targetIdx = i
+		}
+		break
+	}
+	if targetIdx < 0 {
+		return
+	}
+
+	targetID := events[targetIdx].ID
+	const interruptedReason = "Turn interrupted before completion. Retry to continue."
+	mut := thinkgraph.MetadataMutation{
+		BaseMutation: thinkgraph.BaseMutation{
+			TargetID:  targetID,
+			Type:      thinkgraph.MutationMetadata,
+			Timestamp: time.Now().UTC(),
+		},
+		Metadata: map[string]string{
+			"delivery_status": "interrupted",
+			"delivery_error":  interruptedReason,
+		},
+	}
+	if err := a.workspaceService.SaveMutation(ctx, address, mut); err != nil {
+		if a.logger != nil {
+			a.logger.WarnContext(ctx, "failed reconciling interrupted tail prompt metadata",
+				"space_id", a.spaceID,
+				"chat_id", a.chatID,
+				"prompt_id", targetID,
+				"error", err,
+			)
+		}
+		return
+	}
+
+	if events[targetIdx].Metadata == nil {
+		events[targetIdx].Metadata = make(map[string]string, 2)
+	} else {
+		events[targetIdx].Metadata = maps.Clone(events[targetIdx].Metadata)
+	}
+	events[targetIdx].Metadata["delivery_status"] = "interrupted"
+	events[targetIdx].Metadata["delivery_error"] = interruptedReason
 }
 
 func collectVisiblePageDigests(
@@ -255,7 +341,7 @@ func (a *SessionActivator) Activate(
 		}, nil
 	}
 
-	// Step 1: Ledger sync preflight (only replays JSONL shards if Badger is cold, behind, or dirty).
+	// Step 1: Ledger sync preflight (replays JSONL shards/mutations/digests if Badger is cold, behind, or dirty).
 	hydratedFromDisk := false
 	if a.workspaceService != nil {
 		needsSync, hasDiskEvents, checkErr := a.needsLedgerSync(ctx, address)
@@ -306,7 +392,7 @@ func (a *SessionActivator) Activate(
 		}
 	}
 
-	// Step 4: Load initial TOC digests window (+ any join-referenced aside digests on the visible page).
+	// Step 4: Load initial TOC digests window.
 	digestsMap := map[string]thinkgraph.DigestMeta{}
 	if opts.DigestLimit != 0 || len(events) > 0 {
 		allDigests, dErr := a.graphRepo.GetDigests(ctx, address)
@@ -338,6 +424,11 @@ func (a *SessionActivator) Activate(
 				orphanedFlow = found
 			}
 		}
+	}
+
+	// Step 6: Reconcile any unanswered tail prompt left behind after a cold server restart / aborted turn.
+	if hydratedFromDisk {
+		a.reconcileInterruptedTailPrompt(ctx, address, events, orphanedFlow)
 	}
 
 	return ActivationSnapshot{

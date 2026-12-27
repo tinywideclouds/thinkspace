@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"uuid"
 
@@ -15,7 +16,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-func TestSummarizeDeliveryError_TruncatesLongMessages(t *testing.T) {
+func TestSummarizeDeliveryError_TruncatesLongMessagesOnUTF8RuneBoundaries(t *testing.T) {
 	if got := session.SummarizeDeliveryError(nil); got != "" {
 		t.Errorf("expected empty summary for nil error, got %q", got)
 	}
@@ -25,9 +26,16 @@ func TestSummarizeDeliveryError_TruncatesLongMessages(t *testing.T) {
 	if !strings.HasSuffix(got, "…") || len([]rune(got)) != 281 {
 		t.Errorf("expected 280 chars + ellipsis, got len=%d: %q", len([]rune(got)), got)
 	}
+
+	cuneiformErr := errors.New(strings.Repeat("𒀭𒉀𒍠𒊩", 85))
+	gotUTF8 := session.SummarizeDeliveryError(cuneiformErr)
+	if !utf8.ValidString(gotUTF8) || !strings.HasSuffix(gotUTF8, "…") || len([]rune(gotUTF8)) != 281 {
+		t.Errorf("expected valid UTF-8 rune truncation on multi-byte error string, got len=%d valid=%v",
+			len([]rune(gotUTF8)), utf8.ValidString(gotUTF8))
+	}
 }
 
-func TestTurnAuditor_FailureModesConcurrentForkSkipCancelAndFollowOnBadgeClear(t *testing.T) {
+func TestTurnAuditor_FailureModesTransitionPillTailDetectionAndFollowOnBadgeClear(t *testing.T) {
 	ctx := context.Background()
 	logger := testLogger()
 	workspaceRoot := t.TempDir()
@@ -62,8 +70,17 @@ func TestTurnAuditor_FailureModesConcurrentForkSkipCancelAndFollowOnBadgeClear(t
 	}); err != nil {
 		t.Fatalf("AppendBranchFork failed: %v", err)
 	}
+
+	// Trailing EventThinkStateTransition pill is a system/topology marker, NOT a conversational answer:
+	// if the LLM fails right after scaffolding, p1 must still be recognized as unanswered!
+	pillEv := thinkgraph.NewEvent(thinkgraph.EventThinkStateTransition, "Scaffolded typescript ThinkState")
+	pillEv.GraphID = mainAddr.GraphID
+	if err := svc.Dispatcher().AppendEvent(ctx, mainAddr, pillEv); err != nil {
+		t.Fatalf("AppendEvent(pillEv) failed: %v", err)
+	}
+
 	if !auditor.IsPromptStillTail(ctx, mainAddr, p1.ID) {
-		t.Fatalf("expected p1 to remain unanswered tail across trailing EventBranchFork")
+		t.Fatalf("expected p1 to remain unanswered tail across trailing EventBranchFork and EventThinkStateTransition")
 	}
 
 	auditor.RecordTurnFailure(ctx, mainAddr, p1.ID, errors.New("Error 503: high demand"), nil)

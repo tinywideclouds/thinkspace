@@ -17,10 +17,17 @@ import {
   LocalVerifyLevel,
   LocalVerifyProfile,
   RequirementCheck,
+  SaveThinkStateConfigRequest,
   ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
 
 export type ScaffoldRequestView = PendingScaffoldRequest;
+export type ScaffoldPromptMode = 'gate' | 'configure';
+
+export interface ScaffoldConfigSaveEvent {
+  thinkState: string;
+  request: SaveThinkStateConfigRequest;
+}
 
 @Component({
   selector: 'llm-chat-scaffold-prompt',
@@ -30,10 +37,17 @@ export type ScaffoldRequestView = PendingScaffoldRequest;
 })
 export class ChatScaffoldPromptComponent {
   public request = input.required<ScaffoldRequestView>();
+  public mode = input<ScaffoldPromptMode>('gate');
   public containerReady = input<boolean>(false);
+  public isSaving = input<boolean>(false);
+  public saveError = input<string | null>(null);
 
   public scaffoldDecided = output<ScaffoldDecisionPayload>();
   public configureRequested = output<ScaffoldRequestView>();
+  public configSaved = output<ScaffoldConfigSaveEvent>();
+  public closed = output<void>();
+
+  public isConfigureMode = computed<boolean>(() => this.mode() === 'configure');
 
   public spec = computed<ThinkStateScaffoldSpec>(() => this.request().spec);
 
@@ -80,6 +94,27 @@ export class ChatScaffoldPromptComponent {
     },
   });
 
+  public draftConfigYaml = linkedSignal<ScaffoldRequestView, string>({
+    source: this.request,
+    computation: (req) => req.spec.configYaml || req.spec.defaultConfigYaml || '',
+  });
+
+  public isYamlExpanded = signal<boolean>(false);
+
+  public hasYamlContent = computed<boolean>(() =>
+    Boolean(
+      this.draftConfigYaml().trim() ||
+        this.spec().configYaml?.trim() ||
+        this.spec().defaultConfigYaml?.trim()
+    )
+  );
+
+  public isYamlModifiedFromDefault = computed<boolean>(() => {
+    const def = (this.spec().defaultConfigYaml || '').trim();
+    const cur = this.draftConfigYaml().trim();
+    return Boolean(def && cur && cur !== def);
+  });
+
   public selectedLocalProfile = computed<LocalVerifyProfile | null>(() => {
     const level = this.selectedLocalVerify();
     return this.localProfiles().find((p) => p.level === level) ?? null;
@@ -117,6 +152,7 @@ export class ChatScaffoldPromptComponent {
 
   public canPrepareContainerInBackground = computed<boolean>(
     () =>
+      !this.isConfigureMode() &&
       this.selectedRuntime() === 'local' &&
       this.containerProfile().supported &&
       !this.isContainerReady() &&
@@ -156,16 +192,45 @@ export class ChatScaffoldPromptComponent {
     this.showUnsafeWarningDialog.set(false);
   }
 
+  public toggleYamlEditor(): void {
+    this.isYamlExpanded.update((open) => !open);
+  }
+
+  public onYamlInput(event: Event): void {
+    this.draftConfigYaml.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  public resetYamlToDefault(): void {
+    const def = this.spec().defaultConfigYaml || '';
+    if (def) {
+      this.draftConfigYaml.set(def);
+    }
+  }
+
   public openFullConfiguration(): void {
     this.showUnsafeWarningDialog.set(false);
+    if (this.isConfigureMode()) {
+      this.isYamlExpanded.set(true);
+      return;
+    }
     this.configureRequested.emit(this.request());
   }
 
   public approvePrimary(): void {
+    const initialYaml = (
+      this.spec().configYaml ||
+      this.spec().defaultConfigYaml ||
+      ''
+    ).trim();
+    const currentYaml = this.draftConfigYaml().trim();
+    const customYaml =
+      currentYaml && currentYaml !== initialYaml ? this.draftConfigYaml() : undefined;
+
     if (this.selectedRuntime() === 'container') {
       this.scaffoldDecided.emit({
         approved: true,
         selectedRuntime: 'container',
+        ...(customYaml ? { customConfigYaml: customYaml } : {}),
       });
       return;
     }
@@ -174,6 +239,7 @@ export class ChatScaffoldPromptComponent {
       approved: true,
       selectedRuntime: 'local',
       ...(this.spec().hasToolchain ? { localVerify: this.selectedLocalVerify() } : {}),
+      ...(customYaml ? { customConfigYaml: customYaml } : {}),
     });
   }
 
@@ -188,6 +254,30 @@ export class ChatScaffoldPromptComponent {
 
   public deny(): void {
     this.scaffoldDecided.emit({ approved: false });
+  }
+
+  public saveConfiguration(): void {
+    const s = this.spec();
+    const runtime = this.selectedRuntime();
+    const yaml = this.draftConfigYaml().trim();
+    const req: SaveThinkStateConfigRequest = {
+      ...(s.sourceRoot ? { sourceRoot: s.sourceRoot } : {}),
+      selectedRuntime: runtime,
+      ...(runtime === 'local' && s.hasToolchain
+        ? { localVerify: this.selectedLocalVerify() }
+        : {}),
+      ...(yaml ? { configYaml: this.draftConfigYaml() } : {}),
+    };
+
+    this.configSaved.emit({
+      thinkState: s.thinkState,
+      request: req,
+    });
+  }
+
+  public closeDialog(): void {
+    this.showUnsafeWarningDialog.set(false);
+    this.closed.emit();
   }
 
   public levelLabel(level: LocalVerifyLevel): string {

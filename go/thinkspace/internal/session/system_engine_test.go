@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,11 +57,16 @@ func (s *seMockChallengerSpace) ChallengeVerifier() thinkstate.Verifier { return
 
 type seRecordingUI struct {
 	testUI
-	textChunks []string
+	textChunks    []string
+	streamedNodes []thinkgraph.Node
 }
 
 func (ui *seRecordingUI) StreamTextChunk(_ *thinkgraph.ChatAddress, _ uuid.UUID, text string) {
 	ui.textChunks = append(ui.textChunks, text)
+}
+
+func (ui *seRecordingUI) StreamGraphEvent(_ *thinkgraph.ChatAddress, node thinkgraph.Node) {
+	ui.streamedNodes = append(ui.streamedNodes, node)
 }
 
 type seMockEmitter struct {
@@ -103,7 +109,7 @@ func setupSystemEngineTest(t *testing.T) (*session.SystemEngine, *session.ChatSe
 	return systemEngine, chatSession, wsService, svcManager, registry, spaceID, chatID
 }
 
-func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
+func TestSystemEngine_Execute_SuccessfulTransitionPersistsPillWithoutOrphanTextChunks(t *testing.T) {
 	ctx := context.Background()
 	systemEngine, chatSession, wsService, _, _, spaceID, chatID := setupSystemEngineTest(t)
 
@@ -138,34 +144,54 @@ func TestSystemEngine_Execute_SuccessfulTransition(t *testing.T) {
 	if chatSession.ActiveThinkState() != "golang" {
 		t.Errorf("Expected session ActiveThinkState to be 'golang', got '%s'", chatSession.ActiveThinkState())
 	}
+	if len(ui.textChunks) != 0 {
+		t.Errorf("Expected zero ephemeral StreamTextChunk calls during transition, got %v", ui.textChunks)
+	}
 
 	sysAddr := chatSession.GetSystemAddress()
 	sysTimeline, err := wsService.Graph().GetSubGraphTimeline(ctx, sysAddr, sysAddr.GraphID)
 	if err != nil {
 		t.Fatalf("Failed to fetch system timeline: %v", err)
 	}
-	foundSystemEvent := false
+	var sysEventID uuid.UUID
 	for _, n := range sysTimeline {
 		if n.Type == thinkgraph.EventSystem && strings.Contains(n.Content, "Workspace transitioned to golang") {
-			foundSystemEvent = true
+			sysEventID = n.ID
 			break
 		}
 	}
-	if !foundSystemEvent {
-		t.Errorf("Expected transition EventSystem node to be written to 'system' subgraph")
+	if sysEventID == uuid.Nil() {
+		t.Fatalf("Expected transition EventSystem node to be written to 'system' subgraph")
 	}
 
 	mainTimeline, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
 	if err != nil {
 		t.Fatalf("Failed to fetch main timeline: %v", err)
 	}
+	var foundTransitionPill bool
 	for _, n := range mainTimeline {
 		if n.Type == thinkgraph.EventSystem {
-			t.Errorf("Forbidden EventSystem node found polluting main conversation timeline: %s", n.Content)
+			t.Errorf("Forbidden generic EventSystem node found polluting main conversation timeline: %s", n.Content)
 		}
 		if n.ID == catalystID && n.Metadata["transitioned_to"] != "golang" {
 			t.Errorf("Expected catalyst prompt to receive 'transitioned_to: golang' metadata badge, got: %v", n.Metadata)
 		}
+		if n.Type == thinkgraph.EventThinkStateTransition {
+			foundTransitionPill = true
+			var pill thinkgraph.ThinkStateTransition
+			if err := json.Unmarshal(n.Data, &pill); err != nil {
+				t.Fatalf("unmarshaling ThinkStateTransition payload failed: %v", err)
+			}
+			if pill.FromThinkState != "concept" || pill.ToThinkState != "golang" || pill.SystemEventID != sysEventID {
+				t.Errorf("unexpected ThinkStateTransition payload: %+v (want sysEventID=%s)", pill, sysEventID)
+			}
+			if n.Edges["parent_id"] != catalystID.String() {
+				t.Errorf("expected transition pill parent_id=%s, got %+v", catalystID, n.Edges)
+			}
+		}
+	}
+	if !foundTransitionPill {
+		t.Errorf("Expected durable EventThinkStateTransition pill persisted on main timeline")
 	}
 }
 
@@ -181,20 +207,23 @@ func TestSystemEngine_Execute_LazilyScaffoldsPluginYAMLPersistsLocalVerifyAndPee
 
 	_, err := registry.RegisterAdvertisedPluginYAML([]byte(`
 typescript:
-  version: 3
+  version: 5
   type: "thinkstate"
   driver: "plugin"
   runtime: "container"
   local_verify: "safe"
   name: "typescript"
+  scaffold_directories:
+    - "src"
+    - "docs"
   system_prompt: "TypeScript rules."
   challenge:
     enabled: true
     default_trigger: "on_demand"
     verify:
-      - cmd: "npx tsc --noEmit"
+      - cmd: "npx --no-install tsc --noEmit"
         safe_local: true
-      - cmd: "npx vitest run"
+      - cmd: "npx --no-install vitest run"
   roles:
     manager:
       model: "gemini-4-carbon"
@@ -222,11 +251,30 @@ typescript:
 		t.Fatalf("Execute(typescript) failed: %v", err)
 	}
 
+	if len(ui.textChunks) != 0 {
+		t.Errorf("expected zero ephemeral StreamTextChunk calls when scaffolding plugin YAML, got %v", ui.textChunks)
+	}
 	if _, statErr := os.Stat(expectedYAMLPath); statErr != nil {
 		t.Fatalf("expected lazy transition to materialize %s: %v", expectedYAMLPath, statErr)
 	}
 	if builtFromSpaceYAML == nil || !builtFromSpaceYAML.initCalled || builtFromSpaceYAML.cfg.Plugin.Endpoint != "127.0.0.1:50099" {
 		t.Errorf("expected plugin ThinkState rebuilt from space YAML with preserved live endpoint 127.0.0.1:50099, got %+v", builtFromSpaceYAML)
+	}
+
+	mainNodes, err := wsService.Graph().GetSubGraphTimeline(ctx, address, address.GraphID)
+	if err != nil || len(mainNodes) != 1 || mainNodes[0].Type != thinkgraph.EventThinkStateTransition {
+		t.Fatalf("expected 1 EventThinkStateTransition pill on main timeline, got %+v (err=%v)", mainNodes, err)
+	}
+	var pill thinkgraph.ThinkStateTransition
+	if err := json.Unmarshal(mainNodes[0].Data, &pill); err != nil {
+		t.Fatalf("unmarshal pill failed: %v", err)
+	}
+	if pill.ToThinkState != "typescript" ||
+		pill.Runtime != "local" ||
+		pill.LocalVerify != "safe" ||
+		pill.ConfigAction != "created" ||
+		pill.ConfigPath != filepath.ToSlash(expectedYAMLPath) {
+		t.Errorf("unexpected persisted transition pill fields: %+v", pill)
 	}
 
 	st, err := svcMgr.GetSpaceState(spaceID)
@@ -242,12 +290,10 @@ typescript:
 		t.Fatalf("expected ThinkStates['typescript'].LocalVerify='safe' persisted in space.json, got level=%q persisted=%v", tsVerify, persisted)
 	}
 
-	// Challenge Peek: VerifyLevelSafe with untrusted challenge runner must report CanChallenge=false!
 	if chatSession.CanChallenge(address) {
 		t.Errorf("expected ChatSession.CanChallenge to return false when typescript is at VerifyLevelSafe and vitest is untrusted")
 	}
 
-	// Switching 'main' SourceRoot to RuntimeContainer re-enables CanChallenge immediately!
 	_, _ = svcMgr.UpdateRoot(spaceID, "main", func(r *thinkspace.SourceRoot) {
 		r.Runtime = thinkstate.RuntimeContainer
 	})
@@ -273,8 +319,8 @@ func TestSystemEngine_Execute_InvalidTargetAndInvalidSignalType(t *testing.T) {
 	if err == nil || resultSig != nil {
 		t.Fatalf("Expected error and nil signal for non-existent think state transition, got sig=%T err=%v", resultSig, err)
 	}
-	if len(ui.textChunks) == 0 || !strings.Contains(ui.textChunks[0], "Think state 'non-existent-domain' does not exist") {
-		t.Errorf("Expected UI to receive inline error chunk, got %v", ui.textChunks)
+	if len(ui.textChunks) != 0 {
+		t.Errorf("Expected zero orphan StreamTextChunk calls on failed transition, got %v", ui.textChunks)
 	}
 
 	if _, err := systemEngine.Execute(ctx, address, uuid.NewV7(), uuid.NewV7(), &signals.SignalExecuteChat{}, ui, ui, nil); err == nil || !strings.Contains(err.Error(), "expected SignalTransition") {

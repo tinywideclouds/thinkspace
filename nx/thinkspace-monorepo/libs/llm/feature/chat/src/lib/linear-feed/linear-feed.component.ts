@@ -56,6 +56,7 @@ import {
   PromptInlineEditEvent,
   ScrollViewportComponent,
   SkeletonBlockComponent,
+  ThinkStateTransitionInspectEvent,
   TimelineBlockRenderContext,
   TimelineBulkAction,
   TimelineCachedRecipeLookup,
@@ -193,7 +194,13 @@ export class LinearFeedComponent {
   });
 
   public showFeedSkeleton = computed<boolean>(
-    () => this.facade.isLoadingHistory() || this.isInitialBooting()
+    () =>
+      (this.facade.isLoadingHistory() || this.isInitialBooting()) &&
+      this.renderBlocks().length === 0
+  );
+
+  public showHistoryPaginationPill = computed<boolean>(
+    () => this.facade.isLoadingHistory() && this.renderBlocks().length > 0
   );
 
   public hydrationStatusBanner = computed<string | null>(() => {
@@ -418,6 +425,16 @@ export class LinearFeedComponent {
         req.spec.thinkState,
         undefined,
         req.spec.sourceRoot
+      );
+    }
+  }
+
+  public onTransitionInspectRequested(ev: ThinkStateTransitionInspectEvent): void {
+    if (ev.thinkState) {
+      void this.workspaceState?.loadScaffoldSpec?.(
+        ev.thinkState,
+        undefined,
+        ev.sourceRoot
       );
     }
   }
