@@ -365,3 +365,95 @@ func TestProposeChangeTool_ValidationPathTraversalAndMultiByteUTF8Truncation(t *
 		t.Errorf("expected valid truncated UTF-8 content on propose_change, got %q", resUTF8.Content)
 	}
 }
+
+func TestProposeChangeTool_BlocksOfflinePluginInIntakeAndBlocksSmugglingCodeIntoConcept(t *testing.T) {
+	ctx := context.Background()
+
+	// Simulate the exact alpha bug: activeThinkState == "intake", typescript plugin daemon is offline
+	// (validStates contains only ["concept", "golang"]), and Architect attempts to write .ts files.
+	tool := tools.NewProposeChangeToolWithStates([]string{"concept", "golang"}).
+		WithToolchainGate("intake", nil, nil)
+
+	// 1. Omitted think_state in intake with .ts target_files -> intercepted with offline-plugin guidance!
+	offlineBundle := &cognition.ThinkBundle{}
+	res1, err := tool.Execute(ctx, tools.ExecutionContext{
+		Bundle: offlineBundle,
+		RawArguments: map[string]any{
+			tools.Intention:     "Create RingBuffer in TypeScript",
+			tools.AssignedTags:  []any{"typescript"},
+			tools.ContextDigest: "RingBuffer contract",
+			tools.AgentInstructions: []any{
+				map[string]any{
+					tools.Approach:    "impl",
+					tools.Instruction: "Write src/ring-buffer.ts",
+					tools.TargetFiles: []any{"src/ring-buffer.ts"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res1.Signal != nil {
+		t.Fatalf("expected nil Signal when typescript plugin is offline, got %T", res1.Signal)
+	}
+	if len(offlineBundle.Trajectory.WorkingMemory) != 1 ||
+		!strings.Contains(offlineBundle.Trajectory.WorkingMemory[0].Content, "'typescript' plugin daemon is offline") {
+		t.Fatalf("expected offline typescript plugin guidance in WorkingMemory, got %+v", offlineBundle.Trajectory.WorkingMemory)
+	}
+
+	// 2. Attempting to smuggle .ts files into think_state: "concept" -> blocked!
+	smuggleBundle := &cognition.ThinkBundle{}
+	res2, err := tool.Execute(ctx, tools.ExecutionContext{
+		Bundle: smuggleBundle,
+		RawArguments: map[string]any{
+			tools.Intention:        "Smuggle TS into concept",
+			tools.AssignedTags:     []any{"typescript"},
+			tools.ActionThinkState: "concept",
+			tools.ContextDigest:    "Contract",
+			tools.Instruction:      "Write src/ring-buffer.ts",
+			tools.TargetFiles:      []any{"src/ring-buffer.ts"},
+		},
+	})
+	if err != nil || res2.Signal != nil {
+		t.Fatalf("expected smuggling .ts into 'concept' to be intercepted, res=%+v err=%v", res2, err)
+	}
+	if len(smuggleBundle.Trajectory.WorkingMemory) != 1 ||
+		!strings.Contains(smuggleBundle.Trajectory.WorkingMemory[0].Content, "strictly for Markdown (.md)") {
+		t.Fatalf("expected concept Markdown-only rejection in WorkingMemory, got %+v", smuggleBundle.Trajectory.WorkingMemory)
+	}
+
+	// 3. When typescript IS registered, omitted think_state in intake auto-infers "typescript" from .ts target_files!
+	onlineGate := &spyDetailedProvisioningGate{
+		decision: tools.ScaffoldApprovalDecision{
+			Approved:        true,
+			SelectedRuntime: thinkstate.RuntimeLocal,
+			LocalVerify:     thinkstate.VerifyLevelNone,
+		},
+	}
+	onlineTool := tools.NewProposeChangeToolWithStates([]string{"concept", "golang", "typescript"}).
+		WithToolchainGate(
+			"intake",
+			func(target string) bool { return target == "typescript" },
+			func(_ context.Context, target string) thinkspace.ScaffoldSpec {
+				return thinkspace.ScaffoldSpec{ThinkState: target, HasToolchain: true}
+			},
+		)
+	res3, err := onlineTool.Execute(ctx, tools.ExecutionContext{
+		Gate: onlineGate,
+		RawArguments: map[string]any{
+			tools.Intention:     "Create RingBuffer",
+			tools.AssignedTags:  []any{"typescript"},
+			tools.ContextDigest: "Contract",
+			tools.Instruction:   "Write src/ring-buffer.ts",
+			tools.TargetFiles:   []any{"src/ring-buffer.ts"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("online Execute failed: %v", err)
+	}
+	transSig, ok := res3.Signal.(*signals.SignalTransition)
+	if !ok || transSig.TargetThinkState != "typescript" || transSig.PendingDispatch == nil {
+		t.Fatalf("expected auto-inferred SignalTransition(typescript) with PendingDispatch, got %+v", res3.Signal)
+	}
+}

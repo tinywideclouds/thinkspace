@@ -3,6 +3,7 @@ import {
   BangAutocompleteItem,
   BangProviderSpec,
   buildBangOptionDomId,
+  suggestWorkbenchSnapshotPath,
 } from './bang-command-drawer.models';
 
 @Component({
@@ -16,6 +17,8 @@ export class BangCommandDrawerComponent {
   public providers = input<ReadonlyArray<BangProviderSpec>>([]);
   public suggestions = input<ReadonlyArray<BangAutocompleteItem>>([]);
   public query = input<string>('');
+  public pipeToWorkbench = input<boolean>(false);
+  public pipePath = input<string>('');
   public isLoading = input<boolean>(false);
   public highlightedIndex = input<number>(0);
   public listboxId = input<string>('llm-bang-context-listbox');
@@ -40,5 +43,16 @@ export class BangCommandDrawerComponent {
 
   public optionDomId(item: BangAutocompleteItem): string {
     return buildBangOptionDomId(this.listboxId(), item);
+  }
+
+  public previewPipeDestination(item: BangAutocompleteItem): string {
+    return suggestWorkbenchSnapshotPath(
+      {
+        kind: item.kind,
+        title: item.title,
+        url: item.url,
+      },
+      this.pipePath()
+    );
   }
 }

@@ -44,7 +44,8 @@
         [loadRecipe]="ctx().loadRecipe ?? null"
         (tagHover)="tagHover.emit($event)"
         (tagClick)="tagClick.emit($event)"
-        (openRecipeModalRequested)="openRecipeModalRequested.emit($event)">
+        (openRecipeModalRequested)="openRecipeModalRequested.emit($event)"
+        (openFileInWorkbenchRequested)="onFileDeltaOpenInWorkbench($event)">
       </llm-model-message-block>
     }
 
@@ -82,8 +83,10 @@
             [summary]="item.content"
             [previewSnippet]="item.previewSnippet"
             [fileRef]="item.fileRef"
+            [metadata]="item.metadata || {}"
             [isDebugMode]="isDebugMode()"
-            [loadFileContent]="ctx().loadFileContent ?? null">
+            [loadFileContent]="ctx().loadFileContent ?? null"
+            (openInWorkbenchRequested)="onFileDeltaOpenInWorkbench($event)">
           </llm-file-delta-block>
         }
       </div>

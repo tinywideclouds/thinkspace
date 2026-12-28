@@ -3,10 +3,12 @@ import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { of, throwError } from 'rxjs';
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { ContentClientService } from '@org/core-content-client';
 import { FileIndexClientService } from '@org/core-file-client';
 import { WikipediaClientService } from '@org/core-wiki-client';
 import { AvailableModel } from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import {
   AsideStore,
   ChatConnectionService,
@@ -26,6 +28,7 @@ describe('ChatComposerComponent', () => {
   const retryTurnSpy = vi.fn();
   const pausePhaseGateSpy = vi.fn();
   const closeDrawerSpy = vi.fn();
+  const requestOpenInWorkbenchSpy = vi.fn();
   const activeSpaceIdSig = signal<string | null>('epic-nodes');
   const availableModelsSig = signal<AvailableModel[]>([
     { id: 'chat', family: 'gemini', name: 'gemini-4-neon', description: 'Balanced chat' },
@@ -66,6 +69,66 @@ describe('ChatComposerComponent', () => {
       },
     ])
   );
+
+  const searchContentSpy = vi.fn(() =>
+    of([
+      {
+        source: 'gutenberg',
+        id: '84',
+        uri: 'gutenberg://84',
+        sourceUrl: 'https://www.gutenberg.org/ebooks/84',
+        title: 'Frankenstein; Or, The Modern Prometheus',
+        subtitle: 'Shelley, Mary Wollstonecraft',
+        languages: ['en'],
+        score: 28,
+      },
+    ])
+  );
+
+  const inspectUriSpy = vi.fn(() =>
+    of({
+      source: 'gutenberg',
+      uri: 'gutenberg://84.md',
+      tocUri: 'gutenberg://84.md#toc',
+      fullUri: 'gutenberg://84.md#full',
+      sourceUrl: 'https://www.gutenberg.org/ebooks/84',
+      title: 'Frankenstein; Or, The Modern Prometheus',
+      totalBytes: 420000,
+      estimatedTokens: 105000,
+      softMaxTokens: 25000,
+      oversized: true,
+      warning: 'Exceeds soft budget',
+      sections: [
+        {
+          id: 'letter-1',
+          heading: 'Letter 1',
+          level: 2,
+          bytes: 5400,
+          estimatedTokens: 1350,
+          uri: 'gutenberg://84.md#letter-1',
+        },
+      ],
+    })
+  );
+
+  const pipeReferenceSpy = vi.fn().mockImplementation(async (req: { path?: string }) => {
+    const finalPath = req.path || 'references/wiki/en/Epic_of_Gilgamesh.md';
+    return {
+      spaceId: 'epic-nodes',
+      sourceRoot: 'main',
+      path: finalPath,
+      fsUri: `fs://main/${finalPath}`,
+      sourceUri: 'wiki://en/Epic_of_Gilgamesh.md',
+      sourceUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      title: 'Epic of Gilgamesh',
+      accessedAt: '2026-12-28T13:00:00Z',
+      contentSha256: 'sha',
+      tokenCount: 8420,
+      outboundLinks: 18,
+      relatedLocal: [],
+      turnEventId: 'ev-pipe-1',
+    };
+  });
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -111,6 +174,7 @@ describe('ChatComposerComponent', () => {
           provide: ThinkspaceStateService,
           useValue: {
             activeSpaceId: activeSpaceIdSig,
+            activeChatSourceRoot: signal('main'),
             availableModels: availableModelsSig,
             commands: signal([
               {
@@ -135,6 +199,7 @@ describe('ChatComposerComponent', () => {
           provide: TimelineFacade,
           useValue: {
             unansweredTailPromptId: unansweredTailSig,
+            requestOpenInWorkbench: requestOpenInWorkbenchSpy,
           },
         },
         {
@@ -147,6 +212,19 @@ describe('ChatComposerComponent', () => {
           provide: FileIndexClientService,
           useValue: {
             searchFiles: searchFilesSpy,
+          },
+        },
+        {
+          provide: ContentClientService,
+          useValue: {
+            searchContent: searchContentSpy,
+            inspectUri: inspectUriSpy,
+          },
+        },
+        {
+          provide: WorkbenchService,
+          useValue: {
+            pipeReferenceToWorkbench: pipeReferenceSpy,
           },
         },
       ],
@@ -286,6 +364,85 @@ describe('ChatComposerComponent', () => {
     });
   });
 
+  it('queries ContentClientService on !g, inspects staged Gutenberg chips, and opens editable Pipe to Workbench confirmation dialog on !w ... | wb', async () => {
+    vi.useFakeTimers();
+
+    const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
+    const chatInput = inputDebug.componentInstance as ChatInputComponent;
+    const textarea = inputDebug.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    // 1. `!g franken` -> ContentClientService.searchContent -> Enter stages & triggers inspectUri
+    textarea.value = '!g franken';
+    chatInput.onAdditionalInput(textarea);
+    vi.advanceTimersByTime(200);
+    fixture.detectChanges();
+
+    expect(searchContentSpy).toHaveBeenCalledWith('franken', {
+      source: 'gutenberg',
+      limit: 8,
+    });
+    expect(component.bangSuggestions()).toHaveLength(1);
+
+    chatInput.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    vi.useRealTimers();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(inspectUriSpy).toHaveBeenCalledWith('gutenberg://84');
+    expect(component.sourceInspections()['gutenberg://84']?.oversized).toBe(true);
+
+    // 2. `!w the epic of | wb` -> Enter opens Pipe to Workbench confirmation dialog with editable path
+    vi.useFakeTimers();
+    textarea.value = '!w the epic of | wb';
+    chatInput.onAdditionalInput(textarea);
+    vi.advanceTimersByTime(200);
+    fixture.detectChanges();
+
+    expect(searchTitlesSpy).toHaveBeenCalledWith('the epic of', { limit: 8 });
+
+    chatInput.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    vi.useRealTimers();
+    fixture.detectChanges();
+
+    // Pipe POST must NOT fire before confirmation!
+    expect(pipeReferenceSpy).not.toHaveBeenCalled();
+    const dialogEl = fixture.nativeElement.querySelector(
+      '[role="dialog"][aria-label="Pipe Reference to Workbench"]'
+    ) as HTMLElement;
+    expect(dialogEl).toBeTruthy();
+
+    const pathInput = dialogEl.querySelector(
+      '#pipe-destination-path-input'
+    ) as HTMLInputElement;
+    expect(pathInput.value).toBe('references/wiki/en/Epic_of_Gilgamesh.md');
+
+    // User customizes destination path and confirms
+    pathInput.value = 'sources/mesopotamia/gilgamesh.md';
+    pathInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const confirmBtn = Array.from(dialogEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Pipe to Workbench')
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(pipeReferenceSpy).toHaveBeenCalledWith({
+      uri: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      command: '!w the epic of | wb',
+      path: 'sources/mesopotamia/gilgamesh.md',
+      recordTurn: true,
+    });
+    expect(requestOpenInWorkbenchSpy).toHaveBeenCalledWith(
+      'sources/mesopotamia/gilgamesh.md',
+      undefined,
+      'main'
+    );
+    expect(submitPromptSpy).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('sources/mesopotamia/gilgamesh.md');
+  });
+
   it('keeps composer un-hijacked on normal chat turns, shows subtle Ask /aside hint only on deep turn escalation, and parks aside on exit', () => {
     const inputDebug = fixture.debugElement.query(By.directive(ChatInputComponent));
     const chatInput = inputDebug.componentInstance as ChatInputComponent;
@@ -308,7 +465,9 @@ describe('ChatComposerComponent', () => {
 
     const hintBtn = Array.from(
       fixture.nativeElement.querySelectorAll('button')
-    ).find((b) => (b as HTMLButtonElement).textContent?.includes('Ask /aside')) as HTMLButtonElement;
+    ).find((b) =>
+      (b as HTMLButtonElement).textContent?.includes('Ask /aside')
+    ) as HTMLButtonElement;
     expect(hintBtn).toBeTruthy();
 
     hintBtn.click();

@@ -3,21 +3,27 @@ package index
 import (
 	"bytes"
 	"path"
+	"strconv"
 	"strings"
 )
 
-const maxExtractScanBytes = 32 * 1024 // Scan first 32 KiB per file for frontmatter, headings, and symbols
+const maxExtractScanBytes = 48 * 1024 // Scan first 48 KiB per file for frontmatter, AST links, headings, and symbols
 
-// ExtractedMetadata holds human-readable metadata parsed from a text/markdown/code file.
+// ExtractedMetadata holds human-readable metadata and Information AST edges parsed from a text/markdown/code file.
 type ExtractedMetadata struct {
-	Title    string
-	Overview string
-	Tags     []string
-	Headings []string
-	IsBinary bool
+	Title        string
+	Overview     string
+	Tags         []string
+	Headings     []string
+	CanonicalURI string
+	ParentURI    string
+	SourceURL    string
+	Tokens       int
+	Links        []string
+	IsBinary     bool
 }
 
-// ExtractMetadata parses optional YAML frontmatter, Markdown H1/H2 headings, or code declarations.
+// ExtractMetadata parses optional YAML frontmatter, Markdown H1/H2/H3 headings, or code declarations.
 func ExtractMetadata(relPath string, raw []byte) ExtractedMetadata {
 	sample := raw
 	if len(sample) > maxExtractScanBytes {
@@ -48,6 +54,9 @@ func ExtractMetadata(relPath string, raw []byte) ExtractedMetadata {
 	if strings.TrimSpace(meta.Title) == "" {
 		meta.Title = humanizeBaseFilename(relPath)
 	}
+	if meta.Tokens <= 0 && len(raw) > 0 {
+		meta.Tokens = max(1, (len(raw)+3)/4)
+	}
 	return meta
 }
 
@@ -68,7 +77,7 @@ func cutYAMLFrontmatter(text string) (frontmatter string, rest string, ok bool) 
 
 func parseSimpleYAMLFrontmatter(fm string, out *ExtractedMetadata) {
 	lines := strings.Split(fm, "\n")
-	inTagsList := false
+	activeList := "" // "tags" | "links" | ""
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -76,18 +85,24 @@ func parseSimpleYAMLFrontmatter(fm string, out *ExtractedMetadata) {
 			continue
 		}
 
-		if inTagsList {
-			if strings.HasPrefix(trimmed, "- ") && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-")) {
-				if tag := unquoteYAMLValue(strings.TrimPrefix(trimmed, "- ")); tag != "" {
-					out.Tags = appendUniqueFold(out.Tags, tag)
+		if activeList != "" {
+			if strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "- {") {
+				item := unquoteYAMLValue(strings.TrimPrefix(trimmed, "- "))
+				if item != "" {
+					switch activeList {
+					case "tags":
+						out.Tags = appendUniqueFold(out.Tags, item)
+					case "links":
+						out.Links = appendUniqueFold(out.Links, item)
+					}
 				}
 				continue
 			}
-			inTagsList = false
+			activeList = ""
 		}
 
-		key, val, hasColon := strings.Cut(line, ":")
-		if !hasColon {
+		key, val, hasColon := strings.Cut(trimmed, ":")
+		if !hasColon || strings.HasPrefix(trimmed, "- ") {
 			continue
 		}
 		normKey := strings.ToLower(strings.TrimSpace(key))
@@ -102,13 +117,37 @@ func parseSimpleYAMLFrontmatter(fm string, out *ExtractedMetadata) {
 			if v := unquoteYAMLValue(cleanVal); v != "" && out.Overview == "" {
 				out.Overview = v
 			}
-		case "tags", "keywords":
+		case "uri", "canonical_uri":
+			if v := unquoteYAMLValue(cleanVal); v != "" && out.CanonicalURI == "" {
+				out.CanonicalURI = v
+			}
+		case "parent_uri", "parent":
+			if v := unquoteYAMLValue(cleanVal); v != "" && out.ParentURI == "" {
+				out.ParentURI = v
+			}
+		case "source", "source_url":
+			if v := unquoteYAMLValue(cleanVal); v != "" && out.SourceURL == "" {
+				out.SourceURL = v
+			}
+		case "tokens", "estimated_tokens":
+			if n, err := strconv.Atoi(unquoteYAMLValue(cleanVal)); err == nil && n > 0 {
+				out.Tokens = n
+			}
+		case "tags", "keywords", "topics":
 			if cleanVal == "" {
-				inTagsList = true
+				activeList = "tags"
 				continue
 			}
 			for _, t := range parseInlineYAMLList(cleanVal) {
 				out.Tags = appendUniqueFold(out.Tags, t)
+			}
+		case "links":
+			if cleanVal == "" {
+				activeList = "links"
+				continue
+			}
+			for _, l := range parseInlineYAMLList(cleanVal) {
+				out.Links = appendUniqueFold(out.Links, l)
 			}
 		}
 	}
@@ -168,13 +207,13 @@ func extractMarkdownHeadingsAndLead(body string, out *ExtractedMetadata) {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "## ") {
-			if h2 := strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")); h2 != "" && len(out.Headings) < 12 {
+			if h2 := strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")); h2 != "" && len(out.Headings) < 16 {
 				out.Headings = appendUniqueFold(out.Headings, h2)
 			}
 			continue
 		}
 		if strings.HasPrefix(trimmed, "### ") {
-			if h3 := strings.TrimSpace(strings.TrimPrefix(trimmed, "### ")); h3 != "" && len(out.Headings) < 12 {
+			if h3 := strings.TrimSpace(strings.TrimPrefix(trimmed, "### ")); h3 != "" && len(out.Headings) < 16 {
 				out.Headings = appendUniqueFold(out.Headings, h3)
 			}
 			continue

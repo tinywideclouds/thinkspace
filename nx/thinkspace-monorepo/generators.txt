@@ -80,3 +80,5 @@ npx nx g @nx/angular:library --name=badger-ui --directory=libs/badger/ui
 
 
 npx nx g @nx/angular:library --name=llm-ui-guides --directory=libs/llm/ui/guides
+
+npx nx g @nx/angular:library libs/core/content-client  --name=core-content-client 

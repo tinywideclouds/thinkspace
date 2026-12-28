@@ -8,6 +8,8 @@ import {
   WorkbenchEntry,
   WorkbenchFilePreview,
   WorkbenchStatus,
+  PipeWorkbenchResult,
+  PipeWorkbenchRequest,
   hydrateCandidateDiffRecords,
   normalizeCandidateId,
   normalizeSourceRootId,
@@ -96,6 +98,8 @@ export class WorkbenchService {
   );
 
   public isPreviewing = computed<boolean>(() => this.previewCandidateId() !== null);
+
+  public isPiping = signal<boolean>(false);
 
   private lastTrackedSpaceId: string | null = null;
   private lastTrackedChatId: string | null = null;
@@ -314,6 +318,66 @@ export class WorkbenchService {
   ): boolean {
     const key = this.makeDiffCacheKey(candidateIdOrRef, baseBranch, sourceRoot);
     return this.loadingCandidateDiffs().has(key);
+  }
+
+  public async pipeReferenceToWorkbench(
+    input: Omit<PipeWorkbenchRequest, 'chatId' | 'sourceRoot'> & {
+      chatId?: string | null;
+      sourceRoot?: string;
+    }
+  ): Promise<PipeWorkbenchResult> {
+    const spaceId = this.thinkspace.activeSpaceId();
+    if (!spaceId) {
+      throw new Error('No active space selected.');
+    }
+
+    const effectiveChatId =
+      input.chatId !== undefined ? input.chatId : this.thinkspace.activeChatId();
+    const targetRoot = this.resolveTargetRoot(
+      input.sourceRoot ?? this.thinkspace.activeChatSourceRoot?.()
+    );
+
+    this.isPiping.set(true);
+    try {
+      const result = await this.api.pipeToWorkbench(spaceId, {
+        uri: input.uri,
+        ...(input.command ? { command: input.command } : {}),
+        ...(input.path ? { path: input.path } : {}),
+        ...(targetRoot ? { sourceRoot: targetRoot } : {}),
+        ...(effectiveChatId ? { chatId: effectiveChatId } : {}),
+        ...(input.recordTurn !== undefined ? { recordTurn: input.recordTurn } : {}),
+      });
+
+      // Evict any cached preview for the destination path so opening it reads the new snapshot
+      if (result.path) {
+        const suffix = `:${result.path}`;
+        this.materializedFiles.update((map) => {
+          let mutated = false;
+          const next: FilePreviewCacheMap = new Map();
+          for (const [k, v] of map.entries()) {
+            if (k.endsWith(suffix) && v.sourceRoot === result.sourceRoot) {
+              mutated = true;
+            } else {
+              next.set(k, v);
+            }
+          }
+          return mutated ? next : map;
+        });
+      }
+
+      // Refresh live workbench tree in the background if we are on the same space & root
+      if (
+        this.thinkspace.activeSpaceId() === spaceId &&
+        this.resolveTargetRoot() === result.sourceRoot &&
+        typeof this.api.getTree === 'function'
+      ) {
+        void this.fetchTree(undefined, undefined, result.sourceRoot).catch(() => []);
+      }
+
+      return result;
+    } finally {
+      this.isPiping.set(false);
+    }
   }
 
   public getCachedCandidateDiff(

@@ -80,6 +80,21 @@ func isValidWSChatCoordinate(spaceID, chatID string) bool {
 		!strings.HasPrefix(chatID, ".")
 }
 
+// BroadcastGraphEvent live-streams a newly appended graph node to any active WebSocket client attached to address.
+func (server *Server) BroadcastGraphEvent(address *thinkgraph.ChatAddress, node thinkgraph.Node) {
+	if server == nil || address == nil {
+		return
+	}
+	key := address.ProjectID + ":" + address.ChatID
+	server.brokersMu.Lock()
+	broker := server.brokers[key]
+	server.brokersMu.Unlock()
+	if broker == nil || !broker.HasActiveConn() {
+		return
+	}
+	broker.StreamGraphEvent(address, node)
+}
+
 func (server *Server) broadcastDigestsUpserted(address *thinkgraph.ChatAddress, digests []thinkgraph.DigestMeta) {
 	if server == nil || address == nil || len(digests) == 0 {
 		return

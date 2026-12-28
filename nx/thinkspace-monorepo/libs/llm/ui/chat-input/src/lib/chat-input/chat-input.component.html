@@ -3,7 +3,7 @@
     class="grid max-w-full gap-x-2"
     style="font-size: calc(0.875rem * var(--llm-font-scale, 1)); width: fit-content; grid-template-columns: auto minmax(0, min(88ch, 80rem)) auto;">
 
-    <!-- 1. Timeline-Adjacent Alerts & Escalation Hint (col-start-2: matches chat width, sits above drawers) -->
+    <!-- 1. Timeline-Adjacent Alerts & Escalation Hint -->
     @if ((unansweredPromptActive() && !phaseGateActive()) || (activeCommand() === null && showAsideHint())) {
       <div class="col-start-2 min-w-0 flex flex-col">
         @if (unansweredPromptActive() && !phaseGateActive()) {
@@ -39,7 +39,7 @@
       </div>
     }
 
-    <!-- 2. Command-Zone Over-Drawers (col-span-3 with w-0 min-w-full: spans button-to-button directly above the composer) -->
+    <!-- 2. Command-Zone Over-Drawers -->
     <div class="col-span-3 w-0 min-w-full flex flex-col">
       @if (isBangActive()) {
         <llm-bang-command-drawer
@@ -47,6 +47,8 @@
           [providers]="filteredBangProviders()"
           [suggestions]="bangSuggestions()"
           [query]="bangQuery()"
+          [pipeToWorkbench]="bangPipeToWorkbench()"
+          [pipePath]="bangPipePath()"
           [isLoading]="isBangLoading()"
           [highlightedIndex]="clampedBangIndex()"
           [listboxId]="bangListboxId"
@@ -59,7 +61,6 @@
       }
 
       @if (!phaseGateActive()) {
-        <!-- Dedicated Slash Commands & Task Shortcuts Drawer (Left Button OR Typing `/`) -->
         <llm-slash-command-drawer
           [commands]="effectiveCommands()"
           [parentCommand]="activeSlashParent()"
@@ -75,7 +76,6 @@
           (dismissed)="dismissSlashFilter()">
         </llm-slash-command-drawer>
 
-        <!-- Dedicated Tabbed Model / Memory / Role Drawer (Right Status Pill Button ONLY) -->
         <div
           [class]="isOptionsDrawerOpen()
             ? 'grid transition-[grid-template-rows,opacity] duration-200 ease-out grid-rows-[1fr] opacity-100'
@@ -103,7 +103,7 @@
       }
     </div>
 
-    <!-- 3. Staged Turn Attachments (col-start-2: attached directly above the textarea they modify) -->
+    <!-- 3. Staged Turn Attachments & Async Section Picker -->
     @if (activeCommand() !== null || stagedSources().length > 0) {
       <div class="col-start-2 min-w-0 flex flex-col">
         @if (activeCommand(); as cmd) {
@@ -121,14 +121,64 @@
         @if (stagedSources().length > 0) {
           <div class="mb-2 flex items-center gap-1.5 flex-wrap" aria-label="Attached context sources">
             @for (src of stagedSources(); track src.url) {
+              @let insp = inspectionForSourceUrl(src.url);
+              @let oversizedWarn = isSourceOversizedUnresolved(src);
+              @let isPiping = isSourcePiping(src.url);
               <span
-                [title]="src.description || src.url"
+                [title]="(oversizedWarn && insp?.warning) ? insp!.warning : (src.description || src.url)"
                 style="font-size: calc(0.7rem * var(--llm-font-scale, 1))"
-                class="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200 font-semibold shadow-2xs max-w-full">
-                <span class="px-1 rounded bg-white border border-sky-200 font-serif text-[10px] font-bold text-sky-800 shrink-0">
-                  {{ src.kind === 'wikipedia' ? 'W' : src.kind === 'file' ? '📄' : '🌐' }}
+                [class]="oversizedWarn
+                  ? 'inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-amber-50 text-amber-950 border border-amber-300 font-semibold shadow-2xs max-w-full'
+                  : 'inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200 font-semibold shadow-2xs max-w-full'">
+                <span
+                  [class]="oversizedWarn
+                    ? 'px-1 rounded bg-white border border-amber-300 font-serif text-[10px] font-bold text-amber-800 shrink-0'
+                    : 'px-1 rounded bg-white border border-sky-200 font-serif text-[10px] font-bold text-sky-800 shrink-0'">
+                  {{ src.kind === 'wikipedia' ? 'W' : src.kind === 'gutenberg' ? '📖' : src.kind === 'file' ? '📄' : '🌐' }}
                 </span>
+
                 <span class="truncate max-w-[26ch]">{{ src.title || src.url }}</span>
+
+                @if (insp?.status === 'loading') {
+                  <span class="text-[10px] font-mono text-sky-700 animate-pulse shrink-0">
+                    Inspecting…
+                  </span>
+                } @else if (insp?.status === 'ready') {
+                  @if (oversizedWarn) {
+                    <button
+                      type="button"
+                      (click)="toggleSectionPicker(src.url)"
+                      [attr.aria-label]="'Choose section for ' + (src.title || src.url)"
+                      class="px-1.5 py-0.2 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 text-[10px] font-mono font-bold cursor-pointer transition-colors shrink-0">
+                      ⚠️ {{ formatCompactTokens(insp!.estimatedTokens) }} · Pick section
+                    </button>
+                  } @else if ((insp!.sections?.length ?? 0) > 1) {
+                    <button
+                      type="button"
+                      (click)="toggleSectionPicker(src.url)"
+                      [attr.aria-label]="'Choose section for ' + (src.title || src.url)"
+                      class="px-1.5 py-0.2 rounded bg-white hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-mono cursor-pointer transition-colors shrink-0">
+                      {{ hasExplicitResolutionFragment(src.url) ? '§ Slice' : (formatCompactTokens(insp!.estimatedTokens) || 'Sections') }} ▾
+                    </button>
+                  } @else if (insp!.estimatedTokens) {
+                    <span class="px-1.5 py-0.2 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-mono shrink-0">
+                      {{ formatCompactTokens(insp!.estimatedTokens) }}
+                    </span>
+                  }
+                }
+
+                @if (isPipeableContextSource(src)) {
+                  <button
+                    type="button"
+                    [disabled]="isPiping"
+                    (click)="requestPipeStagedSource(src)"
+                    [attr.aria-label]="'Pipe ' + (src.title || src.url) + ' to workbench'"
+                    title="Snapshot this reference into your Git workbench (`| wb`)"
+                    class="px-1.5 py-0.2 rounded bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-mono font-bold cursor-pointer transition-colors shrink-0 disabled:opacity-50">
+                    {{ isPiping ? 'Piping…' : '⇥ wb' }}
+                  </button>
+                }
+
                 <button
                   type="button"
                   (click)="removeStagedSource(src.url)"
@@ -140,10 +190,93 @@
             }
           </div>
         }
+
+        <!-- Inline Section / Budget Resolution Popover for Staged Book or Article -->
+        @if (activePickerSource(); as pickerSrc) {
+          @if (activePickerInspection(); as pickerInsp) {
+            <div
+              role="region"
+              aria-label="Choose document section or context scope"
+              class="mb-2.5 p-2.5 rounded-lg border border-amber-300 bg-amber-50/90 shadow-xs flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-bold text-amber-950 truncate">
+                    📖 {{ pickerInsp.title || pickerSrc.title }}
+                  </span>
+                  @if (pickerInsp.estimatedTokens) {
+                    <span class="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono text-[10px] text-amber-900 shrink-0">
+                      Full work: {{ formatCompactTokens(pickerInsp.estimatedTokens) }}
+                    </span>
+                  }
+                </div>
+                <button
+                  type="button"
+                  (click)="closeSectionPicker()"
+                  aria-label="Close section picker"
+                  class="px-1.5 py-0.5 text-xs font-bold text-gray-500 hover:text-gray-800 cursor-pointer">
+                  ×
+                </button>
+              </div>
+
+              @if (pickerInsp.oversized) {
+                <p class="m-0 text-[11px] text-amber-900 leading-snug">
+                  This work exceeds the {{ formatCompactTokens(pickerInsp.softMaxTokens) }} single-turn soft budget. Choose a specific section below, attach the Table of Contents, or explicitly confirm full text:
+                </p>
+              }
+
+              <div class="flex items-center gap-1.5 flex-wrap">
+                @if (pickerInsp.tocUri) {
+                  <button
+                    type="button"
+                    (click)="applySectionChoice(pickerSrc.url, pickerInsp.tocUri!, 'Table of Contents')"
+                    class="px-2.5 py-1 rounded-md bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-950 cursor-pointer transition-colors">
+                    📑 Attach Table of Contents only
+                  </button>
+                }
+                @if (pickerInsp.fullUri) {
+                  <button
+                    type="button"
+                    (click)="applySectionChoice(pickerSrc.url, pickerInsp.fullUri!, 'Full Text', pickerInsp.estimatedTokens)"
+                    class="px-2.5 py-1 rounded-md bg-white hover:bg-red-50 border border-amber-300 hover:border-red-300 text-[11px] font-semibold text-gray-700 hover:text-red-800 cursor-pointer transition-colors">
+                    Use full text anyway ({{ formatCompactTokens(pickerInsp.estimatedTokens) }})
+                  </button>
+                }
+              </div>
+
+              @if ((pickerInsp.sections?.length ?? 0) > 0) {
+                <input
+                  type="text"
+                  [value]="sectionFilterText()"
+                  (input)="onSectionFilterInput($event)"
+                  placeholder="Filter chapters or sections (e.g. Letter 1, Chapter 4)..."
+                  aria-label="Filter sections"
+                  class="w-full px-2.5 py-1 text-xs bg-white border border-amber-200 rounded focus:outline-none focus:ring-1 focus:ring-amber-500" />
+
+                <div class="max-h-44 overflow-y-auto flex flex-col gap-1 pr-0.5">
+                  @for (sec of filteredPickerSections(); track sec.id) {
+                    <button
+                      type="button"
+                      (click)="applySectionChoice(pickerSrc.url, sec.uri, sec.heading, sec.estimatedTokens)"
+                      class="w-full text-left px-2.5 py-1 rounded bg-white hover:bg-sky-50 border border-amber-100 hover:border-sky-300 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors">
+                      <span class="font-semibold text-gray-800 truncate">{{ sec.heading }}</span>
+                      <span class="font-mono text-[10px] text-gray-500 shrink-0">
+                        {{ formatCompactTokens(sec.estimatedTokens) }}
+                      </span>
+                    </button>
+                  } @empty {
+                    <div class="text-[11px] text-gray-500 italic px-2 py-1">
+                      No sections match "{{ sectionFilterText() }}".
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        }
       </div>
     }
 
-    <!-- 4. Primary Chat Input Row: Left Commands Trigger, Center Textarea, Right [Send] + Live Options Pill -->
+    <!-- 4. Primary Chat Input Row -->
     @if (hasCommandsButton() && !phaseGateActive()) {
       <div class="col-start-1 self-end justify-self-end">
         <button

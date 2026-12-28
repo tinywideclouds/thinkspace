@@ -19,12 +19,13 @@ import (
 // Manager acts as the top-level orchestrator, encapsulating dependencies
 // and managing the lifecycle and caching of active chat sessions.
 type Manager struct {
-	logger           *slog.Logger
-	registry         *config.Registry
-	workspaceManager *thinkspace.ServiceManager
-	modelClient      llm.ModelClient
-	fanOutFlow       flows.Flow
-	digestManager    *DigestManager
+	logger             *slog.Logger
+	registry           *config.Registry
+	workspaceManager   *thinkspace.ServiceManager
+	modelClient        llm.ModelClient
+	fanOutFlow         flows.Flow
+	digestManager      *DigestManager
+	containerInspector thinkspace.ContainerInspector
 
 	sessionMu sync.Mutex
 	sessions  map[string]*ChatSession
@@ -55,6 +56,18 @@ func (m *Manager) SetDigestObserver(obs DigestObserver) {
 	}
 }
 
+func (m *Manager) SetContainerInspector(inspector thinkspace.ContainerInspector) {
+	if m == nil {
+		return
+	}
+	m.sessionMu.Lock()
+	defer m.sessionMu.Unlock()
+	m.containerInspector = inspector
+	for _, s := range m.sessions {
+		s.SetContainerInspector(inspector)
+	}
+}
+
 func (m *Manager) GetSession(ctx context.Context, spaceID, chatID string) (*ChatSession, error) {
 	sessionID := spaceID + ":" + chatID
 
@@ -78,6 +91,9 @@ func (m *Manager) GetSession(ctx context.Context, spaceID, chatID string) (*Chat
 	)
 	if err != nil {
 		return nil, err
+	}
+	if m.containerInspector != nil {
+		s.SetContainerInspector(m.containerInspector)
 	}
 
 	m.sessions[sessionID] = s

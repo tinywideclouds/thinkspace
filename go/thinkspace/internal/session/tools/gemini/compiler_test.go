@@ -200,3 +200,14 @@ func TestCompileRegistryTools_EnforcesRoleIsolationForChatAndArchitect(t *testin
 		t.Errorf("unexpected propose_guided_epic declaration: %+v", mgrCompiled[0].FunctionDeclarations[2])
 	}
 }
+
+func TestCompileProposeChange_RequiresThinkStateWhenActiveStateIsIntake(t *testing.T) {
+	intakeTool := tools.NewProposeChangeToolWithStates([]string{"concept", "golang"}).
+		WithToolchainGate("intake", nil, nil)
+
+	decl := gemini.CompileProposeChange(intakeTool, thinkstate.Config{})
+	if !slices.Contains(decl.Parameters.Required, tools.ActionThinkState) {
+		t.Errorf("expected %q to be required when activeThinkState is 'intake', got %v",
+			tools.ActionThinkState, decl.Parameters.Required)
+	}
+}

@@ -42,7 +42,9 @@ describe('FileDeltaBlockComponent', () => {
   });
 
   it('fetches full content via loadFileContent input and expands when header button is clicked', async () => {
-    const header = fixture.nativeElement.querySelector('button[aria-expanded]') as HTMLButtonElement;
+    const header = fixture.nativeElement.querySelector(
+      'button[aria-expanded]'
+    ) as HTMLButtonElement;
     header.click();
 
     await fixture.whenStable();
@@ -55,7 +57,9 @@ describe('FileDeltaBlockComponent', () => {
   });
 
   it('triggers expand when Enter key is pressed on preview snippet', async () => {
-    const snippetBox = fixture.nativeElement.querySelector('div[role="button"]') as HTMLElement;
+    const snippetBox = fixture.nativeElement.querySelector(
+      'div[role="button"]'
+    ) as HTMLElement;
     snippetBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
 
     await fixture.whenStable();
@@ -64,5 +68,46 @@ describe('FileDeltaBlockComponent', () => {
     expect(component.isExpanded()).toBe(true);
     expect(component.isLoading()).toBe(false);
     expect(component.fullContent()).toBe('console.log("Full file fetched!");');
+  });
+
+  it('renders a dedicated Piped card with Open in Workbench CTA (and no Expand button) when metadata.action === workbench_pipe', () => {
+    const openSpy = vi.spyOn(component.openInWorkbenchRequested, 'emit');
+
+    componentRef.setInput('path', 'references/wiki/en/Epic_of_Gilgamesh.md');
+    componentRef.setInput(
+      'summary',
+      'Piped Epic of Gilgamesh to workbench (~8420 tokens, rev 1299001).'
+    );
+    componentRef.setInput('previewSnippet', '');
+    componentRef.setInput('fileRef', '');
+    componentRef.setInput('metadata', {
+      action: 'workbench_pipe',
+      target_root: 'main',
+      target_path: 'references/wiki/en/Epic_of_Gilgamesh.md',
+      source_url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      tokens: '8420',
+      revision_id: '1299001',
+      commit_sha: 'commit-abc',
+      command: '!w epic of gilgamesh | wb',
+    });
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.textContent).toContain('📌 Piped');
+    expect(host.textContent).toContain('~8.4k tok');
+    expect(host.textContent).toContain('rev 1299001');
+    expect(host.textContent).not.toContain('Expand');
+
+    const openBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open in Workbench')
+    ) as HTMLButtonElement;
+    expect(openBtn).toBeTruthy();
+    openBtn.click();
+
+    expect(openSpy).toHaveBeenCalledWith({
+      path: 'references/wiki/en/Epic_of_Gilgamesh.md',
+      ref: 'commit-abc',
+      sourceRoot: 'main',
+    });
   });
 });

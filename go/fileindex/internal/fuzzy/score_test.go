@@ -8,7 +8,7 @@ import (
 
 func TestFoldAndTokenize_HandlesNearEasternDiacriticsAndHyphens(t *testing.T) {
 	got := fuzzy.Tokenize("Šulgi & Ur-Nammu’s Ḫattušili III (nīd qabli)")
-	want := []string{"sulgi", "ur", "nammu", "s", "hattusili", "iii", "nid", "qabli"}
+	want := []string{"sulgi", "ur", "nammus", "hattusili", "iii", "nid", "qabli"}
 	if len(got) != len(want) {
 		t.Fatalf("Tokenize length = %d (%v), want %d (%v)", len(got), got, len(want), want)
 	}

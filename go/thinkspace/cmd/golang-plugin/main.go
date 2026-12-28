@@ -13,8 +13,8 @@ import (
 	"syscall"
 
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin/facade"
+	"github.com/tinywideclouds.com/thinkspace/internal/runtime/rpc"
+	rtthinkstate "github.com/tinywideclouds.com/thinkspace/internal/runtime/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/golang"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -98,7 +98,7 @@ func main() {
 		return composite.OpenCandidateSandbox("main", cleanSandbox)
 	}
 
-	capabilities := facade.PluginCapabilities{
+	capabilities := rtthinkstate.Capabilities{
 		Name:                     "golang",
 		Extensions:               []string{".go", ".mod", ".sum"},
 		MarkerFiles:              []string{"go.mod", "go.work"},
@@ -120,13 +120,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcServer := grpc.NewServer(plugin.DefaultServerOptions()...)
-	tsServer := plugin.NewThinkStateServer(
+	grpcServer := grpc.NewServer(rpc.DefaultServerOptions()...)
+	tsServer := rtthinkstate.NewServer(
 		func(cfg thinkstate.Config) thinkstate.ThinkState {
 			return golang.New(cfg)
 		},
 		capabilities,
-		plugin.WorkbenchTargetResolver{
+		rtthinkstate.WorkbenchTargetResolver{
 			ResolveFS:      resolveFS,
 			ResolveSandbox: resolveSandbox,
 		},

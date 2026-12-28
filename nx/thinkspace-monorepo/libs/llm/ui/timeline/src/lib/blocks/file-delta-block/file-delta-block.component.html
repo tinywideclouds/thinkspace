@@ -1,72 +1,153 @@
-<div #blockContainer class="relative my-2 border border-gray-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all duration-300">
-  @if (isDebugMode()) {
-    <div class="absolute inset-0 pointer-events-none border-2 border-dashed border-yellow-500 bg-yellow-500/10 z-50 flex items-start justify-center">
-      <span class="bg-yellow-500 text-black text-[10px] font-bold px-2 py-1 rounded-b">
-        [!] SCROLL TARGET BOUNDS ({{ isExpanded() ? 'EXPANDED' : 'COLLAPSED' }})
-      </span>
-    </div>
-  }
+@if (isWorkbenchPipe()) {
+  <div
+    #blockContainer
+    class="relative my-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 shadow-2xs flex flex-col gap-2 transition-colors hover:border-emerald-300">
+    <div class="flex items-center justify-between gap-3 flex-wrap">
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <span class="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-mono text-[10px] font-bold uppercase tracking-wider shrink-0">
+          📌 Piped
+        </span>
 
-  <!-- Accessible Semantic Button Header -->
-  <button
-    type="button"
-    [attr.aria-expanded]="isExpanded()"
-    (click)="toggleExpand()"
-    class="w-full text-left flex justify-between items-center px-4 py-3 bg-gray-50 cursor-pointer hover:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 relative z-10 border-0">
-    <div class="flex items-center gap-3 min-w-0">
-      <span class="text-lg shrink-0">{{ isExpanded() ? '📂' : '📁' }}</span>
-      <div class="flex flex-col min-w-0">
-        <span class="font-mono text-xs font-bold text-blue-700 truncate">{{ path() }}</span>
-        <span class="text-xs text-gray-500 truncate">{{ summary() }}</span>
+        <button
+          type="button"
+          (click)="emitOpenInWorkbench($event)"
+          [title]="'Open ' + effectivePath() + ' in Workbench'"
+          class="font-mono text-xs font-bold text-emerald-950 hover:text-emerald-700 underline decoration-emerald-400/70 underline-offset-2 truncate bg-transparent border-0 p-0 cursor-pointer text-left">
+          {{ effectivePath() }}
+        </button>
+
+        @if (sourceRoot() && sourceRoot() !== 'main') {
+          <span class="px-1.5 py-0.2 rounded bg-white border border-emerald-200 font-mono text-[10px] text-emerald-800 shrink-0">
+            root: {{ sourceRoot() }}
+          </span>
+        }
+        @if (formattedTokens(); as tok) {
+          <span class="px-1.5 py-0.2 rounded bg-white border border-emerald-200 font-mono text-[10px] text-emerald-800 shrink-0">
+            {{ tok }}
+          </span>
+        }
+        @if (revisionId(); as rev) {
+          <span class="hidden sm:inline px-1.5 py-0.2 rounded bg-white border border-emerald-200 font-mono text-[10px] text-gray-500 shrink-0">
+            rev {{ rev }}
+          </span>
+        }
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        @if (sourceUrl(); as extUrl) {
+          <a
+            [href]="extUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="View original external source"
+            class="px-2 py-1 rounded-md bg-white hover:bg-emerald-100/60 border border-emerald-200 text-[11px] font-semibold text-emerald-800 no-underline transition-colors">
+            Source ↗
+          </a>
+        }
+
+        <button
+          type="button"
+          (click)="emitOpenInWorkbench($event)"
+          class="px-3 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs cursor-pointer transition-colors">
+          Open in Workbench ⇥
+        </button>
       </div>
     </div>
-    <div class="flex gap-2 items-center shrink-0">
-      @if (isLoading()) {
-        <span class="text-[10px] text-blue-600 font-bold uppercase tracking-widest animate-pulse mr-2">Loading...</span>
+
+    <div class="flex items-center justify-between gap-2 flex-wrap text-xs text-emerald-950/85 leading-snug">
+      <span>{{ summary() }}</span>
+      @if (pipeCommand(); as cmd) {
+        <code class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-emerald-200 text-emerald-900">
+          {{ cmd }}
+        </code>
       }
-      <span class="px-3 py-1 bg-white border border-gray-300 rounded text-xs font-bold text-gray-600 hover:text-blue-600 hover:border-blue-300 transition-colors">
-        {{ isExpanded() ? 'Collapse' : 'Expand' }}
-      </span>
     </div>
-  </button>
+  </div>
+} @else {
+  <div #blockContainer class="relative my-2 border border-gray-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all duration-300">
+    @if (isDebugMode()) {
+      <div class="absolute inset-0 pointer-events-none border-2 border-dashed border-yellow-500 bg-yellow-500/10 z-50 flex items-start justify-center">
+        <span class="bg-yellow-500 text-black text-[10px] font-bold px-2 py-1 rounded-b">
+          [!] SCROLL TARGET BOUNDS ({{ isExpanded() ? 'EXPANDED' : 'COLLAPSED' }})
+        </span>
+      </div>
+    }
 
-  <!-- Pre-expand Snippet View -->
-  @if (!isExpanded() && previewSnippet()) {
-    <div
-      style="font-size: calc(10px * var(--llm-font-scale, 1))"
-      class="bg-gray-900 text-gray-400 font-mono px-4 py-2 border-t border-gray-200 opacity-90 overflow-hidden max-h-24 relative cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 z-10"
-      role="button"
-      tabindex="0"
-      (click)="toggleExpand()"
-      (keydown.enter)="toggleExpand()">
-      <pre class="whitespace-pre-wrap m-0">{{ previewSnippet() }}</pre>
-      <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-gray-900 to-transparent"></div>
-    </div>
-  }
+    <!-- Accessible Semantic Header -->
+    <div class="w-full flex justify-between items-center px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors relative z-10 gap-3">
+      <button
+        type="button"
+        [attr.aria-expanded]="isExpanded()"
+        (click)="onPrimaryHeaderClick()"
+        class="flex-1 min-w-0 text-left flex items-center gap-3 bg-transparent border-0 p-0 cursor-pointer focus:outline-none">
+        <span class="text-lg shrink-0">{{ isExpanded() ? '📂' : '📁' }}</span>
+        <div class="flex flex-col min-w-0">
+          <span class="font-mono text-xs font-bold text-blue-700 truncate">{{ effectivePath() }}</span>
+          <span class="text-xs text-gray-500 truncate">{{ summary() }}</span>
+        </div>
+      </button>
 
-  <!-- Expanded Zoom View -->
-  @if (isExpanded()) {
-    <div
-      style="font-size: calc(11px * var(--llm-font-scale, 1))"
-      class="relative z-10 border-t border-gray-200 bg-gray-900 text-gray-100 font-mono overflow-x-auto max-h-[60vh] overflow-y-auto">
-      <table class="w-full border-collapse">
-        <tbody>
-          @for (line of displayLines(); track $index) {
-            <tr
-              [class.bg-green-900]="isLineHighlighted($index)"
-              [class.bg-opacity-40]="isLineHighlighted($index)">
-              <td class="px-2 py-0.5 text-gray-500 select-none text-right border-r border-gray-700 w-12">
-                {{ $index + 1 }}
-              </td>
-              <td
-                class="px-4 py-0.5 whitespace-pre"
-                [class.text-green-400]="isLineHighlighted($index)">
-                {{ line || ' ' }}
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
+      <div class="flex gap-1.5 items-center shrink-0">
+        @if (isLoading()) {
+          <span class="text-[10px] text-blue-600 font-bold uppercase tracking-widest animate-pulse mr-1">Loading...</span>
+        }
+        @if (effectivePath()) {
+          <button
+            type="button"
+            (click)="emitOpenInWorkbench($event)"
+            title="Open file in Workbench viewer"
+            class="px-2.5 py-1 bg-white border border-gray-300 rounded text-xs font-semibold text-gray-600 hover:text-indigo-700 hover:border-indigo-300 cursor-pointer transition-colors">
+            Open in Workbench ⇥
+          </button>
+        }
+        <button
+          type="button"
+          [attr.aria-label]="(isExpanded() ? 'Collapse ' : 'Expand ') + effectivePath()"
+          (click)="toggleExpand()"
+          class="px-3 py-1 bg-white border border-gray-300 rounded text-xs font-bold text-gray-600 hover:text-blue-600 hover:border-blue-300 cursor-pointer transition-colors">
+          {{ isExpanded() ? 'Collapse' : 'Expand' }}
+        </button>
+      </div>
     </div>
-  }
-</div>
+
+    <!-- Pre-expand Snippet View -->
+    @if (!isExpanded() && previewSnippet()) {
+      <div
+        style="font-size: calc(10px * var(--llm-font-scale, 1))"
+        class="bg-gray-900 text-gray-400 font-mono px-4 py-2 border-t border-gray-200 opacity-90 overflow-hidden max-h-24 relative cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 z-10"
+        role="button"
+        tabindex="0"
+        (click)="toggleExpand()"
+        (keydown.enter)="toggleExpand()">
+        <pre class="whitespace-pre-wrap m-0">{{ previewSnippet() }}</pre>
+        <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-gray-900 to-transparent"></div>
+      </div>
+    }
+
+    <!-- Expanded Zoom View -->
+    @if (isExpanded()) {
+      <div
+        style="font-size: calc(11px * var(--llm-font-scale, 1))"
+        class="relative z-10 border-t border-gray-200 bg-gray-900 text-gray-100 font-mono overflow-x-auto max-h-[60vh] overflow-y-auto">
+        <table class="w-full border-collapse">
+          <tbody>
+            @for (line of displayLines(); track $index) {
+              <tr
+                [class.bg-green-900]="isLineHighlighted($index)"
+                [class.bg-opacity-40]="isLineHighlighted($index)">
+                <td class="px-2 py-0.5 text-gray-500 select-none text-right border-r border-gray-700 w-12">
+                  {{ $index + 1 }}
+                </td>
+                <td
+                  class="px-4 py-0.5 whitespace-pre"
+                  [class.text-green-400]="isLineHighlighted($index)">
+                  {{ line || ' ' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+}

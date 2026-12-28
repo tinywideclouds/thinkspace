@@ -1,6 +1,8 @@
 package gemini
 
 import (
+	"strings"
+
 	"google.golang.org/genai"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
@@ -43,12 +45,21 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		targetFiles = pcCfg.TargetFilesDescription
 	}
 
+	requireThinkState := tool != nil &&
+		strings.EqualFold(tool.ActiveThinkState(), "intake") &&
+		len(tool.ValidStates()) > 0
+	if requireThinkState {
+		thinkStateDesc = "Required target ThinkState domain to execute this file-writing task in (e.g. 'concept' for Markdown documents, or a registered language toolchain such as 'golang' or 'typescript'). 'intake' cannot execute file-writing workers directly."
+	}
+
 	thinkStateSchema := &genai.Schema{
 		Type:        genai.TypeString,
 		Description: thinkStateDesc,
 	}
-	if valid := tool.ValidStates(); len(valid) > 0 {
-		thinkStateSchema.Enum = valid
+	if tool != nil {
+		if valid := tool.ValidStates(); len(valid) > 0 {
+			thinkStateSchema.Enum = valid
+		}
 	}
 
 	maxAgents := pcCfg.MaxAgents
@@ -82,14 +93,20 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		},
 	}
 
+	required := []string{tools.Intention, tools.AssignedTags, tools.ContextDigest}
+	if requireThinkState {
+		required = append(required, tools.ActionThinkState)
+	}
+
 	if maxAgents == 1 {
+		required = append(required, tools.Instruction)
 		return &genai.FunctionDeclaration{
 			Name:        tool.Name().String(),
 			Description: description,
 			Parameters: &genai.Schema{
 				Type:       genai.TypeObject,
 				Properties: props,
-				Required:   []string{tools.Intention, tools.AssignedTags, tools.ContextDigest, tools.Instruction},
+				Required:   required,
 			},
 		}
 	}
@@ -137,7 +154,7 @@ func CompileProposeChange(tool *tools.ProposeChangeTool, config thinkstate.Confi
 		Parameters: &genai.Schema{
 			Type:       genai.TypeObject,
 			Properties: props,
-			Required:   []string{tools.Intention, tools.AssignedTags, tools.ContextDigest},
+			Required:   required,
 		},
 	}
 }

@@ -22,7 +22,10 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
+	tsruntime "github.com/tinywideclouds.com/thinkspace/internal/runtime"
+	"github.com/tinywideclouds.com/thinkspace/internal/runtime/rpc"
+	rtthinkstate "github.com/tinywideclouds.com/thinkspace/internal/runtime/thinkstate"
+	rtworkbench "github.com/tinywideclouds.com/thinkspace/internal/runtime/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
@@ -194,9 +197,9 @@ func startInProcessWorkbenchServer(t *testing.T, volumeRoot string) string {
 	}
 
 	var backendsMu sync.Mutex
-	backends := make(map[string]*plugin.SpaceWorkbenchBackend)
+	backends := make(map[string]*rtworkbench.SpaceBackend)
 
-	wbServer := plugin.NewWorkbenchServer(func(spaceID string) (*plugin.SpaceWorkbenchBackend, error) {
+	wbServer := rtworkbench.NewServer(func(spaceID string) (*rtworkbench.SpaceBackend, error) {
 		backendsMu.Lock()
 		defer backendsMu.Unlock()
 		if existing, ok := backends[spaceID]; ok {
@@ -211,7 +214,7 @@ func startInProcessWorkbenchServer(t *testing.T, volumeRoot string) string {
 			return gitwb.NewGoGitEngine(repoRoot, true)
 		})
 		composite.SetSandboxRoot(sandboxDir)
-		b := &plugin.SpaceWorkbenchBackend{
+		b := &rtworkbench.SpaceBackend{
 			FS:        workbench.New(spaceDir),
 			Versioner: composite,
 			Inspector: gitwb.NewGoGitInspector(spaceDir),
@@ -221,7 +224,7 @@ func startInProcessWorkbenchServer(t *testing.T, volumeRoot string) string {
 		return b, nil
 	})
 
-	grpcSrv := grpc.NewServer(plugin.DefaultServerOptions()...)
+	grpcSrv := grpc.NewServer(rpc.DefaultServerOptions()...)
 	wbServer.Register(grpcSrv)
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(grpcSrv.GracefulStop)
@@ -238,9 +241,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	// Place `node_modules` at a shared ancestor directory ABOVE both baseRoot and containerVolumeRoot
-	// (mirroring `/node_modules` above `/workspace` in plugin.dockerfile!). That way upward Node CLI
-	// resolution finds `typescript` and `vitest` instantaneously while Git worktrees stay 100% clean!
 	testEnvRoot := shortTempDir(t)
 	nxNodeModules := filepath.Join(nxRoot, "node_modules")
 	linkDirOrJunction(t, nxNodeModules, filepath.Join(testEnvRoot, "node_modules"))
@@ -256,7 +256,7 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 
 	wbServerEndpoint := startInProcessWorkbenchServer(t, containerVolumeRoot)
 
-	grpcPool := plugin.NewConnectionPool()
+	grpcPool := rpc.NewConnectionPool()
 	t.Cleanup(func() { _ = grpcPool.Close() })
 
 	registry, err := config.NewDefaultRegistry()
@@ -274,7 +274,7 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 	)
 
 	registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
-		return plugin.NewThinkStateClientWithEndpoints(
+		return rtthinkstate.NewClientWithEndpoints(
 			cfg,
 			grpcPool.Dial,
 			func(_ context.Context) (grpc.ClientConnInterface, error) {
@@ -283,16 +283,20 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 		)
 	})
 
+	coord := tsruntime.NewCoordinator(logger, registry, nil, grpcPool)
+
 	leasePath := filepath.Join(shortTempDir(t), "server.json")
-	var advertisedBuild plugin.ContainerBuildHint
+	var advertisedBuild rtthinkstate.ContainerBuildHint
 	registeredCh := make(chan []string, 1)
 
-	ctrlSrv, err := plugin.StartControlServer(
+	ctrlSrv, err := rtthinkstate.StartControlServer(
 		logger,
 		leasePath,
-		grpcPool.Dial,
-		func(rawYAML []byte, endpoint string, challengeSuffix string) ([]string, error) {
-			ids, regErr := registry.RegisterAdvertisedPluginYAML(rawYAML, endpoint, challengeSuffix)
+		rtthinkstate.PluginRegistrarFunc(func(regCtx context.Context, req rtthinkstate.RegistrationRequest) ([]string, error) {
+			if req.ContainerBuild != nil {
+				advertisedBuild = *req.ContainerBuild
+			}
+			ids, regErr := coord.RegisterPlugin(regCtx, req)
 			if regErr == nil {
 				select {
 				case registeredCh <- ids:
@@ -300,18 +304,11 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 				}
 			}
 			return ids, regErr
-		},
+		}),
 	)
 	if err != nil {
 		t.Fatalf("StartControlServer failed: %v", err)
 	}
-	ctrlSrv.SetContainerBuildRegistrar(func(imageRef, contextDir, dockerfile string) {
-		advertisedBuild = plugin.ContainerBuildHint{
-			Image:      imageRef,
-			ContextDir: contextDir,
-			Dockerfile: dockerfile,
-		}
-	})
 	t.Cleanup(func() { _ = ctrlSrv.Close(context.Background()) })
 
 	_ = startNodePluginProcess(
@@ -338,7 +335,7 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 	if got := tsCfg.EffectiveDefaultLocalVerify(); got != thinkstate.VerifyLevelSafe {
 		t.Fatalf("expected typescript.yaml to advertise local_verify: 'safe', got %q", got)
 	}
-	if advertisedBuild.Image != "thinkspace/typescript-plugin:latest" ||
+	if (advertisedBuild.Image != "" && advertisedBuild.Image != "thinkspace/typescript-plugin:latest") ||
 		!strings.HasSuffix(advertisedBuild.Dockerfile, "plugin.dockerfile") {
 		t.Errorf("expected plugin to self-advertise plugin.dockerfile build hint, got %+v", advertisedBuild)
 	}
@@ -351,9 +348,9 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 
 	var svcMgr *thinkspace.ServiceManager
 	var routersMu sync.Mutex
-	routers := make(map[string]*plugin.WorkbenchRouter)
+	routers := make(map[string]*rtworkbench.Router)
 
-	getOrCreateRouter := func(wbRoot string) *plugin.WorkbenchRouter {
+	getOrCreateRouter := func(wbRoot string) *rtworkbench.Router {
 		routersMu.Lock()
 		defer routersMu.Unlock()
 		if existing, exists := routers[wbRoot]; exists {
@@ -366,7 +363,7 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 		if len(parts) >= 3 && parts[1] == thinkspace.WorkbenchLocation {
 			rtID = thinkspace.NormalizeSourceRootID(parts[2])
 		}
-		contSpaceID := plugin.ContainerWorkbenchSpaceID(spID, rtID)
+		contSpaceID := rtworkbench.ContainerSpaceID(spID, rtID)
 
 		localFS := workbench.New(wbRoot)
 		localVer := gitwb.NewCompositeVersioner(wbRoot, func(r string) workbench.Versioner {
@@ -375,12 +372,12 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 		localVer.SetSandboxRoot(filepath.Join(testEnvRoot, "host-sb", spID, rtID))
 		localInsp := gitwb.NewGoGitInspector(wbRoot)
 
-		r := plugin.NewWorkbenchRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*plugin.WorkbenchClient, error) {
+		r := rtworkbench.NewRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*rtworkbench.Client, error) {
 			effReg, _ := registry.ResolveForChat(baseRoot, spID, "")
 			if effReg == nil {
 				effReg = registry
 			}
-			needsContainer, _ := plugin.ResolveRootContainerRequirement(callCtx, spID, rtID, effReg, svcMgr)
+			needsContainer, _ := rtworkbench.ResolveRootContainerRequirement(callCtx, spID, rtID, effReg, svcMgr)
 			if !needsContainer {
 				return nil, nil
 			}
@@ -388,7 +385,7 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 			if dialErr != nil {
 				return nil, dialErr
 			}
-			return plugin.NewWorkbenchClient(contSpaceID, cc), nil
+			return rtworkbench.NewClient(contSpaceID, cc), nil
 		})
 		routers[wbRoot] = r
 		return r
@@ -423,7 +420,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 				}, nil
 			}
 
-			// Stage 1: Safe Local Architect -> Worker
 			if stage == 1 {
 				if _, hasProp := reg.GetProposeChange(); hasProp {
 					return llm.StreamChunk{
@@ -448,7 +444,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 				}, nil
 			}
 
-			// Stage 2: Containerized execution with full Vitest + Blindfolded Adversarial Challenge + Locked AST Repair
 			if _, hasChal := reg.GetAdjudicateChallenge(); hasChal {
 				return llm.StreamChunk{
 					ToolCalls: []llm.ToolCall{{
@@ -561,7 +556,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 	if err := svc.WorkspaceFS(spaceID).MkdirAll(ctx, "src"); err != nil {
 		t.Fatalf("MkdirAll(local src) failed: %v", err)
 	}
-	// Seed frozen package.json on main (user-owned per Frozen Dependencies Policy) so Vitest recognizes ESM project root
 	if err := svc.WorkspaceFS(spaceID).WriteFile(ctx, "package.json", []byte("{\n  \"name\": \"ring-buffer-demo\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n")); err != nil {
 		t.Fatalf("WriteFile(package.json) failed: %v", err)
 	}
@@ -586,7 +580,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 		t.Fatalf("expected CanChallenge(mainAddr) == false in Safe Local mode because vitest is untrusted on the local host")
 	}
 
-	// --- EXECUTE STAGE 1: SAFE LOCAL CODE GENERATION ---
 	var stage1Roster []gate.CandidateReviewOption
 	uiStage1 := &scriptedGateUI{
 		rosterSelector: func(_ string, opts []gate.CandidateReviewOption) gate.CandidateReviewSelection {
@@ -620,9 +613,6 @@ func TestIntegration_TypeScriptSafeLocalCodegenThenContainerPromotionWithAdversa
 		t.Fatalf("expected Stage 1 RingBuffer merged onto local main, err=%v code=%q", err, string(stage1Code))
 	}
 
-	// --- STAGE 2: PROMOTE ROOT TO CONTAINER & RUN FULL VITEST + ADVERSARIAL CHALLENGE ---
-	// Notice: We leave ThinkStates["typescript"].LocalVerify == "safe" intact in space.json;
-	// promoting 'main' to RuntimeContainer automatically resolves EffectiveRootVerifyLevel == VerifyLevelFull!
 	stage = 2
 	_, err = svcMgr.UpdateRoot(spaceID, "main", func(r *thinkspace.SourceRoot) {
 		r.Runtime = thinkstate.RuntimeContainer

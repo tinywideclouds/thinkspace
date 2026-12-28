@@ -10,7 +10,7 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
+	rtworkbench "github.com/tinywideclouds.com/thinkspace/internal/runtime/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
@@ -30,11 +30,11 @@ type ContainerRequirementsProber func(
 // ScaffoldAPI serves unified ThinkStateScaffoldSpec previews, YAML edits, per-root runtime selection,
 // per-ThinkState LocalVerifyLevel policy, and container readiness/alignment checks.
 type ScaffoldAPI struct {
-	registry               *config.Registry
-	manager                *thinkspace.ServiceManager
-	containerProber        ContainerReadinessProber
-	containerInspector     thinkspace.ContainerInspector
-	containerReqProber     ContainerRequirementsProber
+	registry           *config.Registry
+	manager            *thinkspace.ServiceManager
+	containerProber    ContainerReadinessProber
+	containerInspector thinkspace.ContainerInspector
+	containerReqProber ContainerRequirementsProber
 }
 
 func NewScaffoldAPI(
@@ -340,7 +340,7 @@ func (s *ScaffoldAPI) handleCheckReadiness(w http.ResponseWriter, r *http.Reques
 		status.State = thinkspace.ContainerStateUnavailable
 		status.Message = "Container runtime is not enabled on this host (use local mode)."
 	} else {
-		containerKey := plugin.ContainerWorkbenchSpaceID(spaceID, rootID)
+		containerKey := rtworkbench.ContainerSpaceID(spaceID, rootID)
 		ep, err := s.containerProber(r.Context(), containerKey, thinkStateID, cfg)
 		if err != nil {
 			status.Ready = false

@@ -520,8 +520,12 @@ export class LinearFeedComponent {
     this.facade.openRecipeModal?.(ev.inspection, mode);
   }
 
-  public onFlowFileClicked(ev: FlowFileInspectEvent): void {
-    this.facade.requestOpenInWorkbench?.(ev.path, ev.ref);
+  public onFlowFileClicked(ev: FlowFileInspectEvent & { sourceRoot?: string }): void {
+    this.facade.requestOpenInWorkbench?.(
+      ev.path,
+      ev.ref || undefined,
+      ev.sourceRoot
+    );
   }
 
   public onQuickApprovePlan(): void {

@@ -31,11 +31,16 @@ import { BangCommandDrawerComponent } from '../bang-command-drawer/bang-command-
 import {
   BangAutocompleteItem,
   BangFilterContext,
+  BangPipeRequestEvent,
   BangProviderSpec,
   BangQueryEvent,
   DEFAULT_BANG_PROVIDERS,
+  StagedSourceInspectionView,
+  StagedSourceSectionView,
   buildBangOptionDomId,
   filterBangProviders,
+  formatCompactTokens,
+  isPipeableContextSource,
   resolveBangContext,
   toContextSource,
 } from '../bang-command-drawer/bang-command-drawer.models';
@@ -89,9 +94,13 @@ export class ChatInputComponent {
   public bangProviders = input<ReadonlyArray<BangProviderSpec>>(DEFAULT_BANG_PROVIDERS);
   public bangSuggestions = input<BangAutocompleteItem[]>([]);
   public isBangLoading = input<boolean>(false);
+  public sourceInspections = input<Readonly<Record<string, StagedSourceInspectionView>>>({});
+  public pipingSourceUrls = input<ReadonlySet<string>>(new Set());
 
   public retryLastPrompt = output<void>();
   public bangQueryChanged = output<BangQueryEvent | null>();
+  public sourceStaged = output<ContextSource>();
+  public pipeSourceRequested = output<BangPipeRequestEvent>();
   public asideModeExited = output<void>();
   public modePresetChanged = output<string>();
   public contextStrategyChanged = output<ContextStrategy>();
@@ -111,6 +120,9 @@ export class ChatInputComponent {
 
   public activeCommand = signal<ComposerCommand | null>(null);
   public stagedSources = signal<ContextSource[]>([]);
+  public sectionPickerSourceUrl = signal<string | null>(null);
+  public sectionFilterText = signal<string>('');
+
   public shortcutPromptText = signal<string>('');
   public isEditingShortcutPrompt = signal<boolean>(false);
   public additionalText = signal<string>('');
@@ -121,6 +133,9 @@ export class ChatInputComponent {
   private bangDismissedText = signal<string | null>(null);
   private lastEmittedBangKey: string | null = null;
   private lastAsideModeSignal = false;
+
+  public readonly formatCompactTokens = formatCompactTokens;
+  public readonly isPipeableContextSource = isPipeableContextSource;
 
   constructor() {
     effect(() => {
@@ -157,6 +172,129 @@ export class ChatInputComponent {
         }
       });
     });
+  }
+
+  public activePickerSource = computed<ContextSource | null>(() => {
+    const url = this.sectionPickerSourceUrl();
+    if (!url) {
+      return null;
+    }
+    return this.stagedSources().find((s) => s.url === url) ?? null;
+  });
+
+  public activePickerInspection = computed<StagedSourceInspectionView | null>(() => {
+    const url = this.sectionPickerSourceUrl();
+    if (!url) {
+      return null;
+    }
+    return this.inspectionForSourceUrl(url);
+  });
+
+  public filteredPickerSections = computed<ReadonlyArray<StagedSourceSectionView>>(() => {
+    const insp = this.activePickerInspection();
+    const all = insp?.sections ?? [];
+    const q = this.sectionFilterText().trim().toLowerCase();
+    if (!q) {
+      return all;
+    }
+    return all.filter(
+      (sec) =>
+        sec.heading.toLowerCase().includes(q) || sec.id.toLowerCase().includes(q)
+    );
+  });
+
+  public inspectionForSourceUrl(url: string): StagedSourceInspectionView | null {
+    const map = this.sourceInspections();
+    if (map[url]) {
+      return map[url];
+    }
+    const base = url.split('#')[0];
+    return map[base] ?? null;
+  }
+
+  public hasExplicitResolutionFragment(url: string): boolean {
+    const idx = url.indexOf('#');
+    return idx !== -1 && idx + 1 < url.length;
+  }
+
+  public isSourceOversizedUnresolved(src: ContextSource): boolean {
+    if (this.hasExplicitResolutionFragment(src.url)) {
+      return false;
+    }
+    const insp = this.inspectionForSourceUrl(src.url);
+    return Boolean(insp?.status === 'ready' && insp.oversized);
+  }
+
+  public isSourcePiping(url: string): boolean {
+    return this.pipingSourceUrls().has(url);
+  }
+
+  public toggleSectionPicker(url: string): void {
+    if (this.sectionPickerSourceUrl() === url) {
+      this.sectionPickerSourceUrl.set(null);
+      this.sectionFilterText.set('');
+      return;
+    }
+    this.sectionPickerSourceUrl.set(url);
+    this.sectionFilterText.set('');
+    this.userActivity.emit();
+  }
+
+  public closeSectionPicker(): void {
+    this.sectionPickerSourceUrl.set(null);
+    this.sectionFilterText.set('');
+  }
+
+  public applySectionChoice(
+    originalUrl: string,
+    targetUri: string,
+    labelSuffix: string,
+    estimatedTokens?: number
+  ): void {
+    this.stagedSources.update((current) =>
+      current.map((src) => {
+        if (src.url !== originalUrl) {
+          return src;
+        }
+        const baseTitle = src.title.split(' · ')[0];
+        const tokHint = formatCompactTokens(estimatedTokens);
+        return {
+          ...src,
+          title: `${baseTitle} · ${labelSuffix}`,
+          url: targetUri,
+          retrievalUrl: targetUri,
+          description: tokHint ? `${labelSuffix} (${tokHint})` : labelSuffix,
+        };
+      })
+    );
+    this.closeSectionPicker();
+    this.userActivity.emit();
+  }
+
+  public replaceStagedSource(oldUrl: string, replacement: ContextSource): void {
+    this.stagedSources.update((current) => {
+      const hasReplacement = current.some(
+        (s) => s.url === replacement.url && s.url !== oldUrl
+      );
+      if (hasReplacement) {
+        return current.filter((s) => s.url !== oldUrl);
+      }
+      return current.map((s) => (s.url === oldUrl ? replacement : s));
+    });
+    if (this.sectionPickerSourceUrl() === oldUrl) {
+      this.closeSectionPicker();
+    }
+  }
+
+  public requestPipeStagedSource(src: ContextSource): void {
+    if (!isPipeableContextSource(src) || this.isSourcePiping(src.url)) {
+      return;
+    }
+    this.pipeSourceRequested.emit({
+      source: src,
+      replaceStagedUrl: src.url,
+    });
+    this.userActivity.emit();
   }
 
   public showAsideHint = computed<boolean>(
@@ -237,6 +375,14 @@ export class ChatInputComponent {
 
   public bangQuery = computed<string>(() => {
     return this.parsedBangInput()?.query ?? '';
+  });
+
+  public bangPipeToWorkbench = computed<boolean>(() => {
+    return Boolean(this.parsedBangInput()?.pipeToWorkbench);
+  });
+
+  public bangPipePath = computed<string>(() => {
+    return this.parsedBangInput()?.pipePath ?? '';
   });
 
   public filteredBangProviders = computed<BangProviderSpec[]>(() => {
@@ -421,9 +567,9 @@ export class ChatInputComponent {
       return 'Type /aside for an off-record side question while deep thinking runs...';
     }
     if (this.effectiveCommands().length > 0) {
-      return 'Type your message, / for commands, or ! for files & Wikipedia... (Shift+Enter for new line)';
+      return 'Type your message, / for commands, or ! for files, Wikipedia & Gutenberg... (Shift+Enter for new line)';
     }
-    return 'Type your message or ! for files & Wikipedia... (Shift+Enter for new line)';
+    return 'Type your message or ! for files, Wikipedia & Gutenberg... (Shift+Enter for new line)';
   });
 
   public onModePresetSelected(preset: ComposerModePreset): void {
@@ -493,12 +639,10 @@ export class ChatInputComponent {
 
   public selectBangSuggestion(item: BangAutocompleteItem): void {
     const source = toContextSource(item);
-    this.stagedSources.update((current) => {
-      if (current.some((s) => s.url === source.url)) {
-        return current;
-      }
-      return [...current, source];
-    });
+    const activeCtx = this.parsedBangInput();
+    const shouldPipe = Boolean(activeCtx?.pipeToWorkbench && isPipeableContextSource(source));
+    const rawCmd = activeCtx?.rawToken?.trim() || '';
+    const pipePath = activeCtx?.pipePath;
 
     const inputEl = this.promptInput()?.nativeElement;
     this.additionalText.set('');
@@ -509,11 +653,36 @@ export class ChatInputComponent {
       this.resetHeight(inputEl);
       inputEl.focus();
     }
+
+    if (shouldPipe) {
+      this.pipeSourceRequested.emit({
+        source,
+        ...(rawCmd ? { rawCommand: rawCmd } : {}),
+        ...(pipePath ? { path: pipePath } : {}),
+      });
+      this.userActivity.emit();
+      return;
+    }
+
+    let added = false;
+    this.stagedSources.update((current) => {
+      if (current.some((s) => s.url === source.url)) {
+        return current;
+      }
+      added = true;
+      return [...current, source];
+    });
+    if (added) {
+      this.sourceStaged.emit(source);
+    }
     this.userActivity.emit();
   }
 
   public removeStagedSource(url: string): void {
     this.stagedSources.update((current) => current.filter((s) => s.url !== url));
+    if (this.sectionPickerSourceUrl() === url) {
+      this.closeSectionPicker();
+    }
     this.userActivity.emit();
   }
 
@@ -677,6 +846,11 @@ export class ChatInputComponent {
     this.userActivity.emit();
   }
 
+  public onSectionFilterInput(event: Event): void {
+    const target = event.target as HTMLInputElement | null;
+    this.sectionFilterText.set(target?.value || '');
+  }
+
   public onAdditionalInput(textarea: HTMLTextAreaElement): void {
     const raw = textarea.value;
 
@@ -799,6 +973,12 @@ export class ChatInputComponent {
   }
 
   public onKeydown(event: KeyboardEvent, textarea: HTMLTextAreaElement): void {
+    if (event.key === 'Escape' && this.sectionPickerSourceUrl() !== null) {
+      event.preventDefault();
+      this.closeSectionPicker();
+      return;
+    }
+
     if (this.isBangActive() && this.handleBangKeydown(event)) {
       return;
     }
@@ -839,6 +1019,7 @@ export class ChatInputComponent {
       this.slashDismissedText.set(null);
       this.bangDismissedText.set(null);
       this.stagedSources.set([]);
+      this.closeSectionPicker();
       if (keepAsideStaged) {
         this.activeCommand.set(ASIDE_COMPOSER_COMMAND);
       } else {

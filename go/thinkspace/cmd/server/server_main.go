@@ -20,26 +20,29 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/tinywideclouds.com/badgerview/pkg/badgerview"
+	"github.com/tinywideclouds.com/content/llmcontent/pkg/llmcontent"
+	"github.com/tinywideclouds.com/docker/pkg/docker"
 	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
 	cmdconfig "github.com/tinywideclouds.com/thinkspace/cmd/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
 	"github.com/tinywideclouds.com/thinkspace/internal/db"
-	"github.com/tinywideclouds.com/thinkspace/internal/docker"
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
 	gitchat "github.com/tinywideclouds.com/thinkspace/internal/gitfs/chat"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/llm/gemini"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
+	"github.com/tinywideclouds.com/thinkspace/internal/runtime"
+	"github.com/tinywideclouds.com/thinkspace/internal/runtime/rpc"
+	rtthinkstate "github.com/tinywideclouds.com/thinkspace/internal/runtime/thinkstate"
+	rtworkbench "github.com/tinywideclouds.com/thinkspace/internal/runtime/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
-	"github.com/tinywideclouds.com/webcache/pkg/wikicontent"
 )
 
 func main() {
@@ -125,79 +128,6 @@ func spaceAndRootFromWorkbenchPath(baseRoot string, workbenchDir string) (spaceI
 	return spaceID, thinkspace.DefaultSourceRootID
 }
 
-func buildContainerInspector(
-	containerMgr *docker.ContainerManager,
-	grpcPool *plugin.ConnectionPool,
-) thinkspace.ContainerInspector {
-	if containerMgr == nil {
-		return nil
-	}
-	return func(ctx context.Context, spaceID string, rootID string, thinkStateID string, cfg thinkstate.Config) thinkspace.ContainerRuntimeProfile {
-		insp := containerMgr.InspectThinkStateContainers(ctx, cfg)
-		daemonCheck := thinkstate.RequirementCheckResult{
-			ID:          "docker",
-			Name:        "Docker Engine",
-			Satisfied:   insp.DaemonReachable,
-			Detail:      insp.DaemonDetail,
-			InstallHint: "Start Docker Desktop or the local Docker daemon",
-		}
-		if !insp.DaemonReachable {
-			return thinkspace.ContainerRuntimeProfile{
-				Supported:    true,
-				State:        thinkspace.ContainerStateUnavailable,
-				Ready:        false,
-				Image:        insp.Image,
-				Requirements: []thinkstate.RequirementCheckResult{daemonCheck},
-			}
-		}
-
-		checks := []thinkstate.RequirementCheckResult{daemonCheck}
-		if !insp.Warm() || grpcPool == nil {
-			return thinkspace.ContainerRuntimeProfile{
-				Supported:    true,
-				State:        thinkspace.ContainerStateNeedsProvision,
-				Ready:        true,
-				Image:        insp.Image,
-				Requirements: checks,
-			}
-		}
-
-		if len(cfg.Toolchain.Requirements) > 0 {
-			containerSpaceID := plugin.ContainerWorkbenchSpaceID(spaceID, rootID)
-			remoteChecks, supported, err := plugin.ProbeRemoteRequirements(
-				ctx,
-				grpcPool.Dial,
-				insp.PluginEndpoint,
-				insp.WorkbenchEndpoint,
-				containerSpaceID,
-				thinkStateID,
-				cfg.Toolchain.Requirements,
-				thinkstate.DefaultRequirementProbeTimeout,
-			)
-			if err == nil && supported {
-				checks = append(checks, remoteChecks...)
-				if !thinkstate.AllRequirementsSatisfied(remoteChecks) {
-					return thinkspace.ContainerRuntimeProfile{
-						Supported:    true,
-						State:        thinkspace.ContainerStateMisaligned,
-						Ready:        false,
-						Image:        insp.Image,
-						Requirements: checks,
-					}
-				}
-			}
-		}
-
-		return thinkspace.ContainerRuntimeProfile{
-			Supported:    true,
-			State:        thinkspace.ContainerStateReady,
-			Ready:        true,
-			Image:        insp.Image,
-			Requirements: checks,
-		}
-	}
-}
-
 func run(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -220,20 +150,20 @@ func run(
 
 	sysEmitter := telemetry.NewSlogEmitter(logger)
 
-	var grpcPool *plugin.ConnectionPool
-	var containerMgr *docker.ContainerManager
-	var imgMgr *docker.ImageManager
+	var grpcPool *rpc.ConnectionPool
+	var containerMgr *runtime.ContainerManager
+	var runtimeCoord *runtime.Coordinator
 
 	if enablePlugins {
-		grpcPool = plugin.NewConnectionPool()
+		grpcPool = rpc.NewConnectionPool()
 		defer func() { _ = grpcPool.Close() }()
 
 		if dockerCli, dockerErr := docker.NewClientFromEnv(); dockerErr == nil {
-			imgMgr = docker.NewImageManager(dockerCli, nil)
+			imgMgr := docker.NewImageManager(dockerCli, nil)
 			if goRoot := locateDevGoWorkspaceRoot(); goRoot != "" {
 				registerDevBuildSources(logger, imgMgr, goRoot)
 			}
-			containerMgr = docker.NewContainerManager(logger, dockerCli, imgMgr)
+			containerMgr = runtime.NewContainerManager(logger, dockerCli, imgMgr)
 			containerMgr.SetStopOnClose(stopContainers)
 			defer func() {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -246,8 +176,10 @@ func run(
 			logger.Warn("Docker client unavailable; containerized workbenches will require explicit endpoints or runtime: local", "error", dockerErr)
 		}
 
+		runtimeCoord = runtime.NewCoordinator(logger, registry, containerMgr, grpcPool)
+
 		registry.RegisterThinkStateFactory("plugin", func(cfg thinkstate.Config) thinkstate.ThinkState {
-			var containerDialer plugin.ContainerDialer
+			var containerDialer rtthinkstate.ContainerDialer
 			if containerMgr != nil {
 				containerDialer = func(callCtx context.Context) (grpc.ClientConnInterface, error) {
 					startedEndpoint, startErr := containerMgr.EnsurePluginContainer(callCtx, cfg, thinkspace.PullAlways, sysEmitter)
@@ -258,7 +190,7 @@ func run(
 				}
 			}
 
-			return plugin.NewThinkStateClientWithEndpoints(
+			return rtthinkstate.NewClientWithEndpoints(
 				cfg,
 				func(endpoint string) (grpc.ClientConnInterface, error) {
 					target := strings.TrimSpace(endpoint)
@@ -274,24 +206,9 @@ func run(
 			)
 		})
 
-		controlSrv, ctrlErr := plugin.StartControlServer(
-			logger,
-			"",
-			grpcPool.Dial,
-			registry.RegisterAdvertisedPluginYAML,
-		)
+		controlSrv, ctrlErr := rtthinkstate.StartControlServer(logger, "", runtimeCoord)
 		if ctrlErr != nil {
 			return fmt.Errorf("starting loopback plugin control server: %w", ctrlErr)
-		}
-		if imgMgr != nil {
-			controlSrv.SetContainerBuildRegistrar(func(imageRef string, contextDir string, dockerfile string) {
-				imgMgr.RegisterBuildSource(imageRef, docker.NewDirectoryBuildSource(contextDir, dockerfile))
-				logger.Info("🐳 Registered plugin-advertised container build source",
-					"image", imageRef,
-					"context_dir", contextDir,
-					"dockerfile", dockerfile,
-				)
-			})
 		}
 		defer func() {
 			ctrlShutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -329,6 +246,7 @@ func run(
 	baseRoot := filepath.Join(homeDirectory, "Documents", rootName)
 	dbPath := filepath.Join(baseRoot, ".graphdb")
 	fileIndexDBPath := filepath.Join(baseRoot, ".fileindex")
+	contentCachePath := filepath.Join(baseRoot, ".webcache")
 	navigatorYAMLPath := filepath.Join(baseRoot, "navigator.yaml")
 
 	if cleanDB {
@@ -383,9 +301,9 @@ func run(
 
 	var serviceManager *thinkspace.ServiceManager
 	var routersMu sync.Mutex
-	routers := make(map[string]*plugin.WorkbenchRouter)
+	routers := make(map[string]*rtworkbench.Router)
 
-	getOrCreateRouter := func(workbenchRoot string) *plugin.WorkbenchRouter {
+	getOrCreateRouter := func(workbenchRoot string) *rtworkbench.Router {
 		routersMu.Lock()
 		defer routersMu.Unlock()
 
@@ -394,13 +312,13 @@ func run(
 		}
 
 		spaceID, rootID := spaceAndRootFromWorkbenchPath(baseRoot, workbenchRoot)
-		containerSpaceID := plugin.ContainerWorkbenchSpaceID(spaceID, rootID)
+		containerSpaceID := rtworkbench.ContainerSpaceID(spaceID, rootID)
 
 		localFS := workbench.New(workbenchRoot)
 		localVer := gitwb.NewCompositeVersioner(workbenchRoot, baseEngineFactory)
 		localInsp := gitwb.NewGoGitInspector(workbenchRoot)
 
-		router := plugin.NewWorkbenchRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*plugin.WorkbenchClient, error) {
+		router := rtworkbench.NewRouter(localFS, localVer, localInsp, func(callCtx context.Context) (*rtworkbench.Client, error) {
 			if !enablePlugins || grpcPool == nil {
 				return nil, nil
 			}
@@ -408,7 +326,7 @@ func run(
 			if effReg == nil {
 				effReg = registry
 			}
-			needsContainer, explicitEndpoint := plugin.ResolveRootContainerRequirement(callCtx, spaceID, rootID, effReg, serviceManager)
+			needsContainer, explicitEndpoint := rtworkbench.ResolveRootContainerRequirement(callCtx, spaceID, rootID, effReg, serviceManager)
 			if !needsContainer {
 				return nil, nil
 			}
@@ -433,7 +351,7 @@ func run(
 			if dialErr != nil {
 				return nil, dialErr
 			}
-			return plugin.NewWorkbenchClient(containerSpaceID, cc), nil
+			return rtworkbench.NewClient(containerSpaceID, cc), nil
 		})
 
 		routers[workbenchRoot] = router
@@ -473,19 +391,35 @@ func run(
 	})
 	serviceManager.SetRepoCloner(gitfs.CloneRepository)
 
-	wikiCacheDir := filepath.Join(baseRoot, ".webcache", "wiki")
-	wikiSvc, wikiErr := wikicontent.NewService(wikicontent.Config{
-		CacheDir:  wikiCacheDir,
-		UserAgent: "ThinkSpace/0.1 (https://tinywideclouds.com; dev@tinywideclouds.com)",
+	llmContentSvc, llmContentErr := llmcontent.New(llmcontent.Config{
+		BaseDir:        contentCachePath,
+		SoftMaxTokens:  llmcontent.DefaultSoftMaxTokens,
+		EstimateTokens: cognition.EstimateTextTokens,
 	})
-	if wikiErr != nil {
-		logger.Warn("Failed initializing Wikipedia content cache; falling back to URLContext", "error", wikiErr)
+	if llmContentErr != nil {
+		logger.Warn("Failed initializing LLM content service; !w and !g will fall back to URLContext", "error", llmContentErr)
 	} else {
-		const defaultWikiMaxTokens = 25000
-		serviceManager.AddVirtualProvider(
-			workbench.NewWebCacheAdapter(wikiSvc, defaultWikiMaxTokens, cognition.EstimateTextTokens),
-		)
-		logger.Info("📚 Registered virtual workbench provider", "scheme", wikiSvc.Scheme(), "cache_dir", wikiCacheDir)
+		defer func() {
+			if closeErr := llmContentSvc.Close(); closeErr != nil {
+				logger.Warn("Failed closing LLM content service", "error", closeErr)
+			}
+		}()
+		for _, src := range llmContentSvc.Sources() {
+			serviceManager.AddVirtualProvider(
+				workbench.NewWebCacheAdapter(src, llmcontent.DefaultSoftMaxTokens, cognition.EstimateTextTokens),
+			)
+		}
+		logger.Info("📚 Initialized LLM content service", "schemes", []string{"wiki", "gutenberg"}, "dir", contentCachePath)
+
+		go func() {
+			syncCtx, syncCancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer syncCancel()
+			if res, syncErr := llmContentSvc.SyncCatalogs(syncCtx); syncErr != nil {
+				logger.Warn("Background Gutenberg catalog sync failed", "error", syncErr)
+			} else if !res.Skipped {
+				logger.Info("📖 Gutenberg catalog synchronized", "records", res.RecordCount, "not_modified", res.NotModified)
+			}
+		}()
 	}
 
 	fileIdx, fileIdxErr := fileindex.New(fileindex.Config{
@@ -527,9 +461,12 @@ func run(
 	}
 	digestManager := session.NewDigestManager(logger, modelClient, digestCfg)
 
-	turnManager := session.NewManager(logger, registry, serviceManager, modelClient, fanOutFlow, digestManager)
+	containerInspector := runtimeCoord.ContainerInspector()
 
-	listener, actualPort, err := plugin.ListenPreferredOrDynamic(bindHost, preferredPort)
+	turnManager := session.NewManager(logger, registry, serviceManager, modelClient, fanOutFlow, digestManager)
+	turnManager.SetContainerInspector(containerInspector)
+
+	listener, actualPort, err := rtthinkstate.ListenPreferredOrDynamic(bindHost, preferredPort)
 	if err != nil {
 		return err
 	}
@@ -544,25 +481,27 @@ func run(
 	managementAPI.RegisterHandlers(mux)
 
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
+	if llmContentSvc != nil {
+		workbenchAPI.SetContentSnapshotter(llmContentSvc)
+	}
 	workbenchAPI.RegisterHandlers(mux)
 
 	var containerProber api.ContainerReadinessProber
 	var containerReqProber api.ContainerRequirementsProber
-	if enablePlugins && containerMgr != nil && grpcPool != nil {
+	if enablePlugins && runtimeCoord != nil && containerMgr != nil {
 		containerProber = func(probeCtx context.Context, containerSpaceID, _ string, tsCfg thinkstate.Config) (string, error) {
 			spaceKey, _, _ := strings.Cut(containerSpaceID, "--")
 			policy := thinkspace.PullAlways
 			if settings, err := serviceManager.GetSpaceSettings(spaceKey); err == nil {
 				policy = settings.EffectiveImagePolicy()
 			}
-			wbEp, _, err := containerMgr.EnsureThinkStateEndpoints(probeCtx, tsCfg, policy, sysEmitter)
+			wbEp, _, err := runtimeCoord.EnsureContainerReady(probeCtx, tsCfg, policy, sysEmitter)
 			return wbEp, err
 		}
 		containerReqProber = func(probeCtx context.Context, containerSpaceID, thinkStateID, wbEp string, tsCfg thinkstate.Config) ([]thinkstate.RequirementCheckResult, bool, error) {
 			insp := containerMgr.InspectThinkStateContainers(probeCtx, tsCfg)
-			return plugin.ProbeRemoteRequirements(
+			return runtimeCoord.ProbeRemoteRequirements(
 				probeCtx,
-				grpcPool.Dial,
 				insp.PluginEndpoint,
 				wbEp,
 				containerSpaceID,
@@ -574,12 +513,15 @@ func run(
 	}
 
 	scaffoldAPI := api.NewScaffoldAPI(registry, serviceManager, containerProber)
-	scaffoldAPI.SetContainerInspector(buildContainerInspector(containerMgr, grpcPool))
+	scaffoldAPI.SetContainerInspector(containerInspector)
 	scaffoldAPI.SetContainerRequirementsProber(containerReqProber)
 	scaffoldAPI.RegisterHandlers(mux)
 
 	if fileIdx != nil {
 		mux.Handle("/api/fileindex/", http.StripPrefix("/api/fileindex", fileIdx.Handler()))
+	}
+	if llmContentSvc != nil {
+		mux.Handle("/api/content/", http.StripPrefix("/api/content", llmContentSvc.Handler()))
 	}
 	mux.Handle("/api/badger/", http.StripPrefix("/api/badger", badgerExplorer.Handler()))
 
@@ -588,6 +530,7 @@ func run(
 
 	webSocketServer := api.NewServer(logger, registry, serviceManager, turnManager)
 	webSocketServer.RegisterHandlers(mux)
+	workbenchAPI.SetGraphBroadcaster(webSocketServer)
 
 	httpServer := &http.Server{
 		Addr:              listener.Addr().String(),

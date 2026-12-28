@@ -28,15 +28,17 @@ const (
 
 // Suggestion represents a single ranked workbench file match returned to autocomplete clients.
 type Suggestion struct {
-	ID          string   `json:"id"`
-	Scope       string   `json:"scope"`
-	Path        string   `json:"path"`
-	URI         string   `json:"uri"`
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Headings    []string `json:"headings,omitempty"`
-	Score       float64  `json:"score"`
+	ID           string   `json:"id"`
+	Scope        string   `json:"scope"`
+	Path         string   `json:"path"`
+	URI          string   `json:"uri"`
+	CanonicalURI string   `json:"canonicalUri,omitempty"`
+	Title        string   `json:"title"`
+	Description  string   `json:"description,omitempty"`
+	Tokens       int      `json:"tokens,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Headings     []string `json:"headings,omitempty"`
+	Score        float64  `json:"score"`
 }
 
 // Observer is the minimal write-through mutation hook that a workspace/workbench service
@@ -47,7 +49,7 @@ type Observer interface {
 	RemovePrefix(scope string, relPrefix string)
 }
 
-// Catalog extends Observer with scope registration, fast external-change reconciliation, and fuzzy lookup.
+// Catalog extends Observer with scope registration, fast external-change reconciliation, fuzzy lookup, and AST graph neighbors.
 type Catalog interface {
 	Observer
 	RegisterScope(scope string, root fs.FS) error
@@ -55,6 +57,7 @@ type Catalog interface {
 	EnsureSynced(ctx context.Context, scope string) (db.SyncStats, error)
 	RefreshScope(ctx context.Context, scope string) error
 	Search(ctx context.Context, scope string, query string, limit int) ([]Suggestion, error)
+	Related(ctx context.Context, scope string, target string, limit int) ([]RelatedFile, error)
 	Close() error
 }
 
@@ -70,6 +73,9 @@ type Options struct {
 type indexedDoc struct {
 	record      db.StoredRecord
 	uri         string
+	normCanon   string
+	normParent  string
+	normLinks   map[string]struct{}
 	description string
 	fields      []fuzzy.WeightedField
 }
@@ -190,6 +196,9 @@ func compileIndexedDoc(rec db.StoredRecord) indexedDoc {
 	if strings.TrimSpace(rec.Title) == "" {
 		rec.Title = humanizeBaseFilename(cleanPath)
 	}
+	if rec.Tokens <= 0 && rec.Size > 0 {
+		rec.Tokens = max(1, int((rec.Size+3)/4))
+	}
 
 	baseNoExt := strings.TrimSuffix(path.Base(cleanPath), path.Ext(cleanPath))
 	dirTokens := path.Dir(cleanPath)
@@ -233,9 +242,22 @@ func compileIndexedDoc(rec db.StoredRecord) indexedDoc {
 		desc = cleanPath + " — " + desc
 	}
 
+	normLinks := make(map[string]struct{}, len(rec.Links))
+	for _, l := range rec.Links {
+		if nl := normalizeGraphRef(l); nl != "" {
+			normLinks[nl] = struct{}{}
+			if baseOnly, _, hasFrag := strings.Cut(nl, "#"); hasFrag && baseOnly != "" {
+				normLinks[baseOnly] = struct{}{}
+			}
+		}
+	}
+
 	return indexedDoc{
 		record:      rec,
 		uri:         FormatURI(cleanPath),
+		normCanon:   normalizeGraphRef(rec.CanonicalURI),
+		normParent:  normalizeGraphRef(rec.ParentURI),
+		normLinks:   normLinks,
 		description: desc,
 		fields:      fields,
 	}
@@ -257,15 +279,20 @@ func extractRecordFromBytes(
 		contentHash = sha256Hex(raw)
 	}
 	return db.StoredRecord{
-		Scope:       scope,
-		Path:        relPath,
-		Size:        size,
-		ModTimeNano: modTimeNano,
-		ContentHash: contentHash,
-		Title:       meta.Title,
-		Overview:    meta.Overview,
-		Tags:        meta.Tags,
-		Headings:    meta.Headings,
+		Scope:        scope,
+		Path:         relPath,
+		Size:         size,
+		ModTimeNano:  modTimeNano,
+		ContentHash:  contentHash,
+		Title:        meta.Title,
+		Overview:     meta.Overview,
+		Tags:         meta.Tags,
+		Headings:     meta.Headings,
+		CanonicalURI: meta.CanonicalURI,
+		ParentURI:    meta.ParentURI,
+		SourceURL:    meta.SourceURL,
+		Tokens:       meta.Tokens,
+		Links:        meta.Links,
 	}, true
 }
 
@@ -637,7 +664,7 @@ func (s *Service) Search(ctx context.Context, scope string, query string, limit 
 		return out, nil
 	}
 
-	var matches []Suggestion
+	matches := make([]Suggestion, 0)
 	for _, doc := range snapshot {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -659,22 +686,21 @@ func (s *Service) Search(ctx context.Context, scope string, query string, limit 
 	if len(matches) > limit {
 		matches = matches[:limit]
 	}
-	if matches == nil {
-		return []Suggestion{}, nil
-	}
 	return matches, nil
 }
 
 func toSuggestion(doc indexedDoc, score float64) Suggestion {
 	return Suggestion{
-		ID:          doc.record.Scope + ":" + doc.record.Path,
-		Scope:       doc.record.Scope,
-		Path:        doc.record.Path,
-		URI:         doc.uri,
-		Title:       doc.record.Title,
-		Description: doc.description,
-		Tags:        append([]string(nil), doc.record.Tags...),
-		Headings:    append([]string(nil), doc.record.Headings...),
-		Score:       score,
+		ID:           doc.record.Scope + ":" + doc.record.Path,
+		Scope:        doc.record.Scope,
+		Path:         doc.record.Path,
+		URI:          doc.uri,
+		CanonicalURI: doc.record.CanonicalURI,
+		Title:        doc.record.Title,
+		Description:  doc.description,
+		Tokens:       doc.record.Tokens,
+		Tags:         append([]string(nil), doc.record.Tags...),
+		Headings:     append([]string(nil), doc.record.Headings...),
+		Score:        score,
 	}
 }

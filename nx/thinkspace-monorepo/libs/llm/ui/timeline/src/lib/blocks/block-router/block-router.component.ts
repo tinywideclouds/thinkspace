@@ -21,6 +21,7 @@ import {
 } from '@org/llm-ui-chat';
 import {
   FileDeltaBlockComponent,
+  FileDeltaOpenWorkbenchEvent,
   TimelineFileContentLoader,
 } from '../file-delta-block/file-delta-block.component';
 import {
@@ -89,7 +90,7 @@ export class BlockRouterComponent {
   public openRecipeModalRequested = output<OpenRecipeModalEvent>();
   public inspectFlowRequested = output<FlowExecutionItemView>();
   public viewGraphRequested = output<string>();
-  public flowFileClicked = output<FlowFileInspectEvent>();
+  public flowFileClicked = output<FlowFileInspectEvent & { sourceRoot?: string }>();
   public approvePlanRequested = output<void>();
   public approveWorkerReviewRequested = output<void>();
   public cancelFlowRequested = output<FlowExecutionItemView>();
@@ -114,6 +115,14 @@ export class BlockRouterComponent {
   public isEditMode = computed<boolean>(() => Boolean(this.ctx().isEditMode));
   public isFocusMode = computed<boolean>(() => Boolean(this.ctx().isFocusMode));
   public isDebugMode = computed<boolean>(() => Boolean(this.ctx().isDebugMode));
+
+  public onFileDeltaOpenInWorkbench(ev: FileDeltaOpenWorkbenchEvent): void {
+    this.flowFileClicked.emit({
+      path: ev.path,
+      ref: ev.ref || '',
+      ...(ev.sourceRoot ? { sourceRoot: ev.sourceRoot } : {}),
+    });
+  }
 
   public isThinkStateTransition(item: ChatItem): boolean {
     return item.metadata?.['event_kind'] === 'thinkstate_transition';

@@ -11,9 +11,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	thinkstate_runtime "github.com/tinywideclouds.com/thinkspace/internal/runtime/thinkstate"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
@@ -431,8 +432,8 @@ python:
 	if !ok || pyTS == nil {
 		t.Fatalf("expected 'python' ThinkState to be registered")
 	}
-	if _, isPlugin := pyTS.(*plugin.ThinkStateClient); !isPlugin {
-		t.Errorf("expected 'python' to instantiate *plugin.ThinkStateClient, got %T", pyTS)
+	if _, isPlugin := pyTS.(*thinkstate_runtime.Client); !isPlugin {
+		t.Errorf("expected 'python' to instantiate *rtthinkstate.Client, got %T", pyTS)
 	}
 	if pyTS.Config().EffectiveRuntime() != thinkstate.RuntimeContainer {
 		t.Errorf("expected python RuntimeContainer, got %q", pyTS.Config().EffectiveRuntime())

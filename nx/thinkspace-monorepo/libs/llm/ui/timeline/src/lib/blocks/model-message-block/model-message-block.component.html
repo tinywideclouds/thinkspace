@@ -169,8 +169,10 @@
               [summary]="fileItem.content"
               [previewSnippet]="fileItem.previewSnippet"
               [fileRef]="fileItem.fileRef"
+              [metadata]="fileItem.metadata || {}"
               [isDebugMode]="isDebugMode()"
-              [loadFileContent]="loadFileContent()">
+              [loadFileContent]="loadFileContent()"
+              (openInWorkbenchRequested)="openFileInWorkbenchRequested.emit($event)">
             </llm-file-delta-block>
           }
         }

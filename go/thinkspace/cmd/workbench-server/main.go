@@ -15,7 +15,8 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/gitfs"
 	gitwb "github.com/tinywideclouds.com/thinkspace/internal/gitfs/workbench"
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
+	"github.com/tinywideclouds.com/thinkspace/internal/runtime/rpc"
+	rtworkbench "github.com/tinywideclouds.com/thinkspace/internal/runtime/workbench"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 	"google.golang.org/grpc"
 )
@@ -56,9 +57,9 @@ func main() {
 	}
 
 	var backendsMu sync.Mutex
-	backends := make(map[string]*plugin.SpaceWorkbenchBackend)
+	backends := make(map[string]*rtworkbench.SpaceBackend)
 
-	resolveBackend := func(spaceID string) (*plugin.SpaceWorkbenchBackend, error) {
+	resolveBackend := func(spaceID string) (*rtworkbench.SpaceBackend, error) {
 		cleanID := strings.TrimSpace(spaceID)
 		if cleanID == "" || strings.ContainsAny(cleanID, `/\`) || cleanID == "." || cleanID == ".." || strings.HasPrefix(cleanID, ".") {
 			return nil, fmt.Errorf("invalid space_id %q", spaceID)
@@ -90,7 +91,7 @@ func main() {
 			_ = composite.MountRepo(context.Background(), workbench.RepoMount{Name: repoName})
 		}
 
-		b := &plugin.SpaceWorkbenchBackend{
+		b := &rtworkbench.SpaceBackend{
 			FS:        workbench.New(spaceDir),
 			Versioner: composite,
 			Inspector: gitwb.NewGoGitInspector(spaceDir),
@@ -107,8 +108,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcServer := grpc.NewServer(plugin.DefaultServerOptions()...)
-	wbServer := plugin.NewWorkbenchServer(resolveBackend)
+	grpcServer := grpc.NewServer(rpc.DefaultServerOptions()...)
+	wbServer := rtworkbench.NewServer(resolveBackend)
 	wbServer.Register(grpcServer)
 
 	go func() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -116,12 +117,40 @@ func tasksHaveDisjointTargetFiles(tasks []flows.SubAgentTask) bool {
 	return true
 }
 
+// inferExpectedToolchainThinkState detects when target_files clearly target a compiled/typed
+// language domain so 'intake' or 'concept' do not silently absorb code files when a plugin daemon is offline.
+func inferExpectedToolchainThinkState(paths []string) (expectedState string, matchedExt string) {
+	for _, p := range paths {
+		ext := strings.ToLower(path.Ext(strings.TrimSpace(p)))
+		switch ext {
+		case ".ts", ".tsx", ".mts", ".cts":
+			return "typescript", ext
+		case ".go":
+			return "golang", ext
+		case ".py", ".pyi":
+			return "python", ext
+		case ".rs":
+			return "rust", ext
+		}
+	}
+	return "", ""
+}
+
+func collectAllTargetFiles(shared []string, perAgent []AgentInstruction) []string {
+	var all []string
+	all = append(all, shared...)
+	for _, item := range perAgent {
+		all = append(all, item.TargetFiles...)
+	}
+	return all
+}
+
 type ProposeChangeTool struct {
-	validStates       []string
-	activeThinkState  string
-	maxAgents         int
-	needsScaffold     ToolchainScaffoldChecker
-	scaffoldSpecs     ScaffoldSpecProvider
+	validStates      []string
+	activeThinkState string
+	maxAgents        int
+	needsScaffold    ToolchainScaffoldChecker
+	scaffoldSpecs    ScaffoldSpecProvider
 }
 
 func NewProposeChangeTool() *ProposeChangeTool {
@@ -156,6 +185,13 @@ func (t *ProposeChangeTool) WithToolchainGate(
 	return t
 }
 
+func (t *ProposeChangeTool) ActiveThinkState() string {
+	if t == nil {
+		return ""
+	}
+	return t.activeThinkState
+}
+
 func (t *ProposeChangeTool) MaxAgents() int {
 	if t == nil {
 		return 0
@@ -186,6 +222,29 @@ func (t *ProposeChangeTool) resolveScaffoldSpec(ctx context.Context, targetState
 	return thinkspace.ScaffoldSpec{ThinkState: targetState}
 }
 
+func (t *ProposeChangeTool) interceptWithSystemMessage(
+	ec ExecutionContext,
+	channel string,
+	telemetryMsg string,
+	systemPromptMsg string,
+) (ToolResponse, error) {
+	if ec.Emitter != nil && telemetryMsg != "" {
+		ec.Emitter.Emit(channel, telemetry.Event{
+			ID:        uuid.NewV7(),
+			Type:      "system_intercept",
+			Timestamp: time.Now(),
+			Message:   telemetryMsg,
+		})
+	}
+	if ec.Bundle != nil {
+		ec.Bundle.Trajectory.WorkingMemory = append(ec.Bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
+			Role:    "user",
+			Content: systemPromptMsg,
+		})
+	}
+	return ToolResponse{}, nil
+}
+
 func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (ToolResponse, error) {
 	argumentBytes, err := json.Marshal(ec.RawArguments)
 	if err != nil {
@@ -207,17 +266,6 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		return ToolResponse{}, fmt.Errorf("invalid propose_change schema: %w", err)
 	}
 
-	explicitThinkState := strings.TrimSpace(request.ThinkState)
-	if explicitThinkState != "" && len(t.validStates) > 0 && !slices.Contains(t.validStates, explicitThinkState) {
-		if ec.Bundle != nil {
-			ec.Bundle.Trajectory.WorkingMemory = append(ec.Bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
-				Role:    "user",
-				Content: fmt.Sprintf("[System: Think state %q does not exist. Valid states are: %s.]", explicitThinkState, strings.Join(t.validStates, ", ")),
-			})
-		}
-		return ToolResponse{}, nil
-	}
-
 	if strings.TrimSpace(request.Instruction) == "" && len(request.AgentInstructions) == 0 {
 		if ec.Emitter != nil {
 			ec.Emitter.Emit(channel, telemetry.Event{
@@ -228,6 +276,72 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 			})
 		}
 		return ToolResponse{}, fmt.Errorf("manager provided empty instruction")
+	}
+
+	explicitThinkState := strings.TrimSpace(request.ThinkState)
+	allRawPaths := collectAllTargetFiles(request.TargetFiles, request.AgentInstructions)
+	inferredToolchain, matchedExt := inferExpectedToolchainThinkState(allRawPaths)
+
+	// Guard 1: 'intake' is an orchestration router, not a file-patching worker ThinkState.
+	if strings.EqualFold(t.activeThinkState, "intake") && (explicitThinkState == "" || strings.EqualFold(explicitThinkState, "intake")) {
+		if inferredToolchain != "" && len(t.validStates) > 0 && !slices.Contains(t.validStates, inferredToolchain) {
+			return t.interceptWithSystemMessage(
+				ec,
+				channel,
+				fmt.Sprintf("Blocked intake propose_change for %s files: '%s' ThinkState plugin is offline/unregistered.", matchedExt, inferredToolchain),
+				fmt.Sprintf("[System: Cannot delegate %s files to the workbench because the '%s' ThinkState plugin is not currently registered or connected to this server (available ThinkStates: %s). Do NOT call propose_change under 'intake' or 'concept' for %s source files; inform the user directly in chat that the '%s' plugin daemon is offline so they can start it and retry.]",
+					matchedExt, inferredToolchain, strings.Join(t.validStates, ", "), matchedExt, inferredToolchain),
+			)
+		}
+		if inferredToolchain != "" && slices.Contains(t.validStates, inferredToolchain) {
+			explicitThinkState = inferredToolchain
+		} else {
+			validLabel := strings.Join(t.validStates, ", ")
+			if validLabel == "" {
+				validLabel = "concept"
+			}
+			return t.interceptWithSystemMessage(
+				ec,
+				channel,
+				"Manager omitted think_state while active ThinkState is 'intake'.",
+				fmt.Sprintf("[System: 'intake' is a routing ThinkState and cannot execute file-writing workers directly. Re-invoke propose_change with an explicit think_state from [%s] (use 'concept' for Markdown documents), or answer directly in chat if the required language plugin is unavailable.]", validLabel),
+			)
+		}
+	}
+
+	// Guard 2: Unknown explicit think_state (including 'intake' when stripped from validStates, or an offline plugin).
+	if explicitThinkState != "" && len(t.validStates) > 0 && !slices.Contains(t.validStates, explicitThinkState) {
+		return t.interceptWithSystemMessage(
+			ec,
+			channel,
+			fmt.Sprintf("Unknown or offline think_state '%s' on propose_change.", explicitThinkState),
+			fmt.Sprintf("[System: Think state %q is not currently registered or connected. Available states are: %s. If %q requires an external plugin daemon, inform the user directly in chat that the plugin is offline rather than falling back to 'intake' or 'concept'.]",
+				explicitThinkState, strings.Join(t.validStates, ", "), explicitThinkState),
+		)
+	}
+
+	// Guard 3: Prevent routing compiled source files (.ts, .go, .py, .rs) into 'concept' when the language plugin is offline.
+	effectiveTargetState := explicitThinkState
+	if effectiveTargetState == "" {
+		effectiveTargetState = t.activeThinkState
+	}
+	if strings.EqualFold(effectiveTargetState, "concept") && inferredToolchain != "" {
+		if len(t.validStates) > 0 && !slices.Contains(t.validStates, inferredToolchain) {
+			return t.interceptWithSystemMessage(
+				ec,
+				channel,
+				fmt.Sprintf("Blocked routing %s code files into 'concept' while '%s' plugin is offline.", matchedExt, inferredToolchain),
+				fmt.Sprintf("[System: 'concept' is strictly for Markdown (.md) documents and cannot write %s source code. The '%s' ThinkState plugin is currently offline/unregistered (available: %s). Stop calling propose_change and tell the user that the '%s' plugin daemon needs to be started.]",
+					matchedExt, inferredToolchain, strings.Join(t.validStates, ", "), inferredToolchain),
+			)
+		}
+		return t.interceptWithSystemMessage(
+			ec,
+			channel,
+			fmt.Sprintf("Blocked routing %s code files into 'concept' instead of '%s'.", matchedExt, inferredToolchain),
+			fmt.Sprintf("[System: 'concept' is strictly for Markdown (.md) documents. Re-invoke propose_change with think_state: %q for %s files.]",
+				inferredToolchain, matchedExt),
+		)
 	}
 
 	sharedTargets, pathErr := normalizeCleanPaths(request.TargetFiles)
@@ -359,6 +473,11 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 		Tasks:         tasks,
 	}
 
+	payload := flows.FileProposalPayload{
+		AgentCount: len(tasks),
+		Tasks:      tasks,
+	}
+
 	// Deterministic Toolchain Provisioning Gate:
 	// If the target ThinkState declares a toolchain and has not yet been initialized on this
 	// SourceRoot, pause for scaffold approval BEFORE dispatching sub-agent workers.
@@ -376,27 +495,14 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 			Spec:      t.resolveScaffoldSpec(ctx, targetStateForGate),
 		})
 		if !decision.Approved {
-			if ec.Emitter != nil {
-				ec.Emitter.Emit(channel, telemetry.Event{
-					ID:        uuid.NewV7(),
-					Type:      "system_intercept",
-					Timestamp: time.Now(),
-					Message:   fmt.Sprintf("Scaffolding '%s' denied before propose_change.", targetStateForGate),
-				})
-			}
-			if ec.Bundle != nil {
-				ec.Bundle.Trajectory.WorkingMemory = append(ec.Bundle.Trajectory.WorkingMemory, cognition.TrajectoryEvent{
-					Role:    "user",
-					Content: fmt.Sprintf("[System: Scaffolding think state '%s' was denied by user. Do not dispatch '%s' workers; answer directly in chat or continue in the current environment.]", targetStateForGate, targetStateForGate),
-				})
-			}
-			return ToolResponse{}, nil
+			return t.interceptWithSystemMessage(
+				ec,
+				channel,
+				fmt.Sprintf("Scaffolding '%s' denied before propose_change.", targetStateForGate),
+				fmt.Sprintf("[System: Scaffolding think state '%s' was denied by user. Do not dispatch '%s' workers; answer directly in chat or continue in the current environment.]", targetStateForGate, targetStateForGate),
+			)
 		}
 
-		payload := flows.FileProposalPayload{
-			AgentCount: len(tasks),
-			Tasks:      tasks,
-		}
 		return ToolResponse{
 			Signal: &signals.SignalTransition{
 				TargetThinkState: targetStateForGate,
@@ -405,8 +511,8 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 				CustomConfigYAML: decision.CustomConfigYAML,
 				PendingDispatch:  dispatchSig,
 			},
-			Content: content,
-			Payload: payload,
+			Content: "",
+			Payload: nil,
 		}, nil
 	}
 
@@ -417,11 +523,6 @@ func (t *ProposeChangeTool) Execute(ctx context.Context, ec ExecutionContext) (T
 			Timestamp: time.Now(),
 			Message:   fmt.Sprintf("Dispatching Flow (%s): %s", effectiveMode, content),
 		})
-	}
-
-	payload := flows.FileProposalPayload{
-		AgentCount: len(tasks),
-		Tasks:      tasks,
 	}
 
 	return ToolResponse{

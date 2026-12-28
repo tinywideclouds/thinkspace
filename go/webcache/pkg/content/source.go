@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type DeliveryFormat string
@@ -54,6 +55,13 @@ type FetchOptions struct {
 	Section string // Optional section ID or heading filter; empty = all sections
 }
 
+type SectionMeta struct {
+	ID      string `json:"id"`
+	Heading string `json:"heading"`
+	Level   int    `json:"level"`
+	Bytes   int    `json:"bytes"`
+}
+
 type Section struct {
 	ID      string `json:"id"`
 	Heading string `json:"heading"`
@@ -62,12 +70,34 @@ type Section struct {
 	Bytes   int    `json:"bytes"`
 }
 
+type Outline struct {
+	URI        string        `json:"uri"`
+	ParentURI  string        `json:"parentUri,omitempty"`
+	SourceURL  string        `json:"sourceUrl"`
+	RevisionID string        `json:"revisionId,omitempty"`
+	FetchedAt  time.Time     `json:"fetchedAt,omitempty"`
+	License    string        `json:"license,omitempty"`
+	Title      string        `json:"title"`
+	Authors    []string      `json:"authors,omitempty"`
+	Languages  []string      `json:"languages,omitempty"`
+	Topics     []string      `json:"topics,omitempty"`
+	Links      []string      `json:"links,omitempty"`
+	Sections   []SectionMeta `json:"sections"`
+	TotalBytes int           `json:"totalBytes"`
+}
+
 type Document struct {
 	URI         string         `json:"uri"`       // Canonical scheme URI, e.g. "wiki://en/Hurrian_songs.md"
+	ParentURI   string         `json:"parentUri,omitempty"`
 	SourceURL   string         `json:"sourceUrl"` // Real external URL, e.g. "https://en.wikipedia.org/wiki/Hurrian_songs"
 	RevisionID  string         `json:"revisionId,omitempty"`
+	FetchedAt   time.Time      `json:"fetchedAt,omitempty"`
 	License     string         `json:"license,omitempty"`
 	Title       string         `json:"title"`
+	Authors     []string       `json:"authors,omitempty"`
+	Languages   []string       `json:"languages,omitempty"`
+	Topics      []string       `json:"topics,omitempty"`
+	Links       []string       `json:"links,omitempty"`
 	Format      DeliveryFormat `json:"format"`
 	ContentType string         `json:"contentType"`
 	Sections    []Section      `json:"sections"`
@@ -75,9 +105,15 @@ type Document struct {
 	TotalBytes  int            `json:"totalBytes"`
 }
 
-// Source is implemented by every content provider in webcache (wikicontent, future rfccontent, etc.).
+// Source is implemented by every content provider (wiki, gutenberg, future rfc, etc.).
 type Source interface {
 	Scheme() string
 	Match(rawURI string) (canonicalURI string, ok bool)
 	Fetch(ctx context.Context, uri string, opts FetchOptions) (Document, error)
+}
+
+// Outliner is optionally implemented by Sources that can return structural metadata,
+// graph edges, and per-section byte sizes without rendering full formatted bodies.
+type Outliner interface {
+	Outline(ctx context.Context, uri string) (Outline, error)
 }

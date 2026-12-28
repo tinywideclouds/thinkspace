@@ -565,4 +565,101 @@ describe('ChatInputComponent', () => {
     });
     expect(textarea.value).toBe('');
   });
+
+  it('supports !g Gutenberg staging, oversized section picker slicing, and | wb direct workbench piping', () => {
+    const stagedSpy = vi.spyOn(component.sourceStaged, 'emit');
+    const pipeSpy = vi.spyOn(component.pipeSourceRequested, 'emit');
+    const host = fixture.nativeElement as HTMLElement;
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+
+    // 1. Direct pipe syntax `!w gilgamesh | wb` emits pipeSourceRequested without staging a chip
+    textarea.value = '!w gilgamesh | wb';
+    component.onAdditionalInput(textarea);
+    componentRef.setInput('bangSuggestions', [
+      {
+        id: 'wiki-101',
+        kind: 'wikipedia',
+        title: 'Epic of Gilgamesh',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      },
+    ]);
+    fixture.detectChanges();
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(pipeSpy).toHaveBeenCalledWith({
+      source: {
+        kind: 'wikipedia',
+        title: 'Epic of Gilgamesh',
+        url: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+        retrievalUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      },
+      rawCommand: '!w gilgamesh | wb',
+    });
+    expect(component.stagedSources()).toEqual([]);
+
+    // 2. Stage `!g frankenstein` -> emits sourceStaged -> receives oversized inspection -> user picks Letter 1
+    textarea.value = '!g frankenstein';
+    component.onAdditionalInput(textarea);
+    componentRef.setInput('bangSuggestions', [
+      {
+        id: 'pg-84',
+        kind: 'gutenberg',
+        title: 'Frankenstein',
+        url: 'gutenberg://84',
+        description: 'Shelley, Mary',
+      },
+    ]);
+    fixture.detectChanges();
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+
+    expect(stagedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'gutenberg', url: 'gutenberg://84' })
+    );
+
+    componentRef.setInput('sourceInspections', {
+      'gutenberg://84': {
+        status: 'ready',
+        uri: 'gutenberg://84.md',
+        tocUri: 'gutenberg://84.md#toc',
+        fullUri: 'gutenberg://84.md#full',
+        title: 'Frankenstein',
+        estimatedTokens: 105000,
+        softMaxTokens: 25000,
+        oversized: true,
+        warning: 'Exceeds 25k soft budget',
+        sections: [
+          {
+            id: 'letter-1',
+            heading: 'Letter 1',
+            level: 2,
+            estimatedTokens: 1350,
+            uri: 'gutenberg://84.md#letter-1',
+          },
+        ],
+      },
+    });
+    fixture.detectChanges();
+
+    const pickSectionBtn = host.querySelector(
+      'button[aria-label="Choose section for Frankenstein"]'
+    ) as HTMLButtonElement;
+    expect(pickSectionBtn).toBeTruthy();
+    expect(pickSectionBtn.textContent).toContain('Pick section');
+    pickSectionBtn.click();
+    fixture.detectChanges();
+
+    const letter1Btn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Letter 1')
+    ) as HTMLButtonElement;
+    expect(letter1Btn).toBeTruthy();
+    letter1Btn.click();
+    fixture.detectChanges();
+
+    expect(component.stagedSources()[0].url).toBe('gutenberg://84.md#letter-1');
+    expect(component.stagedSources()[0].title).toBe('Frankenstein · Letter 1');
+  });
 });

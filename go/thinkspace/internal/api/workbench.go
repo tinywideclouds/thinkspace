@@ -13,7 +13,9 @@ import (
 // WorkbenchAPI provides multi-root SourceRoot management and read-only inspection endpoints
 // for workbench status, directory trees, file snapshots, and on-demand candidate diffs.
 type WorkbenchAPI struct {
-	manager *thinkspace.ServiceManager
+	manager     *thinkspace.ServiceManager
+	snapshotter ContentSnapshotter
+	broadcaster GraphEventBroadcaster
 }
 
 func NewWorkbenchAPI(manager *thinkspace.ServiceManager) *WorkbenchAPI {
@@ -31,6 +33,7 @@ func (wb *WorkbenchAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/tree", wb.handleGetTree)
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/file", wb.handleGetFile)
 	mux.HandleFunc("GET /api/spaces/{space_id}/workbench/diff", wb.handleGetCandidateDiff)
+	mux.HandleFunc("POST /api/spaces/{space_id}/workbench/pipe", wb.handlePipeToWorkbench)
 }
 
 func resolveQueryRootID(r *http.Request) (string, bool) {

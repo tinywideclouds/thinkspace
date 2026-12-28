@@ -27,6 +27,7 @@ import {
 } from '@org/core-ui';
 import {
   FileDeltaBlockComponent,
+  FileDeltaOpenWorkbenchEvent,
   TimelineFileContentLoader,
 } from '../file-delta-block/file-delta-block.component';
 import { ScrollViewportComponent } from '../../scroll-viewport/scroll-viewport.component';
@@ -81,6 +82,7 @@ export class ModelMessageBlockComponent {
   public tagHover = output<string | null>();
   public tagClick = output<string>();
   public openRecipeModalRequested = output<OpenRecipeModalEvent>();
+  public openFileInWorkbenchRequested = output<FileDeltaOpenWorkbenchEvent>();
 
   public isRecipeExpanded = signal<boolean>(false);
   public isLoadingRecipe = signal<boolean>(false);

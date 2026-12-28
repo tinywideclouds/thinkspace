@@ -9,6 +9,26 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
+// DefaultSearchReplaceInstructions provides canonical patch formatting rules whenever a generic
+// ThinkState YAML omits roles.worker.patcher_instructions, ensuring workers are never dispatched
+// without the grammar required by SearchReplacePatcher.Apply.
+const DefaultSearchReplaceInstructions = `Modify existing files or create new files using structured patch blocks.
+Every file block MUST be preceded by a level-3 Markdown header specifying the exact relative file path:
+
+1. To create or completely replace a file, use <<<< NEW FILE and >>>> END FILE:
+### path/to/file.ext
+<<<< NEW FILE
+<full file contents>
+>>>> END FILE
+
+2. To update part of an existing file, use <<<< SEARCH, ====, and >>>> REPLACE:
+### path/to/file.ext
+<<<< SEARCH
+<exact existing lines>
+====
+<replacement lines>
+>>>> REPLACE`
+
 func init() {
 	thinkstate.DefaultPatcherRegistry().Register(thinkstate.PatchFormatSearchReplace, func(instructions string) workbench.Patcher {
 		return NewSearchReplacePatcher(instructions)
@@ -20,12 +40,18 @@ type SearchReplacePatcher struct {
 }
 
 func NewSearchReplacePatcher(instructions string) *SearchReplacePatcher {
+	if strings.TrimSpace(instructions) == "" {
+		instructions = DefaultSearchReplaceInstructions
+	}
 	return &SearchReplacePatcher{
 		instructions: instructions,
 	}
 }
 
 func (p *SearchReplacePatcher) SystemInstructions() string {
+	if p == nil || strings.TrimSpace(p.instructions) == "" {
+		return DefaultSearchReplaceInstructions
+	}
 	return p.instructions
 }
 

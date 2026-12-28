@@ -1,4 +1,9 @@
-<div class="mb-2.5 rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 shadow-2xs flex flex-col gap-2">
+@let isPipeMode = pipeToWorkbench();
+
+<div
+  [class]="isPipeMode
+    ? 'mb-2.5 rounded-lg border border-emerald-300 bg-emerald-50/90 p-2.5 shadow-2xs flex flex-col gap-2 transition-colors'
+    : 'mb-2.5 rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 shadow-2xs flex flex-col gap-2 transition-colors'">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex items-center gap-2 flex-wrap">
       @if (activeProvider(); as provider) {
@@ -7,13 +12,36 @@
           (mousedown)="$event.preventDefault()"
           (click)="backToProvidersRequested.emit()"
           aria-label="Back to context sources"
-          class="px-2 py-0.5 rounded border border-sky-200 bg-white text-[10px] font-bold text-sky-800 hover:bg-sky-100 cursor-pointer transition-colors">
+          [class]="isPipeMode
+            ? 'px-2 py-0.5 rounded border border-emerald-300 bg-white text-[10px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer transition-colors'
+            : 'px-2 py-0.5 rounded border border-sky-200 bg-white text-[10px] font-bold text-sky-800 hover:bg-sky-100 cursor-pointer transition-colors'">
           ← Sources
         </button>
-        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-950 flex items-center gap-1.5">
-          <code class="font-mono px-1.5 py-0.5 rounded bg-white text-sky-800 border border-sky-200">{{ provider.bang }}</code>
-          <span>{{ provider.label }} Search</span>
+        <span
+          [class]="isPipeMode
+            ? 'text-[11px] font-bold uppercase tracking-wider text-emerald-950 flex items-center gap-1.5'
+            : 'text-[11px] font-bold uppercase tracking-wider text-sky-950 flex items-center gap-1.5'">
+          <code
+            [class]="isPipeMode
+              ? 'font-mono px-1.5 py-0.5 rounded bg-white text-emerald-800 border border-emerald-300'
+              : 'font-mono px-1.5 py-0.5 rounded bg-white text-sky-800 border border-sky-200'">
+            {{ provider.bang }}
+          </code>
+          <span>{{ isPipeMode ? (provider.label + ' → Workbench Pipe') : (provider.label + ' Search') }}</span>
         </span>
+        @if (isPipeMode) {
+          <span
+            class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold tracking-wide flex items-center gap-1 shadow-2xs">
+            <span>⇥ Pipe to Workbench</span>
+            @if (pipePath()) {
+              <code class="font-mono text-[9px] bg-emerald-700 px-1 rounded">{{ pipePath() }}</code>
+            }
+          </span>
+        } @else if (provider.supportsWorkbenchPipe) {
+          <span class="hidden md:inline text-[10px] font-mono text-sky-800/75">
+            tip: append <code class="px-1 py-0.2 bg-white border border-sky-200 rounded">| wb</code> to snapshot to workbench
+          </span>
+        }
       } @else {
         <span class="text-[11px] font-bold uppercase tracking-wider text-sky-950">
           📎 Attach Context Source (<code class="font-mono text-sky-800">!</code>)
@@ -22,10 +50,13 @@
     </div>
 
     <div class="flex items-center gap-2">
-      <span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-sky-700/70">
-        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">↑↓</kbd>
-        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">Tab/Enter</kbd>
-        <kbd class="px-1 py-0.5 bg-white border border-sky-200 rounded">Esc</kbd>
+      <span
+        [class]="isPipeMode
+          ? 'hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-800/80'
+          : 'hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-sky-700/70'">
+        <kbd class="px-1 py-0.5 bg-white border border-current/20 rounded">↑↓</kbd>
+        <kbd class="px-1 py-0.5 bg-white border border-current/20 rounded">Tab/Enter</kbd>
+        <kbd class="px-1 py-0.5 bg-white border border-current/20 rounded">Esc</kbd>
       </span>
       <button
         type="button"
@@ -38,7 +69,13 @@
     </div>
   </div>
 
-  @if (activeProvider()?.notice; as noticeText) {
+  @if (isPipeMode && activeProvider()) {
+    <div class="px-2.5 py-1.5 rounded bg-white/90 border border-emerald-300/90 text-[11px] text-emerald-950 flex items-center justify-between gap-2 flex-wrap">
+      <span>
+        <strong>Pipe Mode active:</strong> Select an entry below (<strong>Enter</strong> or click) to confirm its destination path and snapshot it into your Git Workbench without running an LLM turn.
+      </span>
+    </div>
+  } @else if (activeProvider()?.notice; as noticeText) {
     <div class="px-2.5 py-1 rounded bg-white/75 border border-sky-200/80 text-[11px] text-sky-900">
       {{ noticeText }}
     </div>
@@ -47,11 +84,17 @@
   <div [id]="listboxId()" role="listbox" aria-label="Context suggestions" class="flex flex-col gap-1.5">
     @if (activeProvider(); as provider) {
       @if (!trimmedQuery() && suggestions().length === 0 && !isLoading()) {
-        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-sky-900/80">
+        <div
+          [class]="isPipeMode
+            ? 'px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-emerald-300 text-xs text-emerald-900/85'
+            : 'px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-sky-900/80'">
           {{ provider.placeholder }}
         </div>
       } @else if (isLoading() && suggestions().length === 0) {
-        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-sky-200 text-xs font-mono text-sky-700 animate-pulse">
+        <div
+          [class]="isPipeMode
+            ? 'px-2.5 py-2 rounded-md bg-white/85 border border-emerald-300 text-xs font-mono text-emerald-800 animate-pulse'
+            : 'px-2.5 py-2 rounded-md bg-white/85 border border-sky-200 text-xs font-mono text-sky-700 animate-pulse'">
           @if (trimmedQuery()) {
             Searching {{ provider.label }} for "{{ trimmedQuery() }}"...
           } @else {
@@ -59,7 +102,10 @@
           }
         </div>
       } @else if (suggestions().length === 0) {
-        <div class="px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-gray-500">
+        <div
+          [class]="isPipeMode
+            ? 'px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-emerald-300 text-xs text-gray-600'
+            : 'px-2.5 py-2 rounded-md bg-white/85 border border-dashed border-sky-200 text-xs text-gray-500'">
           No {{ provider.itemNoun || (provider.label + ' items') }} matching <code class="font-mono text-gray-700">{{ trimmedQuery() }}</code>.
         </div>
       } @else {
@@ -74,24 +120,45 @@
               (mousedown)="$event.preventDefault()"
               (mouseenter)="highlightedIndexChange.emit(idx)"
               (click)="suggestionSelected.emit(item)"
-              [class]="highlighted
-                ? 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-sky-600 text-white border-sky-600 shadow-2xs'
-                : 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-white text-gray-800 border-sky-100 hover:border-sky-300 hover:bg-sky-50/50'">
+              [class]="isPipeMode
+                ? (highlighted
+                    ? 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                    : 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-white text-gray-800 border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50/50')
+                : (highlighted
+                    ? 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-sky-600 text-white border-sky-600 shadow-2xs'
+                    : 'w-full text-left px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center gap-2.5 bg-white text-gray-800 border-sky-100 hover:border-sky-300 hover:bg-sky-50/50')">
               <span
-                [class]="highlighted
-                  ? 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-700 text-white border-sky-500'
-                  : 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-50 text-sky-900 border-sky-200'">
+                [class]="isPipeMode
+                  ? (highlighted
+                      ? 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-emerald-700 text-white border-emerald-500'
+                      : 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-emerald-50 text-emerald-900 border-emerald-200')
+                  : (highlighted
+                      ? 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-700 text-white border-sky-500'
+                      : 'w-6 h-6 rounded flex items-center justify-center text-[10px] font-serif font-bold shrink-0 border bg-sky-50 text-sky-900 border-sky-200')">
                 {{ provider.badge || 'W' }}
               </span>
               <div class="min-w-0 flex-1 flex flex-col">
                 <span class="text-xs font-bold truncate">{{ item.title }}</span>
-                @if (item.description) {
+                @if (isPipeMode) {
+                  <code
+                    [class]="highlighted ? 'text-[10px] font-mono truncate text-emerald-100' : 'text-[10px] font-mono truncate text-emerald-800'">
+                    → {{ previewPipeDestination(item) }}
+                  </code>
+                } @else if (item.description) {
                   <span
                     [class]="highlighted ? 'text-[11px] truncate text-sky-100' : 'text-[11px] truncate text-gray-500'">
                     {{ item.description }}
                   </span>
                 }
               </div>
+              @if (isPipeMode) {
+                <span
+                  [class]="highlighted
+                    ? 'px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-800 text-white shrink-0'
+                    : 'px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 shrink-0'">
+                  Review &amp; Pipe ⇥
+                </span>
+              }
             </button>
           }
         </div>

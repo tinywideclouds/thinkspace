@@ -4,24 +4,63 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 
+	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
-// IndexRootObserver is the optional directory-root lifecycle hook (satisfied by fileindex.Server)
+// IndexRootObserver is the directory-root lifecycle hook (satisfied by fileindex.Server)
 // notified when a space workbench is created, switched to, mutated, or misses an fs:// lookup.
 type IndexRootObserver interface {
 	RegisterRoot(scope string, root fs.FS) error
 	CheckRoot(ctx context.Context, scope string) error
 }
 
+// NotifyFileUpserted updates the active fileindex in O(1) when a file is written directly to a SourceRoot.
+func (sm *ServiceManager) NotifyFileUpserted(spaceID string, rootID string, relPath string, content []byte) {
+	if sm == nil || validateID(spaceID) != nil {
+		return
+	}
+	sm.mu.RLock()
+	obs := sm.indexObserver
+	sm.mu.RUnlock()
+	if obs == nil {
+		return
+	}
+	if fileObs, ok := obs.(fileindex.FileObserver); ok {
+		scopedRel := path.Join(NormalizeSourceRootID(rootID), strings.TrimPrefix(path.Clean(relPath), "/"))
+		fileObs.UpsertFile(spaceID, scopedRel, content)
+	}
+}
+
+// RelatedWorkbenchFiles queries the space's local Information AST (when backed by fileindex.GraphQuery)
+// for files connected to target via outbound links, backlinks, sibling parent URIs, or shared topics.
+func (sm *ServiceManager) RelatedWorkbenchFiles(ctx context.Context, spaceID string, target string, limit int) []fileindex.RelatedFile {
+	if sm == nil || validateID(spaceID) != nil {
+		return nil
+	}
+	sm.mu.RLock()
+	obs := sm.indexObserver
+	sm.mu.RUnlock()
+	gq, ok := obs.(fileindex.GraphQuery)
+	if !ok {
+		return nil
+	}
+	related, err := gq.Related(ctx, spaceID, target, limit)
+	if err != nil {
+		return nil
+	}
+	return related
+}
+
 // SourceResolver unpacks bang-attached ContextSources at the bundle boundary:
 //  1. Built-in `fs://<rootID>/<relPath>` workbench chips are read from the target SourceRoot and
-//     emitted as standard relative paths (`<relPath>` on the active root, `<rootID>/<relPath>` on sibling roots)
-//     so `fs://` never leaks into LLM prompts, patchers, or recipes.
-//  2. Non-workbench schemes (`wiki://`, `https://*.wikipedia.org/...`) delegate to VirtualRegistry.
+//     emitted as standard relative paths (`<relPath>` on the active root, `<rootID>/<relPath>` on sibling roots),
+//     enriched with a compact local Information AST neighborhood footer when connected files exist in the workbench.
+//  2. Non-workbench schemes (`wiki://`, `gutenberg://`, `https://*.wikipedia.org/...`) delegate to VirtualRegistry.
 //  3. Unclaimed `http(s)://` URLs remain in ContextSources for external URLContext.
 type SourceResolver struct {
 	manager         *ServiceManager
@@ -103,7 +142,7 @@ func (r *SourceResolver) ResolveSources(
 			continue
 		}
 
-		// 2. Delegated external VirtualRegistry scheme (`wiki://`, etc.)
+		// 2. Delegated external VirtualRegistry scheme (`wiki://`, `gutenberg://`, etc.)
 		if r != nil && r.virtualRegistry != nil {
 			vItem, matched, vErr := r.virtualRegistry.ReadOrFailureStub(
 				ctx,
@@ -155,7 +194,6 @@ func (r *SourceResolver) resolveBuiltInFS(
 		effectiveActiveRoot = NormalizeSourceRootID(r.activeRootID)
 	}
 
-	// Standard filesystem path relative to the active root, or `<rootID>/<relPath>` for sibling roots.
 	cleanBundlePath := relPath
 	if normRoot != effectiveActiveRoot {
 		cleanBundlePath = normRoot + "/" + relPath
@@ -195,11 +233,36 @@ func (r *SourceResolver) resolveBuiltInFS(
 	}
 
 	content := string(raw)
+	scopedIndexTarget := path.Join(normRoot, relPath)
+	if related := r.manager.RelatedWorkbenchFiles(ctx, r.spaceID, scopedIndexTarget, 6); len(related) > 0 {
+		content = appendRelatedWorkbenchFooter(content, effectiveActiveRoot, related)
+	}
+
 	return cognition.WorkbenchItem{
 		Path:       cleanBundlePath,
 		Content:    content,
 		TokenCount: cognition.EstimateTextTokens(content),
 	}, nil
+}
+
+func appendRelatedWorkbenchFooter(content string, activeRoot string, related []fileindex.RelatedFile) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(content, "\n"))
+	b.WriteString("\n\n---\n")
+	b.WriteString("<!-- ThinkSpace Local Reference Graph -->\n")
+	b.WriteString("**Related in Workbench** *(already available locally via `read_file` or `!f` if deeper detail is needed)*:\n")
+	rootPrefix := activeRoot + "/"
+	for _, rel := range related {
+		displayPath := strings.TrimPrefix(rel.Path, rootPrefix)
+		headingHint := ""
+		if len(rel.Headings) > 0 {
+			maxH := min(len(rel.Headings), 4)
+			headingHint = " — sections: " + strings.Join(rel.Headings[:maxH], ", ")
+		}
+		fmt.Fprintf(&b, "- `%s` (%s, ~%d tokens, %s)%s\n",
+			displayPath, rel.Title, rel.Tokens, rel.Relation, headingHint)
+	}
+	return b.String()
 }
 
 func formatMissingWorkbenchFileStub(relPath string, title string, cause error) string {

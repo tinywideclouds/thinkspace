@@ -88,4 +88,51 @@ describe('WorkbenchApiService', () => {
     expect(preview.sourceRoot).toBe('ng-ui');
     expect(preview.sizeBytes).toBe(19);
   });
+
+  it('posts pipeToWorkbench requests and parses PipeWorkbenchResult including relatedLocal AST links', async () => {
+    const pipePromise = service.pipeToWorkbench('mesopotamia', {
+      uri: 'wiki://en/Epic_of_Gilgamesh',
+      command: '!w Epic_of_Gilgamesh | wb',
+      chatId: 'chat-1',
+    });
+
+    const req = httpMock.expectOne('/api/spaces/mesopotamia/workbench/pipe');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      uri: 'wiki://en/Epic_of_Gilgamesh',
+      command: '!w Epic_of_Gilgamesh | wb',
+      chatId: 'chat-1',
+    });
+
+    req.flush({
+      spaceId: 'mesopotamia',
+      sourceRoot: 'main',
+      path: 'references/wiki/en/Epic_of_Gilgamesh.md',
+      fsUri: 'fs://main/references/wiki/en/Epic_of_Gilgamesh.md',
+      sourceUri: 'wiki://en/Epic_of_Gilgamesh.md',
+      sourceUrl: 'https://en.wikipedia.org/wiki/Epic_of_Gilgamesh',
+      title: 'Epic of Gilgamesh',
+      revisionId: '1299001',
+      accessedAt: '2026-12-28T13:00:00Z',
+      contentSha256: 'abc123',
+      tokenCount: 8420,
+      outboundLinks: 24,
+      relatedLocal: [
+        {
+          path: 'main/references/wiki/en/Cuneiform.md',
+          uri: 'fs://main/references/wiki/en/Cuneiform.md',
+          title: 'Cuneiform',
+          relation: 'outbound_link',
+          tokens: 6100,
+          score: 10,
+        },
+      ],
+      turnEventId: 'ev-pipe-1',
+    });
+
+    const res = await pipePromise;
+    expect(res.fsUri).toBe('fs://main/references/wiki/en/Epic_of_Gilgamesh.md');
+    expect(res.relatedLocal).toHaveLength(1);
+    expect(res.relatedLocal[0].title).toBe('Cuneiform');
+  });
 });

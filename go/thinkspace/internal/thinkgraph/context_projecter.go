@@ -40,6 +40,8 @@ func (a *ContextProjecter) extractContent(node Node) string {
 			}
 		}
 		return fmt.Sprintf("[System: The user resolved a proposal. Result: %s]", node.Content)
+	case EventFileUpdate:
+		return fmt.Sprintf("[System: Workbench artifact updated. %s]", node.Content)
 	case EventPrompt:
 		if len(node.Data) > 0 {
 			var p Prompt

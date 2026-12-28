@@ -16,7 +16,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tinywideclouds.com/thinkspace/internal/plugin"
+	thinkstate_runtime "github.com/tinywideclouds.com/thinkspace/internal/runtime/thinkstate"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate/concept"
@@ -86,7 +87,7 @@ func NewRegistry() *Registry {
 	}
 	r.factories["golang"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return golang.New(cfg) }
 	r.factories["concept"] = func(cfg thinkstate.Config) thinkstate.ThinkState { return concept.New(cfg) }
-	r.factories["plugin"] = plugin.NewRegistryFactory(nil)
+	r.factories["plugin"] = thinkstate_runtime.NewRegistryFactory(nil)
 
 	r.flowFactories["fanout"] = func(node yaml.Node, _ flows.FlowResolver) (flows.Flow, error) {
 		var cfg flows.FanOutConfig
