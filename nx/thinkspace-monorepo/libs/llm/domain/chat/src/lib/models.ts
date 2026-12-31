@@ -262,6 +262,29 @@ export interface AttentionFocus {
   dormantLenses: string[];
 }
 
+export interface BranchTagState {
+  pinnedTags: string[];
+  epochTags: string[];
+  fastTags: string[];
+  warmTurnsRemaining: number;
+  digestionHorizonEvent?: string;
+}
+
+export interface PatchDigestInput {
+  isSticky?: boolean;
+  title?: string;
+  tags?: string[];
+  replaceTags?: boolean;
+}
+
+export interface BatchUpdateEventTagsInput {
+  eventIds: string[];
+  addTags?: string[];
+  removeTags?: string[];
+  replaceTags?: string[];
+  clearExisting?: boolean;
+}
+
 const LEADING_DIGEST_VERB_REGEX =
   /^(?:discussed|explored|clarified|covered|examined|analyzed|reviewed|summarized|introduced|established|outlined|detailed|investigated|explained|noted)\s+(?:how\s+|that\s+|the\s+)?/i;
 

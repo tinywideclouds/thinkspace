@@ -20,6 +20,7 @@
       (jumpToDigestRequested)="onJumpToDigest($event)"
       (tagClicked)="facade.toggleTagFilter($event)"
       (pinChanged)="onDigestPinChanged($event)"
+      (tagsUpdated)="onDigestTagsUpdated($event)"
       (loadPreviousDigests)="coordinator.loadPreviousDigests()">
     </llm-digest-toc-drawer>
   }
@@ -62,7 +63,9 @@
     <llm-action-bar
       [selectedCount]="facade.selectedTurnIds().size"
       [position]="facade.uiSettings.bulkActionBarPosition()"
+      [existingTags]="selectedTurnsExistingTags()"
       (actionRequested)="handleBulkAction($event)"
+      (tagBatchSubmitted)="onBatchTagsSubmitted($event)"
       (cancelRequested)="facade.toggleEditMode()">
     </llm-action-bar>
   }

@@ -2,6 +2,7 @@ import { SpaceInfo } from '@org/llm-domain-thinkspace';
 import {
   AttentionFocus,
   BranchJoinMode,
+  BranchTagState,
   CandidateReviewOption,
   DigestMeta,
   FlowRecoveryRequest,
@@ -52,6 +53,7 @@ export type AppEvent =
       mainTurnActive: boolean;
       mainAwaitingHumanGate: boolean;
       activeAsideBranches: string[];
+      tagWarmTurns?: number;
     }
   | {
       type: 'request_strategy';
@@ -76,6 +78,7 @@ export type AppEvent =
       recentEvents: GraphEvent[];
       digests: Record<string, DigestMeta>;
       focus: AttentionFocus;
+      tagState?: BranchTagState;
       nextCursor: string;
       hasMore: boolean;
       coordinate: ProjectionCoordinate;

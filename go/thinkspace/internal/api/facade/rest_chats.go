@@ -12,8 +12,57 @@ import (
 )
 
 type PatchDigestInput struct {
-	IsSticky *bool
-	Title    *string
+	IsSticky    *bool
+	Title       *string
+	Tags        []string
+	ReplaceTags bool
+}
+
+type BatchUpdateEventTagsInput struct {
+	EventIDs      []string
+	AddTags       []string
+	RemoveTags    []string
+	ReplaceTags   []string
+	ClearExisting bool
+}
+
+func UnmarshalRESTPatchDigestRequest(data []byte) (PatchDigestInput, error) {
+	var msg pb.PatchDigestRequest
+	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
+		return PatchDigestInput{}, err
+	}
+	return PatchDigestInput{
+		IsSticky:    msg.IsSticky,
+		Title:       msg.Title,
+		Tags:        thinkspace.NormalizeSemanticTags(msg.Tags),
+		ReplaceTags: msg.ReplaceTags,
+	}, nil
+}
+
+func UnmarshalRESTBatchUpdateEventTagsRequest(data []byte) (BatchUpdateEventTagsInput, error) {
+	var msg pb.BatchUpdateEventTagsRequest
+	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
+		return BatchUpdateEventTagsInput{}, err
+	}
+	var ids []string
+	for _, rawID := range msg.EventIds {
+		if trimmed := strings.TrimSpace(rawID); trimmed != "" {
+			ids = append(ids, trimmed)
+		}
+	}
+	return BatchUpdateEventTagsInput{
+		EventIDs:      ids,
+		AddTags:       thinkspace.NormalizeSemanticTags(msg.AddTags),
+		RemoveTags:    thinkspace.NormalizeSemanticTags(msg.RemoveTags),
+		ReplaceTags:   thinkspace.NormalizeSemanticTags(msg.ReplaceTags),
+		ClearExisting: msg.ClearExisting,
+	}, nil
+}
+
+func MarshalRESTBatchUpdateEventTagsResponse(nodes []thinkgraph.Node, activeMainTrack string) ([]byte, error) {
+	return protoMarshaler.Marshal(&pb.BatchUpdateEventTagsResponse{
+		Events: ProjectEventsForTrack(nodes, activeMainTrack),
+	})
 }
 
 type PinEventInput struct {
@@ -150,17 +199,6 @@ func MarshalRESTDigestList(digests []thinkgraph.DigestMeta) ([]byte, error) {
 		pbDigests = append(pbDigests, mapDigestMetaToProto(d))
 	}
 	return protoMarshaler.Marshal(&pb.DigestList{Digests: pbDigests})
-}
-
-func UnmarshalRESTPatchDigestRequest(data []byte) (PatchDigestInput, error) {
-	var msg pb.PatchDigestRequest
-	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
-		return PatchDigestInput{}, err
-	}
-	return PatchDigestInput{
-		IsSticky: msg.IsSticky,
-		Title:    msg.Title,
-	}, nil
 }
 
 func UnmarshalRESTPinEventRequest(data []byte) (PinEventInput, error) {

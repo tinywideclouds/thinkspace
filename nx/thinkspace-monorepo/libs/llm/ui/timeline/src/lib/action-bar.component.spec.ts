@@ -19,6 +19,7 @@ describe('ActionBarComponent', () => {
 
     componentRef.setInput('selectedCount', 3);
     componentRef.setInput('position', 'bottom');
+    componentRef.setInput('existingTags', ['noir', 'bogart']);
 
     await fixture.whenStable();
     fixture.detectChanges();
@@ -34,15 +35,41 @@ describe('ActionBarComponent', () => {
     expect(container.className).not.toContain('top-6');
   });
 
-  it('emits tag, tombstone, fork, pin_ui, pin_context, detach, and cancelRequested actions', () => {
+  it('emits bulk actions and opens inline batch tag editor to submit add/remove/replace payloads', () => {
     const emitSpy = vi.spyOn(component.actionRequested, 'emit');
+    const tagBatchSpy = vi.spyOn(component.tagBatchSubmitted, 'emit');
     const cancelSpy = vi.spyOn(component.cancelRequested, 'emit');
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
+    const host = fixture.nativeElement as HTMLElement;
+    const buttons = Array.from(host.querySelectorAll('button')) as HTMLButtonElement[];
 
     buttons.find((b) => b.textContent?.includes('Tag Context'))?.click();
+    fixture.detectChanges();
     expect(emitSpy).toHaveBeenCalledWith('tag');
+    expect(component.isTagEditorOpen()).toBe(true);
+
+    // Mark 'noir' for removal and add '[Sinners], #Blues'
+    const removeNoirBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('#noir')
+    ) as HTMLButtonElement;
+    removeNoirBtn.click();
+
+    const inputEl = host.querySelector(
+      'input[aria-label="Batch tags to add or replace"]'
+    ) as HTMLInputElement;
+    inputEl.value = '[Sinners], #Blues';
+    inputEl.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const applyBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Apply Tags')
+    ) as HTMLButtonElement;
+    applyBtn.click();
+
+    expect(tagBatchSpy).toHaveBeenCalledWith({
+      addTags: ['sinners', 'blues'],
+      removeTags: ['noir'],
+    });
+    expect(component.isTagEditorOpen()).toBe(false);
 
     buttons.find((b) => b.textContent?.includes('Tombstone'))?.click();
     expect(emitSpy).toHaveBeenCalledWith('tombstone');

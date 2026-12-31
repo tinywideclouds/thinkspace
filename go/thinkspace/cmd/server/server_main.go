@@ -456,8 +456,14 @@ func run(
 	fanOutFlow := flows.NewFanOutFlow(logger, fanOutCfg)
 
 	var digestCfg session.DigestConfig
-	if err := registry.DecodeCoreConfig("digest", &digestCfg); err != nil {
-		logger.Warn("Failed to decode digest config, using defaults", "error", err)
+	if graphRules, hasGraph, gErr := registry.GraphRules(); gErr != nil {
+		logger.Warn("Failed to decode graph digest rules, using defaults", "error", gErr)
+	} else if hasGraph {
+		resolvedDigest := graphRules.Digest.ResolveProfile("", thinkstate.MemoryConfig{})
+		digestCfg = session.DigestConfig{
+			ManualPrompt:     resolvedDigest.ManualPrompt,
+			BackgroundPrompt: resolvedDigest.BackgroundPrompt,
+		}
 	}
 	digestManager := session.NewDigestManager(logger, modelClient, digestCfg)
 
@@ -478,6 +484,7 @@ func run(
 	mux := http.NewServeMux()
 
 	managementAPI := api.NewManagementAPI(registry, serviceManager, thinkspace.AppConfig{})
+	managementAPI.SetModelClient(modelClient)
 	managementAPI.RegisterHandlers(mux)
 
 	workbenchAPI := api.NewWorkbenchAPI(serviceManager)
@@ -531,6 +538,7 @@ func run(
 	webSocketServer := api.NewServer(logger, registry, serviceManager, turnManager)
 	webSocketServer.RegisterHandlers(mux)
 	workbenchAPI.SetGraphBroadcaster(webSocketServer)
+	managementAPI.SetGraphBroadcaster(webSocketServer)
 
 	httpServer := &http.Server{
 		Addr:              listener.Addr().String(),

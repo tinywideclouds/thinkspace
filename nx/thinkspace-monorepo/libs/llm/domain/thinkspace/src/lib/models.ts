@@ -272,3 +272,52 @@ export interface ContainerReadinessStatus {
   message: string;
   requirements: RequirementCheck[];
 }
+
+export type StrategyScope = 'space' | 'chat';
+export type TagCadence = 'on_turn' | 'on_action' | 'manual';
+
+export interface GraphStrategyConfig {
+  taggingProfile: string;
+  digestProfile: string;
+  cadence: TagCadence;
+  autoStampEpoch: boolean;
+  fastDepth: number;
+}
+
+export interface StrategyPreset {
+  id: string;
+  label: string;
+  description: string;
+  taggingProfile: string;
+  digestProfile: string;
+  cadence: TagCadence;
+  autoStampEpoch: boolean;
+  fastDepth: number;
+}
+
+export interface SpaceStrategiesCatalog {
+  spaceStrategy: GraphStrategyConfig;
+  effectiveStrategy: GraphStrategyConfig;
+  presets: StrategyPreset[];
+}
+
+export interface ApplyStrategyInput {
+  chatId?: string;
+  scope?: StrategyScope;
+  presetId?: string;
+  taggingProfile?: string;
+  digestProfile?: string;
+  pinnedTags?: string[];
+  userIntent?: string;
+}
+
+export interface ApplyStrategyResult {
+  scope: StrategyScope;
+  presetId: string;
+  taggingProfile: string;
+  digestProfile: string;
+  pinnedTags: string[];
+  writtenFiles: string[];
+  summary: string;
+  tailored: boolean;
+}

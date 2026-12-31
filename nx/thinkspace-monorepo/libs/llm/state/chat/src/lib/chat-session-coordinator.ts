@@ -1,5 +1,10 @@
 import { Injectable, inject } from '@angular/core';
-import { DigestMeta, TimelineGapItem } from '@org/llm-domain-chat';
+import {
+  BatchUpdateEventTagsInput,
+  DigestMeta,
+  GraphEvent,
+  TimelineGapItem,
+} from '@org/llm-domain-chat';
 import { ChatApiService } from '@org/llm-data-access-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { AsideStore } from './aside.store';
@@ -287,6 +292,60 @@ export class ChatSessionCoordinator {
       }
     } catch (error) {
       console.error(`[ChatSessionCoordinator] Failed updating sticky digest ${digestId}`, error);
+    }
+  }
+
+  public async updateDigestTags(
+    digestId: string,
+    tags: string[],
+    replaceTags = true
+  ): Promise<DigestMeta | null> {
+    if (!digestId) return null;
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId || typeof this.chatApi.patchDigest !== 'function') {
+      return null;
+    }
+
+    try {
+      const updated = await this.chatApi.patchDigest(spaceId, chatId, digestId, {
+        tags,
+        replaceTags,
+      });
+      if (updated.id) {
+        this.cognitive.upsertDigests([updated]);
+      }
+      return updated;
+    } catch (error) {
+      console.error(`[ChatSessionCoordinator] Failed updating tags on digest ${digestId}`, error);
+      return null;
+    }
+  }
+
+  public async batchUpdateTurnTags(
+    input: BatchUpdateEventTagsInput
+  ): Promise<GraphEvent[]> {
+    const cleanIds = (input.eventIds || []).map((id) => id.trim()).filter(Boolean);
+    if (cleanIds.length === 0) return [];
+
+    const spaceId = this.workspace.activeSpaceId();
+    const chatId = this.workspace.activeChatId();
+    if (!spaceId || !chatId || typeof this.chatApi.batchUpdateEventTags !== 'function') {
+      return [];
+    }
+
+    try {
+      const updatedEvents = await this.chatApi.batchUpdateEventTags(spaceId, chatId, {
+        ...input,
+        eventIds: cleanIds,
+      });
+      if (updatedEvents.length > 0) {
+        this.graphStore.upsert(updatedEvents);
+      }
+      return updatedEvents;
+    } catch (error) {
+      console.error('[ChatSessionCoordinator] Failed batch updating event tags', error);
+      return [];
     }
   }
 }

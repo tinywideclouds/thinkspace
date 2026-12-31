@@ -188,8 +188,8 @@ func buildToolResponseEvent(call llm.ToolCall, output string) cognition.Trajecto
 	}
 }
 
-// stripReadOnlyToolsForFinalPass clones reg without non-yielding read-only lookup tools
-// (inspect_workspace, query_lens) so the final iteration must synthesize an answer or dispatch an action.
+// stripReadOnlyToolsForFinalPass clones reg without non-yielding read-only lookup/tagging tools
+// (inspect_workspace, query_lens, update_focus_tags) so the final iteration must synthesize an answer or dispatch an action.
 func stripReadOnlyToolsForFinalPass(reg *tools.Registry) *tools.Registry {
 	if reg == nil {
 		return nil
@@ -880,7 +880,7 @@ func (e *TurnExecutor) Execute(
 		if streamErr != nil {
 			if anticipateResponse && len(strings.TrimSpace(attemptRes.text)) > 0 {
 				reason := formatStreamInterruptionReason(ctx, streamErr)
-				if pErr := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.ActiveTags, recipeID, attemptRes, reason, sink); pErr != nil && e.logger != nil {
+				if pErr := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.TagsToAutoStamp(), recipeID, attemptRes, reason, sink); pErr != nil && e.logger != nil {
 					e.logger.WarnContext(ctx, "failed persisting partial streamed prose after stream interruption", "error", pErr)
 				}
 			}
@@ -910,7 +910,7 @@ func (e *TurnExecutor) Execute(
 		}
 
 		if len(responseText) > 0 {
-			if err := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.ActiveTags, recipeID, attemptRes, "", sink); err != nil {
+			if err := e.persistModelProse(ctx, address, iterResponseID, currentParentID, anticipateResponse, bundle.TagsToAutoStamp(), recipeID, attemptRes, "", sink); err != nil {
 				return nil, err
 			}
 			responseIDUsed = true
@@ -1057,8 +1057,8 @@ func (e *TurnExecutor) Execute(
 				}
 				if len(dispatchTags) > 0 {
 					ev.Tags = dispatchTags
-				} else if anticipateResponse && len(bundle.ActiveTags) > 0 {
-					ev.Tags = bundle.ActiveTags
+				} else if anticipateResponse && len(bundle.TagsToAutoStamp()) > 0 {
+					ev.Tags = bundle.TagsToAutoStamp()
 				}
 
 				if tr.Payload != nil {

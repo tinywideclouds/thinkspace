@@ -27,6 +27,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
 )
 
@@ -236,8 +237,14 @@ func run(
 	fanOutFlow := flows.NewFanOutFlow(logger, fanOutCfg)
 
 	var digestCfg session.DigestConfig
-	if err := registry.DecodeCoreConfig("digest", &digestCfg); err != nil {
-		logger.Warn("Failed to decode digest config, using defaults", "error", err)
+	if graphRules, hasGraph, gErr := registry.GraphRules(); gErr != nil {
+		logger.Warn("Failed to decode graph digest rules, using defaults", "error", gErr)
+	} else if hasGraph {
+		resolvedDigest := graphRules.Digest.ResolveProfile("", thinkstate.MemoryConfig{})
+		digestCfg = session.DigestConfig{
+			ManualPrompt:     resolvedDigest.ManualPrompt,
+			BackgroundPrompt: resolvedDigest.BackgroundPrompt,
+		}
 	}
 	digestManager := session.NewDigestManager(logger, modelClient, digestCfg)
 

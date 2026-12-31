@@ -233,8 +233,32 @@
           {{ entry.digest.summary }}
         </p>
 
-        @if (entry.digest.tags.length > 0) {
-          <div class="flex flex-wrap gap-1">
+        @if (editingDigestId() === entry.digest.id) {
+          <div class="flex items-center gap-1.5">
+            <input
+              type="text"
+              aria-label="Edit chapter tags"
+              [value]="editingTagsDraft()"
+              (input)="onEditingTagsInput($event)"
+              (keydown.enter)="$event.preventDefault(); saveEditingTags($event, entry.digest.id)"
+              (keydown.escape)="cancelEditingTags($event)"
+              placeholder="tag1, tag2..."
+              class="flex-1 min-w-0 px-2 py-0.5 rounded bg-white border border-indigo-300 font-mono text-[11px] text-gray-800 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+            <button
+              type="button"
+              (click)="saveEditingTags($event, entry.digest.id)"
+              class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer">
+              Save
+            </button>
+            <button
+              type="button"
+              (click)="cancelEditingTags($event)"
+              class="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-500 hover:text-gray-800 text-[10px] font-semibold cursor-pointer">
+              ×
+            </button>
+          </div>
+        } @else {
+          <div class="flex flex-wrap items-center gap-1">
             @for (tag of entry.digest.tags; track tag) {
               <button
                 type="button"
@@ -244,6 +268,15 @@
                 #{{ tag }}
               </button>
             }
+            <button
+              type="button"
+              [attr.aria-label]="'Edit tags for ' + entry.heading"
+              title="Edit chapter tags"
+              (click)="startEditingTags($event, entry)"
+              style="font-size: calc(0.6rem * var(--llm-font-scale, 1))"
+              class="px-1.5 py-0.5 rounded-full font-semibold bg-transparent hover:bg-white text-gray-400 hover:text-indigo-700 border border-dashed border-gray-300 hover:border-indigo-300 cursor-pointer transition-colors">
+              ✎ Tags
+            </button>
           </div>
         }
 

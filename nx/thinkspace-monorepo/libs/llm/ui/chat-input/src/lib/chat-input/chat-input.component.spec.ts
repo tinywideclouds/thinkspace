@@ -5,6 +5,7 @@ import { EscalationFlow } from '@org/llm-domain-chat';
 import {
   ComposerCommand,
   ThinkStateShortcut,
+  buildFallbackTagCommand,
 } from '@org/llm-domain-thinkspace';
 import { ChatInputComponent } from './chat-input.component';
 
@@ -662,4 +663,46 @@ describe('ChatInputComponent', () => {
     expect(component.stagedSources()[0].url).toBe('gutenberg://84.md#letter-1');
     expect(component.stagedSources()[0].title).toBe('Frankenstein · Letter 1');
   });
+
+  
+  it('preserves prefix-dispatched /tag subcommands verbatim (both with arguments and zero-arg /tag warm)', () => {
+    const tagCommand = buildFallbackTagCommand();
+    componentRef.setInput('commands', [tagCommand, ...sampleCommands]);
+    fixture.detectChanges();
+
+    const emitSpy = vi.spyOn(component.sendPrompt, 'emit');
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+    // 1. Typing '/tag set ' auto-stages /tag set, requires an argument, and reconstructs '/tag set sinners, southern-gothic'
+    textarea.value = '/tag set sinners, southern-gothic';
+    component.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    expect(component.activeCommand()?.slash).toBe('/tag set');
+    expect(textarea.value).toBe('sinners, southern-gothic');
+    expect(component.submit('   ')).toBe(false);
+
+    component.submitAndReset(textarea);
+    expect(emitSpy).toHaveBeenLastCalledWith({
+      text: '/tag set sinners, southern-gothic',
+      roleOverride: undefined,
+    });
+
+    // 2. Selecting zero-arg '/tag warm' submits '/tag warm' immediately on Enter with empty textarea
+    textarea.value = '/tag warm';
+    component.onAdditionalInput(textarea);
+    fixture.detectChanges();
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+    expect(component.activeCommand()?.slash).toBe('/tag warm');
+
+    component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), textarea);
+    fixture.detectChanges();
+    expect(emitSpy).toHaveBeenLastCalledWith({
+      text: '/tag warm',
+      roleOverride: undefined,
+    });
+  });
+
 });

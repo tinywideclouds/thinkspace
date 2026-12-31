@@ -104,10 +104,9 @@ export class FileDeltaBlockComponent {
     if (!targetPath) {
       return;
     }
-    const ref =
-      (this.fileRef() || '').trim() ||
-      (this.metadata()?.['commit_sha'] || '').trim() ||
-      undefined;
+    const ref = this.isWorkbenchPipe()
+      ? undefined
+      : (this.fileRef() || '').trim() || undefined;
     const root = this.sourceRoot() || undefined;
     this.openInWorkbenchRequested.emit({
       path: targetPath,

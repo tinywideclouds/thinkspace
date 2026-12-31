@@ -738,6 +738,37 @@ func (sm *ServiceManager) UpdateSpaceState(spaceID string, updateFn func(*SpaceS
 	return nil
 }
 
+func (sm *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*ChatMeta)) error {
+	if err := validateID(spaceID); err != nil {
+		return err
+	}
+	if err := validateChatID(chatID); err != nil {
+		return err
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	meta, err := sm.getChatMetaLocked(spaceID, chatID)
+	if err != nil {
+		return err
+	}
+
+	updateFn(&meta)
+	if normRoot := NormalizeSourceRootID(meta.SourceRoot); normRoot == DefaultSourceRootID {
+		meta.SourceRoot = ""
+	} else {
+		meta.SourceRoot = normRoot
+	}
+
+	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", chatID, "meta.json")
+	metaBytes, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling meta.json: %w", err)
+	}
+
+	return writeFileAtomic(metaPath, metaBytes)
+}
+
 func defaultSpaceSettings() SpaceSettings {
 	return SpaceSettings{
 		ReviewPolicy: ReviewPolicySettings{
@@ -1029,37 +1060,6 @@ func (sm *ServiceManager) GetChatMeta(spaceID, chatID string) (ChatMeta, error) 
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	return sm.getChatMetaLocked(spaceID, chatID)
-}
-
-func (sm *ServiceManager) UpdateChatMeta(spaceID, chatID string, updateFn func(*ChatMeta)) error {
-	if err := validateID(spaceID); err != nil {
-		return err
-	}
-	if err := validateChatID(chatID); err != nil {
-		return err
-	}
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-
-	meta, err := sm.getChatMetaLocked(spaceID, chatID)
-	if err != nil {
-		return err
-	}
-
-	updateFn(&meta)
-	if normRoot := NormalizeSourceRootID(meta.SourceRoot); normRoot == DefaultSourceRootID {
-		meta.SourceRoot = ""
-	} else {
-		meta.SourceRoot = normRoot
-	}
-
-	metaPath := filepath.Join(sm.baseRoot, spaceID, "chats", chatID, "meta.json")
-	metaBytes, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling meta.json: %w", err)
-	}
-
-	return writeFileAtomic(metaPath, metaBytes)
 }
 
 func writeFileAtomic(path string, data []byte) error {

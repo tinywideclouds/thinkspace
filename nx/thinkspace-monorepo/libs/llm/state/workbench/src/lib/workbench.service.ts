@@ -365,13 +365,17 @@ export class WorkbenchService {
         });
       }
 
-      // Refresh live workbench tree in the background if we are on the same space & root
+      // Reset any stale commit-SHA ref back to the active base branch and refresh the tree immediately
       if (
         this.thinkspace.activeSpaceId() === spaceId &&
         this.resolveTargetRoot() === result.sourceRoot &&
         typeof this.api.getTree === 'function'
       ) {
-        void this.fetchTree(undefined, undefined, result.sourceRoot).catch(() => []);
+        const liveBranch = this.baseRef() || this.activeBranch() || 'main';
+        if (!this.isPreviewing()) {
+          this.selectedRef.set(liveBranch);
+        }
+        await this.fetchTree(liveBranch, liveBranch, result.sourceRoot).catch(() => []);
       }
 
       return result;

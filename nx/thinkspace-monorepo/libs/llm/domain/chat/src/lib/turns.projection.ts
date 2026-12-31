@@ -88,12 +88,24 @@ export function enrichSegmentItems(
   items: ChatItem[],
   inheritedTagsMap: ReadonlyMap<string, string[]>
 ): EnrichedChatItem[] {
+  const modelIds = new Set<string>();
+  for (const item of items) {
+    if (item.type === 'model') {
+      modelIds.add(item.id);
+    }
+  }
+
   const attachmentMap = new Map<string, ChatItem[]>();
-  const getParentId = (item: ChatItem): string | undefined =>
-    item.type === 'file_delta' ? item.parentId : undefined;
+  const getModelAttachmentParentId = (item: ChatItem): string | undefined => {
+    if (item.type !== 'file_delta') {
+      return undefined;
+    }
+    const pid = item.parentId || item.edges?.['parent_id'];
+    return pid && modelIds.has(pid) ? pid : undefined;
+  };
 
   for (const item of items) {
-    const parentId = getParentId(item);
+    const parentId = getModelAttachmentParentId(item);
     if (parentId) {
       let bucket = attachmentMap.get(parentId);
       if (!bucket) {
@@ -107,7 +119,11 @@ export function enrichSegmentItems(
   const enriched: EnrichedChatItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (getParentId(item) || item.type === 'branch_join' || item.type === 'branch_fork') {
+    if (
+      getModelAttachmentParentId(item) ||
+      item.type === 'branch_join' ||
+      item.type === 'branch_fork'
+    ) {
       continue;
     }
 
@@ -128,11 +144,15 @@ export function enrichSegmentItems(
         if (
           candidateNext.type === 'branch_fork' ||
           candidateNext.type === 'branch_join' ||
-          getParentId(candidateNext)
+          getModelAttachmentParentId(candidateNext)
         ) {
           continue;
         }
-        if (candidateNext.type === 'model' || candidateNext.type === 'system') {
+        if (
+          candidateNext.type === 'model' ||
+          candidateNext.type === 'system' ||
+          candidateNext.type === 'file_delta'
+        ) {
           const nextCombined = mergeUniqueStrings(
             candidateNext.tags,
             resolveInheritedTagsForItem(candidateNext, inheritedTagsMap)
@@ -178,9 +198,6 @@ export function bundleSegmentItemsIntoTurns(
         pinnedUI: isNodePinnedUI(item),
         pinnedContext: isNodePinnedContext(item),
       };
-      if (item.type !== 'prompt') {
-        currentTurn.blocks.push(item);
-      }
     } else {
       currentTurn.blocks.push(item);
       if (item.tags && item.tags.length > 0) {

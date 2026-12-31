@@ -45,6 +45,7 @@ type ChatBroker struct {
 	turnCtx           context.Context
 	turnCancel        context.CancelFunc
 	asideTurns        map[string]context.CancelFunc
+	tagWarmTurns      int
 	phaseLease        *activePhaseLease
 	strategyChan      chan strategySelection
 	reviewChan        chan gate.CandidateReviewSelection
@@ -88,6 +89,47 @@ func (b *ChatBroker) SetCoordinate(spaceID, chatID string) {
 	b.mu.Unlock()
 }
 
+func (b *ChatBroker) SetTagWarmTurns(turns int) {
+	if b == nil {
+		return
+	}
+	if turns < 0 {
+		turns = 0
+	}
+	b.mu.Lock()
+	changed := b.tagWarmTurns != turns
+	b.tagWarmTurns = turns
+	var rtState facade.ChatRuntimeState
+	var cm *ConnectionManager
+	if changed && !b.activeTurn {
+		rtState, cm = b.runtimeStateLocked()
+	}
+	b.mu.Unlock()
+
+	if changed && cm != nil {
+		b.sendRuntimeState(rtState, cm)
+	}
+}
+
+func (b *ChatBroker) runtimeStateLocked() (facade.ChatRuntimeState, *ConnectionManager) {
+	branches := make([]string, 0, len(b.asideTurns))
+	for br := range b.asideTurns {
+		if br != "" {
+			branches = append(branches, br)
+		}
+	}
+	sort.Strings(branches)
+	awaitingGate := b.activeTurn && (len(b.pendingPrompt) > 0 || b.phaseLease != nil)
+	return facade.ChatRuntimeState{
+		SpaceID:               b.spaceID,
+		ChatID:                b.chatID,
+		MainTurnActive:        b.activeTurn,
+		MainAwaitingHumanGate: awaitingGate,
+		ActiveAsideBranches:   branches,
+		TagWarmTurns:          b.tagWarmTurns,
+	}, b.activeConn
+}
+
 func (b *ChatBroker) HasPendingPrompt() bool {
 	if b == nil {
 		return false
@@ -115,24 +157,6 @@ func (b *ChatBroker) SnapshotRuntimeState() facade.ChatRuntimeState {
 	defer b.mu.Unlock()
 	st, _ := b.runtimeStateLocked()
 	return st
-}
-
-func (b *ChatBroker) runtimeStateLocked() (facade.ChatRuntimeState, *ConnectionManager) {
-	branches := make([]string, 0, len(b.asideTurns))
-	for br := range b.asideTurns {
-		if br != "" {
-			branches = append(branches, br)
-		}
-	}
-	sort.Strings(branches)
-	awaitingGate := b.activeTurn && (len(b.pendingPrompt) > 0 || b.phaseLease != nil)
-	return facade.ChatRuntimeState{
-		SpaceID:               b.spaceID,
-		ChatID:                b.chatID,
-		MainTurnActive:        b.activeTurn,
-		MainAwaitingHumanGate: awaitingGate,
-		ActiveAsideBranches:   branches,
-	}, b.activeConn
 }
 
 func (b *ChatBroker) sendRuntimeState(st facade.ChatRuntimeState, cm *ConnectionManager) {

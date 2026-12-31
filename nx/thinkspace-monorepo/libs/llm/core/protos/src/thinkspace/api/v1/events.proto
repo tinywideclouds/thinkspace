@@ -6,6 +6,19 @@ option go_package = "github.com/tinywideclouds/thinkspace/api/v1;api_v1";
 import "src/thinkspace/api/v1/recipes.proto";
 
 // --- Enums ---
+enum StrategyScope {
+  STRATEGY_SCOPE_UNSPECIFIED = 0;
+  STRATEGY_SCOPE_SPACE = 1;
+  STRATEGY_SCOPE_CHAT = 2;
+}
+
+enum TagCadence {
+  TAG_CADENCE_UNSPECIFIED = 0;
+  TAG_CADENCE_ON_TURN = 1;
+  TAG_CADENCE_ON_ACTION = 2;
+  TAG_CADENCE_MANUAL = 3;
+}
+
 enum DelegationStrategy {
   DELEGATION_STRATEGY_UNSPECIFIED = 0;
   DELEGATION_STRATEGY_SKIP = 1;
@@ -334,6 +347,7 @@ message ComposerCommand {
   string flow = 9;
   string prompt = 10;
   bool require_arg = 11;
+  repeated ComposerCommand subcommands = 12;
 }
 
 message ComposerModePreset {
@@ -368,6 +382,52 @@ message AvailableModel {
 message SpaceModelsCatalog {
   repeated AvailableModel available_models = 1;
   string default_router = 2;
+}
+
+message GraphStrategyConfig {
+  string tagging_profile = 1;
+  string digest_profile = 2;
+  TagCadence cadence = 3;
+  bool auto_stamp_epoch = 4;
+  int32 fast_depth = 5;
+}
+
+message StrategyPreset {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+  string tagging_profile = 4;
+  string digest_profile = 5;
+  TagCadence cadence = 6;
+  bool auto_stamp_epoch = 7;
+  int32 fast_depth = 8;
+}
+
+message SpaceStrategiesCatalog {
+  GraphStrategyConfig space_strategy = 1;
+  GraphStrategyConfig effective_strategy = 2;
+  repeated StrategyPreset presets = 3;
+}
+
+message ApplyStrategyRequest {
+  string chat_id = 1;
+  StrategyScope scope = 2;
+  string preset_id = 3;
+  string tagging_profile = 4;
+  string digest_profile = 5;
+  repeated string pinned_tags = 6;
+  string user_intent = 7;
+}
+
+message ApplyStrategyResponse {
+  StrategyScope scope = 1;
+  string preset_id = 2;
+  string tagging_profile = 3;
+  string digest_profile = 4;
+  repeated string pinned_tags = 5;
+  repeated string written_files = 6;
+  string summary = 7;
+  bool tailored = 8;
 }
 
 // --- Unified ThinkState Scaffolding, Requirements & Container Readiness ---
@@ -594,6 +654,20 @@ message DigestList {
 message PatchDigestRequest {
   optional bool is_sticky = 1;
   optional string title = 2;
+  repeated string tags = 3;
+  bool replace_tags = 4;
+}
+
+message BatchUpdateEventTagsRequest {
+  repeated string event_ids = 1;
+  repeated string add_tags = 2;
+  repeated string remove_tags = 3;
+  repeated string replace_tags = 4;
+  bool clear_existing = 5;
+}
+
+message BatchUpdateEventTagsResponse {
+  repeated GraphEvent events = 1;
 }
 
 message DigestsUpserted {
@@ -641,6 +715,14 @@ message AttentionFocus {
   repeated string primary_focus = 1;
   repeated string related_context = 2;
   repeated string dormant_lenses = 3;
+}
+
+message BranchTagState {
+  repeated string pinned_tags = 1;
+  repeated string epoch_tags = 2;
+  repeated string fast_tags = 3;
+  int32 warm_turns_remaining = 4;
+  string digestion_horizon_event = 5;
 }
 
 message RepoMount {
@@ -705,6 +787,44 @@ message CandidateDiffResponse {
   string source_root = 5;
 }
 
+message RelatedWorkbenchFile {
+  string path = 1;
+  string title = 2;
+  int32 tokens = 3;
+  string relation = 4;
+  repeated string headings = 5;
+}
+
+message PipeWorkbenchRequest {
+  string uri = 1;
+  string command = 2;
+  string source_root = 3;
+  string path = 4;
+  string chat_id = 5;
+  optional bool record_turn = 6;
+  string retry_event_id = 7;
+}
+
+message PipeWorkbenchResponse {
+  string space_id = 1;
+  string source_root = 2;
+  string path = 3;
+  string fs_uri = 4;
+  string source_uri = 5;
+  string source_url = 6;
+  string title = 7;
+  string revision_id = 8;
+  string accessed_at = 9;
+  string content_sha256 = 10;
+  string commit_sha = 11;
+  int32 token_count = 12;
+  bool truncated = 13;
+  int32 outbound_links = 14;
+  repeated RelatedWorkbenchFile related_local = 15;
+  string prompt_event_id = 16;
+  string turn_event_id = 17;
+}
+
 // --- Outbound Data (Server -> Client) ---
 
 message ProjectionCoordinate {
@@ -737,6 +857,7 @@ message SyncHistory {
   string space_id = 6;
   string chat_id = 7;
   string projection_id = 8;
+  BranchTagState tag_state = 9;
 }
 
 message SyncSubGraph {
@@ -837,6 +958,7 @@ message ChatRuntimeState {
   bool main_turn_active = 3;
   bool main_awaiting_human_gate = 4;
   repeated string active_aside_branches = 5;
+  int32 tag_warm_turns = 6;
 }
 
 message PreviewContext {

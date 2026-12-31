@@ -110,6 +110,10 @@ type ContextSource struct {
 }
 
 // ThinkBundle is the finalized, structured state ready for LLM compilation or UI inspection.
+//   - ActiveTags holds the current PrimaryFocus tags used for recall & horizon metadata.
+//   - AutoStampTags optionally overrides which tags TurnExecutor stamps onto newly generated
+//     conversational EventModel nodes (`nil` defaults to ActiveTags; non-nil empty `[]string{}`
+//     suppresses automatic tag stamping under `umbrella_only` or `none` taxonomy policies).
 type ThinkBundle struct {
 	Rules           SystemRules
 	Mapbook         Mapbook
@@ -117,5 +121,14 @@ type ThinkBundle struct {
 	Workbench       []WorkbenchItem
 	ContextSources  []ContextSource
 	ActiveTags      []string
+	AutoStampTags   []string
 	ContextStrategy string
+}
+
+// TagsToAutoStamp returns the tag slice TurnExecutor should stamp onto conversational replies.
+func (b ThinkBundle) TagsToAutoStamp() []string {
+	if b.AutoStampTags != nil {
+		return b.AutoStampTags
+	}
+	return b.ActiveTags
 }

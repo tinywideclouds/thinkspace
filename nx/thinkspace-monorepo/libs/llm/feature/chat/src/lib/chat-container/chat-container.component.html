@@ -11,9 +11,19 @@
           <llm-focus-hud
             class="flex-1 min-w-0 [&>*]:border-b-0"
             [focus]="timelineFacade.activeFocus()"
+            [tagState]="timelineFacade.activeTagState()"
+            [tagWarmTurns]="timelineFacade.tagWarmTurns()"
             [activeHoverTag]="timelineFacade.hoveredTag()"
+            [activeTagFilters]="activeTagFilters()"
+            [tagFilterMode]="tagFilterMode()"
+            [effectiveStrategy]="effectiveStrategy()"
+            [strategyPresets]="strategyPresets()"
+            [isApplyingStrategy]="isApplyingStrategy()"
             (tagHovered)="timelineFacade.setHoveredTag($event)"
-            (tagClicked)="timelineFacade.toggleTagFilter($event)">
+            (tagClicked)="timelineFacade.toggleTagFilter($event)"
+            (tagFilterModeChanged)="onTagFilterModeChanged($event)"
+            (tagCommandRequested)="onHudTagCommandRequested($event)"
+            (chatStrategyApplied)="onChatStrategyApplied($event)">
           </llm-focus-hud>
 
           <div class="flex items-center px-3 border-l border-gray-200 bg-gray-50/70 shrink-0">

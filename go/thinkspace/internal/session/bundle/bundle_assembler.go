@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"strconv"
 	"sync"
 	"text/template"
 
@@ -70,135 +71,164 @@ type BundleAssembler struct {
 	mapbookCache map[string]map[string]string
 }
 
-func NewBundleAssembler(
-	logger *slog.Logger,
-	graphRepo thinkgraph.GraphRepository,
-	projecter *thinkgraph.ContextProjecter,
-	registry *config.Registry,
-	workspaceRoot string,
-) *BundleAssembler {
-	return NewBundleAssemblerWithWorkspaceFS(logger, graphRepo, projecter, registry, workspaceRoot, nil)
+type timelineTagWalkResult struct {
+	volatileEvents     []thinkgraph.Node
+	primaryTags        map[string]bool
+	relatedTags        map[string]bool
+	pinnedTags         []string
+	epochTags          []string
+	fastTags           []string
+	warmTurnsRemaining int
+	horizonEventID     uuid.UUID
+	sawReplaceBarrier  bool
 }
 
-func NewBundleAssemblerWithWorkspaceFS(
-	logger *slog.Logger,
-	graphRepo thinkgraph.GraphRepository,
-	projecter *thinkgraph.ContextProjecter,
-	registry *config.Registry,
-	workspaceRoot string,
-	fsResolver WorkspaceFSResolver,
-) *BundleAssembler {
-	if projecter == nil {
-		projecter = thinkgraph.NewContextProjecter()
+func isTagControlNode(node thinkgraph.Node) bool {
+	if node.Type != thinkgraph.EventPrompt && node.Type != thinkgraph.EventSystem {
+		return false
 	}
-	return &BundleAssembler{
-		logger:        logger,
-		graphRepo:     graphRepo,
-		projecter:     projecter,
-		registry:      registry,
-		workspaceRoot: workspaceRoot,
-		activeRootID:  thinkspace.DefaultSourceRootID,
-		fsResolver:    fsResolver,
-		mapbookCache:  make(map[string]map[string]string),
+	switch strings.ToLower(strings.TrimSpace(node.Metadata["action"])) {
+	case "tag_switch", "tag_update", "tag_pin", "tag_unpin", "tag_fast", "tag_warm", "tag_status", "strategy_setup":
+		return true
+	default:
+		return false
 	}
 }
 
-// ProjectGraphData computes volatile post-horizon Timeline nodes, active Digests, and AttentionFocus
-// purely from GraphRepository without generating a ThinkBundle, reading WorkspaceFS, or walking Mapbooks.
-// Note: unlike Assemble (which pops the tail/catalyst node into Trajectory.Catalyst), ProjectGraphData
-// retains the full volatile post-horizon Timeline while computing identical Focus and active Digests.
-func (a *BundleAssembler) ProjectGraphData(
-	ctx context.Context,
-	chat *thinkgraph.ChatAddress,
-	digestionHorizon uuid.UUID,
-	focusDepth int,
-) (*thinkgraph.GraphData, error) {
-	if a == nil || a.graphRepo == nil {
-		if a != nil && a.logger != nil {
-			a.logger.ErrorContext(ctx, "cannot project graph data: graph repository is nil")
+func parseCSVSemanticTags(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return thinkspace.NormalizeSemanticTags(strings.Split(raw, ","))
+}
+
+func splitNodeEpochAndFastTags(node thinkgraph.Node) (epoch []string, fast []string) {
+	action := strings.ToLower(strings.TrimSpace(node.Metadata["action"]))
+	if action == "tag_pin" || action == "tag_unpin" || action == "tag_status" {
+		return nil, nil
+	}
+	if action == "tag_fast" {
+		if explicitFast := parseCSVSemanticTags(node.Metadata["fast_tags"]); len(explicitFast) > 0 {
+			return nil, explicitFast
 		}
-		return nil, fmt.Errorf("graph repository is nil")
+		return nil, thinkspace.NormalizeSemanticTags(node.Tags)
 	}
 
-	effectiveDepth := focusDepth
-	if effectiveDepth <= 0 {
-		effectiveDepth = 3
+	explicitEpoch := parseCSVSemanticTags(node.Metadata["epoch_tags"])
+	explicitFast := parseCSVSemanticTags(node.Metadata["fast_tags"])
+	if len(explicitEpoch) > 0 || len(explicitFast) > 0 {
+		return explicitEpoch, explicitFast
 	}
 
-	strategySpec := thinkstate.DefaultBundleStrategySpec(thinkstate.BundleStrategyLong)
-	volatileEvents, activeDigests, _, focus, err := a.projectGraphDataInternal(
-		ctx,
-		chat,
-		digestionHorizon,
-		"",
-		effectiveDepth,
-		strategySpec,
-	)
-	if err != nil {
-		return nil, err
-	}
+	return thinkspace.NormalizeSemanticTags(node.Tags), nil
+}
 
-	return &thinkgraph.GraphData{
-		Timeline: volatileEvents,
-		Digests:  activeDigests,
-		Focus:    focus,
-	}, nil
+func (a *BundleAssembler) resolveTaggingProfile(effectiveReg *config.Registry, requested string) config.ResolvedTaggingProfile {
+	reg := effectiveReg
+	if reg == nil {
+		reg = a.registry
+	}
+	if reg != nil {
+		if graphCfg, has, err := reg.GraphRules(); err == nil && has {
+			return graphCfg.Tagging.ResolveProfile(requested)
+		}
+	}
+	return config.ResolvedTaggingProfile{
+		ID:             "cohesive",
+		Cadence:        config.TagCadenceOnAction,
+		AutoStampEpoch: true,
+		FastDepth:      2,
+	}
 }
 
 func (a *BundleAssembler) projectGraphDataInternal(
 	ctx context.Context,
 	chat *thinkgraph.ChatAddress,
-	digestionHorizon uuid.UUID,
+	explicitHorizon uuid.UUID,
 	startCursor string,
 	focusDepth int,
+	fastDepth int,
 	strategySpec thinkstate.BundleStrategySpec,
-) ([]thinkgraph.Node, []thinkgraph.DigestMeta, []thinkgraph.SpaceContext, thinkgraph.AttentionFocus, error) {
-	maxVolatileCap := strategySpec.MaxVolatileEvents
-	if maxVolatileCap <= 0 {
-		maxVolatileCap = 50
-	}
-
-	volatileEvents, primaryTags, relatedTags, err := a.gatherTimelineFrom(
-		ctx,
-		chat,
-		digestionHorizon,
-		focusDepth,
-		maxVolatileCap,
-		startCursor,
-	)
-	if err != nil {
-		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("gathering timeline: %w", err)
-	}
-
+) ([]thinkgraph.Node, []thinkgraph.DigestMeta, []thinkgraph.SpaceContext, thinkgraph.AttentionFocus, thinkgraph.BranchTagState, bool, error) {
 	allDigests, err := a.graphRepo.GetDigests(ctx, chat)
 	if err != nil {
-		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("fetching digests: %w", err)
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, thinkgraph.BranchTagState{}, false, fmt.Errorf("fetching digests: %w", err)
 	}
 
 	allSpaceContexts, err := a.graphRepo.GetSpaceContexts(ctx, chat)
 	if err != nil {
-		return nil, nil, nil, thinkgraph.AttentionFocus{}, fmt.Errorf("fetching space contexts: %w", err)
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, thinkgraph.BranchTagState{}, false, fmt.Errorf("fetching space contexts: %w", err)
 	}
 
-	if strategySpec.LensStability != thinkstate.LensStabilityStrictTurn {
-		seedFocusFromRecentDigests(allDigests, primaryTags, relatedTags)
+	maxVolatileCap := strategySpec.MaxVolatileEvents
+	if maxVolatileCap <= 0 {
+		maxVolatileCap = 50
+	}
+	summarizedSet := thinkgraph.SummarizedMainEventSet(allDigests)
+
+	walkRes, err := a.gatherTimelineFrom(
+		ctx,
+		chat,
+		explicitHorizon,
+		summarizedSet,
+		focusDepth,
+		fastDepth,
+		maxVolatileCap,
+		startCursor,
+	)
+	if err != nil {
+		return nil, nil, nil, thinkgraph.AttentionFocus{}, thinkgraph.BranchTagState{}, false, fmt.Errorf("gathering timeline: %w", err)
+	}
+
+	for _, pTag := range walkRes.pinnedTags {
+		walkRes.primaryTags[pTag] = true
+		delete(walkRes.relatedTags, pTag)
+	}
+
+	hasNonPinnedFocus := len(walkRes.epochTags) > 0 || len(walkRes.fastTags) > 0 || len(walkRes.relatedTags) > 0
+	if !walkRes.sawReplaceBarrier && !hasNonPinnedFocus && strategySpec.LensStability != thinkstate.LensStabilityStrictTurn {
+		seedFocusFromRecentDigests(allDigests, walkRes.primaryTags, walkRes.relatedTags)
 	}
 
 	activeDigests, dormantLenses := selectActiveDigestsForStrategy(
 		allDigests,
-		primaryTags,
-		relatedTags,
+		walkRes.primaryTags,
+		walkRes.relatedTags,
 		strategySpec,
 	)
-	activeContexts := filterActiveContexts(allSpaceContexts, primaryTags, relatedTags)
+	activeContexts := filterActiveContexts(allSpaceContexts, walkRes.primaryTags, walkRes.relatedTags)
 
 	focus := thinkgraph.AttentionFocus{
-		PrimaryFocus:   mapKeys(primaryTags),
-		RelatedContext: mapKeys(relatedTags),
+		PrimaryFocus:   mapKeys(walkRes.primaryTags),
+		RelatedContext: mapKeys(walkRes.relatedTags),
 		DormantLenses:  dormantLenses,
 	}
+	tagState := thinkgraph.BranchTagState{
+		PinnedTags:            walkRes.pinnedTags,
+		EpochTags:             walkRes.epochTags,
+		FastTags:              walkRes.fastTags,
+		WarmTurnsRemaining:    walkRes.warmTurnsRemaining,
+		DigestionHorizonEvent: walkRes.horizonEventID,
+	}
 
-	return volatileEvents, activeDigests, activeContexts, focus, nil
+	return walkRes.volatileEvents, activeDigests, activeContexts, focus, tagState, walkRes.sawReplaceBarrier, nil
+}
+
+func computeThreeSpeedAutoStampTags(
+	autoStampEpoch bool,
+	tagState thinkgraph.BranchTagState,
+	sawReplaceBarrier bool,
+) []string {
+	var raw []string
+	raw = append(raw, tagState.PinnedTags...)
+	if autoStampEpoch || sawReplaceBarrier {
+		raw = append(raw, tagState.EpochTags...)
+	}
+	norm := thinkspace.NormalizeSemanticTags(raw)
+	if len(norm) == 0 {
+		return []string{}
+	}
+	return norm
 }
 
 func (a *BundleAssembler) assembleInternal(
@@ -220,22 +250,36 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("graph repository is nil")
 	}
 
-	strategySpec := a.resolveStrategySpec(chat, role, strategyOverride, thinkState)
-
-	focusDepth := 3
-	if thinkState != nil && thinkState.Config().Memory.FocusDepth > 0 {
-		focusDepth = thinkState.Config().Memory.FocusDepth
+	reg := effectiveRegistry
+	if reg == nil {
+		reg = a.registry
 	}
+
+	var requestedTaxProfile string
+	focusDepth := 3
+	if thinkState != nil {
+		mem := thinkState.Config().Memory
+		requestedTaxProfile = strings.ToLower(strings.TrimSpace(mem.TaxonomyProfile))
+		if mem.FocusDepth > 0 {
+			focusDepth = mem.FocusDepth
+		}
+	}
+	tagProf := a.resolveTaggingProfile(reg, requestedTaxProfile)
+
+	strategySpec := a.resolveStrategySpec(chat, role, strategyOverride, thinkState)
+	fastDepth := tagProf.FastDepth
 	if strategySpec.LensStability == thinkstate.LensStabilityStrictTurn {
 		focusDepth = 1
+		fastDepth = 1
 	}
 
-	volatileEvents, activeDigests, activeContexts, focus, err := a.projectGraphDataInternal(
+	volatileEvents, activeDigests, activeContexts, focus, tagState, sawReplaceBarrier, err := a.projectGraphDataInternal(
 		ctx,
 		chat,
 		digestionHorizon,
 		startCursor,
 		focusDepth,
+		fastDepth,
 		strategySpec,
 	)
 	if err != nil {
@@ -276,15 +320,11 @@ func (a *BundleAssembler) assembleInternal(
 		Timeline: volatileEvents,
 		Digests:  activeDigests,
 		Focus:    focus,
+		TagState: tagState,
 	}
 
 	if thinkState == nil {
 		return cognition.ThinkBundle{}, graphData, nil
-	}
-
-	reg := effectiveRegistry
-	if reg == nil {
-		reg = a.registry
 	}
 
 	wsFS := a.resolveWorkspaceFS(chat.ProjectID)
@@ -314,7 +354,8 @@ func (a *BundleAssembler) assembleInternal(
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("assembling trajectory: %w", err)
 	}
 
-	rawSystemPrompt := thinkState.Config().RoleSystemPrompt(role)
+	tsCfg := thinkState.Config()
+	rawSystemPrompt := tsCfg.RoleSystemPrompt(role)
 	var availableSummary string
 	var tsRules config.ThinkStatesRulesConfig
 	var hasTSRules bool
@@ -327,13 +368,14 @@ func (a *BundleAssembler) assembleInternal(
 		}
 	}
 
-	formattedPersona, fmtErr := formatPersona(
+	formattedPersona, fmtErr := formatPersonaWithTaxonomyRule(
 		rawSystemPrompt,
 		availableSummary,
 		activeThinkState,
 		a.activeRootID,
 		tsRules,
 		hasTSRules,
+		tagProf.RuleTemplate,
 	)
 	if fmtErr != nil {
 		return cognition.ThinkBundle{}, nil, fmt.Errorf("formatting persona prompt: %w", fmtErr)
@@ -364,6 +406,15 @@ func (a *BundleAssembler) assembleInternal(
 		}
 	}
 
+	autoStampEpoch := tagProf.AutoStampEpoch
+	switch thinkstate.NormalizeTagInheritance(tsCfg.Memory.TagInheritance) {
+	case thinkstate.TagInheritanceNone, thinkstate.TagInheritanceUmbrellaOnly:
+		autoStampEpoch = false
+	case thinkstate.TagInheritanceActive:
+		autoStampEpoch = true
+	}
+	autoStampTags := computeThreeSpeedAutoStampTags(autoStampEpoch, tagState, sawReplaceBarrier)
+
 	workbenchItems := make([]cognition.WorkbenchItem, 0, len(resolvedItems))
 	workbenchItems = append(workbenchItems, resolvedItems...)
 
@@ -374,6 +425,7 @@ func (a *BundleAssembler) assembleInternal(
 		Workbench:       workbenchItems,
 		ContextSources:  remainingSources,
 		ActiveTags:      focus.PrimaryFocus,
+		AutoStampTags:   autoStampTags,
 		ContextStrategy: string(strategySpec.Strategy),
 	}
 
@@ -384,6 +436,363 @@ func (a *BundleAssembler) assembleInternal(
 	}
 
 	return outBundle, graphData, nil
+}
+
+// ProjectGraphData computes volatile post-horizon Timeline nodes, active Digests, AttentionFocus,
+// and 3-speed BranchTagState purely from GraphRepository without touching WorkspaceFS or Mapbooks.
+func (a *BundleAssembler) ProjectGraphData(
+	ctx context.Context,
+	chat *thinkgraph.ChatAddress,
+	digestionHorizon uuid.UUID,
+	focusDepth int,
+) (*thinkgraph.GraphData, error) {
+	if a == nil || a.graphRepo == nil {
+		if a != nil && a.logger != nil {
+			a.logger.ErrorContext(ctx, "cannot project graph data: graph repository is nil")
+		}
+		return nil, fmt.Errorf("graph repository is nil")
+	}
+
+	effectiveDepth := focusDepth
+	if effectiveDepth <= 0 {
+		effectiveDepth = 3
+	}
+	tagProf := a.resolveTaggingProfile(a.registry, "")
+
+	strategySpec := thinkstate.DefaultBundleStrategySpec(thinkstate.BundleStrategyLong)
+	volatileEvents, activeDigests, _, focus, tagState, _, err := a.projectGraphDataInternal(
+		ctx,
+		chat,
+		digestionHorizon,
+		"",
+		effectiveDepth,
+		tagProf.FastDepth,
+		strategySpec,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &thinkgraph.GraphData{
+		Timeline: volatileEvents,
+		Digests:  activeDigests,
+		Focus:    focus,
+		TagState: tagState,
+	}, nil
+}
+
+func (a *BundleAssembler) gatherTimelineFrom(
+	ctx context.Context,
+	chatObj *thinkgraph.ChatAddress,
+	explicitHorizon uuid.UUID,
+	summarizedSet map[uuid.UUID]bool,
+	focusDepth int,
+	fastDepth int,
+	maxVolatileEvents int,
+	startCursor string,
+) (timelineTagWalkResult, error) {
+	if maxVolatileEvents <= 0 {
+		maxVolatileEvents = 50
+	}
+	if focusDepth <= 0 {
+		focusDepth = 3
+	}
+	if fastDepth <= 0 {
+		fastDepth = 2
+	}
+
+	traversalEngine := thinkgraph.NewTraversalEngine(a.graphRepo)
+	res := timelineTagWalkResult{
+		primaryTags: make(map[string]bool),
+		relatedTags: make(map[string]bool),
+	}
+
+	pinnedActive := make(map[string]bool)
+	pinnedBlocked := make(map[string]bool)
+	pinnedClearedAll := false
+	epochMap := make(map[string]bool)
+	fastMap := make(map[string]bool)
+
+	pastHorizon := false
+	fencedByTagSwitch := false
+	volatileCount := 0
+	epochNodeCount := 0
+	fastNodeCount := 0
+
+	warmResolved := false
+	modelsSinceTail := 0
+
+	err := traversalEngine.WalkTimelineReverseFrom(ctx, chatObj, startCursor, func(node thinkgraph.Node) bool {
+		action := strings.ToLower(strings.TrimSpace(node.Metadata["action"]))
+
+		// 1. Resolve remaining warm-in turns from the newest `action == "tag_warm"` receipt on the branch.
+		if !warmResolved {
+			if node.Type == thinkgraph.EventSystem && action == "tag_warm" && node.Metadata["warm_turns"] != "" {
+				if configuredTurns, convErr := strconv.Atoi(strings.TrimSpace(node.Metadata["warm_turns"])); convErr == nil {
+					rem := configuredTurns - modelsSinceTail
+					if rem > 0 {
+						res.warmTurnsRemaining = rem
+					}
+				}
+				warmResolved = true
+			} else if node.Type == thinkgraph.EventModel {
+				modelsSinceTail++
+			}
+		}
+
+		// 2. Resolve branch-pinned tags (`tag_pin` / `tag_unpin`) across the entire causal branch!
+		if !pinnedClearedAll && node.Type == thinkgraph.EventSystem {
+			switch action {
+			case "tag_unpin":
+				if node.Metadata["clear_all"] == "true" {
+					pinnedClearedAll = true
+				} else {
+					for _, raw := range node.Tags {
+						if norm := thinkspace.NormalizeSemanticTag(raw); norm != "" {
+							pinnedBlocked[norm] = true
+						}
+					}
+				}
+			case "tag_pin":
+				for _, raw := range node.Tags {
+					norm := thinkspace.NormalizeSemanticTag(raw)
+					if norm != "" && !pinnedBlocked[norm] {
+						pinnedActive[norm] = true
+					}
+				}
+			}
+		}
+
+		// 3. Detect DigestionHorizon (either explicit UUID or newest summarized main-digest event on this branch).
+		isDigestedBoundary := (explicitHorizon != uuid.Nil() && node.ID == explicitHorizon) ||
+			(explicitHorizon == uuid.Nil() && summarizedSet[node.ID])
+		if isDigestedBoundary {
+			if !pastHorizon {
+				pastHorizon = true
+				res.horizonEventID = node.ID
+			}
+			if node.Metadata["pinned_context"] != "true" {
+				return true
+			}
+		}
+
+		isPinnedContext := node.Metadata["pinned_context"] == "true"
+		if node.Metadata["context_compacted"] == "true" && !isPinnedContext {
+			return true
+		}
+		if pastHorizon && !isPinnedContext {
+			return true
+		}
+		if !pastHorizon && volatileCount >= maxVolatileEvents && !isPinnedContext {
+			pastHorizon = true
+			return true
+		}
+
+		if !isTagControlNode(node) {
+			res.volatileEvents = append(res.volatileEvents, node)
+			if !pastHorizon {
+				volatileCount++
+			}
+		}
+
+		// 4. Evaluate 3-speed epoch & fast tags and `tag_mode == "replace"` switch barriers.
+		isReplaceBarrier := strings.EqualFold(strings.TrimSpace(node.Metadata["tag_mode"]), "replace")
+		nodeEpoch, nodeFast := splitNodeEpochAndFastTags(node)
+
+		if len(nodeEpoch) == 0 && len(nodeFast) == 0 {
+			if isReplaceBarrier && !pastHorizon && !fencedByTagSwitch {
+				fencedByTagSwitch = true
+				res.sawReplaceBarrier = true
+			}
+			return true
+		}
+
+		if !fencedByTagSwitch {
+			if len(nodeEpoch) > 0 {
+				if !pastHorizon {
+					epochNodeCount++
+				}
+				// Epoch tags hold in PrimaryFocus across the active switch-bounded or post-horizon epoch
+				// (or within focusDepth when no explicit epoch metadata was set on legacy nodes).
+				hasExplicitEpochMeta := node.Metadata["epoch_tags"] != "" || isReplaceBarrier
+				if hasExplicitEpochMeta || epochNodeCount <= focusDepth || isPinnedContext {
+					for _, norm := range nodeEpoch {
+						res.primaryTags[norm] = true
+						if !pastHorizon {
+							epochMap[norm] = true
+						}
+					}
+				} else {
+					for _, norm := range nodeEpoch {
+						if !res.primaryTags[norm] {
+							res.relatedTags[norm] = true
+						}
+					}
+				}
+			}
+
+			if len(nodeFast) > 0 {
+				if !pastHorizon {
+					fastNodeCount++
+				}
+				if fastNodeCount <= fastDepth {
+					for _, norm := range nodeFast {
+						res.primaryTags[norm] = true
+						fastMap[norm] = true
+					}
+				} else if fastNodeCount <= fastDepth+focusDepth {
+					for _, norm := range nodeFast {
+						if !res.primaryTags[norm] {
+							res.relatedTags[norm] = true
+						}
+					}
+				}
+			}
+
+			if isReplaceBarrier && !pastHorizon {
+				fencedByTagSwitch = true
+				res.sawReplaceBarrier = true
+			}
+		} else if isPinnedContext {
+			for _, norm := range append(nodeEpoch, nodeFast...) {
+				if !res.primaryTags[norm] {
+					res.relatedTags[norm] = true
+				}
+			}
+		}
+
+		return true
+	})
+	if err != nil {
+		return timelineTagWalkResult{}, err
+	}
+
+	for i, j := 0, len(res.volatileEvents)-1; i < j; i, j = i+1, j-1 {
+		res.volatileEvents[i], res.volatileEvents[j] = res.volatileEvents[j], res.volatileEvents[i]
+	}
+
+	res.pinnedTags = mapKeys(pinnedActive)
+	for p := range pinnedActive {
+		delete(epochMap, p)
+		delete(fastMap, p)
+	}
+	res.epochTags = mapKeys(epochMap)
+	for e := range epochMap {
+		delete(fastMap, e)
+	}
+	res.fastTags = mapKeys(fastMap)
+
+	return res, nil
+}
+
+func formatPersonaWithTaxonomyRule(
+	rawPrompt string,
+	availableSummary string,
+	activeThinkState string,
+	activeRootID string,
+	rules config.ThinkStatesRulesConfig,
+	hasRules bool,
+	taxonomyRuleOverride string,
+) (string, error) {
+	data := buildPersonaTemplateData(
+		availableSummary,
+		activeThinkState,
+		activeRootID,
+		rules.NoThinkStatesFallback,
+	)
+
+	renderedPrompt := rawPrompt
+	if strings.Contains(rawPrompt, "{{") {
+		tmpl, err := template.New("persona").Option("missingkey=error").Parse(rawPrompt)
+		if err != nil {
+			return "", fmt.Errorf("parsing persona template: %w", err)
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			return "", fmt.Errorf("executing persona template: %w", err)
+		}
+		renderedPrompt = buf.String()
+	}
+
+	if !hasRules {
+		return renderedPrompt, nil
+	}
+
+	footer, err := rules.RenderFooterWithTaxonomyOverride(data, taxonomyRuleOverride)
+	if err != nil {
+		return "", err
+	}
+	if footer == "" {
+		return renderedPrompt, nil
+	}
+	if strings.TrimSpace(renderedPrompt) == "" {
+		return footer, nil
+	}
+	return renderedPrompt + "\n\n" + footer, nil
+}
+
+func NewBundleAssembler(
+	logger *slog.Logger,
+	graphRepo thinkgraph.GraphRepository,
+	projecter *thinkgraph.ContextProjecter,
+	registry *config.Registry,
+	workspaceRoot string,
+) *BundleAssembler {
+	return NewBundleAssemblerWithWorkspaceFS(logger, graphRepo, projecter, registry, workspaceRoot, nil)
+}
+
+func NewBundleAssemblerWithWorkspaceFS(
+	logger *slog.Logger,
+	graphRepo thinkgraph.GraphRepository,
+	projecter *thinkgraph.ContextProjecter,
+	registry *config.Registry,
+	workspaceRoot string,
+	fsResolver WorkspaceFSResolver,
+) *BundleAssembler {
+	if projecter == nil {
+		projecter = thinkgraph.NewContextProjecter()
+	}
+	return &BundleAssembler{
+		logger:        logger,
+		graphRepo:     graphRepo,
+		projecter:     projecter,
+		registry:      registry,
+		workspaceRoot: workspaceRoot,
+		activeRootID:  thinkspace.DefaultSourceRootID,
+		fsResolver:    fsResolver,
+		mapbookCache:  make(map[string]map[string]string),
+	}
+}
+
+func computeAutoStampTags(
+	inheritance thinkstate.TagInheritance,
+	primaryFocus []string,
+	umbrellaTags []string,
+	sawReplaceBarrier bool,
+) []string {
+	switch thinkstate.NormalizeTagInheritance(inheritance) {
+	case thinkstate.TagInheritanceNone:
+		return []string{}
+	case thinkstate.TagInheritanceUmbrellaOnly:
+		if sawReplaceBarrier {
+			if len(primaryFocus) == 0 {
+				return []string{}
+			}
+			return append([]string(nil), primaryFocus...)
+		}
+		normUmbrella := thinkspace.NormalizeSemanticTags(umbrellaTags)
+		if len(normUmbrella) == 0 {
+			return []string{}
+		}
+		return normUmbrella
+	case thinkstate.TagInheritanceActive:
+		fallthrough
+	default:
+		if len(primaryFocus) == 0 {
+			return nil
+		}
+		return append([]string(nil), primaryFocus...)
+	}
 }
 
 func (a *BundleAssembler) SetRepoMountsResolver(resolver RepoMountsResolver) {
@@ -862,8 +1271,6 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 		}
 	}
 
-	// Place per-task contextDigest into RecalledMemory (tail envelope) rather than StableMemory
-	// so parallel wave workers and retry attempts share an identical SystemInstruction prefix.
 	var recalledMemory []string
 	var longTermMemory []string
 	if contextDigest != "" {
@@ -889,98 +1296,12 @@ func (a *BundleAssembler) AssembleWorkerBundle(
 	}
 }
 
-func (a *BundleAssembler) gatherTimelineFrom(
-	ctx context.Context,
-	chatObj *thinkgraph.ChatAddress,
-	digestionHorizon uuid.UUID,
-	focusDepth int,
-	maxVolatileEvents int,
-	startCursor string,
-) ([]thinkgraph.Node, map[string]bool, map[string]bool, error) {
-	if maxVolatileEvents <= 0 {
-		maxVolatileEvents = 50
-	}
-	traversalEngine := thinkgraph.NewTraversalEngine(a.graphRepo)
-	var volatileEvents []thinkgraph.Node
-	primaryTags := make(map[string]bool)
-	relatedTags := make(map[string]bool)
-	pastHorizon := false
-	volatileCount := 0
-	taggedNodeCount := 0
-
-	err := traversalEngine.WalkTimelineReverseFrom(ctx, chatObj, startCursor, func(node thinkgraph.Node) bool {
-		if node.ID == digestionHorizon {
-			pastHorizon = true
-			if node.Metadata["pinned_context"] != "true" {
-				return true
-			}
-		}
-
-		isPinnedContext := node.Metadata["pinned_context"] == "true"
-		if node.Metadata["context_compacted"] == "true" && !isPinnedContext {
-			return true
-		}
-		if pastHorizon && !isPinnedContext {
-			return true
-		}
-		if !pastHorizon && volatileCount >= maxVolatileEvents && !isPinnedContext {
-			if digestionHorizon == uuid.Nil() {
-				pastHorizon = true
-				return true
-			}
-			return true
-		}
-
-		volatileEvents = append(volatileEvents, node)
-		if !pastHorizon {
-			volatileCount++
-		}
-
-		var normalizedNodeTags []string
-		for _, tag := range node.Tags {
-			if norm := strings.ToLower(strings.TrimSpace(tag)); norm != "" {
-				normalizedNodeTags = append(normalizedNodeTags, norm)
-			}
-		}
-		if len(normalizedNodeTags) == 0 {
-			return true
-		}
-
-		if !pastHorizon {
-			taggedNodeCount++
-		}
-		if taggedNodeCount <= focusDepth || isPinnedContext {
-			for _, norm := range normalizedNodeTags {
-				primaryTags[norm] = true
-			}
-		} else {
-			for _, norm := range normalizedNodeTags {
-				if !primaryTags[norm] {
-					relatedTags[norm] = true
-				}
-			}
-		}
-
-		return true
-	})
-
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	for i, j := 0, len(volatileEvents)-1; i < j; i, j = i+1, j-1 {
-		volatileEvents[i], volatileEvents[j] = volatileEvents[j], volatileEvents[i]
-	}
-
-	return volatileEvents, primaryTags, relatedTags, nil
-}
-
 func seedFocusFromRecentDigests(
 	allDigests []thinkgraph.DigestMeta,
 	primaryTags map[string]bool,
 	relatedTags map[string]bool,
 ) {
-	if len(primaryTags) > 0 || len(relatedTags) > 0 || len(allDigests) == 0 {
+	if len(allDigests) == 0 {
 		return
 	}
 
@@ -1081,8 +1402,6 @@ func selectActiveDigestsForStrategy(
 		}
 	}
 
-	// Enforce MaxRecalledDigests by retaining the most recent matched non-sticky digests
-	// and demoting excess older recalls into dormantCandidates (available via query_lens).
 	if strategySpec.MaxRecalledDigests > 0 && len(matchedNonSticky) > strategySpec.MaxRecalledDigests {
 		cutoff := len(matchedNonSticky) - strategySpec.MaxRecalledDigests
 		dormantCandidates = append(dormantCandidates, matchedNonSticky[:cutoff]...)
@@ -1167,51 +1486,6 @@ func buildPersonaTemplateData(
 		SourceRoot:           rootName,
 		AvailableThinkStates: avail,
 	}
-}
-
-func formatPersona(
-	rawPrompt string,
-	availableSummary string,
-	activeThinkState string,
-	activeRootID string,
-	rules config.ThinkStatesRulesConfig,
-	hasRules bool,
-) (string, error) {
-	data := buildPersonaTemplateData(
-		availableSummary,
-		activeThinkState,
-		activeRootID,
-		rules.NoThinkStatesFallback,
-	)
-
-	renderedPrompt := rawPrompt
-	if strings.Contains(rawPrompt, "{{") {
-		tmpl, err := template.New("persona").Option("missingkey=error").Parse(rawPrompt)
-		if err != nil {
-			return "", fmt.Errorf("parsing persona template: %w", err)
-		}
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, data); err != nil {
-			return "", fmt.Errorf("executing persona template: %w", err)
-		}
-		renderedPrompt = buf.String()
-	}
-
-	if !hasRules {
-		return renderedPrompt, nil
-	}
-
-	footer, err := rules.RenderFooter(data)
-	if err != nil {
-		return "", err
-	}
-	if footer == "" {
-		return renderedPrompt, nil
-	}
-	if strings.TrimSpace(renderedPrompt) == "" {
-		return footer, nil
-	}
-	return renderedPrompt + "\n\n" + footer, nil
 }
 
 func mapKeys(m map[string]bool) []string {

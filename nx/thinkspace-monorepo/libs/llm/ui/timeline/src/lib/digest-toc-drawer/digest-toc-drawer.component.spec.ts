@@ -87,20 +87,20 @@ describe('DigestTocDrawerComponent', () => {
     expect(component.viewport()?.scrollState()).toBe('manual');
   });
 
-  it('renders TOC headings, Follow HUD toggle, expanded summary, and emits jump, tag, and pin events', () => {
+  it('renders TOC headings, Follow HUD toggle, expanded summary, inline chapter tag editor, and emits jump, tag, pin, and tagsUpdated events', () => {
     const hudSpy = vi.spyOn(component.followHudToggled, 'emit');
     const headingSpy = vi.spyOn(component.headingClicked, 'emit');
     const jumpSpy = vi.spyOn(component.jumpToDigestRequested, 'emit');
     const pinSpy = vi.spyOn(component.pinChanged, 'emit');
+    const tagsUpdatedSpy = vi.spyOn(component.tagsUpdated, 'emit');
 
-    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    const host = fixture.nativeElement as HTMLElement;
+    const text = host.textContent || '';
     expect(text).toContain('Table of Contents');
     expect(text).toContain('Hittite Archives');
     expect(text).toContain('Treaty of Kadesh');
 
-    const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('button')
-    ) as HTMLButtonElement[];
+    const buttons = Array.from(host.querySelectorAll('button')) as HTMLButtonElement[];
 
     buttons.find((b) => b.textContent?.includes('HUD ON'))?.click();
     expect(hudSpy).toHaveBeenCalledTimes(1);
@@ -113,5 +113,29 @@ describe('DigestTocDrawerComponent', () => {
 
     buttons.find((b) => b.textContent?.trim() === '🧠')?.click();
     expect(pinSpy).toHaveBeenCalledWith({ digestId: 'd-1', pinContext: true });
+
+    const editTagsBtn = host.querySelector(
+      'button[aria-label="Edit tags for Hittite Archives"]'
+    ) as HTMLButtonElement;
+    editTagsBtn.click();
+    fixture.detectChanges();
+
+    const editInput = host.querySelector(
+      'input[aria-label="Edit chapter tags"]'
+    ) as HTMLInputElement;
+    expect(editInput.value).toBe('hittites, archives');
+    editInput.value = '[Film], #Sinners';
+    editInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const saveBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save'
+    ) as HTMLButtonElement;
+    saveBtn.click();
+
+    expect(tagsUpdatedSpy).toHaveBeenCalledWith({
+      digestId: 'd-1',
+      tags: ['film', 'sinners'],
+    });
   });
 });

@@ -7,6 +7,8 @@ import {
   toJson,
 } from '@bufbuild/protobuf';
 import {
+  BatchUpdateEventTagsRequestSchema,
+  BatchUpdateEventTagsResponseSchema,
   CompiledBundle as ProtoCompiledBundle,
   ContextDelta as ProtoContextDelta,
   ContextRecipe as ProtoContextRecipe,
@@ -22,6 +24,7 @@ import {
 } from '@org/llm-core-protos';
 import {
   AppEvent,
+  BatchUpdateEventTagsInput,
   BranchJoinMode,
   CompiledThinkBundle,
   ContextRecipeComparison,
@@ -34,6 +37,7 @@ import {
   GraphEvent,
   ModelFallbackAction,
   ModelFallbackScope,
+  PatchDigestInput,
   PhaseGateAction,
   RetryTurnOptions,
   ScaffoldDecisionInput,
@@ -542,14 +546,37 @@ export class ChatRestFacade {
     return mapDigestMetaFromProto(decodeProto(DigestMetaSchema, raw));
   }
 
-  static buildPatchDigestBody(patch: { isSticky?: boolean; title?: string }): JsonValue {
+ static buildPatchDigestBody(patch: PatchDigestInput): JsonValue {
     const msg = create(PatchDigestRequestSchema, {
       ...(patch.isSticky !== undefined ? { isSticky: patch.isSticky } : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.tags && patch.tags.length > 0 ? { tags: [...patch.tags] } : {}),
+      ...(patch.replaceTags ? { replaceTags: true } : {}),
     });
     return toJson(PatchDigestRequestSchema, msg);
   }
 
+  static buildBatchUpdateEventTagsBody(input: BatchUpdateEventTagsInput): JsonValue {
+    const msg = create(BatchUpdateEventTagsRequestSchema, {
+      eventIds: input.eventIds.map((id) => id.trim()).filter(Boolean),
+      ...(input.addTags && input.addTags.length > 0 ? { addTags: [...input.addTags] } : {}),
+      ...(input.removeTags && input.removeTags.length > 0
+        ? { removeTags: [...input.removeTags] }
+        : {}),
+      ...(input.replaceTags && input.replaceTags.length > 0
+        ? { replaceTags: [...input.replaceTags] }
+        : {}),
+      ...(input.clearExisting ? { clearExisting: true } : {}),
+    });
+    return toJson(BatchUpdateEventTagsRequestSchema, msg);
+  }
+
+  static parseBatchUpdateEventTagsResponse(raw: unknown): GraphEvent[] {
+    const proto = decodeProto(BatchUpdateEventTagsResponseSchema, raw);
+    return (proto.events || [])
+      .map((ev) => mapGraphEvent(ev))
+      .filter((ev): ev is GraphEvent => ev !== null);
+  }
   static buildPinEventBody(patch: { pinUi?: boolean; pinContext?: boolean }): JsonValue {
     const msg = create(PinEventRequestSchema, {
       ...(patch.pinUi !== undefined ? { pinUi: patch.pinUi } : {}),

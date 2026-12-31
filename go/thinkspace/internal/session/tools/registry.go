@@ -114,3 +114,12 @@ func (r *Registry) GetAdjudicateChallenge() (*AdjudicateChallengeTool, bool) {
 	typed, ok := t.(*AdjudicateChallengeTool)
 	return typed, ok
 }
+
+func (r *Registry) GetUpdateFocusTags() (*UpdateFocusTagsTool, bool) {
+	t, ok := r.Get(string(UpdateFocusTags))
+	if !ok {
+		return nil, false
+	}
+	typed, ok := t.(*UpdateFocusTagsTool)
+	return typed, ok
+}

@@ -25,6 +25,7 @@ import {
   VisibleTimelineBlock,
 } from '@org/llm-domain-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
+import { WorkbenchService } from '@org/llm-state-workbench';
 import {
   ChatConnectionService,
   ChatSessionCoordinator,
@@ -51,12 +52,14 @@ import {
   AsideTrackBlockComponent,
   BlockRouterComponent,
   DigestPinChangeEvent,
+  DigestTagsUpdateEvent,
   DigestTocDrawerComponent,
   OpenRecipeModalEvent,
   PromptInlineEditEvent,
   ScrollViewportComponent,
   SkeletonBlockComponent,
   ThinkStateTransitionInspectEvent,
+  TimelineBatchTagSubmitEvent,
   TimelineBlockRenderContext,
   TimelineBulkAction,
   TimelineCachedRecipeLookup,
@@ -108,6 +111,7 @@ function resolveTailItemId(turns: Turn[]): string | null {
 export class LinearFeedComponent {
   private destroyRef = inject(DestroyRef);
   private workspaceState = inject(ThinkspaceStateService, { optional: true });
+  private workbenchService = inject(WorkbenchService, { optional: true });
   public facade = inject(TimelineFacade);
   public connection = inject(ChatConnectionService);
   public coordinator = inject(ChatSessionCoordinator);
@@ -138,6 +142,27 @@ export class LinearFeedComponent {
       return false;
     }
     return ready.thinkState === req.spec.thinkState;
+  });
+
+  public selectedTurnsExistingTags = computed<string[]>(() => {
+    const selected = this.facade.selectedTurnIds();
+    if (selected.size === 0) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const turn of this.facade.visibleFeed()) {
+      if (!selected.has(turn.id)) {
+        continue;
+      }
+      for (const tag of turn.tags || []) {
+        if (tag && !seen.has(tag)) {
+          seen.add(tag);
+          out.push(tag);
+        }
+      }
+    }
+    return out;
   });
 
   private readonly fileLoaderFn: TimelineFileContentLoader = (path, ref) =>
@@ -498,6 +523,26 @@ export class LinearFeedComponent {
   }
 
   public onBlockRetry(eventId: string): void {
+    const rawItems = this.facade.rawFeed?.() ?? [];
+    const target = rawItems.find((it) => it.id === eventId);
+    if (
+      target?.metadata?.['action'] === 'workbench_pipe' &&
+      target.metadata['source_uri'] &&
+      this.workbenchService?.pipeReferenceToWorkbench
+    ) {
+      void this.workbenchService
+        .pipeReferenceToWorkbench({
+          uri: target.metadata['source_uri'],
+          command: target.metadata['command'],
+          path: target.metadata['target_path'],
+          sourceRoot: target.metadata['target_root'],
+          recordTurn: true,
+          retryEventId: eventId,
+        })
+        .catch(() => undefined);
+      return;
+    }
+
     this.connection.retryTurn?.(eventId);
   }
 
@@ -597,6 +642,10 @@ export class LinearFeedComponent {
     });
   }
 
+  public onDigestTagsUpdated(ev: DigestTagsUpdateEvent): void {
+    void this.coordinator.updateDigestTags?.(ev.digestId, ev.tags, true);
+  }
+
   public onReachedBottom(): void {
     const tailId = resolveTailItemId(this.facade.visibleFeed());
     if (tailId) {
@@ -660,7 +709,24 @@ export class LinearFeedComponent {
     }
   }
 
+  public onBatchTagsSubmitted(ev: TimelineBatchTagSubmitEvent): void {
+    const eventIds = this.facade.resolveSelectedEventIds?.() ?? [];
+    if (eventIds.length > 0 && this.coordinator.batchUpdateTurnTags) {
+      void this.coordinator.batchUpdateTurnTags({
+        eventIds,
+        ...(ev.addTags && ev.addTags.length > 0 ? { addTags: ev.addTags } : {}),
+        ...(ev.removeTags && ev.removeTags.length > 0 ? { removeTags: ev.removeTags } : {}),
+        ...(ev.replaceTags !== undefined ? { replaceTags: ev.replaceTags } : {}),
+        ...(ev.clearExisting ? { clearExisting: true } : {}),
+      });
+    }
+    this.facade.toggleEditMode();
+  }
+
   public handleBulkAction(action: TimelineBulkAction): void {
+    if (action === 'tag') {
+      return;
+    }
     const eventIds = this.facade.resolveSelectedEventIds?.() ?? [];
     if (eventIds.length > 0) {
       if (action === 'pin_ui') {

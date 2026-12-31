@@ -7,6 +7,7 @@ import {
   Space,
 } from '@org/llm-domain-thinkspace';
 import {
+  BatchUpdateEventTagsInput,
   CandidateReviewRequest,
   ChatItem,
   ContextStage,
@@ -162,6 +163,8 @@ interface MockSessionCoordinator {
   detachTurns: Mock<(ids: string[]) => Promise<void>>;
   setTurnPin: Mock<(ids: string[], opts: unknown) => Promise<void>>;
   setDigestPin: Mock<(id: string, opts: unknown) => Promise<void>>;
+  updateDigestTags: Mock<(id: string, tags: string[], replaceTags?: boolean) => Promise<unknown>>;
+  batchUpdateTurnTags: Mock<(input: BatchUpdateEventTagsInput) => Promise<unknown>>;
 }
 
 interface MockThinkspaceState {
@@ -202,7 +205,7 @@ describe('LinearFeedComponent', () => {
           tombstoned: false,
         } as ChatItem,
         blocks: [],
-        tags: [],
+        tags: ['noir'],
       },
     ]);
     customVisibleEntries = signal<VisibleTimelineBlock[] | null>(null);
@@ -325,6 +328,8 @@ describe('LinearFeedComponent', () => {
       detachTurns: vi.fn().mockResolvedValue(undefined),
       setTurnPin: vi.fn().mockResolvedValue(undefined),
       setDigestPin: vi.fn().mockResolvedValue(undefined),
+      updateDigestTags: vi.fn().mockResolvedValue(null),
+      batchUpdateTurnTags: vi.fn().mockResolvedValue([]),
     };
 
     const wsChatsSig = signal<ChatMeta[]>([
@@ -370,7 +375,7 @@ describe('LinearFeedComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('mounts Left Slide-Over DigestTocDrawer, renders (...) gap and track_fork blocks, routes trailing gaps to loadInitialHistory, and wires ActionBar pin/detach actions to ChatSessionCoordinator', async () => {
+  it('mounts Left Slide-Over DigestTocDrawer, renders (...) gap and track_fork blocks, routes trailing gaps to loadInitialHistory, and wires ActionBar tag/pin/detach actions + TOC tag edits to ChatSessionCoordinator', async () => {
     mockFacade.isTocOpen.set(true);
     mockFacade.hudRelevantTocEntries.set([
       {
@@ -433,6 +438,30 @@ describe('LinearFeedComponent', () => {
     const tocEl = fixture.nativeElement.querySelector('llm-digest-toc-drawer') as HTMLElement;
     expect(tocEl.textContent).toContain('Hittite Archives');
 
+    // Edit chapter tags inside builtin TOC drawer
+    const editTocTagsBtn = tocEl.querySelector(
+      'button[aria-label="Edit tags for Hittite Archives"]'
+    ) as HTMLButtonElement;
+    editTocTagsBtn.click();
+    fixture.detectChanges();
+
+    const tocTagInput = tocEl.querySelector(
+      'input[aria-label="Edit chapter tags"]'
+    ) as HTMLInputElement;
+    tocTagInput.value = 'hittites, diplomacy';
+    tocTagInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const saveTocTagBtn = Array.from(tocEl.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save'
+    ) as HTMLButtonElement;
+    saveTocTagBtn.click();
+    expect(mockCoordinator.updateDigestTags).toHaveBeenCalledWith(
+      'd-hittites',
+      ['hittites', 'diplomacy'],
+      true
+    );
+
     const jumpBtn = Array.from(tocEl.querySelectorAll('button')).find(
       (b) =>
         b.textContent?.includes('Show in timeline') ||
@@ -464,6 +493,40 @@ describe('LinearFeedComponent', () => {
     fixture.detectChanges();
 
     const actionBarEl = fixture.nativeElement.querySelector('llm-action-bar') as HTMLElement;
+
+    // Clicking 'Tag Context' keeps edit mode open so the user can submit batch tag edits
+    mockFacade.toggleEditMode.mockClear();
+    const tagCtxBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Tag Context')
+    ) as HTMLButtonElement;
+    tagCtxBtn.click();
+    fixture.detectChanges();
+    expect(mockFacade.toggleEditMode).not.toHaveBeenCalled();
+
+    const removeExistingBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('#noir')
+    ) as HTMLButtonElement;
+    removeExistingBtn.click();
+
+    const batchTagInput = actionBarEl.querySelector(
+      'input[aria-label="Batch tags to add or replace"]'
+    ) as HTMLInputElement;
+    batchTagInput.value = 'sinners, blues';
+    batchTagInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const applyBatchTagsBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Apply Tags')
+    ) as HTMLButtonElement;
+    applyBatchTagsBtn.click();
+
+    expect(mockCoordinator.batchUpdateTurnTags).toHaveBeenCalledWith({
+      eventIds: ['1'],
+      addTags: ['sinners', 'blues'],
+      removeTags: ['noir'],
+    });
+    expect(mockFacade.toggleEditMode).toHaveBeenCalledTimes(1);
+
     const pinLlmBtn = Array.from(actionBarEl.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Pin LLM')
     ) as HTMLButtonElement;
@@ -906,13 +969,11 @@ describe('LinearFeedComponent', () => {
   });
 
   it('shows full-turn skeletons only when the feed is empty, uses a compact pagination pill when turns already exist, and renders visual filter empty state', () => {
-    // When turns are ALREADY on screen, pagination must NOT inject giant phantom skeleton cards!
     mockFacade.isLoadingHistory.set(true);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Loading earlier turns');
 
-    // When the feed is empty, initial history load renders the full skeleton block
     mockFacade.visibleFeed.set([]);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('llm-skeleton-block')).toBeTruthy();

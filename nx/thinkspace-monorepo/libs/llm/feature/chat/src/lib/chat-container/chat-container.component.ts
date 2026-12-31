@@ -15,14 +15,23 @@ import {
   patchUiPreferences,
 } from '@org/core-ui';
 import { ContextStage } from '@org/llm-domain-chat';
+import {
+  ApplyStrategyInput,
+  GraphStrategyConfig,
+  StrategyPreset,
+} from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
+  ChatConnectionService,
   CognitiveStore,
   FlowStore,
   TimelineFacade,
 } from '@org/llm-state-chat';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
-import { FocusHudComponent } from '@org/llm-ui-hud';
+import {
+  FocusHudComponent,
+  HudTagCommandEvent,
+} from '@org/llm-ui-hud';
 import { LinearFeedComponent } from '../linear-feed/linear-feed.component';
 import { ChatComposerComponent } from '../chat-composer/chat-composer.component';
 import { ChatSidePanelComponent } from '../chat-side-panel/chat-side-panel.component';
@@ -30,6 +39,7 @@ import { ChatModalsComponent } from '../chat-modals/chat-modals.component';
 import { ChatDagObservatoryComponent } from '../chat-dag-observatory/chat-dag-observatory.component';
 
 export const RIGHT_PANEL_STORAGE_KEY = LEGACY_RIGHT_PANEL_STORAGE_KEY;
+const EMPTY_TAG_FILTERS: ReadonlySet<string> = new Set<string>();
 
 @Component({
   selector: 'feature-chat',
@@ -55,6 +65,7 @@ export class ChatContainerComponent {
   public suppressBuiltinToc = input<boolean>(true);
   public workbenchFileRequested = output<string>();
 
+  public connection = inject(ChatConnectionService, { optional: true });
   public flow = inject(FlowStore);
   public cognitive = inject(CognitiveStore);
   public workspaceState = inject(ThinkspaceStateService);
@@ -70,6 +81,26 @@ export class ChatContainerComponent {
       this.fallbackFocusMode()
   );
 
+  public activeTagFilters = computed<ReadonlySet<string>>(
+    () => this.timelineFacade.activeTagFilters?.() ?? EMPTY_TAG_FILTERS
+  );
+
+  public tagFilterMode = computed<'visual' | 'context'>(
+    () => this.timelineFacade.uiSettings?.tagFilterMode?.() ?? 'visual'
+  );
+
+  public effectiveStrategy = computed<GraphStrategyConfig | null>(
+    () => this.workspaceState.strategiesCatalog?.()?.effectiveStrategy ?? null
+  );
+
+  public strategyPresets = computed<ReadonlyArray<StrategyPreset>>(
+    () => this.workspaceState.strategiesCatalog?.()?.presets ?? []
+  );
+
+  public isApplyingStrategy = computed<boolean>(
+    () => Boolean(this.workspaceState.isApplyingStrategy?.())
+  );
+
   constructor() {
     effect(() => {
       const spaceId = this.workspaceState.activeSpaceId();
@@ -78,8 +109,30 @@ export class ChatContainerComponent {
 
       untracked(() => {
         void this.workspaceState.loadSpaceSettings(spaceId);
+        void this.workspaceState.loadStrategies?.(spaceId, chatId);
         void this.workspaceState.loadShortcuts({ spaceId, chatId });
       });
+    });
+  }
+
+  public onTagFilterModeChanged(mode: 'visual' | 'context'): void {
+    this.timelineFacade.uiSettings?.tagFilterMode?.set(mode);
+    if (mode === 'context') {
+      this.timelineFacade.dispatchContextFocus?.();
+    }
+  }
+
+  public onHudTagCommandRequested(ev: HudTagCommandEvent): void {
+    const cmd = ev.commandText.trim();
+    if (!cmd) return;
+    this.connection?.submitPrompt(cmd);
+  }
+
+  public async onChatStrategyApplied(input: ApplyStrategyInput): Promise<void> {
+    if (!this.workspaceState.applyStrategy) return;
+    await this.workspaceState.applyStrategy({
+      ...input,
+      scope: 'chat',
     });
   }
 

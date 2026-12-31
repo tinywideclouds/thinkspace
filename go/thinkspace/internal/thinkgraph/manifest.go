@@ -76,3 +76,27 @@ type LensResult struct {
 	Digests       []DigestMeta
 	SpaceContexts []SpaceContext
 }
+
+// SummarizedMainEventSet returns the set of event UUIDs already compressed into active
+// (non-tombstoned, non-aside) main-track digests.
+func SummarizedMainEventSet(digests []DigestMeta) map[uuid.UUID]bool {
+	if len(digests) == 0 {
+		return nil
+	}
+	var set map[uuid.UUID]bool
+	for _, d := range digests {
+		if d.IsTombstoned() || d.IsAside() {
+			continue
+		}
+		for _, evID := range d.SummarizedEvents {
+			if evID == uuid.Nil() {
+				continue
+			}
+			if set == nil {
+				set = make(map[uuid.UUID]bool)
+			}
+			set[evID] = true
+		}
+	}
+	return set
+}

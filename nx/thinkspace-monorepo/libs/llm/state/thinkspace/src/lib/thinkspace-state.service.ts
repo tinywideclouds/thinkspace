@@ -1,5 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import {
+  ApplyStrategyInput,
+  ApplyStrategyResult,
   AvailableModel,
   ChallengeRetention,
   ChallengeTrigger,
@@ -15,6 +17,7 @@ import {
   Space,
   SpaceModelsCatalog,
   SpaceSettings,
+  SpaceStrategiesCatalog,
   ThinkStateScaffoldSpec,
   ThinkStateShortcut,
   buildFallbackCommandsFromShortcuts,
@@ -56,6 +59,10 @@ export class ThinkspaceStateService {
   public spaceSettings = signal<SpaceSettings>(DEFAULT_SPACE_SETTINGS);
   public availableModels = signal<AvailableModel[]>([]);
   public defaultRouter = signal<string>('off');
+  public strategiesCatalog = signal<SpaceStrategiesCatalog | null>(null);
+  public isLoadingStrategies = signal<boolean>(false);
+  public isApplyingStrategy = signal<boolean>(false);
+
   public activeThinkState = signal<string>('intake');
   public hasChatRole = signal<boolean>(false);
   public supportsChallenge = signal<boolean>(false);
@@ -100,6 +107,7 @@ export class ThinkspaceStateService {
   private loadChatsNonce = 0;
   private loadSettingsNonce = 0;
   private loadModelsNonce = 0;
+  private loadStrategiesNonce = 0;
   private loadShortcutsNonce = 0;
   private loadScaffoldNonce = 0;
   private prepareContainerNonce = 0;
@@ -193,6 +201,7 @@ export class ThinkspaceStateService {
       this.activeSpaceId.set(createdSpace.id);
       this.chats.set([]);
       this.activeChatId.set(null);
+      this.strategiesCatalog.set(null);
       this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
@@ -228,6 +237,7 @@ export class ThinkspaceStateService {
     if (spaceChanged) {
       this.chats.set([]);
       this.activeChatId.set(preferredChatId ?? null);
+      this.strategiesCatalog.set(null);
       this.activeScaffoldSpec.set(null);
       this.containerReadiness.set(null);
       this.isPreparingContainer.set(false);
@@ -343,6 +353,63 @@ export class ThinkspaceStateService {
         availableModels: this.availableModels(),
         defaultRouter: this.defaultRouter(),
       };
+    }
+  }
+
+  public async loadStrategies(
+    spaceId?: string,
+    chatId?: string | null
+  ): Promise<SpaceStrategiesCatalog | null> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    if (!targetSpace || typeof this.api.getStrategies !== 'function') {
+      return this.strategiesCatalog();
+    }
+
+    const targetChat = chatId !== undefined ? chatId : this.activeChatId();
+    const reqNonce = ++this.loadStrategiesNonce;
+    this.isLoadingStrategies.set(true);
+    try {
+      const catalog = await this.api.getStrategies(targetSpace, targetChat);
+      if (reqNonce === this.loadStrategiesNonce && this.activeSpaceId() === targetSpace) {
+        this.strategiesCatalog.set(catalog);
+      }
+      return catalog;
+    } catch (error) {
+      console.error(`Failed to load strategies catalog for ${targetSpace}`, error);
+      return this.strategiesCatalog();
+    } finally {
+      if (reqNonce === this.loadStrategiesNonce) {
+        this.isLoadingStrategies.set(false);
+      }
+    }
+  }
+
+  public async applyStrategy(
+    input: ApplyStrategyInput,
+    spaceId?: string
+  ): Promise<ApplyStrategyResult | null> {
+    const targetSpace = spaceId || this.activeSpaceId();
+    if (!targetSpace || typeof this.api.applyStrategy !== 'function') {
+      return null;
+    }
+
+    const targetChat =
+      input.chatId !== undefined ? input.chatId : this.activeChatId() ?? undefined;
+    this.isApplyingStrategy.set(true);
+    try {
+      const res = await this.api.applyStrategy(targetSpace, {
+        ...input,
+        ...(targetChat ? { chatId: targetChat } : {}),
+      });
+      if (this.activeSpaceId() === targetSpace) {
+        await Promise.all([
+          this.loadStrategies(targetSpace, targetChat ?? null),
+          this.loadShortcuts({ spaceId: targetSpace, chatId: targetChat ?? null }),
+        ]);
+      }
+      return res;
+    } finally {
+      this.isApplyingStrategy.set(false);
     }
   }
 

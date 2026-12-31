@@ -30,7 +30,7 @@ describe('SpaceSettingsModalComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should hydrate controls from input settings and hide adversarial options when supportsChallenge is false', () => {
+  it('hydrates controls from input settings and hides adversarial options when supportsChallenge is false', () => {
     expect(component.guidedAutoContinueSeconds()).toBe(300);
     expect(component.allowGuidedEpic()).toBe(true);
     expect(component.allowAgenticEpic()).toBe(false);
@@ -53,14 +53,55 @@ describe('SpaceSettingsModalComponent', () => {
     });
   });
 
-  it('should render and persist adversarial trigger and retention settings when supportsChallenge is true', () => {
+  it('renders and persists adversarial trigger/retention settings and emits spaceStrategyApplied on the Memory & Tagging tab', () => {
+    const strategySpy = vi.spyOn(component.spaceStrategyApplied, 'emit');
+
     componentRef.setInput('supportsChallenge', true);
+    componentRef.setInput('strategiesCatalog', {
+      spaceStrategy: {
+        taggingProfile: 'cohesive',
+        digestProfile: 'continuous',
+        cadence: 'on_action',
+        autoStampEpoch: true,
+        fastDepth: 2,
+      },
+      effectiveStrategy: {
+        taggingProfile: 'cohesive',
+        digestProfile: 'continuous',
+        cadence: 'on_action',
+        autoStampEpoch: true,
+        fastDepth: 2,
+      },
+      presets: [
+        {
+          id: 'cohesive_architecture',
+          label: 'Cohesive Architecture & Code',
+          description: 'Steady domain focus.',
+          taggingProfile: 'cohesive',
+          digestProfile: 'continuous',
+          cadence: 'on_action',
+          autoStampEpoch: true,
+          fastDepth: 2,
+        },
+        {
+          id: 'episodic_salon',
+          label: 'Episodic Salon & Reviews',
+          description: 'Clean work/subject epochs.',
+          taggingProfile: 'episodic',
+          digestProfile: 'episodic',
+          cadence: 'on_turn',
+          autoStampEpoch: false,
+          fastDepth: 1,
+        },
+      ],
+    });
     fixture.detectChanges();
 
-    const triggerSelect = fixture.nativeElement.querySelector(
+    const host = fixture.nativeElement as HTMLElement;
+    const triggerSelect = host.querySelector(
       '#challengeTriggerSelect'
     ) as HTMLSelectElement;
-    const retentionSelect = fixture.nativeElement.querySelector(
+    const retentionSelect = host.querySelector(
       '#challengeRetentionSelect'
     ) as HTMLSelectElement;
     expect(triggerSelect).toBeTruthy();
@@ -79,6 +120,37 @@ describe('SpaceSettingsModalComponent', () => {
       ...initialSettings,
       challengeTrigger: 'auto_before_review',
       challengeRetention: 'ephemeral',
+    });
+
+    // Switch to Memory & Tagging Defaults tab and apply episodic_salon at space scope
+    const strategyTabBtn = Array.from(
+      host.querySelectorAll('button[role="tab"]')
+    ).find((b) => b.textContent?.includes('Memory & Tagging')) as HTMLButtonElement;
+    expect(strategyTabBtn).toBeTruthy();
+    strategyTabBtn.click();
+    fixture.detectChanges();
+
+    const episodicCard = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Episodic Salon & Reviews')
+    ) as HTMLButtonElement;
+    episodicCard.click();
+
+    const intentArea = host.querySelector(
+      'textarea[aria-label="Tailor space strategy intent"]'
+    ) as HTMLTextAreaElement;
+    intentArea.value = 'Fence each film review into its own chapter.';
+    intentArea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const applyBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Apply Space Strategy')
+    ) as HTMLButtonElement;
+    applyBtn.click();
+
+    expect(strategySpy).toHaveBeenCalledWith({
+      scope: 'space',
+      presetId: 'episodic_salon',
+      userIntent: 'Fence each film review into its own chapter.',
     });
   });
 });

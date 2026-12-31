@@ -9,6 +9,7 @@ import (
 	"github.com/tinywideclouds.com/thinkspace/internal/session/candidate"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/tools"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/topology"
 	"github.com/tinywideclouds.com/thinkspace/internal/telemetry"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -37,12 +38,17 @@ type DigestionTrigger interface {
 // SessionState exposes minimal read/eviction hooks on an active session without coupling steps to ChatSession.
 type SessionState interface {
 	ActiveThinkState() string
-	DigestionHorizon() uuid.UUID
 	ActiveBranch() string
 	AllowGuidedEpic() bool
 	AllowAgenticEpic() bool
 	WrapPolicyGatekeeper(gatekeeper gate.Gatekeeper) gate.Gatekeeper
 	EvictSubGraph(branch string)
+}
+
+// GraphTagCoordinator is optionally implemented by SessionState (such as ChatSession)
+// to record live 3-speed graph tag updates when `update_focus_tags` is invoked.
+type GraphTagCoordinator interface {
+	ApplyWarmFocusUpdate(ctx context.Context, address *thinkgraph.ChatAddress, update tools.FocusTagsUpdate, sink gate.EventSink) error
 }
 
 // ToolchainProvisioner is optionally implemented by SessionState (such as ChatSession)
@@ -81,3 +87,11 @@ type RunnerFactory func(
 	tracker *candidate.CandidateTracker,
 	diamond *topology.DiamondObserver,
 ) *flows.FlowRunner
+
+// TagWarmCoordinator is optionally implemented by SessionState (such as ChatSession)
+// to arm non-yielding in-turn focus-tag evaluation while TagWarmTurns() > 0.
+type TagWarmCoordinator interface {
+	ActiveUmbrellaTags() []string
+	TagWarmTurns() int
+	ApplyWarmFocusUpdate(ctx context.Context, address *thinkgraph.ChatAddress, update tools.FocusTagsUpdate, sink gate.EventSink) error
+}

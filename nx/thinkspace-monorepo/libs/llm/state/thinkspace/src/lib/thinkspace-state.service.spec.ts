@@ -17,6 +17,8 @@ describe('ThinkspaceStateService', () => {
     getSpaceSettings: ReturnType<typeof vi.fn>;
     updateSpaceSettings: ReturnType<typeof vi.fn>;
     getSpaceModels: ReturnType<typeof vi.fn>;
+    getStrategies: ReturnType<typeof vi.fn>;
+    applyStrategy: ReturnType<typeof vi.fn>;
     getShortcuts: ReturnType<typeof vi.fn>;
     getScaffoldSpec: ReturnType<typeof vi.fn>;
     saveScaffoldConfig: ReturnType<typeof vi.fn>;
@@ -73,6 +75,44 @@ describe('ThinkspaceStateService', () => {
           },
         ],
       })),
+      getStrategies: vi.fn().mockResolvedValue({
+        spaceStrategy: {
+          taggingProfile: 'cohesive',
+          digestProfile: 'continuous',
+          cadence: 'on_action',
+          autoStampEpoch: true,
+          fastDepth: 2,
+        },
+        effectiveStrategy: {
+          taggingProfile: 'cohesive',
+          digestProfile: 'continuous',
+          cadence: 'on_action',
+          autoStampEpoch: true,
+          fastDepth: 2,
+        },
+        presets: [
+          {
+            id: 'episodic_salon',
+            label: 'Episodic Salon & Reviews',
+            description: 'Clean work/subject epochs.',
+            taggingProfile: 'episodic',
+            digestProfile: 'episodic',
+            cadence: 'on_turn',
+            autoStampEpoch: false,
+            fastDepth: 1,
+          },
+        ],
+      }),
+      applyStrategy: vi.fn().mockResolvedValue({
+        scope: 'chat',
+        presetId: 'episodic_salon',
+        taggingProfile: 'episodic',
+        digestProfile: 'episodic',
+        pinnedTags: ['film'],
+        writtenFiles: ['movies/chats/noir/configs/graph.yaml'],
+        summary: 'Configured strategy: Episodic Salon & Reviews',
+        tailored: false,
+      }),
       getShortcuts: vi.fn().mockResolvedValue({
         sourceRoot: 'main',
         thinkState: 'golang',
@@ -223,7 +263,7 @@ describe('ThinkspaceStateService', () => {
     expect(service.chats().map((c) => c.id)).toEqual(['fast-chat']);
   });
 
-  it('updates SpaceSettings, builds fallback slash commands, and prepares + activates a root-scoped background container', async () => {
+  it('updates SpaceSettings, builds fallback slash commands (including /tag), loads & applies 3-speed graph strategies, and prepares + activates a root-scoped background container', async () => {
     await flushAsync();
 
     await service.updateSpaceSettings({
@@ -235,12 +275,30 @@ describe('ThinkspaceStateService', () => {
 
     await service.loadShortcuts({ thinkState: 'golang' });
     expect(service.commands().map((c) => c.slash)).toEqual([
+      '/tag',
       '/guided',
       '/epic',
       '/architect',
       '/chat',
       '/review-tests',
     ]);
+
+    const stratCat = await service.loadStrategies();
+    expect(stratCat?.presets[0].id).toBe('episodic_salon');
+    expect(service.strategiesCatalog()?.effectiveStrategy.taggingProfile).toBe('cohesive');
+
+    const applied = await service.applyStrategy({
+      scope: 'chat',
+      presetId: 'episodic_salon',
+      pinnedTags: ['film'],
+    });
+    expect(applied?.taggingProfile).toBe('episodic');
+    expect(apiMock.applyStrategy).toHaveBeenCalledWith('golang', {
+      chatId: 'chat-1',
+      scope: 'chat',
+      presetId: 'episodic_salon',
+      pinnedTags: ['film'],
+    });
 
     const readiness = await service.prepareContainerInBackground('typescript', undefined, 'ng-ui');
     expect(readiness?.ready).toBe(true);

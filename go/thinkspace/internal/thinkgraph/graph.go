@@ -144,9 +144,20 @@ type AttentionFocus struct {
 	DormantLenses  []string
 }
 
-// GraphData represents the backend's reconstructed memory state loaded from disk.
+// BranchTagState captures the live 3-speed tag state and warm-in turn countdown resolved
+// directly from a branch's causal graph timeline.
+type BranchTagState struct {
+	PinnedTags            []string
+	EpochTags             []string
+	FastTags              []string
+	WarmTurnsRemaining    int
+	DigestionHorizonEvent uuid.UUID
+}
+
+// GraphData represents the backend's reconstructed memory and 3-speed tag state for a branch.
 type GraphData struct {
 	Digests  []DigestMeta
 	Timeline []Node
 	Focus    AttentionFocus
+	TagState BranchTagState
 }

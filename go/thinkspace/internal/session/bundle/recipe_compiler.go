@@ -104,7 +104,6 @@ func (c *RecipeCompiler) resolveCurrentChatHorizonAndBranch(
 	chat *thinkgraph.ChatAddress,
 	recipe cognition.ContextRecipe,
 ) (uuid.UUID, string, thinkgraph.GraphID) {
-	horizon := recipe.DigestionHorizon
 	isAsideRecipe := thinkgraph.IsAsideSubGraph(recipe.SubGraphName)
 	isEphemeralFlow := thinkgraph.IsFlowSubGraph(recipe.SubGraphName) || thinkgraph.IsEpicSubGraph(recipe.SubGraphName)
 
@@ -127,18 +126,15 @@ func (c *RecipeCompiler) resolveCurrentChatHorizonAndBranch(
 		if !errors.Is(err, os.ErrNotExist) {
 			c.logWarn(ctx, "failed reading chat meta.json during recipe simulation", "path", metaPath, "error", err)
 		}
-		return horizon, branch, graphID
+		return uuid.Nil(), branch, graphID
 	}
 
 	var meta thinkspace.ChatMeta
 	if unmarshalErr := json.Unmarshal(raw, &meta); unmarshalErr != nil {
 		c.logWarn(ctx, "failed unmarshaling chat meta.json during recipe simulation", "path", metaPath, "error", unmarshalErr)
-		return horizon, branch, graphID
+		return uuid.Nil(), branch, graphID
 	}
 
-	if meta.DigestionHorizon != uuid.Nil() {
-		horizon = meta.DigestionHorizon
-	}
 	if !isAsideRecipe && !isEphemeralFlow && recipe.SubGraphName == "" && meta.ActiveBranch != "" {
 		branch = meta.ActiveBranch
 	}
@@ -150,7 +146,7 @@ func (c *RecipeCompiler) resolveCurrentChatHorizonAndBranch(
 			graphID = parsedGID
 		}
 	}
-	return horizon, branch, graphID
+	return uuid.Nil(), branch, graphID
 }
 
 // SimulateAsNow re-evaluates the recipe's context assembly against the current chat graph,

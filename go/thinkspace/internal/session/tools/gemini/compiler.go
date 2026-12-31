@@ -37,6 +37,9 @@ func CompileRegistryTools(registry *tools.Registry, config thinkstate.Config) []
 	if query, ok := registry.GetQueryLens(); ok && query != nil {
 		declarations = append(declarations, CompileQueryLens(query, config))
 	}
+	if updateTags, ok := registry.GetUpdateFocusTags(); ok && updateTags != nil {
+		declarations = append(declarations, CompileUpdateFocusTags(updateTags))
+	}
 	if digest, ok := registry.GetCreateDigest(); ok && digest != nil {
 		declarations = append(declarations, CompileCreateDigest(digest, config))
 	}

@@ -5,6 +5,8 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -57,23 +59,11 @@ func (c *dmMockModelClient) GenerateContentStream(
 	}
 }
 
-type stubHorizonStore struct {
-	thinkState  string
-	digestionID uuid.UUID
-	evalID      uuid.UUID
+type stubThinkStateStore struct {
+	thinkState string
 }
 
-func (s *stubHorizonStore) ActiveThinkState() string     { return s.thinkState }
-func (s *stubHorizonStore) DigestionHorizon() uuid.UUID  { return s.digestionID }
-func (s *stubHorizonStore) EvaluationHorizon() uuid.UUID { return s.evalID }
-func (s *stubHorizonStore) SetEvaluationHorizon(_ context.Context, id uuid.UUID) error {
-	s.evalID = id
-	return nil
-}
-func (s *stubHorizonStore) SetDigestionHorizon(_ context.Context, id uuid.UUID) error {
-	s.digestionID = id
-	return nil
-}
+func (s *stubThinkStateStore) ActiveThinkState() string { return s.thinkState }
 
 type dmMockThinkState struct{}
 
@@ -243,6 +233,9 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEvents
 	if len(client.capturedPrompts) == 0 || !strings.Contains(client.capturedPrompts[0], "auth, http") {
 		t.Errorf("expected background digest prompt to include existing canonical tags 'auth, http', got: %v", client.capturedPrompts)
 	}
+	if !strings.Contains(client.capturedPrompts[0], "[0] [prompt]: Build auth") || !strings.Contains(client.capturedPrompts[0], "[1] [model]: Sure thing") {
+		t.Errorf("expected 0-based indexed TargetWindow lines, got:\n%s", client.capturedPrompts[0])
+	}
 
 	fallbackManager := session.NewDigestManager(logger, client, session.DigestConfig{})
 	distilled, err := fallbackManager.DistillEvents(
@@ -309,7 +302,7 @@ func TestDigestManager_CreateBackgroundDigest_ReusesExistingTagsAndDistillEvents
 	}
 }
 
-func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistillerRole(t *testing.T) {
+func TestSessionDigestor_EvaluateAndTriggerDerivesGraphHorizonAndDebouncesEvalWindow(t *testing.T) {
 	ctx := context.Background()
 	logger := testLogger()
 	workspaceRoot := t.TempDir()
@@ -348,7 +341,7 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistille
 
 	registry := config.NewRegistry()
 	registry.RegisterThinkState("golang", dmMockThinkState{})
-	store := &stubHorizonStore{thinkState: "golang"}
+	store := &stubThinkStateStore{thinkState: "golang"}
 
 	digestor := dm.ForSession(store, registry, svc)
 	digestor.SetRunner(func(fn func()) { fn() })
@@ -359,14 +352,26 @@ func TestSessionDigestor_EvaluateAndTriggerAdvancesHorizonsAndUsesMemoryDistille
 		ActiveBuffer:     2,
 	})
 
-	if store.evalID != eventIDs[3] {
-		t.Errorf("expected EvaluationHorizon to advance to latest event %s, got %s", eventIDs[3], store.evalID)
-	}
-	if store.digestionID != eventIDs[1] {
-		t.Errorf("expected DigestionHorizon to advance to split boundary %s, got %s", eventIDs[1], store.digestionID)
+	if gotHorizon := digestor.DigestionHorizon(ctx, addr); gotHorizon != eventIDs[1] {
+		t.Errorf("expected graph-derived DigestionHorizon at split boundary %s, got %s", eventIDs[1], gotHorizon)
 	}
 	if len(client.capturedSpecs) != 1 || client.capturedSpecs[0].Name != "gemini-4-neon" || client.capturedSpecs[0].Thinking != "low" {
 		t.Errorf("expected SessionDigestor to use memory_distiller ModelSpec gemini-4-neon (low), got %+v", client.capturedSpecs)
+	}
+
+	// Anti-thrash debounce: adding only 2 more events (4 volatile total, < 4 substantive since last eval) skips digestion!
+	for i := 0; i < 2; i++ {
+		ev := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Debounce check")
+		ev.GraphID = addr.GraphID
+		_ = dispatcher.AppendEvent(ctx, addr, ev)
+	}
+	digestor.EvaluateAndTrigger(ctx, addr, thinkstate.MemoryConfig{
+		TriggerThreshold: 4,
+		MaxVolatile:      10,
+		ActiveBuffer:     2,
+	})
+	if len(client.capturedSpecs) != 1 {
+		t.Errorf("expected eval debounce (<4 new events) to suppress premature re-digestion, got %d calls", len(client.capturedSpecs))
 	}
 }
 
@@ -413,7 +418,7 @@ func TestSessionDigestor_ObserverFiresOnCommitDigestAndBackgroundDigestionAndStr
 
 	reg := config.NewRegistry()
 	reg.RegisterThinkState("golang", dmMockThinkState{})
-	store := &stubHorizonStore{thinkState: "golang"}
+	store := &stubThinkStateStore{thinkState: "golang"}
 	digestor := dm.ForSession(store, reg, svc)
 	digestor.SetRunner(func(fn func()) { fn() })
 
@@ -431,7 +436,6 @@ func TestSessionDigestor_ObserverFiresOnCommitDigestAndBackgroundDigestionAndStr
 		_ = dispatcher.AppendEvent(ctx, addr, m)
 	}
 
-	// Aside/Flow/Epic subgraphs must be ignored by EvaluateAndTrigger
 	digestor.EvaluateAndTrigger(ctx, &thinkgraph.ChatAddress{
 		ChatID:    "chat-obs",
 		ProjectID: "space-obs",
@@ -472,5 +476,153 @@ func TestSessionDigestor_ObserverFiresOnCommitDigestAndBackgroundDigestionAndStr
 		observedBatches[1][0].EffectiveKind() != thinkgraph.DigestKindMain ||
 		!observedBatches[1][0].IsSticky {
 		t.Fatalf("expected manual CommitDigest to notify observer with sticky main digest, got %+v", observedBatches)
+	}
+}
+
+func TestSessionDigestor_PerChatGraphDigestProfileEventIndicesSplitAndFlushBeforeSwitch(t *testing.T) {
+	ctx := context.Background()
+	logger := testLogger()
+	workspaceRoot := t.TempDir()
+	graphDB := newInMemoryBadger(t)
+
+	graphStore := thinkgraph.NewGraphStore(graphDB, nil)
+	ledger := thinkgraph.NewFileLedger(1000, workspaceRoot)
+	dispatcher := thinkgraph.NewDispatcher(logger, graphStore, ledger)
+	svc := thinkspace.NewService(logger, &mockVersioner{}, workspaceRoot, dispatcher)
+
+	addr := &thinkgraph.ChatAddress{
+		ProjectID: "movies",
+		ChatID:    "noir",
+		SubGraph: thinkgraph.SubGraph{
+			Name:    thinkgraph.MainSubGraphName,
+			GraphID: thinkgraph.NewGraphID(thinkgraph.PrefixChat),
+		},
+	}
+	if err := svc.InitializeChat(ctx, addr); err != nil {
+		t.Fatalf("InitializeChat failed: %v", err)
+	}
+
+	// Write a chat-scoped graph.yaml override under movies/chats/noir/configs/graph.yaml
+	chatCfgDir := filepath.Join(workspaceRoot, "movies", "chats", "noir", "configs")
+	if err := os.MkdirAll(chatCfgDir, 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	chatGraphYAML := `graph:
+  version: 1
+  type: "core"
+  name: "Film Salon Graph"
+  digest:
+    default_profile: "episodic"
+    profiles:
+      episodic:
+        trigger_threshold: 6
+        max_volatile: 10
+        active_buffer: 2
+        background_prompt: "CUSTOM_SALON_PROMPT:\n{{.TargetWindow}}"
+`
+	if err := os.WriteFile(filepath.Join(chatCfgDir, "graph.yaml"), []byte(chatGraphYAML), 0644); err != nil {
+		t.Fatalf("WriteFile(chat graph.yaml) failed: %v", err)
+	}
+
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+
+	// Seed 4 Bogart events [0..3], 2 Sinners events [4..5] (split across 2 digests), plus 2 activeBuffer events
+	var ids []uuid.UUID
+	appendEv := func(evType thinkgraph.EventType, text string, meta map[string]string) uuid.UUID {
+		ev := thinkgraph.NewEvent(evType, text)
+		ev.GraphID = addr.GraphID
+		for k, v := range meta {
+			ev.Metadata[k] = v
+		}
+		if aErr := dispatcher.AppendEvent(ctx, addr, ev); aErr != nil {
+			t.Fatalf("AppendEvent failed: %v", aErr)
+		}
+		return ev.ID
+	}
+
+	ids = append(ids,
+		appendEv(thinkgraph.EventPrompt, "Bogart Q1", nil),
+		appendEv(thinkgraph.EventModel, "Bogart A1", nil),
+		appendEv(thinkgraph.EventPrompt, "Bogart Q2", nil),
+		appendEv(thinkgraph.EventModel, "Bogart A2", nil),
+	)
+	_ = appendEv(thinkgraph.EventPrompt, "/tag set sinners, blues", map[string]string{"action": "tag_switch"})
+	_ = appendEv(thinkgraph.EventSystem, "Epoch shifted", map[string]string{"action": "tag_switch", "tag_mode": "replace"})
+
+	ids = append(ids,
+		appendEv(thinkgraph.EventPrompt, "Sinners Q1", nil),
+		appendEv(thinkgraph.EventModel, "Sinners A1", nil),
+		appendEv(thinkgraph.EventPrompt, "Sinners Q2 (active buffer)", nil),
+		appendEv(thinkgraph.EventModel, "Sinners A2 (active buffer)", nil),
+	)
+
+	splitJSON := `{
+		"thought": "Split at movie switch",
+		"digests": [
+			{
+				"topic_name": "In a Lonely Place",
+				"tags": ["film", "in-a-lonely-place", "noir"],
+				"summary": "Bogart discussion",
+				"event_indices": [0, 1, 2, 3]
+			},
+			{
+				"topic_name": "Sinners Intro",
+				"tags": ["film", "sinners", "blues"],
+				"summary": "Sinners genre shift",
+				"event_indices": [4, 5]
+			}
+		]
+	}`
+
+	client := &dmMockModelClient{responses: []llm.StreamChunk{{Text: splitJSON}}}
+	dm := session.NewDigestManager(logger, client, session.DigestConfig{
+		BackgroundPrompt: "STARTUP_DEFAULT_PROMPT:\n{{.TargetWindow}}",
+	})
+
+	store := &stubThinkStateStore{thinkState: "intake"}
+	digestor := dm.ForSession(store, reg, svc)
+	digestor.SetRunner(func(fn func()) { fn() })
+
+	digestor.EvaluateAndTrigger(ctx, addr, thinkstate.MemoryConfig{
+		TriggerThreshold: 12,
+		MaxVolatile:      20,
+		ActiveBuffer:     6,
+	})
+
+	if len(client.capturedPrompts) != 1 || !strings.HasPrefix(client.capturedPrompts[0], "CUSTOM_SALON_PROMPT:") {
+		t.Fatalf("expected chat-scoped graph.yaml episodic prompt to run, got: %v", client.capturedPrompts)
+	}
+	if strings.Contains(client.capturedPrompts[0], "/tag set") || strings.Contains(client.capturedPrompts[0], "Epoch shifted") {
+		t.Errorf("expected tag_switch control nodes stripped from TargetWindow, got:\n%s", client.capturedPrompts[0])
+	}
+
+	digests, err := graphDB.GetDigests(ctx, addr)
+	if err != nil || len(digests) != 2 {
+		t.Fatalf("expected 2 split digests persisted, got %d (err=%v)", len(digests), err)
+	}
+	sort.Slice(digests, func(i, j int) bool { return digests[i].Title < digests[j].Title })
+
+	if !slices.Equal(digests[0].SummarizedEvents, ids[0:4]) {
+		t.Errorf("expected 'In a Lonely Place' SummarizedEvents == %v, got %v", ids[0:4], digests[0].SummarizedEvents)
+	}
+	if !slices.Equal(digests[1].SummarizedEvents, ids[4:6]) {
+		t.Errorf("expected 'Sinners Intro' SummarizedEvents == %v, got %v", ids[4:6], digests[1].SummarizedEvents)
+	}
+	if gotHorizon := digestor.DigestionHorizon(ctx, addr); gotHorizon != ids[5] {
+		t.Errorf("expected graph-derived DigestionHorizon at ids[5] (%s), got %s", ids[5], gotHorizon)
+	}
+
+	// FlushBeforeSwitch compresses the remaining 2 post-horizon Sinners active-buffer events (ids[6], ids[7]) immediately!
+	client.responses = []llm.StreamChunk{{
+		Text: `{"thought":"Flush","digests":[{"topic_name":"Sinners Crossroads","tags":["film","sinners"],"summary":"Sammy and his father","event_indices":[0,1]}]}`,
+	}}
+	if !digestor.FlushBeforeSwitch(ctx, addr, ids[7]) {
+		t.Fatalf("expected FlushBeforeSwitch to trigger on 2 substantive post-horizon events")
+	}
+	if gotHorizon := digestor.DigestionHorizon(ctx, addr); gotHorizon != ids[7] {
+		t.Errorf("expected FlushBeforeSwitch to advance graph-derived DigestionHorizon to ids[7] (%s), got %s", ids[7], gotHorizon)
 	}
 }

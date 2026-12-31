@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   AttentionFocus,
+  BranchTagState,
   CandidateReviewRequest,
   ContextRecipeComparison,
   ContextRecipeMeta,
@@ -59,6 +60,8 @@ export class CognitiveStore {
   private inFlightRecipes = new Map<string, Promise<ContextRecipeComparison>>();
 
   public activeFocus = signal<AttentionFocus | null>(null);
+  public activeTagState = signal<BranchTagState | null>(null);
+  public tagWarmTurns = signal<number>(0);
   public activeDigests = signal<Record<string, DigestMeta>>({});
   public expandedDigestIds = signal<StringSet>(new Set());
   public loadingDigestIds = signal<StringSet>(new Set());
@@ -371,6 +374,8 @@ export class CognitiveStore {
 
   public clearSession(): void {
     this.activeFocus.set(null);
+    this.activeTagState.set(null);
+    this.tagWarmTurns.set(0);
     this.activeDigests.set({});
     this.expandedDigestIds.set(new Set());
     this.loadingDigestIds.set(new Set());

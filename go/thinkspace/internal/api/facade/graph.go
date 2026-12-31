@@ -326,6 +326,20 @@ func ProjectEvents(nodes []thinkgraph.Node) []*pb.GraphEvent {
 	return ProjectEventsForTrack(nodes, "")
 }
 
+func mapBranchTagStateToProto(ts thinkgraph.BranchTagState) *pb.BranchTagState {
+	var horizonStr string
+	if ts.DigestionHorizonEvent != uuid.Nil() {
+		horizonStr = ts.DigestionHorizonEvent.String()
+	}
+	return &pb.BranchTagState{
+		PinnedTags:            append([]string(nil), ts.PinnedTags...),
+		EpochTags:             append([]string(nil), ts.EpochTags...),
+		FastTags:              append([]string(nil), ts.FastTags...),
+		WarmTurnsRemaining:    int32(ts.WarmTurnsRemaining),
+		DigestionHorizonEvent: horizonStr,
+	}
+}
+
 func MarshalSyncHistory(
 	recentEvents []thinkgraph.Node,
 	digests []thinkgraph.DigestMeta,
@@ -333,6 +347,7 @@ func MarshalSyncHistory(
 	nextCursor string,
 	hasMore bool,
 	address ProjectionCoordinate,
+	tagStates ...thinkgraph.BranchTagState,
 ) ([]byte, error) {
 	pbEvents := ProjectEventsForTrack(recentEvents, address.ProjectionID)
 
@@ -347,12 +362,18 @@ func MarshalSyncHistory(
 		DormantLenses:  focus.DormantLenses,
 	}
 
+	var pbTagState *pb.BranchTagState
+	if len(tagStates) > 0 {
+		pbTagState = mapBranchTagStateToProto(tagStates[0])
+	}
+
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_SyncHistory{
 			SyncHistory: &pb.SyncHistory{
 				RecentEvents: pbEvents,
 				Digests:      pbDigests,
 				Focus:        pbFocus,
+				TagState:     pbTagState,
 				NextCursor:   nextCursor,
 				HasMore:      hasMore,
 				SpaceId:      address.SpaceID,

@@ -170,11 +170,9 @@ func TestDefaultYAMLs_LoadAndValidate(t *testing.T) {
 		}
 	})
 
-	var digestCfg struct {
-		Name string `yaml:"name"`
-	}
-	if err := registry.DecodeCoreConfig("digest", &digestCfg); err != nil {
-		t.Errorf("expected default digest core config to decode cleanly: %v", err)
+	graphRules, hasGraph, graphErr := registry.GraphRules()
+	if graphErr != nil || !hasGraph || graphRules.Name == "" {
+		t.Fatalf("expected default graph.yaml core config to load cleanly: has=%v err=%v", hasGraph, graphErr)
 	}
 
 	tsRules, hasTSRules, tsRulesErr := registry.ThinkStatesRules()

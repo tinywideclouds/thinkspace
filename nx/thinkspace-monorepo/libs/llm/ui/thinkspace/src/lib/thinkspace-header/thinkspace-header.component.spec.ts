@@ -22,10 +22,11 @@ describe('ThinkspaceHeaderComponent', () => {
     fixture.detectChanges();
   });
 
-  it('uses a 3-column grid so the Chat/Workbench switcher stays centered and emits navigation & explorer events', () => {
+  it('uses a 3-column grid so the Chat/Workbench switcher stays centered, omits tag filter controls, and emits navigation & explorer events', () => {
     const host = fixture.nativeElement as HTMLElement;
     const header = host.querySelector('header') as HTMLElement;
     expect(header.className).toContain('grid-cols-[1fr_auto_1fr]');
+    expect(host.textContent).not.toContain('Visual');
 
     const spaceSpy = vi.spyOn(component.spacePickerToggled, 'emit');
     const surfaceSpy = vi.spyOn(component.surfaceChanged, 'emit');

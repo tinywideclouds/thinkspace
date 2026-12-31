@@ -12,9 +12,11 @@ import {
 import { RouterOutlet } from '@angular/router';
 import { BadgerExplorerComponent } from '@org/badger-feature-explorer';
 import {
+  ApplyStrategyInput,
   CreateChatInput,
   Space,
   SpaceSettings,
+  SpaceStrategiesCatalog,
 } from '@org/llm-domain-thinkspace';
 import { ChatItem } from '@org/llm-domain-chat';
 import {
@@ -40,6 +42,7 @@ import {
 } from '@org/llm-ui-thinkspace';
 import {
   DigestPinChangeEvent,
+  DigestTagsUpdateEvent,
   DigestTocDrawerComponent,
 } from '@org/llm-ui-timeline';
 import { WorkbenchProposalMetadata } from '@org/llm-ui-workbench';
@@ -146,6 +149,14 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
   public spaceFilterQuery = signal<string>('');
 
   private lastWorkbenchOpenNonce = 0;
+
+  public strategiesCatalog = computed<SpaceStrategiesCatalog | null>(
+    () => this.workspace.strategiesCatalog?.() ?? null
+  );
+
+  public isApplyingStrategy = computed<boolean>(
+    () => Boolean(this.workspace.isApplyingStrategy?.())
+  );
 
   public proposalMetadata = computed<ReadonlyMap<string, WorkbenchProposalMetadata>>(
     () => buildProposalMetadataMap(this.graphStore?.nodes?.())
@@ -440,6 +451,10 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     });
   }
 
+  public onDigestTagsUpdatedFromDrawer(ev: DigestTagsUpdateEvent): void {
+    void this.coordinator.updateDigestTags?.(ev.digestId, ev.tags, true);
+  }
+
   public openFileInWorkbench(
     path: string,
     ref: string | null = null,
@@ -468,6 +483,7 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     const spaceId = this.workspace.activeSpaceId();
     if (spaceId) {
       void this.workspace.loadSpaceSettings(spaceId);
+      void this.workspace.loadStrategies?.(spaceId, this.workspace.activeChatId());
       void this.workspace.loadShortcuts({ spaceId, chatId: this.workspace.activeChatId() });
     }
     this.isSettingsOpen.set(true);
@@ -479,6 +495,15 @@ export class ThinkspaceShellComponent implements WorkbenchShellBridge {
     if (spaceId) {
       await this.workspace.loadShortcuts({ spaceId, chatId: this.workspace.activeChatId() });
     }
+    this.isSettingsOpen.set(false);
+  }
+
+  public async onSpaceStrategyApplied(input: ApplyStrategyInput): Promise<void> {
+    if (!this.workspace.applyStrategy) return;
+    await this.workspace.applyStrategy({
+      ...input,
+      scope: 'space',
+    });
     this.isSettingsOpen.set(false);
   }
 

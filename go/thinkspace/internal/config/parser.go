@@ -615,6 +615,14 @@ func ParseConfigBytes(data []byte) (*ParsedConfig, error) {
 				if err := tsRulesCfg.Validate(); err != nil {
 					return nil, err
 				}
+			case "graph":
+				var graphCfg GraphCoreConfig
+				if err := node.Decode(&graphCfg); err != nil {
+					return nil, fmt.Errorf("failed to parse core config '%s': %w", id, err)
+				}
+				if err := graphCfg.Validate(); err != nil {
+					return nil, err
+				}
 			}
 			result.Core[id] = node
 			result.RawBlocks[id] = extractBlockYAML(data, totalBlocks, id, node)

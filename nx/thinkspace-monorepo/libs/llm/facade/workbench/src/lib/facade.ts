@@ -11,6 +11,8 @@ import {
   FileChangeStatus as ProtoFileChangeStatus,
   FileChangeSummary as ProtoFileChangeSummary,
   FilePreviewSchema,
+  PipeWorkbenchRequestSchema,
+  PipeWorkbenchResponseSchema,
   ProposalStatus as ProtoProposalStatus,
   RuntimeKind as ProtoRuntimeKind,
   SourceRoot as ProtoSourceRoot,
@@ -26,6 +28,9 @@ import {
   DEFAULT_SOURCE_ROOT_ID,
   FileChangeStatus,
   FileChangeSummary,
+  PipeWorkbenchRequest,
+  PipeWorkbenchResult,
+  RelatedWorkbenchFile,
   SourceRoot,
   UpdateSourceRootInput,
   WorkbenchEntry,
@@ -239,6 +244,62 @@ export class WorkbenchRestFacade {
       baseBranch: proto.baseBranch || 'main',
       diff: proto.diff || '',
       files: mapFileChangeSummaries(proto.files),
+    };
+  }
+
+  static buildPipeWorkbenchBody(request: PipeWorkbenchRequest): JsonValue {
+    const msg = create(PipeWorkbenchRequestSchema, {
+      uri: request.uri.trim(),
+      ...(request.command?.trim() ? { command: request.command.trim() } : {}),
+      ...(request.sourceRoot?.trim() ? { sourceRoot: request.sourceRoot.trim() } : {}),
+      ...(request.path?.trim() ? { path: request.path.trim() } : {}),
+      ...(request.chatId?.trim() ? { chatId: request.chatId.trim() } : {}),
+      ...(request.recordTurn !== undefined ? { recordTurn: request.recordTurn } : {}),
+      ...(request.retryEventId?.trim()
+        ? { retryEventId: request.retryEventId.trim() }
+        : {}),
+    });
+    return toJson(PipeWorkbenchRequestSchema, msg);
+  }
+
+  static parsePipeWorkbenchResponse(raw: unknown): PipeWorkbenchResult {
+    const proto = decodeProto(PipeWorkbenchResponseSchema, raw);
+    const sourceRoot = normalizeSourceRootId(proto.sourceRoot || DEFAULT_SOURCE_ROOT_ID);
+    const relatedLocal: RelatedWorkbenchFile[] = (proto.relatedLocal || [])
+      .filter((r) => Boolean(r && r.path))
+      .map((r) => {
+        const cleanRelPath = r.path.startsWith(`${sourceRoot}/`)
+          ? r.path.slice(sourceRoot.length + 1)
+          : r.path;
+        return {
+          path: r.path,
+          uri: `fs://${sourceRoot}/${cleanRelPath}`,
+          title: r.title || '',
+          relation: r.relation || 'outbound_link',
+          ...(r.tokens ? { tokens: r.tokens } : {}),
+          ...(r.headings && r.headings.length > 0 ? { headings: [...r.headings] } : {}),
+          score: 0,
+        };
+      });
+
+    return {
+      spaceId: proto.spaceId || '',
+      sourceRoot,
+      path: proto.path || '',
+      fsUri: proto.fsUri || '',
+      sourceUri: proto.sourceUri || '',
+      sourceUrl: proto.sourceUrl || '',
+      title: proto.title || '',
+      ...(proto.revisionId ? { revisionId: proto.revisionId } : {}),
+      accessedAt: proto.accessedAt || '',
+      contentSha256: proto.contentSha256 || '',
+      ...(proto.commitSha ? { commitSha: proto.commitSha } : {}),
+      tokenCount: proto.tokenCount ?? 0,
+      ...(proto.truncated ? { truncated: true } : {}),
+      outboundLinks: proto.outboundLinks ?? 0,
+      relatedLocal,
+      ...(proto.promptEventId ? { promptEventId: proto.promptEventId } : {}),
+      ...(proto.turnEventId ? { turnEventId: proto.turnEventId } : {}),
     };
   }
 }

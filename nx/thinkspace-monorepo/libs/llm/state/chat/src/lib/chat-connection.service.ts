@@ -11,6 +11,7 @@ import { Subscription } from 'rxjs';
 import {
   AppEvent,
   BranchJoinMode,
+  BranchTagState,
   ContextStage,
   DelegationStrategy,
   EpicFinalAction,
@@ -20,6 +21,7 @@ import {
   FlowExecutionChatItem,
   FlowRecoveryDecision,
   FlowStagePlanConfig,
+  GraphEvent,
   ModelFallbackAction,
   ModelFallbackScope,
   PhaseGateAction,
@@ -646,7 +648,7 @@ export class ChatConnectionService {
     this.flow.resetTurn();
     this.cognitive.pendingStrategy.set(false);
     this.cognitive.pendingStrategyCanChallenge.set(false);
-    this.cognitive.pendingStrategyCanMerge?.set(false);
+    this.cognitive.pendingStrategyCanMerge.set(false);
     this.cognitive.pendingEpicFinalResolution.set(null);
     if (decision.strategy === DelegationStrategy.SKIP) {
       this.markTurnIdle();
@@ -873,7 +875,7 @@ export class ChatConnectionService {
   }
 
   public submitFlowRecoveryDecision(decision: FlowRecoveryDecision): void {
-    this.cognitive.pendingFlowRecovery?.set(null);
+    this.cognitive.pendingFlowRecovery.set(null);
 
     if (decision.action === 'skip') {
       this.markTurnIdle();
@@ -995,7 +997,7 @@ export class ChatConnectionService {
     if (!active) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
-      this.cognitive.pendingStrategyCanMerge?.set(false);
+      this.cognitive.pendingStrategyCanMerge.set(false);
       this.cognitive.pendingEpicFinalResolution.set(null);
       return;
     }
@@ -1044,7 +1046,7 @@ export class ChatConnectionService {
     if (runningEpic) {
       this.cognitive.pendingStrategy.set(false);
       this.cognitive.pendingStrategyCanChallenge.set(false);
-      this.cognitive.pendingStrategyCanMerge?.set(false);
+      this.cognitive.pendingStrategyCanMerge.set(false);
       this.cognitive.pendingEpicFinalResolution.set(
         this.buildEpicFinalResolutionPrompt(runningEpic, canChallenge)
       );
@@ -1054,7 +1056,7 @@ export class ChatConnectionService {
     const allowChallengeAtGate = canChallenge && stagePlan?.challengePreset !== 'off';
     this.cognitive.pendingStrategy.set(true);
     this.cognitive.pendingStrategyCanChallenge.set(allowChallengeAtGate);
-    this.cognitive.pendingStrategyCanMerge?.set(canMerge);
+    this.cognitive.pendingStrategyCanMerge.set(canMerge);
   }
 
   private resolveChatStreamCoordinate(
@@ -1092,6 +1094,19 @@ export class ChatConnectionService {
 
     this.aside.syncActiveAsideBranches(event.activeAsideBranches);
 
+    if (event.tagWarmTurns !== undefined) {
+      const clampedWarm = Math.max(0, event.tagWarmTurns);
+      this.cognitive.tagWarmTurns.set(clampedWarm);
+      this.cognitive.activeTagState.update((cur) =>
+        cur ? { ...cur, warmTurnsRemaining: clampedWarm } : null
+      );
+    } else if (!event.mainTurnActive) {
+      this.cognitive.tagWarmTurns.set(0);
+      this.cognitive.activeTagState.update((cur) =>
+        cur ? { ...cur, warmTurnsRemaining: 0 } : null
+      );
+    }
+
     if (!event.mainTurnActive) {
       this.markTurnIdle();
       return;
@@ -1104,6 +1119,107 @@ export class ChatConnectionService {
     if (!event.mainAwaitingHumanGate && !this.turnActivityMessage()) {
       this.turnActivityMessage.set('Thinking...');
     }
+  }
+
+  private applyStreamedTagReceipt(ev: GraphEvent): void {
+    if (ev.type !== 'system') {
+      return;
+    }
+    const action = (ev.metadata?.['action'] || '').trim().toLowerCase();
+    if (!action.startsWith('tag_')) {
+      return;
+    }
+
+    const splitCsv = (raw?: string): string[] =>
+      (raw || '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+    if (action === 'tag_warm' && ev.metadata?.['warm_turns'] !== undefined) {
+      const parsedWarm = Number.parseInt(ev.metadata['warm_turns'], 10);
+      if (!Number.isNaN(parsedWarm)) {
+        const clamped = Math.max(0, parsedWarm);
+        this.cognitive.tagWarmTurns.set(clamped);
+        this.cognitive.activeTagState.update((cur) =>
+          cur ? { ...cur, warmTurnsRemaining: clamped } : null
+        );
+      }
+      if (!ev.tags || ev.tags.length === 0) {
+        return;
+      }
+    }
+
+    const curState: BranchTagState = this.cognitive.activeTagState() ?? {
+      pinnedTags: [],
+      epochTags: [],
+      fastTags: [],
+      warmTurnsRemaining: this.cognitive.tagWarmTurns(),
+    };
+
+    let pinned = [...curState.pinnedTags];
+    let epoch = [...curState.epochTags];
+    let fast = [...curState.fastTags];
+
+    if (action === 'tag_pin') {
+      pinned = Array.from(new Set([...pinned, ...(ev.tags || [])]));
+      epoch = epoch.filter((t) => !pinned.includes(t));
+      fast = fast.filter((t) => !pinned.includes(t));
+    } else if (action === 'tag_unpin') {
+      if (ev.metadata?.['clear_all'] === 'true') {
+        pinned = [];
+      } else {
+        const dropSet = new Set(ev.tags || []);
+        pinned = pinned.filter((t) => !dropSet.has(t));
+      }
+    } else if (action === 'tag_fast') {
+      const fastList = splitCsv(ev.metadata?.['fast_tags']);
+      const incomingFast = fastList.length > 0 ? fastList : ev.tags || [];
+      fast = Array.from(
+        new Set([...fast, ...incomingFast].filter((t) => !pinned.includes(t) && !epoch.includes(t)))
+      );
+    } else if (
+      action === 'tag_switch' ||
+      action === 'tag_update' ||
+      (action === 'tag_warm' && (ev.tags?.length || ev.metadata?.['tag_mode'] === 'replace'))
+    ) {
+      const isReplace = (ev.metadata?.['tag_mode'] || '').toLowerCase() === 'replace';
+      const explicitEpoch = splitCsv(ev.metadata?.['epoch_tags']);
+      const explicitFast = splitCsv(ev.metadata?.['fast_tags']);
+      const droppedSet = new Set(splitCsv(ev.metadata?.['dropped_tags']));
+
+      if (isReplace) {
+        epoch =
+          explicitEpoch.length > 0
+            ? explicitEpoch.filter((t) => !pinned.includes(t))
+            : (ev.tags || []).filter((t) => !pinned.includes(t) && !explicitFast.includes(t));
+        fast = explicitFast.filter((t) => !pinned.includes(t) && !epoch.includes(t));
+      } else {
+        epoch = epoch.filter((t) => !droppedSet.has(t));
+        for (const e of explicitEpoch) {
+          if (!pinned.includes(e) && !epoch.includes(e)) epoch.push(e);
+        }
+        fast = fast.filter((t) => !droppedSet.has(t));
+        for (const f of explicitFast) {
+          if (!pinned.includes(f) && !epoch.includes(f) && !fast.includes(f)) fast.push(f);
+        }
+      }
+    } else {
+      return;
+    }
+
+    const nextPrimary = Array.from(new Set([...pinned, ...epoch, ...fast])).sort();
+    this.cognitive.activeTagState.set({
+      ...curState,
+      pinnedTags: pinned,
+      epochTags: epoch,
+      fastTags: fast,
+    });
+    this.cognitive.activeFocus.update((focus) => ({
+      primaryFocus: nextPrimary,
+      relatedContext: (focus?.relatedContext || []).filter((t) => !nextPrimary.includes(t)),
+      dormantLenses: focus?.dormantLenses || [],
+    }));
   }
 
   private routeIncomingEvent(event: AppEvent): void {
@@ -1210,6 +1326,12 @@ export class ChatConnectionService {
               );
               const digestLimit = this.uiSettings.digestLimit();
               this.cognitive.activeFocus.set(event.focus);
+              if (event.tagState) {
+                this.cognitive.activeTagState.set(event.tagState);
+                this.cognitive.tagWarmTurns.set(event.tagState.warmTurnsRemaining);
+              } else {
+                this.cognitive.activeTagState.set(null);
+              }
               this.cognitive.activeDigests.set(event.digests);
               this.cognitive.hasMoreDigests.set(
                 Object.keys(event.digests).length >= digestLimit
@@ -1371,6 +1493,14 @@ export class ChatConnectionService {
           ) {
             this.markTurnIdle();
           }
+        }
+
+        if (
+          !isAsideEvent &&
+          this.isCurrentChat(normalizedCoordinate.spaceId, normalizedCoordinate.chatId) &&
+          projId === activeProj
+        ) {
+          this.applyStreamedTagReceipt(mergedEvent);
         }
 
         this.graphStore.upsert([mergedEvent]);
@@ -1593,7 +1723,7 @@ export class ChatConnectionService {
 
       case 'request_flow_recovery':
         this.pauseTurnAtHumanGate();
-        this.cognitive.pendingFlowRecovery?.set(event.request);
+        this.cognitive.pendingFlowRecovery.set(event.request);
         break;
     }
   }

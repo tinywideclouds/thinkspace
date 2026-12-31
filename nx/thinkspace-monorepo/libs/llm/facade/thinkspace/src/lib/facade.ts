@@ -8,6 +8,8 @@ import {
 } from '@bufbuild/protobuf';
 import {
   AppConfigSchema,
+  ApplyStrategyRequestSchema,
+  ApplyStrategyResponseSchema,
   AvailableSpaces,
   AvailableSpacesSchema,
   BundleSettingsSchema,
@@ -16,6 +18,7 @@ import {
   ChatMeta as ProtoChatMeta,
   ChatMetaListSchema,
   ChatMetaSchema,
+  ComposerCommand as ProtoComposerCommand,
   ComposerCommandKind as ProtoComposerCommandKind,
   ContainerProfileState as ProtoContainerProfileState,
   ContainerReadinessResponseSchema,
@@ -23,6 +26,7 @@ import {
   ContextStrategy as ProtoContextStrategy,
   CreateChatRequestSchema,
   CreateSpaceRequestSchema,
+  GraphStrategyConfig as ProtoGraphStrategyConfig,
   ImagePolicy as ProtoImagePolicy,
   LlmFallbackPolicy as ProtoLlmFallbackPolicy,
   LLMFallbackSettingsSchema,
@@ -36,11 +40,16 @@ import {
   SpaceModelsCatalogSchema,
   SpaceSettingsSchema,
   SpaceShortcutsCatalogSchema,
+  SpaceStrategiesCatalogSchema,
+  StrategyScope as ProtoStrategyScope,
+  TagCadence as ProtoTagCadence,
   ThinkStateScaffoldSpec as ProtoThinkStateScaffoldSpec,
   ThinkStateScaffoldSpecSchema,
 } from '@org/llm-core-protos';
 import {
   AppConfig,
+  ApplyStrategyInput,
+  ApplyStrategyResult,
   AvailableModel,
   ChallengeRetention,
   ChallengeTrigger,
@@ -54,6 +63,7 @@ import {
   ContextStrategy,
   CreateChatInput,
   CreateSpaceInput,
+  GraphStrategyConfig,
   ImagePolicy,
   LLMFallbackConfig,
   LLMFallbackPolicy,
@@ -66,6 +76,10 @@ import {
   SpaceModelsCatalog,
   SpaceSettings,
   SpaceShortcutsCatalog,
+  SpaceStrategiesCatalog,
+  StrategyPreset,
+  StrategyScope,
+  TagCadence,
   ThinkStateScaffoldSpec,
   ThinkStateShortcut,
 } from '@org/llm-domain-thinkspace';
@@ -91,6 +105,53 @@ function mapProtoChatMeta(proto: ProtoChatMeta): ChatMeta {
     ...(proto.sourceRoot ? { sourceRoot: proto.sourceRoot } : {}),
     ...(proto.activeThinkState ? { activeThinkState: proto.activeThinkState } : {}),
     ...(proto.activeBranch ? { activeBranch: proto.activeBranch } : {}),
+  };
+}
+
+export function mapStrategyScopeFromProto(
+  scope: ProtoStrategyScope | undefined
+): StrategyScope {
+  return scope === ProtoStrategyScope.SPACE ? 'space' : 'chat';
+}
+
+export function mapStrategyScopeToProto(
+  scope: StrategyScope | undefined
+): ProtoStrategyScope {
+  switch (scope) {
+    case 'space':
+      return ProtoStrategyScope.SPACE;
+    case 'chat':
+      return ProtoStrategyScope.CHAT;
+    default:
+      return ProtoStrategyScope.UNSPECIFIED;
+  }
+}
+
+export function mapTagCadenceFromProto(
+  cadence: ProtoTagCadence | undefined
+): TagCadence {
+  switch (cadence) {
+    case ProtoTagCadence.ON_TURN:
+      return 'on_turn';
+    case ProtoTagCadence.MANUAL:
+      return 'manual';
+    case ProtoTagCadence.ON_ACTION:
+    case ProtoTagCadence.UNSPECIFIED:
+    case undefined:
+    default:
+      return 'on_action';
+  }
+}
+
+function mapGraphStrategyConfigFromProto(
+  proto: ProtoGraphStrategyConfig | undefined
+): GraphStrategyConfig {
+  return {
+    taggingProfile: proto?.taggingProfile || 'cohesive',
+    digestProfile: proto?.digestProfile || 'continuous',
+    cadence: mapTagCadenceFromProto(proto?.cadence),
+    autoStampEpoch: Boolean(proto?.autoStampEpoch ?? true),
+    fastDepth: proto?.fastDepth && proto.fastDepth > 0 ? proto.fastDepth : 2,
   };
 }
 
@@ -432,6 +493,28 @@ function mapComposerCommandKindFromProto(
   }
 }
 
+function mapComposerCommandFromProto(cmd: ProtoComposerCommand): ComposerCommand {
+  const subcommands =
+    cmd.subcommands && cmd.subcommands.length > 0
+      ? cmd.subcommands.map(mapComposerCommandFromProto)
+      : undefined;
+
+  return {
+    id: cmd.id,
+    slash: cmd.slash,
+    ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: [...cmd.aliases] } : {}),
+    label: cmd.label,
+    description: cmd.description,
+    ...(cmd.placeholder ? { placeholder: cmd.placeholder } : {}),
+    kind: mapComposerCommandKindFromProto(cmd.kind),
+    ...(cmd.role ? { role: cmd.role } : {}),
+    ...(cmd.flow ? { flow: cmd.flow } : {}),
+    ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
+    ...(cmd.requireArg ? { requireArg: true } : {}),
+    ...(subcommands ? { subcommands } : {}),
+  };
+}
+
 export function mapAvailableSpaces(payload: AvailableSpaces): SpaceInfo[] {
   return payload.spaces.map((space) => ({
     id: space.id,
@@ -617,19 +700,9 @@ export class SpaceRestFacade {
       prompt: sc.prompt,
     }));
 
-    const commands: ComposerCommand[] = (proto.commands || []).map((cmd) => ({
-      id: cmd.id,
-      slash: cmd.slash,
-      ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: [...cmd.aliases] } : {}),
-      label: cmd.label,
-      description: cmd.description,
-      ...(cmd.placeholder ? { placeholder: cmd.placeholder } : {}),
-      kind: mapComposerCommandKindFromProto(cmd.kind),
-      ...(cmd.role ? { role: cmd.role } : {}),
-      ...(cmd.flow ? { flow: cmd.flow } : {}),
-      ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
-      ...(cmd.requireArg ? { requireArg: true } : {}),
-    }));
+    const commands: ComposerCommand[] = (proto.commands || []).map(
+      mapComposerCommandFromProto
+    );
 
     const modePresets: ComposerModePreset[] = (proto.modePresets || []).map((p) => {
       const defaultStrategy = mapContextStrategyFromProto(p.defaultStrategy);
@@ -656,6 +729,59 @@ export class SpaceRestFacade {
       shortcuts,
       commands,
       ...(modePresets.length > 0 ? { modePresets } : {}),
+    };
+  }
+
+  static parseSpaceStrategies(raw: unknown): SpaceStrategiesCatalog {
+    const proto = decodeProto(SpaceStrategiesCatalogSchema, raw);
+    const presets: StrategyPreset[] = (proto.presets || []).map((p) => ({
+      id: p.id || '',
+      label: p.label || p.id || '',
+      description: p.description || '',
+      taggingProfile: p.taggingProfile || 'cohesive',
+      digestProfile: p.digestProfile || 'continuous',
+      cadence: mapTagCadenceFromProto(p.cadence),
+      autoStampEpoch: Boolean(p.autoStampEpoch),
+      fastDepth: p.fastDepth && p.fastDepth > 0 ? p.fastDepth : 2,
+    }));
+
+    return {
+      spaceStrategy: mapGraphStrategyConfigFromProto(proto.spaceStrategy),
+      effectiveStrategy: mapGraphStrategyConfigFromProto(proto.effectiveStrategy),
+      presets,
+    };
+  }
+
+  static buildApplyStrategyBody(input: ApplyStrategyInput): JsonValue {
+    const msg = create(ApplyStrategyRequestSchema, {
+      ...(input.chatId?.trim() ? { chatId: input.chatId.trim() } : {}),
+      scope: mapStrategyScopeToProto(input.scope),
+      ...(input.presetId?.trim() ? { presetId: input.presetId.trim() } : {}),
+      ...(input.taggingProfile?.trim()
+        ? { taggingProfile: input.taggingProfile.trim() }
+        : {}),
+      ...(input.digestProfile?.trim()
+        ? { digestProfile: input.digestProfile.trim() }
+        : {}),
+      ...(input.pinnedTags && input.pinnedTags.length > 0
+        ? { pinnedTags: input.pinnedTags.map((t) => t.trim()).filter(Boolean) }
+        : {}),
+      ...(input.userIntent?.trim() ? { userIntent: input.userIntent.trim() } : {}),
+    });
+    return toJson(ApplyStrategyRequestSchema, msg);
+  }
+
+  static parseApplyStrategyResponse(raw: unknown): ApplyStrategyResult {
+    const proto = decodeProto(ApplyStrategyResponseSchema, raw);
+    return {
+      scope: mapStrategyScopeFromProto(proto.scope),
+      presetId: proto.presetId || '',
+      taggingProfile: proto.taggingProfile || '',
+      digestProfile: proto.digestProfile || '',
+      pinnedTags: proto.pinnedTags ? [...proto.pinnedTags] : [],
+      writtenFiles: proto.writtenFiles ? [...proto.writtenFiles] : [],
+      summary: proto.summary || '',
+      tailored: Boolean(proto.tailored),
     };
   }
 

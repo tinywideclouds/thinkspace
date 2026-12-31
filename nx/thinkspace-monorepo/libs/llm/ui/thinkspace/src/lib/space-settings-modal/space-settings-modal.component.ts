@@ -1,17 +1,23 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   input,
   linkedSignal,
   output,
+  signal,
 } from '@angular/core';
 import {
+  ApplyStrategyInput,
   ChallengeRetention,
   ChallengeTrigger,
   LLMFallbackConfig,
   LLMFallbackPolicy,
   SpaceSettings,
+  SpaceStrategiesCatalog,
 } from '@org/llm-domain-thinkspace';
+
+export type SpaceSettingsTab = 'workflow' | 'strategy';
 
 function resolveInitialFallback(
   s: SpaceSettings
@@ -42,9 +48,14 @@ export class SpaceSettingsModalComponent {
   public spaceName = input<string>('');
   public settings = input.required<SpaceSettings>();
   public supportsChallenge = input<boolean>(false);
+  public strategiesCatalog = input<SpaceStrategiesCatalog | null>(null);
+  public isApplyingStrategy = input<boolean>(false);
 
   public saved = output<SpaceSettings>();
+  public spaceStrategyApplied = output<ApplyStrategyInput>();
   public closed = output<void>();
+
+  public activeTab = signal<SpaceSettingsTab>('workflow');
 
   public allowGuidedEpic = linkedSignal<boolean>(() => this.settings().allowGuidedEpic);
   public allowAgenticEpic = linkedSignal<boolean>(() => this.settings().allowAgenticEpic);
@@ -64,12 +75,37 @@ export class SpaceSettingsModalComponent {
     () => resolveInitialFallback(this.settings()).until
   );
 
+  public selectedSpacePresetId = linkedSignal<string>(() => {
+    const cat = this.strategiesCatalog();
+    if (!cat) {
+      return 'cohesive_architecture';
+    }
+    const sp = cat.spaceStrategy;
+    const matched = cat.presets.find(
+      (p) =>
+        p.taggingProfile === sp.taggingProfile &&
+        p.digestProfile === sp.digestProfile
+    );
+    return matched?.id || cat.presets[0]?.id || 'cohesive_architecture';
+  });
+
+  public spaceStrategyIntent = signal<string>('');
+
+  public hasStrategiesCatalog = computed<boolean>(() => {
+    const cat = this.strategiesCatalog();
+    return Boolean(cat && cat.presets.length > 0);
+  });
+
   public readonly timerPresets = [
     { label: 'Manual (Off)', seconds: 0 },
     { label: '1 min', seconds: 60 },
     { label: '5 min', seconds: 300 },
     { label: '10 min', seconds: 600 },
   ];
+
+  public selectTab(tab: SpaceSettingsTab): void {
+    this.activeTab.set(tab);
+  }
 
   public onTimerInput(event: Event): void {
     const val = Number((event.target as HTMLInputElement).value);
@@ -96,6 +132,20 @@ export class SpaceSettingsModalComponent {
     if (next !== 'lease') {
       this.fallbackUntil.set('');
     }
+  }
+
+  public onSpaceIntentInput(event: Event): void {
+    this.spaceStrategyIntent.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  public onApplySpaceStrategy(): void {
+    const presetId = this.selectedSpacePresetId();
+    const userIntent = this.spaceStrategyIntent().trim();
+    this.spaceStrategyApplied.emit({
+      scope: 'space',
+      ...(presetId ? { presetId } : {}),
+      ...(userIntent ? { userIntent } : {}),
+    });
   }
 
   public onEscape(event?: Event): void {

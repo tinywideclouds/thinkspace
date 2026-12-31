@@ -1,56 +1,349 @@
-@let primary = focus()?.primaryFocus ?? [];
-@let related = focus()?.relatedContext ?? [];
+<div class="relative flex flex-col bg-gray-50 border-b border-gray-200 font-sans text-xs">
+  <div class="flex items-center justify-between gap-3 px-3.5 py-1.5 min-h-[2.25rem]">
+    <!-- LEFT ZONE: 3-Speed Active Lenses (Pinned -> Epoch -> Fast -> Related) + Quick [+ Focus] -->
+    <div class="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto py-0.5">
+      <span class="font-bold text-gray-500 uppercase tracking-wider text-[10px] whitespace-nowrap select-none shrink-0">
+        Focus
+      </span>
 
-<div class="flex items-center gap-3 px-4 py-2 bg-gray-50 border-b border-gray-200 font-sans text-xs overflow-x-auto">
-  <span class="font-bold text-gray-500 uppercase tracking-wider text-[10px] whitespace-nowrap">
-    Cognitive Focus
-  </span>
+      @if (pinnedTags().length > 0) {
+        <div class="flex items-center gap-1 shrink-0" aria-label="Pinned branch tags">
+          @for (tag of pinnedTags(); track tag) {
+            <span
+              [class]="(isTagSelected(tag)
+                ? 'bg-amber-600 text-white border-amber-700'
+                : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100')
+                + ' inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full font-semibold font-mono border transition-all duration-150 select-none'"
+              [class.scale-105]="activeHoverTag() === tag"
+              [class.shadow-sm]="activeHoverTag() === tag"
+              (mouseenter)="tagHovered.emit(tag)"
+              (mouseleave)="tagHovered.emit(null)">
+              <button
+                type="button"
+                title="Pinned branch lens (persists across topic switches) — click to filter"
+                (focus)="tagHovered.emit(tag)"
+                (blur)="tagHovered.emit(null)"
+                (click)="tagClicked.emit(tag)"
+                class="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-inherit font-inherit cursor-pointer">
+                <span class="text-[9px] leading-none">📌</span>
+                <span>#{{ tag }}</span>
+              </button>
+              <button
+                type="button"
+                [attr.aria-label]="'Unpin ' + tag"
+                title="Unpin tag from branch"
+                (click)="onUnpinTag($event, tag)"
+                class="w-3.5 h-3.5 rounded-full inline-flex items-center justify-center text-[10px] leading-none opacity-65 hover:opacity-100 hover:bg-black/10 cursor-pointer">
+                ×
+              </button>
+            </span>
+          }
+        </div>
+      }
 
-  @if (primary.length > 0) {
-    <div class="flex items-center gap-1.5">
-      @for (tag of primary; track tag) {
+      @if (epochTags().length > 0) {
+        <div class="flex items-center gap-1.5 shrink-0" aria-label="Active epoch tags">
+          @for (tag of epochTags(); track tag) {
+            <button
+              type="button"
+              [class]="(isTagSelected(tag)
+                ? 'bg-blue-600 text-white border-blue-700'
+                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100')
+                + ' px-2 py-0.5 rounded-full font-semibold font-mono border cursor-pointer transition-all duration-200 select-none'"
+              [class.scale-105]="activeHoverTag() === tag"
+              [class.shadow-md]="activeHoverTag() === tag"
+              [class.shadow-blue-500/40]="activeHoverTag() === tag"
+              (mouseenter)="tagHovered.emit(tag)"
+              (mouseleave)="tagHovered.emit(null)"
+              (focus)="tagHovered.emit(tag)"
+              (blur)="tagHovered.emit(null)"
+              (click)="tagClicked.emit(tag)">
+              #{{ tag }}
+            </button>
+          }
+        </div>
+      }
+
+      @if (fastTags().length > 0) {
+        <div class="flex items-center gap-1 shrink-0" aria-label="Fast turn-local tags">
+          @for (tag of fastTags(); track tag) {
+            <button
+              type="button"
+              title="Fast turn-local tag (decays automatically after 1–2 turns)"
+              [class]="(isTagSelected(tag)
+                ? 'bg-indigo-600 text-white border-indigo-700'
+                : 'bg-indigo-50/70 text-indigo-700 border-dashed border-indigo-300 hover:bg-indigo-100')
+                + ' px-2 py-0.5 rounded-full font-semibold font-mono border cursor-pointer transition-all duration-200 select-none inline-flex items-center gap-1'"
+              [class.scale-105]="activeHoverTag() === tag"
+              (mouseenter)="tagHovered.emit(tag)"
+              (mouseleave)="tagHovered.emit(null)"
+              (focus)="tagHovered.emit(tag)"
+              (blur)="tagHovered.emit(null)"
+              (click)="tagClicked.emit(tag)">
+              <span class="text-[9px] leading-none">⚡</span>
+              <span>#{{ tag }}</span>
+            </button>
+          }
+        </div>
+      }
+
+      @if ((pinnedTags().length > 0 || epochTags().length > 0 || fastTags().length > 0) && relatedTags().length > 0) {
+        <div class="w-px h-4 bg-gray-300 shrink-0"></div>
+      }
+
+      @if (relatedTags().length > 0) {
+        <div class="flex items-center gap-1.5 shrink-0" aria-label="Related context tags">
+          @for (tag of relatedTags(); track tag) {
+            <button
+              type="button"
+              [class]="(isTagSelected(tag)
+                ? 'bg-gray-700 text-white border-gray-800'
+                : 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200')
+                + ' px-2 py-0.5 rounded-full font-semibold font-mono border cursor-pointer transition-all duration-200 select-none'"
+              [class.scale-105]="activeHoverTag() === tag"
+              [class.shadow-md]="activeHoverTag() === tag"
+              [class.shadow-blue-500/40]="activeHoverTag() === tag"
+              (mouseenter)="tagHovered.emit(tag)"
+              (mouseleave)="tagHovered.emit(null)"
+              (focus)="tagHovered.emit(tag)"
+              (blur)="tagHovered.emit(null)"
+              (click)="tagClicked.emit(tag)">
+              #{{ tag }}
+            </button>
+          }
+        </div>
+      }
+
+      @if (!hasAnyActiveTags()) {
+        <span class="text-gray-400 italic whitespace-nowrap">No active tags in focus</span>
+      }
+
+      <button
+        type="button"
+        aria-label="Set or pin focus tags"
+        [attr.aria-expanded]="isQuickTagOpen()"
+        title="Switch epoch tags, add fast tags, or pin a branch lens"
+        (click)="toggleQuickTagComposer('set')"
+        [class]="(isQuickTagOpen()
+          ? 'bg-indigo-600 text-white border-indigo-600'
+          : 'bg-white text-gray-600 border-gray-300 hover:border-indigo-300 hover:text-indigo-700')
+          + ' px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-colors shrink-0 whitespace-nowrap'">
+        {{ hasAnyActiveTags() ? '+ Tag' : '+ Set Focus' }}
+      </button>
+    </div>
+
+    <!-- RIGHT ZONE: Visual | Context Filter Mode + Warm Auto-Tagging + Chat Strategy -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div
+        role="group"
+        aria-label="Tag click mode"
+        class="hidden sm:inline-flex items-center bg-gray-200/80 p-0.5 rounded-md border border-gray-200">
         <button
           type="button"
-          class="px-2 py-0.5 rounded-full font-semibold font-mono cursor-pointer transition-all duration-200 select-none bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
-          [class.scale-105]="activeHoverTag() === tag"
-          [class.shadow-md]="activeHoverTag() === tag"
-          [class.shadow-blue-500/40]="activeHoverTag() === tag"
-          (mouseenter)="tagHovered.emit(tag)"
-          (mouseleave)="tagHovered.emit(null)"
-          (focus)="tagHovered.emit(tag)"
-          (blur)="tagHovered.emit(null)"
-          (click)="tagClicked.emit(tag)">
-          #{{ tag }}
+          title="Clicking tags filters visible turns on screen"
+          (click)="tagFilterModeChanged.emit('visual')"
+          [class]="(tagFilterMode() === 'visual'
+            ? 'bg-white text-gray-800 shadow-2xs'
+            : 'text-gray-500 hover:text-gray-800')
+            + ' px-2 py-0.5 text-[10px] font-bold uppercase rounded cursor-pointer transition-colors'">
+          Visual
+        </button>
+        <button
+          type="button"
+          title="Clicking tags steers LLM context recall"
+          (click)="tagFilterModeChanged.emit('context')"
+          [class]="(tagFilterMode() === 'context'
+            ? 'bg-white text-blue-600 shadow-2xs'
+            : 'text-gray-500 hover:text-gray-800')
+            + ' px-2 py-0.5 text-[10px] font-bold uppercase rounded cursor-pointer transition-colors'">
+          Context
+        </button>
+      </div>
+
+      <button
+        type="button"
+        aria-label="Toggle auto-tagging warm-in"
+        [attr.aria-pressed]="effectiveWarmTurns() > 0"
+        [title]="effectiveWarmTurns() > 0
+          ? 'Live 3-speed auto-tagging armed for ' + effectiveWarmTurns() + ' more turn(s) — click to disarm'
+          : 'Arm live auto-tagging for the next 3 turns (/tag warm)'"
+        (click)="toggleWarmAutoTagging()"
+        [class]="(effectiveWarmTurns() > 0
+          ? 'bg-orange-100 text-orange-900 border-orange-300 hover:bg-orange-200/80'
+          : 'bg-white text-gray-600 border-gray-200 hover:border-orange-300 hover:text-orange-800')
+          + ' px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap'">
+        <span>🔥</span>
+        <span>{{ effectiveWarmTurns() > 0 ? ('Warm (' + effectiveWarmTurns() + ')') : 'Warm' }}</span>
+      </button>
+
+      @if (effectiveStrategy() || strategyPresets().length > 0) {
+        <button
+          type="button"
+          aria-label="Configure chat tagging and memory strategy"
+          [attr.aria-expanded]="isStrategyOpen()"
+          title="Configure tagging & digest strategy for this chat"
+          (click)="toggleStrategyPopover()"
+          [class]="(isStrategyOpen()
+            ? 'bg-indigo-600 text-white border-indigo-600'
+            : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50')
+            + ' px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap'">
+          <span>🧭</span>
+          <span>{{ strategyBadgeLabel() }}</span>
+          <span class="text-[9px] opacity-75">▾</span>
         </button>
       }
     </div>
-  }
+  </div>
 
-  @if (primary.length > 0 && related.length > 0) {
-    <div class="w-px h-4 bg-gray-300 shrink-0"></div>
-  }
-
-  @if (related.length > 0) {
-    <div class="flex items-center gap-1.5">
-      @for (tag of related; track tag) {
+  <!-- INLINE QUICK TAG BAR (Epoch / Fast / Pin) -->
+  @if (isQuickTagOpen()) {
+    <div
+      role="region"
+      aria-label="Quick tag composer"
+      class="px-3.5 py-2 bg-white border-t border-gray-200 flex items-center gap-2 flex-wrap">
+      <div class="inline-flex items-center bg-gray-100 p-0.5 rounded-md border border-gray-200 shrink-0">
         <button
           type="button"
-          class="px-2 py-0.5 rounded-full font-semibold font-mono cursor-pointer transition-all duration-200 select-none bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200"
-          [class.scale-105]="activeHoverTag() === tag"
-          [class.shadow-md]="activeHoverTag() === tag"
-          [class.shadow-blue-500/40]="activeHoverTag() === tag"
-          (mouseenter)="tagHovered.emit(tag)"
-          (mouseleave)="tagHovered.emit(null)"
-          (focus)="tagHovered.emit(tag)"
-          (blur)="tagHovered.emit(null)"
-          (click)="tagClicked.emit(tag)">
-          #{{ tag }}
+          (click)="quickTagMode.set('set')"
+          [class]="(quickTagMode() === 'set'
+            ? 'bg-blue-600 text-white'
+            : 'text-gray-600 hover:text-gray-900')
+            + ' px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-colors'">
+          Switch Epoch
         </button>
-      }
+        <button
+          type="button"
+          (click)="quickTagMode.set('fast')"
+          [class]="(quickTagMode() === 'fast'
+            ? 'bg-indigo-600 text-white'
+            : 'text-gray-600 hover:text-gray-900')
+            + ' px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-colors'">
+          ⚡ Fast Turn
+        </button>
+        <button
+          type="button"
+          (click)="quickTagMode.set('pin')"
+          [class]="(quickTagMode() === 'pin'
+            ? 'bg-amber-600 text-white'
+            : 'text-gray-600 hover:text-gray-900')
+            + ' px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-colors'">
+          📌 Pin Lens
+        </button>
+      </div>
+
+      <input
+        type="text"
+        aria-label="Focus tags input"
+        [value]="quickTagInput()"
+        (input)="onQuickTagInput($event)"
+        (keydown.enter)="$event.preventDefault(); submitQuickTag()"
+        [placeholder]="quickTagMode() === 'set'
+          ? 'New subject epoch tags (e.g. sinners, southern-gothic)...'
+          : quickTagMode() === 'fast'
+            ? 'Short-lived turn tags (e.g. delta-blues)...'
+            : 'Sticky branch tags (e.g. film, cinematography)...'"
+        class="flex-1 min-w-[200px] px-2.5 py-1 text-xs font-mono bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+
+      <button
+        type="button"
+        (click)="submitQuickTag()"
+        class="px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer transition-colors">
+        Apply
+      </button>
+      <button
+        type="button"
+        (click)="isQuickTagOpen.set(false)"
+        class="px-2 py-1 rounded-md bg-white hover:bg-gray-100 text-gray-500 border border-gray-200 text-[11px] font-semibold cursor-pointer">
+        Cancel
+      </button>
     </div>
   }
 
-  @if (primary.length === 0 && related.length === 0) {
-    <span class="text-gray-400 italic">No active tags in focus</span>
+  <!-- CHAT-SCOPED STRATEGY POPOVER -->
+  @if (isStrategyOpen()) {
+    <div
+      role="dialog"
+      aria-label="Chat Memory and Tagging Strategy"
+      class="absolute right-3 top-full mt-1 z-50 w-96 max-w-[94vw] rounded-xl bg-white border border-gray-200 shadow-2xl p-3.5 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2 border-b border-gray-100 pb-2">
+        <div class="flex flex-col">
+          <strong class="text-xs font-bold text-gray-900">🧭 Chat Tagging &amp; Memory Strategy</strong>
+          <span class="text-[11px] text-gray-500">Overrides Space defaults for this conversation only.</span>
+        </div>
+        <button
+          type="button"
+          aria-label="Close chat strategy"
+          (click)="isStrategyOpen.set(false)"
+          class="text-gray-400 hover:text-gray-700 text-sm font-bold bg-transparent border-0 cursor-pointer">
+          ×
+        </button>
+      </div>
+
+      @if (strategyPresets().length > 0) {
+        <div class="flex flex-col gap-1.5">
+          @for (preset of strategyPresets(); track preset.id) {
+            @let selected = selectedPresetId() === preset.id;
+            <button
+              type="button"
+              (click)="selectedPresetId.set(preset.id)"
+              [class]="(selected
+                ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-200'
+                : 'border-gray-200 bg-white hover:border-indigo-300')
+                + ' w-full text-left p-2.5 rounded-lg border cursor-pointer transition-all flex flex-col gap-0.5'">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-gray-900">{{ preset.label }}</span>
+                <span class="px-1.5 py-0.2 rounded bg-gray-100 font-mono text-[10px] text-gray-600">
+                  {{ preset.cadence }}
+                </span>
+              </div>
+              <span class="text-[11px] text-gray-600 leading-snug">{{ preset.description }}</span>
+            </button>
+          }
+        </div>
+      }
+
+      <div class="flex flex-col gap-1">
+        <label class="text-[11px] font-bold text-gray-700">
+          Pinned Branch Lenses <span class="font-normal text-gray-400">(optional, comma-separated)</span>
+        </label>
+        <input
+          type="text"
+          aria-label="Chat pinned branch tags"
+          [value]="strategyPinnedInput()"
+          (input)="onStrategyPinnedInput($event)"
+          placeholder="e.g. film, cinematography"
+          class="w-full px-2.5 py-1.5 text-xs font-mono bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <label class="text-[11px] font-bold text-gray-700">
+          Tailor for This Conversation <span class="font-normal text-gray-400">(optional plain English)</span>
+        </label>
+        <textarea
+          rows="2"
+          aria-label="Tailor chat strategy intent"
+          [value]="strategyIntentInput()"
+          (input)="onStrategyIntentInput($event)"
+          placeholder="e.g. Discussing films one by one; fence each film into its own chapter."
+          class="w-full px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none">
+        </textarea>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1 border-t border-gray-100">
+        <button
+          type="button"
+          (click)="isStrategyOpen.set(false)"
+          class="px-3 py-1.5 rounded-md bg-white border border-gray-300 text-xs font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer">
+          Cancel
+        </button>
+        <button
+          type="button"
+          [disabled]="isApplyingStrategy()"
+          (click)="applyChatStrategy()"
+          class="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-colors">
+          {{ isApplyingStrategy() ? 'Applying…' : 'Apply to This Chat' }}
+        </button>
+      </div>
+    </div>
   }
 </div>

@@ -49,7 +49,6 @@ type cognitionRuntime struct {
 	role                string
 	strategyOverride    thinkstate.BundleStrategy
 	activeThinkState    string
-	digestionHorizon    uuid.UUID
 	activeBranch        string
 	allowGuidedEpic     bool
 	allowAgenticEpic    bool
@@ -58,6 +57,506 @@ type cognitionRuntime struct {
 	thinkState          thinkstate.ThinkState
 	prov                config.ConfigProvenance
 	effectiveGatekeeper gate.Gatekeeper
+}
+
+func (s *CognitionStep) resolveRuntime(
+	execCtx *flows.ExecutionContext,
+	role string,
+	strategyOverride thinkstate.BundleStrategy,
+) (cognitionRuntime, error) {
+	rt := cognitionRuntime{
+		role:             role,
+		strategyOverride: strategyOverride,
+		allowGuidedEpic:  true,
+		allowAgenticEpic: false,
+	}
+
+	if s.session != nil {
+		rt.activeThinkState = s.session.ActiveThinkState()
+		rt.activeBranch = s.session.ActiveBranch()
+		rt.allowGuidedEpic = s.session.AllowGuidedEpic()
+		rt.allowAgenticEpic = s.session.AllowAgenticEpic()
+	}
+
+	rt.isAsideLane = execCtx.ParentAddress != nil && thinkgraph.IsAsideSubGraph(execCtx.ParentAddress.SubGraph.Name)
+	if rt.isAsideLane && execCtx.ParentAddress.SubGraph.Name != "" {
+		rt.activeBranch = execCtx.ParentAddress.SubGraph.Name
+	}
+
+	rt.effectiveRegistry = bundle.ResolveEffectiveRegistry(s.registry, s.workspaceService, execCtx.ParentAddress)
+	if rt.effectiveRegistry == nil {
+		return cognitionRuntime{}, fmt.Errorf("configuration registry is nil")
+	}
+
+	ts, ok := rt.effectiveRegistry.GetThinkState(rt.activeThinkState)
+	if !ok {
+		return cognitionRuntime{}, fmt.Errorf("think state configuration not found: %s", rt.activeThinkState)
+	}
+	rt.thinkState = ts
+	rt.prov, _ = rt.effectiveRegistry.GetProvenance(rt.activeThinkState)
+
+	if rt.isAsideLane && isParentConversationalRole(rt.role) && ts.Config().HasChatRole() {
+		rt.role = "chat"
+	}
+
+	rt.effectiveGatekeeper = s.gatekeeper
+	if s.session != nil && !rt.isAsideLane {
+		rt.effectiveGatekeeper = s.session.WrapPolicyGatekeeper(rt.effectiveGatekeeper)
+	}
+
+	return rt, nil
+}
+
+func (s *CognitionStep) executeSubGraphRole(
+	ctx context.Context,
+	execCtx *flows.ExecutionContext,
+	directive flows.FlowDirective,
+	spec flows.CognitionSpec,
+	rt cognitionRuntime,
+) (flows.StepOutcome, error) {
+	targetAddr := execCtx.ParentAddress
+	if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
+		targetAddr = execCtx.FlowAddress
+	}
+	if targetAddr == nil {
+		return flows.StepOutcome{}, fmt.Errorf("target subgraph address is nil")
+	}
+
+	var workbenchItems []cognition.WorkbenchItem
+	if s.workspaceService != nil && len(spec.TargetFiles) > 0 {
+		reader := s.workspaceService.WorkbenchReader(targetAddr)
+		existing, resolveErr := bundle.ResolveExistingTargetFiles(ctx, s.logger, reader, spec.TargetFiles)
+		if resolveErr != nil {
+			return flows.StepOutcome{}, resolveErr
+		}
+		if len(existing) > 0 {
+			items, err := bundle.ReadFileContexts(ctx, reader, existing)
+			if err != nil {
+				return flows.StepOutcome{}, err
+			}
+			workbenchItems = items
+		}
+	}
+
+	tsCfg := rt.thinkState.Config()
+	persona := tsCfg.RoleSystemPrompt(rt.role)
+	modelSpec := resolveRoutedAndOverriddenSpec(
+		tsCfg.RoleModelSpec(rt.role),
+		rt.effectiveRegistry,
+		spec.RoutedIntention,
+		spec.ModelOverride,
+		spec.ThinkingOverride,
+	)
+
+	strategyOverride := rt.strategyOverride
+	if (strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
+		modelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
+		modelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
+		strategyOverride = modelSpec.BundleStrategy
+	}
+
+	var thinkBundle cognition.ThinkBundle
+	var graphData *thinkgraph.GraphData
+	if spec.IncludeParentContext && execCtx.ParentAddress != nil {
+		assembled, gd, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
+			ctx,
+			execCtx.ParentAddress,
+			uuid.Nil(),
+			execCtx.CatalystID,
+			rt.role,
+			strategyOverride,
+			rt.activeThinkState,
+			rt.thinkState,
+			rt.effectiveRegistry,
+		)
+		if err != nil {
+			return flows.StepOutcome{}, fmt.Errorf("assembling parent context for role %q: %w", rt.role, err)
+		}
+		thinkBundle = assembled
+		graphData = gd
+		thinkBundle.Rules.Persona = persona
+		appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
+		if spec.Prompt != "" {
+			thinkBundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
+				Role:    "user",
+				Content: spec.Prompt,
+			}
+		}
+		if len(workbenchItems) > 0 {
+			thinkBundle.Workbench = append(thinkBundle.Workbench, workbenchItems...)
+		}
+	} else {
+		thinkBundle = s.bundleAssembler.AssembleWorkerBundle(
+			ctx,
+			targetAddr.ProjectID,
+			rt.thinkState,
+			persona,
+			spec.ContextDigest,
+			spec.Prompt,
+			workbenchItems,
+		)
+	}
+
+	if rt.role != "worker" {
+		thinkBundle.Rules.FormattingConstraints = ""
+	}
+
+	parentID := spec.ParentNodeID
+	if parentID == uuid.Nil() {
+		parentID = execCtx.CatalystID
+	}
+	nodeID := uuid.NewV7()
+	mux := turn.NewStreamMultiplexer(s.sink, spec.AnticipateResponse)
+
+	digestIDs, workingIDs := extractGraphDataPointers(graphData)
+	var focus thinkgraph.AttentionFocus
+	var horizonID uuid.UUID
+	if graphData != nil {
+		focus = graphData.Focus
+		horizonID = graphData.TagState.DigestionHorizonEvent
+	}
+	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+		TargetNodeID:     nodeID,
+		CatalystNodeID:   execCtx.CatalystID,
+		SubGraphName:     targetAddr.SubGraph.Name,
+		Role:             rt.role,
+		Intention:        modelSpec.Intention,
+		ModelFamily:      modelSpec.Family,
+		Model:            modelSpec.Name,
+		Thinking:         modelSpec.Thinking,
+		ContextStrategy:  thinkBundle.ContextStrategy,
+		RouterMode:       spec.RouterMode,
+		RoutingReason:    spec.RoutingReason,
+		CacheAffinityHit: spec.CacheAffinityHit,
+		ThinkState:       rt.activeThinkState,
+		ConfigScope:      string(rt.prov.Scope),
+		ConfigRawYAML:    rt.prov.RawYAML,
+		DigestionHorizon: horizonID,
+		PrimaryFocus:     focus.PrimaryFocus,
+		RelatedContext:   focus.RelatedContext,
+		DormantLenses:    focus.DormantLenses,
+		DigestIDs:        digestIDs,
+		WorkingNodeIDs:   workingIDs,
+	})
+
+	_, err := s.turnExecutor.Execute(recipeCtx, targetAddr, nodeID, parentID, modelSpec, spec.AnticipateResponse, rt.thinkState, thinkBundle, tools.NewRegistry(), mux, rt.effectiveGatekeeper, execCtx.Emitter)
+	if err != nil {
+		return flows.StepOutcome{}, err
+	}
+	return flows.StepOutcome{
+		StepID: directive.StepID,
+		Text:   mux.Text(),
+		NodeID: nodeID,
+	}, nil
+}
+
+func resolveTurnTaggingActivation(effectiveReg *config.Registry, tsCfg thinkstate.Config, tagState thinkgraph.BranchTagState) (active bool, promptNote string) {
+	warmTurns := tagState.WarmTurnsRemaining
+	var graphCfg config.GraphCoreConfig
+	hasGraph := false
+	if effectiveReg != nil {
+		if g, ok, err := effectiveReg.GraphRules(); err == nil && ok {
+			graphCfg = g
+			hasGraph = true
+		}
+	}
+
+	cadence := config.TagCadenceOnAction
+	if hasGraph {
+		prof := graphCfg.Tagging.ResolveProfile(tsCfg.Memory.TaxonomyProfile)
+		cadence = prof.Cadence
+	}
+	if cadence != config.TagCadenceOnTurn && warmTurns <= 0 {
+		return false, ""
+	}
+
+	if hasGraph {
+		if rendered, err := graphCfg.Tagging.RenderTurnWarmPrompt(config.TurnWarmPromptData{
+			WarmTurns: warmTurns,
+			Cadence:   string(cadence),
+		}); err == nil && rendered != "" {
+			return true, rendered
+		}
+	}
+	return true, ""
+}
+
+func (s *CognitionStep) executeConversationalTurn(
+	ctx context.Context,
+	execCtx *flows.ExecutionContext,
+	directive flows.FlowDirective,
+	spec flows.CognitionSpec,
+	rt cognitionRuntime,
+) (flows.StepOutcome, error) {
+	tsCfg := rt.thinkState.Config()
+
+	targetModelSpec := tsCfg.RoleModelSpec(rt.role)
+	if rt.isAsideLane && rt.role != "chat" && strings.TrimSpace(spec.ThinkingOverride) == "" && (targetModelSpec.Thinking == "high" || targetModelSpec.Thinking == "max") {
+		targetModelSpec.Thinking = "low"
+	}
+	targetModelSpec = resolveRoutedAndOverriddenSpec(
+		targetModelSpec,
+		rt.effectiveRegistry,
+		spec.RoutedIntention,
+		spec.ModelOverride,
+		spec.ThinkingOverride,
+	)
+
+	strategyOverride := rt.strategyOverride
+	if !rt.isAsideLane &&
+		(strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
+		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
+		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
+		strategyOverride = targetModelSpec.BundleStrategy
+	}
+
+	if execCtx.Emitter != nil {
+		channel := "manager"
+		if rt.isAsideLane {
+			channel = "aside"
+		}
+		execCtx.Emitter.Emit(channel, telemetry.Event{
+			ID:        uuid.NewV7(),
+			Type:      "log",
+			Timestamp: time.Now(),
+			Message:   fmt.Sprintf("Initializing workspace turn (%s)...", rt.role),
+		})
+	}
+
+	if s.logger != nil {
+		s.logger.InfoContext(ctx, "assembling context bundle",
+			"role", rt.role,
+			"intention", targetModelSpec.Intention,
+			"strategy_override", strategyOverride,
+			"router_mode", spec.RouterMode,
+			"think_state", rt.activeThinkState,
+			"branch", rt.activeBranch,
+			"aside", rt.isAsideLane,
+		)
+	}
+
+	thinkBundle, graphData, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
+		ctx,
+		execCtx.ParentAddress,
+		uuid.Nil(),
+		execCtx.CatalystID,
+		rt.role,
+		strategyOverride,
+		rt.activeThinkState,
+		rt.thinkState,
+		rt.effectiveRegistry,
+	)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.ErrorContext(ctx, "failed assembling bundle", "error", err)
+		}
+		return flows.StepOutcome{}, fmt.Errorf("assembling bundle: %w", err)
+	}
+
+	if spec.Prompt != "" && execCtx.CatalystID == uuid.Nil() {
+		thinkBundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
+			Role:    "user",
+			Content: spec.Prompt,
+		}
+	}
+	appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
+
+	var tagState thinkgraph.BranchTagState
+	if graphData != nil {
+		tagState = graphData.TagState
+	}
+	turnTaggingActive := false
+	if !rt.isAsideLane && spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
+		if _, hasCoord := s.session.(GraphTagCoordinator); hasCoord {
+			var warmNote string
+			turnTaggingActive, warmNote = resolveTurnTaggingActivation(rt.effectiveRegistry, tsCfg, tagState)
+			if turnTaggingActive && warmNote != "" {
+				appendContextDigestToTail(&thinkBundle.Trajectory, warmNote)
+			}
+		}
+	}
+
+	turnID := execCtx.TurnID
+	if turnID == uuid.Nil() || len(execCtx.State.StepHistory) > 0 {
+		turnID = uuid.NewV7()
+	}
+
+	var droppedDigests []uuid.UUID
+	var droppedNodes []uuid.UUID
+	var droppedFiles []string
+	if rt.effectiveGatekeeper != nil {
+		previewTitle := "Manager Turn Context Preview"
+		if rt.isAsideLane {
+			previewTitle = "Aside Turn Context Preview"
+		} else if rt.role == "chat" {
+			previewTitle = "Chat Turn Context Preview"
+		}
+		turnContext := gate.ProjectTurnContext(
+			execCtx.ParentAddress.ProjectID,
+			execCtx.ParentAddress.ChatID,
+			turnID,
+			gate.ContextStageManager,
+			&thinkBundle,
+			graphData.Focus,
+		)
+		turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &thinkBundle)
+
+		var approved bool
+		approved, droppedDigests, droppedNodes, droppedFiles = gate.ApplyContextGateWithDigests(
+			rt.effectiveGatekeeper,
+			turnContext,
+			&thinkBundle,
+			graphData.Digests,
+		)
+		if !approved {
+			return flows.StepOutcome{
+				StepID:  directive.StepID,
+				Aborted: true,
+			}, nil
+		}
+	}
+
+	toolRegistry := tools.NewRegistry()
+	if spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
+		toolRegistry = s.buildConversationalTools(execCtx, rt, thinkBundle, tagState, turnTaggingActive)
+	}
+
+	parentID := spec.ParentNodeID
+	if parentID == uuid.Nil() {
+		parentID = execCtx.CatalystID
+	}
+
+	digestIDs, workingIDs := extractGraphDataPointers(graphData)
+	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
+		TargetNodeID:     turnID,
+		CatalystNodeID:   thinkBundle.Trajectory.Catalyst.ID,
+		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
+		Role:             rt.role,
+		Intention:        targetModelSpec.Intention,
+		ModelFamily:      targetModelSpec.Family,
+		Model:            targetModelSpec.Name,
+		Thinking:         targetModelSpec.Thinking,
+		ContextStrategy:  thinkBundle.ContextStrategy,
+		RouterMode:       spec.RouterMode,
+		RoutingReason:    spec.RoutingReason,
+		CacheAffinityHit: spec.CacheAffinityHit,
+		ThinkState:       rt.activeThinkState,
+		ConfigScope:      string(rt.prov.Scope),
+		ConfigRawYAML:    rt.prov.RawYAML,
+		DigestionHorizon: tagState.DigestionHorizonEvent,
+		PrimaryFocus:     graphData.Focus.PrimaryFocus,
+		RelatedContext:   graphData.Focus.RelatedContext,
+		DormantLenses:    graphData.Focus.DormantLenses,
+		DigestIDs:        digestIDs,
+		WorkingNodeIDs:   workingIDs,
+		DroppedDigestIDs: droppedDigests,
+		DroppedNodeIDs:   droppedNodes,
+		DroppedFilePaths: droppedFiles,
+	})
+
+	mux := turn.NewStreamMultiplexer(s.sink, true)
+	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, targetModelSpec, spec.AnticipateResponse, rt.thinkState, thinkBundle, toolRegistry, mux, rt.effectiveGatekeeper, execCtx.Emitter)
+	if err != nil {
+		return flows.StepOutcome{}, err
+	}
+
+	return s.formatConversationalOutcome(ctx, execCtx, directive, rt, turnID, mux, sig), nil
+}
+
+func (s *CognitionStep) buildConversationalTools(
+	execCtx *flows.ExecutionContext,
+	rt cognitionRuntime,
+	thinkBundle cognition.ThinkBundle,
+	tagState thinkgraph.BranchTagState,
+	turnTaggingActive bool,
+) *tools.Registry {
+	reg := tools.NewRegistry()
+	tsCfg := rt.thinkState.Config()
+
+	allConfigs := rt.effectiveRegistry.GetAllThinkStates()
+	validStates := make([]string, 0, len(allConfigs))
+	scaffoldStates := make([]string, 0, len(allConfigs))
+	for k := range allConfigs {
+		validStates = append(validStates, k)
+		if k != "intake" {
+			scaffoldStates = append(scaffoldStates, k)
+		}
+	}
+	sort.Strings(validStates)
+	sort.Strings(scaffoldStates)
+
+	if tsCfg.EffectiveInspectWorkspaceTools(rt.role).Description != "" &&
+		s.workspaceService != nil && s.bundleAssembler != nil && s.turnExecutor != nil {
+		scout := &workspaceScout{
+			logger:          s.logger,
+			session:         s.session,
+			baseRegistry:    s.registry,
+			effectiveReg:    rt.effectiveRegistry,
+			service:         s.workspaceService,
+			bundleAssembler: s.bundleAssembler,
+			turnExecutor:    s.turnExecutor,
+			catalystNodeID:  thinkBundle.Trajectory.Catalyst.ID,
+		}
+		reg.Register(tools.NewInspectWorkspaceTool(scout, validStates))
+	}
+
+	if tsCfg.EffectiveQueryLensTools(rt.role).Description != "" {
+		reg.Register(tools.NewQueryLensTool(s.workspaceService))
+	}
+
+	if rt.isAsideLane {
+		return reg
+	}
+
+	if turnTaggingActive {
+		if tagCoord, ok := s.session.(GraphTagCoordinator); ok {
+			reg.Register(tools.NewUpdateFocusTagsTool(
+				tagState.PinnedTags,
+				func(toolCtx context.Context, addr *thinkgraph.ChatAddress, update tools.FocusTagsUpdate) error {
+					return tagCoord.ApplyWarmFocusUpdate(toolCtx, addr, update, s.sink)
+				},
+			))
+		}
+	}
+
+	if tsCfg.EffectiveCreateDigestTools(rt.role).Description != "" && s.digestCommitter != nil {
+		reg.Register(tools.NewCreateDigestTool(s.digestCommitter))
+	}
+
+	if rt.role == "chat" {
+		reg.Register(tools.NewEscalateToArchitectTool())
+		return reg
+	}
+
+	parentAddr := execCtx.ParentAddress
+	specProvider := func(toolCtx context.Context, targetState string) thinkspace.ScaffoldSpec {
+		return s.buildScaffoldSpec(toolCtx, rt.effectiveRegistry, parentAddr, targetState)
+	}
+	if len(scaffoldStates) > 0 {
+		reg.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, specProvider))
+	}
+
+	if pcCfg := tsCfg.Roles.Manager.Tools.ProposeChange; pcCfg.Description != "" {
+		var needsScaffold tools.ToolchainScaffoldChecker
+		if provisioner, hasProv := s.session.(ToolchainProvisioner); hasProv {
+			needsScaffold = func(targetState string) bool {
+				return provisioner.NeedsToolchainScaffold(parentAddr, targetState)
+			}
+		}
+		proposeTool := tools.NewProposeChangeToolWithStates(scaffoldStates).
+			WithMaxAgents(pcCfg.MaxAgents).
+			WithToolchainGate(rt.activeThinkState, needsScaffold, specProvider)
+		reg.Register(proposeTool)
+	}
+
+	if rt.allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
+		reg.Register(tools.NewProposeGuidedEpicTool())
+	}
+	if rt.allowAgenticEpic && tsCfg.Roles.Manager.Tools.ProposeEpic.Description != "" {
+		reg.Register(tools.NewProposeEpicTool())
+	}
+
+	return reg
 }
 
 func NewCognitionStep(
@@ -264,55 +763,6 @@ func (s *CognitionStep) buildScaffoldSpec(
 	})
 }
 
-func (s *CognitionStep) resolveRuntime(
-	execCtx *flows.ExecutionContext,
-	role string,
-	strategyOverride thinkstate.BundleStrategy,
-) (cognitionRuntime, error) {
-	rt := cognitionRuntime{
-		role:             role,
-		strategyOverride: strategyOverride,
-		allowGuidedEpic:  true,
-		allowAgenticEpic: false,
-	}
-
-	if s.session != nil {
-		rt.activeThinkState = s.session.ActiveThinkState()
-		rt.digestionHorizon = s.session.DigestionHorizon()
-		rt.activeBranch = s.session.ActiveBranch()
-		rt.allowGuidedEpic = s.session.AllowGuidedEpic()
-		rt.allowAgenticEpic = s.session.AllowAgenticEpic()
-	}
-
-	rt.isAsideLane = execCtx.ParentAddress != nil && thinkgraph.IsAsideSubGraph(execCtx.ParentAddress.SubGraph.Name)
-	if rt.isAsideLane && execCtx.ParentAddress.SubGraph.Name != "" {
-		rt.activeBranch = execCtx.ParentAddress.SubGraph.Name
-	}
-
-	rt.effectiveRegistry = bundle.ResolveEffectiveRegistry(s.registry, s.workspaceService, execCtx.ParentAddress)
-	if rt.effectiveRegistry == nil {
-		return cognitionRuntime{}, fmt.Errorf("configuration registry is nil")
-	}
-
-	ts, ok := rt.effectiveRegistry.GetThinkState(rt.activeThinkState)
-	if !ok {
-		return cognitionRuntime{}, fmt.Errorf("think state configuration not found: %s", rt.activeThinkState)
-	}
-	rt.thinkState = ts
-	rt.prov, _ = rt.effectiveRegistry.GetProvenance(rt.activeThinkState)
-
-	if rt.isAsideLane && isParentConversationalRole(rt.role) && ts.Config().HasChatRole() {
-		rt.role = "chat"
-	}
-
-	rt.effectiveGatekeeper = s.gatekeeper
-	if s.session != nil && !rt.isAsideLane {
-		rt.effectiveGatekeeper = s.session.WrapPolicyGatekeeper(rt.effectiveGatekeeper)
-	}
-
-	return rt, nil
-}
-
 func (s *CognitionStep) Execute(ctx context.Context, execCtx *flows.ExecutionContext, directive flows.FlowDirective) (flows.StepOutcome, error) {
 	spec := flows.CognitionSpec{
 		Role:               "manager",
@@ -432,397 +882,6 @@ func (s *CognitionStep) executeMilestoneSummary(
 		Text:   summaryText,
 		NodeID: nodeID,
 	}, nil
-}
-
-func (s *CognitionStep) executeSubGraphRole(
-	ctx context.Context,
-	execCtx *flows.ExecutionContext,
-	directive flows.FlowDirective,
-	spec flows.CognitionSpec,
-	rt cognitionRuntime,
-) (flows.StepOutcome, error) {
-	targetAddr := execCtx.ParentAddress
-	if spec.TargetSubGraph == "flow" && execCtx.FlowAddress != nil {
-		targetAddr = execCtx.FlowAddress
-	}
-	if targetAddr == nil {
-		return flows.StepOutcome{}, fmt.Errorf("target subgraph address is nil")
-	}
-
-	var workbenchItems []cognition.WorkbenchItem
-	if s.workspaceService != nil && len(spec.TargetFiles) > 0 {
-		reader := s.workspaceService.WorkbenchReader(targetAddr)
-		existing, resolveErr := bundle.ResolveExistingTargetFiles(ctx, s.logger, reader, spec.TargetFiles)
-		if resolveErr != nil {
-			return flows.StepOutcome{}, resolveErr
-		}
-		if len(existing) > 0 {
-			items, err := bundle.ReadFileContexts(ctx, reader, existing)
-			if err != nil {
-				return flows.StepOutcome{}, err
-			}
-			workbenchItems = items
-		}
-	}
-
-	tsCfg := rt.thinkState.Config()
-	persona := tsCfg.RoleSystemPrompt(rt.role)
-	modelSpec := resolveRoutedAndOverriddenSpec(
-		tsCfg.RoleModelSpec(rt.role),
-		rt.effectiveRegistry,
-		spec.RoutedIntention,
-		spec.ModelOverride,
-		spec.ThinkingOverride,
-	)
-
-	strategyOverride := rt.strategyOverride
-	if (strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
-		modelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
-		modelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
-		strategyOverride = modelSpec.BundleStrategy
-	}
-
-	var thinkBundle cognition.ThinkBundle
-	var graphData *thinkgraph.GraphData
-	if spec.IncludeParentContext && execCtx.ParentAddress != nil {
-		assembled, gd, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
-			ctx,
-			execCtx.ParentAddress,
-			rt.digestionHorizon,
-			execCtx.CatalystID,
-			rt.role,
-			strategyOverride,
-			rt.activeThinkState,
-			rt.thinkState,
-			rt.effectiveRegistry,
-		)
-		if err != nil {
-			return flows.StepOutcome{}, fmt.Errorf("assembling parent context for role %q: %w", rt.role, err)
-		}
-		thinkBundle = assembled
-		graphData = gd
-		thinkBundle.Rules.Persona = persona
-		appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
-		if spec.Prompt != "" {
-			thinkBundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
-				Role:    "user",
-				Content: spec.Prompt,
-			}
-		}
-		if len(workbenchItems) > 0 {
-			thinkBundle.Workbench = append(thinkBundle.Workbench, workbenchItems...)
-		}
-	} else {
-		thinkBundle = s.bundleAssembler.AssembleWorkerBundle(
-			ctx,
-			targetAddr.ProjectID,
-			rt.thinkState,
-			persona,
-			spec.ContextDigest,
-			spec.Prompt,
-			workbenchItems,
-		)
-	}
-
-	if rt.role != "worker" {
-		thinkBundle.Rules.FormattingConstraints = ""
-	}
-
-	parentID := spec.ParentNodeID
-	if parentID == uuid.Nil() {
-		parentID = execCtx.CatalystID
-	}
-	nodeID := uuid.NewV7()
-	mux := turn.NewStreamMultiplexer(s.sink, spec.AnticipateResponse)
-
-	digestIDs, workingIDs := extractGraphDataPointers(graphData)
-	var focus thinkgraph.AttentionFocus
-	if graphData != nil {
-		focus = graphData.Focus
-	}
-	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
-		TargetNodeID:     nodeID,
-		CatalystNodeID:   execCtx.CatalystID,
-		SubGraphName:     targetAddr.SubGraph.Name,
-		Role:             rt.role,
-		Intention:        modelSpec.Intention,
-		ModelFamily:      modelSpec.Family,
-		Model:            modelSpec.Name,
-		Thinking:         modelSpec.Thinking,
-		ContextStrategy:  thinkBundle.ContextStrategy,
-		RouterMode:       spec.RouterMode,
-		RoutingReason:    spec.RoutingReason,
-		CacheAffinityHit: spec.CacheAffinityHit,
-		ThinkState:       rt.activeThinkState,
-		ConfigScope:      string(rt.prov.Scope),
-		ConfigRawYAML:    rt.prov.RawYAML,
-		DigestionHorizon: rt.digestionHorizon,
-		PrimaryFocus:     focus.PrimaryFocus,
-		RelatedContext:   focus.RelatedContext,
-		DormantLenses:    focus.DormantLenses,
-		DigestIDs:        digestIDs,
-		WorkingNodeIDs:   workingIDs,
-	})
-
-	_, err := s.turnExecutor.Execute(recipeCtx, targetAddr, nodeID, parentID, modelSpec, spec.AnticipateResponse, rt.thinkState, thinkBundle, tools.NewRegistry(), mux, rt.effectiveGatekeeper, execCtx.Emitter)
-	if err != nil {
-		return flows.StepOutcome{}, err
-	}
-	return flows.StepOutcome{
-		StepID: directive.StepID,
-		Text:   mux.Text(),
-		NodeID: nodeID,
-	}, nil
-}
-
-func (s *CognitionStep) executeConversationalTurn(
-	ctx context.Context,
-	execCtx *flows.ExecutionContext,
-	directive flows.FlowDirective,
-	spec flows.CognitionSpec,
-	rt cognitionRuntime,
-) (flows.StepOutcome, error) {
-	tsCfg := rt.thinkState.Config()
-
-	targetModelSpec := tsCfg.RoleModelSpec(rt.role)
-	if rt.isAsideLane && rt.role != "chat" && strings.TrimSpace(spec.ThinkingOverride) == "" && (targetModelSpec.Thinking == "high" || targetModelSpec.Thinking == "max") {
-		targetModelSpec.Thinking = "low"
-	}
-	targetModelSpec = resolveRoutedAndOverriddenSpec(
-		targetModelSpec,
-		rt.effectiveRegistry,
-		spec.RoutedIntention,
-		spec.ModelOverride,
-		spec.ThinkingOverride,
-	)
-
-	strategyOverride := rt.strategyOverride
-	if !rt.isAsideLane &&
-		(strategyOverride == thinkstate.BundleStrategyUnspecified || strategyOverride == thinkstate.BundleStrategyAuto) &&
-		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyUnspecified &&
-		targetModelSpec.BundleStrategy != thinkstate.BundleStrategyAuto {
-		strategyOverride = targetModelSpec.BundleStrategy
-	}
-
-	if execCtx.Emitter != nil {
-		channel := "manager"
-		if rt.isAsideLane {
-			channel = "aside"
-		}
-		execCtx.Emitter.Emit(channel, telemetry.Event{
-			ID:        uuid.NewV7(),
-			Type:      "log",
-			Timestamp: time.Now(),
-			Message:   fmt.Sprintf("Initializing workspace turn (%s)...", rt.role),
-		})
-	}
-
-	if s.logger != nil {
-		s.logger.InfoContext(ctx, "assembling context bundle",
-			"role", rt.role,
-			"intention", targetModelSpec.Intention,
-			"strategy_override", strategyOverride,
-			"router_mode", spec.RouterMode,
-			"think_state", rt.activeThinkState,
-			"branch", rt.activeBranch,
-			"aside", rt.isAsideLane,
-		)
-	}
-
-	thinkBundle, graphData, err := s.bundleAssembler.AssembleForRoleAndStrategyWithRegistry(
-		ctx,
-		execCtx.ParentAddress,
-		rt.digestionHorizon,
-		execCtx.CatalystID,
-		rt.role,
-		strategyOverride,
-		rt.activeThinkState,
-		rt.thinkState,
-		rt.effectiveRegistry,
-	)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.ErrorContext(ctx, "failed assembling bundle", "error", err)
-		}
-		return flows.StepOutcome{}, fmt.Errorf("assembling bundle: %w", err)
-	}
-
-	if spec.Prompt != "" && execCtx.CatalystID == uuid.Nil() {
-		thinkBundle.Trajectory.Catalyst = cognition.TrajectoryEvent{
-			Role:    "user",
-			Content: spec.Prompt,
-		}
-	}
-	appendContextDigestToTail(&thinkBundle.Trajectory, spec.ContextDigest)
-
-	turnID := execCtx.TurnID
-	if turnID == uuid.Nil() || len(execCtx.State.StepHistory) > 0 {
-		turnID = uuid.NewV7()
-	}
-
-	var droppedDigests []uuid.UUID
-	var droppedNodes []uuid.UUID
-	var droppedFiles []string
-	if rt.effectiveGatekeeper != nil {
-		previewTitle := "Manager Turn Context Preview"
-		if rt.isAsideLane {
-			previewTitle = "Aside Turn Context Preview"
-		} else if rt.role == "chat" {
-			previewTitle = "Chat Turn Context Preview"
-		}
-		turnContext := gate.ProjectTurnContext(
-			execCtx.ParentAddress.ProjectID,
-			execCtx.ParentAddress.ChatID,
-			turnID,
-			gate.ContextStageManager,
-			&thinkBundle,
-			graphData.Focus,
-		)
-		turnContext.PreviewMarkdown = gate.FormatBundlePreviewMarkdown(previewTitle, &thinkBundle)
-
-		var approved bool
-		approved, droppedDigests, droppedNodes, droppedFiles = gate.ApplyContextGateWithDigests(
-			rt.effectiveGatekeeper,
-			turnContext,
-			&thinkBundle,
-			graphData.Digests,
-		)
-		if !approved {
-			return flows.StepOutcome{
-				StepID:  directive.StepID,
-				Aborted: true,
-			}, nil
-		}
-	}
-
-	toolRegistry := tools.NewRegistry()
-	if spec.AllowTools && len(thinkBundle.ContextSources) == 0 {
-		toolRegistry = s.buildConversationalTools(execCtx, rt, thinkBundle)
-	}
-
-	parentID := spec.ParentNodeID
-	if parentID == uuid.Nil() {
-		parentID = execCtx.CatalystID
-	}
-
-	digestIDs, workingIDs := extractGraphDataPointers(graphData)
-	recipeCtx := turn.WithRecipeMeta(ctx, cognition.RecipeTurnMeta{
-		TargetNodeID:     turnID,
-		CatalystNodeID:   thinkBundle.Trajectory.Catalyst.ID,
-		SubGraphName:     execCtx.ParentAddress.SubGraph.Name,
-		Role:             rt.role,
-		Intention:        targetModelSpec.Intention,
-		ModelFamily:      targetModelSpec.Family,
-		Model:            targetModelSpec.Name,
-		Thinking:         targetModelSpec.Thinking,
-		ContextStrategy:  thinkBundle.ContextStrategy,
-		RouterMode:       spec.RouterMode,
-		RoutingReason:    spec.RoutingReason,
-		CacheAffinityHit: spec.CacheAffinityHit,
-		ThinkState:       rt.activeThinkState,
-		ConfigScope:      string(rt.prov.Scope),
-		ConfigRawYAML:    rt.prov.RawYAML,
-		DigestionHorizon: rt.digestionHorizon,
-		PrimaryFocus:     graphData.Focus.PrimaryFocus,
-		RelatedContext:   graphData.Focus.RelatedContext,
-		DormantLenses:    graphData.Focus.DormantLenses,
-		DigestIDs:        digestIDs,
-		WorkingNodeIDs:   workingIDs,
-		DroppedDigestIDs: droppedDigests,
-		DroppedNodeIDs:   droppedNodes,
-		DroppedFilePaths: droppedFiles,
-	})
-
-	mux := turn.NewStreamMultiplexer(s.sink, true)
-	sig, err := s.turnExecutor.Execute(recipeCtx, execCtx.ParentAddress, turnID, parentID, targetModelSpec, spec.AnticipateResponse, rt.thinkState, thinkBundle, toolRegistry, mux, rt.effectiveGatekeeper, execCtx.Emitter)
-	if err != nil {
-		return flows.StepOutcome{}, err
-	}
-
-	return s.formatConversationalOutcome(ctx, execCtx, directive, rt, turnID, mux, sig), nil
-}
-
-func (s *CognitionStep) buildConversationalTools(
-	execCtx *flows.ExecutionContext,
-	rt cognitionRuntime,
-	thinkBundle cognition.ThinkBundle,
-) *tools.Registry {
-	reg := tools.NewRegistry()
-	tsCfg := rt.thinkState.Config()
-
-	allConfigs := rt.effectiveRegistry.GetAllThinkStates()
-	validStates := make([]string, 0, len(allConfigs))
-	scaffoldStates := make([]string, 0, len(allConfigs))
-	for k := range allConfigs {
-		validStates = append(validStates, k)
-		if k != "intake" {
-			scaffoldStates = append(scaffoldStates, k)
-		}
-	}
-	sort.Strings(validStates)
-	sort.Strings(scaffoldStates)
-
-	if tsCfg.EffectiveInspectWorkspaceTools(rt.role).Description != "" &&
-		s.workspaceService != nil && s.bundleAssembler != nil && s.turnExecutor != nil {
-		scout := &workspaceScout{
-			logger:          s.logger,
-			session:         s.session,
-			baseRegistry:    s.registry,
-			effectiveReg:    rt.effectiveRegistry,
-			service:         s.workspaceService,
-			bundleAssembler: s.bundleAssembler,
-			turnExecutor:    s.turnExecutor,
-			catalystNodeID:  thinkBundle.Trajectory.Catalyst.ID,
-		}
-		reg.Register(tools.NewInspectWorkspaceTool(scout, validStates))
-	}
-
-	if tsCfg.EffectiveQueryLensTools(rt.role).Description != "" {
-		reg.Register(tools.NewQueryLensTool(s.workspaceService))
-	}
-
-	if rt.isAsideLane {
-		return reg
-	}
-
-	if tsCfg.EffectiveCreateDigestTools(rt.role).Description != "" && s.digestCommitter != nil {
-		reg.Register(tools.NewCreateDigestTool(s.digestCommitter))
-	}
-
-	if rt.role == "chat" {
-		reg.Register(tools.NewEscalateToArchitectTool())
-		return reg
-	}
-
-	parentAddr := execCtx.ParentAddress
-	specProvider := func(toolCtx context.Context, targetState string) thinkspace.ScaffoldSpec {
-		return s.buildScaffoldSpec(toolCtx, rt.effectiveRegistry, parentAddr, targetState)
-	}
-	if len(scaffoldStates) > 0 {
-		reg.Register(tools.NewScaffoldThinkStateTool(scaffoldStates, specProvider))
-	}
-
-	if pcCfg := tsCfg.Roles.Manager.Tools.ProposeChange; pcCfg.Description != "" {
-		var needsScaffold tools.ToolchainScaffoldChecker
-		if provisioner, hasProv := s.session.(ToolchainProvisioner); hasProv {
-			needsScaffold = func(targetState string) bool {
-				return provisioner.NeedsToolchainScaffold(parentAddr, targetState)
-			}
-		}
-		proposeTool := tools.NewProposeChangeToolWithStates(scaffoldStates).
-			WithMaxAgents(pcCfg.MaxAgents).
-			WithToolchainGate(rt.activeThinkState, needsScaffold, specProvider)
-		reg.Register(proposeTool)
-	}
-
-	if rt.allowGuidedEpic && tsCfg.Roles.Manager.Tools.ProposeGuidedEpic.Description != "" {
-		reg.Register(tools.NewProposeGuidedEpicTool())
-	}
-	if rt.allowAgenticEpic && tsCfg.Roles.Manager.Tools.ProposeEpic.Description != "" {
-		reg.Register(tools.NewProposeEpicTool())
-	}
-
-	return reg
 }
 
 func (s *CognitionStep) formatConversationalOutcome(

@@ -263,12 +263,15 @@ export function mapChatRuntimeState(proto: ProtoChatRuntimeState): {
   mainTurnActive: boolean;
   mainAwaitingHumanGate: boolean;
   activeAsideBranches: string[];
+  tagWarmTurns?: number;
 } {
+  const warmTurns = Math.max(0, proto.tagWarmTurns ?? 0);
   return {
     spaceId: proto.spaceId || '',
     chatId: proto.chatId || '',
     mainTurnActive: Boolean(proto.mainTurnActive),
     mainAwaitingHumanGate: Boolean(proto.mainAwaitingHumanGate),
     activeAsideBranches: (proto.activeAsideBranches || []).filter(Boolean),
+    ...(warmTurns > 0 ? { tagWarmTurns: warmTurns } : {}),
   };
 }

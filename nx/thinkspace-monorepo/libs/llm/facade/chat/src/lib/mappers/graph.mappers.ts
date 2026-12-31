@@ -12,6 +12,7 @@ import {
 } from '@org/llm-core-protos';
 import {
   AttentionFocus,
+  BranchTagState,
   CandidateResolutionStatus,
   CandidateVerificationStatus,
   DigestMeta,
@@ -349,6 +350,7 @@ export function mapSyncHistory(payload: SyncHistory): {
   recentEvents: GraphEvent[];
   digests: Record<string, DigestMeta>;
   focus: AttentionFocus;
+  tagState?: BranchTagState;
   nextCursor: string;
   hasMore: boolean;
   coordinate: ProjectionCoordinate;
@@ -356,6 +358,18 @@ export function mapSyncHistory(payload: SyncHistory): {
   const validEvents = payload.recentEvents
     .map((e) => mapGraphEvent(e))
     .filter((e): e is GraphEvent => e !== null);
+
+  const tagState: BranchTagState | undefined = payload.tagState
+    ? {
+        pinnedTags: payload.tagState.pinnedTags ? [...payload.tagState.pinnedTags] : [],
+        epochTags: payload.tagState.epochTags ? [...payload.tagState.epochTags] : [],
+        fastTags: payload.tagState.fastTags ? [...payload.tagState.fastTags] : [],
+        warmTurnsRemaining: Math.max(0, payload.tagState.warmTurnsRemaining ?? 0),
+        ...(payload.tagState.digestionHorizonEvent
+          ? { digestionHorizonEvent: payload.tagState.digestionHorizonEvent }
+          : {}),
+      }
+    : undefined;
 
   return {
     recentEvents: validEvents,
@@ -371,6 +385,7 @@ export function mapSyncHistory(payload: SyncHistory): {
       relatedContext: payload.focus?.relatedContext ? [...payload.focus.relatedContext] : [],
       dormantLenses: payload.focus?.dormantLenses ? [...payload.focus.dormantLenses] : [],
     },
+    ...(tagState ? { tagState } : {}),
     nextCursor: payload.nextCursor,
     hasMore: payload.hasMore,
     coordinate: {

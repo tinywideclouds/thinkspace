@@ -16,7 +16,6 @@ export class ThinkspaceHeaderComponent {
   public activeChatLabel = input<string>('Conversations');
   public workbenchSourceRoot = input<string>('main');
   public workbenchRef = input<string>('main');
-  public tagFilterMode = input<'visual' | 'context'>('visual');
   public viewMode = input<'linear' | 'cognitive'>('linear');
   public isEditMode = input<boolean>(false);
   public isBadgerExplorerOpen = input<boolean>(false);
@@ -25,7 +24,6 @@ export class ThinkspaceHeaderComponent {
   public spacePickerToggled = output<void>();
   public conversationsDrawerRequested = output<void>();
   public surfaceChanged = output<ThinkspaceSurfaceMode>();
-  public tagFilterModeChanged = output<'visual' | 'context'>();
   public viewModeChanged = output<'linear' | 'cognitive'>();
   public focusModeToggled = output<void>();
   public editModeToggled = output<void>();

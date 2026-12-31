@@ -1,7 +1,11 @@
 package facade
 
 import (
+	"strings"
+
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
+	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 	"github.com/tinywideclouds.com/thinkspace/internal/workbench"
@@ -235,4 +239,133 @@ func MarshalRESTCandidateDiffForRoot(rootID, candidateID, baseBranch, diffText s
 		Diff:        diffText,
 		Files:       mapFileChangeSummaries(files),
 	})
+}
+
+type PipeWorkbenchInput struct {
+	URI          string
+	Command      string
+	SourceRoot   string
+	Path         string
+	ChatID       string
+	RecordTurn   *bool
+	RetryEventID string
+}
+
+type PipeWorkbenchOutput struct {
+	SpaceID       string
+	SourceRoot    string
+	Path          string
+	FSURI         string
+	SourceURI     string
+	SourceURL     string
+	Title         string
+	RevisionID    string
+	AccessedAt    string
+	ContentSHA256 string
+	CommitSHA     string
+	TokenCount    int
+	Truncated     bool
+	OutboundLinks int
+	RelatedLocal  []fileindex.RelatedFile
+	PromptEventID string
+	TurnEventID   string
+}
+
+func MarshalRESTPipeWorkbenchRequest(in PipeWorkbenchInput) ([]byte, error) {
+	return protoMarshaler.Marshal(&pb.PipeWorkbenchRequest{
+		Uri:          strings.TrimSpace(in.URI),
+		Command:      strings.TrimSpace(in.Command),
+		SourceRoot:   strings.TrimSpace(in.SourceRoot),
+		Path:         strings.TrimSpace(in.Path),
+		ChatId:       strings.TrimSpace(in.ChatID),
+		RecordTurn:   in.RecordTurn,
+		RetryEventId: strings.TrimSpace(in.RetryEventID),
+	})
+}
+
+func UnmarshalRESTPipeWorkbenchRequest(data []byte) (PipeWorkbenchInput, error) {
+	var msg pb.PipeWorkbenchRequest
+	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
+		return PipeWorkbenchInput{}, err
+	}
+	return PipeWorkbenchInput{
+		URI:          strings.TrimSpace(msg.Uri),
+		Command:      strings.TrimSpace(msg.Command),
+		SourceRoot:   strings.TrimSpace(msg.SourceRoot),
+		Path:         strings.TrimSpace(msg.Path),
+		ChatID:       strings.TrimSpace(msg.ChatId),
+		RecordTurn:   msg.RecordTurn,
+		RetryEventID: strings.TrimSpace(msg.RetryEventId),
+	}, nil
+}
+
+func MarshalRESTPipeWorkbenchResponse(out PipeWorkbenchOutput) ([]byte, error) {
+	related := make([]*pb.RelatedWorkbenchFile, 0, len(out.RelatedLocal))
+	for _, r := range out.RelatedLocal {
+		related = append(related, &pb.RelatedWorkbenchFile{
+			Path:     r.Path,
+			Title:    r.Title,
+			Tokens:   int32(r.Tokens),
+			Relation: string(r.Relation),
+			Headings: append([]string(nil), r.Headings...),
+		})
+	}
+	return protoMarshaler.Marshal(&pb.PipeWorkbenchResponse{
+		SpaceId:       out.SpaceID,
+		SourceRoot:    out.SourceRoot,
+		Path:          out.Path,
+		FsUri:         out.FSURI,
+		SourceUri:     out.SourceURI,
+		SourceUrl:     out.SourceURL,
+		Title:         out.Title,
+		RevisionId:    out.RevisionID,
+		AccessedAt:    out.AccessedAt,
+		ContentSha256: out.ContentSHA256,
+		CommitSha:     out.CommitSHA,
+		TokenCount:    int32(out.TokenCount),
+		Truncated:     out.Truncated,
+		OutboundLinks: int32(out.OutboundLinks),
+		RelatedLocal:  related,
+		PromptEventId: out.PromptEventID,
+		TurnEventId:   out.TurnEventID,
+	})
+}
+
+func UnmarshalRESTPipeWorkbenchResponse(data []byte) (PipeWorkbenchOutput, error) {
+	var msg pb.PipeWorkbenchResponse
+	if err := protoUnmarshaler.Unmarshal(data, &msg); err != nil {
+		return PipeWorkbenchOutput{}, err
+	}
+	related := make([]fileindex.RelatedFile, 0, len(msg.RelatedLocal))
+	for _, r := range msg.RelatedLocal {
+		if r == nil {
+			continue
+		}
+		related = append(related, fileindex.RelatedFile{
+			Path:     r.Path,
+			Title:    r.Title,
+			Tokens:   int(r.Tokens),
+			Relation: fileindex.RelationKind(r.Relation),
+			Headings: append([]string(nil), r.Headings...),
+		})
+	}
+	return PipeWorkbenchOutput{
+		SpaceID:       msg.SpaceId,
+		SourceRoot:    msg.SourceRoot,
+		Path:          msg.Path,
+		FSURI:         msg.FsUri,
+		SourceURI:     msg.SourceUri,
+		SourceURL:     msg.SourceUrl,
+		Title:         msg.Title,
+		RevisionID:    msg.RevisionId,
+		AccessedAt:    msg.AccessedAt,
+		ContentSHA256: msg.ContentSha256,
+		CommitSHA:     msg.CommitSha,
+		TokenCount:    int(msg.TokenCount),
+		Truncated:     msg.Truncated,
+		OutboundLinks: int(msg.OutboundLinks),
+		RelatedLocal:  related,
+		PromptEventID: msg.PromptEventId,
+		TurnEventID:   msg.TurnEventId,
+	}, nil
 }

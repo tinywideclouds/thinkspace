@@ -13,7 +13,6 @@ import {
   WorkbenchFilePreview,
   WorkbenchStatus,
   normalizeSourceRootId,
-  parsePipeWorkbenchResult,
 } from '@org/llm-domain-workbench';
 import { WorkbenchRestFacade } from '@org/llm-facade-workbench';
 
@@ -131,15 +130,8 @@ export class WorkbenchApiService {
     request: PipeWorkbenchRequest
   ): Promise<PipeWorkbenchResult> {
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/workbench/pipe`;
-    const body: PipeWorkbenchRequest = {
-      uri: request.uri.trim(),
-      ...(request.command?.trim() ? { command: request.command.trim() } : {}),
-      ...(request.sourceRoot?.trim() ? { sourceRoot: request.sourceRoot.trim() } : {}),
-      ...(request.path?.trim() ? { path: request.path.trim() } : {}),
-      ...(request.chatId?.trim() ? { chatId: request.chatId.trim() } : {}),
-      ...(request.recordTurn !== undefined ? { recordTurn: request.recordTurn } : {}),
-    };
+    const body = WorkbenchRestFacade.buildPipeWorkbenchBody(request);
     const raw = await firstValueFrom(this.httpClient.post<unknown>(url, body));
-    return parsePipeWorkbenchResult(raw);
+    return WorkbenchRestFacade.parsePipeWorkbenchResponse(raw);
   }
 }

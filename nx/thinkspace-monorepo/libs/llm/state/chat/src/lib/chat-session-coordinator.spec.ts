@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { computed, signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
-import { ChatItem, DigestMeta } from '@org/llm-domain-chat';
+import { ChatItem, DigestMeta, GraphEvent } from '@org/llm-domain-chat';
 import { ChatApiService } from '@org/llm-data-access-chat';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { AsideStore } from './aside.store';
@@ -18,6 +18,7 @@ describe('ChatSessionCoordinator', () => {
   let chatApiMock: {
     getDigests: Mock;
     patchDigest: Mock;
+    batchUpdateEventTags: Mock;
     getEventsByIds: Mock;
     getEventsWindow: Mock;
     tombstoneEvent: Mock;
@@ -46,6 +47,7 @@ describe('ChatSessionCoordinator', () => {
     chatApiMock = {
       getDigests: vi.fn().mockResolvedValue([]),
       patchDigest: vi.fn().mockResolvedValue({}),
+      batchUpdateEventTags: vi.fn().mockResolvedValue([]),
       getEventsByIds: vi.fn().mockResolvedValue([]),
       getEventsWindow: vi.fn().mockResolvedValue([]),
       tombstoneEvent: vi.fn().mockResolvedValue(undefined),
@@ -225,7 +227,7 @@ describe('ChatSessionCoordinator', () => {
     }
   });
 
-  it('tombstones, detaches, and pins turns and sticky digests optimistically and via ChatApiService', async () => {
+  it('tombstones, detaches, pins, and batch-retags turns and digests via ChatApiService', async () => {
     const ts = Temporal.Instant.from('2026-10-23T12:00:00Z');
     graphStore.upsert([
       { id: 'ev-1', type: 'prompt', timestamp: ts, tombstoned: false, content: 'One', metadata: {} },
@@ -240,6 +242,30 @@ describe('ChatSessionCoordinator', () => {
       pinUi: true,
       pinContext: true,
     });
+
+    const updatedEv2: GraphEvent = {
+      id: 'ev-2',
+      type: 'prompt',
+      timestamp: ts,
+      tombstoned: false,
+      tags: ['sinners', 'blues'],
+      metadata: {},
+      edges: {},
+      content: 'Two',
+    };
+    chatApiMock.batchUpdateEventTags.mockResolvedValueOnce([updatedEv2]);
+    const retagged = await coordinator.batchUpdateTurnTags({
+      eventIds: [' ev-2 '],
+      addTags: ['sinners', 'blues'],
+      removeTags: ['noir'],
+    });
+    expect(chatApiMock.batchUpdateEventTags).toHaveBeenCalledWith('space-1', 'chat-1', {
+      eventIds: ['ev-2'],
+      addTags: ['sinners', 'blues'],
+      removeTags: ['noir'],
+    });
+    expect(retagged).toHaveLength(1);
+    expect(graphStore.nodes().get('ev-2')?.tags).toEqual(['sinners', 'blues']);
 
     await coordinator.tombstoneTurns(['ev-1']);
     expect(graphStore.nodes().get('ev-1')?.tombstoned).toBe(true);
@@ -276,5 +302,22 @@ describe('ChatSessionCoordinator', () => {
       isSticky: true,
     });
     expect(cognitiveMock.activeDigests()['d-1']?.isSticky).toBe(true);
+
+    chatApiMock.patchDigest.mockResolvedValueOnce({
+      id: 'd-1',
+      kind: 'main',
+      title: 'Digest 1',
+      summary: 'Body',
+      isSticky: true,
+      tags: ['film', 'sinners'],
+      summarizedEvents: [],
+    });
+    const retaggedDigest = await coordinator.updateDigestTags('d-1', ['film', 'sinners'], true);
+    expect(chatApiMock.patchDigest).toHaveBeenCalledWith('space-1', 'chat-1', 'd-1', {
+      tags: ['film', 'sinners'],
+      replaceTags: true,
+    });
+    expect(retaggedDigest?.tags).toEqual(['film', 'sinners']);
+    expect(cognitiveMock.activeDigests()['d-1']?.tags).toEqual(['film', 'sinners']);
   });
 });

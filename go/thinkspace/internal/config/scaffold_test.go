@@ -21,7 +21,7 @@ func TestScaffoldDefaults_FreshInstallAndVersionUpgrade(t *testing.T) {
 		"fanout.yaml",
 		"guided_epic.yaml",
 		"epic.yaml",
-		"digest.yaml",
+		"graph.yaml",
 		"models.yaml",
 		"thinkstates.yaml",
 		"gemini.yaml",

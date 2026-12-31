@@ -7,6 +7,7 @@ import {
   inject,
   input,
   output,
+  signal,
   viewChild,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
@@ -17,6 +18,29 @@ export interface DigestPinChangeEvent {
   digestId: string;
   pinUI?: boolean;
   pinContext?: boolean;
+}
+
+export interface DigestTagsUpdateEvent {
+  digestId: string;
+  tags: string[];
+}
+
+function parseDigestTagsDraft(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,\n]+/)) {
+    const cleaned = part
+      .trim()
+      .replace(/^\[|\]$/g, '')
+      .replace(/^#+/, '')
+      .trim()
+      .toLowerCase();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out;
 }
 
 @Component({
@@ -48,7 +72,11 @@ export class DigestTocDrawerComponent {
   public jumpToDigestRequested = output<string>();
   public tagClicked = output<string>();
   public pinChanged = output<DigestPinChangeEvent>();
+  public tagsUpdated = output<DigestTagsUpdateEvent>();
   public loadPreviousDigests = output<void>();
+
+  public editingDigestId = signal<string | null>(null);
+  public editingTagsDraft = signal<string>('');
 
   public totalCount = computed<number>(
     () =>
@@ -124,6 +152,30 @@ export class DigestTocDrawerComponent {
   public onTagClick(event: Event, tag: string): void {
     event.stopPropagation();
     this.tagClicked.emit(tag);
+  }
+
+  public startEditingTags(event: Event, entry: TocDigestEntry): void {
+    event.stopPropagation();
+    this.editingDigestId.set(entry.digest.id);
+    this.editingTagsDraft.set((entry.digest.tags || []).join(', '));
+  }
+
+  public cancelEditingTags(event?: Event): void {
+    event?.stopPropagation();
+    this.editingDigestId.set(null);
+    this.editingTagsDraft.set('');
+  }
+
+  public onEditingTagsInput(event: Event): void {
+    this.editingTagsDraft.set((event.target as HTMLInputElement).value);
+  }
+
+  public saveEditingTags(event: Event, digestId: string): void {
+    event.stopPropagation();
+    const tags = parseDigestTagsDraft(this.editingTagsDraft());
+    this.tagsUpdated.emit({ digestId, tags });
+    this.editingDigestId.set(null);
+    this.editingTagsDraft.set('');
   }
 
   public onPinUiClick(event: Event, entry: TocDigestEntry): void {

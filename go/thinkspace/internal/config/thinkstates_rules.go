@@ -16,7 +16,7 @@ type ThinkStatesPersonaData struct {
 }
 
 // ThinkStatesRulesConfig defines the typed schema for `thinkstates.yaml` (`type: "core"`),
-// keeping all cross-ThinkState system rules visible and editable in YAML rather than hidden in Go.
+// keeping global cross-ThinkState system, workbench-root, and citation rules editable in YAML.
 type ThinkStatesRulesConfig struct {
 	Version               int    `yaml:"version"`
 	Type                  string `yaml:"type"`
@@ -28,7 +28,6 @@ type ThinkStatesRulesConfig struct {
 	CitationRule          string `yaml:"citation_rule,omitempty"`
 }
 
-// Validate fails fast if any required rule block is missing or contains invalid Go template syntax.
 func (c ThinkStatesRulesConfig) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("thinkstates core config is missing required field 'name'")
@@ -57,7 +56,6 @@ func (c ThinkStatesRulesConfig) Validate() error {
 			return fmt.Errorf("thinkstates core config has invalid template in 'citation_rule': %w", err)
 		}
 	}
-
 	return nil
 }
 
@@ -72,21 +70,34 @@ func executeRuleTemplate(name string, rawTemplate string, data ThinkStatesPerson
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("executing %s template: %w", name, err)
+		return "", fmt.Errorf("executing %s template: %w", err)
 	}
 	return strings.TrimSpace(buf.String()), nil
 }
 
-// RenderFooter compiles the non-empty rule blocks ([GLOBAL SYSTEM RULE], [WORKBENCH ROOT], [TAXONOMY RULE])
-// from thinkstates.yaml in deterministic order, failing fast on template errors.
+// RenderFooter compiles the default rule blocks ([GLOBAL SYSTEM RULE], [WORKBENCH ROOT], [TAXONOMY RULE]).
 func (c ThinkStatesRulesConfig) RenderFooter(data ThinkStatesPersonaData) (string, error) {
+	return c.RenderFooterWithTaxonomyOverride(data, "")
+}
+
+// RenderFooterWithTaxonomyOverride compiles the global rule blocks, substituting taxonomyRuleOverride
+// (resolved from `graph.yaml` `tagging.profiles`) when non-empty.
+func (c ThinkStatesRulesConfig) RenderFooterWithTaxonomyOverride(
+	data ThinkStatesPersonaData,
+	taxonomyRuleOverride string,
+) (string, error) {
+	taxTmpl := strings.TrimSpace(taxonomyRuleOverride)
+	if taxTmpl == "" {
+		taxTmpl = c.TaxonomyRule
+	}
+
 	blocks := []struct {
 		name string
 		tmpl string
 	}{
 		{name: "global_system_rule", tmpl: c.GlobalSystemRule},
 		{name: "workbench_root_rule", tmpl: c.WorkbenchRootRule},
-		{name: "taxonomy_rule", tmpl: c.TaxonomyRule},
+		{name: "taxonomy_rule", tmpl: taxTmpl},
 	}
 
 	var rendered []string
@@ -108,8 +119,7 @@ func (c ThinkStatesRulesConfig) RenderCitationRule(data ThinkStatesPersonaData) 
 }
 
 // ThinkStatesRules decodes the active `thinkstates` core config from r, returning (cfg, true, nil)
-// when present in the registry, (zero, false, nil) when unconfigured (e.g. minimal unit-test registries),
-// or a fail-fast validation error if configured with invalid YAML/templates.
+// when present in the registry, (zero, false, nil) when unconfigured, or a validation error.
 func (r *Registry) ThinkStatesRules() (ThinkStatesRulesConfig, bool, error) {
 	if r == nil {
 		return ThinkStatesRulesConfig{}, false, nil

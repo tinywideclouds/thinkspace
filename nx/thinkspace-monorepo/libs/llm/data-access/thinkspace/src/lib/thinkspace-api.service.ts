@@ -3,6 +3,8 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
   AppConfig,
+  ApplyStrategyInput,
+  ApplyStrategyResult,
   ChatMeta,
   ContainerReadinessStatus,
   CreateChatInput,
@@ -12,6 +14,7 @@ import {
   SpaceModelsCatalog,
   SpaceSettings,
   SpaceShortcutsCatalog,
+  SpaceStrategiesCatalog,
   ThinkStateScaffoldSpec,
 } from '@org/llm-domain-thinkspace';
 import { SpaceRestFacade } from '@org/llm-facade-thinkspace';
@@ -161,5 +164,35 @@ export class ThinkspaceApiService {
       )
     );
     return SpaceRestFacade.parseContainerReadiness(raw);
+  }
+
+  public async getStrategies(
+    spaceId: string,
+    chatId?: string | null
+  ): Promise<SpaceStrategiesCatalog> {
+    let params = new HttpParams();
+    if (chatId?.trim()) {
+      params = params.set('chat_id', chatId.trim());
+    }
+    const raw = await firstValueFrom(
+      this.httpClient.get<unknown>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/strategies`,
+        { params }
+      )
+    );
+    return SpaceRestFacade.parseSpaceStrategies(raw);
+  }
+
+  public async applyStrategy(
+    spaceId: string,
+    input: ApplyStrategyInput
+  ): Promise<ApplyStrategyResult> {
+    const raw = await firstValueFrom(
+      this.httpClient.post<unknown>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/strategies`,
+        SpaceRestFacade.buildApplyStrategyBody(input)
+      )
+    );
+    return SpaceRestFacade.parseApplyStrategyResponse(raw);
   }
 }

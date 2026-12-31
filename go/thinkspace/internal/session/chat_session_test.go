@@ -928,11 +928,10 @@ concept:
 	if len(observed) != 1 || observed[0].Title != "Post-Flow Main Digest" || observed[0].Kind != thinkgraph.DigestKindMain {
 		t.Fatalf("expected post-flow main digestion to create & observe 1 main digest, got %+v", observed)
 	}
-	if sess.DigestionHorizon() == uuid.Nil() {
-		t.Errorf("expected ChatSession.DigestionHorizon() to advance after delegated flow turns")
+	if sess.DigestionHorizon(ctx) == uuid.Nil() {
+		t.Errorf("expected ChatSession.DigestionHorizon(ctx) to advance after delegated flow turns")
 	}
 }
-
 func TestChatSession_TurnOptionsContextStrategyAndModelThinkingOverrides(t *testing.T) {
 	ctx := context.Background()
 	logger := testLogger()

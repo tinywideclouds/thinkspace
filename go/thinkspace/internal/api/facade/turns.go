@@ -18,6 +18,7 @@ type ChatRuntimeState struct {
 	MainTurnActive        bool
 	MainAwaitingHumanGate bool
 	ActiveAsideBranches   []string
+	TagWarmTurns          int
 }
 
 func MarshalChatRuntimeState(state ChatRuntimeState) ([]byte, error) {
@@ -29,6 +30,11 @@ func MarshalChatRuntimeState(state ChatRuntimeState) ([]byte, error) {
 	}
 	sort.Strings(branches)
 
+	warmTurns := state.TagWarmTurns
+	if warmTurns < 0 {
+		warmTurns = 0
+	}
+
 	event := &pb.WSEvent{
 		Payload: &pb.WSEvent_ChatRuntimeState{
 			ChatRuntimeState: &pb.ChatRuntimeState{
@@ -37,6 +43,7 @@ func MarshalChatRuntimeState(state ChatRuntimeState) ([]byte, error) {
 				MainTurnActive:        state.MainTurnActive,
 				MainAwaitingHumanGate: state.MainAwaitingHumanGate,
 				ActiveAsideBranches:   branches,
+				TagWarmTurns:          int32(warmTurns),
 			},
 		},
 	}

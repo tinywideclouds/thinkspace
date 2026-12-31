@@ -48,6 +48,7 @@ type Snapshot struct {
 
 // PrepareSnapshot resolves rawURI (`wiki://`, `gutenberg://`, `wikipedia.org`, `gutenberg.org`)
 // into an audited Markdown document stamped with Information AST frontmatter and a canonical workbench path.
+// Unlike in-turn ReadForContext, snapshots to disk NEVER silently downgrade full articles/books to a #toc stub.
 func (s *Service) PrepareSnapshot(ctx context.Context, rawURI string) (Snapshot, error) {
 	src, canonical, ok := s.Match(rawURI)
 	if !ok {
@@ -62,7 +63,7 @@ func (s *Service) PrepareSnapshot(ctx context.Context, rawURI string) (Snapshot,
 
 	accessedAt := time.Now().UTC()
 
-	// Explicit #toc snapshot
+	// Only emit a TOC snapshot when the caller EXPLICITLY requested `#toc`
 	if strings.EqualFold(frag, "toc") {
 		insp, err := s.Inspect(ctx, stripFragment(canonical))
 		if err != nil {
@@ -92,28 +93,13 @@ func (s *Service) PrepareSnapshot(ctx context.Context, rawURI string) (Snapshot,
 		}
 		snap.Markdown = assembleSnapshotMarkdown(snap, proseBody)
 		snap.TokenCount = s.estimateTokens(snap.Markdown)
-		snap.Markdown = assembleSnapshotMarkdown(snap, proseBody) // Stamp exact final token count
+		snap.Markdown = assembleSnapshotMarkdown(snap, proseBody)
 		sum := sha256.Sum256([]byte(snap.Markdown))
 		snap.ContentSHA256 = hex.EncodeToString(sum[:])
 		return snap, nil
 	}
 
-	// Un-fragmented oversized check -> degrade safely to TOC unless #full or #section was explicitly chosen
 	explicitFull := strings.EqualFold(frag, "full")
-	if frag == "" {
-		if outliner, isOutliner := src.(content.Outliner); isOutliner {
-			if outline, outErr := outliner.Outline(ctx, stripFragment(canonical)); outErr == nil {
-				if estimateTokensFromBytes(outline.TotalBytes) > s.cfg.SoftMaxTokens && len(outline.Sections) > 1 {
-					tocSnap, tocErr := s.PrepareSnapshot(ctx, attachFragment(stripFragment(canonical), "toc"))
-					if tocErr == nil {
-						tocSnap.Truncated = true
-						return tocSnap, nil
-					}
-				}
-			}
-		}
-	}
-
 	fetchURI := canonical
 	if explicitFull {
 		fetchURI = stripFragment(canonical)
@@ -128,16 +114,6 @@ func (s *Service) PrepareSnapshot(ctx context.Context, rawURI string) (Snapshot,
 	}
 
 	proseBody := stripLeadingYAMLFrontmatter(doc.Body)
-	truncated := false
-	if s.cfg.HardMaxTokens > 0 && s.estimateTokens(proseBody) > s.cfg.HardMaxTokens {
-		maxRunes := s.cfg.HardMaxTokens * 4
-		runes := []rune(proseBody)
-		if len(runes) > maxRunes {
-			proseBody = strings.TrimSpace(string(runes[:maxRunes])) +
-				fmt.Sprintf("\n\n[LLM Content Notice: Truncated at %d tokens hard ceiling.]\n", s.cfg.HardMaxTokens)
-			truncated = true
-		}
-	}
 
 	astSections := make([]ASTSection, 0, len(doc.Sections))
 	for _, sec := range doc.Sections {
@@ -170,7 +146,6 @@ func (s *Service) PrepareSnapshot(ctx context.Context, rawURI string) (Snapshot,
 		RevisionID:    doc.RevisionID,
 		AccessedAt:    accessedAt,
 		License:       doc.License,
-		Truncated:     truncated,
 		Topics:        doc.Topics,
 		Links:         links,
 		Sections:      astSections,

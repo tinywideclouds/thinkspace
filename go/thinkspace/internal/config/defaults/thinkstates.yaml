@@ -1,7 +1,7 @@
-# description: core cross-ThinkState persona rules injected into active conversational and manager roles.
-# Edit this file in <space>/chats/configs/thinkstates.yaml to customize global routing, root-path, taxonomy, and citation rules.
+# description: Core cross-ThinkState persona, workbench root, and citation rules.
+# Live 3-speed tagging and digestion profiles live in graph.yaml.
 thinkstates:
-  version: 1
+  version: 3
   type: "core"
   name: "ThinkState Global Persona Rules"
   no_thinkstates_fallback: "No specialized think states configured."

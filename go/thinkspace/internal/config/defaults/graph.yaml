@@ -1,0 +1,175 @@
+# description: ThinkGraph 3-speed live tagging (pinned / epoch / fast) & memory-compaction profiles.
+# Edit `tagging.default_profile`, `digest.default_profile`, or add custom profiles in
+# <space>/chats/configs/graph.yaml (or per-chat in <space>/chats/<chat>/configs/graph.yaml).
+graph:
+  version: 1
+  type: "core"
+  name: "ThinkGraph Indexing & Compaction"
+
+  tagging:
+    default_profile: "cohesive"
+    turn_warm_prompt: |
+      [GRAPH TAGGING ACTIVE{{if gt .WarmTurns 0}} ({{.WarmTurns}} warm turn(s) remaining){{end}}]: Before or alongside answering, invoke `update_focus_tags` once when the subject or immediate sub-topic shifts—set `epoch_tags` for the current overarching chapter/subject, `fast_tags` for transient turn-local details, and `drop_tags` for any superseded prior-subject tags, then answer the user normally.
+
+    profiles:
+      cohesive:
+        label: "Cohesive Web"
+        description: "Carries epoch tags across turns for cumulative coding and deep research; fast tags decay quickly."
+        cadence: "on_action"
+        auto_stamp_epoch: true
+        fast_depth: 2
+        rule: |
+          [TAXONOMY RULE]: Use precise semantic tagging across three tiers—keep pinned thread lenses stable, reuse active epoch tags to connect cumulative architecture/research turns, and reserve fast tags for short-lived turn details.
+
+      episodic:
+        label: "Subject-Switch Lens"
+        description: "Evaluates tags on every turn, fencing prior work/subject epoch tags cleanly at topic switches."
+        cadence: "on_turn"
+        auto_stamp_epoch: false
+        fast_depth: 1
+        rule: |
+          [TAXONOMY RULE]: Keep pinned thread lenses steady, rotate `epoch_tags` cleanly whenever the conversation pivots to a new work, person, or subject (listing prior subject tags in `drop_tags`), and put scene- or question-specific details in `fast_tags`.
+
+      journal:
+        label: "Contextual Diary & Stream"
+        description: "Indexes turns by activity, mode (work, weekend, reading), and recurring threads on every turn."
+        cadence: "on_turn"
+        auto_stamp_epoch: false
+        fast_depth: 1
+        rule: |
+          [TAXONOMY RULE]: Index `epoch_tags` along personal context axes (activity, work vs. weekend, project, or recurring thread), drop prior activity tags as soon as focus shifts, and use `fast_tags` for momentary notes.
+
+  digest:
+    default_profile: "continuous"
+
+    manual_prompt: |
+      [TASK]: Summarize the provided context explicitly, retaining critical details.
+
+      Topic: {{.TopicName}}
+      Instruction: {{.Instruction}}
+
+      Context:
+      {{.Context}}
+
+    background_prompt: |
+      [TASK]: You are an automated background process compressing old chat history into ThinkGraph chapters.
+      Summarize the "Target Window" of historical context.
+      Focus on extracting core decisions, facts, and current state. Ignore pleasantries.
+      You may generate 0, 1, or multiple distinct digests depending on the varied topics discussed.
+      When splitting the Target Window into multiple digests, include "event_indices" (the 0-based [N] indices from Target Window) on each digest so every chapter links strictly to its own turns.
+
+      Tagging Rules:
+      - Reuse existing canonical tags from the list below whenever they fit the topic so related digests stay linked in the knowledge graph.
+      - Only introduce a new lowercase tag when a genuinely new idea, entity, or component appears.
+      Existing Canonical Tags: {{.ExistingTags}}
+
+      Use the "Active Buffer" (the most recent, ongoing conversation) for context so you do not redundantly summarize topics still actively in progress.
+
+      Target Window (To Summarize):
+      {{.TargetWindow}}
+
+      Active Buffer (For Context Only):
+      {{.ActiveBuffer}}
+
+    profiles:
+      continuous:
+        label: "Continuous Research & Synthesis"
+        description: "Weaves an evolving web of linked themes across long research, literature, or exploration sessions."
+        trigger_threshold: 12
+        max_volatile: 20
+        active_buffer: 6
+        background_prompt: |
+          [TASK]: Compress the "Target Window" into cohesive knowledge-graph chapters.
+          Preserve verified facts, primary sources, named entities, and conceptual connections across turns.
+          If the window spans distinct sub-topics, emit separate digests and populate "event_indices" (0-based [N] indices) for each digest.
+
+          Tagging Rules:
+          - Reuse existing canonical tags whenever they fit so related chapters stay connected over long horizons.
+          - Add precise new lowercase tags when new themes, texts, or entities emerge.
+          Existing Canonical Tags: {{.ExistingTags}}
+
+          Target Window (To Summarize):
+          {{.TargetWindow}}
+
+          Active Buffer (For Context Only):
+          {{.ActiveBuffer}}
+
+      episodic:
+        label: "Episodic Salon & Reviews"
+        description: "Chapters cleanly at subject switches (movies, books, artworks, case studies) without bleeding tags across works."
+        trigger_threshold: 8
+        max_volatile: 14
+        active_buffer: 2
+        background_prompt: |
+          [TASK]: Compress the "Target Window" into subject-scoped chapters (e.g. one digest per film, book, or distinct work discussed).
+          Preserve both objective details AND the user's own interpretations, critiques, or personal takes.
+          NEVER merge two different works or subjects into one digest: split them at the exact switch point and set "event_indices" (0-based [N] indices) on each digest so tags from Work A never attach to Work B.
+
+          Tagging Rules:
+          - Keep shared pinned lenses (e.g. 'film', 'literature'), and assign work-, creator-, and sub-genre-specific tags strictly to the digest where that work was actually discussed.
+          Existing Canonical Tags: {{.ExistingTags}}
+
+          Target Window (To Summarize):
+          {{.TargetWindow}}
+
+          Active Buffer (For Context Only):
+          {{.ActiveBuffer}}
+
+      journal:
+        label: "Journal, Stream & Activity Log"
+        description: "Organizes personal notes, daily logs, and reflections by activity, context (work vs. weekend), mood, or thread."
+        trigger_threshold: 8
+        max_volatile: 14
+        active_buffer: 2
+        background_prompt: |
+          [TASK]: Distill the "Target Window" into clear journal entries capturing what happened, key reflections, plans, and open threads.
+          Split distinct days, activities, or life contexts (e.g. work vs. weekend, project A vs. personal) into separate digests with exact 0-based "event_indices".
+
+          Tagging Rules:
+          - Tag by activity, life/work context, recurring people/projects, or time framing rather than generic chat labels.
+          Existing Canonical Tags: {{.ExistingTags}}
+
+          Target Window (To Summarize):
+          {{.TargetWindow}}
+
+          Active Buffer (For Context Only):
+          {{.ActiveBuffer}}
+
+      decisions:
+        label: "Architecture & Engineering Decisions"
+        description: "Distills package boundaries, interface invariants, verified fixes, and rejected alternatives."
+        trigger_threshold: 12
+        max_volatile: 20
+        active_buffer: 6
+        background_prompt: |
+          [TASK]: Compress the "Target Window" into high-signal technical decision chapters.
+          Preserve agreed interface contracts, package boundaries, root causes, and explicitly rejected approaches; omit raw code dumps and small talk.
+          Populate 0-based "event_indices" whenever splitting distinct subsystems into separate digests.
+
+          Tagging Rules:
+          - Reuse canonical package, subsystem, and architectural concern tags from the list below.
+          Existing Canonical Tags: {{.ExistingTags}}
+
+          Target Window (To Summarize):
+          {{.TargetWindow}}
+
+          Active Buffer (For Context Only):
+          {{.ActiveBuffer}}
+
+  strategy_tailor_persona: |
+    You design concise, domain-appropriate ThinkGraph 3-speed tagging (pinned / epoch / fast) and memory-compaction profiles. Output valid JSON only.
+
+  strategy_tailor_prompt: |
+    Tailor a ThinkSpace graph tagging and memory-compression profile for the user's stated workflow.
+    Baseline preset: {{.Baseline}}
+    User-supplied pinned tags: {{.PinnedTags}}
+    User intent: {{.UserIntent}}
+
+    Rules:
+    - Choose cadence: "on_turn" for subject-switching reviews, journals, or multi-topic streams; "on_action" for cumulative coding/research threads; or "manual" for manual-only tagging.
+    - Set auto_stamp_epoch: true for cumulative threads where active chapter tags should carry forward automatically, or false when unannounced subject pivots should not inherit prior subject tags.
+    - Keep fast_depth between 1 and 3 (how many tagged turns transient fast_tags remain in PrimaryFocus).
+    - In digest_background_prompt, include Go template placeholders {{`{{.ExistingTags}}`}}, {{`{{.TargetWindow}}`}}, and {{`{{.ActiveBuffer}}`}}, and instruct the distiller to emit 0-based "event_indices" when splitting topics.
+    - Keep trigger_threshold between 6 and 16, max_volatile between 10 and 24, and active_buffer between 2 and 6.
+    - Reply ONLY with a JSON object matching:
+    {"profile_id":"snake_case_id","label":"Short Name","description":"1-sentence description","cadence":"on_turn|on_action|manual","auto_stamp_epoch":false,"fast_depth":1,"taxonomy_rule":"[TAXONOMY RULE]: ...","digest_background_prompt":"...","trigger_threshold":8,"max_volatile":14,"active_buffer":2,"pinned_tags":["tag"],"summary":"1-sentence confirmation"}

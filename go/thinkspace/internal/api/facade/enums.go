@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
+	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
@@ -495,5 +497,53 @@ func mapContextStrategyFromProto(strategy pb.ContextStrategy) string {
 		return string(thinkstate.BundleStrategyLong)
 	default:
 		return ""
+	}
+}
+
+func mapStrategyScopeToProto(scope session.StrategyScope) pb.StrategyScope {
+	switch scope {
+	case session.StrategyScopeSpace:
+		return pb.StrategyScope_STRATEGY_SCOPE_SPACE
+	case session.StrategyScopeChat:
+		return pb.StrategyScope_STRATEGY_SCOPE_CHAT
+	default:
+		return pb.StrategyScope_STRATEGY_SCOPE_UNSPECIFIED
+	}
+}
+
+func mapStrategyScopeFromProto(scope pb.StrategyScope) session.StrategyScope {
+	switch scope {
+	case pb.StrategyScope_STRATEGY_SCOPE_SPACE:
+		return session.StrategyScopeSpace
+	case pb.StrategyScope_STRATEGY_SCOPE_CHAT:
+		return session.StrategyScopeChat
+	default:
+		return ""
+	}
+}
+
+func mapTagCadenceToProto(cadence config.TagCadence) pb.TagCadence {
+	switch config.NormalizeTagCadence(cadence) {
+	case config.TagCadenceOnTurn:
+		return pb.TagCadence_TAG_CADENCE_ON_TURN
+	case config.TagCadenceOnAction:
+		return pb.TagCadence_TAG_CADENCE_ON_ACTION
+	case config.TagCadenceManual:
+		return pb.TagCadence_TAG_CADENCE_MANUAL
+	default:
+		return pb.TagCadence_TAG_CADENCE_UNSPECIFIED
+	}
+}
+
+func mapTagCadenceFromProto(cadence pb.TagCadence) config.TagCadence {
+	switch cadence {
+	case pb.TagCadence_TAG_CADENCE_ON_TURN:
+		return config.TagCadenceOnTurn
+	case pb.TagCadence_TAG_CADENCE_ON_ACTION:
+		return config.TagCadenceOnAction
+	case pb.TagCadence_TAG_CADENCE_MANUAL:
+		return config.TagCadenceManual
+	default:
+		return config.TagCadenceUnspecified
 	}
 }

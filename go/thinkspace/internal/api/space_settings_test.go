@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
@@ -197,5 +198,80 @@ func TestSpaceSettingsAPI_GetSpaceModelsResolvesSpaceScopedModelsAndGeminiYAML(t
 	}
 	if cat2.DefaultRouter != "deterministic" || len(cat2.AvailableModels) != 3 || cat2.AvailableModels[1].Name != "gemini-4.5-pro-exp" {
 		t.Errorf("expected custom-space models catalog to reflect space YAML, got %+v", cat2)
+	}
+}
+
+func TestSpaceSettingsAPI_StrategiesCatalogAndPresetActivationWithTagSubcommands(t *testing.T) {
+	ctx := context.Background()
+	baseRoot := t.TempDir()
+	mgr := thinkspace.NewServiceManager(nil, baseRoot, func(string) workbench.Versioner { return nil }, nil)
+	reg, err := config.NewDefaultRegistry()
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry failed: %v", err)
+	}
+	chatMeta, err := mgr.CreateChat(ctx, "movies", "noir")
+	if err != nil {
+		t.Fatalf("CreateChat failed: %v", err)
+	}
+
+	settingsAPI := api.NewSpaceSettingsAPI(reg, mgr)
+	mux := http.NewServeMux()
+	settingsAPI.RegisterHandlers(mux)
+
+	// 1. Verify /shortcuts exposes /tag with its 6 3-speed subcommands
+	scReq := httptest.NewRequest(http.MethodGet, "/api/spaces/movies/shortcuts", nil)
+	scRR := httptest.NewRecorder()
+	mux.ServeHTTP(scRR, scReq)
+	scCat, err := facade.UnmarshalRESTSpaceShortcuts(scRR.Body.Bytes())
+	if err != nil {
+		t.Fatalf("UnmarshalRESTSpaceShortcuts failed: %v", err)
+	}
+	foundTagSubcommands := false
+	for _, cmd := range scCat.Commands {
+		if cmd.Slash == "/tag" && len(cmd.Subcommands) == 6 {
+			foundTagSubcommands = true
+		}
+	}
+	if !foundTagSubcommands {
+		t.Errorf("expected /tag command with 6 subcommands in SpaceShortcutsCatalog, got %+v", scCat.Commands)
+	}
+
+	// 2. GET /strategies returns default cohesive/continuous posture + 4 presets
+	getReq := httptest.NewRequest(http.MethodGet, "/api/spaces/movies/strategies?chat_id="+chatMeta.ID, nil)
+	getRR := httptest.NewRecorder()
+	mux.ServeHTTP(getRR, getReq)
+	if getRR.Code != http.StatusOK {
+		t.Fatalf("GET /strategies returned %d: %s", getRR.Code, getRR.Body.String())
+	}
+	cat, err := facade.UnmarshalRESTSpaceStrategiesCatalog(getRR.Body.Bytes())
+	if err != nil || len(cat.Presets) != 4 || cat.EffectiveStrategy.TaggingProfile != "cohesive" {
+		t.Fatalf("unexpected initial SpaceStrategiesCatalog: %+v (err=%v)", cat, err)
+	}
+
+	// 3. POST /strategies activates episodic_salon at space scope
+	applyBody, _ := facade.MarshalRESTApplyStrategyRequest(facade.ApplyStrategyInput{
+		ChatID:     chatMeta.ID,
+		Scope:      "space",
+		PresetID:   "episodic_salon",
+		PinnedTags: []string{"[Film]"},
+	})
+	postReq := httptest.NewRequest(http.MethodPost, "/api/spaces/movies/strategies", strings.NewReader(string(applyBody)))
+	postRR := httptest.NewRecorder()
+	mux.ServeHTTP(postRR, postReq)
+	if postRR.Code != http.StatusOK {
+		t.Fatalf("POST /strategies returned %d: %s", postRR.Code, postRR.Body.String())
+	}
+	res, err := facade.UnmarshalRESTApplyStrategyResponse(postRR.Body.Bytes())
+	if err != nil || res.TaggingProfile != "episodic" || res.DigestProfile != "episodic" || len(res.PinnedTags) != 1 || res.PinnedTags[0] != "film" {
+		t.Fatalf("unexpected ApplyStrategyResponse: %+v (err=%v)", res, err)
+	}
+
+	// Subsequent GET /strategies reflects the new episodic ON_TURN posture
+	getReq2 := httptest.NewRequest(http.MethodGet, "/api/spaces/movies/strategies?chat_id="+chatMeta.ID, nil)
+	getRR2 := httptest.NewRecorder()
+	mux.ServeHTTP(getRR2, getReq2)
+	cat2, _ := facade.UnmarshalRESTSpaceStrategiesCatalog(getRR2.Body.Bytes())
+	if cat2.EffectiveStrategy.TaggingProfile != "episodic" || cat2.EffectiveStrategy.Cadence != config.TagCadenceOnTurn {
+		t.Errorf("expected GET /strategies to reflect episodic on_turn profile, got %+v", cat2.EffectiveStrategy)
 	}
 }

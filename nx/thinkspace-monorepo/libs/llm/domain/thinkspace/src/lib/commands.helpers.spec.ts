@@ -5,7 +5,7 @@ import {
 } from './commands.helpers';
 
 describe('space-commands.helpers', () => {
-  it('normalizes shortcut slugs into slash commands and filters disallowed epic flows', () => {
+  it('normalizes shortcut slugs into slash commands, includes /tag subcommands, and filters disallowed epic flows', () => {
     expect(normalizeFallbackSlash('review_tests')).toBe('/review-tests');
     expect(normalizeFallbackSlash('bad/slash')).toBe('');
 
@@ -20,10 +20,19 @@ describe('space-commands.helpers', () => {
     });
 
     expect(commands.map((c) => c.slash)).toEqual([
+      '/tag',
       '/guided',
       '/architect',
       '/chat',
       '/review-tests',
+    ]);
+    expect(commands[0].subcommands?.map((s) => s.slash)).toEqual([
+      '/tag set',
+      '/tag fast',
+      '/tag update',
+      '/tag pin',
+      '/tag unpin',
+      '/tag warm',
     ]);
   });
 });

@@ -108,9 +108,6 @@ export type CandidateDiffLookup = (
   baseBranch?: string
 ) => FileChangeRecord[] | null;
 
-/**
- * Combines file change summary pointers with parsed unified diff ChangeBlocks.
- */
 export function hydrateCandidateDiffRecords(resp: CandidateDiffResult): FileChangeRecord[] {
   const parsedFromDiff = parseUnifiedDiffFiles(resp.diff || '');
   const byPath = new Map<string, FileChangeRecord>(
@@ -132,46 +129,6 @@ export function hydrateCandidateDiffRecords(resp: CandidateDiffResult): FileChan
   }
 
   return parsedFromDiff;
-}
-
-export interface RelatedWorkbenchFile {
-  path: string;
-  uri: string;
-  canonicalUri?: string;
-  title: string;
-  relation: RelatedWorkbenchRelation;
-  tokens?: number;
-  headings?: string[];
-  sharedTopics?: string[];
-  score: number;
-}
-
-export interface PipeWorkbenchRequest {
-  uri: string;
-  command?: string;
-  sourceRoot?: string;
-  path?: string;
-  chatId?: string;
-  recordTurn?: boolean;
-}
-
-export interface PipeWorkbenchResult {
-  spaceId: string;
-  sourceRoot: string;
-  path: string;
-  fsUri: string;
-  sourceUri: string;
-  sourceUrl: string;
-  title: string;
-  revisionId?: string;
-  accessedAt: string;
-  contentSha256: string;
-  commitSha?: string;
-  tokenCount: number;
-  truncated?: boolean;
-  outboundLinks: number;
-  relatedLocal: RelatedWorkbenchFile[];
-  turnEventId?: string;
 }
 
 export type RelatedWorkbenchRelation =
@@ -200,6 +157,7 @@ export interface PipeWorkbenchRequest {
   path?: string;
   chatId?: string;
   recordTurn?: boolean;
+  retryEventId?: string;
 }
 
 export interface PipeWorkbenchResult {
@@ -218,6 +176,7 @@ export interface PipeWorkbenchResult {
   truncated?: boolean;
   outboundLinks: number;
   relatedLocal: RelatedWorkbenchFile[];
+  promptEventId?: string;
   turnEventId?: string;
 }
 
@@ -272,6 +231,9 @@ export function parsePipeWorkbenchResult(raw: unknown): PipeWorkbenchResult {
     ...(typeof obj['truncated'] === 'boolean' ? { truncated: obj['truncated'] } : {}),
     outboundLinks: typeof obj['outboundLinks'] === 'number' ? obj['outboundLinks'] : 0,
     relatedLocal,
+    ...(typeof obj['promptEventId'] === 'string' && obj['promptEventId']
+      ? { promptEventId: obj['promptEventId'] }
+      : {}),
     ...(typeof obj['turnEventId'] === 'string' && obj['turnEventId']
       ? { turnEventId: obj['turnEventId'] }
       : {}),

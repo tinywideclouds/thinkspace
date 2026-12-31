@@ -5,6 +5,7 @@ import { describe, beforeEach, afterEach, it, expect, vi, Mock } from 'vitest';
 import {
   AppEvent,
   AttentionFocus,
+  BranchTagState,
   CandidateReviewRequest,
   ChatItem,
   ContextStage,
@@ -123,6 +124,8 @@ interface MockCognitiveStore {
   activeTurnAutoChallenged: WritableSignal<boolean>;
   setFlowStagePlan: Mock<(plan: FlowStagePlanConfig | null) => void>;
   activeFocus: WritableSignal<AttentionFocus | null>;
+  activeTagState: WritableSignal<BranchTagState | null>;
+  tagWarmTurns: WritableSignal<number>;
   activeDigests: WritableSignal<Record<string, DigestMeta>>;
   digestChapters: Signal<DigestMeta[]>;
   oldestDigestCursor: Signal<string>;
@@ -245,6 +248,8 @@ describe('ChatConnectionService', () => {
       activeTurnAutoChallenged: signal(false),
       setFlowStagePlan: vi.fn((plan: FlowStagePlanConfig | null) => activeStagePlanSig.set(plan)),
       activeFocus: signal(null),
+      activeTagState: signal(null),
+      tagWarmTurns: signal(0),
       activeDigests: activeDigestsSig,
       digestChapters: digestChaptersSig,
       oldestDigestCursor: computed(() =>
@@ -357,6 +362,77 @@ describe('ChatConnectionService', () => {
 
     expect(cognitiveMock.activeDigests()['d-live-main']?.title).toBe('Ur III Administration');
     expect(cognitiveMock.digestChapters().map((d) => d.id)).toEqual(['d-live-main']);
+  });
+
+  it('hydrates 3-speed BranchTagState on sync_history, updates activeTagState + activeFocus from live tag receipts, and syncs tagWarmTurns from chat_runtime_state', () => {
+    service.connect('ws://localhost:8080/ws');
+    TestBed.flushEffects();
+
+    const ts = Temporal.Instant.from('2026-10-23T12:00:00Z');
+    wsSubject.next({
+      type: 'sync_history',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      nextCursor: '',
+      hasMore: false,
+      digests: {},
+      focus: { primaryFocus: ['film', 'noir'], relatedContext: ['bogart'], dormantLenses: [] },
+      tagState: {
+        pinnedTags: ['film'],
+        epochTags: ['noir'],
+        fastTags: [],
+        warmTurnsRemaining: 3,
+      },
+      recentEvents: [],
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.activeTagState()).toEqual({
+      pinnedTags: ['film'],
+      epochTags: ['noir'],
+      fastTags: [],
+      warmTurnsRemaining: 3,
+    });
+    expect(cognitiveMock.tagWarmTurns()).toBe(3);
+
+    wsSubject.next({
+      type: 'streamed_graph_event',
+      coordinate: { spaceId: 'space-1', chatId: 'chat-1', projectionId: 'main' },
+      event: {
+        id: 'ev-tag-switch',
+        type: 'system',
+        timestamp: ts,
+        tags: ['sinners', 'blues'],
+        tombstoned: false,
+        metadata: {
+          action: 'tag_switch',
+          tag_mode: 'replace',
+          epoch_tags: 'sinners',
+          fast_tags: 'blues',
+        },
+        edges: {},
+        content: 'Epoch tags set to: sinners · Fast tags: blues',
+      },
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.activeTagState()).toEqual({
+      pinnedTags: ['film'],
+      epochTags: ['sinners'],
+      fastTags: ['blues'],
+      warmTurnsRemaining: 3,
+    });
+    expect(cognitiveMock.activeFocus()?.primaryFocus).toEqual(['blues', 'film', 'sinners']);
+
+    wsSubject.next({
+      type: 'chat_runtime_state',
+      spaceId: 'space-1',
+      chatId: 'chat-1',
+      mainTurnActive: false,
+      mainAwaitingHumanGate: false,
+      activeAsideBranches: [],
+      tagWarmTurns: 2,
+    } satisfies AppEvent);
+
+    expect(cognitiveMock.tagWarmTurns()).toBe(2);
+    expect(cognitiveMock.activeTagState()?.warmTurnsRemaining).toBe(2);
   });
 
   it('keeps isDeepTurnEscalated false on normal chat turns, activates on escalation, and reconciles server chat_runtime_state snapshots', () => {

@@ -36,7 +36,7 @@ type SlashCommandSpec struct {
 	RequireArg  bool     `yaml:"require_arg,omitempty" json:"requireArg,omitempty"`
 }
 
-// SlashCommand describes a single slash-invokable workflow, role switch, or ThinkState template.
+// SlashCommand describes a single slash-invokable workflow, role switch, subcommand group, or ThinkState template.
 type SlashCommand struct {
 	ID           string                      `json:"id" yaml:"id"`
 	Slash        string                      `json:"slash" yaml:"slash"`
@@ -49,6 +49,7 @@ type SlashCommand struct {
 	FlowOverride string                      `json:"flow,omitempty" yaml:"flow,omitempty"`
 	Prompt       string                      `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	RequireArg   bool                        `json:"requireArg,omitempty" yaml:"require_arg,omitempty"`
+	Subcommands  []SlashCommand              `json:"subcommands,omitempty" yaml:"subcommands,omitempty"`
 	IsEnabled    func(SlashGateContext) bool `json:"-" yaml:"-"`
 }
 
@@ -57,6 +58,55 @@ func (c SlashCommand) Clone() SlashCommand {
 	out := c
 	if len(c.Aliases) > 0 {
 		out.Aliases = slices.Clone(c.Aliases)
+	}
+	if len(c.Subcommands) > 0 {
+		out.Subcommands = make([]SlashCommand, len(c.Subcommands))
+		for i, sub := range c.Subcommands {
+			out.Subcommands[i] = sub.Clone()
+		}
+	}
+	return out
+}
+
+func normalizeSubcommands(parentSlash string, subs []SlashCommand) []SlashCommand {
+	if len(subs) == 0 {
+		return nil
+	}
+	out := make([]SlashCommand, 0, len(subs))
+	for _, sub := range subs {
+		clean := sub.Clone()
+		raw := strings.TrimSpace(clean.Slash)
+		if raw == "" {
+			continue
+		}
+		// Preserve space-delimited subcommand prefixes such as "/tag set" while sanitizing tokens.
+		if strings.HasPrefix(raw, parentSlash+" ") {
+			subToken := strings.TrimPrefix(NormalizeSlashToken(strings.TrimSpace(raw[len(parentSlash):])), "/")
+			if subToken == "" {
+				continue
+			}
+			clean.Slash = parentSlash + " " + subToken
+			if clean.ID == "" {
+				clean.ID = "cmd:" + strings.TrimPrefix(parentSlash, "/") + ":" + subToken
+			}
+			if clean.Label == "" {
+				clean.Label = subToken
+			}
+		} else if norm := NormalizeSlashToken(raw); norm != "" {
+			clean.Slash = parentSlash + " " + strings.TrimPrefix(norm, "/")
+			if clean.ID == "" {
+				clean.ID = "cmd:" + strings.TrimPrefix(parentSlash, "/") + ":" + strings.TrimPrefix(norm, "/")
+			}
+			if clean.Label == "" {
+				clean.Label = strings.TrimPrefix(norm, "/")
+			}
+		} else {
+			continue
+		}
+		if clean.Kind == "" {
+			clean.Kind = SlashKindMode
+		}
+		out = append(out, clean)
 	}
 	return out
 }
@@ -118,8 +168,77 @@ func NewSlashRegistry() *SlashRegistry {
 
 var defaultSlashRegistry = NewSlashRegistry()
 
+func init() {
+	defaultSlashRegistry.Register(SlashCommand{
+		ID:          "cmd:tag",
+		Slash:       "/tag",
+		Aliases:     []string{"/tags"},
+		Label:       "Focus & Tags",
+		Description: "Manage 3-speed graph tags: switch epoch subjects, add fast turn tags, pin sticky branch lenses, or arm auto-tagging.",
+		Placeholder: "set <tags...> | fast <tags...> | update +add -drop | pin <tags...> | unpin <tags|all> | warm [N] [prompt]",
+		Kind:        SlashKindMode,
+		RequireArg:  false,
+		Subcommands: []SlashCommand{
+			{
+				ID:          "cmd:tag:set",
+				Slash:       "/tag set",
+				Label:       "Switch Epoch Tags",
+				Description: "Fence prior subject tags and start a new chapter/subject epoch (e.g. /tag set sinners, southern-gothic).",
+				Placeholder: "Enter new epoch tags (comma-separated or [bracketed])...",
+				Kind:        SlashKindMode,
+				RequireArg:  true,
+			},
+			{
+				ID:          "cmd:tag:fast",
+				Slash:       "/tag fast",
+				Label:       "Add Fast Turn Tags",
+				Description: "Attach short-lived turn-local tags that recall context now and decay after 1-2 turns.",
+				Placeholder: "Enter transient turn-local tags...",
+				Kind:        SlashKindMode,
+				RequireArg:  true,
+			},
+			{
+				ID:          "cmd:tag:update",
+				Slash:       "/tag update",
+				Label:       "Nudge Active Tags",
+				Description: "Add or drop specific tags without resetting current focus (e.g. +blues -noir).",
+				Placeholder: "+tag-to-add -tag-to-drop...",
+				Kind:        SlashKindMode,
+				RequireArg:  true,
+			},
+			{
+				ID:          "cmd:tag:pin",
+				Slash:       "/tag pin",
+				Label:       "Pin Branch Lenses",
+				Description: "Pin sticky branch tags (e.g. film, auth) that persist across topic switches and digest horizons.",
+				Placeholder: "Enter sticky tags to pin on this branch...",
+				Kind:        SlashKindMode,
+				RequireArg:  true,
+			},
+			{
+				ID:          "cmd:tag:unpin",
+				Slash:       "/tag unpin",
+				Label:       "Unpin Branch Lenses",
+				Description: "Unpin specific sticky tags (or 'all') on this branch.",
+				Placeholder: "Enter pinned tags to remove (or 'all')...",
+				Kind:        SlashKindMode,
+				RequireArg:  true,
+			},
+			{
+				ID:          "cmd:tag:warm",
+				Slash:       "/tag warm",
+				Label:       "Warm-In Auto-Tagging (3 Turns)",
+				Description: "Arm live 3-speed tag evaluation on the next N turns (default 3; 0 to turn off).",
+				Placeholder: "Optional: [turns] and/or your next message to start warming immediately...",
+				Kind:        SlashKindMode,
+				RequireArg:  false,
+			},
+		},
+	})
+}
+
 // DefaultSlashRegistry returns the process-wide SlashRegistry where built-in Go flows
-// self-register during package initialization.
+// and timeline commands self-register during package initialization.
 func DefaultSlashRegistry() *SlashRegistry {
 	return defaultSlashRegistry
 }
@@ -148,6 +267,7 @@ func (r *SlashRegistry) Register(cmd SlashCommand) {
 			cmd.Kind = SlashKindMode
 		}
 	}
+	cmd.Subcommands = normalizeSubcommands(canonical, cmd.Subcommands)
 
 	var normAliases []string
 	seenAlias := map[string]bool{canonical: true}
@@ -242,7 +362,17 @@ func (r *SlashRegistry) Available(ctx SlashGateContext) []SlashCommand {
 		if cmd.IsEnabled != nil && !cmd.IsEnabled(ctx) {
 			continue
 		}
-		out = append(out, cmd.Clone())
+		cloned := cmd.Clone()
+		if len(cloned.Subcommands) > 0 {
+			enabledSubs := make([]SlashCommand, 0, len(cloned.Subcommands))
+			for _, sub := range cloned.Subcommands {
+				if sub.IsEnabled == nil || sub.IsEnabled(ctx) {
+					enabledSubs = append(enabledSubs, sub)
+				}
+			}
+			cloned.Subcommands = enabledSubs
+		}
+		out = append(out, cloned)
 	}
 	return out
 }

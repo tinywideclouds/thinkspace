@@ -3,15 +3,20 @@ import { ChangeDetectionStrategy, Component, input, output, signal } from '@angu
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { UI_PREFERENCES_STORAGE_KEY } from '@org/core-ui';
-import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import {
+  ApplyStrategyInput,
+  DEFAULT_SPACE_SETTINGS,
+  SpaceStrategiesCatalog,
+} from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import {
+  ChatConnectionService,
   CognitiveStore,
   FlowStore,
   TimelineFacade,
 } from '@org/llm-state-chat';
 import { CognitiveGraphComponent } from '@org/llm-ui-cognitive-graph';
-import { FocusHudComponent } from '@org/llm-ui-hud';
+import { FocusHudComponent, HudTagCommandEvent } from '@org/llm-ui-hud';
 import { LinearFeedComponent } from '../linear-feed/linear-feed.component';
 import { ChatComposerComponent } from '../chat-composer/chat-composer.component';
 import { ChatSidePanelComponent } from '../chat-side-panel/chat-side-panel.component';
@@ -52,9 +57,19 @@ class MockCognitiveGraphComponent {
 })
 class MockFocusHudComponent {
   focus = input<unknown>();
+  tagState = input<unknown>();
+  tagWarmTurns = input<number>(0);
   activeHoverTag = input<unknown>();
+  activeTagFilters = input<unknown>();
+  tagFilterMode = input<'visual' | 'context'>('visual');
+  effectiveStrategy = input<unknown>();
+  strategyPresets = input<unknown>([]);
+  isApplyingStrategy = input<boolean>(false);
   tagHovered = output<string | null>();
   tagClicked = output<string>();
+  tagFilterModeChanged = output<'visual' | 'context'>();
+  tagCommandRequested = output<HudTagCommandEvent>();
+  chatStrategyApplied = output<ApplyStrategyInput>();
 }
 
 @Component({
@@ -96,21 +111,35 @@ describe('ChatContainerComponent', () => {
   let fixture: ComponentFixture<ChatContainerComponent>;
 
   const loadSpaceSettingsSpy = vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS);
+  const loadStrategiesSpy = vi.fn().mockResolvedValue(null);
+  const applyStrategySpy = vi.fn().mockResolvedValue(null);
   const loadShortcutsSpy = vi.fn().mockResolvedValue([]);
+  const submitPromptSpy = vi.fn();
   const requestOpenInWorkbenchSpy = vi.fn();
+  const dispatchContextFocusSpy = vi.fn();
   const isFocusModeSig = signal(false);
+  const tagFilterModeSig = signal<'visual' | 'context'>('visual');
   const viewModeSig = signal<'linear' | 'cognitive'>('linear');
+  const strategiesCatalogSig = signal<SpaceStrategiesCatalog | null>(null);
 
   beforeEach(async () => {
     vi.clearAllMocks();
     globalThis.localStorage?.removeItem(UI_PREFERENCES_STORAGE_KEY);
     globalThis.localStorage?.removeItem(RIGHT_PANEL_STORAGE_KEY);
     isFocusModeSig.set(false);
+    tagFilterModeSig.set('visual');
     viewModeSig.set('linear');
+    strategiesCatalogSig.set(null);
 
     await TestBed.configureTestingModule({
       imports: [ChatContainerComponent],
       providers: [
+        {
+          provide: ChatConnectionService,
+          useValue: {
+            submitPrompt: submitPromptSpy,
+          },
+        },
         {
           provide: FlowStore,
           useValue: {
@@ -129,7 +158,11 @@ describe('ChatContainerComponent', () => {
           useValue: {
             activeSpaceId: signal('space-1'),
             activeChatId: signal('chat-1'),
+            strategiesCatalog: strategiesCatalogSig,
+            isApplyingStrategy: signal(false),
             loadSpaceSettings: loadSpaceSettingsSpy,
+            loadStrategies: loadStrategiesSpy,
+            applyStrategy: applyStrategySpy,
             loadShortcuts: loadShortcutsSpy,
           },
         },
@@ -140,17 +173,22 @@ describe('ChatContainerComponent', () => {
             fontScale: signal(100),
             hoveredTag: signal(null),
             activeFocus: signal(null),
+            activeTagState: signal(null),
+            tagWarmTurns: signal(0),
+            activeTagFilters: signal(new Set<string>()),
             activeDigests: signal({}),
             rawFeed: signal([]),
             flowStates: signal(new Map()),
             modalRecipeInspection: signal(null),
             setHoveredTag: vi.fn(),
             toggleTagFilter: vi.fn(),
+            dispatchContextFocus: dispatchContextFocusSpy,
             inspectFlow: vi.fn(),
             viewGraph: vi.fn(),
             requestOpenInWorkbench: requestOpenInWorkbenchSpy,
             uiSettings: {
               isFocusMode: isFocusModeSig,
+              tagFilterMode: tagFilterModeSig,
             },
           },
         },
@@ -187,8 +225,9 @@ describe('ChatContainerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('hydrates space settings and shortcuts, mounts sub-features, and forwards side-panel file requests to both output and TimelineFacade', () => {
+  it('hydrates space settings, strategies, and shortcuts, wires FocusHud tag commands + chat strategy + filter mode, and forwards side-panel file requests', async () => {
     expect(loadSpaceSettingsSpy).toHaveBeenCalledWith('space-1');
+    expect(loadStrategiesSpy).toHaveBeenCalledWith('space-1', 'chat-1');
     expect(loadShortcutsSpy).toHaveBeenCalledWith({
       spaceId: 'space-1',
       chatId: 'chat-1',
@@ -197,6 +236,31 @@ describe('ChatContainerComponent', () => {
     expect(fixture.debugElement.query(By.directive(MockChatComposerComponent))).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(MockChatModalsComponent))).toBeTruthy();
     expect(fixture.debugElement.query(By.directive(MockChatDagObservatoryComponent))).toBeTruthy();
+
+    const hudDebug = fixture.debugElement.query(By.directive(MockFocusHudComponent));
+    const hudInst = hudDebug.componentInstance as MockFocusHudComponent;
+
+    hudInst.tagFilterModeChanged.emit('context');
+    expect(tagFilterModeSig()).toBe('context');
+    expect(dispatchContextFocusSpy).toHaveBeenCalledTimes(1);
+
+    hudInst.tagCommandRequested.emit({
+      kind: 'set',
+      commandText: '/tag set sinners, southern-gothic',
+    });
+    expect(submitPromptSpy).toHaveBeenCalledWith('/tag set sinners, southern-gothic');
+
+    hudInst.chatStrategyApplied.emit({
+      scope: 'chat',
+      presetId: 'episodic_salon',
+      pinnedTags: ['film'],
+    });
+    await fixture.whenStable();
+    expect(applyStrategySpy).toHaveBeenCalledWith({
+      scope: 'chat',
+      presetId: 'episodic_salon',
+      pinnedTags: ['film'],
+    });
 
     const fileSpy = vi.spyOn(component.workbenchFileRequested, 'emit');
     const sidePanel = fixture.debugElement.query(By.directive(MockChatSidePanelComponent));

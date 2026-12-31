@@ -24,8 +24,161 @@ const defaultActivationPageLimit = 20
 type activationSessionHost interface {
 	ActiveBranch() string
 	ActiveThinkState() string
-	DigestionHorizon() uuid.UUID
 	ResolveBranchAddress(branch string) (*thinkgraph.ChatAddress, error)
+}
+
+// Activate preflights and hydrates the target branch when opts.Cursor is empty, or performs a
+// pure BadgerDB cursor page query when opts.Cursor is non-empty.
+func (a *SessionActivator) Activate(
+	ctx context.Context,
+	opts ActivationOptions,
+	emitter telemetry.Emitter,
+) (ActivationSnapshot, error) {
+	if a == nil || a.host == nil {
+		return ActivationSnapshot{}, fmt.Errorf("session activator is not initialized")
+	}
+	if a.graphRepo == nil {
+		return ActivationSnapshot{}, fmt.Errorf("graph repository is nil")
+	}
+
+	targetBranch := strings.TrimSpace(opts.Branch)
+	if targetBranch == "" {
+		targetBranch = a.host.ActiveBranch()
+	}
+	if targetBranch == "" {
+		targetBranch = thinkgraph.MainSubGraphName
+	}
+
+	address, err := a.host.ResolveBranchAddress(targetBranch)
+	if err != nil {
+		return ActivationSnapshot{}, fmt.Errorf("resolving branch %q address: %w", targetBranch, err)
+	}
+
+	pageLimit := opts.PageLimit
+	if pageLimit <= 0 {
+		pageLimit = defaultActivationPageLimit
+	}
+	cursor := strings.TrimSpace(opts.Cursor)
+	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
+
+	// Fast-path 1: Scroll pagination (`cursor != ""`) is a pure BadgerDB read.
+	if cursor != "" {
+		events, nextCursor, hasMore, pageErr := engine.GetTimelinePage(ctx, address, cursor, pageLimit)
+		if pageErr != nil {
+			return ActivationSnapshot{}, fmt.Errorf("loading timeline page at cursor %s: %w", cursor, pageErr)
+		}
+		return ActivationSnapshot{
+			Address:      address,
+			RecentEvents: events,
+			NextCursor:   nextCursor,
+			HasMore:      hasMore,
+			Digests:      map[string]thinkgraph.DigestMeta{},
+		}, nil
+	}
+
+	// Step 1: Ledger sync preflight (replays JSONL shards/mutations/digests if Badger is cold, behind, or dirty).
+	hydratedFromDisk := false
+	if a.workspaceService != nil {
+		needsSync, hasDiskEvents, checkErr := a.needsLedgerSync(ctx, address)
+		if checkErr != nil && a.logger != nil {
+			a.logger.WarnContext(ctx, "preflight sync check returned warning; falling back to SyncGraphContext",
+				"space_id", a.spaceID,
+				"chat_id", a.chatID,
+				"branch", address.SubGraph.Name,
+				"error", checkErr,
+			)
+		}
+		if needsSync {
+			if hasDiskEvents {
+				a.emitSystemTelemetry(emitter, "session_hydrating", "Hydrating chat history from ledger...")
+			}
+			if syncErr := a.workspaceService.SyncGraphContext(ctx, address); syncErr != nil {
+				return ActivationSnapshot{}, fmt.Errorf("syncing chat ledger: %w", syncErr)
+			}
+			hydratedFromDisk = hasDiskEvents
+		}
+	}
+
+	// Step 2: Fetch tail timeline page from BadgerDB.
+	events, nextCursor, hasMore, err := engine.GetTimelinePage(ctx, address, "", pageLimit)
+	if err != nil {
+		return ActivationSnapshot{}, fmt.Errorf("loading initial timeline page: %w", err)
+	}
+
+	// Step 3: Project HUD AttentionFocus & 3-speed BranchTagState purely from BadgerDB (zero WorkspaceFS / Mapbook / Git HEAD work).
+	var focus thinkgraph.AttentionFocus
+	var tagState thinkgraph.BranchTagState
+	if a.bundleAssembler != nil {
+		projected, projErr := a.bundleAssembler.ProjectGraphData(
+			ctx,
+			address,
+			uuid.Nil(),
+			a.resolveFocusDepth(address),
+		)
+		if projErr != nil {
+			if a.logger != nil {
+				a.logger.WarnContext(ctx, "failed projecting graph focus during activation",
+					"space_id", a.spaceID,
+					"chat_id", a.chatID,
+					"error", projErr,
+				)
+			}
+		} else if projected != nil {
+			focus = projected.Focus
+			tagState = projected.TagState
+		}
+	}
+
+	// Step 4: Load initial TOC digests window.
+	digestsMap := map[string]thinkgraph.DigestMeta{}
+	if opts.DigestLimit != 0 || len(events) > 0 {
+		allDigests, dErr := a.graphRepo.GetDigests(ctx, address)
+		if dErr != nil {
+			if a.logger != nil {
+				a.logger.WarnContext(ctx, "failed fetching digests during activation",
+					"space_id", a.spaceID,
+					"chat_id", a.chatID,
+					"error", dErr,
+				)
+			}
+		} else {
+			digestsMap = collectVisiblePageDigests(allDigests, events, opts.DigestLimit)
+		}
+	}
+
+	// Step 5: Guarded orphaned-flow check on primary conversation tracks.
+	var orphanedFlow *OrphanedFlow
+	if a.orphanRecoverer != nil && thinkgraph.IsMainTrack(address.SubGraph.Name) && len(events) > 0 {
+		timelineForOrphanCheck := events
+		if hasMore {
+			if fullTimeline, fullErr := engine.GetFullTimeline(ctx, address); fullErr == nil {
+				timelineForOrphanCheck = fullTimeline
+			}
+		}
+		if hasRecoverableFlowCandidate(timelineForOrphanCheck) {
+			if found, ok := a.orphanRecoverer.Find(ctx, timelineForOrphanCheck); ok && found != nil {
+				a.emitSystemTelemetry(emitter, "session_recovering_flow", "Recovering interrupted workflow state...")
+				orphanedFlow = found
+			}
+		}
+	}
+
+	// Step 6: Reconcile any unanswered tail prompt left behind after a cold server restart / aborted turn.
+	if hydratedFromDisk {
+		a.reconcileInterruptedTailPrompt(ctx, address, events, orphanedFlow)
+	}
+
+	return ActivationSnapshot{
+		Address:          address,
+		RecentEvents:     events,
+		NextCursor:       nextCursor,
+		HasMore:          hasMore,
+		Focus:            focus,
+		TagState:         tagState,
+		Digests:          digestsMap,
+		HydratedFromDisk: hydratedFromDisk,
+		OrphanedFlow:     orphanedFlow,
+	}, nil
 }
 
 type turnActivityHost interface {
@@ -42,13 +195,14 @@ type ActivationOptions struct {
 }
 
 // ActivationSnapshot captures the hydrated initial view state (or cursor page) for a chat branch,
-// along with any interrupted OrphanedFlow that requires recovery on the session's broker.
+// along with its 3-speed BranchTagState and any interrupted OrphanedFlow requiring recovery.
 type ActivationSnapshot struct {
 	Address          *thinkgraph.ChatAddress
 	RecentEvents     []thinkgraph.Node
 	NextCursor       string
 	HasMore          bool
 	Focus            thinkgraph.AttentionFocus
+	TagState         thinkgraph.BranchTagState
 	Digests          map[string]thinkgraph.DigestMeta
 	HydratedFromDisk bool
 	OrphanedFlow     *OrphanedFlow
@@ -290,155 +444,4 @@ func collectVisiblePageDigests(
 	}
 
 	return selected
-}
-
-// Activate preflights and hydrates the target branch when opts.Cursor is empty, or performs a
-// pure BadgerDB cursor page query when opts.Cursor is non-empty.
-func (a *SessionActivator) Activate(
-	ctx context.Context,
-	opts ActivationOptions,
-	emitter telemetry.Emitter,
-) (ActivationSnapshot, error) {
-	if a == nil || a.host == nil {
-		return ActivationSnapshot{}, fmt.Errorf("session activator is not initialized")
-	}
-	if a.graphRepo == nil {
-		return ActivationSnapshot{}, fmt.Errorf("graph repository is nil")
-	}
-
-	targetBranch := strings.TrimSpace(opts.Branch)
-	if targetBranch == "" {
-		targetBranch = a.host.ActiveBranch()
-	}
-	if targetBranch == "" {
-		targetBranch = thinkgraph.MainSubGraphName
-	}
-
-	address, err := a.host.ResolveBranchAddress(targetBranch)
-	if err != nil {
-		return ActivationSnapshot{}, fmt.Errorf("resolving branch %q address: %w", targetBranch, err)
-	}
-
-	pageLimit := opts.PageLimit
-	if pageLimit <= 0 {
-		pageLimit = defaultActivationPageLimit
-	}
-	cursor := strings.TrimSpace(opts.Cursor)
-	engine := thinkgraph.NewTraversalEngine(a.graphRepo)
-
-	// Fast-path 1: Scroll pagination (`cursor != ""`) is a pure BadgerDB read.
-	if cursor != "" {
-		events, nextCursor, hasMore, pageErr := engine.GetTimelinePage(ctx, address, cursor, pageLimit)
-		if pageErr != nil {
-			return ActivationSnapshot{}, fmt.Errorf("loading timeline page at cursor %s: %w", cursor, pageErr)
-		}
-		return ActivationSnapshot{
-			Address:      address,
-			RecentEvents: events,
-			NextCursor:   nextCursor,
-			HasMore:      hasMore,
-			Digests:      map[string]thinkgraph.DigestMeta{},
-		}, nil
-	}
-
-	// Step 1: Ledger sync preflight (replays JSONL shards/mutations/digests if Badger is cold, behind, or dirty).
-	hydratedFromDisk := false
-	if a.workspaceService != nil {
-		needsSync, hasDiskEvents, checkErr := a.needsLedgerSync(ctx, address)
-		if checkErr != nil && a.logger != nil {
-			a.logger.WarnContext(ctx, "preflight sync check returned warning; falling back to SyncGraphContext",
-				"space_id", a.spaceID,
-				"chat_id", a.chatID,
-				"branch", address.SubGraph.Name,
-				"error", checkErr,
-			)
-		}
-		if needsSync {
-			if hasDiskEvents {
-				a.emitSystemTelemetry(emitter, "session_hydrating", "Hydrating chat history from ledger...")
-			}
-			if syncErr := a.workspaceService.SyncGraphContext(ctx, address); syncErr != nil {
-				return ActivationSnapshot{}, fmt.Errorf("syncing chat ledger: %w", syncErr)
-			}
-			hydratedFromDisk = hasDiskEvents
-		}
-	}
-
-	// Step 2: Fetch tail timeline page from BadgerDB.
-	events, nextCursor, hasMore, err := engine.GetTimelinePage(ctx, address, "", pageLimit)
-	if err != nil {
-		return ActivationSnapshot{}, fmt.Errorf("loading initial timeline page: %w", err)
-	}
-
-	// Step 3: Project HUD AttentionFocus purely from BadgerDB (zero WorkspaceFS / Mapbook / Git HEAD work).
-	var focus thinkgraph.AttentionFocus
-	if a.bundleAssembler != nil {
-		projected, projErr := a.bundleAssembler.ProjectGraphData(
-			ctx,
-			address,
-			a.host.DigestionHorizon(),
-			a.resolveFocusDepth(address),
-		)
-		if projErr != nil {
-			if a.logger != nil {
-				a.logger.WarnContext(ctx, "failed projecting graph focus during activation",
-					"space_id", a.spaceID,
-					"chat_id", a.chatID,
-					"error", projErr,
-				)
-			}
-		} else if projected != nil {
-			focus = projected.Focus
-		}
-	}
-
-	// Step 4: Load initial TOC digests window.
-	digestsMap := map[string]thinkgraph.DigestMeta{}
-	if opts.DigestLimit != 0 || len(events) > 0 {
-		allDigests, dErr := a.graphRepo.GetDigests(ctx, address)
-		if dErr != nil {
-			if a.logger != nil {
-				a.logger.WarnContext(ctx, "failed fetching digests during activation",
-					"space_id", a.spaceID,
-					"chat_id", a.chatID,
-					"error", dErr,
-				)
-			}
-		} else {
-			digestsMap = collectVisiblePageDigests(allDigests, events, opts.DigestLimit)
-		}
-	}
-
-	// Step 5: Guarded orphaned-flow check on primary conversation tracks.
-	var orphanedFlow *OrphanedFlow
-	if a.orphanRecoverer != nil && thinkgraph.IsMainTrack(address.SubGraph.Name) && len(events) > 0 {
-		timelineForOrphanCheck := events
-		if hasMore {
-			if fullTimeline, fullErr := engine.GetFullTimeline(ctx, address); fullErr == nil {
-				timelineForOrphanCheck = fullTimeline
-			}
-		}
-		if hasRecoverableFlowCandidate(timelineForOrphanCheck) {
-			if found, ok := a.orphanRecoverer.Find(ctx, timelineForOrphanCheck); ok && found != nil {
-				a.emitSystemTelemetry(emitter, "session_recovering_flow", "Recovering interrupted workflow state...")
-				orphanedFlow = found
-			}
-		}
-	}
-
-	// Step 6: Reconcile any unanswered tail prompt left behind after a cold server restart / aborted turn.
-	if hydratedFromDisk {
-		a.reconcileInterruptedTailPrompt(ctx, address, events, orphanedFlow)
-	}
-
-	return ActivationSnapshot{
-		Address:          address,
-		RecentEvents:     events,
-		NextCursor:       nextCursor,
-		HasMore:          hasMore,
-		Focus:            focus,
-		Digests:          digestsMap,
-		HydratedFromDisk: hydratedFromDisk,
-		OrphanedFlow:     orphanedFlow,
-	}, nil
 }

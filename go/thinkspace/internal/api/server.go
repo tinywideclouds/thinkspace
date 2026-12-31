@@ -59,6 +59,83 @@ func NewServer(
 	return srv
 }
 
+func (server *Server) refreshBrokerWarmTurns(ctx context.Context, spaceID, chatID string, broker *ChatBroker) {
+	if server == nil || server.turnManager == nil || broker == nil {
+		return
+	}
+	checkCtx := ctx
+	if checkCtx == nil || checkCtx.Err() != nil {
+		checkCtx = context.Background()
+	}
+	if sess, err := server.turnManager.GetSession(checkCtx, spaceID, chatID); err == nil && sess != nil {
+		broker.SetTagWarmTurns(sess.TagWarmTurns(checkCtx))
+	}
+}
+
+func (server *Server) activateAndSendSyncHistory(
+	ctx context.Context,
+	cm *ConnectionManager,
+	broker *ChatBroker,
+	spaceID string,
+	chatID string,
+	opts session.ActivationOptions,
+) {
+	if server == nil || server.turnManager == nil || cm == nil {
+		return
+	}
+	connEmitter := NewConnectionEmitter(cm)
+	_, snap, err := server.turnManager.ActivateChat(ctx, spaceID, chatID, opts, connEmitter)
+	if err != nil {
+		server.logger.Error("Failed activating chat session",
+			"space_id", spaceID,
+			"chat_id", chatID,
+			"branch", opts.Branch,
+			"cursor", opts.Cursor,
+			"error", err,
+		)
+		return
+	}
+
+	if opts.Cursor == "" && broker != nil {
+		broker.SetTagWarmTurns(snap.TagState.WarmTurnsRemaining)
+	}
+
+	projectionID := thinkgraph.MainSubGraphName
+	if snap.Address != nil && snap.Address.SubGraph.Name != "" {
+		projectionID = snap.Address.SubGraph.Name
+	} else if strings.TrimSpace(opts.Branch) != "" {
+		projectionID = strings.TrimSpace(opts.Branch)
+	}
+
+	coordinate := facade.ProjectionCoordinate{
+		SpaceID:      spaceID,
+		ChatID:       chatID,
+		ProjectionID: projectionID,
+	}
+	syncData, err := facade.MarshalSyncHistory(
+		snap.RecentEvents,
+		sortedDigestsFromMap(snap.Digests),
+		snap.Focus,
+		snap.NextCursor,
+		snap.HasMore,
+		coordinate,
+		snap.TagState,
+	)
+	if err != nil {
+		server.logger.Error("Failed marshaling sync_history payload",
+			"space_id", spaceID,
+			"chat_id", chatID,
+			"error", err,
+		)
+		return
+	}
+	cm.SendBytes(syncData)
+
+	if opts.Cursor == "" && snap.OrphanedFlow != nil && broker != nil {
+		server.launchOrphanRecovery(spaceID, chatID, snap.OrphanedFlow, broker)
+	}
+}
+
 func sortedDigestsFromMap(digestsMap map[string]thinkgraph.DigestMeta) []thinkgraph.DigestMeta {
 	if len(digestsMap) == 0 {
 		return nil
@@ -250,65 +327,6 @@ func (server *Server) launchOrphanRecovery(spaceID, chatID string, orphan *sessi
 	}(spaceID, chatID, orphan, turnCtx, broker)
 }
 
-func (server *Server) activateAndSendSyncHistory(
-	ctx context.Context,
-	cm *ConnectionManager,
-	broker *ChatBroker,
-	spaceID string,
-	chatID string,
-	opts session.ActivationOptions,
-) {
-	if server == nil || server.turnManager == nil || cm == nil {
-		return
-	}
-	connEmitter := NewConnectionEmitter(cm)
-	_, snap, err := server.turnManager.ActivateChat(ctx, spaceID, chatID, opts, connEmitter)
-	if err != nil {
-		server.logger.Error("Failed activating chat session",
-			"space_id", spaceID,
-			"chat_id", chatID,
-			"branch", opts.Branch,
-			"cursor", opts.Cursor,
-			"error", err,
-		)
-		return
-	}
-
-	projectionID := thinkgraph.MainSubGraphName
-	if snap.Address != nil && snap.Address.SubGraph.Name != "" {
-		projectionID = snap.Address.SubGraph.Name
-	} else if strings.TrimSpace(opts.Branch) != "" {
-		projectionID = strings.TrimSpace(opts.Branch)
-	}
-
-	coordinate := facade.ProjectionCoordinate{
-		SpaceID:      spaceID,
-		ChatID:       chatID,
-		ProjectionID: projectionID,
-	}
-	syncData, err := facade.MarshalSyncHistory(
-		snap.RecentEvents,
-		sortedDigestsFromMap(snap.Digests),
-		snap.Focus,
-		snap.NextCursor,
-		snap.HasMore,
-		coordinate,
-	)
-	if err != nil {
-		server.logger.Error("Failed marshaling sync_history payload",
-			"space_id", spaceID,
-			"chat_id", chatID,
-			"error", err,
-		)
-		return
-	}
-	cm.SendBytes(syncData)
-
-	if opts.Cursor == "" && snap.OrphanedFlow != nil && broker != nil {
-		server.launchOrphanRecovery(spaceID, chatID, snap.OrphanedFlow, broker)
-	}
-}
-
 func (server *Server) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/previews/{chat_id}/{preview_id}", server.handleGetPreview)
 	mux.HandleFunc("/ws", server.HandleWebSocket)
@@ -490,8 +508,11 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					AdditionalContext: req.AdditionalContext,
 					ContextSources:    req.ContextSources,
 				}
+				
 				runErr := server.turnManager.RunTurnWithOptions(tCtx, req.SpaceID, req.ChatID, req.Text, turnOpts, b, b, emitter)
+				server.refreshBrokerWarmTurns(tCtx, req.SpaceID, req.ChatID, b)
 				b.FinishTurn()
+
 				if runErr != nil {
 					if errors.Is(runErr, context.Canceled) {
 						server.logger.Info("Turn cancelled by user", "space_id", req.SpaceID, "chat_id", req.ChatID)
@@ -564,7 +585,9 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					ModelOverride:    req.ModelOverride,
 					ThinkingOverride: req.ThinkingOverride,
 				}
+				
 				runErr := server.turnManager.RetryTurn(tCtx, req.SpaceID, req.ChatID, evID, turnOpts, b, b, emitter)
+				server.refreshBrokerWarmTurns(tCtx, req.SpaceID, req.ChatID, b)
 				b.FinishTurn()
 				if runErr != nil {
 					if errors.Is(runErr, context.Canceled) {

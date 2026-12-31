@@ -722,3 +722,72 @@ func TestManagementAPI_ColdBootJITLedgerSyncAndPathSegmentGuards(t *testing.T) {
 		t.Errorf("expected 400 Bad Request for reserved chat_id 'configs', got %d", badRR.Code)
 	}
 }
+
+func TestManagementAPI_BatchUpdateEventTagsAndPatchDigestTags(t *testing.T) {
+	mux, manager := setupManagementAPI(t)
+	ctx := context.Background()
+	spaceID := "movies"
+	chatID := "noir"
+
+	chat := &thinkgraph.ChatAddress{
+		ProjectID: spaceID,
+		ChatID:    chatID,
+		SubGraph:  thinkgraph.SubGraph{Name: thinkgraph.MainSubGraphName},
+	}
+	ev1 := thinkgraph.NewEvent(thinkgraph.EventPrompt, "Sinners prompt")
+	ev1.Tags = []string{"noir", "humphrey-bogart"}
+	ev2 := thinkgraph.NewEvent(thinkgraph.EventModel, "Sinners reply")
+	ev2.Tags = []string{"noir", "humphrey-bogart"}
+	_ = manager.GraphRepository().AppendNode(ctx, chat, thinkgraph.Node{Event: ev1})
+	_ = manager.GraphRepository().AppendNode(ctx, chat, thinkgraph.Node{Event: ev2})
+
+	batchBody := `{"eventIds":["` + ev1.ID.String() + `","` + ev2.ID.String() + `"],"addTags":["[Sinners]","#Blues"],"removeTags":["noir","humphrey-bogart"]}`
+	batchReq := httptest.NewRequest(http.MethodPatch, "/api/spaces/"+spaceID+"/chats/"+chatID+"/events/tags", bytes.NewBufferString(batchBody))
+	batchRR := httptest.NewRecorder()
+	mux.ServeHTTP(batchRR, batchReq)
+	if batchRR.Code != http.StatusOK {
+		t.Fatalf("PATCH /events/tags returned %d: %s", batchRR.Code, batchRR.Body.String())
+	}
+
+	var batchResp pb.BatchUpdateEventTagsResponse
+	if err := strictProtoUnmarshaler.Unmarshal(batchRR.Body.Bytes(), &batchResp); err != nil {
+		t.Fatalf("strict BatchUpdateEventTagsResponse decode failed: %v", err)
+	}
+	if len(batchResp.Events) != 2 || len(batchResp.Events[0].Tags) != 2 || batchResp.Events[0].Tags[0] != "sinners" {
+		t.Errorf("unexpected updated event tags: %+v", batchResp.Events)
+	}
+
+	// Verify lens index updated in BadgerDB
+	sinnersLensReq := httptest.NewRequest(http.MethodGet, "/api/spaces/"+spaceID+"/chats/"+chatID+"/lenses/sinners", nil)
+	sinnersLensRR := httptest.NewRecorder()
+	mux.ServeHTTP(sinnersLensRR, sinnersLensReq)
+	var lens pb.LensResult
+	_ = strictProtoUnmarshaler.Unmarshal(sinnersLensRR.Body.Bytes(), &lens)
+	if len(lens.Events) != 2 {
+		t.Errorf("expected 2 events re-indexed under 'sinners' lens, got %d", len(lens.Events))
+	}
+
+	// Patch digest tags with replaceTags=true
+	digestID := uuid.NewV7()
+	_ = manager.GetService(spaceID).Dispatcher().SaveDigest(ctx, chat, thinkgraph.DigestMeta{
+		ID:      digestID,
+		Title:   "Sinners Chapter",
+		Summary: "Delta blues",
+		Tags:    []string{"old-tag"},
+	})
+	patchDigReq := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/spaces/"+spaceID+"/chats/"+chatID+"/digests/"+digestID.String(),
+		bytes.NewBufferString(`{"tags":["[Film]","sinners"],"replaceTags":true}`),
+	)
+	patchDigRR := httptest.NewRecorder()
+	mux.ServeHTTP(patchDigRR, patchDigReq)
+	if patchDigRR.Code != http.StatusOK {
+		t.Fatalf("PATCH digest tags returned %d: %s", patchDigRR.Code, patchDigRR.Body.String())
+	}
+	var patchedDig pb.DigestMeta
+	_ = strictProtoUnmarshaler.Unmarshal(patchDigRR.Body.Bytes(), &patchedDig)
+	if len(patchedDig.Tags) != 2 || patchedDig.Tags[0] != "film" || patchedDig.Tags[1] != "sinners" {
+		t.Errorf("expected replaced digest tags [film sinners], got %v", patchedDig.Tags)
+	}
+}

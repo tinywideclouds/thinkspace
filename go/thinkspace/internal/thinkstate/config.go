@@ -367,11 +367,39 @@ type ToolQueryLensConfig struct {
 	ReasoningDescription string `yaml:"reasoning_description"`
 }
 
+// TagInheritance controls whether conversational model replies automatically inherit
+// active focus tags onto their graph node mutations.
+type TagInheritance string
+
+const (
+	TagInheritanceUnspecified  TagInheritance = ""
+	TagInheritanceActive       TagInheritance = "active"        // Cohesive default: inherit active focus tags
+	TagInheritanceUmbrellaOnly TagInheritance = "umbrella_only" // Episodic/Journal: auto-stamp only umbrella tags unless /tag or warm-in is active
+	TagInheritanceNone         TagInheritance = "none"          // Manual/Digest-only: do not auto-stamp conversational replies
+)
+
+// NormalizeTagInheritance canonicalizes raw into a known TagInheritance mode.
+func NormalizeTagInheritance(raw TagInheritance) TagInheritance {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "active", "sticky", "cohesive", "all":
+		return TagInheritanceActive
+	case "umbrella_only", "umbrella", "episodic":
+		return TagInheritanceUmbrellaOnly
+	case "none", "off", "manual":
+		return TagInheritanceNone
+	default:
+		return TagInheritanceUnspecified
+	}
+}
+
 type MemoryConfig struct {
-	TriggerThreshold int `yaml:"trigger_threshold"`
-	MaxVolatile      int `yaml:"max_volatile"`
-	ActiveBuffer     int `yaml:"active_buffer"`
-	FocusDepth       int `yaml:"focus_depth"`
+	DigestProfile    string         `yaml:"digest_profile,omitempty"`
+	TaxonomyProfile  string         `yaml:"taxonomy_profile,omitempty"`
+	TagInheritance   TagInheritance `yaml:"tag_inheritance,omitempty"`
+	TriggerThreshold int            `yaml:"trigger_threshold"`
+	MaxVolatile      int            `yaml:"max_volatile"`
+	ActiveBuffer     int            `yaml:"active_buffer"`
+	FocusDepth       int            `yaml:"focus_depth"`
 }
 
 func (c Config) HasChatRole() bool {

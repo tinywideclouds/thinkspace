@@ -3,7 +3,10 @@ import { ChangeDetectionStrategy, Component, input, output, signal } from '@angu
 import { Router, RouterOutlet, provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
-import { DEFAULT_SPACE_SETTINGS } from '@org/llm-domain-thinkspace';
+import {
+  DEFAULT_SPACE_SETTINGS,
+  SpaceStrategiesCatalog,
+} from '@org/llm-domain-thinkspace';
 import { ThinkspaceStateService } from '@org/llm-state-thinkspace';
 import { WorkbenchService } from '@org/llm-state-workbench';
 import {
@@ -71,6 +74,9 @@ describe('ThinkspaceShellComponent', () => {
   const activeSpaceIdSig = signal<string | null>('epic-nodes');
   const activeChatIdSig = signal<string | null>('chat-1');
   const connectedSig = signal<boolean>(true);
+  const strategiesCatalogSig = signal<SpaceStrategiesCatalog | null>(null);
+  const isApplyingStrategySig = signal<boolean>(false);
+
   const loadChatsSpy = vi.fn().mockImplementation(
     async (spaceId: string, preferredChatId?: string | null) => {
       activeSpaceIdSig.set(spaceId);
@@ -91,10 +97,13 @@ describe('ThinkspaceShellComponent', () => {
     };
   });
   const createChatSpy = vi.fn().mockResolvedValue(null);
+  const loadStrategiesSpy = vi.fn().mockResolvedValue(null);
+  const applyStrategySpy = vi.fn().mockResolvedValue(null);
   const clearSessionSpy = vi.fn();
   const loadPreviousDigestsSpy = vi.fn().mockResolvedValue([]);
   const jumpToDigestSpy = vi.fn().mockResolvedValue(true);
   const setDigestPinSpy = vi.fn().mockResolvedValue(undefined);
+  const updateDigestTagsSpy = vi.fn().mockResolvedValue(null);
 
   const buildProviders = () => [
     {
@@ -114,12 +123,16 @@ describe('ThinkspaceShellComponent', () => {
         activeChatSourceRoot: signal('main'),
         activeThinkState: signal('concept'),
         spaceSettings: signal(DEFAULT_SPACE_SETTINGS),
+        strategiesCatalog: strategiesCatalogSig,
+        isApplyingStrategy: isApplyingStrategySig,
         supportsChallenge: signal(false),
         loadChats: loadChatsSpy,
         createSpace: createSpaceSpy,
         createChat: createChatSpy,
         loadSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
         updateSpaceSettings: vi.fn().mockResolvedValue(DEFAULT_SPACE_SETTINGS),
+        loadStrategies: loadStrategiesSpy,
+        applyStrategy: applyStrategySpy,
         loadShortcuts: vi.fn().mockResolvedValue([]),
       },
     },
@@ -137,6 +150,7 @@ describe('ThinkspaceShellComponent', () => {
         loadPreviousDigests: loadPreviousDigestsSpy,
         jumpToDigest: jumpToDigestSpy,
         setDigestPin: setDigestPinSpy,
+        updateDigestTags: updateDigestTagsSpy,
       },
     },
     {
@@ -195,6 +209,8 @@ describe('ThinkspaceShellComponent', () => {
     activeSpaceIdSig.set('epic-nodes');
     activeChatIdSig.set('chat-1');
     connectedSig.set(true);
+    strategiesCatalogSig.set(null);
+    isApplyingStrategySig.set(false);
 
     await TestBed.configureTestingModule({
       imports: [ThinkspaceShellComponent],
@@ -266,6 +282,58 @@ describe('ThinkspaceShellComponent', () => {
     expect(clearSessionSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('loads strategies catalog when Space Settings opens and applies space-scoped strategy updates', async () => {
+    const host = fixture.nativeElement as HTMLElement;
+    strategiesCatalogSig.set({
+      spaceStrategy: {
+        taggingProfile: 'cohesive',
+        digestProfile: 'continuous',
+        cadence: 'on_action',
+        autoStampEpoch: true,
+        fastDepth: 2,
+      },
+      effectiveStrategy: {
+        taggingProfile: 'cohesive',
+        digestProfile: 'continuous',
+        cadence: 'on_action',
+        autoStampEpoch: true,
+        fastDepth: 2,
+      },
+      presets: [
+        {
+          id: 'episodic_salon',
+          label: 'Episodic Salon & Reviews',
+          description: 'Clean work/subject epochs.',
+          taggingProfile: 'episodic',
+          digestProfile: 'episodic',
+          cadence: 'on_turn',
+          autoStampEpoch: false,
+          fastDepth: 1,
+        },
+      ],
+    });
+
+    (host.querySelector('button[aria-label="Open Space Settings"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(loadStrategiesSpy).toHaveBeenCalledWith('epic-nodes', 'chat-1');
+    const modalDebug = fixture.debugElement.query(By.directive(SpaceSettingsModalComponent));
+    expect(modalDebug).toBeTruthy();
+
+    (modalDebug.componentInstance as SpaceSettingsModalComponent).spaceStrategyApplied.emit({
+      scope: 'space',
+      presetId: 'episodic_salon',
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(applyStrategySpy).toHaveBeenCalledWith({
+      scope: 'space',
+      presetId: 'episodic_salon',
+    });
+    expect(component.isSettingsOpen()).toBe(false);
+  });
+
   it('supports + New ThinkSpace fast-path (Create & Start Chatting) and setup-path (Create & Organize Workbench)', async () => {
     const host = fixture.nativeElement as HTMLElement;
 
@@ -300,7 +368,7 @@ describe('ThinkspaceShellComponent', () => {
     );
   });
 
-  it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer, wires TOC actions to ChatSessionCoordinator, and deep-links Desk files into Workbench', () => {
+  it('projects independent ChatListPanel vs DigestTocDrawer inside LeftDrawer, wires TOC actions (including tagsUpdated) to ChatSessionCoordinator, and deep-links Desk files into Workbench', () => {
     const host = fixture.nativeElement as HTMLElement;
 
     const chatBreadcrumb = Array.from(host.querySelectorAll('button')).find((b) =>
@@ -342,6 +410,9 @@ describe('ThinkspaceShellComponent', () => {
       pinUI: undefined,
       pinContext: true,
     });
+
+    tocInst.tagsUpdated.emit({ digestId: 'd-1', tags: ['film', 'sinners'] });
+    expect(updateDigestTagsSpy).toHaveBeenCalledWith('d-1', ['film', 'sinners'], true);
 
     tocInst.loadPreviousDigests.emit();
     expect(loadPreviousDigestsSpy).toHaveBeenCalledTimes(1);

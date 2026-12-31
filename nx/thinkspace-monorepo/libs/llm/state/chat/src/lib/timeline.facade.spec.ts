@@ -3,6 +3,7 @@ import { computed, signal, Signal, WritableSignal } from '@angular/core';
 import { describe, beforeEach, it, expect, vi, Mock } from 'vitest';
 import {
   AttentionFocus,
+  BranchTagState,
   ChatItem,
   ContextRecipeComparison,
   DigestMeta,
@@ -55,10 +56,13 @@ interface MockCognitiveStore {
   pinnedTurnUiIds: WritableSignal<StringSet>;
   eventInheritedTags: Signal<DigestTagsByEventMap>;
   activeFocus: WritableSignal<AttentionFocus | null>;
+  activeTagState: WritableSignal<BranchTagState | null>;
+  tagWarmTurns: WritableSignal<number>;
   pendingContextReview: WritableSignal<null>;
   activeFlowStagePlan: WritableSignal<null>;
   pendingStrategy: WritableSignal<boolean>;
   pendingStrategyCanChallenge: WritableSignal<boolean>;
+  pendingStrategyCanMerge: WritableSignal<boolean>;
   pendingReview: WritableSignal<null>;
   pendingReviewBranch: WritableSignal<null>;
   pendingScaffold: WritableSignal<null>;
@@ -66,6 +70,7 @@ interface MockCognitiveStore {
   pendingPlanReview: WritableSignal<null>;
   pendingEpicFinalResolution: WritableSignal<null>;
   pendingModelFallback: WritableSignal<null>;
+  pendingFlowRecovery: WritableSignal<null>;
   toggleDigestExpanded: Mock<(id: string) => boolean>;
   copyFullContextPreview: Mock<(id: string) => Promise<boolean>>;
   getCachedContextRecipe: Mock<
@@ -152,10 +157,13 @@ describe('TimelineFacade', () => {
       pinnedTurnUiIds: signal(new Set<string>()),
       eventInheritedTags: inheritedTagsSig,
       activeFocus: signal(null),
+      activeTagState: signal(null),
+      tagWarmTurns: signal(0),
       pendingContextReview: signal(null),
       activeFlowStagePlan: signal(null),
       pendingStrategy: signal(false),
       pendingStrategyCanChallenge: signal(false),
+      pendingStrategyCanMerge: signal(false),
       pendingReview: signal(null),
       pendingReviewBranch: signal(null),
       pendingScaffold: signal(null),
@@ -163,6 +171,7 @@ describe('TimelineFacade', () => {
       pendingPlanReview: signal(null),
       pendingEpicFinalResolution: signal(null),
       pendingModelFallback: signal(null),
+      pendingFlowRecovery: signal(null),
       toggleDigestExpanded: vi.fn(() => true),
       copyFullContextPreview: vi.fn().mockResolvedValue(true),
       getCachedContextRecipe: vi.fn(() => null),
@@ -222,13 +231,24 @@ describe('TimelineFacade', () => {
     mockUiSettings = TestBed.inject(UiSettingsService);
   });
 
-  it('bundles flat arrays into Turn objects and delegates folding an aside to connection.parkAside', () => {
+  it('bundles flat arrays into Turn objects, exposes activeTagState + tagWarmTurns, and delegates folding an aside to connection.parkAside', () => {
     const timestamp = Temporal.Now.instant();
     mockTimeline.coreChat.set([
       { id: '1', type: 'prompt', content: 'hello', timestamp } as ChatItem,
       { id: '2', type: 'model', content: 'hi', tags: ['greeting'], timestamp } as ChatItem,
       { id: '3', type: 'prompt', content: 'next', timestamp } as ChatItem,
     ]);
+
+    mockCognitive.activeTagState.set({
+      pinnedTags: ['film'],
+      epochTags: ['sinners'],
+      fastTags: ['blues'],
+      warmTurnsRemaining: 2,
+    });
+    mockCognitive.tagWarmTurns.set(2);
+
+    expect(facade.activeTagState()?.epochTags).toEqual(['sinners']);
+    expect(facade.tagWarmTurns()).toBe(2);
 
     const feed = facade.visibleFeed();
     expect(feed.length).toBe(2);

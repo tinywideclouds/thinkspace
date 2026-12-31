@@ -37,6 +37,16 @@ export function isAsideComposerCommand(cmd: ComposerCommand | null | undefined):
   );
 }
 
+export function isPrefixDispatchedModeCommand(
+  cmd: ComposerCommand,
+  resolvedTargetFlow: string
+): boolean {
+  if (cmd.kind !== 'mode' || isAsideComposerCommand(cmd)) {
+    return false;
+  }
+  return !resolvedTargetFlow && !(cmd.role || '').trim();
+}
+
 export interface ChatInputSubmission extends SubmitPromptOptions {
   text: string;
   isAside?: boolean;
@@ -133,6 +143,22 @@ export function buildChatInputSubmission(
           roleOverride: staged.role || undefined,
           flowOverride: flowOverride !== EscalationFlow.UNSPECIFIED ? flowOverride : undefined,
           ...(targetFlow ? { targetFlow } : {}),
+          ...dispatchOverridesOpt,
+          ...contextSourcesOpt,
+        },
+      };
+    }
+
+    if (isPrefixDispatchedModeCommand(staged, targetFlow)) {
+      if (staged.requireArg && !extra) {
+        return { submission: null };
+      }
+      const slashPrefix = staged.slash.trim();
+      const fullCommandText = extra ? `${slashPrefix} ${extra}` : slashPrefix;
+      return {
+        submission: {
+          text: fullCommandText,
+          roleOverride: undefined,
           ...dispatchOverridesOpt,
           ...contextSourcesOpt,
         },

@@ -2,7 +2,7 @@ package api_test
 
 import (
 	"bytes"
-	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,12 +11,13 @@ import (
 
 	"github.com/tinywideclouds.com/content/llmcontent/pkg/llmcontent"
 	"github.com/tinywideclouds.com/fileindex/pkg/fileindex"
+	pb "github.com/tinywideclouds.com/thinkspace/api/v1"
 	"github.com/tinywideclouds.com/thinkspace/internal/api"
+	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/cognition"
 )
 
 func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLinksLocalGraph(t *testing.T) {
-	// 1. Upstream mock Wikipedia serving Gilgamesh (linking to Cuneiform) and Cuneiform
 	wikiUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/en/page/Epic_of_Gilgamesh/html":
@@ -64,7 +65,6 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 	}
 	t.Cleanup(func() { _ = llmSvc.Close() })
 
-	// Mount WorkbenchAPI + WS Server on a shared test mux
 	mux := http.NewServeMux()
 	wbAPI := api.NewWorkbenchAPI(env.svcMgr)
 	wbAPI.SetContentSnapshotter(llmSvc)
@@ -77,12 +77,15 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	// Pipe #1: `!w Epic_of_Gilgamesh | wb` with chatId -> writes file & records deterministic turn
-	pipe1Body, _ := json.Marshal(api.PipeWorkbenchRequest{
+	// Pipe #1: `!w Epic_of_Gilgamesh | wb` with chatId -> strict protojson PipeWorkbenchRequest & PipeWorkbenchResponse
+	pipe1Body, err := facade.MarshalRESTPipeWorkbenchRequest(facade.PipeWorkbenchInput{
 		URI:     "wiki://en/Epic_of_Gilgamesh",
 		Command: "!w Epic_of_Gilgamesh | wb",
 		ChatID:  env.chatID,
 	})
+	if err != nil {
+		t.Fatalf("MarshalRESTPipeWorkbenchRequest failed: %v", err)
+	}
 	resp1, err := http.Post(srv.URL+"/api/spaces/"+env.spaceID+"/workbench/pipe", "application/json", bytes.NewReader(pipe1Body))
 	if err != nil {
 		t.Fatalf("POST pipe(Gilgamesh) failed: %v", err)
@@ -91,9 +94,15 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 	if resp1.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201 Created, got %d", resp1.StatusCode)
 	}
-	var p1 api.PipeWorkbenchResponse
-	if err := json.NewDecoder(resp1.Body).Decode(&p1); err != nil {
-		t.Fatalf("decode p1 failed: %v", err)
+	raw1, _ := io.ReadAll(resp1.Body)
+
+	var strictP1 pb.PipeWorkbenchResponse
+	if err := strictProtoUnmarshaler.Unmarshal(raw1, &strictP1); err != nil {
+		t.Fatalf("strict protojson PipeWorkbenchResponse decode failed: %v\nraw: %s", err, string(raw1))
+	}
+	p1, err := facade.UnmarshalRESTPipeWorkbenchResponse(raw1)
+	if err != nil {
+		t.Fatalf("UnmarshalRESTPipeWorkbenchResponse failed: %v", err)
 	}
 	if p1.Path != "references/wiki/en/Epic_of_Gilgamesh.md" ||
 		p1.FSURI != "fs://main/references/wiki/en/Epic_of_Gilgamesh.md" ||
@@ -103,7 +112,6 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 		t.Fatalf("unexpected Pipe #1 response: %+v", p1)
 	}
 
-	// Verify deterministic turn was recorded in chat timeline without calling any LLM
 	svc := env.svcMgr.GetService(env.spaceID)
 	chatSess, err := env.turnMgr.GetSession(env.ctx, env.spaceID, env.chatID)
 	if err != nil {
@@ -114,8 +122,8 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 		t.Fatalf("expected deterministic pipe node in chat graph, got %+v (err=%v)", nodes, err)
 	}
 
-	// Pipe #2: `!w Cuneiform | wb` -> immediately discovers Gilgamesh as a local backlink!
-	pipe2Body, _ := json.Marshal(api.PipeWorkbenchRequest{
+	// Pipe #2: `!w Cuneiform | wb` -> discovers Gilgamesh as a local backlink in relatedLocal!
+	pipe2Body, _ := facade.MarshalRESTPipeWorkbenchRequest(facade.PipeWorkbenchInput{
 		URI:     "wiki://en/Cuneiform",
 		Command: "!w Cuneiform | wb",
 		ChatID:  env.chatID,
@@ -125,15 +133,15 @@ func TestWorkbenchAPI_PipeSnapshotsASTFrontmatterStreamsDeterministicTurnAndLink
 		t.Fatalf("POST pipe(Cuneiform) failed: %v", err)
 	}
 	defer resp2.Body.Close()
-	var p2 api.PipeWorkbenchResponse
-	if err := json.NewDecoder(resp2.Body).Decode(&p2); err != nil {
-		t.Fatalf("decode p2 failed: %v", err)
+	raw2, _ := io.ReadAll(resp2.Body)
+	p2, err := facade.UnmarshalRESTPipeWorkbenchResponse(raw2)
+	if err != nil {
+		t.Fatalf("UnmarshalRESTPipeWorkbenchResponse(2) failed: %v", err)
 	}
 	if len(p2.RelatedLocal) != 1 || p2.RelatedLocal[0].Title != "Epic of Gilgamesh" {
 		t.Fatalf("expected Cuneiform pipe to detect Epic of Gilgamesh in relatedLocal, got %+v", p2.RelatedLocal)
 	}
 
-	// 3. Resolving `!f references/wiki/en/Epic_of_Gilgamesh.md` into an LLM bundle includes the Related in Workbench AST footer pointing to Cuneiform.md!
 	items, _, _, err := env.svcMgr.SourceResolver(env.spaceID, "main").ResolveSources(env.ctx, []cognition.ContextSource{
 		{Kind: "workbench", URL: p1.FSURI, Title: p1.Title},
 	})

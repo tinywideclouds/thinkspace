@@ -2,11 +2,13 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import {
+  BatchUpdateEventTagsInput,
   ContextRecipeComparison,
   ContextRecipeMeta,
   DigestKind,
   DigestMeta,
   GraphEvent,
+  PatchDigestInput,
   RecipeInspectionMode,
 } from '@org/llm-domain-chat';
 import { ChatRestFacade } from '@org/llm-facade-chat';
@@ -37,7 +39,7 @@ export class ChatApiService {
     spaceId: string,
     chatId: string,
     digestId: string,
-    patch: { isSticky?: boolean; title?: string }
+    patch: PatchDigestInput
   ): Promise<DigestMeta> {
     const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
       chatId
@@ -46,6 +48,20 @@ export class ChatApiService {
       this.httpClient.patch<unknown>(url, ChatRestFacade.buildPatchDigestBody(patch))
     );
     return ChatRestFacade.parseDigestMeta(raw);
+  }
+
+  public async batchUpdateEventTags(
+    spaceId: string,
+    chatId: string,
+    input: BatchUpdateEventTagsInput
+  ): Promise<GraphEvent[]> {
+    const url = `/api/spaces/${encodeURIComponent(spaceId)}/chats/${encodeURIComponent(
+      chatId
+    )}/events/tags`;
+    const raw = await firstValueFrom(
+      this.httpClient.patch<unknown>(url, ChatRestFacade.buildBatchUpdateEventTagsBody(input))
+    );
+    return ChatRestFacade.parseBatchUpdateEventTagsResponse(raw);
   }
 
   public async getEventsByIds(

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,15 +15,17 @@ import (
 
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 )
 
 type ManagementAPI struct {
-	registry *config.Registry
-	manager  *thinkspace.ServiceManager
-	appCfg   thinkspace.AppConfig
-	settings *SpaceSettingsAPI
+	registry    *config.Registry
+	manager     *thinkspace.ServiceManager
+	appCfg      thinkspace.AppConfig
+	settings    *SpaceSettingsAPI
+	broadcaster GraphEventBroadcaster
 }
 
 func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceManager, appCfg thinkspace.AppConfig) *ManagementAPI {
@@ -32,6 +35,242 @@ func NewManagementAPI(registry *config.Registry, manager *thinkspace.ServiceMana
 		appCfg:   appCfg,
 		settings: NewSpaceSettingsAPI(registry, manager),
 	}
+}
+
+func (api *ManagementAPI) SetModelClient(client llm.ModelClient) {
+	if api != nil && api.settings != nil {
+		api.settings.SetModelClient(client)
+	}
+}
+
+func (api *ManagementAPI) SetGraphBroadcaster(b GraphEventBroadcaster) {
+	if api != nil {
+		api.broadcaster = b
+		if api.settings != nil {
+			api.settings.SetGraphBroadcaster(b)
+		}
+	}
+}
+
+func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
+	if api.settings != nil {
+		api.settings.RegisterHandlers(mux)
+	}
+	mux.HandleFunc("GET /api/config", api.handleGetConfig)
+	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
+	mux.HandleFunc("POST /api/spaces", api.handleCreateSpace)
+	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
+	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats", api.handleCreateChat)
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/events", api.handleGetEvents)
+	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/events/tags", api.handleBatchUpdateEventTags)
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/digests", api.handleGetDigests)
+	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/digests/{id}", api.handlePatchDigest)
+
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleGetContexts)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleCreateContext)
+	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/lenses/{tag}", api.handleGetLenses)
+
+	mux.HandleFunc("PUT /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleUpdateEvent)
+	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/events/{id}/pin", api.handlePinEvent)
+
+	mux.HandleFunc("DELETE /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleTombstoneEvent)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/detach", api.handleDetachEvent)
+	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/restore", api.handleRestoreEvent)
+}
+
+func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Request) {
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
+		return
+	}
+	digestIDStr := r.PathValue("id")
+
+	digestID, err := uuid.Parse(digestIDStr)
+	if err != nil {
+		http.Error(w, "Invalid digest ID", http.StatusBadRequest)
+		return
+	}
+
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+	patch, err := facade.UnmarshalRESTPatchDigestRequest(body)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	svc := api.manager.GetService(spaceID)
+	if svc == nil || svc.Graph() == nil || svc.Dispatcher() == nil {
+		http.Error(w, "Workspace service or graph unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
+	api.syncExistingChatLedger(r, chat)
+
+	digests, err := svc.Graph().GetDigests(r.Context(), chat)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var target *thinkgraph.DigestMeta
+	for i := range digests {
+		if digests[i].ID == digestID {
+			found := digests[i]
+			target = &found
+			break
+		}
+	}
+	if target == nil {
+		http.Error(w, "Digest not found", http.StatusNotFound)
+		return
+	}
+
+	if patch.IsSticky != nil {
+		target.IsSticky = *patch.IsSticky
+	}
+	if patch.Title != nil {
+		target.Title = strings.TrimSpace(*patch.Title)
+	}
+	if patch.ReplaceTags {
+		target.Tags = slices.Clone(patch.Tags)
+	} else if len(patch.Tags) > 0 {
+		target.Tags = thinkspace.NormalizeSemanticTags(append(append([]string(nil), target.Tags...), patch.Tags...))
+	}
+
+	if err := svc.Dispatcher().SaveDigest(r.Context(), chat, *target); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	data, err := facade.MarshalRESTDigestMeta(*target)
+	if err != nil {
+		http.Error(w, "Failed to encode updated digest", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
+}
+
+func (api *ManagementAPI) handleBatchUpdateEventTags(w http.ResponseWriter, r *http.Request) {
+	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
+	if !ok {
+		return
+	}
+
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return
+	}
+	req, err := facade.UnmarshalRESTBatchUpdateEventTagsRequest(body)
+	if err != nil || len(req.EventIDs) == 0 {
+		http.Error(w, "eventIds is required", http.StatusBadRequest)
+		return
+	}
+
+	parsedIDs := make([]string, 0, len(req.EventIDs))
+	seenID := make(map[string]bool, len(req.EventIDs))
+	for _, rawID := range req.EventIDs {
+		uid, parseErr := uuid.Parse(rawID)
+		if parseErr != nil {
+			http.Error(w, "Invalid event UUID: "+rawID, http.StatusBadRequest)
+			return
+		}
+		str := uid.String()
+		if !seenID[str] {
+			seenID[str] = true
+			parsedIDs = append(parsedIDs, str)
+		}
+	}
+
+	svc := api.manager.GetService(spaceID)
+	if svc == nil || svc.Graph() == nil {
+		http.Error(w, "Workspace service or graph unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	activeBranch := thinkgraph.MainSubGraphName
+	var activeGraphID thinkgraph.GraphID
+	if meta, metaErr := api.manager.GetChatMeta(spaceID, chatID); metaErr == nil {
+		if meta.ActiveBranch != "" {
+			activeBranch = meta.ActiveBranch
+		}
+		if rawGID := meta.BranchGraphIDs[activeBranch]; rawGID != "" {
+			if parsedGID, gErr := thinkgraph.ParseGraphID(rawGID); gErr == nil {
+				activeGraphID = parsedGID
+			}
+		}
+	}
+
+	chat := &thinkgraph.ChatAddress{
+		ProjectID: spaceID,
+		ChatID:    chatID,
+		SubGraph:  thinkgraph.SubGraph{Name: activeBranch, GraphID: activeGraphID},
+	}
+	api.syncExistingChatLedger(r, chat)
+
+	nodes, err := svc.Graph().GetNodes(r.Context(), chat, parsedIDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	removeSet := make(map[string]bool, len(req.RemoveTags))
+	for _, rem := range req.RemoveTags {
+		removeSet[rem] = true
+	}
+
+	now := time.Now().UTC()
+	updatedNodes := make([]thinkgraph.Node, 0, len(nodes))
+	for _, node := range nodes {
+		var nextTags []string
+		if req.ClearExisting || len(req.ReplaceTags) > 0 {
+			nextTags = slices.Clone(req.ReplaceTags)
+		} else {
+			for _, existing := range thinkspace.NormalizeSemanticTags(node.Tags) {
+				if !removeSet[existing] {
+					nextTags = append(nextTags, existing)
+				}
+			}
+		}
+		for _, add := range req.AddTags {
+			if !removeSet[add] && !slices.Contains(nextTags, add) {
+				nextTags = append(nextTags, add)
+			}
+		}
+		nextTags = thinkspace.NormalizeSemanticTags(nextTags)
+
+		mut := thinkgraph.TagsMutation{
+			BaseMutation: thinkgraph.BaseMutation{
+				TargetID:  node.ID,
+				Type:      thinkgraph.MutationTags,
+				Timestamp: now,
+			},
+			Tags: nextTags,
+		}
+		if err := svc.SaveMutation(r.Context(), chat, mut); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		node.Tags = nextTags
+		updatedNodes = append(updatedNodes, node)
+		if api.broadcaster != nil {
+			api.broadcaster.BroadcastGraphEvent(chat, node)
+		}
+	}
+
+	data, err := facade.MarshalRESTBatchUpdateEventTagsResponse(updatedNodes, activeBranch)
+	if err != nil {
+		http.Error(w, "Failed to encode updated events", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
 }
 
 func validateSpaceAndChatSegments(w http.ResponseWriter, r *http.Request) (spaceID string, chatID string, ok bool) {
@@ -90,33 +329,6 @@ func (api *ManagementAPI) syncExistingChatLedger(r *http.Request, chat *thinkgra
 	if syncErr := svc.SyncGraphContext(r.Context(), chat); syncErr != nil {
 		slog.WarnContext(r.Context(), "failed JIT ledger sync during REST read", "space_id", chat.ProjectID, "chat_id", chat.ChatID, "error", syncErr)
 	}
-}
-
-func (api *ManagementAPI) RegisterHandlers(mux *http.ServeMux) {
-	if api.settings != nil {
-		api.settings.RegisterHandlers(mux)
-	}
-	mux.HandleFunc("GET /api/config", api.handleGetConfig)
-	mux.HandleFunc("GET /api/spaces", api.handleGetSpaces)
-	mux.HandleFunc("POST /api/spaces", api.handleCreateSpace)
-	mux.HandleFunc("GET /api/spaces/{space_id}/repos", api.handleListRepos)
-	mux.HandleFunc("POST /api/spaces/{space_id}/repos", api.handleMountRepo)
-	mux.HandleFunc("GET /api/spaces/{space_id}/chats", api.handleListChats)
-	mux.HandleFunc("POST /api/spaces/{space_id}/chats", api.handleCreateChat)
-	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/events", api.handleGetEvents)
-	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/digests", api.handleGetDigests)
-	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/digests/{id}", api.handlePatchDigest)
-
-	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleGetContexts)
-	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/contexts", api.handleCreateContext)
-	mux.HandleFunc("GET /api/spaces/{space_id}/chats/{chat_id}/lenses/{tag}", api.handleGetLenses)
-
-	mux.HandleFunc("PUT /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleUpdateEvent)
-	mux.HandleFunc("PATCH /api/spaces/{space_id}/chats/{chat_id}/events/{id}/pin", api.handlePinEvent)
-
-	mux.HandleFunc("DELETE /api/spaces/{space_id}/chats/{chat_id}/events/{id}", api.handleTombstoneEvent)
-	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/detach", api.handleDetachEvent)
-	mux.HandleFunc("POST /api/spaces/{space_id}/chats/{chat_id}/events/{id}/restore", api.handleRestoreEvent)
 }
 
 func (api *ManagementAPI) handleGetConfig(w http.ResponseWriter, r *http.Request) {
@@ -528,78 +740,6 @@ func (api *ManagementAPI) handleGetDigests(w http.ResponseWriter, r *http.Reques
 	data, err := facade.MarshalRESTDigestList(slice)
 	if err != nil {
 		http.Error(w, "Failed to encode digests", http.StatusInternalServerError)
-		return
-	}
-	writeProtoJSON(w, http.StatusOK, data)
-}
-
-func (api *ManagementAPI) handlePatchDigest(w http.ResponseWriter, r *http.Request) {
-	spaceID, chatID, ok := validateSpaceAndChatSegments(w, r)
-	if !ok {
-		return
-	}
-	digestIDStr := r.PathValue("id")
-
-	digestID, err := uuid.Parse(digestIDStr)
-	if err != nil {
-		http.Error(w, "Invalid digest ID", http.StatusBadRequest)
-		return
-	}
-
-	body, err := readRequestBody(r)
-	if err != nil {
-		http.Error(w, "Invalid payload", http.StatusBadRequest)
-		return
-	}
-	patch, err := facade.UnmarshalRESTPatchDigestRequest(body)
-	if err != nil {
-		http.Error(w, "Invalid payload", http.StatusBadRequest)
-		return
-	}
-
-	svc := api.manager.GetService(spaceID)
-	if svc == nil || svc.Graph() == nil || svc.Dispatcher() == nil {
-		http.Error(w, "Workspace service or graph unavailable", http.StatusInternalServerError)
-		return
-	}
-
-	chat := &thinkgraph.ChatAddress{ChatID: chatID, ProjectID: spaceID}
-	api.syncExistingChatLedger(r, chat)
-
-	digests, err := svc.Graph().GetDigests(r.Context(), chat)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	var target *thinkgraph.DigestMeta
-	for i := range digests {
-		if digests[i].ID == digestID {
-			found := digests[i]
-			target = &found
-			break
-		}
-	}
-	if target == nil {
-		http.Error(w, "Digest not found", http.StatusNotFound)
-		return
-	}
-
-	if patch.IsSticky != nil {
-		target.IsSticky = *patch.IsSticky
-	}
-	if patch.Title != nil {
-		target.Title = strings.TrimSpace(*patch.Title)
-	}
-
-	if err := svc.Dispatcher().SaveDigest(r.Context(), chat, *target); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	data, err := facade.MarshalRESTDigestMeta(*target)
-	if err != nil {
-		http.Error(w, "Failed to encode updated digest", http.StatusInternalServerError)
 		return
 	}
 	writeProtoJSON(w, http.StatusOK, data)

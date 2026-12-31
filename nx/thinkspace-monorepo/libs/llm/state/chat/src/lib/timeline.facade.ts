@@ -140,7 +140,11 @@ export class TimelineFacade {
   public flowStates = this.flow.flowStates;
   public rawFeed = this.domainTimeline.coreChat;
   public activeDigests = this.cognitive.activeDigests;
+
   public activeFocus = this.cognitive.activeFocus;
+  public activeTagState = this.cognitive.activeTagState;
+  public tagWarmTurns = this.cognitive.tagWarmTurns;
+
   public scrollTargetRequest = this.domainTimeline.scrollTargetRequest;
 
   public isLoadingHistory = this.domainTimeline.isLoadingHistory;

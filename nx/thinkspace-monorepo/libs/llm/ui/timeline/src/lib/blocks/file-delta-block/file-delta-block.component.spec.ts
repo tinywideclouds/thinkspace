@@ -106,7 +106,6 @@ describe('FileDeltaBlockComponent', () => {
 
     expect(openSpy).toHaveBeenCalledWith({
       path: 'references/wiki/en/Epic_of_Gilgamesh.md',
-      ref: 'commit-abc',
       sourceRoot: 'main',
     });
   });

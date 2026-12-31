@@ -5,18 +5,37 @@ import (
 	"net/http"
 	"strings"
 
+	"uuid"
+
 	"github.com/tinywideclouds.com/thinkspace/internal/api/facade"
 	"github.com/tinywideclouds.com/thinkspace/internal/config"
+	"github.com/tinywideclouds.com/thinkspace/internal/llm"
+	"github.com/tinywideclouds.com/thinkspace/internal/session"
 	"github.com/tinywideclouds.com/thinkspace/internal/session/flows"
+	"github.com/tinywideclouds.com/thinkspace/internal/session/gate"
+	"github.com/tinywideclouds.com/thinkspace/internal/thinkgraph"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkspace"
 	"github.com/tinywideclouds.com/thinkspace/internal/thinkstate"
 )
 
+type broadcasterEventSink struct {
+	broadcaster GraphEventBroadcaster
+}
+
+func (s broadcasterEventSink) StreamTextChunk(*thinkgraph.ChatAddress, uuid.UUID, string) {}
+func (s broadcasterEventSink) StreamGraphEvent(addr *thinkgraph.ChatAddress, node thinkgraph.Node) {
+	if s.broadcaster != nil {
+		s.broadcaster.BroadcastGraphEvent(addr, node)
+	}
+}
+
 // SpaceSettingsAPI serves space-level workflow settings, space-scoped model catalogs,
-// and ThinkState/SourceRoot-scoped shortcut/slash catalogs.
+// 3-speed graph strategy presets/tailoring, and ThinkState/SourceRoot-scoped shortcut/slash catalogs.
 type SpaceSettingsAPI struct {
-	registry *config.Registry
-	manager  *thinkspace.ServiceManager
+	registry    *config.Registry
+	manager     *thinkspace.ServiceManager
+	modelClient llm.ModelClient
+	broadcaster GraphEventBroadcaster
 }
 
 func NewSpaceSettingsAPI(registry *config.Registry, manager *thinkspace.ServiceManager) *SpaceSettingsAPI {
@@ -26,11 +45,54 @@ func NewSpaceSettingsAPI(registry *config.Registry, manager *thinkspace.ServiceM
 	}
 }
 
+func (s *SpaceSettingsAPI) SetModelClient(client llm.ModelClient) {
+	if s != nil {
+		s.modelClient = client
+	}
+}
+
+func (s *SpaceSettingsAPI) SetGraphBroadcaster(b GraphEventBroadcaster) {
+	if s != nil {
+		s.broadcaster = b
+	}
+}
+
 func (s *SpaceSettingsAPI) RegisterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space_id}/settings", s.handleGetSpaceSettings)
 	mux.HandleFunc("PUT /api/spaces/{space_id}/settings", s.handleUpdateSpaceSettings)
 	mux.HandleFunc("GET /api/spaces/{space_id}/models", s.handleGetSpaceModels)
 	mux.HandleFunc("GET /api/spaces/{space_id}/shortcuts", s.handleGetSpaceShortcuts)
+	mux.HandleFunc("GET /api/spaces/{space_id}/strategies", s.handleGetSpaceStrategies)
+	mux.HandleFunc("POST /api/spaces/{space_id}/strategies", s.handleApplySpaceStrategy)
+}
+
+func resolveGraphStrategyFromRegistry(reg *config.Registry) facade.GraphStrategyConfig {
+	out := facade.GraphStrategyConfig{
+		TaggingProfile: "cohesive",
+		DigestProfile:  "continuous",
+		Cadence:        config.TagCadenceOnAction,
+		AutoStampEpoch: true,
+		FastDepth:      2,
+	}
+	if reg == nil {
+		return out
+	}
+	graphCfg, hasGraph, err := reg.GraphRules()
+	if err != nil || !hasGraph {
+		return out
+	}
+	tagProf := graphCfg.Tagging.ResolveProfile("")
+	digProf := graphCfg.Digest.ResolveProfile("", thinkstate.MemoryConfig{})
+	if tagProf.ID != "" {
+		out.TaggingProfile = tagProf.ID
+	}
+	if digProf.ID != "" {
+		out.DigestProfile = digProf.ID
+	}
+	out.Cadence = tagProf.Cadence
+	out.AutoStampEpoch = tagProf.AutoStampEpoch
+	out.FastDepth = tagProf.FastDepth
+	return out
 }
 
 func buildComposerModePresets(cfg thinkstate.Config) []facade.ComposerModePreset {
@@ -289,6 +351,107 @@ func (s *SpaceSettingsAPI) handleGetSpaceShortcuts(w http.ResponseWriter, r *htt
 	data, err := facade.MarshalRESTSpaceShortcuts(catalog)
 	if err != nil {
 		http.Error(w, "Failed to encode space shortcuts", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
+}
+
+func (s *SpaceSettingsAPI) handleGetSpaceStrategies(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+	chatID := strings.TrimSpace(r.URL.Query().Get("chat_id"))
+	if chatID != "" && (!isValidPathSegment(chatID) || chatID == thinkspace.ConfigsLocation || strings.HasPrefix(chatID, ".")) {
+		http.Error(w, "Invalid chat_id", http.StatusBadRequest)
+		return
+	}
+
+	spaceReg := s.registry
+	effectiveReg := s.registry
+	if s.registry != nil && s.manager != nil {
+		wsRoot := s.manager.WorkspaceRoot()
+		if resolvedSpace, err := s.registry.ResolveForChat(wsRoot, spaceID, ""); err == nil && resolvedSpace != nil {
+			spaceReg = resolvedSpace
+			effectiveReg = resolvedSpace
+		}
+		if chatID != "" {
+			if resolvedChat, err := s.registry.ResolveForChat(wsRoot, spaceID, chatID); err == nil && resolvedChat != nil {
+				effectiveReg = resolvedChat
+			}
+		}
+	}
+
+	cat := facade.SpaceStrategiesCatalog{
+		SpaceStrategy:     resolveGraphStrategyFromRegistry(spaceReg),
+		EffectiveStrategy: resolveGraphStrategyFromRegistry(effectiveReg),
+		Presets:           session.BuiltInStrategyPresets(),
+	}
+
+	data, err := facade.MarshalRESTSpaceStrategiesCatalog(cat)
+	if err != nil {
+		http.Error(w, "Failed to encode strategies catalog", http.StatusInternalServerError)
+		return
+	}
+	writeProtoJSON(w, http.StatusOK, data)
+}
+
+func (s *SpaceSettingsAPI) handleApplySpaceStrategy(w http.ResponseWriter, r *http.Request) {
+	spaceID := r.PathValue("space_id")
+	if !isValidPathSegment(spaceID) {
+		http.Error(w, "Invalid space_id", http.StatusBadRequest)
+		return
+	}
+	if s == nil || s.manager == nil {
+		http.Error(w, "Service manager is not initialized", http.StatusInternalServerError)
+		return
+	}
+
+	body, err := readRequestBody(r)
+	if err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	req, err := facade.UnmarshalRESTApplyStrategyRequest(body)
+	if err != nil {
+		http.Error(w, "Invalid ApplyStrategyRequest payload", http.StatusBadRequest)
+		return
+	}
+	if req.ChatID != "" && (!isValidPathSegment(req.ChatID) || req.ChatID == thinkspace.ConfigsLocation || strings.HasPrefix(req.ChatID, ".")) {
+		http.Error(w, "Invalid chat_id", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.UserIntent) != "" && s.modelClient == nil {
+		http.Error(w, "Strategy tailoring LLM client is not configured on this server", http.StatusServiceUnavailable)
+		return
+	}
+
+	var sink gate.EventSink
+	if s.broadcaster != nil {
+		sink = broadcasterEventSink{broadcaster: s.broadcaster}
+	}
+
+	configurator := session.NewStrategyConfigurator(nil, s.registry, s.manager, s.modelClient)
+	res, err := configurator.Apply(r.Context(), session.ApplyStrategyRequest{
+		SpaceID:        spaceID,
+		ChatID:         req.ChatID,
+		Scope:          req.Scope,
+		PresetID:       req.PresetID,
+		TaggingProfile: req.TaggingProfile,
+		DigestProfile:  req.DigestProfile,
+		PinnedTags:     req.PinnedTags,
+		UserIntent:     req.UserIntent,
+		Sink:           sink,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	data, err := facade.MarshalRESTApplyStrategyResponse(res)
+	if err != nil {
+		http.Error(w, "Failed to encode strategy response", http.StatusInternalServerError)
 		return
 	}
 	writeProtoJSON(w, http.StatusOK, data)
